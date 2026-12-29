@@ -7,7 +7,8 @@ use vave_recovery::{
 use vave_unit::Outcome;
 
 use crate::fake::{
-    Fake, LOAD_TEXT, START_TIME, STATUS, STATUS_REQUEST, STATUS_TEXT, STATUS_WITH_LOAD, Task, World,
+    ALIVE, Fake, KEEP_ALIVE, LOAD_TEXT, START_TIME, STATUS, STATUS_REQUEST, STATUS_TEXT,
+    STATUS_WITH_LOAD, TEST_STATUS, Task, World,
 };
 
 const DOWNLOAD_MODE: [u8; 6] = [0xf0, 0x22, 0x24, 0x35, 0x7d, 0xf7];
@@ -413,18 +414,89 @@ crc = 0x1234abcd
     assert_eq!(fake.sent(), [SECTOR_MESSAGE.to_vec()]);
 }
 
+/// Creates a test build that knows the sector, with a state and a count of starts.
+fn sector_build(state: SectorState, count: u8) -> Fake {
+    let answer = SectorAnswer {
+        state,
+        ..SectorAnswer::default()
+    };
+    let mut alive = ALIVE;
+    alive[8] = count;
+    Fake::new("vave-breaker", move |world: &mut World, message| {
+        if message == STATUS_REQUEST {
+            world.answer_after(3, &TEST_STATUS);
+        } else if message == KEEP_ALIVE {
+            world.answer_after(3, &alive);
+        } else if message == SECTOR_MESSAGE {
+            world.answer_after(3, &answer.to_message());
+        }
+    })
+}
+
 #[test]
-fn write_sector_goes_only_to_a_test_build() {
-    let test_build = Fake::test_build();
-    test_build
-        .run(&["write-sector"])
-        .0
-        .expect("the unit takes it");
-    assert_eq!(
-        test_build.sent().last(),
-        Some(&WRITE_SECTOR_MESSAGE.to_vec())
-    );
+fn write_sector_prints_the_state_before_the_command() {
+    for (state, count, name) in [
+        (SectorState::Untold, 0, "untold"),
+        (SectorState::Interrupted, 0, "interrupted"),
+        (SectorState::Prepared, 1, "prepared"),
+        (SectorState::Prepared, 0, "prepared"),
+    ] {
+        let fake = sector_build(state, count);
+        let (result, output) = fake.run(&["write-sector"]);
+        result.expect("the unit takes it");
+        assert!(output.starts_with(&format!("state = {name}\n")), "{output}");
+        assert!(output.ends_with("\nsent = write-sector\n"), "{output}");
+        assert_eq!(fake.sent().last(), Some(&WRITE_SECTOR_MESSAGE.to_vec()));
+    }
+}
+
+#[test]
+fn write_sector_is_not_sent_to_a_unit_that_would_ignore_it() {
     let release = Fake::healthy();
     assert_eq!(release.fail(&["write-sector"]), 8);
     assert_eq!(release.sent(), [STATUS_REQUEST]);
+
+    let without_sector = Fake::test_build();
+    assert_eq!(without_sector.fail(&["write-sector"]), 8);
+    let starting = sector_build(SectorState::Untold, 1);
+    assert_eq!(starting.fail(&["write-sector"]), 18);
+    for fake in [without_sector, starting] {
+        assert!(!fake.sent().contains(&WRITE_SECTOR_MESSAGE.to_vec()));
+    }
+}
+
+#[test]
+fn a_damaged_answer_about_the_sector_is_refused() {
+    let mut other_state = SectorAnswer::default().to_message();
+    other_state[6] = 0x7f;
+    let mut short = SectorAnswer::default().to_message().to_vec();
+    short.remove(10);
+    for answer in [other_state.to_vec(), short] {
+        assert_eq!(answering(vec![answer]).fail(&["sector"]), 6);
+    }
+}
+
+#[test]
+fn sector_names_every_state() {
+    let names = SectorState::ALL.map(|state| {
+        let answer = SectorAnswer {
+            state,
+            ..SectorAnswer::default()
+        };
+        let (result, output) = answering(vec![answer.to_message().to_vec()]).run(&["sector"]);
+        result.expect("the unit answers");
+        output.lines().next().unwrap_or_default().to_owned()
+    });
+    let expected = [
+        "untold",
+        "prepared",
+        "waiting",
+        "low-battery",
+        "writing",
+        "refused",
+        "different",
+        "done",
+        "interrupted",
+    ];
+    assert_eq!(names, expected.map(|name| format!("state = {name}")));
 }

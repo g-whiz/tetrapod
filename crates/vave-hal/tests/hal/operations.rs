@@ -81,7 +81,6 @@ fn a_command_that_writes_a_status_register_is_a_misuse() {
             code,
             bytes: 2,
             address: None,
-            value: 0x6c,
             has_effect: false,
             status: USUAL_STATUS,
         };

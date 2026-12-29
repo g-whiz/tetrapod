@@ -1,16 +1,20 @@
 //! The scenarios in which a build writes one sector of the flash after a command of the host.
 
-use vave_hal::{Refusal, crc32, simulated::Variant};
+use vave_hal::{Refusal, simulated::Variant, store_range::TEST_SECTOR};
+use vave_project::crc32;
 use vave_recovery::{SECTOR_MESSAGE, SectorAnswer, SectorState, WRITE_SECTOR_MESSAGE};
 
 use crate::{
     flash_look::store,
-    recovery::{AFTER_MASKING, Images, NO_REASON, QUICK_TO_CLEAR, Scenario, answer},
+    recovery::{
+        AFTER_MASKING, Images, MASK_AND_STOP, NO_REASON, QUICK_TO_CLEAR, REC, Scenario, answer,
+        starts_again,
+    },
     store::pairs_of_numbers,
     unit::{Unit, WATCHDOG_RESET},
 };
 
-const SECTOR: u32 = 0xd_5000;
+const SECTOR: u32 = TEST_SECTOR.start;
 const PLACE: u32 = 3;
 const PAGE: u32 = 0x100;
 const OPERATIONS: u8 = 17;
@@ -81,10 +85,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
     (
         "write of one sector with a wrong address on the bus",
         |images| {
-            let mut unit = images.connected(QUICK_TO_CLEAR)?;
-            unit.set_battery(FULL_BATTERY);
-            unit.exchange()?;
-            unit.reach_main_loop()?;
+            let mut unit = ready(images, FULL_BATTERY)?;
             store(&mut unit)?.port.set_variant(Variant {
                 address_fault: Some(|address| address | 1 << 19),
                 ..Variant::new(1, 1)
@@ -103,7 +104,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         let variant = Variant::new(u64::MAX / 2, 1);
         store(&mut unit)?.port.set_variant(variant);
         unit.expect_driver_reset(5_000)?;
-        Ok(unit)
+        expect_interrupted(unit)
     }),
     ("wrong numbers in the routine for one sector", |images| {
         let mut unit = told(images, FULL_BATTERY)?;
@@ -128,21 +129,109 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         unit.expect_no_reset(SOON)?;
         unit.crash_without_window(1)?;
         unit.expect_watchdog_reset(0..=*AFTER_MASKING.end())?;
-        unit.connect()?;
+        expect_interrupted(unit)
+    }),
+    ("order to write before a start with REC held", |images| {
+        let mut unit = ready(images, FULL_BATTERY)?;
+        unit.send(&WRITE_SECTOR_MESSAGE);
+        unit.expect_watchdog_reset(AFTER_MASKING)?;
+        let now = unit.ms();
+        unit.press_rec_at(now);
+        unit.release_rec_at(now + 1_200);
+        unit.expect_download_mode(1_000..=1_100, Some(REC))?;
+        unit.expect_no_reset(200)?;
+        let mut unit = starts_again(unit, REC)?;
         unit.reach_main_loop()?;
-        expect_state(&mut unit, SectorState::Untold, 0)?;
+        expect_no_write(&mut unit)?;
+        Ok(unit)
+    }),
+    (
+        "start that is prepared and gets no order to write",
+        |images| {
+            let mut unit = told(images, FULL_BATTERY)?;
+            expect_state(&mut unit, SectorState::Prepared, 0)?;
+            expect_no_write(&mut unit)?;
+            unit.send_command(MASK_AND_STOP);
+            unit.expect_watchdog_reset(AFTER_MASKING)?;
+            unit.connect()?;
+            unit.reach_main_loop()?;
+            expect_state(&mut unit, SectorState::Untold, 0)?;
+            expect_no_write(&mut unit)?;
+            Ok(unit)
+        },
+    ),
+    ("write of one sector to a worn chip", |images| {
+        let mut unit = told(images, FULL_BATTERY)?;
+        store(&mut unit)?.port.set_variant(Variant {
+            is_worn: true,
+            ..Variant::new(48_000, 12_000)
+        });
+        begin(&mut unit)?;
+        let answer = end_of_write(&mut unit)?;
+        if (answer.state, answer.operations) == (SectorState::Different, OPERATIONS) {
+            Ok(unit)
+        } else {
+            Err(format!("the write to a worn chip ended with {answer:?}"))
+        }
+    }),
+    ("chip that changes after some pages", |images| {
+        let mut unit = told(images, FULL_BATTERY)?;
+        begin(&mut unit)?;
+        while store(&mut unit)?.port.operations() < 3 {
+            unit.expect_no_reset(SOON)?;
+        }
+        store(&mut unit)?.port.set_variant(Variant {
+            identifier: [0; 3],
+            ..Variant::new(1, 1)
+        });
+        unit.expect_no_reset(1_000)?;
+        expect_state_after(&mut unit, SectorState::Refused, Refusal::Chip as u8, 3)?;
         Ok(unit)
     }),
 ];
 
-/// Tells a build to write, and returns it after the reset.
+/// Expects that a start after an interrupted erase says so, and that the start does not write.
+fn expect_interrupted(mut unit: Unit) -> Result<Unit, String> {
+    unit.connect()?;
+    unit.reach_main_loop()?;
+    expect_state(&mut unit, SectorState::Interrupted, 0)?;
+    let before = store(&mut unit)?.port.operations();
+    unit.exchange()?;
+    unit.expect_no_reset(1_000)?;
+    let after = store(&mut unit)?.port.operations();
+    if before == after {
+        Ok(unit)
+    } else {
+        Err(format!("the start has begun {} operations", after - before))
+    }
+}
+
+/// Lets the build clear the count of starts, and expects no erase and no page after that.
+fn expect_no_write(unit: &mut Unit) -> Result<(), String> {
+    unit.exchange()?;
+    unit.expect_no_reset(1_000)?;
+    let count = unit.exchange()?.count;
+    if count != 0 {
+        return Err(format!("the count of starts is {count}"));
+    }
+    expect_no_operation(unit)?;
+    unit.expect_unchanged_flash()
+}
+
+/// Returns a build that is prepared to write after a reset.
 fn told(images: &Images<'_>, battery: u16) -> Result<Unit, String> {
+    let mut unit = ready(images, battery)?;
+    tell(&mut unit)?;
+    Ok(unit)
+}
+
+/// Returns a running build whose count of starts is 0.
+fn ready(images: &Images<'_>, battery: u16) -> Result<Unit, String> {
     let mut unit = images.connected(QUICK_TO_CLEAR)?;
     unit.set_battery(battery);
     unit.exchange()?;
     unit.reach_main_loop()?;
     unit.expect_record(0, NO_REASON)?;
-    tell(&mut unit)?;
     Ok(unit)
 }
 
@@ -153,37 +242,59 @@ fn tell(unit: &mut Unit) -> Result<(), String> {
     unit.reach_main_loop()
 }
 
-/// Lets the build clear the count of starts, after which it writes.
+/// Orders the write, and lets the build clear the count of starts, after which it writes.
 fn begin(unit: &mut Unit) -> Result<(), String> {
+    expect_state(unit, SectorState::Prepared, 0)?;
+    unit.send(&WRITE_SECTOR_MESSAGE);
     expect_state(unit, SectorState::Waiting, 0)?;
     store(unit)?.allow_writes();
     unit.expect_answer(answer(WATCHDOG_RESET, 1, NO_REASON))
 }
 
 fn ask(unit: &mut Unit) -> Result<SectorAnswer, String> {
-    unit.expect_silent_host_side()?;
-    unit.send(&SECTOR_MESSAGE);
-    unit.expect_no_reset(500)?;
-    let messages = unit.take_messages();
-    let [message] = messages.as_slice() else {
-        return Err(format!("expected one answer, found {messages:02x?}"));
-    };
-    let answer = message
-        .first_chunk()
-        .filter(|chunk| chunk.len() == message.len())
-        .and_then(|message| SectorAnswer::from_message(*message));
-    answer.ok_or_else(|| format!("{message:02x?} is no answer about the sector"))
+    let message = unit.ask(&SECTOR_MESSAGE, 500)?;
+    let answer = message.as_slice().try_into().ok();
+    answer
+        .and_then(SectorAnswer::from_message)
+        .ok_or_else(|| format!("{message:02x?} is no answer about the sector"))
 }
 
 fn expect_state(unit: &mut Unit, state: SectorState, refusal: u8) -> Result<(), String> {
+    expect_state_after(unit, state, refusal, 0)
+}
+
+fn expect_state_after(
+    unit: &mut Unit,
+    state: SectorState,
+    refusal: u8,
+    operations: u8,
+) -> Result<(), String> {
     let answer = ask(unit)?;
-    if (answer.state, answer.refusal, answer.operations) == (state, refusal, 0) {
+    if (answer.state, answer.refusal, answer.operations) == (state, refusal, operations) {
         Ok(())
     } else {
         Err(format!(
-            "expected {state:?} with {refusal}, found {answer:?}"
+            "expected {state:?} with {refusal} after {operations}, found {answer:?}"
         ))
     }
+}
+
+/// Returns the state in which the write ends.
+fn end_of_write(unit: &mut Unit) -> Result<SectorAnswer, String> {
+    let mut answer = ask(unit)?;
+    for _ in 0..2 * LONGEST_WRITE_S {
+        if answer.state != SectorState::Writing {
+            break;
+        }
+        answer = ask(unit)?;
+    }
+    Ok(answer)
+}
+
+/// Returns a byte that the build writes, calculated apart from it.
+fn written_byte(offset: usize) -> u8 {
+    let mixed = (offset * 7) ^ ((offset >> 8) * 0x35) ^ 0xa5;
+    mixed.to_le_bytes()[0]
 }
 
 fn expect_no_operation(unit: &mut Unit) -> Result<(), String> {
@@ -195,13 +306,7 @@ fn expect_no_operation(unit: &mut Unit) -> Result<(), String> {
 
 /// Waits for the end, and compares the commands with those of one erase and 16 pages.
 fn expect_done(unit: &mut Unit) -> Result<(), String> {
-    let mut answer = ask(unit)?;
-    for _ in 0..2 * LONGEST_WRITE_S {
-        if answer.state != SectorState::Writing {
-            break;
-        }
-        answer = ask(unit)?;
-    }
+    let answer = end_of_write(unit)?;
     let store = store(unit)?;
     let changes: Vec<_> = store
         .take_log()?
@@ -217,9 +322,10 @@ fn expect_done(unit: &mut Unit) -> Result<(), String> {
         return Err(format!("the commands are {changes:x?}, {answer:?}"));
     }
     let sector = store.test_sector();
-    let is_written = !sector.iter().all(|byte| *byte == sector[0]);
+    let mut bytes = sector.iter().enumerate();
+    let is_written = bytes.all(|(offset, byte)| *byte == written_byte(offset));
     let is_whole = (answer.state, answer.operations) == (SectorState::Done, OPERATIONS);
-    if is_whole && is_written && answer.crc == crc32(sector.iter()) {
+    if is_whole && is_written && answer.crc == crc32(sector) {
         Ok(())
     } else {
         Err(format!("the write ended with {answer:?}"))

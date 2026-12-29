@@ -17,7 +17,7 @@ use crate::{
     machine::NOMINAL_MHZ,
     prototype::{Heard, PLAY},
     recovery::AFTER_MASKING,
-    store_board::{EXCEPTION_VECTOR, RAM},
+    store_board::{EXCEPTION_VECTOR, RAM, StoreBoard},
 };
 
 /// The processor clock of the scenarios, at which the image renders its sound in time. The
@@ -653,14 +653,21 @@ impl Unit {
 
     /// Sends a keep-alive message and returns the one answer.
     pub(crate) fn exchange(&mut self) -> Result<Answer, String> {
+        read_answer(&self.ask(&KEEP_ALIVE, 20)?)
+    }
+
+    /// Sends a request, and returns the only message that comes within `ms` milliseconds.
+    pub(crate) fn ask(&mut self, request: &[u8], ms: u64) -> Result<Vec<u8>, String> {
         self.expect_silent_host_side()?;
-        self.send(&KEEP_ALIVE);
-        self.expect_no_reset(20)?;
-        let messages = self.take_messages();
-        let [message] = messages.as_slice() else {
-            return Err(format!("expected one answer, found {messages:02x?}"));
-        };
-        read_answer(message)
+        self.send(request);
+        self.expect_no_reset(ms)?;
+        let mut messages = self.take_messages();
+        match (messages.pop(), messages.as_slice()) {
+            (Some(message), []) => Ok(message),
+            (last, _) => Err(format!(
+                "expected one answer, found {messages:02x?} {last:02x?}"
+            )),
+        }
     }
 
     pub(crate) fn expect_answer(&mut self, expected: Answer) -> Result<(), String> {
@@ -889,26 +896,37 @@ impl Unit {
     /// Lets an exception come at the first instruction after the image has turned the flash
     /// window off and the chip has begun as many operations.
     pub(crate) fn crash_without_window(&mut self, operations: u32) -> Result<(), String> {
+        self.run_until_store(|store| {
+            store.is_window_off() && store.port.operations() >= operations
+        })?;
+        let entry = self.soc().read32(EXCEPTION_VECTOR);
+        self.board.cpu().pc = entry;
+        Ok(())
+    }
+
+    /// Runs one instruction after the other until the board of the store is in a state.
+    pub(crate) fn run_until_store(
+        &mut self,
+        is_there: impl Fn(&StoreBoard) -> bool,
+    ) -> Result<(), String> {
         /// More instructions than an image needs before it looks at the flash chip.
         const MOST_INSTRUCTIONS: u32 = 50_000_000;
         for _ in 0..MOST_INSTRUCTIONS {
-            self.board.run(1)?;
-            let store = self.board.bus().store.as_deref();
-            if store
-                .is_some_and(|store| store.is_window_off() && store.port.operations() >= operations)
-            {
-                let entry = self.soc().read32(EXCEPTION_VECTOR);
-                self.board.cpu().pc = entry;
-                return Ok(());
+            self.board.next_instruction()?;
+            if self.board.bus().store.as_deref().is_some_and(&is_there) {
+                return self.board.check_reserves();
             }
         }
-        Err("the flash window stays on".to_owned())
+        Err("the store does not get into the state".to_owned())
     }
 
     /// Runs until the image calls the routine that writes flash for the place and the number,
     /// and calls it with other numbers first, each of which has to give `expected`.
     ///
-    /// Returns what the routine does, as the image asks for it.
+    /// # Errors
+    ///
+    /// Returns a description if the image never calls the routine, if a call with other numbers
+    /// gives another result, or if the call with the right ones does not give 0.
     pub(crate) fn call_writer(
         &mut self,
         (place, number): (u32, u32),

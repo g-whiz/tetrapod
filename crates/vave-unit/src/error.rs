@@ -52,6 +52,10 @@ pub enum Error {
     Undecided(String),
     /// The unit runs a test build from before the steps of the second processor.
     NoSteps,
+    /// The unit runs a test build that does not write a sector of the flash.
+    NoSector,
+    /// The count of starts is not 0, so the unit ignores the command.
+    CountsStarts,
     /// The step passed, but not every report of its times has arrived.
     TimesIncomplete,
     /// The boot record holds this reason already, and starts without the key REC could
@@ -75,7 +79,7 @@ impl Error {
             Self::NoAnswer => 5,
             Self::DamagedAnswer => 6,
             Self::Disappeared(_) | Self::Restarted => 7,
-            Self::OtherFirmware(_) | Self::NoTestBuild | Self::NoSteps => 8,
+            Self::OtherFirmware(_) | Self::NoTestBuild | Self::NoSteps | Self::NoSector => 8,
             Self::Busy => 9,
             Self::InDownloadMode => 10,
             Self::NotProven(_) => 11,
@@ -85,6 +89,7 @@ impl Error {
             Self::StepFailed(_) => 15,
             Self::Undecided(_) => 16,
             Self::TimesIncomplete => 17,
+            Self::CountsStarts => 18,
         }
     }
 }
@@ -108,6 +113,10 @@ impl Display for Error {
             Self::NoTestBuild => formatter.write_str("the unit runs no test build"),
             Self::NoSteps => formatter.write_str(
                 "this test build has no steps for the second processor, so flash a newer one",
+            ),
+            Self::NoSector => formatter.write_str("this test build writes no sector of the flash"),
+            Self::CountsStarts => formatter.write_str(
+                "the count of starts is not 0 yet, which takes 30 s and a keep-alive message",
             ),
             Self::TimesIncomplete => formatter
                 .write_str("the step passed, but its times are incomplete, so carry it out again"),
@@ -139,6 +148,8 @@ impl Display for Error {
             | Self::OtherFirmware(_)
             | Self::NoTestBuild
             | Self::NoSteps
+            | Self::NoSector
+            | Self::CountsStarts
             | Self::TimesIncomplete
             | Self::Busy
             | Self::NotProven(_)
@@ -166,6 +177,8 @@ impl error::Error for Error {
             | Self::OtherFirmware(_)
             | Self::NoTestBuild
             | Self::NoSteps
+            | Self::NoSector
+            | Self::CountsStarts
             | Self::TimesIncomplete
             | Self::Busy
             | Self::NotProven(_)

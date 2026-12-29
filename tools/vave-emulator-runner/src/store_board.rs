@@ -5,12 +5,17 @@ extern crate alloc;
 use alloc::collections::{BTreeMap, BTreeSet};
 use core::ops::Range;
 
-use crate::{cpu1::CPU1_CONTROL, machine::FLASH_WINDOW, unit::TIMER4_CONTROL};
+use crate::{
+    board::APPLICATION_START,
+    cpu1::CPU1_CONTROL,
+    machine::{ENTRY_OFFSET, FLASH_WINDOW},
+    unit::TIMER4_CONTROL,
+};
 use fm1_core::{Bus as _, Cpu};
 use fm1_soc::Soc;
 use vave_hal::{
     Facts,
-    simulated::{CHIP_BYTES, Command, FlashPort, find_misuse},
+    simulated::{CHIP_BYTES, Command, FlashPort, Variant, find_misuse},
     store_range::{STORE, TEST_SECTOR, window_address},
 };
 
@@ -32,6 +37,7 @@ const SHOWN: Range<u32> = window_address(STORE.start)..window_address(STORE.end)
 /// The part of the window with the application.
 const APPLICATION: Range<u32> = FLASH_WINDOW..SHOWN.start;
 const LINE: u32 = 32;
+pub(crate) const CYCLES_PER_MS: u64 = 240_000;
 pub(crate) const TIMER4_COUNT: u32 = TIMER4_CONTROL + 4;
 /// How many cycles pass at each read of the timer while the image waits for nothing, 40 us.
 const HOPELESS_CYCLES: u64 = 9_600;
@@ -43,6 +49,10 @@ pub(crate) const KEY: u8 = 0x5a;
 /// Makes the cache forget the line whose address is in the register of the lowest bits.
 const FLUSHINV: u16 = 0x0230;
 
+/// A chip that erases in 200 us and programs in 50 us, which is short, so that the check does
+/// not take long. The driver reads the end from the status.
+pub(crate) const VARIANT: Variant = Variant::new(CYCLES_PER_MS / 5, CYCLES_PER_MS / 20);
+
 /// A word of the board that reads wrong for a while.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct WrongControl {
@@ -53,7 +63,7 @@ pub(crate) struct WrongControl {
 }
 
 /// The commands that let the chip change something.
-const CHANGING_COMMANDS: [u8; 7] = [0x01, 0x02, 0x06, 0x11, 0x20, 0x31, 0x50];
+pub(crate) const CHANGING_COMMANDS: [u8; 7] = [0x01, 0x02, 0x06, 0x11, 0x20, 0x31, 0x50];
 
 /// What an image may do with the flash chip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,6 +136,38 @@ pub(crate) struct StoreBoard {
 
 fn index(address: u32) -> usize {
     usize::try_from(address).unwrap_or(usize::MAX)
+}
+
+pub(crate) fn store_places() -> Range<usize> {
+    let [start, end] = [STORE.start, STORE.end].map(|end| usize::try_from(end).unwrap_or(0));
+    start..end
+}
+
+fn pattern(address: usize) -> u8 {
+    let [low, middle, high, ..] = address.to_le_bytes();
+    low ^ middle.rotate_left(3) ^ high.wrapping_mul(0x35)
+}
+
+/// Returns a chip with the application and an empty store. All else holds a pattern.
+pub(crate) fn chip(image: &[u8], size: u32) -> Vec<u8> {
+    let mut memory: Vec<u8> = (0..CHIP_BYTES).map(pattern).collect();
+    let mut header = [0xff; ENTRY_OFFSET as usize];
+    let words = [FLASH_WINDOW + u32::from(ENTRY_OFFSET), size, 0x83].map(u32::to_le_bytes);
+    header[4..16].copy_from_slice(words.as_flattened());
+    header[16..30].copy_from_slice(b"app_area_head\0");
+    let application = &mut memory[APPLICATION_START..];
+    application[..header.len()].copy_from_slice(&header);
+    application[header.len()..][..image.len()].copy_from_slice(image);
+    let used = header.len() + image.len();
+    for byte in &mut application[..used] {
+        *byte ^= KEY;
+    }
+    memory[store_places()].fill(0xff);
+    memory
+}
+
+pub(crate) fn size_of_image(image: &[u8]) -> u32 {
+    u32::try_from(image.len()).unwrap_or(u32::MAX) + u32::from(ENTRY_OFFSET)
 }
 
 impl StoreBoard {
@@ -225,6 +267,12 @@ impl StoreBoard {
     pub(crate) const fn set_control(&mut self, control: u32) {
         self.control = control;
         self.facts.control = control;
+    }
+
+    /// Changes a byte of the chip by itself, and not as a write of the image.
+    pub(crate) fn change_byte(&mut self, address: u32, byte: u8) {
+        self.memory[index(address)] = byte;
+        self.first[index(address)] = byte;
     }
 
     /// Returns whether the image has turned the window off.

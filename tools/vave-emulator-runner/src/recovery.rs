@@ -37,7 +37,7 @@ pub(crate) const NO_REASON: u32 = 0;
 pub(crate) const MESSAGE: u32 = 1;
 pub(crate) const FAILED_STARTS: u32 = 2;
 pub(crate) const KEEP_ALIVE: u32 = 3;
-const REC: u32 = 4;
+pub(crate) const REC: u32 = 4;
 const LOST_RECORD: u32 = 5;
 const NO_WATCHDOG: u32 = 6;
 /// The time by which the image has tried to start the second processor and has held it.

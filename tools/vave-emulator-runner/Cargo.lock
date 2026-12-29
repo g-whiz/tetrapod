@@ -38,6 +38,7 @@ dependencies = [
  "vave-hal",
  "vave-kernels",
  "vave-panel",
+ "vave-project",
  "vave-ram-timing",
  "vave-recovery",
  "vave-store-check",

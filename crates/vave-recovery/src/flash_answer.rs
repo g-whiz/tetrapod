@@ -104,11 +104,6 @@ impl FlashAnswer {
     /// bytes.
     #[must_use]
     pub fn from_message(message: [u8; Self::BYTES]) -> Option<Self> {
-        let (_, body) = message.split_at(HEAD_BYTES);
-        let mut words = [0; WORDS];
-        for (word, bytes) in zip(&mut words, body.as_chunks::<WORD_BYTES>().0) {
-            *word = join(*bytes);
-        }
         let [
             counts,
             identifier,
@@ -117,7 +112,7 @@ impl FlashAnswer {
             sometimes,
             pages_crc,
             longest_ticks,
-        ] = words;
+        ] = words_of(message);
         let [refusal, looks, differences, blank_places] = counts.to_le_bytes();
         let [first, second, third, _] = identifier.to_le_bytes();
         let [status, second_status, address_matches, _] = status.to_le_bytes();
@@ -144,10 +139,12 @@ impl FlashAnswer {
 )]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SectorState {
-    /// This start was not told to write.
+    /// This start is not prepared for a write.
     #[default]
     Untold,
-    /// It waits until the count of starts is 0.
+    /// It is prepared, and writes after one more command.
+    Prepared,
+    /// It has the command, and waits until the count of starts is 0.
     Waiting,
     /// The battery count is too low or missing, so nothing was written.
     LowBattery,
@@ -159,18 +156,23 @@ pub enum SectorState {
     Different,
     /// The sector reads as it was written.
     Done,
+    /// A reset has ended the write of the start before. The number of operations is that of
+    /// the ones that had ended.
+    Interrupted,
 }
 
 impl SectorState {
     /// Every state, by its number.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Untold,
+        Self::Prepared,
         Self::Waiting,
         Self::LowBattery,
         Self::Writing,
         Self::Refused,
         Self::Different,
         Self::Done,
+        Self::Interrupted,
     ];
 }
 
@@ -246,14 +248,26 @@ impl SectorAnswer {
     }
 }
 
-/// The words in RAM that tell the next start to write the sector. They keep their contents
-/// over a reset, and any other words tell it nothing.
+/// What a start leaves in RAM for the next one about the write of the sector. The words keep
+/// their contents over a reset.
+///
+/// No mark orders a write. A start that the mark has prepared writes only after a command that
+/// arrives in this same start, because the mark can also outlive a start that ends early, for
+/// example in download mode.
 #[expect(
-    clippy::exhaustive_structs,
-    reason = "it only names the constants, and nobody creates one"
+    clippy::exhaustive_enums,
+    reason = "the firmware handles every mark, and a new one is a new layout"
 )]
-#[derive(Clone, Copy, Debug)]
-pub struct SectorMark;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SectorMark {
+    /// The next start holds the second processor, and is prepared for a write.
+    Prepare,
+    /// A write has begun.
+    Begun {
+        /// The erase and the pages that have ended.
+        operations: u8,
+    },
+}
 
 impl SectorMark {
     /// The number of words.
@@ -262,9 +276,38 @@ impl SectorMark {
     /// The address of the words, above the memory that the linker assigns.
     pub const ADDRESS: usize = 0x01c7_f180;
 
-    /// The words that tell the next start to write.
-    pub const TOLD: [u32; Self::WORDS] =
-        [u32::from_le_bytes(*b"VBSW"), !u32::from_le_bytes(*b"VBSW")];
+    /// Returns the words of the mark.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_recovery::SectorMark;
+    ///
+    /// let mark = SectorMark::Begun { operations: 3 };
+    /// assert_eq!(SectorMark::from_words(mark.to_words()), Some(mark));
+    /// assert_eq!(SectorMark::from_words([0; 2]), None);
+    /// ```
+    #[must_use]
+    pub const fn to_words(self) -> [u32; Self::WORDS] {
+        let (kind, operations) = match self {
+            Self::Prepare => (1, 0),
+            Self::Begun { operations } => (2, operations),
+        };
+        let word = u32::from_le_bytes([b'V', b'S', kind, operations]);
+        [word, !word]
+    }
+
+    /// Reads a mark, and returns nothing for any words that are not one.
+    #[must_use]
+    pub fn from_words(words: [u32; Self::WORDS]) -> Option<Self> {
+        let [_, _, kind, operations] = words[0].to_le_bytes();
+        let mark = match kind {
+            1 => Self::Prepare,
+            2 => Self::Begun { operations },
+            _ => return None,
+        };
+        (mark.to_words() == words).then_some(mark)
+    }
 }
 
 fn message_of(command: u8, words: [u32; WORDS]) -> [u8; STATUS_BYTES] {

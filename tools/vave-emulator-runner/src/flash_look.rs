@@ -1,11 +1,11 @@
 //! The scenarios in which a build looks at the flash chip at its start.
 
-use vave_hal::{Facts, Refusal, simulated::Variant};
+use vave_hal::{Facts, Refusal, simulated::Variant, store_range::STORE};
 use vave_recovery::{FLASH_MESSAGE, FlashAnswer};
 
 use crate::{
     recovery::{
-        AFTER_MASKING, MESSAGE, NO_REASON, PATIENT, Scenario, answer, enters_download_mode,
+        AFTER_MASKING, Images, MESSAGE, NO_REASON, PATIENT, Scenario, answer, enters_download_mode,
         starts_normally,
     },
     store_board::{FLASH_CONTROL, StoreBoard},
@@ -16,7 +16,16 @@ use crate::{
 const LOOKS: u8 = 16;
 /// The first pages of the five places, all erased.
 const ERASED_PAGES_CRC: u32 = 0x94af_80bc;
+/// What a broken bus makes of an address.
+type Fault = fn(u32) -> u32;
+
 const FACTS: Facts = Facts::fm1(0);
+/// A bit of the control word that the driver lets change.
+const UNSTABLE_CONTROL: u32 = 1 << 16;
+/// The commands that read the identifier, the status, and the five places.
+const COMMANDS_FOR_THE_STORE: usize = 8;
+/// Those and the four that read the application.
+const COMMANDS_PER_LOOK: usize = COMMANDS_FOR_THE_STORE + 4;
 
 /// A fault of the chip, and the reason with which the build then stops its looks.
 type Case = (Refusal, fn(&mut StoreBoard));
@@ -104,7 +113,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         last.ok_or_else(|| "no case".to_owned())
     }),
     ("wrong address on the flash bus at the look", |images| {
-        let faults: [(Refusal, fn(u32) -> u32); 6] = [
+        let faults: [(Refusal, Fault); 6] = [
             (Refusal::Window, |address| address.swap_bytes() >> 8),
             (Refusal::Window, |address| address << 1),
             (Refusal::Window, |address| address & 0x00_ffff),
@@ -133,19 +142,65 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
     }),
     ("flash bus that fails at the look", |images| {
         let mut last = None;
-        for bytes in [0, 3, 40, 700, 1_400, 2_300] {
+        for (bytes, looks) in [
+            (0, 0),
+            (3, 0),
+            (40, 0),
+            (700, 0),
+            (1_400, 0),
+            (2_300, 0),
+            (3_000, 1),
+        ] {
             let mut unit = images.test(PATIENT);
             store(&mut unit)?.port.fail_after(Some(bytes));
             let mut unit = starts_normally(unit)?;
             unit.reach_main_loop()?;
             let found = ask(&mut unit)?;
-            if (found.refusal, found.looks) != (Refusal::Bus as u8, 0) {
+            if (found.refusal, found.looks) != (Refusal::Bus as u8, looks) {
                 return Err(format!("expected a refusal of the bus, found {found:?}"));
             }
             unit.expect_unchanged_flash()?;
             last = Some(unit);
         }
         last.ok_or_else(|| "no case".to_owned())
+    }),
+    ("flash chip that changes after the first look", |images| {
+        let mut unit = start_second_look(images)?;
+        let board = store(&mut unit)?;
+        board.change_byte(STORE.start, 0x7f);
+        board.set_control(FACTS.control | UNSTABLE_CONTROL);
+        let mut unit = starts_normally(unit)?;
+        unit.reach_main_loop()?;
+        let found = ask(&mut unit)?;
+        let expected = FlashAnswer {
+            looks: LOOKS,
+            differences: LOOKS - 2,
+            controls: [FACTS.control, FACTS.control | UNSTABLE_CONTROL],
+            blank_places: 0b1_1111,
+            identifier: FACTS.identifier,
+            status: FACTS.status,
+            pages_crc: ERASED_PAGES_CRC,
+            longest_ticks: found.longest_ticks,
+            address_matches: 0b1111,
+            ..FlashAnswer::default()
+        };
+        expect(found, expected)?;
+
+        let other = [0x85, 0x60, 0x14];
+        let mut unit = start_second_look(images)?;
+        store(&mut unit)?.port.set_variant(Variant {
+            identifier: other,
+            ..Variant::new(1, 1)
+        });
+        let mut unit = starts_normally(unit)?;
+        unit.reach_main_loop()?;
+        let found = ask(&mut unit)?;
+        let (refusal, looks) = (Refusal::Chip as u8, 2);
+        if (found.refusal, found.looks, found.identifier) == (refusal, looks, other) {
+            Ok(unit)
+        } else {
+            Err(format!("the chip that has changed gives {found:?}"))
+        }
     }),
     ("exception while the flash window is off", |images| {
         let mut unit = images.test(PATIENT);
@@ -169,18 +224,20 @@ pub(crate) fn store(unit: &mut Unit) -> Result<&mut StoreBoard, String> {
 }
 
 fn ask(unit: &mut Unit) -> Result<FlashAnswer, String> {
-    unit.expect_silent_host_side()?;
-    unit.send(&FLASH_MESSAGE);
-    unit.expect_no_reset(20)?;
-    let messages = unit.take_messages();
-    let [message] = messages.as_slice() else {
-        return Err(format!("expected one answer, found {messages:02x?}"));
-    };
-    let answer = message
-        .first_chunk()
-        .filter(|chunk| chunk.len() == message.len())
-        .and_then(|message| FlashAnswer::from_message(*message));
-    answer.ok_or_else(|| format!("{message:02x?} is no answer about the flash chip"))
+    let message = unit.ask(&FLASH_MESSAGE, 20)?;
+    let answer = message.as_slice().try_into().ok();
+    answer
+        .and_then(FlashAnswer::from_message)
+        .ok_or_else(|| format!("{message:02x?} is no answer about the flash chip"))
+}
+
+/// Runs a start up to the comparison of the addresses in its second look.
+fn start_second_look(images: &Images<'_>) -> Result<Unit, String> {
+    let mut unit = images.test(PATIENT);
+    unit.run_until_store(|store| {
+        store.is_window_off() && store.log.len() >= COMMANDS_PER_LOOK + COMMANDS_FOR_THE_STORE
+    })?;
+    Ok(unit)
 }
 
 fn expect(answer: FlashAnswer, expected: FlashAnswer) -> Result<(), String> {

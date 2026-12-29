@@ -201,7 +201,7 @@ Outside a save, a wild jump therefore finds no code that sends `06`. The checks 
 
 ### 4.8. Exceptions
 
-The entry of exceptions in `vector.rs` lies in flash today. While the controller is off, an exception would jump into the window and run whatever the bus returns. The entry therefore moves to RAM for good, so vector 1 always points there. It stays as it is: it masks interrupts and waits for the watchdog, without a stack. CPU1 needs an entry in RAM for its own exceptions too, because it waits in its loop while the window is gone.
+While the controller is off, an exception would jump into the window and run whatever the bus returns. In the images with the feature `store-read`, the entry of exceptions in `vector.rs` therefore lies in RAM for good, so vector 1 always points there. In all other images it lies in flash. It stays as it is: it masks interrupts and waits for the watchdog, without a stack. CPU1 needs an entry in RAM for its own exceptions too, because it waits in its loop while the window is gone.
 
 If the exception happens during an erase, the chip finishes the erase while the entry waits. At least 7.5 s remain until the watchdog resets the cores, because the last feed is at most 0.5 s old (calculated).
 
@@ -218,8 +218,8 @@ A wrong address must never reach the boot area, the firmware, or the unit data. 
 | `store.ld` in `crates/vave-hal/` gives each RAM routine a section and an address of its own. The name does not begin with `.data`, because the pattern for the initial values would then take the routine in. | A routine that is in RAM all the time |
 | The linker refuses an image whose last byte, with the initial values of the data, lies at or above `0xC8000`. `store.ld` states this. | Firmware or samples that reach into the store |
 | The gate refuses a package that ends above `0xC8000` | A flash that overwrites projects |
-| `check-flash-code` refuses the routines of this driver and that of `fm1`. With `--store-read` it asks for the reading routine, exactly once, and still refuses the writing one. With `--store`, for the image `vave-store-check`, it asks for both, exactly once each. | A second way to the flash |
-| With `--store-read`, the reading routine is also the only function that may hold the address of a register of the flash controller or of SPI0 | A build that reaches the flash beside the routine |
+| `check-flash-code` refuses the routines of this driver, also the one that reads, and that of `fm1`. With `--store-read` it asks for the reading routine, exactly once, and still refuses the writing one. With `--store`, for the image `vave-store-check`, it asks for both, exactly once each. | A second way to the flash |
+| With `--store-read`, the reading routine is also the only function that may hold the address of a register of the flash controller or of SPI0. The one exception is `read_flash_setting` of the test build, which reads two registers of the controller for the test of CPU1. | A build that reaches the flash beside the routine |
 | `check-flash-code --store` reads both linked routines and refuses a call, a jump to other code, or an instruction outside RAM. `store.ld` lets the linker refuse any use of code, constants, or initial values of the rest of the image. | Code that the compiler moved to flash |
 | A build that only reads the flash leaves the writing commands out by conditional compilation. The log of commands in the emulator shows that it sends none (Section 6.2). | A step 1 that could write |
 | With the feature `flash-sector` and without `flash-store`, the constants of the writing routine cover only `0xD5000..0xD6000` | A step 2 that writes outside its sector |
@@ -333,18 +333,21 @@ The build of step 2 also refuses without a reading. It takes the last count and 
 
 The runner rejects every write of the other images to `0x40200`, because it is on its list of clock and power registers. In this image it allows the writes of code in RAM, and only those.
 
-`just check-device-recovery` runs `vave-firmware-store-read` through all recovery scenarios, with the chip, SPI0, the controller, and the window of the store from this section. It adds five scenarios: a look that finds everything right, seven faults of the chip and the controller at the look, six faults of the address on the bus, a bus that fails after 0 to 2,300 bytes, and an exception while the window is off. The runner also fails if code in flash runs while a part of the application is not descrambled. After each fault, the build goes on, answers the host, and does not reset. In every scenario, the runner also fails if the build sends a command that can change the chip, or uses the driver after its looks.
+`just check-device-store-read` runs `vave-firmware-store-read` through all recovery scenarios, with the chip, SPI0, the controller, and the window of the store from this section. It adds six scenarios: a look that finds everything right, seven faults of the chip and the controller at the look, six faults of the address on the bus, a bus that fails after 0 to 3,000 bytes, a chip that changes after the first look, and an exception while the window is off. The runner also fails if code in flash runs while a part of the application is not descrambled. After each fault, the build goes on, answers the host, and does not reset. In every scenario, the runner also fails if the build sends a command that can change the chip, or uses the driver after its looks.
 
-`just check-device-store-read` and `just check-device-store-sector` run every check of a test build on the two images, with these scenarios among them. For `vave-firmware-store-sector`, the runner allows changing commands only after the host has asked for the write and until the next reset, and only in `0xD5000..0xD6000`. After each scenario, the rest of the chip has to be unchanged. The scenarios are these:
+`just check-device-store-read` and `just check-device-store-sector` run the checks of a test build on the two images, with these scenarios among them. The scenarios run on the application from the package of each image. The times of the songs and of both cores are left out, because those checks run on the normal test build. For `vave-firmware-store-sector`, the runner allows changing commands only after the host has asked for the write and until the next reset, and only in `0xD5000..0xD6000`. After each scenario, the rest of the chip has to be unchanged. The scenarios are these:
 
 - Two writes, each with one erase and 16 pages in order, and a sector that holds the pattern afterwards.
 - A chip whose erase takes 400 ms. The build goes on and does not take the pause for a lost interrupt.
 - A start that was not told to write, and a command that comes before the count of starts is 0. Neither writes.
+- A start that is prepared and gets no second command, also after its count of starts is 0. It does not write, and the start after it is not prepared.
+- REC held in the start after the first command, so that this start ends in download mode. The start after it does not write.
 - A battery count of 564, a chip with another identifier, and a wrong address on the bus. The build refuses and sends no erase.
 - The linked routine, called with about 4,000 wrong pairs of a place and a number for the erase and as many for a page. It refuses each one before any command that writes. A test on the host tries every sector and page of the store.
-- A chip that stays busy, and an exception while the chip erases. The unit resets, and the next start does not write.
+- A chip that keeps its old bytes, which ends as different, and a chip with another identifier after three operations, which ends as refused.
+- A chip that stays busy, and an exception while the chip erases. The unit resets. The next start says that the write was interrupted, and it does not write.
 
-The checks of `just check-device-store` are these. Check 7, the battery count in check 6, and the read mode in check 5 as a mode of the chip and not only of the controller are missing. The first two need the glue and the hooks of the recovery core (Section 7.1).
+The checks of `just check-device-store` are these. Check 7, the battery count in check 6, and the read mode in check 5 as a mode of the chip and not only of the controller are missing. The first two need the part of the firmware that saves projects, which does not exist.
 
 1. **Commands.** The runner keeps a log of every byte that goes to the flash chip. It fails on a command that Section 5.3 does not name, on an address of an erase or program outside the store, and on an erase or program without the steps of Section 4.3. For a build that only reads, the log of every scenario has to be free of `06`, `20`, and `02`. No image may send `01`, `11`, `31`, or `50`.
 2. **Wrong addresses.** The runner calls the linked RAM routine directly, with every number from 0 to 255 and with single bits as the place, each with some numbers of a sector and a page, and the other way round. It expects no `06` for a value outside the ranges. The host tests all combinations of the calculation.
@@ -385,13 +388,19 @@ The images of steps 1 and 2 exist, and neither has run on the unit. Every step f
 
 **Step 2.** The build looks at the chip as in step 1. It writes only when the host asks for it:
 
-1. `just unit write-sector` sends the message. The build obeys it only while the count of failed starts is 0. It leaves two words in RAM that a reset keeps, and lets the watchdog reset the chip.
-2. The next start finds the words, clears them, and holds CPU1. An interrupted write is therefore not repeated.
-3. The host sends a keep-alive message, and after 30 s the count of failed starts is 0. Before that, the build does not write, so that a fault in the write counts as a first failed start.
+1. `just unit write-sector` sends the message for the first time. The build obeys it only while the count of failed starts is 0. It leaves two words in RAM that a reset keeps, and lets the watchdog reset the chip.
+2. The next start clears the words directly after the recovery core has started, and holds CPU1. It is now prepared, but has no order to write. `just unit sector` prints `prepared`.
+3. `just unit write-sector` sends the message again, which orders the write. The host also sends a keep-alive message, and after 30 s the count of failed starts is 0. Before that, the build does not write, so that a fault in the write counts as a first failed start.
 4. The build needs a battery count of at least 565. It then erases the sector and programs its 16 pages with a pattern, one operation at a time and at least 350 ms apart, so that the recovery core can feed the watchdog in between.
 5. It compares the sector with the pattern through the window. `just unit sector` prints how far it has come, the times, and the CRC.
 
-The build writes the sector once for each command. It does not repeat the erase 20 times, as U7 of Section 7.2 proposes.
+The words in RAM never order a write, because they can outlive the start that they were meant for. M-Bootloader reads REC before the firmware runs, so a start can end in download mode without the build noticing it. An order exists only in the variables of the start that got the second message, and it ends with that start. The words count only in a start whose count of failed starts is 1.
+
+During the write, the words hold how many operations have ended. If the unit resets before the end, the next start prints `interrupted` with this number, and does not repeat the write. The build switches the lights off and masks interrupts for each operation, because a column of the panel would otherwise keep its full current for up to 400 ms.
+
+`vave-unit` asks for the state before it sends the message. It refuses with exit status 8 if the build does not know the sector, and with 18 if the count of failed starts is not 0 and the start is not prepared.
+
+The build writes the sector once for each pair of commands. It does not repeat the erase 20 times, as U7 of Section 7.2 proposes.
 
 **The address test.** A look at the store proves nothing about the address on the bus if the store is blank. After each look at the start, the routine therefore also reads 256 bytes at each of four addresses of the application, and compares them with what the window shows there: `0x04000`, `0x6A5C3`, `0x95A3C`, and the last 256 bytes of the application. The coordinating agent allowed these reads on 2026-12-29, because the owner had allowed a build that only reads.
 
@@ -458,7 +467,7 @@ U16 matters because the store begins at `0xC8000`, inside the block of 64 KiB at
 | Message | Meaning | Builds |
 | --- | --- | --- |
 | `F0 7D 56 42 09 F7` | Asks for what the looks at the start have found. The answer starts with `F0 7D 56 42 0A`. | `vave-firmware-store-read` and `vave-firmware-store-sector` |
-| `F0 7D 56 42 0B F7` | Tells the build to write its sector after a restart. It gives no answer. | `vave-firmware-store-sector` |
+| `F0 7D 56 42 0B F7` | The first one prepares the next start and restarts the unit, and one in a prepared start orders the write (Section 7.1). It gives no answer. | `vave-firmware-store-sector` |
 | `F0 7D 56 42 0C F7` | Asks how far the write has come. The answer starts with `F0 7D 56 42 0D`. | `vave-firmware-store-sector` |
 
 Both answers have 44 bytes. In the first one, after the command come the version 1 and seven numbers of 32 bits, each in 5 bytes of 7 bits with the higher ones first: the refusal, the looks, the looks that differ, and the blank places, one byte each, then the identifier, both status registers with the four bits of the address test, the bits of `0x40200` that were 1 in every look and those that were 1 in some look, the CRC-32 of the first pages of all places, and the ticks of the longest look. `vave-recovery` holds the type `FlashAnswer`, and `vave-unit flash-chip` prints it. The second one has the same form. Its numbers are the state, the code of a refusal, and the count of finished operations, one byte each, then the ticks of the erase, those of the longest page, and the CRC-32 of the sector, followed by three zeros. Its type is `SectorAnswer`. No message carries an address, a length, or data.

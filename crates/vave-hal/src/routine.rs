@@ -422,7 +422,7 @@ fn with_chip<R: Registers>(
         }
         result => result,
     };
-    if let Err(trouble @ (Trouble::Bus | Trouble::Stuck | Trouble::Unusable)) = result {
+    if let Err(trouble @ (Trouble::Bus | Trouble::Stuck)) = result {
         chip.give_up(trouble);
         return Err(trouble);
     }
@@ -653,8 +653,7 @@ impl<R: Registers> Chip<'_, R> {
     /// Resets the cores with the window still off, because the chip may be at work.
     #[inline(always)]
     fn give_up(&mut self, trouble: Trouble) {
-        let has_reset = matches!(trouble, Trouble::Unusable)
-            || matches!(trouble, Trouble::Stuck) && self.reset_chip().is_ok();
+        let has_reset = matches!(trouble, Trouble::Stuck) && self.reset_chip().is_ok();
         if !has_reset {
             self.select(false);
             self.pause(ERASE_WAIT, LAST_LOOKS);

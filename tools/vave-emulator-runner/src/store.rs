@@ -1,4 +1,4 @@
-use core::{error::Error, fmt, ops::Range};
+use core::{error::Error, fmt};
 
 use fm1_core::Bus as _;
 use vave_hal::{
@@ -12,20 +12,17 @@ use vave_store_check::{
 };
 
 use crate::{
-    board::{APPLICATION_START, Board, Call, Stop},
+    board::{Board, Call, Stop},
     bus::DOWNLOAD_MODE,
     cpu1::CPU1_CONTROL,
-    machine::{ENTRY_OFFSET, FLASH_WINDOW, describe_log},
+    machine::{FLASH_WINDOW, describe_log},
     store_board::{
-        CACHE, EXCEPTION_VECTOR, FLASH_BASE, FLASH_CONTROL, KEY, StoreBoard, Use, WrongControl,
+        CACHE, CHANGING_COMMANDS, EXCEPTION_VECTOR, FLASH_BASE, FLASH_CONTROL, StoreBoard, Use,
+        VARIANT, WrongControl, chip, size_of_image, store_places,
     },
 };
 
 const MHZ: u32 = 240;
-const CYCLES_PER_MS: u64 = 240_000;
-/// A chip that erases in 200 us and programs in 50 us, which is short, so that the check does
-/// not take long. The driver reads the end from the status.
-pub(crate) const VARIANT: Variant = Variant::new(CYCLES_PER_MS / 5, CYCLES_PER_MS / 20);
 const INSTRUCTIONS_PER_STEP: u32 = 2_000;
 /// More instructions than any request takes.
 const MOST_INSTRUCTIONS: u32 = 60_000_000;
@@ -78,34 +75,6 @@ const fn loaded(letter: u8, is_large: bool) -> End {
 
 fn ensure(is_right: bool, reason: impl FnOnce() -> String) -> Result<(), String> {
     if is_right { Ok(()) } else { Err(reason()) }
-}
-
-fn pattern(address: usize) -> u8 {
-    let [low, middle, high, ..] = address.to_le_bytes();
-    low ^ middle.rotate_left(3) ^ high.wrapping_mul(0x35)
-}
-
-fn store_places() -> Range<usize> {
-    let [start, end] = [STORE.start, STORE.end].map(|end| usize::try_from(end).unwrap_or(0));
-    start..end
-}
-
-/// Returns a chip with the application and an empty store. All else holds a pattern.
-pub(crate) fn chip(image: &[u8], size: u32) -> Vec<u8> {
-    let mut memory: Vec<u8> = (0..CHIP_BYTES).map(pattern).collect();
-    let mut header = [0xff; ENTRY_OFFSET as usize];
-    let words = [FLASH_WINDOW + u32::from(ENTRY_OFFSET), size, 0x83].map(u32::to_le_bytes);
-    header[4..16].copy_from_slice(words.as_flattened());
-    header[16..30].copy_from_slice(b"app_area_head\0");
-    let application = &mut memory[APPLICATION_START..];
-    application[..header.len()].copy_from_slice(&header);
-    application[header.len()..][..image.len()].copy_from_slice(image);
-    let used = header.len() + image.len();
-    for byte in &mut application[..used] {
-        *byte ^= KEY;
-    }
-    memory[store_places()].fill(0xff);
-    memory
 }
 
 fn index(number: u32) -> usize {
@@ -287,23 +256,19 @@ impl Saver {
     }
 }
 
-pub(crate) fn size_of_image(image: &[u8]) -> u32 {
-    u32::try_from(image.len()).unwrap_or(u32::MAX) + u32::from(ENTRY_OFFSET)
-}
-
 fn has_code(log: &[Command], codes: &[u8]) -> bool {
     log.iter().any(|command| codes.contains(&command.code))
 }
 
-const CHANGES: [u8; 7] = [0x01, 0x02, 0x06, 0x11, 0x20, 0x31, 0x50];
 const WRITES: [u8; 2] = [0x02, 0x20];
 
 fn saves(image: &[u8]) -> Checked {
     let mut unit = Saver::new(image)?;
     let log = unit.check(DONE)?;
-    ensure(!log.is_empty() && !has_code(&log, &CHANGES), || {
-        "the start does more than read".to_owned()
-    })?;
+    ensure(
+        !log.is_empty() && !has_code(&log, &CHANGING_COMMANDS),
+        || "the start does more than read".to_owned(),
+    )?;
     for slot in 0..4 {
         unit.expect(save(slot, b'A' + slot, slot % 2 == 1), DONE)?;
     }
@@ -410,7 +375,7 @@ fn check_refused_start((mut unit, end): (Saver, End), refusal: Refusal) -> Check
     let mut log = unit.store()?.take_log()?;
     log.extend(unit.expect(save(0, b'A', false), expected)?);
     log.extend(unit.expect(Request::Delete(0), expected)?);
-    ensure(!has_code(&log, &CHANGES), || {
+    ensure(!has_code(&log, &CHANGING_COMMANDS), || {
         format!("a write after the refusal {refusal}")
     })
 }
@@ -541,7 +506,7 @@ fn wrong_numbers(image: &[u8]) -> Checked {
             })?;
         }
         let log = unit.store()?.take_log()?;
-        ensure(!has_code(&log, &CHANGES), || {
+        ensure(!has_code(&log, &CHANGING_COMMANDS), || {
             "a write with a wrong number".to_owned()
         })?;
         for (offset, word) in [(4, words[1]), (8, words[2])] {
@@ -711,7 +676,7 @@ fn wrong_answers(image: &[u8]) -> Checked {
             ..VARIANT
         });
         let log = unit.expect(save(0, b'A', false), refused(Refusal::Chip))?;
-        ensure(!has_code(&log, &CHANGES), || {
+        ensure(!has_code(&log, &CHANGING_COMMANDS), || {
             format!("a write to a chip that answers {answer:#04x}")
         })?;
     }
@@ -743,7 +708,7 @@ fn late_second_core(image: &[u8]) -> Checked {
         ensure(store.held_looks == Some(0), || "no look at it".to_owned())?;
         let writes = store.port.operations() - begun;
         ensure(
-            looks > 2 || !has_code(&log, &CHANGES) && writes == 0,
+            looks > 2 || !has_code(&log, &CHANGING_COMMANDS) && writes == 0,
             || format!("{writes} writes beside the second processor"),
         )?;
         store.held_looks = None;

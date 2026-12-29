@@ -49,6 +49,7 @@ pub use catalogue::{Catalogue, CatalogueError, Instrument, ModuleLists};
 pub use counts::{
     BODY_BYTES, PAGE_BYTES, PLACE_BYTES, PLACES, PROJECTS, SECTOR_BYTES, SHARED_PLACES,
 };
+pub use crc::crc32;
 pub use error::{DamagedCopy, DeleteError, LoadError, LoadFault, SaveError};
 pub use flash::{FlashError, ProjectFlash};
 pub use header::FORMAT_VERSION;

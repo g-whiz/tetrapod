@@ -73,6 +73,8 @@ pub struct Variant {
     pub program_time: Option<u64>,
     /// Erases and programs take their time and change nothing.
     pub is_worn: bool,
+    /// The chip takes no permission to write.
+    pub ignores_permission: bool,
     /// From this erase or program on, counted from 1, every byte that is read is this one.
     pub stuck_answer: Option<(u32, u8)>,
     /// What the bus makes of each address.
@@ -88,6 +90,7 @@ impl Variant {
             erase_time: Some(erase_time),
             program_time: Some(program_time),
             is_worn: false,
+            ignores_permission: false,
             stuck_answer: None,
             address_fault: None,
         }
@@ -122,8 +125,6 @@ pub struct Command {
     pub bytes: usize,
     /// The address, if the command has one and it was complete.
     pub address: Option<u32>,
-    /// The first byte after the code.
-    pub value: u8,
     /// Whether the chip has begun an erase or a program.
     pub has_effect: bool,
     /// The status registers before the command.
@@ -200,7 +201,6 @@ pub struct FlashPort {
     code: u8,
     bytes: usize,
     address: u32,
-    value: u8,
     page: [u8; PAGE],
     status: [u8; 2],
     stored_status: [u8; 2],
@@ -225,7 +225,6 @@ impl FlashPort {
             code: 0,
             bytes: 0,
             address: 0,
-            value: 0,
             page: [0xff; PAGE],
             status: stored_status,
             stored_status,
@@ -340,7 +339,7 @@ impl FlashPort {
         self.settle(now, memory);
         let was_selected = core::mem::replace(&mut self.is_selected, is_selected);
         if is_selected && !was_selected {
-            (self.code, self.bytes, self.address, self.value) = (0, 0, 0, 0);
+            (self.code, self.bytes, self.address) = (0, 0, 0);
             if self.operation.is_none() {
                 self.page = [0xff; PAGE];
             }
@@ -356,7 +355,6 @@ impl FlashPort {
             code: self.code,
             bytes: self.bytes,
             address: has_address.then_some(self.address),
-            value: self.value,
             has_effect,
             status,
         })
@@ -407,7 +405,9 @@ impl FlashPort {
         let start = usize::try_from(self.address).unwrap_or(usize::MAX) % CHIP_BYTES;
         let lasts = |time: Option<u64>| time.map(|time| now + time);
         match self.code {
-            0x06 if self.bytes == 1 => self.status[0] |= MAY_WRITE,
+            0x06 if self.bytes == 1 && !self.variant.ignores_permission => {
+                self.status[0] |= MAY_WRITE
+            }
             0x04 if self.bytes == 1 => self.status[0] &= !MAY_WRITE,
             0x20 if self.bytes == 4 && may_write && !self.protects(self.address) => {
                 self.operation = Some(Operation::Erase(start & !(SECTOR - 1)));
@@ -447,13 +447,9 @@ impl FlashPort {
         }
         let index = self.bytes;
         self.bytes += 1;
-        match index {
-            0 => {
-                self.code = sent;
-                return 0xff;
-            }
-            1 => self.value = sent,
-            _ => {}
+        if index == 0 {
+            self.code = sent;
+            return 0xff;
         }
         match self.code {
             0x05 => self.first_status(now),

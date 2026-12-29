@@ -3,7 +3,7 @@
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use vave_hal::{Device, Facts, Reports, StoreFlash};
+use vave_hal::{Device, Facts, Found, Reports, StoreFlash};
 use vave_recovery::FlashAnswer;
 #[cfg(feature = "store-sector")]
 use {fm1::time::cycles, vave_hal::Reporter};
@@ -39,16 +39,23 @@ pub(crate) unsafe fn look(exception_entry: u32) -> StoreFlash<Device> {
     let mut flash = StoreFlash::new(device, Facts::fm1(exception_entry), &REPORTS);
     let first = flash.found();
     let mut answer = FlashAnswer {
-        blank_places: first.blank_places,
-        identifier: first.identifier,
-        status: first.status,
         controls: [first.control; 2],
-        pages_crc: first.pages_crc,
         address_matches: u8::MAX,
         ..FlashAnswer::default()
     };
+    describe(&mut answer, &first);
     loop {
         let found = flash.found();
+        let [always, sometimes] = answer.controls;
+        answer.controls = [always & found.control, sometimes | found.control];
+        answer.longest_ticks = answer.longest_ticks.max(found.ticks);
+        flash.prove_addresses();
+        answer.address_matches &= flash.found().address_matches;
+        if let Some(refusal) = flash.fault() {
+            answer.refusal = refusal as u8;
+            describe(&mut answer, &found);
+            break;
+        }
         let is_same = (
             found.identifier,
             found.status,
@@ -61,15 +68,6 @@ pub(crate) unsafe fn look(exception_entry: u32) -> StoreFlash<Device> {
             first.blank_places,
         );
         answer.differences += u8::from(!is_same);
-        let [always, sometimes] = answer.controls;
-        answer.controls = [always & found.control, sometimes | found.control];
-        answer.longest_ticks = answer.longest_ticks.max(found.ticks);
-        flash.prove_addresses();
-        answer.address_matches &= flash.found().address_matches;
-        if let Some(refusal) = flash.fault() {
-            answer.refusal = refusal as u8;
-            break;
-        }
         answer.looks += 1;
         if answer.looks == LOOKS {
             break;
@@ -82,6 +80,14 @@ pub(crate) unsafe fn look(exception_entry: u32) -> StoreFlash<Device> {
         place.store(u32::from_le_bytes(*word), Ordering::Relaxed);
     }
     flash
+}
+
+/// Tells the host what one look has read.
+fn describe(answer: &mut FlashAnswer, found: &Found) {
+    answer.identifier = found.identifier;
+    answer.status = found.status;
+    answer.pages_crc = found.pages_crc;
+    answer.blank_places = found.blank_places;
 }
 
 /// Returns the message with what [`look`] has found.

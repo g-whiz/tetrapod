@@ -117,11 +117,12 @@ fn check_save((refusal, change): Case) {
     );
     assert_eq!(unit.last_refusal(), Some(refusal));
     assert_eq!(unit.flash().fault(), None);
+    let log = unit.take_log();
+    let is_sent = |code: u8| log.iter().rposition(|command| command.code == code);
+    assert_eq!((is_sent(0x02), is_sent(0x20)), (None, None));
     assert!(
-        !unit
-            .take_log()
-            .iter()
-            .any(|command| matches!(command.code, 0x02 | 0x20))
+        is_sent(0x06) <= is_sent(0x04),
+        "{refusal} leaves a permission"
     );
     let device = unit.device();
     assert!(!device.has_writer && !device.has_reset && device.has_window());
@@ -140,7 +141,7 @@ fn check_save((refusal, change): Case) {
 
 #[test]
 fn a_refused_save_leaves_the_place_in_use() {
-    let cases: [Case; 16] = [
+    let cases: [Case; 17] = [
         (Refusal::SecondProcessor, |device| {
             device.settings.cpu1_control = 0;
         }),
@@ -171,6 +172,12 @@ fn a_refused_save_leaves_the_place_in_use() {
         }),
         (Refusal::Status, |device| {
             device.port.set_status([0x00, 0x00]);
+        }),
+        (Refusal::Status, |device| {
+            device.port.set_variant(simulated::Variant {
+                ignores_permission: true,
+                ..VARIANT
+            });
         }),
         (Refusal::Chip, |device| {
             device.port.set_variant(simulated::Variant {

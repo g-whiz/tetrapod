@@ -267,7 +267,9 @@ The firmware has a third record of 8 words at `0x01C7F0C0..0x01C7F0E0`, which it
 
 The core itself writes a record of 8 words at `0x01C7F0E0..0x01C7F100`, with the marker `VBSC` and a check word. It holds the control register of CPU1 at `0x01EEE004` and the counter of the mailbox at `0x01C7F700`, both read twice with 1 ms between, and the control and count of TIMER4 from before the core started it. The core takes these values before its own hold at a start, so they show what the reset before that start did to CPU1 (Section 8 says how to read the register).
 
-The test of CPU1 has two more records. The mark of 3 words at `0x01C7F110..0x01C7F11C` tells the next start which step to carry out, and that start removes it before it acts. The result of 11 words at `0x01C7F120..0x01C7F14C` holds the step, its outcome, 8 values, and a check word. Of all these records, the core reads only the boot record.
+The test of CPU1 has two more records. The mark of 3 words at `0x01C7F110..0x01C7F11C` tells the next start which step to carry out, and that start removes it before it acts. The result of 11 words at `0x01C7F120..0x01C7F14C` holds the step, its outcome, 8 values, and a check word.
+
+The build `vave-firmware-store-sector` keeps a mark of 2 words at `0x01C7F180..0x01C7F188`, the second one the complement of the first (Section 7.1 of `docs/design/flash-storage.md`). Of all these records, the core reads only the boot record.
 
 A test build answers the requests `05` and `07` with the commands `06` and `08`. Each answer is as long as the status message. Together they hold the record of the core, the result of the last step, whether the marker of the mailbox is there, and whether a hold has failed.
 
@@ -363,9 +365,9 @@ A second check compares the block in the test build with the one in the release 
 
 ### 11.3. Flash Code
 
-The firmware saves nothing yet, so no image that can be flashed links code that erases or programs flash. The features `flash-storage` and `firmware-update` of `fm1` stay off. `scripts/check-flash-code` fails if the linked file contains the symbol `fm1_storage_ram_transfer` or a non-empty section `.fm1_storage_ram`, which hold the flash routine of `fm1` [BSP-RAM], or the symbol `vave_store_write` or a non-empty section `.vave_write`, which hold that of `vave-hal`. It also fails on a direct constant that reaches the registers of the flash. Other code could compute the address, so the proof lies in the check of the unsafe code, and Section 5.1 of `docs/design/flash-gate.md` says what each check covers. The self-test runs on files that contain these things.
+The firmware saves nothing yet. Of the images that can be flashed, only `vave-firmware-store-sector` links code that erases or programs flash. The features `flash-storage` and `firmware-update` of `fm1` stay off. `scripts/check-flash-code` fails if the linked file contains the symbol `fm1_storage_ram_transfer` or a non-empty section `.fm1_storage_ram`, which hold the flash routine of `fm1` [BSP-RAM], or the symbol `vave_store_write` or a non-empty section `.vave_write`, which hold that of `vave-hal`. It also fails on a direct constant that reaches the registers of the flash. Other code could compute the address, so the proof lies in the check of the unsafe code, and Section 5.1 of `docs/design/flash-gate.md` says what each check covers. The self-test runs on files that contain these things.
 
-The flash routine of `fm1` checks no address and is an exported symbol [BSP-RAM], so the project has its own driver (`docs/design/flash-storage.md`). Only the image `vave-store-check` links the routine that writes, and it runs in the emulator only. The test build `vave-firmware-store-read` links the routine that reads, and `vave-firmware-store-sector` also the one that writes, limited to one sector.
+The flash routine of `fm1` checks no address and is an exported symbol [BSP-RAM], so the project has its own driver (`docs/design/flash-storage.md`). The image `vave-store-check` links the whole driver, and it runs in the emulator only. The test build `vave-firmware-store-read` links the routine that reads, and `vave-firmware-store-sector` also the one that writes, limited to one sector.
 
 ### 11.4. What the Emulator Cannot Show
 
@@ -433,7 +435,7 @@ The remaining risk is a hang before `main`, or a fault in the core itself. M-Boo
 
 ## 15. Operational Considerations
 
-The two recovery crates have no Cargo features. The glue has one, `recovery-test` of `vave-firmware`, which is off by default (Section 10). `vave-recovery` builds for the host and for `pi32v2-none`. `vave-recovery-core` runs only on `pi32v2-none`, and the build links it before the firmware that embeds it.
+The two recovery crates have no Cargo features. The glue has `recovery-test` of `vave-firmware`, which is off by default (Section 10), and `store-read` and `store-sector` for the two builds of Section 11.3. `vave-recovery` builds for the host and for `pi32v2-none`. `vave-recovery-core` runs only on `pi32v2-none`, and the build links it before the firmware that embeds it.
 
 | Failure | Recovery |
 | --- | --- |

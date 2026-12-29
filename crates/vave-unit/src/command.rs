@@ -67,9 +67,11 @@ Talks to the FM-1 that is connected to this computer over USB MIDI.
   flash-chip     ask a build that has looked at the flash chip at its start what
                  it has found, and print the answer. The refusal is 0 when
                  every look has passed, or the number of a refusal of vave-hal
-  write-sector   tell a build that may write one sector of the flash to do so.
-                 The unit restarts first, and it writes once the count of starts
-                 is 0, which takes 30 s and a keep-alive message
+  write-sector   print the state of a build that may write one sector of the flash,
+                 and send it the command. The first one restarts the unit, which
+                 is then prepared, and the count of starts has to be 0. The second
+                 one orders the write, which begins once the count is 0 again.
+                 That takes 30 s and a keep-alive message
   sector         ask such a build how far it has come, and print the answer
   download-mode  send the message that asks for download mode
   records FILE   decode the 332 bytes of RAM from 0x01C7F000 in FILE
@@ -87,7 +89,7 @@ Exit status:
   7   the unit disappeared during the command, or started again during keep-alive
   8   the unit runs other firmware than vave-breaker, or for test, prove, and
       step, no test build that says so in its status, or for step, one that
-      has no steps
+      has no steps, or for write-sector, one that writes no sector
   9   another program uses the unit
   10  the unit is in download mode, for wait, prove, and step
   11  prove did not see what the unit must do. Except for 13, every other
@@ -101,6 +103,7 @@ Exit status:
       request, or the computer failed after the command. The message says what
       to do
   17  step 8 passed, but not all of its times arrived, so it can be repeated
+  18  the count of starts is not 0 yet, so the unit would ignore write-sector
 ";
 
 /// How a command that worked ended.
@@ -177,8 +180,8 @@ pub fn run<C: Computer>(
             print(output, answer)?;
         }
         ("write-sector", []) => {
-            Connection::open_test_build(computer)?.send(WRITE_SECTOR_MESSAGE)?;
-            print(output, "sent = write-sector\n")?;
+            let state = write_sector(computer)?;
+            print(output, format_args!("{state}sent = write-sector\n"))?;
         }
         ("sector", []) => {
             let answer: Sector = Connection::open(computer, Firmware::Own)?.ask()?;
@@ -213,6 +216,23 @@ fn test<C: Computer>(
         output,
         format_args!("sent = {}\n", test_command_name(command)),
     )
+}
+
+/// Sends the command to write the sector, and returns what the unit has told before it.
+///
+/// A build that cannot write ignores the command, and so does one whose count of starts is
+/// not 0, unless it is prepared already. The unit has no answer that would show that.
+fn write_sector<C: Computer>(computer: &C) -> Result<Sector, Error> {
+    let mut connection = Connection::open_test_build(computer)?;
+    let state: Sector = connection.ask().map_err(|error| match error {
+        Error::NoAnswer => Error::NoSector,
+        error => error,
+    })?;
+    if !state.is_prepared() && connection.ask::<KeepAlive>()?.boot_count != 0 {
+        return Err(Error::CountsStarts);
+    }
+    connection.send(WRITE_SECTOR_MESSAGE)?;
+    Ok(state)
 }
 
 fn time<C: Computer>(computer: &C) -> Result<u64, Error> {

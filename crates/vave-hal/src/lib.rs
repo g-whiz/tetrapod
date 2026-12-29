@@ -56,7 +56,7 @@ pub mod store_range;
 pub use absent::Device;
 #[cfg(all(target_os = "none", feature = "flash-read"))]
 pub use device::Device;
-pub use flash::{Found, HEADER_WORDS, Hardware, StoreFlash, crc32};
+pub use flash::{Found, HEADER_WORDS, Hardware, StoreFlash};
 pub use refusal::Refusal;
 pub use registers::{RamWord, Register, Registers};
 pub use reports::{Reporter, Reports};

@@ -51,8 +51,8 @@
 //!   the second processor runs. The message for the host tells what it has found. The entry
 //!   of exceptions then lies in RAM. The image holds no routine that writes flash, unless
 //!   the next feature is on. Off by default.
-//! - `store-sector`: Turns on `store-read`, and lets a message of the host write a pattern to
-//!   the flash `0xD5000..0xD6000` and to no other place. Off by default.
+//! - `store-sector`: Turns on `store-read`, and writes a pattern to the flash
+//!   `0xD5000..0xD6000` and to no other place, after two messages of the host. Off by default.
 
 #![cfg_attr(target_os = "none", no_std, no_main, feature(asm_experimental_arch))]
 
@@ -137,6 +137,8 @@ fn main() {
 fn run() -> ! {
     // SAFETY: The start-up code calls the program once, with interrupts masked.
     let core = unsafe { recovery::Core::start() };
+    #[cfg(feature = "store-sector")]
+    let sector_mark = flash_sector::take_mark();
     // SAFETY: Interrupts are still masked, and the core has started the watchdog
     // and TIMER4. No peripheral that needs a clock is in use yet.
     let clock = unsafe { clock::set_up() };
@@ -151,9 +153,9 @@ fn run() -> ! {
     #[cfg(feature = "recovery-test")]
     let is_told = second_core::is_told();
     #[cfg(feature = "store-sector")]
-    let writes_sector = flash_sector::take_mark() && !is_told;
+    let sector_mark = sector_mark.filter(|_| !is_told);
     #[cfg(feature = "store-sector")]
-    let is_told = is_told || writes_sector;
+    let is_told = is_told || sector_mark == Some(vave_recovery::SectorMark::Prepare);
     #[cfg(feature = "recovery-test")]
     let second_core = second_core::run_step_if_told();
     // A step leaves CPU1 held or uses it, and the ROM starts it only once. While the flash is
@@ -207,7 +209,7 @@ fn run() -> ! {
                 device.take_second_core(second_core, has_supplies);
                 #[cfg(feature = "store-sector")]
                 {
-                    device.sector = Some(flash_sector::SectorWriter::new(flash, writes_sector));
+                    device.sector = Some(flash_sector::SectorWriter::new(flash, sector_mark));
                 }
             }
             device.run()
@@ -387,9 +389,10 @@ impl Device {
                     #[cfg(feature = "store-read")]
                     Status::take_flash(message);
                     #[cfg(feature = "store-sector")]
-                    if message == vave_recovery::WRITE_SECTOR_MESSAGE {
-                        flash_sector::begin();
-                    } else if let Some(sector) = &self.sector {
+                    if let Some(sector) = &mut self.sector {
+                        if message == vave_recovery::WRITE_SECTOR_MESSAGE {
+                            sector.obey();
+                        }
                         Status::take_sector(message, sector);
                     }
                     if message == STATUS_MESSAGE

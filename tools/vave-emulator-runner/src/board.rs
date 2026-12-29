@@ -18,8 +18,7 @@ use crate::{
     cpu1::{Cpu1, Program},
     machine::{ENTRY_OFFSET, FLASH_WINDOW},
     special,
-    store::{VARIANT, chip, size_of_image},
-    store_board::{KEY, StoreBoard, Use},
+    store_board::{KEY, StoreBoard, Use, VARIANT, chip, size_of_image},
     unit::TIMER4_COUNT,
 };
 
@@ -370,7 +369,7 @@ impl Board {
     }
 
     /// Finds a write to a reserve that no check of the stack pointer has seen.
-    fn check_reserves(&mut self) -> Result<(), String> {
+    pub(crate) fn check_reserves(&mut self) -> Result<(), String> {
         if !self.found.are_replaced(&self.cpu)? {
             return Ok(());
         }
@@ -443,12 +442,14 @@ impl Board {
         while self.cpu.pc != call.back {
             self.next_instruction()?;
         }
+        self.check_reserves()?;
         Ok(self.cpu.regs[0])
     }
 
-    /// Runs one instruction while the runner watches a store.
+    /// Runs one instruction while the runner watches a store. It checks only the stack pointer,
+    /// so the caller checks the reserves of the stacks at the end.
     pub(crate) fn next_instruction(&mut self) -> Result<(), String> {
-        match self.run(1)? {
+        match self.advance(1)? {
             Stop::Budget => Ok(()),
             stop => Err(format!("the routine ends with {stop:?}")),
         }

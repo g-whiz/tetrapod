@@ -217,6 +217,12 @@ impl Display for FlashChip {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Sector(SectorAnswer);
 
+impl Sector {
+    pub(crate) fn is_prepared(self) -> bool {
+        self.0.state == SectorState::Prepared
+    }
+}
+
 impl Answer for Sector {
     const REQUEST: [u8; MESSAGE_BYTES] = SECTOR_MESSAGE;
 
@@ -232,12 +238,14 @@ impl Display for Sector {
         let answer = self.0;
         let state = match answer.state {
             SectorState::Untold => "untold",
+            SectorState::Prepared => "prepared",
             SectorState::Waiting => "waiting",
             SectorState::LowBattery => "low-battery",
             SectorState::Writing => "writing",
             SectorState::Refused => "refused",
             SectorState::Different => "different",
             SectorState::Done => "done",
+            SectorState::Interrupted => "interrupted",
         };
         writeln!(formatter, "state = {state}")?;
         writeln!(formatter, "refusal = {}", answer.refusal)?;

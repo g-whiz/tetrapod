@@ -1,7 +1,7 @@
 use core::sync::atomic::AtomicU32;
 
 use vave_project::{
-    FlashError, FlashPlace, PAGE_BYTES, PLACE_BYTES, PageIndex, ProjectFlash, SectorIndex,
+    FlashError, FlashPlace, PAGE_BYTES, PLACE_BYTES, PageIndex, ProjectFlash, SectorIndex, crc32,
 };
 
 use crate::{
@@ -92,16 +92,6 @@ pub struct Found {
     /// has given what the window shows, and nothing that also stands at another of them. Only
     /// [`StoreFlash::prove_addresses`] sets it.
     pub address_matches: u8,
-}
-
-/// Returns the CRC-32 of ISO-HDLC, which many programs calculate.
-#[must_use]
-pub fn crc32<'a>(bytes: impl Iterator<Item = &'a u8>) -> u32 {
-    !bytes.fold(u32::MAX, |crc, byte| {
-        (0..8).fold(crc ^ u32::from(*byte), |crc, _| {
-            crc >> 1 ^ if crc & 1 == 0 { 0 } else { 0xedb8_8320 }
-        })
-    })
 }
 
 /// The flash with the projects, as [`Store`](vave_project::Store) uses it.
@@ -286,7 +276,7 @@ impl<H: Hardware> StoreFlash<H> {
             identifier: look.identifier,
             status: look.status,
             control: look.control,
-            pages_crc: crc32(look.pages.as_flattened().iter()),
+            pages_crc: crc32(look.pages.as_flattened()),
             blank_places: look
                 .pages
                 .iter()
