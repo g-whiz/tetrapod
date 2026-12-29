@@ -1,6 +1,7 @@
-//! The copy of the busiest functions of the sound engine into RAM, which `ram-code.txt`
-//! lists. The recovery core and the watchdog run before it, and the service interrupt
-//! during it, so a copy that fails or never ends leads to a reset.
+//! The copy of the busiest functions into RAM, which `ram-code.txt` lists for the test build
+//! and `ram-code-release.txt` for every other one. The recovery core and the watchdog run
+//! before it, and the service interrupt during it, so a copy that fails or never ends leads
+//! to a reset.
 
 use vave_recovery::CodeWindows;
 
@@ -24,14 +25,14 @@ pub(crate) struct Loaded(());
 /// `check-ram-code` finds the function by its name.
 #[inline(never)]
 #[cfg_attr(
-    not(all(target_os = "none", feature = "recovery-test")),
+    not(target_os = "none"),
     expect(
         clippy::unnecessary_wraps,
-        reason = "only the test build for the device can be refused"
+        reason = "only a build for the device can be refused"
     )
 )]
 pub(crate) fn load() -> Result<Loaded, CodeWindows> {
-    #[cfg(all(target_os = "none", feature = "recovery-test"))]
+    #[cfg(target_os = "none")]
     {
         let found = windows();
         crate::retained::CODE_WINDOWS.write(found.to_words());
@@ -64,9 +65,10 @@ mod section {
         reason = "the copy of the section, the registers of the windows, and the barrier have no safe interface"
     )]
 
-    use core::ptr::with_exposed_provenance;
-    #[cfg(feature = "recovery-test")]
-    use core::{arch::asm, ptr::with_exposed_provenance_mut};
+    use core::{
+        arch::asm,
+        ptr::{with_exposed_provenance, with_exposed_provenance_mut},
+    };
 
     use vave_recovery::CodeWindows;
 
@@ -74,7 +76,6 @@ mod section {
     pub(crate) const WINDOWS: [[usize; 2]; 2] =
         [[0x01ee_e384, 0x01ee_e380], [0x01ee_e38c, 0x01ee_e388]];
 
-    #[cfg(feature = "recovery-test")]
     unsafe extern "C" {
         /// The section in RAM, and its place in the flash.
         safe static __ram_code_start: [u32; 0];
@@ -90,29 +91,17 @@ mod section {
         let read = |address| unsafe { with_exposed_provenance::<u32>(address).read_volatile() };
         CodeWindows {
             windows: WINDOWS.map(|window| window.map(read)),
-            code: code(),
+            code: [
+                (&raw const __ram_code_start).expose_provenance() as u32,
+                (&raw const __ram_code_end).expose_provenance() as u32,
+            ],
         }
-    }
-
-    #[cfg(feature = "recovery-test")]
-    fn code() -> [u32; 2] {
-        [
-            (&raw const __ram_code_start).expose_provenance() as u32,
-            (&raw const __ram_code_end).expose_provenance() as u32,
-        ]
-    }
-
-    /// Stands for the section that only a test build has, by an empty range at the start of RAM.
-    #[cfg(not(feature = "recovery-test"))]
-    const fn code() -> [u32; 2] {
-        [0x01c0_0000; 2]
     }
 
     /// Returns whether the section holds the same words as the flash.
     ///
     /// A reset leaves the contents of RAM, so without the comparison an old copy could hide
     /// that this one has failed.
-    #[cfg(feature = "recovery-test")]
     pub(super) fn copy() -> bool {
         let start = (&raw const __ram_code_start).expose_provenance();
         let end = (&raw const __ram_code_end).expose_provenance();

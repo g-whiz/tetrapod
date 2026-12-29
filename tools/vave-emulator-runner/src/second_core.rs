@@ -42,6 +42,8 @@ const NO_MESSAGE: u8 = 20;
 
 /// A word of the RAM that the first step fills.
 const PATTERN_WORD: u32 = 0x01c7_f640;
+/// The songs take longer than this at the clock of the emulator.
+const DURING_THE_SONGS: u64 = 1_000;
 /// The longest time for all songs at the clock of the emulator.
 const SONG_SECONDS: u32 = 60;
 /// The watchdog has its last feed at the start, some time before the step stops.
@@ -221,7 +223,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
     }),
     ("songs on both processors", |images| {
         let mut unit = measuring(images, None)?;
-        unit.expect_no_reset(5_000)?;
+        unit.expect_no_reset(DURING_THE_SONGS)?;
         let mut report = unit.step_report()?;
         expect(report, Step::BothCores, RUNS)?;
         for _ in 0..SONG_SECONDS {
@@ -239,7 +241,9 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         "download message while the second processor computes songs",
         |images| {
             let mut unit = measuring(images, None)?;
-            unit.expect_no_reset(5_000)?;
+            unit.expect_no_reset(DURING_THE_SONGS)?;
+            let report = unit.step_report()?;
+            expect(report, Step::BothCores, RUNS)?;
             unit.send_download();
             unit.expect_download_mode(AT_ONCE, Some(MESSAGE))?;
             starts_again(unit, MESSAGE)

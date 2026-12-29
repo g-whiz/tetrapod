@@ -439,7 +439,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         let mut unit = images.test(PATIENT);
         unit.bus().adc_is_stuck = true;
         unit.connect()?;
-        unit.expect_no_reset(1_000)?;
+        unit.reach_main_loop()?;
         expect_values(&mut unit, NO_BATTERY, SUPPLY_READ)?;
         for (is_stuck, battery) in [(false, BATTERY), (true, NO_BATTERY), (false, BATTERY)] {
             unit.bus().adc_is_stuck = is_stuck;

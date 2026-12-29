@@ -144,15 +144,12 @@ impl Player {
     #[cfg(feature = "recovery-test")]
     pub(crate) const ABSENT: Self = Self(None);
 
-    /// Starts CPU1. Stops the image if CPU1 fails and cannot be held.
+    /// Starts CPU1, or stands for its absence if it does not answer. The image goes on even if
+    /// such a CPU1 cannot be held, because nothing has been lent to it.
     ///
     /// Interrupts are masked, the watchdog runs, and the clock has its final speed.
     pub(crate) fn start() -> Self {
-        match Worker::start() {
-            Ok(worker) => Self(Some(worker)),
-            Err(StepOutcome::HoldLost) => halt_masked(),
-            Err(_) => Self(None),
-        }
+        Self(Worker::start().ok())
     }
 }
 

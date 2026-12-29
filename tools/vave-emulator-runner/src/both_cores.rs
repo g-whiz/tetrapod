@@ -5,8 +5,8 @@ use core::ops::RangeInclusive;
 use crate::{
     instrument::LOUD,
     prototype::SCENE_KEY,
-    recovery::{NO_REASON, PATIENT, Scenario, ends_in_download_mode, starts_again},
-    unit::Unit,
+    recovery::{NO_REASON, PATIENT, Scenario, answer, ends_in_download_mode},
+    unit::{Unit, WATCHDOG_RESET},
 };
 
 /// The value of the load report that tells that the second processor does not render.
@@ -59,7 +59,9 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
             unit.expect_watchdog_reset(AFTER_THE_STOP)?;
             unit.bus().lost_holds = 0;
             unit.bus().cpu1_rules.stops_after = None;
-            let mut unit = starts_again(unit, NO_REASON)?;
+            unit.connect()?;
+            unit.expect_answer(answer(WATCHDOG_RESET, 2, NO_REASON))?;
+            unit.reach_main_loop()?;
             unit.expect_no_reset(500)?;
             expect_faults(&mut unit, 0)?;
             Ok(unit)

@@ -236,7 +236,9 @@ compare_core() {
 check_image() {
     run_check "${scripts}/check-flash-code" "${built}/${image}.elf" || refuse "the image holds flash code"
     run_check "${scripts}/check-clock-code" "${built}/${image}.elf" || refuse "the clock check failed"
-    # Only the test build runs code from RAM, and it takes part in every check of a package.
+    # No hash covers the lists, and both builds take part in every check of a package.
+    run_check "${scripts}/check-ram-code" "${work}/source/crates/vave-firmware/ram-code-release.txt" "${built}/vave-firmware.elf" \
+        || refuse "the check of the code in RAM failed"
     run_check "${scripts}/check-ram-code" "${work}/source/crates/vave-firmware/ram-code.txt" "${built}/vave-firmware-test.elf" \
         || refuse "the check of the code in RAM failed"
     emulate silence "${built}/vave-firmware-test.bin"

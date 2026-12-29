@@ -88,7 +88,7 @@ The other device recipes run Cargo offline. There are two exceptions to working 
 | Level of outside crates, `vave-firmware`, `vave-kernels`, `vave-project`, `vave-ram-timing`, `vave-recovery`, `vave-recovery-core`, `vave-seq`, and `vave-ui` | `opt-level = "s"` | Flash is limited |
 | Level of every other crate, also of one that does not exist yet | `opt-level = 3` | A new crate then needs no entry in the profile, which the dependency hash covers. The sound engine does not fit into the time of a block at `"s"` (Section 5.5 of `docs/design/benchmark.md`) |
 | Level of `vave-canvas` | `opt-level = 3`, as above | At `"s"`, the slowest step of the overview in the first scene needed 12.4% of a block instead of 7.9% (Section 3.2 of `docs/design/interface-code.md`) |
-| Level of `vave-app`, `vave-demo`, and `vave-panel` in the test build | `opt-level = "s"` | Only so does this build fit into a package. It takes 16 KiB less, and no measurement times this code. The interface is therefore slower in the test build than in the release build. The sound engine has the same level in both. |
+| Level of `vave-app`, `vave-demo`, and `vave-panel` in `vave-firmware`, `vave-firmware-test`, and `vave-firmware-emulator` | `opt-level = "s"` | Only so does the test build fit into a package. It takes 16 KiB less. In the release build, smaller functions also take less RAM. |
 | Warnings | Denied, including those of the linker | A linker message can hide a broken image |
 | Settings from outside | Environment variables that start with `CARGO` or `RUST`, and Cargo configuration files outside `.toolchain/cargo/`, have no effect. A configuration file in that directory stops the build. | They would change an image, and the repository would not show it |
 | `core` | Built from source for the target `pi32v2-none` of fm1-rust | The verifier then also checks `core` |
@@ -120,24 +120,29 @@ The image tool `fm1-cli` of fm1-rust was rejected for raw images, because its co
 
 ### 3.5. Code in RAM
 
-The instruction cache is smaller than the code of the sound engine (Section 5.6 of `docs/design/benchmark.md`), so the test build copies the functions that cause the most misses into RAM at the start. `crates/vave-firmware/ram-code.txt` lists them. The release build plays the same engine and still runs it from the flash. It needs such a copy before it can be played on the unit, because both cores share the code cache.
+The instruction cache is smaller than the code of the sound engine (Section 5.6 of `docs/design/benchmark.md`), so the firmware copies the functions that cause the most misses into RAM at the start. Each build has a list of them in `crates/vave-firmware/`:
 
-- The dependency hash does not cover the list (OD-198 in Section 3 of `docs/design/architecture.md`), so a new list needs no bootstrap session. The hash covers the files that limit it: `build.rs`, `check-ram-code`, `stack-depth-code`, and `pi32v2_code.py`.
-- `build.rs` accepts only a regular file, and only lines that start with the name of `vave-dsp`, `vave-mod`, `vave-seq`, or `vave-engine` and hold nothing but letters, digits, underscores, and stars.
+- `ram-code.txt` for the test build, which times the songs of the engine
+- `ram-code-release.txt` for the release build and `vave-firmware-emulator`, which play the engine through `vave-demo` and draw the interface
+
+These rules apply to both:
+
+- The dependency hash does not cover the lists (OD-198 in Section 3 of `docs/design/architecture.md`), so a new list needs no bootstrap session. The hash covers the files that limit it: `build.rs`, `check-ram-code`, `stack-depth-code`, and `pi32v2_code.py`.
+- `build.rs` accepts only a regular file, and only lines that start with the name of `vave-dsp`, `vave-mod`, `vave-seq`, `vave-engine`, `vave-demo`, `vave-canvas`, or `vave-ui` and hold nothing but letters, digits, underscores, and stars.
 - Each function has a section of its own, whose name ends in the mangled name of the function. `build.rs` turns each line of the list into a pattern for these names and writes a linker script. This works after link-time optimization, and the portable crates need no attribute. A star in a line stands for what changes between builds, such as the hash of a crate.
 - The script puts the functions into the section `.ram_code` behind `.data` and defines symbols for its place in RAM and in the flash. The start-up code of `fm1` copies only `.data` [BSP-LD], so it leaves these functions alone.
 - `ram_code::load` of `vave-firmware` copies the section once the watchdog, the clock switch, the service interrupt, and the display have started, and before the first call of the engine. It then compares the copy with the flash. If they differ, the main loop stops, and the watchdog resets the unit (Section 14 of `docs/design/recovery-core.md`). `load` returns a token, and the function that sets the engine up takes it, so the compiler rejects an engine that starts without the copy.
 - `load` first reads the two windows of addresses from which CPU0 may run code. felucca-bsp gives their registers, `0x01EEE380` to `0x01EEE38C`, and says that a fetch outside both raises an exception (`chip/fm1_guard.h` at 5e54988, code, Medium). Another FM-1 had both windows open over `0x00000000..0x07FFFFFF` in a program that the ROM had started, as the comment of fm1-emu says. No source says what M-Bootloader 3.1 leaves. The build writes none of these registers and stores what it found in a record in RAM (Section 10 of `docs/design/recovery-core.md`). If neither window holds the whole section, `load` copies nothing, and the image runs without the instrument (Section 5.4 of `docs/design/instrument.md`).
 - The script comes before that of `fm1`, because the linker gives a section to the first pattern that fits.
-- The code may take 92 KiB, and it has to leave 4 KiB free below the stacks of CPU0. The stacks of CPU1 lie elsewhere (Section 5.9 of `docs/design/benchmark.md`). `build.rs` sets both limits, and the link fails beyond either one. The present list takes 92,336 bytes, so 1,872 bytes are left up to the first limit. A change that makes a listed function larger can stop the link. A line with a small gain then has to go. The compiler decides in each image anew which functions it puts into their callers, so the functions of the list that both images need are marked `#[inline(never)]`.
-- The limit of 92 KiB is the row for code in the split of Section 7.1 of `docs/design/architecture.md`. The memory of the measurement takes 196,996 bytes, which only the test build has. The release build has 223,576 bytes free between `.data` and its stacks, so 219,480 bytes of code would leave the 4 KiB (calculated from the linked image). It has 70,464 more below `.data`, which `fm1` puts at `0x01C40000` or higher. The voices, the projects, and the drum kits of the planned firmware take this room. Code in RAM of a release build needs a change of `build.rs` in any case, so the limit can change with it.
+- The code may take 92 KiB, and it has to leave 4 KiB free below the stacks of CPU0. The stacks of CPU1 lie elsewhere (Section 5.9 of `docs/design/benchmark.md`). `build.rs` sets both limits, and the link fails beyond either one. The list of the test build takes 92,336 bytes. A change that makes a listed function larger can stop the link. A line with a small gain then has to go. The compiler decides in each image anew which functions it puts into their callers, so the functions of the list that both images need are marked `#[inline(never)]`.
+- The limit of 92 KiB is the row for code in the split of Section 7.1 of `docs/design/architecture.md`. The memory of the measurement takes 196,996 bytes, which only the test build has. The release build has 181,944 bytes between `.data` and its stacks for this code (calculated from the linked image). The voices, the projects, and the drum kits of the planned firmware take this room, so the limit is the same for both builds. Its list takes 91,756 bytes.
 - A call reaches 4 MiB in each direction, so calls between RAM and flash need no detour while the code lies high in RAM (calculated). The linker reports an address that is out of reach.
 
-The link fails if a line of the list fits no function, or if the code is larger than one of its limits. The pattern of a line can also fit functions of other crates, such as one of `core` for a type of the engine. `check-ram-code` therefore looks at the linked image. `device-build` runs it on each test build before it replaces the one of before, unless the list names no function, as for a new recording. The flash gate runs it once more on each image that it builds, with the list of the exported commit, and `just check-device-ram-code` runs it alone. It fails in these cases:
+The link fails if a line of the list fits no function, or if the code is larger than one of its limits. The pattern of a line can also fit functions of other crates, such as one of `core` for a type of the engine. `check-ram-code` therefore looks at the linked image. `device-build` runs it on each build of `vave-firmware` before it replaces the one of before, unless the list names no function, as for a new recording. The flash gate runs it once more on each image that it builds, with the lists of the exported commit, and `just check-device-ram-code` runs it alone. It fails in these cases:
 
 - The list is no regular file, or a line does not have the form that `build.rs` accepts.
 - A function that fits a line, or a copy of it that the compiler made, lies outside the section.
-- The section holds a function that no line names, or one that another crate than the four defines. The default method of a trait counts as one of another crate, because its name starts with the type and not with the trait.
+- The section holds a function that no line names, or one that another crate than these seven defines. The default method of a trait counts as one of another crate, because its name starts with the type and not with the trait.
 - The section holds a function whose name contains `vave-firmware`, `vave-recovery`, `vave-panel`, `fm1`, or a crate below it, for example as the type of a parameter.
 - The section holds bytes that belong to no function.
 - A path from the start of the image reaches a function in the section before it reaches `load`.
@@ -145,14 +150,14 @@ The link fails if a line of the list fits no function, or if the code is larger 
 
 A path includes calls, jumps, and functions that end with a jump into another one.
 
-The list has to be chosen again when functions of the engine are split, renamed, or get another size:
+A list has to be chosen again when functions in it are split, renamed, or get another size. For the release build, both recipes for it take `vave-firmware` as their last argument:
 
-1. Build the test build with a list that holds only its comments. A line for a function that is gone would stop the link.
-2. Run `just ram-code-record RECORDING`. The build times its songs in the emulator, in the time that the chip needs by the model of its caches, and the runner writes down the lines of code that it runs. `scripts/ram-code-choice --help` describes the form.
-3. Run `just ram-code-propose RECORDING BYTES`, which prints the lines for `ram-code.txt`.
-4. Run `just check-device-ram-code`, and `just song-times-model` for the gain.
+1. Leave only the comments in the list. A line for a function that is gone would stop the link.
+2. Run `just ram-code-record RECORDING`, and the runner writes down the lines of code that the build runs in the emulator. The test build times its songs, in the time that the chip needs by the model of its caches. The release build plays its four scenes on the overview. Its time leaves out the missing lines, because it would draw nothing without code in RAM. `scripts/ram-code-choice --help` describes the form.
+3. Run `just ram-code-propose RECORDING BYTES`, which prints the lines for the list.
+4. Run `just check-device-ram-code`. `just song-times-model` shows the gain in the test build, and `just check-device-sound` that in the release build.
 
-`just ram-code-propose-self-test` checks the program with small recordings. It sends the recording through the model of the instruction cache. In ten steps, it adds the functions that save the most cycles for each byte in the slowest block of each song. The code between two blocks also goes through the cache. A line of the list is the name of a function with stars for what the compiler can change. A large function can be missing in a proposal although it runs often, because it stays in the cache once the rest is in RAM.
+`just ram-code-propose-self-test` checks the program with small recordings. It sends the recording through the model of the instruction cache. In ten steps, it adds the functions that save the most cycles for each byte in the slowest block of each song, or in all of each scene. The code between two blocks of a song also goes through the cache. A line of the list is the name of a function with stars for what the compiler can change. A large function can be missing in a proposal although it runs often, because it stays in the cache once the rest is in RAM.
 
 No check sees that the compiler has put a copy of a small function into its caller in flash. Only the model of the cache shows this, with `just song-times-model`.
 
@@ -290,7 +295,7 @@ The image must be silent before the first key is pressed. This includes the mute
 1. The two DMA buffers of `fm1`. At the pinned revision, `fm1` fills both with zeros and drives the data line of the converter low before it starts the output. It raises the line only once the output sends silence [BSP-AUDIO].
 2. The first block that `vave-firmware` hands over, which is silent too.
 
-`check-device-sound` checks two images. `vave-firmware-emulator` must also log the line that names its start. `vave-firmware` must log nothing, and its bytes must not contain the address of the log register. The search skips the recovery core, which is the same in every image and uses this register and two beside it.
+`check-device-sound` checks two images, and then the time that the scenes need in the second one (Section 8.2 of `docs/design/instrument.md`). `vave-firmware-emulator` must also log the line that names its start. `vave-firmware` must log nothing, and its bytes must not contain the address of the log register. The search skips the recovery core, which is the same in every image and uses this register and two beside it.
 
 `check-device-silence` checks `vave-firmware-test` with the same script. The image must obey it, play only silent frames, and log nothing. Its bytes must not contain the address of the log register.
 

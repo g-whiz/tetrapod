@@ -379,6 +379,11 @@ impl Board {
         Some((self.stepped?, !self.cpu.user))
     }
 
+    /// Returns where the second processor goes on, if the image has started it.
+    pub(crate) fn second_place(&self) -> Option<u32> {
+        self.cpu1.as_ref().map(Cpu1::place)
+    }
+
     /// Returns the pointer of the main stack, or `None` during an interrupt, which has a
     /// stack of its own.
     pub(crate) fn main_stack_pointer(&self) -> Option<u32> {

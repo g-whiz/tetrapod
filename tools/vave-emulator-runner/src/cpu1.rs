@@ -201,6 +201,11 @@ impl Cpu1 {
         }
     }
 
+    /// Returns the address of the next instruction.
+    pub(crate) const fn place(&self) -> u32 {
+        self.cpu.pc
+    }
+
     /// Lets the bootloader hold a processor that ran on through a reset, after a while.
     ///
     /// # Errors

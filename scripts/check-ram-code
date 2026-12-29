@@ -5,16 +5,17 @@ usage() {
     cat <<'EOT'
 usage: check-ram-code NAMES FILE.elf ...
 
-Checks the functions of the sound engine that run from RAM. NAMES holds a pattern
+Checks the functions that run from RAM. NAMES holds a pattern
 for each of them, in one line each. Prints how many functions and bytes are in RAM,
 and exits 1 in these cases:
 
   - NAMES is no regular file, or a line of it is no pattern for the crates of the
-    engine, which are vave-dsp, vave-mod, vave-seq, and vave-engine.
+    sound and of the screen, which are vave-dsp, vave-mod, vave-seq, vave-engine,
+    vave-demo, vave-canvas, and vave-ui.
   - A file holds no function for a pattern, or a copy of one outside the section for
     RAM. A copy in flash would run slowly without any other sign.
   - The section holds a function that no pattern names or that another crate defines,
-    also for a type of the engine, or one that names a crate of the firmware, of its
+    also for a type of these crates, or one that names a crate of the firmware, of its
     board support, or of the recovery functions, which must work without RAM.
   - The section holds bytes that belong to no function.
   - The start can call into the section before it has copied the functions there, or
@@ -42,16 +43,16 @@ use_toolchain
 [[ -f "$1" && ! -L "$1" ]] || die "$1: rejected, it is no regular file"
 mapfile -t patterns < <(grep --invert-match '^#' "$1")
 [[ ${#patterns[@]} -gt 0 ]] || die "$1: rejected, it names no function"
-engine='8vave_dsp|8vave_mod|8vave_seq|11vave_engine'
+listed='8vave_dsp|8vave_mod|8vave_seq|11vave_engine|9vave_demo|11vave_canvas|7vave_ui'
 for pattern in "${patterns[@]}"; do
-    [[ "${pattern}" =~ ^(${engine})[A-Za-z0-9_*]*$ ]] \
-        || die "$1: rejected, ${pattern@Q} names no function of the sound engine"
+    [[ "${pattern}" =~ ^(${listed})[A-Za-z0-9_*]*$ ]] \
+        || die "$1: rejected, ${pattern@Q} names no function that may run from RAM"
 done
 shift
 # A mangled name starts with the path of the function, whose first crate defines it. The
 # default method of a trait is the exception. Its name, with a Y, starts with the type, and
 # another crate can define the trait, so no such method may be in RAM.
-defined_by_engine="^_R(I|N[A-Za-z]|M|X|s[0-9A-Za-z]*_)*C(s[0-9A-Za-z]*_)?(${engine})"
+defined_by_listed="^_R(I|N[A-Za-z]|M|X|s[0-9A-Za-z]*_)*C(s[0-9A-Za-z]*_)?(${listed})"
 other_crates='13vave_firmware|[0-9]vave_recovery|10vave_panel|3fm1|9wl82_pac|8wl82_hal'
 
 for file in "$@"; do
@@ -82,8 +83,8 @@ for file in "$@"; do
             # Labels inside of a function, and those of the linker scripts.
             .L* | __data_end | __ram_code_start | __ram_code_mark) continue ;;
         esac
-        [[ "${kind}" == [tT] && "${name}" =~ ${defined_by_engine} ]] \
-            || die "${file}: rejected, the engine does not define ${name}, which is in RAM"
+        [[ "${kind}" == [tT] && "${name}" =~ ${defined_by_listed} ]] \
+            || die "${file}: rejected, no crate that may run from RAM defines ${name}, which is in RAM"
         places+=("${address} $((16#${size:-0}))")
         functions="$((functions + 1))"
         [[ "${named}" == yes ]] || die "${file}: rejected, no pattern names ${name}, which is in RAM"

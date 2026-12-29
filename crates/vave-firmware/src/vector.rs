@@ -78,7 +78,10 @@ mod device {
 
     use vave_recovery::{Mailbox, interface::Table};
 
-    use crate::panel_lines::{PORT_A_ADDRESS, PORT_A_LIGHTS, PORT_H_ADDRESS, PORT_H_LIGHTS};
+    use crate::{
+        panel_lines::{PORT_A_ADDRESS, PORT_A_LIGHTS, PORT_H_ADDRESS, PORT_H_LIGHTS},
+        stop::{AUDIO_CONTROL_ADDRESS, AUDIO_RUN},
+    };
 
     const VECTORS: usize = 0x01c7_fe00;
     const CONFIGURATION: usize = 0x01ee_f100;
@@ -110,7 +113,8 @@ mod device {
 
     // An exception may come from a bad stack pointer, so its entry uses no
     // stack. Nothing feeds the watchdog any more, so it resets the chip. The
-    // lights go off first, because a lit one would get its full current until then.
+    // lights go off first, because a lit one would get its full current until then, and the
+    // audio output, which would repeat its last two blocks.
     // The second processor stores what it knows and stops, and the first one goes on.
     global_asm!(
         ".section .text.vave_exception_entry,\"ax\",@progbits",
@@ -151,6 +155,11 @@ mod device {
         "r2 = {dark_h}",
         "r1 = r1 & r2",
         "[r0+0] = r1",
+        "r0 = {audio_control}",
+        "r1 = [r0+0]",
+        "r2 = {audio_stopped}",
+        "r1 = r1 & r2",
+        "[r0+0] = r1",
         "csync",
         "1: goto 1b",
         starts_second_core = const crate::recovery::STARTS_SECOND_CORE as u32,
@@ -162,6 +171,8 @@ mod device {
         dark_a = const !PORT_A_LIGHTS,
         port_h = const PORT_H_ADDRESS,
         dark_h = const !PORT_H_LIGHTS,
+        audio_control = const AUDIO_CONTROL_ADDRESS,
+        audio_stopped = const !AUDIO_RUN,
     );
 
     unsafe extern "C" {
