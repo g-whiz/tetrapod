@@ -1669,7 +1669,7 @@ main() {
                 || refuse "another command has replaced vave-unit on the recovery computer, so repeat this one"
             # A command that holds one of these locks can still stop the session.
             case "$4" in
-                test | download-mode) take_lock ;;
+                test | write-sector | download-mode) take_lock ;;
                 keep-alive)
                     exec 8>>"${directory}/keep-alive-lock"
                     flock --nonblock 8 || refuse "another program sends keep-alive messages already. If its connection has ended, it ends by itself within 60 s"
@@ -1682,7 +1682,7 @@ main() {
                 [[ "$5" =~ ^(play-demo|stop-masked|time-instructions)$ ]] \
                     || refuse "an unattended session allows only the test commands play-demo, stop-masked, and time-instructions"
             fi
-            if [[ "$4" == test || "$4" == download-mode ]]; then
+            if [[ "$4" == test || "$4" == write-sector || "$4" == download-mode ]]; then
                 if read_marker; then
                     refuse "a write is incomplete, so the unit gets no message that restarts it"
                 fi
@@ -1695,7 +1695,7 @@ main() {
             fi
             "${private}/vave-unit" "${@:4}"
             case "$4" in
-                status | wait | test) note_start ;;
+                status | wait | test | write-sector) note_start ;;
             esac
             ;;
         2:keep-alive) send_keep_alive "$2" ;;

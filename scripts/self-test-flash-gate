@@ -1809,12 +1809,68 @@ case_check_package_that_disappears() { check_refuses package-file gone "the pack
 case_check_linked_file() { check_refuses linked-file other "the package check failed"; }
 case_check_package_end() { check_refuses package-fails "flash.bin ends beyond the application area" "the package writes outside 0x04000..0xDC000"; }
 case_check_package_range() { check_refuses package-range 0x04000..0xdd000 "the package writes outside 0x04000..0xDC000"; }
+case_check_package_over_the_projects() {
+    check_refuses package-range 0x04000..0xc9000 "the package writes over the projects in 0xC8000..0xDC000"
+}
+case_check_package_up_to_the_projects() {
+    fake package-range 0x04000..0xc8000
+    unattended 0 flash-gate check vave-firmware-test
+}
 case_check_package_text() { check_refuses package-range "0x04000..?" "the package writes outside 0x04000..0xDC000"; }
 case_check_package_of_the_other_build() { check_refuses package-product FM-1_901 "the package names another build"; }
 case_check_package_start() { check_refuses package-range 0x00000..0x10000 "the package writes outside 0x04000..0xDC000"; }
 case_check_flash_code() { check_refuses check-flash-code broken "the image holds flash code"; }
 case_check_crates() { check_refuses check-crates broken "a crate is not the pinned one"; }
 case_check_build_record() { check_refuses check-build-record broken "the recovery hashes do not cover the build"; }
+case_check_features_for_the_flash_chip() {
+    local features
+    for features in recovery-test,store-read recovery-test,store-sector; do
+        fake features "features = ${features}"
+        unattended 1 flash-gate check vave-firmware-test
+        contains output "refused: the features are not those of vave-firmware-test"
+        unattended 1 flash-gate check vave-firmware
+        contains output "refused: the features are not those of vave-firmware"
+    done
+    for features in recovery-test store-read recovery-test,store-sector recovery-test,store-read,store-sector; do
+        fake features "features = ${features}"
+        unattended 1 flash-gate check vave-firmware-store-read
+        contains output "refused: the features are not those of vave-firmware-store-read"
+    done
+    for features in recovery-test store-read,store-sector recovery-test,store-read recovery-test,flash-store,store-read,store-sector; do
+        fake features "features = ${features}"
+        unattended 1 flash-gate check vave-firmware-store-sector
+        contains output "refused: the features are not those of vave-firmware-store-sector"
+    done
+    same "$(count check-package)" 0
+}
+case_check_the_build_that_reads_the_flash_chip() {
+    unattended 0 flash-gate check vave-firmware-store-read
+    in_order "check-crates record of vave-firmware,record of vave-firmware-store-read," \
+        "check-build-record record of vave-firmware-store-read raw vave-firmware-store-read" \
+        "check-flash-code --store-read linked vave-firmware-store-read" "check-ram-code linked vave-firmware-store-read" \
+        "check silence application of vave-firmware-store-read" \
+        "check recovery-block raw vave-firmware,application of vave-firmware-store-read,core," \
+        "check recovery raw vave-firmware,application of vave-firmware-store-read,"
+    same "$(count "vave-firmware-test")" 0
+    unattended 0 flash-gate check vave-firmware-test
+    contains fake/commands "check-flash-code linked vave-firmware-test"
+}
+case_check_the_build_that_writes_one_sector() {
+    unattended 0 flash-gate check vave-firmware-store-sector
+    in_order "check-build-record record of vave-firmware-store-sector raw vave-firmware-store-sector" \
+        "check-flash-code --store-sector linked vave-firmware-store-sector" \
+        "check silence application of vave-firmware-store-sector" \
+        "check recovery raw vave-firmware,application of vave-firmware-store-sector,"
+    same "$(count "vave-firmware-test")" 0
+}
+case_build_with_the_driver_is_not_attested() {
+    local image
+    for image in vave-firmware-store-read vave-firmware-store-sector; do
+        unattended 1 flash-gate flash "${image}"
+        contains output "the feature store-read"
+    done
+    same "$(count m-flasher)" 0
+}
 case_check_unreadable_features() { check_refuses features nothing "the features of the build cannot be read"; }
 case_check_clock_code() { check_refuses check-clock-code broken "the clock check failed"; }
 case_check_ram_code() { check_refuses check-ram-code broken "the check of the code in RAM failed"; }

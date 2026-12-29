@@ -302,6 +302,20 @@ assemble_store "${work}/store-call.elf" 0x01c50000 0x01c51000 <<<"    call other
 assemble_store "${work}/store-jump.elf" 0x01c50000 0x01c51000 <<<"    if (r0 != 0) goto other"
 assemble_store "${work}/store-indirect.elf" 0x01c50000 0x01c51000 <<<"    goto r4"
 assemble_store "${work}/store-flash.elf" 0x01c50000 0x02005000 </dev/null
+"${root}/scripts/check-flash-code" --store-sector "${work}/store.elf" >/dev/null
+# The routine that reads may hold a register, and other code may not.
+for place in other vave_look; do
+    {
+        printf '    .globl other\n    .section .other,"ax",@progbits\nother:\n'
+        [[ "${place}" != other ]] || printf '    r0 = 0x40200\n'
+        printf '    rts\n    .globl vave_store_look\n    .section .vave_look,"ax",@progbits\nvave_store_look:\n'
+        [[ "${place}" != vave_look ]] || printf '    r0 = 0x40200\n'
+        printf '    rts\n'
+    } | assemble "${work}/reads-${place}.elf.o"
+    "${toolchain}/llvm/bin/ld.lld" --image-base=0 --section-start=.other=0x02000120 \
+        --section-start=.vave_look=0x01c50000 --entry=0 -o "${work}/reads-${place}.elf" "${work}/reads-${place}.elf.o"
+done
+"${root}/scripts/check-flash-code" --store-read "${work}/reads-vave_look.elf" >/dev/null
 assemble "${work}/store-section.elf" <<'EOF'
     .globl other
     .section .vave_write,"ax",@progbits
@@ -801,6 +815,19 @@ expect_store_failure "calls another function" "${work}/store-call.elf"
 expect_store_failure "jumps out of its function" "${work}/store-jump.elf"
 expect_store_failure "jumps out of its function" "${work}/store-indirect.elf"
 expect_store_failure "is not in RAM" "${work}/store-flash.elf"
+# Each build of the driver passes only the check of its own step.
+reads="${images}/vave-firmware-store-read.elf"
+writes="${images}/vave-firmware-store-sector.elf"
+expect_failure "holds the symbol vave_store_look" "${root}/scripts/check-flash-code" "${reads}"
+expect_failure "holds the symbol vave_store_write" "${root}/scripts/check-flash-code" "${writes}"
+expect_failure "holds the symbol vave_store_write" "${root}/scripts/check-flash-code" --store-read "${writes}"
+expect_failure "holds vave_store_look 0 times" "${root}/scripts/check-flash-code" --store-read "${images}/vave-firmware-test.elf"
+expect_failure "holds vave_store_write 0 times" "${root}/scripts/check-flash-code" --store-sector "${reads}"
+expect_failure "other at 0x2000120 holds 0x40200, a register of the flash controller" \
+    "${root}/scripts/check-flash-code" --store-read "${work}/reads-other.elf"
+expect_failure "calls another function" "${root}/scripts/check-flash-code" --store-sector "${work}/store-call.elf"
+expect_failure "jumps out of its function" "${root}/scripts/check-flash-code" --store-sector "${work}/store-jump.elf"
+expect_failure "is not in RAM" "${root}/scripts/check-flash-code" --store-sector "${work}/store-flash.elf"
 
 expect_depth_failure() {
     expect_failure "$1" "${root}/scripts/check-stack-depth" "${work}/$2"

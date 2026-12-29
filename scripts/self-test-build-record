@@ -371,6 +371,16 @@ sed '/"crate": "vave-app"/s/"features": \[\]/"features": ["measurement"]/' \
     "${root}/target/device/vave-firmware.record" >"${work}/record"
 reject "it has the features measurement of vave-app, expected none" \
     scripts/check-build-record "${work}/record" "${root}/target/device/vave-firmware.bin"
+# The driver of the flash has exactly the features of the step that the image names.
+hal() {
+    sed "/\"crate\": \"vave-hal\"/s/\"features\": \[[^]]*\]/\"features\": [$2]/" \
+        "${root}/target/device/vave-firmware-$1.record" >"${work}/record"
+    reject "of vave-hal, expected $3" \
+        scripts/check-build-record "${work}/record" "${root}/target/device/vave-firmware-$1.bin"
+}
+hal store-read '"flash-read", "flash-sector"' "flash-read"
+hal store-sector '"flash-read"' "flash-read and flash-sector"
+hal store-sector '"flash-read", "flash-sector", "flash-store"' "flash-read and flash-sector"
 sed '/"crate": "vave-dsp"/s/"edition": "2024"/"edition": "2021"/' "${work}/vave-firmware-test.record" >"${work}/record"
 reject "vave-dsp has the edition 2021, and the workspace has 2024" \
     scripts/check-build-record "${work}/record" "${work}/vave-firmware-test.bin"

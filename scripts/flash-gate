@@ -19,8 +19,10 @@ usage: flash-gate check IMAGE
        flash-gate timing LEVEL
 
 Checks a build of this project and writes it to the unit, through the recovery
-computer, which the unit is connected to. IMAGE is vave-firmware or
-vave-firmware-test.
+computer, which the unit is connected to. IMAGE is vave-firmware,
+vave-firmware-test, vave-firmware-store-read, the test build that also reads the flash
+chip at its start, or vave-firmware-store-sector, which also writes one sector of the
+project area on request. The last two take the place of the test build in all checks.
 
   check      build, package, and check IMAGE here, and contact no other
              computer. Reads neither the settings nor the attestation.
@@ -45,7 +47,8 @@ vave-firmware-test.
              owner at a terminal, who first lifts the stop that the last one leaves.
   power      switch the 5 V of the USB ports on, to charge the unit, or off
   unit       run a command of vave-unit there: status, keep-alive, wait, test
-             NAME, download-mode, or records FILE, where FILE is a path on that
+             NAME, flash-chip, write-sector, sector, download-mode,
+             or records FILE, where FILE is a path on that
              computer.
              The recipe unit-build must have built it. Exits with its status.
   restart    restart the unit from download mode and wait until it answers. The
@@ -92,11 +95,11 @@ case "$#:${action}" in
         exit 0
         ;;
     2:check | 2:flash)
-        [[ "$2" == vave-firmware || "$2" == vave-firmware-test ]] || wrong_usage
+        [[ "$2" =~ ^vave-firmware(-test|-store-read|-store-sector)?$ ]] || wrong_usage
         image="$2"
         ;;
     3:approved)
-        [[ "$2" =~ ^vave-firmware(-test)?$ && "$3" =~ ^[0-9a-f]{64}$ ]] || wrong_usage
+        [[ "$2" =~ ^vave-firmware(-test|-store-read|-store-sector)?$ && "$3" =~ ^[0-9a-f]{64}$ ]] || wrong_usage
         image="$2"
         ;;
     1:bootstrap) image=vave-firmware-test ;;
@@ -110,7 +113,7 @@ case "$#:${action}" in
     2:step-unattended) [[ "$2" =~ ^[134578]$ ]] || wrong_usage ;;
     2:timing) [[ "$2" == s || "$2" == 3 ]] || wrong_usage ;;
     2:power) [[ "$2" == on || "$2" == off ]] || wrong_usage ;;
-    2:unit) [[ "$2" =~ ^(status|keep-alive|wait|download-mode)$ ]] || wrong_usage ;;
+    2:unit) [[ "$2" =~ ^(status|keep-alive|wait|flash-chip|write-sector|sector|download-mode)$ ]] || wrong_usage ;;
     3:unit) [[ "$2 $3" =~ ^(test\ [a-z-]+|records\ /[A-Za-z0-9._/@-]+)$ ]] || wrong_usage ;;
     *) wrong_usage ;;
 esac
@@ -120,11 +123,18 @@ source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
 # shellcheck source=scripts/flash-common.bash
 source "${scripts}/flash-common.bash"
 
-if [[ "${image}" == vave-firmware-test ]]; then
+# The test build that takes part in the checks, also in those of the release build.
+tested=vave-firmware-test
+if [[ "${image}" == vave-firmware-* ]]; then
     kind="test"
+    tested="${image}"
 else
     kind=audible
 fi
+# What a build may do with the flash chip, and the only features that it may have then.
+declare -A flash_code=([vave-firmware-store-read]=--store-read [vave-firmware-store-sector]=--store-sector)
+declare -A chip_features=([vave-firmware-store-read]="recovery-test,store-read"
+    [vave-firmware-store-sector]="recovery-test,store-read,store-sector")
 declare -A product_ids=([audible]=FM-1_901 [test]=FM-1_902)
 # Far longer than a write with its checks and the restart takes.
 result_limit_s=1200
@@ -177,10 +187,10 @@ prepare_export() {
 build_images() {
     local name
     prepare_export
-    for name in vave-firmware vave-firmware-test; do
+    for name in vave-firmware "${tested}"; do
         "${scripts}/device-build" "${name}" || refuse "the build of ${name} failed"
     done
-    run_check "${scripts}/check-crates" "${built}"/{vave-firmware,vave-firmware-test}.record \
+    run_check "${scripts}/check-crates" "${built}/vave-firmware.record" "${built}/${tested}.record" \
         || refuse "a crate is not the pinned one"
 }
 
@@ -203,6 +213,7 @@ make_package() {
         || refuse "the package writes outside 0x04000..0xDC000"
     end=$((BASH_REMATCH[1]))
     ((end > 0x4000 && end <= 0xdc000 && end % 4096 == 0)) || refuse "the package writes outside 0x04000..0xDC000"
+    ((end <= 0xc8000)) || refuse "the package writes over the projects in 0xC8000..0xDC000"
     printf -v written_end '0x%05X' "${end}"
     package_sha256="$(sha256sum <"${package}")" || refuse "the package check failed"
     package_sha256="${package_sha256%% *}"
@@ -225,6 +236,11 @@ check_build() {
         test:*,recovery-test,*) ;;
         test:* | audible:*,recovery-test,*) refuse "the features are not those of ${image}" ;;
     esac
+    if [[ -n "${chip_features[${image}]:-}" ]]; then
+        [[ "${features}" == "${chip_features[${image}]}" ]] || refuse "the features are not those of ${image}"
+    elif [[ ",${features}" == *,store-* ]]; then
+        refuse "the features are not those of ${image}"
+    fi
 }
 
 # Sets unattested to what differs from the attestation. The hashes do not show a feature
@@ -244,17 +260,19 @@ compare_with_attestation() {
 }
 
 check_image() {
-    run_check "${scripts}/check-flash-code" "${built}/${image}.elf" || refuse "the image holds flash code"
+    local -a mode=()
+    [[ -z "${flash_code[${image}]:-}" ]] || mode=("${flash_code[${image}]}")
+    run_check "${scripts}/check-flash-code" "${mode[@]}" "${built}/${image}.elf" || refuse "the image holds flash code"
     run_check "${scripts}/check-clock-code" "${built}/${image}.elf" || refuse "the clock check failed"
     # No hash covers the lists, and both builds take part in every check of a package.
     run_check "${scripts}/check-ram-code" "${work}/source/crates/vave-firmware/ram-code-release.txt" "${built}/vave-firmware.elf" \
         || refuse "the check of the code in RAM failed"
-    run_check "${scripts}/check-ram-code" "${work}/source/crates/vave-firmware/ram-code.txt" "${built}/vave-firmware-test.elf" \
+    run_check "${scripts}/check-ram-code" "${work}/source/crates/vave-firmware/ram-code.txt" "${built}/${tested}.elf" \
         || refuse "the check of the code in RAM failed"
-    emulate silence "${built}/vave-firmware-test.bin"
+    emulate silence "${built}/${tested}.bin"
     emulate sound "${built}/vave-firmware.bin"
-    emulate recovery-block "${built}/vave-firmware.bin" "${built}/vave-firmware-test.bin" "${built}/vave-recovery-core.bin"
-    emulate recovery "${built}/vave-firmware.bin" "${built}/vave-firmware-test.bin"
+    emulate recovery-block "${built}/vave-firmware.bin" "${built}/${tested}.bin" "${built}/vave-recovery-core.bin"
+    emulate recovery "${built}/vave-firmware.bin" "${built}/${tested}.bin"
 }
 
 unit_tool="${root}/${unit_program}"

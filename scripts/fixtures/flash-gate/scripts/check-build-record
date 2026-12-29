@@ -4,4 +4,10 @@ set -euo pipefail
 source "${FAKE_LIBRARY}"
 record "check-build-record $(<"$1") $(<"$2")"
 [[ "$(value check-build-record good)" == good ]] || exit 1
-printf '%s: covered\n%s\n' "$2" "$(value features "$([[ "$1 $(<"$2")" == *-test ]] && printf 'features = recovery-test' || printf 'features = none')")"
+case "$(<"$2")" in
+    *-test) features=recovery-test ;;
+    *-store-read) features=recovery-test,store-read ;;
+    *-store-sector) features=recovery-test,store-read,store-sector ;;
+    *) features=none ;;
+esac
+printf '%s: covered\n%s\n' "$2" "$(value features "features = ${features}")"

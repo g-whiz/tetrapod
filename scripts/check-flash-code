@@ -4,6 +4,8 @@ set -euo pipefail
 usage() {
     cat <<'EOT'
 usage: check-flash-code FILE.elf ...
+       check-flash-code --store-read FILE.elf
+       check-flash-code --store-sector FILE.elf
        check-flash-code --store FILE.elf
 
 Checks that no linked file holds a routine that erases and programs flash. There
@@ -15,6 +17,15 @@ which is a further net and no proof. Exits 1 when a file holds one of the symbol
 such a constant, when one of the sections is not empty, or when a file has no symbols
 to look at.
 
+With --store-read, FILE.elf is a build that only reads the flash chip. It has to hold
+the reading routine vave_store_look exactly once, in the section .vave_look, which has
+to lie in RAM and must not call or jump to other code. Only this routine may hold the
+direct constants. Everything else is checked as above, so the routine that writes is
+still rejected.
+
+With --store-sector, the same holds for a build that writes one sector, and it also has
+to hold vave_store_write, under the same rules.
+
 With --store, FILE.elf is the image for the emulator that saves projects. It has
 to hold the routine of this project exactly once. That one, and the reading
 routine vave_store_look, have to lie in RAM, and neither may call or jump to other
@@ -22,14 +33,14 @@ code. The first routine is still rejected.
 EOT
 }
 
-store=false
+mode=none
 case "${1:-}" in
     -h | --help)
         usage
         exit 0
         ;;
-    --store)
-        store=true
+    --store | --store-read | --store-sector)
+        mode="${1#--}"
         shift
         [[ $# -eq 1 ]] || {
             usage >&2
@@ -94,17 +105,33 @@ for file in "$@"; do
     [[ -n "${symbols}" ]] || die "${file}: rejected, it has no symbols"
     sections="$("${tools}/llvm-size" --format=sysv "${file}")"
     reject_routine fm1_storage_ram_transfer .fm1_storage_ram
-    if [[ "${store}" == true ]]; then
+    if [[ "${mode}" == store ]]; then
         check_routine vave_store_write .vave_write
         check_routine vave_store_look .vave_look
         printf '%s: only the store writes flash, from RAM\n' "${file}"
         continue
     fi
-    reject_routine vave_store_write .vave_write
+    routines=()
+    if [[ "${mode}" == store-sector ]]; then
+        check_routine vave_store_write .vave_write
+        routines+=(--routine vave_store_write)
+    else
+        reject_routine vave_store_write .vave_write
+    fi
+    if [[ "${mode}" == none ]]; then
+        reject_routine vave_store_look .vave_look
+    else
+        check_routine vave_store_look .vave_look
+        routines+=(--routine vave_store_look)
+    fi
     "${tools}/llvm-objdump" -d "${file}" >"${work}/disassembly"
     "${tools}/llvm-objdump" -h "${file}" >"${work}/sections"
     "${tools}/llvm-objcopy" --output-target=binary "${file}" "${work}/image.bin"
-    found="$("${scripts}/flash-constants" "${work}"/{disassembly,sections,image.bin})" \
+    found="$("${scripts}/flash-constants" "${routines[@]}" "${work}"/{disassembly,sections,image.bin})" \
         || die "${file}: rejected, ${found:-the search for constants failed}"
-    printf '%s: no routine that erases or programs flash, and no direct constant that reaches the flash\n' "${file}"
+    case "${mode}" in
+        store-sector) printf '%s: only the driver of the store reaches the flash, from RAM\n' "${file}" ;;
+        store-read) printf '%s: no routine that erases or programs flash, and only the reading one reaches the flash, from RAM\n' "${file}" ;;
+        *) printf '%s: no routine that erases or programs flash, and no direct constant that reaches the flash\n' "${file}" ;;
+    esac
 done

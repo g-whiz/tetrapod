@@ -12,7 +12,7 @@ if [[ "$(value package-copy good)" != good && -e "${target#*:}/package.fwsc" ]];
     printf 'x' >>"${target#*:}/package.fwsc"
 fi
 if [[ -e "${target#*:}/package.fwsc" ]]; then
-    if [[ "$(<"${target#*:}/package.fwsc")" == *-test ]]; then echo FM-1_902; else echo FM-1_901; fi >"${FAKE}/product"
+    if [[ "$(<"${target#*:}/package.fwsc")" =~ -(test|store-read|store-sector)$ ]]; then echo FM-1_902; else echo FM-1_901; fi >"${FAKE}/product"
 fi
 if [[ -e "${target#*:}/expected" && -e "${FAKE}/set/drop-expected" ]]; then
     sed -i '/^flash_chip /d' "${target#*:}/expected"
