@@ -54,11 +54,17 @@ fn features() -> String {
 /// Returns the linker script that moves the functions of `names`, which the file `list` holds,
 /// into RAM.
 ///
+/// The section lies as high as its largest size allows, because a call reaches 4 MiB and the
+/// flash begins 3.5 to 4 MiB above the RAM. Higher code reaches more of the flash.
+///
 /// The section is not part of what the start-up code of `fm1` copies, because the watchdog
 /// does not run yet at that time. The firmware copies it from `__ram_code_load` on to
 /// `__ram_code_start`. A name that fits no function stops the link.
 fn ram_code_script(list: &str, names: &str) -> Result<String, String> {
-    let mut script = "SECTIONS {\n  .ram_code : ALIGN(4) {\n".to_owned();
+    let most = RAM_CODE_BYTES + RESERVED_BYTES;
+    let mut script = format!(
+        "SECTIONS {{\n  .ram_code MAX(ALIGN(__data_end, 4), __interrupt_stack_end - {most}) : ALIGN(4) {{\n"
+    );
     for name in names.lines().filter(|line| !line.starts_with('#')) {
         let is_known = RAM_CODE_CRATES.iter().any(|start| name.starts_with(start));
         let is_plain = |letter: char| letter.is_ascii_alphanumeric() || "_*".contains(letter);
