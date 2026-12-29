@@ -1335,7 +1335,7 @@ The owner named three wishes for the inserts:
 
 - More options for the distortion (OD-207). They exist and are described below.
 - A choice of the filter's slope, if the computing power allows it (OD-208). It exists, and Section 8.1 gives the cost.
-- An equalizer with 3 or 4 fixed bands (OD-209). The EQ of the table has a low shelf, two peaks, and a high shelf, so only its screen is missing.
+- An equalizer with 3 or 4 fixed bands (OD-209). The EQ of the table has a low shelf, two peaks, and a high shelf, and its pages exist.
 
 The project took the parameters of the distortion from a review of the distortions of Bitwig Studio [BITWIG-DEST]. This document has no source for other plug-ins, which the owner also named. The order of the signal is `Drive`, `Bias`, `Type`, `Tone`, `Mix`, and `Level`:
 

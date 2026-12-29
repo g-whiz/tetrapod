@@ -122,11 +122,11 @@ Swing, live recording, and the external clock come right after the first playabl
 | Sampler | The sampler engines and features of OD-144. Section 4.2.7 of `docs/design/engine.md` describes them and says under which condition they fit. Stretch (OD-141) comes first. The proposed order of the rest is the reader with reverse, both loops, and the speed limit, then the movable start and Crunch, then Freeze, the keys mode, and Cycle. |
 | Insert effects | Compressor, gate, multiband EQ, and ring modulation |
 | Sends | One free effect for each of the two sends, with delay and reverb at the start (OD-113). The free effects replace the fixed delay and the fixed reverb of the engine and the stored format. The format should change before its version 1 is fixed (proposal, Section 8 of `docs/design/project-format.md`). |
-| Filters | Acid or dirty, then comb, formant, and phaser (owner's order). A choice of the slope for the clean filter of the inserts and for the filter of the synthesizer, if the computing power allows it (OD-208, and Section 8.1 of `docs/design/engine.md`). Its place in the order is open. |
+| Filters | Acid or dirty, then comb, formant, and phaser (owner's order). |
 | Synthesizer engines | A wavetable engine with live FM between its two oscillators, beside the virtual analogue one (OD-224). Warps that are rendered into a table (OD-225), and user slots with resampling (OD-227). The steps are below the table. |
 | Glide | An adjustable glide curve (OD-47) |
 | Master chain | EQ, compressor, and limiter in full. A safety limiter comes before the first audible build, and M4 needs no audible build (proposal). |
-| Modulation | More modulator types, first the envelope follower (OD-44). A smooth kind of the random modulator, with limits for its magnitude and rate (OD-210), whose place in the order is open. |
+| Modulation | More modulator types, first the envelope follower (OD-44). |
 | Sidechain | For the compressor, the gate, and the envelope follower |
 | USB audio | 4 stereo tracks beside the master |
 | Storage | Saving during playback. Switching projects without stopping the music, for which memory is already reserved (OD-118, and Section 7.1 of `docs/design/architecture.md`). Several projects (OD-58) and the choice at power-on (OD-60) also belong here if the owner refuses the proposal of Section 5. |

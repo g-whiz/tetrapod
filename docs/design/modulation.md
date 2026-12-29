@@ -163,30 +163,6 @@ With a limited step, a value still depends on nothing but its index and the hash
 
 The modulator keeps the values of its present step, so only the first tick of a step computes them. A new step size or repeat length therefore counts from the next random value on, and a new range at once.
 
-The two tables above describe the present code, apart from the fade-in of the LFO. `vave-mod` still has one as parameter 5 and has to drop it (OD-205). After a review of the modulators of Bitwig Studio [BITWIG-MOD], the project proposes these parameters for the LFO and for random:
-
-| Modulator | Parameters | Change from the present code |
-| --- | --- | --- |
-| LFO | Shape, rate, phase, skew, restart, polarity | Polarity is new, and the fade-in goes |
-| Random | Rate, smoothness, range, step, restart, polarity, repeat length | Smoothness, range, step, and polarity are new. Smoothness takes the place of the slew. |
-
-The rate includes the note division, which is a parameter of its own. With it, random fills all 8 places of a slot, and the LFO takes 7. Polarity is the switch between unipolar and bipolar (OD-107).
-
-The owner wants two kinds of random modulator to choose from (OD-210). By the project's reading, they differ as follows:
-
-- Jumpy: Each random value is drawn anew.
-- Smooth: The value varies smoothly, because each random value is a change from the one before.
-
-Options limit how far and how fast the value moves. The present random modulator is of the jumpy kind, and its slew only smooths the way from one value to the next. It has a rate and no limit for the magnitude.
-
-The proposed parameters cover both kinds without a separate choice:
-
-- Smoothness: How gradually the value moves to the next one. At 0, it jumps.
-- Range: The largest distance of a value from the centre, which limits the magnitude.
-- Step: The largest change from one random value to the next. A small step gives the smooth kind, and the full step draws each value anew.
-
-With a limited step, a value depends on the one before. The hash described below gives each value from its index alone, so how the modulator finds its value after a jump of the song position is open (question 4 in Section 11).
-
 A modulator can modulate another one, as in Bitwig Studio [BITWIG-UMS]. Slots run in ascending order, and a slot can drive or scale a connection to a parameter of another slot only if that slot has a higher number. No loop can exist then, and one pass per tick is enough. A connection against this rule returns an error.
 
 Each random value is a 32-bit integer hash of the project's stored seed, the number of the track, the slot, the count of the note, and the index of the random step. While the seed is frozen, each start of playback therefore gives the same values (OD-40), and the tracks and slots differ from each other. `vave-mod` does not choose the seed. It receives the seed with the number of the track.

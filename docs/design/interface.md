@@ -52,7 +52,7 @@ EDIT goes down one level, and HOME goes up:
 - A tap on HOME goes up one level. In the overview, it opens the list of projects (OD-110), unless a track is armed (Section 3.25).
 - Holding HOME led straight to the overview by OD-110. By OD-217, HOME cannot have both functions, so GLO with HOME does this instead (proposal, Section 5.17).
 
-EDIT opens something and is only pressed. Until the undo moves to GLO (OD-218), the interface lets EDIT act when it is released.
+EDIT opens something and is only pressed. It acts when it goes down.
 
 The owner said about OD-109: "I need to think more about the details". The details can therefore change.
 
@@ -147,11 +147,12 @@ If no project is saved, the list of projects does not appear after switch-on, an
 
 The step editor of a drum clip shows all 8 hits of the kit, each as a row. SELECT chooses a hit, and the 16 white keys insert it at the steps in view (OD-74). Eight of the black keys choose a hit too, and the other three do nothing (OD-184).
 
-The step editor of a sampler clip has a row for each of the 16 chops, in two sets of 8. The screen shows one set at a time, and there are three ways to change it:
+The step editor of a sampler clip has a row for each of the 16 chops, in two sets of 8. The screen shows one set at a time, and there are two ways to change it:
 
 - Two of the black keys jump to the first and the second set (OD-185).
 - OCT- and OCT+ move between the sets (OD-202).
-- Holding SEQ and pressing OCT- or OCT+ did the same by OD-185. The interface does not have this any more, because the two buttons do it alone (proposal, Section 5.17).
+
+By OD-185, holding SEQ and pressing OCT- or OCT+ did the same. The interface does not have this any more, because the two buttons do it alone (proposal, Section 5.17).
 
 Eight other black keys choose a chop of the set in view, and the last one does nothing (the project's reading of OD-185).
 
@@ -552,7 +553,7 @@ On the overview, the light and the key of a clip depend on its state, as long as
 | Plays, and another clip of its track waits | Flashes (OD-130) with the beat | Drops the waiting clip (OD-181). The playing clip goes on without a new start. |
 | Plays and waits for its stop | Flashes twice as fast as that of a playing clip | Takes the stop back, so the clip plays on |
 
-A yellow frame with a plus marks the selected slot while it is empty, as in the sketch of OD-182. SEQ opens the step editor of the slot, until the screen of the scenes exists. EDIT alone still opens the track (proposal).
+A yellow frame with a plus marks the selected slot while it is empty, as in the sketch of OD-182. SEQ with EDIT opens the step editor of the slot, until the screen of the scenes exists. EDIT alone still opens the track (proposal).
 
 A fast flash therefore means waiting on the buttons (OD-158) and on the keys of the clips. For a clip that waits for its launch, OD-180 decides this, so OD-132 covers only clips that neither play nor wait. For a clip that waits for its stop, the fast flash is a proposal.
 
@@ -754,9 +755,9 @@ A page of an insert shows a curve and up to four values, so an insert with more 
 | EQ, page 2 | As on page 1 | Frequency of the low shelf | Frequency of peak 1 | Frequency of peak 2 | Frequency of the high shelf |
 | EQ, page 3 | As on page 1 | - | Width of peak 1 | Width of peak 2 | - |
 
-- Filter: The slope comes only if the computing power allows it (OD-208, and Section 8.1 of `docs/design/engine.md`).
+- Filter: The slope is 6, 12, or 24 dB (OD-208, and Section 8.1 of `docs/design/engine.md`).
 - Distortion: The owner wants more options (OD-207), and the project proposes 8 types. A row at the top of the page shows them, and SELECT chooses one. Section 7.3 of `docs/design/engine.md` lists them and says what the engine lacks.
-- EQ: The owner misses an equalizer (OD-209). The engine has one with a low shelf, two peaks, and a high shelf, and only its pages are missing. Each knob stands for the same band on every page. The shelves have no width.
+- EQ: The owner misses an equalizer (OD-209). The engine has one with a low shelf, two peaks, and a high shelf. Each knob stands for the same band on every page. The shelves have no width.
 
 If a modulator moves a value of the filter, the page shows it. ALGORITHM changes the kind of the effect. PRESETS loads another preset of the instrument, each of which includes all inserts of the track (OD-150), and a single insert has no presets. The effects of the sends open from the mixer (Section 5.7). What EDIT opens on the card of the sends here is question 23 in Section 6.
 
@@ -764,8 +765,7 @@ If a modulator moves a value of the filter, the page shows it. ALGORITHM changes
 
 The view shows the four modulators of one track (OD-206), as the sketch with four cards does. The project proposes these details (question 21 in Section 6):
 
-- On the overview, LFO opens the view for the selected track.
-- Tapping LFO inside a track opens the view for that track. That LFO leads to the modulators is decided (OD-157).
+- LFO with EDIT opens the view, on the overview for the selected track and inside a track for that track (assumption, Section 5.17). That LFO leads to the modulators is decided (OD-157).
 - HOME leaves the view.
 - On the page of a modulator, a tap on HOME goes up to the view.
 
@@ -826,7 +826,7 @@ EDIT opens the first page of the selected card. OCT+ and OCT- then turn through 
 
 The present code changes `Mix`, `Release`, `Cutoff`, and `Detune` with knobs 1 to 4 on the first screen. A value that has no effect at present is dim, such as `Detune` while `Unison` is off. The value `Connected` of `Glide when` is too wide for its card in the small characters, so the card shows it in narrower ones.
 
-- The filter also gets a choice of its slope if the computing power allows it (OD-208). Knob 1 of page 5 then chooses the type and the slope together, as in "Low 6, Low 12, Low 24, Band...".
+- The filter also has a choice of its slope (OD-208). Knob 1 of the page of the filter chooses the type and the slope together, as in "Low 6, Low 12, Low 24, Band...".
 - `Key track` and the four values of the sub oscillator do not exist yet. Their names and details are proposals in Section 4.4 of `docs/design/engine.md`.
 - While `Sub level` is 0, the other three values of page 3 have no effect and are dim (proposal).
 - `Glide when` has the entries `Always` and `Connected`. With `Connected`, only connected notes glide.
@@ -912,57 +912,40 @@ These details are proposals:
 - ALGORITHM stops only at engines that have a sound for the type. If there is only one, it does nothing.
 - The new sound starts with its default values. `Level`, `Pan`, and `Choke` stay.
 - While the song is stopped, the hit plays once with each change. While it plays, the clip lets the user hear the change.
-- A short overlay shows the type and the engine. It disappears one second after the last click, as the list of presets does.
 - Undo takes back a whole turn in one step, with all values that the change replaced. A turn ends one second after its last click, or when the user uses another control.
 
 The next table shows which engine has a sound for which type. The names of the types and their order are proposals:
 
-- "Yes" means that the engine plays the sound today, and the number counts the fitted presets in `vave_dsp::drums::presets`. The 27 presets are those of the 808 (17) and of the 909 (10).
+- "Yes" means that the engine plays the sound today. For the 808 and the 909, the number counts the fitted presets in `vave_dsp::drums::presets`. The 27 presets are those of the 808 (17) and of the 909 (10).
 - "Recording" means that the plan for the flash holds a recording (Section 7.2 of `docs/design/architecture.md`). No recording of a hit exists in the firmware yet.
-- "Values" means that the engine has the FM tone or the noise, but nobody has chosen values for this type.
+- "No entry" means that the engine has the FM tone or the noise, but the kit has no entry for this type.
 - A dash means that nothing exists or is planned.
 
 | Type | 808 | 909 | FM | Noise |
 | --- | --- | --- | --- | --- |
-| Kick | Yes, 2 | Yes, 3 | Values | - |
-| Snare | Yes, 2 | Yes, 3 | Values | Values |
-| Clap | Yes, 1 | Yes, 1 | - | Values |
-| Closed hi-hat | Yes, 1 | Recording | Values | Values |
-| Open hi-hat | Yes, 1 | Recording | Values | Values |
-| Tom | Yes, 3 | Yes, 2 | Values | - |
-| Conga | Fitted, 3, without an entry | - | Values | - |
-| Rim shot | Yes, 1 | Yes, 1 | Values | - |
-| Claves | Yes, 1 | - | Values | - |
-| Cowbell | Yes, 1 | - | Values | - |
-| Cymbal | Yes, 1 | Recording | Values | Values |
-| Ride | - | Recording | Values | - |
-| Maracas | Recording | - | - | Values |
+| Kick | Yes, 2 | Yes, 3 | Yes | - |
+| Snare | Yes, 2 | Yes, 3 | Yes | Yes |
+| Clap | Yes, 1 | Yes, 1 | - | Yes |
+| Closed hi-hat | Yes, 1 | Recording | Yes | Yes |
+| Open hi-hat | Yes, 1 | Recording | Yes | Yes |
+| Tom | Yes, 3 | Yes, 2 | Yes | - |
+| Conga | Fitted, 3, without an entry | - | No entry | - |
+| Rim shot | Yes, 1 | Yes, 1 | Yes | - |
+| Claves | Yes, 1 | - | Yes | - |
+| Cowbell | Yes, 1 | - | Yes | - |
+| Cymbal | Yes, 1 | Recording | Yes | Yes |
+| Ride | - | Recording | No entry | - |
+| Maracas | Recording | - | - | No entry |
 
-The LinnDrum is not among the engines, because OD-226 drops it. Which types FM and noise suit is the project's guess.
+The LinnDrum is not among the engines, because OD-226 drops it. Which types FM and noise suit is the project's guess, and so are their default values.
 
 These are the gaps:
 
-- Without recordings, only kick, snare, clap, tom, and rim shot have a choice between two engines. The two hi-hats, the claves, the cowbell, and the cymbal have the 808 alone, and the ride and the maracas have no sound.
-- The congas are fitted and need an entry of their own in `Sample`. They use the model of the 808 toms.
-- FM and noise have no values for any type. `Sample` has only one entry for noise and none for FM, which is what a hit plays at `Off`. The type of such a hit can therefore not be told from its values.
+- Without recordings, the two hi-hats and the cymbal have no sound of the 909, and the ride and the maracas do not exist as types.
+- The congas are fitted and have no entry of their own. They use the model of the 808 toms.
 - The other fitted presets are variants, such as the short kick, the bright snare, and the high tom. The knobs reach them, and no control chooses them.
 
-A type and an engine together are one entry of `Sample` (proposal). FM and noise then get an entry for each type, with default values of its own, at the end of the list. The list has 81 entries of the 128 that it can hold, so 47 are free. The conga takes 1 of them, and the table takes 11 for FM and 6 for noise. The recordings have the numbers 1 to 64 already.
-
-What the code needs before this can be built:
-
-| Part | Exists | Missing |
-| --- | --- | --- |
-| `vave-engine`, sounds | The kit plays all 15 model entries, noise, and the FM tone. A new entry applies from the next note, and a sounding hit keeps the old one. | Entries for the conga and for the types of FM and noise |
-| `vave-engine`, tables | `model_descriptor` gives the names, curves, and default values of a model | A table with the type and the engine of each entry |
-| Recordings | The kit decodes them, with places for 64 | The recordings of the 909 and the maracas in the flash |
-| `vave-ui`, controls | SELECT and the keys select the hit | PRESETS and ALGORITHM on both screens. `Sounds::can_turn` blocks each change of `Sample` so far. |
-| `vave-ui`, values | One value can be changed, with undo | A change of `Sample` with the default values, which are up to 12 values in one step. The history can hold them, because a step may have many entries. |
-| `vave-ui`, screens | The pictures and pages follow the entry for the models | The overlay, the removal of the sound from the last page, and pictures for FM, noise, and recordings, which show as a kick now |
-| Sound on a change | The keys play a hit | A hit that a knob starts |
-| Playing it | The first build with sound uses the simple drums of `vave-demo` | The kit of `vave-engine` in the firmware. The simple drums do not follow the engine of a hit. |
-
-The project builds this together with the real sound engine.
+Section 3.8 of `docs/design/interface-code.md` describes what is built.
 
 #### 5.11.6. Budget of the Unison Voices
 
@@ -1227,9 +1210,9 @@ These rules complete the pattern (proposals, built):
 - While a button is held, the keys that do not work with it are dark. They still play the instrument on a screen where they play it, and do nothing else.
 - FX, ENV, and LFO work on the overview, on the screens of an instrument, and in the step editors. LFO also works on the mixer and with the insert effects.
 
-`just interface-map-violations` prints each violation. `just interface-map DIRECTORY` writes the map as a Mermaid flowchart and as JSON.
+`just interface-map-violations` prints each violation. `just interface-map DIRECTORY` writes the map as a Mermaid flowchart.
 
-`just check-interface-controls` compares the map with the code. A program follows the way to each built screen, and the check compares its answers with the map: the lights of the 14 buttons at rest and while a control is held, where each control leads, and that a control without a function changes nothing, which it sees from the picture and the lights. The check does not see the sound, the lights of the keys, or whether a knob changes what the map says. A function with a condition may be on or off, but its light has to agree. What the interface does until a planned function exists is marked `interim`.
+`just check-interface-controls` compares the map with the code. A program follows the way to each built screen, and the check compares its answers with the map: the lights of the 14 buttons at rest and while a control is held, where each control leads, and that a control without a function changes nothing, which it sees from the picture and the lights. The keys are also pressed while a button is held. The check does not see the sound, the lights of the keys, or whether a knob changes what the map says. The field `unseen` of the map names the two functions that neither the picture nor the lights show. A function with a condition may be on or off, but its light has to agree. What the interface does until a planned function exists is marked `interim`.
 
 ## 6. Open Questions
 

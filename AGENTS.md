@@ -48,7 +48,7 @@ There is one FM-1, called the unit, and no spare. An agent MUST read `docs/desig
     - Nobody force-pushes `main`.
 12. Documents, API documentation, commit messages, and recipe help use Canadian English and ASCII punctuation.
 13. Hardware and audio facts have sources. A register, a timing, or a limit comes from a cited source or from a measurement by this project, and the two are told apart. An agent that finds no source records an open question and does not guess.
-14. Code and configuration name no file under `docs/`, no section, and no rule identifier. Code states the reason itself. `check-doc-references` checks this.
+14. Code and configuration name no file under `docs/`, no section, and no rule identifier. Code states the reason itself. The `justfile` may pass the path of the map of the interface to its checker. `check-doc-references` checks this.
 15. The repository is public. The agent MUST NOT commit what Section 6 of `docs/writing-documentation.md` lists, such as hostnames, device identifiers, flash dumps, vendor binaries, or recordings other than the seven in `assets/breaks/breaks.bin`, because a push cannot be taken back.
 16. Licences are checked before reuse. The firmware is GPL-3.0-or-later, except the breaks in `assets/breaks/`, which are not under the licence of this project. Section 2 of `docs/research/prior-art.md` says which code may be reused. Code of GPL-3.0-only firmware is studied and never copied.
 
@@ -189,7 +189,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | The sound, the display, or the controls of the firmware | `just check-device-sound`, `just check-device-scenes`, `just check-device-silence` |
 | The measurement of the songs in the test build | `just check-device-song-times`, `just check-device-self-test`. `just song-times FILE` prints the table for answers of the unit. |
 | The test of CPU1, or the measurement of both cores | `just check-device-recovery`, `just check-device-stack-depth`, `just check-device-flash-code`, `just check-device-core-times`, `just check-device-self-test`. `just core-times FILE` and `just instruction-times FILE` print the tables for answers of the unit. |
-| What a control does, or its light | `just check-interface-map`, `just check-interface-map-self-test`, `just check-interface-controls`. `just interface-map-violations` prints each place that breaks a rule, and `just interface-map DIRECTORY` writes the map as a flowchart and as JSON. |
+| What a control does, or its light | `just check-interface-map`, `just check-interface-map-self-test`, `just check-interface-controls`. `just interface-map-violations` prints each place that breaks a rule, and `just interface-map DIRECTORY` writes the map as a flowchart. |
 | The interface or its image | `just test-host`, `just check-device-prototype`. `just interface-screens DIRECTORY` draws the screens, `just emulator-page` shows the image in the browser, and `just interface-page` shows the page of the simulation. |
 | Code that the firmware runs, for multiplies with a result of 64 bits, which can fail on the chip | `just check-device-wide-math` |
 | Unsafe code, a crate, or a feature of the firmware, or the scripts that record a build | `just check-device-build-record`, `just check-device-flash-code`, `just check-device-self-test` |
