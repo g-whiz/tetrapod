@@ -47,6 +47,7 @@ pub(super) fn synthesizer(canvas: &mut Canvas<'_>, interface: &Interface, sessio
         return;
     };
     let shades = theme::track(track);
+    let mut outputs = modulators::Outputs::new(session);
     for (number, value_number) in (0..CARDS).zip(MAIN_VALUES) {
         let (x, y) = card_place(number);
         let area = Area::new(x, y, CARD_SIZE, CARD_SIZE);
@@ -81,7 +82,7 @@ pub(super) fn synthesizer(canvas: &mut Canvas<'_>, interface: &Interface, sessio
             }
             let destination = Destination::of_instrument(value_number);
             let place = modulators::on_card(number);
-            modulators::range(canvas, session, track, destination, place);
+            modulators::range(canvas, &mut outputs, track, destination, place);
         }
         let inside = Area::new(x + 11, y + 40, 92, 62);
         let look = Look { shades, back };
@@ -656,6 +657,7 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     canvas.begin_part(0);
     let track = interface.track();
     let colour = theme::track(track).full;
+    let mut outputs = modulators::Outputs::new(session);
     for (column, number) in (0..).zip(interface.sound_knobs(session).unwrap_or_default()) {
         let area = value_area(column);
         let parameter = number.and_then(|number| {
@@ -672,7 +674,7 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
         value_card(canvas, column, back);
         if let Some(destination) = Destination::of_value(track, number) {
             let place = modulators::above(area);
-            modulators::range_around(canvas, session, track, (destination, stored), place);
+            modulators::range_around(canvas, &mut outputs, track, (destination, stored), place);
         }
         match symbol {
             Some(Symbol::Wave) => {

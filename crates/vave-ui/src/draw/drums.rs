@@ -73,6 +73,7 @@ fn kit_values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session)
     canvas.rounded(area(GAP, COLUMN_WIDTH), CARD_RADIUS, theme::PANEL);
     canvas.rounded(area(GAP + COLUMN, 173), CARD_RADIUS, theme::RAISED);
     let numbers = interface.sound_knobs(session).unwrap_or_default();
+    let mut outputs = modulators::Outputs::new(session);
     for (column, number) in (0..).zip(numbers) {
         let x = GAP + column * COLUMN;
         let Some(number) = number else {
@@ -94,7 +95,7 @@ fn kit_values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session)
         }
         let destination = Destination::of_instrument(number);
         let place = modulators::in_kit(column);
-        modulators::range(canvas, session, track, destination, place);
+        modulators::range(canvas, &mut outputs, track, destination, place);
     }
 }
 

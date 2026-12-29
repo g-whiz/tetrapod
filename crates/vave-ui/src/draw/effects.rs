@@ -246,6 +246,7 @@ fn page(
 ) {
     if canvas.shows(VALUES_TOP, VALUES_HEIGHT) {
         canvas.begin_part(0);
+        let mut outputs = modulators::Outputs::new(session);
         for (column, number) in (0..).zip(interface.effect_knobs(session)) {
             let Some(value) = number.and_then(&value_of) else {
                 empty_card(canvas, value_area(column));
@@ -258,7 +259,7 @@ fn page(
             value_text(canvas, area, (label.as_str(), unit), text);
             if let Some(destination) = value.destination {
                 let place = modulators::above(area);
-                modulators::range(canvas, session, interface.track(), destination, place);
+                modulators::range(canvas, &mut outputs, interface.track(), destination, place);
             }
         }
     }
