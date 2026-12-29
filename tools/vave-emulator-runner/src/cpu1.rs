@@ -549,6 +549,7 @@ mod tests {
     /// `1: r2 = [r1+0]` and `if (r2 == 0) goto 1b`.
     const WAIT: [u8; 4] = [0x12, 0x60, 0x72, 0x5e];
 
+    /// The program is `r1 = FLAG`, [`WAIT`], [`store`], and [`ENDLESS_LOOP`].
     #[test]
     fn a_wait_ends_when_the_word_that_it_reads_changes() {
         const FLAG: u32 = MARK_ADDRESS + 4;
@@ -558,7 +559,6 @@ mod tests {
             ..Rules::default()
         };
         let program = [
-            // `r1 = FLAG; 1: r2 = [r1+0]; if (r2 == 0) goto 1b`
             &[0xc1, 0xff][..],
             &FLAG.to_le_bytes(),
             &WAIT,

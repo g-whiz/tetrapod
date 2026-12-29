@@ -14,7 +14,7 @@ mod steps;
 
 use fm1::time::cycles;
 use vave_app::{Cores, Job};
-use vave_recovery::{Mailbox, StepOutcome, TICKS_PER_MS};
+use vave_recovery::{StepOutcome, TICKS_PER_MS};
 
 use crate::{recovery::hold_second_core, retained, stop::halt_masked};
 
@@ -47,7 +47,7 @@ fn wait(ticks: u32, mut is_done: impl FnMut() -> bool) -> bool {
 #[cfg(any(target_os = "none", feature = "recovery-test"))]
 fn has_fault() -> bool {
     let [marker, ..] = retained::FAULT.read();
-    marker == Mailbox::FAULT_MARKER
+    marker == vave_recovery::Mailbox::FAULT_MARKER
 }
 
 /// Returns the causes, the address, and the shared causes of the fault, and whether the

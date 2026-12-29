@@ -41,7 +41,7 @@ fn an_image_without_a_recovery_core_fails_every_scenario() {
             "{failures:?}"
         );
     }
-    assert_eq!(failures.len(), 142, "{failures:?}");
+    assert_eq!(failures.len(), 147, "{failures:?}");
 }
 
 #[test]
