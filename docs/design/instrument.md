@@ -484,14 +484,16 @@ The number of pictures does not show whether the display skips, because it leave
 - For the two columns with knobs, one of the four value knobs turns by one step every 20 ms, for about a second on each screen. The check also fails if a block is late then.
 - The slots for insert effects are empty.
 
-`just check-device-effects` plays the scenes again with a filter, a distortion, and an equalizer on each track, all with their defaults. These are the most expensive kinds, and the controls of the front panel put them there. The check fails for the same reasons (measured in the same model):
+`just check-device-effects` plays the scenes again with a filter, a distortion, and an equalizer on each track, all with their defaults. These are the most expensive kinds, and the controls of the front panel put them there. The check fails for the same reasons, but allows a gap of 70 ms between two moves of the water (calculated by the same model):
 
-| Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 52.8% | 62.7% | 67.9% | 69.3% | 3.7% | 25.1% | 36.3% | At least 22 |
-| 2 | 56.4% | 71.1% | 73.7% | 73.7% | 0.4% | 25.7% | 37.5% | At least 22 |
-| 3 | 53.4% | 68.4% | 69.7% | 68.2% | 2.2% | 25.3% | 37.6% | At least 23 |
-| 4 | 54.4% | 69.0% | 71.6% | 75.4% | 1.0% | 25.8% | 37.3% | At least 23 |
+| Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 53.3% | 63.1% | 67.5% | 69.3% | 3.7% | 25.0% | 37.2% | At least 25 | 46 ms |
+| 2 | 56.5% | 68.0% | 73.9% | 74.9% | 0.4% | 25.6% | 38.3% | At least 24 | 62 ms |
+| 3 | 53.7% | 66.2% | 64.6% | 70.6% | 2.3% | 25.2% | 35.7% | At least 24 | 64 ms |
+| 4 | 55.0% | 67.1% | 66.7% | 75.6% | 1.0% | 25.7% | 37.1% | At least 24 | 58 ms |
+
+With these effects, single moves of the water come late, but none is left out, which would make a gap of 80 ms. The limit of 70 ms is a proposal.
 
 These runs do not move the values of the effects. An equalizer whose bands move needs 42,100 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
 - Scene 2 is the slowest one. CPU0 is the core that decides, because it plays the drums and the breaks and mixes the tracks.

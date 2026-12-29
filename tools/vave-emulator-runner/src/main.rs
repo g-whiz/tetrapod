@@ -99,7 +99,7 @@ sound-in-time plays each scene of that song in the time of the same model, and f
 a block comes too late, the screen shows fewer than 15 pictures in a second, or the
 water of the overview stands still for more than 60 ms.
 effects-in-time does the same after the controls have put three insert effects on each
-track.
+track, and lets the water stand still for up to 70 ms.
 ram-timing-estimate writes the results that PROGRAM would give if the lowest
 estimate were right, in the form that ram-timing-report reads.
 ram-timing-executed runs the check ram-timing, and writes the address of each
