@@ -493,7 +493,7 @@ fn a_mix_is_the_sum_of_both_signals_by_their_shares() {
             for mix in [0.0, 0.3, 0.7] {
                 let mixed = shaped(20.0, options(kind, [bias, 0.0, mix]), &input);
                 for frame in 1..input.len() {
-                    let dry = 0.5 * (input[frame] + input[frame - 1]);
+                    let dry = f32::midpoint(input[frame], input[frame - 1]);
                     let expected = mix * whole[frame] + (1.0 - mix) * dry;
                     assert!(
                         (mixed[frame] - expected).abs() < 1e-5,

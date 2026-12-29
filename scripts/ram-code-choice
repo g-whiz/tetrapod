@@ -29,7 +29,8 @@ The first round starts with a cold cache, so it only fills it.
 
 With --scenes, FILE is a release build, and RECORDING holds what it ran while the 4
 scenes of its song played, with effects and modulators, and once more with the steep
-filters and the slowest distortion. A mark starts each of these 8 parts, and one more mark ends the last round. A scene counts in full, with the drawing of the screen.
+filters and the slowest distortion. A mark starts each of these 8 parts, and one more
+mark ends the last round. A part counts in full, with the drawing of the screen.
 
 The program simulates the cache, adds the functions that save the most in the
 slowest block of each song for each byte, simulates again, and goes on until the
