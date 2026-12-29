@@ -86,10 +86,11 @@ impl Interface {
 
     /// Returns whether knobs 1 to 4 change something that a modulator can move.
     pub(super) fn shows_parameters(&self) -> bool {
-        matches!(
-            self.screen,
-            Screen::Overview | Screen::Mixer | Screen::Track | Screen::Sound | Screen::Insert
-        )
+        !self.shows_chops()
+            && matches!(
+                self.screen,
+                Screen::Overview | Screen::Mixer | Screen::Track | Screen::Sound | Screen::Insert
+            )
     }
 
     /// Returns the parameters that knobs 1 to 4 change on the present screen, each with its

@@ -911,27 +911,7 @@ impl Interface {
                 | Screen::Settings => false,
             }),
             Button::Edit => Light::solid_if(self.edit_target(session).is_some()),
-            Button::Seq => match self.screen {
-                Screen::Steps | Screen::Note | Screen::SaveQuestion | Screen::Settings => {
-                    Light::Off
-                }
-                Screen::Overview
-                | Screen::Mixer
-                | Screen::Effects
-                | Screen::Macros
-                | Screen::FirstFree
-                | Screen::SecondFree
-                | Screen::Track
-                | Screen::Chop
-                | Screen::Sound
-                | Screen::Engines
-                | Screen::Modulators
-                | Screen::Modulator
-                | Screen::Inserts
-                | Screen::Insert
-                | Screen::Sends
-                | Screen::Projects => Light::Pulse,
-            },
+            Button::Seq if self.can_open_steps() => Light::Pulse,
             Button::Play => Light::Solid,
             Button::Env => Light::solid_if(self.envelope_target(session).is_some()),
             Button::OctaveDown | Button::OctaveUp => {
@@ -943,10 +923,43 @@ impl Interface {
                 Some(_) => Light::Beat,
             },
             Button::Glo => Light::Pulse,
-            Button::Lfo if self.shows_parameters() => Light::Pulse,
+            Button::Lfo if self.can_open_modulators() => Light::Pulse,
             Button::Fx => Light::solid_if(self.effects_target().is_some()),
-            Button::Lfo | Button::Arp | Button::Rec => Light::Off,
+            Button::Seq | Button::Lfo | Button::Arp | Button::Rec => Light::Off,
         }
+    }
+
+    /// Returns whether the screen belongs to a track or lets the user select one, so that the
+    /// buttons lead to the envelope, the effects, and the modulators of this track.
+    const fn shows_one_track(&self) -> bool {
+        matches!(
+            self.screen,
+            Screen::Overview | Screen::Track | Screen::Steps | Screen::Chop | Screen::Sound
+        )
+    }
+
+    /// Returns whether SEQ with EDIT opens the step editor. HOME leads to it from the pages of
+    /// a note.
+    const fn can_open_steps(&self) -> bool {
+        matches!(
+            self.screen,
+            Screen::Overview
+                | Screen::Track
+                | Screen::Chop
+                | Screen::Sound
+                | Screen::Modulator
+                | Screen::Inserts
+                | Screen::Insert
+        )
+    }
+
+    /// Returns whether LFO works with EDIT, which opens the modulators, and with the knobs.
+    const fn can_open_modulators(&self) -> bool {
+        self.shows_one_track()
+            || matches!(
+                self.screen,
+                Screen::Mixer | Screen::Inserts | Screen::Insert
+            )
     }
 
     /// Returns whether a press of a button does something while another one is held.
@@ -1504,7 +1517,7 @@ impl Interface {
 
     /// Returns the page that ENV opens, or `None` where it does nothing, as on this page itself.
     fn envelope_target(&self, session: &Session) -> Option<u8> {
-        if matches!(self.screen, Screen::SaveQuestion | Screen::Settings) {
+        if !self.shows_one_track() {
             return None;
         }
         let page = self.envelope_page(session)?;

@@ -9,7 +9,7 @@ default:
 
 # Run every check: prose, shell, the self-tests of the checkers, spelling, TOML formatting, workflows, references to project documents, the map and the tables of the interface, the Rust checks that no target affects, and the Rust checks on the host
 [group('checks')]
-check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-doctest-attributes-self-test check-feature-docs-self-test check-workflow-pins-self-test check-doc-references-self-test check-lint-tables-self-test merge-branch-self-test interface-page-self-test page-files-self-test publish-page-self-test flash-gate-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-interface-map check-interface-map-self-test check-breaks check-breaks-self-test check-interface-shapes check-rust check-host
+check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-doctest-attributes-self-test check-feature-docs-self-test check-workflow-pins-self-test check-doc-references-self-test check-lint-tables-self-test merge-branch-self-test interface-page-self-test page-files-self-test publish-page-self-test flash-gate-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-interface-map check-interface-map-self-test check-interface-controls check-breaks check-breaks-self-test check-interface-shapes check-rust check-host
 
 # Check the prose of Markdown files and of Rust documentation comments in the given files, or in every Markdown and Rust file when none are given
 [group('checks')]
@@ -559,10 +559,16 @@ interface-shapes:
 check-interface-map:
     @python3 -I scripts/interface-map check docs/design/interface-map.toml
 
-# Check with a small map and changed copies of it that check-interface-map finds a violation of each rule and refuses a map that is not valid
+# Check with a small map and changed copies of it that check-interface-map finds a violation of each rule and refuses a map that is not valid, and with a small program that check-interface-controls finds code that does not follow the map
 [group('checks')]
 check-interface-map-self-test:
     @python3 -I scripts/self-test-interface-map
+
+# Check that the code of the interface follows the map: the lights of the buttons on each screen, also while a control is held, where each control leads, and that a control without a function changes nothing
+[group('checks')]
+check-interface-controls:
+    @cargo build --quiet --locked --release --package vave-demo --example controls
+    @python3 -I scripts/interface-map compare docs/design/interface-map.toml target/release/examples/controls
 
 # Print every place where the map of the interface breaks a rule, with the problem that lists it, and the counts for each rule
 [group('host')]

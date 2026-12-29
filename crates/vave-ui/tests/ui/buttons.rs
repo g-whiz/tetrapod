@@ -473,7 +473,7 @@ fn a_light_is_solid_flashes_with_the_beat_or_pulses() {
     assert!((40..=60).contains(&beat.1), "{beat:?}");
 
     stage.tap(button(Button::Home));
-    let (starts, on) = rhythm(&mut stage, button(Button::Seq), 8_000);
+    let (starts, on) = rhythm(&mut stage, button(Button::Glo), 8_000);
     assert!((3..=5).contains(&starts), "{starts} pulses");
     assert!((75..=85).contains(&on), "{on} %");
 }

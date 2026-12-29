@@ -9,7 +9,8 @@ USAGE = """usage: self-test-interface-map
 
 Runs scripts/interface-map on a small map without a violation and on changed
 copies of it. Fails unless each copy breaks exactly the rule that it is made
-for, and unless a map that is not valid is refused."""
+for, and unless a map that is not valid is refused. A small program stands for
+the code of the interface, and each fault in it has to be found."""
 
 ROOT = Path(__file__).resolve().parent.parent
 MAP = """limit = 3
@@ -33,6 +34,8 @@ parent = ""
 built = true
 looks = "Tracks"
 path = []
+try = ""
+screen = "Overview"
 use = ["top"]
 controls = [
     { control = "EDIT", does = "opens", to = "track", light = "solid", what = "Opens", source = "a" },
@@ -47,6 +50,8 @@ parent = "overview"
 built = true
 looks = "Hits"
 path = ["press EDIT"]
+try = "EDIT"
+screen = "Track"
 use = ["top"]
 dual = { "WHITE 1-8" = "a" }
 controls = [
@@ -153,6 +158,57 @@ INVALID = [
     ("cannot read", swap("limit = 3", "limit = ")),
 ]
 
+PROGRAM = """#!/usr/bin/env -S python3 -I
+import sys
+
+BUTTONS = "HOME EDIT SEQ ENV LFO FX ARP GLO SAVE SEL OCT- OCT+ PLAY REC".split()
+FAULT = %r
+
+
+def answer(steps):
+    screen, held, plays, count = "Overview", None, False, 0
+    for step in steps:
+        name = step.lstrip("+")
+        if step.startswith("-") or step == "WAIT":
+            held = None if step.startswith("-") else held
+        elif held:
+            count += (held, name) in (("SEQ", "SAVE"), ("WHITE 1", "SEL"), ("WHITE 1", "KNOB 1 1")) and FAULT != "no partner" or FAULT == "stray" and name == "ARP"
+        elif step.startswith("+"):
+            held = name
+        elif name == "PLAY":
+            plays = not plays
+        elif screen == "Overview" and name == "EDIT":
+            screen = "Track" if FAULT != "wrong way" else "Overview"
+        elif screen == "Track" and name == "HOME":
+            screen = "Overview"
+        elif screen == "Overview" and name == "SELECT 1" or screen == "Track" and name.startswith("WHITE") and int(name[6:]) < 9:
+            count += 1
+        elif FAULT == "active" and name == "BLACK 3" or FAULT == "knob" and name == "KNOB 4 -1":
+            count += 1
+    lights = dict.fromkeys(BUTTONS, "off")
+    if held == "SEQ":
+        lights |= {"SEQ": "pulse", "SAVE": "solid"}
+        lights |= {"PLAY": "solid"} if FAULT == "other light" else {}
+    else:
+        lights |= {"PLAY": "beat" if plays else "solid", "SEQ": "solid" if FAULT == "light" else "pulse"}
+        lights |= {"EDIT": "solid"} if screen == "Overview" else {"HOME": "solid"}
+        lights |= {"SEL": "solid"} if held else {}
+    return screen + "|" + " ".join(name + "=" + light for name, light in lights.items()) + f"|{count}{plays}{held}"
+
+
+for line in sys.stdin:
+    print(answer([step for step in line.rstrip().split(", ") if step]))
+"""
+FAULTS = {
+    "light": "SEQ: its light is solid",
+    "other light": "PLAY: its light is solid while SEQ is held",
+    "no partner": "SEL: with WHITE 1 held, a press does nothing",
+    "stray": "ARP: with SEQ held, a press does something",
+    "wrong way": "`try` leads to the screen Overview",
+    "active": "BLACK 3: a press does something",
+    "knob": "KNOB 4: a turn does something",
+}
+
 
 def run(work, text, command="check", *arguments):
     path = work / "map.toml"
@@ -195,10 +251,24 @@ def main(argv):
         chart = (work / "output/map.mmd").read_text(encoding="utf-8")
         named = [c["control"] for c in contexts[0]["controls"]]
         expect("the output", len(named) == len(set(named)) == 48 and 'overview -->|"press EDIT"| track' in chart, result)
+        program = work / "program"
+        program.write_text(PROGRAM % "", encoding="utf-8")
+        program.chmod(0o755)
+        built = MAP.replace('light = "solid", what = "Opens", source = "a" },\n    { control = "FX", gesture', 'light = "solid", what = "Opens", source = "a", built = false },\n    { control = "FX", gesture')
+        built = built.replace('interim = true },', "built = false },")
+        result = run(work, built, "compare", str(program))
+        expect("a program that follows the map", result[0] == 0 and "2 contexts" in result[1], result)
+        for fault, message in FAULTS.items():
+            program.write_text(PROGRAM % fault, encoding="utf-8")
+            result = run(work, built, "compare", str(program))
+            expect(f"the fault '{fault}'", result[0] == 1 and message in result[1], result)
+        program.write_text("#!/usr/bin/env bash\nexit 3\n", encoding="utf-8")
+        result = run(work, built, "compare", str(program))
+        expect("a program that fails", result[0] == 2 and "failed" in result[2], result)
     for failure in failures:
         print(f"self-test-interface-map: {failure}", file=sys.stderr)
     if not failures:
-        print(f"self-test-interface-map: {len(cases) + len(INVALID) + 5} cases passed")
+        print(f"self-test-interface-map: {len(cases) + len(INVALID) + len(FAULTS) + 7} cases passed")
     return 1 if failures else 0
 
 

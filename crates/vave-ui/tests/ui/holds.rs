@@ -211,10 +211,10 @@ fn several_looks_return_to_the_first_screen() {
 fn a_screen_that_opens_during_a_look_stays() {
     let mut stage = Stage::new();
     stage.press(black(1));
-    stage.chord(button(Button::Seq), button(Button::Edit));
+    stage.chord(button(Button::Lfo), button(Button::Edit));
     stage.wait(400);
     stage.release(black(1));
-    assert_eq!(stage.interface.screen(), Screen::Steps);
+    assert_eq!(stage.interface.screen(), Screen::Modulators);
 }
 
 #[test]

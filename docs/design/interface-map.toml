@@ -3,7 +3,9 @@
 # context: a screen, a state of one (`base`), or a view that shows only for a moment (`temporary`).
 #   A context takes the controls of its groups in `use`, then those of its base, and its own replace both.
 #   A control that no entry names does nothing there, and its light is off.
-#   `path` leads there from the overview of a demo project, for each context that is built.
+#   `path` leads there from the overview of a demo project, for each context that is built. `try` holds
+#   the same way for the program that answers for the code, or several ways to different states, and
+#   `screen` the name that it gives.
 #   `undecided` names the controls for which nothing is decided or proposed.
 #   `rest` is the light of a control that is only held, while nobody touches it.
 #   `same_as` names the screen that shows the same and stays open. `empty` marks a screen without a use.
@@ -59,46 +61,45 @@ next = "There is a next part."
 exists = "The selected engine exists."
 playing = "The song plays."
 armed = "A track is armed."
+effect = "The slot holds an effect."
 
 [groups.top]
 rest = { GLO = "pulse" }
 controls = [
-    { control = "HOME", gesture = "hold", does = "opens", to = "overview", what = "Leads straight to the overview", source = "OD-110" },
+    { control = "HOME", holding = "GLO", does = "opens", to = "overview", light = "solid", what = "Leads straight to the overview", source = "proposal, in place of holding HOME" },
     { control = "PLAY", does = "starts", light = "solid", what = "Starts the song", source = "OD-158" },
-    { control = "GLO", gesture = "hold", does = "shows", to = "battery-held", what = "Shows the battery until the release", source = "code", interim = true },
     { control = "SAVE", does = "saves", light = "solid", when = "unsaved", what = "Saves the project", source = "OD-157" },
-    { control = "EDIT", holding = "GLO", does = "opens", to = "settings-project", light = "solid", what = "Opens the global values with the battery", source = "OD-218", built = false },
+    { control = "EDIT", holding = "GLO", does = "opens", to = "settings-project", light = "solid", what = "Opens the global values with the battery", source = "OD-218" },
 ]
 
 [groups.undo]
 controls = [
-    { control = "OCT-", holding = "GLO", does = "changes", feature = "undo", light = "solid", when = "undo", what = "Undoes one step", source = "OD-218", built = false },
-    { control = "OCT+", holding = "GLO", does = "changes", feature = "undo", light = "solid", when = "redo", what = "Redoes one step", source = "OD-218", built = false },
-    { control = "OCT-", holding = "EDIT", does = "changes", feature = "undo", light = "solid", when = "undo", what = "Undoes one step", source = "code", interim = true },
-    { control = "OCT+", holding = "EDIT", does = "changes", feature = "undo", light = "solid", when = "redo", what = "Redoes one step", source = "code", interim = true },
+    { control = "OCT-", holding = "GLO", does = "changes", feature = "undo", light = "solid", when = "undo", what = "Undoes one step", source = "OD-218" },
+    { control = "OCT+", holding = "GLO", does = "changes", feature = "undo", light = "solid", when = "redo", what = "Redoes one step", source = "OD-218" },
 ]
 
 [groups.track]
+rest = { SEQ = "pulse", LFO = "pulse" }
 controls = [
-    { control = "SEQ", does = "opens", to = [
+    { control = "EDIT", holding = "SEQ", does = "opens", to = [
         "steps-drums",
         "steps-sampler",
         "steps-melody",
-    ], light = "solid", what = "Opens the steps of the clip", source = "OD-157" },
-    { control = "FX", does = "opens", to = "effects", light = "solid", what = "Opens the effects of the track", source = "OD-157", built = false },
+    ], light = "solid", what = "Opens the steps of the clip", source = "assumption" },
+    { control = "EDIT", holding = "LFO", does = "opens", to = "modulators", light = "solid", what = "Opens the four modulators of the track", source = "assumption" },
+    { control = "REC", holding = "GLO", does = "opens", to = "record-settings", light = "solid", what = "Opens the settings of the recording", source = "proposal", built = false },
+    { control = "FX", does = "opens", to = "effects", light = "solid", what = "Opens the effects of the track", source = "OD-157" },
     { control = "ARP", does = "opens", to = "note-effects", light = "solid", what = "Opens the note effects of the track", source = "OD-157", built = false },
-    { control = "LFO", does = "opens", to = "modulators", light = "solid", what = "Opens the four modulators of the track", source = "OD-157, OD-206", built = false },
     { control = "REC", does = "starts", light = "solid", what = "Begins or ends a recording", source = "proposal", built = false },
-    { control = "REC", gesture = "hold", does = "shows", to = "record-settings", what = "Shows the settings of the recording until the release", source = "proposal", built = false },
 ]
 
 [groups.sound]
 controls = [
-    { control = "KNOB 1", holding = "LFO", does = "changes", feature = "assign", shows = "an arrow at the value", what = "Assigns the chosen modulator to the value of the knob, and sets the amount", source = "OD-108", built = false },
-    { control = "KNOB 2", holding = "LFO", does = "changes", feature = "assign", shows = "an arrow at the value", what = "As knob 1", source = "OD-108", built = false },
-    { control = "KNOB 3", holding = "LFO", does = "changes", feature = "assign", shows = "an arrow at the value", what = "As knob 1", source = "OD-108", built = false },
-    { control = "KNOB 4", holding = "LFO", does = "changes", feature = "assign", shows = "an arrow at the value", what = "As knob 1", source = "OD-108", built = false },
-    { control = "ALGORITHM", holding = "LFO", does = "selects", feature = "assign", shows = "the badge of the modulator", what = "Chooses the modulator to assign", source = "OD-108", built = false },
+    { control = "KNOB 1", holding = "LFO", does = "changes", feature = "assign", shows = "an arrow at the value", what = "Assigns the chosen modulator to the value of the knob, and sets the amount", source = "OD-108" },
+    { control = "KNOB 2", holding = "LFO", does = "changes", feature = "assign", shows = "an arrow at the value", what = "As knob 1", source = "OD-108" },
+    { control = "KNOB 3", holding = "LFO", does = "changes", feature = "assign", shows = "an arrow at the value", what = "As knob 1", source = "OD-108" },
+    { control = "KNOB 4", holding = "LFO", does = "changes", feature = "assign", shows = "an arrow at the value", what = "As knob 1", source = "OD-108" },
+    { control = "ALGORITHM", holding = "LFO", does = "selects", feature = "assign", shows = "the badge of the modulator", what = "Chooses the modulator to assign", source = "OD-108" },
     { control = "KNOB 1", holding = "SEQ", does = "opens", to = "curve", shows = "the curve of the value", what = "Opens the automation curve of the value", source = "OD-191", built = false },
     { control = "KNOB 2", holding = "SEQ", does = "opens", to = "curve", shows = "the curve of the value", what = "As knob 1", source = "OD-191", built = false },
     { control = "KNOB 3", holding = "SEQ", does = "opens", to = "curve", shows = "the curve of the value", what = "As knob 1", source = "OD-191", built = false },
@@ -133,19 +134,15 @@ controls = [
 ]
 
 [groups.steps]
+rest = { LFO = "pulse" }
 controls = [
+    { control = "EDIT", holding = "LFO", does = "opens", to = "modulators", light = "solid", what = "Opens the four modulators of the track", source = "assumption" },
+    { control = "REC", holding = "GLO", does = "opens", to = "record-settings", light = "solid", what = "Opens the settings of the recording", source = "proposal", built = false },
     { control = "HOME", does = "opens", to = "overview", light = "solid", what = "Leads to the overview", source = "OD-110" },
-    { control = "SEQ", does = "opens", to = [
-        "track-drums",
-        "track-sampler",
-        "track-synth",
-    ], light = "pulse", what = "Closes the steps and shows the track", source = "code" },
     { control = "PRESETS", does = "shows", shows = "the small pages at the top", what = "Moves the view by 16 steps", means = "pages", source = "OD-201, OD-202" },
     { control = "REC", does = "starts", light = "solid", what = "Begins or ends a recording", source = "proposal", built = false },
-    { control = "REC", gesture = "hold", does = "shows", to = "record-settings", what = "Shows the settings of the recording until the release", source = "proposal", built = false },
-    { control = "FX", does = "opens", to = "effects", light = "solid", what = "Opens the effects of the track", source = "OD-157", built = false },
+    { control = "FX", does = "opens", to = "effects", light = "solid", what = "Opens the effects of the track", source = "OD-157" },
     { control = "ARP", does = "opens", to = "note-effects", light = "solid", what = "Opens the note effects of the track", source = "OD-157", built = false },
-    { control = "LFO", does = "opens", to = "modulators", light = "solid", what = "Opens the four modulators of the track", source = "OD-157, OD-206", built = false },
 ]
 
 [groups.held-step]
@@ -160,22 +157,24 @@ controls = [
 ]
 
 [groups.modulator]
+rest = { SEQ = "pulse" }
 controls = [
-    { control = "SEQ", does = "opens", to = [
+    { control = "ALGORITHM", does = "changes", shows = "the page of the other modulator", what = "Changes the kind of the modulator", replaces = "the modulator with its settings", safe = "undo", source = "code" },
+    { control = "EDIT", holding = "SEQ", does = "opens", to = [
         "steps-drums",
         "steps-sampler",
         "steps-melody",
-    ], light = "solid", what = "Opens the steps of the clip", source = "OD-157" },
+    ], light = "solid", what = "Opens the steps of the clip", source = "assumption" },
     { control = "HOME", does = "opens", to = "modulators", light = "solid", what = "Leads to the view of the modulators", source = "OD-110" },
-    { control = "EDIT", does = "opens", to = "connections", light = "solid", what = "Opens the connections of the modulator", source = "OD-111" },
+    { control = "EDIT", does = "opens", to = "connections", light = "solid", what = "Opens the connections of the modulator", source = "OD-111", built = false },
 ]
 
 [groups.insert]
 controls = [
+    { control = "FX", does = "nothing", what = "Nothing, because HOME leads back", source = "code" },
     { control = "HOME", does = "opens", to = "effects", light = "solid", what = "Leads to the effects of the track", source = "OD-110" },
-    { control = "FX", does = "opens", to = "effects", light = "pulse", what = "Closes the page of the effect", source = "OD-158" },
     { control = "WHITE 1-16", does = "plays", sign = "The keys play the instrument on every screen of a track", what = "Play the instrument", source = "proposal" },
-    { control = "ALGORITHM", does = "changes", shows = "the page of the other effect", what = "Changes the kind of the effect", replaces = "the effect with its settings", safe = "none", source = "proposal" },
+    { control = "ALGORITHM", does = "changes", shows = "the page of the other effect", what = "Changes the kind of the effect", replaces = "the effect with its settings", safe = "undo", source = "proposal" },
 ]
 
 [groups.screen-keys]
@@ -205,6 +204,8 @@ parent = ""
 built = true
 looks = "Four cards with small clips"
 path = ["press HOME"]
+try = "HOME"
+screen = "Projects"
 use = ["top", "undo"]
 controls = [
     { control = "SELECT", does = "selects", shows = "the yellow frame", what = "Selects a project", source = "OD-171" },
@@ -213,19 +214,11 @@ controls = [
         "save-question",
     ], light = "solid", what = "Opens the selected project", replaces = "the open project", safe = "asks", source = "OD-171, OD-59" },
     { control = "WHITE 1-4", does = "selects", to = [
+        "projects",
         "overview",
         "save-question",
     ], light = "solid", active = "pulse", sign = "Lit keys, and the selected one pulses", what = "Select a project. A second press opens it.", replaces = "the open project", safe = "asks", source = "OD-171" },
     { control = "EDIT", does = "opens", to = "project-actions", light = "solid", what = "Opens the actions of the selected project", source = "OD-173", built = false },
-    { control = "SEQ", does = "opens", to = [
-        "steps-drums",
-        "steps-sampler",
-        "steps-melody",
-    ], light = "solid", what = "Opens the steps of the last clip", source = "code", interim = true },
-    { control = "ENV", does = "opens", to = [
-        "hit-pages",
-        "synth-pages",
-    ], light = "solid", what = "Opens the envelope of the last track", source = "code", interim = true },
 ]
 
 [[context]]
@@ -236,6 +229,8 @@ parent = "projects"
 built = true
 looks = "Two disks, one of them crossed out"
 path = ["press HOME", "turn SELECT", "press SEL"]
+try = "KNOB 1 -3, HOME, SELECT 1, SEL"
+screen = "SaveQuestion"
 use = ["top"]
 controls = [
     { control = "HOME", does = "opens", to = "projects", light = "solid", what = "Cancels", source = "OD-172" },
@@ -296,35 +291,42 @@ parent = "projects"
 built = true
 looks = "Four tracks with four clips each"
 path = []
+try = ["", "KNOB 1 -3"]
+screen = "Overview"
 use = ["undo", "screen-keys"]
-rest = { GLO = "pulse" }
+rest = { GLO = "pulse", SEQ = "pulse", LFO = "pulse" }
+only_partners = ["WHITE 1-16"]
 dual = { "WHITE 1-16" = "A press launches, and a hold names the clip to open (OD-66, OD-157)." }
 controls = [
+    { control = "EDIT", holding = "SEQ", does = "opens", to = "scenes", light = "solid", what = "Opens the scenes", source = "assumption", built = false },
+    { control = "EDIT", holding = "SEQ", does = "opens", to = [
+        "steps-drums",
+        "steps-sampler",
+        "steps-melody",
+    ], light = "solid", what = "Opens the steps of the last clip of the track, until the scenes exist", source = "code", interim = true },
+    { control = "EDIT", holding = "LFO", does = "opens", to = "modulators", light = "solid", what = "Opens the four modulators of the selected track", source = "assumption" },
+    { control = "KNOB 1", holding = "LFO", does = "changes", feature = "assign", shows = "an arrow at the value", what = "Assigns the chosen modulator to the value of the knob, and sets the amount", source = "OD-108" },
+    { control = "KNOB 2", holding = "LFO", does = "changes", feature = "assign", shows = "an arrow at the value", what = "As knob 1", source = "OD-108" },
+    { control = "KNOB 3", holding = "LFO", does = "changes", feature = "assign", shows = "an arrow at the value", what = "As knob 1", source = "OD-108" },
+    { control = "KNOB 4", holding = "LFO", does = "changes", feature = "assign", shows = "an arrow at the value", what = "As knob 1", source = "OD-108" },
+    { control = "ALGORITHM", holding = "LFO", does = "selects", feature = "assign", shows = "the badge of the modulator", what = "Chooses the modulator to assign", source = "OD-108" },
+    { control = "WHITE 1-16", holding = "GLO", does = "opens", to = "clip-settings", light = "solid", what = "Opens the settings of the clip and launches nothing", source = "proposal", built = false },
     { control = "HOME", does = "opens", to = "projects", light = "solid", when = "projects", what = "Opens the list of projects", source = "OD-110" },
     { control = "PLAY", does = "starts", to = "overview-playing", light = "solid", what = "Starts the song", source = "OD-158" },
-    { control = "GLO", gesture = "hold", does = "shows", to = "battery-held", what = "Shows the battery until the release", source = "code", interim = true },
     { control = "SAVE", does = "saves", light = "solid", when = "unsaved", what = "Saves the project", source = "OD-157" },
     { control = "EDIT", does = "opens", to = [
         "track-drums",
         "track-sampler",
         "track-synth",
     ], light = "solid", what = "Opens the selected track", source = "OD-109" },
-    { control = "SEQ", does = "opens", to = "scenes", light = "solid", what = "Opens the scenes", means = "the scenes", source = "OD-157", built = false },
-    { control = "SEQ", does = "opens", to = [
-        "steps-drums",
-        "steps-sampler",
-        "steps-melody",
-    ], light = "solid", what = "Opens the steps of the last clip of the track", source = "code", interim = true },
     { control = "ENV", does = "opens", to = [
         "hit-pages",
         "synth-pages",
     ], light = "solid", what = "Opens the envelope of the selected track", source = "proposal" },
-    { control = "FX", does = "opens", to = "effects", light = "solid", what = "Opens the effects of the selected track", source = "proposal", built = false },
+    { control = "FX", does = "opens", to = "effects", light = "solid", what = "Opens the effects of the selected track", source = "proposal" },
     { control = "ARP", does = "opens", to = "note-effects", light = "solid", what = "Opens the note effects of the selected track", source = "proposal", built = false },
-    { control = "LFO", does = "opens", to = "modulators", light = "solid", what = "Opens the four modulators of the selected track", source = "OD-106, OD-206", built = false },
-    { control = "LFO", gesture = "hold", does = "shows", to = "modulators-held", what = "Shows the four modulators until the release", source = "OD-104, OD-206", built = false },
     { control = "SEL", does = "opens", to = "presets", light = "solid", what = "Opens the presets for the selected track", means = "the presets", source = "OD-211", built = false },
-    { control = "REC", does = "starts", to = "overview-armed", light = "solid", what = "Arms the selected track", means = "arms a track", source = "OD-204", built = false },
+    { control = "REC", does = "starts", to = "overview-armed", light = "solid", what = "Arms the selected track", means = "arms a track", source = "OD-204" },
     { control = "SELECT", does = "selects", shows = "the yellow frame", what = "Selects a track", source = "OD-73" },
     { control = "KNOB 1", does = "changes", shows = "the level of track 1", what = "Changes the level of track 1", source = "proposal" },
     { control = "KNOB 2", does = "changes", shows = "the level of track 2", what = "Changes the level of track 2", source = "proposal" },
@@ -338,8 +340,7 @@ controls = [
         "steps-sampler",
         "steps-melody",
     ], light = "solid", what = "Opens the steps of the held clip", source = "OD-66" },
-    { control = "GLO", holding = "WHITE 1-16", does = "opens", to = "clip-settings", light = "solid", what = "Opens the settings of the held clip", source = "OD-157", built = false },
-    { control = "EDIT", holding = "GLO", does = "opens", to = "settings-project", light = "solid", what = "Opens the global values with the battery", source = "OD-218", built = false },
+    { control = "EDIT", holding = "GLO", does = "opens", to = "settings-project", light = "solid", what = "Opens the global values with the battery", source = "OD-218" },
 ]
 
 [[context]]
@@ -351,6 +352,8 @@ parent = "projects"
 built = true
 looks = "A line runs around each playing clip"
 path = ["press PLAY"]
+try = "PLAY"
+screen = "Overview"
 controls = [
     { control = "PLAY", does = "starts", to = "overview", light = "beat", what = "Stops the song", source = "OD-158" },
     { control = "SAVE", does = "nothing", what = "Nothing, because saving needs a stopped song", source = "OD-18" },
@@ -365,17 +368,19 @@ parent = "projects"
 built = true
 looks = "A yellow plus in the slot"
 path = ["press WHITE 1-16"]
+try = "HOME, SELECT 3, SEL, WHITE 1"
+screen = "Overview"
 controls = [
+    { control = "EDIT", holding = "SEQ", does = "opens", to = [
+        "steps-drums",
+        "steps-sampler",
+        "steps-melody",
+    ], light = "solid", what = "Opens the steps of the slot, until the scenes exist", source = "code", interim = true },
     { control = "EDIT", does = "opens", to = [
         "track-drums",
         "track-sampler",
         "track-synth",
     ], light = "solid", what = "Opens the track, and not the slot in the yellow frame", means = "the track around the selected slot", source = "proposal" },
-    { control = "SEQ", does = "opens", to = [
-        "steps-drums",
-        "steps-sampler",
-        "steps-melody",
-    ], light = "solid", what = "Opens the steps of the slot", source = "proposal, until the scenes exist", interim = true },
 ]
 
 [[context]]
@@ -384,8 +389,11 @@ name = "Overview with an armed track"
 base = "overview"
 level = 2
 parent = "projects"
-built = false
+built = true
 looks = "The icon of the armed track on a white square"
+path = ["press REC"]
+try = "REC"
+screen = "Overview"
 controls = [
     { control = "HOME", does = "changes", to = "overview", light = "solid", what = "Ends the arming", means = "ends the arming", source = "OD-204" },
     { control = "REC", does = "changes", to = "overview", light = "beat", what = "Ends the arming, or arms the selected track instead", means = "arms a track", source = "OD-204, OD-219" },
@@ -398,32 +406,8 @@ controls = [
     { control = "BLACK 7-10", does = "plays", sign = "The key lights while it sounds", what = "Play the armed track", source = "OD-204" },
     { control = "BLACK 11", does = "plays", sign = "The key lights while it sounds", what = "Plays the armed track", source = "OD-204" },
     { control = "EDIT", holding = "WHITE 1-16", does = "nothing", what = "Nothing more than without the key", source = "proposal" },
-    { control = "GLO", holding = "WHITE 1-16", does = "nothing", what = "Nothing more than without the key", source = "proposal" },
+    { control = "WHITE 1-16", holding = "GLO", does = "nothing", what = "Nothing, because the keys play the armed track", source = "proposal" },
 ]
-
-[[context]]
-id = "battery-held"
-name = "Battery page while GLO is held"
-level = 3
-parent = "overview"
-built = true
-temporary = true
-same_as = "battery"
-looks = "A large battery"
-path = ["hold GLO"]
-interim = true
-controls = []
-
-[[context]]
-id = "modulators-held"
-name = "Modulators while LFO is held"
-level = 3
-parent = "overview"
-built = false
-temporary = true
-same_as = "modulators"
-looks = "Four cards with curves"
-controls = []
 
 [[context]]
 id = "presets-brief"
@@ -472,19 +456,19 @@ parent = "projects"
 built = true
 looks = "Four channels with faders"
 path = ["press BLACK 1-2"]
+try = "BLACK 2"
+screen = "Mixer"
 use = ["top", "undo", "screen-keys"]
+rest = { LFO = "pulse" }
 controls = [
+    { control = "EDIT", holding = "LFO", does = "opens", to = "modulators", light = "solid", what = "Opens the four modulators of the selected track", source = "assumption" },
+    { control = "KNOB 1", holding = "LFO", does = "changes", feature = "assign", shows = "an arrow at the value", what = "Assigns the chosen modulator to the value of the knob, and sets the amount", source = "OD-108" },
+    { control = "KNOB 2", holding = "LFO", does = "changes", feature = "assign", shows = "an arrow at the value", what = "As knob 1", source = "OD-108" },
+    { control = "KNOB 3", holding = "LFO", does = "changes", feature = "assign", shows = "an arrow at the value", what = "As knob 1", source = "OD-108" },
+    { control = "KNOB 4", holding = "LFO", does = "changes", feature = "assign", shows = "an arrow at the value", what = "As knob 1", source = "OD-108" },
+    { control = "ALGORITHM", holding = "LFO", does = "selects", feature = "assign", shows = "the badge of the modulator", what = "Chooses the modulator to assign", source = "OD-108" },
     { control = "HOME", does = "opens", to = "overview", light = "solid", what = "Leads to the overview", source = "code" },
-    { control = "FX", does = "opens", to = "sends", light = "solid", what = "Opens the effects of the two sends", source = "OD-157", built = false },
-    { control = "SEQ", does = "opens", to = [
-        "steps-drums",
-        "steps-sampler",
-        "steps-melody",
-    ], light = "solid", what = "Opens the steps of the last clip", source = "code", interim = true },
-    { control = "ENV", does = "opens", to = [
-        "hit-pages",
-        "synth-pages",
-    ], light = "solid", what = "Opens the envelope of the last track", source = "code", interim = true },
+    { control = "FX", does = "opens", to = "sends", light = "solid", what = "Opens the effects of the two sends", source = "OD-157" },
     { control = "SELECT", does = "selects", shows = "the yellow row", what = "Selects the row", source = "proposal" },
     { control = "KNOB 1", does = "changes", shows = "the row of track 1", what = "Changes the row for track 1", source = "proposal" },
     { control = "KNOB 2", does = "changes", shows = "the row of track 2", what = "Changes the row for track 2", source = "proposal" },
@@ -509,6 +493,8 @@ built = true
 empty = true
 looks = "An empty panel"
 path = ["press BLACK 3-6"]
+try = "BLACK 3"
+screen = "Effects"
 use = ["top", "undo", "screen-keys"]
 controls = [
     { control = "HOME", does = "opens", to = "overview", light = "solid", what = "Leads to the overview", source = "code" },
@@ -523,6 +509,8 @@ built = true
 empty = true
 looks = "An empty panel"
 path = ["press BLACK 3-6"]
+try = "BLACK 4"
+screen = "Macros"
 use = ["top", "undo", "screen-keys"]
 controls = [
     { control = "HOME", does = "opens", to = "overview", light = "solid", what = "Leads to the overview", source = "code" },
@@ -537,6 +525,8 @@ built = true
 empty = true
 looks = "An empty panel"
 path = ["press BLACK 3-6"]
+try = "BLACK 5"
+screen = ["FirstFree", "SecondFree"]
 use = ["top", "undo", "screen-keys"]
 controls = [
     { control = "HOME", does = "opens", to = "overview", light = "solid", what = "Leads to the overview", source = "code" },
@@ -550,11 +540,13 @@ parent = "overview"
 built = true
 looks = "Eight hits"
 path = ["press EDIT"]
+try = ["EDIT", "EDIT, KNOB 4 -3", "EDIT, KNOB 4 -3, +GLO, OCT-, -GLO"]
+screen = "Track"
 use = ["top", "undo", "track", "sound", "instrument"]
 dual = { "WHITE 1-8" = "A press plays, and a hold names the hit to open (OD-66, OD-157)." }
 controls = [
-    { control = "PRESETS", does = "changes", to = "hit-sound-brief", feature = "type of a hit", shows = "the type and the engine", what = "Chooses the type of the hit", replaces = "the values of the hit", safe = "undo", source = "OD-220", built = false },
-    { control = "ALGORITHM", does = "changes", to = "hit-sound-brief", feature = "engine of a hit", shows = "the type and the engine", what = "Chooses the engine of the hit", replaces = "the values of the hit", safe = "undo", source = "OD-220", built = false },
+    { control = "PRESETS", does = "changes", to = "hit-sound-brief", feature = "type of a hit", shows = "the type and the engine", what = "Chooses the type of the hit", replaces = "the values of the hit", safe = "undo", source = "OD-220" },
+    { control = "ALGORITHM", does = "changes", to = "hit-sound-brief", feature = "engine of a hit", shows = "the type and the engine", what = "Chooses the engine of the hit", replaces = "the values of the hit", safe = "undo", source = "OD-220" },
     { control = "HOME", does = "opens", to = "overview", light = "solid", what = "Leads to the overview", source = "OD-110" },
     { control = "EDIT", does = "opens", to = "hit-pages", light = "solid", what = "Opens the pages of the selected hit", source = "OD-109" },
     { control = "ENV", does = "opens", to = "hit-pages", light = "solid", what = "Opens the page with the decay of the selected hit", source = "OD-157" },
@@ -576,16 +568,18 @@ parent = "overview"
 built = true
 looks = "16 waveforms"
 path = ["turn SELECT", "press EDIT"]
+try = "SELECT 1, EDIT"
+screen = "Track"
 use = ["top", "undo", "track", "instrument"]
 dual = { "WHITE 1-16" = "A press plays, and a hold names the chop to open (OD-66, OD-157)." }
 controls = [
     { control = "HOME", does = "opens", to = "overview", light = "solid", what = "Leads to the overview", source = "OD-110" },
     { control = "EDIT", does = "opens", to = "chop", light = "solid", what = "Opens the editor of the highlighted chop", source = "OD-66, OD-109" },
-    { control = "ENV", does = "opens", to = "chop-envelope", light = "solid", what = "Opens the envelope of the highlighted chop", source = "OD-157, OD-164", built = false },
-    { control = "OCT+", does = "opens", to = "chop-sound", light = "solid", what = "Opens the sound page of the highlighted chop", source = "OD-163", built = false },
+    { control = "ENV", does = "opens", to = "chop-envelope", light = "solid", what = "Opens the envelope of the highlighted chop", source = "OD-157, OD-164" },
+    { control = "OCT+", does = "opens", to = "chop-sound", light = "solid", what = "Opens the sound page of the highlighted chop", source = "OD-163" },
     { control = "WHITE 1-16", does = "plays", sign = "The played chop gets the yellow frame", what = "Play a chop and highlight it", source = "OD-68" },
     { control = "EDIT", holding = "WHITE 1-16", does = "opens", to = "chop", light = "solid", what = "Opens the held chop", source = "OD-66" },
-    { control = "ENV", holding = "WHITE 1-16", does = "opens", to = "chop-envelope", light = "solid", what = "Opens the envelope or the decay of the held chop", source = "OD-157", built = false },
+    { control = "ENV", holding = "WHITE 1-16", does = "opens", to = "chop-envelope", light = "solid", what = "Opens the envelope or the decay of the held chop", source = "OD-157" },
 ]
 
 [[context]]
@@ -596,6 +590,8 @@ parent = "overview"
 built = true
 looks = "Four cards"
 path = ["turn SELECT", "press EDIT"]
+try = "SELECT 2, EDIT"
+screen = "Track"
 use = ["top", "undo", "track", "sound", "instrument", "sound-knobs"]
 controls = [
     { control = "HOME", does = "opens", to = "overview", light = "solid", what = "Leads to the overview", source = "OD-110" },
@@ -616,12 +612,14 @@ parent = "track-drums"
 built = true
 looks = "A picture of the hit and four values"
 path = ["press EDIT", "press EDIT"]
+try = "EDIT, EDIT"
+screen = "Sound"
 use = ["top", "undo", "track", "sound", "instrument", "sound-knobs", "pages"]
 controls = [
     { control = "PRESETS", does = "nothing", what = "Nothing, because only the engine changes here", source = "OD-220" },
-    { control = "ALGORITHM", does = "changes", to = "hit-sound-brief", feature = "engine of a hit", shows = "the type and the engine", what = "Chooses the engine of the hit", replaces = "the values of the hit", safe = "undo", source = "OD-220", built = false },
+    { control = "ALGORITHM", does = "changes", to = "hit-sound-brief", feature = "engine of a hit", shows = "the type and the engine", what = "Chooses the engine of the hit", replaces = "the values of the hit", safe = "undo", source = "OD-220" },
     { control = "HOME", does = "opens", to = "track-drums", light = "solid", what = "Leads to the drum kit", source = "OD-110" },
-    { control = "ENV", does = "shows", light = "solid", active = "pulse", what = "Shows the page with the decay", source = "OD-157" },
+    { control = "ENV", does = "shows", light = "solid", active = "off", what = "Shows the page with the decay", source = "OD-157" },
     { control = "WHITE 1-8", does = "plays", sign = "The picture changes to the played hit", what = "Play a hit and show its pages", source = "proposal" },
 ]
 
@@ -633,6 +631,8 @@ parent = "track-synth"
 built = true
 looks = "A picture of the sound and four values"
 path = ["turn SELECT", "press EDIT", "press EDIT"]
+try = "SELECT 2, EDIT, EDIT"
+screen = "Sound"
 use = [
     "top",
     "undo",
@@ -645,7 +645,7 @@ use = [
 ]
 controls = [
     { control = "HOME", does = "opens", to = "track-synth", light = "solid", what = "Leads to the first screen of the synthesizer", source = "OD-110" },
-    { control = "ENV", does = "shows", light = "solid", active = "pulse", what = "Shows the page with the envelope", source = "OD-157" },
+    { control = "ENV", does = "shows", light = "solid", active = "off", what = "Shows the page with the envelope", source = "OD-157" },
     { control = "KEYS", does = "plays", sign = "The keys are a piano", what = "Play notes", source = "proposal" },
 ]
 
@@ -657,17 +657,13 @@ parent = "track-synth"
 built = true
 looks = "Four pictures of engines"
 path = ["turn SELECT", "press EDIT", "turn ALGORITHM"]
+try = ["SELECT 2, EDIT, ALGORITHM 1", "SELECT 2, EDIT, ALGORITHM 2"]
+screen = "Engines"
 use = ["top", "undo"]
 controls = [
     { control = "HOME", does = "opens", to = "track-synth", light = "solid", what = "Cancels", source = "OD-140" },
     { control = "SEL", does = "changes", to = "track-synth", light = "solid", when = "exists", what = "Takes the engine", replaces = "the engine with its settings", safe = "none", source = "OD-140" },
     { control = "ALGORITHM", does = "selects", shows = "the frame around an engine", what = "Moves through the engines", source = "OD-140" },
-    { control = "SEQ", does = "opens", to = [
-        "steps-melody",
-    ], light = "solid", what = "Opens the steps of the clip", source = "code", interim = true },
-    { control = "ENV", does = "opens", to = [
-        "synth-pages",
-    ], light = "solid", what = "Opens the envelope", source = "code", interim = true },
 ]
 
 [[context]]
@@ -692,10 +688,12 @@ parent = "track-sampler"
 built = true
 looks = "A large waveform with a start and an end"
 path = ["turn SELECT", "press EDIT", "press EDIT"]
+try = "SELECT 1, EDIT, EDIT"
+screen = "Chop"
 use = ["top", "undo", "track"]
 controls = [
     { control = "HOME", does = "opens", to = "track-sampler", light = "solid", what = "Leads to the grid", source = "OD-110" },
-    { control = "ENV", does = "opens", to = "chop-envelope", light = "solid", what = "Opens the envelope of the chop", source = "OD-157, OD-164", built = false },
+    { control = "ENV", does = "opens", to = "chop-envelope", light = "solid", what = "Opens the envelope of the chop", source = "OD-157, OD-164" },
     { control = "SELECT", does = "selects", shows = "the yellow marker", what = "Selects the start or the end", source = "proposal" },
     { control = "KNOB 1", does = "changes", shows = "the marker and its time", what = "Moves the marker in coarse steps", source = "OD-69" },
     { control = "KNOB 2", does = "changes", shows = "the marker and its time", what = "Moves the marker in fine steps", source = "OD-69" },
@@ -710,10 +708,14 @@ id = "chop-sound"
 name = "Sound page of a chop"
 level = 4
 parent = "track-sampler"
-built = false
+built = true
 looks = "The number and the waveform, and four values"
+path = ["turn SELECT", "press EDIT", "press OCT+"]
+try = "SELECT 1, EDIT, OCT+"
+screen = "Sound"
 use = ["top", "undo", "track", "sound", "instrument", "sound-knobs"]
 controls = [
+    { control = "OCT+", does = "opens", to = "chop-envelope", light = "solid", what = "Shows the envelope", source = "code" },
     { control = "HOME", does = "opens", to = "track-sampler", light = "solid", what = "Leads to the grid", source = "OD-110" },
     { control = "ENV", does = "opens", to = "chop-envelope", light = "solid", what = "Opens the envelope of the chop", source = "OD-157" },
     { control = "OCT-", does = "opens", to = "track-sampler", light = "solid", what = "Leads back to the grid", source = "proposal" },
@@ -725,12 +727,15 @@ id = "chop-envelope"
 name = "Envelope page of a chop"
 level = 4
 parent = "track-sampler"
-built = false
+built = true
 looks = "The shaped waveform, and four values"
+path = ["turn SELECT", "press EDIT", "press ENV"]
+try = "SELECT 1, EDIT, ENV"
+screen = "Sound"
 use = ["top", "undo", "track", "sound", "instrument", "sound-knobs"]
 controls = [
+    { control = "OCT-", does = "opens", to = "chop-sound", light = "solid", what = "Shows the sound page", source = "code" },
     { control = "HOME", does = "opens", to = "track-sampler", light = "solid", what = "Leads to the grid", source = "OD-110" },
-    { control = "ENV", does = "opens", to = "track-sampler", light = "pulse", what = "Closes the page", source = "OD-158" },
     { control = "WHITE 1-16", does = "plays", sign = "The waveform changes to the played chop", what = "Play a chop and show it", source = "proposal" },
 ]
 
@@ -741,7 +746,9 @@ level = 3
 parent = "overview"
 built = true
 looks = "Eight rows with 16 steps"
-path = ["press EDIT", "press SEQ"]
+path = ["hold SEQ, press EDIT"]
+try = "+SEQ, EDIT, -SEQ"
+screen = "Steps"
 use = ["top", "undo", "steps", "held-step"]
 dual = { "WHITE 1-16" = "A tap adds or removes a note, and a hold names the note to change (OD-74, OD-78, OD-190)." }
 controls = [
@@ -758,19 +765,19 @@ level = 3
 parent = "overview"
 built = true
 looks = "Eight of 16 rows with 16 steps"
-path = ["turn SELECT", "press EDIT", "press SEQ"]
+path = ["turn SELECT", "hold SEQ, press EDIT"]
+try = "SELECT 1, +SEQ, EDIT, -SEQ"
+screen = "Steps"
 use = ["top", "undo", "steps", "held-step"]
 dual = { "WHITE 1-16" = "A tap adds or removes a note, and a hold names the note to change (OD-74, OD-78, OD-190)." }
 controls = [
-    { control = "ENV", does = "opens", to = "chop-envelope", light = "solid", what = "Opens the envelope of the selected chop", source = "OD-157", built = false },
+    { control = "ENV", does = "opens", to = "chop-envelope", light = "solid", what = "Opens the envelope of the selected chop", source = "OD-157" },
     { control = "SELECT", does = "selects", shows = "the taller row", what = "Selects a chop", source = "proposal" },
     { control = "WHITE 1-16", does = "enters", light = "content", sign = "The 16 columns of the screen, and lit keys for the notes", what = "Enter a note. A short press on a note removes it.", replaces = "the note", safe = "undo", source = "OD-187" },
     { control = "BLACK 1-8", does = "selects", light = "solid", active = "pulse", sign = "Lit keys, and the selected one pulses", what = "Select a chop", source = "OD-185" },
     { control = "BLACK 9-10", does = "selects", light = "solid", active = "pulse", sign = "Lit keys, and the set in view pulses", what = "Show the first or the second 8 chops", source = "OD-185" },
     { control = "OCT-", does = "shows", feature = "chop set", light = "solid", when = "previous", what = "Shows the first 8 chops", source = "OD-202" },
     { control = "OCT+", does = "shows", feature = "chop set", light = "solid", when = "next", what = "Shows the second 8 chops", source = "OD-202" },
-    { control = "OCT-", holding = "SEQ", does = "shows", feature = "chop set", light = "solid", when = "previous", what = "As without SEQ", source = "OD-185" },
-    { control = "OCT+", holding = "SEQ", does = "shows", feature = "chop set", light = "solid", when = "next", what = "As without SEQ", source = "OD-185" },
 ]
 
 [[context]]
@@ -780,7 +787,9 @@ level = 3
 parent = "overview"
 built = true
 looks = "A piano roll"
-path = ["turn SELECT", "press EDIT", "press SEQ"]
+path = ["turn SELECT", "hold SEQ, press EDIT"]
+try = "SELECT 2, +SEQ, EDIT, -SEQ"
+screen = "Steps"
 use = ["top", "undo", "steps"]
 dual = { KEYS = "A tap adds or removes a note, a hold names the note to change, and a double tap splits it (OD-76, OD-78, OD-189, OD-190)." }
 controls = [
@@ -789,8 +798,6 @@ controls = [
     { control = "ALGORITHM", does = "shows", shows = "the rows in view", what = "Scrolls up and down", means = "scrolls", source = "proposal" },
     { control = "OCT-", does = "changes", feature = "octave", light = "solid", when = "previous", what = "Moves the keys down by an octave", means = "octave", source = "OD-201" },
     { control = "OCT+", does = "changes", feature = "octave", light = "solid", when = "next", what = "Moves the keys up by an octave", means = "octave", source = "OD-201" },
-    { control = "OCT-", holding = "SEQ", does = "changes", feature = "octave", light = "solid", when = "previous", what = "As without SEQ", source = "OD-186" },
-    { control = "OCT+", holding = "SEQ", does = "changes", feature = "octave", light = "solid", when = "next", what = "As without SEQ", source = "OD-186" },
     { control = "KEYS", does = "enters", light = "content", sign = "The keys are a piano, with the notes of the step lit", what = "Enter a note at the selected step. A tap on a note removes it.", replaces = "the note", safe = "undo", source = "OD-76" },
     { control = "KEYS", gesture = "double", does = "changes", feature = "split a note", what = "Splits a note that began earlier", source = "OD-189" },
     { control = "EDIT", holding = "KEYS", does = "opens", to = "note", light = "solid", what = "Opens the pages of the held note", source = "OD-190" },
@@ -810,7 +817,9 @@ parent = "steps-drums"
 parents = ["steps-drums", "steps-sampler", "steps-melody"]
 built = true
 looks = "The steps around the note, and four values"
-path = ["press EDIT", "press SEQ", "hold WHITE 1-16, press EDIT"]
+path = ["hold SEQ, press EDIT", "hold WHITE 1-16, press EDIT"]
+try = "+SEQ, EDIT, -SEQ, +WHITE 1, EDIT, -WHITE 1"
+screen = "Note"
 use = ["top", "undo", "sound-knobs", "pages"]
 controls = [
     { control = "HOME", does = "opens", to = [
@@ -818,17 +827,8 @@ controls = [
         "steps-sampler",
         "steps-melody",
     ], light = "solid", what = "Leads back to the steps", source = "OD-110" },
-    { control = "SEQ", does = "opens", to = [
-        "steps-drums",
-        "steps-sampler",
-        "steps-melody",
-    ], light = "pulse", what = "Leads back to the steps", source = "code" },
     { control = "OCT-", does = "shows", feature = "more note values", light = "solid", when = "previous", what = "Shows the previous page", source = "OD-112" },
     { control = "OCT+", does = "shows", feature = "more note values", light = "solid", when = "next", what = "Shows the next page", source = "OD-112" },
-    { control = "ENV", does = "opens", to = [
-        "hit-pages",
-        "synth-pages",
-    ], light = "solid", what = "Opens the envelope of the sound", source = "code", interim = true },
 ]
 
 [[context]]
@@ -872,30 +872,29 @@ name = "Effects of a track"
 level = 4
 parent = "track-synth"
 parents = ["track-drums", "track-sampler", "track-synth"]
-built = false
+built = true
 looks = "Three slots and the sends in a chain"
+path = ["press FX"]
+try = ["FX", "FX, ALGORITHM 1"]
+screen = "Inserts"
 use = ["top", "undo", "track", "octave-with-seq"]
 controls = [
+    { control = "FX", does = "nothing", what = "Nothing, because HOME leads back", source = "code" },
     { control = "HOME", does = "opens", to = [
         "track-drums",
         "track-sampler",
         "track-synth",
     ], light = "solid", what = "Leads to the track", source = "OD-110" },
-    { control = "FX", does = "opens", to = [
-        "track-drums",
-        "track-sampler",
-        "track-synth",
-    ], light = "pulse", what = "Closes the effects", source = "OD-158" },
     { control = "EDIT", does = "opens", to = [
         "filter",
         "distortion",
         "eq",
-    ], light = "solid", what = "Opens the selected effect", source = "OD-109" },
+    ], light = "solid", when = "effect", what = "Opens the selected effect", source = "OD-109" },
     { control = "SELECT", does = "selects", shows = "the yellow frame", what = "Selects a slot", source = "OD-109" },
-    { control = "KNOB 1", does = "changes", shows = "the line through or past the slot", what = "Switches the effect in slot 1 on or off", source = "OD-215" },
-    { control = "KNOB 2", does = "changes", shows = "the line through or past the slot", what = "Switches the effect in slot 2 on or off", source = "OD-215" },
-    { control = "KNOB 3", does = "changes", shows = "the line through or past the slot", what = "Switches the effect in slot 3 on or off", source = "OD-215" },
-    { control = "ALGORITHM", does = "changes", shows = "the name of the effect", what = "Changes the kind of the effect", replaces = "the effect with its settings", safe = "none", source = "proposal" },
+    { control = "KNOB 1", does = "changes", when = "effect", shows = "the line through or past the slot", what = "Switches the effect in slot 1 on or off", source = "OD-215" },
+    { control = "KNOB 2", does = "changes", when = "effect", shows = "the line through or past the slot", what = "Switches the effect in slot 2 on or off", source = "OD-215" },
+    { control = "KNOB 3", does = "changes", when = "effect", shows = "the line through or past the slot", what = "Switches the effect in slot 3 on or off", source = "OD-215" },
+    { control = "ALGORITHM", does = "changes", shows = "the name of the effect", what = "Changes the kind of the effect", replaces = "the effect with its settings", safe = "undo", source = "proposal" },
     { control = "WHITE 1-16", does = "plays", sign = "The keys play the instrument on every screen of a track", what = "Play the instrument", source = "proposal" },
 ]
 
@@ -904,8 +903,11 @@ id = "filter"
 name = "Page of a filter"
 level = 5
 parent = "effects"
-built = false
+built = true
 looks = "The curve of the filter and four values"
+path = ["press FX", "turn ALGORITHM", "press EDIT"]
+try = "FX, ALGORITHM 1, EDIT"
+screen = "Insert"
 use = [
     "top",
     "undo",
@@ -922,8 +924,11 @@ id = "distortion"
 name = "Pages of a distortion"
 level = 5
 parent = "effects"
-built = false
+built = true
 looks = "The curve of the distortion and four values"
+path = ["press FX", "turn ALGORITHM", "press EDIT"]
+try = "FX, ALGORITHM 2, EDIT"
+screen = "Insert"
 use = [
     "top",
     "undo",
@@ -943,8 +948,11 @@ id = "eq"
 name = "Pages of an EQ"
 level = 5
 parent = "effects"
-built = false
+built = true
 looks = "The curve of the EQ and four values"
+path = ["press FX", "turn ALGORITHM", "press EDIT"]
+try = "FX, ALGORITHM 3, EDIT"
+screen = "Insert"
 use = [
     "top",
     "undo",
@@ -983,25 +991,27 @@ controls = [
         "track-sampler",
         "track-synth",
     ], light = "solid", what = "Leads to the track", source = "OD-110" },
-    { control = "ARP", does = "opens", to = [
-        "track-drums",
-        "track-sampler",
-        "track-synth",
-    ], light = "pulse", what = "Closes the note effects", source = "OD-158" },
 ]
 
 [[context]]
 id = "modulators"
 name = "The four modulators of a track"
-level = 3
-parent = "overview"
-built = false
+level = 4
+parent = "track-synth"
+parents = ["track-drums", "track-sampler", "track-synth"]
+built = true
 looks = "Four cards with curves"
+path = ["hold LFO, press EDIT"]
+try = "+LFO, EDIT, -LFO"
+screen = "Modulators"
 use = ["top", "undo"]
-undecided = ["KEYS"]
 controls = [
-    { control = "HOME", does = "opens", to = "?", light = "solid", what = "Leads to the overview or to the track", source = "proposal" },
-    { control = "LFO", does = "opens", to = "?", light = "pulse", what = "Closes the view", source = "OD-158" },
+    { control = "WHITE 1-16", does = "plays", sign = "The keys play the instrument on every screen of a track", what = "Play the instrument", source = "proposal" },
+    { control = "HOME", does = "opens", to = [
+        "track-drums",
+        "track-sampler",
+        "track-synth",
+    ], light = "solid", what = "Leads to the track", source = "code" },
     { control = "SELECT", does = "selects", shows = "the yellow frame", what = "Selects a modulator", source = "OD-106" },
     { control = "SEL", does = "opens", to = [
         "lfo",
@@ -1015,65 +1025,71 @@ controls = [
         "step-modulator",
         "envelope-modulator",
     ], light = "solid", what = "Opens the selected modulator", source = "OD-106" },
-    { control = "ALGORITHM", does = "changes", shows = "the curve on the card", what = "Changes the kind of the modulator", replaces = "the modulator with its settings", safe = "none", source = "proposal" },
+    { control = "ALGORITHM", does = "changes", shows = "the curve on the card", what = "Changes the kind of the modulator", replaces = "the modulator with its settings", safe = "undo", source = "proposal" },
 ]
 
 [[context]]
 id = "lfo"
 name = "Pages of an LFO"
-level = 4
+level = 5
 parent = "modulators"
-built = false
+built = true
 looks = "The shape and four values"
+path = ["hold LFO, press EDIT", "press EDIT"]
+try = "+LFO, EDIT, -LFO, EDIT"
+screen = "Modulator"
 use = ["top", "undo", "modulator", "sound-knobs", "pages", "octave-with-seq"]
 controls = [
-    { control = "LFO", does = "opens", to = "modulators", light = "pulse", what = "Closes the page", source = "OD-158" },
     { control = "WHITE 1-16", does = "plays", sign = "The keys play the instrument on every screen of a track", what = "Play the instrument", source = "proposal" },
 ]
 
 [[context]]
 id = "random"
 name = "Pages of the random modulator"
-level = 4
+level = 5
 parent = "modulators"
-built = false
+built = true
 looks = "A random curve and four values"
+path = ["hold LFO, press EDIT", "press EDIT"]
+try = "+LFO, EDIT, -LFO, ALGORITHM 1, EDIT"
+screen = "Modulator"
 use = ["top", "undo", "modulator", "sound-knobs", "pages", "octave-with-seq"]
 controls = [
-    { control = "LFO", does = "opens", to = "modulators", light = "pulse", what = "Closes the page", source = "OD-158" },
     { control = "WHITE 1-16", does = "plays", sign = "The keys play the instrument on every screen of a track", what = "Play the instrument", source = "proposal" },
 ]
 
 [[context]]
 id = "step-modulator"
 name = "Page of the step modulator"
-level = 4
+level = 5
 parent = "modulators"
-built = false
+built = true
 looks = "16 bars and four values"
-use = ["top", "undo", "modulator", "sound-knobs"]
+path = ["hold LFO, press EDIT", "press EDIT"]
+try = "+LFO, EDIT, -LFO, ALGORITHM 2, EDIT"
+screen = "Modulator"
+use = ["top", "undo", "modulator", "sound-knobs", "pages"]
 controls = [
-    { control = "LFO", does = "opens", to = "modulators", light = "pulse", what = "Closes the page", source = "OD-158" },
     { control = "WHITE 1-16", does = "selects", light = "content", sign = "The 16 bars of the screen", what = "Select a step", source = "proposal" },
 ]
 
 [[context]]
 id = "envelope-modulator"
 name = "Page of the envelope modulator"
-level = 4
+level = 5
 parent = "modulators"
-built = false
-looks = "Not drawn, but an envelope"
-use = ["top", "undo", "modulator"]
-undecided = ["KNOB 1", "KNOB 2", "KNOB 3", "KNOB 4"]
-controls = [
-    { control = "LFO", does = "opens", to = "modulators", light = "pulse", what = "Closes the page", source = "OD-158" },
-]
+built = true
+looks = "An envelope and four values"
+path = ["hold LFO, press EDIT", "press EDIT"]
+try = "+LFO, EDIT, -LFO, ALGORITHM 3, EDIT"
+screen = "Modulator"
+use = ["top", "undo", "modulator", "sound-knobs", "pages"]
+controls = []
 
 [[context]]
 id = "connections"
 name = "Connections of a modulator"
-level = 5
+level = 6
 parent = "lfo"
 parents = ["lfo", "random", "step-modulator", "envelope-modulator"]
 built = false
@@ -1095,13 +1111,15 @@ id = "sends"
 name = "Effects of the two sends"
 level = 3
 parent = "mixer"
-built = false
+built = true
 looks = "A send and four values"
+path = ["press BLACK 1-2", "press FX"]
+try = "BLACK 2, FX"
+screen = "Sends"
 use = ["top", "undo", "sound-knobs", "pages"]
 controls = [
     { control = "HOME", does = "opens", to = "mixer", light = "solid", what = "Leads to the mixer", source = "OD-110" },
-    { control = "FX", does = "opens", to = "mixer", light = "pulse", what = "Closes the sends", source = "OD-158" },
-    { control = "ALGORITHM", does = "opens", to = "send-choice", shows = "the choice of the effect", what = "Opens the choice of the effect", source = "proposal" },
+    { control = "ALGORITHM", does = "opens", to = "send-choice", shows = "the choice of the effect", what = "Opens the choice of the effect", source = "proposal", built = false },
 ]
 
 [[context]]
@@ -1129,7 +1147,6 @@ use = ["top", "undo"]
 undecided = ["SELECT", "KNOB 1", "KNOB 2", "KNOB 3", "KNOB 4", "KEYS"]
 controls = [
     { control = "HOME", does = "opens", to = "overview", light = "solid", what = "Leads to the overview", source = "OD-110" },
-    { control = "SEQ", does = "opens", to = "overview", light = "pulse", what = "Closes the scenes", source = "OD-158" },
     { control = "EDIT", does = "opens", to = "scene-key", light = "solid", what = "Opens the key and the mode of the scene", source = "proposal" },
 ]
 
@@ -1181,14 +1198,21 @@ id = "settings-project"
 name = "Settings of the project"
 level = 3
 parent = "overview"
-built = false
+built = true
 looks = "The tempo, the key, the mode, the seed, and a small battery"
-use = ["top", "undo", "sound-knobs"]
+path = ["hold GLO, press EDIT"]
+try = "+GLO, EDIT, -GLO"
+screen = "Settings"
+use = ["top", "undo"]
 undecided = ["SELECT"]
 controls = [
-    { control = "HOME", does = "opens", to = "?", light = "solid", what = "Leads to the overview or to the screen before", source = "proposal" },
-    { control = "OCT+", does = "opens", to = "settings-device", light = "solid", what = "Shows the settings of the device", source = "proposal" },
-    { control = "EDIT", does = "opens", to = "seed", light = "solid", what = "Opens the seed", source = "proposal" },
+    { control = "KNOB 1", does = "changes", shows = "the tempo", what = "Changes the tempo", source = "proposal", built = false },
+    { control = "KNOB 2", does = "changes", shows = "the key", what = "Changes the key", source = "proposal", built = false },
+    { control = "KNOB 3", does = "changes", shows = "the mode", what = "Changes the mode", source = "proposal", built = false },
+    { control = "KNOB 4", does = "changes", shows = "the seed", what = "Changes the seed", source = "proposal", built = false },
+    { control = "HOME", does = "opens", to = "?", light = "solid", what = "Leads back to the screen before", source = "code" },
+    { control = "OCT+", does = "opens", to = "settings-device", light = "solid", what = "Shows the settings of the device", source = "proposal", built = false },
+    { control = "EDIT", does = "opens", to = "seed", light = "solid", what = "Opens the seed", source = "proposal", built = false },
     { control = "EDIT", holding = "GLO", does = "nothing", what = "Nothing, because the screen is open", source = "proposal" },
 ]
 
@@ -1311,105 +1335,6 @@ covers = [
 ]
 
 [[known]]
-title = "SEQ"
-decided = "OD-157, OD-185, OD-186, OD-191"
-reason = "SEQ opens the steps, and held with a knob it opens a curve. Held with OCT- and OCT+, it moves the keys on screens with pages."
-solution = "SEQ is only held. With EDIT it opens the steps, and on the overview the scenes. With a knob it opens the curve. In the step editors SEQ is off, and HOME leads back. The owner was asked and has not answered, so this is an assumption."
-covers = [
-    { rule = 1, control = "SEQ", count = 14 },
-    { rule = 3, control = [
-        "KNOB 1",
-        "KNOB 2",
-        "KNOB 3",
-        "KNOB 4",
-    ], detail = "SEQ", count = 36 },
-    { rule = 3, control = "-", contexts = [
-        "curve",
-    ], count = 1 },
-    { rule = 3, control = [
-        "OCT-",
-        "OCT+",
-    ], detail = "SEQ", count = 18 },
-    { rule = 6, control = "SEQ", count = 1 },
-]
-
-[[known]]
-title = "LFO"
-decided = "OD-104, OD-106, OD-108"
-reason = "LFO opens the modulators, and held with a knob it assigns one. Held alone on the overview, it shows them."
-solution = "LFO is only held. With a knob it assigns, with ALGORITHM it chooses the modulator, and with EDIT it opens the four modulators. The view while it is held alone goes. The owner was asked and has not answered, so this is an assumption."
-covers = [
-    { rule = 1, control = "LFO", count = 10 },
-    { rule = 3, control = [
-        "KNOB 1",
-        "KNOB 2",
-        "KNOB 3",
-        "KNOB 4",
-        "ALGORITHM",
-    ], detail = "LFO", count = 45 },
-    { rule = 3, control = "LFO", detail = "hold", count = 1 },
-    { rule = 4, control = "LFO", count = 1 },
-]
-
-[[known]]
-title = "The settings of a clip"
-decided = "OD-157, OD-180"
-reason = "GLO is only held (OD-218), so it cannot be pressed while the key of a clip is held."
-solution = "GLO is held first, and then the key of a clip opens its settings. This launches nothing. If the key goes down first, GLO does nothing with it, and the launch stays."
-covers = [{ rule = 1, control = "GLO", count = 1 }]
-
-[[known]]
-title = "The sign for the held key of a clip"
-decided = "OD-66"
-reason = "EDIT is lit on the overview before and after the key goes down, so nothing tells that it now opens the clip."
-solution = "While the key of a clip is held, only EDIT stays lit, and the other buttons are off and do nothing."
-covers = [
-    { rule = 3, control = "EDIT", detail = "WHITE 1-16", contexts = [
-        "overview",
-    ], count = 1 },
-]
-
-[[known]]
-title = "HOME held"
-decided = "OD-110"
-reason = "A press of HOME goes up one level, and HOME held alone leads straight to the overview."
-solution = "HOME is only pressed. GLO held with HOME leads straight to the overview."
-covers = [
-    { rule = 1, control = "HOME", count = 48 },
-    { rule = 3, control = "HOME", detail = "hold", count = 49 },
-    { rule = 4, control = "HOME", count = 49 },
-]
-
-[[known]]
-title = "REC held"
-decided = "proposal"
-reason = "REC records, and held alone it shows the settings of the recording."
-solution = "REC is only pressed. GLO held with REC opens the settings of the recording."
-covers = [
-    { rule = 1, control = "REC", count = 16 },
-    { rule = 3, control = "REC", detail = "hold", count = 16 },
-    { rule = 3, control = "-", contexts = [
-        "record-settings",
-    ], count = 1 },
-    { rule = 4, control = "REC", count = 16 },
-]
-
-[[known]]
-title = "Lights of what is open or on"
-decided = "OD-158"
-reason = "The button of the open screen pulses slowly. The owner has given the slow pulse to the buttons that are held."
-solution = "The button of the open screen is off, because HOME leaves it."
-covers = [
-    { rule = 2, control = [
-        "ARP",
-        "ENV",
-        "FX",
-        "LFO",
-        "SEQ",
-    ], detail = "pulse", count = 19 },
-]
-
-[[known]]
 title = "Dark keys without a sign"
 decided = "OD-77, and proposals"
 reason = "The keys of the screens, the scenes, the fill, and the throws are dark, and no screen shows them."
@@ -1434,25 +1359,24 @@ covers = [
 [[known]]
 title = "Changes that nothing takes back"
 decided = "OD-111, OD-140, OD-157, and proposals"
-reason = "Another instrument, engine, effect, or modulator replaces the old one with its settings, and a turn to 0 removes a connection. The undo knows none of these."
+reason = "Another instrument, engine, or effect of a send replaces the old one with its settings, and a turn to 0 removes a connection. The undo knows none of these, because none of them is built."
 solution = "One place in RAM keeps the whole sound of a track from before the change, which OD-211 needs for the presets anyway. The undo brings it back in all these cases."
-covers = [{ rule = 9, control = ["ALGORITHM", "SEL", "KNOB 1"], count = 9 }]
+covers = [{ rule = 9, control = ["ALGORITHM", "SEL", "KNOB 1"], count = 4 }]
 
 [[known]]
 title = "Where HOME leads"
 decided = "open"
-reason = "Nothing is decided for the modulators, the settings, and the presets. In the mixer, HOME leads to the overview, which is on the same level."
+reason = "Nothing is decided for the settings, and the presets. In the mixer, HOME leads to the overview, which is on the same level."
 solution = "HOME leads back to the screen from which the user came. The mixer counts as one level below the overview."
 covers = [
     { rule = 5, control = "HOME", contexts = [
-        "modulators",
         "settings-project",
         "settings-device",
         "battery",
         "presets",
         "preset-save",
         "mixer",
-    ], count = 7 },
+    ], count = 6 },
 ]
 
 [[known]]
