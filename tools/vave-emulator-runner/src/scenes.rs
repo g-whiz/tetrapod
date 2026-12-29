@@ -217,11 +217,15 @@ impl ChipScript {
             let first = script.board.last_step().map(|(address, is_interrupted)| {
                 (address / 64) | (u32::from(is_interrupted) << 31)
             });
-            let second = script.board.second_place().map(|address| address / 64);
-            for (last, word) in last.iter_mut().zip([first, second]) {
-                if word.is_some() && *last != word {
-                    *last = word;
-                    words.extend(word);
+            let second = script.board.second_places().iter();
+            let steps = first.map(|word| (0, word));
+            for (processor, word) in steps
+                .into_iter()
+                .chain(second.map(|address| (1, address / 64)))
+            {
+                if last[processor] != Some(word) {
+                    last[processor] = Some(word);
+                    words.push(word);
                 }
             }
         })?;

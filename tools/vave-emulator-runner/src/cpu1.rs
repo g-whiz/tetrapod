@@ -167,8 +167,10 @@ pub(crate) struct Cpu1 {
     /// them. Until one of them changes, running the loop changes nothing.
     waits_for: Option<Vec<(u32, u32)>>,
     /// The state after the last jump back, and the words that were read since, while the
-    /// processor writes nothing. Only [`step_in_time`](Self::step_in_time) keeps it.
+    /// processor writes nothing.
     round: Option<(State, Vec<(u32, u32)>)>,
+    /// The instructions that it has run more than the first processor.
+    ahead: u32,
     /// What TIMER4 shows it until something starts the timer again after a reset.
     pub(crate) stopped_count: u32,
 }
@@ -212,6 +214,7 @@ impl Cpu1 {
             has_stopped: false,
             waits_for: None,
             round: None,
+            ahead: 0,
             stopped_count: 0,
         }
     }
@@ -264,7 +267,11 @@ impl Cpu1 {
         if self.is_at_rest(soc, instructions, rules) {
             return Ok(());
         }
-        let mut left = instructions;
+        let mut left = instructions.saturating_sub(self.ahead);
+        self.ahead = self.ahead.saturating_sub(instructions);
+        if left == 0 {
+            return Ok(());
+        }
         let mut is_silent = true;
         while left > 0
             && (rules.ignores_hold || !Self::is_held(soc))
@@ -279,7 +286,7 @@ impl Cpu1 {
             }
         }
         if left == 0 && is_silent && self.allowed.is_some() && !Self::is_held(soc) {
-            self.waits_for = self.find_wait(soc, rules)?;
+            self.find_wait(soc, rules)?;
         }
         Ok(())
     }
@@ -403,36 +410,24 @@ impl Cpu1 {
         Ok((ran, None))
     }
 
-    /// Runs a few more instructions and returns the words that they read, with their values, if
-    /// the processor comes back to the state from before, has written nothing, and has read
-    /// nothing but RAM.
-    fn find_wait(
-        &mut self,
-        soc: &mut Soc,
-        rules: Rules,
-    ) -> Result<Option<Vec<(u32, u32)>>, String> {
-        /// The longest loop, in instructions.
-        const LONGEST: u32 = 32;
-        let before = self.state();
-        let mut words = Vec::new();
+    /// Runs a few more instructions, until the processor comes back to a state from before
+    /// without a write, or has written something. The next turns are shorter by as many.
+    fn find_wait(&mut self, soc: &mut Soc, rules: Rules) -> Result<(), String> {
+        /// Two rounds of the longest loop, in instructions, because a round is known only from
+        /// its first jump back on.
+        const LONGEST: u32 = 64;
+        self.round = None;
         for _ in 0..LONGEST {
-            let (_, reads) = self.turn(soc, 1, rules, true)?;
-            let Some(reads) = reads else {
-                return Ok(None);
-            };
-            if !reads.iter().all(|address| RAM.contains(address)) {
-                return Ok(None);
-            }
-            words.extend(
-                reads
-                    .into_iter()
-                    .map(|address| (address, soc.read32(address))),
-            );
-            if self.state() == before {
-                return Ok(Some(words));
+            let address = self.cpu.pc;
+            let (ran, reads) = self.turn(soc, 1, rules, true)?;
+            self.ahead += ran;
+            let is_silent = reads.is_some();
+            self.note_round(soc, address, reads);
+            if !is_silent || self.waits_for.is_some() {
+                break;
             }
         }
-        Ok(None)
+        Ok(())
     }
 
     /// Returns everything in the processor that decides what it does next.
