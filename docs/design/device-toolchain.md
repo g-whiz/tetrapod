@@ -357,7 +357,9 @@ The chip can get a multiply with a 64-bit result wrong (Section 9 of `docs/resea
 
 The check makes one more exception, for the loops `instructions::whole` and `mixed::wide_sum` of `vave_kernels::probe`. They time this multiply. Only the test build holds them, runs them on request, and uses none of their results. `vave-prototype` and `vave-drawing-cost` still hold such multiplies and are not checked, because they never leave the emulator.
 
-The check does not see the recovery core, whose bytes lie in both images without symbols. The core has two such multiplies, both in `tick` and from `saturating_mul(1000)` in `crates/vave-recovery/src/parameters.rs`. A load of 16 bits stands before the first one. A change to them changes the core hash, so the owner has to decide about it (Section 5.2 of `docs/design/device-access.md`).
+The check does not see the recovery core, whose bytes lie in both images without symbols. The core has two such multiplies, both in `tick` and from `saturating_mul(1000)` in `crates/vave-recovery/src/parameters.rs`. A load of 16 bits stands before the first one. They stay until the rename of the project (OD-53), which changes the core anyway, so that the core hash changes only once.
+
+The fix is to limit the seconds before a plain multiplication (proposal): `if seconds > u32::MAX / 1000 { u32::MAX } else { seconds * 1000 }`, in one function for both places. In a trial on 2026-12-29, the core then held no such multiply, took 3,312 bytes in place of 3,332, and passed the host tests of `vave-recovery`. The change also has to build the core so that `check-device-wide-math` can read it as a file of its own.
 
 ## 8. Recipes and CI
 
