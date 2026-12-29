@@ -158,6 +158,16 @@ The proposal is one type of decoder for each instrument, so that no voice needs 
 
 Breaks are made with noise shaping of 0.5 and without added treble (`--shaping 0.5`), which the owner weakly preferred (OD-64). Shaping moves noise from high to low frequencies. Drum hits in 4 bits have neither, because nobody has heard them with it (question 12 in Section 16).
 
+Between two samples, both decoders interpolate in a straight line. This leaves images above half the rate of the recording. At 165 BPM and `Follow tempo`, they lie 22 to 37 dB below the seven breaks, in the range up to 22 kHz (calculated on the host against a long windowed sinc). Two better ways were compared for breaks. The table gives the worst of the seven, the cycles that a voice adds in a block of 256 frames at a speed of 0.5, and the load of the slowest scene with the release build (all calculated):
+
+| Interpolation | Images | Added cycles | Mean of scene 2 | Fewest pictures in a second |
+| --- | --- | --- | --- | --- |
+| Straight line, as built | -22 dB | 0 | 81.4% | 17 |
+| Cubic through 4 points | -22 dB | Not measured | Not measured | Not measured |
+| FIR with 8 points, 32 phases, and an edge at 0.8 of half the rate | -49 dB | 17,300 | 83.1% | 15 |
+
+The FIR is not built. It leaves no reserve above the limit of 15 pictures (Section 8.2 of `docs/design/instrument.md`), and the model may be up to 5% too low. It fits once the sound has a core of its own (proposal).
+
 The recipe `just samples` turns a part of a WAV file into either format. It sums the channels, fades the end of the part, and sets its loudest sample to -1 dBFS. Two bars that are cut one by one, such as those of Think, therefore lose their relative level. The recipe prints the gain, so that a level in the instrument can restore it.
 
 For a loop, the recipe moves the sample rate by up to 2%, so that the last block is full and needs no silence. It refuses a part that would need more. For a sound that does not loop, such as a drum hit, `--pad` keeps the rate and fills the last block with silence, which the decoder does not play. The fade at the end is needed because users play single chops: a sound that runs over the bar line ends with the part, and nothing of it is mixed into the start.
