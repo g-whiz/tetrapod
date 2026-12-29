@@ -144,6 +144,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!("cargo::rustc-link-arg-bin=vave-firmware=-T{directory}/table.ld");
     }
     println!("cargo::rustc-link-arg-bins=-Tfm1.ld");
+    if env::var_os("CARGO_FEATURE_STORE_READ").is_some() {
+        println!("cargo::rerun-if-changed=../vave-hal/store.ld");
+        println!("cargo::rustc-link-arg-bin=vave-firmware=-T{directory}/../vave-hal/store.ld");
+    }
     println!("cargo::rustc-link-arg-bins=-T{directory}/stacks.ld");
     for (image, end) in CODE_ENDS {
         println!("cargo::rustc-link-arg-bin={image}=--defsym=__fm1_assets_xip_end={end:#x}");

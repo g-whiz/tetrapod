@@ -7,7 +7,9 @@ use core::cell::UnsafeCell;
 pub(crate) use device::{enable_exceptions, enable_service};
 
 #[cfg(not(target_os = "none"))]
-pub(crate) const fn enable_exceptions() {}
+pub(crate) const fn enable_exceptions() -> u32 {
+    0
+}
 
 /// Checks on the host that the handler has the type that the entry calls.
 #[cfg(not(target_os = "none"))]
@@ -111,13 +113,28 @@ mod device {
         handle = sym crate::handle_service,
     );
 
+    /// The section of the entry of exceptions. The start-up code copies the second one to RAM
+    /// with the data, for a build that turns the flash window off.
+    #[cfg(not(feature = "store-read"))]
+    macro_rules! exception_section {
+        () => {
+            ".section .text.vave_exception_entry,\"ax\",@progbits"
+        };
+    }
+    #[cfg(feature = "store-read")]
+    macro_rules! exception_section {
+        () => {
+            ".section .cpu1.text.vave_exception_entry,\"ax\",@progbits"
+        };
+    }
+
     // An exception may come from a bad stack pointer, so its entry uses no
     // stack. Nothing feeds the watchdog any more, so it resets the chip. The
     // lights go off first, because a lit one would get its full current until then, and the
     // audio output, which would repeat its last two blocks.
     // The second processor stores what it knows and stops, and the first one goes on.
     global_asm!(
-        ".section .text.vave_exception_entry,\"ax\",@progbits",
+        exception_section!(),
         ".p2align 1",
         ".globl vave_exception_entry",
         "vave_exception_entry:",
@@ -203,7 +220,7 @@ mod device {
     const EXCEPTION_AND_TIMER2: u32 = EXCEPTION_ONLY | 0b0011 << (4 * TIMER2.number);
 
     impl Source {
-        fn set_vector(&self) {
+        fn set_vector(&self) -> u32 {
             let entry = (self.entry as *const ()).expose_provenance() as u32;
             let vector = with_exposed_provenance_mut::<u32>(VECTORS + 4 * self.number);
             // SAFETY: The word is the vector of this source, above all memory
@@ -212,6 +229,7 @@ mod device {
             unsafe { vector.write_volatile(entry) };
             // SAFETY: The instruction only orders the write before the next one.
             unsafe { asm!("csync") };
+            entry
         }
     }
 
@@ -226,14 +244,15 @@ mod device {
         unsafe { configuration.write_volatile(sources) };
     }
 
-    /// Lets a processor exception stop the image for good.
-    pub(crate) fn enable_exceptions() {
+    /// Lets a processor exception stop the image for good, and returns the address of the entry.
+    pub(crate) fn enable_exceptions() -> u32 {
         let causes = with_exposed_provenance_mut::<u32>(EXCEPTION_CAUSES);
         // SAFETY: Each bit written as 1 forgets one cause of an exception. One
         // that the bootloader left behind would stop every start.
         unsafe { causes.write_volatile(u32::MAX) };
-        EXCEPTION.set_vector();
+        let entry = EXCEPTION.set_vector();
         configure(EXCEPTION_ONLY);
+        entry
     }
 
     /// Lets TIMER2 interrupt the main loop.

@@ -47,6 +47,12 @@
 //!   of the test of the second processor, and times single
 //!   instructions and the parts of the service interrupt. It turns on the
 //!   feature `measurement` of `vave-app`. Off by default.
+//! - `store-read`: Turns on `recovery-test`, and reads the flash chip at the start, before
+//!   the second processor runs. The message for the host tells what it has found. The entry
+//!   of exceptions then lies in RAM. The image holds no routine that writes flash, unless
+//!   the next feature is on. Off by default.
+//! - `store-sector`: Turns on `store-read`, and lets a message of the host write a pattern to
+//!   the flash `0xD5000..0xD6000` and to no other place. Off by default.
 
 #![cfg_attr(target_os = "none", no_std, no_main, feature(asm_experimental_arch))]
 
@@ -55,6 +61,10 @@ mod clock;
 mod emulator_log;
 #[cfg(feature = "recovery-test")]
 mod flash_reading;
+#[cfg(feature = "store-sector")]
+mod flash_sector;
+#[cfg(feature = "store-read")]
+mod flash_store;
 #[cfg(feature = "recovery-test")]
 mod instruction_cases;
 #[cfg(feature = "recovery-test")]
@@ -132,11 +142,22 @@ fn run() -> ! {
     let clock = unsafe { clock::set_up() };
     #[cfg(feature = "recovery-test")]
     let without_usb = test_commands::fail_start_if_told();
+    // SAFETY: This is the first processor, and no DMA and no other unit is in use yet. The
+    // entry lies in RAM and only stops the image.
+    #[cfg(feature = "store-read")]
+    let flash = unsafe { flash_store::look(vector::enable_exceptions()) };
+    #[cfg(all(feature = "store-read", not(feature = "store-sector")))]
+    let _ = flash;
     #[cfg(feature = "recovery-test")]
     let is_told = second_core::is_told();
+    #[cfg(feature = "store-sector")]
+    let writes_sector = !is_told && flash_sector::take_mark();
+    #[cfg(feature = "store-sector")]
+    let is_told = is_told || writes_sector;
     #[cfg(feature = "recovery-test")]
     let second_core = second_core::run_step_if_told();
-    // A step leaves CPU1 held or uses it, and the ROM starts it only once.
+    // A step leaves CPU1 held or uses it, and the ROM starts it only once. While the flash is
+    // written, it has to be held.
     #[cfg(feature = "recovery-test")]
     let player = if is_told {
         Player::ABSENT
@@ -184,6 +205,10 @@ fn run() -> ! {
                     app.note_counter_setting(counter_setting);
                 }
                 device.take_second_core(second_core, has_supplies);
+                #[cfg(feature = "store-sector")]
+                {
+                    device.sector = Some(flash_sector::SectorWriter::new(flash, writes_sector));
+                }
             }
             device.run()
         }
@@ -224,6 +249,8 @@ struct Device {
     second_core: Option<second_core::SecondCore>,
     #[cfg(feature = "recovery-test")]
     instructions: instruction_cases::InstructionCases,
+    #[cfg(feature = "store-sector")]
+    sector: Option<flash_sector::SectorWriter>,
 }
 
 impl Device {
@@ -253,6 +280,8 @@ impl Device {
             second_core: None,
             #[cfg(feature = "recovery-test")]
             instructions: instruction_cases::InstructionCases::new(),
+            #[cfg(feature = "store-sector")]
+            sector: None,
         }
     }
 
@@ -285,6 +314,15 @@ impl Device {
             }
         }
         self.instructions.run();
+        // The interrupts were masked during an operation, so they were not lost.
+        #[cfg(feature = "store-sector")]
+        if self
+            .sector
+            .as_mut()
+            .is_some_and(flash_sector::SectorWriter::run)
+        {
+            self.last_interrupt = (now(), cycles());
+        }
     }
 
     /// Plays after a muted start.
@@ -346,6 +384,14 @@ impl Device {
                 #[cfg(feature = "recovery-test")]
                 {
                     Status::take_second_core(message);
+                    #[cfg(feature = "store-read")]
+                    Status::take_flash(message);
+                    #[cfg(feature = "store-sector")]
+                    if message == vave_recovery::WRITE_SECTOR_MESSAGE {
+                        flash_sector::begin();
+                    } else if let Some(sector) = &self.sector {
+                        Status::take_sector(message, sector);
+                    }
                     if message == STATUS_MESSAGE
                         && let Some(core) = &mut self.second_core
                     {

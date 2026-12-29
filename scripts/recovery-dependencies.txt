@@ -36,6 +36,8 @@ crates/vave-firmware/src/second_core/device.rs
 crates/vave-firmware/src/second_core/steps.rs
 crates/vave-firmware/src/small_worker.rs
 crates/vave-firmware/src/flash_reading.rs
+crates/vave-firmware/src/flash_store.rs
+crates/vave-firmware/src/flash_sector.rs
 crates/vave-firmware/src/instruction_cases.rs
 crates/vave-firmware/src/interrupt_times.rs
 crates/vave-firmware/src/stall_counters.rs
@@ -55,6 +57,7 @@ crates/vave-recovery/src/clock_record.rs
 crates/vave-recovery/src/code_windows.rs
 crates/vave-recovery/src/connection.rs
 crates/vave-recovery/src/failing_starts.rs
+crates/vave-recovery/src/flash_answer.rs
 crates/vave-recovery/src/interface.rs
 crates/vave-recovery/src/load_report.rs
 crates/vave-recovery/src/message.rs
@@ -67,3 +70,12 @@ crates/vave-recovery/src/second_core.rs
 crates/vave-recovery/src/second_core_answer.rs
 crates/vave-recovery/src/supervisor.rs
 crates/vave-recovery/src/sysex.rs
+crates/vave-hal/store.ld
+crates/vave-hal/src/lib.rs
+crates/vave-hal/src/device.rs
+crates/vave-hal/src/flash.rs
+crates/vave-hal/src/refusal.rs
+crates/vave-hal/src/registers.rs
+crates/vave-hal/src/reports.rs
+crates/vave-hal/src/routine.rs
+crates/vave-hal/src/store_range.rs

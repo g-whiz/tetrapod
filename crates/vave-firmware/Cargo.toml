@@ -18,6 +18,8 @@ emulator-prototype = [
     "dep:vave-ui",
 ]
 recovery-test = ["vave-app/measurement"]
+store-read = ["recovery-test", "dep:vave-hal", "vave-hal/flash-read"]
+store-sector = ["store-read", "dep:vave-project", "vave-hal/flash-sector"]
 
 [[bin]]
 name = "vave-firmware"
@@ -43,8 +45,10 @@ fm1.workspace = true
 static_cell.workspace = true
 vave-app.workspace = true
 vave-demo = { workspace = true, optional = true }
+vave-hal = { workspace = true, optional = true }
 vave-kernels = { workspace = true, optional = true }
 vave-panel.workspace = true
+vave-project = { workspace = true, optional = true }
 vave-recovery.workspace = true
 vave-seq = { workspace = true, optional = true }
 vave-ui = { workspace = true, optional = true }

@@ -21,6 +21,10 @@ pub(crate) const STEP_MARK: Words<{ StepMark::WORDS }> = Words(StepMark::ADDRESS
 #[cfg(feature = "recovery-test")]
 pub(crate) const STEP_REPORT: Words<{ StepReport::WORDS }> = Words(StepReport::ADDRESS);
 
+#[cfg(feature = "store-sector")]
+pub(crate) const SECTOR_MARK: Words<{ vave_recovery::SectorMark::WORDS }> =
+    Words(vave_recovery::SectorMark::ADDRESS);
+
 /// The code and the words of the small program for the second processor.
 #[cfg(feature = "recovery-test")]
 pub(crate) const MAILBOX: Words<{ (Mailbox::END - Mailbox::CODE) / 4 }> = Words(Mailbox::CODE);
