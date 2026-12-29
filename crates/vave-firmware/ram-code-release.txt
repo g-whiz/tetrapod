@@ -25,7 +25,6 @@
 11vave_engine11synthesizer*11Synthesizer15release_surplus
 11vave_engine11synthesizer4tone*4Tone3set
 11vave_engine11synthesizer4tone*4Tone8add_part
-11vave_engine4note9pan_gains
 11vave_engine6voices*6Voices8quietest*6oldest*8Sounding15may_be_replaced*
 11vave_engine6voices4tail*4Tail3add
 11vave_engine7sampler5voice*6Values4read
@@ -59,7 +58,6 @@
 7vave_ui5sound*8KitSound10descriptor
 7vave_ui5sound*8KitSound11choke_group
 7vave_ui5sound*8KitSound4kind
-7vave_ui5sound*8KitSound5value
 7vave_ui5sound*8KitSound6sample
 7vave_ui5sound*8KitSound6stored
 7vave_ui5sound*8KitSound7applied
@@ -79,6 +77,7 @@
 7vave_ui7picture12changed_tile
 7vave_ui7picture6top_of
 7vave_ui7session*7Session3end
+7vave_ui7session*7Session4edit
 7vave_ui7session*7Session4kind
 7vave_ui7session*7Session9has_notes
 7vave_ui7session*9TrackKind6sounds
@@ -103,6 +102,7 @@
 7vave_ui9interface*9Interface13leave_project
 7vave_ui9interface*9Interface16shown_breakwater
 7vave_ui9interface*9Interface18stretch_held_notes
+7vave_ui9interface*9Interface19show_selected_notes
 7vave_ui9interface*9Interface20end_sounds_of_others
 7vave_ui9interface*9Interface20press_instrument_key
 7vave_ui9interface*9Interface4clip
@@ -125,7 +125,6 @@
 8vave_dsp4exp24exp2
 8vave_dsp4gain*10StereoGain14add_to_silence
 8vave_dsp4gain*10StereoGain3add
-8vave_dsp4gain*10StereoGain3set
 8vave_dsp4gain*10StereoGain7process
 8vave_dsp4gain*7FadeOut3add
 8vave_dsp4gain3run*3add*
@@ -135,10 +134,13 @@
 8vave_dsp6reverb*4Line5write
 8vave_dsp6reverb*4Tank5cross*4Rest*
 8vave_dsp6reverb*4Tank5cross*5Glide*
-8vave_dsp8playback11interpolate
-8vave_dsp8playback15silence_surplus
+8vave_dsp7decoder5MOVES
 8vave_dsp8envelope*8Envelope3set
 8vave_dsp8envelope*8Envelope7process
+8vave_dsp8playback*8Playback*4skip*
+8vave_dsp8playback11interpolate
+8vave_dsp8playback15silence_surplus
+8vave_dsp8playback7FILTERS
 8vave_dsp9half_rate*6Halver7process
 8vave_dsp9ring_down*5Decay3add
 8vave_dsp9three_bit*7Decoder14render_samples
@@ -147,6 +149,7 @@
 8vave_mod5patch*5Patch10descriptor
 8vave_mod5patch*5Patch14runs_per_voice
 8vave_mod5patch*5Patch9parameter
+8vave_mod5track*15TrackModulation10start_clip
 8vave_mod5track*15TrackModulation11next_choice
 8vave_mod5track*15TrackModulation11set_segment
 8vave_mod5track*15TrackModulation4tick
@@ -164,6 +167,7 @@
 8vave_seq4clip*4Page4part
 8vave_seq4list*4List*8sounding4Note*4push*
 8vave_seq4list*4List*8sounding4Note*6remove*
+8vave_seq4live*5Inbox4push
 8vave_seq4note*10NoteNumber6folded
 8vave_seq4note*11NoteNumbers11insert_byte
 8vave_seq4note*11NoteNumbers13contains_byte
@@ -187,11 +191,10 @@
 8vave_seq4song8location*5Entry8location
 8vave_seq4span*11PlaceInClip7time_of
 8vave_seq4span*8LaneSpan7segment
+8vave_seq4span*8LaneSpan9has_ended
 8vave_seq4time*8SongTime13next_multiple
 8vave_seq4time*8SongTime5moved
-8vave_seq4time*8SongTime8position
 8vave_seq4time*8SongTime9offset_in
-8vave_seq4time*9BlockTime5frame
 8vave_seq5scene*5Scene6launch
 8vave_seq5swing*9SwingGrid6pulses
 8vave_seq5track*5Track11clear_lanes
@@ -201,15 +204,12 @@
 8vave_seq5track*7Context12update_lanes
 8vave_seq5track*7Context4lane
 8vave_seq5track*7Waiting7playing
-8vave_seq6output*10NoteEvents*4core4iter6traits8iterator8Iterator4next
-8vave_seq6output*11BlockOutput8position
+8vave_seq6output*11BlockOutput6events*9vave_demo
 8vave_seq6output*11TrackOutput10push_start
 8vave_seq6output*11TrackOutput12push_segment
 8vave_seq6output*11TrackOutput4ends
 8vave_seq6output*11TrackOutput6starts
 8vave_seq6output*11TrackOutput8push_end
-8vave_seq6output7in_tick*5event7NoteEnd*5frame*9vave_demo
-8vave_seq6output7in_tick*5event9NoteStart*5frame*9vave_demo
 8vave_seq6player*9Sequencer11position_on
 8vave_seq6player*9Sequencer11release_all
 8vave_seq6player*9Sequencer13play_messages
@@ -223,14 +223,11 @@
 8vave_seq7effects5entry
 8vave_seq7history*7History6follow
 8vave_seq7playing*4Step4next
-8vave_seq7playing*4Step4seed
 8vave_seq7reading*6Reader4next
 8vave_seq7reading*6Reader4read
 8vave_seq7reading*6Reader7set_due
 8vave_seq7reading20nearest_micro_timing
 8vave_seq7reading5order
-8vave_seq7repeats*9Repeating6values
-8vave_seq7repeats*9Repeating9find_next
 8vave_seq8sounding*13SoundingNotes10advance_to
 8vave_seq8sounding*13SoundingNotes12finish_chord
 8vave_seq8sounding*13SoundingNotes5start
@@ -239,8 +236,8 @@
 9vave_demo3bus3add
 9vave_demo5drums*3Hit3add
 9vave_demo5sound*5Sound13follow_sounds
-9vave_demo5sound*5Sound4with
+9vave_demo5sound*5Sound6render
 9vave_demo5sound*7Melodic4take*4core4iter8adapters5chain5Chain*6option8IntoIter*8vave_seq6output5Event*7flatten7FlatMap*11TrackOutput*3map3Map*6filter6Filter*7Flatten*5array4iter8IntoIter*6Option*7LaneSet*9map_while8MapWhile*3ops5range14RangeInclusive*8vave_mod6number*9LaneIndex3all*12lane_changes*3zip3Zip*5patch4Lane*6events*5slice4iter4Iter*5event11LaneSegment*8segments*10NoteEvents*11BlockOutput6events*
 9vave_demo5sound11synthesizer
+9vave_demo5sound4hits*
 9vave_demo5sound5shape
-9vave_demo5sound6follow

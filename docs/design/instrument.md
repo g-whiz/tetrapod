@@ -62,7 +62,7 @@ The memory of an `App` lies in a `Storage`, which the firmware keeps in a static
 A version of the crate can measure instead of running the interface, without a new bootstrap session. The hashed files leave these choices to it, and Section 3.2 uses them:
 
 - Memory: `vave-app` defines the type `Storage`. All statics of the image together have 476 KiB. A static whose start value is not all zero is stored in the image as a whole, zeros included, and counts for the part from `0x01C40000` on, which has 220 KiB. Large values therefore start uninitialized in a `StaticCell` and are set up at run time. A value that the compiler does not build in place is first built on the stack or copied from a constant in flash. `just check-device-stack-depth` finds the first kind and `just device-size` the second.
-- Other uses of this memory: the measurement of Section 3.2 takes the memory of the delay and the reverb from the demo sounds, which it replaces for good, and it plays the songs with the sequencer of the session, which loses its project. The code in RAM takes up to 92 KiB of both figures (Section 3.5 of `docs/design/device-toolchain.md`).
+- Other uses of this memory: the measurement of Section 3.2 takes the memory of the delay and the reverb from the demo sounds, which it replaces for good, and it plays the songs with the sequencer of the session, which loses its project. The code in RAM takes up to 92 KiB of the figure for the test build and 136 KiB of that for the release build (Section 3.5 of `docs/design/device-toolchain.md`).
 - Values: the status message carries the blocks since the start and four numbers of 28 bits that `vave-app` chooses. `vave-app` also fills the numbers of the blocks and both times, so a measurement can use them for its results.
 - Time: `App::new` takes a function that returns the ticks of the 24 MHz crystal. The present version gives two times in these ticks as the first two values: the longest input, and the longest call of `draw_next` with its transfer to the display, each since the last answer. The third value tells what has gone wrong since the start: bit 0 means that the demo song is not whole, and bit 1 that an instrument has refused a setting. The checks of the instrument in the emulator accept only 0. The fourth value is the setting of the counters of stalls that the last reset has left, in a test build outside of a measurement (Section 5.9 of `docs/design/benchmark.md`). It is 0 in every other case.
 
@@ -412,12 +412,12 @@ These are the figures of the model for the present release build on the overview
 
 | Scene | Mean block | Slowest block | Fewest pictures in a second |
 | --- | --- | --- | --- |
-| 1 | 73% | 81% | 21 |
-| 2 | 81% | 88% | 18 |
-| 3 | 73% | 81% | 22 |
-| 4 | 77% | 84% | 20 |
+| 1 | 64% | 68% | 22 |
+| 2 | 71% | 77% | 21 |
+| 3 | 64% | 69% | 23 |
+| 4 | 68% | 73% | 22 |
 
-The sampler plays the recorded breaks here. They run at 0.59 to 0.81 samples for each frame, and the computed ones ran at 0.50.
+The sampler plays the recorded breaks here. They run at 0.59 to 0.81 samples for each frame, and the computed ones ran at 0.50. Before the interpolation from 8 points, scene 2 took 81% in the mean and 88% in the slowest block, with 18 pictures a second. The interpolation alone changed the mean of each scene by less than one point, and the slowest block by up to two. The gain comes from `vave-demo`, which is now built for speed and renders from RAM (Section 3.5 of `docs/design/device-toolchain.md`).
 
 The model was compared with the only measurement of this kind, the silent test build of commit `520f8086`, which had all of its code in the flash (Section 2.4 of `docs/research/hardware.md`):
 
@@ -428,7 +428,7 @@ The model was compared with the only measurement of this kind, the silent test b
 | Scene 2, key 17 | 188% | Up to 105% | At least 1.79 |
 
 - For that build the model is far too high while the song plays. Its cache drops all lines of a loop that is a little too large for it, and the cache of the chip seems to keep some of them (inferred).
-- For code in RAM the error is small and has the other sign. The model was 1% to 5% too low on CPU0 for the songs of the real engine (Section 5.6 of `docs/design/benchmark.md`). With 5% more time, scene 2 would leave 15% of a block for the picture instead of 19%, which is about 13 pictures a second (estimated).
+- For code in RAM the error is small and has the other sign. The model was 1% to 5% too low on CPU0 for the songs of the real engine (Section 5.6 of `docs/design/benchmark.md`). With 5% more time, scene 2 would leave 25% of a block for the picture instead of 29%, which is about 18 pictures a second (estimated).
 - Every other screen, and playing on the keys while the song runs, was left out.
 
 ### 8.3. First Try With Sound

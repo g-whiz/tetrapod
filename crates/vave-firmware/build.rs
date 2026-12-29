@@ -15,8 +15,10 @@ const APPLICATION_END: u32 = 0x020D_8000;
 /// songs of the sound engine, and in every other build.
 const TEST_RAM_CODE: &str = "ram-code.txt";
 const RELEASE_RAM_CODE: &str = "ram-code-release.txt";
-/// The most bytes that these functions may take.
+/// The most bytes that these functions may take in the test build, which also holds the memory
+/// of the timed songs, and in every other build.
 const RAM_CODE_BYTES: u32 = 92 * 1024;
+const RELEASE_RAM_CODE_BYTES: u32 = 136 * 1024;
 /// What they have to leave free below the stacks of the first core.
 const RESERVED_BYTES: u32 = 4 * 1024;
 /// The crates whose functions may run from RAM, as their names appear in those of
@@ -49,12 +51,13 @@ fn features() -> String {
 }
 
 /// Returns the linker script that moves the functions of `names`, which the file `list` holds,
-/// into RAM.
+/// into RAM. A name can also be that of a table in a static, which then leaves the cache for
+/// constants to others.
 ///
 /// The section is not part of what the start-up code of `fm1` copies, because the watchdog
 /// does not run yet at that time. The firmware copies it from `__ram_code_load` on to
 /// `__ram_code_start`. A name that fits no function stops the link.
-fn ram_code_script(list: &str, names: &str) -> Result<String, String> {
+fn ram_code_script(list: &str, names: &str, most_bytes: u32) -> Result<String, String> {
     let mut script = "SECTIONS {\n  .ram_code : ALIGN(4) {\n".to_owned();
     for name in names.lines().filter(|line| !line.starts_with('#')) {
         let is_known = RAM_CODE_CRATES.iter().any(|start| name.starts_with(start));
@@ -66,7 +69,7 @@ fn ram_code_script(list: &str, names: &str) -> Result<String, String> {
         }
         writeln!(
             script,
-            "    __ram_code_mark = .;\n    *(.text._R*{name})\n    ASSERT(. > __ram_code_mark, \"{list} holds {name}, and the image holds no other function of this name\")"
+            "    __ram_code_mark = .;\n    *(.text._R*{name} .rodata._R*{name})\n    ASSERT(. > __ram_code_mark, \"{list} holds {name}, and the image holds no other function of this name\")"
         )
         .map_err(|error| error.to_string())?;
     }
@@ -78,7 +81,7 @@ fn ram_code_script(list: &str, names: &str) -> Result<String, String> {
 __ram_code_start = ADDR(.ram_code);
 __ram_code_end = ADDR(.ram_code) + SIZEOF(.ram_code);
 __ram_code_load = LOADADDR(.ram_code);
-ASSERT(SIZEOF(.ram_code) <= {RAM_CODE_BYTES}, \"the code for RAM is too large\")
+ASSERT(SIZEOF(.ram_code) <= {most_bytes}, \"the code for RAM is too large\")
 ASSERT(__ram_code_end + {RESERVED_BYTES} <= __interrupt_stack_end, \"the code for RAM leaves no reserve below the stacks\")
 ASSERT(ADDR(.ram_code) >= __data_end, \"the start-up code would copy a part of the code for RAM\")
 ASSERT((__ram_code_load & 3) == 0, \"the code for RAM does not start at a word in the flash\")
@@ -95,10 +98,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo::rustc-env=BUILD_FEATURES={}", features());
     let directory = env!("CARGO_MANIFEST_DIR");
     println!("cargo::rerun-if-changed=stacks.ld");
-    let ram_code = if env::var_os("CARGO_FEATURE_RECOVERY_TEST").is_some() {
-        TEST_RAM_CODE
+    let (ram_code, most_bytes) = if env::var_os("CARGO_FEATURE_RECOVERY_TEST").is_some() {
+        (TEST_RAM_CODE, RAM_CODE_BYTES)
     } else {
-        RELEASE_RAM_CODE
+        (RELEASE_RAM_CODE, RELEASE_RAM_CODE_BYTES)
     };
     println!("cargo::rerun-if-changed={ram_code}");
     let script = Path::new(&env::var("OUT_DIR")?).join("ram-code.ld");
@@ -109,7 +112,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let names = fs::read_to_string(&list)
         .map_err(|error| format!("cannot read {}: {error}", list.display()))?;
-    fs::write(&script, ram_code_script(ram_code, &names)?)
+    fs::write(&script, ram_code_script(ram_code, &names, most_bytes)?)
         .map_err(|error| format!("cannot write {}: {error}", script.display()))?;
     // The first script that names a section gets it, so this one comes before that of `fm1`.
     println!(
