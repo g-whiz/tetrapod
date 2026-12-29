@@ -654,6 +654,9 @@ impl Interface {
         if matches!(event, Event::Press(_)) && Session::kind(self.track) == TrackKind::Drums {
             self.end_replay(session);
         }
+        if !matches!(event, Event::Release(_)) {
+            self.modulation.forget_limit();
+        }
         if self.seq == Seq::Down && !matches!(event, Event::Release(_)) {
             self.seq = Seq::Used;
         }
@@ -1549,6 +1552,7 @@ impl Interface {
         self.sounds = [0; TRACKS];
         self.octaves = OCTAVES;
         self.effects = effects::View::default();
+        self.modulation.look_from_start();
         self.peek = None;
         self.replay = None;
         self.tapped = None;

@@ -553,17 +553,17 @@ impl TrackModulation {
     #[must_use]
     pub fn modulator_position(&self, index: SlotIndex) -> Option<ModulatorPosition> {
         let slot = self.slots.get(index.position())?;
-        slot.modulator?;
+        let kind = slot.modulator?.kind();
         let note = match slot.restart {
             Restart::Note => self.latest_note.count,
             Restart::Clip | Restart::Never => 0,
         };
         let Some(row) = slot.row.position() else {
-            return Some(ModulatorPosition::of(&slot.state, note));
+            return Some(ModulatorPosition::of(kind, &slot.state, note));
         };
         let column = self.voices.sounding(self.latest?)?;
         let state = self.voices.states.get(row)?.get(column.position())?;
-        Some(ModulatorPosition::of(state, note))
+        Some(ModulatorPosition::of(kind, state, note))
     }
 
     /// Returns the value of a parameter for a voice after its curve.

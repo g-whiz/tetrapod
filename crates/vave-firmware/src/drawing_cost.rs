@@ -278,7 +278,7 @@ impl Device {
 
     /// Turns each knob on every page of a sound. `key` is a white key of its track on the
     /// overview, and `sound` one on the first screen of the track. ALGORITHM turns by `clicks`
-    /// there. The button for the next page is dark on the last one.
+    /// there.
     fn show_pages(&mut self, key: u8, (sound, clicks): (u8, i8)) {
         self.open(key);
         self.tap(Control::Button(Button::Seq));
@@ -287,20 +287,7 @@ impl Device {
             self.turn(Knob::Algorithm, clicks);
         }
         self.tap(Control::Button(Button::Edit));
-        let next = Control::Button(Button::OctaveUp);
-        for page in PAGES {
-            name(SCREEN, page);
-            self.picture.forget();
-            self.measure_picture();
-            for (knob, detents) in TURNS {
-                self.turn(knob, detents);
-                self.measure_picture();
-            }
-            if !self.is_lit(Button::OctaveUp) {
-                break;
-            }
-            self.tap(next);
-        }
+        self.turn_pages(|page| name(SCREEN, page));
         self.tap(Control::Button(Button::Home));
     }
 
@@ -317,7 +304,7 @@ impl Device {
             self.measure_picture();
             name(SCREEN, kind);
             self.tap(edit);
-            self.turn_effect_pages();
+            self.turn_pages(|_| ());
             self.tap(home);
         }
         self.turn(Knob::Algorithm, -6);
@@ -326,13 +313,16 @@ impl Device {
         self.tap(black(1));
         self.tap(fx);
         name(SCREEN, "sends");
-        self.turn_effect_pages();
+        self.turn_pages(|_| ());
         self.tap(home);
         self.tap(home);
     }
 
-    fn turn_effect_pages(&mut self) {
-        for _ in PAGES {
+    /// Turns each knob on every page from the first one on. The button for the
+    /// next page is dark on the last one. `begin` gets the name of each page.
+    fn turn_pages(&mut self, begin: impl Fn(&str)) {
+        for page in PAGES {
+            begin(page);
             self.picture.forget();
             self.measure_picture();
             for (knob, detents) in TURNS {

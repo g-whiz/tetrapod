@@ -202,6 +202,15 @@ fn place_of(code: u8) -> Option<Place> {
     })
 }
 
+/// The connections that a change of a modulator has no room for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Limit {
+    /// Those that run for each voice.
+    OfVoices,
+    /// Those of the whole track.
+    OfTrack,
+}
+
 /// The four modulators of a track and what they move.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Modulators {
@@ -289,19 +298,29 @@ impl Modulators {
             .sum()
     }
 
+    /// Returns whether a modulator uses up connections of this limit. The one in `turned` asked
+    /// for more of them.
+    pub(crate) fn fills(&self, slot: SlotIndex, limit: Limit, turned: SlotIndex) -> bool {
+        let counts = match limit {
+            Limit::OfVoices => slot == turned || self.get(slot).scope() == Scope::Voice,
+            Limit::OfTrack => true,
+        };
+        counts && self.count(slot) > 0
+    }
+
     /// Returns the place of an assignment and what it holds after a turn, or `None` if nothing
-    /// changes or no more assignment fits.
+    /// changes.
     pub(crate) fn assigned(
         &self,
         slot: SlotIndex,
         destination: Destination,
         detents: i8,
-    ) -> Option<(u8, Option<Assignment>)> {
+    ) -> Result<Option<(u8, Option<Assignment>)>, Limit> {
         let found = self.place(slot, destination);
         let old = found.map_or(Amount::ZERO, |(_, assignment)| assignment.amount);
         let amount = moved(old, detents, ASSIGNED);
         if amount == old {
-            return None;
+            return Ok(None);
         }
         let index = if let Some((index, _)) = found {
             index
@@ -310,29 +329,43 @@ impl Modulators {
             if scope(kind) == Scope::Voice
                 && self.voice_assignments(slot, kind) >= VOICE_CONNECTIONS
             {
-                return None;
+                return Err(Limit::OfVoices);
             }
             let mut assignments = (0..).zip(&self.assignments);
-            assignments.find(|(_, other)| other.is_none())?.0
+            let free = assignments.find(|(_, other)| other.is_none());
+            free.ok_or(Limit::OfTrack)?.0
         };
         let assignment = Assignment {
             slot,
             destination,
             amount,
         };
-        Some((index, (amount != Amount::ZERO).then_some(assignment)))
+        Ok(Some((
+            index,
+            (amount != Amount::ZERO).then_some(assignment),
+        )))
     }
 
-    /// Returns the kind after a turn, or `None` if it stays or has no room for its assignments.
-    pub(crate) fn turned_kind(&self, slot: SlotIndex, detents: i8) -> Option<ModulatorKind> {
+    /// Returns the kind after a turn. A kind without room for the assignments is skipped, and
+    /// the limit then tells why.
+    pub(crate) fn turned_kind(
+        &self,
+        slot: SlotIndex,
+        detents: i8,
+    ) -> (ModulatorKind, Option<Limit>) {
         let old = self.get(slot).kind;
-        let last = KINDS - 1;
-        let place = (old as usize)
+        let mut place = (old as usize)
             .saturating_add_signed(detents.into())
-            .min(last);
-        let kind = *ModulatorKind::ALL.get(place)?;
-        let fits = self.voice_assignments(slot, kind) <= VOICE_CONNECTIONS;
-        (kind != old && fits).then_some(kind)
+            .min(KINDS - 1);
+        let mut limit = None;
+        while let Some(kind) = ModulatorKind::ALL.get(place).copied() {
+            if kind == old || self.voice_assignments(slot, kind) <= VOICE_CONNECTIONS {
+                return (kind, limit);
+            }
+            limit = Some(Limit::OfVoices);
+            place = place.wrapping_add_signed(detents.signum().into());
+        }
+        (old, limit)
     }
 }
 

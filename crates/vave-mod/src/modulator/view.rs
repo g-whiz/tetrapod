@@ -9,23 +9,32 @@ use crate::{
 ///
 /// The whole cycles count from the last restart. For an envelope, they count its stages in the
 /// order attack, hold, decay, sustain, and release, and the last one is its end.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ModulatorPosition {
+    kind: ModulatorKind,
     note: u32,
     cycle: u32,
     place: f32,
 }
 
 impl ModulatorPosition {
-    /// Creates a position from the count of a note, the number of whole cycles, and the part of
-    /// a cycle after them, which is limited to the range from 0 to 1.
+    /// Creates a position of a modulator of this kind from the count of a note, the number of
+    /// whole cycles, and the part of a cycle after them, which is limited to the range from 0
+    /// to 1.
     #[must_use]
-    pub const fn new(note: u32, cycle: u32, place: f32) -> Self {
+    pub const fn new(kind: ModulatorKind, note: u32, cycle: u32, place: f32) -> Self {
         Self {
+            kind,
             note,
             cycle,
             place: place.clamp(0.0, 1.0),
         }
+    }
+
+    /// Returns the kind of the modulator, which decides what the cycles count.
+    #[must_use]
+    pub const fn kind(self) -> ModulatorKind {
+        self.kind
     }
 
     /// Returns the count of the note that the random values depend on.
@@ -46,15 +55,15 @@ impl ModulatorPosition {
         self.place
     }
 
-    pub(crate) fn of(present: &State, note: u32) -> Self {
+    pub(crate) fn of(kind: ModulatorKind, present: &State, note: u32) -> Self {
         match present {
             State::Clock(clock) => {
                 let Cycles { whole, fraction } = clock.cycles();
-                Self::new(note, whole, Cycles::fraction_of(fraction))
+                Self::new(kind, note, whole, Cycles::fraction_of(fraction))
             }
             State::Envelope(envelope) => {
                 let (stage, progress) = envelope.position();
-                Self::new(note, stage, progress)
+                Self::new(kind, note, stage, progress)
             }
         }
     }
@@ -79,7 +88,7 @@ impl ModulatorPosition {
 /// }
 /// let steps = [Amount::ZERO; STEPS];
 /// let curve = ModulatorCurve::new(ModulatorKind::Lfo, &values, &steps, SlotIndex::new(0)?, 0);
-/// let peak = curve.output(ModulatorPosition::new(0, 0, 0.25));
+/// let peak = curve.output(ModulatorPosition::new(ModulatorKind::Lfo, 0, 0, 0.25));
 /// assert!(peak > 0.99);
 /// # Ok::<(), vave_mod::RangeError>(())
 /// ```
@@ -124,7 +133,9 @@ impl ModulatorCurve {
     )]
     #[must_use]
     pub fn output(&self, position: ModulatorPosition) -> f32 {
-        let ModulatorPosition { note, cycle, place } = position;
+        let ModulatorPosition {
+            note, cycle, place, ..
+        } = position;
         let clock = Clock::starting_at(Cycles {
             whole: cycle,
             fraction: (place * 4_294_967_296.0) as u32,
