@@ -42,6 +42,8 @@ const FRAMES: usize = 256;
 const LATER_PICTURES: u32 = 3;
 /// The blocks between two pictures, which last 46 ms.
 const BLOCKS_BETWEEN: u32 = 8;
+/// The blocks that show how fast a value moves.
+const FAST_BLOCKS: u32 = 60;
 /// The blocks of two bars at 165 BPM, after which a launched scene plays.
 const BLOCKS_OF_LAUNCH: u32 = 502;
 
@@ -218,6 +220,7 @@ impl Device {
         name(PART, "effects");
         self.show_effects();
         self.show_modulators();
+        self.show_live_values();
         name(PART, "demo");
         self.show_chop();
         self.show_chop_pages();
@@ -398,6 +401,74 @@ impl Device {
         self.release(Some(lfo));
         self.measure("page, values moved by four");
         self.tap(home);
+    }
+
+    /// Lets an LFO move the values behind the pictures of effects and every value of the mixer,
+    /// slowly and then too fast for the display.
+    #[inline(never)]
+    fn show_live_values(&mut self) {
+        const KNOBS: [Knob; 4] = [Knob::One, Knob::Two, Knob::Three, Knob::Four];
+        let [home, lfo, edit] = [Button::Home, Button::Lfo, Button::Edit].map(Control::Button);
+        self.open(12);
+        self.tap(Control::Button(Button::Fx));
+        for (clicks, slow, fast) in [
+            (1, "filter, moving", "filter, blurred"),
+            (1, "distortion, moving", "distortion, blurred"),
+            (1, "EQ, moving", "EQ, blurred"),
+        ] {
+            self.turn(Knob::Algorithm, clicks);
+            self.tap(edit);
+            self.press(Some(lfo));
+            for knob in KNOBS {
+                self.turn(knob, 40);
+            }
+            self.release(Some(lfo));
+            self.measure(slow);
+            for (rate, screen) in [(60, Some(fast)), (-60, None)] {
+                self.press(Some(lfo));
+                self.tap(edit);
+                self.release(Some(lfo));
+                self.tap(edit);
+                self.turn(Knob::Two, rate);
+                self.tap(home);
+                self.tap(home);
+                self.tap(Control::Button(Button::Fx));
+                self.tap(edit);
+                if let Some(screen) = screen {
+                    self.play_whole();
+                    self.measure(screen);
+                }
+            }
+            self.tap(home);
+        }
+        self.turn(Knob::Algorithm, -3);
+        self.tap(home);
+        self.tap(home);
+        self.tap(black(1));
+        for (amount, screen) in [(40, Some("mixer, every value moves")), (-40, None)] {
+            for next in [1, 1, 1, -3] {
+                self.press(Some(lfo));
+                for knob in KNOBS {
+                    self.turn(knob, amount);
+                }
+                self.release(Some(lfo));
+                self.turn(Knob::Select, next);
+            }
+            if let Some(screen) = screen {
+                self.measure(screen);
+            }
+        }
+        self.tap(home);
+    }
+
+    /// Plays every block of about a third of a second, so that the screen sees how fast its
+    /// values move.
+    fn play_whole(&mut self) {
+        for _ in 0..FAST_BLOCKS {
+            self.sound.render(self.session, self.block);
+        }
+        self.blocks += FAST_BLOCKS;
+        self.interface.advance(self.session, self.now());
     }
 
     /// Holds LFO and assigns each modulator to the values of all four knobs.

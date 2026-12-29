@@ -543,6 +543,20 @@ fn envelopes_on_effects_and_channels_need_no_connection_of_the_voices() {
     assert_eq!(targets(&stage, 0).last(), Some(&(0, place, 2, 10)));
 }
 
+/// Reports the values that the screen shows of a track, and draws the next picture. The places
+/// are those of a scale from 0.01 to 20,000, so each value moves whatever its unit is.
+fn report(stage: &mut Stage, on: u8, place: impl Fn(u8) -> Option<f32>) {
+    stage.wait(1);
+    let shown: Vec<_> = stage.session.shown_parameters(track(on)).collect();
+    let values = shown.iter().map(|(_, number)| {
+        let place = place(*number)?;
+        Some(0.01 * 2_000_000.0_f32.powf(place))
+    });
+    stage.session.set_shown_values(track(on), values);
+    stage.wait(40);
+    stage.draw();
+}
+
 #[test]
 fn a_mark_that_moves_leaves_the_same_picture_as_a_new_one() {
     let on = |on: i8, taps: &[Button]| {
@@ -553,7 +567,7 @@ fn a_mark_that_moves_leaves_the_same_picture_as_a_new_one() {
         assign(&mut stage, &KNOBS.map(|knob| (knob, 40)));
         (stage, on.unsigned_abs())
     };
-    for case in 0..8 {
+    for case in 0..10 {
         let (mut stage, on) = match case {
             0 => on(0, &[]),
             1 => on(0, &[Button::Edit]),
@@ -563,6 +577,20 @@ fn a_mark_that_moves_leaves_the_same_picture_as_a_new_one() {
                 let mut stage = open_effect(1, 1);
                 assign(&mut stage, &[(Knob::Two, 40)]);
                 (stage, 1)
+            }
+            7 => {
+                let mut stage = open_effect(2, 3);
+                assign(&mut stage, &KNOBS.map(|knob| (knob, 40)));
+                (stage, 2)
+            }
+            8 => {
+                let mut stage = Stage::with_demo();
+                stage.tap(black(1));
+                for _ in 0..4 {
+                    assign(&mut stage, &[(Knob::Four, 40)]);
+                    stage.turn(Knob::Select, 1);
+                }
+                (stage, 3)
             }
             5 => on(1, &[Button::OctaveUp]),
             6 => {
@@ -587,7 +615,7 @@ fn a_mark_that_moves_leaves_the_same_picture_as_a_new_one() {
             let position = ModulatorPosition::new(ModulatorKind::Lfo, 0, number.into(), place);
             let positions = [Some(position), None, None, None];
             stage.session.set_modulator_positions(track(on), positions);
-            stage.draw();
+            report(&mut stage, on, |_| Some(place));
             let moved = stage.display.clone();
             has_moved |= moved != still;
             stage.forget_picture();
@@ -595,6 +623,50 @@ fn a_mark_that_moves_leaves_the_same_picture_as_a_new_one() {
             assert!(moved == stage.display, "case {case} at {number}");
         }
         assert!(has_moved, "no mark has moved in case {case}");
+    }
+}
+
+#[test]
+fn a_picture_follows_the_values_and_returns_when_the_engine_reports_none() {
+    for kind in [1, 2, 3] {
+        let mut stage = open_effect(2, kind);
+        let knob = if kind == 2 { Knob::One } else { Knob::Two };
+        assign(&mut stage, &[(knob, 40)]);
+        stage.draw();
+        let still = stage.display.clone();
+        for place in [0.2, 0.9] {
+            report(&mut stage, 2, |_| Some(place));
+            let panel = ..240 * 142;
+            assert!(stage.display[panel] != still[panel], "kind {kind}");
+        }
+        report(&mut stage, 2, |_| None);
+        assert!(stage.display == still, "kind {kind}");
+    }
+}
+
+#[test]
+fn a_value_that_is_faster_than_the_pictures_shows_its_whole_way_and_stands_still() {
+    for kind in [1, 3] {
+        let mut stage = open_effect(2, kind);
+        assign(&mut stage, &[(Knob::Two, 40)]);
+        let mut pictures = Vec::new();
+        for block in 0..700_u16 {
+            stage.play_without_advance(1);
+            let shown = stage.session.shown_parameters(track(2)).count();
+            let place = f32::from(block % 20) / 20.0;
+            let value = 0.01 * 2_000_000.0_f32.powf(place);
+            stage
+                .session
+                .set_shown_values(track(2), vec![Some(value); shown]);
+            if block % 14 == 0 {
+                stage.wait(40);
+                stage.draw();
+                pictures.push(stage.display.clone());
+            }
+        }
+        let last = pictures.pop().unwrap();
+        assert!(pictures[0] != last);
+        assert!(pictures[10..].iter().all(|picture| *picture == last));
     }
 }
 

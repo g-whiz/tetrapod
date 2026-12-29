@@ -10,6 +10,7 @@ use super::{
     effects::insert_icon,
     hit_icons,
     plot::{curve, root},
+    slider_ends,
     sound::{
         Look, PANEL, Symbol, VALUES_HEIGHT, VALUES_TOP, colours, disc, dot, draw_symbol,
         empty_card, marks, point, value_area, value_card, value_of, value_text,
@@ -20,6 +21,7 @@ use crate::{
     EffectKind, HitIndex, Interface, MixerRow, Screen, Session, TrackKind,
     canvas::{Area, Canvas, Colour, Icon},
     chop::ChopValue,
+    live::Moved,
     modulators::{Connection, Destination, Field, ModulatorSettings, is_movable, pages, parameter},
     pages::MAIN_VALUES,
     shapes,
@@ -718,17 +720,20 @@ pub(super) const fn above(card: Area) -> (i16, i16, i16) {
     )
 }
 
-/// Draws how far the modulators move a value of a channel, as a line beside its slider. The
-/// slider goes from the first to the second end, which lie on one row or in one column.
+/// The first and the second end of a slider, which lie on one row or in one column.
+type SliderEnds = ((i16, i16), (i16, i16));
+
+/// Draws how far the modulators move a value of a channel, as a line beside its slider, and
+/// where the value is now.
 pub(super) fn channel_range(
     canvas: &mut Canvas<'_>,
     session: &Session,
     (track, row): (TrackIndex, MixerRow),
-    (start, end): ((i16, i16), (i16, i16)),
+    (start, end): SliderEnds,
 ) {
     const THICKNESS: i16 = 2;
     let (width, height) = (end.0 - start.0 + THICKNESS, start.1 - end.1 + THICKNESS);
-    if !canvas.touches(Area::new(start.0, end.1, width, height)) {
+    if !canvas.touches(Area::new(start.0, end.1, width, height).inset(-MARK)) {
         return;
     }
     let destination = Destination::of_channel(row);
@@ -751,7 +756,26 @@ pub(super) fn channel_range(
         (high.0 - low.0).max(THICKNESS),
         (low.1 - high.1).max(THICKNESS),
     );
-    canvas.fill(area, theme::SELECTED);
+    canvas.fill(area, theme::RANGE);
+    match session.moved(track, destination) {
+        None => {}
+        Some(Moved::Blurred) => canvas.rounded(area.inset(-1), 2, theme::SELECTED),
+        Some(Moved::At(place)) => {
+            let centre = channel_mark((start, end), row, place);
+            disc(canvas, centre, MARK, theme::SELECTED);
+        }
+    }
+}
+
+/// Returns the middle of the mark of a moved value beside a slider.
+fn channel_mark((start, end): SliderEnds, row: MixerRow, stored: f32) -> (i16, i16) {
+    let place = row.place(stored);
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a slider is shorter than the display"
+    )]
+    let between = |from: i16, to: i16| from + (f32::from(to - from) * place) as i16 + 1;
+    (between(start.0, end.0), between(start.1, end.1))
 }
 
 /// The present outputs of the modulators, each of which one pass over a part of the display computes
@@ -776,11 +800,15 @@ impl<'a> Outputs<'a> {
         known.map_or(0.0, |known| *known.get_or_insert_with(output))
     }
 
-    /// Returns where the modulators have moved a parameter from a value, from 0 to 1, or `None` if
-    /// none of them can move it.
-    fn moved(&mut self, track: TrackIndex, target: (Destination, Norm)) -> Option<f32> {
+    /// Returns where the modulators have moved a parameter from a value, or `None` if none of
+    /// them can move it. The engine reports this for every value but those of a chop.
+    fn moved(&mut self, track: TrackIndex, target: (Destination, Norm)) -> Option<Moved> {
         let session = self.session;
-        session.moved_value(track, target, |slot| self.of(track, slot))
+        if Session::kind(track) != TrackKind::Sampler || target.0.place != Place::Instrument {
+            return session.moved(track, target.0);
+        }
+        let place = session.moved_value(track, target, |slot| self.of(track, slot));
+        place.map(Moved::At)
     }
 }
 
@@ -824,38 +852,88 @@ pub(super) fn range_around(
     canvas.fill(area, theme::OUTSIDE);
     canvas.fill(
         Area::new(start, y, (end - start).max(1), HEIGHT),
-        theme::SELECTED,
+        theme::RANGE,
     );
+    let moved = outputs.moved(track, (destination, stored));
+    if moved == Some(Moved::Blurred) {
+        let way = Area::new(start, y - 1, (end - start).max(1), HEIGHT + 2);
+        canvas.rounded(way, 2, theme::SELECTED);
+    }
     let mark = Area::new(middle - 1, y - 1, GAP / 2, HEIGHT + 2);
     canvas.fill(mark, theme::TEXT);
-    if let Some(moved) = outputs.moved(track, (destination, stored)) {
-        let (x, _) = point(area, moved, 0.0);
-        disc(canvas, (x, y + 1), MARK, theme::TEXT);
+    if let Some(Moved::At(place)) = moved {
+        let (x, _) = point(area, place, 0.0);
+        disc(canvas, (x, y + 1), MARK, theme::SELECTED);
     }
 }
 
-/// Returns the middles of the marks that show where the modulators have moved the values on the
-/// screen.
-pub(crate) fn moving_marks(interface: &Interface, session: &Session) -> [Option<(i16, i16)>; 4] {
+/// The most values of a screen that move, which are four of each channel in the mixer.
+pub(crate) const MARKS: usize = 16;
+
+/// What shows on the display where the modulators have moved a value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MovingMark {
+    /// A mark with this middle.
+    At(i16, i16),
+    /// The whole way of the value, from the first row up to the end.
+    Blurred(i16, i16),
+}
+
+impl MovingMark {
+    /// Returns the first row and the one below the last.
+    pub(crate) const fn rows(self) -> (i16, i16) {
+        match self {
+            Self::At(_, y) => (y - MARK, y + MARK + 1),
+            Self::Blurred(first, end) => (first, end),
+        }
+    }
+}
+
+/// Returns the marks that show where the modulators have moved the values on the screen.
+pub(crate) fn moving_marks(
+    interface: &Interface,
+    session: &Session,
+) -> [Option<MovingMark>; MARKS] {
+    let mut marks = [None; MARKS];
+    let track = interface.track();
+    let is_assigning = interface.is_assigning();
+    if interface.screen() == Screen::Mixer && !is_assigning {
+        let sliders = TrackIndex::all().flat_map(|track| MixerRow::ALL.map(|row| (track, row)));
+        for (mark, (track, row)) in marks.iter_mut().zip(sliders) {
+            let moved = session.moved(track, Destination::of_channel(row));
+            let ends = slider_ends(track, row);
+            *mark = moved.map(|moved| match moved {
+                Moved::At(place) => {
+                    let (x, y) = channel_mark(ends, row, place);
+                    MovingMark::At(x, y)
+                }
+                Moved::Blurred => MovingMark::Blurred(ends.1.1 - 1, ends.0.1 + 4),
+            });
+        }
+        return marks;
+    }
     let mut outputs = Outputs::new(session);
     let mut mark = |column, target: (TrackIndex, Destination), place| {
         let (x, y, width): (i16, i16, i16) = place;
         let (track, destination) = target;
         let stored = stored(interface, session, column, target)?;
-        let moved = outputs.moved(track, (destination, stored))?;
-        Some((point(Area::new(x, y, width, 1), moved, 0.0).0, y + 1))
+        Some(match outputs.moved(track, (destination, stored))? {
+            Moved::At(moved) => {
+                MovingMark::At(point(Area::new(x, y, width, 1), moved, 0.0).0, y + 1)
+            }
+            Moved::Blurred => MovingMark::Blurred(y - 1, y + 4),
+        })
     };
-    let track = interface.track();
-    let is_assigning = interface.is_assigning();
-    let mut columns = 0..;
     let is_kit = match interface.screen() {
         _ if is_assigning => false,
         Screen::Track if Session::kind(track) == TrackKind::Synthesizer => {
-            return MAIN_VALUES.map(|number| {
-                let card = columns.next()?;
-                let destination = Destination::of_instrument(number?);
-                mark(card.into(), (track, destination), on_card(card))
-            });
+            for ((card, place), number) in (0..).zip(marks.iter_mut()).zip(MAIN_VALUES) {
+                *place = number.and_then(|number| {
+                    let destination = Destination::of_instrument(number);
+                    mark(card.into(), (track, destination), on_card(card))
+                });
+            }
+            return marks;
         }
         Screen::Sound | Screen::Insert => false,
         Screen::Track => true,
@@ -875,20 +953,15 @@ pub(crate) fn moving_marks(interface: &Interface, session: &Session) -> [Option<
         | Screen::Inserts
         | Screen::Sends
         | Screen::Projects
-        | Screen::SaveQuestion => return [None; 4],
+        | Screen::SaveQuestion => return marks,
     };
-    interface.destinations(session).map(|target| {
-        let column = columns.next()?.into();
-        let place = if is_kit {
+    for ((column, place), target) in (0..).zip(&mut marks).zip(interface.destinations(session)) {
+        let row = if is_kit {
             in_kit(column)
         } else {
             above(value_area(column))
         };
-        mark(column, target?, place)
-    })
-}
-
-/// Returns the rows of a mark, from the first to the one below it.
-pub(crate) const fn mark_rows((_, y): (i16, i16)) -> (i16, i16) {
-    (y - MARK, y + MARK + 1)
+        *place = target.and_then(|target| mark(column, target, row));
+    }
+    marks
 }

@@ -321,6 +321,10 @@ pub struct Interface {
     asks_to_save: bool,
     /// The number of events, each of which can change what the display shows.
     events: u32,
+    /// The numbers of changes for which the session knows the values that the screen needs.
+    wanted_for: Option<[u32; 2]>,
+    /// The time of the last sample of these values.
+    sampled: Option<Time>,
     breakwater: Breakwater,
     battery: Battery,
     /// The tracks that stay silent, because the processor that rendered them is lost.
@@ -448,6 +452,8 @@ impl Interface {
             failure: None,
             asks_to_save: false,
             events: 0,
+            wanted_for: None,
+            sampled: None,
             breakwater: Breakwater::new(),
             battery: Battery::default(),
             lost: [false; TRACKS],
@@ -571,11 +577,13 @@ impl Interface {
     }
 
     /// Lets the taps take effect that wait for a second one, and HOME and GLO when they are
-    /// held. Also reads the count of the battery.
+    /// held. Also reads the count of the battery, and lets the values follow that the modulators
+    /// move.
     ///
     /// Nothing does while a request for a project waits. Also takes the sign of a failed
     /// request away after a second, even during such a request.
     pub fn advance(&mut self, session: &mut Session, now: Time) {
+        self.follow_values(session, now);
         if self.battery.advance(now) {
             self.events = self.events.wrapping_add(1);
         }
@@ -727,6 +735,23 @@ impl Interface {
     #[must_use]
     pub fn shown(&self, session: &Session, now: Time) -> Shown {
         Shown::new(self, session, now, [self.events, session.changes()])
+    }
+
+    /// Tells the session which values the screen needs, and takes those of the next picture.
+    fn follow_values(&mut self, session: &mut Session, now: Time) {
+        /// The time from one picture to the next.
+        const PICTURE_MILLIS: u32 = 40;
+        let changes = [self.events, session.changes()];
+        if self.wanted_for != Some(changes) {
+            self.wanted_for = Some(changes);
+            let wanted = self.wanted_values(session);
+            session.want_values(&wanted);
+        }
+        let is_due = |sampled: Time| now.millis_since(sampled) >= PICTURE_MILLIS;
+        if self.sampled.is_none_or(is_due) {
+            self.sampled = Some(now);
+            session.sample_values();
+        }
     }
 
     /// Returns the breakwater if the present screen shows it.

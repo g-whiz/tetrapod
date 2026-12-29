@@ -1,11 +1,17 @@
 //! The chain of the insert effects of a track, and the pages of the effects.
 
-use vave_dsp::distortion::{BentWave, Bias, Drive, Kind};
-use vave_mod::{Curve, Descriptor, Norm, Place};
+use vave_dsp::{
+    distortion::{BentWave, Bias, Drive, Kind},
+    eq::{self, BandFrequency, Gain, Peak, Quality, Shelf},
+    exp2, log2,
+};
+use vave_engine::SHOWN_PARAMETERS;
+use vave_mod::{Curve, Descriptor, InsertIndex, Norm, Place};
+use vave_seq::TrackIndex;
 
 use super::{
     GAP, PANEL_RADIUS, card, modulators,
-    plot::{LINE, curve, fall, sine_of},
+    plot::{LINE, PLACE_CYCLES, curve, dear_curve, fall, sine_of},
     sound::{
         PANEL, Pass, QUIET_SHARE, Response, Slope, VALUES_HEIGHT, VALUES_TOP, colours, empty_card,
         filled, marks, value_area, value_card, value_text,
@@ -16,6 +22,7 @@ use crate::{
     Effect, EffectKind, Interface, Session,
     canvas::{Area, Canvas, Colour, Icon, Layer},
     effects::{distortion, filter},
+    live::Moved,
     modulators::Destination,
     shapes::{self, SMALL},
     sound, theme,
@@ -104,7 +111,13 @@ pub(super) fn insert_page(canvas: &mut Canvas<'_>, interface: &Interface, sessio
         } else {
             inside
         };
-        insert_picture(canvas, &effect, area, (full, theme::PANEL));
+        let (track, slot) = (interface.track(), interface.slot());
+        let live = LiveEffect::new(session, track, slot, effect);
+        if live.is_blurred {
+            blurred_picture(canvas, &live, area, full);
+        } else {
+            insert_picture(canvas, &live.at(0.5), area, (full, theme::PANEL));
+        }
     }
     let place = Place::Insert(interface.slot());
     page(canvas, interface, session, full, |number| {
@@ -296,8 +309,192 @@ pub(super) const fn insert_icon(kind: EffectKind, number: u8) -> &'static Icon {
     }
 }
 
-/// Draws the picture of an insert effect, which is dim for one that is off. Those of a filter
-/// and of a distortion follow their values, and the others stand for their kind.
+/// An insert effect with the values to which the modulators have moved it.
+struct LiveEffect {
+    effect: Effect,
+    /// The numbers of the values that move too fast for the display, each with both ends of
+    /// its way.
+    ways: [Option<(u8, f32, f32)>; SHOWN_PARAMETERS],
+    is_blurred: bool,
+}
+
+impl LiveEffect {
+    fn new(session: &Session, track: TrackIndex, slot: InsertIndex, effect: Effect) -> Self {
+        let mut live = Self {
+            effect,
+            ways: [None; SHOWN_PARAMETERS],
+            is_blurred: false,
+        };
+        let modulators = session.modulation().track(track);
+        for (way, (number, stored)) in live.ways.iter_mut().zip(effect.parameters()) {
+            let place = Place::Insert(slot);
+            let destination = Destination { place, number };
+            match session.moved(track, destination) {
+                None => {}
+                Some(Moved::At(place)) => live.effect = live.effect.with_place(number, place),
+                Some(Moved::Blurred) => {
+                    let (low, high) = modulators.reach(destination).unwrap_or_default();
+                    let ends = [low, high].map(|end| (stored.to_f32() + end).clamp(0.0, 1.0));
+                    *way = Some((number, ends[0], ends[1]));
+                    live.is_blurred = true;
+                }
+            }
+        }
+        live
+    }
+
+    /// Returns the effect with each fast value at the same part of its way, from 0 to 1.
+    fn at(&self, part: f32) -> Effect {
+        let ways = self.ways.iter().flatten();
+        ways.fold(self.effect, |effect, (number, start, end)| {
+            effect.with_place(*number, start + part * (end - start))
+        })
+    }
+}
+
+/// The heights that the picture of an effect reaches while its values move.
+struct Way {
+    heights: [Height; Way::CURVES],
+    /// The peaks of each curve, which are narrower than the steps from one curve to the next.
+    crests: [[Option<(f32, f32)>; 2]; Way::CURVES],
+}
+
+impl Way {
+    const CURVES: usize = 5;
+
+    fn new(live: &LiveEffect) -> Self {
+        const PARTS: [f32; Way::CURVES] = [0.0, 0.25, 0.5, 0.75, 1.0];
+        let effects = PARTS.map(|part| live.at(part));
+        let heights = effects.map(|effect| Height::of(&effect));
+        let mut crests = [[None; 2]; Self::CURVES];
+        for ((crests, height), effect) in crests.iter_mut().zip(&heights).zip(&effects) {
+            *crests = height.crests(effect);
+        }
+        Self { heights, crests }
+    }
+
+    /// Returns the lowest and the highest place of the picture above a place.
+    fn at(&self, place: f32) -> (f32, f32) {
+        let heights = self.heights.iter().map(|height| height.at(place));
+        let pairs = self.crests.iter().zip(self.crests.iter().skip(1));
+        let crests = pairs
+            .flat_map(|(from, to)| from.iter().zip(to))
+            .filter_map(|ends| {
+                let ((from, first), (to, last)) = (ends.0.as_ref()?, ends.1.as_ref()?);
+                let part = (place - from) / (to - from);
+                (0.0..=1.0)
+                    .contains(&part)
+                    .then(|| first + part * (last - first))
+            });
+        heights
+            .chain(crests)
+            .fold((1.0, 0.0), |(low, high), height| {
+                (height.min(low), height.max(high))
+            })
+    }
+}
+
+/// Draws the picture of an effect whose values move too fast for the display, as the area that
+/// its curve crosses.
+fn blurred_picture(canvas: &mut Canvas<'_>, live: &LiveEffect, area: Area, colour: Colour) {
+    const STEP: usize = 4;
+    let back = theme::PANEL;
+    let way = Way::new(live);
+    let cycles_of_curve = match live.effect.kind() {
+        Some(EffectKind::Eq) => 2 * PLACE_CYCLES,
+        _ => PLACE_CYCLES,
+    };
+    let cycles = (STEP, 6 * cycles_of_curve);
+    let crossed = [Layer::Below(back.mixed(colour, 150))];
+    let [below, _] = filled(colour, back);
+    dear_curve(canvas, area, cycles, &crossed, |place| way.at(place).1);
+    let below = [Layer::Below(back), below];
+    dear_curve(canvas, area, cycles, &below, |place| way.at(place).0);
+}
+
+/// The height of the picture of an insert effect at each place, both from 0 to 1.
+enum Height {
+    Filter(Response),
+    Distortion(Bent),
+    Eq(eq::Response),
+    Compressor,
+    Gate,
+    RingModulator,
+    Nothing,
+}
+
+impl Height {
+    fn of(effect: &Effect) -> Self {
+        match effect.kind() {
+            None => Self::Nothing,
+            Some(EffectKind::Filter) => {
+                let cutoff = effect.stored(filter::CUTOFF);
+                let resonance = effect.value(filter::RESONANCE);
+                Self::Filter(Response::new(filter_type(effect), cutoff, resonance))
+            }
+            Some(EffectKind::Distortion) => Self::Distortion(Bent::new(effect)),
+            Some(EffectKind::Eq) => Self::Eq(equalizer(effect)),
+            Some(EffectKind::Compressor) => Self::Compressor,
+            Some(EffectKind::Gate) => Self::Gate,
+            Some(EffectKind::RingModulator) => Self::RingModulator,
+        }
+    }
+
+    /// Returns the places and heights of the peaks that a value moves to and fro.
+    fn crests(&self, effect: &Effect) -> [Option<(f32, f32)>; 2] {
+        let crest = |place: f32| Some((place, self.at(place)));
+        match self {
+            Self::Filter(response) => [crest(response.cutoff()), None],
+            Self::Eq(_) => [3, 6].map(|number| {
+                let hertz = effect.value(number);
+                crest(log2(hertz / LOWEST_HERTZ) / Response::OCTAVES)
+            }),
+            Self::Distortion(_)
+            | Self::Compressor
+            | Self::Gate
+            | Self::RingModulator
+            | Self::Nothing => [None; 2],
+        }
+    }
+
+    fn at(&self, place: f32) -> f32 {
+        match self {
+            Self::Filter(response) => response.at(place),
+            Self::Distortion(wave) => wave.at(place),
+            Self::Eq(response) => {
+                /// The decibels between the middle and an edge of the picture.
+                const RANGE: f32 = 24.0;
+                let hertz = LOWEST_HERTZ * exp2(Response::OCTAVES * place);
+                0.5 + response.decibels(hertz) / (2.0 * RANGE)
+            }
+            Self::Compressor => place.min(0.5) + 0.25 * (place - 0.5).max(0.0),
+            Self::Gate if place < 0.25 => 0.0,
+            Self::Gate if place < 0.6 => 0.9,
+            Self::Gate => 0.9 * fall((place - 0.6) / 0.25),
+            Self::RingModulator => 0.5 + 0.48 * sine_of(place) * sine_of(11.0 * place),
+            Self::Nothing => 0.0,
+        }
+    }
+}
+
+/// The frequency at the left edge of the pictures of filters.
+const LOWEST_HERTZ: f32 = 20.0;
+
+/// Returns what an equalizer does to each frequency.
+fn equalizer(effect: &Effect) -> eq::Response {
+    let frequency = |number| BandFrequency::limited(effect.value(number));
+    let gain = |number| Gain::limited(effect.value(number));
+    let shelf = |first| Shelf::new(frequency(first), gain(first + 1));
+    let peak = |first| {
+        let quality = Quality::limited(effect.value(first + 2));
+        Peak::new(frequency(first), gain(first + 1), quality)
+    };
+    eq::Response::new(shelf(1), peak(3), peak(6), shelf(9))
+}
+
+/// Draws the picture of an insert effect, which is dim for one that is off. Those of a filter,
+/// of a distortion, and of an equalizer follow their values, and the others stand for their
+/// kind.
 fn insert_picture(
     canvas: &mut Canvas<'_>,
     effect: &Effect,
@@ -314,59 +511,48 @@ fn insert_picture(
     };
     let line = [Layer::Line(LINE, colour)];
     let filled = filled(colour, back);
-    match kind {
-        EffectKind::Filter => {
-            let cutoff = effect.stored(filter::CUTOFF);
-            let resonance = effect.value(filter::RESONANCE);
-            let response = Response::new(filter_type(effect), cutoff, resonance);
-            curve(canvas, area, 3, &filled, |place| response.at(place));
-        }
-        EffectKind::Distortion => {
-            let height = distorted(effect);
-            curve(canvas, area, 1, &line, height);
-        }
-        EffectKind::Eq => curve(canvas, area, 2, &filled, |place| {
-            let peak = |middle: f32| {
-                let distance = (place - middle) * 9.0;
-                1.0 / (1.0 + distance * distance)
-            };
-            0.5 + 0.4 * peak(0.3) - 0.35 * peak(0.7)
-        }),
-        EffectKind::Compressor => curve(canvas, area, 2, &filled, |place| {
-            place.min(0.5) + 0.25 * (place - 0.5).max(0.0)
-        }),
-        EffectKind::Gate => curve(canvas, area, 1, &filled, |place| {
-            if place < 0.25 {
-                0.0
-            } else if place < 0.6 {
-                0.9
-            } else {
-                0.9 * fall((place - 0.6) / 0.25)
-            }
-        }),
-        EffectKind::RingModulator => curve(canvas, area, 1, &line, |place| {
-            0.5 + 0.48 * sine_of(place) * sine_of(11.0 * place)
-        }),
-    }
+    let height = Height::of(effect);
+    let (step, cycles) = match kind {
+        EffectKind::Filter => (3, PLACE_CYCLES),
+        EffectKind::Eq => (3, 2 * PLACE_CYCLES),
+        EffectKind::Compressor => (2, PLACE_CYCLES),
+        EffectKind::Distortion | EffectKind::Gate | EffectKind::RingModulator => (1, PLACE_CYCLES),
+    };
+    let layers = match kind {
+        EffectKind::Distortion | EffectKind::RingModulator => &line[..],
+        EffectKind::Filter | EffectKind::Eq | EffectKind::Compressor | EffectKind::Gate => &filled,
+    };
+    dear_curve(canvas, area, (step, cycles), layers, |place| {
+        height.at(place)
+    });
 }
 
-/// Returns the height of two periods of a sine behind a distortion. The tone changes nothing
-/// there.
-fn distorted(effect: &Effect) -> impl Fn(f32) -> f32 {
-    /// The frames that the picture shows of a sine of 690 Hz.
-    const FRAMES: f32 = 128.0;
-    const PERIODS: f32 = 2.0;
-    const INPUT: f32 = 0.7;
-    let drive = Drive::limited(effect.value(distortion::DRIVE));
-    let bias = Bias::limited(effect.value(distortion::BIAS));
-    let wave = BentWave::new(distortion_kind(effect), drive, bias);
-    let mix = effect.value(distortion::MIX);
-    move |place| {
+/// Two periods of a sine behind a distortion. The tone changes nothing there.
+struct Bent {
+    wave: BentWave,
+    mix: f32,
+}
+
+impl Bent {
+    fn new(effect: &Effect) -> Self {
+        let drive = Drive::limited(effect.value(distortion::DRIVE));
+        let bias = Bias::limited(effect.value(distortion::BIAS));
+        Self {
+            wave: BentWave::new(distortion_kind(effect), drive, bias),
+            mix: effect.value(distortion::MIX),
+        }
+    }
+
+    fn at(&self, place: f32) -> f32 {
+        /// The frames that the picture shows of a sine of 690 Hz.
+        const FRAMES: f32 = 128.0;
+        const PERIODS: f32 = 2.0;
+        const INPUT: f32 = 0.7;
         let sine = |frame: f32| INPUT * sine_of(frame * (PERIODS / FRAMES));
         let frame = place * FRAMES;
         let input = sine(frame);
-        let output = wave.output(sine(wave.sounding(frame)));
-        0.5 + 0.46 * (input + mix * (output - input))
+        let output = self.wave.output(sine(self.wave.sounding(frame)));
+        0.5 + 0.46 * (input + self.mix * (output - input))
     }
 }
 

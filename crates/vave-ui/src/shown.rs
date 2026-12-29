@@ -1,3 +1,4 @@
+use vave_engine::SHOWN_PARAMETERS;
 use vave_mod::SLOTS;
 use vave_seq::{ClipId, ClipIndex, Launch, TRACKS, TrackIndex, TrackStatus};
 
@@ -5,7 +6,7 @@ use crate::{
     Interface, Screen, Session, Time,
     breakwater::{self, Breakwater},
     canvas::{Canvas, ROWS, WIDTH},
-    draw::{self, MovingPoint},
+    draw::{self, MARKS, MovingMark, MovingPoint},
     interface::is_wait_on,
     notes::PAGE_STEPS,
     session::NO_SOUND,
@@ -80,6 +81,8 @@ enum Moving {
     Played(Option<u8>, u8),
     /// The points on the curves of the modulators.
     Modulators([Option<MovingPoint>; SLOTS]),
+    /// The values from which the picture of an effect is drawn.
+    Values([i16; SHOWN_PARAMETERS]),
 }
 
 /// A screen, with the clip and the page that a step editor shows, or the page of a sound or a
@@ -104,7 +107,7 @@ pub struct Shown {
     view: Option<View>,
     moving: Moving,
     /// The marks that show where modulators have moved the values.
-    marks: [Option<(i16, i16)>; 4],
+    marks: [Option<MovingMark>; MARKS],
     /// The number of moves of the water on this screen.
     water: u32,
 }
@@ -118,7 +121,7 @@ impl Shown {
             changes: [number, u32::MAX],
             view: None,
             moving: Moving::Nothing,
-            marks: [None; 4],
+            marks: [None; MARKS],
             water: 0,
         }
     }
@@ -142,6 +145,7 @@ impl Shown {
                 Moving::Tracks(each_track(|track| shown_track(status.track(track), now)))
             }
             Screen::Mixer => Moving::Meters(each_track(|track| draw::lit_rows(session, track))),
+            Screen::Insert => Moving::Values(session.live.key(interface.track())),
             Screen::Steps => Moving::Played(
                 draw::played_step(session, interface.clip()),
                 interface.page(),
@@ -157,7 +161,6 @@ impl Shown {
             | Screen::Engines
             | Screen::Connections
             | Screen::Inserts
-            | Screen::Insert
             | Screen::Sends
             | Screen::Projects
             | Screen::SaveQuestion => Moving::Nothing,
@@ -209,7 +212,7 @@ impl Shown {
             view: Some(view),
             moving,
             marks: if interface.shows_battery() {
-                [None; 4]
+                [None; MARKS]
             } else {
                 draw::moving_marks(interface, session)
             },
@@ -256,7 +259,7 @@ impl Shown {
         for (new, old) in self.marks.into_iter().zip(old.marks) {
             if new != old {
                 for mark in [new, old].into_iter().flatten() {
-                    let (first, end) = draw::mark_rows(mark);
+                    let (first, end) = mark.rows();
                     strips.add(Strips::of_rows(first, end));
                 }
             }
@@ -294,12 +297,16 @@ impl Shown {
                     }
                 }
             }
+            (Moving::Values(_), Moving::Values(_)) => {
+                strips.add(Strips::of_rows(0, draw::PANEL_END));
+            }
             (
                 Moving::Nothing
                 | Moving::Tracks(_)
                 | Moving::Meters(_)
                 | Moving::Played(..)
-                | Moving::Modulators(_),
+                | Moving::Modulators(_)
+                | Moving::Values(_),
                 _,
             ) => {
                 return Strips::ALL;

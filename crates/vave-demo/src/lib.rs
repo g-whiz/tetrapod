@@ -24,6 +24,7 @@ mod cores;
 mod drums;
 mod modulators;
 mod recorded;
+mod shown;
 mod sound;
 
 pub use cores::Job;

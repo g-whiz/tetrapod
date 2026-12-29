@@ -1,12 +1,14 @@
 //! The screens of the modulators, and what LFO does while it is held.
 
+use vave_engine::SHOWN_PARAMETERS;
 use vave_mod::{Amount, ModulatorKind, Place, SlotIndex};
-use vave_seq::{HistoryError, TrackIndex};
+use vave_seq::{HistoryError, TRACKS, TrackIndex};
 
 use super::{Interface, Screen, moved};
 use crate::{
-    Button, Knob, MixerRow, Session,
+    Button, Knob, MixerRow, Session, TrackKind,
     control::Light,
+    live::Wanted,
     modulators::{
         self, Connection, Destination, Field, Fields, Limit, Part, SelectedConnection, is_movable,
     },
@@ -141,6 +143,53 @@ impl Interface {
             | Screen::Projects
             | Screen::SaveQuestion => [None; 4],
         }
+    }
+
+    /// Returns the values that the present screen draws and that a modulator moves. The engine
+    /// adds the movement of a chop to the settings of each chop, so it has no value to report.
+    pub(crate) fn wanted_values(&self, session: &Session) -> Wanted {
+        let mut wanted: Wanted = [[None; SHOWN_PARAMETERS]; TRACKS];
+        let mut want = |track: TrackIndex, destination: Destination| {
+            if Session::kind(track) == TrackKind::Sampler && destination.place == Place::Instrument
+            {
+                return;
+            }
+            let modulators = session.modulation().track(track);
+            let of_track = wanted.get_mut(usize::from(track.number()));
+            let (Some(of_track), Some((descriptor, _)), Some(_)) = (
+                of_track,
+                session.parameter(track, destination),
+                modulators.reach(destination),
+            ) else {
+                return;
+            };
+            let value = Some((destination, descriptor.curve()));
+            let mut places = of_track.iter_mut();
+            if let Some(place) = places.find(|place| place.is_none() || **place == value) {
+                *place = value;
+            }
+        };
+        let shows_channels = self.screen == Screen::Mixer;
+        if !shows_channels && (self.screen != Screen::Overview || self.is_assigning()) {
+            for (track, destination) in self.destinations(session).into_iter().flatten() {
+                want(track, destination);
+            }
+        }
+        let (tracks, place) = match self.screen {
+            Screen::Mixer => (0..u8::MAX, Place::Channel),
+            Screen::Insert => {
+                let number = self.track.number();
+                (number..number + 1, Place::Insert(self.slot()))
+            }
+            _ => return wanted,
+        };
+        for track in TrackIndex::all().filter(|track| tracks.contains(&track.number())) {
+            for (_, assignment) in session.modulation().track(track).on(place) {
+                let (place, number) = assignment.target();
+                want(track, Destination { place, number });
+            }
+        }
+        wanted
     }
 
     fn modulator_kind(&self, session: &Session) -> ModulatorKind {

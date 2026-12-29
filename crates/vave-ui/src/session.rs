@@ -1,3 +1,4 @@
+mod live;
 mod modulation;
 
 use vave_engine::{
@@ -17,6 +18,7 @@ use crate::{
     Effects, Key, Mixer, Modulation, Sounds, Strip,
     chop::{self, ChopValue},
     effects::{Effect, EffectPart, Half},
+    live::Live,
     mixer::FULL,
     modulators::Part,
     notes,
@@ -111,6 +113,8 @@ pub struct Session {
     modulation: Modulation,
     modulation_changes: [u32; TRACKS],
     modulator_positions: [[Option<ModulatorPosition>; SLOTS]; TRACKS],
+    /// Where the modulators have moved the values on the screen.
+    pub(crate) live: Live,
     effects: Effects,
     block_start: u32,
     /// The loudest sample of each track in its last blocks, from 0 to 128.
@@ -157,6 +161,7 @@ impl Session {
             modulation: Modulation::new(),
             modulation_changes: [0; TRACKS],
             modulator_positions: [[None; SLOTS]; TRACKS],
+            live: Live::new(),
             effects: Effects::START,
             block_start: 0,
             peaks: [0; TRACKS],
@@ -172,6 +177,7 @@ impl Session {
     pub fn next_block(&mut self, patches: &[Patch; TRACKS], output: &mut BlockOutput) {
         self.sequencer.next_block(&self.song, patches, output);
         self.block_start = self.block_start.wrapping_add(BLOCK_FRAMES.into());
+        self.live.next_block();
     }
 
     /// Returns the mixer.

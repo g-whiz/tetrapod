@@ -18,6 +18,7 @@ use crate::{
     changes::{self, Changes, Progress, Screens},
     cores::{FIRST_TRACKS, Job, Shared},
     recorded,
+    shown::ShownParameters,
 };
 
 /// A sample of 24 bits for the left and the right channel.
@@ -244,6 +245,8 @@ pub struct Sound {
     peaks: [f32; TRACKS],
     /// Whether the meters skip the next block, so that they fall at half the rate.
     skips_meters: bool,
+    /// The parameters whose values the tracks report in the present block.
+    shown: [ShownParameters; TRACKS],
 }
 
 impl Sound {
@@ -324,6 +327,7 @@ impl Sound {
             playing: TRACKS,
             peaks: [0.0; TRACKS],
             skips_meters: false,
+            shown: [ShownParameters::NONE; TRACKS],
         };
         sound.load();
         sound
@@ -537,6 +541,10 @@ impl Sound {
     }
 
     fn render_tracks(&mut self, cores: &mut impl for<'job> Cores<Job<'job>>, session: &Session) {
+        let tracks = TrackIndex::all().zip(&*self.patches);
+        for (shown, (track, patch)) in self.shown.iter_mut().zip(tracks) {
+            *shown = ShownParameters::of(patch, session.shown_parameters(track));
+        }
         let shared = Shared {
             events: self.parts.events,
             patches: self.patches,
@@ -544,6 +552,7 @@ impl Sound {
             chops: session.chops(),
             recordings: self.breaks,
             loops: self.parts.loops,
+            shown: &self.shown,
         };
         let is_alone = self.is_alone();
         let [drums, sampler, bass, pads] = &mut self.parts.tracks;
@@ -600,11 +609,14 @@ impl Sound {
     /// Does what a finished block leads to.
     fn finish(&mut self, session: &mut Session) {
         let tracks = self.parts.tracks.iter().take(self.playing);
-        for (index, track) in TrackIndex::all().zip(tracks) {
-            session.set_modulator_positions(index, *track.report().modulators());
+        for ((index, track), shown) in TrackIndex::all().zip(tracks).zip(&self.shown) {
+            let report = track.report();
+            session.set_modulator_positions(index, *report.modulators());
+            session.set_shown_values(index, shown.values(report.shown()));
         }
         for lost in TrackIndex::all().skip(self.playing) {
             session.set_modulator_positions(lost, [None; SLOTS]);
+            session.set_shown_values(lost, []);
         }
         for (index, patch) in TrackIndex::all().zip(&mut *self.patches) {
             for change in self.parts.events.patch_changes(index) {

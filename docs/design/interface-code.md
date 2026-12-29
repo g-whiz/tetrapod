@@ -190,6 +190,7 @@ When another screen opens, the drawing starts again at the top. The old screen s
 - The 7 pages of the bass, and the pages of one hit of each kind: kick, snare, clap, open hi-hat, cymbal, cowbell, FM, and noise. Each page is drawn as a whole, and again after a turn of each knob.
 - The slots of a track with each kind of insert effect, and the pages of each kind and of the delay and the reverb.
 - The assignment of a modulator, also when all four modulators move each of the four values of a page, the page of these values, the four modulators of a track with one of each kind, the list of four connections, and the pages of each kind, while the points move.
+- The pages of a filter, a distortion, and an EQ, and the mixer with 16 connections, while an LFO moves their values. The three pages are drawn again with an LFO that is too fast for the display.
 - The overview with the loudest hits in the water, while nothing else moves, and one move of the water without drawing it.
 - The overview with a low battery, and the battery page with one bar and with three, all with a USB host.
 - The editor of a chop, also while it scrolls, the list of projects, and the question about unsaved changes.
@@ -375,7 +376,7 @@ These points are proposals:
 
 The page of an effect has no switch, because the owner decided that the effects are switched on the screen of the slots.
 
-The curve of the filter follows its values, with its slope, as do the pictures of the delay and the reverb roughly. The picture of a distortion shows two periods of a sine of 690 Hz with 0.7 of full scale behind the drive, the bias, the type, and the mix. `BentWave` of `vave-dsp` computes it with the curves of the sound. It leaves out the tone and the antialiasing, and shows the offset that the bias gives, which the sound does not have. The pictures of the other kinds only stand for the kind. They are to follow the values later.
+The curve of the filter follows its values, with its slope, as do the pictures of the delay and the reverb roughly. The picture of a distortion shows two periods of a sine of 690 Hz with 0.7 of full scale behind the drive, the bias, the type, and the mix. `BentWave` of `vave-dsp` computes it with the curves of the sound. It leaves out the tone and the antialiasing, and shows the offset that the bias gives, which the sound does not have. The picture of an EQ shows the level that it gives to each frequency from 20 Hz to 20 kHz, with 24 dB above and below the middle. `Response` of `vave-dsp` computes it from the numbers with which the equalizer filters. The pictures of the compressor, the gate, and the ring modulator only stand for the kind. They are to follow the values later.
 
 ### 3.7. The Modulators
 
@@ -397,9 +398,14 @@ Each track has four modulators, and `Modulation` in the session holds their kind
 - An envelope needs one of the 16 connections of the voices for each value that it moves. A turn of ALGORITHM skips it if too few are left, and goes on to the next kind. After a skipped kind or a refused connection, the numbers and the dots of the modulators that use up the connections are red until the next turn or press (proposal).
 - A dot on the card of a modulator stands for each value that it moves. With more than 8 values, the card shows their number.
 - A yellow bar over each value that a modulator moves shows the range that the modulators can reach together. It follows the polarity and `Range` of each modulator.
-- A line on that bar marks the value that the user set, and a dot the present one. `Session::moved_value` adds the present outputs of the modulators, so an envelope of the voices shows the last note. A dot that moves redraws only its rows. The mixer shows no dot.
+- A line on that bar marks the value that the user set, and a yellow dot the present one. The number stays at the set value.
+- The engine reports the present values as it has applied them to the sound (the owner asked for moving values and pictures on 2026-12-29). `Interface::advance` tells the session which moved values the screen needs, up to 12 for each track. `Session::shown_parameters` lists them, `vave-demo` passes them to `TrackInput::with_shown` and gives the answers back with `Session::set_shown_values`. The session takes one sample of all values every 40 ms, so that all parts of a picture agree.
+- Where each voice has a modulator of its own, the engine reports the voice that started last. When this voice ends, the value returns to the set one. A modulator of the whole track goes on moving its values in silence, because the engine applies it then too (proposal).
+- The picture of an insert effect is drawn from the moved values. A change draws only the rows of the picture, and a dot that moves only its own rows.
+- A value that turns back and forth more than 6 times in a second would look like a slow movement at 25 pictures in a second. The bar then becomes thick and bright without a dot, and the picture shows the whole area that the curve crosses. Nothing moves there. The dot returns below 4 cycles in a second, so that a value between both rates does not change its look all the time (proposal).
+- The movement of a chop is the exception. `Session::moved_value` still adds the outputs of the modulators for it, because the engine adds them to the settings of each chop.
 - On the mixer and the overview, each knob belongs to another track. The modulator with the selected number of that track then moves the value, and the turn also selects the track, whose modulator the screen shows (proposal).
-- The mixer shows the reach of the modulators as a yellow line beside each slider. The overview shows none.
+- The mixer shows the reach of the modulators as a yellow line beside each slider, with the same dot. The overview shows neither.
 - An envelope on an effect or a channel follows the last note, because both play all voices together. It needs no connection of the voices.
 - Another kind of effect in a slot, or none, takes back the connections to that slot. One undo brings the effect and its connections back. An effect that is off keeps them.
 - Only parameters that `vave-mod` lets a modulator move can be assigned, so choices cannot. `Interface::destinations` returns the parameters of a screen, and `Session::parameter` their values, so a further screen needs an entry in both.

@@ -5,7 +5,7 @@ use crate::canvas::{Area, Canvas, Layer, POINTS, Rows};
 /// The estimated cycles to join the places of a curve.
 const JOIN_CYCLES: u32 = 8_000;
 /// The estimated cycles to compute the height of a place.
-const PLACE_CYCLES: u32 = 300;
+pub(super) const PLACE_CYCLES: u32 = 300;
 
 /// Half of the width of a line, in sixteenths of a pixel.
 pub(super) const LINE: i16 = 20;
@@ -22,9 +22,20 @@ pub(super) fn curve(
     layers: &[Layer],
     height: impl FnMut(f32) -> f32,
 ) {
+    dear_curve(canvas, area, (step, PLACE_CYCLES), layers, height);
+}
+
+/// Draws a [`curve`] whose places take another number of cycles.
+pub(super) fn dear_curve(
+    canvas: &mut Canvas<'_>,
+    area: Area,
+    (step, place_cycles): (usize, u32),
+    layers: &[Layer],
+    height: impl FnMut(f32) -> f32,
+) {
     let columns = usize::from(area.width.unsigned_abs()).min(POINTS - 2);
     let places = u32::try_from(columns / step).unwrap_or_default();
-    let cycles = JOIN_CYCLES + PLACE_CYCLES * places;
+    let cycles = JOIN_CYCLES + place_cycles * places;
     canvas.curve(area, layers, cycles, |rows| {
         #[cfg(test)]
         tests::COMPUTED.set(tests::COMPUTED.get() + 1);

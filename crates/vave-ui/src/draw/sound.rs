@@ -273,7 +273,8 @@ pub(super) struct Response {
 }
 
 impl Response {
-    const OCTAVES: f32 = 9.965_784;
+    /// The octaves from the left to the right edge.
+    pub(super) const OCTAVES: f32 = 9.965_784;
 
     /// Takes the cutoff as it is stored, and the resonance in its unit.
     pub(super) fn new((pass, slope): (Pass, Slope), cutoff: Norm, resonance: f32) -> Self {
@@ -285,6 +286,10 @@ impl Response {
             peak,
             damping: exp2(-peak),
         }
+    }
+
+    pub(super) const fn cutoff(&self) -> f32 {
+        self.cutoff
     }
 
     pub(super) fn at(&self, place: f32) -> f32 {
