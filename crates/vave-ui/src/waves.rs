@@ -100,8 +100,11 @@ impl Waves {
         (&self.whole.columns, self.whole.part)
     }
 
-    /// Returns the first waveform that is missing or out of date.
+    /// Returns the first waveform of the present screen that is missing or out of date. The
+    /// grid waits while the editor shows `view`, because each turn of a knob there changes a
+    /// chop.
     fn next(&self, session: &Session, view: Option<Part>) -> Option<(Target, Part)> {
+        let is_editor = view.is_some();
         let whole = view.and_then(|view| {
             let recording = session.breaks().get(usize::from(view.recording))?;
             Some(Part {
@@ -114,7 +117,8 @@ impl Waves {
             (Target::Whole, whole, self.whole.part),
             (Target::View, view, self.view.part),
         ];
-        let cells = (0..).zip(&self.cells).map(|(number, cell)| {
+        let cells = self.cells.iter().filter(|_| !is_editor);
+        let cells = (0..).zip(cells).map(|(number, cell)| {
             let chop = session.chops().get(number);
             let part = chop.map(|chop| Part {
                 recording: chop.recording(),

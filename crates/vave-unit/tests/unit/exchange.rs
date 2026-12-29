@@ -132,7 +132,7 @@ fn a_steady_midi_clock_does_not_hide_the_answer() {
 
 #[test]
 fn an_answer_with_impossible_content_is_damaged() {
-    let changes: [(usize, u8); 6] = [(5, 2), (6, 0), (6, 3), (9, 8), (11, 0x01), (11, 0x48)];
+    let changes: [(usize, u8); 5] = [(5, 2), (6, 0), (6, 3), (9, 8), (11, 0x01)];
     for (index, value) in changes {
         let mut answer = STATUS;
         answer[index] = value;

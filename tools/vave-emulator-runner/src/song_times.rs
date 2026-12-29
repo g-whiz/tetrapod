@@ -73,12 +73,18 @@ impl fmt::Display for SongReport {
 ///
 /// # Errors
 ///
-/// Returns a description of the first thing that is wrong: the image faults or plays a
-/// sample, an answer is missing, or the reports do not come in their order.
+/// Returns a description of the first thing that is wrong: the image faults, plays a
+/// sample, or shows a light while it measures, an answer is missing, or the reports do not come in their order.
 pub fn measure_songs(image: &[u8]) -> Result<Vec<SongReport>, String> {
     let mut script = start(image)?;
     play_demo(&mut script);
     wait(&mut script, MEASURED_MILLIS)?;
+    script.board.bus().soc.periph.led_take();
+    wait(&mut script, 100)?;
+    let lights = script.board.bus().soc.periph.led_take();
+    if lights.iter().any(|light| *light > 0.0) {
+        return Err(format!("the panel is not dark: {lights:?}"));
+    }
     collect(&mut script, wait)
 }
 
@@ -103,6 +109,47 @@ pub fn measure_songs_in_time(image: &[u8], model: ChipModel) -> Result<Vec<SongR
     play_demo(&mut script);
     wait(&mut script, MEASURED_CHIP_MILLIS)?;
     collect(&mut script, wait)
+}
+
+/// Returns the lines of code that a test build runs while it times the songs, in the time that
+/// the chip needs by a model.
+///
+/// Each word is the address of a line of 64 bytes divided by 64, with bit 31 set in an
+/// interrupt, once for each time that the processor comes to it from another line. A word of
+/// all ones stands before each block, which starts at the address `start`.
+///
+/// # Errors
+///
+/// Returns a description as [`measure_songs_in_time`] does.
+pub fn record_songs(
+    image: &[u8],
+    model: ChipModel,
+    start_of_block: u32,
+) -> Result<Vec<u32>, String> {
+    let mut script = start(image)?;
+    let mut time = ChipTime::new(model);
+    let mut words = Vec::new();
+    let mut run = |script: &mut Script, millis| {
+        let end = script.board.soc().periph.ms() + millis;
+        while script.board.soc().periph.ms() < end {
+            script.board.step_in_time(&mut time)?;
+            let Some((address, is_interrupted)) = script.board.last_step() else {
+                continue;
+            };
+            if address == start_of_block {
+                words.push(u32::MAX);
+            }
+            let word = (address / 64) | (u32::from(is_interrupted) << 31);
+            if !words.is_empty() && words.last() != Some(&word) {
+                words.push(word);
+            }
+        }
+        Ok::<_, String>(())
+    };
+    run(&mut script, START_CHIP_MILLIS)?;
+    play_demo(&mut script);
+    run(&mut script, MEASURED_CHIP_MILLIS)?;
+    Ok(words)
 }
 
 /// Returns a board on which the image has started and plays the demonstration.

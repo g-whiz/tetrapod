@@ -3,7 +3,8 @@ use core::{error::Error, fmt, iter::zip, ops::RangeInclusive};
 use crate::{
     machine::{NOMINAL_MHZ, power_on},
     prototype::{
-        CLIP_KEYS, EDIT, HOME, MIXER_KEY, OVERVIEW_KEY, PrototypeError, SCENE_KEY, Script, expect,
+        CLIP_KEYS, EDIT, ENV, HOME, MIXER_KEY, OVERVIEW_KEY, PrototypeError, SCENE_KEY, Script,
+        expect,
     },
     unit::{BATTERY_CHANNEL, StatusAnswer},
 };
@@ -17,16 +18,27 @@ const HIGHEST: u16 = 8_192;
 /// halves its samples in place of quartering them exceeds the highest one.
 const LOUDEST_PART: u16 = HIGHEST / 2 + 1;
 /// The numbers of knobs 1 to 4 in the emulator, which set the levels of the tracks.
-const LEVEL_KNOBS: [u8; 4] = [3, 4, 5, 6];
+const LEVEL_KNOBS: [u8; 4] = [2, 3, 4, 5];
 const MASTER_AT_END: u16 = 1_023;
+/// The columns of the display.
+const DISPLAY_WIDTH: usize = 240;
+/// The left column and a middle row of the level of each track on the overview.
+const LEVELS: [(usize, usize); 4] = [(39, 19), (157, 19), (39, 127), (157, 127)];
+/// A column of a level that is filled at each value above 0, and one that is filled only at
+/// the end of the range, both counted from its left column.
+const FILLED: usize = 3;
+const FILLED_AT_END: usize = 67;
 /// The loudest sample that counts as silence, of 32,768.
 const SILENCE: u16 = 2;
+
+/// A button whose light no build switches on.
+const REC: u8 = 13;
 
 /// The buttons whose light a test build lets pulse, and blink slowly.
 const PULSING: u8 = 2;
 const BLINKING: u8 = 3;
 /// The buttons whose light a test build dims, and which part of the sweeps shows each one.
-const STEADY_LIGHTS: [(u8, f32); 3] = [(4, 1.0 / 7.0), (5, 1.0 / 4.0), (7, 2.0 / 7.0)];
+const STEADY_LIGHTS: [(u8, f32); 3] = [(ENV, 1.0 / 7.0), (5, 1.0 / 4.0), (7, 2.0 / 7.0)];
 /// The length of a look at the lights in milliseconds, which is about 20 sweeps.
 const LOOK: u64 = 44;
 /// The looks in two pulses of 2,048 ms.
@@ -69,6 +81,8 @@ pub enum InstrumentError {
     Display(String),
     /// An image that must be silent played this sample, of 32,768.
     NotSilent(u16),
+    /// After the turn of a knob to its end, counted from 0, these levels were at their ends.
+    Levels(usize, [bool; 4]),
     /// A light was not what it should be.
     Light(&'static str),
     /// The answer to the status request was not what it should be.
@@ -83,6 +97,11 @@ impl fmt::Display for InstrumentError {
             Self::NotSilent(level) => write!(
                 f,
                 "the audio output is not silent, the loudest sample is {level} of 32,768"
+            ),
+            Self::Levels(knob, at_end) => write!(
+                f,
+                "after the turn of knob {} to its end, these levels of tracks 1 to 4 are at their ends: {at_end:?}",
+                knob + 1
             ),
             Self::Light(light) => write!(f, "the light is wrong: {light}"),
         }
@@ -183,8 +202,12 @@ pub fn check_instrument(
     }
 
     script.board.bus().soc.periph.adc_value[MASTER_CHANNEL] = MASTER_AT_END;
-    for knob in LEVEL_KNOBS {
+    for (number, knob) in LEVEL_KNOBS.into_iter().enumerate() {
         script.turn(knob, 127)?;
+        let at_end = levels_at_end(&mut script);
+        if at_end != [0, 1, 2, 3].map(|track| track <= number) {
+            return Err(InstrumentError::Levels(number, at_end));
+        }
     }
     let level = script.wait(6_000)?;
     match output {
@@ -213,6 +236,15 @@ pub fn check_instrument(
         loudest,
         status,
         stacks: script.board.used_stacks(),
+    })
+}
+
+/// Returns which tracks have their level at its end on the overview.
+fn levels_at_end(script: &mut Script) -> [bool; 4] {
+    let display = &script.board.soc().lcd.fb;
+    LEVELS.map(|(x, y)| {
+        let pixel = |column: usize| display.get(y * DISPLAY_WIDTH + x + column);
+        pixel(FILLED).is_some() && pixel(FILLED) == pixel(FILLED_AT_END)
     })
 }
 
@@ -247,10 +279,16 @@ fn expect_in_time(status: &StatusAnswer) -> Result<(), InstrumentError> {
             "expected a display with pictures and no late block, found {status:?}"
         )));
     }
+    let [_, _, faults, _] = status.load.values;
+    if faults != 0 {
+        return Err(InstrumentError::Status(format!(
+            "the instrument lacks a part of its song or has refused a setting, found {status:?}"
+        )));
+    }
     Ok(())
 }
 
-/// Checks that the light of a clip is on, and that of EDIT is off.
+/// Checks that the light of a clip is on, and that of REC is off.
 fn expect_lights(
     script: &mut Script,
     clip: usize,
@@ -259,7 +297,7 @@ fn expect_lights(
     script.board.bus().soc.periph.led_take();
     script.wait(100)?;
     let lit = script.board.bus().soc.periph.led_take();
-    if lit[usize::from(CLIP_KEYS[clip])] > 0.0 && lit[usize::from(EDIT)] == 0.0 {
+    if lit[usize::from(CLIP_KEYS[clip])] > 0.0 && lit[usize::from(REC)] == 0.0 {
         Ok(())
     } else {
         Err(InstrumentError::Light(name))
@@ -280,11 +318,18 @@ fn look_at_lights(script: &mut Script) -> Result<Vec<[f32; 41]>, InstrumentError
     Ok(looks)
 }
 
+/// Checks that the light of ENV, which the interface switches on, has its full brightness, and
+/// that the others are dark.
 fn expect_no_test_lights(looks: &[[f32; 41]]) -> Result<(), InstrumentError> {
     let mut buttons = [PULSING, BLINKING]
         .into_iter()
         .chain(STEADY_LIGHTS.map(|(button, _)| button));
-    if buttons.all(|button| looks.iter().all(|look| look[usize::from(button)] == 0.0)) {
+    let is_right = |button: u8| {
+        let wanted = if button == ENV { 1.0 } else { 0.0 };
+        let mut parts = looks.iter().map(|look| look[usize::from(button)]);
+        parts.all(|part| (part - wanted).abs() <= LOOK_ERROR)
+    };
+    if buttons.all(is_right) {
         Ok(())
     } else {
         Err(InstrumentError::Light("a light of the test build"))

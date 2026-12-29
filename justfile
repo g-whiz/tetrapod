@@ -304,7 +304,15 @@ device-build IMAGE:
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-emulator-runner test-emulator-runner check-device-sound check-device-silence check-device-dsp check-device-cost-table check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-frame-sizes check-device-flash-code check-device-build-record check-device-package check-device-prototype check-device-song-times device-drawing-cost check-device-ram-reader check-device-ram-reader-self-test check-device-ram-timing check-device-ram-timing-self-test check-device-self-test device-size
+check-device: check-device-tests check-device-images
+
+# Run the part of check-device that tests the emulator runner and the checks themselves, which CI runs beside the other part
+[group('device')]
+check-device-tests: check-emulator-runner test-emulator-runner check-device-ram-reader-self-test check-device-ram-timing-self-test ram-code-propose-self-test check-device-self-test
+
+# Run the part of check-device that checks the images, the RAM reader, and the timing program, and reports the image sizes
+[group('device')]
+check-device-images: check-device-sound check-device-silence check-device-dsp check-device-cost-table check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-frame-sizes check-device-ram-code check-device-flash-code check-device-build-record check-device-package check-device-prototype check-device-song-times check-device-core-times device-drawing-cost check-device-ram-reader check-device-ram-timing device-size
 
 # Check that the release build starts the display with the whole list of commands, shows its screens and lights, obeys the keys, plays the song no louder than a quarter of full scale, answers status requests, that its emulator build also logs, and that its default build holds no address of the log register
 [group('device')]
@@ -353,6 +361,11 @@ check-device-stack-depth: (device-build "vave-firmware") (device-build "vave-fir
 [group('device')]
 check-device-frame-sizes: (device-build "vave-dsp-check")
     @scripts/check-frame-sizes target/device/vave-dsp-check.elf
+
+# Check that the section for code in RAM of the test build holds the functions of crates/vave-firmware/ram-code.txt and no others, and that nothing calls them before they are copied
+[group('device')]
+check-device-ram-code: (device-build "vave-firmware-test")
+    @scripts/check-ram-code crates/vave-firmware/ram-code.txt target/device/vave-firmware-test.elf
 
 # Check that no firmware image, and not the larger image of the interface, holds the storage routine of the board support crate or a direct constant that reaches the registers of the flash
 [group('device')]
@@ -446,12 +459,35 @@ check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmw
 device-cost: (device-build "vave-dsp-check")
     @scripts/emulator-runner run -- cost target/device/vave-dsp-check.bin
 
+# Record the lines of code that the test build runs while it times its songs in the emulator, for ram-code-propose, which takes some minutes. Best start from a build whose crates/vave-firmware/ram-code.txt holds only its comments
+[group('device')]
+ram-code-record RECORDING: (device-build "vave-firmware-test")
+    @scripts/propose-ram-code record target/device/vave-firmware-test "$1"
+
+# Propose the lines of crates/vave-firmware/ram-code.txt that save the most missing lines of the cache in at most BYTES of RAM. RECORDING is what ram-code-record wrote for the same source
+[group('device')]
+ram-code-propose RECORDING BYTES="92916": (device-build "vave-firmware-test")
+    @scripts/propose-ram-code list target/device/vave-firmware-test "$1" "$2"
+
+# Check that the choice of the functions for RAM saves the most, stays within its limit, names nothing outside the engine, and refuses recordings and builds that it cannot read
+[group('device')]
+ram-code-propose-self-test: (device-build "vave-firmware-test")
+    @scripts/self-test-ram-code-choice
+
 # Let the test build time the songs of the real engine in the emulator, collect its reports as the host does, and check that the instructions of each song are within 3 % of those of device-cost
 [group('device')]
 check-device-song-times: (device-build "vave-firmware-test") (device-build "vave-dsp-check")
     @scripts/emulator-runner run -- song-times target/device/vave-firmware-test.bin target/device/song-times.txt
     @scripts/emulator-runner run -- cost target/device/vave-dsp-check.bin >target/device/cost.txt
     @scripts/song-times-table --emulator target/device/song-times.txt target/device/cost.txt
+
+# Let the host tool collect the times of both cores and those of the single instructions from the test build in the emulator, and check that core-times and instruction-times read them and that every result is right. The times are numbers of instructions
+[group('device')]
+check-device-core-times: (device-build "vave-firmware-test")
+    @scripts/emulator-runner run -- step-8 target/device/vave-firmware-test.bin target/device/step-8.txt
+    @scripts/song-times-table --cores target/device/step-8.txt
+    @scripts/emulator-runner run -- time-instructions target/device/vave-firmware-test.bin target/device/instruction-times.txt
+    @scripts/song-times-table --instructions target/device/instruction-times.txt
 
 # Print what the songs of the real engine and the small cases take on the unit, beside the estimate and the budget of the songs. FILE holds the answers to at least 109 status requests, which the test build gives after its second command play-demo
 [group('device')]
@@ -464,6 +500,16 @@ song-times FILE: (device-build "vave-dsp-check")
 song-times-model FILE CODE="32:8:64:lru:746/484" DATA="32:8:64:lru:473/473" INTERRUPT="12:0": (device-build "vave-firmware-test")
     @scripts/emulator-runner run -- song-times-with-caches target/device/vave-firmware-test.bin target/device/song-times-model.txt "$2" "$3" "$4"
     @scripts/song-times-table --model "$1" target/device/song-times-model.txt
+
+# Print what both cores of the unit take for the songs together, beside one alone, and how the work of one slows the other one down. FILE holds the output of just unit-step 8, and the source has to be that of the image
+[group('device')]
+core-times FILE:
+    @scripts/song-times-table --cores "$1"
+
+# Print the times of single instructions, of the interrupt, and what the counters of stalls count. FILE holds the answers to at least 7 status requests, some seconds after just unit test time-instructions
+[group('device')]
+instruction-times FILE:
+    @scripts/song-times-table --instructions "$1"
 
 # Estimate the cycles that each screen of the interface needs, for a whole picture, for a later one, and for the slowest step, from the instructions that the emulator runs. The four scenes of the demo play, then full clips, and then clips with long notes. Fails when a step needs more than 20 % of a block of audio
 [group('device')]
@@ -585,7 +631,12 @@ flash IMAGE:
 flash-bootstrap:
     @scripts/flash-gate bootstrap
 
-# Write the package of a failed or interrupted write once more, after reading why it failed. Needs the same permission or answers as the first write
+# Check the test build and write it to the unit in the one bootstrap session that the owner permitted without being there. PACKAGE_SHA256 is what flash-check printed for this commit in this worktree. The unit must have told a battery count of at least 565 in the last 10 minutes, and no answer replaces that
+[group('unit')]
+flash-bootstrap-unattended PACKAGE_SHA256:
+    @scripts/flash-gate bootstrap-unattended "$1"
+
+# Write the package of a failed or interrupted write once more, after reading why it failed. Needs the same permission or answers as the first write, and after a write without the owner their answers at a terminal, once they have lifted the stop
 [group('unit')]
 flash-repeat:
     @scripts/flash-gate repeat
@@ -595,7 +646,7 @@ flash-repeat:
 flash-attest: unit-build ram-reader-build
     @scripts/flash-attest
 
-# Clear a stored failure of a recovery function, which only the owner may do, at a terminal. It also deletes every proof of that build, so the bootstrap session starts again
+# Clear a stored failure of a recovery function, or lift the stop of a session, which only the owner may do, at a terminal. Clearing a failure also deletes every proof of that build, so the bootstrap session starts again. Lifting a stop deletes no proof
 [group('unit')]
 flash-forget-failure:
     @scripts/flash-forget-failure
@@ -619,6 +670,16 @@ unit-restart: unit-build ram-reader-build
 [group('unit')]
 unit-prove NAME:
     @scripts/flash-gate prove "$1"
+
+# Carry out one step of the test of the second processor in a bootstrap session: 1, 3, 4, 5, 8, and 7, in this order, or 9 at any time. Only the owner may do it, at a terminal and beside the unit, after unit-prove has proven every function but rec. Step 5 also checks the hold in download mode, and step 8 stores its times on the recovery computer. A step that does not pass stops the session
+[group('unit')]
+unit-step NUMBER:
+    @scripts/flash-gate step "$1"
+
+# Carry out one step of the test of the second processor without the owner, only with the build of an unattended session and after watchdog, failed-starts, usb-recovery, and keep-alive are proven. The order is 1, 3, 4, 5, 8, 7. A step that does not pass stops the session, and nothing is sent to the unit until the owner lifts the stop
+[group('unit')]
+unit-step-unattended NUMBER:
+    @scripts/flash-gate step-unattended "$1"
 
 # Build and check the timing program with the optimization level s or 3 from a clean commit, run it in the RAM of the unit in download mode, start the firmware of the unit again, and print each measured cost beside the published one and the estimate. It writes no flash. If the unit hangs, a person has to switch it off and on
 [group('unit')]

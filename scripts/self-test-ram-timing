@@ -183,6 +183,42 @@ reject_run "it used 16384 bytes"
 change $'r3 = 0\nr2 = 233\nr3 = r3 + 1' $'r3 = 0\nr2 = 234\nr3 = r3 + 1'
 reject_run "cycles, expected 239987"
 
+# Follows the paths through a small program: a table of jumps with the halfwords $1, the code
+# behind it, and the lines $2 after that. The first two distances of each table form a word
+# that looks like the address of code, 0x01c31201, and is none.
+follow_table() {
+    printf '%s\n' 'rts' '.org 0x100' 'nop' 'tbh [r0]' 'table:' ".short $1" \
+        '.rept 0x1800' 'r4 = r4 + 1' '.endr' 'rts' '.balign 4' "$2" >"${work}/table.s"
+    "${tools}/clang" --target=pi32v2 -c -o "${work}/table.o" "${work}/table.s"
+    "${tools}/ld.lld" -Ttext=0x01c31000 --entry=0 -o "${work}/table.elf" "${work}/table.o"
+    "${tools}/llvm-objcopy" --output-target=binary --only-section=.text "${work}/table.elf" "${work}/table.bin"
+    python3 -I -c '
+import sys
+from pathlib import Path
+from runpy import run_path
+script, tools, elf, binary = sys.argv[1:]
+names = run_path(script)
+image = Path(binary).read_bytes()
+start = names["START"]
+sections = {".text": (start + 0x100, len(image) - 0x100)}
+try:
+    code = names["Code"](tools, elf, image, sections, {start, start + 0x100})
+    for address, instruction in code.reach().items():
+        names["check_instruction"](address, instruction, start + len(image), "table")
+except names["Rejection"] as rejection:
+    sys.exit(str(rejection))
+' "${scripts}/ram-timing-code" "${tools}" "${work}/table.elf" "${work}/table.bin"
+}
+
+follow_table '0x1201, 0x01c3, 4, 4' '' || die "a word in a table of jumps is taken for an address"
+# Outside of the table, a wrong address is rejected, and the right one leads to code.
+reject "no path reaches the code at" follow_table '0x1201, 0x01c3, 4, 4' '.4byte 0x01eee004'
+reject "it holds the instruction 'cli'" follow_table '0x1201, 0x01c3, 4, 4' $'.4byte 1f\n1:\ncli\nrts'
+# The bytes behind a table can look like more distances, here also the address of the code
+# and the code itself. The address still leads there.
+reject "it holds the instruction 'cli'" \
+    follow_table $'0x1201, 0x01c3\n.4byte 1f\n.org table + 0x10\n1:\ncli\nrts\n.org table + 0xc0' ''
+
 report() {
     "${scripts}/emulator-runner" run -- ram-timing-report "${program}.bin" "${work}/$1"
 }

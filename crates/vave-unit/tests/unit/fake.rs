@@ -17,6 +17,7 @@ pub(crate) const STATUS_WITH_LOAD: [u8; 44] = [
     1, 0, 2, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 1, 0, 127, 127, 127, 127, 0xf7,
 ];
 pub(crate) const LOAD_TEXT: &str = "\
+ram_code_refused = no
 block_mean_permille = 400
 block_slowest_permille = 800
 late_blocks = 2
@@ -94,6 +95,10 @@ impl World {
     pub(crate) fn after(&mut self, milliseconds: u64, event: impl FnOnce(&mut Self) + 'static) {
         let due = self.now + Duration::from_millis(milliseconds);
         self.events.push((due, Box::new(event)));
+    }
+
+    pub(crate) const fn now(&self) -> Duration {
+        self.now
     }
 
     fn advance(&mut self, time: Duration) {

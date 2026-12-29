@@ -9,10 +9,13 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+measurement = ["dep:vave-kernels"]
+
 [dependencies]
 static_cell.workspace = true
 vave-demo.workspace = true
-vave-kernels.workspace = true
+vave-kernels = { workspace = true, optional = true }
 vave-recovery.workspace = true
 vave-ui.workspace = true
 

@@ -153,7 +153,7 @@ impl Supervisor {
                 v,
                 b,
                 KEEP_ALIVE_ANSWER,
-                seven_bits(interface::VERSION),
+                seven_bits(interface::ANSWER_VERSION),
                 self.reset_cause & 0x7f,
                 seven_bits(self.system_reset_cause),
                 seven_bits(self.record.count()),

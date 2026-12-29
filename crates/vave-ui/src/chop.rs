@@ -18,6 +18,8 @@ pub(crate) enum Edge {
 }
 
 impl Edge {
+    pub(crate) const BOTH: [Self; 2] = [Self::Start, Self::End];
+
     pub(crate) const fn of(self, chop: Chop) -> u32 {
         match self {
             Self::Start => chop.start(),
@@ -104,13 +106,14 @@ impl View {
         self.length * COARSE_COLUMNS / COLUMNS
     }
 
-    /// Returns a sample moved by some steps.
+    /// Returns a sample moved by some steps. A step is a little longer if a column holds no
+    /// whole number of samples.
     pub(crate) fn moved(self, sample: u32, detents: i8, step: Step) -> u32 {
-        let samples = match step {
-            Step::Coarse => self.coarse(),
-            Step::Fine => (self.length / COLUMNS).max(1),
+        let columns = match step {
+            Step::Coarse => COARSE_COLUMNS,
+            Step::Fine => 1,
         };
-        moved(sample, detents, samples)
+        moved(sample, detents, self.length.div_ceil(COLUMNS) * columns)
     }
 }
 

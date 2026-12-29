@@ -5,11 +5,13 @@ import re
 import struct
 import sys
 from pathlib import Path
+from runpy import run_path
 
-sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-from pi32v2_code import FLASH_CONTROLLER, LABEL, SPI0, TABLE, Rejection, disassemble, table_targets, tool
+# Another file in this folder, or a compiled copy, could stand in for a module.
+shared = run_path(str(Path(__file__).resolve().parent / "pi32v2_code.py"))
+FLASH_CONTROLLER, LABEL, SPI0, TABLE, Rejection, disassemble, table_targets, tool = (
+    shared[name] for name in "FLASH_CONTROLLER LABEL SPI0 TABLE Rejection disassemble table_targets tool".split()
+)
 
 USAGE = """usage: ram-timing-code LLVM_BIN FILE.elf FILE.bin FILE.map [EXECUTED]
 
@@ -219,13 +221,15 @@ class Code:
 
     def addresses(self, reached):
         """Yields the targets of the tables of addresses that lie between the
-        instructions, and marks their places."""
+        instructions, and marks their places. Two distances in a table of jumps can look
+        like an address. An odd one is none, because every instruction is at an even place.
+        An even one counts, because the bytes behind a table can look like more distances."""
         covered = {place for start in reached for place in range(start, self.decoded[start][1])}
         for start, end in self.ranges:
             for place in range((start + 3) & ~3, end - 3, 4):
                 if covered.isdisjoint(range(place, place + 4)):
                     (target,) = struct.unpack_from("<I", self.image, place - START)
-                    if self.end_of(target):
+                    if self.end_of(target) and target % 2 == 0:
                         self.tables.update(range(place, place + 4))
                         yield target
 

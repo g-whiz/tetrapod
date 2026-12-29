@@ -22,14 +22,16 @@ pub(crate) const MAIN_PLL_MULTIPLIER: u32 = 0x1_19a4;
 pub(crate) const SECOND_PLL_CONTROL: u32 = 0x1_19a8;
 pub(crate) const SECOND_PLL_MULTIPLIER: u32 = 0x1_19ac;
 const ANALOG_CONTROL: u32 = 0x1_1900;
-const FLASH_CONTROL: u32 = 0x4_0200;
+/// The registers of the flash controller and of SPI0, which reach the flash. No image writes to
+/// them.
+const FLASH_REGISTERS: [Range<u32>; 2] = [0x4_0200..0x4_0400, 0x1_1c00..0x1_1d00];
 
 const USE_PLL: u32 = 1 << 8;
 const SOURCE_FIELD: u32 = 0xff;
 /// The bits of the other registers that a source names. The image must ignore
 /// the rest and keep them.
 const DIVIDER_FIELDS: u32 = 0x0003_0700;
-const START_CPU1: u32 = 1 << 3;
+pub(crate) const START_CPU1: u32 = 1 << 3;
 const PATH_FIELDS: u32 = 0x1c2;
 const SECOND_CONTROL_FIELDS: u32 = 0x0fc0_07ff;
 const SECOND_MULTIPLIER_FIELDS: u32 = 0x07f7_ffff;
@@ -378,7 +380,9 @@ impl ClockWatch {
     fn is_logged(address: u32) -> bool {
         SYSTEM_REGISTERS.contains(&address)
             || ANALOG_REGISTERS.contains(&address)
-            || address == FLASH_CONTROL
+            || FLASH_REGISTERS
+                .iter()
+                .any(|registers| registers.contains(&address))
     }
 
     /// Returns whether the board support crate may make this write, which it does

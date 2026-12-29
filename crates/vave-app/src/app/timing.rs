@@ -1,13 +1,19 @@
+mod both_cores;
+
 use core::{fmt, hint::black_box, iter::zip};
 
 use static_cell::{ConstStaticCell, StaticCell};
+use vave_demo::Sound;
 use vave_kernels::{
-    Event, LINE_SAMPLES, PlayedSong, Probes, SongPlayer, SongState, load::DELAY_SAMPLES,
+    BlockOutput, Event, Mixer, PlayedSong, Probes, SongPlayer, SongSequencer, SongState, Track,
+    load::DELAY_SAMPLES,
 };
 use vave_recovery::LoadReport;
+use vave_ui::Session;
 
-use super::measurement::{Measurement, Need, Steps};
 use crate::clock::Clock;
+
+pub(super) use both_cores::SplitTimer;
 
 const BLOCKS: usize = SongPlayer::BLOCKS as usize;
 const SONGS: usize = PlayedSong::ALL.len();
@@ -47,7 +53,7 @@ const SMALLEST_VALUES: usize = PARTIAL_VALUES + PARTIAL.len() * TRACKS * 2;
 const VALUES: usize = SMALLEST_VALUES + Probes::COUNT;
 
 /// The values in each report.
-const PER_REPORT: usize = 5;
+const PER_REPORT: usize = LoadReport::VALUES;
 const REPORTS: usize = VALUES.div_ceil(PER_REPORT);
 
 /// The additions of the loop, which take less than the time between two interrupts, so some
@@ -55,27 +61,78 @@ const REPORTS: usize = VALUES.div_ceil(PER_REPORT);
 const ADDITIONS: u32 = 1_500;
 const LOOP_RUNS: u32 = 32;
 
-/// Everything that a [`SongTimer`] keeps outside of the stack, and the timer itself.
+/// Everything that a [`SongTimer`] keeps outside of the stack.
 struct Memory {
-    timer: StaticCell<SongTimer>,
+    tracks: [StaticCell<Track>; TRACKS],
+    mixer: StaticCell<Mixer>,
+    events: StaticCell<BlockOutput>,
     state: StaticCell<SongState>,
-    loops: ConstStaticCell<[i16; SongPlayer::LOOP_SAMPLES]>,
     delay: ConstStaticCell<[i16; DELAY_SAMPLES]>,
-    line: ConstStaticCell<[i16; LINE_SAMPLES]>,
     probes: ConstStaticCell<Probes>,
     results: ConstStaticCell<Results>,
 }
 
 /// The memory of the only measurement of a program.
 static MEMORY: Memory = Memory {
-    timer: StaticCell::new(),
+    tracks: [const { StaticCell::new() }; _],
+    mixer: StaticCell::new(),
+    events: StaticCell::new(),
     state: StaticCell::new(),
-    loops: ConstStaticCell::new([0; _]),
     delay: ConstStaticCell::new([0; _]),
-    line: ConstStaticCell::new([0; _]),
     probes: ConstStaticCell::new(Probes::new()),
     results: ConstStaticCell::new(Results::NONE),
 };
+
+fn track(cell: &'static StaticCell<Track>) -> &'static mut Track {
+    cell.init_with(|| const { Track::new() })
+}
+
+/// Returns before the next part is set up, so that its temporary copy leaves the stack.
+#[inline(never)]
+fn mixer(cell: &'static StaticCell<Mixer>) -> &'static mut Mixer {
+    cell.init_with(Mixer::new)
+}
+
+#[inline(never)]
+fn events(cell: &'static StaticCell<BlockOutput>) -> &'static mut BlockOutput {
+    cell.init_with(BlockOutput::new)
+}
+
+#[inline(never)]
+fn state(cell: &'static StaticCell<SongState>) -> &'static mut SongState {
+    cell.init_with(SongState::new)
+}
+
+/// Sets up the player of the songs, which takes the memory of the delay and the reverb from
+/// `sound`: for the reverb of the songs and for the loops of the metal oscillators. Returns
+/// nothing when this program has already set one up, or when the recording of the sampler is
+/// refused, which does not happen.
+#[inline(never)]
+fn set_up(sound: &mut Sound) -> Option<(SongPlayer<'static>, &'static mut Probes)> {
+    let probes = MEMORY.probes.try_take()?;
+    let lines = sound.take_lines()?;
+    let loops = lines.delay.first_chunk_mut()?;
+    loops.fill(0);
+    lines.reverb.fill(0);
+    let tracks = MEMORY.tracks.each_ref().map(track);
+    let mixer = mixer(&MEMORY.mixer);
+    let events = events(&MEMORY.events);
+    let state = state(&MEMORY.state);
+    let lines = (MEMORY.delay.take(), &mut lines.reverb);
+    let player = SongPlayer::new(tracks, mixer, events, state, loops, lines)?;
+    Some((player, probes))
+}
+
+/// Makes the sequencer of the instrument new. The project is lost with it.
+#[inline(never)]
+fn renew(session: &mut Session) {
+    *session = const { Session::new() };
+}
+
+fn sequencer(session: &mut Session) -> SongSequencer<'_> {
+    let (song, sequencer) = session.split();
+    SongSequencer::new(song, sequencer)
+}
 
 /// The sum of some times in ticks.
 #[derive(Clone, Copy, Debug)]
@@ -283,7 +340,7 @@ impl Step {
 
 /// Times the songs of the kernels `song-*` with the real engine, one block at a time, and
 /// then small pieces of work that show what the chip costs.
-struct SongTimer {
+pub(super) struct SongTimer {
     player: SongPlayer<'static>,
     probes: &'static mut Probes,
     clock: Clock,
@@ -299,40 +356,38 @@ impl fmt::Debug for SongTimer {
     }
 }
 
-/// Sets up the measurement of the songs. Returns nothing when this program has already set
-/// one up, or when the recording of the sampler is refused, which does not happen.
-#[inline(never)]
-pub(super) fn start(clock: Clock) -> Option<Measurement> {
-    let probes = MEMORY.probes.try_take()?;
-    let state = MEMORY.state.init_with(|| const { SongState::new() });
-    let player = SongPlayer::new(
-        state,
-        MEMORY.loops.take(),
-        MEMORY.delay.take(),
-        MEMORY.line.take(),
-    )?;
-    let timer = MEMORY.timer.init_with(|| SongTimer {
-        player,
-        probes,
-        clock,
-        results: MEMORY.results.take(),
-        step: Step::Start(0),
-        rounds: 0,
-        next_report: 0,
-    });
-    Some(Measurement::new(timer))
-}
-
-impl Steps for SongTimer {
-    /// Of the steps, the longest one plays a block with every stage three times.
-    fn step(&mut self) -> Need {
-        if self.rounds < ROUNDS {
-            self.take_step();
-        }
-        self.need()
+impl SongTimer {
+    /// Sets the measurement up. Returns nothing when this program has already set one up.
+    #[inline(never)]
+    pub(super) fn start(sound: &mut Sound, clock: Clock) -> Option<Self> {
+        let (player, probes) = set_up(sound)?;
+        Some(Self {
+            player,
+            probes,
+            clock,
+            results: MEMORY.results.take(),
+            step: Step::Start(0),
+            rounds: 0,
+            next_report: 0,
+        })
     }
 
-    fn step_beside_transfer(&mut self) -> Need {
+    /// Returns whether the next step waits for a transfer to the display that has just begun.
+    pub(super) const fn needs_transfer(&self) -> bool {
+        matches!(self.step, Step::Transfer(..))
+    }
+
+    /// Takes one step, of which the longest one plays a block with every stage three times.
+    /// When it needs a transfer, it only waits, and gives up in the end.
+    #[inline(never)]
+    pub(super) fn step(&mut self, session: &mut Session) {
+        if self.rounds < ROUNDS {
+            self.take_step(session);
+        }
+    }
+
+    /// Takes the step that needs a transfer, directly after the begin of one.
+    pub(super) fn step_beside_transfer(&mut self) {
         if let Step::Transfer(case, _) = self.step {
             if let Some(number) = Probes::BESIDE_TRANSFER.get(case) {
                 let ticks = self.time_probe(*number);
@@ -342,15 +397,12 @@ impl Steps for SongTimer {
             }
             self.step = Step::transfer(case + 1);
         }
-        self.need()
     }
 
     /// Returns `report` with the next five values, and starts again after the last ones.
     ///
-    /// The first of the four numbers of `report` holds the number of the report in its lower
-    /// 8 bits, and above them the finished rounds. The values are in the other three, in the
-    /// blocks, and in the mean and the slowest time, which hold 14 bits each with the higher
-    /// ones first. Mean times are in sixteenths of a tick, and single ones in ticks.
+    /// The form is that of [`LoadReport::with_values`]. Mean times are in sixteenths of a
+    /// tick, and single ones in ticks.
     ///
     /// Three values belong to each of these:
     ///
@@ -363,41 +415,26 @@ impl Steps for SongTimer {
     /// After them comes one mean time for each case, for each one beside a transfer, and for
     /// the first and the last run of each track with fewer parts. The last values are the
     /// smallest time of each case in sixteenths.
-    fn take_report(&mut self, report: LoadReport) -> LoadReport {
+    pub(super) fn take_report(&mut self, report: LoadReport) -> LoadReport {
         let number = self.next_report;
         self.next_report = (number + 1) % REPORTS;
-        let [first, second, third, blocks, times] =
-            core::array::from_fn(|place| self.results.value(number * PER_REPORT + place));
-        let number = u32::try_from(number).unwrap_or(u32::MAX);
-        LoadReport {
-            mean_permille: half(times >> HALF_BITS),
-            slowest_permille: half(times),
-            blocks,
-            values: [self.rounds << 8 | number, first, second, third],
-            ..report
-        }
-    }
-}
-
-impl SongTimer {
-    const fn need(&self) -> Need {
-        if matches!(self.step, Step::Transfer(..)) {
-            Need::Transfer
-        } else {
-            Need::Nothing
-        }
+        pack(report, self.rounds, number, |place| {
+            self.results.value(place)
+        })
     }
 
-    fn take_step(&mut self) {
+    fn take_step(&mut self, session: &mut Session) {
         self.step = match self.step {
             Step::Start(number) => {
                 let song = PlayedSong::ALL.get(number).copied();
-                self.player.start(song.unwrap_or(PlayedSong::Busy));
+                let song_to_start = song.unwrap_or(PlayedSong::Busy);
+                renew(session);
+                self.player.start(song_to_start, sequencer(session));
                 song.map_or(Step::BeginPair, |_| Step::Block(number, 0))
             }
             Step::Block(number, block) => {
                 if let Some(song) = PlayedSong::ALL.get(number) {
-                    let ends = self.time_block(*song, block);
+                    let ends = self.time_block(session, *song, block);
                     self.results.add_block(number, block, ends);
                 }
                 if block + 1 < SongPlayer::BLOCKS {
@@ -407,18 +444,18 @@ impl SongTimer {
                 }
             }
             Step::BeginPair => {
-                self.time_block(PlayedSong::Busy, 0);
+                self.time_block(session, PlayedSong::Busy, 0);
                 Step::Pair
             }
             Step::Pair => {
-                let ends = [1, 2].map(|block| self.time_block(PlayedSong::Busy, block));
+                let ends = [1, 2].map(|block| self.time_block(session, PlayedSong::Busy, block));
                 for (sum, ends) in zip(&mut self.results.pair, ends) {
                     sum.add(ends[STAGES - 1]);
                 }
                 Step::Repeat
             }
             Step::Repeat => {
-                self.time_repeated_stages();
+                self.time_repeated_stages(session);
                 Step::Loop
             }
             Step::Loop => {
@@ -443,7 +480,8 @@ impl SongTimer {
             Step::Transfer(case, calls) => Step::Transfer(case, calls + 1),
             Step::StartPartial(number) => {
                 if let Some(song) = PARTIAL.get(number) {
-                    self.player.start(*song);
+                    renew(session);
+                    self.player.start(*song, sequencer(session));
                     Step::BeginPartial(number)
                 } else {
                     self.rounds += 1;
@@ -452,12 +490,12 @@ impl SongTimer {
             }
             Step::BeginPartial(number) => {
                 if let Some(song) = PARTIAL.get(number) {
-                    self.time_block(*song, 0);
+                    self.time_block(session, *song, 0);
                 }
                 Step::Partial(number)
             }
             Step::Partial(number) => {
-                self.time_partial(number);
+                self.time_partial(session, number);
                 Step::StartPartial(number + 1)
             }
         };
@@ -469,15 +507,17 @@ impl SongTimer {
     }
 
     /// Returns the ticks from the start of the block to the end of each stage.
-    fn time_block(&mut self, song: PlayedSong, block: u32) -> [u32; STAGES] {
+    fn time_block(&mut self, session: &mut Session, song: PlayedSong, block: u32) -> [u32; STAGES] {
         let mut ends = Ends::new(self.clock);
         self.player
-            .play_block(song, block, &mut |event| ends.take(event));
+            .play_block(song, sequencer(session), block, &mut |event| {
+                ends.take(event);
+            });
         ends.ticks
     }
 
-    fn time_repeated_stages(&mut self) {
-        let stages = self.repeat_stages();
+    fn time_repeated_stages(&mut self, session: &mut Session) {
+        let stages = self.repeat_stages(session);
         for (sums, runs) in zip(&mut self.results.repeated, stages) {
             for (sum, ticks) in zip(sums, runs) {
                 sum.add(ticks);
@@ -485,8 +525,8 @@ impl SongTimer {
         }
     }
 
-    fn time_partial(&mut self, number: usize) {
-        let stages = self.repeat_stages();
+    fn time_partial(&mut self, session: &mut Session, number: usize) {
+        let stages = self.repeat_stages(session);
         let Some(tracks) = self.results.partial.get_mut(number) else {
             return;
         };
@@ -497,10 +537,10 @@ impl SongTimer {
     }
 
     /// Returns the ticks of each run of every stage.
-    fn repeat_stages(&mut self) -> [[u32; REPEATS]; STAGES] {
+    fn repeat_stages(&mut self, session: &mut Session) -> [[u32; REPEATS]; STAGES] {
         let mut ends = Ends::<{ STAGES * REPEATS }>::new(self.clock);
         self.player
-            .repeat_stages(REPEATS, &mut |event| ends.take(event));
+            .repeat_stages(sequencer(session), REPEATS, &mut |event| ends.take(event));
         let times = differences(ends.ticks);
         let mut stages = [[0; REPEATS]; STAGES];
         for (stage, runs) in zip(&mut stages, times.as_chunks::<REPEATS>().0) {
@@ -524,11 +564,15 @@ impl SongTimer {
     }
 }
 
-const HALF_BITS: u32 = 14;
-
-/// Returns the lower half of a value of 28 bits.
-const fn half(value: u32) -> u16 {
-    (value & ((1 << HALF_BITS) - 1)) as u16
+/// Returns `report` with the values of the report `number`.
+fn pack(
+    report: LoadReport,
+    rounds: u32,
+    number: usize,
+    value: impl Fn(usize) -> u32,
+) -> LoadReport {
+    let values = core::array::from_fn(|place| value(number * PER_REPORT + place));
+    report.with_values(rounds, u8::try_from(number).unwrap_or(u8::MAX), values)
 }
 
 /// Notes the ticks at which the stages of a block end.

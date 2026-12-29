@@ -3,6 +3,8 @@
 #[cfg(test)]
 mod clock_record;
 #[cfg(test)]
+mod code_windows;
+#[cfg(test)]
 mod connection;
 #[cfg(test)]
 mod failing_starts;
@@ -20,6 +22,8 @@ mod random;
 mod rec_hold;
 #[cfg(test)]
 mod record;
+#[cfg(test)]
+mod second_core;
 #[cfg(test)]
 mod status_report;
 #[cfg(test)]

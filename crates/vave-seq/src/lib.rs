@@ -57,7 +57,7 @@ mod tuning;
 pub use clip::{ClipSettings, LaneSettings, PhantomStep, StepLength};
 pub use counts::{
     BLOCK_FRAMES, CLIP_CHUNKS, CLIP_NOTES, CLIP_STEPS, CLIPS, GLIDE_NOTES, LANE_PAGES,
-    LANE_SEGMENTS, MIDI_CHANNELS, NOTE_CHUNKS, NOTE_ENDS, NOTE_MESSAGES, NOTE_STARTS,
+    LANE_SEGMENTS, MIDI_CHANNELS, NOTE_CHUNKS, NOTE_ENDS, NOTE_MESSAGES, NOTE_REPEATS, NOTE_STARTS,
     NOTES_PER_CHUNK, OCTAVE, PAGES_PER_LANE, PULSES_PER_QUARTER, SCENES, SOUNDING_NOTES,
     STEP_NOTES, STEPS_PER_PAGE, TICKS, TRACKS, USER_TUNINGS,
 };
@@ -67,8 +67,8 @@ pub use history::{Changed, History, HistoryError};
 pub use live::{Frames, InboxFull, LiveNote, NoteSource};
 pub use mode::{Key, Mode};
 pub use note::{
-    Balance, Chance, Condition, Degree, FineOffset, Level, Note, NoteLength, NoteNumber, PassCycle,
-    Pitch, RepeatLevel, Repeats,
+    Balance, Chance, Condition, Degree, FineOffset, Level, Note, NoteLength, NoteNumber,
+    NoteNumbers, PassCycle, Pitch, RepeatLevel, Repeats,
 };
 pub use number::{
     ClipIndex, ClipStep, Frame, MidiChannel, RangeError, SceneIndex, StepCount, TickIndex,

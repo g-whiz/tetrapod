@@ -51,7 +51,7 @@ case "${command}" in
             exit 0
         fi
         ;;
-    *" prove "*)
+    *" prove "* | *" step-unattended "*)
         if [[ "$(value ssh-prove good)" != good ]]; then
             bash -c "${command}" 2>&1 | : || true
             exit 255

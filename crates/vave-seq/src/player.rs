@@ -1,9 +1,9 @@
 use vave_mod::Patch;
 
 use crate::{
-    BLOCK_FRAMES, BlockOutput, Click, ClipId, ClipIndex, Clock, Frame, Frames, InboxFull, Key,
-    Launch, LiveNote, Mode, Note, NoteSource, PULSES_PER_QUARTER, Scene, SceneIndex, Song,
-    SongTime, TRACKS, Tempo, TickIndex, TrackIndex,
+    BLOCK_FRAMES, BlockOutput, Click, ClipId, ClipIndex, ClipPosition, Clock, Frame, Frames,
+    InboxFull, Key, Launch, LiveNote, Mode, Note, NoteSource, PULSES_PER_QUARTER, Scene,
+    SceneIndex, Song, SongTime, TRACKS, Tempo, TickIndex, TrackIndex,
     live::{Action, Inbox},
     output::TrackOutput,
     playing::Fill,
@@ -409,6 +409,13 @@ impl Sequencer {
         self.block_start = self.block_start.plus(BLOCK_FRAMES.into());
     }
 
+    /// Returns the tempo. The function is safe to call in the audio path, and costs less than
+    /// [`status`](Self::status).
+    #[must_use]
+    pub const fn tempo(&self) -> Tempo {
+        self.clock.tempo()
+    }
+
     /// Returns what plays and what waits, as a value that a screen can keep.
     ///
     /// It describes the start of the next block with the clips as the last block
@@ -439,20 +446,19 @@ impl Sequencer {
     /// let status = sequencer.status(&patches).track(track);
     /// let position = status.position().ok_or("the clip does not play")?;
     /// assert_eq!((status.clip(), position.step().number()), (Some(clip), 8));
+    /// assert_eq!(sequencer.position(track), Some(position));
     /// assert_eq!(status.waiting(), Launch::Stop);
     /// assert!(status.pulses_until_launch().is_some_and(|pulses| pulses <= 1_920));
     /// # Ok::<(), Box<dyn core::error::Error>>(())
     /// ```
     #[must_use]
-    pub fn status(&self, patches: &[Patch; TRACKS]) -> Status {
+    pub fn status<'a>(&self, patches: impl IntoIterator<Item = &'a Patch>) -> Status {
         let mut tracks = [TrackStatus::EMPTY; TRACKS];
-        let is_playing = self.transport == Transport::Playing && !self.has_jumped;
         for ((status, track), patch) in tracks.iter_mut().zip(&self.tracks).zip(patches) {
-            let playing = track.playing.filter(|_| is_playing);
             let waiting = track.waiting.filter(|_| self.is_running());
             *status = TrackStatus {
                 clip: track.playing.map(|playing| playing.clip),
-                position: playing.map(|playing| playing.position(self.time)),
+                position: self.position_on(track),
                 scene: track.scene,
                 scale: track.scale(patch, self.mode),
                 waiting: track.launch(),
@@ -495,6 +501,27 @@ impl Sequencer {
     #[must_use]
     pub const fn is_running(&self) -> bool {
         !matches!(self.transport, Transport::Stopped)
+    }
+
+    /// Returns the time at the start of the next block, which goes on while the song is
+    /// stopped. The function is safe to call in the audio path.
+    #[must_use]
+    pub const fn time(&self) -> SongTime {
+        self.time
+    }
+
+    /// Returns the place in its clip that a track plays, as
+    /// [`TrackStatus::position`](crate::TrackStatus::position) does, without the work for the
+    /// rest of the status.
+    #[must_use]
+    pub fn position(&self, track: TrackIndex) -> Option<ClipPosition> {
+        self.position_on(self.track(track)?)
+    }
+
+    fn position_on(&self, track: &Track) -> Option<ClipPosition> {
+        let is_playing = self.transport == Transport::Playing && !self.has_jumped;
+        let playing = track.playing.filter(|_| is_playing)?;
+        Some(playing.position(self.time))
     }
 
     /// Returns the clip that a track plays, or that the next start would play if no

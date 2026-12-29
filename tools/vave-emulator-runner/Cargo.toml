@@ -17,6 +17,7 @@ fm1-soc = { git = "https://github.com/joakimeriksson/fm1-emu", rev = "c782d1ea02
 vave-engine = { path = "../../crates/vave-engine", version = "0.1.0" }
 vave-panel = { path = "../../crates/vave-panel", version = "0.1.0" }
 vave-kernels = { path = "../../crates/vave-kernels", version = "0.1.0" }
+vave-unit = { path = "../../crates/vave-unit", version = "0.1.0" }
 vave-ram-timing = { path = "../../crates/vave-ram-timing", version = "0.1.0" }
 
 [lints.rust]

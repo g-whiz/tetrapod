@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOT'
+usage: propose-ram-code record IMAGE RECORDING
+       propose-ram-code list IMAGE RECORDING BYTES
+
+IMAGE is the test build without its ending, such as target/device/vave-firmware-test.
+record lets it time the songs of the engine in the emulator, in the time that the chip
+needs by the model of its caches, and writes the lines of code that it runs to
+RECORDING. This takes some minutes.
+list prints the functions of the sound engine that should run from RAM, as lines for
+crates/vave-firmware/ram-code.txt that take at most BYTES. RECORDING is that of the
+same IMAGE.
+scripts/ram-code-choice --help describes the form of RECORDING and the choice.
+EOT
+}
+
+case "$#:${1:-}" in
+    1:-h | 1:--help)
+        usage
+        exit 0
+        ;;
+    3:record | 4:list) ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
+
+# shellcheck source=scripts/device-toolchain.bash
+source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
+use_toolchain
+
+nm="${toolchain}/llvm/bin/llvm-nm"
+case "$1" in
+    record)
+        start="$("${scripts}/ram-code-choice" --start "${nm}" "$2.elf")"
+        "${scripts}/emulator-runner" run -- record-songs "$2.bin" "$3" \
+            32:8:64:lru:746/484 32:8:64:lru:473/473 12:0 "${start}"
+        ;;
+    list) exec "${scripts}/ram-code-choice" "${nm}" "$2.elf" "$3" "$4" ;;
+esac

@@ -27,9 +27,9 @@ const ARRIVAL_LIMIT: Duration = Duration::from_secs(20);
 const KEEP_ALIVE_LIMIT: Duration = Duration::from_secs(300);
 const KEEP_ALIVE_TOLERANCE: Duration = Duration::from_secs(10);
 /// Less than [`KEEP_ALIVE_LIMIT`], which would lead to download mode too.
-const PERSON_LIMIT: Duration = Duration::from_secs(240);
+pub(crate) const PERSON_LIMIT: Duration = Duration::from_secs(240);
 /// The time that a person has to switch the unit on again.
-const SWITCH_ON_LIMIT: Duration = Duration::from_secs(60);
+pub(crate) const SWITCH_ON_LIMIT: Duration = Duration::from_secs(60);
 /// A unit that stays connected for this time has started its firmware normally.
 const NORMAL_START_TIME: Duration = Duration::from_secs(5);
 
@@ -328,7 +328,7 @@ fn shows_a_new_reason(reason: u8) -> bool {
 /// Asks until the count of starts is 0. A test build clears it only after an
 /// answer and some time, so another count could change right after the answer.
 /// The device is open only during an exchange, so other commands work in between.
-fn cleared<C: Computer>(computer: &C) -> Result<KeepAlive, Error> {
+pub(crate) fn cleared<C: Computer>(computer: &C) -> Result<KeepAlive, Error> {
     let start = computer.elapsed();
     loop {
         let state: KeepAlive = ask(computer)?;
@@ -342,18 +342,18 @@ fn cleared<C: Computer>(computer: &C) -> Result<KeepAlive, Error> {
     }
 }
 
-fn ask<C: Computer, A: Answer>(computer: &C) -> Result<A, Error> {
+pub(crate) fn ask<C: Computer, A: Answer>(computer: &C) -> Result<A, Error> {
     Connection::open(computer, Firmware::Own)?.ask()
 }
 
-fn is_connected<C: Computer>(computer: &C) -> Result<bool, Error> {
+pub(crate) fn is_connected<C: Computer>(computer: &C) -> Result<bool, Error> {
     computer
         .midi_devices()
         .map(|devices| devices.iter().any(|device| device.name() == OWN_NAME))
         .map_err(Error::computer("list the MIDI devices"))
 }
 
-fn downloads<C: Computer>(computer: &C) -> Result<usize, Error> {
+pub(crate) fn downloads<C: Computer>(computer: &C) -> Result<usize, Error> {
     computer
         .download_devices()
         .map(|devices| devices.len())

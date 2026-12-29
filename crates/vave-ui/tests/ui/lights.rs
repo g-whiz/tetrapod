@@ -1,7 +1,7 @@
 //! Which controls are lit on each screen.
 
-use vave_seq::Edit;
-use vave_ui::{Button, Control, Knob};
+use vave_seq::{ClipSettings, Edit, StepCount, StepLength};
+use vave_ui::{Button, Control, Knob, Screen};
 
 use crate::stage::{Stage, black, button, clip, white};
 
@@ -32,7 +32,7 @@ fn the_overview_lights_the_clips_with_notes_and_its_own_screen_key() {
     stage.session.edit(&clip).unwrap();
     let filled: Vec<u8> = (0..16).filter(|key| *key != 6).collect();
     assert_eq!(stage.lit_keys(), (filled.clone(), vec![0]));
-    assert!(!stage.is_lit(button(Button::Play)));
+    assert!(stage.is_lit(button(Button::Play)));
     stage.tap(black(6));
     stage.play(50);
     assert_eq!(stage.lit_keys(), (filled, vec![0, 6]));
@@ -93,23 +93,76 @@ fn the_mixer_lights_mutes_solos_and_throws() {
 }
 
 #[test]
+fn a_step_editor_pulses_the_black_key_of_the_selected_sound() {
+    for (on, turns, pulsing, solid) in [
+        (0, 3, vec![3], vec![0, 1, 2, 4, 5, 6, 7]),
+        (1, 3, vec![3, 8], vec![0, 1, 2, 4, 5, 6, 7, 9]),
+        (1, 12, vec![4, 9], vec![0, 1, 2, 3, 5, 6, 7, 8]),
+    ] {
+        let mut stage = Stage::new();
+        stage.open(on, 0);
+        stage.turn(Knob::Select, turns);
+        let mut seen: Vec<Vec<u8>> = Vec::new();
+        for _ in 0..25 {
+            stage.wait(100);
+            seen.push(stage.lit_keys().1);
+        }
+        let is_lit = |key: u8| seen.iter().filter(|lit| lit.contains(&key)).count();
+        let always: Vec<u8> = (0..11).filter(|key| is_lit(*key) == 25).collect();
+        let sometimes: Vec<u8> = (0..11)
+            .filter(|key| (1..25).contains(&is_lit(*key)))
+            .collect();
+        assert_eq!((sometimes, always), (pulsing, solid), "track {on}, {turns}");
+    }
+}
+
+#[test]
 fn a_step_editor_lights_the_steps_of_the_selected_sound() {
     let mut stage = Stage::new();
     stage.open(0, 0);
-    assert_eq!(octave_lights(&stage), (false, true));
     stage.tap(white(4));
     stage.turn(Knob::Select, 1);
     stage.tap(white(6));
-    assert_eq!(stage.lit_keys(), (vec![6], vec![]));
+    assert_eq!(stage.lit_keys().0, [6]);
     stage.turn(Knob::Select, -1);
-    assert_eq!(stage.lit_keys(), (vec![4], vec![]));
-    stage.tap(button(Button::OctaveUp));
-    assert_eq!(stage.lit_keys(), (vec![], vec![]));
-    assert_eq!(octave_lights(&stage), (true, true));
-    for _ in 0..2 {
-        stage.tap(button(Button::OctaveUp));
+    assert_eq!(stage.lit_keys().0, [4]);
+    stage.turn(Knob::Presets, 1);
+    assert_eq!(stage.lit_keys().0, []);
+}
+
+#[test]
+fn the_octave_lights_show_the_set_of_chops_and_stay_dark_for_drums() {
+    for page in 0..4 {
+        for (on, sets) in [
+            (0, [(false, false); 2]),
+            (1, [(false, true), (true, false)]),
+        ] {
+            let mut stage = Stage::new();
+            stage.open(on, 0);
+            stage.turn(Knob::Presets, page);
+            assert_eq!(octave_lights(&stage), sets[0], "track {on}, page {page}");
+            stage.tap(button(Button::OctaveUp));
+            assert_eq!(octave_lights(&stage), sets[1], "track {on}, page {page}");
+            stage.tap(button(Button::OctaveDown));
+            assert_eq!(octave_lights(&stage), sets[0], "track {on}, page {page}");
+        }
     }
-    assert_eq!(octave_lights(&stage), (true, false));
+}
+
+#[test]
+fn edit_lights_the_octave_buttons_for_the_undo_in_every_step_editor() {
+    for on in 0..4 {
+        let mut stage = Stage::new();
+        stage.open(on, 0);
+        stage.tap(white(0));
+        stage.press(button(Button::Edit));
+        assert_eq!(octave_lights(&stage), (true, false), "track {on}");
+        stage.tap(button(Button::OctaveDown));
+        assert_eq!(stage.notes(on, 0), [], "track {on}");
+        assert_eq!(octave_lights(&stage), (false, true), "track {on}");
+        stage.tap(button(Button::OctaveUp));
+        assert_eq!(stage.notes(on, 0).len(), 1, "track {on}");
+    }
 }
 
 #[test]
@@ -125,10 +178,10 @@ fn the_step_that_plays_inverts_its_light() {
 }
 
 #[test]
-fn a_melody_lights_the_notes_at_the_selected_step_and_its_octave() {
+fn a_melody_lights_the_notes_at_the_selected_step() {
     let mut stage = Stage::new();
     stage.open(2, 0);
-    assert_eq!(octave_lights(&stage), (false, true), "pages follow");
+    assert_eq!(octave_lights(&stage), (true, true));
     stage.press(white(0));
     stage.press(black(3));
     stage.turn(Knob::Select, 1);
@@ -137,14 +190,26 @@ fn a_melody_lights_the_notes_at_the_selected_step_and_its_octave() {
     assert_eq!(stage.lit_keys(), (vec![0], vec![3]));
     stage.turn(Knob::Select, 1);
     assert_eq!(stage.lit_keys(), (vec![], vec![]));
-    stage.tap(button(Button::Seq));
-    assert_eq!(octave_lights(&stage), (true, false), "a bass starts lower");
-    for _ in 0..2 {
-        stage.tap(button(Button::OctaveUp));
+}
+
+#[test]
+fn the_octave_lights_go_out_at_the_ends_of_the_range_of_the_keys() {
+    for screen in [Screen::Steps, Screen::Track] {
+        let mut stage = Stage::new();
+        stage.open(2, 0);
+        if screen == Screen::Track {
+            stage.tap(button(Button::Seq));
+        }
+        assert_eq!(stage.interface.screen(), screen);
+        assert_eq!(octave_lights(&stage), (true, true));
+        stage.tap(button(Button::OctaveDown));
+        assert_eq!(octave_lights(&stage), (false, true), "the lowest octave");
+        for _ in 0..6 {
+            assert!(stage.is_lit(button(Button::OctaveUp)));
+            stage.tap(button(Button::OctaveUp));
+        }
+        assert_eq!(octave_lights(&stage), (true, false), "the highest octave");
     }
-    assert_eq!(octave_lights(&stage), (false, false));
-    stage.tap(button(Button::OctaveUp));
-    assert_eq!(octave_lights(&stage), (false, true));
 }
 
 #[test]
@@ -157,4 +222,22 @@ fn a_track_lights_the_keys_that_are_down() {
     assert_eq!(stage.lit_keys(), (vec![3], vec![7]));
     stage.release(white(3));
     assert_eq!(stage.lit_keys(), (vec![], vec![7]));
+}
+
+#[test]
+fn a_clip_with_long_steps_flashes_with_the_beat_too() {
+    for (steps, length) in [
+        (8, StepLength::Quarter),
+        (12, StepLength::EighthTriplet),
+        (16, StepLength::Sixteenth),
+    ] {
+        let mut stage = Stage::with_demo();
+        let steps = StepCount::new(steps).unwrap();
+        let settings = ClipSettings::new(steps, length);
+        let edit = Edit::Settings(clip(0, 0), settings);
+        stage.session.edit(&edit).unwrap();
+        stage.tap(white(0));
+        stage.play(20);
+        assert_eq!(flashes(&mut stage, white(0)), 4, "{length:?}");
+    }
 }

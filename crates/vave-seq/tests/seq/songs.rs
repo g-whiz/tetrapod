@@ -228,6 +228,7 @@ impl Model {
             notes
         };
         assert_eq!(sorted(clip.notes().collect()), sorted(model.notes.clone()));
+        assert_eq!(usize::from(clip.note_count()), model.notes.len());
         for index in LaneIndex::all() {
             let (lane, model) = (clip.lane(index), model.lanes.get(&index.number()));
             assert_eq!(lane.is_some(), model.is_some());

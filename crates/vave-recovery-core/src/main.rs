@@ -26,7 +26,7 @@ mod timer;
 use core::ffi::c_void;
 
 use vave_recovery::{
-    ANSWER_BYTES, Bridge, Parameters, Path, Progress, Reason, StartDecision, Supervisor,
+    ANSWER_BYTES, Bridge, Hold, Parameters, Path, Progress, Reason, StartDecision, Supervisor,
     interface::{MARKER, STATE_BYTES, Table, VERSION},
 };
 
@@ -68,6 +68,10 @@ static RECOVERY_TABLE: Table = Table {
     tick,
     answer,
     answer_sent,
+    hold_second_core,
+    set_debug_access,
+    shared_faults,
+    clear_shared_faults,
 };
 
 #[expect(
@@ -75,15 +79,22 @@ static RECOVERY_TABLE: Table = Table {
     reason = "the firmware passes the memory of the state as an address"
 )]
 unsafe extern "C" fn start(state: *mut c_void) {
+    let old_timer = cpu::timer_before_start();
     timer::start();
     let reset_cause = p33::reset_cause();
     if p33::start_watchdog().is_err() {
         download::enter(Reason::Watchdog);
     }
 
+    // The limit could cover the record.
     cpu::release_write_limit();
+    cpu::record_cpu1(old_timer);
+    let has_failed_hold = cpu::hold_cpu1().has_failed;
     let record = match StartDecision::new(boot_record::read(), reset_cause) {
-        StartDecision::Run(record) => record,
+        StartDecision::Run(record) => record.with_hold(Hold {
+            has_failed: record.hold().has_failed || has_failed_hold,
+            ..record.hold()
+        }),
         StartDecision::EnterDownloadMode(reason) => download::enter(reason),
     };
     let written = boot_record::write(record);
@@ -231,6 +242,22 @@ unsafe extern "C" fn answer_sent(state: *mut c_void) {
     // SAFETY: The interface forbids that this call interrupts another one that
     // uses the supervisor.
     unsafe { supervisor(state) }.note_answer_sent();
+}
+
+extern "C" fn hold_second_core() -> u32 {
+    (!cpu::hold_cpu1().has_failed).into()
+}
+
+extern "C" fn set_debug_access(open: u32) -> u32 {
+    cpu::set_debug_access(open != 0).into()
+}
+
+extern "C" fn shared_faults() -> u32 {
+    cpu::shared_faults()
+}
+
+extern "C" fn clear_shared_faults(faults: u32) {
+    cpu::clear_shared_faults(faults);
 }
 
 #[cfg(target_os = "none")]

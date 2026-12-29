@@ -8,7 +8,8 @@
 //! firmware runs, [`StartDecision`] the one at a start, and [`RecHold`] reads the
 //! key. The module [`interface`] holds what the recovery core and the firmware
 //! that embeds it must agree on. The messages, [`StatusReport`], [`LoadReport`], [`ClockRecord`],
-//! and [`FailingStarts`] are what the firmware and a host must agree on.
+//! [`CodeWindows`], [`FailingStarts`], [`SecondCoreStart`], [`StepReport`], and
+//! [`SecondCoreAnswer`] are what the firmware and a host must agree on.
 //!
 //! ```
 //! use vave_recovery::{Parameters, Reason, Record, Supervisor};
@@ -29,6 +30,7 @@
 #![forbid(unsafe_code)]
 
 mod clock_record;
+mod code_windows;
 mod connection;
 mod failing_starts;
 pub mod interface;
@@ -39,10 +41,13 @@ mod parameters;
 mod progress;
 mod rec_hold;
 mod record;
+mod second_core;
+mod second_core_answer;
 mod supervisor;
 mod sysex;
 
 pub use clock_record::{ClockRecord, ClockResult};
+pub use code_windows::CodeWindows;
 pub use connection::Connection;
 pub use failing_starts::{FailingStarts, StartFailure};
 pub use load_report::LoadReport;
@@ -54,7 +59,12 @@ pub use packet_queue::PacketQueue;
 pub use parameters::Parameters;
 pub use progress::{Path, Progress, Reports};
 pub use rec_hold::{Contact, HoldState, RecHold};
-pub use record::{Reason, Record, StartDecision};
+pub use record::{Hold, Reason, Record, StartDecision};
+pub use second_core::{
+    LastPass, Mailbox, Phase, SecondCoreStart, Step, StepMark, StepOutcome, StepReport, judge_hold,
+    judge_reset,
+};
+pub use second_core_answer::{SECOND_CORE_ANSWERS, SECOND_CORE_MESSAGES, SecondCoreAnswer};
 pub use supervisor::{ANSWER_BYTES, Bridge, Duties, Supervisor};
 pub use sysex::{MESSAGE_BYTES, MESSAGE_HEADER, SysExReader, sysex_bytes};
 

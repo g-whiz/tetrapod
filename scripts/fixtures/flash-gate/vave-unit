@@ -24,8 +24,23 @@ case "$1" in
     download-mode)
         [[ "$(value download-mode good)" == good ]] || exit 3
         printf 'download\n' >"${FAKE}/unit"
+        printf 'yes\n' >"${FAKE}/by-message"
+        ;;
+    step)
+        [[ "${unit}" == running ]] || exit 3
+        printf 'sent = second-core-%s\n' "$2"
+        status="$(value step-exit 0)"
+        if [[ "${status}" -ne 0 ]]; then
+            printf 'vave-unit: stopped and undecided\n' >&2
+            exit "${status}"
+        fi
+        if [[ "$2" == 5 ]]; then
+            printf 'download\n' >"${FAKE}/unit"
+            printf 'yes\n' >"${FAKE}/by-message"
+        fi
         ;;
     wait)
+        [[ "$(value wait-exit 0)" -eq 0 ]] || exit "$(value wait-exit 0)"
         # Like the real one, it takes another device number for a return to download mode.
         number="$(cat "${FAKE}/device-number" 2>/dev/null || true)"
         for ((tries = 0; tries < 100; tries++)); do
@@ -47,7 +62,10 @@ case "$1" in
         if [[ "$(value boot-reason 2)" == lost ]]; then
             printf 'boot_record = unknown\n'
         else
-            printf 'boot_record = valid\nboot_count = %s\nboot_reason = %s\n' "$(value boot-count 0)" "$(value boot-reason 2)"
+            reason=2
+            [[ ! -e "${FAKE}/by-message" ]] || reason=1
+            printf '%s = %s\n' boot_record valid boot_count "$(value boot-count 0)" boot_reason "$(value boot-reason "${reason}")" \
+                boot_hold_failed "$(value hold-failed no)" boot_found_cpu1_running "$(value found-running yes)" step_mark "$(value step-mark none)"
         fi
         ;;
     prove)

@@ -40,6 +40,8 @@ enum Step {
 #[derive(Debug, Default)]
 pub(crate) struct HoldWatch {
     step: Step,
+    /// Whether an earlier hold has come to its end.
+    has_ended: bool,
     was_open: bool,
     enabled: u32,
     written_at: u64,
@@ -47,9 +49,12 @@ pub(crate) struct HoldWatch {
 
 impl HoldWatch {
     /// Notes a read of the control register. The first one that shows a processor
-    /// that is not held begins the hold, which has to restore what it finds then.
+    /// that is not held begins the hold, which has to restore what it finds then. After a hold
+    /// without an effect, such a read can begin another one.
     pub(crate) fn note_read(&mut self, soc: &mut Soc, access_is_open: bool) {
-        if self.step == Step::None && visible_control(soc) & CPU1_HOLD == 0 {
+        let is_idle = matches!(self.step, Step::None | Step::Done);
+        if is_idle && visible_control(soc) & CPU1_HOLD == 0 {
+            self.has_ended |= self.step == Step::Done;
             self.step = Step::Begun;
             self.was_open = access_is_open;
             self.enabled = soc.read32(FAULTS_ENABLE);
@@ -168,6 +173,7 @@ impl HoldWatch {
     pub(crate) fn expect_end(&self) -> Result<(), String> {
         match self.step {
             Step::None | Step::Done => Ok(()),
+            Step::Begun if self.has_ended => Ok(()),
             step => Err(format!(
                 "the hold of the second processor ended after {step:?}"
             )),

@@ -1,9 +1,9 @@
 use core::{mem, slice};
 
 use crate::{
-    Curve, LANES, LaneIndex, MacroIndex, Modulator, ModulatorKind, NoteValues, ParameterIndex,
-    Patch, PatchChange, PatchError, Place, SLOT_PARAMETERS, SLOTS, Scope, Segment, SlotIndex,
-    SongPosition, Source, Sum, VOICES, VoiceIndex,
+    Curve, InsertIndex, LANES, LaneIndex, MacroIndex, Modulator, ModulatorKind, NoteValues,
+    ParameterIndex, Patch, PatchChange, PatchError, Place, SLOT_PARAMETERS, SLOTS, Scope, Segment,
+    SlotIndex, SongPosition, Source, Sum, VOICES, VoiceIndex,
     counts::PARAMETERS,
     cycles::Cycles,
     hash::RandomStream,
@@ -217,14 +217,49 @@ impl TrackModulation {
             ..NoteStart::NONE
         };
         self.targets.detach();
-        for parameter in ParameterIndex::all() {
-            self.rest(parameter);
+        self.rest_all(Place::Instrument);
+        self.rest_all(Place::NoteEffects);
+        self.rest_all(Place::Channel);
+        for insert in InsertIndex::all() {
+            self.rest_all(Place::Insert(insert));
         }
         for slot in SlotIndex::all() {
+            self.rest_all(Place::Slot(slot));
             self.reset_slot(slot, self.patch.slot(slot));
             self.follow_parameters(slot);
         }
         self.is_sorted = false;
+    }
+
+    /// Prepares the targets and the lanes of the patch ahead of the next
+    /// [`tick`](Self::tick), which then takes less time.
+    ///
+    /// The values of the later ticks are the same as without the call, so an audio
+    /// path can spread the work of a [`load`](Self::load) over two blocks. Between
+    /// the call and the tick, only [`next_choice`](Self::next_choice) returns what
+    /// it would return without it. Without a change since the last tick, there is
+    /// nothing to do.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_mod::{Patch, SongPosition, TrackModulation};
+    ///
+    /// let mut track = TrackModulation::new();
+    /// track.load(&Patch::new());
+    /// track.prepare();
+    /// track.tick(SongPosition::START);
+    /// ```
+    #[inline(never)]
+    pub fn prepare(&mut self) {
+        if !self.is_sorted {
+            let has_new_note = self.moved.notes;
+            self.sort_targets();
+            self.moved.notes = has_new_note;
+        }
+        if self.has_new_lanes {
+            self.resolve_lanes();
+        }
     }
 
     /// Moves the song to `position` without any time passing.
@@ -373,11 +408,8 @@ impl TrackModulation {
     pub fn tick(&mut self, position: SongPosition) {
         self.position = position.0;
         self.has_new_note = self.moved.notes;
-        if !self.is_sorted {
-            self.sort_targets();
-        }
-        if self.has_new_lanes {
-            self.resolve_lanes();
+        if !self.is_sorted || self.has_new_lanes {
+            self.prepare();
         }
         if self.targets.has_lanes {
             self.targets.evaluate_lanes(
@@ -588,12 +620,9 @@ impl TrackModulation {
         }
     }
 
+    #[inline(never)]
     fn rest_all(&mut self, place: Place) {
-        for offset in 0..place.positions().len() {
-            if let Some(parameter) = place.parameter(offset) {
-                self.rest(parameter);
-            }
-        }
+        self.patch.rest_values(place, &mut self.values);
     }
 
     /// Follows a change of the values that a user has given to the parameters of a
@@ -635,7 +664,8 @@ impl TrackModulation {
     }
 
     fn sort_targets(&mut self) {
-        for parameter in self.targets.rebuild(&self.patch).iter() {
+        let mut released = self.targets.rebuild(&self.patch);
+        while let Some(parameter) = released.take_first() {
             self.rest(parameter);
         }
         self.is_sorted = true;

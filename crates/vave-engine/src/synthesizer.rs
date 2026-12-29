@@ -135,6 +135,29 @@ impl Synthesizer {
         synthesizer
     }
 
+    /// Becomes a new synthesizer for the patch, without the copy of a whole empty one.
+    pub(crate) fn restart(&mut self, patch: &Patch) {
+        let Self {
+            table: _,
+            voices,
+            slots,
+            limit,
+            older,
+            ring_down,
+            second,
+        } = self;
+        *voices = Voices::new();
+        for slot in slots {
+            slot.tone = None;
+            slot.next = None;
+            slot.last_ticks = LastTicks::SILENT;
+        }
+        (*limit, *older) = (ALL_VOICES, 0);
+        *ring_down = RingDown::new();
+        second.fill(0.0);
+        self.follow(patch);
+    }
+
     /// Finds the parameters in `patch`, which holds [`SYNTHESIZER`] as its instrument.
     ///
     /// The caller uses the function before the first note. A parameter that the patch does

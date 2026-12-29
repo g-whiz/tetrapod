@@ -6,6 +6,11 @@
 mod emulator_log;
 mod stop;
 
+/// This image never sets up the panel, so it has no lights for [`stop`] to switch off.
+mod panel_lines {
+    pub(crate) const fn blank() {}
+}
+
 use fm1::{Board, entry};
 use static_cell::ConstStaticCell;
 use vave_kernels::{Kernel, Memory, RESULTS_END, RESULTS_START};

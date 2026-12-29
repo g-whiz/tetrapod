@@ -1,15 +1,29 @@
-mod measurement;
+#[cfg(not(feature = "measurement"))]
+#[path = "app/no_timing.rs"]
+mod timing;
+#[cfg(feature = "measurement")]
 mod timing;
 
-use core::fmt;
+use core::{fmt, mem};
 
 use static_cell::StaticCell;
 use vave_demo::{Memory, Sound};
 use vave_recovery::LoadReport;
-use vave_ui::{Control, Event, Interface, Picture, Region, Session, Time, canvas::Canvas};
+use vave_ui::{
+    Control, Event, Interface, Picture, ProjectMemory, Region, Schedule, Session, Time, Turn,
+    canvas::Canvas,
+};
 
-use crate::{Input, PanelLights, clock::Clock, load::LoadMeter};
-use measurement::{Measurement, Need};
+use crate::{
+    Input, PanelLights,
+    clock::Clock,
+    load::{Fault, LoadMeter},
+};
+use timing::SongTimer;
+#[cfg(feature = "measurement")]
+use timing::SplitTimer;
+#[cfg(feature = "measurement")]
+use vave_kernels::Cores;
 
 /// The number of frames that [`App::render`] fills.
 pub const BLOCK_FRAMES: usize = 256;
@@ -22,8 +36,6 @@ pub type Block = [[i32; 2]; BLOCK_FRAMES];
 
 /// The number of the key that starts the scene.
 const DEMO_SCENE_KEY: u8 = 15;
-/// The pause after a picture.
-const PICTURE_MILLIS: u32 = 40;
 
 /// Everything that an [`App`] keeps outside of the stack.
 ///
@@ -100,16 +112,34 @@ pub struct App {
     picture: &'static mut Picture,
     interface: &'static mut Interface,
     sound: Sound,
-    /// The end of the last picture, or nothing while one is being drawn.
-    last_picture: Option<Time>,
+    schedule: Schedule,
     /// Whether the last step prepared a waveform.
     has_prepared: bool,
     load: LoadMeter,
     clock: Clock,
-    has_whole_demo: bool,
+    has_refused: bool,
     plays_demo: bool,
     /// What replaces the instrument once the host has asked for it.
-    measurement: Option<Measurement>,
+    measurement: Option<SongTimer>,
+    /// The same for the measurement of both processors.
+    #[cfg(feature = "measurement")]
+    split: Option<SplitTimer>,
+}
+
+/// How far the measurement of both processors is.
+#[cfg(feature = "measurement")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum BothCores {
+    /// The instrument does not measure both processors.
+    Off,
+    /// The next step may need the second processor.
+    Runs,
+    /// No other step needs the second processor.
+    Ended {
+        /// The blocks that both processors rendered in another way than one.
+        wrong_blocks: u32,
+    },
 }
 
 impl App {
@@ -125,45 +155,111 @@ impl App {
     #[must_use]
     pub fn new(storage: &'static Storage, cycles: fn() -> u32) -> Self {
         let session = session(&storage.session);
-        let (sound, filled) = Sound::with_demo(&storage.sounds, session);
+        let (mut sound, filled) = Sound::with_demo(&storage.sounds, session);
+        let mut load = LoadMeter::default();
+        if filled.is_err() || sound.take_refusal() {
+            load.add_fault(Fault::Demo);
+        }
         Self {
-            has_whole_demo: filled.is_ok(),
+            has_refused: false,
             session,
             picture: picture(&storage.picture),
             interface: interface(&storage.interface),
             sound,
-            last_picture: None,
+            schedule: Schedule::new(),
             has_prepared: false,
-            load: LoadMeter::default(),
+            load,
             clock: Clock::new(cycles),
             plays_demo: false,
             measurement: None,
+            #[cfg(feature = "measurement")]
+            split: None,
         }
     }
 
-    /// Returns whether the whole demo song fits. The rest of it is empty otherwise.
+    /// Notes the setting of the counters of stalls that the start found, which is the fourth
+    /// value of every report outside of a measurement.
+    #[cfg(feature = "measurement")]
+    pub const fn note_counter_setting(&mut self, setting: u32) {
+        self.load.note_counter_setting(setting);
+    }
+
+    fn is_measuring(&self) -> bool {
+        #[cfg(feature = "measurement")]
+        if self.split.is_some() {
+            return true;
+        }
+        self.measurement.is_some()
+    }
+
+    /// Replaces the instrument for good with a measurement of both processors beside each
+    /// other, which plays silence, takes no input, and draws nothing. Returns whether it has
+    /// begun. Only one instrument of a program can measure.
+    #[cfg(feature = "measurement")]
+    pub fn begin_split(&mut self) -> bool {
+        if self.is_measuring() {
+            return false;
+        }
+        self.split = SplitTimer::start(&mut self.sound, self.clock);
+        self.split.is_some()
+    }
+
+    /// Takes the next step of the measurement of both processors, of which the longest one
+    /// plays a block. The caller calls it in each pass of its main loop.
+    ///
+    /// Once it returns [`BothCores::Ended`], the caller holds the second processor, and
+    /// further calls time the first one alone.
+    #[cfg(feature = "measurement")]
+    pub fn step_split(&mut self, cores: &mut impl Cores) -> BothCores {
+        self.split
+            .as_mut()
+            .map_or(BothCores::Off, |split| split.step(self.session, cores))
+    }
+
+    /// Returns whether the whole demo song fits and has all of its sounds and breaks. What
+    /// is missing stays silent otherwise, and each [`LoadReport`] tells it.
     #[must_use]
     pub const fn has_whole_demo(&self) -> bool {
-        self.has_whole_demo
+        !self.load.has_fault(Fault::Demo)
     }
 
-    /// Returns whether an instrument has refused a setting since the last call.
+    /// Returns whether an instrument has refused a setting in a block since the last call. Each
+    /// later [`LoadReport`] tells it too.
     pub const fn take_refusal(&mut self) -> bool {
-        self.sound.take_refusal()
+        mem::replace(&mut self.has_refused, false)
     }
 
-    /// Starts a scene of the demo song, as its key on the first screen does. The second
-    /// call replaces the instrument for good with a measurement: it plays silence, takes no
-    /// input, and times the songs of `vave-kernels` with the real engine, and small pieces of
-    /// work. It draws only what gives some of these a transfer to the display beside them.
+    /// Takes the last count of the battery, if there is one, and whether a USB host has a
+    /// connection.
+    pub fn set_battery(&mut self, count: Option<u16>, is_host_connected: bool) {
+        self.interface.set_battery(count, is_host_connected);
+    }
+
+    /// Saves the song as the first of the `projects`, which the interface offers from then on.
+    pub fn offer_projects(&mut self, projects: &mut ProjectMemory) {
+        projects.offer(self.interface, self.session);
+        self.interface.set_asks_to_save(true);
+    }
+
+    /// Saves and opens the projects that the interface asks for. A caller that has offered
+    /// `projects` calls this after each input.
+    pub fn serve_projects(&mut self, projects: &mut ProjectMemory) {
+        projects.serve(self.interface, self.session);
+    }
+
+    /// Starts a scene of the demo song, as its key on the first screen does.
     ///
-    /// Only one instrument of a program can measure. Another one plays on.
+    /// With the feature `measurement`, the second call replaces the instrument for good with a
+    /// measurement: it plays silence, takes no input, and times the songs of `vave-kernels`
+    /// with the real engine, and small pieces of work. It draws only what gives some of these
+    /// a transfer to the display beside them. Only one instrument of a program can measure.
+    /// Another one plays on, and so does every one without the feature.
     pub fn play_demo(&mut self, now: Time) {
-        if self.measurement.is_some() {
+        if self.is_measuring() {
             return;
         }
         if self.plays_demo {
-            self.measurement = timing::start(self.clock);
+            self.measurement = SongTimer::start(&mut self.sound, self.clock);
             if self.measurement.is_some() {
                 self.picture.forget();
             }
@@ -181,10 +277,14 @@ impl App {
     ///
     /// It is safe to call in the audio path.
     pub fn render(&mut self, block: &mut Block) {
-        if self.measurement.is_some() {
+        if self.is_measuring() {
             *block = [[0; 2]; BLOCK_FRAMES];
         } else {
             self.sound.render(self.session, block);
+            if self.sound.take_refusal() {
+                self.has_refused = true;
+                self.load.add_fault(Fault::Setting);
+            }
         }
     }
 
@@ -203,7 +303,7 @@ impl App {
 
     /// Obeys an input.
     pub fn take(&mut self, input: Input, now: Time) {
-        if self.measurement.is_some() {
+        if self.is_measuring() {
             return;
         }
         let start = self.clock.now();
@@ -221,23 +321,21 @@ impl App {
     /// preparation.
     pub fn advance(&mut self, now: Time) {
         if let Some(measurement) = &mut self.measurement {
-            measurement.step();
-        } else {
+            measurement.step(self.session);
+        } else if !self.is_measuring() {
             self.interface.advance(self.session, now);
         }
         self.load.advance(now);
     }
 
-    /// Returns the lights of the panel. No light of the interface pulses yet.
+    /// Returns the lights of the panel. The interface switches its slow pulses on and off, so none
+    /// of them has the brightness of a pulse yet.
     #[must_use]
-    pub fn lights(&self, now: Time) -> PanelLights {
-        if self.measurement.is_some() {
-            return PanelLights::default();
-        }
-        PanelLights {
+    pub fn lights(&self, now: Time) -> Option<PanelLights> {
+        (!self.is_measuring()).then(|| PanelLights {
             on: self.interface.lights(self.session, now).by_number(),
             pulsing: [0; 2],
-        }
+        })
     }
 
     /// Prepares the next part of a waveform, or draws the next part of the picture when it
@@ -245,17 +343,22 @@ impl App {
     /// any work.
     ///
     /// While a picture is due, both take turns, so that waveforms that change all the time
-    /// cannot keep the display from changing.
+    /// cannot keep the display from changing. In the pause after a picture, decoration that
+    /// moves by itself goes on.
     ///
     /// While the instrument measures, it only draws when a case needs a transfer, and runs
     /// this case after the first region of the picture.
     pub fn draw_next(&mut self, now: Time, mut show: impl FnMut(Region<'_>)) -> bool {
         if let Some(measurement) = &self.measurement {
-            if measurement.need() != Need::Transfer {
+            if !measurement.needs_transfer() {
                 return false;
             }
             let mut has_shown = false;
-            self.draw_step(now, |region| {
+            let shown = self.interface.shown(self.session, now);
+            let draw = |canvas: &mut Canvas<'_>| {
+                self.interface.draw(canvas, self.session, now);
+            };
+            self.picture.draw_next(shown, draw, |region| {
                 show(region);
                 has_shown = true;
             });
@@ -265,14 +368,15 @@ impl App {
             }
             return true;
         }
-        let is_due = self
-            .last_picture
-            .is_none_or(|last| now.millis_since(last) >= PICTURE_MILLIS);
+        if self.is_measuring() {
+            return false;
+        }
+        let turn = self.schedule.turn(now);
         let start = self.clock.now();
-        let may_prepare = !(is_due && self.has_prepared);
+        let may_prepare = !(turn == Turn::Picture && self.has_prepared);
         self.has_prepared = may_prepare && self.interface.prepare(self.session);
         if !self.has_prepared {
-            if !is_due {
+            if turn == Turn::Nothing {
                 return false;
             }
             self.draw_step(now, show);
@@ -292,11 +396,9 @@ impl App {
         let draw = |canvas: &mut Canvas<'_>| {
             self.interface.draw(canvas, self.session, now);
         };
-        if self.picture.draw_next(shown, draw, show) {
+        let picture = &mut *self.picture;
+        if self.schedule.step(now, picture, shown, draw, show) {
             self.load.add_picture();
-            self.last_picture = Some(now);
-        } else {
-            self.last_picture = None;
         }
     }
 
@@ -305,6 +407,10 @@ impl App {
     /// next report of the measurement is in the values, the blocks, and both times.
     pub fn take_load(&mut self) -> LoadReport {
         let report = self.load.take_report();
+        #[cfg(feature = "measurement")]
+        if let Some(split) = &mut self.split {
+            return split.take_report(report);
+        }
         match &mut self.measurement {
             Some(measurement) => measurement.take_report(report),
             None => report,

@@ -1,5 +1,4 @@
-//! Lights that only a test build shows, on buttons that the interface leaves dark, so that
-//! somebody at the device can compare them.
+//! Lights that only a test build shows, so that somebody at the device can compare them.
 
 use fm1::panel::{Button, PianoKey};
 use vave_app::{PanelLights, Time};

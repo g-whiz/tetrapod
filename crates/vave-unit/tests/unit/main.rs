@@ -20,4 +20,6 @@ mod prove;
 #[cfg(test)]
 mod records;
 #[cfg(test)]
+mod step;
+#[cfg(test)]
 mod wait;

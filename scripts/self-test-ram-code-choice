@@ -1,0 +1,134 @@
+#!/usr/bin/env -S python3 -I
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+USAGE = """usage: self-test-ram-code-choice
+
+Gives ram-code-choice small recordings of a program that does not exist, and fails unless
+it proposes the functions that miss most, within the limit, and none outside the engine.
+Broken recordings and builds must be refused. At the end, propose-ram-code reads the
+present test build, which must be built."""
+
+SCRIPTS = Path(__file__).resolve().parent
+IMAGE = SCRIPTS.parent / "target/device/vave-firmware-test"
+LINE = 64
+BLOCK_STARTS = 0xFFFFFFFF
+IN_INTERRUPT = 1 << 31
+IS_CONSTANT = 1 << 30
+BLOCKS_IN_ROUND = 37
+# One set with two ways, so three lines in turn always miss.
+CACHE = "1:16:64:lru:100/50"
+TIMER = "_RNvMs_NtNtCs1_8vave_app3app6timingNtB2_9SongTimer10time_block"
+START = "_RINvMNtCs2_12vave_kernels4songNtB3_10SongPlayer6renderNCNvMNtCs1_8vave_app6timingNtB4_9SongTimer10time_block0E"
+FAST = "_RNvNtCs3_8vave_dsp4fast3hot"
+SLOW = "_RNvNtCs4_11vave_engine4slow4cold"
+FOR_FIRMWARE = "_RINvNtCs3_8vave_dsp4fast5applyNtNtCs9_13vave_firmware7service7ServiceE"
+RECOVERY = "_RNvNtCs5_13vave_recovery10supervisor4tick"
+OF_CORE = "_RNvXNtCs6_4core3cmpNtNtCs3_8vave_dsp4fast3Hot2eq"
+# The functions in the order of their addresses, with their sizes in lines.
+PROGRAM = {TIMER: 1, START: 1, FAST: 20, SLOW: 40, FOR_FIRMWARE: 40, RECOVERY: 40, OF_CORE: 40}
+HOT, COLD = "8vave_dsp4fast3hot", "11vave_engine4slow4cold"
+FIRST_LINE = 0x2000000 // LINE
+
+
+def listing(program):
+    """Returns the names as llvm-nm prints them, and the first line of each function."""
+    lines, places, place = [], {}, FIRST_LINE
+    for name, size in program.items():
+        lines.append(f"{name} t {place * LINE:x} {size * LINE:x}")
+        places[name] = place
+        place += size
+    return "\n".join(lines) + "\n", places
+
+
+def recording(places, program, rounds=3, runs=3, marks=0):
+    """Runs every function but the timer a few times in each block."""
+    words = []
+    for block in range(rounds * BLOCKS_IN_ROUND + 1):
+        words += [BLOCK_STARTS, places[START]]
+        for _ in range(runs):
+            for name in list(program)[2:]:
+                words += [places[name] + line | marks for line in range(program[name])]
+        words.append(places[TIMER])
+    return b"".join(word.to_bytes(4, "little") for word in words)
+
+
+class Trial:
+    def __init__(self, work):
+        self.work = work
+        self.count = 0
+
+    def run(self, *arguments, program=PROGRAM, words=None, **changes):
+        names, places = listing(program)
+        nm = self.work / "nm"
+        nm.write_text(f"#!/usr/bin/env bash\ncat <<'EOT'\n{names}EOT\n", encoding="utf-8")
+        nm.chmod(0o755)
+        file = self.work / "recording"
+        if words is None:
+            words = recording(places, program, **changes)
+        file.write_bytes(words)
+        command = [SCRIPTS / "ram-code-choice", f"--cache={CACHE}", nm, "program.elf"]
+        command += arguments if arguments[0] == "--start" else [file, *arguments]
+        self.count += 1
+        return subprocess.run(command, capture_output=True, text=True, check=False)
+
+    def expect(self, name, wanted, *arguments, **changes):
+        result = self.run(*arguments, **changes)
+        found = result.stdout.split()
+        if result.returncode or found != wanted:
+            sys.exit(f"self-test-ram-code-choice: {name}: expected {wanted}, found {found}\n{result.stderr}")
+
+    def refuse(self, name, reason, *arguments, **changes):
+        result = self.run(*arguments, **changes)
+        if result.returncode != 1 or reason not in result.stderr or result.stdout:
+            sys.exit(f"self-test-ram-code-choice: {name}: expected {reason!r}, found\n{result.stdout}{result.stderr}")
+
+
+def main(argv):
+    if argv:
+        print(USAGE)
+        return 0 if argv[0] in ("-h", "--help") else 2
+    with tempfile.TemporaryDirectory() as directory:
+        trial = Trial(Path(directory))
+        everything = "100000"
+        trial.expect("only the functions of the engine", [COLD, HOT], everything)
+        trial.expect("the same in an interrupt", [COLD, HOT], everything, marks=IN_INTERRUPT)
+        trial.expect("a small limit", [HOT], "2000")
+        trial.expect("no room", [], "200")
+        trial.expect("constants do not count", [], everything, marks=IS_CONSTANT)
+        fits = {**PROGRAM, FOR_FIRMWARE: 1, RECOVERY: 1, OF_CORE: 1, FAST: 3, SLOW: 3}
+        trial.expect("a program that fits into the cache", [], everything, program=fits)
+        # The hash of a crate and the number of a copy change between builds.
+        copies = {**PROGRAM, FAST + ".llvm.12": 20}
+        trial.expect("a copy of the compiler", [COLD, HOT], everything, program=copies)
+        generic = "_RINvMs_NtCs3_8vave_dsp4fastINtB2_4LoopKj4_E3runNtNtCs7_4core3ops3AddE"
+        trial.expect("a generic function", ["8vave_dsp4fast*4Loop*3run*4core3ops3Add*"], everything, program={TIMER: 1, START: 1, generic: 20})
+        trial.expect("the start of a block", [f"{(FIRST_LINE + 1) * LINE:x}"], "--start")
+        trial.refuse("one round", "it holds 1 whole rounds, and 2 are needed", everything, rounds=1)
+        trial.refuse("an empty recording", "it holds 0 whole rounds", everything, words=b"")
+        without_timer = {START: 1, FAST: 20, "_RNvC8vave_app5other": 1}
+        words = recording({name: FIRST_LINE for name in PROGRAM}, PROGRAM)
+        trial.refuse("no timer", "0 functions have a name with", everything, program=without_timer, words=words)
+        two = {**PROGRAM, START.replace("Cs1_", "Cs8_"): 1}
+        trial.refuse("two starts", "2 functions have a name with", everything, program=two)
+
+        # The answer for the present build says whether the names above are still true.
+        empty = trial.work / "empty"
+        empty.touch()
+        present = subprocess.run(
+            [SCRIPTS / "propose-ram-code", "list", IMAGE, empty, everything],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        reason = "it holds 0 whole rounds, and 2 are needed"
+        if present.returncode != 1 or reason not in present.stderr:
+            sys.exit(f"self-test-ram-code-choice: the present test build: expected {reason!r}, found\n{present.stderr}")
+    print(f"ram-code-choice self-test passed: {trial.count + 1} cases")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

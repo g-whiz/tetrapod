@@ -48,13 +48,29 @@ const BY_THE_SWITCH: u64 = 50;
 const AFTER_THE_START: RangeInclusive<u64> = 7_980..=8_020;
 const AFTER_THE_SWITCH: RangeInclusive<u64> = 7_930..=7_970;
 
+/// The bit of a status for code in RAM that the processor may not run.
+const CODE_REFUSED: u8 = 1 << 3;
+
 pub(crate) const SCENARIOS: &[Scenario] = &[
     ("clock left at 360 MHz", |images| {
         let mut unit = starts_normally(images.test(PATIENT))?;
         unit.expect_clock_writes(&[], SWITCH_WRITES)?;
         unit.expect_clock(ClockRegisters::V16)?;
         unit.expect_clock_record(SWITCHED.into(), TICKS, ClockRegisters::V15)?;
+        unit.expect_second_core_record()?;
         expect_origin(&mut unit, SWITCHED)?;
+        Ok(unit)
+    }),
+    ("windows that hold no code in RAM", |images| {
+        let mut unit = images.connected(PATIENT)?;
+        unit.bus().close_code_windows();
+        unit.reach_main_loop()?;
+        unit.expect_no_reset(500)?;
+        let supply = unit.status()?.supply;
+        if supply & CODE_REFUSED == 0 {
+            return Err(format!("the status {supply:#x} names no refused code"));
+        }
+        unit.expect_dark_panel()?;
         Ok(unit)
     }),
     ("clock found at 320 MHz", |images| {

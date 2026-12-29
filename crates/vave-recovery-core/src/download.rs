@@ -1,6 +1,6 @@
 //! The way into the download mode of the chip's ROM.
 
-use vave_recovery::{Reason, Record};
+use vave_recovery::{Hold, Reason, Record};
 
 use crate::{
     boot_record, cpu, p33,
@@ -16,11 +16,13 @@ const DOWNLOAD_MODE: &[u8; 16] = b"usb_update_mode\0";
 
 const RESET_CORES: u32 = 1 << 4;
 
-/// Asks the ROM for download mode and resets the chip.
+/// Asks the ROM for download mode and resets the chip. It holds CPU1 before its first long
+/// wait, in which CPU1 could still write.
 pub(crate) fn enter(reason: Reason) -> ! {
     cpu::mask_interrupts();
     // The waits below need the counter, and faulty firmware may have stopped it.
     timer::start();
+    let hold = cpu::hold_cpu1();
 
     USB_CONTROL_0.write(0);
     USB_CONTROL_1.write(0);
@@ -28,12 +30,16 @@ pub(crate) fn enter(reason: Reason) -> ! {
     cpu::synchronize();
     timer::wait_us(30_000);
 
-    cpu::hold_cpu1();
     AUDIO_CONTROL.clear(AUDIO_RUN);
     cpu::release_write_limit();
 
+    let has_failed_before = boot_record::read().is_some_and(|old| old.hold().has_failed);
+    let record = Record::entering_download_mode(reason).with_hold(Hold {
+        has_failed: hold.has_failed || has_failed_before,
+        ..hold
+    });
     // Nothing can be done about a record that does not read back here.
-    drop(boot_record::write(Record::entering_download_mode(reason)));
+    drop(boot_record::write(record));
     for (word, bytes) in ROM_REQUEST.iter().zip(DOWNLOAD_MODE.as_chunks::<4>().0) {
         word.write(u32::from_le_bytes(*bytes));
     }

@@ -12,7 +12,10 @@
 //!
 //! # Features
 //!
-//! The crate has no Cargo features.
+//! - `measurement`: Lets [`App::play_demo`] replace the instrument with a measurement of the
+//!   real engine, which takes about 90 KB of flash. It also adds [`App::begin_split`] for a
+//!   measurement of two processors beside each other. Only a test build turns it on. Off by
+//!   default.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -24,9 +27,13 @@ mod lights;
 mod limit;
 mod load;
 
+#[cfg(feature = "measurement")]
+pub use app::BothCores;
 pub use app::{App, BLOCK_FRAMES, Block, REGION_HEIGHT, Storage};
 pub use input::{Input, PacketKind};
 pub use lights::{Dimmer, PanelLights, pulse_brightness};
 pub use limit::limit;
+#[cfg(feature = "measurement")]
+pub use vave_kernels::{Cores, Job, Misses};
 pub use vave_recovery::LoadReport;
 pub use vave_ui::{Region, Time};

@@ -1,9 +1,13 @@
-//! The service interrupt, which scans the panel 5,000 times a second, and polls USB and
-//! calls the recovery core at every fifth time.
+//! The service interrupt, which reads a column of the panel 5,000 times a second, and polls
+//! USB and calls the recovery core after every fifth one.
 
+use core::sync::atomic::{AtomicBool, Ordering};
+
+#[cfg(feature = "recovery-test")]
+use fm1::time::cycles;
 use fm1::{
     panel::Play,
-    time::{Alarm, Timer2, Timers},
+    time::{Alarm, Timer2},
     usb_midi::{EventPacket, Identity, MidiDevice, PacketBuffer, SysExPackets, UsbPort},
 };
 use vave_recovery::{ANSWER_BYTES, Connection, PacketQueue, Path, STATUS_BYTES, sysex_bytes};
@@ -15,9 +19,9 @@ use crate::{
     vector::{self, HandlerCell},
 };
 
-// Half the rate that the driver of the panel recommends, because each scan takes time
-// from the audio.
-const PERIOD: u32 = Timers::CRYSTAL_HZ / 5000;
+#[cfg(feature = "recovery-test")]
+use crate::interrupt_times::note;
+
 const SCANS_PER_POLL: u32 = 5;
 
 const IDENTITY: Identity = Identity {
@@ -31,6 +35,14 @@ pub(crate) const RECEIVED_PACKETS: usize = 64;
 
 /// The packets that the host has sent, for the main loop.
 pub(crate) static RECEIVED: PacketQueue<RECEIVED_PACKETS> = PacketQueue::new();
+
+/// Whether a USB host has a connection, for the main loop.
+static HAS_HOST: AtomicBool = AtomicBool::new(false);
+
+/// Returns whether a USB host has a connection.
+pub(crate) fn has_host() -> bool {
+    HAS_HOST.load(Ordering::Relaxed)
+}
 
 struct Service {
     alarm: Alarm,
@@ -57,9 +69,8 @@ static SERVICE: HandlerCell<Service> = HandlerCell::new();
 pub(crate) unsafe fn start(timer: Timer2, usb: Option<UsbPort>, panel: Play, core: Core) {
     // SAFETY: The caller promises what the driver asks for.
     let usb = usb.map(|port| unsafe { port.into_midi_with_dma_copy(IDENTITY) });
-    let scanner = Scanner::new(panel);
     let mut alarm = timer.into_alarm();
-    alarm.arm_after(PERIOD);
+    let scanner = Scanner::new(panel, &mut alarm);
     let service = Service {
         alarm,
         scanner,
@@ -75,17 +86,26 @@ pub(crate) unsafe fn start(timer: Timer2, usb: Option<UsbPort>, panel: Play, cor
 
 impl Service {
     fn run(&mut self) {
-        // Arming the alarm again also acknowledges the interrupt.
-        self.alarm.arm_after(PERIOD);
+        #[cfg(feature = "recovery-test")]
+        let start = cycles();
+        let has_scanned = self.scanner.run(&mut self.alarm);
+        #[cfg(feature = "recovery-test")]
+        note(if has_scanned { 0 } else { 3 }, start);
+        if !has_scanned {
+            return;
+        }
+        // The poll comes last, so its length changes neither the time of a look at the rows
+        // nor that of a light.
         self.scans += 1;
         if self.scans == SCANS_PER_POLL {
             self.scans = 0;
             self.poll();
         }
-        self.scanner.scan();
     }
 
     fn poll(&mut self) {
+        #[cfg(feature = "recovery-test")]
+        let start = cycles();
         if let Some(usb) = &mut self.usb {
             usb.poll();
             let mut buffer = PacketBuffer::default();
@@ -99,11 +119,17 @@ impl Service {
             // after one. Register accesses that time out are normal with no host.
             recovery::report(Path::Usb);
         }
+        #[cfg(feature = "recovery-test")]
+        let start = note(1, start);
         self.core.tick();
+        #[cfg(feature = "recovery-test")]
+        note(2, start);
         let Some(usb) = &mut self.usb else {
             return;
         };
-        if !self.connection.continues(usb.session()) {
+        let session = usb.session();
+        HAS_HOST.store(session.is_some(), Ordering::Relaxed);
+        if !self.connection.continues(session) {
             status::ANSWER.clear();
         }
         if let Some(answer) = self.core.answer() {

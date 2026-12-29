@@ -8,14 +8,20 @@ use fm1_soc::{Soc, p33::P33};
 
 use crate::{
     bridge::Bridge,
-    clock::ClockWatch,
-    cpu1::{CPU1_CONTROL, CPU1_HOLD, CPU1_RUN, Cpu1, Program, visible_control},
+    clock::{BUS_DIVIDERS, ClockWatch, START_CPU1},
+    cpu1::{
+        CPU1_CONTROL, CPU1_HOLD, CPU1_RUN, Cpu1, ENTRY_WORD, EXCEPTION_CAUSES, Program, Rules,
+        visible_control,
+    },
     hold::{ENABLED_FAULTS, FAULTS_ENABLE, HoldWatch},
     host_reads::{ENDPOINT_ACCESS, HostReads},
     machine::{FLASH_WINDOW, FLASH_WINDOW_BYTES},
     panel::{MemoryPart, PanelLog, Transfer},
+    unit::{TIMER4_CONTROL, TIMER4_COUNT},
 };
 
+const FLASH_CONTROL: u32 = 0x4_0200;
+const FLASH_CLOCK: u32 = 0x4_0204;
 const COPY_CONTROL: u32 = 0x4_1300;
 const COPY_TASK: u32 = 0x4_1304;
 const COPY_START: u32 = 1 << 1;
@@ -84,6 +90,8 @@ pub(crate) const ACCESS_TOGGLE: u32 = 0xe7;
 const LOCKED_REGISTERS: Range<u32> = 0x01ee_e248..0x01ee_e400;
 const WRITE_LIMIT: u32 = 0x01ee_e348;
 const TOP_LIMIT: u32 = 1 << 2;
+/// The last address of each of the two windows for code. The register after it holds the first.
+const LAST_CODE_ADDRESSES: [u32; 2] = [0x01ee_e380, 0x01ee_e388];
 
 /// The words of a boot record.
 pub(crate) type Words = [u32; 5];
@@ -114,6 +122,18 @@ pub(crate) struct State {
     pub(crate) still_on: Vec<&'static str>,
 }
 
+/// How far the start of the second processor by the image has come since the last reset.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Release {
+    #[default]
+    None,
+    /// The board has yet to start it at this address.
+    Due {
+        entry: u32,
+    },
+    Done,
+}
+
 /// The bus of the emulator, with what it leaves out.
 ///
 /// The memory-copy unit works as that driver uses it: the task holds a length, a
@@ -124,7 +144,8 @@ pub(crate) struct State {
 /// Most debug registers take a write only while the access key is open. The
 /// emulator ignores the reset of the cores, so the bus notes the first request
 /// for one with the state at that moment. It supplies the system reset cause, and
-/// the setting of the exception source reads as 0, as on the chip.
+/// the setting of the exception source reads as 0, as on the chip. The emulator also clears the
+/// count of TIMER4 at a reset, which the chip keeps.
 pub(crate) struct BoardBus {
     pub(crate) soc: Soc,
     pub(crate) bridge: Bridge,
@@ -140,6 +161,11 @@ pub(crate) struct BoardBus {
     audio_memory: Range<u32>,
     /// How many writes of the bit that holds the second processor are still lost.
     pub(crate) lost_holds: u32,
+    /// The control register and the clock register of the flash controller, which the emulator
+    /// leaves out.
+    pub(crate) flash_setting: [u32; 2],
+    pub(crate) cpu1_rules: Rules,
+    cpu1_release: Release,
     hold: HoldWatch,
     received_bytes: usize,
     copy_control: u32,
@@ -149,6 +175,8 @@ pub(crate) struct BoardBus {
     watchdog_stopped_early: bool,
     wrong_mode_since: Option<u64>,
     system_reset_cause: u8,
+    /// What TIMER4 shows until something starts it again.
+    stopped_count: u32,
     misuse: Option<String>,
     /// The first and the last address of each read of a constant in flash, if wanted.
     pub(crate) flash_reads: Option<Vec<(u32, u32)>>,
@@ -182,6 +210,9 @@ impl BoardBus {
             display_transfers: 0,
             audio_memory: 0..0,
             lost_holds: 0,
+            flash_setting: [0x0090_0300, 1],
+            cpu1_rules: Rules::default(),
+            cpu1_release: Release::default(),
             hold: HoldWatch::default(),
             bridge: Bridge::default(),
             retained_ram: RetainedRam::default(),
@@ -193,16 +224,19 @@ impl BoardBus {
             watchdog_stopped_early: false,
             wrong_mode_since: None,
             system_reset_cause: SYSTEM_POWER_ON,
+            stopped_count: 0,
             misuse: None,
             flash_reads: None,
         }
     }
 
-    /// Forgets what a reset of the chip ends.
-    pub(crate) fn reset(&mut self) {
+    /// Forgets what a reset of the chip ends. TIMER4 stands at `timer4_count` from then on.
+    pub(crate) fn reset(&mut self, timer4_count: u32) {
+        self.stopped_count = timer4_count;
         (self.copy_control, self.copy_task) = (0, 0);
         self.access_is_open = false;
         self.hold = HoldWatch::default();
+        self.cpu1_release = Release::default();
         self.core_reset = None;
         self.wrong_mode_since = None;
         self.system_reset_cause = SYSTEM_RESET;
@@ -312,12 +346,74 @@ impl BoardBus {
         self.soc.write32(WRITE_LIMIT, TOP_LIMIT);
     }
 
+    /// Lets the processor run code only from the flash. The clock switch runs from RAM, so an
+    /// image can go on only if this comes after it.
+    pub(crate) fn close_code_windows(&mut self) {
+        for last in LAST_CODE_ADDRESSES {
+            self.soc.write32(last + 4, FLASH_WINDOW);
+            self.soc
+                .write32(last, FLASH_WINDOW + FLASH_WINDOW_BYTES - 1);
+        }
+    }
+
     /// Starts the second processor. Its start leaves the debug registers locked, as
     /// the ROM may, and some faults enabled.
     pub(crate) fn start_cpu1(&mut self, program: Program) -> Cpu1 {
         self.access_is_open = false;
         self.soc.write32(FAULTS_ENABLE, ENABLED_FAULTS);
         Cpu1::start(&mut self.soc, program)
+    }
+
+    /// Returns where the second processor begins, once after each start by the image.
+    pub(crate) const fn take_cpu1_start(&mut self) -> Option<u32> {
+        let Release::Due { entry } = self.cpu1_release else {
+            return None;
+        };
+        self.cpu1_release = Release::Done;
+        Some(entry)
+    }
+
+    /// Returns whether a write only opens or closes the gate for the start of the second
+    /// processor, and the image may start it.
+    fn is_start_gate(&mut self, address: u32, value: u32) -> bool {
+        self.cpu1_rules.image_may_start
+            && address == BUS_DIVIDERS
+            && !self.clock.is_switching()
+            && value ^ self.soc.read32(address) == START_CPU1
+    }
+
+    /// Returns whether a write of the control register is a start that the image may make.
+    fn is_release(&mut self, value: u32) -> bool {
+        self.cpu1_rules.image_may_start && value & CPU1_HOLD == 0 && Cpu1::is_held(&mut self.soc)
+    }
+
+    /// Returns whether a write of the control register is a hold that has no effect.
+    fn loses_hold(&mut self, value: u32) -> bool {
+        self.lost_holds > 0 && value & CPU1_HOLD != 0 && !Cpu1::is_held(&mut self.soc)
+    }
+
+    /// Judges the start of the second processor by the image.
+    fn release_cpu1(&mut self, value: u32) {
+        let missing = if self.cpu1_release != Release::None {
+            Some("a second time after one reset")
+        } else if self.soc.read32(BUS_DIVIDERS) & START_CPU1 == 0 {
+            Some("without bit 3 of 0x10008")
+        } else if (self.soc.read32(CPU1_CONTROL) | value) & CPU1_RUN == 0 {
+            Some("without its run bit")
+        } else {
+            None
+        };
+        self.cpu1_release = if let Some(missing) = missing {
+            self.misuse
+                .get_or_insert_with(|| format!("the image started the second processor {missing}"));
+            Release::Done
+        } else {
+            Release::Due {
+                entry: self.soc.read32(ENTRY_WORD),
+            }
+        };
+        self.hold = HoldWatch::default();
+        self.soc.write32(CPU1_CONTROL, value);
     }
 
     /// Notes a write that belongs to a hold of the second processor.
@@ -509,6 +605,9 @@ impl Bus for BoardBus {
             COPY_TASK => self.copy_task,
             ACCESS_KEY => self.access_is_open.into(),
             SYSTEM_RESET_CAUSE => self.system_reset_cause.into(),
+            TIMER4_COUNT if self.soc.read32(TIMER4_CONTROL) == 0 => self.stopped_count,
+            FLASH_CONTROL => self.flash_setting[0],
+            FLASH_CLOCK => self.flash_setting[1],
             INTERRUPT_CONFIGURATION => self.soc.read32(address) & !EXCEPTION_SETTING,
             CPU1_CONTROL => {
                 self.hold.note_read(&mut self.soc, self.access_is_open);
@@ -539,6 +638,14 @@ impl Bus for BoardBus {
         }
     }
     fn write32(&mut self, address: u32, value: u32) {
+        if self.is_start_gate(address, value) {
+            self.soc.write32(address, value);
+            return;
+        }
+        if address == CPU1_CONTROL && self.is_release(value) {
+            self.release_cpu1(value);
+            return;
+        }
         if !self.clock.takes_effect(&mut self.soc, address, value) {
             return;
         }
@@ -548,8 +655,12 @@ impl Bus for BoardBus {
             ENDPOINT_ACCESS => self.host_reads.write(&mut self.soc, value),
             COPY_CONTROL | COPY_TASK => self.write_copy_unit(address, value),
             ACCESS_KEY => self.access_is_open ^= value == ACCESS_TOGGLE,
-            CPU1_CONTROL if value & CPU1_HOLD != 0 && self.lost_holds > 0 => self.lost_holds -= 1,
+            CPU1_CONTROL if self.loses_hold(value) => self.lost_holds -= 1,
             CORE_RESET => self.write_core_reset(value),
+            EXCEPTION_CAUSES => {
+                let causes = self.soc.read32(address);
+                self.soc.write32(address, causes & !value);
+            }
             _ if Bridge::covers(address) => self.write_bridge(address, value),
             _ if LOCKED_REGISTERS.contains(&address) && !self.access_is_open => {}
             _ if self.drops_write(address) => {}

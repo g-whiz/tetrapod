@@ -25,6 +25,7 @@ mod linux;
 mod message;
 mod prove;
 mod records;
+mod step;
 mod sysex;
 
 pub use command::{Outcome, USAGE, run};

@@ -54,16 +54,19 @@
         <tbody>
           <tr><th scope="row">MASTER</th><td>Sets the volume</td></tr>
           <tr><th scope="row">PLAY</th><td>Starts and stops. It starts the clips you chose last, or the first scene if you chose none. In a step editor, it also launches the clip that is open there</td></tr>
-          <tr><th scope="row">HOME</th><td>Goes up one screen. Hold it to go straight to the overview</td></tr>
+          <tr><th scope="row">HOME</th><td>Goes up one screen, and from the overview to the projects. Hold it to go straight to the overview</td></tr>
           <tr><th scope="row">SEQ</th><td>Opens the step editor of the selected track. In the step editor, opens the instrument</td></tr>
-          <tr><th scope="row">EDIT</th><td>Opens what you selected or whose key you hold: on the overview, the instrument of the selected track or a clip, and with the slices of the break open, a slice</td></tr>
-          <tr><th scope="row">EDIT with OCT- or OCT+</th><td>Takes back the last change of a note or a slice, or makes it again</td></tr>
+          <tr><th scope="row">ENV</th><td>Opens the page that shows how the selected sound fades: the envelope of the bass or the pads, or the decay of a drum. On that page, opens the instrument. It does nothing for a break</td></tr>
+          <tr><th scope="row">EDIT</th><td>Opens what you selected, or the clip or slice whose key you hold. On the overview, it opens the instrument of the selected track. In an instrument, it opens a card, a drum, or a slice</td></tr>
+          <tr><th scope="row">EDIT with OCT- or OCT+</th><td>OCT- undoes the last change of a note, a slice, or a sound. OCT+ redoes it</td></tr>
+          <tr><th scope="row">SAVE</th><td>Saves your changes while the song is stopped</td></tr>
+          <tr><th scope="row">GLO</th><td>Hold it to see the battery. The simulated battery always shows three bars</td></tr>
         </tbody>
       </table>
       <h2>Overview and Mixer</h2>
       <table>
         <tbody>
-          <tr><th scope="row">White keys on the overview</th><td>Launch clips. The key of a clip that plays stops it at the next bar. Pressed again before the bar, a key takes the launch or the stop back. Each group of four keys belongs to one track</td></tr>
+          <tr><th scope="row">White keys on the overview</th><td>Launch clips. The key of a clip that plays stops it at the next bar. Pressed again before the bar, a key takes the launch or the stop back. So does the key of the clip that plays while another one waits. The key of an empty clip selects it, and SEQ opens it. Each group of four keys belongs to one track</td></tr>
           <tr><th scope="row">White keys in the mixer</th><td>Each group of four keys belongs to one track: mute, solo, full delay, and full reverb. Delay and reverb last while you hold the key</td></tr>
           <tr><th scope="row">SELECT</th><td>Selects a track on the overview, and level, pan, delay, or reverb in the mixer</td></tr>
           <tr><th scope="row">Knobs 1 to 4</th><td>Set the levels of the four tracks on the overview, and the selected value of each track in the mixer</td></tr>
@@ -73,12 +76,40 @@
           <tr><th scope="row">Black key 11</th><td>Plays a fill while you hold it</td></tr>
         </tbody>
       </table>
+      <h2>Projects</h2>
+      <p>The page has places for four projects, and the demo is in the first one. Tap HOME on the overview to see them.</p>
+      <p>All projects are lost when you close or reload the page, including the ones you saved.</p>
+      <table>
+        <tbody>
+          <tr><th scope="row">SELECT</th><td>Selects a place</td></tr>
+          <tr><th scope="row">White keys 1 to 4</th><td>Select a place. A second press opens it</td></tr>
+          <tr><th scope="row">SEL</th><td>Opens the project and stops the song. An empty place opens an empty project</td></tr>
+        </tbody>
+      </table>
+      <p>If you have changes that are not saved, the page asks before it opens another project. SELECT moves between the two buttons, and SEL confirms. The green button saves your changes first, as SAVE does, and the red one discards them. HOME cancels.</p>
       <h2>Instruments</h2>
       <table>
         <tbody>
-          <tr><th scope="row">Drums</th><td>White keys 1 to 8 play the drums</td></tr>
+          <tr><th scope="row">Drums</th><td>White keys 1 to 8 play the drums. SELECT or a key selects a drum. Knob 1 sets the pitch of all drums. Knobs 2 to 4 set the pan, the choke group, and the level of the selected one. A drum stops the others in its choke group. EDIT opens the pages of the drum</td></tr>
           <tr><th scope="row">Break</th><td>White keys 1 to 16 play the slices. EDIT opens the slice that you played last</td></tr>
-          <tr><th scope="row">Bass and pads</th><td>All keys play notes. OCT- and OCT+ move them by an octave</td></tr>
+          <tr><th scope="row">Bass and pads</th><td>All keys play notes. OCT- and OCT+ move them by an octave. The four cards are the oscillators, the envelope, the filter, and the voices. SELECT selects a card, and EDIT opens its pages. Knobs 1 to 4 set the main value of each card: mix, release, cutoff, and detune, which works only with unison on</td></tr>
+        </tbody>
+      </table>
+      <h2>Sound Pages: Drums, Bass, and Pads</h2>
+      <table>
+        <tbody>
+          <tr><th scope="row">OCT- and OCT+</th><td>Turn the pages. A bass or pad sound has 7, and a drum has 2 to 4</td></tr>
+          <tr><th scope="row">Knobs 1 to 4</th><td>Change the values on the page. A dim value has no effect at the moment</td></tr>
+          <tr><th scope="row">Keys</th><td>Play the instrument. The key of another drum also shows the page of that drum</td></tr>
+        </tbody>
+      </table>
+      <h2>Engines: Bass and Pads</h2>
+      <p>An engine is the way in which a synthesizer makes its sound. Only the first of four exists so far, and the other three are dim.</p>
+      <table>
+        <tbody>
+          <tr><th scope="row">ALGORITHM</th><td>Opens the engines from the screen with the four cards. Turn it again to move the frame</td></tr>
+          <tr><th scope="row">SEL</th><td>Takes the engine in the frame</td></tr>
+          <tr><th scope="row">HOME</th><td>Cancels</td></tr>
         </tbody>
       </table>
       <h2>Slice Editor</h2>
@@ -94,9 +125,11 @@
       <h2>Step Editor: Drums and Break</h2>
       <table>
         <tbody>
-          <tr><th scope="row">White keys</th><td>Set steps. Tap a set step to remove it</td></tr>
-          <tr><th scope="row">SELECT</th><td>Selects the drum or the slice</td></tr>
-          <tr><th scope="row">OCT- and OCT+</th><td>Move by 16 steps</td></tr>
+          <tr><th scope="row">White keys</th><td>Set steps. Tap a set step to remove it. A key in the middle of a long note ends that note and sets a new step</td></tr>
+          <tr><th scope="row">Black keys</th><td>1 to 8 select the drum, or one of the 8 slices in view. 9 and 10 switch between slices 1 to 8 and 9 to 16</td></tr>
+          <tr><th scope="row">SELECT</th><td>Selects the drum or the slice. While you hold steps, stretches them</td></tr>
+          <tr><th scope="row">PRESETS</th><td>Moves by 16 steps while you hold no step</td></tr>
+          <tr><th scope="row">OCT- and OCT+</th><td>Switch between slices 1 to 8 and 9 to 16. They do nothing for the drums</td></tr>
         </tbody>
       </table>
       <h2>Step Editor: Bass and Pads</h2>
@@ -104,8 +137,8 @@
         <tbody>
           <tr><th scope="row">All keys</th><td>Enter notes at the selected step. Tap a note to remove it. Double-tap a note that began earlier to split it</td></tr>
           <tr><th scope="row">SELECT</th><td>Moves to another step. While you hold notes, stretches them</td></tr>
-          <tr><th scope="row">OCT- and OCT+</th><td>Move by 16 steps</td></tr>
-          <tr><th scope="row">PRESETS</th><td>Moves the keys by an octave while you hold no note</td></tr>
+          <tr><th scope="row">OCT- and OCT+</th><td>Move the keys by an octave</td></tr>
+          <tr><th scope="row">PRESETS</th><td>Moves by 16 steps while you hold no note</td></tr>
           <tr><th scope="row">ALGORITHM</th><td>Scrolls the piano roll up and down</td></tr>
         </tbody>
       </table>
@@ -114,7 +147,8 @@
       <table>
         <tbody>
           <tr><th scope="row">Knobs 1 to 4</th><td>Change level, pan, a value of the instrument, and chance, which is how likely the note is to play</td></tr>
-          <tr><th scope="row">PRESETS</th><td>Turn right for timing, repeats, condition (for example, only during a fill), and fine offset on knobs 1 to 4, and left to go back</td></tr>
+          <tr><th scope="row">PRESETS</th><td>Turn right for timing, repeats, condition (for example, only during a fill), and whether the repeats get quieter, stay even, or get louder on knobs 1 to 4, and left to go back. A large view shows the timing and the repeats while you change them</td></tr>
+          <tr><th scope="row">EDIT</th><td>Opens two pages with pictures of the same values. OCT- and OCT+ turn them, and HOME leads back to the steps</td></tr>
         </tbody>
       </table>
       <h2>Computer Keyboard</h2>
@@ -134,8 +168,9 @@
       <p>When a button or a link has the focus, Space and Enter press it instead.</p>
       <h2>Limits of the Simulation</h2>
       <p>This is not firmware, and nothing here can be installed on a device. The display may differ from the finished firmware.</p>
-      <p>FX, SEL, ENV, LFO, GLO, SAVE, ARP, and REC have no function yet, and drums, bass, and pads have no editors for their sounds.</p>
-      <p>Your browser computes every sound, without recordings. The page sends nothing anywhere, and it forgets your changes when you close it.</p>
+      <p>FX, LFO, ARP, and REC have no function yet. The drums are simple stand-ins, so some values on their pages change the picture but not the sound.</p>
+      <p>Your browser computes every sound except the breaks, which are recordings. The page sends nothing anywhere.</p>
+      <p>The breaks are changed excerpts from <a href="https://archive.org/details/breaks-and-drum-loops-collection">Breaks &amp; Drum Loops Collection</a> by Unoriginal Entity, under <a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a> and not the GPL, for non-commercial use only. CC BY-NC 4.0 does not cover the original recordings and songs, and this project has no permission from their owners. If you hold rights in one of them, you can reach the project through its <a href="https://github.com/g-whiz/tetrapod/issues">issues on GitHub</a>, and the full note is under Licences below.</p>
       <footer>
         <a href="https://github.com/g-whiz/tetrapod/tree/@REVISION@">Source code of this version</a>
         <a href="licences.txt">Licences</a>

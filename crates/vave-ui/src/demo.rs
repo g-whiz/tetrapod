@@ -70,6 +70,45 @@ const BREAK_FILL: [DemoNote; 4] = [
     (15, 1, 2, 118),
 ];
 
+/// The clips of the break when each of the first 11 chops is a bar, the next 4 are the
+/// quarters of the first bar, and the last one is its first half.
+const BARS: [&[DemoNote]; 4] = [
+    &[
+        (0, 16, 0, 118),
+        (16, 16, 1, 118),
+        (32, 16, 2, 118),
+        (48, 8, 15, 118),
+        (56, 2, 11, 118),
+        (58, 2, 11, 100),
+        (60, 4, 14, 118),
+    ],
+    &[
+        (0, 16, 3, 118),
+        (16, 16, 4, 118),
+        (32, 16, 8, 118),
+        (48, 16, 9, 118),
+    ],
+    &[
+        (0, 4, 11, 118),
+        (4, 4, 12, 118),
+        (8, 2, 11, 118),
+        (10, 2, 11, 100),
+        (12, 4, 14, 118),
+        (16, 8, 15, 118),
+        (24, 4, 13, 118),
+        (28, 2, 12, 118),
+        (30, 2, 12, 100),
+    ],
+    &[
+        (0, 16, 5, 118),
+        (16, 16, 6, 118),
+        (32, 16, 7, 118),
+        (48, 16, 10, 118),
+    ],
+];
+/// What replaces the end of the last bar of these clips in a fill.
+const BARS_FILL: [DemoNote; 2] = [(13, 1, 11, 118), (15, 1, 12, 118)];
+
 const BASS: [DemoNote; 13] = [
     (0, 6, 29, 118),
     (6, 2, 29, 72),
@@ -143,6 +182,9 @@ const BROKEN_CHORD: [DemoNote; 8] = [
 
 /// Fills an empty session with a song at 165 BPM: a beat, a break, a bass, and pads.
 ///
+/// If the session has breaks with 11 bars together, each of the first 11 chops becomes a
+/// bar, and the others become parts of the first bar.
+///
 /// # Errors
 ///
 /// Returns the reason why the song refuses a note, which does not happen in an
@@ -162,20 +204,15 @@ pub fn fill_with_demo(session: &mut Session) -> Result<(), EditError> {
         let notes = pages.flat_map(|(page, rows)| hits(page, rows));
         add(session, (0, clip), notes)?;
     }
-    let fill = |bar: u8| {
-        let notes = BREAK_FILL.into_iter();
-        notes.map(move |(step, steps, chop, level)| {
-            ((16 * bar + step, steps, chop, level), Condition::Fill)
-        })
-    };
-    add(session, (1, 0), chops(&BREAK_STRAIGHT).chain(fill(0)))?;
-    add(
-        session,
-        (1, 1),
-        chops(&BREAK_LONG).chain((0..4).flat_map(fill)),
-    )?;
-    add(session, (1, 2), chops(&BREAK_CUT).chain(fill(0)))?;
-    add(session, (1, 3), chops(&BREAK_HALF_TIME).chain(fill(0)))?;
+    if session.place_bars() {
+        for (clip, notes) in (0..).zip(BARS) {
+            let last = notes.last().map_or(0, |(step, ..)| step / 16);
+            let notes = always(notes.iter().copied());
+            add(session, (1, clip), notes.chain(fill(&BARS_FILL, last)))?;
+        }
+    } else {
+        add_eighths(session)?;
+    }
     let melodies: [[&[DemoNote]; 4]; 2] = [
         [&BASS, &BASS_SHORT, &BASS_LONG, &BASS_HALF_TIME],
         [&PADS, &STABS, &PADS_HIGH, &BROKEN_CHORD],
@@ -186,6 +223,26 @@ pub fn fill_with_demo(session: &mut Session) -> Result<(), EditError> {
         }
     }
     Ok(())
+}
+
+/// Adds the clips of a break whose chops are eighths.
+fn add_eighths(session: &mut Session) -> Result<(), EditError> {
+    let fill = |bar| fill(&BREAK_FILL, bar);
+    add(session, (1, 0), chops(&BREAK_STRAIGHT).chain(fill(0)))?;
+    add(
+        session,
+        (1, 1),
+        chops(&BREAK_LONG).chain((0..4).flat_map(fill)),
+    )?;
+    add(session, (1, 2), chops(&BREAK_CUT).chain(fill(0)))?;
+    add(session, (1, 3), chops(&BREAK_HALF_TIME).chain(fill(0)))
+}
+
+/// Returns notes that play only in a fill, in one of the bars of a clip.
+fn fill(notes: &[DemoNote], bar: u8) -> impl Iterator<Item = (DemoNote, Condition)> {
+    notes.iter().map(move |(step, steps, chop, level)| {
+        ((16 * bar + step, *steps, *chop, *level), Condition::Fill)
+    })
 }
 
 fn always(notes: impl Iterator<Item = DemoNote>) -> impl Iterator<Item = (DemoNote, Condition)> {

@@ -80,20 +80,6 @@ fn a_melody_names_the_selected_note_by_its_octave() {
 }
 
 #[test]
-fn a_louder_step_has_a_taller_bar() {
-    let mut stage = Stage::new();
-    stage.open(0, 0);
-    stage.tap(white(0));
-    let bar = |stage: &Stage| count(&stage.drawn_from(0), [36, 25, 1, 34], YELLOW);
-    let of_new_note = bar(&stage);
-    stage.press(white(0));
-    stage.turn(Knob::One, -10);
-    stage.release(white(0));
-    let level = usize::from(stage.notes(0, 0)[0].3);
-    assert_eq!((of_new_note, bar(&stage)), (100 / 4, level / 4));
-}
-
-#[test]
 fn every_fourth_gap_between_steps_is_wider() {
     let mut stage = Stage::new();
     stage.open(0, 0);

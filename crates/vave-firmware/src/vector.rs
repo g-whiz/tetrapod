@@ -76,9 +76,18 @@ mod device {
         ptr::with_exposed_provenance_mut,
     };
 
+    use vave_recovery::{Mailbox, interface::Table};
+
+    use crate::panel_lines::{PORT_A_ADDRESS, PORT_A_LIGHTS, PORT_H_ADDRESS, PORT_H_LIGHTS};
+
     const VECTORS: usize = 0x01c7_fe00;
     const CONFIGURATION: usize = 0x01ee_f100;
     const EXCEPTION_CAUSES: usize = 0x01ee_f0d4;
+    /// The same causes of the second processor.
+    const SECOND_CAUSES: usize = 0x01ee_f2d4;
+    /// The place in the table of the recovery core of the function that returns the causes
+    /// that both processors share.
+    const SHARED_FAULTS: usize = core::mem::offset_of!(Table, shared_faults);
 
     // The return from an interrupt differs from the return of a function, and
     // the interrupted code expects the registers that a function may change to
@@ -100,7 +109,10 @@ mod device {
     );
 
     // An exception may come from a bad stack pointer, so its entry uses no
-    // stack. Nothing feeds the watchdog any more, so it resets the chip.
+    // stack. Nothing feeds the watchdog any more, so it resets the chip. The
+    // lights go off first, because a lit one would get its full current until then.
+    // The second processor, which only a test build starts, stores what it knows and stops,
+    // and the first one goes on.
     global_asm!(
         ".section .text.vave_exception_entry,\"ax\",@progbits",
         ".p2align 1",
@@ -108,7 +120,49 @@ mod device {
         "vave_exception_entry:",
         "cli",
         "csync",
+        ".if {has_second_core}",
+        "r0 = cnum",
+        "if (r0 == 0) goto 2f",
+        "r0 = {fault}",
+        "r1 = {causes}",
+        "r1 = [r1+0]",
+        "[r0+4] = r1",
+        "r1 = reti",
+        "[r0+8] = r1",
+        "r1 = __recovery_core",
+        "r1 = [r1+{shared_faults}]",
+        "call r1",
+        "r1 = {fault}",
+        "[r1+12] = r0",
+        "r0 = r1",
+        "csync",
+        "r1 = {marker}",
+        "[r0+0] = r1",
+        "csync",
+        "3: goto 3b",
+        "2:",
+        ".endif",
+        "r0 = {port_a}",
+        "r1 = [r0+0]",
+        "r2 = {dark_a}",
+        "r1 = r1 & r2",
+        "[r0+0] = r1",
+        "r0 = {port_h}",
+        "r1 = [r0+0]",
+        "r2 = {dark_h}",
+        "r1 = r1 & r2",
+        "[r0+0] = r1",
+        "csync",
         "1: goto 1b",
+        has_second_core = const cfg!(feature = "recovery-test") as u32,
+        fault = const Mailbox::FAULT,
+        causes = const SECOND_CAUSES,
+        shared_faults = const SHARED_FAULTS,
+        marker = const Mailbox::FAULT_MARKER,
+        port_a = const PORT_A_ADDRESS,
+        dark_a = const !PORT_A_LIGHTS,
+        port_h = const PORT_H_ADDRESS,
+        dark_h = const !PORT_H_LIGHTS,
     );
 
     unsafe extern "C" {

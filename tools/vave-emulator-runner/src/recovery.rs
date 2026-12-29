@@ -25,6 +25,7 @@ use crate::{
     cpu1::Program,
     instrument::LOUD,
     prototype::{FIRST_KEY, SCENE_KEY},
+    second_core,
     unit::{Answer, Unit, WATCHDOG_RESET, record_words},
 };
 
@@ -45,7 +46,7 @@ const STOP_MAIN_LOOP: u8 = 0x10;
 const HOLD_MAIN_LOOP: u8 = 0x11;
 const STOP_AUDIO_REPORTS: u8 = 0x12;
 pub(crate) const MASK_AND_STOP: u8 = 0x13;
-const PANIC: u8 = 0x14;
+pub(crate) const PANIC: u8 = 0x14;
 const FAIL_STARTS: u8 = 0x15;
 const START_WITHOUT_USB: u8 = 0x16;
 const PLAY_DEMO: u8 = 0x17;
@@ -57,7 +58,7 @@ const HELD_KEY: u8 = FIRST_KEY;
 const OTHER_KEY: u8 = FIRST_KEY + 2;
 
 /// A clock at which a block of the demo song takes longer than it lasts.
-const OVERLOAD_MHZ: u32 = 60;
+const OVERLOAD_MHZ: u32 = 48;
 
 /// Limits that no scenario waits for.
 pub(crate) const PATIENT: Parameters = Parameters {
@@ -66,7 +67,7 @@ pub(crate) const PATIENT: Parameters = Parameters {
     clear_needs_exchange: true,
 };
 /// Clears the counter after one second and an exchange.
-const QUICK_TO_CLEAR: Parameters = Parameters {
+pub(crate) const QUICK_TO_CLEAR: Parameters = Parameters {
     clear_after_s: 1,
     ..PATIENT
 };
@@ -91,7 +92,7 @@ pub(crate) const AT_ONCE: RangeInclusive<u64> = 30..=60;
 
 pub(crate) struct Images<'a> {
     pub(crate) release: &'a [u8],
-    test: &'a [u8],
+    pub(crate) test: &'a [u8],
 }
 
 impl Images<'_> {
@@ -462,6 +463,7 @@ const SCENARIOS: &[Scenario] = &[
         beside_each_program(|program| {
             let mut unit = images.test(PATIENT);
             unit.start_cpu1(program);
+            unit.expect_hold_at_start();
             unit.press_rec_at(0);
             unit.release_rec_at(1_200);
             unit.expect_download_mode(1_000..=1_100, Some(REC))?;
@@ -479,6 +481,7 @@ const SCENARIOS: &[Scenario] = &[
                 unit.expect_watchdog_reset(AFTER_MASKING)?;
                 unit.fill_retained_ram(0x6c07_8965);
                 unit.start_cpu1(program);
+                unit.expect_hold_at_start();
                 enters_download_mode(unit, LOST_RECORD)
             })
         },
@@ -500,6 +503,7 @@ const SCENARIOS: &[Scenario] = &[
         |images| {
             let mut unit = with_record(images, record_words(3, NO_REASON));
             unit.start_cpu1(Program::KeepsLock);
+            unit.expect_hold_at_start();
             enters_download_mode(unit, FAILED_STARTS)
         },
     ),
@@ -521,6 +525,39 @@ const SCENARIOS: &[Scenario] = &[
         unit.expect_download_mode_beside_cpu1(AT_ONCE, Some(MESSAGE))?;
         starts_again(unit, MESSAGE)
     }),
+    (
+        "second processor that runs on through a watchdog reset",
+        |images| {
+            beside_each_program(|program| {
+                let mut unit = with_running_cpu1(images.running()?, program)?;
+                unit.bus().cpu1_rules.runs_through_resets = true;
+                unit.send_command(MASK_AND_STOP);
+                if program == Program::OverwritesRecord {
+                    unit.expect_watchdog_reset(AFTER_MASKING)?;
+                    enters_download_mode(unit, LOST_RECORD)
+                } else {
+                    let mut unit = fails(unit, AFTER_MASKING)?;
+                    unit.send_download();
+                    enters_download_mode(unit, MESSAGE)
+                }
+            })
+        },
+    ),
+    ("fault of the second processor alone", |images| {
+        let mut unit = with_running_cpu1(images.running()?, Program::Faults)?;
+        unit.expect_no_reset(*AFTER_STOPPING.end())?;
+        unit.send_download();
+        enters_download_mode(unit, MESSAGE)
+    }),
+    (
+        "fault of the second processor that reaches the first one",
+        |images| {
+            let mut unit = images.running()?;
+            unit.bus().cpu1_rules.faults_reach_cpu0 = true;
+            unit.start_cpu1(Program::Faults);
+            fails(unit, AFTER_MASKING)
+        },
+    ),
     ("download message when neither reset works", |images| {
         let mut unit = images.connected(PATIENT)?;
         unit.bus().bridge.ignores_reset = true;
@@ -613,9 +650,9 @@ fn with_record(images: &Images<'_>, words: Words) -> Unit {
     unit
 }
 
-/// Repeats a scenario for each program of the second processor.
+/// Repeats a scenario for each program that keeps the second processor running.
 fn beside_each_program(scenario: impl Fn(Program) -> Result<Unit, String>) -> Result<Unit, String> {
-    let [idles, overwrites, keeps] = Program::ALL.map(|program| {
+    let [idles, overwrites, keeps] = Program::RUNNING.map(|program| {
         let unit = scenario(program).map_err(|error| format!("{program:?}: {error}"))?;
         unit.expect_unchanged_flash()?;
         Ok(unit)
@@ -644,7 +681,7 @@ pub(crate) fn starts_normally(mut unit: Unit) -> Result<Unit, String> {
 
 /// Expects a normal start after download mode, whatever cause of the reset the
 /// power domain names.
-fn starts_again(mut unit: Unit, reason: u32) -> Result<Unit, String> {
+pub(crate) fn starts_again(mut unit: Unit, reason: u32) -> Result<Unit, String> {
     unit.connect()?;
     let found = unit.exchange()?;
     let expected = Answer {
@@ -670,7 +707,7 @@ fn starts_after_losing(images: &Images<'_>, write: (u16, u8)) -> Result<Unit, St
     fails(unit, AFTER_MASKING)
 }
 
-fn enters_download_mode(mut unit: Unit, reason: u32) -> Result<Unit, String> {
+pub(crate) fn enters_download_mode(mut unit: Unit, reason: u32) -> Result<Unit, String> {
     unit.expect_download_mode(AT_ONCE, Some(reason))?;
     starts_again(unit, reason)
 }
@@ -874,7 +911,12 @@ pub fn check_recovery(release: &[u8], test: &[u8]) -> Result<usize, RecoveryErro
         return Err(RecoveryError::ClockTicks);
     }
     let images = Images { release, test };
-    let scenarios: Vec<Scenario> = [SCENARIOS, clock_and_status::SCENARIOS].concat();
+    let scenarios: Vec<Scenario> = [
+        SCENARIOS,
+        clock_and_status::SCENARIOS,
+        second_core::SCENARIOS,
+    ]
+    .concat();
     let next = AtomicUsize::new(0);
     let failures = Mutex::new(Vec::new());
     let workers = thread::available_parallelism().map_or(1, usize::from);

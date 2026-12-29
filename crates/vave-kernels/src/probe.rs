@@ -9,7 +9,10 @@ mod ram;
 mod sound;
 mod table;
 
-use core::hint::black_box;
+use core::{
+    hint::black_box,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use code::Walk;
 use instructions::Operation;
@@ -17,6 +20,8 @@ use mixed::{Memory, Mix};
 use ram::{Access, Ram};
 use sound::{Part, Parts, Signal};
 use table::Reads;
+
+use crate::two_cores::{self, Cores, Job};
 
 /// What a case does before and while the clock runs.
 #[derive(Clone, Copy)]
@@ -362,6 +367,10 @@ impl Probes {
         count
     };
 
+    /// The number of pieces of work whose code or constants both processors may share: 20 KiB
+    /// and 12 KiB of code, then as many of constants.
+    pub const SHARED: usize = SHARED.len();
+
     /// Short cases to run again while a transfer to the display reads the RAM: the loop, 4
     /// KiB of code that the cache lacks, 16 KiB that it holds, 4 KiB of constants that it
     /// lacks, and a copy in the RAM.
@@ -412,6 +421,46 @@ impl Probes {
         now().wrapping_sub(start)
     }
 
+    /// Runs the shared work `number` some times here while the second processor does what
+    /// `beside` names, and returns the mean time of a run in sixteenths, and how often the
+    /// second processor did its work for 16 runs of this one. Returns nothing when it does not
+    /// finish.
+    #[inline(never)]
+    pub fn run_beside(
+        &mut self,
+        number: usize,
+        beside: Beside,
+        cores: &mut impl Cores,
+        now: &mut impl FnMut() -> u32,
+    ) -> Option<[u32; 2]> {
+        let work = *SHARED.get(number)?;
+        let there = match (beside, work) {
+            (Beside::Nothing, _) => return Some([time_passes(work, now), 0]),
+            (Beside::Ram, _) => Shared::Ram,
+            (Beside::Same, work) => work,
+            (Beside::Other, Shared::Code(walk)) => Shared::Code(walk.after_leaves()),
+            (Beside::Other, Shared::Table(reads)) => Shared::Table(reads.at_end()),
+            (Beside::Other, Shared::Ram) => return None,
+        };
+        let stop = AtomicBool::new(false);
+        let mut count = 0;
+        let mut job = Job::new(two_cores::Work::Passes(Passes {
+            work: there,
+            ram: &mut self.ram,
+            stop: &stop,
+            count: &mut count,
+        }));
+        let mut mean = 0;
+        let has_finished = cores.join(
+            || {
+                mean = time_passes(work, now);
+                stop.store(true, Ordering::Release);
+            },
+            &mut job,
+        );
+        has_finished.then_some([mean, count * 16 / (UNTIMED_PASSES + TIMED_PASSES)])
+    }
+
     #[inline(never)]
     fn work(&mut self, work: Work, parts: &mut Parts) {
         match work {
@@ -428,6 +477,117 @@ impl Probes {
             Work::ShiftedMix(mix) => self.memory.run::<true>(mix),
             Work::Ram(access) => self.ram.run(access),
             Work::Sound(part) => self.signal.run(part, parts),
+        }
+    }
+}
+
+/// Work with a known number of lines that the caches lack.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[expect(clippy::exhaustive_enums, reason = "a caller runs each kind")]
+pub enum Misses {
+    /// Additions, whose code is in the cache.
+    None,
+    /// 64 lines of constants.
+    Constants,
+    /// 128 lines of code.
+    Code,
+}
+
+impl Misses {
+    /// Every kind.
+    pub const ALL: [Self; 3] = [Self::None, Self::Constants, Self::Code];
+
+    /// Fills the caches with other code and constants, and runs the work between two calls of
+    /// `note`.
+    #[inline(never)]
+    pub fn run(self, mut note: impl FnMut()) {
+        Walk::REST.run();
+        Reads::REST.run();
+        if self == Self::None {
+            add_up();
+        }
+        note();
+        match self {
+            Self::None => add_up(),
+            Self::Constants => Reads::lines(4).run(),
+            Self::Code => Walk::whole(8).run(),
+        }
+        note();
+    }
+}
+
+/// What the second processor does while the first one is timed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum Beside {
+    /// It gets no work.
+    Nothing,
+    /// It reads 4 KiB of RAM.
+    Ram,
+    /// The same code or constants.
+    Same,
+    /// As much other code, or as many other constants. Of 20 KiB, 4 are the same, because the
+    /// table is not longer.
+    Other,
+}
+
+/// Work that needs no memory of its own.
+#[derive(Clone, Copy)]
+enum Shared {
+    Code(Walk),
+    Table(Reads),
+    Ram,
+}
+
+const SHARED: [Shared; 4] = [
+    Shared::Code(Walk::whole(20)),
+    Shared::Code(Walk::whole(12)),
+    Shared::Table(Reads::lines(20)),
+    Shared::Table(Reads::lines(12)),
+];
+
+/// The runs that fill the caches, and those that are timed.
+const UNTIMED_PASSES: u32 = 4;
+const TIMED_PASSES: u32 = 8;
+
+/// Returns the mean time of a run in sixteenths of a tick.
+fn time_passes(work: Shared, now: &mut impl FnMut() -> u32) -> u32 {
+    for _ in 0..UNTIMED_PASSES {
+        work.run();
+    }
+    let start = now();
+    for _ in 0..TIMED_PASSES {
+        work.run();
+    }
+    now().wrapping_sub(start) * 16 / TIMED_PASSES
+}
+
+impl Shared {
+    fn run(self) {
+        match self {
+            Self::Code(walk) => walk.run(),
+            Self::Table(reads) => reads.run(),
+            Self::Ram => {}
+        }
+    }
+}
+
+/// Work that the second processor repeats until the first one has been timed.
+pub(crate) struct Passes<'a> {
+    work: Shared,
+    ram: &'a mut Ram,
+    stop: &'a AtomicBool,
+    count: &'a mut u32,
+}
+
+impl Passes<'_> {
+    pub(crate) fn run(&mut self) {
+        while !self.stop.load(Ordering::Acquire) {
+            match self.work {
+                Shared::Ram => self.ram.run(Access::Loads32),
+                work => work.run(),
+            }
+            *self.count += 1;
         }
     }
 }

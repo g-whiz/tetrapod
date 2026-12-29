@@ -170,7 +170,7 @@ impl Reader {
     fn set_due(&mut self) {
         let shift = self
             .next()
-            .map(|note| shift(note, self.settings.step_length()));
+            .map(|note| note.shift(self.settings.step_length()));
         let shift = shift.unwrap_or_else(|| self.half_step().cast_signed());
         self.due = self.step.start.moved(shift);
     }
@@ -238,13 +238,8 @@ pub(crate) fn nearest_micro_timing(pulses: i32, step_length: StepLength) -> i32 
     }
 }
 
-/// Returns the pulses from the step of a note to the note.
-fn shift(note: &Note, step_length: StepLength) -> i32 {
-    micro_timing_pulses(note.micro_timing().into(), step_length)
-}
-
 /// Returns the key by which the notes of a step are sorted, which decides their
 /// order in a frame.
 fn order(note: &Note, step_length: StepLength) -> (i32, u8) {
-    (shift(note, step_length), note.pitch().to_byte())
+    (note.shift(step_length), note.pitch().to_byte())
 }

@@ -1,6 +1,7 @@
 use core::cell::Cell;
 
-use vave_app::{App, BLOCK_FRAMES, Block, Input, PacketKind, Storage, Time};
+use vave_app::{App, BLOCK_FRAMES, Block, Input, PacketKind, Region, Storage, Time};
+use vave_ui::ProjectMemory;
 
 pub(crate) const PLAY: u8 = 39;
 /// The ticks of the 24 MHz crystal that a block lasts.
@@ -60,6 +61,24 @@ fn the_song_plays_after_a_scene_is_started_and_not_before() {
 }
 
 #[test]
+fn the_reports_of_the_whole_demo_tell_no_fault() {
+    let mut app = new_app();
+    app.play_demo(Time::from_millis(1));
+    loudest(&mut app, 400);
+    assert!(!app.take_refusal());
+    assert_eq!(app.take_load().values[2..], [0; 2]);
+}
+
+#[cfg(not(feature = "measurement"))]
+#[test]
+fn a_second_start_of_the_demo_changes_nothing_without_the_measurement() {
+    let mut app = new_app();
+    app.play_demo(Time::from_millis(1));
+    app.play_demo(Time::from_millis(2));
+    assert!(loudest(&mut app, 400) > 1 << 18);
+}
+
+#[test]
 fn samples_have_24_bits() {
     let mut app = new_app();
     app.play_demo(Time::from_millis(1));
@@ -72,6 +91,94 @@ fn a_picture_is_drawn_once_in_40_ms_and_only_where_it_changed() {
     assert!(draw(&mut app, Time::from_millis(0)) >= 30);
     assert!(!app.draw_next(Time::from_millis(39), |_| {}));
     assert_eq!(draw(&mut app, Time::from_millis(40)), 0);
+}
+
+/// The water is all that changes in the last three strips of the first screen.
+#[test]
+fn the_water_moves_and_is_neither_a_picture_nor_missing_in_the_load() {
+    const FIRST_ROW: u16 = 216;
+    let mut app = new_app();
+    draw(&mut app, Time::from_millis(0));
+    app.play_demo(Time::from_millis(1));
+    draw(&mut app, Time::from_millis(40));
+    let mut regions = 0;
+    for now in (2..=75).map(|picture| Time::from_millis(40 * picture)) {
+        loudest(&mut app, 7);
+        app.advance(now);
+        loop {
+            app.take_load();
+            PACE.set(300);
+            let mut is_water = false;
+            let has_worked = app.draw_next(now, |region| is_water = region.y() >= FIRST_ROW);
+            PACE.set(7);
+            if !has_worked {
+                break;
+            }
+            regions += usize::from(is_water);
+            assert_eq!(app.take_load().values[1], 300);
+        }
+    }
+    assert!(regions > 100, "{regions} regions of water");
+    assert_eq!(app.take_load().pictures, 25);
+}
+
+/// Returns the bytes of the parts that change.
+fn picture(app: &mut App, now: Time) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    while app.draw_next(now, |region: Region<'_>| {
+        bytes.extend_from_slice(region.bytes());
+    }) {}
+    bytes
+}
+
+/// Holds GLO, and returns the bytes of the picture.
+fn picture_with_battery(count: Option<u16>, is_host_connected: bool) -> Vec<u8> {
+    const GLO: u8 = 34;
+    let mut app = new_app();
+    let press = Input::from_packet([PacketKind::Press as u8, GLO, 0, 0]).unwrap();
+    app.take(press, Time::from_millis(0));
+    for now in (0..20).map(|reading| Time::from_millis(100 * reading)) {
+        app.set_battery(count, is_host_connected);
+        app.advance(now);
+    }
+    picture(&mut app, Time::from_millis(2_000))
+}
+
+#[test]
+fn the_battery_reaches_the_interface() {
+    let full = picture_with_battery(Some(700), false);
+    let is_same = [(Some(500), false), (None, false), (Some(700), true)]
+        .map(|(count, is_connected)| picture_with_battery(count, is_connected) == full);
+    assert_eq!(is_same, [false; 3]);
+}
+
+#[test]
+fn the_projects_are_offered_and_saved() {
+    const SAVE: u8 = 36;
+    const HOME: u8 = 35;
+    let start = Time::from_millis(0);
+    let mut projects = Box::new(ProjectMemory::new());
+    let [mut app, mut without_list] = [new_app(), new_app()];
+    app.offer_projects(&mut projects);
+    let is_same = picture(&mut app, start) == picture(&mut without_list, start);
+    assert!(is_same);
+    let can_save = |app: &App| app.lights(start).unwrap().on[1] & 1 << (SAVE - 32) != 0;
+    for app in [&mut app, &mut without_list] {
+        app.take(
+            Input::from_packet([PacketKind::Turn as u8, 3, 1, 0]).unwrap(),
+            start,
+        );
+    }
+    assert_eq!([can_save(&app), can_save(&without_list)], [true, false]);
+    tap(&mut app, SAVE, start);
+    app.serve_projects(&mut projects);
+    assert!(!can_save(&app), "the change is not saved");
+    let later = Time::from_millis(1_000);
+    for app in [&mut app, &mut without_list] {
+        tap(app, HOME, later);
+    }
+    let is_same = picture(&mut app, later) == picture(&mut without_list, later);
+    assert!(!is_same, "HOME shows no list");
 }
 
 #[test]
@@ -105,14 +212,19 @@ fn a_knob_that_turns_all_the_time_does_not_stop_the_pictures() {
 }
 
 #[test]
-fn the_light_of_play_follows_the_song() {
+fn the_light_of_play_is_on_without_the_song_and_flashes_with_it() {
     let mut app = new_app();
-    let is_on = |app: &App| app.lights(Time::from_millis(0)).on[1] & 1 << (PLAY - 32) != 0;
-    assert!(!is_on(&app));
-    tap(&mut app, PLAY, Time::from_millis(0));
-    loudest(&mut app, 4);
-    app.advance(Time::from_millis(10));
+    let is_on = |app: &App| app.lights(Time::from_millis(0)).unwrap().on[1] & 1 << (PLAY - 32) != 0;
     assert!(is_on(&app));
+    tap(&mut app, PLAY, Time::from_millis(0));
+    let mut changes = 0;
+    let mut was_on = true;
+    for _ in 0..400 {
+        loudest(&mut app, 1);
+        changes += usize::from(is_on(&app) != was_on);
+        was_on = is_on(&app);
+    }
+    assert!((11..=13).contains(&changes), "{changes} changes in 2.3 s");
 }
 
 #[test]

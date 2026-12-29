@@ -8,13 +8,16 @@ use fm1::{
     time::{Timers, cycles},
 };
 use vave_recovery::{
-    LoadReport, MESSAGE_BYTES, STATUS_BYTES, STATUS_MESSAGE, StatusReport, SupplyFlags,
-    status_answer,
+    CodeWindows, LoadReport, MESSAGE_BYTES, STATUS_BYTES, STATUS_MESSAGE, StatusReport,
+    SupplyFlags, status_answer,
 };
+
+#[cfg(feature = "recovery-test")]
+use vave_recovery::SECOND_CORE_MESSAGES;
 
 use crate::{
     clock::{Clock, TIMED_ADDITIONS},
-    scanner,
+    retained, scanner,
 };
 
 /// The answer that waits for the service interrupt.
@@ -79,10 +82,12 @@ pub(crate) struct Status {
     last_supply: u32,
     last_second: u32,
     seconds: u32,
+    /// Where the processor may run code, if that leaves out the code in RAM.
+    refused: Option<CodeWindows>,
 }
 
 impl Status {
-    pub(crate) fn new(clock: Clock, power: Option<Power>) -> Self {
+    pub(crate) fn new(clock: Clock, power: Option<Power>, refused: Option<CodeWindows>) -> Self {
         let now = cycles();
         Self {
             clock,
@@ -91,6 +96,7 @@ impl Status {
             last_supply: now.wrapping_sub(SUPPLY_TICKS),
             last_second: now,
             seconds: 0,
+            refused,
         }
     }
 
@@ -111,10 +117,29 @@ impl Status {
         }
     }
 
-    /// Answers a message of the host when it is a request and no other answer waits.
+    /// Answers a message of the host when it is a request and no other answer waits. Without
+    /// the code in RAM, no instrument gives the values of the load, so they hold the windows.
     pub(crate) fn take(&self, message: [u8; MESSAGE_BYTES], load: impl FnOnce() -> LoadReport) {
         if message == STATUS_MESSAGE && !ANSWER.is_full() {
-            ANSWER.put(status_answer(self.report(), load()));
+            let mut load = load();
+            if let Some(CodeWindows { windows, .. }) = self.refused {
+                let [[first, last], [second_first, second_last]] = windows;
+                load.values = [first, last, second_first, second_last];
+            }
+            ANSWER.put(status_answer(self.report(), load));
+        }
+    }
+
+    /// Answers a request for one half of what the test of the second processor has shown.
+    #[cfg(feature = "recovery-test")]
+    pub(crate) fn take_second_core(message: [u8; MESSAGE_BYTES]) {
+        let half = SECOND_CORE_MESSAGES
+            .iter()
+            .position(|request| *request == message);
+        if let Some(half) = half
+            && !ANSWER.is_full()
+        {
+            ANSWER.put(crate::second_core::answer().to_message(half == 1));
         }
     }
 
@@ -129,6 +154,8 @@ impl Status {
                 charge_full: supply.charge_full,
             }),
             is_test_build: cfg!(feature = "recovery-test"),
+            has_refused_ram_code: self.refused.is_some(),
+            has_failed_hold: retained::boot_record().is_some_and(|record| record.hold().has_failed),
             uptime_s: self.seconds,
         }
     }

@@ -54,12 +54,16 @@ mod random;
 pub mod record;
 mod sequencer;
 pub mod timing;
+mod two_cores;
 
 pub use blocks::{BLOCK_FRAMES, BlockKernel, LINE_SAMPLES, Process};
 pub use digest::Digest;
-pub use engine::song::{PlayedSong, SongPlayer, SongState};
+pub use engine::song::{PlayedSong, SongPlayer, SongSequencer, SongState, SplitTimes};
 pub use memory::{EngineMemory, Memory};
-pub use probe::Probes;
+pub use probe::{Beside, Misses, Probes};
+pub use two_cores::{Cores, Job};
+pub use vave_engine::{Track, mixer::Mixer};
+pub use vave_seq::BlockOutput;
 
 /// The bits that stand for every NaN in the results.
 pub const CANONICAL_NAN: u32 = 0x7fc0_0000;
@@ -75,6 +79,24 @@ pub const RESULTS_START: [u32; 2] = [u32::from_le_bytes(*b"DSP "), u32::from_le_
 
 /// The words that follow the results in the log of a device image.
 pub const RESULTS_END: [u32; 2] = [u32::from_le_bytes(*b"DSP "), u32::from_le_bytes(*b"DONE")];
+
+/// The lines that the image which draws the screens of the interface logs for the host.
+pub mod drawing_log {
+    /// The next line names what plays from now on.
+    pub const PART: &str = "part";
+    /// The next line names the screen whose pictures follow.
+    pub const SCREEN: &str = "screen";
+    /// A picture begins.
+    pub const PICTURE: &str = "picture";
+    /// A step of a picture begins.
+    pub const START: &str = "start";
+    /// The step ends.
+    pub const DRAWN: &str = "drawn";
+    /// The step has changed one more tile. The line follows [`DRAWN`].
+    pub const TILE: &str = "tile";
+    /// Everything is drawn.
+    pub const END: &str = "end";
+}
 
 /// A computation whose results must match bit for bit on the device and on
 /// the host.

@@ -45,6 +45,15 @@ pub enum Error {
     NotTriggered,
     /// The unit started its firmware normally, although the key REC was to be held.
     NormalStart,
+    /// A step of the test of the second processor ended in another way than the test needs.
+    StepFailed(String),
+    /// The unit stopped answering during a step, it is in download mode without a request, or
+    /// the computer failed, so nobody knows how the step ended.
+    Undecided(String),
+    /// The unit runs a test build from before the steps of the second processor.
+    NoSteps,
+    /// The step passed, but not every report of its times has arrived.
+    TimesIncomplete,
     /// The boot record holds this reason already, and starts without the key REC could
     /// store it again.
     AmbiguousReason(u8),
@@ -66,13 +75,16 @@ impl Error {
             Self::NoAnswer => 5,
             Self::DamagedAnswer => 6,
             Self::Disappeared(_) | Self::Restarted => 7,
-            Self::OtherFirmware(_) | Self::NoTestBuild => 8,
+            Self::OtherFirmware(_) | Self::NoTestBuild | Self::NoSteps => 8,
             Self::Busy => 9,
             Self::InDownloadMode => 10,
             Self::NotProven(_) => 11,
             Self::NotTriggered => 12,
             Self::NormalStart => 13,
             Self::AmbiguousReason(_) => 14,
+            Self::StepFailed(_) => 15,
+            Self::Undecided(_) => 16,
+            Self::TimesIncomplete => 17,
         }
     }
 }
@@ -82,7 +94,7 @@ impl Display for Error {
         match self {
             Self::Usage => formatter.write_str("the arguments name no command"),
             Self::Computer { task, .. } => write!(formatter, "cannot {task}"),
-            Self::WrongDumpLength => formatter.write_str("the dump does not have 268 bytes"),
+            Self::WrongDumpLength => formatter.write_str("the dump does not have 332 bytes"),
             Self::NoUnit => formatter.write_str("found no unit, expected 1"),
             Self::SeveralUnits(count) => write!(formatter, "found {count} units, expected 1"),
             Self::InDownloadMode => formatter.write_str("the unit is in download mode"),
@@ -94,10 +106,20 @@ impl Display for Error {
                 write!(formatter, "the unit runs other firmware, named {name:?}")
             }
             Self::NoTestBuild => formatter.write_str("the unit runs no test build"),
+            Self::NoSteps => formatter.write_str(
+                "this test build has no steps for the second processor, so flash a newer one",
+            ),
+            Self::TimesIncomplete => formatter
+                .write_str("the step passed, but its times are incomplete, so carry it out again"),
             Self::Busy => formatter.write_str("another program uses the unit"),
             Self::NotProven(reason) => write!(formatter, "the unit gave no proof, {reason}"),
             Self::NotTriggered => formatter.write_str("nobody switched the unit off in time"),
             Self::NormalStart => formatter.write_str("the unit started normally, without REC"),
+            Self::StepFailed(reason) => write!(formatter, "the step did not pass: {reason}"),
+            Self::Undecided(reason) => write!(
+                formatter,
+                "stopped and undecided, {reason}. Send nothing more to the unit. Switch it off for at least 10 s, hold REC, switch it on, and keep REC held for about 3 s"
+            ),
             Self::AmbiguousReason(reason) => {
                 write!(formatter, "the boot record already holds reason {reason}")
             }
@@ -116,10 +138,14 @@ impl Display for Error {
             | Self::Restarted
             | Self::OtherFirmware(_)
             | Self::NoTestBuild
+            | Self::NoSteps
+            | Self::TimesIncomplete
             | Self::Busy
             | Self::NotProven(_)
             | Self::NotTriggered
             | Self::NormalStart
+            | Self::StepFailed(_)
+            | Self::Undecided(_)
             | Self::AmbiguousReason(_) => Ok(()),
         }
     }
@@ -139,10 +165,14 @@ impl error::Error for Error {
             | Self::Restarted
             | Self::OtherFirmware(_)
             | Self::NoTestBuild
+            | Self::NoSteps
+            | Self::TimesIncomplete
             | Self::Busy
             | Self::NotProven(_)
             | Self::NotTriggered
             | Self::NormalStart
+            | Self::StepFailed(_)
+            | Self::Undecided(_)
             | Self::AmbiguousReason(_) => None,
         }
     }

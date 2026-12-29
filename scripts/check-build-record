@@ -2,6 +2,7 @@
 import json
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 USAGE = """usage: check-build-record RECORD IMAGE.bin
@@ -17,6 +18,13 @@ recovery-hashes cover everything in the image that can reach the hardware:
   - A build script of the workspace is on this list, and no crate of the workspace
     is a procedural macro.
   - The features that the image names are those that Cargo turned on.
+  - No other crate of the workspace has a feature turned on, because the image names
+    only those of the firmware. The one exception is the measurement of vave-app,
+    which a test build has and no other build may have.
+  - Each crate of the workspace has the edition of the workspace. In an older one, some
+    unsafe code needs no word for it.
+  - No Python file in scripts/ has the name of a module of the standard library, and
+    there is no compiled one, because a checker could load it in place of that module.
 
 Prints the features of the image in the last line. Exits 1 after a violation."""
 
@@ -31,6 +39,18 @@ USES = {"unsafe": "unsafe code", "nightly": "a nightly feature", "expanded": "un
 
 class Rejected(Exception):
     pass
+
+
+def check_scripts(scripts):
+    for path in sorted(scripts.rglob("*")):
+        is_module = path.is_dir() or path.suffix in (".py", ".so")
+        if path.suffix == ".pyc" or path.name == "__pycache__" or is_module and path.name.partition(".")[0] in sys.stdlib_module_names:
+            raise Rejected(f"a checker could load {path.relative_to(scripts.parent)} in place of another module")
+
+
+def workspace_edition():
+    manifest = Path(__file__).resolve().parent.parent / "Cargo.toml"
+    return tomllib.loads(manifest.read_text(encoding="utf-8"))["workspace"]["package"]["edition"]
 
 
 def covered():
@@ -49,7 +69,14 @@ def named_features(image):
     return text.decode("ascii", "replace")
 
 
-def check(entries, image, files, crates):
+def features_of(crate, enabled):
+    """Returns the features that a crate of the workspace has beside the firmware with the
+    features `enabled`."""
+    is_test_build = any("recovery-test" in names.split(",") for names in enabled)
+    return ["measurement"] if crate == "vave-app" and is_test_build else []
+
+
+def check(entries, image, edition, files, crates):
     programs = [entry for entry in entries if entry.get("crate") == FIRMWARE and entry.get("kinds") == ["bin"]]
     enabled = {",".join(entry["features"]) or "none" for entry in programs}
     if len(enabled) != 1:
@@ -69,10 +96,15 @@ def check(entries, image, files, crates):
         elif entry["source"] == "workspace":
             if "proc-macro" in entry["kinds"]:
                 raise Rejected(f"{entry['crate']} is a procedural macro, whose output no check sees")
+            if entry["crate"] != FIRMWARE and entry["features"] != (expected := features_of(entry["crate"], enabled)):
+                found, expected = (" and ".join(names) or "none" for names in (entry["features"], expected))
+                raise Rejected(f"it has the features {found} of {entry['crate']}, expected {expected}")
             if "custom-build" in entry["kinds"] and entry["file"] not in files:
                 raise Rejected(f"the dependency list does not name the build script {entry['file']}")
             if "custom-build" not in entry["kinds"] and entry["crate"] not in expanded:
                 raise Rejected(f"its record does not show the expanded macros of {entry['crate']}")
+            if entry["edition"] != edition:
+                raise Rejected(f"{entry['crate']} has the edition {entry['edition']}, and the workspace has {edition}")
     named = named_features(image)
     if named not in enabled:
         raise Rejected(f"it names the features {named}, and it was built with {enabled.pop()}")
@@ -86,7 +118,8 @@ def main(argv):
     record, image = map(Path, argv)
     entries = [json.loads(line) for line in record.read_text(encoding="utf-8").splitlines()]
     try:
-        features = check(entries, image.read_bytes(), *covered())
+        check_scripts(Path(__file__).resolve().parent)
+        features = check(entries, image.read_bytes(), workspace_edition(), *covered())
     except Rejected as reason:
         print(f"{image}: rejected, {reason}", file=sys.stderr)
         return 1

@@ -11,6 +11,11 @@
 //! main loop, the audio path, and the USB poll all run. A panic or a processor
 //! exception stops the image with interrupts masked, so the watchdog resets it.
 //!
+//! A test build copies the busiest functions of the sound engine into RAM once the core,
+//! the watchdog, and the interrupt run, and before anything calls the engine. If the
+//! processor may not run code from there, the image runs on with silence and a dark display,
+//! and its status message says so.
+//!
 //! Directly after the core, the image brings the clock from 360 MHz to 320 MHz,
 //! or stops when it cannot. A record in RAM then tells why. The main loop answers
 //! a status request with the measured clock, the battery count, and the supply
@@ -27,7 +32,8 @@
 //! # Features
 //!
 //! - `emulator-log`: Writes a line at start-up, and one when the audio output
-//!   does not start or the image panics, to the log of the emulator. Off by
+//!   does not start, the demo song is not whole, an instrument refuses a setting,
+//!   or the image panics, to the log of the emulator. Off by
 //!   default, because the register that the emulator reads its log from records
 //!   faults on the chip. The binary `vave-dsp-check` needs this feature.
 //! - `emulator-prototype`: Builds the binaries `vave-prototype` and
@@ -36,17 +42,35 @@
 //! - `recovery-test`: Makes a test build. It takes messages that make the image
 //!   fail on purpose, gives the recovery core the limits of a test build, and
 //!   replaces every sample of the audio output with silence. It also lights five
-//!   buttons, to compare a pulse, a blink, and steady dim lights. Off by default.
+//!   buttons, to compare a pulse, a blink, and steady dim lights. It carries out the steps
+//!   of the test of the second processor, which no other build starts, and times single
+//!   instructions and the parts of the service interrupt. It turns on the
+//!   feature `measurement` of `vave-app`. Off by default.
 
 #![cfg_attr(target_os = "none", no_std, no_main, feature(asm_experimental_arch))]
 
 mod clock;
 #[cfg(feature = "emulator-log")]
 mod emulator_log;
+#[cfg(feature = "recovery-test")]
+mod flash_reading;
+#[cfg(feature = "recovery-test")]
+mod instruction_cases;
+#[cfg(feature = "recovery-test")]
+mod interrupt_times;
+mod panel_lines;
 mod panel_setup;
+mod ram_code;
 mod recovery;
+mod retained;
 mod scanner;
+#[cfg(feature = "recovery-test")]
+mod second_core;
 mod service;
+#[cfg(feature = "recovery-test")]
+mod small_worker;
+#[cfg(feature = "recovery-test")]
+mod stall_counters;
 mod status;
 mod stop;
 #[cfg(feature = "recovery-test")]
@@ -59,17 +83,22 @@ use fm1::{
     Board,
     audio::{Refill, RefillInterval, StartError, Stream},
     display::Display,
-    time::cycles,
+    time::{Timers, cycles},
 };
 use static_cell::ConstStaticCell;
 use vave_app::{App, BLOCK_FRAMES, Block, Input, LoadReport, REGION_HEIGHT, Storage, Time};
 use vave_recovery::{Path, SysExReader, sysex_bytes};
+#[cfg(feature = "recovery-test")]
+use {fm1::power::SupplySetup, vave_app::BothCores, vave_recovery::STATUS_MESSAGE};
 
 use crate::{service::handle as handle_service, status::Status};
 
-/// The time between two looks at the lights. Each one searches the clip on the screen for
-/// every key, which takes up to 3 ms with a full clip.
+/// The time between two looks at the lights. Each one goes through the clip on the screen.
 const LIGHTS_MILLIS: u32 = 40;
+
+/// The time without the service interrupt after which it counts as lost. It comes 10,000
+/// times a second, and the main loop never masks it for as long as this.
+const LOST_INTERRUPT_TICKS: u32 = Timers::CRYSTAL_HZ / 10;
 
 static STORAGE: Storage = Storage::new();
 static BLOCK: ConstStaticCell<Block> = ConstStaticCell::new([[0; 2]; BLOCK_FRAMES]);
@@ -103,6 +132,10 @@ fn run() -> ! {
     let clock = unsafe { clock::set_up() };
     #[cfg(feature = "recovery-test")]
     let without_usb = test_commands::fail_start_if_told();
+    #[cfg(feature = "recovery-test")]
+    let second_core = second_core::run_step_if_told();
+    #[cfg(feature = "recovery-test")]
+    let counter_setting = stall_counters::setting_at_start();
     // SAFETY: The start-up code has set up RAM and runs on CPU0 with interrupts
     // masked. The recovery core has used the timer, the bridge to the power
     // domain, and the pins of one key, all of which the board sets up again, and
@@ -119,15 +152,30 @@ fn run() -> ! {
     // Nothing in the image uses the memory-copy unit but the driver.
     unsafe { service::start(board.timer2, usb, board.panel, core) };
 
+    #[cfg(feature = "recovery-test")]
+    let has_supplies = matches!(board.supply_setup, SupplySetup::Complete { .. });
     let display = panel_setup::start(board.display);
-    let status = Status::new(clock, power);
 
     #[cfg(feature = "emulator-log")]
     emulator_log::write_line("vave-firmware: started");
 
-    let app = create_app();
+    let (app, refused) = match ram_code::load() {
+        Ok(loaded) => (Some(create_app(&loaded)), None),
+        Err(windows) => (None, Some(windows)),
+    };
+    let status = Status::new(clock, power, refused);
     match board.audio.into_stream_with_frames() {
-        Ok(stream) => Device::new(app, stream, status, display).run(),
+        Ok(stream) => {
+            let mut device = Device::new(app, stream, status, display);
+            #[cfg(feature = "recovery-test")]
+            {
+                if let Some(app) = &mut device.app {
+                    app.note_counter_setting(counter_setting);
+                }
+                device.take_second_core(second_core, has_supplies);
+            }
+            device.run()
+        }
         Err(error) => report(error),
     }
     stop::halt()
@@ -135,13 +183,19 @@ fn run() -> ! {
 
 /// Returns before the main loop starts, so that its temporary values leave the stack.
 #[inline(never)]
-fn create_app() -> App {
-    App::new(&STORAGE, cycles)
+fn create_app(_: &ram_code::Loaded) -> App {
+    let app = App::new(&STORAGE, cycles);
+    #[cfg(feature = "emulator-log")]
+    if !app.has_whole_demo() {
+        emulator_log::write_line("vave-firmware: the demo song is not whole");
+    }
+    app
 }
 
 /// What the main loop uses.
 struct Device {
-    app: App,
+    /// The instrument, or nothing if its code cannot run from RAM.
+    app: Option<App>,
     block: &'static mut Block,
     stream: Stream<BLOCK_FRAMES>,
     status: Status,
@@ -149,13 +203,19 @@ struct Device {
     reader: SysExReader,
     last_advance: Time,
     last_lights: Time,
+    /// The last time that the service interrupt has counted, and the ticks when it was new.
+    last_interrupt: (Time, u32),
     #[cfg(feature = "recovery-test")]
     commands: test_commands::TestCommands,
+    #[cfg(feature = "recovery-test")]
+    second_core: Option<second_core::SecondCore>,
+    #[cfg(feature = "recovery-test")]
+    instructions: instruction_cases::InstructionCases,
 }
 
 impl Device {
     fn new(
-        app: App,
+        app: Option<App>,
         stream: Stream<BLOCK_FRAMES>,
         status: Status,
         display: Option<Display>,
@@ -169,9 +229,45 @@ impl Device {
             reader: SysExReader::new(),
             last_advance: now(),
             last_lights: now(),
+            last_interrupt: (now(), cycles()),
             #[cfg(feature = "recovery-test")]
             commands: test_commands::TestCommands::new(),
+            #[cfg(feature = "recovery-test")]
+            second_core: None,
+            #[cfg(feature = "recovery-test")]
+            instructions: instruction_cases::InstructionCases::new(),
         }
+    }
+
+    /// Takes over the second processor, if a step of its test goes on, and replaces the
+    /// instrument with the measurement of both processors if this is the step.
+    #[cfg(feature = "recovery-test")]
+    fn take_second_core(
+        &mut self,
+        mut second_core: Option<second_core::SecondCore>,
+        has_supplies: bool,
+    ) {
+        if let (Some(core), Some(app)) = (&mut second_core, &mut self.app)
+            && core.may_measure(has_supplies)
+        {
+            app.begin_split();
+        }
+        self.second_core = second_core;
+    }
+
+    /// Goes on with a step of the test of the second processor or with the times of the
+    /// instructions.
+    #[cfg(feature = "recovery-test")]
+    fn test(&mut self) {
+        if let Some(core) = &mut self.second_core {
+            core.run();
+            if let Some(app) = &mut self.app
+                && let BothCores::Ended { wrong_blocks } = app.step_split(core)
+            {
+                core.note_end(wrong_blocks);
+            }
+        }
+        self.instructions.run();
     }
 
     /// Plays after a muted start.
@@ -182,13 +278,29 @@ impl Device {
     fn run(&mut self) -> ! {
         loop {
             recovery::report(Path::MainLoop);
+            self.check_interrupt();
             self.status.update();
             self.take_messages();
             let has_played = self.play();
             self.take_inputs();
+            #[cfg(feature = "recovery-test")]
+            self.test();
             if !has_played {
                 self.draw();
             }
+        }
+    }
+
+    /// Stops the image if the service interrupt no longer comes. Only the interrupt feeds the
+    /// watchdog and answers the host, so this takes nothing from the recovery core. It
+    /// switches the lights off, which would otherwise stay on until the reset.
+    fn check_interrupt(&mut self) {
+        let (last, since) = self.last_interrupt;
+        let (now, ticks) = (now(), cycles());
+        if now != last {
+            self.last_interrupt = (now, ticks);
+        } else if ticks.wrapping_sub(since) > LOST_INTERRUPT_TICKS {
+            stop::halt_masked();
         }
     }
 
@@ -202,15 +314,34 @@ impl Device {
                 let Some(message) = self.reader.push(byte) else {
                     continue;
                 };
-                self.status.take(message, || LoadReport {
-                    has_display: self.display.is_some(),
-                    ..self.app.take_load()
+                self.status.take(message, || {
+                    let load = self
+                        .app
+                        .as_mut()
+                        .map_or_else(LoadReport::default, App::take_load);
+                    #[cfg(feature = "recovery-test")]
+                    let load = self.instructions.take_report(load);
+                    LoadReport {
+                        has_display: self.display.is_some(),
+                        ..load
+                    }
                 });
                 #[cfg(feature = "recovery-test")]
                 {
+                    Status::take_second_core(message);
+                    if message == STATUS_MESSAGE
+                        && let Some(core) = &mut self.second_core
+                    {
+                        core.note_status();
+                    }
                     self.commands.take(message);
-                    if self.commands.take_demo() {
-                        self.app.play_demo(now());
+                    if self.commands.take_instructions() {
+                        self.instructions.start();
+                    }
+                    if self.commands.take_demo()
+                        && let Some(app) = &mut self.app
+                    {
+                        app.play_demo(now());
                     }
                 }
             }
@@ -236,38 +367,49 @@ impl Device {
         if reports {
             recovery::report(Path::Audio);
         }
+        let Some(app) = &mut self.app else {
+            return true;
+        };
         if is_late || refill == Refill::Late {
-            self.app.give_way();
+            app.give_way();
         }
         let start = cycles();
-        self.app.render(self.block);
+        app.render(self.block);
         finish(self.block);
-        self.app.note_block(cycles().wrapping_sub(start));
+        app.note_block(cycles().wrapping_sub(start));
+        #[cfg(feature = "emulator-log")]
+        if app.take_refusal() {
+            emulator_log::write_line("vave-firmware: a setting is refused");
+        }
         true
     }
 
     /// Obeys the panel once a millisecond.
     fn take_inputs(&mut self) {
         let now = now();
+        let Some(app) = &mut self.app else {
+            return;
+        };
         if self.last_advance == now {
             return;
         }
         self.last_advance = now;
-        self.app.advance(now);
+        app.set_battery(scanner::battery(), service::has_host());
+        app.advance(now);
         // Keys that never rest must not keep the loop from the audio.
         for _ in 0..scanner::INPUT_PACKETS {
             let Some(packet) = scanner::INPUTS.pop() else {
                 break;
             };
             if let Some(input) = Input::from_packet(packet) {
-                self.app.take(input, now);
+                app.take(input, now);
             }
         }
         if now.millis_since(self.last_lights) >= LIGHTS_MILLIS {
             self.last_lights = now;
-            let lights = self.app.lights(now);
+            let lights = app.lights(now);
             #[cfg(feature = "recovery-test")]
-            let lights = test_lights::add_to(lights, now);
+            let lights = lights.map(|lights| test_lights::add_to(lights, now));
             scanner::set_lights(lights);
         }
     }
@@ -275,11 +417,11 @@ impl Device {
     /// Draws the next part of the picture, or waits for the end of the last one. The
     /// driver of a display that has failed once refuses everything until the next reset.
     fn draw(&mut self) {
-        let Some(display) = &mut self.display else {
+        let (Some(app), Some(display)) = (&mut self.app, &mut self.display) else {
             return;
         };
         let mut has_failed = false;
-        let has_drawn = self.app.draw_next(now(), |region| {
+        let has_drawn = app.draw_next(now(), |region| {
             has_failed |= display
                 .write_rect_buffered(
                     region.x(),

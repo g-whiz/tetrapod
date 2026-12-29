@@ -1574,7 +1574,8 @@ A whole patch needs several hundred single changes, and the track would play a m
 These rules hold for the fade of an instrument (proposal):
 
 - The fade begins with the block of the change and takes two blocks. It lies ahead of the inserts, so they ring on.
-- The track keeps the copy of its old patch until the fade is over, because the old instrument still reads it. In the third block, it copies the patch that the firmware lends in that block. A knob that the user turns meanwhile, another load, and another change of the instrument therefore need no queue and do not lengthen the fade. The track ignores the single changes of these blocks, because the lent patch holds them.
+- The track keeps the copy of its old patch until the fade is over, because the old instrument still reads it. At the end of the second block, when the fade is over, it copies the lent patch, starts the new instrument, and prepares the targets. The third block compares the copy with the patch that the firmware lends then, and copies again if they differ. A knob that the user turns meanwhile, another load, and another change of the instrument therefore need no queue and do not lengthen the fade. The track ignores the single changes of these blocks, because the lent patch holds them.
+- The work of a load is therefore spread over two blocks, and the third one starts the waiting notes. The sound is the same as with all of the work in the third block. A silent track, and one whose patch has changed between the two blocks, does all of it in one block.
 - A change of the kind shows in the lent patch, so the firmware does not have to announce it. The track refuses a single change that names another kind than the lent patch.
 - Up to 4 new notes wait and start together in the first frame after the fade, so they are late by at most 256 frames. Each further note is lost and counted. A waiting note that ends meanwhile starts and ends in the same tick.
 - The segments of the lanes wait too, and move ahead in each tick, so the lanes are at the right place after the fade.
@@ -1587,7 +1588,7 @@ The rejected alternative was to render both instruments, which would make the mo
 
 The track may read the lent patch in any block. Whoever changes the patch therefore waits until the tracks of a block are finished, or lends a copy. This concerns CPU0, which changes the patches, while CPU1 renders.
 
-At most one track loads its patch in a block during playback, because preparing the targets makes that tick expensive. One request per block is not enough for this: a silent track loads in the block of its request, and one that sounds loads two blocks later, so two requests can meet in one block. The caller therefore keeps to two rules:
+At most one track loads its patch in a block during playback, because the load makes that block expensive. One request per block is not enough for this: a silent track loads in the block of its request, and one that sounds loads one to two blocks later, so two requests can meet in one block. The caller therefore keeps to two rules:
 
 - It asks for at most one load in a block. A change of the kind of the instrument counts as a load.
 - It asks for no load of another track while `Track::is_load_pending` is true for one. The function says that the old instrument of the track still fades out.
@@ -1967,7 +1968,7 @@ These limits are proposals. They hold for each core on which the engine runs:
 - Large values are built in place, in the static that holds them. A function that returns a large value, or takes one by value, can put a copy into the frame of each function on the way.
 - A function that builds a large value does not call the code that renders, because its frame would stay below all of it.
 
-On CPU0 the engine shares the main stack with the main loop. Of its 16 KiB (Section 7.1 of `docs/design/architecture.md`), 1 KiB stays unused. The main loop of the release build takes 5,476 bytes at most, of which the sounds of `vave-demo` take 3,820 (calculated from the linked image, Section 5 of `docs/design/device-toolchain.md`). The engine will take their place. With its 6 KiB on top of the whole main loop, 3,740 bytes would still be left (calculated). `Save::step`, the deepest function of the project store, takes 3,848 bytes (Section 9 of `docs/design/project-format.md`), so it must not be called from the code that renders. On CPU1, a stack of 8 KiB would hold the 6 KiB, the 1 KiB that stays unused, and 1 KiB for the worker.
+On CPU0 the engine shares the main stack with the main loop. Of its 16 KiB (Section 7.1 of `docs/design/architecture.md`), 1 KiB stays unused. The main loop of the release build takes 7,004 bytes at most, of which the sounds of `vave-demo` take 3,856 (calculated from the linked image, Section 5 of `docs/design/device-toolchain.md`). The engine will take their place. With its 6 KiB on top of the whole main loop, 2,212 bytes would still be left (calculated). `Save::step`, the deepest function of the project store, takes 3,848 bytes (Section 9 of `docs/design/project-format.md`), so it must not be called from the code that renders. On CPU1, a stack of 8 KiB would hold the 6 KiB, the 1 KiB that stays unused, and 1 KiB for the worker.
 
 The limits leave room for what exists. These depths include every function below the named one (calculated from linked device images with the firmware profile):
 
@@ -2391,7 +2392,7 @@ Questions for a measurement or a later design:
 | 9 | Does the analogue output of the unit block a DC offset? No source of this project says so. | Nothing relies on it |
 | 10 | Does the DC blocker ahead of the limiter (Section 8.2.4) suit the owner? | The DC blocker at 5 Hz |
 | 18 | How far does the time of a block on the unit lie above its plan, with cache misses and flash reads? Above 9%, the pressure can stay too high (Section 10.1). | The costs of the table, and the pressure as it is |
-| 19 | Do inserts of the same kind crossfade at a `load`? Without this, an EQ that gets 18 dB at the low shelf in one tick clicks at -22.6 dB under a tone that goes on (measured in simulation). With it, the block of the load takes 71 thousand cycles more in a trial with a distortion, a filter, and a distortion, and CPU0 has 57 left for this in `song-load`, after the work of the other core (Section 5.6 of `docs/design/benchmark.md`). The old instrument has faded out before the new values arrive (Section 9), so no tone of it goes on through the jump. What the insert still holds does, and so do notes that start in the same tick. | No crossfade |
+| 19 | Do inserts of the same kind crossfade at a `load`? Without this, an EQ that gets 18 dB at the low shelf in one tick clicks at -22.6 dB under a tone that goes on (measured in simulation). With it, the block of the load takes 71 thousand cycles more in a trial with a distortion, a filter, and a distortion, and CPU0 has 102 left for this in `song-load`, after the work of the other core (Section 5.6 of `docs/design/benchmark.md`). The old instrument has faded out before the new values arrive (Section 9), so no tone of it goes on through the jump. What the insert still holds does, and so do notes that start in the same tick. | No crossfade |
 
 ## 17. Security Considerations
 

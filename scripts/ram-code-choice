@@ -1,0 +1,304 @@
+#!/usr/bin/env -S python3 -I
+import argparse
+import array
+import bisect
+import collections
+import fnmatch
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+DESCRIPTION = """Proposes the functions of the sound engine that should run from RAM, and prints
+the lines for crates/vave-firmware/ram-code.txt. The comments at its top stay as
+they are.
+
+RECORDING holds what one test build ran while it timed the songs of the engine, and
+FILE is the ELF file of the same build. It does not matter which functions that
+build had in RAM. RECORDING consists of words of 32 bits, the low byte first:
+
+  0xffffffff  a block of a song starts
+  otherwise   the address of a line of 64 bytes of code, divided by 64. Bit 31 is
+              set in an interrupt, and a word with bit 30 is left out. A line stands
+              once for each time that the processor comes to it from another one.
+
+Each round of the measurement has 37 blocks: 8 for each of the 4 songs, and 5 more,
+which are left out. A block ends when the function that called it goes on. What runs
+until the next block also goes through the cache, but its missing lines do not count.
+The first round starts with a cold cache, so it only fills it.
+
+The program simulates the cache, adds the functions that save the most in the
+slowest block of each song for each byte, simulates again, and goes on until the
+limit is reached. All songs count the same. Nothing outside the four crates of the
+engine is proposed, because the recovery functions must work without RAM."""
+
+BLOCK_STARTS = 0xFFFFFFFF
+IN_INTERRUPT = 1 << 31
+IS_CONSTANT = 1 << 30
+LINE = 64
+SONGS = ("busy", "load", "drums", "slowest")
+BLOCKS = 8
+BLOCKS_IN_ROUND = BLOCKS * len(SONGS) + 5
+STEPS = 10
+# The linker starts each function at a multiple of 2 or 4 bytes.
+PADDING = 2
+CRATES = ("8vave_dsp", "8vave_mod", "8vave_seq", "11vave_engine")
+OTHER_CRATES = re.compile(r"13vave_firmware|[0-9]vave_recovery|10vave_panel|3fm1|9wl82_pac|8wl82_hal")
+# The parts of a mangled name: the hash of a crate, a reference to an earlier part, the
+# number of an implementation, a constant, and the length of an identifier.
+PART = re.compile(
+    r"(?P<hash>Cs[0-9A-Za-z]*_)|(?P<changing>[Bs][0-9A-Za-z]*_)|(?P<constant>K[a-z]n?[0-9a-f]*_)"
+    r"|(?P<length>[1-9][0-9]*)|(?P<other>.)"
+)
+
+Function = collections.namedtuple("Function", "start size name")
+
+
+def fail(message):
+    sys.exit(f"ram-code-choice: {message}")
+
+
+def read_functions(nm, elf):
+    output = subprocess.run(
+        [nm, "--defined-only", "--format=posix", elf],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    functions = []
+    for line in output.splitlines():
+        fields = line.split()
+        if len(fields) == 4 and fields[1] in "tT" and int(fields[3], 16) > 0:
+            functions.append(Function(int(fields[2], 16), int(fields[3], 16), fields[0]))
+    return sorted(functions)
+
+
+def only(functions, pattern):
+    """Returns the one function of the measurement whose name matches `pattern`."""
+    found = [function for function in functions if re.search(pattern, function.name)]
+    if len(found) != 1:
+        fail(f"rejected, {len(found)} functions have a name with {pattern}")
+    return found[0]
+
+
+def read_blocks(path, functions):
+    """Returns the rounds, each with the blocks of its songs. A block has the lines from its
+    start to the next block, and the number of those until it ends."""
+    words = array.array("I")
+    data = Path(path).read_bytes()
+    words.frombytes(data[: len(data) // 4 * 4])
+    if sys.byteorder != "little":
+        words.byteswap()
+    caller = only(functions, "^_RNv[^ ]*9SongTimer10time_block$")
+    places = [function.start for function in functions]
+    after = {
+        line
+        for line in range(caller.start // LINE, (caller.start + caller.size - 1) // LINE + 1)
+        if not any(may_move(functions[owner].name) for owner in owners_of(line, functions, places))
+    }
+    blocks = []
+    kept = (word for word in words if word == BLOCK_STARTS or not word & IS_CONSTANT)
+    words = array.array("I", kept)
+    starts = [place for place, word in enumerate(words) if word == BLOCK_STARTS]
+    for start, end in zip(starts, starts[1:]):
+        block = words[start + 1 : end]
+        length = next((place for place, word in enumerate(block) if word in after), len(block))
+        blocks.append((block, length))
+    songs = BLOCKS * len(SONGS)
+    rounds = [
+        blocks[first : first + songs]
+        for first in range(0, len(blocks) - songs + 1, BLOCKS_IN_ROUND)
+    ]
+    if len(rounds) < 2:
+        fail(f"{path}: rejected, it holds {len(rounds)} whole rounds, and 2 are needed")
+    return rounds
+
+
+class Cache:
+    """The cache for the instructions, which drops the line that was used longest ago."""
+
+    def __init__(self, shape):
+        match = re.fullmatch(r"(\d+):(\d+):64:lru:(\d+)/(\d+)", shape)
+        if not match:
+            fail(f"rejected, {shape} describes no cache of the form KIB:WAYS:64:lru:APART/NEXT")
+        size, self.ways, self.apart, self.behind = map(int, match.groups())
+        self.sets = size * 1024 // LINE // self.ways
+
+
+def simulate(rounds, functions, chosen, cache):
+    """Returns the cost of the missing lines in the slowest block of each song, and that
+    of each function there, both as means over the rounds after the first one."""
+    starts = [function.start for function in functions]
+    in_ram = {}
+    sets = [{} for _ in range(cache.sets)]
+    costs = collections.defaultdict(collections.Counter)
+    last = 0
+    for number, blocks in enumerate(rounds):
+        for block, (words, length) in enumerate(blocks):
+            lines = costs[block] if number else collections.Counter()
+            for place, word in enumerate(words):
+                if place == length:
+                    lines = collections.Counter()
+                line = word & ~IN_INTERRUPT
+                skipped = in_ram.get(line)
+                if skipped is None:
+                    owners = owners_of(line, functions, starts)
+                    skipped = in_ram[line] = bool(owners) and all(
+                        owner in chosen for owner in owners
+                    )
+                if not skipped:
+                    places = sets[line % cache.sets]
+                    if line in places:
+                        del places[line]
+                    else:
+                        lines[line] += cache.behind if line == last + 1 else cache.apart
+                        if len(places) == cache.ways:
+                            del places[next(iter(places))]
+                    places[line] = True
+                last = line
+    measured = len(rounds) - 1
+    slowest = []
+    by_function = collections.Counter()
+    for song in range(len(SONGS)):
+        block = max(
+            range(song * BLOCKS, (song + 1) * BLOCKS),
+            key=lambda block: sum(costs[block].values()),
+        )
+        slowest.append(sum(costs[block].values()) / measured)
+        for line, cost in costs[block].items():
+            owners = [
+                owner for owner in owners_of(line, functions, starts) if owner not in chosen
+            ]
+            for owner in owners:
+                by_function[owner] += cost / measured / len(owners)
+    return slowest, by_function
+
+
+def owners_of(line, functions, starts):
+    """Returns the functions that have bytes in a line."""
+    first = max(bisect.bisect_right(starts, line * LINE) - 1, 0)
+    owners = []
+    for index in range(first, len(functions)):
+        function = functions[index]
+        if function.start >= (line + 1) * LINE:
+            break
+        if function.start + function.size > line * LINE:
+            owners.append(index)
+    return owners
+
+
+def fits(name, pattern):
+    return fnmatch.fnmatchcase(name, f"_R*{pattern}") or fnmatch.fnmatchcase(
+        name, f"_R*{pattern}.*"
+    )
+
+
+def parts_of(name):
+    """Splits a mangled name into its parts, each with its kind."""
+    place = 0
+    while place < len(name):
+        match = PART.match(name, place)
+        kind, text = match.lastgroup, match.group()
+        if kind == "length":
+            digits = len(text)
+            text = name[place : place + digits + int(text)]
+            # An identifier that starts with a digit or "_" has a "_" behind its length.
+            if text[digits : digits + 1] == "_":
+                text = name[place : place + len(text) + 1]
+        yield kind, text
+        place += len(text)
+
+
+def pattern_of(name, functions):
+    """Returns the pattern for a function that fits the fewest others. Of two that fit as
+    many, it is the one that depends less on the compiler."""
+    parts = list(parts_of(name.split(".")[0]))
+    parts = parts[next(i for i, part in enumerate(parts) if part[0] == "length") :]
+    patterns = [
+        re.sub(r"\*+", "*", "".join(text if kind in kept else "*" for kind, text in parts))
+        for kept in (
+            ("length",),
+            ("length", "constant", "other"),
+            ("length", "constant", "other", "changing"),
+        )
+    ]
+    return min(
+        patterns,
+        key=lambda pattern: sum(fits(function.name, pattern) for function in functions),
+    )
+
+
+def may_move(name):
+    """Whether a function belongs to a crate of the engine and to no crate that the recovery
+    functions need."""
+    if not name.startswith("_R") or OTHER_CRATES.search(name):
+        return False
+    first = next((text for kind, text in parts_of(name) if kind == "length"), "")
+    return first in CRATES
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog="ram-code-choice",
+        description=DESCRIPTION,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("nm", metavar="NM", help="the program llvm-nm of the toolchain")
+    parser.add_argument("elf", metavar="FILE")
+    parser.add_argument("recording", metavar="RECORDING", nargs="?")
+    parser.add_argument("limit", metavar="BYTES", type=int, nargs="?")
+    parser.add_argument(
+        "--cache", default="32:8:64:lru:746/484", help="the cache, as KIB:WAYS:64:lru:APART/NEXT"
+    )
+    parser.add_argument(
+        "--start",
+        action="store_true",
+        help="print the address at which a block starts, which a recording needs, and stop",
+    )
+    arguments = parser.parse_args()
+    functions = read_functions(arguments.nm, arguments.elf)
+    start = only(functions, "10SongPlayer6render[^_].*9SongTimer10time_block").start
+    if arguments.start:
+        print(f"{start:x}")
+        return
+    if arguments.limit is None:
+        parser.error("RECORDING and BYTES are missing")
+    rounds = read_blocks(arguments.recording, functions)
+    cache = Cache(arguments.cache)
+    names = [function.name for function in functions]
+    chosen = {}
+    used = 0
+    for step in range(1, STEPS + 2):
+        slowest, costs = simulate(rounds, functions, chosen, cache)
+        figures = ", ".join(
+            f"{song} {cost / 1000:.0f}" for song, cost in zip(SONGS, slowest)
+        )
+        print(
+            f"{used} bytes in RAM: missing lines take {figures} thousand cycles",
+            file=sys.stderr,
+            flush=True,
+        )
+        if step > STEPS:
+            break
+        room = arguments.limit * step // STEPS
+        for index, _ in sorted(
+            costs.items(), key=lambda item: -item[1] / (functions[item[0]].size + LINE / 2)
+        ):
+            if index in chosen or not may_move(names[index]):
+                continue
+            pattern = pattern_of(names[index], functions)
+            group = [
+                other
+                for other, name in enumerate(names)
+                if other not in chosen and fits(name, pattern)
+            ]
+            size = sum(functions[other].size + PADDING for other in group)
+            if used + size > room or not all(may_move(names[other]) for other in group):
+                continue
+            used += size
+            chosen.update(dict.fromkeys(group, pattern))
+    print("\n".join(sorted(set(chosen.values()))))
+
+
+if __name__ == "__main__":
+    main()

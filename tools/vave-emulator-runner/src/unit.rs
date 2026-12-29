@@ -27,6 +27,9 @@ const SLOW_MHZ: u32 = 24;
 /// The time in milliseconds after which the main loop runs, because the display has been
 /// set up and the breaks of the sampler have been computed.
 const MAIN_LOOP_START: u64 = 1_500;
+/// While both processors compute songs, a pass of the main loop takes two blocks, so an answer
+/// about a step may take this many milliseconds.
+const STEP_ANSWER_LIMIT: u32 = 60;
 const INSTRUCTIONS_PER_STEP: u32 = 2_400;
 
 const RECORD_MARKER: u32 = u32::from_le_bytes(*b"VBBR");
@@ -36,9 +39,15 @@ const RECORD_VERSION: u32 = 1;
 const CLOCK_RECORD_ADDRESS: u32 = 0x01c7_f080;
 const CLOCK_RECORD_MARKER: u32 = u32::from_le_bytes(*b"VBCK");
 const CLOCK_RECORD_VERSION: u32 = 1;
+/// The record of what the core finds of the second processor at each start.
+const SECOND_CORE_ADDRESS: u32 = 0x01c7_f0e0;
+const SECOND_CORE_MARKER: u32 = u32::from_le_bytes(*b"VBSC");
+/// The register while the processor is held.
+const SECOND_CORE_HELD: u32 = 0x0100_0002;
 const RETAINED_WORDS: core::ops::Range<u32> = 0x01c7_c000 / 4..0x01c7_fd00 / 4;
 
 pub(crate) const TIMER4_CONTROL: u32 = 0x1_0800;
+pub(crate) const TIMER4_COUNT: u32 = 0x1_0804;
 /// The core waits for 100 ms before it tries the second reset.
 const SECOND_RESET: RangeInclusive<u64> = 99..=102;
 
@@ -66,7 +75,7 @@ pub(crate) fn record_words(count: u32, reason: u32) -> Words {
     [RECORD_MARKER, RECORD_VERSION, count, reason, check]
 }
 
-/// The word that covers the others in both records.
+/// The word that covers the others in every record.
 fn check_word(words: &[u32]) -> u32 {
     words.iter().fold(0x5aa5_c33c, |check, word| {
         let product = (check ^ word).wrapping_mul(0x9e37_79b1);
@@ -124,6 +133,18 @@ impl Load {
     }
 }
 
+/// What the image tells about the last step with the second processor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StepReport {
+    pub(crate) has_report: bool,
+    pub(crate) has_mailbox: bool,
+    pub(crate) has_failed_hold: bool,
+    /// The place of the step in the order of the test, counted from 0.
+    pub(crate) step: u8,
+    pub(crate) outcome: u8,
+    pub(crate) values: [u32; 8],
+}
+
 /// An answer of either kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Reply {
@@ -151,7 +172,15 @@ pub(crate) struct Unit {
     clock_writes: Vec<usize>,
     /// The time of the last check that the audio output is silent, if it has to be.
     silent_at: Option<u64>,
+    /// What the next record of a request for download mode says about the hold of the second
+    /// processor.
+    hold_flags: u32,
 }
+
+/// The bits of the reason in a boot record that say that the hold before download mode has
+/// failed, and that it found a processor that ran.
+const HOLD_FAILED: u32 = 1 << 16;
+const FOUND_RUNNING: u32 = 1 << 17;
 
 impl Unit {
     /// Switches a unit on at the clock of the scenarios, and gives the image the
@@ -174,6 +203,7 @@ impl Unit {
             mhz: mhz.into(),
             clock_writes: Vec::new(),
             silent_at: None,
+            hold_flags: 0,
         };
         unit.bus().disable_matrix();
         unit.bus().set_expiry_keeps_running();
@@ -184,7 +214,7 @@ impl Unit {
         self.board.bus()
     }
 
-    const fn soc(&mut self) -> &mut Soc {
+    pub(crate) const fn soc(&mut self) -> &mut Soc {
         &mut self.bus().soc
     }
 
@@ -246,6 +276,17 @@ impl Unit {
         Ok(self.soc().periph.led_take()[usize::from(id)] > 0.0)
     }
 
+    /// Expects no light in the next 100 ms.
+    pub(crate) fn expect_dark_panel(&mut self) -> Result<(), String> {
+        self.soc().periph.led_take();
+        self.expect_no_reset(100)?;
+        let lights = self.soc().periph.led_take();
+        if lights.iter().any(|light| *light > 0.0) {
+            return Err(format!("the panel is not dark: {lights:?}"));
+        }
+        Ok(())
+    }
+
     fn schedule_rec(&mut self, ms: u64, down: bool) {
         let action = Action::Key { id: REC_KEY, down };
         let cycle = ms * self.mhz * 1000;
@@ -271,6 +312,7 @@ impl Unit {
     /// Starts the second processor, which then runs beside the image.
     pub(crate) fn start_cpu1(&mut self, program: Program) {
         self.board.start_cpu1(program);
+        self.hold_flags = FOUND_RUNNING;
     }
 
     /// Checks that the second processor has written over the boot record.
@@ -281,6 +323,17 @@ impl Unit {
                 "the second processor did not write over the boot record {words:08x?}"
             )),
         }
+    }
+
+    /// Expects that the hold before download mode finds a processor that runs.
+    pub(crate) const fn expect_running_cpu1(&mut self) {
+        self.hold_flags = FOUND_RUNNING;
+    }
+
+    /// Expects that the core holds the second processor at its start, so that the hold before
+    /// download mode finds nothing to do.
+    pub(crate) const fn expect_hold_at_start(&mut self) {
+        self.hold_flags = 0;
     }
 
     pub(crate) fn raise_exception(&mut self) {
@@ -328,7 +381,7 @@ impl Unit {
         }
     }
 
-    fn ms(&self) -> u64 {
+    pub(crate) fn ms(&self) -> u64 {
         self.board.soc().periph.cycles / (self.mhz * 1000)
     }
 
@@ -388,7 +441,8 @@ impl Unit {
             Stop::ResetDue => {
                 let writes = self.bus().clock.writes();
                 self.clock_writes.push(writes);
-                self.board.reset();
+                self.board.reset()?;
+                self.hold_flags = 0;
                 let cause = self.soc().p33.reg(P33::RST_SRC, false);
                 Some(Event::Reset { cause })
             }
@@ -404,6 +458,13 @@ impl Unit {
             }
         }
         Ok(None)
+    }
+
+    /// Runs for `ms`, also over the resets of the chip.
+    pub(crate) fn run_through_resets(&mut self, ms: u64) -> Result<(), String> {
+        let end = self.ms() + ms;
+        while self.run_until(end)?.is_some() {}
+        Ok(())
     }
 
     /// Runs for `ms` and fails if the unit resets.
@@ -493,11 +554,11 @@ impl Unit {
             return Err("interrupts are not masked at the request for download mode".to_owned());
         }
         if let Some(reason) = reason
-            && state.record != record_words(0, reason)
+            && state.record != record_words(0, reason | self.hold_flags)
         {
             return Err(format!(
-                "the boot record is {:08x?} in download mode, expected count 0 and reason {reason}",
-                state.record
+                "the boot record is {:08x?} in download mode, expected count 0 and reason {reason} with the flags {:#x}",
+                state.record, self.hold_flags
             ));
         }
         Ok(())
@@ -524,6 +585,7 @@ impl Unit {
         ms: RangeInclusive<u64>,
         reason: Option<u32>,
     ) -> Result<(), String> {
+        self.hold_flags = FOUND_RUNNING | HOLD_FAILED;
         self.expect_request(ms, reason, &["the second processor"])?;
         self.expect_reset(SOFTWARE_RESET, SECOND_RESET)
     }
@@ -686,6 +748,85 @@ impl Unit {
                 found.values()
             ))
         }
+    }
+
+    /// Checks what the core has found of the second processor at the last start, when this
+    /// was held and no program had used its counter.
+    pub(crate) fn expect_second_core_record(&mut self) -> Result<(), String> {
+        let words = [0, 4, 8, 12, 16, 20, 24, 28]
+            .map(|offset| self.soc().read32(SECOND_CORE_ADDRESS + offset));
+        let [marker, first, second, .., check] = words;
+        if [marker, first, second] == [SECOND_CORE_MARKER, SECOND_CORE_HELD, SECOND_CORE_HELD]
+            && check == check_word(&words[..7])
+        {
+            Ok(())
+        } else {
+            Err(format!(
+                "{words:08x?} is no record of a second processor that is held"
+            ))
+        }
+    }
+
+    /// Returns what the image tells about the last step with the second processor.
+    pub(crate) fn step_report(&mut self) -> Result<StepReport, String> {
+        let mut words = Vec::new();
+        let mut head = [0; 2];
+        for (request, answer) in [(5, 6), (7, 8)] {
+            self.expect_silent_host_side()?;
+            self.send_command(request);
+            let mut messages = Vec::new();
+            for _ in 0..STEP_ANSWER_LIMIT {
+                self.expect_no_reset(1)?;
+                messages.extend(self.take_messages());
+            }
+            let [message] = messages.as_slice() else {
+                return Err(format!("expected one answer, found {messages:02x?}"));
+            };
+            let [
+                0xf0,
+                0x7d,
+                0x56,
+                0x42,
+                kind,
+                1,
+                state,
+                outcome,
+                body @ ..,
+                0xf7,
+            ] = message.as_slice()
+            else {
+                return Err(format!("{message:02x?} is no answer about a step"));
+            };
+            if *kind != answer || body.len() != 35 {
+                return Err(format!("{message:02x?} is no half {answer} of an answer"));
+            }
+            head = [*state, *outcome];
+            words.extend(body.chunks(5).map(|bytes| {
+                let fold = |word: u32, byte: &u8| word << 7 | u32::from(*byte);
+                bytes.iter().fold(0, fold)
+            }));
+        }
+        let [state, outcome] = head;
+        let values = words[6..].first_chunk();
+        Ok(StepReport {
+            has_report: state & 1 << 1 != 0,
+            has_mailbox: state & 1 << 2 != 0,
+            has_failed_hold: state & 1 << 3 != 0,
+            step: state >> 4,
+            outcome,
+            values: *values.ok_or("the answer has another length")?,
+        })
+    }
+
+    /// Changes a word of the RAM that keeps its contents over a reset.
+    pub(crate) fn change_word(&mut self, address: u32) {
+        let word = self.soc().read32(address);
+        self.soc().write32(address, !word);
+    }
+
+    /// Returns the counter that a program on the second processor raises.
+    pub(crate) fn second_core_counter(&mut self) -> u32 {
+        self.soc().read32(0x01c7_f700)
     }
 
     /// Stops or resumes the host's reads of its MIDI input.

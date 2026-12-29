@@ -214,7 +214,7 @@ case_flash_writes_a_test_build_unattended() {
     contains output "the 5 V of the USB ports is off"
     contains output "keep-alive messages are sent in the tmux session"
     in_order "check-crates record of vave-firmware,record of vave-firmware-test," \
-        "check-build-record record of vave-firmware-test raw vave-firmware-test" "check-package package of vave-firmware-test linked vave-firmware-test" "check-flash-code linked vave-firmware-test" "check-clock-code" "check silence application of vave-firmware-test" \
+        "check-build-record record of vave-firmware-test raw vave-firmware-test" "check-package package of vave-firmware-test linked vave-firmware-test" "check-flash-code linked vave-firmware-test" "check-clock-code" "check-ram-code linked vave-firmware-test" "check silence application of vave-firmware-test" \
         "check sound raw vave-firmware," "check recovery-block raw vave-firmware,application of vave-firmware-test,core," \
         "check recovery raw vave-firmware,application of vave-firmware-test," "vave-unit status" "tmux new-session" \
         "uhubctl off" "sleep 15" "vave-unit status" "tmux kill-session -t =vave-keep-alive" "vave-unit download-mode" "m-flasher firmware" \
@@ -1655,6 +1655,8 @@ leave_another_build() {
 
 case_build_that_was_interrupted_is_not_used() {
     leave_another_build
+    mkdir -p repository/target/flash/run/source/target/device
+    printf 'another build\n' >repository/target/flash/run/source/target/device/vave-firmware-test.elf
     unattended 0 flash-gate flash vave-firmware-test
     builds_only_from_the_commit 2
     in_order "check-build-record record of vave-firmware-test raw vave-firmware-test" "check-flash-code linked vave-firmware-test"
@@ -1693,6 +1695,23 @@ case_check_crates() { check_refuses check-crates broken "a crate is not the pinn
 case_check_build_record() { check_refuses check-build-record broken "the recovery hashes do not cover the build"; }
 case_check_unreadable_features() { check_refuses features nothing "the features of the build cannot be read"; }
 case_check_clock_code() { check_refuses check-clock-code broken "the clock check failed"; }
+case_check_ram_code() { check_refuses check-ram-code broken "the check of the code in RAM failed"; }
+
+# No hash covers the list of the functions for RAM, so no command that checks a build may
+# leave this check out, also not for the release build, which has no code in RAM.
+case_check_ram_code_in_every_mode() {
+    local command
+    fake check-ram-code broken
+    for command in "check vave-firmware" "check vave-firmware-test" "flash vave-firmware" "flash vave-firmware-test" bootstrap; do
+        # shellcheck disable=SC2086
+        unattended 1 flash-gate ${command}
+        contains output "refused: the check of the code in RAM failed"
+        nothing_written
+    done
+    same "$(count check-ram-code)" 5
+    same "$(count 'ssh ')" 0
+}
+
 case_check_silence() { check_refuses check-silence "frame 7 is not silent" "the analogue output is not silent"; }
 case_check_silence_otherwise() { check_refuses check-silence "the image reset the chip" "the emulator check silence failed"; }
 case_check_sound() { check_refuses check-sound "the wrong level" "the emulator check sound failed"; }
@@ -2051,6 +2070,126 @@ case_restart_goes_on_without_the_connection() {
     same "$(<fake/unit)" running
 }
 
+case_flash_after_the_message_needs_a_held_processor() {
+    local reason
+    for reason in 2 lost; do
+        fake boot-reason "${reason}"
+        printf 'running\n' >fake/unit
+        refuses "the boot record does not show that the second processor is held, so nothing is written. Switch the unit off for at least 10 s, hold REC"
+        lacks output "just unit-restart"
+    done
+    rm fake/set/boot-reason
+    fake hold-failed yes
+    printf 'running\n' >fake/unit
+    refuses "the boot record does not show that the second processor is held"
+    rm fake/set/hold-failed
+    fake run-ram fails
+    printf 'running\n' >fake/unit
+    refuses "the boot record does not show that the second processor is held"
+}
+
+case_flash_in_download_mode_needs_a_record_without_a_failed_hold() {
+    mkdir state/vave-breaker
+    printf 'time = %s\nbattery = 700\n' "$(date +%s)" >state/vave-breaker/status
+    printf 'download\n' >fake/unit
+    fake hold-failed yes
+    refuses "the boot record does not show that the second processor is held"
+}
+
+take_step() {
+    [[ -e "${FAKE_DIRECTORY}/bootstrap" ]] || prove_is_ready
+    case "$2" in
+        3) printf 'step.txt\n' >"${FAKE_DIRECTORY}/step-1" ;;
+        4) printf 'step.txt\n' >"${FAKE_DIRECTORY}/step-3" ;;
+        5) printf 'step.txt\n' >"${FAKE_DIRECTORY}/step-4" ;;
+    esac
+    attended "$1" "$2" -- flash-gate step "$2"
+}
+
+case_step_needs_the_owner_at_a_terminal() {
+    unattended 1 flash-gate step 3
+    contains output "refused: there is no terminal at which the owner can answer"
+    attended 1 4 -- flash-gate step 3
+    contains output "refused: the number is not that of the step"
+    same "$(count 'ssh ')" 0
+    unattended 2 flash-gate step 2
+    unattended 2 flash-gate step 6
+}
+
+case_step_that_passes() {
+    take_step 0 3
+    contains output "sent = second-core-3"
+    contains output "step 3 has passed"
+    same "$(count 'm-flasher run-ram')" 0
+    same "$(count 'uhubctl off')" 0
+}
+
+case_step_that_stops() {
+    fake step-exit 16
+    take_step 1 4
+    contains output "stopped and undecided"
+    contains output "failed: step 4 ended with status 16, so the test stops"
+    same "$(count 'm-flasher run-ram')" 0
+}
+
+# The owner may do something else for more than 300 s between two steps.
+case_step_that_finds_download_mode_stops_nothing() {
+    prove_is_ready
+    printf 'step.txt\n' >"${FAKE_DIRECTORY}/step-3"
+    fake step-exit 10
+    attended 1 4 -- flash-gate step 4
+    contains output "refused: the unit is in download mode, so step 4 was not sent. To start the unit: just unit-restart"
+    same "$(find "${FAKE_DIRECTORY}" -name stopped -o -name step-4)" ""
+    fake step-exit 0
+    attended 0 4 -- flash-gate step 4
+    contains output "step 4 has passed"
+}
+
+case_step_9_runs_without_the_5_v() {
+    prove_is_ready
+    printf 'on\n' >fake/power
+    attended 0 9 -- flash-gate step 9
+    in_order "uhubctl off" "vave-unit step 9"
+}
+
+case_step_5_checks_the_hold_and_restarts() {
+    take_step 0 5
+    in_order "uhubctl off" "vave-unit step 5" "0x01C7F000:332" "0x01C7F700:12" "sleep 2" "0x01C7F700:12" "m-flasher restart" "vave-unit wait"
+    contains output "the second processor stands still in download mode"
+    contains output "step 5 has passed"
+}
+
+step_5_stops() {
+    rm -f "${FAKE_DIRECTORY}/stopped"
+    printf 'running\n' >fake/unit
+    take_step 1 5
+    contains output "failed: $1"
+    contains output "The step is stopped and undecided. Send nothing more to the unit. Switch the unit off for at least 10 s, hold REC"
+    same "$(count 'm-flasher restart')" 0
+}
+
+case_step_5_stops_without_a_proof_of_the_hold() {
+    fake counter moves
+    step_5_stops "the second processor still runs"
+    fake counter unreadable
+    step_5_stops "the counter of the second processor could not be read"
+    rm fake/set/counter
+    fake mailbox 0000
+    step_5_stops "the mailbox holds no counter"
+    fake found-running no
+    step_5_stops "the second processor was held before the message came"
+    fake found-running yes
+    fake hold-failed yes
+    step_5_stops "the boot record names a failed hold"
+    fake hold-failed no
+    fake step-mark 5
+    step_5_stops "the boot record names a failed hold, or a step is still to come"
+    fake boot-reason 3
+    step_5_stops "the boot record gives another reason"
+    fake run-ram fails
+    step_5_stops "the boot record could not be read"
+}
+
 case_restart_goes_on_when_the_records_take_too_long() {
     build_unit_tool
     build_ram_reader
@@ -2393,7 +2532,19 @@ case_timing_needs_a_unit() {
 case_timing_needs_a_whole_write() {
     write_fails failed "failed: the write is not verified"
     timing_fails "refused: a write is incomplete, so nothing may restart the unit"
-    same "$(count 'm-flasher run-ram')" 0
+    # The write has read the records.
+    same "$(count 'm-flasher run-ram')" 1
+}
+
+case_timing_with_a_restart_that_changes_nothing() {
+    timing_is_ready
+    printf 'download\n' >fake/unit
+    fake restart-effect none
+    timing_fails "failed: the unit does not answer after a restart from download mode"
+    contains output "the unit is in download mode. To start the firmware that it holds: just unit-restart"
+    lacks output "nothing was sent"
+    same "$(count 'ram-reader.bin --addr')" 1
+    same "$(count 'ram-timing.bin')" 0
 }
 
 case_timing_leaves_a_bootstrap_session_alone() {
@@ -2915,8 +3066,8 @@ case_forget_keeps_the_failure_of_another_build() {
 
 case_forget_needs_the_code_and_a_yes() {
     has_failed
-    forget_refuses "this is not the code of a stored failure" 00000000 yes
-    forget_refuses "this is not the code of a stored failure" yes yes
+    forget_refuses "this is not the code of a stored failure or stop" 00000000 yes
+    forget_refuses "this is not the code of a stored failure or stop" yes yes
     forget_refuses "the owner did not confirm" "${code}" no
     attended 2 -- flash-forget-failure now
     attended 0 -- flash-forget-failure --help
@@ -2945,7 +3096,7 @@ case_forget_changes_nothing_during_a_check() {
     exec 9>>"${FAKE_DIRECTORY}/lock"
     flock 9
     forget_refuses "another session uses the unit" "${code}" yes
-    contains output "refused: the recovery computer did not clear the failure"
+    contains output "refused: the recovery computer did not remove the entry"
     exec 9>&-
 }
 
@@ -2953,7 +3104,7 @@ case_forget_without_an_answer() {
     has_failed
     fake ssh-forget dropped
     attended 1 "${code}" yes -- flash-forget-failure
-    contains output "failed: the connection failed or ended, so nobody knows whether the failure is cleared"
+    contains output "failed: the connection failed or ended, so nobody knows whether the entry is still there"
     lacks output "refused: "
 }
 
@@ -3021,6 +3172,642 @@ case_attest_needs_the_owner() {
     TMUX=/tmp/tmux,1,0 attended 1 yes no yes yes -- flash-attest
     contains output "refused: the owner cannot answer inside tmux, screen, or herdr, so use a plain terminal window"
     cmp kept attestation
+}
+
+# Sets approved to the SHA-256 that the check names for the package of this commit.
+approve() {
+    unattended 0 flash-gate check vave-firmware-test
+    approved="$(sed -n 's/^ *package SHA-256 *\([0-9a-f]\{64\}\)$/\1/p' output)"
+    [[ -n "${approved}" ]] || fail "the check names no SHA-256"
+}
+
+unattended_refuses() {
+    approve
+    : >fake/commands
+    unattended 1 flash-gate bootstrap-unattended "${approved}"
+    contains output "refused: $1"
+    nothing_written
+}
+
+# The build of an unattended session on the unit, with every proof but that of REC.
+unattended_is_ready() {
+    prove_is_ready
+    rm "${FAKE_DIRECTORY}/proof-rec"
+    printf 'unattended = by the permission of the owner of 2026-12-28\n' >>"${FAKE_DIRECTORY}/bootstrap"
+    stop="${FAKE_DIRECTORY}/stopped"
+}
+
+# The session has stopped with the message $1, and no command reaches the unit any more.
+has_stopped() {
+    local command
+    contains output "$1"
+    contains output "The session stops here. Send nothing more to the unit, repeat nothing"
+    [[ -e "${stop}" ]] || fail "no stop is stored"
+    contains "${marker}" "attempts = stopped"
+    build_unit_tool
+    build_ram_reader
+    approve
+    : >fake/commands
+    for command in "bootstrap-unattended ${approved}" "flash vave-firmware-test" "prove watchdog" "prove rec" \
+        "step-unattended 1" restart "unit status" "unit wait" "unit test play-demo" "unit download-mode" "unit keep-alive"; do
+        # The words are the arguments.
+        # shellcheck disable=SC2086
+        unattended 1 flash-gate ${command}
+        contains output "refused: the session has stopped, or a command of it still runs"
+    done
+    attended 1 @digits yes yes yes -- flash-gate bootstrap
+    contains output "refused: the session has stopped"
+    attended 1 3 -- flash-gate step 3
+    contains output "refused: the session has stopped"
+    ! grep --quiet '^vave-unit\|^m-flasher' fake/commands || fail "a command reached the unit"
+}
+
+lift_the_stop() {
+    attended 0 "$(hash_of "${stop}" | cut -c 1-8)" yes -- flash-forget-failure
+    contains output "I am at the unit, and I know in what state it is."
+    contains output "lifted the stop "
+    contains output "The proofs of the session stay."
+    [[ ! -e "${stop}" ]] || fail "the stop is still there"
+    [[ ! -e "${marker}" ]] || lacks "${marker}" "session = stopped"
+}
+
+case_unattended_session_from_the_flash_to_the_attestation() {
+    local reason number
+    prove
+    printf 'running\n' >fake/unit
+    stop="${FAKE_DIRECTORY}/stopped"
+    approve
+    unattended 0 flash-gate bootstrap-unattended "${approved}"
+    contains output "This session runs unattended, by the permission of the owner of 2026-12-28."
+    contains output "no keep-alive messages are sent"
+    contains "${FAKE_DIRECTORY}/bootstrap" "unattended = by the permission of the owner of 2026-12-28"
+    contains "$(compgen -G "${FAKE_DIRECTORY}/runs/*/write/expected")" "owner = no"
+    same "$(count --yes)" 1
+    same "$(find "${FAKE_DIRECTORY}" -name 'proof-*' -o -name stopped)" ""
+    unattended 1 flash-gate step-unattended 1
+    contains output "refused: watchdog is not proven in this session"
+    unattended 0 flash-gate prove watchdog
+    for reason in failed-starts:2 usb-recovery:1 keep-alive:3; do
+        rm fake/restarted
+        fake boot-reason "${reason#*:}"
+        unattended 0 flash-gate prove "${reason%:*}"
+    done
+    rm fake/set/boot-reason
+    build_unit_tool
+    unattended 0 flash-gate unit test time-instructions
+    for number in 1 3 4 5 8 7; do
+        rm -f fake/restarted
+        unattended 0 flash-gate step-unattended "${number}"
+        contains output "step ${number} has passed"
+        [[ ! -e "${stop}" ]] || fail "a stop is stored"
+    done
+    attest_refuses "rec is not proven since the last bootstrap session" "${attest_answers[@]}" yes
+    rm -f fake/restarted
+    printf 'running\n' >fake/unit
+    fake boot-reason 1
+    unattended 0 flash-gate prove rec
+    printf 'download\n' >fake/unit
+    attended 0 "${attest_answers[@]}" yes yes yes -- flash-attest
+    # The permission was for one session, also after a success.
+    rm fake/set/boot-reason
+    printf 'running\n' >fake/unit
+    unattended 1 flash-gate bootstrap-unattended "${approved}"
+    contains output "refused: the owner permitted one unattended session on 2026-12-28, and it has begun already"
+    same "$(count --yes)" 1
+    rm -f fake/restarted
+    attended 0 @digits yes yes -- flash-gate bootstrap
+    lacks "${FAKE_DIRECTORY}/bootstrap" "unattended = "
+    same "$(find "${FAKE_DIRECTORY}" -name 'step-?')" ""
+}
+
+case_unattended_refuses_another_package() {
+    unattended 1 flash-gate bootstrap-unattended "$(hash_of unit/first.bin)"
+    contains output "refused: the package of this commit has another SHA-256 than the argument: "
+    nothing_written
+    same "$(count 'ssh ')" 0
+    unattended 2 flash-gate bootstrap-unattended
+    unattended 2 flash-gate bootstrap-unattended "$(hash_of unit/first.bin | cut -c 1-8)"
+    nothing_written
+}
+
+case_unattended_refuses_without_a_recent_battery_count() {
+    stop_clock
+    fake battery unknown
+    unattended_refuses "no battery count from the last 10 minutes"
+    fake battery 700
+    fake status-age 601
+    unattended_refuses "no battery count from the last 10 minutes. The last count was 700, 601 s ago"
+    fake status-exit 8
+    unattended_refuses "no battery count from the last 10 minutes"
+    # No answer replaces the count either.
+    attended 1 yes yes yes -- flash-gate bootstrap-unattended "${approved}"
+    contains output "refused: no battery count from the last 10 minutes"
+    same "$(find "${FAKE_DIRECTORY}" -name 'unattended-*' -o -name stopped)" ""
+}
+
+case_unattended_refuses_a_low_battery_count() {
+    fake battery 564
+    unattended_refuses "the battery count is below 565"
+}
+
+case_unattended_refuses_an_audible_build() {
+    unattended 2 flash-gate bootstrap-unattended vave-firmware
+    unattended 2 flash-gate bootstrap-unattended vave-firmware "$(hash_of unit/first.bin)"
+    approve
+    fake check-silence "frame 7 is not silent"
+    unattended 1 flash-gate bootstrap-unattended "${approved}"
+    contains output "refused: the analogue output is not silent"
+    nothing_written
+    write_run "${FAKE_DIRECTORY}/runs/one"
+    sed -i 's/^mode = .*/mode = unattended/; s/^kind = .*/kind = audible/' "${FAKE_DIRECTORY}/runs/one/write/expected"
+    in_tmux "${FAKE_DIRECTORY}/runs/one/write"
+    contains result "refused: an unattended session writes only the silent test build"
+    nothing_written
+}
+
+case_unattended_flash_needs_readable_records() {
+    approve
+    mkdir state/vave-breaker
+    printf 'time = %s\nbattery = 700\n' "$(date +%s)" >state/vave-breaker/status
+    printf 'download\n' >fake/unit
+    fake run-ram fails
+    unattended 1 flash-gate bootstrap-unattended "${approved}"
+    contains output "refused: the unit has no boot record that can be read, so nobody knows whether the second processor is held"
+    nothing_written
+    fake run-ram good
+    fake boot-reason lost
+    unattended 1 flash-gate bootstrap-unattended "${approved}"
+    contains output "refused: the unit has no boot record that can be read, so nobody knows whether the second processor is held"
+    nothing_written
+    rm fake/set/boot-reason
+    unattended 0 flash-gate bootstrap-unattended "${approved}"
+}
+
+case_unattended_write_that_fails_is_not_repeated() {
+    stop="${FAKE_DIRECTORY}/stopped"
+    approve
+    fake write failed
+    unattended 1 flash-gate bootstrap-unattended "${approved}"
+    contains output "failed: the write is not verified"
+    contains output "The session stops here."
+    contains output "Only the owner goes on, first with just flash-forget-failure, and then with just flash-repeat."
+    lacks output "may be written once more"
+    contains "${stop}" "reason = the write is not verified"
+    lacks "${marker}" "session = stopped"
+    unattended 1 flash-gate bootstrap-unattended "${approved}"
+    contains output "refused: an earlier write is incomplete"
+    unattended 1 flash-gate repeat
+    contains output "refused: the session has stopped"
+    same "$(count --yes)" 1
+    lift_the_stop
+    unattended 1 flash-gate repeat
+    contains output "refused: a bootstrap session needs the owner at a terminal"
+    fake write good
+    attended 0 @digits yes yes -- flash-gate repeat
+    lacks "${FAKE_DIRECTORY}/bootstrap" "unattended = "
+}
+
+case_unattended_write_that_ends_early() {
+    stop="${FAKE_DIRECTORY}/stopped"
+    approve
+    fake write terminated
+    unattended 1 flash-gate bootstrap-unattended "${approved}"
+    contains output "failed: flash-unit ended early"
+    contains output "The session stops here."
+    contains output "Only the owner goes on, first with just flash-forget-failure"
+    contains "${stop}" "reason = the write ended early"
+    lacks "${marker}" "session = stopped"
+}
+
+# The script can be killed there, and only the marker holds back an older version.
+case_unattended_write_shows_the_stop_to_older_versions_until_the_restart() {
+    approve
+    unattended 0 flash-gate bootstrap-unattended "${approved}"
+    contains fake/marker-at-restart "session = stopped"
+    [[ ! -e "${marker}" ]] || fail "the marker is still there"
+}
+
+case_unattended_write_whose_unit_does_not_return() {
+    stop="${FAKE_DIRECTORY}/stopped"
+    approve
+    fake after-restart gone
+    unattended 1 flash-gate bootstrap-unattended "${approved}"
+    has_stopped "failed: the write is verified, but the unit has not returned"
+}
+
+case_unattended_proof_that_fails() {
+    unattended_is_ready
+    fake prove-exit 11
+    unattended 1 flash-gate prove usb-recovery
+    contains "$(failures)" "name = usb-recovery"
+    has_stopped "failed: usb-recovery is not proven: it did not leave"
+    lift_the_stop
+    unattended 1 flash-gate prove usb-recovery
+    contains output "refused: usb-recovery has failed on the unit with this recovery core"
+    unattended 1 flash-gate step-unattended 1
+    contains output "refused: usb-recovery has failed on the unit with this recovery core"
+}
+
+case_unattended_proof_that_could_not_be_made() {
+    unattended_is_ready
+    fake prove-exit 5
+    unattended 1 flash-gate prove watchdog
+    has_stopped "failed: the check of watchdog could not be made, and nothing was triggered"
+    lacks "${stop}" "can be repeated"
+    [[ -z "$(find "${FAKE_DIRECTORY}" -name 'failed-*')" ]] || fail "a failure is stored"
+}
+
+case_unattended_proof_that_is_killed() {
+    unattended_is_ready
+    fake prove-kills yes
+    repository/scripts/flash-gate prove watchdog </dev/null >output 2>&1 && fail "it ended well"
+    contains "${stop}" "reason = the command ended early"
+    build_unit_tool
+    unattended 1 flash-gate unit status
+    contains output "refused: the session has stopped"
+}
+
+case_unattended_proof_whose_unit_does_not_return() {
+    unattended_is_ready
+    fake after-restart gone
+    fake boot-reason 3
+    unattended 1 flash-gate prove keep-alive
+    has_stopped "failed: keep-alive is proven, but the unit has not returned"
+}
+
+case_unattended_rec_can_be_repeated() {
+    unattended_is_ready
+    fake prove-exit 13
+    unattended 1 flash-gate prove rec
+    contains output "the unit started normally, so REC was not held, attempt 1 of 3"
+    [[ ! -e "${stop}" ]] || fail "a stop is stored"
+}
+
+case_unattended_step_that_stops() {
+    unattended_is_ready
+    fake step-exit 16
+    unattended 1 flash-gate step-unattended 1
+    has_stopped "failed: step 1 ended with status 16, so the test stops"
+    lift_the_stop
+    unattended 1 flash-gate step-unattended 3
+    contains output "refused: step 1 has not passed in this session, and it comes before step 3"
+}
+
+case_unattended_step_goes_on_without_the_connection() {
+    unattended_is_ready
+    fake ssh-prove "loses the output"
+    unattended 1 flash-gate step-unattended 1
+    contains output "failed: the connection ended, but the step goes on alone on the recovery computer. Do not repeat it. First read step.txt in the newest directory of runs there whose name begins with step-"
+    lacks output "few minutes"
+    [[ -s "${FAKE_DIRECTORY}/step-1" ]] || fail "the step has not passed"
+}
+
+case_unattended_step_whose_times_are_incomplete() {
+    local number
+    unattended_is_ready
+    for number in 1 3 4 5; do
+        printf 'of-an-earlier-run\n' >"${FAKE_DIRECTORY}/step-${number}"
+    done
+    fake step-exit 17
+    unattended 1 flash-gate step-unattended 8
+    contains output "refused: step 8 has passed, but its times are incomplete, so repeat it"
+    same "$(find "${FAKE_DIRECTORY}" -name stopped -o -name step-8)" ""
+    fake step-exit 0
+    unattended 0 flash-gate step-unattended 8
+    contains output "step 8 has passed"
+}
+
+case_step_with_the_owner_stops_every_later_command() {
+    unattended_is_ready
+    sed -i '/^unattended = /d' "${FAKE_DIRECTORY}/bootstrap"
+    fake step-exit 16
+    attended 1 1 -- flash-gate step 1
+    has_stopped "failed: step 1 ended with status 16, so the test stops"
+    # Only the start after a power-off can show that nothing runs any more.
+    attended 1 9 -- flash-gate step 9
+    [[ -e "${stop}" ]] || fail "the stop is gone"
+    fake step-exit 0
+    attended 0 9 -- flash-gate step 9
+    [[ ! -e "${stop}" ]] || fail "the stop is still there"
+    attended 0 1 -- flash-gate step 1
+}
+
+case_unattended_step_5_without_a_proof_of_the_hold() {
+    unattended_is_ready
+    printf 'step.txt\n' >"${FAKE_DIRECTORY}/step-4"
+    fake counter moves
+    unattended 1 flash-gate step-unattended 5
+    same "$(count 'm-flasher restart')" 0
+    has_stopped "failed: the second processor still runs"
+}
+
+case_unattended_step_that_finds_download_mode() {
+    unattended_is_ready
+    fake step-exit 10
+    unattended 1 flash-gate step-unattended 1
+    has_stopped "failed: step 1 ended with status 10, so the test stops"
+}
+
+# The unit answers, or it has reached download mode because nobody sent it a message.
+case_new_session_after_a_stop() {
+    local state
+    for state in download running; do
+        unattended_is_ready
+        printf 'step.txt\n' >"${FAKE_DIRECTORY}/step-1"
+        printf 'step.txt\n' >"${FAKE_DIRECTORY}/step-3"
+        printf 'name = session\nreason = a step failed\n' >"${stop}"
+        printf '%s\n' "${state}" >fake/unit
+        attended 1 @digits yes yes yes -- flash-gate bootstrap
+        contains output "refused: the session has stopped"
+        lift_the_stop
+        attended 0 @digits yes yes yes -- flash-gate bootstrap
+        same "$(<fake/unit)" running
+        same "$(find "${FAKE_DIRECTORY}" -maxdepth 1 -name 'proof-*' -o -maxdepth 1 -name 'step-?' -o -maxdepth 1 -name 'stop*')" ""
+        lacks "${FAKE_DIRECTORY}/bootstrap" "unattended = "
+        attended 1 1 -- flash-gate step 1
+        contains output "refused: watchdog is not proven in this session, so run: just unit-prove watchdog"
+    done
+}
+
+case_steps_need_their_order() {
+    local pair
+    unattended_is_ready
+    for pair in 3:1 4:3 5:4 8:5 7:8; do
+        unattended 1 flash-gate step-unattended "${pair%:*}"
+        contains output "refused: step ${pair#*:} has not passed in this session, and it comes before step ${pair%:*}"
+        attended 1 "${pair%:*}" -- flash-gate step "${pair%:*}"
+        contains output "refused: step ${pair#*:} has not passed in this session, and it comes before step ${pair%:*}"
+    done
+    same "$(count 'vave-unit step')" 0
+    unattended 0 flash-gate step-unattended 1
+    unattended 0 flash-gate step-unattended 1
+    contains output "step 1 has already passed in this session, with the output in ${FAKE_DIRECTORY}/runs/step-1-"
+    same "$(count 'vave-unit step')" 1
+    unattended 2 flash-gate step-unattended 9
+    unattended 2 flash-gate step-unattended 6
+}
+
+case_steps_need_the_four_proofs() {
+    local name
+    for name in watchdog failed-starts usb-recovery keep-alive; do
+        unattended_is_ready
+        rm "${FAKE_DIRECTORY}/proof-${name}"
+        unattended 1 flash-gate step-unattended 1
+        contains output "refused: ${name} is not proven in this session, so run: just unit-prove ${name}"
+        attended 1 1 -- flash-gate step 1
+        contains output "refused: ${name} is not proven in this session"
+        build_unit_tool
+        unattended 1 flash-gate unit test play-demo
+        contains output "refused: ${name} is not proven in this session"
+    done
+    same "$(count 'vave-unit step')" 0
+    same "$(count 'vave-unit test')" 0
+}
+
+case_steps_need_the_build_of_the_session() {
+    unattended 1 flash-gate step-unattended 1
+    contains output "refused: the unit does not hold the build of a bootstrap session"
+    prove_is_ready
+    unattended 1 flash-gate step-unattended 1
+    contains output "refused: the build on the unit does not come from an unattended session, so the owner carries out the step: just unit-step 1"
+    unattended_is_ready
+    printf 'other\n' >"${session}/vave-unit"
+    unattended 1 flash-gate step-unattended 1
+    contains output "refused: vave-unit is not the one of the bootstrap session"
+    same "$(count 'vave-unit step')" 0
+}
+
+case_unattended_session_allows_only_the_timing_commands() {
+    unattended_is_ready
+    build_unit_tool
+    unattended 0 flash-gate unit test play-demo
+    unattended 0 flash-gate unit test stop-masked
+    unattended 1 flash-gate unit test panic
+    contains output "refused: an unattended session allows only the test commands play-demo, stop-masked, and time-instructions"
+    same "$(count 'vave-unit test')" 2
+    printf 'commit = of the session\n' >"${FAKE_DIRECTORY}/proof-rec"
+    unattended 0 flash-gate unit test panic
+}
+
+case_unattended_wait_for_a_unit_that_stays_away() {
+    local status
+    unattended_is_ready
+    build_unit_tool
+    touch fake/restarted
+    unattended 0 flash-gate unit wait
+    printf 'download\n' >fake/unit
+    unattended 10 flash-gate unit wait
+    [[ ! -e "${stop}" ]] || fail "a stop is stored"
+    # The answer could not be printed, several units, and a port in use.
+    for status in 1 4 9; do
+        fake wait-exit "${status}"
+        unattended "${status}" flash-gate unit wait
+        [[ ! -e "${stop}" ]] || fail "a stop is stored"
+    done
+    for status in 5 6 7 8; do
+        fake wait-exit "${status}"
+        unattended 1 flash-gate unit wait
+        contains output "failed: the unit has not returned, and vave-unit ended with status ${status}"
+        [[ -e "${stop}" ]] || fail "no stop is stored"
+        lift_the_stop
+    done
+    rm fake/set/wait-exit
+    printf 'gone\n' >fake/unit
+    unattended 1 flash-gate unit wait
+    has_stopped "failed: the unit has not returned, and vave-unit ended with status 3"
+}
+
+case_unattended_restart_after_an_expected_end() {
+    unattended_is_ready
+    build_unit_tool
+    build_ram_reader
+    printf 'download\n' >fake/unit
+    fake boot-reason 3
+    unattended 0 flash-gate restart
+    [[ ! -e "${stop}" ]] || fail "a stop is stored"
+}
+
+case_unattended_restart_after_failed_starts() {
+    unattended_is_ready
+    build_unit_tool
+    build_ram_reader
+    printf 'download\n' >fake/unit
+    fake boot-reason 2
+    unattended 1 flash-gate restart
+    same "$(count 'm-flasher restart')" 0
+    has_stopped "failed: the boot record does not show an expected way into download mode"
+}
+
+# The owner has switched the unit off, and its RAM has lost the record.
+case_unattended_restart_after_the_owner_has_lifted_the_stop() {
+    unattended_is_ready
+    build_unit_tool
+    build_ram_reader
+    printf 'download\n' >fake/unit
+    fake boot-reason lost
+    unattended 1 flash-gate restart
+    contains output "failed: the boot record does not show an expected way into download mode"
+    lift_the_stop
+    unattended 0 flash-gate restart
+    contains output "the unit answers"
+    same "$(find "${FAKE_DIRECTORY}" -maxdepth 1 -name 'stop*')" ""
+    # The next one is without the owner again.
+    printf 'download\n' >fake/unit
+    unattended 1 flash-gate restart
+    contains output "failed: the boot record does not show an expected way into download mode"
+    lift_the_stop
+    printf 'commit = of the session\n' >"${FAKE_DIRECTORY}/proof-rec"
+    rm "${FAKE_DIRECTORY}/stop-lifted"
+    rm -f fake/restarted
+    unattended 0 flash-gate restart
+}
+
+# The unit has failed to start since the owner lifted the stop, so nobody restarts it.
+restart_needs_the_owner_again() {
+    [[ ! -e "${FAKE_DIRECTORY}/stop-lifted" ]] || fail "the owner still counts as present"
+    printf 'download\n' >fake/unit
+    fake boot-reason 2
+    unattended 1 flash-gate restart
+    same "$(count 'm-flasher restart')" 0
+    has_stopped "failed: the boot record does not show an expected way into download mode"
+}
+
+stop_is_lifted() {
+    unattended_is_ready
+    build_unit_tool
+    build_ram_reader
+    printf 'name = session\nreason = a step failed\n' >"${stop}"
+    lift_the_stop
+    [[ -e "${FAKE_DIRECTORY}/stop-lifted" ]] || fail "the owner does not count as present"
+}
+
+case_restart_after_a_lifted_stop_and_step_9() {
+    stop_is_lifted
+    attended 0 9 -- flash-gate step 9
+    restart_needs_the_owner_again
+}
+
+case_restart_after_a_lifted_stop_and_an_answer() {
+    local command
+    for command in wait status "test play-demo" keep-alive; do
+        printf 'running\n' >fake/unit
+        touch fake/restarted
+        fake keep-alive-lasts 1
+        stop_is_lifted
+        # The words are the arguments.
+        # shellcheck disable=SC2086
+        unattended 0 flash-gate unit ${command}
+        restart_needs_the_owner_again
+    done
+}
+
+case_restart_after_a_lifted_stop_and_a_step() {
+    stop_is_lifted
+    unattended 0 flash-gate step-unattended 1
+    restart_needs_the_owner_again
+}
+
+case_restart_after_a_lifted_stop_of_a_unit_that_runs() {
+    stop_is_lifted
+    unattended 0 flash-gate restart
+    contains output "The unit is already running"
+    restart_needs_the_owner_again
+}
+
+case_owner_stays_present_until_the_unit_answers() {
+    stop_is_lifted
+    printf 'download\n' >fake/unit
+    unattended 3 flash-gate unit status
+    [[ -e "${FAKE_DIRECTORY}/stop-lifted" ]] || fail "the owner does not count as present"
+}
+
+case_attest_reads_nothing_after_a_stop() {
+    unattended_is_ready
+    printf 'name = session\nreason = a step failed\n' >"${stop}"
+    printf 'download\n' >fake/unit
+    attended 1 no yes yes -- flash-attest
+    contains output "refused: the session has stopped"
+    same "$(count 'm-flasher run-ram')$(count 'm-flasher info')" 00
+}
+
+# Every version of flash-unit reads these lines, and refuses when a repeated write is
+# incomplete.
+case_stop_looks_like_a_repeated_write_to_older_versions() {
+    local name
+    unattended_is_ready
+    fake step-exit 16
+    unattended 1 flash-gate step-unattended 1
+    for name in run package_sha256 attempts boot_id log_start undervoltage; do
+        grep --quiet "^${name} = ." "${marker}" || fail "the marker has no ${name}"
+    done
+    lacks "${marker}" "attempts = 1"
+    # One of them lifted the stop and left the marker.
+    rm "${stop}"
+    fake step-exit 0
+    unattended 0 flash-gate step-unattended 1
+    [[ ! -e "${marker}" ]] || fail "the marker is still there"
+}
+
+case_step_numbers_are_checked_on_the_recovery_computer() {
+    local arguments
+    unattended_is_ready
+    printf 'name = session\nreason = a step failed\n' >"${stop}"
+    for arguments in step-unattended:9 step-unattended:2 step:2 step:6 step:x; do
+        bash repository/scripts/flash-unit "${arguments%:*}" "${FAKE_DIRECTORY}" "${PWD}/unit/m-flasher" \
+            "$(hash_of unit/m-flasher)" 1-1 2 "${arguments#*:}" >output 2>&1 && fail "it ended well"
+        contains output "refused: this command has no step ${arguments#*:}"
+    done
+    [[ -e "${stop}" ]] || fail "the stop is gone"
+    same "$(count 'vave-unit step')" 0
+}
+
+# A command that still holds a lock can stop the session, so the lock comes first.
+case_messages_wait_for_the_lock_before_they_look_for_a_stop() {
+    unattended_is_ready
+    build_unit_tool
+    printf 'name = session\nreason = a step failed\n' >"${stop}"
+    exec 9>>"${FAKE_DIRECTORY}/lock" 8>>"${FAKE_DIRECTORY}/keep-alive-lock"
+    flock 9
+    flock 8
+    unattended 1 flash-gate unit test play-demo
+    contains output "refused: another session uses the unit"
+    unattended 1 flash-gate unit download-mode
+    contains output "refused: another session uses the unit"
+    unattended 1 flash-gate unit keep-alive
+    contains output "refused: another program sends keep-alive messages already"
+    exec 9>&- 8>&-
+    unattended 1 flash-gate unit test play-demo
+    contains output "refused: the session has stopped"
+    unattended 1 flash-gate unit keep-alive
+    contains output "refused: the session has stopped"
+}
+
+case_refusal_without_the_connection_keeps_its_reason() {
+    unattended_is_ready
+    printf 'step.txt\n' >"${FAKE_DIRECTORY}/step-4"
+    fake usb-units 2
+    # The reader is gone before the script says why it refuses.
+    bash repository/scripts/flash-unit step-unattended "${FAKE_DIRECTORY}" "${PWD}/unit/m-flasher" \
+        "$(hash_of unit/m-flasher)" 1-1 2 5 2>&1 | true || true
+    contains "${stop}" "reason = found 2 units in download mode, expected 1"
+}
+
+case_unattended_stop_that_cannot_be_stored() {
+    unattended_is_ready
+    mkdir "${stop}.part"
+    unattended 1 flash-gate step-unattended 1
+    contains output "refused: a stop could not be stored, so nothing was sent to the unit"
+    same "$(count 'vave-unit step')" 0
+}
+
+case_unattended_step_refuses_beside_another_sender_of_keep_alive_messages() {
+    unattended_is_ready
+    exec 8>>"${FAKE_DIRECTORY}/keep-alive-lock"
+    flock 8
+    unattended 1 flash-gate step-unattended 1
+    contains output "refused: another program sends keep-alive messages, so end it first"
+    [[ ! -e "${stop}" ]] || fail "a stop is stored"
+    exec 8>&-
 }
 
 if [[ $# -gt 0 ]]; then

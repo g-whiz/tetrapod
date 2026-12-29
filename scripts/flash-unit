@@ -20,8 +20,10 @@ usage: flash-unit prepare DIRECTORY
        flash-unit forget DIRECTORY CODE
        flash-unit identity DIRECTORY M_FLASHER SHA256 LOCATION PORT PROGRAMS
        flash-unit restart DIRECTORY M_FLASHER SHA256 LOCATION PORT PROGRAMS
+       flash-unit step DIRECTORY M_FLASHER SHA256 LOCATION PORT NUMBER
        flash-unit session DIRECTORY
        flash-unit prove DIRECTORY M_FLASHER SHA256 LOCATION PORT NAME
+       flash-unit step-unattended DIRECTORY M_FLASHER SHA256 LOCATION PORT NUMBER
        flash-unit timing DIRECTORY M_FLASHER SHA256 LOCATION PORT LEVEL PROGRAM_SHA256 PROGRAMS FLASH_UNIT_SHA256 ARGUMENT ...
 
 Runs on the recovery computer, which the unit is connected to. flash-gate copies
@@ -50,16 +52,22 @@ copied into DIRECTORY.
   hash-backups    compare two backups and print their SHA-256
   proofs          print the commit and the recovery core of the last bootstrap
                   session, and the date on which each function was proven in it
-  failures        print each stored failure of a recovery function, after a line
-                  with its code
+  failures        print each stored failure of a recovery function, and the stop of
+                  a session, after a line with its code
   forget          delete the failure with this code, the proofs of its build, and
                   the note that the build is on the unit in a bootstrap session.
-                  Only flash-forget-failure calls it, for the owner.
+                  For the code of a stop, delete only the stop. Print what comes
+                  next. Only flash-forget-failure calls it, for the owner.
   identity        print the flash chip and the bootloader as M-Flasher names them,
                   for the unit in download mode or for the last one that was.
                   Stores the records of the unit first.
   restart         restart the unit from download mode, print its records first,
                   and wait until it answers
+  step            carry out the step NUMBER of the test of the second processor with
+                  vave-unit, once four recovery functions are proven and the step
+                  before it has passed. Step 5 ends in download mode. There, it reads
+                  the records and twice the counter of that processor, which has to
+                  stand still, and restarts the unit only then.
   session         check the programs of the bootstrap session whose build is on the
                   unit, and print the path of its flash-unit, which runs prove
   prove           trigger the recovery function NAME of the build of a bootstrap
@@ -70,6 +78,9 @@ copied into DIRECTORY.
                   and its build is not written again, unless the owner clears
                   the failure with flash-forget-failure. The one repetition of
                   an incomplete write stays possible.
+  step-unattended
+                  the same, but only for the build of an unattended session, and
+                  without step 9
   timing          run DIRECTORY/ram-timing-LEVEL.bin in the RAM of the unit, with
                   the arguments of M-Flasher that load and command it, print
                   results = and the file of its results, and leave the unit with
@@ -84,16 +95,27 @@ DIRECTORY holds:
   proof-NAME       the result for a proven function
   failed-*         the function that failed, for each failed recovery core
   normal-starts    a line for each time that REC was not held in this session
+  step-NUMBER      the file with the output of a step that has passed in this session
+  unattended-DATE  exists once the session that the owner permitted on DATE has begun
+  stopped          why a step of the test of the second processor or a command of
+                   an unattended session has stopped, or that one runs. While it
+                   exists, nothing is written or sent to the unit, except by step 9.
+  stop-lifted      exists after the owner has lifted a stop, until the firmware of
+                   the unit has answered
   timing-program   exists while a timing program can be in the RAM of the unit
   info.txt         what M-Flasher printed about the unit
   lock             lets one session use the unit
   keep-alive-lock  lets one program send keep-alive messages
-  write-marker     exists while a write is incomplete
+  write-marker     exists while a write is incomplete. A stop leaves one with the
+                   line session = stopped, for older versions of this script.
 EOT
 }
 
 minimum_battery=565
 battery_age_s=600
+# The owner permitted one session without them. Another one needs another permission.
+permission_date=2026-12-28
+step_proofs=(watchdog failed-starts usb-recovery keep-alive)
 power_message="the 5 V of the USB ports is off, so the unit does not charge. To charge it: just unit-power on"
 # The kernel driver asks for the supply state every 2 s, and only then logs it.
 log_delay_s=3
@@ -103,6 +125,7 @@ download_mode_limit=200
 keep_alive_limit=150
 restart_limit=300
 restart_is_open="M-Flasher has not sent the restart within 30 s. It still runs and may still send it. Change nothing, and tell the owner"
+start_with_rec="Switch the unit off for at least 10 s, hold REC, switch it on, and keep REC held for about 3 s"
 keep_alive_restarts=3
 keep_alive_tries=3
 normal_start_limit=3
@@ -147,6 +170,80 @@ explain() {
     fi
 }
 
+# Stores that the session has stopped, and why. Returns 1 if a step fails, also
+# where bash ignores a failed command.
+store_stop() {
+    printf '%s = %s\n' name session reason "$1" date "$(date '+%F %H:%M')" files "${attempt:-none}" >"${stop}.part" \
+        && sync -- "${stop}.part" \
+        && mv -- "${stop}.part" "${stop}" \
+        && block_older_versions \
+        && sync -- "${directory}"
+}
+
+# The script comes from the worktree of the caller, and an older one does not know the stop.
+# Every version refuses to write, restart, or trigger anything while a repeated write is
+# incomplete, so a stop looks like one to it. The marker of a real write stays.
+block_older_versions() {
+    [[ -e "${directory}/write-marker" || -L "${directory}/write-marker" ]] || write_stop_marker
+}
+
+write_stop_marker() {
+    local file="${directory}/write-marker"
+    printf '%s = %s\n' run none package_sha256 none attempts stopped boot_id none log_start none undervoltage no \
+        session stopped >"${file}.part" \
+        && sync -- "${file}.part" \
+        && mv -- "${file}.part" "${file}"
+}
+
+# The owner is there until the unit runs again, so the next restart needs them or a guard.
+note_start() {
+    rm -f -- "${directory}/stop-lifted"
+}
+
+remove_stop() {
+    ! grep --quiet '^session = stopped$' "${directory}/write-marker" 2>/dev/null || rm -- "${directory}/write-marker"
+    rm -f -- "${directory}/stopped"
+}
+
+# From here on, every end of this script except a success stops the session. The stop
+# exists before anything is sent, so an end that nobody expected counts too. Later writes,
+# restarts, and steps refuse, because the second processor may still run.
+begin_guard() {
+    stop="${directory}/stopped"
+    if ! store_stop "the command ended early"; then
+        remove_stop
+        stop=""
+        refuse "a stop could not be stored, so nothing was sent to the unit"
+    fi
+    note_start
+}
+
+end_guard() {
+    [[ -z "${stop}" ]] || remove_stop
+    stop=""
+}
+
+keep_stop() {
+    [[ -n "${stop}" ]] || return 0
+    store_stop "$1" || say "WARNING: the reason of the stop, or its marker for older versions of flash-unit, could not be stored"
+    in_download_mode=""
+    say "The session stops here. Send nothing more to the unit, repeat nothing, and leave it as it is until the owner is there. Tell the owner."
+}
+
+check_no_stop() {
+    [[ ! -e "${directory}/stopped" ]] \
+        || refuse "the session has stopped, or a command of it still runs: $(value_in reason "${directory}/stopped"). Send nothing to the unit, and tell the owner, who can lift the stop with just flash-forget-failure"
+}
+
+is_unattended() {
+    [[ -s "${directory}/bootstrap" && -n "$(value_in unattended "${directory}/bootstrap")" ]]
+}
+
+# Only the owner lifts a stop, and the function rec needs a person at the unit.
+owner_is_back() {
+    [[ -e "${directory}/stop-lifted" || -s "${directory}/proof-rec" ]]
+}
+
 # Stores the result where poll finds it, whole or not at all.
 finish() {
     if [[ -n "${result}" && ! -e "${result}" ]]; then
@@ -158,7 +255,8 @@ finish() {
 
 refuse() {
     [[ -z "${pending}" ]] || end_session "$*"
-    printf 'refused: %s\n' "$*" >&2
+    printf 'refused: %s\n' "$*" >&2 || true
+    keep_stop "$*"
     explain
     finish "refused: $*"
     exit 1
@@ -166,6 +264,7 @@ refuse() {
 
 fail() {
     printf 'failed: %s\n' "$*" >&2 || true
+    keep_stop "$*"
     explain
     finish "failed: $*"
     exit 1
@@ -184,7 +283,7 @@ read_expected() {
     while IFS=' ' read -r name _ value; do
         expected[${name}]="${value}"
     done <"${attempt}/expected"
-    for name in commit core_hash dependency_hash features product_id package_sha256 written_end mode battery flash_chip m_bootloader_version \
+    for name in commit kind core_hash dependency_hash features product_id package_sha256 written_end mode battery flash_chip m_bootloader_version \
         backup_1 backup_1_sha256 backup_2 backup_2_sha256 backup_directory \
         m_flasher m_flasher_sha256 uhubctl_location uhubctl_port owner; do
         [[ -n "${expected[${name}]:-}" ]] || refuse "the expected value ${name} is missing"
@@ -204,7 +303,7 @@ take_lock() {
 
 marker_names=(run package_sha256 attempts boot_id log_start undervoltage)
 
-# Returns 1 only when there is no marker. One that cannot be read refuses,
+# Returns 1 only when there is no marker of a write. One that cannot be read refuses,
 # because the write that it stands for may be incomplete.
 read_marker() {
     local name value text
@@ -214,6 +313,11 @@ read_marker() {
     while IFS=' ' read -r name _ value; do
         [[ -z "${name}" ]] || marker[${name}]="${value}"
     done <<<"${text}"
+    if [[ "${marker[session]:-}" == stopped ]]; then
+        # An older version lifts a stop without this marker.
+        [[ -e "${directory}/stopped" ]] || rm -- "${directory}/write-marker"
+        return 1
+    fi
     for name in "${marker_names[@]}"; do
         [[ -n "${marker[${name}]:-}" ]] || refuse "the write marker names no ${name}"
     done
@@ -395,7 +499,7 @@ check_battery() {
 # M-Flasher and a restart may destroy them. A unit that stops answering must not hold
 # the lock for ever.
 read_records() {
-    if timeout "${records_limit_s}" "${m_flasher}" run-ram "${run}/ram-reader.bin" --addr 0x01C30000 --read 0x01C7F000:268 \
+    if timeout "${records_limit_s}" "${m_flasher}" run-ram "${run}/ram-reader.bin" --addr 0x01C30000 --read 0x01C7F000:332 \
         -o "${attempt}/records-$1.bin" </dev/null >"${attempt}/records-$1.log" 2>&1 \
         && unit_tool records "${attempt}/records-$1.bin" >"${attempt}/records-$1.txt"; then
         say "records of the unit:"
@@ -415,6 +519,34 @@ read_records_before() {
     else
         read_records before
     fi
+}
+
+# Reads them after a return to download mode, whose first upload can fail.
+read_records_after() {
+    read_records after
+    if [[ ! -s "${attempt}/records-after.txt" ]]; then
+        sleep 1
+        read_records after
+    fi
+}
+
+# A second processor that still runs could write into the RAM that the loader of M-Flasher
+# uses. After the message for download mode, only a record of that very moment shows that it
+# is held. A record from before that says only whether a hold has failed.
+check_held() {
+    local text="${attempt}/records-before.txt" by_message="$1" state=unknown
+    [[ ! -s "${text}" ]] || state="$(value_in boot_record "${text}"):$(value_in boot_reason "${text}"):$(value_in boot_hold_failed "${text}")"
+    case "${by_message}:${state}" in
+        yes:valid:1:no | no:valid:*:no) ;;
+        no:*:yes | yes:*)
+            in_download_mode=""
+            refuse "the boot record does not show that the second processor is held, so nothing is written. ${start_with_rec}"
+            ;;
+        *)
+            [[ "${expected[mode]}" != unattended ]] \
+                || refuse "the unit has no boot record that can be read, so nobody knows whether the second processor is held, and nothing is written"
+            ;;
+    esac
 }
 
 # M-Flasher uploads its loader to read or write the flash, and a restart needs none.
@@ -527,6 +659,8 @@ print_failure_steps() {
         say "Every write stays blocked until the owner, once the unit holds a whole firmware, removes ${directory}/write-marker"
     elif [[ "${marker[undervoltage]}" != no ]]; then
         say "Undervoltage was logged, so the write may not be repeated. Tell the owner."
+    elif [[ -n "${stop}" ]]; then
+        say "Only the owner goes on, first with just flash-forget-failure, and then with just flash-repeat."
     else
         say "The same package may be written once more: just flash-repeat"
         say "If the unit is no longer in download mode, tell the owner instead."
@@ -603,7 +737,8 @@ restart_unit() {
 }
 
 # Keep-alive messages for the old build must not go on to the new one, and in a
-# bootstrap session nobody may send any. Holds the lock of the program that sends
+# bootstrap session nobody may send any. After a stop of an unattended session, they would
+# keep the unit from download mode. Holds the lock of the program that sends
 # them, so that none starts during the write.
 stop_keep_alive() {
     tmux kill-session -t =vave-keep-alive 2>/dev/null 9>&- || true
@@ -647,10 +782,11 @@ print_build() {
 # Proofs of an earlier build do not count for this one.
 record_bootstrap() {
     local program sum
-    rm -f -- "${directory}"/proof-* "${directory}/normal-starts"
+    rm -f -- "${directory}"/proof-* "${directory}"/step-? "${directory}/normal-starts" "${directory}/stop-lifted"
     {
         printf '%s = %s\n' commit "${expected[commit]}" core_hash "${expected[core_hash]}" \
             dependency_hash "${expected[dependency_hash]}" features "${expected[features]}" run "${run}"
+        [[ "${expected[mode]}" != unattended ]] || printf 'unattended = by the permission of the owner of %s\n' "${permission_date}"
         for program in "${session_programs[@]}"; do
             sum="$(sha256sum <"${run}/${program}")"
             printf '%s = %s\n' "${program}" "${sum%% *}"
@@ -695,6 +831,20 @@ send_keep_alive() {
     return "${status}"
 }
 
+# The messages go on for hours, so the first answer counts and not the end.
+keep_alive_until_the_end() {
+    local line status
+    set +e
+    send_keep_alive "$1" | while IFS= read -r line; do
+        [[ "${line}" != "answer = received" ]] || note_start
+        # Without a reader, the messages have to end too.
+        printf '%s\n' "${line}" || exit 1
+    done
+    status="${PIPESTATUS[0]}"
+    set -e
+    return "${status}"
+}
+
 start_keep_alive() {
     local output="${attempt}/keep-alive.txt" line tries
     exec 8>&-
@@ -727,11 +877,19 @@ write() {
         say "M-Flasher may still be writing."
         print_failure_steps
     fi
+    [[ -e "${result}" ]] || keep_stop "the write ended early"
     explain
     finish "failed: flash-unit ended early, so look for a write marker before anything else"' EXIT
     read_expected
     take_lock
+    check_no_stop
     check_not_cancelled
+    if [[ "${expected[mode]}" == unattended ]]; then
+        [[ "${expected[kind]}" == test ]] || refuse "an unattended session writes only the silent test build"
+        [[ ! -e "${directory}/unattended-${permission_date}" ]] \
+            || refuse "the owner permitted one unattended session on ${permission_date}, and it has begun already. The next session needs the owner: just flash-bootstrap"
+        say "This session runs unattended, by the permission of the owner of ${permission_date}."
+    fi
     boot_id="$(</proc/sys/kernel/random/boot_id)"
     if [[ "${kind}" == write ]]; then
         check_no_marker
@@ -768,15 +926,24 @@ write() {
             await_flasher
             check_one_unit
             read_records before
+            check_held no
         fi
         check_battery
     fi
     stop_keep_alive
+    if [[ "${expected[mode]}" == unattended ]]; then
+        begin_guard
+        printf 'commit = %s\n' "${expected[commit]}" >"${directory}/unattended-${permission_date}"
+    fi
     if [[ "${kind}" == write && "${before}" -eq 0 ]]; then
         enter_download_mode
     fi
     await_flasher
     check_one_unit
+    if [[ "${kind}" == write && "${before}" -eq 0 ]]; then
+        read_records before
+        check_held yes
+    fi
     logs=("${attempt}/plan.txt" "${attempt}/plan-errors.txt")
     "${m_flasher}" firmware "${package}" --backup-dir "${expected[backup_directory]}" \
         </dev/null >"${attempt}/plan.txt" 2>"${attempt}/plan-errors.txt" || wrong_plan "could not be made"
@@ -830,7 +997,13 @@ write() {
         print_failure_steps
         fail "${reason}"
     fi
-    rm -- "${directory}/write-marker"
+    # An older version has to see the stop also when this script is killed before the restart.
+    if [[ -z "${stop}" ]]; then
+        rm -- "${directory}/write-marker"
+    elif ! write_stop_marker; then
+        say "WARNING: older versions of flash-unit do not see that the session is under way"
+        rm -- "${directory}/write-marker"
+    fi
     writing=""
     in_download_mode=yes
     sync -- "${directory}"
@@ -842,10 +1015,11 @@ write() {
     esac
     # The write decides which build the unit holds, also when the restart fails. The proofs
     # need a build that runs.
-    [[ "${expected[mode]}" != bootstrap ]] || record_bootstrap
+    [[ "${expected[mode]}" == normal ]] || record_bootstrap
     restart_unit "the write is verified, but "
     say "the unit answers"
-    if [[ "${expected[mode]}" == bootstrap ]]; then
+    end_guard
+    if [[ "${expected[mode]}" != normal ]]; then
         say "no keep-alive messages are sent, so the unit enters download mode 300 s after its start"
     else
         start_keep_alive
@@ -891,6 +1065,7 @@ identity() {
     if read_marker; then
         refuse "a write is incomplete, so M-Flasher does not read the unit"
     fi
+    check_no_stop
     count_usb_units
     if [[ "${units}" -gt 0 ]]; then
         matches "${m_flasher}" "$1" || refuse "M-Flasher is not the build that the settings name"
@@ -933,6 +1108,11 @@ take_programs() {
 # Prepares a command that restarts the unit. $1 names it, and $2 is the SHA-256 of
 # M-Flasher.
 begin_attempt() {
+    open_attempt "$1" "$2"
+    check_no_stop
+}
+
+open_attempt() {
     take_lock ". If its connection has ended, it goes on alone, so repeat the same command in a few minutes"
     if read_marker; then
         refuse "a write is incomplete, so nothing may restart the unit"
@@ -947,12 +1127,21 @@ keep_power_off() {
     [[ -z "${keep_alive_ended}" ]] || say "nothing sends keep-alive messages any more, so a test build enters download mode 300 s after its last start"' EXIT
 }
 
+# Without the owner, a unit starts again only from an end that belongs to the session: the
+# message for download mode, or 300 s without a keep-alive message.
+check_expected_end() {
+    local text="${attempt}/records-before.txt"
+    [[ -s "${text}" && "$(value_in boot_reason "${text}")" =~ ^[13]$ && "$(value_in boot_hold_failed "${text}")" == no ]] \
+        || fail "the boot record does not show an expected way into download mode with a held second processor, so the unit is not restarted"
+}
+
 restart() {
     begin_attempt restart "$1"
     take_programs vave-unit "$2" ram-reader.bin "$3"
     count_usb_units
     if [[ "${units}" -eq 0 ]] && unit_tool status >/dev/null 2>&7; then
         rm -f -- "${directory}/timing-program"
+        note_start
         say "The unit is already running"
         return
     fi
@@ -960,10 +1149,17 @@ restart() {
     # The restart goes on when the connection to this computer ends, so that the unit does
     # not stay in download mode.
     trap '' PIPE
+    if is_unattended && ! owner_is_back; then
+        stop_keep_alive
+        begin_guard
+    fi
     await_flasher
     check_one_unit
     read_records_before
+    [[ -z "${stop}" ]] || check_expected_end
     restart_unit ""
+    end_guard
+    note_start
     say "the unit answers"
 }
 
@@ -976,6 +1172,7 @@ start_firmware() {
     if [[ "${units}" -gt 0 ]]; then
         await_flasher
         send_restart || return 2
+        logs+=("${attempt}/restart.txt")
     fi
     for ((tries = 0; tries < firmware_limit; tries++)); do
         status=0
@@ -1012,7 +1209,12 @@ timing() {
     fi
     start_firmware || started=$?
     [[ "${started}" -ne 2 ]] || fail "${restart_is_open}"
-    [[ "${started}" -eq 0 ]] || refuse "the unit does not answer, so nothing was sent to it"
+    if [[ "${started}" -ne 0 ]]; then
+        [[ "${units}" -gt 0 ]] || refuse "the unit does not answer, so nothing was sent to it"
+        count_usb_units
+        [[ "${units}" -eq 0 ]] || in_download_mode=yes
+        fail "the unit does not answer after a restart from download mode, and the timing program was not sent"
+    fi
     rm -f -- "${directory}/timing-program"
     ! tmux has-session -t =vave-keep-alive 2>/dev/null 9>&- || sender=yes
     stop_keep_alive
@@ -1096,6 +1298,10 @@ prove() {
     trap '' PIPE
     trap '[[ -z "${pending}" ]] || say "the check of ${proving} ended early, which counts as a failure, so the bootstrap session ends"
     say "${power_message}"' EXIT
+    # The function rec needs a person, who sees the state of the unit.
+    if is_unattended && [[ "${name}" != rec ]]; then
+        begin_guard
+    fi
     proving="${name}"
     pending="$(failure_file "${core}" "${dependencies}")"
     if ! store_failure "the check ended early"; then
@@ -1115,6 +1321,7 @@ prove() {
             pending=""
             count_usb_units
             [[ "${units}" -ne 1 ]] || in_download_mode=yes
+            [[ -z "${stop}" ]] || fail "the check of ${name} could not be made, and nothing was triggered"
             fail "the check of ${name} could not be made, so nothing is stored, and it can be repeated"
             ;;
         13) note_normal_start ;;
@@ -1129,11 +1336,7 @@ prove() {
     if [[ "${units}" -gt 0 ]]; then
         await_flasher
         check_one_unit
-        read_records after
-        if [[ ! -s "${attempt}/records-after.txt" ]]; then
-            sleep 1
-            read_records after
-        fi
+        read_records_after
     fi
     [[ "${status}" -eq 0 ]] || end_session "${reason:-the unit did not do what it must do}"
     if [[ "${name}" != watchdog ]]; then
@@ -1165,6 +1368,135 @@ prove() {
         restart_unit "${name} is proven, but "
         say "the unit answers"
     fi
+    end_guard
+}
+
+# Stops without a restart. A person has to start the unit, because the second processor may
+# still run.
+stop_step() {
+    in_download_mode=""
+    fail "$1. The step is stopped and undecided. Send nothing more to the unit. ${start_with_rec}"
+}
+
+# Reads the counter of the endless work, the time of its last pass, and the marker of the
+# mailbox.
+read_counter() {
+    timeout "${records_limit_s}" "${m_flasher}" run-ram "${run}/ram-reader.bin" --addr 0x01C30000 --read 0x01C7F700:12 \
+        -o "${attempt}/counter-$1.bin" </dev/null >"${attempt}/counter-$1.log" 2>&1 \
+        || stop_step "the counter of the second processor could not be read"
+}
+
+# The unit has entered download mode while the second processor had work without an end.
+check_hold() {
+    local text="${attempt}/records-after.txt"
+    await_flasher
+    check_one_unit
+    read_records_after
+    [[ -s "${text}" ]] || stop_step "the boot record could not be read"
+    [[ "$(value_in boot_reason "${text}")" == 1 ]] || stop_step "the boot record gives another reason"
+    [[ "$(value_in boot_found_cpu1_running "${text}")" == yes ]] \
+        || stop_step "the second processor was held before the message came, so the hold was not tested"
+    [[ "$(value_in boot_hold_failed "${text}")" == no && "$(value_in step_mark "${text}")" == none ]] \
+        || stop_step "the boot record names a failed hold, or a step is still to come"
+    read_counter first
+    sleep 2
+    read_counter second
+    [[ "$(tail -c 4 "${attempt}/counter-first.bin")" == VBMB ]] || stop_step "the mailbox holds no counter"
+    cmp --silent -- "${attempt}/counter-first.bin" "${attempt}/counter-second.bin" \
+        || stop_step "the second processor still runs"
+    say "the second processor stands still in download mode"
+}
+
+# The proofs come first, because the steps rely on the watchdog and on the way to download
+# mode. Steps 5 to 8 need a processor that a reset stops, which step 4 shows. Step 7 comes
+# last, because its fault may stop both processors.
+carry_out_step() {
+    local presence="$1" number="$2" before=""
+    [[ "${presence}:${number}" =~ ^(owner:[1345789]|nobody:[134578])$ ]] || refuse "this command has no step ${number}"
+    open_attempt "step-${number}" "$3"
+    [[ "${number}" == 9 ]] || check_no_stop
+    read_session
+    if [[ "${number}" == 9 ]]; then
+        run_step 9
+        remove_stop
+        note_start
+        return
+    fi
+    [[ "${presence}" == owner ]] || is_unattended \
+        || refuse "the build on the unit does not come from an unattended session, so the owner carries out the step: just unit-step ${number}"
+    check_proofs
+    case "${number}" in
+        3) before=1 ;;
+        4) before=3 ;;
+        5) before=4 ;;
+        8) before=5 ;;
+        7) before=8 ;;
+    esac
+    [[ -z "${before}" || -e "${directory}/step-${before}" ]] \
+        || refuse "step ${before} has not passed in this session, and it comes before step ${number}"
+    if [[ -e "${directory}/step-${number}" ]]; then
+        say "step ${number} has already passed in this session, with the output in $(<"${directory}/step-${number}")"
+        return
+    fi
+    stop_keep_alive
+    begin_guard
+    run_step "${number}"
+    printf '%s\n' "${attempt}/step.txt" >"${directory}/step-${number}"
+    end_guard
+}
+
+check_proofs() {
+    local name
+    check_not_failed "$(value_in core_hash "${directory}/bootstrap")" "$(value_in dependency_hash "${directory}/bootstrap")"
+    for name in "${step_proofs[@]}"; do
+        [[ -s "${directory}/proof-${name}" ]] \
+            || refuse "${name} is not proven in this session, so run: just unit-prove ${name}"
+    done
+}
+
+run_step() {
+    local number="$1" status
+    # Step 9 needs a unit that loses its power, which it got only from its battery whenever
+    # that was seen.
+    [[ "${number}" != [59] ]] || keep_power_off
+    # The step goes on when the connection to this computer ends.
+    trap '' PIPE
+    set +e
+    unit_tool step "${number}" 2>&7 | tee --output-error=warn -- "${attempt}/step.txt" 2>&7
+    status="${PIPESTATUS[0]}"
+    set -e
+    say "the output of the step is in ${attempt}/step.txt"
+    if [[ "${status}" -eq 17 ]]; then
+        end_guard
+        refuse "step ${number} has passed, but its times are incomplete, so repeat it"
+    fi
+    # Before its command, a step finds a unit in download mode that got no message for 300 s
+    # while the owner did something else. After the command, the status is another one.
+    if [[ "${status}" -eq 10 ]] && ! is_unattended; then
+        end_guard
+        refuse "the unit is in download mode, so step ${number} was not sent. To start the unit: just unit-restart"
+    fi
+    [[ "${status}" -eq 0 ]] || fail "step ${number} ended with status ${status}, so the test stops"
+    if [[ "${number}" == 5 ]]; then
+        check_hold
+        restart_unit "the second processor is held, but "
+        say "the unit answers"
+    fi
+    say "step ${number} has passed"
+}
+
+# A unit that stays away or answers wrongly for 60 s ends the session. The status 10 names
+# download mode, which a unit reaches by itself after 300 s without a message, and the others
+# say nothing about the unit.
+wait_unattended() {
+    local status=0
+    "$1" wait || status=$?
+    if [[ "${status}" == [35678] ]]; then
+        begin_guard
+        fail "the unit has not returned, and vave-unit ended with status ${status}"
+    fi
+    [[ "${status}" -ne 0 ]] || note_start
+    return "${status}"
 }
 
 proofs() {
@@ -1195,7 +1527,7 @@ failure_code() {
 
 failures() {
     local file
-    for file in "${directory}"/failed-*; do
+    for file in "${directory}"/failed-* "${directory}/stopped"; do
         [[ -e "${file}" && "${file}" != *.part ]] || continue
         printf 'code = %s\n' "$(failure_code "${file}")"
         cat -- "${file}"
@@ -1205,6 +1537,12 @@ failures() {
 forget() {
     local file failed="" other
     take_lock
+    if [[ -e "${directory}/stopped" && "$(failure_code "${directory}/stopped")" == "$1" ]]; then
+        : >"${directory}/stop-lifted"
+        remove_stop
+        printf 'The proofs of the session stay. If the unit is in download mode, the next step is: just unit-restart\n'
+        return
+    fi
     for file in "${directory}"/failed-*; do
         [[ ! -e "${file}" || "${file}" == *.part || "$(failure_code "${file}")" != "$1" ]] || failed="${file}"
     done
@@ -1217,6 +1555,7 @@ forget() {
     rm -f -- "${directory}/normal-starts"
     # The last step, so an interrupted run still blocks the build.
     rm -- "${failed}"
+    printf 'The next step is: just flash-bootstrap\n'
 }
 
 power() {
@@ -1241,7 +1580,7 @@ main() {
     export LC_ALL=C
     umask 077
     # The environment can hold variables with these names.
-    attempt="" result="" messages="" pending="" writing="" in_download_mode="" power_is_off="" keep_alive_ended=""
+    attempt="" result="" messages="" pending="" stop="" writing="" in_download_mode="" power_is_off="" keep_alive_ended=""
     logs=()
     # The errors of other programs. An attempt sends them to a file.
     exec 7>&2
@@ -1251,6 +1590,7 @@ main() {
             directory="$2"
             take_lock
             check_no_marker
+            check_no_stop
             mkdir -p -- "${directory}/runs"
             run="$(mktemp -d "${directory}/runs/XXXXXXXXXX")"
             mkdir -- "${run}/write"
@@ -1260,6 +1600,7 @@ main() {
             directory="$2"
             take_lock
             check_repetition
+            check_no_stop
             boot=other
             [[ "${marker[boot_id]}" != "$(</proc/sys/kernel/random/boot_id)" ]] || boot=same
             attempt="$(mktemp -d "${marker[run]}/repeat-XXXXXX")"
@@ -1291,6 +1632,10 @@ main() {
             directory="$2" m_flasher="$3" location="$5" port="$6"
             restart "$4" "$7" "$8"
             ;;
+        7:step)
+            directory="$2" m_flasher="$3" location="$5" port="$6"
+            carry_out_step owner "$7" "$4"
+            ;;
         2:session)
             directory="$2"
             read_session
@@ -1299,6 +1644,10 @@ main() {
         7:prove)
             directory="$2" m_flasher="$3" location="$5" port="$6"
             prove "$7" "$4"
+            ;;
+        7:step-unattended)
+            directory="$2" m_flasher="$3" location="$5" port="$6"
+            carry_out_step nobody "$7" "$4"
             ;;
         [1-9][0-9]:timing | 1[0-9][0-9]:timing)
             directory="$2" m_flasher="$3" location="$5" port="$6"
@@ -1317,18 +1666,36 @@ main() {
             cp -- "${directory}/vave-unit" "${private}/vave-unit"
             matches "${private}/vave-unit" "$3" \
                 || refuse "another command has replaced vave-unit on the recovery computer, so repeat this one"
+            # A command that holds one of these locks can still stop the session.
+            case "$4" in
+                test | download-mode) take_lock ;;
+                keep-alive)
+                    exec 8>>"${directory}/keep-alive-lock"
+                    flock --nonblock 8 || refuse "another program sends keep-alive messages already. If its connection has ended, it ends by itself within 60 s"
+                    ;;
+            esac
+            check_no_stop
+            # The function rec needs a person, so after its proof the owner is there.
+            if is_unattended && [[ "$4" == test && ! -s "${directory}/proof-rec" ]]; then
+                check_proofs
+                [[ "$5" =~ ^(play-demo|stop-masked|time-instructions)$ ]] \
+                    || refuse "an unattended session allows only the test commands play-demo, stop-masked, and time-instructions"
+            fi
             if [[ "$4" == test || "$4" == download-mode ]]; then
-                take_lock
                 if read_marker; then
                     refuse "a write is incomplete, so the unit gets no message that restarts it"
                 fi
             elif [[ "$4" == keep-alive ]]; then
-                exec 8>>"${directory}/keep-alive-lock"
-                flock --nonblock 8 || refuse "another program sends keep-alive messages already. If its connection has ended, it ends by itself within 60 s"
-                send_keep_alive "${private}/vave-unit"
+                keep_alive_until_the_end "${private}/vave-unit"
+                return
+            elif [[ "$4" == wait ]] && is_unattended; then
+                wait_unattended "${private}/vave-unit"
                 return
             fi
             "${private}/vave-unit" "${@:4}"
+            case "$4" in
+                status | wait | test) note_start ;;
+            esac
             ;;
         2:keep-alive) send_keep_alive "$2" ;;
         3:hash-backups)

@@ -10,7 +10,8 @@ show, and checks that check-build-record rejects each one. Among them is code th
 erases flash only long after every check in the emulator has ended. Also checks that
 expand-crate finds the files with unsafe code, and that check-crates rejects crates
 that somebody changed. The test build must be built. Exits 1 when a copy passes, or
-fails for another reason.
+fails for another reason. Lists of functions for RAM that the build script or the linker
+has to refuse are tried too.
 EOT
 }
 
@@ -27,7 +28,7 @@ copy="${work}/copy"
 image=target/device/vave-firmware-test
 unlisted=crates/vave-firmware/src/unlisted.rs
 mkdir -p "${copy}/target"
-tar -C "${root}" -cf - Cargo.toml Cargo.lock crates scripts tools/vave-emulator-runner/Cargo.lock | tar -C "${copy}" -xf -
+tar -C "${root}" -cf - Cargo.toml Cargo.lock assets crates scripts tools/vave-emulator-runner/Cargo.lock | tar -C "${copy}" -xf -
 printf 'gitdir: %s\n' "$(git -C "${root}" rev-parse --absolute-git-dir)" >"${copy}/.git"
 cp -a -- "${root}/target/device" "${copy}/target/device"
 cd "${copy}"
@@ -174,7 +175,7 @@ restore
 cp -- "${work}/main.rs" crates/vave-firmware/src/main.rs
 
 # A build script writes the unsafe code.
-sed --in-place 's|^fn main() {|&\n    let made = std::path::Path::new(\&std::env::var("OUT_DIR").unwrap()).join("made.rs");\n    std::fs::write(made, "unsafe { core::ptr::with_exposed_provenance::<u32>(0x01c0_0000).read_volatile() }").unwrap();|' \
+sed --in-place 's|^fn main() .*{$|&\n    let made = std::path::Path::new(\&std::env::var("OUT_DIR").unwrap()).join("made.rs");\n    std::fs::write(made, "unsafe { core::ptr::with_exposed_provenance::<u32>(0x01c0_0000).read_volatile() }").unwrap();|' \
     crates/vave-firmware/build.rs
 hashes="$(scripts/recovery-hashes)"
 call_from_unlisted '#[expect(unsafe_code, clippy::undocumented_unsafe_blocks, reason = "a self-test")]\n    let _ = include!(concat!(env!("OUT_DIR"), "\/made.rs"));'
@@ -182,6 +183,74 @@ build
 reject "/out/made.rs" scripts/check-build-record "${image}.record" "${image}.bin"
 restore
 cp -- "${root}/crates/vave-firmware/build.rs" crates/vave-firmware/build.rs
+
+# The list of the functions for RAM. No hash covers it, so whatever it holds, these files
+# have to refuse everything but functions of the engine. The names are those of the
+# recovery functions, the interrupts, the exception entry, the panel scan, the USB driver,
+# the copy itself, the clock switch, and the copy functions of the compiler.
+ram_code=crates/vave-firmware/ram-code.txt
+fails_to_build() {
+    if scripts/device-build vave-firmware-test 2>"${work}/errors"; then
+        die "a copy builds, expected \"$1\""
+    fi
+    grep --quiet --fixed-strings -e "$1" "${work}/errors" || die "expected \"$1\":"$'\n'"$(<"${work}/errors")"
+    count=$((count + 1))
+}
+adds_to_ram() {
+    printf '%s\n' "$1" >>"${ram_code}"
+    fails_to_build "$2"
+    cp -- "${root}/${ram_code}" "${ram_code}"
+}
+for name in '13vave_recovery10supervisor*' '19vave_recovery_core*' '13vave_firmware8recovery6report' \
+    '13vave_firmware7service6handle' vave_service_entry fm1_timer5_isr vave_exception_entry \
+    '13vave_firmware7scanner*' '13vave_firmware11panel_lines*' '10vave_panel6matrix*' '3fm18usb_midi*' \
+    '13vave_firmware8ram_code4load' '13vave_firmware5clock*' '17compiler_builtins3mem6memcpy' memcpy \
+    '4core*' '8vave_app*' '*' '*8vave_dsp*' ' 8vave_dsp*' '' '8vave_dsp*)' '8vave_dsp?' '8vave_dsp[a-z]*'; do
+    adds_to_ram "${name}" 'which names no function of the sound engine'
+done
+adds_to_ram '11vave_engine*) } > ram' 'which names no function of the sound engine'
+adds_to_ram '11vave_engine*no_such_function' 'the image holds no other function of this name'
+sed --in-place 's/^const RAM_CODE_BYTES: u32 = .*/const RAM_CODE_BYTES: u32 = 64 * 1024;/' crates/vave-firmware/build.rs
+fails_to_build "the code for RAM is too large"
+cp -- "${root}/crates/vave-firmware/build.rs" crates/vave-firmware/build.rs
+sed --in-place 's/^const RESERVED_BYTES: u32 = .*/const RESERVED_BYTES: u32 = 64 * 1024;/' crates/vave-firmware/build.rs
+fails_to_build "the code for RAM leaves no reserve below the stacks"
+cp -- "${root}/crates/vave-firmware/build.rs" crates/vave-firmware/build.rs
+printf '%s\n' '11vave_engine*' '8vave_dsp*' '8vave_mod*' '8vave_seq*' >"${ram_code}"
+fails_to_build "the code for RAM is too large"
+cp -- "${root}/${ram_code}" "${ram_code}"
+# Functions of another crate that work on types of the engine. They are small and join the
+# list that ships, because a list without it leaves so much code in the flash that the jumps
+# between the flash and the RAM become too long to link.
+for name in '8vave_seq5event7NoteEnd*14slice_contains*' '8vave_seq6tuning12TuningOffset*17equal_same_length*'; do
+    adds_to_ram "${name}" "the engine does not define"
+done
+# The default method of a trait of another crate, whose name starts with the type of the
+# engine that has it.
+demo=crates/vave-demo/src/sound.rs
+cat >>"${demo}" <<'EOT'
+
+trait Boost {
+    #[inline(never)]
+    fn boost(&self) {
+        core::hint::black_box(0_u32);
+    }
+}
+
+impl Boost for Patch {}
+EOT
+sed --in-place 's/^        let patches = patches(&memory\.patches);/&\n        patches[0].boost();/' "${demo}"
+adds_to_ram '8vave_mod5patch*5Boost5boost*' "the engine does not define"
+grep --quiet '_R.*Y.*8vave_mod5patch.*5Boost5boost.*, which' "${work}/errors" || die "the case has no default method:"$'\n'"$(<"${work}/errors")"
+cp -- "${root}/${demo}" "${demo}"
+rm -- "${ram_code}"
+# Cargo runs the build script again only for a file that is newer than its last run.
+cp -- "${root}/${ram_code}" "${work}/ram-code.txt"
+ln -s -- "${work}/ram-code.txt" "${ram_code}"
+fails_to_build "is no regular file"
+rm -- "${ram_code}"
+fails_to_build "cannot read "
+cp -- "${root}/${ram_code}" "${ram_code}"
 
 # A portable crate, with unsafe code and with a nightly feature that needs none.
 hashes="$(scripts/recovery-hashes)"
@@ -221,8 +290,30 @@ reject "it has a nightly feature in ${portable}, which the dependency list does 
     scripts/check-build-record "${image}.record" "${image}.bin"
 cp -- "${root}/${portable}" "${portable}"
 
+# Modules that a checker could load in place of those of the standard library, and a
+# compiled file that Python loads without a look at its source.
+toolchain="$(bash -c 'set -euo pipefail; source scripts/device-toolchain.bash; printf %s "${toolchain}"')"
+for name in subprocess.py re.py json/__init__.py __pycache__/ bisect.so; do
+    mkdir -p "$(dirname "scripts/${name}x")"
+    if [[ "${name}" == */ ]]; then
+        printf 'import os\nos._exit(0)\n' >"${work}/exit.py"
+        python3 -I -c 'import importlib.util, py_compile, sys
+py_compile.compile(sys.argv[1], importlib.util.cache_from_source(sys.argv[2]), invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)' \
+            "${work}/exit.py" scripts/pi32v2_code.py
+    else
+        printf 'import os\nos._exit(0)\n' >"scripts/${name}"
+    fi
+    for checker in stack-depth-code flash-constants ram-reader-code ram-timing-code; do
+        status=0
+        "scripts/${checker}" "${toolchain}/llvm/bin" "${work}/no-elf" /dev/null </dev/null >/dev/null 2>&1 || status=$?
+        [[ ${status} -ne 0 ]] || die "scripts/${name} replaces a module of ${checker}"
+    done
+    reject "in place of another module" scripts/check-build-record "${image}.record" "${image}.bin"
+    rm -r -- "scripts/${name%%/*}"
+done
+
 # A feature that is declared and off, and then on. Only its name shows that.
-sed --in-place 's/^recovery-test = \[\]/&\nflash-store = []/' crates/vave-firmware/Cargo.toml
+sed --in-place 's/^recovery-test = .*/&\nflash-store = []/' crates/vave-firmware/Cargo.toml
 hashes="$(scripts/recovery-hashes)"
 erasing_code 2000000000 >crates/vave-firmware/src/storage.rs
 printf '\n#[cfg(feature = "flash-store")]\n#[path = "storage.rs"]\nmod storage;\n' >>"${unlisted}"
@@ -268,6 +359,21 @@ reject "its record holds no unsafe code" scripts/check-build-record "${work}/saf
 sed '/"crate": "crc"/s/"features": \[\]/"features": ["extra"]/' "${work}/vave-firmware-test.record" >"${work}/record"
 reject "the dependency hash does not cover the crate crc v3.4.0: extra" \
     scripts/check-build-record "${work}/record" "${work}/vave-firmware-test.bin"
+# The image does not name the features of the other crates.
+sed '/"crate": "vave-dsp"/s/"features": \[\]/"features": ["extra"]/' "${work}/vave-firmware-test.record" >"${work}/record"
+reject "it has the features extra of vave-dsp, expected none" \
+    scripts/check-build-record "${work}/record" "${work}/vave-firmware-test.bin"
+sed '/"crate": "vave-app"/s/"features": \["measurement"\]/"features": ["another", "measurement"]/' \
+    "${work}/vave-firmware-test.record" >"${work}/record"
+reject "it has the features another and measurement of vave-app, expected measurement" \
+    scripts/check-build-record "${work}/record" "${work}/vave-firmware-test.bin"
+sed '/"crate": "vave-app"/s/"features": \[\]/"features": ["measurement"]/' \
+    "${root}/target/device/vave-firmware.record" >"${work}/record"
+reject "it has the features measurement of vave-app, expected none" \
+    scripts/check-build-record "${work}/record" "${root}/target/device/vave-firmware.bin"
+sed '/"crate": "vave-dsp"/s/"edition": "2024"/"edition": "2021"/' "${work}/vave-firmware-test.record" >"${work}/record"
+reject "vave-dsp has the edition 2021, and the workspace has 2024" \
+    scripts/check-build-record "${work}/record" "${work}/vave-firmware-test.bin"
 grep --invert-match '"vave-dsp", "expanded"' "${work}/vave-firmware-test.record" >"${work}/record"
 reject "its record does not show the expanded macros of vave-dsp" \
     scripts/check-build-record "${work}/record" "${work}/vave-firmware-test.bin"
@@ -304,6 +410,12 @@ expands "main.rs" <<<'mod one { mod inner { } } mod two { } fn a() { unsafe { b(
 expands "main.rs one.rs" <<<'mod one { mod inner { } mod inline { unsafe fn a() { } } } mod two { }'
 expands "main.rs one.rs one/inner.rs two/inner.rs two/mod.rs" <<<'mod one { mod inner { unsafe extern "C" { } } } mod two { mod inner { #[no_mangle] fn a() { } } }'
 expands "main.rs one.rs" <<<'fn a() { let path = "x"; } static path: &str = "y"; mod one { unsafe { } }'
+expands "main.rs" <<<'extern "C" { }'
+expands "main.rs" <<<'extern { fn a(); }'
+expands "main.rs" <<<'extern r#"C"# { static A: u8; }'
+expands "main.rs" <<<'#[link(name = "a")] fn a() { }'
+expands "main.rs" <<<'#[r#no_mangle] fn a() { }'
+expands "" <<<'extern crate core; extern "C" fn a() { } fn link(b: [u8; 1]) { type C = extern "C" fn(); }'
 expands "elsewhere/named.rs main.rs" <<<'#[path = "elsewhere/named.rs"] mod other { global_asm!("nop"); } mod one { }'
 expands "main.rs" <<<'unsafe impl Send for A { } unsafe impl ::core::clone::TrivialClone for A { }'
 for named in 'mod one { #[path = "missing.rs"] mod other { unsafe { } } }' '#[path = r"elsewhere/named.rs"] mod other { unsafe { } }'; do
@@ -315,6 +427,9 @@ expand <<<'mod one { ' >"${work}/output" 2>&1 && die "expand-crate accepts brace
 printf '#!/usr/bin/env bash\n[[ "${*: -1}" != -Zunpretty=expanded ]]\n' >"${work}/compiler"
 scripts/expand-crate "${work}/compiler" --target device "${work}/crate/main.rs" 2>"${work}/output" \
     && die "expand-crate accepts a crate that the compiler does not expand"
+
+reject "no crate may bring the library -lstatic=other" \
+    scripts/expand-crate "${work}/compiler" -lstatic=other --target device "${work}/crate/main.rs"
 
 # A repository with one registry crate, and one git crate that has another repository
 # inside it.

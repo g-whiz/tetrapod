@@ -1,7 +1,7 @@
 //! The functions that every shape on the display goes through.
 //!
-//! A [`Canvas`] holds a strip of the display and draws rectangles, frames, icons, and
-//! text. It can also find out which tiles of the strip a shape touches, without drawing
+//! A [`Canvas`] holds a strip of the display and draws rectangles, frames, icons,
+//! pictures, and text. It can also find out which tiles of the strip a shape touches, without drawing
 //! it: [`Keys`] holds a checksum of the shapes for each tile, so a tile with the same
 //! key as before looks the same.
 //!
@@ -19,7 +19,9 @@
 #![forbid(unsafe_code)]
 
 mod canvas;
+mod curves;
 mod keys;
 
-pub use canvas::{Area, Canvas, Colour, Font, Glyph, Icon, Pixels, ROWS, WIDTH};
+pub use canvas::{Area, Canvas, Colour, Font, Glyph, Icon, Palette, Pixels, ROWS, Sprite, WIDTH};
+pub use curves::{Curves, Layer, POINTS, Rows};
 pub use keys::{Keys, TILE_WIDTH, TILES};

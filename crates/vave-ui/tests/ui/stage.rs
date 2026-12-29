@@ -8,7 +8,8 @@ use vave_seq::{
 };
 use vave_ui::canvas::{Canvas, Pixels, ROWS, WIDTH};
 use vave_ui::{
-    Button, Control, Event, Interface, Key, Knob, Picture, Screen, Session, Shown, Time,
+    Button, Control, Event, Interface, Key, Knob, Picture, ProjectMemory, Region, Screen, Session,
+    Shown, Time,
 };
 
 /// The step, the length in sixteenths of a step, the number, and the level of a note.
@@ -68,8 +69,14 @@ pub(crate) struct Stage {
     pub(crate) patches: [Patch; TRACKS],
     /// The track and the number of each start of a note.
     pub(crate) starts: Vec<(u8, u8)>,
+    /// The level of each of these starts.
+    pub(crate) levels: Vec<u8>,
     /// The notes that started and did not end.
     sounding: Vec<(NoteId, (u8, u8))>,
+    /// What serves the requests for projects, if anything does.
+    pub(crate) memory: Option<Box<ProjectMemory>>,
+    /// The controls that are down, from the oldest one.
+    pub(crate) held: Vec<Control>,
 }
 
 impl Stage {
@@ -88,13 +95,42 @@ impl Stage {
             display: vec![[0; 2]; 240 * 240],
             patches: [const { Patch::new() }; TRACKS],
             starts: Vec::new(),
+            levels: Vec::new(),
             sounding: Vec::new(),
+            memory: None,
+            held: Vec::new(),
+        }
+    }
+
+    /// Returns a device in the same state, which goes its own way from now on.
+    pub(crate) fn fork(&self) -> Self {
+        Self {
+            interface: self.interface.clone(),
+            session: self.session.clone(),
+            now: self.now,
+            picture: Picture::new(),
+            display: self.display.clone(),
+            patches: self.patches.clone(),
+            starts: self.starts.clone(),
+            levels: self.levels.clone(),
+            sounding: self.sounding.clone(),
+            memory: self.memory.clone(),
+            held: self.held.clone(),
         }
     }
 
     pub(crate) fn with_demo() -> Self {
         let mut stage = Self::new();
         vave_ui::fill_with_demo(&mut stage.session).unwrap();
+        stage
+    }
+
+    /// Returns a device with the demo as the first of four projects.
+    pub(crate) fn with_projects() -> Self {
+        let mut stage = Self::with_demo();
+        let mut memory = Box::new(ProjectMemory::new());
+        memory.offer(&mut stage.interface, &mut stage.session);
+        stage.memory = Some(memory);
         stage
     }
 
@@ -107,8 +143,16 @@ impl Stage {
     }
 
     pub(crate) fn event(&mut self, event: Event) {
+        match event {
+            Event::Press(control) => self.held.push(control),
+            Event::Release(control) => self.held.retain(|held| *held != control),
+            Event::Turn(..) => {}
+        }
         let now = self.time();
         self.interface.handle(event, &mut self.session, now);
+        if let Some(memory) = &mut self.memory {
+            memory.serve(&mut self.interface, &mut self.session);
+        }
     }
 
     pub(crate) fn press(&mut self, control: Control) {
@@ -153,12 +197,22 @@ impl Stage {
 
     /// Plays blocks for at least this many milliseconds.
     pub(crate) fn play(&mut self, millis: u32) {
+        self.play_blocks(millis);
+        self.wait(millis);
+    }
+
+    /// Plays as [`play`](Self::play) does, but nothing that waits for a time happens.
+    pub(crate) fn play_without_advance(&mut self, millis: u32) {
+        self.play_blocks(millis);
+        self.now += millis;
+    }
+
+    fn play_blocks(&mut self, millis: u32) {
         let mut output = BlockOutput::new();
         for _ in 0..(millis * 44_100 / 1_000).div_ceil(BLOCK_FRAMES.into()) {
             self.session.next_block(&self.patches, &mut output);
             self.keep_events(&output);
         }
-        self.wait(millis);
     }
 
     fn keep_events(&mut self, output: &BlockOutput) {
@@ -169,6 +223,7 @@ impl Stage {
                         Sounding::NoteStart(note) => {
                             let start = (on.number(), note.number().number());
                             self.starts.push(start);
+                            self.levels.push(note.level().number());
                             self.sounding.push((note.id(), start));
                         }
                         Sounding::NoteEnd(note) => {
@@ -247,13 +302,20 @@ impl Stage {
         while self.interface.prepare(&self.session) {}
     }
 
-    /// Finishes the picture that was begun, or draws a whole one, and returns how many
-    /// pixels the display was sent.
+    /// Finishes the picture that was begun, or draws a whole one, with the decoration.
+    /// Returns how many pixels the display was sent.
     pub(crate) fn draw(&mut self) -> usize {
         self.read_waveforms();
         let mut sent = 0;
         loop {
             let (is_complete, pixels) = self.draw_step();
+            sent += pixels;
+            if is_complete {
+                break;
+            }
+        }
+        loop {
+            let (is_complete, pixels) = self.decorate_step();
             sent += pixels;
             if is_complete {
                 return sent;
@@ -264,25 +326,36 @@ impl Stage {
     /// Goes one step on in the picture. Returns whether it was the last one, and how many
     /// pixels the display was sent.
     pub(crate) fn draw_step(&mut self) -> (bool, usize) {
+        self.step(false)
+    }
+
+    /// Goes one step on with the decoration, and returns the same.
+    pub(crate) fn decorate_step(&mut self) -> (bool, usize) {
+        self.step(true)
+    }
+
+    fn step(&mut self, is_decoration: bool) -> (bool, usize) {
         let now = self.time();
         let mut sent = 0;
         let shown = self.interface.shown(&self.session, now);
-        let is_complete = self.picture.draw_next(
-            shown,
-            |canvas| self.interface.draw(canvas, &self.session, now),
-            |region| {
-                let width = usize::from(region.width());
-                let (pixels, []) = region.bytes().as_chunks::<2>() else {
-                    panic!("a region ends in the middle of a pixel");
-                };
-                assert_eq!(pixels.len(), width * 8);
-                for (row, pixels) in pixels.chunks(width).enumerate() {
-                    let start = (usize::from(region.y()) + row) * 240 + usize::from(region.x());
-                    self.display[start..start + width].copy_from_slice(pixels);
-                }
-                sent = pixels.len();
-            },
-        );
+        let draw = |canvas: &mut Canvas<'_>| self.interface.draw(canvas, &self.session, now);
+        let show = |region: Region<'_>| {
+            let width = usize::from(region.width());
+            let (pixels, []) = region.bytes().as_chunks::<2>() else {
+                panic!("a region ends in the middle of a pixel");
+            };
+            assert_eq!(pixels.len(), width * 8);
+            for (row, pixels) in pixels.chunks(width).enumerate() {
+                let start = (usize::from(region.y()) + row) * 240 + usize::from(region.x());
+                self.display[start..start + width].copy_from_slice(pixels);
+            }
+            sent = pixels.len();
+        };
+        let is_complete = if is_decoration {
+            self.picture.decorate_next(shown, draw, show)
+        } else {
+            self.picture.draw_next(shown, draw, show)
+        };
         (is_complete, sent)
     }
 

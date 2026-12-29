@@ -64,7 +64,7 @@ expect_rejection() {
 }
 
 # A check with a wrong number of files has to print the usage, and not read what is there.
-for arguments in "song-times" "cost" "ram-timing-estimate one" "package one two three"; do
+for arguments in "song-times" "record-songs one two" "cost" "ram-timing-estimate one" "package one two three"; do
     status=0
     read -ra words <<<"${arguments}"
     "${root}/scripts/emulator-runner" run -- "${words[@]}" >/dev/null 2>"${work}/usage.txt" || status=$?
@@ -94,7 +94,7 @@ replace() {
 head -c 1000 "${release}" >"${work}/truncated.bin"
 # Asks the ROM for something else, and leaves out the wait after the hold of the second
 # processor: `r0 = 10` before the call of the wait becomes `r0 = 0`.
-replace '\x40[\x2a]\xbf\xea\x95\xff' '\x40\x20\xbf\xea\x95\xff' "${test}" "${work}/no-wait.bin"
+replace '\x40[\x2a]\x80\xea\x9f\x00' '\x40\x20\x80\xea\x9f\x00' "${test}" "${work}/no-wait.bin"
 replace usb_update_mode usb_update_modf "${work}/no-wait.bin" "${work}/text.bin"
 for image in "${release}" "${test}" "${core}"; do
     replace VBRC VBRX "${image}" "${work}/marker-${image##*/}"
@@ -146,11 +146,11 @@ replace_function() {
     cp -- "${images}/$1.bin" "$4"
     dd if="$4.code" of="$4" bs=1 seek="$((16#${address} - 0x02000120))" conv=notrunc status=none
 }
-replace_function vave-prototype 4draw6screen "rts" "${work}/blind.bin"
-replace_function vave-prototype 9Interface6handle "rts" "${work}/deaf.bin"
+replace_function vave-prototype 4draw7content "rts" "${work}/blind.bin"
+replace_function vave-prototype 6Device10take_input "rts" "${work}/deaf.bin"
 replace_function vave-prototype 5Sound6render "rts" "${work}/mute.bin"
-replace_function vave-prototype 9Interface6handle $'r0 = 0x10000\n[r0+0] |= 0x10\n1:\ngoto 1b' "${work}/reset.bin"
-replace_function vave-prototype 9Interface6handle $'r0 = 0\ngoto r0' "${work}/fault.bin"
+replace_function vave-prototype 6Device10take_input $'r0 = 0x10000\n[r0+0] |= 0x10\n1:\ngoto 1b' "${work}/reset.bin"
+replace_function vave-prototype 6Device10take_input $'r0 = 0\ngoto r0' "${work}/fault.bin"
 # The same work with 5,000 more passes of a loop in each call, so that the kernels still
 # give their results.
 replace_function vave-dsp-check 3mem6memset \
@@ -387,23 +387,6 @@ assemble_calls "${work}/one-formatter.elf" <<'EOF'
 table:
     .long "<Plain as core::fmt::Display>::fmt"
 EOF
-# Holds a part of the measurement, but no function that its call can lead to.
-assemble_calls "${work}/no-measurement.elf" <<'EOF'
-    [--sp] = rets
-    call 1f
-    pc = [sp++]
-    .globl _RNvMNtNtC8vave_app3app11measurementNtB2_11Measurement4step
-    .type _RNvMNtNtC8vave_app3app11measurementNtB2_11Measurement4step,@function
-_RNvMNtNtC8vave_app3app11measurementNtB2_11Measurement4step:
-1:
-    [--sp] = rets
-    call r4
-    pc = [sp++]
-    .globl "vave_kernels::probe::add_up"
-    .type "vave_kernels::probe::add_up",@function
-"vave_kernels::probe::add_up":
-    rts
-EOF
 assemble_calls "${work}/register-stack.elf" <<'EOF'
     sp = r4
     rts
@@ -423,6 +406,91 @@ assemble_calls "${work}/loop.elf" <<'EOF'
     {r4} = [sp++]
     rts
 EOF
+
+# Links an image with the start of the second processor, whose lines after its interrupt
+# setting are on standard input, and a function that runs the illegal instruction.
+assemble_second_core() {
+    local lines
+    lines="$(cat)"
+    assemble_calls "$1" <<EOF
+    rts
+    .globl vave_second_core_entry
+    .type vave_second_core_entry,@function
+vave_second_core_entry:
+    cli
+    r0 = 0
+    icfg = r0
+${lines}
+    .globl vave_second_core_main
+    .type vave_second_core_main,@function
+vave_second_core_main:
+    sp += -20
+1:
+    goto 1b
+    .globl $2
+    .type $2,@function
+$2:
+    .long 0x1e01e800
+    goto 1b
+EOF
+}
+second_stacks='    usp = 0x01c7ec00
+    sp = 0x01c7ef00
+    ssp = 0x01c7ef00'
+assemble_second_core "${work}/second-core.elf" vave_second_core_fault <<EOF
+${second_stacks}
+    reti = vave_second_core_main
+    rti
+EOF
+assemble_second_core "${work}/second-illegal.elf" other_fault <<EOF
+${second_stacks}
+    reti = vave_second_core_main
+    rti
+EOF
+assemble_second_core "${work}/second-target.elf" vave_second_core_fault <<EOF
+${second_stacks}
+    reti = other
+    rti
+EOF
+assemble_second_core "${work}/second-stack.elf" vave_second_core_fault <<EOF
+${second_stacks/ec00/ed00}
+    reti = vave_second_core_main
+    rti
+EOF
+
+# Links an image whose reader of the flash settings holds the lines on standard input.
+assemble_reader() {
+    local name=_RNvNtCsabc_13vave_firmware13flash_reading18read_flash_setting
+    {
+        printf '    .globl %s\n    .type %s,@function\n%s:\n' "${2:-${name}}" "${2:-${name}}" "${2:-${name}}"
+        cat
+        printf '    rts\n'
+    } | assemble "$1.o"
+    link_at 0x02000120 "$1"
+}
+flash_reads='    r2 = 0x40200
+    r0 = [r2+0]
+    r2 = 0x40204
+    r1 = [r2+0]'
+assemble_reader "${work}/flash-reads.elf" <<<"${flash_reads}"
+assemble_reader "${work}/flash-reads-elsewhere.elf" other <<<"${flash_reads}"
+assemble_reader "${work}/flash-reads-twice.elf" <<<"${flash_reads}"$'\n'"${flash_reads}"
+assemble_reader "${work}/flash-write.elf" <<<"${flash_reads/r1 = \[r2+0\]/[r2+0] = r1}"
+assemble_reader "${work}/flash-other-register.elf" <<<"${flash_reads/r1 = \[r2+0\]/r1 = [r3+0]}"
+assemble_reader "${work}/flash-other-address.elf" <<<"${flash_reads/0x40204/0x40208}"
+
+# Links an image with a table of jumps, whose words are given. As an instruction, each would
+# call an address outside the image. The assembler drops a label with the compiler's name.
+assemble_table() {
+    {
+        printf '    .globl other\n    .type other,@function\nother:\n    rts\n    .zero 0xbe\ntable:\n'
+        printf '    .long %s\n' "${@:2}"
+    } | assemble "$1.o"
+    link_at 0x0204ea00 "$1"
+    "${toolchain}/llvm/bin/llvm-objcopy" --redefine-sym table=.Ljta0 "$1"
+}
+assemble_table "${work}/jump-table.elf" 0x0204eaac 0x0204eaac
+assemble_table "${work}/jump-table-end.elf" 0x0204eaac 0x0304eaac
 
 # Links an image with one function of the engine, which holds the lines on standard input.
 assemble_engine() {
@@ -465,6 +533,105 @@ assemble_engine "${work}/largest-frame.elf" <<'EOF'
 EOF
 "${root}/scripts/check-frame-sizes" "${work}/largest-frame.elf" >/dev/null
 
+# The list of the functions that run from RAM, with one name too many, with one that stays
+# in flash, and with one too few. A function of the application gets the name of one of the
+# engine, because the list cannot move it.
+ram_code="${root}/crates/vave-firmware/ram-code.txt"
+{ cat "${ram_code}"; echo "11vave_engine*no_such_function"; } >"${work}/unknown-function.txt"
+{ cat "${ram_code}"; echo "11vave_engine*8in_flash"; } >"${work}/function-in-flash.txt"
+sed '$d' "${ram_code}" >"${work}/function-too-few.txt"
+expect_failure "it holds no function for 11vave_engine*no_such_function" \
+    "${root}/scripts/check-ram-code" "${work}/unknown-function.txt" "${images}/vave-firmware-test.elf"
+picture="$("${toolchain}/llvm/bin/llvm-nm" --format=just-symbols "${images}/vave-firmware-test.elf" |
+    grep '^_R.*8vave_app3app7picture$')"
+"${toolchain}/llvm/bin/llvm-objcopy" --redefine-sym "${picture}=_RNvCs1_11vave_engine8in_flash" \
+    "${images}/vave-firmware-test.elf" "${work}/function-in-flash.elf"
+expect_failure "is not in RAM" \
+    "${root}/scripts/check-ram-code" "${work}/function-in-flash.txt" "${work}/function-in-flash.elf"
+expect_failure "no pattern names" \
+    "${root}/scripts/check-ram-code" "${work}/function-too-few.txt" "${images}/vave-firmware-test.elf"
+expect_failure "it has no section for code in RAM" \
+    "${root}/scripts/check-ram-code" "${ram_code}" "${images}/vave-firmware.elf"
+
+# The list decides alone what the dependency hash does not show, so the check reads it as
+# strictly as the build script.
+ln -s -- "${ram_code}" "${work}/linked-list.txt"
+expect_failure "it is no regular file" \
+    "${root}/scripts/check-ram-code" "${work}/linked-list.txt" "${images}/vave-firmware-test.elf"
+for name in 13vave_firmware7service6handle '*' '8vave_dsp[a-z]*'; do
+    { cat "${ram_code}"; echo "${name}"; } >"${work}/line-${#cases[@]}.txt"
+    expect_failure "names no function of the sound engine" \
+        "${root}/scripts/check-ram-code" "${work}/line-${#cases[@]}.txt" "${images}/vave-firmware-test.elf"
+done
+
+# Gives a function of the engine in RAM the name of one of the firmware, of one that has no
+# mangled name, of one of core for a type of the engine, of one that the engine defines for
+# a type of the firmware, and none.
+limiter="$("${toolchain}/llvm/bin/llvm-nm" --format=just-symbols "${images}/vave-firmware-test.elf" |
+    grep '^_R.*8vave_dsp7limiter.*7Limiter7process$')"
+[[ -n "${limiter}" ]] || die "the test build has no limiter"
+renamed() {
+    local name="$1" file="${work}/renamed-${#cases[@]}.elf"
+    "${toolchain}/llvm/bin/llvm-objcopy" --redefine-sym "${limiter}=${name}" "${images}/vave-firmware-test.elf" "${file}"
+    expect_failure "$2" "${root}/scripts/check-ram-code" "${ram_code}" "${file}"
+}
+renamed _RNvNtCs1_13vave_firmware8vave_dsp7limiter7Limiter7process "the engine does not define"
+renamed memcpy "the engine does not define memcpy, which is in RAM"
+renamed _RNvXNtCs1_4core3cmpNtNtCs2_8vave_dsp7limiter7Limiter7process "the engine does not define"
+renamed _RNvXNtCs1_8vave_dsp7limiterNtCs2_13vave_firmware7Limiter7process "must stay in flash"
+{ grep --invert-match '7Limiter7process$' "${ram_code}"; } >"${work}/without-limiter.txt"
+"${toolchain}/llvm/bin/llvm-objcopy" --strip-symbol="${limiter}" "${images}/vave-firmware-test.elf" "${work}/nameless.elf"
+expect_failure "the section holds bytes of no function" \
+    "${root}/scripts/check-ram-code" "${work}/without-limiter.txt" "${work}/nameless.elf"
+
+# Puts the return from an interrupt at the start of the limiter, which no known entry leads to.
+place="$("${toolchain}/llvm/bin/llvm-nm" --format=posix "${images}/vave-firmware-test.elf" |
+    awk -v name="${limiter}" '$1 == name { print $3 }')"
+section="$("${toolchain}/llvm/bin/llvm-readelf" --wide --sections "${images}/vave-firmware-test.elf" |
+    sed -n 's/^ *\[ *[0-9]*\] \.ram_code  *[A-Z]*  *\([0-9a-f]*\) \([0-9a-f]*\) .*/\1 \2/p')"
+cp -- "${images}/vave-firmware-test.elf" "${work}/interrupt-in-ram.elf"
+printf '\x81\x00' | dd of="${work}/interrupt-in-ram.elf" bs=1 conv=notrunc status=none \
+    seek="$((16#${place} - 16#${section% *} + 16#${section#* }))"
+expect_failure "is in RAM and returns from an interrupt" \
+    "${root}/scripts/check-ram-code" "${ram_code}" "${work}/interrupt-in-ram.elf"
+
+# Lets the check look for the copy into RAM in a function that the start does not call, and
+# then in none.
+copy="$("${toolchain}/llvm/bin/llvm-nm" --format=just-symbols "${images}/vave-firmware-test.elf" |
+    grep '^_R.*13vave_firmware8ram_code4load$')"
+"${toolchain}/llvm/bin/llvm-objcopy" --strip-symbol="${copy}" "${images}/vave-firmware-test.elf" "${work}/no-copy.elf"
+"${toolchain}/llvm/bin/llvm-objcopy" --add-symbol "${copy}=.text:0x0,function" "${work}/no-copy.elf" "${work}/late-copy.elf"
+expect_failure "in RAM, which may not be there yet" \
+    "${root}/scripts/check-ram-code" "${ram_code}" "${work}/late-copy.elf"
+# Lets a function of the application start with a jump into RAM, which is right after the
+# copy, and then lets an entry of an interrupt lie there. No call leads into RAM on that way.
+# The list cannot name this function, so it always stays in flash.
+tail="$("${toolchain}/llvm/bin/llvm-nm" --format=posix "${images}/vave-firmware-test.elf" |
+    sed -n 's/^_R.*8vave_app3app7picture [tT] \([0-9a-f]*\) .*/\1/p')"
+section="$("${toolchain}/llvm/bin/llvm-readelf" --wide --sections "${images}/vave-firmware-test.elf" |
+    sed -n 's/^ *\[ *[0-9]*\] \.text  *[A-Z]*  *\([0-9a-f]*\) \([0-9a-f]*\) .*/\1 \2/p')"
+[[ "${tail}" =~ ^[0-9a-f]+$ && -n "${section}" ]] || die "the test build has not one function that draws a picture"
+tail="$((16#${tail} - 16#${section% *}))"
+assemble "${work}/picture-jump.o" <<EOF
+1:
+goto 1b + $((16#${place} - 16#${section% *} - tail))
+EOF
+"${toolchain}/llvm/bin/llvm-objcopy" --output-target=binary "${work}/picture-jump.o" "${work}/picture-jump.code"
+cp -- "${images}/vave-firmware-test.elf" "${work}/picture-jump.elf"
+dd if="${work}/picture-jump.code" of="${work}/picture-jump.elf" bs=1 conv=notrunc status=none seek="$((tail + 16#${section#* }))"
+"${root}/scripts/check-ram-code" "${ram_code}" "${work}/picture-jump.elf" >/dev/null
+printf -v tail '0x%x' "${tail}"
+for entry in vave_service_entry fm1_timer5_isr vave_exception_entry; do
+    "${toolchain}/llvm/bin/llvm-objcopy" --strip-symbol="${entry}" "${work}/picture-jump.elf" "${work}/no-${entry}.elf"
+    expect_failure "it does not hold ${entry}" \
+        "${root}/scripts/check-ram-code" "${ram_code}" "${work}/no-${entry}.elf"
+    "${toolchain}/llvm/bin/llvm-objcopy" --add-symbol "${entry}=.text:${tail},function" "${work}/no-${entry}.elf" "${work}/tail-${entry}.elf"
+    expect_failure "in RAM, which may not be there yet" \
+        "${root}/scripts/check-ram-code" "${ram_code}" "${work}/tail-${entry}.elf"
+done
+expect_failure "vave_firmware::ram_code::load" \
+    "${root}/scripts/check-ram-code" "${ram_code}" "${work}/no-copy.elf"
+
 # Gives an image other sizes of its stacks.
 resize_stacks() {
     "${toolchain}/llvm/bin/llvm-objcopy" --strip-symbol="$2" --add-symbol "$2=$3" "${images}/vave-firmware.elf" "$1"
@@ -472,10 +639,10 @@ resize_stacks() {
 resize_stacks "${work}/small-main.elf" __sstack_top 0x01c7b800
 resize_stacks "${work}/small-interrupts.elf" __interrupt_stack_end 0x01c77b00
 
-# The entry for exceptions starts with `cli; csync; goto -2`. The first of them becomes
-# `[--sp] = rets`. The recovery core masks interrupts with the same instruction, so the
-# text holds all three.
-replace '\x60\x00\x20\x00\xf7\x9f' '\x10\x04\x20\x00\xf7\x9f' "${images}/vave-firmware.elf" \
+# The entry for exceptions starts with `cli; csync; r0 = 0x50000`. The first of them becomes
+# `[--sp] = rets`. Other code masks interrupts with the same instruction, so the text holds
+# all three. The last byte of the third one is a line feed, where `sed` ends its line.
+replace '\x60\x00\x20\x00\x60\xe0\xa0$' '\x10\x04\x20\x00\x60\xe0\xa0' "${images}/vave-firmware.elf" \
     "${work}/exception-stack.elf"
 "${toolchain}/llvm/bin/llvm-objcopy" --strip-symbol=vave_exception_entry "${images}/vave-firmware.elf" \
     "${work}/no-exception.elf"
@@ -536,8 +703,8 @@ cp -- "${images}/vave-prototype.bin" "${work}/prototype.bin"
 expect_package_failure "does not name the FM-1" prototype.bin "${images}/vave-prototype.elf"
 expect_rejection recovery-block "${images}/vave-prototype.bin" "${test}" "${core}" "the recovery core in the release build differs"
 expect_rejection prototype "${images}/vave-firmware-emulator.bin" "expected only the line of the start"
-expect_rejection prototype "${work}/blind.bin" "the screen stays the same after: a screen key"
-expect_rejection prototype "${work}/deaf.bin" "the loudest sample is 0 in: a clip of drums"
+expect_rejection prototype "${work}/blind.bin" "the screen stays the same after: a key on the first screen"
+expect_rejection prototype "${work}/deaf.bin" "the screen stays the same after: a held GLO"
 expect_rejection prototype "${work}/mute.bin" "the loudest sample is 0 in: a clip of drums"
 expect_rejection prototype "${work}/reset.bin" "the processor faulted: the image reset the chip"
 expect_rejection prototype "${work}/fault.bin" "the processor faulted: "
@@ -564,8 +731,27 @@ for register in "${registers[@]}"; do
         "${root}/scripts/check-flash-code" "${work}/word-${register}.elf"
 done
 "${root}/scripts/check-flash-code" "${work}/other-constants.elf" >/dev/null
+"${root}/scripts/check-flash-code" "${work}/flash-reads.elf" >/dev/null
+"${root}/scripts/check-flash-code" "${work}/jump-table.elf" >/dev/null
+expect_failure "which is outside the image" "${root}/scripts/check-flash-code" "${work}/jump-table-end.elf"
+for file in elsewhere:0x40200 twice:0x40200 write:0x40204 other-register:0x40204 other-address:0x40208; do
+    path="${work}/flash-reads-${file%:*}.elf"
+    [[ -f "${path}" ]] || path="${work}/flash-${file%:*}.elf"
+    expect_failure "holds ${file#*:}, a register of the flash controller" "${root}/scripts/check-flash-code" "${path}"
+done
 expect_failure "it holds no instruction" "${root}/scripts/check-flash-code" "${work}/data-only.elf"
 expect_failure "other at 0x0 jumps to 0x1f00006, which is outside the image" "${root}/scripts/check-flash-code" "${work}/far-call.elf"
+# A section without a type lies at address 0 in the list, and it is not in the image.
+printf '%s\n' "  6 .text 00000100 02001400 02001400 TEXT" "  7 .bss 00000040 01c00000 01c00000 BSS" \
+    " 12 .comment 00000122 00000000 00000000 " " 15 .strtab 0001f37b 00000000 00000000 " >"${work}/sections.txt"
+printf '%s\n' "02001400 <other>:" $' 2001400: 80 ea ee 03  \t\tcall -33559552 ' >"${work}/low-call.txt"
+: >"${work}/empty.bin"
+status=0
+found="$("${root}/scripts/flash-constants" "${work}/low-call.txt" "${work}/sections.txt" "${work}/empty.bin")" || status=$?
+if [[ ${status} -ne 1 || "${found}" != "other at 0x2001400 jumps to 0x4, which is outside the image" ]]; then
+    printf 'self-test-device-checks: flash-constants exited %s for a jump to a low address:\n%s\n' "${status}" "${found}" >&2
+    exit 1
+fi
 expect_failure "other at 0x0 jumps to 0x100004, which is outside the image" "${root}/scripts/check-flash-code" "${work}/far-jump.elf"
 expect_failure "other at 0x2000120 jumps to 0x876e6, which is outside the image" "${root}/scripts/check-flash-code" "${work}/low-call.elf"
 
@@ -574,13 +760,16 @@ expect_depth_failure() {
 }
 expect_depth_failure "of the recovery core 0 times, and the list says" plain-calls.elf
 expect_depth_failure "of the recovery core 0 times, and the list says" zeros.elf
+expect_depth_failure "of the recovery core 0 times, and the list says" second-core.elf
+expect_depth_failure "other_fault holds the instruction '<unknown>'" second-illegal.elf
+expect_depth_failure "in place of 'reti = " second-target.elf
+expect_depth_failure "in place of 'usp = " second-stack.elf
 expect_depth_failure "the list has no such call" register-call.elf
 expect_depth_failure "other jumps to an address in a register" register-jump.elf
 expect_depth_failure "other holds the instruction 'sp = r4'" register-stack.elf
 expect_depth_failure "can call itself" recursion.elf
 expect_depth_failure "core::fmt::write at" formatter.elf
 expect_depth_failure "core::fmt::write can call 1 functions through an address, and the list says 8: <Plain as" one-formatter.elf
-expect_depth_failure "Measurement>::step can call 0 functions through an address, and the list says 1: none" no-measurement.elf
 expect_depth_failure "other leaves with the wrong stack" left-over.elf
 expect_depth_failure "with two depths of the stack" loop.elf
 expect_depth_failure "of the 2048 bytes of the main stack, and 1024 must stay unused" small-main.elf
@@ -687,6 +876,34 @@ write("slower-times.txt", [time * 11 // 10 for time in times])
 write("short-times.txt", times[:540])
 write("new-times.txt", times, rounds=0)
 write("more-times.txt", [*times, 16_000])
+
+
+def write_steps(name, count, unit, wrong_place):
+    values = [(place + 1) * unit for place in range(count)]
+    values[wrong_place] = 0
+    padding = [0] * (-count % 5)
+    write(f"{name}.txt", [*values, *padding])
+    write(f"short-{name}.txt", values[: count // 5 * 5 - 5])
+    values[wrong_place] = 3
+    write(f"wrong-{name}.txt", [*values, *padding])
+
+
+# Of the values for both cores, the last one is the number of wrong blocks. The wrong results
+# of the instructions follow their nine times.
+write_steps("cores", 97, 12_288, 96)
+write_steps("instructions", 32, 384, 9)
+
+
+def before_the_measurement(*firsts):
+    lines = "block_mean_permille = 1\nblock_slowest_permille = 1\nblocks = 1\nvalues = {} 0 0 0\n"
+    return "".join(lines.format(first) for first in firsts)
+
+
+# The numbers of these answers are 200, 200, and 0, and then 108 and 200.
+early = before_the_measurement(5 << 8 | 200, 200, 0) + (work / "times.txt").read_text()
+(work / "early-times.txt").write_text(early)
+early = before_the_measurement(2 << 8 | 108, 5 << 8 | 200) + (work / "short-times.txt").read_text()
+(work / "early-short-times.txt").write_text(early)
 write("steady-times.txt", groups + means + [16_000] * len(smallest))
 (work / "cost.txt").write_text("\n".join(costs) + "\n")
 PYTHON
@@ -721,12 +938,38 @@ expect_lines "${work}/table.txt" \
     "busy Synthesizer 3 58.9 38.8 41.3 45.5 0.70 0.67" \
     "a block of the busy song after the rest of the main loop: 1333.3, the next one directly after it: 666.7" \
     "code again code(40) 66.68 66.01"
+cp -- "${work}/table.txt" "${work}/plain-table.txt"
+"${table}" "${work}/early-times.txt" "${work}/cost.txt" >"${work}/table.txt"
+cmp "${work}/plain-table.txt" "${work}/table.txt"
 "${table}" --model "${work}/times.txt" "${work}/slower-times.txt" >"${work}/table.txt"
 expect_lines "${work}/table.txt" \
     "busy CPU0 66.67 73.33 +10.0%" \
     "run 2 Mix 50.00 55.00 +10.0%" \
     "code again code(40) smallest 66.01 72.61 +10.0%" \
     "tracks last kit, no hits 13.50 14.85 +10.0%"
+"${table}" --cores "${work}/cores.txt" >"${work}/table.txt"
+expect_lines "${work}/table.txt" \
+    "thousands of cycles for a block of 128 frames, 2 rounds, 0 wrong blocks" \
+    "busy one core 10.2 20.5 491.5 0.02" \
+    "busy both cores 41.0 51.2 983.0 0.06 0.40" \
+    "drums CPU1 409.6 419.8 6881.3 0.45" \
+    "constants 12 KiB held 61.44 0.00 1.00" \
+    "constants 12 KiB other 58.24 4416.00 0.95"
+"${table}" --instructions "${work}/instructions.txt" >"${work}/table.txt"
+expect_lines "${work}/table.txt" \
+    "smallest cycles for each element, 2 rounds, 0 wrong results" \
+    "nothing 10.00" \
+    "copex 60.00" \
+    "pfetch 1280.00" \
+    "scan of the panel 3520 61440" \
+    "blanking of the lights 5440 92160" \
+    "the control of the counters held 0x0001c80, and 0x0001e00 while they counted" \
+    "additions 8064 8448 8832 9216" \
+    "128 lines of code 11136 11520 11904 12288"
+expect_failure "both cores computed 3 blocks in another way than one" "${table}" --cores "${work}/wrong-cores.txt"
+expect_failure "3 results are wrong" "${table}" --instructions "${work}/wrong-instructions.txt"
+expect_failure "lacks the reports [18, 19]" "${table}" --cores "${work}/short-cores.txt"
+expect_failure "lacks the reports [5, 6]" "${table}" --instructions "${work}/short-instructions.txt"
 sed '/^song-busy-cpu1 /d' "${work}/cost.txt" >"${work}/one-core.txt"
 sed '/^song-busy-cpu1 /,/^song/{/^  Drums /d}' "${work}/cost.txt" >"${work}/no-stage.txt"
 sed '/^song-busy /,/^song/{/^  Reverb /d}' "${work}/cost.txt" >"${work}/no-mixer.txt"
@@ -738,6 +981,7 @@ expect_failure "no more instructions than a smaller case: again code(8)" "${tabl
 expect_failure "lacks the reports [108]" "${table}" --model "${work}/times.txt" "${work}/short-times.txt"
 expect_failure "more than 3% from the estimate: song-drums both" "${table}" --emulator "${work}/times.txt" "${work}/other-cost.txt"
 expect_failure "lacks the reports [108]" "${table}" "${work}/short-times.txt" "${work}/cost.txt"
+expect_failure "lacks the reports [108]" "${table}" "${work}/early-short-times.txt" "${work}/cost.txt"
 expect_failure "from before the end of the first round" "${table}" "${work}/new-times.txt" "${work}/cost.txt"
 expect_failure "holds other cases than probe.rs" "${table}" "${work}/more-times.txt" "${work}/cost.txt"
 expect_failure "does not hold song-busy" "${table}" "${work}/times.txt" "${work}/times.txt"

@@ -188,6 +188,28 @@ impl Kit {
         }
     }
 
+    /// Becomes a new kit, without the copy of a whole empty one.
+    pub(crate) fn restart(&mut self) {
+        let Self {
+            voices,
+            slots,
+            older,
+            ring_down,
+            oscillators,
+            memory,
+            limit,
+        } = self;
+        *voices = Voices::new();
+        for slot in slots {
+            slot.state = State::Free;
+            slot.last_ticks = LastTicks::SILENT;
+        }
+        (*limit, *older) = (ALL_VOICES, 0);
+        *ring_down = RingDown::new();
+        *oscillators = None;
+        *memory = SILENCE;
+    }
+
     /// Starts a hit in the next tick that is rendered.
     ///
     /// The note replaces the same hit if it sounds. Otherwise it takes a free voice, or

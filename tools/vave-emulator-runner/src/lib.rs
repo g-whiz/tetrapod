@@ -12,6 +12,7 @@
 //! [`check_prototype`] plays a script on the interface of the image for the emulator.
 //! [`Package`] unpacks the application from a package for M-Flasher.
 //! [`emulator_package`] writes a package that only the emulator opens.
+//! [`step_8`] and [`time_instructions`] let the host tool collect the times of a test build.
 //! [`measure_cost`] estimates the cycles of the kernels, by stage for those that render a
 //! part of the full load, and [`compare_cost_table`] sets them beside the table with which
 //! the engine plans.
@@ -29,6 +30,8 @@
 
 #![forbid(unsafe_code)]
 
+extern crate alloc;
+
 mod block;
 mod board;
 mod bridge;
@@ -40,6 +43,7 @@ mod clock_and_status;
 mod cost;
 mod cost_table;
 mod cpu1;
+mod cpu1_bus;
 mod download_mode;
 mod drawing;
 mod emulator_package;
@@ -56,7 +60,10 @@ mod ram_timing;
 mod ram_timing_report;
 mod recovery;
 mod results;
+mod second_core;
 mod song_times;
+mod special;
+mod step_times;
 mod unit;
 
 pub use block::{BlockError, check_block};
@@ -76,4 +83,5 @@ pub use ram_timing::{CommandCycles, RamTimingCheck, RamTimingError, check_ram_ti
 pub use ram_timing_report::{TimingReport, report_ram_timing};
 pub use recovery::{RecoveryError, check_recovery};
 pub use results::{ResultsError, check_results};
-pub use song_times::{SongReport, measure_songs, measure_songs_in_time};
+pub use song_times::{SongReport, measure_songs, measure_songs_in_time, record_songs};
+pub use step_times::{step_8, time_instructions};

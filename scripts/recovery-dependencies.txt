@@ -11,6 +11,9 @@ scripts/toolchain-install
 scripts/device-build
 scripts/build-record
 scripts/check-build-record
+scripts/check-ram-code
+scripts/stack-depth-code
+scripts/pi32v2_code.py
 scripts/expand-crate
 scripts/check-crates
 crates/vave-firmware/build.rs
@@ -22,7 +25,17 @@ crates/vave-recovery-core/block.ld
 crates/vave-firmware/src/main.rs
 crates/vave-firmware/src/clock.rs
 crates/vave-firmware/src/scanner.rs
+crates/vave-firmware/src/panel_lines.rs
 crates/vave-firmware/src/panel_setup.rs
+crates/vave-firmware/src/ram_code.rs
+crates/vave-firmware/src/retained.rs
+crates/vave-firmware/src/second_core.rs
+crates/vave-firmware/src/second_core/device.rs
+crates/vave-firmware/src/small_worker.rs
+crates/vave-firmware/src/flash_reading.rs
+crates/vave-firmware/src/instruction_cases.rs
+crates/vave-firmware/src/interrupt_times.rs
+crates/vave-firmware/src/stall_counters.rs
 crates/vave-firmware/src/recovery.rs
 crates/vave-firmware/src/service.rs
 crates/vave-firmware/src/status.rs
@@ -33,8 +46,10 @@ crates/vave-app/src/lib.rs
 crates/vave-app/src/lights.rs
 crates/vave-app/src/limit.rs
 crates/vave-panel/src/lib.rs
+crates/vave-panel/src/matrix.rs
 crates/vave-recovery/src/lib.rs
 crates/vave-recovery/src/clock_record.rs
+crates/vave-recovery/src/code_windows.rs
 crates/vave-recovery/src/connection.rs
 crates/vave-recovery/src/failing_starts.rs
 crates/vave-recovery/src/interface.rs
@@ -45,5 +60,7 @@ crates/vave-recovery/src/parameters.rs
 crates/vave-recovery/src/progress.rs
 crates/vave-recovery/src/rec_hold.rs
 crates/vave-recovery/src/record.rs
+crates/vave-recovery/src/second_core.rs
+crates/vave-recovery/src/second_core_answer.rs
 crates/vave-recovery/src/supervisor.rs
 crates/vave-recovery/src/sysex.rs

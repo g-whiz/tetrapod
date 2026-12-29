@@ -1,4 +1,4 @@
-use vave_app::{App, Input, PanelLights, Time};
+use vave_app::{App, Input, Time};
 use vave_kernels::Probes;
 
 use crate::app::{PACE, PLAY, draw, loudest, new_app, tap};
@@ -185,7 +185,7 @@ fn an_instrument_that_measures_takes_no_input_and_shows_no_light() {
     app.play_demo(now);
     tap(&mut app, PLAY, now);
     app.take(Input::Volume(1.0), now);
-    assert_eq!(app.lights(now), PanelLights::default());
+    assert_eq!(app.lights(now), None);
     assert_eq!(loudest(&mut app, 100), 0);
     advance(&mut app, ROUND - 50, |_| 7);
     assert_eq!(results(&mut app).0, 1);

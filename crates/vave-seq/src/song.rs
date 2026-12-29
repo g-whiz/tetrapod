@@ -4,7 +4,7 @@ use vave_mod::{LaneIndex, Modulator, Norm, Patch, PatchChange, PatchError, Place
 
 use crate::{
     CLIP_NOTES, CLIPS, ClipIndex, ClipSettings, ClipStep, Key, LANE_PAGES, LaneSettings, Launch,
-    Mode, NOTE_CHUNKS, NOTES_PER_CHUNK, Note, NoteLength, Pitch, SCENES, STEP_NOTES,
+    Mode, NOTE_CHUNKS, NOTES_PER_CHUNK, Note, NoteLength, NoteNumbers, Pitch, SCENES, STEP_NOTES,
     STEPS_PER_PAGE, Scene, SceneIndex, Swing, SwingGrid, TRACKS, TrackIndex, Tuning, USER_TUNINGS,
     UserTuningIndex,
     bits::Bits,
@@ -640,6 +640,12 @@ impl<'a> ClipView<'a> {
         self.song.changes
     }
 
+    /// Returns the number of [`notes`](Self::notes), without going through them.
+    #[must_use]
+    pub const fn note_count(self) -> u8 {
+        self.clip.note_count
+    }
+
     /// Returns the notes in no particular order, also those after the last step.
     /// The upper limit of the size hint is their number.
     pub fn notes(self) -> impl Iterator<Item = Note> + use<'a> {
@@ -647,9 +653,29 @@ impl<'a> ClipView<'a> {
         self.note_groups().flatten().copied().take(count)
     }
 
+    /// Returns the notes with one of these numbers, in the order of [`notes`](Self::notes).
+    ///
+    /// Notes with a scale degree have no number. This passes over the other notes faster than
+    /// a caller can.
+    pub fn notes_with(self, numbers: NoteNumbers) -> impl Iterator<Item = Note> + use<'a> {
+        let notes = self.note_groups().flatten();
+        let has_number = move |note: &&Note| numbers.contains_byte(note.pitch_byte());
+        notes.filter(has_number).copied()
+    }
+
+    /// Returns the numbers of the notes. Scale degrees have none.
+    #[must_use]
+    pub fn numbers(self) -> NoteNumbers {
+        let mut numbers = NoteNumbers::default();
+        for note in self.note_groups().flatten() {
+            numbers.insert_byte(note.pitch_byte());
+        }
+        numbers
+    }
+
     /// Returns the same notes in the groups in which they lie in memory, which a loop
-    /// reads with fewer instructions.
-    pub(crate) fn note_groups(self) -> impl Iterator<Item = &'a [Note]> + use<'a> {
+    /// reads with fewer instructions, and without a copy of each note.
+    pub fn note_groups(self) -> impl Iterator<Item = &'a [Note]> + use<'a> {
         let mut rest = usize::from(self.clip.note_count);
         let chunks = self.clip.chunks.iter().flatten();
         chunks
@@ -721,6 +747,31 @@ impl<'a> ClipView<'a> {
     #[must_use]
     pub fn note_at(self, step: ClipStep, pitch: Pitch) -> Option<Note> {
         self.sounding_note(step, pitch).map(|(_, _, note)| note)
+    }
+
+    /// Returns for each note number whether [`note_at`](Self::note_at) finds a note with it
+    /// on a step. It goes through the notes only once.
+    #[must_use]
+    pub fn sounding(self, step: ClipStep) -> [bool; 128] {
+        let settings = self.settings();
+        let mut latest = [u16::MAX; 128];
+        let mut sounding = [false; 128];
+        for note in self.notes() {
+            let Pitch::Note(number) = note.pitch() else {
+                continue;
+            };
+            let number = usize::from(number.number());
+            let passed = settings.pulses_between(note.step(), step);
+            if let Some(passed) = passed
+                && let Some(latest) = latest.get_mut(number)
+                && let Some(sounds) = sounding.get_mut(number)
+                && passed < *latest
+            {
+                *latest = passed;
+                *sounds = passed < note.length().number();
+            }
+        }
+        sounding
     }
 
     /// Returns the note of [`note_at`](Self::note_at), after its place in the clip

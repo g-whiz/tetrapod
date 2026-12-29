@@ -17,7 +17,7 @@ use vave_mod::{
 };
 use vave_seq::{
     BLOCK_FRAMES, BlockOutput, Event as TrackEvent, Frames, Level, LiveNote, NoteNumber,
-    NoteSource, Pitch, TRACKS, TickIndex, TrackIndex,
+    NoteSource, Pitch, Sequencer, TRACKS, TickIndex, TrackIndex,
 };
 
 use super::{
@@ -25,8 +25,8 @@ use super::{
     kit::{CYMBAL, SNARE, SOUNDS},
 };
 use crate::{
-    Digest, Event, LINE_SAMPLES, Memory, bits, dsp::THREE_BIT_SAMPLES, load::Stage, memory::Lent,
-    sequencer,
+    Cores, Digest, Event, Job, LINE_SAMPLES, Memory, bits, dsp::THREE_BIT_SAMPLES, load::Stage,
+    memory::Lent, two_cores::Work,
 };
 
 /// The number of tracks that CPU0 renders, which are the first ones.
@@ -323,22 +323,36 @@ impl PlayedSong {
     }
 }
 
-/// The engine with the sequencer that plays it, which are too large for the stack.
+/// The sequencer of a song with clips that stay empty. A program that has a sequencer
+/// already lends it, because both together take 16 KiB.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct SongSequencer<'a> {
+    clips: &'a vave_seq::Song,
+    sequencer: &'a mut Sequencer,
+}
+
+impl<'a> SongSequencer<'a> {
+    /// Takes a new sequencer and a song without clips.
+    pub const fn new(clips: &'a vave_seq::Song, sequencer: &'a mut Sequencer) -> Self {
+        Self { clips, sequencer }
+    }
+}
+
+/// The patches and the chops of a song, and its output.
 #[derive(Clone, Debug)]
 pub struct SongState {
-    engine: Engine,
-    sequencer: sequencer::State,
+    patches: [Patch; TRACKS],
     chops: Chops,
     output: StereoBlock,
 }
 
 impl SongState {
-    /// Creates the state. A device copies it from a constant into a static.
+    /// Creates the state.
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            engine: Engine::new(),
-            sequencer: sequencer::State::new(),
+            patches: [const { Patch::new() }; TRACKS],
             chops: Chops::new(),
             output: StereoBlock::SILENT,
         }
@@ -354,31 +368,51 @@ impl Default for SongState {
 /// Plays `song` from live notes.
 pub(super) fn run(memory: &mut Memory, song: &Song, share: Share, emit: &mut dyn FnMut(Event)) {
     let Lent {
-        state: State { state, loops },
+        state:
+            State {
+                engine,
+                clips,
+                sequencer,
+                events,
+                song: state,
+                loops,
+            },
         line,
         delay,
         ..
     } = memory.start_song();
-    let Some(mut player) = SongPlayer::new(state, loops, delay, line) else {
+    let (tracks, mixer) = engine.split();
+    let tracks = tracks.each_mut();
+    let Some(mut player) = SongPlayer::new(tracks, mixer, events, state, loops, (delay, line))
+    else {
         return;
     };
-    player.set_up(song);
+    player.set_up(song, SongSequencer::new(clips, sequencer));
     for block in 0..BLOCKS {
-        player.play(song, block, share, emit);
+        let sequencer = SongSequencer::new(clips, sequencer);
+        player.play(song, sequencer, block, share, emit);
     }
 }
 
 /// The state of a song with the loops of the drums.
 #[derive(Clone, Debug)]
 pub(crate) struct State {
-    state: SongState,
+    engine: Engine,
+    clips: vave_seq::Song,
+    sequencer: Sequencer,
+    events: BlockOutput,
+    song: SongState,
     loops: [i16; LOOP_SAMPLES],
 }
 
 impl State {
     pub(crate) const fn new() -> Self {
         Self {
-            state: SongState::new(),
+            engine: Engine::new(),
+            clips: vave_seq::Song::new(),
+            sequencer: Sequencer::new(),
+            events: BlockOutput::new(),
+            song: SongState::new(),
             loops: [0; LOOP_SAMPLES],
         }
     }
@@ -476,7 +510,7 @@ fn connect(patch: &mut Patch, sound: &Sound) {
 /// Starts notes on all tracks at the start of the next block. From the second time on, they
 /// replace those that sound.
 #[inline(never)]
-fn start_notes(song: &Song, state: &mut sequencer::State, block: u32) {
+fn start_notes(song: &Song, sequencer: &mut Sequencer, block: u32) {
     let is_first = block == 0;
     let Ok(level) = Level::new(song.level) else {
         return;
@@ -502,7 +536,7 @@ fn start_notes(song: &Song, state: &mut sequencer::State, block: u32) {
                 let source = NoteSource::Key(first + key);
                 let note = LiveNote::new(source, Pitch::Note(number), level);
                 let arrival = Frames::new(block * u32::from(BLOCK_FRAMES) + u32::from(key));
-                let result = state.sequencer.note_on(track, note, arrival);
+                let result = sequencer.note_on(track, note, arrival);
                 debug_assert!(result.is_ok(), "the note gave {result:?}");
             }
         }
@@ -548,16 +582,26 @@ fn move_mixer(mixer: &mut Mixer, block: u32) {
 /// # Examples
 ///
 /// ```
-/// use vave_kernels::{Event, LINE_SAMPLES, PlayedSong, SongPlayer, SongState, load::DELAY_SAMPLES};
+/// use vave_kernels::{
+///     Event, LINE_SAMPLES, Mixer, PlayedSong, SongPlayer, SongSequencer, SongState, Track,
+///     load::DELAY_SAMPLES,
+/// };
+/// use vave_seq::{BlockOutput, Sequencer, Song};
 ///
-/// let mut state = SongState::new();
+/// let [mut first, mut second, mut third, mut fourth] = [const { Track::new() }; 4];
+/// let tracks = [&mut first, &mut second, &mut third, &mut fourth];
+/// let (mut mixer, mut events, mut state) = (Mixer::new(), BlockOutput::new(), SongState::new());
 /// let mut loops = [0; SongPlayer::LOOP_SAMPLES];
 /// let (mut delay, mut line) = ([0; DELAY_SAMPLES], [0; LINE_SAMPLES]);
-/// let mut player = SongPlayer::new(&mut state, &mut loops, &mut delay, &mut line).unwrap();
-/// player.start(PlayedSong::Busy);
+/// let lines = (&mut delay, &mut line);
+/// let mut player =
+///     SongPlayer::new(tracks, &mut mixer, &mut events, &mut state, &mut loops, lines).unwrap();
+/// let (clips, mut sequencer) = (Song::new(), Sequencer::new());
+/// player.start(PlayedSong::Busy, SongSequencer::new(&clips, &mut sequencer));
 /// let mut stages = 0;
 /// for block in 0..SongPlayer::BLOCKS {
-///     player.play_block(PlayedSong::Busy, block, &mut |event| {
+///     let sequencer = SongSequencer::new(&clips, &mut sequencer);
+///     player.play_block(PlayedSong::Busy, sequencer, block, &mut |event| {
 ///         stages += u32::from(matches!(event, Event::StageEnd(_)));
 ///     });
 /// }
@@ -565,6 +609,9 @@ fn move_mixer(mixer: &mut Mixer, block: u32) {
 /// ```
 #[derive(Debug)]
 pub struct SongPlayer<'a> {
+    tracks: [&'a mut Track; TRACKS],
+    mixer: &'a mut Mixer,
+    events: &'a mut BlockOutput,
     state: &'a mut SongState,
     recording: Recording<'static>,
     loops: Loops<'a>,
@@ -584,10 +631,12 @@ impl<'a> SongPlayer<'a> {
     ///
     /// It takes too long for the audio path.
     pub fn new(
+        tracks: [&'a mut Track; TRACKS],
+        mixer: &'a mut Mixer,
+        events: &'a mut BlockOutput,
         state: &'a mut SongState,
         loops: &'a mut [i16; LOOP_SAMPLES],
-        delay: &'a mut [i16; DELAY_SAMPLES],
-        line: &'a mut [i16; LINE_SAMPLES],
+        lines: (&'a mut [i16; DELAY_SAMPLES], &'a mut [i16; LINE_SAMPLES]),
     ) -> Option<Self> {
         let recording = Recording::new(
             SampleFormat::ThreeBit,
@@ -597,81 +646,120 @@ impl<'a> SongPlayer<'a> {
             1,
         );
         Some(Self {
+            tracks,
+            mixer,
+            events,
             state,
             recording: recording.ok()?,
             loops: Loops::new(loops),
-            lines: (delay, line),
+            lines,
         })
     }
 
-    /// Prepares `song`, whose blocks follow from 0 to [`BLOCKS`](Self::BLOCKS). What was
-    /// played before has no effect.
+    /// Prepares `song`, whose blocks follow from 0 to [`BLOCKS`](Self::BLOCKS). With a new
+    /// sequencer, what was played before has no effect.
     ///
     /// It takes longer than a block, so it is not for the audio path.
-    pub fn start(&mut self, song: PlayedSong) {
-        #[expect(
-            clippy::large_const_arrays,
-            reason = "moving a copy out of a static would take more than the stack"
-        )]
-        const NEW: SongState = SongState::new();
-        *self.state = NEW;
+    pub fn start(&mut self, song: PlayedSong, sequencer: SongSequencer<'_>) {
+        self.renew();
         self.lines.0.fill(0);
         self.lines.1.fill(0);
-        self.set_up(song.song());
+        self.set_up(song.song(), sequencer);
+    }
+
+    /// Makes everything new, one part after another. A constant of the whole engine would
+    /// hold the same track four times and take 45 KiB of the flash.
+    #[inline(never)]
+    fn renew(&mut self) {
+        for track in &mut self.tracks {
+            **track = const { Track::new() };
+        }
+        *self.mixer = Mixer::new();
+        self.state.patches.fill(const { Patch::new() });
+        *self.events = BlockOutput::new();
+        self.state.chops = Chops::new();
+        self.state.output = StereoBlock::SILENT;
     }
 
     /// Plays the block `number` of `song` with everything that both cores do, and reports
     /// its start and the end of each stage: the four tracks, then the four of the mixer.
     /// The result at the end is a digest of the output.
-    pub fn play_block(&mut self, song: PlayedSong, number: u32, emit: &mut impl FnMut(Event)) {
-        self.play(song.song(), number, Share::Both, emit);
+    pub fn play_block(
+        &mut self,
+        song: PlayedSong,
+        sequencer: SongSequencer<'_>,
+        number: u32,
+        emit: &mut impl FnMut(Event),
+    ) {
+        self.play(song.song(), sequencer, number, Share::Both, emit);
     }
 
     /// Plays the next block after the first ones of a chord, whose notes sound on, and runs
     /// each stage `times` times in a row. Every run ends with an event of its own, so the
     /// events show what a stage costs when its code has just run.
-    pub fn repeat_stages(&mut self, times: usize, emit: &mut impl FnMut(Event)) {
-        self.state.sequencer.next_block();
+    pub fn repeat_stages(
+        &mut self,
+        sequencer: SongSequencer<'_>,
+        times: usize,
+        emit: &mut impl FnMut(Event),
+    ) {
+        self.next_events(sequencer);
         self.render([false; TRACKS], Share::Both, times, emit);
+    }
+
+    #[inline(never)]
+    fn next_events(&mut self, SongSequencer { clips, sequencer }: SongSequencer<'_>) {
+        sequencer.next_block(clips, &self.state.patches, self.events);
     }
 
     /// Sets a new state up. It plays a block that no event reports, because the first tick
     /// of a new patch costs more than any other.
-    fn set_up(&mut self, song: &Song) {
+    fn set_up(&mut self, song: &Song, sequencer: SongSequencer<'_>) {
         let chop = Chop::new(0, 0, SAMPLES);
         let is_set = chop.is_ok_and(|chop| self.state.chops.set(0, Some(chop)).is_ok());
         debug_assert!(is_set, "the chop was refused");
-        for (patch, sound) in self.state.sequencer.patches.iter_mut().zip(song.tracks) {
+        for (patch, sound) in self.state.patches.iter_mut().zip(song.tracks) {
             set_up(patch, sound);
         }
-        self.state.sequencer.next_block();
+        self.next_events(sequencer);
         self.render([true; TRACKS], Share::Both, 1, &mut |_| {});
     }
 
     fn play(
         &mut self,
         song: &Song,
+        sequencer: SongSequencer<'_>,
         block: u32,
         share: Share,
         emit: &mut (impl FnMut(Event) + ?Sized),
     ) {
+        let loads = self.prepare(song, sequencer, block);
+        self.render(loads, share, 1, emit);
+        self.check_faults();
+    }
+
+    /// Does what comes before the tracks of a block, and returns which of them load a patch.
+    fn prepare(&mut self, song: &Song, sequencer: SongSequencer<'_>, block: u32) -> [bool; TRACKS] {
         if block.is_multiple_of(super::BLOCKS_PER_CHORD) {
-            start_notes(song, &mut self.state.sequencer, block);
+            start_notes(song, sequencer.sequencer, block);
         }
         if song.moves_mixer {
-            move_mixer(self.state.engine.split().1, block);
+            move_mixer(self.mixer, block);
         }
-        self.state.sequencer.next_block();
+        self.next_events(sequencer);
         debug_assert!(
-            holds_every_chord(song, &self.state.sequencer.output, block),
+            holds_every_chord(song, self.events, block),
             "a chord lost a note"
         );
         let mut loads = [false; TRACKS];
         if let Some(track) = song.loaded.and_then(|track| loads.get_mut(track)) {
             *track = block + FADE_BLOCKS == super::BLOCKS_PER_CHORD;
         }
-        self.render(loads, share, 1, emit);
-        for track in &*self.state.engine.split().0 {
+        loads
+    }
+
+    fn check_faults(&self) {
+        for track in &self.tracks {
             let faults = [
                 Fault::DroppedNote,
                 Fault::RefusedChange,
@@ -702,22 +790,70 @@ impl<'a> SongPlayer<'a> {
         if share != Share::Cpu1 {
             self.render_tracks(0..CPU0_TRACKS, loads, times, emit);
         }
-        let mut digest = Digest::new();
         if share == Share::Cpu0 {
-            for track in self.state.engine.split().0.iter().take(CPU0_TRACKS) {
+            let mut digest = Digest::new();
+            for track in self.tracks.iter().take(CPU0_TRACKS) {
                 for sample in track.audio().channels().into_iter().flatten() {
                     digest.add(bits(*sample));
                 }
             }
+            emit(Event::Result(digest.value()));
         } else {
             self.render_tracks(CPU0_TRACKS..TRACKS, loads, times, emit);
-            self.mix(times, emit);
-            let output = &self.state.output;
-            for sample in output.left().iter().chain(output.right()) {
-                digest.add(bits(*sample));
-            }
+            self.mix_work().run(times, emit);
+            emit(Event::Result(self.digest()));
         }
-        emit(Event::Result(digest.value()));
+    }
+
+    /// Plays the block `number` of `song` with the first two tracks here and the others on the
+    /// second processor, which then runs the mixer too. The result is the same as that of
+    /// [`play_block`](Self::play_block). Returns nothing when the second processor does not
+    /// finish.
+    pub fn play_split_block(
+        &mut self,
+        song: PlayedSong,
+        sequencer: SongSequencer<'_>,
+        number: u32,
+        cores: &mut impl Cores,
+        now: &mut impl FnMut() -> u32,
+    ) -> Option<SplitTimes> {
+        let loads = self.prepare(song.song(), sequencer, number);
+        let start = now();
+        let mut here = 0;
+        let shared = Shared {
+            events: self.events,
+            patches: &self.state.patches,
+            chops: &self.state.chops,
+            recording: self.recording,
+            loops: self.loops,
+            loads,
+        };
+        let [first, second, third, fourth] = &mut self.tracks;
+        let mut there = Job::new(Work::Tracks(TracksWork {
+            tracks: [third, fourth],
+            shared,
+        }));
+        let render_here = || {
+            shared.render(0, first, 1, &mut |_| {});
+            shared.render(1, second, 1, &mut |_| {});
+            here = now().wrapping_sub(start);
+        };
+        if !cores.join(render_here, &mut there) {
+            return None;
+        }
+        let tracks = there.ticks();
+        let mut mix = Job::new(Work::Mix(self.mix_work()));
+        if !cores.join(|| {}, &mut mix) {
+            return None;
+        }
+        let mix = mix.ticks();
+        Some(SplitTimes {
+            total: now().wrapping_sub(start),
+            here,
+            there: tracks,
+            mix,
+            digest: self.digest(),
+        })
     }
 
     fn render_tracks(
@@ -727,53 +863,130 @@ impl<'a> SongPlayer<'a> {
         times: usize,
         emit: &mut (impl FnMut(Event) + ?Sized),
     ) {
-        let SongState {
-            engine,
-            sequencer,
-            chops,
-            ..
-        } = &mut *self.state;
-        let recordings = [self.recording];
-        let tracks = TrackIndex::all()
-            .zip(engine.split().0)
-            .zip(&sequencer.patches);
-        for ((index, track), patch) in tracks {
-            let number = usize::from(index.number());
-            if !wanted.contains(&number) {
-                continue;
-            }
-            let input = TrackInput::new(index, &sequencer.output, patch, &recordings)
-                .with_chops(chops)
-                .with_loops(self.loops);
-            let input = if loads[number] {
-                input.with_load()
-            } else {
-                input
-            };
-            for _ in 0..times {
-                track.render(&input);
-                emit(Event::StageEnd(stage(patch)));
+        let shared = Shared {
+            events: self.events,
+            patches: &self.state.patches,
+            chops: &self.state.chops,
+            recording: self.recording,
+            loops: self.loops,
+            loads,
+        };
+        for (number, track) in self.tracks.iter_mut().enumerate() {
+            if wanted.contains(&number) {
+                shared.render(number, track, times, emit);
             }
         }
     }
 
-    fn mix(&mut self, times: usize, emit: &mut (impl FnMut(Event) + ?Sized)) {
-        let SongState {
-            engine,
-            sequencer,
-            output,
-            ..
-        } = &mut *self.state;
-        let events = &sequencer.output;
-        let (tracks, mixer) = engine.split();
-        let (sum, delay, reverb, master) = mixer.split();
+    fn mix_work(&mut self) -> MixWork<'_> {
+        let (delay_line, reverb_line) = &mut self.lines;
+        MixWork {
+            tracks: self.tracks.each_ref().map(|track| &**track),
+            mixer: self.mixer,
+            events: self.events,
+            lines: (delay_line, reverb_line),
+            output: &mut self.state.output,
+        }
+    }
+
+    fn digest(&self) -> u32 {
+        let mut digest = Digest::new();
+        let output = &self.state.output;
+        for sample in output.left().iter().chain(output.right()) {
+            digest.add(bits(*sample));
+        }
+        digest.value()
+    }
+}
+
+/// The times of a block that both processors render.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub struct SplitTimes {
+    /// From the start of the block to the end of the mixer.
+    pub total: u32,
+    /// The first two tracks.
+    pub here: u32,
+    /// The other tracks, on the second processor.
+    pub there: u32,
+    /// The mixer, on the second processor.
+    pub mix: u32,
+    /// The digest of the output.
+    pub digest: u32,
+}
+
+/// What every track of a block reads and none changes.
+#[derive(Clone, Copy)]
+struct Shared<'a> {
+    events: &'a BlockOutput,
+    patches: &'a [Patch; TRACKS],
+    chops: &'a Chops,
+    recording: Recording<'static>,
+    loops: Loops<'a>,
+    loads: [bool; TRACKS],
+}
+
+impl Shared<'_> {
+    fn render(
+        &self,
+        number: usize,
+        track: &mut Track,
+        times: usize,
+        emit: &mut (impl FnMut(Event) + ?Sized),
+    ) {
+        let recordings = [self.recording];
+        let (Some(index), Some(patch)) = (TrackIndex::all().nth(number), self.patches.get(number))
+        else {
+            return;
+        };
+        let input = TrackInput::new(index, self.events, patch, &recordings)
+            .with_chops(self.chops)
+            .with_loops(self.loops);
+        let input = if self.loads.get(number) == Some(&true) {
+            input.with_load()
+        } else {
+            input
+        };
+        for _ in 0..times {
+            track.render(&input);
+            emit(Event::StageEnd(stage(patch)));
+        }
+    }
+}
+
+/// The tracks that the second processor renders.
+pub(crate) struct TracksWork<'a> {
+    tracks: [&'a mut Track; TRACKS - CPU0_TRACKS],
+    shared: Shared<'a>,
+}
+
+impl TracksWork<'_> {
+    pub(crate) fn run(&mut self) {
+        for (number, track) in (CPU0_TRACKS..).zip(&mut self.tracks) {
+            self.shared.render(number, track, 1, &mut |_| {});
+        }
+    }
+}
+
+/// The whole mixer with its effects.
+pub(crate) struct MixWork<'a> {
+    tracks: [&'a Track; TRACKS],
+    mixer: &'a mut Mixer,
+    events: &'a BlockOutput,
+    lines: (&'a mut [i16; DELAY_SAMPLES], &'a mut [i16; LINE_SAMPLES]),
+    output: &'a mut StereoBlock,
+}
+
+impl MixWork<'_> {
+    pub(crate) fn run(&mut self, times: usize, emit: &mut (impl FnMut(Event) + ?Sized)) {
+        let (sum, delay, reverb, master) = self.mixer.split();
         let (delay_line, reverb_line) = &mut self.lines;
         for _ in 0..times {
-            sum.run(tracks.each_ref().map(Track::audio), &Performance::NONE);
+            sum.run(self.tracks.map(Track::audio), &Performance::NONE);
             emit(Event::StageEnd(Stage::Mix));
         }
         for _ in 0..times {
-            delay.run(sum.delay(), events, delay_line);
+            delay.run(sum.delay(), self.events, delay_line);
             emit(Event::StageEnd(Stage::Delay));
         }
         for _ in 0..times {
@@ -781,7 +994,7 @@ impl<'a> SongPlayer<'a> {
             emit(Event::StageEnd(Stage::Reverb));
         }
         for _ in 0..times {
-            master.run(sum.dry(), delay.output(), reverb.output(), output);
+            master.run(sum.dry(), delay.output(), reverb.output(), self.output);
             emit(Event::StageEnd(Stage::Limiter));
         }
     }

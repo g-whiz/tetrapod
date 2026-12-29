@@ -14,7 +14,8 @@ use vave_emulator_runner::{
     Output, Package, RamTimingCheck, ScreenCost, SongReport, Step, StopAt, check_block,
     check_instrument, check_prototype, check_ram_reader, check_ram_timing, check_recovery,
     check_results, compare_cost_table, emulator_package, holds_log_register, largest_stages,
-    measure_cost, measure_drawing, measure_songs, measure_songs_in_time, record, report_ram_timing,
+    measure_cost, measure_drawing, measure_songs, measure_songs_in_time, record, record_songs,
+    report_ram_timing, step_8, time_instructions,
 };
 use vave_kernels::{BLOCK_FRAMES, RESULTS_END, load::Stage};
 use vave_ram_timing::{CASES, FIRST_COMMAND, IMAGE_START, RESULT_WORDS, RESULTS_START, Results};
@@ -23,7 +24,10 @@ const USAGE: &str = "usage: vave-emulator-runner CHECK IMAGE ...
        vave-emulator-runner package PACKAGE OUTPUT
        vave-emulator-runner emulator-package IMAGE OUTPUT
        vave-emulator-runner song-times IMAGE OUTPUT
+       vave-emulator-runner step-8 IMAGE OUTPUT
+       vave-emulator-runner time-instructions IMAGE OUTPUT
        vave-emulator-runner song-times-with-caches IMAGE OUTPUT CODE DATA INTERRUPT
+       vave-emulator-runner record-songs IMAGE OUTPUT CODE DATA INTERRUPT START
        vave-emulator-runner ram-timing-estimate PROGRAM OUTPUT
        vave-emulator-runner ram-timing-executed PROGRAM OUTPUT
        vave-emulator-runner ram-timing-arguments
@@ -73,7 +77,10 @@ emulator-package packs IMAGE into a .fwsc file that the web version of the
 emulator opens. Never install it on a unit.
 song-times lets a test build time the songs of the real engine, and writes its
 reports to OUTPUT, one in each line, as vave-unit prints them.
-song-times-with-caches does the same in the time that the chip needs by a model
+step-8 lets the host tool carry out step 8 of the test of the second processor with
+a test build and writes what it prints to OUTPUT. time-instructions does the same
+for the times of the instructions.
+song-times-with-caches does the same as song-times in the time that the chip needs by a model
 of its caches. CODE and DATA describe the caches for the instructions and for the
 constants as SIZE:WAYS:LINE:RULE:MISS, with the size in KiB, the bytes of a line,
 the rule lru, tree, fifo, or random, and the cycles of a miss. MISS can be
@@ -81,6 +88,8 @@ APART/NEXT, and NEXT is then the cost of the line behind the one before it. DATA
 can be shared:MISS for constants in the cache of the instructions. INTERRUPT is
 TENTHS:LINES, the time of the instructions of an interrupt in tenths of the usual
 one, and the lines of code that it uses besides those that the emulator sees.
+record-songs writes the lines of code that the songs run, for the program that
+proposes the functions for RAM. START is the address at which a block starts.
 ram-timing-estimate writes the results that PROGRAM would give if the lowest
 estimate were right, in the form that ram-timing-report reads.
 ram-timing-executed runs the check ram-timing, and writes the address of each
@@ -109,12 +118,26 @@ fn main() -> io::Result<ExitCode> {
         ("song-times", [image, output]) => {
             return convert(image, output, |image| song_times(measure_songs(image)?));
         }
+        ("step-8", [image, output]) => {
+            return convert(image, output, |image| Ok((step_8(image)?, None)));
+        }
+        ("time-instructions", [image, output]) => {
+            return convert(image, output, |image| Ok((time_instructions(image)?, None)));
+        }
         ("song-times-with-caches", [image, output, code, data, interrupt]) => {
             return convert(image, output, |image| {
                 song_times(measure_songs_in_time(
                     image,
                     chip_model(code, data, interrupt)?,
                 )?)
+            });
+        }
+        ("record-songs", [image, output, code, data, interrupt, start]) => {
+            return convert(image, output, |image| {
+                let start = u32::from_str_radix(start, 16).map_err(|error| error.to_string())?;
+                let words = record_songs(image, chip_model(code, data, interrupt)?, start)?;
+                let bytes = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+                Ok((bytes, Some(format!("wrote the lines of code to {output}"))))
             });
         }
         ("ram-timing-estimate", [program, output]) => {
@@ -132,7 +155,10 @@ fn main() -> io::Result<ExitCode> {
             "package"
             | "emulator-package"
             | "song-times"
+            | "step-8"
+            | "time-instructions"
             | "song-times-with-caches"
+            | "record-songs"
             | "ram-timing-estimate"
             | "ram-timing-executed"
             | "ram-timing-arguments",
@@ -384,8 +410,17 @@ fn drawing_cost(image: &[u8]) -> Result<String, String> {
     let percent = |part: u64, whole: u64| part * 1_000 / whole;
     let tenths = |value: u64| format!("{}.{} %", value / 10, value % 10);
     let mut lines = vec![format!(
-        "calibrated cycles of a picture, without the transfer to the display and without misses of the caches\n{:<42} {:>10} {:>9} {:>6} {:>10} {:>9} {:>6} {:>9} {:>9}",
-        "screen", "full", "of 1/30 s", "tiles", "later", "of 1/30 s", "tiles", "step", "of block"
+        "calibrated cycles of a picture, without the transfer to the display and without misses of the caches\n{:<42} {:>10} {:>9} {:>6} {:>10} {:>9} {:>6} {:>6} {:>9} {:>9}",
+        "screen",
+        "full",
+        "of 1/30 s",
+        "tiles",
+        "later",
+        "of 1/30 s",
+        "tiles",
+        "steps",
+        "step",
+        "of block"
     )];
     let mut largest = None;
     for screen in &screens {
@@ -394,11 +429,12 @@ fn drawing_cost(image: &[u8]) -> Result<String, String> {
             full_tiles,
             later,
             later_tiles,
+            later_steps,
             step,
         } = Drawn::of(screen)?;
-        largest = largest.max(Some(percent(step, CYCLES_PER_BLOCK)));
+        largest = largest.max(Some(step));
         lines.push(format!(
-            "{:<42} {:>10} {:>9} {:>6} {:>10} {:>9} {:>6} {:>9} {:>9}",
+            "{:<42} {:>10} {:>9} {:>6} {:>10} {:>9} {:>6} {:>6} {:>9} {:>9}",
             screen.name,
             full,
             tenths(percent(full, CYCLES_PER_PICTURE)),
@@ -406,17 +442,21 @@ fn drawing_cost(image: &[u8]) -> Result<String, String> {
             later,
             tenths(percent(later, CYCLES_PER_PICTURE)),
             later_tiles,
+            later_steps,
             step,
             tenths(percent(step, CYCLES_PER_BLOCK)),
         ));
     }
     let largest = largest.ok_or("the image has drawn no screen")?;
-    let (largest_text, limit) = (tenths(largest), tenths(STEP_LIMIT));
+    let (largest_text, limit) = (
+        tenths(percent(largest, CYCLES_PER_BLOCK)),
+        tenths(STEP_LIMIT),
+    );
     lines.push(format!(
         "the slowest step needs {largest_text} of a block, and the limit is {limit}"
     ));
     let table = lines.join("\n");
-    if largest > STEP_LIMIT {
+    if largest * 1_000 > STEP_LIMIT * CYCLES_PER_BLOCK {
         return Err(table);
     }
     Ok(table)
@@ -430,6 +470,7 @@ struct Drawn {
     /// The most that any later picture took, or 0 without one.
     later: u64,
     later_tiles: usize,
+    later_steps: usize,
     /// The slowest step of all pictures.
     step: u64,
 }
@@ -461,6 +502,7 @@ impl Drawn {
                 .map(|steps| picture(steps).1)
                 .max()
                 .unwrap_or(0),
+            later_steps: later.iter().map(Vec::len).max().unwrap_or(0),
             step: slowest.ok_or_else(|| missing("step"))?,
         })
     }

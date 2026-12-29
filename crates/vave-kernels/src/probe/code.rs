@@ -59,6 +59,14 @@ impl Walk {
         }
     }
 
+    /// As many leaves after these.
+    pub(super) const fn after_leaves(self) -> Self {
+        Self {
+            start: self.start + self.leaves,
+            ..self
+        }
+    }
+
     pub(super) fn run(self) {
         let mut value = black_box(1);
         for place in 0..self.leaves {

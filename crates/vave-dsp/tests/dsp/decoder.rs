@@ -1,5 +1,5 @@
 use audio_codec_algorithms::decode_adpcm_ima_ms;
-use vave_dsp::decoder::{DecodeError, Decoder, Samples, Speed};
+use vave_dsp::decoder::{DecodeError, Decoder, Place, Samples, Speed};
 
 use crate::support::{
     SAMPLE_RATE, decibels, random::Random, range::assert_range,
@@ -255,6 +255,14 @@ fn truncated_data_is_refused() {
         assert_eq!(result, Err(DecodeError::Truncated), "{length} bytes");
         assert_eq!(output, [0.0; 128]);
     }
+}
+
+#[test]
+fn a_place_has_a_step_index_up_to_88() {
+    assert_eq!(Place::new(5, 88).map(Place::step_index), Some(88));
+    assert_eq!(Place::new(0, 89), None);
+    assert_eq!(Place::new(0, u8::MAX), None);
+    assert_eq!(Place::new(0, 0), Some(Place::START));
 }
 
 #[test]

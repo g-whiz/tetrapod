@@ -9,7 +9,8 @@
 
 #[path = "../emulator_log.rs"]
 mod emulator_log;
-#[expect(dead_code, reason = "the prototype shows no battery")]
+#[path = "../panel_lines.rs"]
+mod panel_lines;
 #[path = "../scanner.rs"]
 mod scanner;
 mod service;
@@ -28,7 +29,7 @@ use fm1::{
 use static_cell::ConstStaticCell;
 use vave_app::{App, BLOCK_FRAMES, Block, Input, REGION_HEIGHT, Region, Storage, Time};
 use vave_ui::{
-    Picture, Shown,
+    Picture, ProjectMemory, Shown,
     canvas::{Canvas, Colour, SMALL},
 };
 
@@ -49,6 +50,7 @@ const NOTICE: [&str; 6] = [
 
 static STORAGE: Storage = Storage::new();
 static NOTICE_PICTURE: ConstStaticCell<Picture> = ConstStaticCell::new(Picture::new());
+static PROJECTS: ConstStaticCell<ProjectMemory> = ConstStaticCell::new(ProjectMemory::new());
 static BLOCK: ConstStaticCell<Block> = ConstStaticCell::new([[0; 2]; BLOCK_FRAMES]);
 
 fn run(board: Board) -> ! {
@@ -59,7 +61,9 @@ fn run(board: Board) -> ! {
 #[inline(never)]
 fn set_up(board: Board) -> Device {
     vector::enable_exceptions();
-    let app = App::new(&STORAGE, cycles);
+    let mut app = App::new(&STORAGE, cycles);
+    let projects = PROJECTS.take();
+    app.offer_projects(projects);
     if !app.has_whole_demo() {
         emulator_log::write_line("vave-prototype: the demo song does not fit");
     }
@@ -75,6 +79,7 @@ fn set_up(board: Board) -> Device {
     emulator_log::write_line("vave-prototype: started");
     Device {
         app,
+        projects,
         block: BLOCK.take(),
         display: Some(display),
         stream,
@@ -86,6 +91,7 @@ fn set_up(board: Board) -> Device {
 
 struct Device {
     app: App,
+    projects: &'static mut ProjectMemory,
     block: &'static mut Block,
     /// The display, unless it has failed. Its driver then refuses everything.
     display: Option<Display>,
@@ -132,11 +138,13 @@ impl Device {
             return;
         }
         self.last_advance = now;
+        // This image has no USB, so no host is ever connected.
+        self.app.set_battery(scanner::battery(), false);
         self.app.advance(now);
         while let Some(packet) = scanner::INPUTS.pop() {
             match Input::from_packet(packet) {
                 Some(Input::Event(_)) if self.notice.is_some() => self.notice = None,
-                Some(input) => self.app.take(input, now),
+                Some(input) => self.take_input(input, now),
                 None => {}
             }
         }
@@ -144,6 +152,13 @@ impl Device {
             self.last_lights = now;
             scanner::set_lights(self.app.lights(now));
         }
+    }
+
+    /// Stays a function of its own, because the self-test of the checks replaces it.
+    #[inline(never)]
+    fn take_input(&mut self, input: Input, now: Time) {
+        self.app.take(input, now);
+        self.app.serve_projects(self.projects);
     }
 
     /// Draws the next part of the notice or of the picture. Returns whether there was

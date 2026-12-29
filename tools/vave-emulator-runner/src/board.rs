@@ -14,6 +14,8 @@ use crate::{
     cost::Meter,
     cpu1::{Cpu1, Program},
     machine::{ENTRY_OFFSET, FLASH_WINDOW},
+    special,
+    unit::TIMER4_COUNT,
 };
 
 const ERASED: u8 = 0xff;
@@ -247,13 +249,17 @@ impl Board {
                 } else {
                     left
                 };
-                cpu.run_fast(bus, turn)
-                    .map_err(|error| fault(error, cpu.pc, bus))?
+                cpu.run_fast(bus, turn).unwrap_or((0, false))
             };
             *ticked = due;
             if ran == 0 {
                 *stepped = Some(cpu.pc);
-                cpu.step(bus).map_err(|error| fault(error, cpu.pc, bus))?;
+                if let Err(error) = cpu.step(bus) {
+                    let [low, high] = [0, 2].map(|place| bus.read16(cpu.pc + place));
+                    if !special::execute(cpu, u32::from(high) << 16 | u32::from(low)) {
+                        return Err(fault(error, cpu.pc, bus));
+                    }
+                }
                 ran = 1;
             }
             left = left.saturating_sub(ran);
@@ -273,11 +279,16 @@ impl Board {
             if bus.soc.dbg_cause != 0 {
                 return Err(format!("a guard tripped, cause {:#x}", bus.soc.dbg_cause));
             }
-            if bus.soc.cpu1_release {
+            if core::mem::take(&mut bus.soc.cpu1_release) && !bus.cpu1_rules.image_may_start {
                 return Err("the image started the second processor".to_owned());
             }
+            if let Some(entry) = bus.take_cpu1_start()
+                && !bus.cpu1_rules.never_starts
+            {
+                *cpu1 = Some(Cpu1::at(&mut bus.soc, entry, bus.cpu1_rules));
+            }
             if let Some(cpu1) = cpu1 {
-                cpu1.run(&mut bus.soc, ran)?;
+                cpu1.run(&mut bus.soc, ran, bus.cpu1_rules)?;
             }
         }
         Ok(Stop::Budget)
@@ -362,18 +373,42 @@ impl Board {
         Ok(())
     }
 
+    /// Returns the address of the last instruction that ran alone, and whether it belonged to
+    /// an interrupt.
+    pub(crate) fn last_step(&self) -> Option<(u32, bool)> {
+        Some((self.stepped?, !self.cpu.user))
+    }
+
     /// Returns the pointer of the main stack, or `None` during an interrupt, which has a
     /// stack of its own.
     pub(crate) fn main_stack_pointer(&self) -> Option<u32> {
         self.cpu.user.then_some(self.cpu.sp)
     }
 
-    /// Carries out the reset that is due. RAM keeps its contents, and the second
-    /// processor is held again.
-    pub(crate) fn reset(&mut self) {
+    /// Carries out the reset that is due. RAM keeps its contents, and TIMER4 stops and keeps its
+    /// count. The second processor is held again, unless the rules let it run on.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description of what a second processor that runs on could not do.
+    pub(crate) fn reset(&mut self) -> Result<(), String> {
+        let runs_on = self.bus.cpu1_rules.runs_through_resets && !Cpu1::is_held(&mut self.bus.soc);
+        let count = self.bus.read32(TIMER4_COUNT);
         self.bus.soc.chip_reset(&mut self.cpu);
-        self.bus.reset();
-        self.cpu1 = None;
+        self.bus.reset(count);
+        if runs_on {
+            Cpu1::run_on(&mut self.bus.soc);
+            let rules = self.bus.cpu1_rules;
+            if let Some(cpu1) = &mut self.cpu1 {
+                cpu1.stopped_count = count;
+                if rules.bootloader_holds {
+                    cpu1.hold_in_bootloader(&mut self.bus.soc, rules)?;
+                }
+            }
+        } else {
+            self.cpu1 = None;
+        }
         self.ticked = false;
+        Ok(())
     }
 }

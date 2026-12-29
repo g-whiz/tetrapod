@@ -1,15 +1,19 @@
 //! Commands of the host that only a test build obeys.
 
 use fm1::time::{Timers, cycles};
-use vave_recovery::{FailingStarts, MESSAGE_BYTES, Record, StartFailure, TestCommand};
+use vave_recovery::{
+    FailingStarts, MESSAGE_BYTES, Phase, Record, StartFailure, Step, StepMark, StepReport,
+    TestCommand,
+};
 
-use crate::stop;
+use crate::{retained, stop};
 
 /// Obeys the commands among the messages that the main loop takes.
 #[derive(Debug)]
 pub(crate) struct TestCommands {
     audio_reports: bool,
     plays_demo: bool,
+    times_instructions: bool,
 }
 
 impl TestCommands {
@@ -17,6 +21,7 @@ impl TestCommands {
         Self {
             audio_reports: true,
             plays_demo: false,
+            times_instructions: false,
         }
     }
 
@@ -28,6 +33,11 @@ impl TestCommands {
     /// Returns whether the host has asked for the demo song since the last call.
     pub(crate) const fn take_demo(&mut self) -> bool {
         core::mem::replace(&mut self.plays_demo, false)
+    }
+
+    /// Returns whether the host has asked for the times of the instructions since the last call.
+    pub(crate) const fn take_instructions(&mut self) -> bool {
+        core::mem::replace(&mut self.times_instructions, false)
     }
 
     #[expect(clippy::panic, reason = "one command asks for a panic")]
@@ -44,6 +54,8 @@ impl TestCommands {
             TestCommand::FailStartsStopped => fail_starts(StartFailure::Stopped),
             TestCommand::FailStartsWithoutUsb => fail_starts(StartFailure::WithoutUsb),
             TestCommand::PlayDemo => self.plays_demo = true,
+            TestCommand::SecondCore(step) => begin(step),
+            TestCommand::TimeInstructions => self.times_instructions = true,
         }
     }
 }
@@ -57,11 +69,27 @@ fn hold() {
 
 /// Makes the next starts fail, unless the failed-boot counter is running.
 fn fail_starts(failure: StartFailure) {
-    if boot_count() == Some(0) {
+    if retained::boot_record().map(Record::count) == Some(0) {
         store(FailingStarts {
             failure,
             left: FailingStarts::MAX_STARTS,
         });
+        stop::halt_masked();
+    }
+}
+
+/// Tells the next start to carry out a step with the second processor, unless the failed-boot
+/// counter is running. The planned resets would otherwise add to earlier ones.
+fn begin(step: Step) {
+    if retained::boot_record().map(Record::count) == Some(0) {
+        retained::STEP_REPORT.write(StepReport::begun(step).to_words());
+        retained::STEP_MARK.write(
+            StepMark {
+                step,
+                phase: Phase::Begin,
+            }
+            .to_words(),
+        );
         stop::halt_masked();
     }
 }
@@ -88,49 +116,5 @@ pub(crate) fn fail_start_if_told() -> bool {
     match failure {
         StartFailure::Stopped => stop::halt_masked(),
         StartFailure::WithoutUsb => true,
-    }
-}
-
-fn boot_count() -> Option<u32> {
-    // The service interrupt may replace the record between two reads of a word,
-    // and two equal readings show that it did not.
-    let words = loop {
-        let words = retained::BOOT_RECORD.read();
-        if retained::BOOT_RECORD.read() == words {
-            break words;
-        }
-    };
-    Record::from_words(words).map(Record::count)
-}
-
-/// RAM above the memory of Rust, which keeps its contents over a reset.
-mod retained {
-    use core::ptr::with_exposed_provenance_mut;
-
-    use vave_recovery::{FailingStarts, Record, interface};
-
-    pub(super) const BOOT_RECORD: Words<{ Record::WORDS }> = Words(interface::BOOT_RECORD_ADDRESS);
-    pub(super) const FAILING_STARTS: Words<{ FailingStarts::WORDS }> =
-        Words(FailingStarts::ADDRESS);
-
-    /// Words at a fixed address. The constants above are the only values.
-    pub(super) struct Words<const N: usize>(usize);
-
-    impl<const N: usize> Words<N> {
-        #[expect(unsafe_code, reason = "this RAM lies outside the memory of Rust")]
-        pub(super) fn read(&self) -> [u32; N] {
-            let address = with_exposed_provenance_mut::<[u32; N]>(self.0);
-            // SAFETY: The linker leaves this aligned RAM free, and any words in
-            // it are valid, also a mix of two records. Only CPU0 uses it, and the
-            // volatile access tolerates an interrupt that writes to it.
-            unsafe { address.read_volatile() }
-        }
-
-        #[expect(unsafe_code, reason = "this RAM lies outside the memory of Rust")]
-        pub(super) fn write(&self, words: [u32; N]) {
-            let address = with_exposed_provenance_mut::<[u32; N]>(self.0);
-            // SAFETY: As for `read`.
-            unsafe { address.write_volatile(words) };
-        }
     }
 }

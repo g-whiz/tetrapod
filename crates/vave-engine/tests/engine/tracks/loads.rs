@@ -289,6 +289,7 @@ fn notes_that_come_during_a_fade_start_together_after_it() {
         ([&KIT, &SYNTHESIZER], &chord[..]),
         ([&SYNTHESIZER, &SYNTHESIZER], &[(255, 40)]),
         ([&SYNTHESIZER, &KIT], &[(77, 0), (140, 1), (200, 2)]),
+        ([&KIT, &KIT], &[(9, 1), (120, 5)]),
         ([&KIT, &SAMPLER], &[(5, 3)]),
         ([&SAMPLER, &KIT], &[(200, 4)]),
     ] {
@@ -517,6 +518,21 @@ fn a_knob_turned_during_the_fade_is_heard_after_it() {
             });
             assert!(sound == expected, "block {turned}");
         }
+    }
+}
+
+#[test]
+fn a_change_that_nobody_names_is_heard_after_the_fade() {
+    let expected = play_turned();
+    for turned in 1..=FADE {
+        let sound = play_over_a_load(|block, player| {
+            if block == turned {
+                let mut other = player.clone();
+                turn(&mut other);
+                player.stage.patches = other.stage.patches;
+            }
+        });
+        assert!(sound == expected, "block {turned}");
     }
 }
 

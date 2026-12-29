@@ -5,13 +5,15 @@ import re
 import struct
 import sys
 from pathlib import Path
+from runpy import run_path
 
-sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+# Another file in this folder, or a compiled copy, could stand in for a module.
+shared = run_path(str(Path(__file__).resolve().parent / "pi32v2_code.py"))
+LABEL, TABLE, Rejection, disassemble, table_targets, tool = (
+    shared[name] for name in "LABEL TABLE Rejection disassemble table_targets tool".split()
+)
 
-from pi32v2_code import LABEL, TABLE, Rejection, disassemble, table_targets, tool
-
-USAGE = """usage: stack-depth-code [--frames] LLVM_BIN FILE.elf
+USAGE = """usage: stack-depth-code [--frames | --ram-code] LLVM_BIN FILE.elf
 
 Follows every path through a firmware image and adds up the frames of the functions
 that can be active at the same time. Prints the largest sum for the main stack and
@@ -19,7 +21,11 @@ for the stack of the interrupts, or the first broken rule, and then exits 1.
 check-stack-depth describes the rules.
 
 With --frames, prints the largest frame of a function of the sound engine, or the first
-broken rule, and then exits 1. check-frame-sizes describes the rules."""
+broken rule, and then exits 1. check-frame-sizes describes the rules.
+
+With --ram-code, follows every path from the start of the image to the copy of the code
+for RAM, and every path of each function that returns from an interrupt. Prints how many functions they reach, or the
+first broken rule, and then exits 1. check-ram-code describes the rules."""
 
 # The part of each stack that must stay unused.
 RESERVE = 1024
@@ -28,7 +34,18 @@ FRAME_LIMIT = 2048
 ENGINE = re.compile(r"<*vave_(dsp|mod|seq|engine)::")
 CORE = ".recovery_core"
 # The places of the functions in the table at the start of the recovery core.
-CORE_FUNCTIONS = {12: "start", 16: "progress", 20: "receive", 24: "tick", 28: "answer", 32: "answer_sent"}
+CORE_FUNCTIONS = {
+    12: "start",
+    16: "progress",
+    20: "receive",
+    24: "tick",
+    28: "answer",
+    32: "answer_sent",
+    36: "hold_second_core",
+    40: "set_debug_access",
+    44: "shared_faults",
+    48: "clear_shared_faults",
+}
 # Every call through the address in a register, by the function that holds it. All of
 # them lead into the recovery core, through its table. A new one needs a look at where
 # its address comes from before it comes into this list.
@@ -36,6 +53,14 @@ CORE_CALLS = {
     "vave_firmware::run": ["start"],
     "vave_firmware::recovery::report": ["progress"],
     "vave_firmware::service::handle": ["answer", "answer_sent", "receive", "tick"],
+}
+# The same for an image that holds the program of the second processor.
+SECOND_CORE_CALLS = {
+    "vave_exception_entry": ["shared_faults"],
+    "vave_firmware::recovery::hold_second_core": ["hold_second_core"],
+    "vave_firmware::recovery::set_debug_access": ["set_debug_access"],
+    "vave_firmware::recovery::shared_faults": ["shared_faults"],
+    "vave_firmware::recovery::clear_shared_faults": ["clear_shared_faults"],
 }
 WRITER = r"<.+ as core::fmt::Write>::write_(str|char)"
 # The calls through an address in a register that vave-app makes to read the clock, and
@@ -52,14 +77,33 @@ HELD_CALLS = {
     "<core::fmt::PostPadding>::write": (WRITER, 2),
     "<&str as core::fmt::Display>::fmt": (WRITER, 2),
 }
-# The calls to the measurement of vave-app, by the name of its function. An image that never
-# starts it holds no function of vave-kernels and nothing for these calls to lead to. Every
-# other image holds exactly one function for each.
-MEASUREMENT = re.compile(r"<vave_app::app::measurement::Measurement>::(\w+)")
-MEASURING = "vave_kernels::"
 # The entry for exceptions. It never returns, so its instructions do not show that an
 # interrupt leads to it. The stack pointer may be the fault that it handles.
 EXCEPTION_ENTRY = "vave_exception_entry"
+SERVICE_ENTRY = "vave_service_entry"
+# The interrupt of the 100 Hz clock, which the board support crate starts.
+TICK_ENTRY = "fm1_timer5_isr"
+# The start of the program on the second processor, which returns from an interrupt that
+# never was to reach the other stack pointer, and the program. The addresses are those of
+# its two stacks. Its guard covers the lowest 256 bytes of the first one.
+SECOND_ENTRY = "vave_second_core_entry"
+SECOND_MAIN = "vave_second_core_main"
+SECOND_STACK = (0x01C7C100, 0x01C7EC00)
+SECOND_START_STACK = 0x01C7EF00
+SECOND_START = [
+    "cli",
+    "r0 = 0",
+    "icfg = r0",
+    f"usp = {SECOND_STACK[1]}",
+    f"sp = {SECOND_START_STACK}",
+    f"ssp = {SECOND_START_STACK}",
+]
+# The function that runs an illegal instruction on purpose, and this instruction.
+FAULT = "vave_second_core_fault"
+ILLEGAL = 0x1E01E800
+RAM_CODE = ".ram_code"
+# The function that copies the code for RAM. The code is there once it returns.
+RAM_CODE_COPY = "vave_firmware::ram_code::load"
 # How many instructions before a call or a jump may load its address.
 LOAD_DISTANCE = 8
 
@@ -163,7 +207,9 @@ class Image:
             section, (_, _, end) = self.section(address), self.function(address)
             found = disassemble(self.directory, self.elf, address, end, "--disassemble-all", f"--section={section}")
             for place, instruction, after in found:
-                self.decoded.setdefault(place, (LABEL.sub("", instruction), after))
+                # An instruction without a name looks like a label.
+                text = instruction if instruction == "<unknown>" else LABEL.sub("", instruction)
+                self.decoded.setdefault(place, (text, after))
                 self.before.setdefault(after, place)
             if address not in self.decoded:
                 raise Rejection(f"it has no instruction at {address:#x}")
@@ -223,26 +269,19 @@ class Walk:
         self.active = []
         self.core_calls = {}
         names = set(image.names.values())
-        self.held_counts = {name: held for name, held in HELD_CALLS.items() if name in names}
-        measures = any(MEASURING in name for name in names)
-        for name in filter(None, map(MEASUREMENT.fullmatch, names)):
-            pattern = rf"<.+ as vave_app::app::measurement::\w+>::{name[1]}"
-            self.held_counts[name[0]] = (pattern, int(measures))
-        self.held_calls = {name: image.held(pattern) for name, (pattern, _) in self.held_counts.items()}
+        self.listed_calls = CORE_CALLS | (SECOND_CORE_CALLS if SECOND_ENTRY in names else {})
+        self.held_calls = {name: image.held(pattern) for name, (pattern, _) in HELD_CALLS.items() if name in names}
 
     def register_call(self, address, register):
         """Returns the functions that a call through an address in a register can lead to."""
-        name = self.image.function(address)[0]
-        if name in self.held_calls:
-            return self.held_calls[name]
-        return [self.core_call(address, register)]
+        return self.held_calls.get(self.image.function(address)[0]) or [self.core_call(address, register)]
 
     def core_call(self, address, register):
         """Returns the function of the recovery core that a listed call leads to."""
         name = self.image.function(address)[0]
         _, load = self.image.loaded(address, rf"{register} = \[r\d+\+(\d+)\]")
         callee = CORE_FUNCTIONS.get(int(load[0])) if load else None
-        if callee not in CORE_CALLS.get(name, []) or callee not in self.image.core:
+        if callee not in self.listed_calls.get(name, []) or callee not in self.image.core:
             raise Rejection(f"{name} calls an address in a register at {address:#x}, and the list has no such call")
         self.core_calls[address] = (name, callee)
         return self.image.core[callee]
@@ -250,7 +289,7 @@ class Walk:
     def check_held(self):
         """Returns how many functions each listed call through an address can lead to."""
         for name, found in self.held_calls.items():
-            _, expected = self.held_counts[name]
+            _, expected = HELD_CALLS[name]
             if len(found) != expected:
                 held = ", ".join(self.image.names[address] for address in found) or "none"
                 raise Rejection(f"{name} can call {len(found)} functions through an address, and the list says {expected}: {held}")
@@ -258,7 +297,7 @@ class Walk:
 
     def check_list(self):
         found = collections.Counter(self.core_calls.values())
-        listed = collections.Counter((name, callee) for name, callees in CORE_CALLS.items() for callee in callees)
+        listed = collections.Counter((name, callee) for name, callees in self.listed_calls.items() for callee in callees)
         for name, callee in sorted(found.keys() | listed.keys()):
             count, expected = found[name, callee], listed[name, callee]
             if count != expected:
@@ -277,6 +316,9 @@ class Walk:
         self.known[start] = depth
         return depth
 
+    def visit(self, address, name):
+        """Sees each instruction that a function reaches, also behind a jump out of it."""
+
     def follow(self, start, name):
         image = self.image
         depths, ends = {}, {}
@@ -293,7 +335,14 @@ class Walk:
                     raise Rejection(f"{name} reaches {address:#x} with two depths of the stack")
                 continue
             depths[address] = depth
+            self.visit(address, name)
+            if name == SECOND_ENTRY:
+                self.second_start(address, start)
+                return Depth(0, [(name, 0)], False, False)
             code, after = image.decode(address)
+            if name == FAULT and address == start and image.word(address) == ILLEGAL:
+                paths.append((address + 4, depth))
+                continue
             onward = ends.get(address, after)
             jump, push, pop = JUMP.fullmatch(code), PUSH.fullmatch(code), POP.fullmatch(code)
             move, reset, table = MOVE.fullmatch(code), SET.fullmatch(code), TABLE.fullmatch(code)
@@ -312,7 +361,7 @@ class Walk:
                 condition, kind, target = jump.groups()
                 if target.startswith("r"):
                     targets = self.register_call(address, target) if kind == "call" else image.addresses(address, target)
-                    if not targets and kind == "goto":
+                    if not targets:
                         raise Rejection(f"{name} jumps to an address in a register at {address:#x}")
                 else:
                     targets = [after + int(target)]
@@ -321,10 +370,10 @@ class Walk:
                     left = not condition
                 else:
                     callees = [self.from_start(target) for target in targets]
-                    callee = max(callees, key=lambda callee: callee.bytes, default=Depth(0, [], True, False))
+                    callee = max(callees, key=lambda callee: callee.bytes)
                     if depth + callee.bytes > largest:
                         largest, below = depth + callee.bytes, [(name, depth), *callee.path]
-                    left = bool(callees) and not any(callee.returns for callee in callees) and not condition
+                    left = not any(callee.returns for callee in callees) and not condition
                 if left:
                     continue
             elif table:
@@ -351,6 +400,16 @@ class Walk:
             else:
                 paths.append((onward, depth))
         return Depth(largest, below or [(name, 0)], returns, interrupt)
+
+    def second_start(self, address, start):
+        """Checks every instruction of the start of the second processor."""
+        image = self.image
+        expected = [*SECOND_START, f"reti = {image.symbols.get(SECOND_MAIN)}", "rti"]
+        for wanted in expected:
+            code, after = image.decode(address)
+            if address < start or code != wanted:
+                raise Rejection(f"{SECOND_ENTRY} holds {code!r} at {address:#x} in place of {wanted!r}")
+            address = after
 
     def block(self, address, after, depth, onward, paths, ends):
         """Adds both parts of a condition that covers the next instructions. Its last
@@ -397,6 +456,58 @@ class Frames(Walk):
         return self.known[start]
 
 
+class WithoutRamCode(Walk):
+    """Follows calls and refuses each one into the code for RAM. A path ends where that
+    code is complete."""
+
+    def __init__(self, image, copy):
+        super().__init__(image)
+        self.copy, self.copies = copy, False
+
+    def core_call(self, address, register):
+        super().core_call(address, register)
+        return None
+
+    def from_start(self, start):
+        if start is None:
+            return Frames.RETURNS
+        if start == self.copy and self.active:
+            self.copies = True
+            return Depth(0, [], False, False)
+        if self.image.section(start) == RAM_CODE:
+            path = " > ".join(self.image.function(caller)[0] for caller in self.active)
+            raise Rejection(f"{path} calls {self.image.function(start)[0]} in RAM, which may not be there yet")
+        return super().from_start(start)
+
+    def visit(self, address, name):
+        if self.image.section(address) == RAM_CODE:
+            path = " > ".join(self.image.function(caller)[0] for caller in self.active)
+            raise Rejection(f"{path} jumps to {self.image.function(address)[0]} in RAM, which may not be there yet")
+
+
+def check_ram_code(directory, elf):
+    image = Image(directory, elf)
+    symbols = image.symbols
+    roots = (RAM_CODE_COPY, SERVICE_ENTRY, TICK_ENTRY, EXCEPTION_ENTRY)
+    missing = [name for name in roots if name not in symbols]
+    if missing:
+        raise Rejection(f"it does not hold {missing[0]}")
+    walk = WithoutRamCode(image, symbols[RAM_CODE_COPY])
+    for name in roots:
+        walk.from_start(symbols[name])
+    depths = Walk(image)
+    for start in image.starts:
+        if depths.from_start(start).interrupt:
+            if image.section(start) == RAM_CODE:
+                raise Rejection(f"{image.names[start]} is in RAM and returns from an interrupt")
+            walk.from_start(start)
+    interrupts = len(walk.known)
+    walk.from_start(symbols["__fm1_image_entry"])
+    if not walk.copies:
+        raise Rejection(f"its start never reaches {RAM_CODE_COPY}")
+    return f"none of the {interrupts} functions of the copy and the interrupts and of the {len(walk.known) - interrupts} others before the copy runs from RAM"
+
+
 def check_frames(directory, elf):
     image = Image(directory, elf)
     walk = Frames(image)
@@ -433,6 +544,8 @@ def check(directory, elf):
         ("main stack", symbols["__stack_top"] - symbols["__sstack_top"], [main]),
         ("stack of the interrupts", symbols["__sstack_top"] - symbols["__interrupt_stack_end"], interrupts),
     ]
+    if SECOND_ENTRY in symbols:
+        stacks.append(("stack of the second processor", SECOND_STACK[1] - SECOND_STACK[0], [depths[symbols[SECOND_MAIN]]]))
     lines = []
     for name, size, parts in stacks:
         used = sum(depth.bytes for depth in parts)
@@ -454,6 +567,8 @@ def main(arguments):
     run = check
     if arguments[:1] == ["--frames"]:
         run, arguments = check_frames, arguments[1:]
+    elif arguments[:1] == ["--ram-code"]:
+        run, arguments = check_ram_code, arguments[1:]
     if len(arguments) != 2:
         print(USAGE, file=sys.stderr)
         return 2

@@ -20,7 +20,8 @@ target/device/IMAGE.bin. The last four are for the emulator only:
 The recovery core is linked first, and its bytes go into every image of
 vave-firmware. For the first two images, also writes target/device/IMAGE.record,
 which says which crates and features the image holds and which files bring unsafe code
-or nightly features into it.
+or nightly features into it. A test build has to pass check-ram-code before it replaces
+the one of before.
 EOF
 }
 
@@ -30,7 +31,14 @@ case "${1:-}" in
         exit 0
         ;;
     vave-firmware) selection=(--bin vave-firmware) ;;
-    vave-firmware-test) selection=(--bin vave-firmware --features recovery-test) ;;
+    vave-firmware-test)
+        selection=(--bin vave-firmware --features recovery-test)
+        # This image also holds the timed songs, the kernels, and the test of the second core.
+        # A package holds no more than the linker allows, so what is not timed is built for size.
+        for crate in vave-app vave-demo vave-panel; do
+            selection+=(--config "profile.firmware.package.${crate}.opt-level=\"s\"")
+        done
+        ;;
     vave-firmware-emulator) selection=(--bin vave-firmware --features emulator-log) ;;
     vave-dsp-check) selection=(--bin vave-dsp-check --features emulator-log) ;;
     vave-prototype)
@@ -75,7 +83,6 @@ build() {
 # does without it. RUSTC_BOOTSTRAP allows every nightly feature, and some of them write
 # to memory without unsafe code.
 list_unsafe_code() {
-    local -x RUSTC_WORKSPACE_WRAPPER="${scripts}/expand-crate"
     local CARGO_TARGET_PI32V2_NONE_RUSTFLAGS="${CARGO_TARGET_PI32V2_NONE_RUSTFLAGS} --force-warn=unsafe_code --force-warn=unstable_features"
     run_cargo check cargo-lint "$@"
 }
@@ -95,17 +102,25 @@ fi
 
 # The core hash covers the recovery core, so the record leaves it out.
 rm -f -- "${record}"
-build --package vave-firmware "${selection[@]}"
 # Nothing checks the record of an image for the emulator.
 if [[ "${image}" == vave-firmware || "${image}" == vave-firmware-test ]]; then
     list_unsafe_code --package vave-firmware "${selection[@]}"
+    # Expands each crate in the same run that compiles it. Another run has other variables,
+    # and `env!` could make the source include another file there.
+    RUSTC_WORKSPACE_WRAPPER="${scripts}/expand-crate" build --package vave-firmware "${selection[@]}"
     recorded=yes
 else
+    build --package vave-firmware "${selection[@]}"
     rm -f -- "${record}" "${output}/${image}.record"
     recorded=no
 fi
 cp -- "${built}/${selection[1]}" "${output}/${image}.elf.part"
 extract "${output}/${image}.elf.part" "${output}/${image}.bin.part"
+ram_code="${root}/crates/vave-firmware/ram-code.txt"
+# A list without a function leaves all code in flash, as the recording for a new list needs.
+if [[ "${image}" == vave-firmware-test ]] && grep --quiet --invert-match '^#' "${ram_code}"; then
+    "${scripts}/check-ram-code" "${ram_code}" "${output}/${image}.elf.part" >&2
+fi
 # A check that reads an image meanwhile sees the old one or the new one.
 [[ "${recorded}" == no ]] || mv -- "${record}" "${output}/${image}.record"
 mv -- "${output}/${image}.elf.part" "${output}/${image}.elf"

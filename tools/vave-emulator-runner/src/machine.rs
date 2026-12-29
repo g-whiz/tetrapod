@@ -5,6 +5,7 @@ use vave_kernels::LOG_REGISTER;
 use crate::{
     block::{CLOCK_TICKS, CORE_ADDRESSES, clock_ticks, clock_ticks_at, with_clock_ticks},
     board::{Board, Stop},
+    cost::Meter,
 };
 
 pub(crate) const FLASH_WINDOW: u32 = 0x0200_0000;
@@ -19,9 +20,9 @@ const DESCRIBED_BYTES: usize = 128;
 ///
 /// On the chip this register records the cause of a fault, so an image for the
 /// device must not write to it. Code loads the address as one constant, and any
-/// address in the 16 bytes around the register counts. The recovery core uses
-/// two neighbours of the register, and the image holds the same core with and
-/// without the log, so its place is left out.
+/// address in the 16 bytes around the register counts. The recovery core reads
+/// the register and uses two neighbours, and the image holds the same core with
+/// and without the log, so its place is left out.
 #[must_use]
 pub fn holds_log_register(image: &[u8]) -> bool {
     let [low, upper @ ..] = LOG_REGISTER.to_le_bytes();
@@ -131,6 +132,25 @@ pub(crate) fn power_on(image: &[u8]) -> Board {
     } else {
         Board::power_on(image, NOMINAL_MHZ)
     }
+}
+
+/// Executes one instruction and adds its cost to `meter`.
+pub(crate) fn metered_step(
+    board: &mut Board,
+    meter: &mut Meter,
+    limit_ms: u64,
+) -> Result<(), RecordError> {
+    let result = board.step(meter);
+    let soc = board.soc();
+    if let Err(reason) = result {
+        let log = soc.console.clone();
+        return Err(RecordError::Fault { reason, log });
+    }
+    if soc.periph.ms() >= limit_ms {
+        let log = soc.console.clone();
+        return Err(RecordError::Timeout { limit_ms, log });
+    }
+    Ok(())
 }
 
 /// Boots `image`, the raw contents of the application flash, and records it

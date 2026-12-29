@@ -60,7 +60,7 @@ The code first compares every register of Section 3.1 with the table. Only named
 | `0x119A8` | 0 to 10, and 22 to 27 | [MBOOT-SPEC], step 4 |
 | `0x119AC` | 0 to 18, and 20 to 26 | [MBOOT-SPEC], step 4 |
 
-The code of M-Bootloader changes the same bits [MBOOT-CODE]. fm1-rust ignores bits 27 to 31 of `0x119A4` in its own check [BSP-AUDIO]. This check does not, because all three bootloaders write or show the whole word. Bit 3 of `0x10008` takes part in the start of CPU1 [ISA-CPU1]. It sets no clock, so it does not count.
+The code of M-Bootloader changes the same bits [MBOOT-CODE]. fm1-rust ignores bits 27 to 31 of `0x119A4` in its own check [BSP-AUDIO]. This check does not, because all three bootloaders write or show the whole word. Bit 3 of `0x10008` takes part in the start of CPU1 [ISA-CPU1]. It sets no clock, so it does not count here. Section 5.2 allows its write in the start of CPU1.
 
 | Registers | Action |
 | --- | --- |
@@ -140,7 +140,7 @@ The code writes the record with the result `0x03` before it changes anything, an
 The address is chosen for these reasons:
 
 - `0x01C7F000..0x01C7F800` kept every sampled word over a core reset, the entry into download mode, and the upload of a program that reads RAM. This was measured on one FM-1 with M-Bootloader 1.2 [ISA-APP]. On this unit, with M-Bootloader 3.1, the first 268 bytes kept their contents over a restart into V15 and a second entry into download mode (Section 4.7 of `docs/research/device-safety.md`).
-- The boot record ends at `0x01C7F014`, and the test build keeps its own record at `0x01C7F100..0x01C7F10C` (Sections 6 and 10 of `docs/design/recovery-core.md`).
+- The boot record ends at `0x01C7F014`, and the other records of the core and of the test build lie in `0x01C7F0C0..0x01C7F14C` (Sections 6 and 10 of `docs/design/recovery-core.md`).
 - The linker assigns no RAM from `0x01C7C000` upwards [BSP-LD]. The request for download mode and the data that M-Bootloader keeps start at `0x01C7FD80` [MBOOT-SPEC].
 - M-Bootloader works in `0x01C02000..0x01C0A800`. It unpacks its second stage and staged updates from `0x01C0A800`, and the images that it links there end by `0x01C16800` [MBOOT-SPEC] [MBOOT-MAKE]. The two slots of the flash loader end at `0x01C30000`.
 
@@ -162,7 +162,7 @@ The request is `F0 7D 56 42 03 F7`, and all builds answer it. The answer has 44 
 | `kk` | 1 if the firmware switched the clock, 2 if it found the V16 state. After any other result the firmware does not run. |
 | `mh`, `ml` | Measured clock in units of 0.1 MHz, high 7 bits first: 7,864,320 divided by the measured ticks, rounded, at most 16,383. The ticks are a whole number, so a clock near 320 MHz shows as 3,202 for 2,456 ticks, 3,201 for 2,457, or 3,199 for 2,458, and never as 3,200 (calculated). |
 | `bh`, `bl` | Last battery count, 0 to 1,023, high 3 bits and then low 7 bits. `7F 7F` means no reading. |
-| `ss` | Bit 0: 5 V present. Bit 1: charger enabled. Bit 2: charge full. Bit 5: this is a test build, which obeys the test commands. Bit 6: the flags of bits 0 to 2 were read. If they were not, all four are 0. |
+| `ss` | Bit 0: 5 V present. Bit 1: charger enabled. Bit 2: charge full. Bit 3: the image runs without the instrument, because the processor may not run its code from RAM. Bit 4: a hold of CPU1 has failed since the unit was switched on. Bit 5: this is a test build, which obeys the test commands. Bit 6: the flags of bits 0 to 2 were read. If they were not, bits 0 to 2 are 0 too. |
 | `uh`, `um`, `ul` | Seconds since the main loop started, high 7 bits first, at most 2,097,151 |
 | `ah`, `al` | Mean time to render a block in the last whole second, in thousandths of the time that a block lasts, high 7 bits first, at most 16,383 |
 | `gh`, `gl` | The same for the slowest block since the last answer |
@@ -170,13 +170,13 @@ The request is `F0 7D 56 42 03 F7`, and all builds answer it. The answer has 44 
 | `pp` | Pictures in the last whole second, at most 127 |
 | `dd` | 1 while the firmware uses the display, 0 after the display did not answer |
 | `nn` | Blocks since the start, high 7 bits first, at most 268,435,455 |
-| `xx` | Four values that `vave-app` chooses, in the same format as `nn` (Section 3.1 of `docs/design/instrument.md`) |
+| `xx` | Four values that `vave-app` chooses, in the same format as `nn` (Section 3.1 of `docs/design/instrument.md`). If bit 3 of `ss` is set, they are the first and last address of the first window for code, and then those of the second one, each at most 268,435,455 (Section 3.5 of `docs/design/device-toolchain.md`). |
 
 The time of a block includes the interrupts that came while it was rendered. A host that wants the slowest block of a song asks once after the start of the song, waits, and asks again. The mean and the pictures are 0 before the first second has passed.
 
 ### 4.2. Source of the Values
 
-`Controls::enable_battery` of `fm1` samples PB1 through the ADC without driving the pin, and `Scan::battery_raw` returns the latest 10-bit count. It returns nothing before the first sample and after a missed one, and 0 is a valid count [BSP-PANEL]. The ADC is not behind P33, so the count does not affect the watchdog. `fm1` takes a sample only while it scans the key matrix. The service interrupt calls `Controls::scan` every 200 us (Section 5 of `docs/design/instrument.md`), and a sweep has 11 calls. At the end of a sweep, `fm1` starts a sample only if at least 100 ms have passed since the last one [BSP-PANEL]. A new count therefore arrives about every 101 ms (calculated).
+The battery count comes from PB1 through the ADC, and the pin is not driven [BSP-PANEL]. `Controls::enable_battery` of `fm1` sets up the pin, and `Controls::new` the converter. The scan of this firmware reads both of its channels itself: at the end of a sweep, once 100 ms have passed since the last sample, `scanner.rs` starts a conversion for the battery, and it reads the 10-bit count one column later, after 200 us. A conversion that has not ended by then leaves no count until the next sample. A new count therefore arrives about every 101 ms (calculated from a sweep of 2.2 ms, Section 5 of `docs/design/instrument.md`). 0 is a valid count. The ADC is not behind P33, so the count does not affect the watchdog.
 
 `Power::supply_status` of `fm1` reads the flags from P33 registers `0xA1`, `0x1A`, and `0x19`. It writes none of them and drives no pin [BSP-POWER]. A separate charger on the board may work independently of them, so the answer passes them on as raw bits, and no flag proves that the battery charges. The feed of the watchdog uses the same bridge, and `tick` puts it off for 1 ms while a transfer is open (Section 5.3 of `docs/design/recovery-core.md`). The main loop reads the flags every 500 ms, the interval of fm1-base [BASE], and never because of a request. A host that sends many requests therefore cannot keep the bridge busy.
 
@@ -214,9 +214,10 @@ The scenarios join those of `just check-device-recovery`. The runner sets the V1
 | 100 status requests in a row | No reset, only whole answers, and from 5 to 30 of them, because the others are dropped |
 | 100 status requests in 10 s | The supply flags are read 19 to 21 times |
 | Test command `13` behind 20 status requests | Watchdog reset, so no packet was lost |
-| Demo song at 60 MHz, where a block takes about 1.75 times as long as it lasts | No reset. The mean stays above the length of a block, at least half of the blocks count as late, and PLAY still reaches the instrument and lowers the load. |
+| Demo song at 48 MHz, where a block takes about 1.75 times as long as it lasts | No reset. The mean stays above the length of a block, at least half of the blocks count as late, and PLAY still reaches the instrument and lowers the load. |
 | The same with command `10`, command `12`, or the `7D` message | Watchdog reset at the normal time, or download mode with reason 1 |
 | Status request to the test build and to the release build | Bit 5 of `ss` set, and clear |
+| Test build whose windows for code hold only the flash from the time when USB works | No reset, bit 3 of `ss` set, and a dark panel |
 | 8 status requests each millisecond and no keep-alive message for `keep_alive_s` | Download mode with reason 3 at the normal time |
 | Status requests every 100 ms and no keep-alive message for `keep_alive_s` | Download mode with reason 3 at the normal time, because a status request does not restart that timer |
 | Status 200 s after the start | The seconds, across a wrap of TIMER4 |
@@ -230,13 +231,14 @@ The emulator takes only whole SysEx messages and splits them in one way. Host te
 
 ### 5.2. Allowed Writes
 
-This is the clock and power check of Section 8.1 of `docs/design/device-access.md`. In every run, also of the sound check and the silence check, the bus of the runner judges the writes to `0x10000..0x10020`, `0x11900..0x11A00`, `0x40200`, and P33. The runner fails on a write that is not in this table, on a write of less than a word, and on a write of the switch that is out of order, and a new entry needs a source. Before the switch has ended, it accepts only the writes of the switch and of the recovery core:
+This is the clock and power check of Section 8.1 of `docs/design/device-access.md`. In every run, also of the sound check and the silence check, the bus of the runner judges the writes to `0x10000..0x10020`, `0x11900..0x11A00`, `0x40200`, and P33. The runner fails on a write that is not in this table, on a write of less than a word, and on a write of the switch that is out of order, and a new entry needs a source. It also fails on every write to the flash controller at `0x40200..0x40400` and to the interface at `0x11C00..0x11D00`. Before the switch has ended, it accepts only the writes of the switch and of the recovery core:
 
 | Register | Allowed change | Written by |
 | --- | --- | --- |
 | `0x1000C`, `0x10014`, `0x119A8`, `0x119AC` | Section 3.3 | Clock switch |
 | `0x10014`, `0x10010`, `0x11900` | Clear bits 8 to 11, bits 0 and 1, and bit 14 | `fm1`: audio [BSP-AUDIO], USB [BSP-USB], ADC [BSP-PANEL] |
 | `0x10000`, and P33 `0x17`, `0x80`, `0xA0` | Sections 5 and 8 of `docs/design/recovery-core.md` | Recovery core |
+| `0x10008` | Set and restore bit 3, only in the start of CPU1 in a test build | The start in `second_core/device.rs` [ISA-CPU1] |
 | P33 `0x00`, `0x01`, `0x02`, `0x05` to `0x09`, `0x16`, `0x74` | The values in `set_up_supplies`. `0x06` and `0x09` rise by one step at a time, to at most 7 and 15. | `fm1`, supplies [BSP-POWER] |
 
 ### 5.3. What Only the Unit Shows

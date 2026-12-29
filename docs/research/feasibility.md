@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Living document |
-| Date | 2026-12-23 |
+| Date | 2026-12-27 |
 | Applies to | The feature goals of the firmware, against the limits of the FM-1 |
 
 ## Abstract
@@ -155,7 +155,7 @@ No firmware was found that uses it for audio, so that use is an experiment. Its 
 | fm1-tona's image | 691,514 bytes, more than fm1-base's slot of 581,564 | Its own linker layout explains it (inferred) |
 | Channels of fm1-base | 2, 4, or 8 in its README, 4 to 10 in the wiki | 10 is taken from h1, whose README documents it |
 | Channels of h1 | Web research called channels 3 to 10 dry stems. The README describes three stems by layer instrument and a pair with the rest. | The README wins. The bandwidth is the same. |
-| Usable RAM | 464 KiB in h1, up to 480 KiB with fm1-rust | Two layouts. The design uses the lower figure. |
+| Usable RAM | 464 KiB in h1, up to 480 KiB with fm1-rust | Two layouts. The design plans with the region of 496 KiB of fm1-rust, stacks included (Section 7.1 of `docs/design/architecture.md`). |
 | Number of voices in fm1-tona | 1 to 2 or 1 to 3 per engine | Not used |
 
 ## 9. Open Questions

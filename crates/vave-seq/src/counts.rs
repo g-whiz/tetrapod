@@ -21,6 +21,9 @@ pub const CLIP_NOTES: usize = 128;
 /// The largest number of notes on a step.
 pub const STEP_NOTES: usize = 8;
 
+/// The largest number of repeats of a note, in which the note itself counts.
+pub const NOTE_REPEATS: usize = 8;
+
 /// The number of notes in a chunk, the unit in which clips take room for notes.
 pub const NOTES_PER_CHUNK: usize = 8;
 

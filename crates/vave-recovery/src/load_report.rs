@@ -27,6 +27,30 @@ pub struct LoadReport {
 }
 
 impl LoadReport {
+    /// The values that [`with_values`](Self::with_values) puts into one report.
+    pub const VALUES: usize = 5;
+
+    /// Returns the report with other values, for an image that measures something and has no
+    /// load of its own.
+    ///
+    /// The first of the four numbers holds `number` in its lower 8 bits, and above them the
+    /// finished `rounds`. The first three values are in the other numbers, the fourth is in the
+    /// blocks, and the lower 28 bits of the last one are in the mean and the slowest time, which
+    /// hold 14 bits each with the higher ones first.
+    #[must_use]
+    pub const fn with_values(self, rounds: u32, number: u8, values: [u32; Self::VALUES]) -> Self {
+        const HALF_BITS: u32 = 14;
+        const HALF: u32 = (1 << HALF_BITS) - 1;
+        let [first, second, third, blocks, last] = values;
+        Self {
+            mean_permille: (last >> HALF_BITS & HALF) as u16,
+            slowest_permille: (last & HALF) as u16,
+            blocks,
+            values: [rounds << 8 | number as u32, first, second, third],
+            ..self
+        }
+    }
+
     /// The length of the report in a message.
     pub const BYTES: usize = 28;
 

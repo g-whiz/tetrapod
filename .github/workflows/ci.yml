@@ -108,23 +108,27 @@ jobs:
     timeout-minutes: 60
     steps:
       - *checkout
-      - name: Install the stable Rust toolchain
+      - &device-rust
+        name: Install the stable Rust toolchain
         run: rustup toolchain install stable --profile minimal --component clippy
-      - name: Install just, cargo-nextest, and cargo-deny
+      - &device-tools
+        name: Install just, cargo-nextest, and cargo-deny
         uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
           tool: just,cargo-nextest,cargo-deny
           fallback: none
       # Only the archives are cached, because toolchain-install checks them against the pins before it unpacks them.
-      - name: Cache the archives of the device toolchain
+      - &device-cache
+        name: Cache the archives of the device toolchain
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .toolchain/downloads
           key: device-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/device-pins.bash') }}
-      - name: Install the device toolchain
+      - &device-toolchain
+        name: Install the device toolchain
         run: just toolchain-install
-      - name: Run just check-device
-        run: just check-device
+      - name: Run just check-device-images
+        run: just check-device-images
       - name: Build the page of the emulator and check its files
         run: just emulator-page-build
       - name: Report the image sizes
@@ -134,6 +138,19 @@ jobs:
             just device-size
             printf '```\n'
           } >>"${GITHUB_STEP_SUMMARY}"
+
+  device-tests:
+    name: Test the checks of the device images on Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - *device-rust
+      - *device-tools
+      - *device-cache
+      - *device-toolchain
+      - name: Run just check-device-tests
+        run: just check-device-tests
 
   page:
     name: Build the page that simulates the interface on Linux

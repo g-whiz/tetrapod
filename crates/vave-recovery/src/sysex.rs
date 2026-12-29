@@ -95,11 +95,8 @@ impl SysExReader {
 /// Returns `number` in `N` bytes of 7 bits, with the higher ones first. A number that is too
 /// large becomes the largest one that fits.
 pub(crate) fn split<const N: usize>(number: u32) -> [u8; N] {
-    let mut rest = if number >> (7 * N) == 0 {
-        number
-    } else {
-        u32::MAX
-    };
+    let is_too_large = 7 * N < 32 && number >> (7 * N) != 0;
+    let mut rest = if is_too_large { u32::MAX } else { number };
     let mut bytes = [0; N];
     for byte in bytes.iter_mut().rev() {
         *byte = rest.to_le_bytes()[0] & 0x7f;
@@ -113,9 +110,9 @@ pub(crate) fn join_pair([high, low]: [u8; 2]) -> u16 {
     u16::from(high) << 7 | u16::from(low)
 }
 
-/// Returns the number that [`split`] put into at most four bytes, without those that are 0
+/// Returns the number that [`split`] put into at most five bytes, without those that are 0
 /// at the start.
-pub(crate) fn join(bytes: [u8; 4]) -> u32 {
+pub(crate) fn join<const N: usize>(bytes: [u8; N]) -> u32 {
     bytes
         .into_iter()
         .fold(0, |number, byte| number << 7 | u32::from(byte))

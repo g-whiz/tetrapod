@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Living document |
-| Date | 2026-12-27 |
+| Date | 2026-12-28 |
 | Applies to | The M-VAVE FM-1, for the design of the firmware and of the hardware crates |
 
 ## Abstract
@@ -14,7 +14,7 @@ The FM-1 is built on a JieLi AC791N system on chip with two 32-bit cores, 578 KB
 
 This document covers the hardware. `docs/research/device-safety.md` covers flashing and recovery, and `docs/research/feasibility.md` covers what the hardware can carry.
 
-This project has read the flash of one unit (Section 4.2), timed instructions on it (Section 2.2), measured the clock of its own firmware (Section 2.3), compared the time for its sound with the emulator and timed its caches (Sections 2.4 and 2.5), and read the battery count (Section 8). Every other figure in this document comes from a source, and "measured" means that the source says it measured. The research was done on 2026-12-22, and Section 2.1 on 2026-12-23. It has two parts. The first read web pages, mostly through a tool that summarizes them. The second read the repositories of the main projects, and its result is used wherever the two disagree.
+This project has read the flash of one unit (Section 4.2), timed instructions on it (Section 2.2), measured the clock of its own firmware (Section 2.3), compared the time for its sound with the emulator, timed its caches, and timed both cores together (Sections 2.4 and 2.5), started CPU1 (Section 2.6), and read the battery count (Section 8). Every other figure in this document comes from a source, and "measured" means that the source says it measured. The research was done on 2026-12-22, and Section 2.1 on 2026-12-23. It has two parts. The first read web pages, mostly through a tool that summarizes them. The second read the repositories of the main projects, and its result is used wherever the two disagree.
 
 The Evidence column uses these words:
 
@@ -108,7 +108,7 @@ The cost of a branch does not depend on the directions that it took before, so n
 
 One point is open. Two independent additions took 2 cycles [ISA-PROBE]. The compiler of [ISA-LLVM] can mark an instruction to run in parallel with a 16-bit load or store, and its authors measured a gain of about 4%.
 
-The hardware loop `rep` has no branch. One `rep` runs its body at most 32 times, and no interrupt is taken inside it [ISA-PROBE].
+The hardware loop `rep` has no branch. One `rep` runs its body at most 32 times, and no interrupt is taken inside it [ISA-PROBE]. With a count of 32 or more in a register, code has to jump back to the `rep` (Section 5.9 of `docs/design/benchmark.md`).
 
 The chip maker gives about 2.41 CoreMark/MHz and describes its runs as dual-core, at 320 MHz [JL-BENCH] (web, Medium).
 
@@ -543,7 +543,7 @@ The cases answer the questions for which they were made:
 
 - **Places.** Where a loop starts matters by one rule only. A taken jump costs 1 cycle more if it goes to an instruction of 4 bytes that does not start at a multiple of 4. An instruction of 2 bytes there costs nothing. The heads of loops, called functions, and the instruction after a call follow this rule.
 - **Sizes.** Straight code of up to 20 KiB runs again without a miss in its smallest time. At 24 KiB, its mean is 2.6 times its smallest time, and from 28 KiB on the misses take most of the time. Constants of 32 KiB still fit almost without a miss, and those of 33 KiB take 4.5 times as long.
-- **Caches.** 24 KiB of code and 24 KiB of constants in turn took 57 thousand cycles. In one shared cache of 32 KiB, all 768 lines would miss, for about 320 thousand more (calculated). One core therefore has a cache for each. Whether both cores share them is open.
+- **Caches.** 24 KiB of code and 24 KiB of constants in turn took 57 thousand cycles. In one shared cache of 32 KiB, all 768 lines would miss, for about 320 thousand more (calculated). One core therefore has a cache for each. Section 2.5.13 shows what both cores share.
 - **Order.** Code from the last line to the first takes about as long as in order: 78 against 75 thousand cycles for 8 KiB. For constants, both directions are equal within 1%.
 - **Place in a line.** Four reads spread over a missing line of constants take about 400 cycles for the line, one read takes about 460, and a line of which every word is read delays the core by about 200 to 270 (calculated). The core therefore goes on while the rest of the line arrives (inferred). A read from the last word of each line took next to nothing in its smallest time and 6 thousand cycles in the mean, which no rule here explains.
 - **Transfer to the display.** Beside a transfer, the means of `first code(4)`, `first shuffled(4)`, `Copy`, and `again code(16)` were 7.2, 2.6, 1.1, and 0.9 thousand cycles higher. The one interrupt at the end of a transfer can explain this, and so can a shared bus. The smallest times of these cases were not kept, so the two cannot be told apart.
@@ -626,7 +626,128 @@ This list is for everyone who writes code for the audio path. The costs are cycl
 9. **Do not copy with `memcpy` in the audio path.** The one of `compiler_builtins` copies a word in each pass, for about 11 cycles. Written-out loads and stores of several words in a pass need about 3 to 4 for each word (calculated, not timed). An unaligned source takes longer (not timed).
 10. **Align the heads of loops last.** A jump to an instruction of 4 bytes that does not start at a multiple of 4 costs 1 more. This is less than 1% of a song (calculated).
 
-The hardware loop `rep` is not measured. Section 5.9 of `docs/design/benchmark.md` plans it.
+11. **Use the hardware loop `rep` for short sums of integers.** The compiler does not write it by itself. It halves the time of a sum of 16-bit values, and with the instruction for two products it takes less than a fifth of the time for a sum of products (Section 2.5.12).
+12. **Put the code that misses most into RAM.** With 91 KiB of the engine there, the songs take about a third of the time that they took from the flash (Section 2.5.11). A part of this gain comes from a faster engine and shorter interrupts.
+
+#### 2.5.11. Fourth Image, With Code in RAM
+
+The fourth image ran on the unit on 2026-12-28, twice for 400 rounds at 320 MHz, before and after a reset by the watchdog. It is the silent test build of commit `5882dd4d`, which runs 81 functions of the engine from RAM and has the shorter interrupt of the panel (Section 5.6 of `docs/design/benchmark.md`). The figures are thousands of cycles of the first run (measured). One core rendered both shares, so the figures leave out what CPU1 adds.
+
+| Song | CPU0, slowest | CPU1, slowest | Both, slowest | Both, slowest, third image | Both, mean |
+| --- | --- | --- | --- | --- | --- |
+| `song-busy` | 290 | 547 | 832 | 2,392 | 764 |
+| `song-load` | 408 | 556 | 964 | 2,596 | 783 |
+| `song-drums` | 357 | 632 | 988 | 3,005 | 917 |
+| `song-slowest` | 462 | 692 | 1,155 | 3,590 | 1,062 |
+| Limit | 371 | 742 | 1,114 | 1,114 | |
+
+- `song-busy` and `song-drums` fit on both cores. `song-drums` needs 0.96 times the limit of CPU0 (calculated).
+- `song-load` needs 0.87 times what both cores have, but 1.10 times the limit of CPU0. `song-slowest` needs 1.04 times what both cores have and 1.25 times the limit of CPU0 (calculated).
+- The second run gave the same figures within 0.1% for the slowest blocks of both cores, so no old code stayed in a cache after the reset by the watchdog (inferred).
+- The model of Section 2.5.9 predicted both cores within 4%. For CPU0 it was 5% to 8% too low in three songs and right in `song-slowest` (calculated from Section 5.6 of `docs/design/benchmark.md`).
+- The interrupts took 3.8% of the time beside the loop, against 16.4% in the third image. The model gave 4.2%.
+- One block of `song-busy` ran each stage three times in a row. The third run took 0.98 to 1.00 times the first one, and 0.85 times for the sampler. In the third image, the third run of the sampler took 0.45 times the first one, and that of the kit 0.87 times. Few misses are left (inferred).
+- The first block after the rest of the main loop took 741, and the next one 727.
+
+#### 2.5.12. Single Instructions, the Interrupt, and the Counters of Stalls
+
+The same image timed single instructions on 2026-12-28, for 64 rounds with the interrupts on (measured). The figures are the smallest cycles for each element of 32, with the loop of 16 repeats around them, which takes 0.5. No result was wrong, also for the counts 1 to 32.
+
+| Work | Code of the compiler | With the instruction |
+| --- | --- | --- |
+| Sum of 16-bit values | 11.3 | 5.2 with `rep` |
+| Sums of 16-bit products for two channels | 47.0 | 8.4 with `rep` and the instruction for two products |
+| Cosine and sine of an angle | - | 32.1 with `copex`, and the conversion of the angle |
+
+The test build is optimized for size in this place, so the compiler can do better at another level.
+
+The three cases with `pfetch` show nothing. A read of a line that should have missed took 10 cycles, so at least one round found all lines in the cache, and the report keeps only the smallest time. The 46 cycles for each `pfetch` are therefore those for a line that is probably there already (inferred).
+
+The interrupts have these parts (measured):
+
+| Part | Runs | Mean cycles | Largest |
+| --- | --- | --- | --- |
+| Scan of the panel | Every 200 us | 1,384 | 20,493 |
+| Blanking of the lights | Every 200 us | 102 | 2,400 |
+| USB | Every 1 ms | 3,522 | 25,573 |
+| Recovery core | Every 1 ms | 960 | 8,493 |
+
+Together they take 3.7% of the core (calculated), which agrees with the 3.8% beside the loop.
+
+The counters of stalls counted cycles of waiting and not misses (inferred from the counts). The bits 0 to 2 of `DBG_CON` were clear before and set meanwhile, and no fault followed:
+
+| Work, with interrupts masked | Counter of code | Counter of reads | Counter of writes | All cycles |
+| --- | --- | --- | --- | --- |
+| Additions | 694 | 12 | 1 | 96,754 |
+| 64 missing lines of constants | 965 | 28,225 | 4 | 31,075 |
+| 128 missing lines of code | 65,049 | 24 | 4 | 67,474 |
+
+That is 441 cycles for each line of constants and 508 for each line of code (calculated). The model of Section 2.5.9 has 473 and 484.
+
+#### 2.5.13. Both Cores Together
+
+The test build of commit `b549b84f` timed the songs on one core and on both on 2026-12-28, in the evening session of Section 4.11 of `docs/research/device-safety.md`. It runs 78 functions of the engine from RAM (Section 5.6 of `docs/design/benchmark.md`). CPU0 rendered the first two tracks, and CPU1 the other two and then the mixer. The figures are thousands of cycles for a block of 928.8, in 20 rounds at 320 MHz (measured). A slowest value is the largest mean of one block over all rounds, and each part has its own slowest block:
+
+| Song | One core, mean | One core, slowest | Both cores, mean | Both cores, slowest | CPU0, slowest | Tracks on CPU1, slowest | Mixer on CPU1, slowest |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `song-busy` | 767 | 836 | 506 | 553 | 279 | 384 | 163 |
+| `song-load` | 778 | 859 | 507 | 550 | 288 | 380 | 163 |
+| `song-drums` | 928 | 999 | 586 | 616 | 347 | 451 | 163 |
+| `song-slowest` | 1,067 | 1,160 | 629 | 672 | 455 | 482 | 191 |
+
+"Both cores" is the time from the start of the work on CPU0 to the end of the mixer. The work of the sequencer comes before it and is not in any figure. The interrupts are in the figures of one core and of CPU0.
+
+- **All four songs finish within a block on both cores.** The slowest one takes 0.72 of it. Both cores are 1.51 to 1.73 times as fast as one (calculated).
+- **CPU1 decides the length of a block.** In the mean, its tracks and the mixer take all of the time but 3 thousand cycles, so CPU0 always finishes first (calculated).
+- **The cores do not slow each other measurably in the songs.** The means of the three shares add up to 0.96 to 0.97 times the mean of one core (calculated). The interrupts, which take 3.8% of one core, now delay only the share of CPU0, and this explains most of the difference (inferred).
+- **CPU1 read the shared RAM correctly.** No block had another digest than on one core. The run was short, so it does not replace the long test of question 2 in Section 11.
+- **The change of the patch load works.** The share of CPU0 in the slowest block of `song-load` was 288, against 408 with the build of Section 2.5.11. The model had predicted 285.
+
+CPU0 then ran code or read constants from the flash while CPU1 did other work. The table shows thousands of cycles for a run on CPU0, and in brackets the factor to a held CPU1 (measured):
+
+| CPU0 | CPU1 held | CPU1 waits | CPU1 reads RAM | The same work | Other work, equally large | Runs of CPU1 for each run of CPU0, other work |
+| --- | --- | --- | --- | --- | --- | --- |
+| 20 KiB of code | 8.7 | 8.4 (0.96) | 8.9 (1.02) | 8.8 (1.01) | 191.2 (22.02) | 1.13 |
+| 12 KiB of code | 5.2 | 5.7 (1.09) | 5.1 (0.98) | 5.5 (1.05) | 7.0 (1.34) | 2.43 |
+| 20 KiB of constants | 9.8 | 9.6 (0.97) | 10.0 (1.01) | 10.0 (1.02) | 11.3 (1.15) | 0.09 |
+| 12 KiB of constants | 5.9 | 5.8 (0.99) | 6.2 (1.04) | 5.7 (0.97) | 6.1 (1.04) | 0.80 |
+
+The runs of CPU1 also count those during the four runs with which CPU0 fills the cache before it is timed. Factors within about 10% of 1 say nothing, because an interrupt more or less changes a run by that much (inferred).
+
+- **Both cores share one cache for code (inferred).** Twice 20 KiB of different code do not fit into 32 KiB, and the same 20 KiB for both cores do. Only the different code is slow. Each of its 320 lines then costs 570 cycles more in a run (calculated), so all of them miss.
+- Twice 12 KiB fit by their size, and CPU0 still takes 1.34 times as long. One core alone also begins to miss at 24 KiB (Section 2.5.8), so this agrees with one shared cache.
+- **The constants probably share a cache too (inferred, Medium).** CPU0 took only 1.15 times as long for 20 KiB, but CPU1 then finished about one run while CPU0 did 12. With the same constants, it finished 1.11 runs for each run of CPU0. CPU0 seems to have kept its lines, and CPU1 to have missed most of its own. The test did not time CPU1, and 4 KiB of the constants are the same for both cores, so this does not prove it.
+- A second core that reads RAM costs nothing that these cases can show.
+- The songs do not show the effect because their busiest code is in RAM (inferred). Code from the flash that runs on one core can push out the code of the other one.
+
+### 2.6. CPU1, TIMER4, and RAM at a Reset
+
+This project measured these values on 2026-12-28 with the test builds of commits `5882dd4d` and `b549b84f`, in the sessions of Sections 4.10 and 4.11 of `docs/research/device-safety.md`. The table holds the first session. The recovery core reads the registers at each start before it changes them.
+
+| Last reset | Control register of TIMER4 | Count of TIMER4 |
+| --- | --- | --- |
+| By the watchdog, in the proof `failed-starts` | 0 | 198,950,726 |
+| By the watchdog, step 1 | 0 | 197,065,089 |
+| By the watchdog, step 3 | 0 | 197,932,354 |
+| By the watchdog, step 4 | 0 | 199,669,164 |
+| Core reset into download mode, and then the restart by M-Flasher | 0 | 720,443 and 720,951 |
+
+- **TIMER4 stops at a reset and keeps its count.** This holds for a reset by the watchdog and for a core reset. The last two counts are 30.0 ms, which is the wait of the recovery core before it asks for download mode (calculated). Neither the ROM nor M-Bootloader changed the count.
+- **The watchdog waited 8.32 s** after its last feed in step 4 (calculated from the counts).
+- **CPU1 works on this unit.** A loop of 24 cycles in RAM made 110,904,383 passes in the 199,627,605 ticks between the last feed and the stop of TIMER4, which is 24.000 cycles for each pass (calculated).
+- **CPU1 stopped together with TIMER4.** The loop stored the count of TIMER4 in each pass, which takes 1.8 ticks. Its last value was one tick below the count that stayed. Its counter then stood still, and the hold bit was set. The values do not show whether the watchdog itself stopped both or something directly after it (inferred).
+- **The hold works.** In step 3, the counter stood at 156 directly after the hold, 10 ms later, and after the reset. The hold only writes when the bit is clear, so the bit read as clear while CPU1 ran (inferred).
+- The control register of CPU1 read `0x01000002` at every start of both sessions whose record was read.
+- The 512 bytes from `0x01C7F600` kept their contents over a reset by the watchdog.
+
+The second session repeated these steps with a loop that also stores the control register of TIMER4 in each pass, and then ran real work on CPU1 (measured, unless marked):
+
+- **CPU1 stops at a reset by the watchdog.** The last count that CPU1 stored was 196,537,605, and the count that stayed was 196,537,608. The control register that CPU1 stored last was 9, so TIMER4 still ran in its last pass. A CPU1 that ran on past the reset would have stored 0. Its counter then stood still at 72,776,457, which is one pass for each 36.0 cycles (calculated).
+- **The watchdog waited 8.19 s** after its last feed this time (calculated).
+- **The other counts of TIMER4 agree with the table.** It kept 196,836,496 after the proof `failed-starts`, and 720,440 and 721,138 after the core resets.
+- **CPU0 works beside an endless loop on CPU1.** The unit answered for 14 s, and the loop went on. The `7D` message then led to download mode. CPU1 was held there, and its counter stood still. Whether a core reset without a hold stops CPU1 was not tested.
+- **CPU1 takes the exception for its own illegal instruction, and CPU0 does not.** CPU1 stored the cause 2 from `0x01EEF2D4` and the address `0x01C5BBC8`, which lies in the code of the worker in RAM. The register for faults that both cores share read 0. CPU0 went on and reported the fault without a reset. Other kinds of faults were not tried.
+- **After 12 s without power, nothing was left.** The reset cause was power-on, the count of starts was 1, and the mailbox had lost its mark (step 9).
 
 ## 3. FFT and Other DSP Units
 
@@ -675,13 +796,13 @@ No source shows this unit doing audio processing on the FM-1. fm1-tona drives it
 | Page program | 1.70 ms with interrupts off | [WIKI-FLASH] | Web | Medium |
 | Sliced erase | 21 to 25 ms per sector, with interrupts off for at most about 1 ms at a time | [WIKI-FLASH] | Web | Medium |
 
-The flash controller has its registers from `0x40200` on. No firmware of this project reads or writes them, so the read mode and the clock of the flash on this unit are not known. Sources state this:
+The flash controller has its registers from `0x40200` on. No firmware of this project writes them. The test build reads `SFC_CON` and `SFC_BAUD` in the test of CPU1 (Section 5.9 of `docs/design/benchmark.md`). On this unit, `SFC_CON` read `0x809803B5` and `SFC_BAUD` read 1 on 2026-12-28 (measured by this project). That is quad output, a pause field of 9, and the smallest divider. Sources state this:
 
 - `SFC_CON` at `0x40200` holds the read mode in bits 11 to 8, and `SFC_BAUD` at `0x40204` the divider ([BSP] `chip/fm1_flash.h`, code, High). M-Bootloader writes the mode words `0x00280381` for quad output, `0x00260581` for quad input and output, and `0x00260781` for the continuous form ([MBOOT] section 3.6, web, Medium). It says that the stock configuration reads with quad output and that the other modes are not verified on hardware.
 - Skiff sets `SFC_BAUD` to 1 for its switch to 320 MHz, which gives 80 MHz. It also sets bits 23 to 20 of `SFC_CON` to 9, for a chip select that is high for 45 ns ([SKIFF-CLOCK], code, High). The switch of this project changes neither register. If the divider was 2 before, the flash clock fell from 90 to 80 MHz with it (inferred).
 - The chip maker recommends 60 to 80 MHz for the flash clock [JL-CLOCK] (web, High).
 
-With quad output at 80 MHz, the 64 bytes of a line take 128 clocks, which are 512 cycles of the core. With the command, the address, and 9 clocks between two reads, they take 177 clocks or 708 cycles (calculated). The misses of this unit cost less than either. The core may go on before the whole line has arrived, or the flash clock may be higher (inferred). Reading both registers would settle the clock.
+With quad output at 80 MHz, the 64 bytes of a line take 128 clocks, which are 512 cycles of the core. With the command, the address, and 9 clocks between two reads, they take 177 clocks or 708 cycles (calculated). The misses of this unit cost less than either. The core may go on before the whole line has arrived (inferred). A divider of 1 stands for 80 MHz by the source for Skiff above, and nobody has measured the clock.
 
 Execution from flash stops while the flash is erased or programmed, so all code that runs during that time must be in RAM [BSP].
 
@@ -796,9 +917,9 @@ The core has a cycle counter at `0x01EEE218`, and counters of stalls for fetches
 
 The state of knowledge about these counters is this:
 
-- The same three bits start the cycle counter and the counters of stalls. Nobody has tested whether the counters of stalls count cache misses, and nobody knows whether the bits are safe while an application runs ([WIKI-PERF], web, Medium).
+- The same three bits start the cycle counter and the counters of stalls. The wiki does not know whether the counters of stalls count cache misses, or whether the bits are safe while an application runs ([WIKI-PERF], web, Medium).
 - An issue of felucca-bsp reports 360,031 counts in a millisecond at 360 MHz and still calls the safety of the bits open ([BSP-18], web, Medium).
-- A case with a known number of misses would show whether they count misses (proposal, Section 5.8 of `docs/design/benchmark.md`).
+- On this unit, the bits were set for less than 1 ms at a time in the test build, without a fault. The counters count the cycles of waiting (Section 2.5.12).
 
 With no debugger, all feedback comes through USB, the screen, the LEDs, and the audio output.
 
@@ -877,7 +998,7 @@ The other projects therefore show whether a USB host has configured the unit, in
 | Address of Hortator | Version 0.25.0 at codeberg.org/armin/hortator, or version 1.0.1 at github.com/DeadActive/hortator, which the catalogue of fm1-emu also names | Open. Web research found the note on Windows at both addresses. |
 | Integer divide | 10 cycles [ISA-PROBE] [EMU-COST] or 65 to 70 [AUN] | 10 cycles in the estimates, because two separate probes agree (Section 2.1). This unit took about 19 at 320 MHz (Section 2.5.6). The cause of the difference is open, and the time may depend on the operands. |
 | Load of 16 bits from RAM | 2 cycles [ISA-LLVM] or 6.8 at 360 MHz [EVENKEEL] | 2 cycles, and 1 of wait, which this unit confirms (Section 2.5.6) |
-| Number of caches | felucca-bsp has one set of registers for both cores ([BSP] `chip/fm1_cache_ram.h`), so both may share the caches | Open. The model of Section 2.5.9 describes one core alone. |
+| Number of caches | felucca-bsp has one set of registers for both cores ([BSP] `chip/fm1_cache_ram.h`), so both may share the caches | Both cores share the cache for code, and probably the one for constants (inferred from Section 2.5.13). The model of Section 2.5.9 describes one core alone. |
 | Taken branch | Section 2.1 | 6 cycles at the end of a loop and 9 forward, which this unit gave in RAM (Section 2.2). A changing direction is open. |
 | Battery voltage | 3.7 V [MAN] or 5.7 V in one press review | 3.7 V. The review looks like an error. |
 
@@ -886,9 +1007,9 @@ The other projects therefore show whether a USB host has configured the unit, in
 Questions 1 to 9 and 13 to 16 need the unit. The first five shape the design.
 
 1. Which panel revision does this unit have? The clock that M-Bootloader 3.1 sets, which was also part of this question, is in Section 2.3.
-2. Does its CPU1 misread shared RAM in a long two-core memory test?
+2. Does its CPU1 misread shared RAM in a long two-core memory test? In 20 rounds of the songs it did not (Section 2.5.13).
 3. How fast can code stream samples from flash while code also runs from flash?
-4. What do the FFT unit and the hardware EQ cost from Rust, and what does `f32` code cost at 320 MHz from flash on CPU1? Section 2.5 answers the last part for the sound engine on CPU0.
+4. What do the FFT unit and the hardware EQ cost from Rust, and what does `f32` code cost at 320 MHz from flash on CPU1? Section 2.5 answers the last part for the sound engine, with its busiest code in RAM and on both cores.
 5. Does 10-channel USB audio run while the DAC plays?
 6. Can CPU1 use the FFT unit, and does the unit need aligned buffers?
 7. What is the interrupt latency while both cores and DMA use SRAM?
@@ -897,10 +1018,10 @@ Questions 1 to 9 and 13 to 16 need the unit. The first five shape the design.
 10. Are the two addresses given for Hortator the same project?
 11. Is a blank `key_mac` normal on an FM-1, or did this unit lose its content (Section 4.2)? Backups of other units would show it.
 12. Answered: no signal is known that shows the chip whether the battery charges (Section 8).
-13. Do both cores share one instruction cache and one data cache? If they do, each core has less of it than Section 2.5 assumes.
-14. Which read mode and which clock does the flash of this unit use (Section 4.2)?
-15. Do the counters of stalls count cache misses, and are their bits safe in an application (Section 8)?
-16. What does a single interrupt cost? The interrupts take 17.0% at 5,000 each second, which is about 10,900 cycles for each one (calculated). The parts are not known.
+13. Do both cores share the cache for constants, as they share the one for code (Section 2.5.13)? A test has to time both cores, with constants that do not overlap.
+14. Which clock does the flash of this unit use? The read mode and the divider are known (Section 4.2).
+15. Are the bits of the counters of stalls safe in an application for a longer time (Section 2.5.12)?
+16. What does `pfetch` cost and save? The cases of Section 2.5.12 do not show it.
 
 ## 12. References
 

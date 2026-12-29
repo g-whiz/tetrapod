@@ -1,4 +1,5 @@
-//! The commands that set up the display of the FM-1 after its reset.
+//! The commands that set up the display of the FM-1 after its reset, and what the matrix of
+//! its keys, knobs, and lights means.
 //!
 //! SPDX-License-Identifier: MPL-2.0
 //!
@@ -12,8 +13,12 @@
 //! felucca-bsp at commit `c29b169`, with the same bytes in the same order. That file
 //! reports that newer units show wrong colours or nothing without these values.
 //!
+//! [`Shift`], [`Lights`], and [`Inputs`] describe the matrix, from fm1-rust and felucca-bsp.
+//! The file `matrix.rs` names their sources and authors.
+//!
 //! The crate is portable. It uses only `core`, holds no unsafe code, and touches no
-//! hardware. `vave-firmware` sends the steps after the driver of the display has set it up.
+//! hardware. `vave-firmware` sends the steps after the driver of the display has set it up,
+//! and moves the lines of the matrix.
 //!
 //! # Features
 //!
@@ -21,6 +26,10 @@
 
 #![no_std]
 #![forbid(unsafe_code)]
+
+mod matrix;
+
+pub use matrix::{COLUMNS, Changes, Inputs, KNOBS, Lights, SWITCHES, Shift};
 
 /// The command in [`START_UP`] that stands for a wait, because the display takes it as
 /// no operation.

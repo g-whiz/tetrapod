@@ -622,7 +622,8 @@ fn random_patches_give_the_same_bits_for_any_voice_allocation() {
 
 #[test]
 fn a_loaded_patch_plays_like_the_same_patch_on_a_new_track() {
-    for (seed, was_loaded) in (0..12).flat_map(|seed| [(seed, false), (seed, true)]) {
+    let cases = (0..24).flat_map(|case| [(case, false), (case, true)]);
+    for (seed, was_loaded, prepares) in cases.map(|(case, was)| (case / 2, was, case % 2 == 1)) {
         let random = || Random::new(0x510e_527f ^ (seed << 8));
         let mut old = if was_loaded {
             random()
@@ -655,6 +656,15 @@ fn a_loaded_patch_plays_like_the_same_patch_on_a_new_track() {
                 0.0,
             );
             assert_close(used.modulation.modulation(parameter), 0.0, 0.0);
+        }
+        if prepares {
+            let choices = |track: &Track| -> Vec<_> {
+                let choice = |parameter| track.modulation.next_choice(parameter);
+                ParameterIndex::all().map(choice).collect()
+            };
+            let before = choices(&used);
+            used.modulation.prepare();
+            assert_eq!(choices(&used), before);
         }
         for tick in 0..40 {
             used.tick();
