@@ -1,4 +1,4 @@
-use core::array;
+use core::{array, ops::Range};
 
 use crate::unrolled;
 
@@ -257,26 +257,6 @@ impl<const COUNT: usize, const FRAMES: u16, const GROUP: u16> Ramps<COUNT, FRAME
             .saturating_sub(u16::try_from(frames).unwrap_or(u16::MAX));
     }
 
-    /// Returns the values at the start of the current group of
-    /// [`advance_group`](Self::advance_group).
-    #[inline]
-    pub(crate) fn group_start(&self) -> [f32; COUNT] {
-        const {
-            assert!(
-                FRAMES.is_multiple_of(GROUP),
-                "the first group starts with the ramp"
-            );
-        }
-        self.values_before_end(self.remaining.next_multiple_of(GROUP))
-    }
-
-    /// Returns how many frames of a group are left when only a part of it has passed, or 0
-    /// at its end.
-    #[inline]
-    pub(crate) const fn frames_left_in_group(&self) -> u16 {
-        self.remaining % GROUP
-    }
-
     /// Moves to the end of the current group of `GROUP` frames, but at most `limit`
     /// frames ahead. Returns the number of frames and the values for them, which
     /// are those at the end of the group.
@@ -297,10 +277,79 @@ impl<const COUNT: usize, const FRAMES: u16, const GROUP: u16> Ramps<COUNT, FRAME
         (usize::from(frames), values)
     }
 
+    /// Returns whether one of these values has a step.
+    #[inline]
+    pub(crate) fn moves(&self, places: Range<usize>) -> bool {
+        self.step[places].iter().any(|step| *step != 0.0)
+    }
+
+    /// Returns the groups of the next `limit` frames, of which no more may be used than
+    /// [`moving_frames`](Self::moving_frames) allows.
+    ///
+    /// The ramps themselves stay where they are.
+    #[inline]
+    pub(crate) const fn groups(&self, limit: usize) -> Groups<GROUP> {
+        const {
+            assert!(
+                FRAMES.is_multiple_of(GROUP),
+                "the first group starts with the ramp"
+            );
+        }
+        Groups {
+            remaining: self.remaining,
+            limit,
+        }
+    }
+
+    /// Returns one value at this number of frames before the end of the ramps.
+    #[inline]
+    pub(crate) fn value_before_end(&self, place: usize, frames: u16) -> f32 {
+        self.target[place] - self.step[place] * f32::from(frames)
+    }
+
     #[inline]
     fn values_before_end(&self, frames: u16) -> [f32; COUNT] {
         let frames = f32::from(frames);
         array::from_fn(|place| self.target[place] - self.step[place] * frames)
+    }
+}
+
+/// The groups of moving [`Ramps`], one after the other.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Groups<const GROUP: u16> {
+    remaining: u16,
+    limit: usize,
+}
+
+/// A group of frames of [`Ramps`], or the part of it that is within the limit.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Group {
+    /// The number of its frames.
+    pub(crate) frames: usize,
+    /// How many frames of the ramps follow after the whole group.
+    pub(crate) end: u16,
+    /// How many frames of the group are missing at the end.
+    pub(crate) later: u16,
+}
+
+impl<const GROUP: u16> Iterator for Groups<GROUP> {
+    type Item = Group;
+
+    #[inline]
+    fn next(&mut self) -> Option<Group> {
+        if self.limit == 0 || self.remaining == 0 {
+            return None;
+        }
+        let end = (self.remaining - 1) / GROUP * GROUP;
+        let whole = self.remaining - end;
+        let frames = u16::try_from(self.limit).unwrap_or(u16::MAX).min(whole);
+        self.remaining -= frames;
+        self.limit -= usize::from(frames);
+        Some(Group {
+            frames: frames.into(),
+            end,
+            later: whole - frames,
+        })
     }
 }
 
