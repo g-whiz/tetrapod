@@ -29,14 +29,21 @@ pub(crate) const CLIP_KEYS: [u8; 3] = [FIRST_KEY, FIRST_KEY + 2, FIRST_KEY + 14]
 pub(crate) const OVERVIEW_KEY: u8 = FIRST_KEY + 1;
 pub(crate) const MIXER_KEY: u8 = FIRST_KEY + 3;
 pub(crate) const SCENE_KEY: u8 = FIRST_KEY + 15;
+pub(crate) const FX: u8 = 2;
 const SEL: u8 = 3;
 pub(crate) const ENV: u8 = 4;
+pub(crate) const LFO: u8 = 5;
 const GLO: u8 = 7;
+pub(crate) const OCTAVE_UP: u8 = 10;
 const SEQ: u8 = 11;
+const REC: u8 = 13;
 /// The buttons that work on the overview of a song that is stopped and saved, without PLAY. The
 /// green light of PLAY is on then, and the emulator shows only its other light.
-const LIT_BUTTONS: [u8; 4] = [ENV, EDIT, HOME, SEQ];
-const SELECT: u8 = 0;
+const LIT_BUTTONS: [u8; 7] = [FX, ENV, LFO, EDIT, HOME, SEQ, REC];
+/// Longer than the 400 ms for which the pulse of LFO is dark.
+const LIGHTS_MILLIS: u64 = 1_000;
+pub(crate) const SELECT: u8 = 0;
+pub(crate) const ALGORITHM: u8 = 1;
 const PRESETS: u8 = 6;
 
 /// The matrix lights each of its 11 columns in turn, so a lit LED is on for about 9 % of the
@@ -67,6 +74,10 @@ pub enum PrototypeError {
     MissingAudio(&'static str, usize),
     /// The audio output was silent for as long as a block in the middle of the song.
     Gap(&'static str),
+    /// The two channels differ by up to this, although both should play their sum.
+    Different(&'static str, u16),
+    /// The two channels never differ, although each should play its own sound.
+    Same(&'static str),
 }
 
 impl fmt::Display for PrototypeError {
@@ -81,6 +92,10 @@ impl fmt::Display for PrototypeError {
                 write!(f, "the audio output gave only {frames} frames in: {step}")
             }
             Self::Gap(step) => write!(f, "a block without sound in: {step}"),
+            Self::Different(step, difference) => {
+                write!(f, "the channels differ by up to {difference} in: {step}")
+            }
+            Self::Same(step) => write!(f, "both channels play the same in: {step}"),
         }
     }
 }
@@ -95,6 +110,8 @@ pub(crate) struct Heard {
     channels: [u16; 2],
     /// The most frames in a row in which both channels were zero.
     gap: usize,
+    /// The largest difference between the two channels of a frame.
+    difference: u16,
 }
 
 impl Heard {
@@ -110,6 +127,7 @@ impl Heard {
             for (loudest, sample) in heard.channels.iter_mut().zip(frame) {
                 *loudest = sample.unsigned_abs().max(*loudest);
             }
+            heard.difference = frame[0].abs_diff(frame[1]).max(heard.difference);
             zeros = if *frame == [0; 2] { zeros + 1 } else { 0 };
             heard.gap = heard.gap.max(zeros);
         }
@@ -119,6 +137,24 @@ impl Heard {
     /// Returns the loudest sample of both channels.
     pub(crate) fn loudest(self) -> u16 {
         self.channels[0].max(self.channels[1])
+    }
+
+    /// Checks that both channels play the same.
+    pub(crate) fn expect_mono(self, step: &'static str) -> Result<(), PrototypeError> {
+        if self.difference == 0 {
+            Ok(())
+        } else {
+            Err(PrototypeError::Different(step, self.difference))
+        }
+    }
+
+    /// Checks that the channels differ.
+    pub(crate) fn expect_stereo(self, step: &'static str) -> Result<(), PrototypeError> {
+        if self.difference == 0 {
+            Err(PrototypeError::Same(step))
+        } else {
+            Ok(())
+        }
     }
 
     /// Checks that each channel plays with at least `least`, and without a gap.
@@ -217,7 +253,7 @@ impl Script {
     /// Checks which of the 14 buttons are lit on the overview.
     fn expect_lights(&mut self) -> Result<(), PrototypeError> {
         self.board.bus().soc.periph.led_take();
-        self.wait(100)?;
+        self.wait(LIGHTS_MILLIS)?;
         let shares = self.board.bus().soc.periph.led_take();
         let buttons = (0..FIRST_KEY).zip(shares);
         let lit: Vec<u8> = buttons
@@ -242,11 +278,20 @@ impl Script {
 
     /// Checks that `step` has changed at least a tenth of the display.
     pub(crate) fn expect_new_screen(&mut self, step: &'static str) -> Result<(), PrototypeError> {
+        self.expect_changed(PIXELS / 10, step)
+    }
+
+    /// Checks that `step` has changed something on the display.
+    pub(crate) fn expect_new_value(&mut self, step: &'static str) -> Result<(), PrototypeError> {
+        self.expect_changed(0, step)
+    }
+
+    fn expect_changed(&mut self, least: usize, step: &'static str) -> Result<(), PrototypeError> {
         self.wait(200)?;
         let shown = self.board.soc().lcd.fb.iter().copied();
         let new: Vec<u16> = shown.collect();
         let changed = new.iter().zip(&self.screen).filter(|(new, old)| new != old);
-        let is_new = self.screen.len() != new.len() || changed.count() > PIXELS / 10;
+        let is_new = self.screen.len() != new.len() || changed.count() > least;
         self.screen = new;
         if is_new {
             Ok(())
@@ -320,9 +365,10 @@ pub fn check_prototype(image: &[u8]) -> Result<(), PrototypeError> {
         script.turn(SELECT, 2)?;
         script.key(clip_key, false)?;
         script.turn(PRESETS, 1)?;
-        script
-            .listen(3_000, "the whole song")?
-            .expect_song(LOUD, "the whole song")?;
+        let step = "the whole song";
+        let heard = script.listen(3_000, step)?;
+        heard.expect_song(LOUD, step)?;
+        heard.expect_stereo(step)?;
         script.tap(HOME)?;
         script.expect_new_screen("HOME")?;
     }
@@ -381,6 +427,22 @@ mod tests {
             let result = Heard::of(&samples).expect_song(900, "a song");
             assert_eq!(result, Err(PrototypeError::Level("a song", 0)));
         }
+    }
+
+    #[test]
+    fn mono_and_stereo_are_told_apart() {
+        let stereo = Heard::of(&song());
+        assert_eq!(
+            stereo.expect_mono("a song"),
+            Err(PrototypeError::Different("a song", 1_900))
+        );
+        assert_eq!(stereo.expect_stereo("a song"), Ok(()));
+        let mono = Heard::of(&[900, 900, -7, -7]);
+        assert_eq!(mono.expect_mono("a song"), Ok(()));
+        assert_eq!(
+            mono.expect_stereo("a song"),
+            Err(PrototypeError::Same("a song"))
+        );
     }
 
     #[test]

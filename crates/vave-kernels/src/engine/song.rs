@@ -5,8 +5,8 @@ use vave_dsp::{
     drums::metal::{LOOP_SAMPLES, Loops},
 };
 use vave_engine::{
-    CHANNEL, DISTORTION, Engine, FILTER, Fault, KIT, Recording, SAMPLER, SYNTHESIZER, SampleFormat,
-    StereoBlock, Track, TrackInput,
+    CHANNEL, Cores, DISTORTION, Engine, FILTER, Fault, KIT, Recording, SAMPLER, SYNTHESIZER,
+    SampleFormat, StereoBlock, Track, TrackInput,
     chops::{Chop, Chops},
     kit::model_descriptor,
     mixer::{DELAY_SAMPLES, Mixer, MixerChange, Performance},
@@ -25,7 +25,7 @@ use super::{
     kit::{CYMBAL, SNARE, SOUNDS},
 };
 use crate::{
-    Cores, Digest, Event, Job, LINE_SAMPLES, Memory, bits, dsp::THREE_BIT_SAMPLES, load::Stage,
+    Digest, Event, Job, LINE_SAMPLES, Memory, bits, dsp::THREE_BIT_SAMPLES, load::Stage,
     memory::Lent, two_cores::Work,
 };
 
@@ -93,12 +93,12 @@ macro_rules! moved {
     ($($number:literal)*) => {
         &[
             $((Part::Instrument, $number),)*
-            (Part::Insert(0), 1),
             (Part::Insert(0), 2),
+            (Part::Insert(0), 6),
             (Part::Insert(1), 2),
             (Part::Insert(1), 3),
-            (Part::Insert(2), 1),
             (Part::Insert(2), 2),
+            (Part::Insert(2), 6),
             (Part::Channel, 4),
             (Part::Channel, 5),
             (Part::Channel, 6),
@@ -168,7 +168,7 @@ const PLAIN_SAMPLER: Sound = Sound {
         (ModulatorKind::Envelope, Scope::Voice),
     ],
     settings: &[],
-    moved: &[(Part::Instrument, 1), (Part::Instrument, 4)],
+    moved: &[(Part::Instrument, 1), (Part::Instrument, 0)],
     has_inserts: true,
     plays: true,
 };
@@ -353,7 +353,7 @@ impl SongState {
     pub const fn new() -> Self {
         Self {
             patches: [const { Patch::new() }; TRACKS],
-            chops: Chops::new(),
+            chops: const { Chops::new() },
             output: StereoBlock::SILENT,
         }
     }
@@ -383,6 +383,7 @@ pub(super) fn run(memory: &mut Memory, song: &Song, share: Share, emit: &mut dyn
     } = memory.start_song();
     let (tracks, mixer) = engine.split();
     let tracks = tracks.each_mut();
+    let loops = Loops::new(loops);
     let Some(mut player) = SongPlayer::new(tracks, mixer, events, state, loops, (delay, line))
     else {
         return;
@@ -443,7 +444,7 @@ fn set_up(patch: &mut Patch, sound: &Sound) {
     for (number, value) in sound.settings {
         set(patch, Place::Instrument, *number, *value);
     }
-    let of_inserts = [(0, 1, Norm::HALF), (1, 2, Norm::HALF), (2, 1, Norm::HALF)];
+    let of_inserts = [(0, 2, Norm::HALF), (1, 2, Norm::HALF), (2, 2, Norm::HALF)];
     for (index, number, value) in of_inserts {
         if let Ok(index) = InsertIndex::new(index) {
             set(patch, Place::Insert(index), number, value);
@@ -582,6 +583,7 @@ fn move_mixer(mixer: &mut Mixer, block: u32) {
 /// # Examples
 ///
 /// ```
+/// use vave_dsp::drums::metal::{LOOP_SAMPLES, Loops};
 /// use vave_kernels::{
 ///     Event, LINE_SAMPLES, Mixer, PlayedSong, SongPlayer, SongSequencer, SongState, Track,
 ///     load::DELAY_SAMPLES,
@@ -591,11 +593,12 @@ fn move_mixer(mixer: &mut Mixer, block: u32) {
 /// let [mut first, mut second, mut third, mut fourth] = [const { Track::new() }; 4];
 /// let tracks = [&mut first, &mut second, &mut third, &mut fourth];
 /// let (mut mixer, mut events, mut state) = (Mixer::new(), BlockOutput::new(), SongState::new());
-/// let mut loops = [0; SongPlayer::LOOP_SAMPLES];
+/// let mut loops = [0; LOOP_SAMPLES];
+/// let loops = Loops::new(&mut loops);
 /// let (mut delay, mut line) = ([0; DELAY_SAMPLES], [0; LINE_SAMPLES]);
 /// let lines = (&mut delay, &mut line);
 /// let mut player =
-///     SongPlayer::new(tracks, &mut mixer, &mut events, &mut state, &mut loops, lines).unwrap();
+///     SongPlayer::new(tracks, &mut mixer, &mut events, &mut state, loops, lines).unwrap();
 /// let (clips, mut sequencer) = (Song::new(), Sequencer::new());
 /// player.start(PlayedSong::Busy, SongSequencer::new(&clips, &mut sequencer));
 /// let mut stages = 0;
@@ -623,19 +626,14 @@ impl<'a> SongPlayer<'a> {
     /// The number of blocks of each song.
     pub const BLOCKS: u32 = BLOCKS;
 
-    /// The number of samples of the loops of the drums.
-    pub const LOOP_SAMPLES: usize = LOOP_SAMPLES;
-
-    /// Creates the player and computes the loops of the drums. Returns nothing when the
-    /// recording of the sampler is refused, which does not happen.
-    ///
-    /// It takes too long for the audio path.
+    /// Creates the player. `loops` are those of the drums. Returns nothing when the recording
+    /// of the sampler is refused, which does not happen.
     pub fn new(
         tracks: [&'a mut Track; TRACKS],
         mixer: &'a mut Mixer,
         events: &'a mut BlockOutput,
         state: &'a mut SongState,
-        loops: &'a mut [i16; LOOP_SAMPLES],
+        loops: Loops<'a>,
         lines: (&'a mut [i16; DELAY_SAMPLES], &'a mut [i16; LINE_SAMPLES]),
     ) -> Option<Self> {
         let recording = Recording::new(
@@ -651,7 +649,7 @@ impl<'a> SongPlayer<'a> {
             events,
             state,
             recording: recording.ok()?,
-            loops: Loops::new(loops),
+            loops,
             lines,
         })
     }
@@ -677,7 +675,7 @@ impl<'a> SongPlayer<'a> {
         *self.mixer = Mixer::new();
         self.state.patches.fill(const { Patch::new() });
         *self.events = BlockOutput::new();
-        self.state.chops = Chops::new();
+        self.state.chops = const { Chops::new() };
         self.state.output = StereoBlock::SILENT;
     }
 
@@ -814,7 +812,7 @@ impl<'a> SongPlayer<'a> {
         song: PlayedSong,
         sequencer: SongSequencer<'_>,
         number: u32,
-        cores: &mut impl Cores,
+        cores: &mut impl for<'job> Cores<Job<'job>>,
         now: &mut impl FnMut() -> u32,
     ) -> Option<SplitTimes> {
         let loads = self.prepare(song.song(), sequencer, number);

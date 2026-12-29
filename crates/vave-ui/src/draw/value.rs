@@ -9,13 +9,22 @@ pub(super) fn text(parameter: &Descriptor, value: Norm) -> (Label, &'static str)
     match (parameter.unit(), parameter.curve()) {
         (_, Curve::Choices(names)) => {
             let count = u8::try_from(names.len()).unwrap_or(u8::MAX);
-            let name = names.get(usize::from(value.choice(count)));
-            (
-                Label::new(format_args!("{}", short(name.unwrap_or(&"")))),
-                "",
-            )
+            let name = names.get(usize::from(value.choice(count))).unwrap_or(&"");
+            let unit = if name.ends_with(" dB") { "dB" } else { "" };
+            (Label::new(format_args!("{}", short(name))), unit)
+        }
+        _ if sound::is_decibels(parameter) => {
+            let label = match parameter.curve() {
+                Curve::Linear { min, max } if min < 0.0 && max > 0.0 && number > 0.04 => {
+                    Label::new(format_args!("+{}", tenths(number).as_str()))
+                }
+                _ => tenths(number),
+            };
+            (label, "dB")
         }
         (Unit::Hertz, _) if number >= 999.5 => (tenths(number / 1_000.0), "kHz"),
+        (Unit::Hertz, _) if number < 0.995 => (hundredths(number), "Hz"),
+        (Unit::Hertz, _) if number < 9.95 => (tenths(number), "Hz"),
         (Unit::Hertz, _) => (whole(number), "Hz"),
         (Unit::Decibels, _) if value == Norm::ZERO => (Label::new(format_args!("Off")), ""),
         (Unit::Decibels, Curve::Decibels { min, max }) => {
@@ -31,12 +40,14 @@ pub(super) fn text(parameter: &Descriptor, value: Norm) -> (Label, &'static str)
     }
 }
 
-/// Returns the part of a name that fits below an icon. A drum model is named by its machine.
+/// Returns the part of a name that fits below an icon. The sound of a hit is named by its engine.
 fn short(name: &'static str) -> &'static str {
     match name {
         _ if name.starts_with(|first: char| first.is_ascii_digit()) => {
             name.split(' ').next().unwrap_or(name)
         }
+        _ if name.starts_with("FM ") => "FM",
+        _ if name.starts_with("Nse ") => "Noise",
         _ => name,
     }
 }
@@ -63,6 +74,11 @@ fn tenths(number: f32) -> Label {
     let sign = if tenths < 0 { "-" } else { "" };
     let tenths = tenths.unsigned_abs();
     Label::new(format_args!("{sign}{}.{}", tenths / 10, tenths % 10))
+}
+
+/// Writes a positive number below 1 with two decimals.
+fn hundredths(number: f32) -> Label {
+    Label::new(format_args!("0.{:02}", nearest(number * 100.0)))
 }
 
 /// Writes a plus sign before a positive number whose range also has negative ones.
@@ -128,6 +144,12 @@ mod tests {
     }
 
     #[test]
+    fn the_index_of_a_modulation_is_no_level() {
+        let index = vave_engine::kit::model_descriptor(81, 8).unwrap();
+        assert_text(&index, Norm::HALF, ("5", ""));
+    }
+
+    #[test]
     fn a_level_has_a_decimal_unless_it_has_two_digits_before_it() {
         let level = Curve::Decibels {
             min: -40.0,
@@ -142,6 +164,8 @@ mod tests {
     #[test]
     fn a_model_is_named_by_its_machine() {
         let sample = KIT.parameters()[0];
-        assert_text(&sample, Norm::for_choice(66, 81), ("808", ""));
+        assert_text(&sample, Norm::for_choice(66, 95), ("808", ""));
+        assert_text(&sample, Norm::for_choice(81, 95), ("FM", ""));
+        assert_text(&sample, Norm::for_choice(94, 95), ("Noise", ""));
     }
 }

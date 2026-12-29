@@ -44,6 +44,7 @@ impl Master {
     /// a DC offset, and within the ceiling.
     ///
     /// The function is safe to call in the audio path.
+    #[inline(never)]
     pub fn run(
         &mut self,
         dry: &StereoBlock,

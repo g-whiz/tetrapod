@@ -1,4 +1,4 @@
-use vave_engine::chops::{Chop, Chops};
+use vave_engine::chops::{Chop, ChopSettings, Chops};
 use vave_mod::{
     Access, Amount, Connection, ConnectionIndex, Curve, Descriptor, LANES, LaneIndex, Modulator,
     ModulatorKind, ModuleKind, Norm, ParameterIndex, Patch, PatchChange, Place, StepIndex,
@@ -745,6 +745,12 @@ impl Reader<'_> {
                 input.code(|recording| (recording < Chop::MAX_RECORDINGS).then_some(recording))?;
             let (start, end) = (input.three_bytes()?, input.three_bytes()?);
             let chop = input.in_range(Chop::new(recording, start, end).ok())?;
+            let bytes = input.take()?;
+            if ChopSettings::have_later_feature(bytes) {
+                return Err(input.error(LoadFault::LaterFeature));
+            }
+            let settings = input.in_range(ChopSettings::from_bytes(bytes))?;
+            let chop = chop.with_settings(settings);
             self.target.set_chop(track, number, chop);
         }
         Ok(())

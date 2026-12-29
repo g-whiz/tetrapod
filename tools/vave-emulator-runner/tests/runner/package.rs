@@ -13,6 +13,7 @@ const FLASH: usize = 0x414;
 struct Recipe {
     identity: &'static [u8],
     application: Vec<u8>,
+    recordings: Vec<u8>,
     header: fn(&mut [u8]),
     entry: fn(&mut [u8]),
     further_entry: bool,
@@ -21,7 +22,9 @@ struct Recipe {
     flash: fn(&mut Vec<u8>),
     head: fn(&mut [u8]),
     file: fn(&mut [u8]),
-    /// Changes the area after both records are sealed.
+    /// Changes the record of the recordings.
+    third: fn(&mut [u8]),
+    /// Changes the area after its records are sealed.
     area: fn(&mut [u8]),
 }
 
@@ -30,6 +33,7 @@ impl Default for Recipe {
         Self {
             identity: b"FM-1_901",
             application: (0..5_000_u32).map(|n| n.to_le_bytes()[0]).collect(),
+            recordings: Vec::new(),
             header: |_| (),
             entry: |_| (),
             further_entry: false,
@@ -37,6 +41,7 @@ impl Default for Recipe {
             flash: |_| (),
             head: |_| (),
             file: |_| (),
+            third: |_| (),
             area: |_| (),
         }
     }
@@ -87,9 +92,39 @@ fn record(name: &[u8], address: usize, length: usize, attribute: u8, data: &[u8]
     record
 }
 
+/// Scrambles an area. Bytes that are scrambled twice are as they were, so unused ones stay erased.
+fn scramble_area(area: &mut [u8]) {
+    for (line, bytes) in area.chunks_mut(32).enumerate() {
+        let address = u16::try_from((line * 8) & 0xffff).unwrap();
+        scramble(bytes, 0x980f ^ address);
+    }
+}
+
 fn flash(recipe: &Recipe) -> Vec<u8> {
-    let end = APPLICATION + recipe.application.len();
+    let has_recordings = !recipe.recordings.is_empty();
+    let application_end = APPLICATION + recipe.application.len();
+    let start = application_end.next_multiple_of(SECTOR);
+    let end = if has_recordings {
+        start + recipe.recordings.len()
+    } else {
+        application_end
+    };
     let mut flash = vec![0xff; BOOT + end.next_multiple_of(SECTOR)];
+    if has_recordings {
+        scramble_area(&mut flash[BOOT..]);
+        flash[BOOT..BOOT + APPLICATION].fill(0xff);
+        put(&mut flash, BOOT + start, &recipe.recordings);
+        let mut third = record(
+            b"assets.bin",
+            start,
+            recipe.recordings.len(),
+            0x82,
+            &recipe.recordings,
+        );
+        (recipe.third)(&mut third);
+        seal(&mut third);
+        put(&mut flash, BOOT + 0x40, &third);
+    }
     put(&mut flash, BOOT + APPLICATION, &recipe.application);
     let mut file = record(
         b"app.bin",
@@ -112,10 +147,7 @@ fn flash(recipe: &Recipe) -> Vec<u8> {
     seal(&mut head);
     put(&mut flash, BOOT, &head);
     (recipe.area)(&mut flash[BOOT..]);
-    for (line, bytes) in flash[BOOT..].chunks_mut(32).enumerate() {
-        let address = u16::try_from((line * 8) & 0xffff).unwrap();
-        scramble(bytes, 0x980f ^ address);
-    }
+    scramble_area(&mut flash[BOOT..]);
     (recipe.flash)(&mut flash);
     flash
 }
@@ -195,11 +227,36 @@ fn an_application_may_fill_its_last_sector_and_the_whole_area() {
     }
 }
 
+/// Returns a recipe whose recordings start in the third sector and end in the fifth.
+fn with_recordings() -> Recipe {
+    Recipe {
+        recordings: (0..9_000_u32).map(|n| n.to_le_bytes()[0] ^ 0x3c).collect(),
+        ..Recipe::default()
+    }
+}
+
+#[test]
+fn an_application_comes_with_its_recordings() {
+    let recipe = with_recordings();
+    let package = Package::parse(&package(&recipe)).unwrap();
+    let start = 2 * SECTOR - APPLICATION;
+    let (application, recordings) = package.application().split_at(start);
+    let (code, unused) = application.split_at(recipe.application.len());
+    assert_eq!(code, recipe.application);
+    assert!(unused.iter().all(|byte| *byte == 0xff));
+    assert_eq!(recordings, recipe.recordings);
+    assert_eq!(package.written(), BOOT..BOOT + 5 * SECTOR);
+}
+
 type Change = fn(&mut Recipe);
 
 fn rejects(cases: &[(Change, &str)]) {
+    rejects_changes_of(Recipe::default, cases);
+}
+
+fn rejects_changes_of(good: fn() -> Recipe, cases: &[(Change, &str)]) {
     for (change, expected) in cases {
-        let mut recipe = Recipe::default();
+        let mut recipe = good();
         change(&mut recipe);
         let found = reason(&recipe);
         assert!(found.contains(expected), "{found}, expected {expected}");
@@ -321,14 +378,89 @@ fn a_package_with_a_wrong_record_is_rejected_for_it() {
     ]);
 }
 
-/// Adds a record, and corrects the CRC of the area that covers its place.
-fn add_record(area: &mut [u8]) {
-    let mut further = record(b"VM", 0xe0000, 0x9000, 0x12, &[]);
-    seal(&mut further);
-    put(area, 0x40, &further);
-    let sum = crc(&area[0x20..APPLICATION + 5_000]);
+#[test]
+fn a_package_with_wrong_recordings_is_rejected_for_it() {
+    rejects_changes_of(
+        with_recordings,
+        &[
+            (
+                |r| r.recordings = vec![0; LIMIT - BOOT - 2 * SECTOR + 1],
+                "ends beyond the application area",
+            ),
+            (
+                |r| r.third = |third| third[17] ^= 1,
+                "app_area_head and app.bin end at different addresses",
+            ),
+            (
+                |r| r.third = |third| third[8] ^= 1,
+                "app_area_head and assets.bin end at different addresses",
+            ),
+            (
+                |r| r.third = |third| third[2] ^= 1,
+                "the recordings have a wrong CRC",
+            ),
+            (
+                |r| r.third = |third| third[5] ^= 0x10,
+                "assets.bin has an unexpected field",
+            ),
+            (
+                |r| r.third = |third| third[12] = 0x92,
+                "assets.bin has an unexpected field",
+            ),
+            (
+                |r| r.third = |third| third[31] = 1,
+                "assets.bin has an unexpected field",
+            ),
+            (
+                |r| r.area = |area| area[0x44] ^= 1,
+                "the application area has a wrong CRC",
+            ),
+            (
+                |r| {
+                    r.area = |area| {
+                        area[0x44] ^= 1;
+                        seal_area(area, 2 * SECTOR + 9_000);
+                    }
+                },
+                "the record assets.bin has a wrong CRC",
+            ),
+            (
+                |r| r.area = |area| add_record_at(area, 0x60, 2 * SECTOR + 9_000),
+                "a further record",
+            ),
+            (
+                |r| {
+                    r.area = |area| {
+                        area[2 * SECTOR - 1] ^= 1;
+                        seal_area(area, 2 * SECTOR + 9_000);
+                    }
+                },
+                "data beside the recordings",
+            ),
+            (
+                |r| r.area = |area| area[area.len() - 1] ^= 1,
+                "data beside the recordings",
+            ),
+        ],
+    );
+}
+
+fn seal_area(area: &mut [u8], end: usize) {
+    let sum = crc(&area[0x20..end]);
     put(area, 2, &sum);
     seal(&mut area[..0x20]);
+}
+
+fn add_record(area: &mut [u8]) {
+    add_record_at(area, 0x40, APPLICATION + 5_000);
+}
+
+/// Adds a record, and corrects the CRC of the area that covers its place.
+fn add_record_at(area: &mut [u8], place: usize, end: usize) {
+    let mut further = record(b"VM", 0xe0000, 0x9000, 0x12, &[]);
+    seal(&mut further);
+    put(area, place, &further);
+    seal_area(area, end);
 }
 
 #[test]
@@ -347,24 +479,28 @@ fn an_application_for_the_emulator_is_rejected_under_every_name() {
 
 #[test]
 fn a_changed_byte_or_a_missing_end_is_rejected() {
-    let good = package(&Recipe {
-        application: vec![0x5a; 100],
-        ..Recipe::default()
-    });
-    let area = FLASH + BOOT;
-    let places = (0..FLASH)
-        .chain((FLASH..area).step_by(251))
-        .chain(area..area + APPLICATION + 100)
-        .chain((area..good.len()).step_by(101));
-    for place in places {
-        let mut bad = good.clone();
-        bad[place] ^= 1;
-        assert!(Package::parse(&bad).is_err(), "changed byte {place:#x}");
+    for recordings in [Vec::new(), vec![0xa5; SECTOR + 100]] {
+        let good = package(&Recipe {
+            application: vec![0x5a; 100],
+            recordings,
+            ..Recipe::default()
+        });
+        assert!(Package::parse(&good).is_ok());
+        let area = FLASH + BOOT;
+        let places = (0..FLASH)
+            .chain((FLASH..area).step_by(251))
+            .chain(area..area + APPLICATION + 100)
+            .chain((area..good.len()).step_by(101));
+        for place in places {
+            let mut bad = good.clone();
+            bad[place] ^= 1;
+            assert!(Package::parse(&bad).is_err(), "changed byte {place:#x}");
+        }
+        for length in (0..good.len()).step_by(97).chain([good.len() - 1]) {
+            assert!(Package::parse(&good[..length]).is_err(), "length {length}");
+        }
+        assert!(Package::parse(&[&good[..], &[0xff]].concat()).is_err());
     }
-    for length in (0..good.len()).step_by(97).chain([good.len() - 1]) {
-        assert!(Package::parse(&good[..length]).is_err(), "length {length}");
-    }
-    assert!(Package::parse(&[&good[..], &[0xff]].concat()).is_err());
 }
 
 #[test]

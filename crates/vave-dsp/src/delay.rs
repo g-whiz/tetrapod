@@ -162,6 +162,7 @@ impl Delay {
     }
 
     /// Computes the repeats of `input`, or of what the outputs hold if there is none.
+    #[inline(never)]
     fn run(
         &mut self,
         input: Option<[&[f32]; 2]>,

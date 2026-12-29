@@ -19,7 +19,7 @@ use crate::{
 use hit::{Entrance, Hit, Narrow, Note, Squares};
 use settings::Parameters;
 
-pub use crate::tables::models::model_descriptor;
+pub use crate::tables::models::{HitEngine, HitType, choice_of, entry_of, model_descriptor};
 
 const TICK: usize = TICK_FRAMES as usize;
 

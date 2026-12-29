@@ -10,8 +10,8 @@ use crate::{
     bridge::Bridge,
     clock::{BUS_DIVIDERS, ClockWatch, START_CPU1},
     cpu1::{
-        CPU1_CONTROL, CPU1_HOLD, CPU1_RUN, Cpu1, ENTRY_WORD, EXCEPTION_CAUSES, Program, Rules,
-        visible_control,
+        CPU1_CONTROL, CPU1_HOLD, CPU1_RUN, Cpu1, ENTRY_WORD, EXCEPTION_CAUSES, FINISHED_WORK,
+        Program, Rules, visible_control,
     },
     hold::{ENABLED_FAULTS, FAULTS_ENABLE, HoldWatch},
     host_reads::{ENDPOINT_ACCESS, HostReads},
@@ -82,6 +82,9 @@ const ADC_DONE: u32 = 1 << 7;
 
 const PORT_A_OUTPUT: u32 = 0x5_0000;
 const PORT_A_INPUT: u32 = 0x5_0004;
+const PORT_B_INPUT: u32 = 0x5_0044;
+/// The switch in the headphone jack, which a plug pulls to 0.
+const JACK_SWITCH: u32 = 1 << 5;
 const PORT_A_DIRECTION: u32 = 0x5_0008;
 const MATRIX_ENABLE: u32 = 1 << 2;
 
@@ -155,6 +158,7 @@ pub(crate) struct BoardBus {
     pub(crate) panel: PanelLog,
     /// No conversion of the ADC finishes.
     pub(crate) adc_is_stuck: bool,
+    pub(crate) jack: Jack,
     /// No transfer to the display ends after this many of them.
     pub(crate) last_display_transfer: Option<u32>,
     display_transfers: u32,
@@ -180,6 +184,15 @@ pub(crate) struct BoardBus {
     misuse: Option<String>,
     /// The first and the last address of each read of a constant in flash, if wanted.
     pub(crate) flash_reads: Option<Vec<(u32, u32)>>,
+    /// How often the first processor has asked which piece of work the second one has finished.
+    pub(crate) questions_for_work: u32,
+}
+
+/// What the switch in the headphone jack tells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Jack {
+    Empty,
+    Plugged,
 }
 
 /// Returns whether an address lies in the window through which programs see the flash.
@@ -206,6 +219,7 @@ impl BoardBus {
             host_reads: HostReads::default(),
             panel: PanelLog::default(),
             adc_is_stuck: false,
+            jack: Jack::Empty,
             last_display_transfer: None,
             display_transfers: 0,
             audio_memory: 0..0,
@@ -227,6 +241,7 @@ impl BoardBus {
             stopped_count: 0,
             misuse: None,
             flash_reads: None,
+            questions_for_work: 0,
         }
     }
 
@@ -371,6 +386,22 @@ impl BoardBus {
         };
         self.cpu1_release = Release::Done;
         Some(entry)
+    }
+
+    /// Lets the image start the second processor. Time then passes evenly also while the first
+    /// one waits for it, which the emulator would otherwise shorten.
+    pub(crate) fn expect_second_core(&mut self) {
+        self.cpu1_rules = Rules::FIRMWARE;
+        self.soc.periph.skip_idle = false;
+    }
+
+    /// Returns whether the image has started the second processor since the last reset and held
+    /// it just now, as it does before download mode. An image that has held it earlier finds
+    /// nothing to hold then.
+    pub(crate) fn has_just_held_worker(&self) -> bool {
+        /// Longer than the way from the hold to the request.
+        const JUST_NOW_MS: u64 = 60;
+        self.cpu1_release == Release::Done && self.hold.has_begun_within(&self.soc, JUST_NOW_MS)
     }
 
     /// Returns whether a write only opens or closes the gate for the start of the second
@@ -597,6 +628,7 @@ impl Bus for BoardBus {
     fn read32(&mut self, address: u32) -> u32 {
         self.clock.note_read(address);
         self.note_flash_read(address, 4);
+        self.questions_for_work += u32::from(address == FINISHED_WORK);
         match address {
             ADC_CONTROL if self.adc_is_stuck => self.soc.read32(address) & !ADC_DONE,
             DISPLAY_CONTROL if self.display_is_stuck() => self.soc.read32(address) & !TRANSFER_DONE,
@@ -613,6 +645,10 @@ impl Bus for BoardBus {
                 self.hold.note_read(&mut self.soc, self.access_is_open);
                 visible_control(&mut self.soc)
             }
+            PORT_B_INPUT => match self.jack {
+                Jack::Empty => self.soc.read32(address) | JACK_SWITCH,
+                Jack::Plugged => self.soc.read32(address) & !JACK_SWITCH,
+            },
             PORT_A_INPUT if !self.matrix_is_enabled() => {
                 self.misuse =
                     Some("the image read a row of the key matrix, which is not enabled".to_owned());

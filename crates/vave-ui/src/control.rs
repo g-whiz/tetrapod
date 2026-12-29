@@ -228,6 +228,10 @@ impl Time {
         self.0.wrapping_sub(earlier.0)
     }
 
+    pub(crate) const fn after(self, millis: u32) -> Self {
+        Self(self.0.wrapping_add(millis))
+    }
+
     /// Returns whether something that blinks is on now.
     pub(crate) const fn is_blink_on(self) -> bool {
         (self.0 / 250).is_multiple_of(2)
@@ -242,7 +246,8 @@ pub(crate) enum Light {
     Off,
     /// The button works here.
     Solid,
-    /// The screen of the button is open.
+    /// The screen of the button is open, its function is on, or the button works while it is
+    /// held.
     Pulse,
     /// The song plays, and the light follows its beat.
     Beat,

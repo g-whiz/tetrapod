@@ -20,6 +20,7 @@ use crate::{
         CLOCK_TICKS, Parameters, RELEASE_PARAMETERS, TEST_PARAMETERS, clock_ticks, clock_ticks_at,
         parameter_words, with_clock_ticks, with_parameters,
     },
+    both_cores,
     bus::{EXPIRY_KEEPS_RUNNING, RetainedRam, SYSTEM_POWER_ON, SYSTEM_RESET, WATCHDOG_MODE, Words},
     clock_and_status,
     cpu1::Program,
@@ -38,6 +39,8 @@ pub(crate) const KEEP_ALIVE: u32 = 3;
 const REC: u32 = 4;
 const LOST_RECORD: u32 = 5;
 const NO_WATCHDOG: u32 = 6;
+/// The time by which the image has tried to start the second processor and has held it.
+const AFTER_THE_OWN_START: u64 = 100;
 
 const NO_FAILURE: u8 = 0;
 const RECORD_NOT_WRITTEN: u8 = 1;
@@ -58,7 +61,7 @@ const HELD_KEY: u8 = FIRST_KEY;
 const OTHER_KEY: u8 = FIRST_KEY + 2;
 
 /// A clock at which a block of the demo song takes longer than it lasts.
-const OVERLOAD_MHZ: u32 = 48;
+const OVERLOAD_MHZ: u32 = 36;
 
 /// Limits that no scenario waits for.
 pub(crate) const PATIENT: Parameters = Parameters {
@@ -93,15 +96,28 @@ pub(crate) const AT_ONCE: RangeInclusive<u64> = 30..=60;
 pub(crate) struct Images<'a> {
     pub(crate) release: &'a [u8],
     pub(crate) test: &'a [u8],
+    /// Whether the second processor starts when an image starts it.
+    pub(crate) starts_second_core: bool,
 }
 
 impl Images<'_> {
+    /// Returns the images on a chip whose second processor never obeys them, so that a scenario
+    /// can run its own program there.
+    const fn with_free_second_core(&self) -> Self {
+        Self {
+            starts_second_core: false,
+            ..*self
+        }
+    }
+
     pub(crate) fn release(&self, parameters: Parameters) -> Unit {
         Unit::new(&with_parameters(self.release, parameters))
     }
 
     pub(crate) fn test(&self, parameters: Parameters) -> Unit {
-        Unit::new(&with_parameters(self.test, parameters)).require_silence()
+        let mut unit = Unit::new(&with_parameters(self.test, parameters)).require_silence();
+        unit.bus().cpu1_rules.never_starts = !self.starts_second_core;
+        unit
     }
 
     /// Returns a connected unit whose clock is too slow for the demo song, which plays.
@@ -238,6 +254,27 @@ const SCENARIOS: &[Scenario] = &[
         unit.raise_exception();
         fails(unit, AFTER_MASKING)
     }),
+    ("audio output after a panic", |images| {
+        stops_audio(images.running()?, |unit| unit.send_command(PANIC))
+    }),
+    ("audio output after masked interrupts", |images| {
+        stops_audio(images.running()?, |unit| unit.send_command(MASK_AND_STOP))
+    }),
+    ("audio output after a processor exception", |images| {
+        stops_audio(images.running()?, Unit::raise_exception)
+    }),
+    (
+        "audio output of a release build after a processor exception",
+        |images| {
+            let mut unit = images.release(PATIENT);
+            unit.connect()?;
+            unit.reach_main_loop()?;
+            unit.tap(SCENE_KEY)?;
+            unit.expect_no_reset(3_000)?;
+            unit.expect_sound(LOUD)?;
+            stops_audio(unit, Unit::raise_exception)
+        },
+    ),
     ("exception causes left by the bootloader", |images| {
         let mut unit = images.test(PATIENT);
         unit.leave_exception_causes();
@@ -441,6 +478,7 @@ const SCENARIOS: &[Scenario] = &[
     (
         "download message while the second processor runs",
         |images| {
+            let images = &images.with_free_second_core();
             beside_each_program(|program| {
                 let mut unit = with_running_cpu1(images.connected(PATIENT)?, program)?;
                 unit.send_download();
@@ -451,15 +489,18 @@ const SCENARIOS: &[Scenario] = &[
     (
         "no keep-alive message while the second processor runs",
         |images| {
+            let images = &images.with_free_second_core();
             beside_each_program(|program| {
-                let unit = images.test(QUICK_KEEP_ALIVE);
+                let mut unit = images.test(QUICK_KEEP_ALIVE);
+                unit.expect_no_reset(AFTER_THE_OWN_START)?;
                 let mut unit = with_running_cpu1(unit, program)?;
-                unit.expect_download_mode(900..=1_100, Some(KEEP_ALIVE))?;
+                unit.expect_download_mode(800..=1_000, Some(KEEP_ALIVE))?;
                 starts_again(unit, KEEP_ALIVE)
             })
         },
     ),
     ("REC held while the second processor runs", |images| {
+        let images = &images.with_free_second_core();
         beside_each_program(|program| {
             let mut unit = images.test(PATIENT);
             unit.start_cpu1(program);
@@ -474,6 +515,7 @@ const SCENARIOS: &[Scenario] = &[
     (
         "record lost over a watchdog reset while the second processor runs",
         |images| {
+            let images = &images.with_free_second_core();
             beside_each_program(|program| {
                 let mut unit = images.connected(PATIENT)?;
                 unit.reach_main_loop()?;
@@ -489,6 +531,7 @@ const SCENARIOS: &[Scenario] = &[
     (
         "bridge that stays busy while the second processor runs",
         |images| {
+            let images = &images.with_free_second_core();
             beside_each_program(|program| {
                 let mut unit = images.test(PATIENT);
                 unit.bus().bridge.stuck = true;
@@ -501,6 +544,7 @@ const SCENARIOS: &[Scenario] = &[
     (
         "too many failed starts while the second processor runs",
         |images| {
+            let images = &images.with_free_second_core();
             let mut unit = with_record(images, record_words(3, NO_REASON));
             unit.start_cpu1(Program::KeepsLock);
             unit.expect_hold_at_start();
@@ -510,6 +554,7 @@ const SCENARIOS: &[Scenario] = &[
     (
         "second processor that is held at the third attempt",
         |images| {
+            let images = &images.with_free_second_core();
             let unit = images.connected(PATIENT)?;
             let mut unit = with_running_cpu1(unit, Program::OverwritesRecord)?;
             unit.bus().lost_holds = 2;
@@ -518,6 +563,7 @@ const SCENARIOS: &[Scenario] = &[
         },
     ),
     ("second processor that cannot be held", |images| {
+        let images = &images.with_free_second_core();
         let unit = images.connected(PATIENT)?;
         let mut unit = with_running_cpu1(unit, Program::KeepsLock)?;
         unit.bus().lost_holds = u32::MAX;
@@ -528,6 +574,7 @@ const SCENARIOS: &[Scenario] = &[
     (
         "second processor that runs on through a watchdog reset",
         |images| {
+            let images = &images.with_free_second_core();
             beside_each_program(|program| {
                 let mut unit = with_running_cpu1(images.running()?, program)?;
                 unit.bus().cpu1_rules.runs_through_resets = true;
@@ -544,6 +591,7 @@ const SCENARIOS: &[Scenario] = &[
         },
     ),
     ("fault of the second processor alone", |images| {
+        let images = &images.with_free_second_core();
         let mut unit = with_running_cpu1(images.running()?, Program::Faults)?;
         unit.expect_no_reset(*AFTER_STOPPING.end())?;
         unit.send_download();
@@ -552,6 +600,7 @@ const SCENARIOS: &[Scenario] = &[
     (
         "fault of the second processor that reaches the first one",
         |images| {
+            let images = &images.with_free_second_core();
             let mut unit = images.running()?;
             unit.bus().cpu1_rules.faults_reach_cpu0 = true;
             unit.start_cpu1(Program::Faults);
@@ -730,6 +779,19 @@ fn fails(mut unit: Unit, after: RangeInclusive<u64>) -> Result<Unit, String> {
     Ok(unit)
 }
 
+/// Stops a unit whose audio output runs, and expects that the output stops with it and stays off
+/// until the watchdog resets the unit.
+fn stops_audio(mut unit: Unit, stop: impl FnOnce(&mut Unit)) -> Result<Unit, String> {
+    unit.expect_running_audio(true)?;
+    stop(&mut unit);
+    unit.expect_no_reset(20)?;
+    unit.expect_running_audio(false)?;
+    unit.expect_no_reset(7_000)?;
+    unit.expect_running_audio(false)?;
+    unit.expect_watchdog_reset(1..=1_000)?;
+    Ok(unit)
+}
+
 /// Ends the demo song with a command, and expects an audio output without a sound before,
 /// during, and after the reset.
 fn stays_silent(
@@ -819,7 +881,7 @@ fn plays_without_display(mut unit: Unit, last: Option<u32>) -> Result<Unit, Stri
     Ok(unit)
 }
 
-fn ends_in_download_mode(mut unit: Unit) -> Result<Unit, String> {
+pub(crate) fn ends_in_download_mode(mut unit: Unit) -> Result<Unit, String> {
     unit.expect_answer(answer(POWER_ON, 1, NO_REASON))?;
     unit.send_download();
     enters_download_mode(unit, MESSAGE)
@@ -910,11 +972,16 @@ pub fn check_recovery(release: &[u8], test: &[u8]) -> Result<usize, RecoveryErro
     if clock_ticks(release) != Some(CLOCK_TICKS) || clock_ticks(test) != Some(CLOCK_TICKS) {
         return Err(RecoveryError::ClockTicks);
     }
-    let images = Images { release, test };
+    let images = Images {
+        release,
+        test,
+        starts_second_core: true,
+    };
     let scenarios: Vec<Scenario> = [
         SCENARIOS,
         clock_and_status::SCENARIOS,
         second_core::SCENARIOS,
+        both_cores::SCENARIOS,
     ]
     .concat();
     let next = AtomicUsize::new(0);

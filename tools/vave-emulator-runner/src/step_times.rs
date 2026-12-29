@@ -9,9 +9,7 @@ use std::{
 use vave_unit::{Computer, DownloadDevice, MidiDevice};
 
 use crate::{
-    cpu1::Rules,
     recovery::{Images, QUICK_TO_CLEAR},
-    second_core::RULES,
     unit::Unit,
 };
 
@@ -71,14 +69,10 @@ impl Host {
         let images = Images {
             release: image,
             test: image,
+            starts_second_core: true,
         };
         let mut unit = images.connected(QUICK_TO_CLEAR)?;
-        unit.bus().cpu1_rules = Rules {
-            work_shares_ram: true,
-            ..RULES
-        };
         unit.reach_main_loop()?;
-        unit.bus().soc.periph.skip_idle = false;
         Ok(Self(Rc::new(RefCell::new(State {
             unit,
             sent: Vec::new(),

@@ -1,6 +1,9 @@
 //! The values that shape the sounds of the tracks, and how a knob moves them.
 
-use vave_engine::{KIT, SYNTHESIZER, kit::model_descriptor};
+use vave_engine::{
+    KIT, SYNTHESIZER,
+    kit::{HitEngine, HitType, choice_of, entry_of, model_descriptor},
+};
 use vave_mod::{Curve, Descriptor, Norm, Unit};
 use vave_seq::{TRACKS, TrackIndex};
 
@@ -90,7 +93,12 @@ impl SynthesizerSound {
         (0..).zip(self.0)
     }
 
-    pub(crate) fn stored(&self, number: u8) -> Norm {
+    /// Returns the value of the parameter with this number as a patch keeps it, or 0 if the
+    /// instrument has no such parameter.
+    ///
+    /// The function is safe to call in the audio path.
+    #[must_use]
+    pub fn stored(&self, number: u8) -> Norm {
         self.0.get(usize::from(number)).copied().unwrap_or_default()
     }
 
@@ -179,6 +187,75 @@ pub enum HitKind {
     Cowbell,
     /// A clap: a few bursts, and the room behind them.
     Clap,
+    /// A tone with frequency modulation, and noise.
+    Fm,
+    /// Noise.
+    Noise,
+}
+
+/// The number of values in a [`SoundPart`].
+pub(crate) const PART_VALUES: usize = 6;
+
+/// One half of the values that the sound of a hit sets, which are all but `Level`, `Pan`, and
+/// `Choke`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SoundPart {
+    First,
+    Second,
+}
+
+impl SoundPart {
+    pub(crate) const ALL: [Self; 2] = [Self::First, Self::Second];
+
+    /// Returns the numbers of the values, counted from the hit. The first one is what it plays.
+    const fn numbers(self) -> [u8; PART_VALUES] {
+        match self {
+            Self::First => [0, 1, 2, 3, 4, 5],
+            Self::Second => [6, 7, 8, 9, 12, 13],
+        }
+    }
+
+    /// Returns the hit and the part that a value of the kit belongs to, if it is in one.
+    pub(crate) fn of_value(number: u8) -> Option<(HitIndex, Self)> {
+        let (hit, number) = HitIndex::of_value(number)?;
+        let mut parts = Self::ALL.into_iter();
+        let part = parts.find(|part| part.numbers().contains(&number))?;
+        Some((hit, part))
+    }
+
+    /// Returns the number in the kit of the first value that differs.
+    pub(crate) fn first_change(
+        self,
+        hit: HitIndex,
+        old: [Norm; PART_VALUES],
+        new: [Norm; PART_VALUES],
+    ) -> Option<u8> {
+        let values = self.numbers().into_iter().zip(old).zip(new);
+        let mut changed = values.filter(|((_, old), new)| old != new);
+        changed.next().map(|((number, _), _)| place(hit, number))
+    }
+}
+
+/// Returns the entry of the type that lies `detents` further in the list. It keeps the engine if
+/// this has a sound for the type, and otherwise takes the first one that has.
+pub(crate) fn with_type((hit, engine): (HitType, HitEngine), detents: i8) -> Option<u8> {
+    let place = HitType::ALL.iter().position(|other| *other == hit)?;
+    let place = place.saturating_add_signed(detents.into());
+    let hit = *HitType::ALL.get(place.min(HitType::ALL.len() - 1))?;
+    let mut engines = [engine].into_iter().chain(HitEngine::ALL);
+    engines.find_map(|engine| entry_of(hit, engine))
+}
+
+/// Returns the entry of the engine that lies `detents` further among those that have a sound for
+/// the type.
+pub(crate) fn with_engine((hit, engine): (HitType, HitEngine), detents: i8) -> Option<u8> {
+    let entries = HitEngine::ALL.map(|engine| entry_of(hit, engine));
+    let is_here = |engine: &HitEngine| entry_of(hit, *engine).is_some();
+    let before = HitEngine::ALL.iter().take_while(|other| **other != engine);
+    let place = before.copied().filter(is_here).count();
+    let last = entries.iter().flatten().count().checked_sub(1)?;
+    let place = place.saturating_add_signed(detents.into()).min(last);
+    entries.into_iter().flatten().nth(place)
 }
 
 /// The sound of a drum kit, with the parameters of [`KIT`]. The numbers of a hit
@@ -187,19 +264,72 @@ pub enum HitKind {
 pub struct KitSound([Norm; KIT_VALUES]);
 
 impl KitSound {
+    /// Returns the numbers and the values of the parameters of the instrument. It also returns
+    /// some numbers for which the instrument has no parameter.
+    ///
+    /// The function is safe to call in the audio path.
+    pub fn parameters(&self) -> impl Iterator<Item = (u8, Norm)> {
+        (0..).zip(self.0)
+    }
+
     /// Returns what makes the sound of a hit.
     ///
     /// The function is safe to call in the audio path.
     #[must_use]
     pub fn kind(&self, hit: HitIndex) -> HitKind {
-        match self.sample(hit) {
-            69..=74 => HitKind::Snare,
-            75 | 76 => HitKind::HiHat,
-            77 => HitKind::Cymbal,
-            78 => HitKind::Cowbell,
-            79.. => HitKind::Clap,
-            _ => HitKind::Kick,
+        match self.choice(hit) {
+            (_, HitEngine::Fm) => HitKind::Fm,
+            (_, HitEngine::Noise) => HitKind::Noise,
+            (HitType::Kick, _) | (HitType::Tom, HitEngine::Tr808) => HitKind::Kick,
+            (HitType::Snare | HitType::Rim | HitType::Claves | HitType::Tom, _) => HitKind::Snare,
+            (HitType::ClosedHat | HitType::OpenHat, _) => HitKind::HiHat,
+            (HitType::Cymbal, _) => HitKind::Cymbal,
+            (HitType::Cowbell, _) => HitKind::Cowbell,
+            (HitType::Clap, _) => HitKind::Clap,
         }
+    }
+
+    /// Returns the type and the engine of a hit.
+    pub(crate) fn choice(&self, hit: HitIndex) -> (HitType, HitEngine) {
+        choice_of(self.sample(hit)).unwrap_or((HitType::Kick, HitEngine::Tr808))
+    }
+
+    /// Returns a part of what the sound of a hit sets.
+    pub(crate) fn part(&self, (hit, part): (HitIndex, SoundPart)) -> [Norm; PART_VALUES] {
+        part.numbers().map(|number| self.stored(place(hit, number)))
+    }
+
+    /// Replaces a part of what the sound of a hit sets, and returns the old values.
+    pub(crate) fn replace_part(
+        &mut self,
+        (hit, part): (HitIndex, SoundPart),
+        values: [Norm; PART_VALUES],
+    ) -> [Norm; PART_VALUES] {
+        let old = self.part((hit, part));
+        for (number, value) in part.numbers().into_iter().zip(values) {
+            if let Some(stored) = self.0.get_mut(usize::from(place(hit, number))) {
+                *stored = value;
+            }
+        }
+        old
+    }
+
+    /// Returns the values that an entry of the list of sounds starts with. A value that the
+    /// entry does not read stays as it is.
+    pub(crate) fn start_values(
+        &self,
+        (hit, part): (HitIndex, SoundPart),
+        entry: u8,
+    ) -> [Norm; PART_VALUES] {
+        part.numbers().map(|number| {
+            if number == 0 {
+                return Norm::for_choice(entry, SAMPLES);
+            }
+            model_descriptor(entry, number).map_or_else(
+                || self.stored(place(hit, number)),
+                |parameter| parameter.default_value(),
+            )
+        })
     }
 
     /// Returns a value of a hit in its unit, which is a gain factor for a level.
@@ -226,15 +356,6 @@ impl KitSound {
         self.stored(place(hit, 14)).choice(5).checked_sub(1)
     }
 
-    /// Returns whether a hit sounds the same in another kit.
-    ///
-    /// The function is safe to call in the audio path.
-    #[must_use]
-    pub fn is_same_hit(&self, other: &Self, hit: HitIndex) -> bool {
-        let same = |number: u8| self.stored(number) == other.stored(number);
-        (0..HIT_NUMBERS).all(|number| same(place(hit, number)))
-    }
-
     fn applied(&self, number: u8) -> f32 {
         let curve = self.descriptor(number).map(|value| value.curve());
         curve.map_or(0.0, |curve| applied(curve, self.stored(number)))
@@ -244,7 +365,12 @@ impl KitSound {
         self.stored(place(hit, 0)).choice(SAMPLES)
     }
 
-    pub(crate) fn stored(&self, number: u8) -> Norm {
+    /// Returns the value of the parameter with this number as a patch keeps it, or 0 if the
+    /// instrument has no such parameter.
+    ///
+    /// The function is safe to call in the audio path.
+    #[must_use]
+    pub fn stored(&self, number: u8) -> Norm {
         self.0.get(usize::from(number)).copied().unwrap_or_default()
     }
 
@@ -262,7 +388,7 @@ impl KitSound {
 
     #[expect(
         clippy::cast_possible_truncation,
-        reason = "both lists have at most 81 entries"
+        reason = "both lists have at most 95 entries"
     )]
     const fn new(hits: &[[u16; 15]; HITS as usize]) -> Self {
         let mut values = [Norm::ZERO; KIT_VALUES];
@@ -335,6 +461,10 @@ impl Sounds {
         &self.kit
     }
 
+    pub(crate) const fn kit_mut(&mut self) -> &mut KitSound {
+        &mut self.kit
+    }
+
     /// Returns the sound of a synthesizer track, or `None` for another track.
     ///
     /// The function is safe to call in the audio path.
@@ -342,6 +472,18 @@ impl Sounds {
     pub fn synthesizer(&self, track: TrackIndex) -> Option<&SynthesizerSound> {
         let number = usize::from(track.number()).checked_sub(TRACKS - self.synthesizers.len())?;
         self.synthesizers.get(number)
+    }
+
+    /// Returns whether a track has the same sound in `other`. This holds for every sampler.
+    ///
+    /// The function is safe to call in the audio path.
+    #[must_use]
+    pub fn is_same_track(&self, other: &Self, track: TrackIndex) -> bool {
+        match Session::kind(track) {
+            TrackKind::Drums => self.kit == other.kit,
+            TrackKind::Sampler => true,
+            TrackKind::Synthesizer => self.synthesizer(track) == other.synthesizer(track),
+        }
     }
 
     /// Returns the value with this number in the sound of a track, and what describes it. A
@@ -379,16 +521,23 @@ impl Sounds {
         Some(core::mem::replace(old, value))
     }
 
-    /// Returns whether a knob changes a value. No screen lists what a hit can play yet, and
-    /// the sounds that a turn would lead to are missing.
+    /// Returns whether one of knobs 1 to 4 changes a value. PRESETS and ALGORITHM choose what a
+    /// hit plays.
     pub(crate) fn can_turn(track: TrackIndex, number: u8) -> bool {
-        Session::kind(track) == TrackKind::Synthesizer || !number.is_multiple_of(HIT_NUMBERS)
+        Session::kind(track) != TrackKind::Drums || !number.is_multiple_of(HIT_NUMBERS)
     }
 }
 
 /// Returns the value of a curve in its unit.
 pub(crate) fn applied(curve: Curve, value: Norm) -> f32 {
     curve.apply(vave_mod::Sum::new(value.to_f32()))
+}
+
+/// Returns whether a value without a unit is a difference or a threshold in decibels, which a
+/// share, a side, or an angle never exceeds.
+pub(crate) fn is_decibels(parameter: &Descriptor) -> bool {
+    parameter.unit() == Unit::None
+        && matches!(parameter.curve(), Curve::Linear { min, max } if max - min > 10.0)
 }
 
 /// Moves a value by a number of detents.
@@ -413,6 +562,8 @@ pub(crate) fn turned(parameter: &Descriptor, value: Norm, detents: i8) -> Norm {
         Curve::Linear { min, max } => {
             let step = if parameter.unit() == Unit::Semitones {
                 1.0
+            } else if is_decibels(parameter) {
+                0.5
             } else {
                 PERCENT_STEP
             };
@@ -444,13 +595,15 @@ mod tests {
         let hit = HitIndex::default();
         for (sample, name) in (0..SAMPLES).zip(names) {
             kit.0[usize::from(place(hit, 0))] = Norm::for_choice(sample, SAMPLES);
-            let first = model_descriptor(sample, 1).map_or("", |value| value.name());
+            let first = model_descriptor(sample, 7).map_or("", |value| value.name());
             let kind = match (first, *name) {
-                ("Nse level", _) => HitKind::Snare,
+                ("Ratio", _) => HitKind::Snare,
                 (_, "808 hat cl" | "808 hat op") => HitKind::HiHat,
                 (_, "808 cymbal") => HitKind::Cymbal,
                 (_, "808 cowbell") => HitKind::Cowbell,
                 (_, "808 clap" | "909 clap") => HitKind::Clap,
+                (_, name) if name.starts_with("FM ") => HitKind::Fm,
+                (_, name) if name.starts_with("Nse ") => HitKind::Noise,
                 _ => HitKind::Kick,
             };
             assert_eq!(kit.kind(hit), kind, "{name}");

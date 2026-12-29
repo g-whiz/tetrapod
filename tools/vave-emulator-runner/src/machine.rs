@@ -134,6 +134,13 @@ pub(crate) fn power_on(image: &[u8]) -> Board {
     }
 }
 
+/// Creates a board like [`power_on`] for a firmware image, which starts the second processor.
+pub(crate) fn power_on_firmware(image: &[u8]) -> Board {
+    let mut board = power_on(image);
+    board.bus().expect_second_core();
+    board
+}
+
 /// Executes one instruction and adds its cost to `meter`.
 pub(crate) fn metered_step(
     board: &mut Board,

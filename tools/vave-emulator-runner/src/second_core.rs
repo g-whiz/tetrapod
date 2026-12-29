@@ -42,28 +42,16 @@ const NO_MESSAGE: u8 = 20;
 
 /// A word of the RAM that the first step fills.
 const PATTERN_WORD: u32 = 0x01c7_f640;
+/// The songs take longer than this at the clock of the emulator.
+const DURING_THE_SONGS: u64 = 1_000;
 /// The longest time for all songs at the clock of the emulator.
 const SONG_SECONDS: u32 = 60;
 /// The watchdog has its last feed at the start, some time before the step stops.
 const AFTER_THE_STEP: RangeInclusive<u64> = 7_700..=8_100;
 
-/// What a build may do whose steps start the second processor.
-pub(crate) const RULES: Rules = Rules {
-    image_may_start: true,
-    runs_through_resets: false,
-    faults_reach_cpu0: false,
-    misses_faults: false,
-    never_starts: false,
-    ignores_hold: false,
-    stops_with_windows: false,
-    stops_after: None,
-    bootloader_holds: false,
-    work_shares_ram: false,
-};
-
 pub(crate) const SCENARIOS: &[Scenario] = &[
     ("steps 1 to 4 with the second processor", |images| {
-        let mut unit = prepared(images, RULES)?;
+        let mut unit = prepared(images, Rules::FIRMWARE)?;
         for step in [Step::Retention, Step::Hold, Step::Reset] {
             let report = carry_out(&mut unit, step, 2)?;
             expect(report, step, PASSED)?;
@@ -74,7 +62,6 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         "step with the second processor before the counter is cleared",
         |images| {
             let mut unit = images.running()?;
-            unit.bus().cpu1_rules = RULES;
             unit.send_command(command(Step::Hold));
             unit.expect_no_reset(9_000)?;
             let report = unit.step_report()?;
@@ -85,7 +72,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         },
     ),
     ("RAM that is lost over the reset of step 1", |images| {
-        let mut unit = prepared(images, RULES)?;
+        let mut unit = prepared(images, Rules::FIRMWARE)?;
         begin(&mut unit, Step::Retention)?;
         unit.expect_watchdog_reset(AFTER_THE_STEP)?;
         unit.change_word(PATTERN_WORD);
@@ -96,7 +83,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
     ("second processor that never answers", |images| {
         let rules = Rules {
             never_starts: true,
-            ..RULES
+            ..Rules::FIRMWARE
         };
         ends_without_reset(images, rules, &[Step::Hold, Step::EndlessWork], NO_ANSWER)
     }),
@@ -105,13 +92,13 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         |images| {
             let rules = Rules {
                 ignores_hold: true,
-                ..RULES
+                ..Rules::FIRMWARE
             };
             ends_without_reset(images, rules, &[Step::Hold], MOVED_AFTER_HOLD)
         },
     ),
     ("second processor whose hold does not read back", |images| {
-        let mut unit = prepared(images, RULES)?;
+        let mut unit = prepared(images, Rules::FIRMWARE)?;
         begin(&mut unit, Step::Hold)?;
         unit.bus().lost_holds = u32::MAX;
         let report = report_after_start(&mut unit)?;
@@ -123,7 +110,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         |images| {
             let rules = Rules {
                 stops_with_windows: true,
-                ..RULES
+                ..Rules::FIRMWARE
             };
             let steps = [Step::Hold, Step::Reset, Step::EndlessWork];
             ends_without_reset(images, rules, &steps, STOPPED_BY_ITSELF)
@@ -132,7 +119,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
     ("second processor that runs on through step 4", |images| {
         let rules = Rules {
             runs_through_resets: true,
-            ..RULES
+            ..Rules::FIRMWARE
         };
         ends_after_reset(images, rules, RAN_ON)
     }),
@@ -142,7 +129,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
             let rules = Rules {
                 runs_through_resets: true,
                 bootloader_holds: true,
-                ..RULES
+                ..Rules::FIRMWARE
             };
             ends_after_reset(images, rules, HELD_LATER)
         },
@@ -152,7 +139,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         |images| {
             let rules = Rules {
                 stops_after: Some(10_000_000),
-                ..RULES
+                ..Rules::FIRMWARE
             };
             ends_after_reset(images, rules, STOPPED_BEFORE)
         },
@@ -171,7 +158,6 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
                 last = now;
             }
             unit.send_download();
-            unit.expect_running_cpu1();
             unit.expect_download_mode(AT_ONCE, Some(MESSAGE))?;
             starts_again(unit, MESSAGE)
         },
@@ -205,7 +191,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         },
     ),
     ("fault of the second processor in step 7", |images| {
-        let mut unit = prepared(images, RULES)?;
+        let mut unit = prepared(images, Rules::FIRMWARE)?;
         begin(&mut unit, Step::Fault)?;
         unit.connect()?;
         unit.expect_no_reset(3_000)?;
@@ -216,7 +202,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         Ok(unit)
     }),
     ("fault in step 7 that reaches both processors", |images| {
-        let mut unit = prepared(images, RULES)?;
+        let mut unit = prepared(images, Rules::FIRMWARE)?;
         unit.bus().cpu1_rules.faults_reach_cpu0 = true;
         begin(&mut unit, Step::Fault)?;
         unit.expect_watchdog_reset(8_000..=12_000)?;
@@ -226,7 +212,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         Ok(unit)
     }),
     ("second processor that takes no fault in step 7", |images| {
-        let mut unit = prepared(images, RULES)?;
+        let mut unit = prepared(images, Rules::FIRMWARE)?;
         unit.bus().cpu1_rules.misses_faults = true;
         begin(&mut unit, Step::Fault)?;
         unit.connect()?;
@@ -237,7 +223,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
     }),
     ("songs on both processors", |images| {
         let mut unit = measuring(images, None)?;
-        unit.expect_no_reset(5_000)?;
+        unit.expect_no_reset(DURING_THE_SONGS)?;
         let mut report = unit.step_report()?;
         expect(report, Step::BothCores, RUNS)?;
         for _ in 0..SONG_SECONDS {
@@ -255,9 +241,10 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         "download message while the second processor computes songs",
         |images| {
             let mut unit = measuring(images, None)?;
-            unit.expect_no_reset(5_000)?;
+            unit.expect_no_reset(DURING_THE_SONGS)?;
+            let report = unit.step_report()?;
+            expect(report, Step::BothCores, RUNS)?;
             unit.send_download();
-            unit.expect_running_cpu1();
             unit.expect_download_mode(AT_ONCE, Some(MESSAGE))?;
             starts_again(unit, MESSAGE)
         },
@@ -272,7 +259,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
     (
         "flash controller with another pause, read mode, or divider before step 8",
         |images| {
-            let mut unit = prepared(images, RULES)?;
+            let mut unit = prepared(images, Rules::FIRMWARE)?;
             for setting in [[0x0080_0300, 1], [0x0090_0000, 1], [0x0090_0300, 2]] {
                 unit.bus().flash_setting = setting;
                 let report = carry_out(&mut unit, Step::BothCores, 1)?;
@@ -386,7 +373,7 @@ fn ends_after_reset(images: &Images<'_>, rules: Rules, outcome: u8) -> Result<Un
 }
 
 fn with_endless_work(images: &Images<'_>) -> Result<Unit, String> {
-    let mut unit = prepared(images, RULES)?;
+    let mut unit = prepared(images, Rules::FIRMWARE)?;
     let report = carry_out(&mut unit, Step::EndlessWork, 1)?;
     expect(report, Step::EndlessWork, RUNS)?;
     if !report.has_mailbox {
@@ -398,9 +385,8 @@ fn with_endless_work(images: &Images<'_>) -> Result<Unit, String> {
 /// Returns a unit that has begun to time the songs on both processors.
 fn measuring(images: &Images<'_>, stops_after: Option<u64>) -> Result<Unit, String> {
     let rules = Rules {
-        work_shares_ram: true,
         stops_after,
-        ..RULES
+        ..Rules::FIRMWARE
     };
     let mut unit = prepared(images, rules)?;
     begin(&mut unit, Step::BothCores)?;

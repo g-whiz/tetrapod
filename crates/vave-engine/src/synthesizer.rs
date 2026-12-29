@@ -236,6 +236,7 @@ impl Synthesizer {
     }
 
     /// Releases a note. The end of a note that no longer sounds does nothing.
+    #[inline(never)]
     pub fn note_off(&mut self, end: NoteEnd, modulation: &mut TrackModulation) {
         while let Some(voice) = self.voices.note_off(end) {
             modulation.note_off(voice);
@@ -246,6 +247,7 @@ impl Synthesizer {
     ///
     /// `context` holds the modulation after its tick. The synthesizer reads no recordings,
     /// so it adds nothing to the report.
+    #[inline(never)]
     pub fn render(
         &mut self,
         context: &TickContext<'_>,
@@ -285,6 +287,7 @@ impl Synthesizer {
 
     /// Frees the voices that have become silent, and releases those that are too many for
     /// the next tick.
+    #[inline(never)]
     pub fn finish_tick(&mut self, modulation: &mut TrackModulation) {
         for (voice, slot) in VoiceIndex::all().zip(&mut self.slots) {
             if slot.tone.as_ref().is_some_and(Tone::is_over) {
@@ -343,6 +346,7 @@ impl Synthesizer {
         !self.ring_down.is_silent()
     }
 
+    #[inline(never)]
     fn release_surplus(&mut self, modulation: &mut TrackModulation) {
         let limit = self.voice_limit(modulation);
         loop {

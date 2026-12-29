@@ -6,8 +6,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use vave_demo::{Memory, Sound};
-use vave_mod::Patch;
+use vave_demo::{Breaks, ComputedBreaks, Memory, Sound};
+use vave_mod::{ModulatorKind, ModulatorPosition, Patch};
 use vave_seq::{
     Balance, BlockOutput, Chance, ClipId, ClipIndex, ClipStep, Edit, Level, Note, NoteLength,
     NoteNumber, Pitch, RepeatLevel, Repeats, TRACKS, TrackIndex,
@@ -58,6 +58,7 @@ impl Device {
             if self.interface.screen() == Screen::Overview {
                 let now = Time::from_millis(time(block));
                 self.interface.advance(&mut self.session, now);
+                self.interface.move_water(&self.session, now);
             }
         }
         for (track, peak) in TrackIndex::all().zip([0.7, 0.5, 0.62, 0.3]) {
@@ -151,7 +152,7 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
         now: 1_000,
         directory: directory.into(),
     };
-    let sound = Sound::new(Box::leak(Box::new(Memory::new())));
+    let sound = sound();
     let mut projects = ProjectMemory::new();
     sound.set_up(&mut device.session, &mut device.interface, &mut projects)?;
     let white = |number| Key::white(number).map(Control::Key).ok_or("no such key");
@@ -164,6 +165,7 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     device.tap(white(1)?);
     device.now = 2_000;
     device.save("overview")?;
+    show_armed_tracks(&mut device)?;
 
     device.tap(black(1)?);
     device.event(Event::Turn(Knob::Two, -8));
@@ -177,6 +179,8 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
         device.tap(black(number)?);
         device.save(name)?;
     }
+
+    show_effects(&mut device)?;
 
     device.tap(home);
     device.open(white(0)?);
@@ -242,9 +246,255 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     device.open(white(2)?);
     device.event(Event::Turn(Knob::Three, 11));
     device.save("chop-close")?;
+    show_chop_pages(&mut device)?;
+    show_modulators(&mut device, &sound)?;
     show_projects(&mut device, &mut projects)?;
     show_notes(&mut device)?;
     show_battery(&mut device)
+}
+
+/// Shows the pages with the settings of a chop, and the grid with that chop in it.
+fn show_chop_pages(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
+    let chop = Key::white(5).ok_or("a white key is missing")?;
+    device.tap(Control::Button(Button::Home));
+    device.tap(Control::Key(chop));
+    device.tap(Control::Button(Button::OctaveUp));
+    device.event(Event::Turn(Knob::Two, -3));
+    device.event(Event::Turn(Knob::Three, -20));
+    device.save("chop-sound")?;
+    device.tap(Control::Button(Button::OctaveUp));
+    device.event(Event::Turn(Knob::Two, 60));
+    device.save("chop-shot")?;
+    device.tap(Control::Button(Button::Home));
+    device.save("sampler-fades")?;
+    device.tap(Control::Button(Button::OctaveUp));
+    device.tap(Control::Button(Button::OctaveUp));
+    device.event(Event::Turn(Knob::One, 1));
+    device.event(Event::Turn(Knob::Three, 60));
+    device.event(Event::Turn(Knob::Four, 40));
+    device.save("chop-envelope")?;
+    Ok(())
+}
+
+/// Shows the assignment of modulators to a synthesizer and to a hit, and the modulators.
+fn show_modulators(device: &mut Device, sound: &Sound) -> Result<(), Box<dyn core::error::Error>> {
+    let [edit, lfo] = [Button::Edit, Button::Lfo].map(Control::Button);
+    device.session = Session::new();
+    device.interface = Interface::new();
+    let mut projects = ProjectMemory::new();
+    sound.set_up(&mut device.session, &mut device.interface, &mut projects)?;
+    let positions = [
+        (ModulatorKind::Lfo, 0, 0.3),
+        (ModulatorKind::Envelope, 2, 0.4),
+        (ModulatorKind::Steps, 6, 0.5),
+        (ModulatorKind::Random, 3, 0.6),
+    ];
+    let positions =
+        positions.map(|(kind, cycle, place)| Some(ModulatorPosition::new(kind, 1, cycle, place)));
+    for track in TrackIndex::all() {
+        device.session.set_modulator_positions(track, positions);
+    }
+    device.tap(edit);
+    device.event(Event::Press(lfo));
+    device.event(Event::Turn(Knob::Two, 25));
+    device.save("assign-drums")?;
+    device.event(Event::Release(lfo));
+    device.save("track-drums-modulated")?;
+    device.event(Event::Press(Control::Button(Button::Home)));
+    device.now += 400;
+    let now = Time::from_millis(device.now);
+    device.interface.advance(&mut device.session, now);
+    device.event(Event::Release(Control::Button(Button::Home)));
+    device.event(Event::Turn(Knob::Select, 2));
+    device.tap(edit);
+    device.event(Event::Turn(Knob::Select, 2));
+    device.event(Event::Press(lfo));
+    device.event(Event::Turn(Knob::Three, 20));
+    device.event(Event::Turn(Knob::Algorithm, 1));
+    device.event(Event::Turn(Knob::One, -40));
+    device.event(Event::Release(lfo));
+    device.save("track-synth-modulated")?;
+    device.tap(edit);
+    device.event(Event::Press(lfo));
+    device.event(Event::Turn(Knob::Two, 30));
+    device.save("assign-synth")?;
+    device.event(Event::Release(lfo));
+    device.save("filter-modulated")?;
+    device.event(Event::Press(lfo));
+    device.tap(edit);
+    device.event(Event::Release(lfo));
+    for detents in [1, 1, 1] {
+        device.event(Event::Turn(Knob::Algorithm, detents));
+        device.event(Event::Turn(Knob::Select, 1));
+    }
+    device.event(Event::Turn(Knob::Algorithm, 3));
+    device.event(Event::Turn(Knob::Select, -1));
+    device.event(Event::Turn(Knob::Algorithm, 1));
+    device.save("modulators")?;
+    for (name, detents) in [("envelope", -1), ("steps", 1), ("random", 1), ("lfo", -3)] {
+        device.event(Event::Turn(Knob::Select, detents));
+        device.tap(edit);
+        if name == "steps" {
+            for step in 0..16 {
+                device.tap(Key::white(step).map(Control::Key).ok_or("no such key")?);
+                let value = i8::try_from(step * 5 % 16)? * 2 - 15;
+                device.event(Event::Turn(Knob::One, value));
+            }
+        }
+        if name == "lfo" {
+            device.event(Event::Turn(Knob::One, 1));
+            device.event(Event::Turn(Knob::Four, -12));
+        }
+        device.save(&format!("modulator-{name}"))?;
+        device.tap(Control::Button(Button::OctaveUp));
+        device.save(&format!("modulator-{name}-2"))?;
+        device.tap(Control::Button(Button::Home));
+    }
+    show_moved_effects(device)
+}
+
+/// Shows the assignment to an equalizer and to the channels in the mixer.
+fn show_moved_effects(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
+    let [home, fx, edit, lfo] =
+        [Button::Home, Button::Fx, Button::Edit, Button::Lfo].map(Control::Button);
+    device.tap(home);
+    device.tap(fx);
+    device.event(Event::Turn(Knob::Algorithm, 3));
+    device.tap(edit);
+    device.event(Event::Press(lfo));
+    device.event(Event::Turn(Knob::Two, 25));
+    device.event(Event::Turn(Knob::Four, -15));
+    device.save("assign-eq")?;
+    device.event(Event::Release(lfo));
+    device.save("eq-modulated")?;
+    for _ in 0..3 {
+        device.tap(home);
+    }
+    device.event(Event::Turn(Knob::Select, -1));
+    device.tap(edit);
+    device.tap(Control::Button(Button::OctaveUp));
+    device.event(Event::Press(lfo));
+    for (knob, detents) in [(Knob::Two, 10), (Knob::Three, -20), (Knob::Four, 30)] {
+        device.event(Event::Turn(knob, detents));
+    }
+    device.save("assign-chop")?;
+    device.event(Event::Release(lfo));
+    device.save("chop-modulated")?;
+    device.tap(home);
+    device.tap(home);
+    device.tap(Key::black(1).map(Control::Key).ok_or("no such key")?);
+    for (row, detents) in [(0, -30), (1, 40), (1, 30), (1, 50)] {
+        device.event(Event::Turn(Knob::Select, row));
+        device.event(Event::Press(lfo));
+        for knob in [Knob::One, Knob::Two, Knob::Three, Knob::Four] {
+            device.event(Event::Turn(knob, detents));
+        }
+        if row == 0 {
+            device.save("assign-mixer")?;
+        }
+        device.event(Event::Release(lfo));
+    }
+    device.save("mixer-modulated")?;
+    device.tap(home);
+    Ok(())
+}
+
+/// Shows the slots of a synthesizer, the pages of each kind of effect, and the sends. The project
+/// has no effects afterwards.
+fn show_effects(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
+    let [home, fx, edit, next] =
+        [Button::Home, Button::Fx, Button::Edit, Button::OctaveUp].map(Control::Button);
+    device.tap(home);
+    device.event(Event::Turn(Knob::Select, 1));
+    device.tap(fx);
+    device.save("inserts-empty")?;
+    let kinds = [
+        ("filter", 1),
+        ("distortion", 2),
+        ("eq", 3),
+        ("compressor", 2),
+        ("gate", 2),
+        ("ring", 1),
+    ];
+    for (name, pages) in kinds {
+        device.event(Event::Turn(Knob::Algorithm, 1));
+        device.tap(edit);
+        device.event(Event::Turn(Knob::Two, -24));
+        for page in 1..=pages {
+            device.save(&format!("insert-{name}-{page}"))?;
+            device.tap(next);
+        }
+        show_options(device, name)?;
+        device.tap(home);
+    }
+    for (slot, kind) in [(1, 3), (1, 1), (-2, -5)] {
+        device.event(Event::Turn(Knob::Select, slot));
+        device.event(Event::Turn(Knob::Algorithm, kind));
+    }
+    device.event(Event::Turn(Knob::Two, -1));
+    device.save("inserts")?;
+    for slot in [0, 1, 1] {
+        device.event(Event::Turn(Knob::Select, slot));
+        device.event(Event::Turn(Knob::Algorithm, -6));
+    }
+    device.tap(home);
+    device.tap(home);
+    device.event(Event::Turn(Knob::Select, -1));
+
+    device.tap(Key::black(1).map(Control::Key).ok_or("no such key")?);
+    device.tap(fx);
+    device.save("sends-delay")?;
+    device.tap(next);
+    device.save("sends-reverb")?;
+    device.tap(home);
+    Ok(())
+}
+
+/// Shows the slopes of the filter and the types of the distortion, which come with a bias at
+/// the end.
+fn show_options(device: &mut Device, kind: &str) -> io::Result<()> {
+    match kind {
+        "filter" => {
+            device.event(Event::Turn(Knob::Three, 30));
+            for pass in ["low", "band", "high"] {
+                for slope in [6, 12, 24] {
+                    let detents = if slope == 6 { -2 } else { 1 };
+                    device.event(Event::Turn(Knob::Four, detents));
+                    device.save(&format!("insert-filter-{pass}-{slope}"))?;
+                }
+                device.event(Event::Turn(Knob::One, 1));
+            }
+        }
+        "distortion" => {
+            device.tap(Control::Button(Button::OctaveDown));
+            device.event(Event::Turn(Knob::One, 24));
+            for number in 1..=8 {
+                device.save(&format!("insert-distortion-type-{number}"))?;
+                device.event(Event::Turn(Knob::Select, 1));
+            }
+            device.event(Event::Turn(Knob::Select, -5));
+            device.event(Event::Turn(Knob::Two, 15));
+            device.event(Event::Turn(Knob::Four, -20));
+            device.save("insert-distortion-mixed")?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Shows an armed drum kit, an armed synthesizer, and an armed track beside the highlighted
+/// one.
+fn show_armed_tracks(device: &mut Device) -> io::Result<()> {
+    let arm = Control::Button(Button::Rec);
+    for (name, detents) in [("drums", -1), ("synth", 2)] {
+        device.event(Event::Turn(Knob::Select, detents));
+        device.tap(arm);
+        device.save(&format!("overview-armed-{name}"))?;
+    }
+    device.event(Event::Turn(Knob::Select, -1));
+    device.save("overview-armed-other")?;
+    device.tap(Control::Button(Button::Home));
+    Ok(())
 }
 
 /// A note as step, row, level, steps, repeats, micro-timing, chance, and pan.
@@ -366,9 +616,14 @@ fn show_notes(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
     Ok(())
 }
 
+fn sound() -> Sound {
+    let breaks = Box::leak(Box::new(ComputedBreaks::new()));
+    Sound::new(Box::leak(Box::new(Memory::new())), Breaks::Computed(breaks))
+}
+
 /// Shows each state of the battery on its page, and on the overview and the list of projects.
 fn show_battery(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
-    let sound = Sound::new(Box::leak(Box::new(Memory::new())));
+    let sound = sound();
     for (name, count, is_host_connected) in [
         ("unknown", None, false),
         ("three", Some(620), false),
@@ -439,6 +694,42 @@ fn show_kit(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
         }
         device.tap(home);
     }
+    show_choices(device)
+}
+
+/// Shows hits of every type and engine, and the pages of the engines without a machine. The kit
+/// is as before afterwards.
+fn show_choices(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
+    let [edit, home, next, back] = [
+        Button::Edit,
+        Button::Home,
+        Button::OctaveUp,
+        Button::OctaveDown,
+    ]
+    .map(Control::Button);
+    let choices = [(0, 0, 2), (1, 6, 2), (2, 6, 2), (3, 0, 1), (4, 0, 2)];
+    for (hit, kind, engine) in choices {
+        let key = Key::white(hit).map(Control::Key).ok_or("no such key")?;
+        device.tap(key);
+        device.event(Event::Turn(Knob::Presets, kind));
+        device.event(Event::Turn(Knob::Algorithm, engine));
+    }
+    device.save("track-drums-choices")?;
+    for (name, hit, pages) in [("fm", 0, 4), ("noise", 4, 2)] {
+        let key = Key::white(hit).map(Control::Key).ok_or("no such key")?;
+        device.tap(key);
+        device.tap(edit);
+        for page in 1..=pages {
+            device.save(&format!("sound-{name}-{page}"))?;
+            device.tap(next);
+        }
+        device.tap(home);
+    }
+    device.event(Event::Press(edit));
+    for _ in 0..2 * choices.len() {
+        device.tap(back);
+    }
+    device.event(Event::Release(edit));
     Ok(())
 }
 
@@ -455,7 +746,7 @@ fn show_synthesizer(device: &mut Device) -> io::Result<()> {
         (7, Knob::One, 50),
         (7, Knob::Four, 1),
         (2, Knob::Two, 24),
-        (4, Knob::One, 2),
+        (4, Knob::One, 4),
         (5, Knob::Two, 12),
         (1, Knob::One, 1),
     ] {
@@ -467,6 +758,17 @@ fn show_synthesizer(device: &mut Device) -> io::Result<()> {
         }
         device.event(Event::Turn(knob, detents));
         device.save(&format!("sound-synth-{page}-turned"))?;
+    }
+    for _ in 0..3 {
+        device.tap(next);
+    }
+    device.event(Event::Turn(Knob::Three, 12));
+    device.event(Event::Turn(Knob::One, -6));
+    for name in [
+        "low-6", "low-12", "low-24", "band", "high-6", "high-12", "high-24",
+    ] {
+        device.save(&format!("sound-synth-filter-{name}"))?;
+        device.event(Event::Turn(Knob::One, 1));
     }
     device.tap(Control::Button(Button::Home));
     device.event(Event::Turn(Knob::Select, 1));

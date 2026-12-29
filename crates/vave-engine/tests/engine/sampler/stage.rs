@@ -1,7 +1,7 @@
 use vave_dsp::{SAMPLE_RATE, decoder::Speed, three_bit::Decoder};
 use vave_engine::{
     Fault, Recording, SAMPLER, SampleFormat, TrackReport,
-    chops::{Chop, Chops},
+    chops::{Chop, ChopSettings, Chops},
     context::TickContext,
     sampler::Sampler,
     voices::{Placement, Previous},
@@ -21,19 +21,26 @@ const BLOCK: u32 = BLOCK_FRAMES as u32;
 /// The gain of a chop in the middle, on each side.
 pub(super) const MIDDLE: f32 = core::f32::consts::FRAC_1_SQRT_2;
 
-/// The numbers of the parameters.
+/// The numbers of the parameters that all chops share.
 pub(super) mod number {
-    pub(in super::super) const SPEED: u8 = 0;
+    pub(in super::super) const LEVEL: u8 = 0;
     pub(in super::super) const PITCH: u8 = 1;
-    pub(in super::super) const ATTACK: u8 = 2;
-    pub(in super::super) const RELEASE: u8 = 3;
-    pub(in super::super) const LEVEL: u8 = 4;
-    pub(in super::super) const PAN: u8 = 5;
+    pub(in super::super) const PAN: u8 = 2;
 }
 
-/// The settings for the shortest attack and release.
-pub(super) const PLAIN: [(u8, Norm); 2] =
-    [(number::ATTACK, Norm::ZERO), (number::RELEASE, Norm::ZERO)];
+/// The settings of a chop with the shortest attack and release.
+pub(super) const PLAIN: [(u8, Norm); 3] = [
+    (ChopSettings::MODE, Norm::ONE),
+    (ChopSettings::ATTACK, Norm::ZERO),
+    (ChopSettings::RELEASE, Norm::ZERO),
+];
+
+/// Returns a chop with some of its settings changed.
+pub(super) fn with(chop: Chop, settings: &[(u8, Norm)]) -> Chop {
+    let change =
+        |changed: ChopSettings, (number, value): &(u8, Norm)| changed.with(*number, *value);
+    chop.with_settings(settings.iter().fold(chop.settings(), change))
+}
 
 pub(super) fn chop(recording: u8, start: u32, end: u32) -> Chop {
     Chop::new(recording, start, end).unwrap()
@@ -122,6 +129,7 @@ pub(super) struct Stage<'a> {
 }
 
 impl<'a> Stage<'a> {
+    /// Creates a stage whose chops all have the same settings.
     pub(super) fn new(
         recordings: &[Recording<'a>],
         chops: &[Chop],
@@ -146,12 +154,10 @@ impl<'a> Stage<'a> {
             frame: 0,
         };
         stage.apply(PatchChange::Module(Place::Instrument, Some(&SAMPLER)));
-        for (number, value) in settings {
-            stage.set(*number, *value);
-        }
         stage.sampler = Sampler::new(stage.modulation.patch());
         for (number, chop) in (0..).zip(chops) {
-            stage.sampler.chops_mut().set(number, Some(*chop)).unwrap();
+            let chop = with(*chop, settings);
+            stage.sampler.chops_mut().set(number, Some(chop)).unwrap();
         }
         stage
     }

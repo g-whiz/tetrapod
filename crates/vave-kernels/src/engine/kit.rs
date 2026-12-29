@@ -7,8 +7,8 @@ use vave_engine::{
     kit::{Kit, model_descriptor},
 };
 use vave_mod::{
-    Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange, Place, SLOTS,
-    Scope, SlotIndex, SongPosition, Source, TrackModulation,
+    Amount, Connection, ConnectionIndex, Curve, Modulator, ModulatorKind, Norm, PatchChange, Place,
+    SLOTS, Scope, SlotIndex, SongPosition, Source, TrackModulation,
 };
 use vave_seq::{FineOffset, Frame, Key, NoteId, NoteNumber, NoteStart, TICKS, Tuning};
 
@@ -35,7 +35,14 @@ pub(super) const SNARE: u8 = 71;
 pub(super) const CYMBAL: u8 = 77;
 
 /// The number of entries of `Sample`.
-pub(super) const SOUNDS: u8 = 81;
+pub(super) const SOUNDS: u8 = match KIT.parameters()[0].curve() {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a list has at most 128 entries"
+    )]
+    Curve::Choices(names) => names.len() as u8,
+    _ => panic!("a hit chooses its sound from a list"),
+};
 
 /// The distance between the numbers of the same parameter of two hits.
 const PER_HIT: u8 = 16;

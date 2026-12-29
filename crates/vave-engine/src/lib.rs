@@ -42,6 +42,7 @@ mod audio;
 pub mod channel;
 pub mod chops;
 pub mod context;
+mod cores;
 mod counts;
 mod engine;
 mod insert;
@@ -61,6 +62,7 @@ pub mod voices;
 pub mod waveform;
 
 pub use audio::{StereoBlock, TickAudio, TrackAudio};
+pub use cores::{Cores, OneCore, Work};
 pub use counts::{
     DRUM_TRACKS, InstrumentLimit, PATCH_CHANGES, SAMPLER_TRACKS, SHOWN_PARAMETERS, SOUNDING_HITS,
     SYNTHESIZER_VOICES, check_instruments,
@@ -71,7 +73,7 @@ pub use recording::{Recording, RecordingError, SampleFormat};
 pub use report::{Fault, TrackReport};
 pub use tables::{
     CHANNEL, COMPRESSOR, DISTORTION, EQ, FILTER, GATE, KIT, MIXER, RING_MODULATOR, SAMPLER,
-    SYNTHESIZER,
+    SAMPLER_LEVEL, SAMPLER_PAN, SAMPLER_PITCH, SYNTHESIZER,
 };
 pub use track::{Track, TrackInput};
 

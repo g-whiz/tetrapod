@@ -1,5 +1,8 @@
 use vave_dsp::SAMPLE_RATE;
-use vave_engine::{Recording, SAMPLER, SYNTHESIZER, SampleFormat, Track, TrackInput, chops::Chop};
+use vave_engine::{
+    Recording, SAMPLER, SYNTHESIZER, SampleFormat, Track, TrackInput,
+    chops::{Chop, ChopSettings},
+};
 use vave_mod::{
     Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange, Place, Scope,
     SlotIndex, Source,
@@ -18,15 +21,18 @@ fn data() -> Vec<u8> {
     data
 }
 
+/// Returns a chop that follows the tempo.
+fn in_time(chop: Chop) -> Chop {
+    chop.with_settings(chop.settings().with(ChopSettings::SPEED, Norm::ONE))
+}
+
 /// Returns a stage whose sampler plays a bar of a constant in time with the song.
 fn stage<'a>(material: &(Vec<Recording<'a>>, vave_dsp::drums::metal::Loops<'a>)) -> Stage<'a> {
     let mut stage = Stage::new(material);
     stage.chops[0]
-        .set(0, Some(Chop::new(0, 0, SAMPLES).unwrap()))
+        .set(0, Some(in_time(Chop::new(0, 0, SAMPLES).unwrap())))
         .unwrap();
     stage.equip(0, &SAMPLER);
-    stage.set(0, Place::Instrument, 0, Norm::ONE);
-    stage.set(0, Place::Instrument, 2, Norm::ZERO);
     stage.load(0);
     stage
 }
@@ -145,7 +151,8 @@ fn a_track_follows_the_smallest_step_of_the_fastest_tempo() {
     let play = |after: u16| {
         let mut stage = Stage::new(&material);
         stage.equip(0, &SAMPLER);
-        stage.set(0, Place::Instrument, 0, Norm::ONE);
+        let chop = stage.chops[0].get(0).map(in_time);
+        stage.chops[0].set(0, chop).unwrap();
         let tempo = |hundredths| Command::Tempo(Tempo::new(hundredths).unwrap());
         stage.sequencer.command(tempo(30_000));
         stage.press(0, 0, 0, (0, 128));

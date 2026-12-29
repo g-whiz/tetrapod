@@ -6,7 +6,11 @@ use core::ops::Range;
 use fm1_core::{Bus, Cpu};
 use fm1_soc::{Soc, machine::Core1Bus};
 
-use crate::{bus::RECORD_ADDRESS, cpu1_bus::WatchedBus};
+use crate::{
+    bus::{RECORD_ADDRESS, is_in_flash},
+    chip_model::ChipTime,
+    cpu1_bus::WatchedBus,
+};
 
 /// The control register, in which one bit holds the processor and another one
 /// runs it.
@@ -67,6 +71,22 @@ pub(crate) struct Rules {
     pub(crate) work_shares_ram: bool,
 }
 
+impl Rules {
+    /// The firmware starts the processor, which then renders a part of each block.
+    pub(crate) const FIRMWARE: Self = Self {
+        image_may_start: true,
+        runs_through_resets: false,
+        faults_reach_cpu0: false,
+        misses_faults: false,
+        never_starts: false,
+        ignores_hold: false,
+        stops_with_windows: false,
+        stops_after: None,
+        bootloader_holds: false,
+        work_shares_ram: true,
+    };
+}
+
 /// The place of the small program, which only raises a counter.
 const SMALL_PROGRAM: u32 = 0x01c7_f600;
 /// The counter with the time, the control register of TIMER4, and the words about a fault, which every program may write.
@@ -81,6 +101,11 @@ const WORKER: [Range<u32>; 3] = [
 /// The memory of the image whose start value is zero begins here, and it ends below the code of
 /// the program that waits for work, which the linker puts first behind it.
 const IMAGE_RAM: u32 = 0x01c0_0000;
+/// The numbers of the last piece of work that the firmware has handed over and of the last one
+/// that the processor has finished.
+const REQUESTED_WORK: u32 = 0x01c7_ef00;
+pub(crate) const FINISHED_WORK: u32 = 0x01c7_ef24;
+const RAM: Range<u32> = IMAGE_RAM..0x01c8_0000;
 /// The stack of the main loop, which waits while a piece of work that lies there runs. That of
 /// its interrupts lies directly below.
 const MAIN_STACK: Range<u32> = 0x01c7_8000..0x01c7_c000;
@@ -127,6 +152,9 @@ impl Program {
     }
 }
 
+/// Everything in the processor that decides what it does next.
+type State = ([u32; 6], [u32; 16], Vec<(u32, u32, u32)>);
+
 /// The second processor after its start.
 pub(crate) struct Cpu1 {
     cpu: Cpu,
@@ -135,6 +163,14 @@ pub(crate) struct Cpu1 {
     /// The instructions that it has run.
     ran: u64,
     has_stopped: bool,
+    /// The words of RAM and their values, while the processor repeats a loop that only reads
+    /// them. Until one of them changes, running the loop changes nothing.
+    waits_for: Option<Vec<(u32, u32)>>,
+    /// The state after the last jump back, and the words that were read since, while the
+    /// processor writes nothing.
+    round: Option<(State, Vec<(u32, u32)>)>,
+    /// The instructions that it has run more than the first processor.
+    ahead: u32,
     /// What TIMER4 shows it until something starts the timer again after a reset.
     pub(crate) stopped_count: u32,
 }
@@ -176,8 +212,16 @@ impl Cpu1 {
             allowed: Some(allowed),
             ran: 0,
             has_stopped: false,
+            waits_for: None,
+            round: None,
+            ahead: 0,
             stopped_count: 0,
         }
+    }
+
+    /// Returns the address of the next instruction.
+    pub(crate) const fn place(&self) -> u32 {
+        self.cpu.pc
     }
 
     /// Lets the bootloader hold a processor that ran on through a reset, after a while.
@@ -195,6 +239,11 @@ impl Cpu1 {
     pub(crate) fn run_on(soc: &mut Soc) {
         soc.cpu1_running = true;
         soc.write32(CPU1_CONTROL, 0);
+    }
+
+    /// Returns whether a piece of work of the firmware is under way.
+    pub(crate) fn is_at_work(soc: &mut Soc) -> bool {
+        soc.read32(REQUESTED_WORK) != soc.read32(FINISHED_WORK)
     }
 
     pub(crate) fn is_held(soc: &mut Soc) -> bool {
@@ -215,46 +264,199 @@ impl Cpu1 {
         instructions: u32,
         rules: Rules,
     ) -> Result<(), String> {
-        self.has_stopped |= rules.stops_with_windows && soc.read32(WINDOW_END) != u32::MAX
-            || rules.stops_after.is_some_and(|count| self.ran >= count);
-        if self.has_stopped {
+        if self.is_at_rest(soc, instructions, rules) {
             return Ok(());
         }
-        let mut left = instructions;
+        let mut left = instructions.saturating_sub(self.ahead);
+        self.ahead = self.ahead.saturating_sub(instructions);
+        if left == 0 {
+            return Ok(());
+        }
+        let mut is_silent = true;
         while left > 0
             && (rules.ignores_hold || !Self::is_held(soc))
             && !soc.reset_due()
             && !soc.cpu1_idle
         {
-            let causes = core::mem::take(&mut soc.emu_cause);
-            let was_pending = soc.periph.exc_pending;
-            let mut bus = Core1Bus {
-                soc,
-                budget: u64::from(left) + 1,
-                until: None,
-                spent: 0,
-            };
-            let ran = self.advance(&mut bus, left)?;
-            self.ran += u64::from(ran);
+            let (ran, reads) = self.turn(soc, left, rules, false)?;
+            is_silent &= reads.is_some();
             left = left.saturating_sub(ran);
-            let raised = core::mem::replace(&mut soc.emu_cause, causes);
-            if raised != 0 && rules.misses_faults {
-                soc.periph.exc_pending = was_pending;
-            } else if raised != 0 {
-                if !rules.faults_reach_cpu0 {
-                    soc.periph.exc_pending = was_pending;
-                }
-                self.fault(soc, raised)?;
-            }
             if core::mem::take(&mut soc.periph.core1_polls) || soc.waits[1].take().is_some() {
+                break;
+            }
+        }
+        if left == 0 && is_silent && self.allowed.is_some() && !Self::is_held(soc) {
+            self.find_wait(soc, rules)?;
+        }
+        Ok(())
+    }
+
+    /// Returns whether the processor does nothing new while the first one runs `instructions`.
+    fn is_at_rest(&mut self, soc: &mut Soc, instructions: u32, rules: Rules) -> bool {
+        self.has_stopped |= rules.stops_with_windows && soc.read32(WINDOW_END) != u32::MAX
+            || rules.stops_after.is_some_and(|count| self.ran >= count);
+        if self.has_stopped {
+            return true;
+        }
+        if let Some(words) = &self.waits_for {
+            if words
+                .iter()
+                .all(|(address, value)| soc.read32(*address) == *value)
+            {
+                if rules.ignores_hold || !Self::is_held(soc) {
+                    self.ran += u64::from(instructions);
+                }
+                return true;
+            }
+            self.waits_for = None;
+        }
+        false
+    }
+
+    /// Runs one instruction in the time that it takes by a model, or lets the processor rest if
+    /// it is held or waits.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description as [`run`](Self::run) does, or of an instruction whose cost no
+    /// source gives.
+    pub(crate) fn step_in_time(
+        &mut self,
+        soc: &mut Soc,
+        rules: Rules,
+        time: &mut ChipTime,
+    ) -> Result<(), String> {
+        let is_held = !rules.ignores_hold && Self::is_held(soc);
+        if self.is_at_rest(soc, 0, rules) || is_held || soc.reset_due() || soc.cpu1_idle {
+            time.rest();
+            return Ok(());
+        }
+        let address = self.cpu.pc;
+        let (ran, reads) = self.turn(soc, 1, rules, true)?;
+        if ran != 1 {
+            return Err(format!(
+                "the second processor ran {ran} instructions at once at {address:#010x}"
+            ));
+        }
+        soc.periph.core1_polls = false;
+        soc.waits[1] = None;
+        time.second.meter.add(address, self.cpu.pc, || {
+            (0..3).fold(0, |window, place| {
+                let half = soc.read16(address + 2 * place);
+                window | u64::from(half) << (16 * place)
+            })
+        })?;
+        let constants: Vec<_> = reads
+            .iter()
+            .flatten()
+            .filter(|address| is_in_flash(**address))
+            .map(|address| (*address, address + 3))
+            .collect();
+        let code = is_in_flash(address).then_some((address, time.second.meter.end() - 1));
+        time.pass_on_second(code, &constants);
+        self.note_round(soc, address, reads);
+        Ok(())
+    }
+
+    /// Finds out whether the instruction at `address`, which has read these words, ends a round
+    /// of a loop that changes nothing.
+    fn note_round(&mut self, soc: &mut Soc, address: u32, reads: Option<Vec<u32>>) {
+        let Some(reads) = reads.filter(|reads| reads.iter().all(|word| RAM.contains(word))) else {
+            self.round = None;
+            return;
+        };
+        if let Some((_, words)) = &mut self.round {
+            words.extend(reads.into_iter().map(|word| (word, soc.read32(word))));
+        }
+        if self.cpu.pc <= address {
+            let state = self.state();
+            match self.round.take() {
+                Some((before, words)) if before == state => self.waits_for = Some(words),
+                _ => self.round = Some((state, Vec::new())),
+            }
+        }
+    }
+
+    /// Runs at least one instruction and takes the exception that the last one raises. Also
+    /// returns the words that were read if `notes_reads` is set, or nothing after a write or an
+    /// exception.
+    fn turn(
+        &mut self,
+        soc: &mut Soc,
+        left: u32,
+        rules: Rules,
+        notes_reads: bool,
+    ) -> Result<(u32, Option<Vec<u32>>), String> {
+        let causes = core::mem::take(&mut soc.emu_cause);
+        let was_pending = soc.periph.exc_pending;
+        let mut bus = Core1Bus {
+            soc,
+            budget: u64::from(left) + 1,
+            until: None,
+            spent: 0,
+        };
+        let (ran, reads) = self.advance(&mut bus, left, notes_reads)?;
+        self.ran += u64::from(ran);
+        let raised = core::mem::replace(&mut soc.emu_cause, causes);
+        if raised == 0 {
+            return Ok((ran, reads));
+        }
+        if rules.misses_faults || !rules.faults_reach_cpu0 {
+            soc.periph.exc_pending = was_pending;
+        }
+        if !rules.misses_faults {
+            self.fault(soc, raised)?;
+        }
+        Ok((ran, None))
+    }
+
+    /// Runs a few more instructions, until the processor comes back to a state from before
+    /// without a write, or has written something. The next turns are shorter by as many.
+    fn find_wait(&mut self, soc: &mut Soc, rules: Rules) -> Result<(), String> {
+        /// Two rounds of the longest loop, in instructions, because a round is known only from
+        /// its first jump back on.
+        const LONGEST: u32 = 64;
+        self.round = None;
+        for _ in 0..LONGEST {
+            let address = self.cpu.pc;
+            let (ran, reads) = self.turn(soc, 1, rules, true)?;
+            self.ahead += ran;
+            let is_silent = reads.is_some();
+            self.note_round(soc, address, reads);
+            if !is_silent || self.waits_for.is_some() {
                 break;
             }
         }
         Ok(())
     }
 
-    /// Runs at least one instruction, and stops after one that raises an exception.
-    fn advance(&mut self, bus: &mut Core1Bus<'_>, left: u32) -> Result<u32, String> {
+    /// Returns everything in the processor that decides what it does next.
+    fn state(&self) -> State {
+        let Cpu {
+            pc,
+            regs,
+            sp,
+            rets,
+            flags,
+            rep_end,
+            rep_count,
+            ..
+        } = self.cpu;
+        (
+            [pc, sp, rets, flags, rep_end, rep_count],
+            regs,
+            self.cpu.pred_skips.clone(),
+        )
+    }
+
+    /// Runs at least one instruction, and stops after one that raises an exception. Also
+    /// returns the words that were read if `notes_reads` is set and nothing was written.
+    fn advance(
+        &mut self,
+        bus: &mut Core1Bus<'_>,
+        left: u32,
+        notes_reads: bool,
+    ) -> Result<(u32, Option<Vec<u32>>), String> {
         let Self {
             cpu,
             allowed,
@@ -262,9 +464,12 @@ impl Cpu1 {
             ..
         } = self;
         let Some(allowed) = allowed else {
-            return Self::advance_on(cpu, bus, left);
+            return Ok((Self::advance_on(cpu, bus, left)?, None));
         };
         let mut watched = WatchedBus::new(bus, allowed, *stopped_count);
+        if notes_reads {
+            watched.note_reads();
+        }
         let ran = Self::advance_on(cpu, &mut watched, left)?;
         if let Some(address) = watched.forbidden_write() {
             return Err(format!(
@@ -272,7 +477,7 @@ impl Cpu1 {
                 cpu.pc
             ));
         }
-        Ok(ran)
+        Ok((ran, watched.into_silent_reads()))
     }
 
     fn advance_on(cpu: &mut Cpu, bus: &mut impl Bus, left: u32) -> Result<u32, String> {
@@ -314,6 +519,7 @@ mod tests {
     use crate::{
         board::Board,
         bus::{ACCESS_TOGGLE, BoardBus, INTERRUPT_CONFIGURATION},
+        chip_model::{ChipModel, ChipTime, InterruptModel, MissCycles},
         clock::{BUS_DIVIDERS, START_CPU1},
         machine::{ENTRY_OFFSET, FLASH_WINDOW, NOMINAL_MHZ},
     };
@@ -431,6 +637,85 @@ mod tests {
                 (0x01ee_e240, ACCESS_TOGGLE),
             ],
         );
+    }
+
+    /// `1: r2 = [r1+0]` and `if (r2 == 0) goto 1b`.
+    const WAIT: [u8; 4] = [0x12, 0x60, 0x72, 0x5e];
+
+    const FLAG: u32 = MARK_ADDRESS + 4;
+    const SHARING: Rules = Rules {
+        work_shares_ram: true,
+        ..NO_RULES
+    };
+
+    /// The program is `r1 = FLAG`, [`WAIT`], [`store`], and [`ENDLESS_LOOP`].
+    fn waiting() -> (Soc, Cpu1) {
+        let mut soc = Soc::new(RAM_BYTES, Vec::new());
+        let program = [
+            &[0xc1, 0xff][..],
+            &FLAG.to_le_bytes(),
+            &WAIT,
+            &store(MARK_ADDRESS, MARK),
+            &ENDLESS_LOOP,
+        ]
+        .concat();
+        for (place, byte) in (PROGRAM_ADDRESS..).zip(program) {
+            soc.write8(place, byte);
+        }
+        soc.write32(FLAG, 0);
+        soc.write32(CPU1_CONTROL, 0);
+        let cpu1 = Cpu1::at(&mut soc, PROGRAM_ADDRESS, SHARING);
+        (soc, cpu1)
+    }
+
+    #[test]
+    fn a_wait_takes_no_time_of_its_own() {
+        let shape = "32:8:64:lru".parse().unwrap();
+        let miss = MissCycles {
+            apart: 746,
+            in_order: 484,
+        };
+        let mut time = ChipTime::new(ChipModel {
+            code: shape,
+            data: None,
+            code_miss: miss,
+            data_miss: miss,
+            interrupt: InterruptModel {
+                tenths: 10,
+                lines: 0,
+            },
+        });
+        let (mut soc, mut cpu1) = waiting();
+        let mut run = |soc: &mut Soc| {
+            time.follow(1_000);
+            let mut steps = 0;
+            while time.is_behind() {
+                cpu1.step_in_time(soc, SHARING, &mut time).unwrap();
+                steps += 1;
+            }
+            steps
+        };
+        assert!(run(&mut soc) < 20);
+        assert_eq!(run(&mut soc), 1);
+        assert_eq!(soc.read32(MARK_ADDRESS), 0);
+        soc.write32(FLAG, 1);
+        run(&mut soc);
+        assert_eq!(soc.read32(MARK_ADDRESS), MARK);
+    }
+
+    #[test]
+    fn a_wait_ends_when_the_word_that_it_reads_changes() {
+        let rules = SHARING;
+        let (mut soc, mut cpu1) = waiting();
+        cpu1.run(&mut soc, 100, rules).unwrap();
+        assert_eq!(cpu1.waits_for.as_deref(), Some(&[(FLAG, 0)][..]));
+        let ran = cpu1.ran;
+        cpu1.run(&mut soc, 1_000, rules).unwrap();
+        assert_eq!(cpu1.ran, ran + 1_000);
+        assert_eq!(soc.read32(MARK_ADDRESS), 0);
+        soc.write32(FLAG, 1);
+        cpu1.run(&mut soc, 100, rules).unwrap();
+        assert_eq!(soc.read32(MARK_ADDRESS), MARK);
     }
 
     #[test]

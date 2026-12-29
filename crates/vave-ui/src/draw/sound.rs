@@ -1,16 +1,21 @@
 //! The first screen of a synthesizer, and the pages of the sounds.
 
 use vave_dsp::{exp2, log2};
+use vave_engine::chops::{Chop, ChopSettings};
 use vave_mod::Norm;
+use vave_seq::TrackIndex;
 
 use super::{
-    CARD_RADIUS, CARD_SIZE, COLUMN, COLUMN_WIDTH, GAP, PANEL_RADIUS, card, card_place, drums,
+    CARD_RADIUS, CARD_SIZE, COLUMN, COLUMN_WIDTH, GAP, PANEL_RADIUS, card, card_place, chops,
+    drums, modulators,
     plot::{LINE, curve, fall, fraction, root},
     text_around, text_before, value,
 };
 use crate::{
-    Interface, Session,
+    Interface, Session, TrackKind,
     canvas::{Area, Canvas, Colour, Icon, LARGE, Layer, NARROW, SMALL},
+    chop::ChopValue,
+    modulators::Destination,
     pages::{CARDS, MAIN_VALUES, Picture, SynthesizerPicture},
     shapes,
     sound::{LEGATO, Sounds, SynthesizerSound},
@@ -32,6 +37,9 @@ const AREA_SHARE: u16 = 92;
 /// The part of a colour that stays in the icon of a value without an effect, of 256.
 pub(super) const QUIET_SHARE: u16 = 102;
 
+/// The number of the resonance of a synthesizer.
+const RESONANCE: u8 = 9;
+
 /// Draws the four cards of a synthesizer, each with its main value.
 pub(super) fn synthesizer(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     let track = interface.track();
@@ -39,6 +47,7 @@ pub(super) fn synthesizer(canvas: &mut Canvas<'_>, interface: &Interface, sessio
         return;
     };
     let shades = theme::track(track);
+    let mut outputs = modulators::Outputs::new(session);
     for (number, value_number) in (0..CARDS).zip(MAIN_VALUES) {
         let (x, y) = card_place(number);
         let area = Area::new(x, y, CARD_SIZE, CARD_SIZE);
@@ -71,6 +80,9 @@ pub(super) fn synthesizer(canvas: &mut Canvas<'_>, interface: &Interface, sessio
                 let end = (end.0 - SMALL.width(unit) - 4, end.1);
                 text_before(canvas, label.as_str(), end, text);
             }
+            let destination = Destination::of_instrument(value_number);
+            let place = modulators::on_card(number);
+            modulators::range(canvas, &mut outputs, track, destination, place);
         }
         let inside = Area::new(x + 11, y + 40, 92, 62);
         let look = Look { shades, back };
@@ -104,6 +116,7 @@ pub(super) fn page(canvas: &mut Canvas<'_>, interface: &Interface, session: &Ses
             Picture::Hit(picture) => {
                 drums::picture(canvas, session, interface.hit(), picture, &look);
             }
+            Picture::Chop => chops::page(canvas, interface, session),
         }
     }
     values(canvas, interface, session);
@@ -129,16 +142,21 @@ impl Look {
 
     /// Returns a curve in the colour of the track above a filled area.
     pub(super) fn filled(&self) -> [Layer; 2] {
-        [
-            Layer::Below(self.area()),
-            Layer::Line(LINE, self.shades.full),
-        ]
+        filled(self.shades.full, self.back)
     }
 
     /// Returns the colour of a line in the background of a picture.
     pub(super) fn guide(&self) -> Colour {
         self.back.mixed(theme::QUIET_TEXT, 70)
     }
+}
+
+/// Returns a curve above a filled area, for a panel with the colour `back`.
+pub(super) fn filled(colour: Colour, back: Colour) -> [Layer; 2] {
+    [
+        Layer::Below(back.mixed(colour, AREA_SHARE)),
+        Layer::Line(LINE, colour),
+    ]
 }
 
 fn synthesizer_picture(
@@ -226,11 +244,27 @@ fn mix(canvas: &mut Canvas<'_>, sound: &SynthesizerSound, area: Area, periods: f
     });
 }
 
+/// The frequencies that a filter lets through.
+#[derive(Clone, Copy)]
+pub(super) enum Pass {
+    Low,
+    Band,
+    High,
+}
+
+/// How fast a filter falls, in decibels per octave. That of a band is always 6.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Slope {
+    Six,
+    Twelve,
+    TwentyFour,
+}
+
 /// The loudness of a filter from 36 dB below that of the input to 18 dB above it, from 0 to
 /// 1, at a place from 20 to 20,000 Hz.
-struct Response {
-    /// The type of the filter: low, band, or high.
-    kind: u8,
+pub(super) struct Response {
+    pass: Pass,
+    slope: Slope,
     cutoff: f32,
     /// Twice the logarithm of the resonance to the base 2.
     peak: f32,
@@ -241,34 +275,54 @@ struct Response {
 impl Response {
     const OCTAVES: f32 = 9.965_784;
 
-    fn new(sound: &SynthesizerSound) -> Self {
-        let peak = 2.0 * log2(sound.value(9));
+    /// Takes the cutoff as it is stored, and the resonance in its unit.
+    pub(super) fn new((pass, slope): (Pass, Slope), cutoff: Norm, resonance: f32) -> Self {
+        let peak = 2.0 * log2(resonance);
         Self {
-            kind: sound.stored(7).choice(3),
-            cutoff: sound.stored(8).to_f32(),
+            pass,
+            slope,
+            cutoff: cutoff.to_f32(),
             peak,
             damping: exp2(-peak),
         }
     }
 
-    fn at(&self, place: f32) -> f32 {
+    pub(super) fn at(&self, place: f32) -> f32 {
         /// The decibels of a power that doubles.
         const DOUBLED: f32 = 3.010_3;
         let octaves = 2.0 * Self::OCTAVES * (place - self.cutoff);
         let square = exp2(octaves);
-        let below = (1.0 - square) * (1.0 - square) + square * self.damping;
-        let above = match self.kind {
-            0 => 0.0,
-            1 => octaves - self.peak,
-            _ => 2.0 * octaves,
+        let of_pair = |damping: f32| (1.0 - square) * (1.0 - square) + square * damping;
+        let (below, orders) = match (self.pass, self.slope) {
+            (Pass::Band, _) | (_, Slope::Twelve) => (of_pair(self.damping), 2.0),
+            (_, Slope::Six) => (1.0 + square, 1.0),
+            (_, Slope::TwentyFour) => (of_pair(self.damping) * of_pair(1.0), 4.0),
+        };
+        let above = match self.pass {
+            Pass::Low => 0.0,
+            Pass::Band => octaves - self.peak,
+            Pass::High => orders * octaves,
         };
         let decibels = DOUBLED * (above - log2(below.max(1e-9)));
         ((decibels + 36.0) / 54.0).clamp(0.0, 1.0)
     }
 }
 
+/// Returns what the entry of the list of filters stands for.
+fn filter_type(sound: &SynthesizerSound) -> (Pass, Slope) {
+    match sound.stored(7).choice(7) {
+        0 => (Pass::Low, Slope::Six),
+        1 => (Pass::Low, Slope::Twelve),
+        2 => (Pass::Low, Slope::TwentyFour),
+        3 => (Pass::Band, Slope::Six),
+        4 => (Pass::High, Slope::Six),
+        5 => (Pass::High, Slope::Twelve),
+        _ => (Pass::High, Slope::TwentyFour),
+    }
+}
+
 fn filter(canvas: &mut Canvas<'_>, sound: &SynthesizerSound, area: Area, look: &Look) {
-    let response = Response::new(sound);
+    let response = Response::new(filter_type(sound), sound.stored(8), sound.value(RESONANCE));
     curve(canvas, area, 3, &look.filled(), |place| response.at(place));
     canvas.begin_part(0);
     let place = point(area, response.cutoff, response.at(response.cutoff));
@@ -517,6 +571,7 @@ pub(super) fn tile(
 fn has_effect(sound: &SynthesizerSound, number: u8) -> bool {
     match number {
         1 | 3 => sound.is_on(number - 1),
+        RESONANCE => !matches!(filter_type(sound), (Pass::Low | Pass::High, Slope::Six)),
         17 | 18 => sound.stored(16) > Norm::ZERO,
         22 | 23 => sound.is_on(21),
         _ => true,
@@ -524,10 +579,34 @@ fn has_effect(sound: &SynthesizerSound, number: u8) -> bool {
 }
 
 /// What stands above a value.
-enum Symbol {
+pub(super) enum Symbol {
     Icon(&'static Icon),
     /// The shape of a wave, which also stands for the value itself.
     Wave,
+}
+
+/// Draws the icon of a value on its card.
+pub(super) fn draw_symbol(canvas: &mut Canvas<'_>, symbol: &Symbol, area: Area, colour: Colour) {
+    match symbol {
+        Symbol::Icon(icon) => canvas.icon(icon, (area.x + 16, area.y + 7), colour),
+        Symbol::Wave => canvas.icon(&shapes::SAW, (area.x + 10, area.y + 20), colour),
+    }
+}
+
+/// Returns what stands for a value of the sound of a track, and whether a turn of it changes
+/// the sound at present.
+pub(super) fn value_of(session: &Session, track: TrackIndex, number: u8) -> (Option<Symbol>, bool) {
+    if let Some(sound) = session.sounds().synthesizer(track) {
+        (symbol(number), has_effect(sound, number))
+    } else if Session::kind(track) == TrackKind::Sampler {
+        let ChopValue { chop, setting } = ChopValue::from_number(number);
+        let settings = session.chops().get(chop).map(Chop::settings);
+        let (icon, has_effect) = chops::symbol(settings.unwrap_or(ChopSettings::DEFAULT), setting);
+        (icon.map(Symbol::Icon), has_effect)
+    } else {
+        let icon = drums::icon(session.sounds().kit(), number);
+        (icon.map(Symbol::Icon), Sounds::can_turn(track, number))
+    }
 }
 
 /// Returns what stands for a value of a synthesizer.
@@ -540,7 +619,7 @@ fn symbol(number: u8) -> Option<Symbol> {
         6 => &shapes::PITCH,
         7 => &shapes::FILTER,
         8 => &shapes::CUTOFF,
-        9 => &shapes::RESONANCE,
+        RESONANCE => &shapes::RESONANCE,
         10 => &shapes::ATTACK,
         11 => &shapes::DECAY,
         12 => &shapes::SUSTAIN,
@@ -559,6 +638,17 @@ fn symbol(number: u8) -> Option<Symbol> {
     }))
 }
 
+/// Returns the colour of the card of a value without an effect.
+///
+/// The resonance of a synthesizer turns quiet together with a new curve of the filter. Its card
+/// keeps its colour, so that this picture needs no more time than the others.
+fn quiet_back(kind: TrackKind, number: u8) -> Colour {
+    match (kind, number) {
+        (TrackKind::Synthesizer, RESONANCE) => theme::PANEL,
+        _ => theme::QUIET_PANEL,
+    }
+}
+
 /// Draws the values of a page in the order of the knobs. One without an effect is dim.
 fn values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     if !canvas.shows(VALUES_TOP, VALUES_HEIGHT) {
@@ -567,30 +657,25 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     canvas.begin_part(0);
     let track = interface.track();
     let colour = theme::track(track).full;
+    let mut outputs = modulators::Outputs::new(session);
     for (column, number) in (0..).zip(interface.sound_knobs(session).unwrap_or_default()) {
         let area = value_area(column);
         let parameter = number.and_then(|number| {
-            let (descriptor, stored) = session.sounds().get(track, number)?;
+            let (descriptor, stored) = session.value(track, number)?;
             Some((number, descriptor, stored))
         });
         let Some((number, descriptor, stored)) = parameter else {
-            canvas.rounded(area, CARD_RADIUS, theme::EMPTY_OUTLINE);
-            canvas.rounded(area.inset(1), CARD_RADIUS - 1, theme::BACKGROUND);
+            empty_card(canvas, area);
             continue;
         };
-        let (symbol, has_effect) = if let Some(sound) = session.sounds().synthesizer(track) {
-            (symbol(number), has_effect(sound, number))
-        } else {
-            let icon = drums::icon(session.sounds().kit(), number);
-            (icon.map(Symbol::Icon), Sounds::can_turn(track, number))
-        };
-        let (back, front, text) = if has_effect {
-            (theme::PANEL, colour, theme::TEXT)
-        } else {
-            let back = theme::QUIET_PANEL;
-            (back, back.mixed(colour, QUIET_SHARE), theme::QUIET_TEXT)
-        };
+        let (symbol, has_effect) = value_of(session, track, number);
+        let quiet = quiet_back(Session::kind(track), number);
+        let (back, front, text) = colours(colour, has_effect, quiet);
         value_card(canvas, column, back);
+        if let Some(destination) = Destination::of_value(track, number) {
+            let place = modulators::above(area);
+            modulators::range_around(canvas, &mut outputs, track, (destination, stored), place);
+        }
         match symbol {
             Some(Symbol::Wave) => {
                 let shape = if stored.choice(2) == 1 {
@@ -609,14 +694,34 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     }
 }
 
+/// Draws the outline of a card without content.
+pub(super) fn empty_card(canvas: &mut Canvas<'_>, area: Area) {
+    canvas.rounded(area, CARD_RADIUS, theme::EMPTY_OUTLINE);
+    canvas.rounded(area.inset(1), CARD_RADIUS - 1, theme::BACKGROUND);
+}
+
 /// Returns the area of the card above a knob.
-const fn value_area(column: i16) -> Area {
+pub(super) const fn value_area(column: i16) -> Area {
     Area::new(
         GAP + column * COLUMN,
         VALUES_TOP,
         COLUMN_WIDTH,
         VALUES_HEIGHT,
     )
+}
+
+/// Returns the colours of the card of a value, of its icon, and of its text. The card of one
+/// without an effect gets `quiet`.
+pub(super) const fn colours(
+    colour: Colour,
+    has_effect: bool,
+    quiet: Colour,
+) -> (Colour, Colour, Colour) {
+    if has_effect {
+        (theme::PANEL, colour, theme::TEXT)
+    } else {
+        (quiet, quiet.mixed(colour, QUIET_SHARE), theme::QUIET_TEXT)
+    }
 }
 
 /// Draws the empty card of a value, and returns its area.

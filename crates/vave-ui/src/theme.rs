@@ -41,6 +41,12 @@ pub(crate) const DISCARD: Colour = Colour::new(229, 72, 77);
 pub(crate) const LOW_BATTERY: Colour = Colour::new(247, 107, 21);
 pub(crate) const EMPTY_BATTERY: Colour = DISCARD;
 
+/// A track on the overview whose sound has failed.
+pub(crate) const LOST: Colour = DISCARD;
+
+/// The modulators that use up the connections, after a change that has no room.
+pub(crate) const FULL: Colour = DISCARD;
+
 /// The water of the breakwater.
 pub(crate) const WATER: Colour = Colour::new(26, 52, 84);
 /// The surface of quiet water.

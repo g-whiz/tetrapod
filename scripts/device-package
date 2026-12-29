@@ -7,7 +7,9 @@ usage: device-package IMAGE DIRECTORY
 
 Packs the linked file target/device/IMAGE.elf into DIRECTORY/IMAGE.fwsc, the
 format that M-Flasher installs, and writes the application that the package holds
-to DIRECTORY/IMAGE.bin. Leaves neither file when the package fails its check.
+to DIRECTORY/IMAGE.bin. The application of vave-firmware includes the recorded
+breaks, and that of vave-firmware-test a table for its measurements. Both start at a
+sector of their own. Leaves neither file when the package fails its check.
 IMAGE is vave-firmware or vave-firmware-test, and the package names the first
 FM-1_901 and the second FM-1_902. No other image may be flashed, because the
 emulator log writes to a register that reports faults on the chip. Removes an
@@ -21,8 +23,8 @@ case "${1:-}" in
         usage
         exit 0
         ;;
-    vave-firmware) image="$1" product_id=FM-1_901 ;;
-    vave-firmware-test) image="$1" product_id=FM-1_902 ;;
+    vave-firmware) image="$1" options=(--product-id FM-1_901) ;;
+    vave-firmware-test) image="$1" options=(--product-id FM-1_902) ;;
     *)
         usage >&2
         exit 2
@@ -45,7 +47,7 @@ trap 'rm -rf -- "${work:?}"' EXIT
 
 # The packager writes beside its input and would replace the raw image there.
 cp -- "${root}/target/device/${image}.elf" "${work}/"
-"${packager}/bin/fm1" package "${work}/${image}.elf" --app-only --product-id "${product_id}" >&2
+"${packager}/bin/fm1" package "${work}/${image}.elf" "${options[@]}" >&2
 "${scripts}/check-package" "${work}/${image}.fwsc" "${work}/${image}.elf" "${directory}/${image}.bin" >&2
 chmod 644 -- "${work}/${image}.fwsc"
 mv -- "${work}/${image}.fwsc" "${directory}/"

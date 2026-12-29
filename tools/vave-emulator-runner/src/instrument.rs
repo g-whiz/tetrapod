@@ -1,10 +1,11 @@
 use core::{error::Error, fmt, iter::zip, ops::RangeInclusive};
 
 use crate::{
-    machine::{NOMINAL_MHZ, power_on},
+    bus::Jack,
+    machine::{NOMINAL_MHZ, power_on_firmware},
     prototype::{
-        CLIP_KEYS, EDIT, ENV, HOME, MIXER_KEY, OVERVIEW_KEY, PrototypeError, SCENE_KEY, Script,
-        expect,
+        CLIP_KEYS, EDIT, ENV, FX, HOME, LFO, MIXER_KEY, OVERVIEW_KEY, PrototypeError, SCENE_KEY,
+        Script, expect,
     },
     unit::{BATTERY_CHANNEL, StatusAnswer},
 };
@@ -32,13 +33,13 @@ const FILLED_AT_END: usize = 67;
 const SILENCE: u16 = 2;
 
 /// A button whose light no build switches on.
-const REC: u8 = 13;
+const ARP: u8 = 10;
 
 /// The buttons whose light a test build lets pulse, and blink slowly.
-const PULSING: u8 = 2;
+const PULSING: u8 = FX;
 const BLINKING: u8 = 3;
 /// The buttons whose light a test build dims, and which part of the sweeps shows each one.
-const STEADY_LIGHTS: [(u8, f32); 3] = [(ENV, 1.0 / 7.0), (5, 1.0 / 4.0), (7, 2.0 / 7.0)];
+const STEADY_LIGHTS: [(u8, f32); 3] = [(ENV, 1.0 / 7.0), (LFO, 1.0 / 4.0), (7, 2.0 / 7.0)];
 /// The length of a look at the lights in milliseconds, which is about 20 sweeps.
 const LOOK: u64 = 44;
 /// The looks in two pulses of 2,048 ms.
@@ -54,6 +55,18 @@ const DARK_LOOKS: RangeInclusive<usize> = 14..=18;
 const CHANGING_LOOKS: usize = 5;
 /// The difference in brightness that a look may show, because it cuts off some sweeps.
 const LOOK_ERROR: f32 = 0.08;
+
+/// How often the switch of the headphone jack opens again after a plug, and for how long it stays
+/// in each state.
+const BOUNCES: usize = 3;
+const BOUNCE_MILLIS: u64 = 25;
+/// Longer than the image waits for the switch to settle.
+const SETTLED_MILLIS: u64 = 300;
+/// The time for the fade and for the blocks that are already in the output.
+const UNPLUGGED_MILLIS: u64 = 50;
+/// The bits of the third value of the load for a plug and for a stereo output.
+const PLUG: u32 = 1 << 8;
+const STEREO: u32 = 1 << 9;
 
 /// A count far below 557, at which fm1-rust warns of a low battery.
 const EMPTY_BATTERY: u16 = 500;
@@ -130,7 +143,7 @@ impl fmt::Display for InstrumentReport {
         let [main, interrupts] = self.stacks;
         write!(
             f,
-            "sets the display up, answers its keys, and plays in time, the loudest sample is {} of 32,768, and in the emulated time a block takes {} thousandths of its length, the slowest {}, with {} pictures a second. It used {main} bytes of the main stack and {interrupts} of that of the interrupts",
+            "sets the display up and answers its keys, the loudest sample is {} of 32,768, and in the time of the emulator, which has no caches, no block is late and one takes {} thousandths of its length, the slowest {}, with {} pictures a second. It used {main} bytes of the main stack and {interrupts} of that of the interrupts",
             self.loudest, load.mean, load.slowest, load.pictures
         )
     }
@@ -150,7 +163,7 @@ pub fn check_instrument(
     output: Output,
     log: &'static [u8],
 ) -> Result<InstrumentReport, InstrumentError> {
-    let mut script = Script::new(power_on(image), log);
+    let mut script = Script::new(power_on_firmware(image), log);
     let level = script.wait(1_500)?;
     expect(level == 0, "the start", level)?;
     script
@@ -200,6 +213,8 @@ pub fn check_instrument(
             "expected the battery count {EMPTY_BATTERY}, found {late_status:?}"
         )));
     }
+
+    use_headphones(&mut script, output)?;
 
     script.board.bus().soc.periph.adc_value[MASTER_CHANNEL] = MASTER_AT_END;
     for (number, knob) in LEVEL_KNOBS.into_iter().enumerate() {
@@ -256,6 +271,45 @@ const fn expect_silence(loudest: u16) -> Result<(), InstrumentError> {
     }
 }
 
+/// Puts a plug into the headphone jack, whose switch bounces, and pulls it out again. Checks that
+/// the output is stereo only while the plug is in and has settled.
+fn use_headphones(script: &mut Script, output: Output) -> Result<(), InstrumentError> {
+    let expect_state = |script: &mut Script, expected: u32| {
+        let status = ask(script)?;
+        if status.load.values[2] == expected {
+            Ok(())
+        } else {
+            Err(InstrumentError::Status(format!(
+                "expected the state {expected:#x} with this plug, found {status:?}"
+            )))
+        }
+    };
+    for _ in 0..BOUNCES {
+        for jack in [Jack::Plugged, Jack::Empty] {
+            script.board.bus().jack = jack;
+            script.wait(BOUNCE_MILLIS)?;
+        }
+    }
+    script.board.bus().jack = Jack::Plugged;
+    expect_state(script, PLUG)?;
+    script.wait(SETTLED_MILLIS)?;
+    expect_state(script, PLUG | STEREO)?;
+    let step = "the song in headphones";
+    let heard = script.listen(3_000, step)?;
+    match output {
+        Output::Audible => {
+            expect(heard.loudest() <= HIGHEST, step, heard.loudest())?;
+            heard.expect_stereo(step)?;
+            heard.expect_song(LOUD, step)?;
+        }
+        Output::Silent => expect_silence(heard.loudest())?,
+    }
+    script.board.bus().jack = Jack::Empty;
+    script.wait(UNPLUGGED_MILLIS)?;
+    expect_state(script, 0)?;
+    expect_song(script, output, "the song after the headphones")
+}
+
 /// Listens for a while.
 fn expect_song(
     script: &mut Script,
@@ -267,6 +321,7 @@ fn expect_song(
     match output {
         Output::Audible => {
             expect(level <= HIGHEST, step, level)?;
+            heard.expect_mono(step)?;
             Ok(heard.expect_song(LOUD, step)?)
         }
         Output::Silent => expect_silence(level),
@@ -288,7 +343,7 @@ fn expect_in_time(status: &StatusAnswer) -> Result<(), InstrumentError> {
     Ok(())
 }
 
-/// Checks that the light of a clip is on, and that of REC is off.
+/// Checks that the light of a clip is on, and that of ARP is off.
 fn expect_lights(
     script: &mut Script,
     clip: usize,
@@ -297,7 +352,7 @@ fn expect_lights(
     script.board.bus().soc.periph.led_take();
     script.wait(100)?;
     let lit = script.board.bus().soc.periph.led_take();
-    if lit[usize::from(CLIP_KEYS[clip])] > 0.0 && lit[usize::from(REC)] == 0.0 {
+    if lit[usize::from(CLIP_KEYS[clip])] > 0.0 && lit[usize::from(ARP)] == 0.0 {
         Ok(())
     } else {
         Err(InstrumentError::Light(name))
@@ -318,22 +373,41 @@ fn look_at_lights(script: &mut Script) -> Result<Vec<[f32; 41]>, InstrumentError
     Ok(looks)
 }
 
-/// Checks that the light of ENV, which the interface switches on, has its full brightness, and
-/// that the others are dark.
+/// Checks the lights that the interface shows on the overview: those of FX and ENV have their
+/// full brightness, that of LFO goes on and off, and the others are dark.
 fn expect_no_test_lights(looks: &[[f32; 41]]) -> Result<(), InstrumentError> {
     let mut buttons = [PULSING, BLINKING]
         .into_iter()
         .chain(STEADY_LIGHTS.map(|(button, _)| button));
     let is_right = |button: u8| {
-        let wanted = if button == ENV { 1.0 } else { 0.0 };
+        let wanted = if [FX, ENV].contains(&button) {
+            1.0
+        } else {
+            0.0
+        };
         let mut parts = looks.iter().map(|look| look[usize::from(button)]);
-        parts.all(|part| (part - wanted).abs() <= LOOK_ERROR)
+        if button == LFO {
+            blinks(looks, button)
+        } else {
+            parts.all(|part| (part - wanted).abs() <= LOOK_ERROR)
+        }
     };
     if buttons.all(is_right) {
         Ok(())
     } else {
         Err(InstrumentError::Light("a light of the test build"))
     }
+}
+
+/// Returns whether a light is on for 1.6 s of every 2 s.
+fn blinks(looks: &[[f32; 41]], button: u8) -> bool {
+    let light = || {
+        let looks = looks.iter().take(BLINK_LOOKS);
+        looks.map(|look| look[usize::from(button)])
+    };
+    let dark = light().filter(|light| *light == 0.0).count();
+    let lit = light().filter(|light| (light - 1.0).abs() <= LOOK_ERROR);
+    DARK_LOOKS.contains(&dark) && dark + lit.count() + CHANGING_LOOKS >= BLINK_LOOKS
 }
 
 /// Checks that the test build shows two whole pulses, a slow blink, and the steady lights.
@@ -350,15 +424,7 @@ fn expect_test_lights(looks: &[[f32; 41]]) -> Result<(), InstrumentError> {
         return Err(InstrumentError::Light("the pulse"));
     }
 
-    let dark = light(BLINKING)
-        .take(BLINK_LOOKS)
-        .filter(|light| *light == 0.0)
-        .count();
-    let lit = light(BLINKING)
-        .take(BLINK_LOOKS)
-        .filter(|light| is_near(*light, 1.0))
-        .count();
-    if !DARK_LOOKS.contains(&dark) || dark + lit + CHANGING_LOOKS < BLINK_LOOKS {
+    if !blinks(looks, BLINKING) {
         return Err(InstrumentError::Light("the blink"));
     }
 

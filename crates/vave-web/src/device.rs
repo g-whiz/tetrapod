@@ -176,6 +176,10 @@ impl Device {
         if self.schedule.turn(now) == Turn::Nothing {
             return true;
         }
+        if self.schedule.is_late(now) {
+            self.interface
+                .move_water(&self.session, self.schedule.round());
+        }
         let draw = |canvas: &mut Canvas<'_>| self.interface.draw(canvas, &self.session, now);
         let shown = self.interface.shown(&self.session, now);
         let show = |region: Region<'_>| {
@@ -186,6 +190,8 @@ impl Device {
         if self.schedule.step(now, picture, shown, draw, show) {
             let is_new = core::mem::take(&mut self.has_changed);
             self.pictures = self.pictures.wrapping_add(is_new.into());
+            self.interface
+                .move_water(&self.session, self.schedule.round());
         }
         false
     }

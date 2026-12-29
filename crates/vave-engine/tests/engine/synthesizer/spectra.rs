@@ -77,12 +77,16 @@ fn each_type_of_the_filter_passes_its_part_of_the_sound() {
     let open = harmonics(&plain(), &[], numbers);
     let near = |value: f64, expected: f64| (value / expected - 1.0).abs() < 0.2;
     for (choice, expected) in [
-        (0, [1.0, 0.7, 0.007]),
-        (1, [0.14, 1.0, 0.11]),
-        (2, [0.01, 0.7, 1.0]),
+        (0, [1.0, 0.71, 0.066]),
+        (1, [1.0, 0.7, 0.007]),
+        (2, [1.0, 0.7, 0.000_039]),
+        (3, [0.14, 1.0, 0.11]),
+        (4, [0.1, 0.71, 1.0]),
+        (5, [0.01, 0.7, 1.0]),
+        (6, [0.0001, 0.7, 1.0]),
     ] {
         let settings = [
-            (number::FILTER, Norm::for_choice(choice, 3)),
+            (number::FILTER, Norm::for_choice(choice, 7)),
             (number::CUTOFF, cutoff(1100.0)),
             (number::RESONANCE, share((0.7_f64 / 0.5).log2() / 6.321_928)),
         ];

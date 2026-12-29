@@ -78,7 +78,10 @@ mod device {
 
     use vave_recovery::{Mailbox, interface::Table};
 
-    use crate::panel_lines::{PORT_A_ADDRESS, PORT_A_LIGHTS, PORT_H_ADDRESS, PORT_H_LIGHTS};
+    use crate::{
+        panel_lines::{PORT_A_ADDRESS, PORT_A_LIGHTS, PORT_H_ADDRESS, PORT_H_LIGHTS},
+        stop::{AUDIO_CONTROL_ADDRESS, AUDIO_RUN},
+    };
 
     const VECTORS: usize = 0x01c7_fe00;
     const CONFIGURATION: usize = 0x01ee_f100;
@@ -110,9 +113,9 @@ mod device {
 
     // An exception may come from a bad stack pointer, so its entry uses no
     // stack. Nothing feeds the watchdog any more, so it resets the chip. The
-    // lights go off first, because a lit one would get its full current until then.
-    // The second processor, which only a test build starts, stores what it knows and stops,
-    // and the first one goes on.
+    // lights go off first, because a lit one would get its full current until then, and the
+    // audio output, which would repeat its last two blocks.
+    // The second processor stores what it knows and stops, and the first one goes on.
     global_asm!(
         ".section .text.vave_exception_entry,\"ax\",@progbits",
         ".p2align 1",
@@ -120,7 +123,7 @@ mod device {
         "vave_exception_entry:",
         "cli",
         "csync",
-        ".if {has_second_core}",
+        ".if {starts_second_core}",
         "r0 = cnum",
         "if (r0 == 0) goto 2f",
         "r0 = {fault}",
@@ -152,9 +155,14 @@ mod device {
         "r2 = {dark_h}",
         "r1 = r1 & r2",
         "[r0+0] = r1",
+        "r0 = {audio_control}",
+        "r1 = [r0+0]",
+        "r2 = {audio_stopped}",
+        "r1 = r1 & r2",
+        "[r0+0] = r1",
         "csync",
         "1: goto 1b",
-        has_second_core = const cfg!(feature = "recovery-test") as u32,
+        starts_second_core = const crate::recovery::STARTS_SECOND_CORE as u32,
         fault = const Mailbox::FAULT,
         causes = const SECOND_CAUSES,
         shared_faults = const SHARED_FAULTS,
@@ -163,6 +171,8 @@ mod device {
         dark_a = const !PORT_A_LIGHTS,
         port_h = const PORT_H_ADDRESS,
         dark_h = const !PORT_H_LIGHTS,
+        audio_control = const AUDIO_CONTROL_ADDRESS,
+        audio_stopped = const !AUDIO_RUN,
     );
 
     unsafe extern "C" {

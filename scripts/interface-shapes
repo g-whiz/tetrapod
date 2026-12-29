@@ -299,6 +299,23 @@ def draw_large_bell(paper):
     paper.bars(((23.2, 2), (12.6, 11.4), (4, 1.9), 1.5))
 
 
+def draw_rim(paper, width=1.6):
+    """Draws a drum with one stick that lies across it and hits the rim."""
+    draw_shell(paper, 11.4, 10, 5, 17.6)
+    paper.bars(((1.6, 13.4), (23, 5.2), (2 * width, width), 0.9))
+
+
+def draw_large_rim(paper):
+    draw_rim(paper, width=2.1)
+
+
+def draw_claves(paper):
+    paper.stroke([(2.8, 16.4), (19, 21)], 4 * paper.scale)
+    paper.bars(((4.6, 3), (17.6, 15.6), (4 * paper.scale, 4 * paper.scale), 1.2))
+    paper.line((19.6, 9), (21.6, 6.4))
+    paper.line((21, 12.6), (23.4, 12))
+
+
 def draw_sampler(paper):
     for number, height in enumerate((3, 8, 18, 12, 20, 9, 4)):
         x = 3 + 3 * number
@@ -521,6 +538,26 @@ def draw_time(paper):
     paper.line((12, 6), (12, 12), (16.5, 14.5))
 
 
+def draw_speed(paper):
+    for x in (3, 12):
+        paper.line((x, 4), (x + 8, 12), (x, 20))
+
+
+def draw_shot(paper):
+    paper.line((2, 12), (21, 12))
+    paper.line((14, 5), (21, 12), (14, 19))
+
+
+def draw_envelope(paper):
+    paper.line((1, 21), (6, 4), (10, 10), (16, 10), (23, 21))
+
+
+def draw_fade_out(paper):
+    for number, half in enumerate((10, 8, 6, 4, 2)):
+        x = 2.5 + 4.75 * number
+        paper.line((x, 12 - half), (x, 12 + half))
+
+
 def draw_glide(paper):
     paper.line((1, 20), (7, 20), (17, 4), (23, 4))
 
@@ -590,6 +627,80 @@ def draw_drive(paper):
     paper.line(*wave(height, 89, 0.25))
 
 
+def draw_bias(paper):
+    paper.quiet_line((1, 19), (23, 19))
+    paper.line(*wave(lambda number: 9 - 5 * math.sin(number / 44 * 4 * math.pi)))
+
+
+def draw_slope(paper):
+    paper.quiet_line((9, 5), (22, 12))
+    paper.quiet_line((9, 5), (18, 20))
+    paper.line((1, 5), (9, 5), (11.5, 21))
+
+
+def draw_polarity(paper):
+    paper.line((12, 3), (12, 13))
+    paper.line((7, 8), (17, 8))
+    paper.line((7, 20), (17, 20))
+
+
+def draw_range(paper):
+    paper.line((3, 3), (21, 3))
+    paper.line((3, 21), (21, 21))
+    paper.line((12, 8), (12, 16))
+
+
+def draw_step(paper):
+    paper.line((1, 19), (8, 19), (8, 12), (15, 12), (15, 5), (23, 5))
+
+
+def draw_low_shelf(paper):
+    paper.line((1, 7), (7, 7), (13, 16), (23, 16))
+
+
+def draw_high_shelf(paper):
+    paper.line((1, 16), (11, 16), (17, 7), (23, 7))
+
+
+def draw_peak(paper):
+    paper.line((1, 18), (6, 17), (12, 4), (18, 17), (23, 18))
+
+
+def draw_frequency(paper):
+    paper.line((2, 12), (22, 12))
+    paper.line((6, 7.5), (2, 12), (6, 16.5))
+    paper.line((18, 7.5), (22, 12), (18, 16.5))
+
+
+def draw_threshold(paper):
+    paper.line((1, 10), (23, 10))
+    paper.quiet_line((3, 21), (12, 3), (21, 21))
+
+
+def draw_ratio(paper):
+    paper.quiet_line((12, 12), (21, 3))
+    paper.line((2, 22), (12, 12), (23, 8.5))
+
+
+def draw_knee(paper):
+    paper.line((2, 22), (8, 14), (12, 10.5), (16, 9), (23, 8))
+
+
+def draw_makeup(paper):
+    paper.line((12, 21), (12, 4))
+    paper.line((5.5, 10), (12, 3.5), (18.5, 10))
+
+
+def draw_floor(paper):
+    paper.quiet_line((2, 4), (9, 4), (9, 18))
+    paper.line((9, 19), (22, 19))
+
+
+def draw_note(paper):
+    paper.dot(8, 18.5, 4)
+    paper.line((12, 18.5), (12, 2.5), (18.5, 7))
+
+
 def draw_disk(paper):
     paper.fill([(2, 2), (18, 2), (22, 6), (22, 22), (2, 22)])
     paper.box(6.5, 2, 10, 6.8, 0, 0)
@@ -618,6 +729,8 @@ HITS = [
     ("CYMBAL", draw_cymbal, draw_cymbal),
     ("TOM", draw_tom, draw_large_tom),
     ("BELL", draw_bell, draw_large_bell),
+    ("RIM", draw_rim, draw_large_rim),
+    ("CLAVES", draw_claves, draw_claves),
 ]
 
 # The name, the drawing, the size in pixels, and the width of the lines.
@@ -645,6 +758,8 @@ ICONS = [
     ("EVEN", draw_even, 14, 1.6),
     ("RISING", draw_rising, 14, 1.6),
     ("SMALL_CHOKE", draw_choke, 14, 1.6),
+    ("SMALL_SHOT", draw_shot, 14, 1.6),
+    ("SMALL_ENVELOPE", draw_envelope, 14, 1.6),
     ("SAW", draw_saw, 34, 3),
     ("PULSE", draw_pulse, 34, 3),
     *(
@@ -669,6 +784,10 @@ ICONS = [
             ("DETUNE", draw_detune),
             ("SPREAD", draw_spread),
             ("TIME", draw_time),
+            ("SPEED", draw_speed),
+            ("SHOT", draw_shot),
+            ("ENVELOPE", draw_envelope),
+            ("FADE_OUT", draw_fade_out),
             ("GLIDE", draw_glide),
             ("GLIDE_WHEN", draw_glide_when),
             ("CHOKE", draw_choke),
@@ -681,6 +800,22 @@ ICONS = [
             ("NOISE", draw_noise),
             ("FALL", draw_fall),
             ("DRIVE", draw_drive),
+            ("LOW_SHELF", draw_low_shelf),
+            ("HIGH_SHELF", draw_high_shelf),
+            ("PEAK", draw_peak),
+            ("FREQUENCY", draw_frequency),
+            ("THRESHOLD", draw_threshold),
+            ("RATIO", draw_ratio),
+            ("KNEE", draw_knee),
+            ("MAKEUP", draw_makeup),
+            ("FLOOR", draw_floor),
+            ("NOTE", draw_note),
+            ("FEEDBACK", draw_repeats),
+            ("BIAS", draw_bias),
+            ("SLOPE", draw_slope),
+            ("POLARITY", draw_polarity),
+            ("RANGE", draw_range),
+            ("STEP", draw_step),
         )
     ),
     ("LOUDNESS", draw_loudness, 27, 2.4),

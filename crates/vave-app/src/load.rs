@@ -16,7 +16,15 @@ pub(crate) enum Fault {
     Demo = 0,
     /// An instrument has refused a setting of the song.
     Setting = 1,
+    /// The second processor did not start, or did not finish its part of a block, so the
+    /// synthesizers are silent.
+    Processor = 2,
 }
+
+/// The bits of the third value for the headphone jack: whether its switch tells of a plug now,
+/// before it has settled, and whether the output is stereo.
+const PLUG_BIT: u32 = 8;
+const STEREO_BIT: u32 = 9;
 
 /// Counts what a [`LoadReport`] tells.
 #[derive(Debug, Default)]
@@ -27,6 +35,7 @@ pub(crate) struct LoadMeter {
     pictures: u8,
     report: LoadReport,
     faults: u32,
+    headphones: u32,
     counter_setting: u32,
 }
 
@@ -62,6 +71,11 @@ impl LoadMeter {
         self.faults |= 1 << fault as u32;
     }
 
+    /// Notes the state of the headphone jack, which is in the third value of every later report.
+    pub(crate) fn note_headphones(&mut self, is_inserted: bool, is_stereo: bool) {
+        self.headphones = u32::from(is_inserted) << PLUG_BIT | u32::from(is_stereo) << STEREO_BIT;
+    }
+
     /// Notes the fourth value of every later report.
     #[cfg(feature = "measurement")]
     pub(crate) const fn note_counter_setting(&mut self, setting: u32) {
@@ -91,8 +105,8 @@ impl LoadMeter {
     /// Returns the report, and forgets the slowest block and the longest parts.
     pub(crate) const fn take_report(&mut self) -> LoadReport {
         let mut report = self.report;
-        let [_, _, faults, counter_setting] = &mut report.values;
-        *faults = self.faults;
+        let [_, _, state, counter_setting] = &mut report.values;
+        *state = self.faults | self.headphones;
         *counter_setting = self.counter_setting;
         self.report.slowest_permille = 0;
         self.report.values = [0; 4];

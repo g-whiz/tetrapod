@@ -75,6 +75,7 @@ impl DelaySend {
     /// `events` belongs to the same block. Its positions give the tempo, which the last block
     /// keeps if they do not move. `line` holds zeros before the first block, and the same
     /// memory afterwards. The function is safe to call in the audio path.
+    #[inline(never)]
     pub fn run(
         &mut self,
         input: &StereoBlock,
@@ -122,6 +123,7 @@ impl ReverbSend {
     ///
     /// `line` holds zeros before the first block, and the same memory afterwards. The
     /// function is safe to call in the audio path.
+    #[inline(never)]
     pub fn run(&mut self, input: &StereoBlock, line: &mut [i16; Reverb::LINE_SAMPLES]) {
         /// Many echoes add up at a long decay, so the return is quieter than the sends.
         const RETURN: f32 = 0.25;

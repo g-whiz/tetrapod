@@ -2,6 +2,7 @@ use vave_dsp::{
     FadeOut, StereoGain,
     envelope::{Attack, Decay, Envelope, Release, Sustain},
 };
+use vave_engine::chops::ChopSettings;
 use vave_mod::{
     Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange, Place, Scope,
     SlotIndex, Source,
@@ -31,14 +32,18 @@ fn envelope(attack: Norm, release: Norm) -> Envelope {
 fn the_attack_and_the_release_have_their_set_times() {
     let data = noise(80);
     let recordings = [recording(&data, 40_000, 1)];
-    let (low, high) = (Norm::new(6000).unwrap(), Norm::new(14_000).unwrap());
+    let (low, high) = (Norm::new(8192).unwrap(), Norm::HALF);
     for (attack, release) in [
         (low, high),
         (high, low),
         (Norm::ZERO, high),
         (high, Norm::ZERO),
     ] {
-        let settings = [(number::ATTACK, attack), (number::RELEASE, release)];
+        let settings = [
+            (ChopSettings::MODE, Norm::ONE),
+            (ChopSettings::ATTACK, attack),
+            (ChopSettings::RELEASE, release),
+        ];
         let presses = [down(0, 0), up(u32::try_from(HELD).unwrap(), 0)];
         let chops = [chop(0, 0, 40_000)];
         let output = Stage::play(&recordings, &chops, &settings, &presses, 20_000);
@@ -116,7 +121,11 @@ fn a_chop_that_is_replaced_during_its_attack_goes_on_from_its_present_level() {
     const START: usize = 1024;
     let data = noise(24);
     let recordings = [recording(&data, 12_001, 1), recording(&[0; 192], 505, 1)];
-    let settings = [(number::ATTACK, Norm::ONE), (number::RELEASE, Norm::ZERO)];
+    let settings = [
+        (ChopSettings::MODE, Norm::ONE),
+        (ChopSettings::ATTACK, Norm::ONE),
+        (ChopSettings::RELEASE, Norm::ZERO),
+    ];
     let chops = [chop(0, 300, 12_001), chop(1, 0, 505)];
     let presses = [down(0, 0), down(u32::try_from(START).unwrap(), 1)];
     let output = Stage::play(&recordings, &chops, &settings, &presses, 2000);
@@ -179,7 +188,11 @@ fn a_modulator_starts_anew_for_each_chop() {
 fn the_end_of_a_note_releases_its_modulators() {
     let data = noise(48);
     let recordings = [recording(&data, 24_000, 1)];
-    let settings = [(number::ATTACK, Norm::ZERO), (number::RELEASE, Norm::ONE)];
+    let settings = [
+        (ChopSettings::MODE, Norm::ONE),
+        (ChopSettings::ATTACK, Norm::ZERO),
+        (ChopSettings::RELEASE, Norm::ONE),
+    ];
     let mut stage = Stage::new(&recordings, &[chop(0, 0, 24_000)], &settings);
     let slot = SlotIndex::new(0).unwrap();
     let envelope = Modulator::new(ModulatorKind::Envelope, Scope::Voice);

@@ -9,7 +9,7 @@ use vave_mod::{Access, Curve, Descriptor, Norm, Unit};
 
 pub use channel::CHANNEL;
 pub use inserts::{COMPRESSOR, DISTORTION, EQ, FILTER, GATE, RING_MODULATOR};
-pub use instruments::{SAMPLER, SYNTHESIZER};
+pub use instruments::{CHOP, SAMPLER, SAMPLER_LEVEL, SAMPLER_PAN, SAMPLER_PITCH, SYNTHESIZER};
 pub use kit::KIT;
 pub use mixer::MIXER;
 
@@ -37,7 +37,6 @@ const RESONANCE: Curve = Curve::Exponential {
 /// A resonance of 0.7.
 const FLAT: Norm = Norm::saturating(2516);
 
-const FILTER_TYPES: &[&str] = &["Low", "Band", "High"];
 const ON_OFF: &[&str] = &["On", "Off"];
 
 /// Describes a parameter that selects an entry of a list, which no modulator may move.

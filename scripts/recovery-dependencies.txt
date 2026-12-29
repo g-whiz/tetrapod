@@ -17,8 +17,10 @@ scripts/pi32v2_code.py
 scripts/expand-crate
 scripts/check-crates
 crates/vave-firmware/build.rs
+crates/vave-firmware/breaks.ld
 crates/vave-firmware/image.ld
 crates/vave-firmware/stacks.ld
+crates/vave-firmware/table.ld
 crates/vave-recovery-core/build.rs
 crates/vave-recovery-core/layout.ld
 crates/vave-recovery-core/block.ld
@@ -31,6 +33,7 @@ crates/vave-firmware/src/ram_code.rs
 crates/vave-firmware/src/retained.rs
 crates/vave-firmware/src/second_core.rs
 crates/vave-firmware/src/second_core/device.rs
+crates/vave-firmware/src/second_core/steps.rs
 crates/vave-firmware/src/small_worker.rs
 crates/vave-firmware/src/flash_reading.rs
 crates/vave-firmware/src/instruction_cases.rs

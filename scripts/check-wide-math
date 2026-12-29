@@ -5,15 +5,18 @@ usage() {
     cat <<'EOT'
 usage: check-wide-math FILE.elf ...
 
-Checks that no function multiplies or divides 64-bit numbers, because a
-multiply with a result of 64 bits can fail on the chip. Exits 1 when a function
-holds such a multiply or calls the division or multiplication for it. Two kinds
-of functions are exceptions:
+Checks that no function multiplies or divides 64-bit numbers, because on the
+chip, a load beside a multiply with a result of 64 bits can leave a register one
+bit off. The recovery core has no symbols in an image, so its code is not checked.
+Exits 1 when a function holds such a multiply or calls the division
+or multiplication for it. Three kinds of functions are exceptions:
 
   - The functions of the toolchain, whose names start with two underscores. No
     other function may call those that this check names.
   - The kernels in vave_kernels::integers, which compare exactly these
     operations with the host.
+  - The two loops of vave_kernels::probe that time this multiply. Only the test
+    build holds them, runs them on request, and uses none of their results.
 EOT
 }
 
@@ -32,7 +35,7 @@ esac
 source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
 use_toolchain
 
-exceptions='^(__|vave_kernels::integers::)'
+exceptions='^(__|vave_kernels::integers::|vave_kernels::probe::(instructions::whole|mixed::wide_sum)::<)'
 # A multiply is wide when it writes a pair of registers.
 multiply='r[0-9]+_r[0-9]+ *[-+]?= *r[0-9]+ *[*]'
 helper='<__(u?div|u?mod|mul|u?divmod)di[34]>'

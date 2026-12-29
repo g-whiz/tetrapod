@@ -130,6 +130,7 @@ impl VoiceKind {
     /// | --- | --- |
     /// | Synthesizers | A quarter of the kernels `synthesizer` and `synthesizer-plain`, with a quarter of what 4 new notes add to the modulation |
     /// | Chops | The kernel `sampler`, whose chops play at the largest speed and start inside a block of the format, the same with whole tails in the kernel `sampler-tail`, and the kernel `sampler-plain` |
+    /// | Hits with a recording | A quarter of the kernels `kit-recordings` and `kit-recordings-4-bit`, less [`KIT`] |
     /// | Other hits without a metal model | A quarter of a trial of 4 equal hits, each with 8 settings that move |
     /// | Snares after their first block | The kernel `hit-snare-moving` with what a snare takes in a kit beside its model |
     /// | Snares and cymbals of a usual patch | The same, less a quarter of what the kernel `kit-plain` takes less than `kit-models` |
@@ -146,12 +147,12 @@ impl VoiceKind {
         match self {
             Self::Synthesizer => VoiceCost::thousands(30, 25),
             Self::PlainSynthesizer => VoiceCost::thousands(25, 20),
-            Self::Chop => VoiceCost::thousands(48, 36),
-            Self::ReplacingChop => VoiceCost::thousands(76, 36),
-            Self::PlainChop => VoiceCost::thousands(57, 25),
+            Self::Chop => VoiceCost::thousands(50, 40),
+            Self::ReplacingChop => VoiceCost::thousands(82, 40),
+            Self::PlainChop => VoiceCost::thousands(62, 31),
             Self::Tone => VoiceCost::thousands(31, 30),
-            Self::Recording => VoiceCost::thousands(38, 38),
-            Self::LargeRecording => VoiceCost::thousands(36, 36),
+            Self::Recording => VoiceCost::thousands(45, 44),
+            Self::LargeRecording => VoiceCost::thousands(44, 43),
             Self::Noise => VoiceCost::thousands(39, 39),
             Self::Kick => VoiceCost::thousands(30, 28),
             Self::Snare => VoiceCost::thousands(33, 32),
@@ -175,7 +176,7 @@ pub const RING_DOWN_FURTHER: Cycles = Cycles::new(2200);
 /// The tail of a replaced chop in a block in which no chop starts, from the kernel
 /// `sampler-tail`. A [`ReplacingChop`](VoiceKind::ReplacingChop) includes it in its first
 /// block.
-pub const TAIL: Cycles = Cycles::thousands(28);
+pub const TAIL: Cycles = Cycles::thousands(32);
 
 /// The first block of the ring-down of a kit that takes the end of one hit. It covers a hit
 /// with a low part. The end of 4 others in one block takes 7 thousand cycles by the kernels
@@ -196,10 +197,14 @@ pub const KIT: Cycles = Cycles::thousands(6);
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InsertKind {
-    /// A filter.
+    /// A filter with 6 or 12 dB per octave.
     Filter,
-    /// A distortion.
+    /// A filter with 24 dB per octave.
+    SteepFilter,
+    /// A distortion with the soft curve and none of its options.
     Distortion,
+    /// A distortion with any other type or with an option that is not at its default.
+    DistortionWithOptions,
     /// An equalizer whose bands rest.
     EqAtRest,
     /// An equalizer of which any band moves.
@@ -216,13 +221,16 @@ impl InsertKind {
     /// Returns what an insert of this kind costs in a slot, without its modulation.
     ///
     /// The figures come from the kernels `insert-*`. All parameters move, except those of
-    /// [`EqAtRest`](Self::EqAtRest). A distortion gets a quiet signal, which takes the
-    /// longest. While an insert changes, the old and the new one both count.
+    /// [`EqAtRest`](Self::EqAtRest) and the options of [`Distortion`](Self::Distortion). A
+    /// distortion gets a quiet signal, which takes the longest. While an insert changes, the
+    /// old and the new one both count.
     #[must_use]
     pub const fn cost(self) -> Cycles {
         Cycles::new(match self {
             Self::Filter => 11_200,
-            Self::Distortion => 22_200,
+            Self::SteepFilter => 21_700,
+            Self::Distortion => 22_900,
+            Self::DistortionWithOptions => 80_000,
             Self::EqAtRest => 28_800,
             Self::Eq => 42_100,
             Self::Compressor => 9_700,
@@ -248,7 +256,7 @@ pub const PLAIN_SYNTHESIZER_MODULATION: Cycles = Cycles::thousands(20);
 
 /// The modulation of a break track in the block in which a chop starts, from the kernel
 /// `sampler`. The first block of a new patch takes about 19 thousand cycles more.
-pub const SAMPLER_MODULATION: Cycles = Cycles::thousands(32);
+pub const SAMPLER_MODULATION: Cycles = Cycles::thousands(30);
 
 /// The same with the patch of the kernel `sampler-plain`.
 pub const PLAIN_SAMPLER_MODULATION: Cycles = Cycles::thousands(21);

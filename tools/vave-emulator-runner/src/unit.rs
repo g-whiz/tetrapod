@@ -205,6 +205,7 @@ impl Unit {
             silent_at: None,
             hold_flags: 0,
         };
+        unit.bus().expect_second_core();
         unit.bus().disable_matrix();
         unit.bus().set_expiry_keeps_running();
         unit
@@ -325,11 +326,6 @@ impl Unit {
         }
     }
 
-    /// Expects that the hold before download mode finds a processor that runs.
-    pub(crate) const fn expect_running_cpu1(&mut self) {
-        self.hold_flags = FOUND_RUNNING;
-    }
-
     /// Expects that the core holds the second processor at its start, so that the hold before
     /// download mode finds nothing to do.
     pub(crate) const fn expect_hold_at_start(&mut self) {
@@ -424,6 +420,20 @@ impl Unit {
         let word = self.bus().loudest_word();
         word.map(|_| ())
             .ok_or_else(|| "the audio output never started".to_owned())
+    }
+
+    /// Expects that the audio output plays in the next 100 ms, or that it stands still.
+    pub(crate) fn expect_running_audio(&mut self, runs: bool) -> Result<(), String> {
+        let before = self.soc().periph.audio.len();
+        self.expect_no_reset(100)?;
+        let samples = self.soc().periph.audio.len() - before;
+        if (samples > 0) == runs {
+            Ok(())
+        } else {
+            Err(format!(
+                "the audio output played {samples} samples in 100 ms"
+            ))
+        }
     }
 
     fn step(&mut self) -> Result<Option<Event>, String> {
@@ -553,12 +563,17 @@ impl Unit {
         if interrupts_enabled {
             return Err("interrupts are not masked at the request for download mode".to_owned());
         }
+        let hold_flags = if self.bus().has_just_held_worker() {
+            self.hold_flags | FOUND_RUNNING
+        } else {
+            self.hold_flags
+        };
         if let Some(reason) = reason
-            && state.record != record_words(0, reason | self.hold_flags)
+            && state.record != record_words(0, reason | hold_flags)
         {
             return Err(format!(
                 "the boot record is {:08x?} in download mode, expected count 0 and reason {reason} with the flags {:#x}",
-                state.record, self.hold_flags
+                state.record, hold_flags
             ));
         }
         Ok(())

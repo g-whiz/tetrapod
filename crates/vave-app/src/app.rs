@@ -1,3 +1,4 @@
+mod output;
 #[cfg(not(feature = "measurement"))]
 #[path = "app/no_timing.rs"]
 mod timing;
@@ -7,7 +8,8 @@ mod timing;
 use core::{fmt, mem};
 
 use static_cell::StaticCell;
-use vave_demo::{Memory, Sound};
+use vave_demo::{Breaks, ComputedBreaks, Memory, Sound};
+use vave_engine::Cores;
 use vave_recovery::LoadReport;
 use vave_ui::{
     Control, Event, Interface, Picture, ProjectMemory, Region, Schedule, Session, Time, Turn,
@@ -17,13 +19,13 @@ use vave_ui::{
 use crate::{
     Input, PanelLights,
     clock::Clock,
+    cores::{Inner, Job},
     load::{Fault, LoadMeter},
 };
+use output::Output;
 use timing::SongTimer;
 #[cfg(feature = "measurement")]
 use timing::SplitTimer;
-#[cfg(feature = "measurement")]
-use vave_kernels::Cores;
 
 /// The number of frames that [`App::render`] fills.
 pub const BLOCK_FRAMES: usize = 256;
@@ -33,6 +35,12 @@ pub const REGION_HEIGHT: u16 = Canvas::HEIGHT.unsigned_abs();
 
 /// A block of audio, with samples of 24 bits for the left and the right channel.
 pub type Block = [[i32; 2]; BLOCK_FRAMES];
+
+/// The recordings of the sampler, which stay in the flash. The firmware puts this static into
+/// a segment of its own by its name.
+#[cfg(not(feature = "measurement"))]
+static BREAKS: [u8; include_bytes!("../../../assets/breaks/breaks.bin").len()] =
+    *include_bytes!("../../../assets/breaks/breaks.bin");
 
 /// The number of the key that starts the scene.
 const DEMO_SCENE_KEY: u8 = 15;
@@ -45,6 +53,8 @@ pub struct Storage {
     picture: StaticCell<Picture>,
     interface: StaticCell<Interface>,
     sounds: Memory,
+    #[cfg(feature = "measurement")]
+    breaks: ComputedBreaks,
 }
 
 impl fmt::Debug for Storage {
@@ -62,6 +72,8 @@ impl Storage {
             picture: StaticCell::new(),
             interface: StaticCell::new(),
             sounds: Memory::new(),
+            #[cfg(feature = "measurement")]
+            breaks: ComputedBreaks::new(),
         }
     }
 }
@@ -94,7 +106,7 @@ fn interface(cell: &'static StaticCell<Interface>) -> &'static mut Interface {
 /// # Examples
 ///
 /// ```
-/// use vave_app::{App, BLOCK_FRAMES, Input, PacketKind, Storage, Time};
+/// use vave_app::{App, BLOCK_FRAMES, Input, OneCore, PacketKind, Storage, Time};
 ///
 /// static STORAGE: Storage = Storage::new();
 /// let mut app = App::new(&STORAGE, || 0);
@@ -103,7 +115,7 @@ fn interface(cell: &'static StaticCell<Interface>) -> &'static mut Interface {
 ///     app.take(input, Time::from_millis(1));
 /// }
 /// let mut block = [[1; 2]; BLOCK_FRAMES];
-/// app.render(&mut block);
+/// app.render(&mut block, &mut OneCore);
 /// assert_ne!(block, [[1; 2]; BLOCK_FRAMES]);
 /// ```
 #[derive(Debug)]
@@ -111,7 +123,9 @@ pub struct App {
     session: &'static mut Session,
     picture: &'static mut Picture,
     interface: &'static mut Interface,
-    sound: Sound,
+    /// Nothing once a measurement has taken the engine.
+    sound: Option<Sound>,
+    output: Output,
     schedule: Schedule,
     /// Whether the last step prepared a waveform.
     has_prepared: bool,
@@ -143,8 +157,11 @@ pub enum BothCores {
 }
 
 impl App {
-    /// Creates the instrument with its demo song. It computes the breaks of the sampler,
-    /// which takes longer than a block of audio, so the caller creates it first.
+    /// Creates the instrument with its demo song, whose sampler plays the recordings of the
+    /// firmware. With the feature `measurement`, which leaves no room for them, it computes
+    /// breaks as [`with_computed_breaks`](Self::with_computed_breaks) does.
+    ///
+    /// This takes longer than a block of audio, so the caller creates the instrument first.
     ///
     /// `cycles` returns the ticks of the 24 MHz crystal, which wrap around. The instrument
     /// times its own parts with it.
@@ -154,8 +171,31 @@ impl App {
     /// Panics if another value has already used `storage`.
     #[must_use]
     pub fn new(storage: &'static Storage, cycles: fn() -> u32) -> Self {
+        #[cfg(feature = "measurement")]
+        let breaks = Breaks::Computed(&storage.breaks);
+        #[cfg(not(feature = "measurement"))]
+        let breaks = Breaks::Recorded(&BREAKS);
+        Self::with(storage, breaks, cycles)
+    }
+
+    /// Creates the instrument like [`new`](Self::new), with breaks that are computed into
+    /// `breaks`. A program that uses only this function holds no recordings.
+    ///
+    /// # Panics
+    ///
+    /// Panics if another value has already used `storage` or `breaks`.
+    #[must_use]
+    pub fn with_computed_breaks(
+        storage: &'static Storage,
+        breaks: &'static ComputedBreaks,
+        cycles: fn() -> u32,
+    ) -> Self {
+        Self::with(storage, Breaks::Computed(breaks), cycles)
+    }
+
+    fn with(storage: &'static Storage, breaks: Breaks, cycles: fn() -> u32) -> Self {
         let session = session(&storage.session);
-        let (mut sound, filled) = Sound::with_demo(&storage.sounds, session);
+        let (mut sound, filled) = Sound::with_demo(&storage.sounds, breaks, session);
         let mut load = LoadMeter::default();
         if filled.is_err() || sound.take_refusal() {
             load.add_fault(Fault::Demo);
@@ -165,7 +205,8 @@ impl App {
             session,
             picture: picture(&storage.picture),
             interface: interface(&storage.interface),
-            sound,
+            sound: Some(sound),
+            output: Output::new(),
             schedule: Schedule::new(),
             has_prepared: false,
             load,
@@ -210,10 +251,10 @@ impl App {
     /// Once it returns [`BothCores::Ended`], the caller holds the second processor, and
     /// further calls time the first one alone.
     #[cfg(feature = "measurement")]
-    pub fn step_split(&mut self, cores: &mut impl Cores) -> BothCores {
-        self.split
-            .as_mut()
-            .map_or(BothCores::Off, |split| split.step(self.session, cores))
+    pub fn step_split(&mut self, cores: &mut impl for<'a, 'b> Cores<Job<'a, 'b>>) -> BothCores {
+        self.split.as_mut().map_or(BothCores::Off, |split| {
+            split.step(self.session, &mut Inner(cores))
+        })
     }
 
     /// Returns whether the whole demo song fits and has all of its sounds and breaks. What
@@ -251,7 +292,7 @@ impl App {
     ///
     /// With the feature `measurement`, the second call replaces the instrument for good with a
     /// measurement: it plays silence, takes no input, and times the songs of `vave-kernels`
-    /// with the real engine, and small pieces of work. It draws only what gives some of these
+    /// with the sound engine, and small pieces of work. It draws only what gives some of these
     /// a transfer to the display beside them. Only one instrument of a program can measure.
     /// Another one plays on, and so does every one without the feature.
     pub fn play_demo(&mut self, now: Time) {
@@ -273,19 +314,47 @@ impl App {
         }
     }
 
-    /// Replaces `block` with the next one, and moves the song on.
+    /// Replaces `block` with the next one, which both processors render, and moves the song on.
+    ///
+    /// Once the second processor is lost, its tracks stay silent, the overview marks them, and
+    /// each later [`LoadReport`] tells it.
     ///
     /// It is safe to call in the audio path.
-    pub fn render(&mut self, block: &mut Block) {
-        if self.is_measuring() {
+    pub fn render(&mut self, block: &mut Block, cores: &mut impl for<'a, 'b> Cores<Job<'a, 'b>>) {
+        let Some(sound) = &mut self.sound else {
             *block = [[0; 2]; BLOCK_FRAMES];
-        } else {
-            self.sound.render(self.session, block);
-            if self.sound.take_refusal() {
-                self.has_refused = true;
-                self.load.add_fault(Fault::Setting);
+            return;
+        };
+        sound.render_on(&mut Inner(cores), self.session, block);
+        if sound.take_refusal() {
+            self.has_refused = true;
+            self.load.add_fault(Fault::Setting);
+        }
+        if sound.is_alone() && !self.load.has_fault(Fault::Processor) {
+            self.load.add_fault(Fault::Processor);
+            for track in Sound::tracks_of_second_processor() {
+                self.interface.set_lost(track);
             }
         }
+        self.output.apply(block);
+    }
+
+    /// Chooses what [`App::render`] writes: the left and the right channel, or half their sum
+    /// in both, which is the choice at the start. The built-in speaker plays only the left
+    /// channel, so without headphones it needs the sum. A block fades from one to the other.
+    pub const fn set_stereo(&mut self, is_stereo: bool) {
+        self.output.set_stereo(is_stereo);
+    }
+
+    /// Takes the raw state of the switch in the headphone jack, once a millisecond, and
+    /// chooses the output by it as [`App::set_stereo`] does.
+    ///
+    /// The switch bounces, so the output is stereo only after a plug has been in for 250 ms
+    /// without a break. It is mono as soon as the switch tells that no plug is in.
+    pub fn set_headphones(&mut self, is_inserted: bool, now: Time) {
+        self.output.set_headphones(is_inserted, now);
+        self.load
+            .note_headphones(is_inserted, self.output.is_stereo());
     }
 
     /// Notes how long a block took to render, in ticks of the 24 MHz crystal.
@@ -298,7 +367,9 @@ impl App {
     /// It is safe to call in the audio path.
     pub fn give_way(&mut self) {
         self.load.add_late_block();
-        self.sound.drop_voice();
+        if let Some(sound) = &mut self.sound {
+            sound.drop_voice();
+        }
     }
 
     /// Obeys an input.
@@ -309,7 +380,11 @@ impl App {
         let start = self.clock.now();
         match input {
             Input::Event(event) => self.interface.handle(event, self.session, now),
-            Input::Volume(volume) => self.sound.set_volume(volume),
+            Input::Volume(volume) => {
+                if let Some(sound) = &mut self.sound {
+                    sound.set_volume(volume);
+                }
+            }
         }
         self.load.add_input(self.clock.since(start));
     }
@@ -342,9 +417,9 @@ impl App {
     /// is due, and passes each region that changed to `show`. Returns whether it has done
     /// any work.
     ///
-    /// While a picture is due, both take turns, so that waveforms that change all the time
-    /// cannot keep the display from changing. In the pause after a picture, decoration that
-    /// moves by itself goes on.
+    /// While there is something to draw, both take turns, so that waveforms that change all the
+    /// time cannot keep the display from changing. Decoration that moves by itself is drawn before
+    /// each picture.
     ///
     /// While the instrument measures, it only draws when a case needs a transfer, and runs
     /// this case after the first region of the picture.
@@ -373,7 +448,7 @@ impl App {
         }
         let turn = self.schedule.turn(now);
         let start = self.clock.now();
-        let may_prepare = !(turn == Turn::Picture && self.has_prepared);
+        let may_prepare = turn == Turn::Nothing || !self.has_prepared;
         self.has_prepared = may_prepare && self.interface.prepare(self.session);
         if !self.has_prepared {
             if turn == Turn::Nothing {
@@ -392,6 +467,10 @@ impl App {
     }
 
     fn draw_step(&mut self, now: Time, show: impl FnMut(Region<'_>)) {
+        if self.schedule.is_late(now) {
+            self.interface
+                .move_water(self.session, self.schedule.round());
+        }
         let shown = self.interface.shown(self.session, now);
         let draw = |canvas: &mut Canvas<'_>| {
             self.interface.draw(canvas, self.session, now);
@@ -399,6 +478,8 @@ impl App {
         let picture = &mut *self.picture;
         if self.schedule.step(now, picture, shown, draw, show) {
             self.load.add_picture();
+            self.interface
+                .move_water(self.session, self.schedule.round());
         }
     }
 

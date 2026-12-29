@@ -12,8 +12,9 @@ use vave_dsp::{
 
 use super::settings::PartValues;
 use crate::{
-    Recording, RecordingError, SampleFormat, TickBuffer, overload::costs::VoiceKind,
-    tables::kit::NOISE,
+    Recording, RecordingError, SampleFormat, TickBuffer,
+    overload::costs::VoiceKind,
+    tables::{kit::NOISE, models::Model},
 };
 
 const TICK: usize = TICK_FRAMES as usize;
@@ -45,6 +46,11 @@ enum Sample {
     /// A decoder, and the sample rate of its recording from which its speed comes.
     ThreeBit(three_bit::Decoder, f32),
     FourBit(decoder::Decoder, f32),
+}
+
+/// Returns whether an entry of `Sample` adds noise to the tone.
+fn has_noise(entry: u8) -> bool {
+    entry == NOISE || Model::of(entry).is_some()
 }
 
 /// Finds the recording of an entry of `Sample`.
@@ -95,7 +101,7 @@ fn rate(seconds: f32) -> f32 {
 }
 
 impl Parts {
-    /// Starts a hit with an entry of `Sample` that is no drum model. `seed` belongs to the
+    /// Starts a hit with an entry of `Sample` that is no model of a machine. `seed` belongs to the
     /// noise.
     pub(super) fn new(
         entry: u8,
@@ -103,7 +109,7 @@ impl Parts {
         values: &PartValues,
         recordings: &[Recording<'_>],
     ) -> Self {
-        let sample = if entry == NOISE {
+        let sample = if has_noise(entry) {
             Sample::Noise(Noise::new(seed, brightness(values.sample_pitch)))
         } else if let Some(recording) = recording(recordings, entry) {
             let sample_rate = recording.sample_rate();

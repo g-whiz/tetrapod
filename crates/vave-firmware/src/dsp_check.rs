@@ -11,6 +11,10 @@ mod panel_lines {
     pub(crate) const fn blank() {}
 }
 
+#[cfg(target_os = "none")]
+#[path = "no_recovery.rs"]
+mod recovery;
+
 use fm1::{Board, entry};
 use static_cell::ConstStaticCell;
 use vave_kernels::{Kernel, Memory, RESULTS_END, RESULTS_START};

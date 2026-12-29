@@ -167,6 +167,7 @@ impl Envelope {
     /// by the new one keeps its loudness. [`start`](Self::start) then begins the new
     /// note, and without it the old stage goes on. An attack ends at once if the level
     /// reaches 1. The function is safe to call in the audio path.
+    #[inline(never)]
     pub fn scale(&mut self, ratio: f32) {
         let scaled = self.level() * ratio;
         let level = if scaled.is_finite() { scaled } else { 1.0 };

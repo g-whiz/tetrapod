@@ -29,8 +29,8 @@ impl Threads {
     };
 }
 
-impl Cores for Threads {
-    fn join(&mut self, here: impl FnOnce(), there: &mut Job<'_>) -> bool {
+impl Cores<Job<'_, '_>> for Threads {
+    fn join(&mut self, here: impl FnOnce(), there: &mut Job<'_, '_>) -> bool {
         self.joins += 1;
         if self.lost_at.is_some_and(|lost| self.joins >= lost) {
             here();
@@ -61,7 +61,7 @@ fn values(app: &mut App) -> (u32, Vec<u32>) {
     (rounds, values)
 }
 
-fn run(app: &mut App, cores: &mut impl Cores) -> BothCores {
+fn run(app: &mut App, cores: &mut impl for<'a, 'b> Cores<Job<'a, 'b>>) -> BothCores {
     assert!(app.begin_split());
     loop {
         match app.step_split(cores) {

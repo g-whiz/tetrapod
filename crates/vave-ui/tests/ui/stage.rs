@@ -62,7 +62,7 @@ fn noise(samples: u32) -> Recording<'static> {
 /// A device with a song, whose display is a buffer.
 pub(crate) struct Stage {
     pub(crate) interface: Interface,
-    pub(crate) session: Session,
+    pub(crate) session: Box<Session>,
     pub(crate) now: u32,
     picture: Picture,
     pub(crate) display: Vec<[u8; 2]>,
@@ -89,7 +89,7 @@ impl Stage {
     pub(crate) fn without_breaks() -> Self {
         Self {
             interface: Interface::new(),
-            session: Session::new(),
+            session: Box::new(Session::new()),
             now: 5_000,
             picture: Picture::new(),
             display: vec![[0; 2]; 240 * 240],
@@ -171,6 +171,7 @@ impl Stage {
         self.now += millis;
         let now = self.time();
         self.interface.advance(&mut self.session, now);
+        self.interface.move_water(&self.session, now);
     }
 
     /// Presses a control for 50 ms.

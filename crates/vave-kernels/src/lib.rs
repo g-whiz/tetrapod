@@ -61,7 +61,7 @@ pub use digest::Digest;
 pub use engine::song::{PlayedSong, SongPlayer, SongSequencer, SongState, SplitTimes};
 pub use memory::{EngineMemory, Memory};
 pub use probe::{Beside, Misses, Probes};
-pub use two_cores::{Cores, Job};
+pub use two_cores::Job;
 pub use vave_engine::{Track, mixer::Mixer};
 pub use vave_seq::BlockOutput;
 
@@ -92,8 +92,9 @@ pub mod drawing_log {
     pub const START: &str = "start";
     /// The step ends.
     pub const DRAWN: &str = "drawn";
-    /// The step has changed one more tile. The line follows [`DRAWN`].
-    pub const TILE: &str = "tile";
+    /// The step has changed one more tile. The line follows [`DRAWN`]. It fits into one word,
+    /// because the emulator keeps at most 1 MiB of the log, and most lines are this one.
+    pub const TILE: &str = "box";
     /// Everything is drawn.
     pub const END: &str = "end";
 }
@@ -177,23 +178,23 @@ const GENERAL: &[Kernel] = &[
     Kernel::new("exp2", filters::exp2_sweep, (1005, 0x5229_f4da_0149_3070)),
     Kernel::new("tan", filters::tan_sweep, (1005, 0x18f0_1c44_7574_0434)),
     Kernel::new("log2", filters::log2_sweep, (1005, 0x838c_3938_1dfa_9786)),
-    Kernel::from_state("modulation", modulation::run, (435, 0x540c_5222_d844_f3c6)),
+    Kernel::from_state("modulation", modulation::run, (433, 0x76b5_9fbd_b19c_8ac4)),
     Kernel::from_state("sequencer", sequencer::run, (2509, 0x4a46_e0ec_a7bc_4eb9)),
-    Kernel::from_state("project", project::run, (107, 0xdb8f_1dfa_cdf7_3e08)),
+    Kernel::from_state("project", project::run, (107, 0x7c72_7cb1_0997_ad5c)),
     Kernel::from_state(
         "store-usual",
         project::run_usual,
-        (56, 0x7401_7e01_d4a4_b36a),
+        (57, 0x841d_4805_5722_d999),
     ),
     Kernel::from_state(
         "store-largest",
         project::run_largest,
-        (123, 0x2629_259c_e123_73e6),
+        (123, 0x3c24_a62d_2cc4_58c9),
     ),
     Kernel::from_state(
         "store-faults",
         project::run_faults,
-        (774, 0x1adc_e53b_ae32_ae67),
+        (779, 0x4401_5686_2780_7b45),
     ),
     Kernel::new(
         "saturating",

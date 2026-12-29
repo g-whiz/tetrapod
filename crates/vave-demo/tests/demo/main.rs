@@ -5,19 +5,33 @@
     reason = "a failed step should stop the test at its line"
 )]
 
-use vave_demo::{Frame, Memory, Sound};
+#[cfg(test)]
+mod effects;
+#[cfg(test)]
+mod hits;
+
+use vave_demo::{Breaks, ComputedBreaks, Frame, Job, Memory, Sound};
 use vave_dsp::{decoder::Speed, three_bit::Decoder};
-use vave_engine::Recording;
+use vave_engine::{Cores, OneCore, Recording};
+use vave_mod::{
+    Connection, Modulator, ModulatorCurve, ModulatorKind, ModulatorPosition, Patch, Place,
+    SlotIndex, Source,
+};
 use vave_seq::{
     ClipId, ClipIndex, ClipStep, Command, Edit, Launch, Note, NoteLength, NoteNumber, Pitch,
     TrackIndex,
 };
 use vave_ui::{
-    Button, Control, Event, Interface, Key, Knob, ProjectMemory, Send, Session, Time,
+    Assignment, Button, Control, Event, Interface, Key, Knob, ProjectMemory, Session, Time,
     fill_with_demo,
 };
 
 const SECOND: usize = 344 * 128;
+
+fn sound() -> Sound {
+    let breaks = Box::leak(Box::new(ComputedBreaks::new()));
+    Sound::new(Box::leak(Box::new(Memory::new())), Breaks::Computed(breaks))
+}
 
 fn play(volume: f32, tracks: impl IntoIterator<Item = u8>) -> Vec<Frame> {
     play_with_fewer_voices(0, volume, tracks)
@@ -28,7 +42,7 @@ fn play_with_fewer_voices(
     volume: f32,
     tracks: impl IntoIterator<Item = u8>,
 ) -> Vec<Frame> {
-    let mut sound = Sound::new(Box::leak(Box::new(Memory::new())));
+    let mut sound = sound();
     for _ in 0..dropped {
         sound.drop_voice();
     }
@@ -83,7 +97,7 @@ fn only_the_pads_lose_voices_and_they_keep_one() {
 
 #[test]
 fn a_note_without_a_hit_in_the_kit_is_silent() {
-    let mut sound = Sound::new(Box::leak(Box::new(Memory::new())));
+    let mut sound = sound();
     let mut session = Box::new(Session::new());
     let clip = ClipId::new(TrackIndex::new(0).unwrap(), ClipIndex::new(0).unwrap());
     for (step, number) in [(0, 8), (1, 16), (2, 127)] {
@@ -107,7 +121,7 @@ fn a_volume_of_zero_is_silent() {
 
 #[test]
 fn a_rest_that_is_smaller_than_a_block_stays_as_it_was() {
-    let mut sound = Sound::new(Box::leak(Box::new(Memory::new())));
+    let mut sound = sound();
     let mut frames = [[7; 2]; 130];
     sound.render(&mut Session::new(), &mut frames);
     assert_eq!(frames[127..], [[0; 2], [7; 2], [7; 2]]);
@@ -115,7 +129,7 @@ fn a_rest_that_is_smaller_than_a_block_stays_as_it_was() {
 
 #[test]
 fn the_computed_breaks_are_two_bars_that_differ_and_start_with_a_hit() {
-    let sound = Sound::new(Box::leak(Box::new(Memory::new())));
+    let sound = sound();
     let peaks = |recording: &Recording<'_>, samples: usize| {
         let mut output = vec![0.0; samples];
         let mut decoder = Decoder::new(Speed::new(1.0).unwrap());
@@ -144,7 +158,7 @@ fn loudest(samples: &[f32]) -> f32 {
 #[test]
 fn a_changed_chop_sounds_at_its_next_note() {
     let play = |start: u32| {
-        let mut sound = Sound::new(Box::leak(Box::new(Memory::new())));
+        let mut sound = sound();
         let mut session = Box::new(Session::new());
         session.set_breaks(sound.breaks());
         let mut interface = Interface::new();
@@ -173,67 +187,6 @@ fn a_changed_chop_sounds_at_its_next_note() {
     let ((before, unchanged), (same, changed)) = (play(0), play(3));
     assert!(before == same && before.iter().any(|frame| *frame != [0; 2]));
     assert!(unchanged != changed, "the sampler keeps the old chop");
-}
-
-/// Turns both sends of the last track down in the mixer.
-fn turn_sends_down(session: &mut Session) {
-    let mut interface = Interface::new();
-    let time = Time::from_millis(0);
-    let mixer = Control::Key(Key::black(1).unwrap());
-    let next_row = Event::Turn(Knob::Select, 1);
-    let down = Event::Turn(Knob::Four, i8::MIN);
-    let events = [
-        Event::Press(mixer),
-        Event::Release(mixer),
-        next_row,
-        next_row,
-        down,
-        next_row,
-        down,
-    ];
-    for event in events {
-        interface.handle(event, session, time);
-    }
-}
-
-/// The song sends its pads to both effects. Without the memory it has to sound as if it sent
-/// nothing.
-#[test]
-fn the_song_plays_on_without_the_memory_of_its_effects() {
-    let track = TrackIndex::new(3).unwrap();
-    let play = |has_sends: bool, has_memory: bool| {
-        let mut sound = Sound::new(Box::leak(Box::new(Memory::new())));
-        let mut session = Box::new(Session::new());
-        session.set_breaks(sound.breaks());
-        fill_with_demo(&mut session).unwrap();
-        if !has_sends {
-            turn_sends_down(&mut session);
-            let strip = session.mixer().strip(track);
-            assert_eq!(
-                [Send::Delay, Send::Reverb].map(|send| strip.send(send)),
-                [0; 2]
-            );
-        }
-        if !has_memory {
-            assert!(sound.take_lines().is_some());
-        }
-        let launch = Launch::Start(ClipIndex::new(0).unwrap());
-        session.command(Command::Launch(track, launch));
-        session.command(Command::Start);
-        let mut frames = vec![[0; 2]; SECOND];
-        sound.render(&mut session, &mut frames);
-        frames
-    };
-    let dry = play(false, true);
-    assert!(peak(&dry) > 1 << 16);
-    assert!(
-        play(true, true) != dry,
-        "the song sends nothing to the effects"
-    );
-    assert!(
-        play(true, false) == dry,
-        "the sends are heard without their effects"
-    );
 }
 
 #[test]
@@ -322,7 +275,7 @@ fn play_keys(
     gap: usize,
     change: impl FnOnce(&mut dyn FnMut(Event)),
 ) -> Vec<Frame> {
-    let mut sound = Sound::new(Box::leak(Box::new(Memory::new())));
+    let mut sound = sound();
     let mut session = Box::new(Session::new());
     let mut interface = Interface::new();
     let time = Time::from_millis(0);
@@ -390,37 +343,21 @@ fn every_value_on_the_pages_of_a_synthesizer_is_heard() {
     }
 }
 
-/// Every value on the pages of a hit, by its knob, that the simple drums of the demo have no
-/// part for.
-const MISSING: [(u8, u8, Knob); 18] = [
-    (0, 1, Knob::Three),
-    (0, 2, Knob::Three),
-    (0, 3, Knob::Three),
-    (1, 1, Knob::Three),
-    (1, 2, Knob::Three),
-    (1, 2, Knob::Four),
-    (2, 1, Knob::One),
-    (2, 1, Knob::Two),
-    (2, 1, Knob::Four),
-    (2, 2, Knob::Three),
-    (3, 1, Knob::One),
-    (3, 1, Knob::Four),
-    (5, 1, Knob::One),
-    (5, 1, Knob::Four),
-    (5, 2, Knob::Two),
-    (5, 2, Knob::Four),
-    (7, 1, Knob::One),
-    (7, 1, Knob::Four),
-];
-
+/// The ratio of the two tones of a snare is heard only with both of them, so its case turns the
+/// balance first.
 #[test]
-fn the_values_of_a_hit_are_heard_as_far_as_the_demo_has_them() {
+fn every_value_on_the_pages_of_a_hit_is_heard() {
     let play = |hit: u8, page: u8, knob: Knob, detents: i8| {
         play_keys(0, &[hit], SECOND / 16, |send| {
             send(Event::Turn(Knob::Select, hit.cast_signed()));
             tap(send, Button::Edit);
-            for _ in 1..page {
-                tap(send, Button::OctaveUp);
+            for shown in 1..=page {
+                if (hit, shown) == (1, 2) && knob == Knob::Three {
+                    send(Event::Turn(Knob::Four, 40));
+                }
+                if shown < page {
+                    tap(send, Button::OctaveUp);
+                }
             }
             send(Event::Turn(knob, detents));
         })
@@ -430,6 +367,7 @@ fn the_values_of_a_hit_are_heard_as_far_as_the_demo_has_them() {
         3 => 2,
         _ => 3,
     };
+    let mut wrong = Vec::new();
     for hit in [0, 1, 2, 3, 5, 7] {
         for (page, knob) in (1..=count(hit)).flat_map(|page| KNOBS.map(|knob| (page, knob))) {
             let is_free = match (hit, page, knob) {
@@ -437,32 +375,32 @@ fn the_values_of_a_hit_are_heard_as_far_as_the_demo_has_them() {
                 (_, page, Knob::One | Knob::Three) => page == count(hit),
                 _ => false,
             };
-            let is_same = play(hit, page, knob, -9) == play(hit, page, knob, 0);
-            let is_missing = MISSING.contains(&(hit, page, knob));
-            assert_eq!(
-                is_same,
-                is_free || is_missing,
-                "hit {hit}, page {page}, {knob:?}"
-            );
+            let unchanged = play(hit, page, knob, 0);
+            let is_same = [-9, 9].map(|detents| play(hit, page, knob, detents) == unchanged);
+            if (is_same == [true; 2]) != is_free {
+                wrong.push((hit, page, knob));
+            }
         }
     }
+    assert_eq!(wrong, []);
 }
 
 #[test]
 fn a_choke_group_ends_its_other_hits() {
     let play = |detents: i8| {
-        play_keys(0, &[4, 0], 0, |send| {
+        play_keys(0, &[5, 4], 0, |send| {
+            send(Event::Turn(Knob::Select, 5));
             send(Event::Turn(Knob::Three, detents));
         })
     };
     let [apart, together] = [0, 1].map(play);
     assert_eq!(apart[..SECOND / 16], together[..SECOND / 16]);
-    assert_ne!(apart, together, "the kick ends the open hi-hat");
+    assert_ne!(apart, together, "the open hi-hat ends the cymbal");
 }
 
 #[test]
 fn the_preview_of_a_chop_falls_silent_without_a_key() {
-    let mut sound = Sound::new(Box::leak(Box::new(Memory::new())));
+    let mut sound = sound();
     let mut session = Box::new(Session::new());
     session.set_breaks(sound.breaks());
     let mut interface = Interface::new();
@@ -498,4 +436,540 @@ fn the_preview_of_a_chop_falls_silent_without_a_key() {
     sound.render(&mut session, &mut frames);
     assert!(peak(&frames[..SECOND / 2]) > 1 << 16);
     assert_eq!(peak(&frames[5 * SECOND..]), 0);
+}
+
+/// Runs the second job ahead of the first one, or loses it from a call on.
+struct Swapped {
+    calls_before_loss: usize,
+    calls: usize,
+}
+
+impl Swapped {
+    fn new(calls_before_loss: usize) -> Self {
+        Self {
+            calls_before_loss,
+            calls: 0,
+        }
+    }
+}
+
+impl Cores<Job<'_>> for Swapped {
+    fn join(&mut self, here: impl FnOnce(), there: &mut Job<'_>) -> bool {
+        let is_lost = self.calls >= self.calls_before_loss;
+        self.calls += 1;
+        if !is_lost {
+            there.run();
+        }
+        here();
+        !is_lost
+    }
+}
+
+/// Plays tracks of the demo song, and returns its frames and whether the second processor was
+/// lost.
+fn play_on(
+    cores: &mut impl for<'a> Cores<Job<'a>>,
+    tracks: impl IntoIterator<Item = u8>,
+    seconds: usize,
+) -> (Vec<Frame>, bool) {
+    let mut session = Box::new(Session::new());
+    let memory = Box::leak(Box::new(Memory::new()));
+    let breaks = Breaks::Computed(Box::leak(Box::new(ComputedBreaks::new())));
+    let (mut sound, filled) = Sound::with_demo(memory, breaks, &mut session);
+    filled.unwrap();
+    for track in tracks {
+        let launch = Launch::Start(ClipIndex::new(0).unwrap());
+        session.command(Command::Launch(TrackIndex::new(track).unwrap(), launch));
+    }
+    session.command(Command::Start);
+    let mut frames = vec![[0; 2]; seconds * SECOND];
+    sound.render_on(cores, &mut session, &mut frames);
+    assert!(!sound.take_refusal());
+    let is_alone = sound.is_alone();
+    for track in TrackIndex::all() {
+        let runs = !is_alone || track.number() < 2;
+        for slot in SlotIndex::all() {
+            let position = session.modulator_position(track, slot);
+            assert_eq!(position.is_some(), runs, "{track:?} {slot:?}");
+        }
+    }
+    (frames, is_alone)
+}
+
+#[test]
+fn the_order_of_the_two_jobs_does_not_change_a_bit() {
+    let (one, _) = play_on(&mut OneCore, 0..4, 2);
+    let (two, is_alone) = play_on(&mut Swapped::new(usize::MAX), 0..4, 2);
+    assert!(!is_alone);
+    assert!(one == two, "the output depends on the order");
+}
+
+#[test]
+fn a_lost_processor_leaves_the_drums_and_the_sampler() {
+    let calls_before_loss = 344;
+    let (whole, _) = play_on(&mut OneCore, 0..4, 2);
+    let mut cores = Swapped::new(calls_before_loss);
+    let (frames, is_alone) = play_on(&mut cores, 0..4, 2);
+    assert!(is_alone);
+    assert_eq!(cores.calls, calls_before_loss + 1, "nobody asks it again");
+    let before = calls_before_loss * 128;
+    assert_eq!(whole[..before], frames[..before]);
+    let rest = &frames[before..];
+    assert!(peak(rest) > 1 << 16, "the first processor plays on");
+    assert!(whole[before..] != *rest, "the synthesizers are silent");
+}
+
+/// Opens the first screen of a track, with the controls of the device.
+fn open_track(interface: &mut Interface, session: &mut Session, track: i8) {
+    let edit = Control::Button(Button::Edit);
+    for event in [
+        Event::Turn(Knob::Select, track),
+        Event::Press(edit),
+        Event::Release(edit),
+    ] {
+        interface.handle(event, session, Time::from_millis(0));
+    }
+}
+
+/// Returns how bright each sixteenth of a second of a held bass note is, after LFO was held and
+/// the knob of the cutoff turned by some detents.
+fn brightness_of_bass(detents: &[i8]) -> (Vec<f32>, Vec<Frame>) {
+    let mut sound = sound();
+    let mut session = Box::new(Session::new());
+    let mut interface = Interface::new();
+    open_track(&mut interface, &mut session, 2);
+    let lfo = Control::Button(Button::Lfo);
+    let mut send = |event| interface.handle(event, &mut session, Time::from_millis(0));
+    send(Event::Press(lfo));
+    for detents in detents {
+        send(Event::Turn(Knob::Three, *detents));
+    }
+    send(Event::Release(lfo));
+    let mut start = vec![[0; 2]; 1_024];
+    sound.render(&mut session, &mut start);
+    let key = Control::Key(Key::white(0).unwrap());
+    interface.handle(Event::Press(key), &mut session, Time::from_millis(0));
+    let mut frames = vec![[0; 2]; 2 * SECOND];
+    sound.render(&mut session, &mut frames);
+    assert!(!sound.take_refusal());
+    let brightness = frames.chunks(SECOND / 16).map(|frames| {
+        let square = |number: f32| number * number;
+        #[expect(clippy::cast_precision_loss, reason = "the samples have 24 bits")]
+        let samples = frames.iter().map(|[left, _]| *left as f32);
+        let whole: f32 = samples.clone().map(square).sum();
+        let steps = samples.clone().skip(1).zip(samples);
+        steps.map(|(new, old)| square(new - old)).sum::<f32>() / whole
+    });
+    (brightness.collect(), frames)
+}
+
+/// The LFO starts with the note, so it is highest after a quarter of each second.
+#[test]
+fn an_lfo_on_the_cutoff_makes_the_bass_brighter_and_darker_once_a_second() {
+    let (still, unmoved) = brightness_of_bass(&[]);
+    let (moved, _) = brightness_of_bass(&[25]);
+    let [bright, dark, bright_again, dark_again] = [4, 12, 20, 28].map(|part| moved[part]);
+    assert!(bright > 3.0 * dark, "{bright} is not far above {dark}");
+    assert!(bright_again > 3.0 * dark_again);
+    let ratio = still[4] / still[12];
+    assert!((0.8..1.25).contains(&ratio), "the bass changes by {ratio}");
+    let (_, taken_back) = brightness_of_bass(&[25, -25]);
+    assert!(unmoved == taken_back, "an amount of 0 leaves a movement");
+}
+
+#[test]
+fn the_screens_draw_the_random_values_that_each_track_plays() {
+    let mut sound = sound();
+    let mut session = Box::new(Session::new());
+    let mut interface = Interface::new();
+    let [lfo, edit] = [Button::Lfo, Button::Edit].map(Control::Button);
+    let slot = SlotIndex::new(0).unwrap();
+    let mut all = Vec::new();
+    for track in 0..4 {
+        let mut send = |event| interface.handle(event, &mut session, Time::from_millis(0));
+        send(Event::Turn(Knob::Select, i8::from(track > 0)));
+        for event in [
+            Event::Press(lfo),
+            Event::Press(edit),
+            Event::Release(edit),
+            Event::Release(lfo),
+            Event::Turn(Knob::Algorithm, 3),
+        ] {
+            send(event);
+        }
+        tap(&mut send, Button::Home);
+        tap(&mut send, Button::Home);
+    }
+    sound.render(&mut session, &mut vec![[0; 2]; 1_024]);
+    for (track, patch) in TrackIndex::all().zip(sound.patches()) {
+        let settings = session.modulation().track(track).get(slot);
+        let kind = ModulatorKind::Random;
+        assert_eq!(settings.kind(), kind);
+        let values = settings.values();
+        let mut played = ModulatorCurve::new(kind, values, settings.steps(), slot, patch.seed());
+        let mut drawn = session.modulator_curve(track, slot);
+        let outputs = |curve: &mut ModulatorCurve| {
+            [0, 1, 2, 3].map(|cycle| curve.output(ModulatorPosition::new(kind, 1, cycle, 0.5)))
+        };
+        let drawn = outputs(&mut drawn);
+        assert_eq!(drawn, outputs(&mut played), "{track:?}");
+        assert!(!all.contains(&drawn), "two tracks play the same");
+        all.push(drawn);
+    }
+}
+
+/// Returns the connection in a patch that an assignment stands for.
+fn connection_of(patch: &Patch, assignment: Option<Assignment>) -> Option<Connection> {
+    let assignment = assignment?;
+    let (place, number) = assignment.target();
+    let target = patch.parameter(place, number).unwrap();
+    let source = Source::Slot(assignment.slot());
+    Some(Connection::new(source, target, assignment.amount()))
+}
+
+#[test]
+fn the_patch_follows_the_kind_the_values_and_the_steps_of_a_modulator() {
+    let mut sound = sound();
+    let mut session = Box::new(Session::new());
+    let mut interface = Interface::new();
+    let [lfo, edit] = [Button::Lfo, Button::Edit].map(Control::Button);
+    let drums = TrackIndex::new(0).unwrap();
+    let mut follow = |session: &mut Session, events: &[Event]| {
+        for event in events {
+            interface.handle(*event, session, Time::from_millis(0));
+        }
+        sound.render(session, &mut vec![[0; 2]; 1_024]);
+        assert!(!sound.take_refusal(), "{events:?}");
+        let patch = &sound.patches()[0];
+        let modulators = session.modulation().track(drums);
+        for slot in SlotIndex::all() {
+            let settings = modulators.get(slot);
+            let modulator = Modulator::new(settings.kind(), settings.scope());
+            assert_eq!(patch.slot(slot), Some(modulator), "{events:?}");
+            for parameter in settings.kind().descriptor().parameters() {
+                let number = parameter.number();
+                let index = patch.parameter(Place::Slot(slot), number).unwrap();
+                let wanted = settings.values()[usize::from(number)];
+                assert_eq!(patch.base(index), wanted, "{events:?}");
+            }
+            if settings.kind() == ModulatorKind::Steps {
+                assert_eq!(patch.steps(slot), settings.steps());
+            }
+        }
+        for (place, wanted) in vave_mod::ConnectionIndex::all().zip(modulators.assignments()) {
+            assert_eq!(patch.connection(place), connection_of(patch, *wanted));
+        }
+    };
+    let press = |control| [Event::Press(control), Event::Release(control)];
+    let assign =
+        |detents| [Knob::Two, Knob::Three, Knob::Four].map(|knob| Event::Turn(knob, detents));
+    follow(&mut session, &press(edit));
+    for hit in 0..8 {
+        follow(&mut session, &press(Control::Key(Key::white(hit).unwrap())));
+        follow(&mut session, &[Event::Press(lfo)]);
+        follow(&mut session, &assign(4));
+        follow(&mut session, &[Event::Turn(Knob::Algorithm, 1)]);
+        follow(&mut session, &assign(-6));
+        let back = Event::Turn(Knob::Algorithm, -1);
+        follow(&mut session, &[back, Event::Release(lfo)]);
+    }
+    let count = |session: &Session, slot| {
+        let assignments = session.modulation().track(drums).assignments();
+        let slot = SlotIndex::new(slot).unwrap();
+        let assignments = assignments.iter().flatten();
+        assignments.filter(|other| other.slot() == slot).count()
+    };
+    assert_eq!([count(&session, 0), count(&session, 1)], [16, 16]);
+    follow(&mut session, &[Event::Press(lfo)]);
+    follow(&mut session, &press(edit));
+    let kind = |detents| Event::Turn(Knob::Algorithm, detents);
+    let select = |detents| Event::Turn(Knob::Select, detents);
+    follow(&mut session, &[Event::Release(lfo), kind(1)]);
+    follow(&mut session, &[kind(-1), select(1), kind(1)]);
+    follow(&mut session, &[kind(-1), select(-1), kind(1)]);
+    follow(&mut session, &press(edit));
+    for detents in [0, 1, 1] {
+        let knobs = [Knob::One, Knob::Two, Knob::Three, Knob::Four];
+        let turns = knobs.map(|knob| Event::Turn(knob, -3));
+        follow(&mut session, &[kind(detents)]);
+        follow(&mut session, &turns);
+    }
+    follow(&mut session, &[kind(-3)]);
+}
+
+#[test]
+fn the_patches_accept_every_connection_that_the_screens_offer() {
+    let mut count = 0;
+    for track in [0, 2] {
+        for hit in 0..8 {
+            let mut sound = sound();
+            let mut session = Box::new(Session::new());
+            let mut interface = Interface::new();
+            open_track(&mut interface, &mut session, track);
+            let [edit, lfo, next] =
+                [Button::Edit, Button::Lfo, Button::OctaveUp].map(Control::Button);
+            let mut send = |event| interface.handle(event, &mut session, Time::from_millis(0));
+            send(Event::Turn(Knob::Select, hit));
+            for control in [edit, next, next, next, next, next, next] {
+                send(Event::Press(control));
+                send(Event::Release(control));
+                send(Event::Press(lfo));
+                for (knob, detents) in [
+                    (Knob::One, 3),
+                    (Knob::Two, -5),
+                    (Knob::Three, 7),
+                    (Knob::Four, -9),
+                ] {
+                    send(Event::Turn(knob, detents));
+                }
+                send(Event::Release(lfo));
+            }
+            let mut frames = vec![[0; 2]; 128 * 8];
+            sound.render(&mut session, &mut frames);
+            assert!(!sound.take_refusal());
+            let index = TrackIndex::new(track.unsigned_abs()).unwrap();
+            let wanted = session.modulation().track(index).assignments();
+            let patch = &sound.patches()[usize::from(track.unsigned_abs())];
+            for (place, wanted) in vave_mod::ConnectionIndex::all().zip(wanted) {
+                assert_eq!(patch.connection(place), connection_of(patch, *wanted));
+                count += usize::from(wanted.is_some());
+            }
+        }
+    }
+    assert!(count > 100, "only {count} connections");
+}
+
+#[test]
+fn a_lost_processor_leaves_only_the_echoes_of_the_synthesizers() {
+    let (frames, is_alone) = play_on(&mut Swapped::new(344), 2..4, 12);
+    assert!(is_alone);
+    assert!(peak(&frames[..SECOND]) > 1 << 14);
+    assert_eq!(peak(&frames[11 * SECOND..]), 0);
+}
+
+/// Plays one track of the demo song for a second and a half after `change`, which starts on the
+/// mixer.
+fn play_mixed(track: u8, change: impl FnOnce(&mut dyn FnMut(Event))) -> Vec<Frame> {
+    let mut sound = sound();
+    let mut session = Box::new(Session::new());
+    session.set_breaks(sound.breaks());
+    fill_with_demo(&mut session).unwrap();
+    let mut interface = Interface::new();
+    let mut send = |event| interface.handle(event, &mut session, Time::from_millis(0));
+    press(&mut send, Key::black(1).unwrap());
+    change(&mut send);
+    let launch = Launch::Start(ClipIndex::new(0).unwrap());
+    session.command(Command::Launch(TrackIndex::new(track).unwrap(), launch));
+    session.command(Command::Start);
+    let mut frames = vec![[0; 2]; SECOND * 3 / 2];
+    sound.render(&mut session, &mut frames);
+    frames
+}
+
+fn press(send: &mut dyn FnMut(Event), key: Key) {
+    send(Event::Press(Control::Key(key)));
+    send(Event::Release(Control::Key(key)));
+}
+
+fn mixer_key(track: u8, number: u8) -> Key {
+    Key::white(4 * track + number).unwrap()
+}
+
+fn first_difference(one: &[Frame], two: &[Frame]) -> Option<usize> {
+    one.iter().zip(two).position(|(one, two)| one != two)
+}
+
+#[test]
+fn a_mute_silences_its_track_and_a_solo_the_others() {
+    for track in 0..4 {
+        let plain = play_mixed(track, |_| {});
+        for changed in 0..4 {
+            let muted = play_mixed(track, |send| press(send, mixer_key(changed, 0)));
+            let solo = play_mixed(track, |send| press(send, mixer_key(changed, 1)));
+            let (silent, heard) = if changed == track {
+                (muted, solo)
+            } else {
+                (solo, muted)
+            };
+            assert_eq!(peak(&silent[SECOND / 2..]), 0, "{track}, {changed}");
+            assert!(heard == plain, "{track}, {changed}");
+        }
+    }
+}
+
+#[test]
+fn throws_and_sends_reach_the_delay_and_the_reverb_of_their_track() {
+    for track in 0..4 {
+        let plain = play_mixed(track, |_| {});
+        let throw = |changed: u8, number: u8| {
+            let key = Control::Key(mixer_key(changed, number));
+            first_difference(&play_mixed(track, |send| send(Event::Press(key))), &plain)
+        };
+        let send = |changed: u8, row: i8| {
+            let frames = play_mixed(track, |send| {
+                send(Event::Turn(Knob::Select, row));
+                send(Event::Turn(KNOBS[usize::from(changed)], 60));
+            });
+            first_difference(&frames, &plain)
+        };
+        for changed in 0..4 {
+            let [delay, reverb] = [throw(changed, 2), throw(changed, 3)];
+            let [sent_to_delay, sent_to_reverb] = [send(changed, 2), send(changed, 3)];
+            if changed == track {
+                assert!(delay.unwrap() > reverb.unwrap(), "echoes come later");
+                assert!(sent_to_delay.unwrap() > sent_to_reverb.unwrap(), "{track}");
+            } else {
+                let differences = [delay, reverb, sent_to_delay, sent_to_reverb];
+                assert_eq!(differences, [None; 4], "{track}, {changed}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_position_moves_its_track_to_the_side_of_the_turn() {
+    let side = |detents: i8| {
+        let frames = play_mixed(0, |send| {
+            send(Event::Turn(Knob::Select, 1));
+            send(Event::Turn(Knob::One, detents));
+        });
+        [0, 1].map(|side| frames.iter().map(|frame| frame[side].abs()).max().unwrap())
+    };
+    let [left, right] = side(-120);
+    assert!(left > 4 * right, "{left}, {right}");
+    let [left, right] = side(120);
+    assert!(right > 4 * left, "{left}, {right}");
+}
+
+/// Turns knobs while LFO is held.
+fn assign(send: &mut dyn FnMut(Event), turns: &[(Knob, i8)]) {
+    send(Event::Press(Control::Button(Button::Lfo)));
+    for (knob, detents) in turns {
+        send(Event::Turn(*knob, *detents));
+    }
+    send(Event::Release(Control::Button(Button::Lfo)));
+}
+
+#[test]
+fn a_modulator_moves_each_value_of_its_own_channel() {
+    for track in 0..4 {
+        let plain = play_mixed(track, |_| {});
+        for row in 0..4 {
+            for changed in 0..4 {
+                let moved = play_mixed(track, |send| {
+                    send(Event::Turn(Knob::Select, row));
+                    assign(send, &[(KNOBS[usize::from(changed)], 50)]);
+                });
+                assert_eq!(moved != plain, changed == track, "{track} {row} {changed}");
+            }
+        }
+    }
+}
+
+/// The LFO starts with a chord of the pads, so it is on the right after a quarter of a second.
+#[test]
+fn an_lfo_on_the_pan_moves_a_track_from_side_to_side() {
+    let frames = play_mixed(3, |send| {
+        send(Event::Turn(Knob::Select, 1));
+        assign(send, &[(Knob::Four, 100)]);
+    });
+    let is_left = |frames: &[Frame]| {
+        let [left, right] =
+            [0, 1].map(|side| frames.iter().map(|frame| frame[side].abs()).max().unwrap());
+        assert!(left.max(right) > 2 * left.min(right), "{left}, {right}");
+        left > right
+    };
+    let part = |number: usize| &frames[number * SECOND / 8..(number + 1) * SECOND / 8];
+    assert_eq!([2, 6].map(|number| is_left(part(number))), [false, true]);
+}
+
+/// The first modulator is an envelope in half of the cases, which follows the last note there.
+#[test]
+fn a_modulator_moves_each_value_of_an_effect_that_is_no_choice() {
+    let mut count = 0;
+    for (track, kind) in (1..=6).flat_map(|kind| [(0, kind), (1, kind), (2, kind)]) {
+        for is_envelope in [false, true] {
+            let mut sound = sound();
+            let mut session = Box::new(Session::new());
+            session.set_breaks(sound.breaks());
+            fill_with_demo(&mut session).unwrap();
+            let mut interface = Interface::new();
+            open_track(&mut interface, &mut session, track);
+            let mut send = |event| interface.handle(event, &mut session, Time::from_millis(0));
+            if is_envelope {
+                send(Event::Press(Control::Button(Button::Lfo)));
+                tap(&mut send, Button::Edit);
+                send(Event::Release(Control::Button(Button::Lfo)));
+                send(Event::Turn(Knob::Algorithm, 1));
+                tap(&mut send, Button::Home);
+            }
+            tap(&mut send, Button::Fx);
+            send(Event::Turn(Knob::Algorithm, kind));
+            tap(&mut send, Button::Edit);
+            for _ in 0..3 {
+                assign(&mut send, &KNOBS.map(|knob| (knob, 20)));
+                tap(&mut send, Button::OctaveUp);
+            }
+            let index = TrackIndex::new(track.unsigned_abs()).unwrap();
+            session.command(Command::Launch(
+                index,
+                Launch::Start(ClipIndex::new(0).unwrap()),
+            ));
+            session.command(Command::Start);
+            let mut frames = vec![[0; 2]; SECOND];
+            sound.render(&mut session, &mut frames);
+            assert!(!sound.take_refusal(), "{track} {kind}");
+            let wanted = session.modulation().track(index).assignments();
+            let patch = &sound.patches()[usize::from(track.unsigned_abs())];
+            for (place, wanted) in vave_mod::ConnectionIndex::all().zip(wanted) {
+                assert_eq!(patch.connection(place), connection_of(patch, *wanted));
+                count += usize::from(wanted.is_some());
+            }
+        }
+    }
+    assert!(count > 100, "only {count} connections");
+}
+
+/// A block takes at most 16 changes of a track, so these need two.
+#[test]
+fn many_changes_at_once_arrive_like_changes_one_by_one() {
+    let turns: Vec<(u8, Knob)> = (0..6)
+        .flat_map(|page| KNOBS.map(|knob| (page, knob)))
+        .filter(|turn| !matches!(turn, (1 | 3 | 4, Knob::Four) | (4, Knob::Three)))
+        .collect();
+    assert!(turns.len() > 16);
+    let play = |blocks_between: usize| {
+        let mut sound = sound();
+        let mut session = Box::new(Session::new());
+        let mut interface = Interface::new();
+        let time = Time::from_millis(0);
+        let mut handle = |event, session: &mut Session| interface.handle(event, session, time);
+        handle(Event::Turn(Knob::Select, 2), &mut session);
+        for _ in 0..2 {
+            tap(&mut |event| handle(event, &mut session), Button::Edit);
+        }
+        let mut render = |session: &mut Session, blocks: usize| {
+            let mut frames = vec![[0; 2]; blocks * 128];
+            sound.render(session, &mut frames);
+            frames
+        };
+        render(&mut session, 1);
+        let mut shown = 0;
+        for (page, knob) in &turns {
+            while shown < *page {
+                tap(&mut |event| handle(event, &mut session), Button::OctaveUp);
+                shown += 1;
+            }
+            let detents = if matches!(page, 0 | 5) { -1 } else { 1 };
+            handle(Event::Turn(*knob, detents), &mut session);
+            render(&mut session, blocks_between);
+        }
+        render(&mut session, 100 - blocks_between * turns.len());
+        let key = Control::Key(Key::white(0).unwrap());
+        handle(Event::Press(key), &mut session);
+        render(&mut session, 100)
+    };
+    let one_by_one = play(1);
+    assert!(peak(&one_by_one) > 1 << 14);
+    assert_eq!(play(0), one_by_one);
 }

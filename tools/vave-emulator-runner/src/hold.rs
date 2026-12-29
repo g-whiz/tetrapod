@@ -44,6 +44,8 @@ pub(crate) struct HoldWatch {
     has_ended: bool,
     was_open: bool,
     enabled: u32,
+    /// When the last hold began.
+    begun_at: u64,
     written_at: u64,
 }
 
@@ -56,9 +58,15 @@ impl HoldWatch {
         if is_idle && visible_control(soc) & CPU1_HOLD == 0 {
             self.has_ended |= self.step == Step::Done;
             self.step = Step::Begun;
+            self.begun_at = soc.periph.cycles;
             self.was_open = access_is_open;
             self.enabled = soc.read32(FAULTS_ENABLE);
         }
+    }
+
+    /// Returns whether the last hold began at most `ms` milliseconds ago.
+    pub(crate) fn has_begun_within(&self, soc: &Soc, ms: u64) -> bool {
+        self.step != Step::None && soc.periph.cycles - self.begun_at <= soc.periph.hz / 1_000 * ms
     }
 
     /// Judges a write of the control register, before it arrives.

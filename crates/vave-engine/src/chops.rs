@@ -1,6 +1,11 @@
 //! The chops of a sampler, each of which is a part of a recording.
 
+mod settings;
+
 use core::num::NonZero;
+
+pub use crate::tables::CHOP;
+pub use settings::{ChopMode, ChopSettings, ChopSpeed};
 
 use crate::{Recording, SampleFormat};
 
@@ -36,7 +41,8 @@ impl core::error::Error for ChopError {}
 
 /// A part of a recording that a note plays.
 ///
-/// Its start and its end are exact to a sample of the recording.
+/// Its start and its end are exact to a sample of the recording. It has
+/// [settings](ChopSettings) of its own, which are those of a new chop at first.
 ///
 /// # Examples
 ///
@@ -53,6 +59,7 @@ pub struct Chop {
     start: u32,
     end: NonZero<u32>,
     recording: u8,
+    settings: ChopSettings,
 }
 
 impl Chop {
@@ -86,6 +93,7 @@ impl Chop {
                 start,
                 end,
                 recording,
+                settings: ChopSettings::DEFAULT,
             }),
             _ => Err(ChopError::Length),
         }
@@ -107,6 +115,18 @@ impl Chop {
     #[must_use]
     pub const fn end(self) -> u32 {
         self.end.get()
+    }
+
+    /// Returns how the chop sounds.
+    #[must_use]
+    pub const fn settings(self) -> ChopSettings {
+        self.settings
+    }
+
+    /// Returns the same part of the recording with other settings.
+    #[must_use]
+    pub const fn with_settings(self, settings: ChopSettings) -> Self {
+        Self { settings, ..self }
     }
 }
 
@@ -157,7 +177,7 @@ impl ChopLength {
 pub struct Chops([Option<Chop>; Self::COUNT]);
 
 const _: () = assert!(
-    size_of::<Chops>() == 12 * Chops::COUNT,
+    size_of::<Chops>() == 20 * Chops::COUNT,
     "a chop that is not set takes no memory of its own"
 );
 

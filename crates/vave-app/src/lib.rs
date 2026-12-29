@@ -6,14 +6,16 @@
 //! crate knows nothing of the recovery core, except the format of its [`LoadReport`],
 //! so a later version may change everything behind this interface.
 //!
+//! The firmware also passes the [`Cores`] that render each block together.
+//!
 //! The crate is portable. It uses only `core`, allocates nothing, and holds no unsafe
 //! code. Only [`App::render`], [`App::give_way`], and [`limit`] are meant for the audio path.
 //! [`Dimmer`] and [`pulse_brightness`] are meant for the interrupt that scans the panel.
 //!
 //! # Features
 //!
-//! - `measurement`: Lets [`App::play_demo`] replace the instrument with a measurement of the
-//!   real engine, which takes about 90 KB of flash. It also adds [`App::begin_split`] for a
+//! - `measurement`: Lets [`App::play_demo`] replace the instrument with a measurement of
+//!   the sound engine, which takes over its memory. It also adds [`App::begin_split`] for a
 //!   measurement of two processors beside each other. Only a test build turns it on. Off by
 //!   default.
 
@@ -22,6 +24,7 @@
 
 mod app;
 mod clock;
+mod cores;
 mod input;
 mod lights;
 mod limit;
@@ -30,10 +33,12 @@ mod load;
 #[cfg(feature = "measurement")]
 pub use app::BothCores;
 pub use app::{App, BLOCK_FRAMES, Block, REGION_HEIGHT, Storage};
+pub use cores::Job;
 pub use input::{Input, PacketKind};
 pub use lights::{Dimmer, PanelLights, pulse_brightness};
 pub use limit::limit;
+pub use vave_engine::{Cores, OneCore};
 #[cfg(feature = "measurement")]
-pub use vave_kernels::{Cores, Job, Misses};
+pub use vave_kernels::Misses;
 pub use vave_recovery::LoadReport;
 pub use vave_ui::{Region, Time};

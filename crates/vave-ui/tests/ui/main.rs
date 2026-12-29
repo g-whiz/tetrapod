@@ -1,13 +1,18 @@
 //! Integration tests of `vave-ui` through its public interface.
 
 #[cfg(test)]
+mod arming;
+#[cfg(test)]
 mod battery;
 #[cfg(test)]
 mod breakwater;
 #[cfg(test)]
 mod buttons;
 #[cfg(test)]
+mod choices;
 mod controls;
+#[cfg(test)]
+mod effects;
 #[cfg(test)]
 mod hits;
 #[cfg(test)]
@@ -21,6 +26,8 @@ mod looks;
 #[cfg(test)]
 mod melodies;
 #[cfg(test)]
+mod modulators;
+#[cfg(test)]
 mod note_looks;
 #[cfg(test)]
 mod note_pages;
@@ -33,6 +40,8 @@ mod projects;
 mod random;
 #[cfg(test)]
 mod sampler;
+#[cfg(test)]
+mod schedule;
 #[cfg(test)]
 mod shapes;
 #[cfg(test)]

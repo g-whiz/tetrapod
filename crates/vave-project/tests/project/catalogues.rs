@@ -31,12 +31,12 @@ fn error(lists: ModuleLists) -> CatalogueError {
 
 #[test]
 fn the_largest_body_counts_every_list_at_its_limit() {
-    assert_eq!(CATALOGUE.largest_body(), 14_010);
+    assert_eq!(CATALOGUE.largest_body(), 14_106);
 }
 
 #[test]
 fn the_real_modules_leave_room_in_a_flash_place() {
-    assert_eq!(vave_project::CATALOGUE.largest_body(), 12_805);
+    assert_eq!(vave_project::CATALOGUE.largest_body(), 12_927);
 }
 
 #[test]
@@ -50,12 +50,12 @@ fn an_instrument_counts_only_on_the_tracks_that_may_use_it() {
     let [sampler, kit, synthesizer] = [3 + 46 * 2, 3 + 127 * 2, 3 + 128 * 2];
     assert_eq!(size(&[Instrument::new(&SAMPLER, 1)]), sampler);
     let with_chops = Instrument::new(&SAMPLER, 1).with_chops();
-    assert_eq!(size(&[with_chops]), sampler + 4 + 16 * 8);
+    assert_eq!(size(&[with_chops]), sampler + 4 + 16 * 16);
     let two = [
         Instrument::new(&SAMPLER, 2).with_chops(),
         Instrument::new(&KIT, 3),
     ];
-    assert_eq!(size(&two), 3 * kit + sampler + 4 + 16 * 8);
+    assert_eq!(size(&two), 2 * kit + 2 * (sampler + 4 + 16 * 16));
     assert_eq!(size(&[Instrument::new(&KIT, 9)]), 4 * kit);
     assert_eq!(
         size(&[Instrument::new(&KIT, 2), Instrument::new(&SAMPLER, 1)]),

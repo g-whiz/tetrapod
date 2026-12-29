@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-28 |
+| Date | 2026-12-29 |
 | Applies to | The firmware as a whole: its features, crates, data flow, and resource budgets |
 
 ## Abstract
@@ -42,7 +42,7 @@ The facts behind this design are in `docs/research/hardware.md` and `docs/resear
 
 ## 3. Owner Decisions
 
-The owner made these decisions on 2026-12-22, unless this paragraph gives another date. OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-32, and OD-43 date from 2026-12-23. OD-66 to OD-83, OD-90 to OD-99, OD-104 to OD-119, OD-121 to OD-123, and the present forms of OD-6, OD-18, OD-48, OD-59, and OD-60 date from 2026-12-24. OD-130 to OD-144 and the present forms of OD-11 and OD-120 date from 2026-12-25. OD-145 to OD-158 and the present form of OD-69 date from 2026-12-26. OD-159 to OD-199 and the present forms of OD-54, OD-61, OD-146, OD-148, and OD-157 date from 2026-12-27. OD-200 to OD-202 date from 2026-12-28.
+The owner made these decisions on 2026-12-22, unless this paragraph gives another date. OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-32, and OD-43 date from 2026-12-23. OD-66 to OD-83, OD-90 to OD-99, OD-104 to OD-119, OD-121 to OD-123, and the present forms of OD-6, OD-18, OD-48, OD-59, and OD-60 date from 2026-12-24. OD-130 to OD-144 and the present forms of OD-11 and OD-120 date from 2026-12-25. OD-145 to OD-158 and the present form of OD-69 date from 2026-12-26. OD-159 to OD-199 and the present forms of OD-54, OD-61, OD-146, OD-148, and OD-157 date from 2026-12-27. OD-200 to OD-202 date from 2026-12-28. OD-221 and OD-223 date from 2026-12-29.
 
 | Decision | Subject | Content |
 | --- | --- | --- |
@@ -232,6 +232,8 @@ The owner made these decisions on 2026-12-22, unless this paragraph gives anothe
 | OD-200 | One bootstrap session without the owner | The session with the build that tests CPU1 may run while the owner is away: "Can you relax the rules and run this without me being there?" The owner asked this on 2026-12-28, and the coordinating agent passed it on. The limits of this session are proposals (Section 5.2 of `docs/design/device-access.md`). |
 | OD-201 | Octave and pages in the step editor of a melody | OCT- and OCT+ move the keys by an octave, and PRESETS turns the pages of 16 steps. After a trial on the unit, the owner said: "I don't think there is a way to octave shift notes / note input rn. needs to be fixed. Oct +- move pages in the piano roll rn. that should be the presets knob, and oct +/- should do octave shivting of keyboard" (spelling as written). While a note is held, PRESETS still turns to the second page of its values. The project keeps SEQ with OCT- or OCT+ (OD-186) as a second way to the octave, because removing it would need a rule of its own. OD-202 extends the decision to the other step editors. |
 | OD-202 | Pages and OCT in the step editors of drums and of the sampler | PRESETS turns the pages of 16 steps there too: "Yes, in all three". In the editor of a sampler clip, OCT- and OCT+ switch between chops 1 to 8 and 9 to 16. In that of a drum clip, they do nothing and stay dark: "Sampler: chops, drums: off". The owner chose both from the answers that an agent offered. While a step is held, PRESETS still turns to the second page of its values, and OCT- and OCT+ still undo and redo while EDIT is held (OD-116). The project keeps SEQ with OCT- or OCT+ (OD-185) as a second way to the other chops, because removing it would need a rule of its own. |
+| OD-221 | Flashing without proofs | A flash with the owner at the terminal needs no bootstrap session, no proofs, and no new attestation, whatever hash has changed: "enough with the safety proofs. that's why we're using rust". The coordinating agent passed this on after a session with all proofs. The way back does not depend on the firmware, because M-Bootloader answers REC at power-on and lies outside the area that this project writes. By the project's reading, every automatic check stays, also the refusal of a recovery core with a stored failure, and so do the limits of an unattended flash, because nobody could press REC then. Section 5.2 of `docs/design/device-access.md` gives the rule. |
+| OD-223 | Flashing without a command of the owner | The coordinating agent writes builds itself, and the owner types no command: "You need to start doing.these flashes without my manual sommand input" (spelling as written). The coordinating agent passed this on. By the project's reading, the owner still approves flashing in the chat of the current session and is present for an audible build, and every automatic check stays. Section 5.2 of `docs/design/device-access.md` gives the rule. |
 
 The owner was also offered four as the number of connections, inserts, and drum hits, and did not choose it. The 32 connections (OD-43), 3 inserts (OD-6), and 8 configurable hits (OD-12) therefore stay. On 2026-12-24, the owner asked to consider a fourth insert if computing power is left (Section 6 of `docs/design/roadmap.md`).
 
@@ -292,13 +294,13 @@ Project Status of `AGENTS.md` says which crates exist. The names of crates that 
 | `vave-seq` | Portable | Clock, steps, clips, scenes, note effects, and tunings |
 | `vave-canvas` | Portable | The functions that draw shapes, apart from the screens so that they are built for speed |
 | `vave-ui` | Portable | The screens, the meaning of the controls, and the pictures |
-| `vave-demo` | Portable | The simple sounds with which the interface is tried out |
+| `vave-demo` | Portable | The sounds of the instrument: the tracks and the mixer of `vave-engine`, driven by the interface |
 | `vave-web` | Host tool, for a browser | The interface and these sounds as a WebAssembly module, and the page that shows them |
 | `vave-project` | Portable | The project format, its versions, and its validation |
 | `vave-hal` | Hardware | The interface to fm1-rust, the core mailbox, flash ranges, and the FFT unit |
 | `vave-recovery` | Portable | The decisions of the recovery core, as state machines |
 | `vave-recovery-core` | Hardware | The recovery core, a program linked on its own and embedded in the firmware image |
-| `vave-app` | Portable | The instrument as the firmware runs it: the interface, the sounds, the input, and the load report, and a measurement of the real engine that only the test build holds (`docs/design/instrument.md`) |
+| `vave-app` | Portable | The instrument as the firmware runs it: the interface, the sounds, the input, and the load report, and a measurement of the sound engine that only the test build holds (`docs/design/instrument.md`) |
 | `vave-panel` | Portable | The commands that set the display up, and the matrix of the keys, knobs, and lights, under the licence of their sources (Sections 4 and 5.2 of `docs/design/instrument.md`) |
 | `vave-firmware` | Hardware | The binary: start-up, scheduling, screen, controls, and USB. Its package also holds the test binary `vave-dsp-check`, which runs the test kernels as target code, and two binaries for the emulator only: `vave-prototype`, which runs the interface, and `vave-drawing-cost`, which draws its screens for an estimate of their time. |
 | `vave-kernels` | Portable | Test kernels that the host and the target both run, the log contract between the images and the runner, and the portable parts of the benchmark: the full load, the cases, the statistics, and the records |
@@ -320,9 +322,9 @@ Portable crates use `no_std` and allocate nothing. They take buffers and tables 
 | PROP-1 | Block | 128 frames, as in most FM-1 firmware | Benchmark |
 | PROP-2 | Control tick | 32 frames, which is 0.73 ms, with ramps between ticks. OD-51 allows 64 if the load does not fit. | Benchmark and listening |
 | PROP-3 | Clock | 320 MHz at first, set by the firmware at start-up because the V15 bootloader hands over 360 MHz, and M-Bootloader 3.1 does too according to its source code (`docs/design/clock-and-status.md`) | Stability test of this unit |
-| PROP-4 | Cores | CPU0 runs interrupts, USB, screen, controls, sequencing, and note effects. CPU1 renders. CPU0 takes over part of the rendering if CPU1 is too full. | Benchmark |
+| PROP-4 | Cores | CPU0 runs interrupts, USB, screen, controls, sequencing, and note effects. CPU1 renders. CPU0 takes over part of the rendering if CPU1 is too full. The present firmware renders two tracks and the mixer on CPU0 and the synthesizers on CPU1 (Section 6.1 of `docs/design/instrument.md`). | Benchmark |
 | PROP-5 | Budget | The slowest block of the heaviest supported project uses at most 80% of a block, which is 2,320 us, on each core. The figure is open again because of OD-195 (question 17 in Section 10). A reserve is needed, because the interrupts and the drawing also take time. | Owner, and measurements on the unit |
-| PROP-6 | Fallback | If CPU1 fails its checks, CPU0 renders with fewer voices | Benchmark |
+| PROP-6 | Fallback | If CPU1 fails its checks, CPU0 renders with fewer voices. In the present firmware, the tracks of CPU1 are silent instead. | Benchmark |
 | PROP-7 | Sample arithmetic | `f32` inside the engine, converted to Q23 at the output. WaveGraph's effects work in Q23, so reusing them needs conversions or a change to this proposal. | Benchmark |
 | PROP-8 | Codec | Breaks in 3 bits (OD-64), in blocks of 192 bytes with the step sizes of IMA ADPCM and with distances and index changes of their own. Drum hits in 4-bit IMA ADPCM, in blocks of 256 bytes (Section 4.2.1 of `docs/design/engine.md`). | Listening test of drum hits in 3 bits |
 | PROP-9 | Rate of the samples | 21.82 kHz for the breaks of OD-65, so that they fit in 176 KiB. 22.05 kHz by default for drum hits, and 44.1 kHz per sample. | Owner, and listening |
@@ -344,6 +346,8 @@ The battery check in Section 8.1 of `docs/design/device-access.md` uses the answ
 ## 6. Audio Path
 
 ### 6.1. Flow of a Block
+
+This is the plan. Section 6.1 of `docs/design/instrument.md` describes the simpler flow of the present firmware.
 
 1. CPU0 advances the sequencer by one block and passes the notes from the sequencer, the keys, and MIDI through the note effects of their track. It collects the resulting note events and the automation and control events with their frame offsets.
 2. CPU0 writes a job with the events, a job number, and a check word into the mailbox, and signals CPU1.
@@ -435,9 +439,9 @@ The linker script gives static data, code in RAM, and both stacks 496 KiB. This 
 | Loops of the metal oscillators for both drum kits (Section 4.3.3 of `docs/design/engine.md`) | 15 |
 | Reserve | 9 |
 
-Of the 56 KiB for both projects, the open one uses 34,672 bytes so far, with 4,160 bytes for the history of the undo (Section 4 of `docs/design/sequencer.md`). The second project takes 15,188 bytes (Section 7.9 of `docs/design/project-format.md`).
+Of the 56 KiB for both projects, the open one uses 34,672 bytes so far, with 4,160 bytes for the history of the undo (Section 4 of `docs/design/sequencer.md`). The second project takes 15,700 bytes (Section 7.9 of `docs/design/project-format.md`).
 
-Together they take 49,860 bytes, or 48.7 KiB, so 7.3 KiB of the row stay free (calculated). The name, the settings, and the chops of the open project and the state of the screen also need room there, and Section 7.9 of `docs/design/project-format.md` counts what is left for the screen.
+Together they take 50,372 bytes, or 49.2 KiB, so 6.8 KiB of the row stay free (calculated). The name, the settings, and the chops of the open project and the state of the screen also need room there, and Section 7.9 of `docs/design/project-format.md` counts what is left for the screen.
 
 The main code has a stack of 16 KiB, and the interrupts have one of 4 KiB directly below it. `crates/vave-firmware/stacks.ld` sets both sizes and fails the build if the static data reaches the stacks. The kernels already fill three quarters of a stack of 8 KiB, and rendering on CPU0 (PROP-4) comes on top of the main loop. The interrupts use little, because none of them renders (Section 6.1). `just check-device-stack-depth` reports the use of both stacks (Section 5 of `docs/design/device-toolchain.md`). CPU1 needs a stack of its own, which has to fit into the other 12 KiB of the row.
 
@@ -452,6 +456,8 @@ The main code has a stack of 16 KiB, and the interrupts have one of 4 KiB direct
 | Total, `0x04000..0xDC000` | 864 |
 
 The sample figure comes from the owner (OD-21), and the figure for projects follows from their number (OD-58). Two C firmwares have images of 492 and 563 KiB (Section 5.1 of `docs/research/feasibility.md`), so code size is a constraint and CI reports the size of each device image.
+
+The breaks lie behind the code, at the first sector of 4 KiB that is free (proposal). They are a file of their own in the package and no data in a source file, because they are not under the licence of the firmware. The linker script `breaks.ld` of `vave-firmware` places them, so the firmware knows their address without a header (Section 5 of `docs/design/device-toolchain.md`). When the code grows into another sector, they move, and the next flash writes them again. A fixed address would avoid that and would leave a gap that nothing else can use. The link fails if they reach `0xC4000`, where the presets start.
 
 The projects take the top of the area, `0xC8000..0xDC000` (proposal). It is the only range that the running firmware may write (Section 9.2 of `docs/design/device-access.md`).
 
@@ -544,7 +550,6 @@ Answered questions are removed. The others keep their numbers, because other doc
 - Question 11: How do modulated values reach the note effects, which run on CPU0 while CPU1 evaluates modulation? Section 7.1 of `docs/design/sequencer.md` proposes an answer.
 - Question 14: Which interface modes are there (OD-34, planned as OD-48 states), and which performance effects, if any, does the performance mode have? The owner's example for the effects is "loaf breaker", which no document here describes. On 2026-12-24, the owner said about the effects: "Not sure yet. Let's come back to this later". (Owner)
 - Question 15: What are the free 16 KiB of flash used for (OD-58), which both the proposed samples and the presets need? The options are smaller drum hits, a smaller limit for the code, or fewer presets (Section 7.2). The decision waits until the size of the image is known. (Owner)
-- Question 16: How do the breaks lie in flash beside the program? They are not under the licence of the firmware, so they stay a file of their own and no data in a source file. The choice is between a place of their own, which the build puts behind the code and the firmware finds by a fixed address or a small header with a checksum, and a part of the image that the linker includes. The first one leaves the breaks alone when only the code changes. The design of the flash storage answers this, with the limits of the flash gate for what a package may write.
 - Question 17: How large does the reserve of PROP-5 have to be on each core, now that the project aims for the limits of the device (OD-195)? The interrupts take 3.8% of CPU0 on the unit (Section 2.5.11 of `docs/research/hardware.md`). Nobody has measured what the drawing and the sequencer need beside the engine. All of them run on CPU0 (PROP-4), so CPU1 may need a smaller reserve (inferred). Section 5.6 of `docs/design/benchmark.md` compares the measured songs with both budgets and proposes 50% for the rendering on CPU0. Until this is decided, the documents calculate with 80%. (Owner, after a measurement on the unit)
 
 ## 11. Security Considerations

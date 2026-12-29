@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-28 |
+| Date | 2026-12-29 |
 | Applies to | The programs that package a build, check it, write it to the unit, and talk to the unit |
 
 ## Abstract
@@ -45,7 +45,7 @@ Section 3 of `docs/design/device-access.md` defines the unit, download mode, the
 | `crates/vave-unit` | Rust | Raspberry Pi 2 | Sends messages, and decodes answers and records (Section 9) |
 | `tools/ram-reader/` | Assembly | The unit, from RAM | Answers reads of the records (Section 10) |
 
-`scripts/flash-common.bash` holds what `flash-gate`, `flash-confirm`, `flash-attest`, and `flash-forget-failure` share. The scripts call the Raspberry Pi 2 the recovery computer. The recipes are `flash-check IMAGE`, `flash IMAGE`, `flash-bootstrap`, `flash-bootstrap-unattended PACKAGE_SHA256`, `flash-repeat`, `flash-attest`, `flash-forget-failure`, `unit-power on|off`, `unit COMMAND`, `unit-restart`, `unit-prove NAME`, `unit-step NUMBER`, `unit-step-unattended NUMBER`, and `unit-timing LEVEL`.
+`scripts/flash-common.bash` holds what `flash-gate`, `flash-confirm`, `flash-attest`, and `flash-forget-failure` share. The scripts call the Raspberry Pi 2 the recovery computer. The recipes are `flash-check IMAGE`, `flash IMAGE`, `flash-approved IMAGE PACKAGE_SHA256`, `flash-bootstrap`, `flash-bootstrap-unattended PACKAGE_SHA256`, `flash-repeat`, `flash-attest`, `flash-forget-failure`, `unit-power on|off`, `unit COMMAND`, `unit-restart`, `unit-prove NAME`, `unit-step NUMBER`, `unit-step-unattended NUMBER`, and `unit-timing LEVEL`.
 
 `flash-check` makes only the checks of the build and the package, and it prints the two hashes of the recovery core and the features. It contacts neither the Raspberry Pi 2 nor the unit, and it reads neither the settings nor the attestation, so that it also works before a bootstrap session.
 
@@ -60,16 +60,18 @@ The packager is `fm1-cli` of fm1-rust, at the revision that pins `fm1`. Its sour
 The only input is the linked file `target/device/IMAGE.elf`. The packager writes a `.bin` and a `.fwsc` beside its input and would replace the raw image, so `scripts/device-package` first copies the file to a directory of its own. The program is called `fm1`, and the script runs this command:
 
 ```sh
-fm1 package /tmp/package/vave-firmware-test.elf --app-only --product-id FM-1_902
+fm1 package /tmp/package/vave-firmware-test.elf --product-id FM-1_902
 ```
 
 M-Flasher installs a package only if the identity names the connected model before the underscore [MF-OPS]. The release build has the identity `FM-1_901`, the default of the packager, and the test build has `FM-1_902`. M-Flasher prints the identity in its plan, so the plan shows which build it would write. The SHA-256 of the package stays the check that decides (Section 8.2).
 
-With `--app-only`, the packager refuses an application that reaches beyond physical `0x93000` and a file with separate assets [CLI-RUN]. A later build with samples needs another option and a change to this section.
+With `--app-only`, the packager refuses an application that reaches beyond physical `0x93000` and a file with separate assets [CLI-RUN]. The script therefore leaves this option out for both builds, because each of them holds data in the section `.fm1_assets` behind the code (Section 5 of `docs/design/device-toolchain.md`). The code of both builds may therefore reach beyond `0x93000` too. Code and data together have to end before `0xC4000`, because the linker gives them no more room. The written range has to end at `0xDC000` at the latest, which `flash-gate` and `check-package` check for both.
 
 ### 4.2. Content
 
-The package holds a header with the identity, and one entry, `flash.bin`. It has no resource, no `VM` or `USR` record, and no signature. In `flash.bin`, `0x00000..0x04000` holds only `FF` in place of the boot area. The records `app_area_head` and `app.bin` start at `0x04000`, and the application starts at `0x04120`. Both are scrambled with the chip key `0x980F`, and the end is filled to a whole sector [CLI-FWSC].
+The package holds a header with the identity, and one entry, `flash.bin`. It has no `VM` or `USR` record and no signature. In `flash.bin`, `0x00000..0x04000` holds only `FF` in place of the boot area. The records `app_area_head`, `app.bin`, and `assets.bin` start at `0x04000`, and the application starts at `0x04120`. Both are scrambled with the chip key `0x980F`, and the end is filled to a whole sector [CLI-FWSC].
+
+The third record holds the breaks in the release build and the table of the measurements in the test build. It starts at the first sector behind the application, is scrambled with the same key, and has a CRC of its own. The unused bytes in front of and behind it are `FF` in the flash.
 
 M-Flasher takes only the part from `0x04000` to the end of `flash.bin`, and writes the sectors that differ. Its command `firmware` never writes the boot area. Before the first write it saves a backup [MF-OPS].
 
@@ -79,7 +81,7 @@ No vendor code is in the package. The program `fm1` itself embeds the first 16 K
 
 The runner has the check `package PACKAGE OUTPUT`. Its parser shares no code with `fm1-cli`, because an error in the packager would otherwise pass its own check. The parser of fm1-emu does not fit, because it needs a boot area [EMU-FWSC].
 
-The check accepts only the shape of Section 4.2, and it accounts for every byte: a byte belongs to the application, or it has the one value that the format allows there. It refuses a second entry, a further record, a wrong CRC, a boot area with a byte other than `FF`, and an image that ends beyond `0xDC000` or inside a sector. It accepts only the two identities of Section 4.1. It also refuses an application that holds the address of the log register, because only an image for the emulator writes there.
+The check accepts only the shape of Section 4.2, and it accounts for every byte: a byte belongs to the application, or it has the one value that the format allows there. It refuses a second entry, a further record other than `assets.bin` at the first sector behind the application, a wrong CRC, a boot area with a byte other than `FF`, and an image that ends beyond `0xDC000` or inside a sector. It accepts only the two identities of Section 4.1. It also refuses an application that holds the address of the log register, because only an image for the emulator writes there.
 
 The check prints the identity and the written range, and it extracts the application. `flash-gate` refuses with `the package names another build` if the identity is not that of the requested image.
 
@@ -101,9 +103,10 @@ The rows are those of Section 8.1 of `docs/design/device-access.md`, in the same
 | M-Bootloader and REC | Dev, `flash-gate` | `the attestation names no M-Bootloader test` |
 | Emulator tests | Dev, runner: `sound`, `silence`, and `recovery` | `the emulator check NAME failed` |
 | Recovery functions | Dev, runner: `recovery` | `the emulator check recovery failed` |
-| Proven recovery core | Dev, `recovery-hashes` and `flash-gate`, not in bootstrap mode | `the core hash is not attested`, `the dependency hash is not attested`, or `no date for FUNCTION` |
+| Proven recovery core, or the owner's answers | Dev, `recovery-hashes` and `flash-gate`, not in bootstrap mode | `not attested, so the build needs the owner at a terminal: the core hash, the dependency hash`, with only what differs, `this test build needs the owner at a terminal`, or `no date for FUNCTION` for a damaged attestation |
+| No failed recovery function | Pi, `flash-unit`, in every mode | `NAME has failed on the unit with this recovery core` |
 | Covered code | Dev, `check-build-record`, in every mode | `the recovery hashes do not cover the build`, or `the features of the build cannot be read` |
-| Features | Dev, `flash-gate`, the kind in every mode and the attested ones not in bootstrap mode | `the features are not those of IMAGE`, or `the feature NAME is not attested` |
+| Features | Dev, `flash-gate`, the kind in every mode and the attested ones not in bootstrap mode | `the features are not those of IMAGE`, or the message `not attested` of the row above with `the feature NAME` |
 | Parameters | Dev, runner: `recovery-block` | `the parameters are not those of this build` |
 | Clean commit and toolchain | Dev, `flash-gate` with git and `device-toolchain.bash` | `the worktree has changes`, `the commit cannot be exported`, or `the pinned toolchain cannot be used` |
 | Pinned crates | Dev, `check-crates`, in every mode and before `unit-timing` | `a crate is not the pinned one` |
@@ -111,12 +114,11 @@ The rows are those of Section 8.1 of `docs/design/device-access.md`, in the same
 | Only the store is written | Dev, runner: `recovery` compares the flash after each scenario | `the image wrote to flash` |
 | Flash routine | Dev, `check-flash-code` | `the image holds flash code` |
 | 320 MHz | Dev, runner: `recovery` and `recovery-block`, and `check-clock-code` | `the clock check failed` |
-| Code in RAM of the test build | Dev, `check-ram-code` with the list of the exported commit, in every mode that builds the firmware, also for a release build | `the check of the code in RAM failed` |
+| Code in RAM of both builds | Dev, `check-ram-code` with the lists of the exported commit, in every mode that builds the firmware | `the check of the code in RAM failed` |
 | Silent test build | Dev, runner: `silence` | `the analogue output is not silent` |
 | Audible build | Dev, runner: `sound`, then `flash-confirm` | `an audible build needs the owner at a terminal` |
 | Battery | Pi, `vave-unit status`, or the owner's answer from `flash-confirm` | `the battery count is below 565` or `no battery count from the last 10 minutes`, each with the last count and its age |
 | Conditions of the Raspberry Pi 2 | Pi, `flash-unit` | `undervoltage since the 5 V was switched off`, `undervoltage now`, `the 5 V is still on`, or `not in tmux with a terminal` |
-| REC before a release build | Dev, `flash-gate` | `no date for the REC trigger` |
 | One unit | Pi, `flash-unit` with `lsusb` and `m-flasher find` | `found N units in download mode, expected 1` |
 | Same package | Pi, `flash-unit` with `sha256sum` | `the package is not the one that passed` |
 
@@ -152,7 +154,7 @@ Safe Rust cannot reach a register, except through the safe functions of the crat
 | Build scripts and procedural macros of the workspace | A build script is on the dependency list, and there is no procedural macro. | `check-build-record` |
 | Features | The image names those of `vave-firmware` that Cargo turned on, and the attestation names each one. No other crate of the workspace has a feature turned on, except `measurement` of `vave-app`, which a build has exactly when it has `recovery-test`. | `check-build-record` and `flash-gate` |
 | Recovery core | The core hash covers its bytes. | `recovery-hashes` |
-| Code that runs from RAM | Only functions of the four crates of the sound engine. The list of them is on no hash (OD-198 in Section 3 of `docs/design/architecture.md`), and the files that limit it are on the dependency list. | `build.rs`, and `check-ram-code`, which `device-build` runs before a test build replaces the one of before (Section 3.5 of `docs/design/device-toolchain.md`) |
+| Code that runs from RAM | Only functions of the crates of the sound and of the screen. The two lists of them are on no hash (OD-198 in Section 3 of `docs/design/architecture.md`), and the files that limit it are on the dependency list. | `build.rs`, and `check-ram-code`, which `device-build` runs before a build replaces the one of before (Section 3.5 of `docs/design/device-toolchain.md`) |
 
 For the two builds of the firmware that the gate checks, `device-build` writes `target/device/IMAGE.record` from the JSON messages of Cargo. After the build of the image, it lets the compiler check the same code once more with `--force-warn=unsafe_code` and `--force-warn=unstable_features`. The lint `unsafe_code` then reports each place, also below an `#[expect]`, and it covers `global_asm!`, `no_mangle`, and `link_section`. The image itself is built without this option, because the option turns the error for unexpected unsafe code into a warning. The rejected alternative was a search of the source text, which macros and other spellings escape.
 
@@ -166,12 +168,12 @@ The build script of `vave-firmware` writes the names of the features into the im
 
 These gaps remain:
 
-- A list of functions for RAM can leave the test build slow, or make its main loop depend on code in RAM that a stray write can damage. The recovery functions do not depend on that code (Section 14 of `docs/design/recovery-core.md`).
+- A list of functions for RAM can leave a build slow, or make its main loop depend on code in RAM that a stray write can damage. The recovery functions do not depend on that code (Section 14 of `docs/design/recovery-core.md`).
 - `check-ram-code` trusts the names of the functions in the linked file. It accepts no default method of a trait, because such a name does not start with the crate that defines the trait.
-- A listed file can offer a safe function that does something unsafe, or turn on a nightly feature for its whole crate. Its text is in the hash, so the owner's session covers it, but a new use of it in another file changes no hash. A review has to look at this.
+- A listed file can offer a safe function that does something unsafe, or turn on a nightly feature for its whole crate. Its text is in the hash, so the comparison with the attestation covers it, but a new use of it in another file changes no hash. A review has to look at this.
 - A fault in the compiler, or a fault of listed unsafe code that safe code triggers, can write anywhere.
 
-These programs of the gate are on no hash, so a change to one of them needs no new session, and a review has to look at it:
+These programs of the gate are on no hash, so a change to one of them needs no new attestation, and a review has to look at it:
 
 - `flash-gate` with `flash-common.bash`, which decides which checks run.
 - `check-flash-code` and `flash-constants`.
@@ -179,7 +181,7 @@ These programs of the gate are on no hash, so a change to one of them needs no n
 - `check-clock-code`, `device-package`, and `check-package`.
 - What runs on the Raspberry Pi 2, and `flash-confirm`, `flash-attest`, and `flash-forget-failure`.
 
-`build-record`, `expand-crate`, `check-build-record`, `check-crates`, `check-ram-code`, `stack-depth-code`, `pi32v2_code.py`, `device-build`, `device-toolchain.bash`, `recovery-hashes`, and `recovery-build-inputs` are on the dependency list themselves. A change to one of them after a bootstrap session makes a new session necessary. Changes of these programs that are known to be needed therefore have to be on `main` before a session.
+`build-record`, `expand-crate`, `check-build-record`, `check-crates`, `check-ram-code`, `stack-depth-code`, `pi32v2_code.py`, `device-build`, `device-toolchain.bash`, `recovery-hashes`, and `recovery-build-inputs` are on the dependency list themselves. After a change to one of them, unattended flashing needs a new bootstrap session. Changes of these programs that are known to be needed therefore have to be on `main` before a session.
 
 ## 6. Files Outside the Repository
 
@@ -225,7 +227,7 @@ The file is a plain file. File ownership cannot protect it, because the agents' 
 
 ### 7.1. Questions
 
-`just flash IMAGE` is the normal mode, and `just flash-bootstrap` is the bootstrap mode, which takes only the test build. It leaves out the row "Proven recovery core", as Section 5.2 of `docs/design/device-access.md` allows, and nothing else. `just flash-bootstrap-unattended` is the same mode without a person (Section 7.4). A build with a feature that no session has seen gets its entry in this way, so the owner sees the names of the features before the answer.
+`just flash IMAGE` is the normal mode, and `just flash-bootstrap` is the bootstrap mode, which takes only the test build. It leaves out the row "Proven recovery core, or the owner's answers", as Section 5.2 of `docs/design/device-access.md` allows, and nothing else. `just flash-bootstrap-unattended` is the same mode without a person (Section 7.4). A build with a feature that no session has seen gets its entry in the attestation in this way, so the owner sees the names of the features before the answer.
 
 After the checks on the development computer, `flash-confirm` shows the commit, the kind of build, the features, the written range, and the SHA-256 of the package. The owner then answers in this order, and any other answer refuses:
 
@@ -234,11 +236,23 @@ After the checks on the development computer, `flash-confirm` shows the commit, 
 3. `yes`, to confirm that nothing except the USB cable is connected to the unit.
 4. Only without a recent battery count, as with stock V15: `yes`, to confirm that the battery is charged.
 
-The normal mode asks the same for an audible build. For a test build it asks only about the battery, and only if a recent count is missing. The battery question shows the last stored count and its age, so an old low count is visible. A recent count below 565 refuses, and no answer replaces it.
+The normal mode asks the same in these cases:
+
+- For an audible build.
+- For a test build whose core hash, dependency hash, or features the attestation does not name (owner decision, Section 5.2 of `docs/design/device-access.md`). `flash-gate` prints one line before the questions, for example `not attested, so the owner decides: the core hash, the dependency hash`. An audible build gets the same line. Without a terminal, the gate refuses such a build before the emulator checks.
+
+For any other test build, the normal mode asks only about the battery, and only if a recent count is missing. Apart from `just flash-approved`, and from the one session of Section 7.4, whose permission is used, no other build is written without the owner's answers. The battery question shows the last stored count and its age, so an old low count is visible. A recent count below 565 refuses, and no answer replaces it.
 
 The script reads `/dev/tty` and ignores standard input, so a pipe cannot answer, and a shell without a controlling terminal refuses. This assumes that the shell tool of an agent has no such terminal. The script also refuses inside `tmux`, `screen`, and `herdr`, because another process can type into them, and it asks for a plain terminal window.
 
 The script discards what was typed before a question appears. No option or environment variable replaces an answer. An agent that opens a pseudo-terminal on purpose can still answer. SAFE-16 forbids that, and no program here can detect it.
+
+`just flash-approved IMAGE PACKAGE_SHA256` is the normal mode without questions, for the coordinating agent after the owner's approval in the chat (OD-223, Section 5.2 of `docs/design/device-access.md`). It differs from `just flash` in these points:
+
+- The argument is the whole SHA-256 that `just flash-check IMAGE` printed for the same commit in the same worktree. Another package refuses with `the package of this commit has another SHA-256 than the argument` before any contact.
+- Without a recent battery count it refuses, and no answer replaces the count.
+- The list of expected values holds `owner = chat`, and the output of the gate and of `flash-unit` says that nobody answered at a terminal.
+- `just flash-repeat` needs the owner's answers after such a write, also for an attested test build.
 
 ### 7.2. Bootstrap Session
 
@@ -279,7 +293,7 @@ If the unit does not come back on USB in the step `rec`, the function counts as 
 
 If it is unclear which case applies, the function counts as failed. This covers every error after the trigger, such as a boot record that cannot be read in two attempts, and an end of the script that nobody expected. The script therefore stores the failure before the trigger and removes it only after a proof or in the last two cases. If it cannot store the failure, for example on a full disk, it refuses and triggers nothing.
 
-A failure is a file in `host_directory` whose name holds the two hashes. While it exists, `unit-prove` refuses every further step for these hashes, `flash-attest` refuses the second part, and `flash-unit` refuses to write a build that has them. Only the one repetition of an incomplete write stays possible. A corrected build has another hash and needs a new bootstrap session.
+A failure is a file in `host_directory` whose name holds the two hashes. While it exists, `unit-prove` refuses every further step for these hashes, `flash-attest` refuses the second part, and `flash-unit` refuses to write a build that has them, whether or not the owner is at the terminal. Only the one repetition of an incomplete write stays possible. A corrected build has another hash. It needs a new bootstrap session before agents flash it unattended.
 
 Only the owner can clear a stored failure, by running `just flash-forget-failure`. This is for a failure that something else caused, such as a program that broke off. Agents never run it (Section 8.2 of `docs/design/device-access.md`). The recipe reads the answers in the same way as `flash-confirm` (Section 7.1), and it has these steps:
 
@@ -467,7 +481,7 @@ After any other end of the write, the marker stays, and the script prints the st
 
 While the marker exists, every recipe that would write another package or restart the unit refuses. These include `unit test`, `unit download-mode`, `unit-restart`, and `unit-prove`. A marker that cannot be read counts as a marker.
 
-`just flash-repeat` is the one repetition that Section 5.3 allows, and someone has to start it on purpose. It accepts only the package that the marker names, and leaves out the battery check of step 2, because nothing can read the battery in download mode. It still ends the keep-alive session and takes the lock of the keep-alive program. It reads the settings and the attestation again and needs the same permission as the first attempt: the two hashes and the features for a test build, and the questions of Section 7.1 for an audible build and in bootstrap mode.
+`just flash-repeat` is the one repetition that Section 5.3 allows, and someone has to start it on purpose. It accepts only the package that the marker names, and leaves out the battery check of step 2, because nothing can read the battery in download mode. It still ends the keep-alive session and takes the lock of the keep-alive program. It reads the settings and the attestation again and needs the same permission as the first attempt: the two hashes and the features of the attestation, or the questions of Section 7.1. After a write of `just flash-approved`, it always asks these questions.
 
 If the marker records undervoltage, `flash-repeat` refuses with `undervoltage during the write`. The marker also holds the start of the count in the kernel log, so an event counts even if the script died before it could record one. After a restart of the Raspberry Pi 2 the old log is gone, and nobody can tell whether the supply held, so the repetition then needs the owner's answers for a test build too.
 
@@ -588,6 +602,8 @@ A flash write in the same session should work afterwards, because the loader ins
 - A write with a wrong status, a missing success text, or a lost `tmux` session must not lead to `restart` or to a new attempt.
 - A start that arrives after the cancellation must not write, and an open outcome must not look like a refusal.
 - One case runs the whole session of Section 7.2, from the first attestation to the first unattended write. `unit-prove` must store a proof only with the exit status of `vave-unit` and the reason in the boot record. A failure or an unclear end must block the rest of the session, the attestation, and another write of that recovery core, and a check that could not be made must store nothing. Two starts without REC must store nothing either, and the third must count as a failure. For `rec`, only an unchanged or lost boot record may give a proof. Other programs in the worktree must have no effect, and a changed program of the session must refuse. A check has to go on after its connection has ended, and it must trigger nothing if the failure cannot be stored.
+- `flash` has to write an audible build and a test build with foreign hashes or features only after the owner's answers, also with the first part of the attestation alone. With one foreign hash, it has to refuse without a terminal, with piped answers, with variables that name the owner, inside `tmux`, and after each wrong answer. With a stored failure, it has to refuse in each case, also if the failure cannot be read.
+- `flash-approved` has to write an audible build and a test build with foreign hashes, and to record `owner = chat`. It has to refuse a wrong SHA-256, a missing, old, or low battery count, a worktree with changes, a failed check, a stored failure, and an incomplete write. The repetition of its write has to refuse without the owner.
 - `flash-attest` has to write the file only after the last `yes`, and to replace one only after another. Without a terminal, inside `tmux`, with two different backups, with a missing proof, with proofs of another build, or with a wrong value it has to refuse.
 - `flash-forget-failure` has to delete the failure and every proof of its build, and nothing of another build. Without a terminal, inside `tmux` or `herdr`, with a wrong code, without the `yes`, or during a check it has to change nothing.
 - A step has to refuse without the four proofs, out of order, with a stored failure, and while a stop exists. A step that does not pass has to leave the stop, and then no write, restart, proof, or message may reach the unit. Times that are incomplete leave none.

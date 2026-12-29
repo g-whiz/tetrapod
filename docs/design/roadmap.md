@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-28 |
+| Date | 2026-12-29 |
 | Applies to | The order of the work, from the repository to the full feature set |
 
 ## Abstract
@@ -41,7 +41,7 @@ The owner and the agents plan the screens and controls together (OD-48), and `do
 
 The owner judges the interface on the unit and not on the published page (OD-133). The project therefore proposes to build a firmware with the interface for the unit before further work on the page. It takes the drivers for the screen and the controls from M5, and waits for neither the rest of M4 nor the rest of M5.
 
-This firmware needs a new bootstrap session (Section 5.2 of `docs/design/device-access.md`). The owner has to approve the session and be present. A build with sound is an audible build, so the owner has to approve each one in the current session and be present (SAFE-20 in Section 4 of the same document).
+The owner can flash this firmware at the terminal without a bootstrap session (OD-221). A build with sound is an audible build, so the owner has to approve each one in the current session and be present (SAFE-20 in Section 4 of `docs/design/device-access.md`).
 
 The sampler of the page shows filled chops (OD-134) and plays the real recordings (OD-137). Section 5.3 of `docs/design/interface-code.md` lists what has to be true before this page is published.
 
@@ -49,7 +49,7 @@ The recovery core, the switch to 320 MHz, and the build gate are built after M2 
 
 The first images for the unit, in M4, also answer the status request, which returns the battery count (OD-35 and PROP-17 in `docs/design/architecture.md`, and Section 4 of `docs/design/clock-and-status.md`). From then on the unit stays connected for long periods, and an agent needs the answer to decide when to charge it.
 
-M4 starts with a bootstrap session in the owner's presence, because its first image is the first build of this project on the unit. That session triggers each recovery function on the unit (Section 5.2 of `docs/design/device-access.md`). Agents flash test builds without the owner only after it has succeeded and the owner has recorded the result in the attestation (Section 8.2 of the same document). A later change to the recovery core, or to a file that it depends on, needs another bootstrap session in any milestone.
+M4 starts with a bootstrap session in the owner's presence, because its first image is the first build of this project on the unit. That session triggers each recovery function on the unit (Section 5.2 of `docs/design/device-access.md`). Agents flash test builds without the owner only after it has succeeded and the owner has recorded the result in the attestation (Section 8.2 of the same document). After a later change to the recovery core, or to a file that it depends on, unattended flashing needs another bootstrap session in any milestone. A flash with the owner at the terminal needs none (OD-221).
 
 From M4 on, the unit is connected to the recovery computer, which is the Raspberry Pi 2, while builds are flashed and tested. Section 5.4 of `docs/design/device-access.md` states the conditions for writes from it. Every audible build needs the owner's approval and presence (SAFE-20 in Section 4 of `docs/design/device-access.md`).
 
@@ -76,7 +76,7 @@ The timing program has answered parts of these questions before M4, on CPU0, in 
 | 4 to 7 | Nothing | Everything |
 | 9 | The share of the interrupts, and the time of CPU0 for its tracks | The sequencer, the interface, and the engine in one image |
 
-`docs/design/benchmark.md` proposes how each question is measured, and which result leads to which decision. The first bootstrap session did not wait for the benchmark, which needs a session of its own (proposal).
+`docs/design/benchmark.md` proposes how each question is measured, and which result leads to which decision. The first bootstrap session did not wait for the benchmark, which needs a session of its own before agents flash it unattended (proposal).
 
 The rest of question 9 is a point for a later session on the unit, because no image measures it yet. An image without the interface and the sequencer gives only an upper limit, so M5 has to repeat the measurement.
 
@@ -119,7 +119,7 @@ Swing, live recording, and the external clock come right after the first playabl
 | Note effects | The core effects of OD-25, with the tunings of OD-30 and OD-31, for the synthesizer. The rhythm effects of OD-33 for the drum kit and the sampler. Bouncing repeats come later than the core effects (OD-26). The proposed order of the core effects is the one in which OD-25 lists them. |
 | Presets | 12 user presets that projects share (OD-150), factory presets (OD-152), and their screens. They need the looks and the project store of M6, a format of their own, and a wider flash allow-list (Section 8 of `docs/design/tetra.md`). |
 | Arrangement | 4 clips per track (OD-37) and 4 scenes (OD-56). Key and mode per scene need the scenes, so they arrive here and not with the note effects (OD-32). A scene has no tuning, because tuning is only a note effect of each track (OD-45). |
-| Sampler | The sampler engines and features of OD-144. Section 4.2.7 of `docs/design/engine.md` describes them and says under which condition they fit. The proposed order is the larger record of a stored chop (Section 5.4 of `docs/design/project-format.md`), then the reader with reverse, both loops, and the speed limit, then the movable start and Crunch, then Stretch (OD-141), Freeze, the keys mode, and Cycle. Section 8 of `docs/design/project-format.md` says why the record comes first. Shot mode with its fade-out (OD-153, Section 4.2.8 of `docs/design/engine.md`), an attack and a release for each chop (OD-164), and a speed, pitch, level, and pan for each chop (OD-163) also need this record. Their place in the order is open. |
+| Sampler | The sampler engines and features of OD-144. Section 4.2.7 of `docs/design/engine.md` describes them and says under which condition they fit. Stretch (OD-141) comes first. The proposed order of the rest is the reader with reverse, both loops, and the speed limit, then the movable start and Crunch, then Freeze, the keys mode, and Cycle. |
 | Insert effects | Compressor, gate, multiband EQ, and ring modulation |
 | Sends | One free effect for each of the two sends, with delay and reverb at the start (OD-113). The free effects replace the fixed delay and the fixed reverb of the engine and the stored format. The format should change before its version 1 is fixed (proposal, Section 8 of `docs/design/project-format.md`). |
 | Filters | Acid or dirty, then comb, formant, and phaser (owner's order) |

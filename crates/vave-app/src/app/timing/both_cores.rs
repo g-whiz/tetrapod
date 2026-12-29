@@ -2,7 +2,8 @@ use core::fmt;
 
 use static_cell::ConstStaticCell;
 use vave_demo::Sound;
-use vave_kernels::{Beside, Cores, Event, PlayedSong, Probes, SongPlayer};
+use vave_engine::Cores;
+use vave_kernels::{Beside, Event, Job, PlayedSong, Probes, SongPlayer};
 use vave_recovery::LoadReport;
 use vave_ui::Session;
 
@@ -108,7 +109,7 @@ impl fmt::Debug for SplitTimer {
 impl SplitTimer {
     /// Sets the measurement up. Returns nothing when this program has already set one up.
     #[inline(never)]
-    pub(in crate::app) fn start(sound: &mut Sound, clock: Clock) -> Option<Self> {
+    pub(in crate::app) fn start(sound: &mut Option<Sound>, clock: Clock) -> Option<Self> {
         let (player, probes) = set_up(sound)?;
         Some(Self {
             player,
@@ -129,7 +130,7 @@ impl SplitTimer {
     pub(in crate::app) fn step(
         &mut self,
         session: &mut Session,
-        cores: &mut impl Cores,
+        cores: &mut impl for<'job> Cores<Job<'job>>,
     ) -> BothCores {
         let next = match self.step {
             Step::Start(song, way) => {
@@ -220,7 +221,7 @@ impl SplitTimer {
         session: &mut Session,
         song: usize,
         block: u32,
-        cores: &mut impl Cores,
+        cores: &mut impl for<'job> Cores<Job<'job>>,
     ) -> bool {
         let Some(played) = PlayedSong::ALL.get(song) else {
             return true;
@@ -244,7 +245,7 @@ impl SplitTimer {
         true
     }
 
-    fn time_pair(&mut self, number: usize, cores: &mut impl Cores) -> bool {
+    fn time_pair(&mut self, number: usize, cores: &mut impl for<'job> Cores<Job<'job>>) -> bool {
         let clock = self.clock;
         let Some(beside) = BESIDE.get(number / Probes::SHARED) else {
             return true;
@@ -262,7 +263,7 @@ impl SplitTimer {
         true
     }
 
-    fn time_alone(&mut self, number: usize, cores: &mut impl Cores) {
+    fn time_alone(&mut self, number: usize, cores: &mut impl for<'job> Cores<Job<'job>>) {
         if self.alone_rounds >= ROUNDS {
             return;
         }

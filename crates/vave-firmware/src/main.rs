@@ -11,8 +11,9 @@
 //! main loop, the audio path, and the USB poll all run. A panic or a processor
 //! exception stops the image with interrupts masked, so the watchdog resets it.
 //!
-//! A test build copies the busiest functions of the sound engine into RAM once the core,
-//! the watchdog, and the interrupt run, and before anything calls the engine. If the
+//! The image starts the second processor before the board, and both render each block. It
+//! copies the busiest functions of the sound and the drawing into RAM once the core, the
+//! watchdog, and the interrupt run, and before anything calls them. If the
 //! processor may not run code from there, the image runs on with silence and a dark display,
 //! and its status message says so.
 //!
@@ -43,7 +44,7 @@
 //!   fail on purpose, gives the recovery core the limits of a test build, and
 //!   replaces every sample of the audio output with silence. It also lights five
 //!   buttons, to compare a pulse, a blink, and steady dim lights. It carries out the steps
-//!   of the test of the second processor, which no other build starts, and times single
+//!   of the test of the second processor, and times single
 //!   instructions and the parts of the service interrupt. It turns on the
 //!   feature `measurement` of `vave-app`. Off by default.
 
@@ -64,7 +65,6 @@ mod ram_code;
 mod recovery;
 mod retained;
 mod scanner;
-#[cfg(feature = "recovery-test")]
 mod second_core;
 mod service;
 #[cfg(feature = "recovery-test")]
@@ -80,7 +80,7 @@ mod test_lights;
 mod vector;
 
 use fm1::{
-    Board,
+    Board, HeadphoneJack,
     audio::{Refill, RefillInterval, StartError, Stream},
     display::Display,
     time::{Timers, cycles},
@@ -91,7 +91,7 @@ use vave_recovery::{Path, SysExReader, sysex_bytes};
 #[cfg(feature = "recovery-test")]
 use {fm1::power::SupplySetup, vave_app::BothCores, vave_recovery::STATUS_MESSAGE};
 
-use crate::{service::handle as handle_service, status::Status};
+use crate::{second_core::Player, service::handle as handle_service, status::Status};
 
 /// The time between two looks at the lights. Each one goes through the clip on the screen.
 const LIGHTS_MILLIS: u32 = 40;
@@ -133,7 +133,18 @@ fn run() -> ! {
     #[cfg(feature = "recovery-test")]
     let without_usb = test_commands::fail_start_if_told();
     #[cfg(feature = "recovery-test")]
+    let is_told = second_core::is_told();
+    #[cfg(feature = "recovery-test")]
     let second_core = second_core::run_step_if_told();
+    // A step leaves CPU1 held or uses it, and the ROM starts it only once.
+    #[cfg(feature = "recovery-test")]
+    let player = if is_told {
+        Player::ABSENT
+    } else {
+        Player::start()
+    };
+    #[cfg(not(feature = "recovery-test"))]
+    let player = Player::start();
     #[cfg(feature = "recovery-test")]
     let counter_setting = stall_counters::setting_at_start();
     // SAFETY: The start-up code has set up RAM and runs on CPU0 with interrupts
@@ -166,7 +177,7 @@ fn run() -> ! {
     let status = Status::new(clock, power, refused);
     match board.audio.into_stream_with_frames() {
         Ok(stream) => {
-            let mut device = Device::new(app, stream, status, display);
+            let mut device = Device::new(app, player, stream, status, display, board.headphones);
             #[cfg(feature = "recovery-test")]
             {
                 if let Some(app) = &mut device.app {
@@ -196,10 +207,12 @@ fn create_app(_: &ram_code::Loaded) -> App {
 struct Device {
     /// The instrument, or nothing if its code cannot run from RAM.
     app: Option<App>,
+    player: Player,
     block: &'static mut Block,
     stream: Stream<BLOCK_FRAMES>,
     status: Status,
     display: Option<Display>,
+    headphones: HeadphoneJack,
     reader: SysExReader,
     last_advance: Time,
     last_lights: Time,
@@ -216,16 +229,20 @@ struct Device {
 impl Device {
     fn new(
         app: Option<App>,
+        player: Player,
         stream: Stream<BLOCK_FRAMES>,
         status: Status,
         display: Option<Display>,
+        headphones: HeadphoneJack,
     ) -> Self {
         Self {
             app,
+            player,
             block: BLOCK.take(),
             stream,
             status,
             display,
+            headphones,
             reader: SysExReader::new(),
             last_advance: now(),
             last_lights: now(),
@@ -374,7 +391,7 @@ impl Device {
             app.give_way();
         }
         let start = cycles();
-        app.render(self.block);
+        app.render(self.block, &mut self.player);
         finish(self.block);
         app.note_block(cycles().wrapping_sub(start));
         #[cfg(feature = "emulator-log")]
@@ -394,6 +411,7 @@ impl Device {
             return;
         }
         self.last_advance = now;
+        app.set_headphones(self.headphones.is_inserted(), now);
         app.set_battery(scanner::battery(), service::has_host());
         app.advance(now);
         // Keys that never rest must not keep the loop from the audio.

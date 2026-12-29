@@ -11,6 +11,7 @@ use crate::{
 const SAW: Norm = Norm::for_choice(2, 4);
 const NEVER: Norm = Norm::for_choice(2, 3);
 const CLIP: Norm = Norm::for_choice(1, 3);
+const UNIPOLAR: Norm = Norm::for_choice(1, 2);
 
 /// The place in a time parameter that is close to `seconds`.
 #[expect(
@@ -30,6 +31,16 @@ fn time(seconds: f32) -> Norm {
 )]
 fn rate(hertz: f32) -> Norm {
     Norm::new(((hertz / 0.01).log2() / 11.965_784 * 32_768.0).round() as u16).unwrap()
+}
+
+/// The place of the largest step of a random modulator, as a share of its range.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the tests use shares from 0.01 to 1"
+)]
+fn random_step(share: f32) -> Norm {
+    Norm::new(((share - 0.01) / 0.99 * 32_768.0).round() as u16).unwrap()
 }
 
 fn division(index: u8) -> Norm {
@@ -100,7 +111,7 @@ fn a_synchronized_oscillator_matches_the_song_position() {
     ];
     let (mut track, place, probe) = modulator(ModulatorKind::Lfo, Scope::Track);
     track.set(place, 0, SAW);
-    track.set(place, 6, NEVER);
+    track.set(place, 5, NEVER);
     let mut random = Random::new(0x3c6e_f372);
     for (index, (factor, divisor)) in (1..).zip(cycles) {
         track.set(place, 2, division(index));
@@ -133,7 +144,7 @@ fn the_shapes_run_through_their_known_points() {
         let (mut track, place, probe) = modulator(ModulatorKind::Lfo, Scope::Track);
         track.set(place, 0, Norm::for_choice(shape, 4));
         track.set(place, 2, division(7));
-        track.set(place, 6, NEVER);
+        track.set(place, 5, NEVER);
         for (index, expected) in (0..).zip(expected) {
             track.modulation.tick(SongPosition::new(5, index * quarter));
             assert_close(track.track_probe(probe), expected, 1e-5);
@@ -149,7 +160,7 @@ fn the_skew_moves_the_middle_of_the_wave() {
     let (mut track, place, probe) = modulator(ModulatorKind::Lfo, Scope::Track);
     track.set(place, 0, SAW);
     track.set(place, 2, division(7));
-    track.set(place, 6, NEVER);
+    track.set(place, 5, NEVER);
     for (skew, middle) in [(Norm::ZERO, 0.01), (Norm::HALF, 0.5), (Norm::ONE, 0.99)] {
         track.set(place, 4, skew);
         for (place_in_cycle, expected) in [
@@ -171,17 +182,31 @@ fn the_skew_moves_the_middle_of_the_wave() {
 }
 
 #[test]
-fn a_fade_in_starts_again_with_each_note() {
-    let (mut track, place, probe) = modulator(ModulatorKind::Lfo, Scope::Voice);
-    track.set(place, 0, Norm::ONE);
-    track.set(place, 1, Norm::ZERO);
-    track.set(place, 5, time(1.0));
-    for count in 0..2 {
-        track.note_on(0, count);
-        track.run(0.5);
-        assert_close(track.voice_probe(probe, 0), 0.5, 1e-3);
-        track.run(0.6);
-        assert_close(track.voice_probe(probe, 0), 1.0, 1e-6);
+fn a_unipolar_oscillator_moves_its_target_to_one_side() {
+    for shape in 0..4 {
+        let play = |polarity| {
+            let (mut track, place, probe) = modulator(ModulatorKind::Lfo, Scope::Voice);
+            track.set(place, 0, Norm::for_choice(shape, 4));
+            track.set(place, 1, rate(10.0));
+            track.set(place, 6, polarity);
+            track.note_on(0, 0);
+            let values = (0..200).map(|_| {
+                track.tick();
+                track.voice_probe(probe, 0)
+            });
+            values.collect::<Vec<_>>()
+        };
+        let (bipolar, unipolar) = (play(Norm::ZERO), play(UNIPOLAR));
+        for (wave, value) in bipolar.iter().zip(&unipolar) {
+            assert_close(*value, f32::midpoint(*wave, 1.0), 1e-6);
+        }
+        let (lowest, highest) = unipolar
+            .iter()
+            .fold((1.0_f32, 0.0_f32), |(lowest, highest), value| {
+                (lowest.min(*value), highest.max(*value))
+            });
+        assert_close(lowest, 0.0, 0.02);
+        assert_close(highest, 1.0, 0.02);
     }
 }
 
@@ -189,7 +214,7 @@ fn a_fade_in_starts_again_with_each_note() {
 fn an_oscillator_that_never_restarts_has_one_phase_for_all_notes() {
     let (mut track, place, probe) = modulator(ModulatorKind::Lfo, Scope::Voice);
     track.set(place, 0, SAW);
-    track.set(place, 6, NEVER);
+    track.set(place, 5, NEVER);
     track.note_on(0, 0);
     track.run(0.3);
     track.note_on(3, 1);
@@ -197,7 +222,7 @@ fn an_oscillator_that_never_restarts_has_one_phase_for_all_notes() {
     let first = track.voice_probe(probe, 0);
     assert_eq!(first.to_bits(), track.voice_probe(probe, 3).to_bits());
 
-    track.set(place, 6, Norm::ZERO);
+    track.set(place, 5, Norm::ZERO);
     track.note_on(2, 2);
     track.tick();
     assert_close(track.voice_probe(probe, 2), -1.0, 2.5 * TICK_SECONDS);
@@ -209,7 +234,7 @@ fn a_new_clip_restarts_what_follows_the_clip() {
         let (mut track, place, probe) = modulator(ModulatorKind::Lfo, Scope::Voice);
         track.set(place, 0, SAW);
         track.set(place, 2, division(index));
-        track.set(place, 6, CLIP);
+        track.set(place, 5, CLIP);
         track.note_on(0, 0);
         track.run(0.2);
         track.note_on(3, 0);
@@ -387,7 +412,7 @@ fn random_steps(track: &mut Track, probe: ParameterIndex, count: u32) -> Vec<f32
 fn random_values_never_change_between_releases() {
     let (mut track, place, probe) = modulator(ModulatorKind::Random, Scope::Track);
     track.set(place, 1, division(7));
-    track.set(place, 4, NEVER);
+    track.set(place, 5, NEVER);
     track.apply(PatchChange::Seed {
         project: 1234,
         track: 2,
@@ -419,11 +444,135 @@ fn random_values_cover_their_range_evenly() {
 fn a_repeat_length_gives_a_looping_pattern() {
     let (mut track, place, probe) = modulator(ModulatorKind::Random, Scope::Track);
     track.set(place, 1, division(7));
-    track.set(place, 3, Norm::for_choice(5, 17));
+    track.set(place, 7, Norm::for_choice(5, 17));
     let values = random_steps(&mut track, probe, 15);
     assert_eq!(values[..5], values[5..10]);
     assert_eq!(values[..5], values[10..]);
     assert_ne!(values[0], values[1]);
+}
+
+#[test]
+fn a_small_step_keeps_each_random_value_near_the_one_before() {
+    for (step, repeat) in [
+        (0.01, 0),
+        (0.05, 0),
+        (0.3, 0),
+        (0.6, 0),
+        (0.05, 16),
+        (0.3, 7),
+    ] {
+        let (mut track, place, probe) = modulator(ModulatorKind::Random, Scope::Track);
+        track.set(place, 1, division(7));
+        track.set(place, 4, random_step(step));
+        track.set(place, 5, NEVER);
+        track.set(place, 7, Norm::for_choice(repeat, 17));
+        let values = random_steps(&mut track, probe, 4000);
+        let largest = values
+            .windows(2)
+            .map(|pair| (pair[1] - pair[0]).abs())
+            .fold(0.0, f32::max);
+        assert!(
+            (step..2.0 * step + 1e-4).contains(&largest),
+            "a step of {step} repeated after {repeat} moves by {largest}"
+        );
+        assert!(values.iter().all(|value| value.abs() <= 1.0));
+        if repeat == 0 {
+            for sign in [-1.0, 1.0] {
+                let farthest = values.iter().map(|value| sign * value).fold(0.0, f32::max);
+                assert!(farthest > 0.8, "{farthest} on the side of {sign} at {step}");
+            }
+        } else {
+            let repeat = usize::from(repeat);
+            assert_eq!(values[..repeat], values[repeat..2 * repeat]);
+        }
+    }
+}
+
+#[test]
+fn a_new_step_or_repeat_length_counts_from_the_next_random_value_on() {
+    let create = || {
+        let (mut track, place, probe) = modulator(ModulatorKind::Random, Scope::Track);
+        track.set(place, 1, division(7));
+        track.set(place, 5, NEVER);
+        (track, place, probe)
+    };
+    let change = |track: &mut Track, place| {
+        track.set(place, 4, random_step(0.1));
+        track.set(place, 7, Norm::for_choice(5, 17));
+    };
+    let (mut kept, place, probe) = create();
+    let first = random_steps(&mut kept, probe, 8);
+    let (mut track, _, _) = create();
+    let before = random_steps(&mut track, probe, 7);
+    change(&mut track, place);
+    track.modulation.tick(SongPosition::new(6, 3 << 30));
+    assert_eq!(track.track_probe(probe), before[6]);
+    let (mut other, _, _) = create();
+    change(&mut other, place);
+    let expected = random_steps(&mut other, probe, 12);
+    track.modulation.tick(SongPosition::new(7, 1 << 31));
+    assert_eq!(track.track_probe(probe), expected[7]);
+    assert_ne!(expected[7], first[7]);
+}
+
+#[test]
+fn random_values_that_keep_near_each_other_are_the_same_after_a_jump() {
+    let create = || {
+        let (mut track, place, probe) = modulator(ModulatorKind::Random, Scope::Track);
+        track.set(place, 1, division(7));
+        track.set(place, 2, Norm::ONE);
+        track.set(place, 4, random_step(0.02));
+        track.set(place, 5, NEVER);
+        (track, probe)
+    };
+    let (mut played, probe) = create();
+    let values = random_steps(&mut played, probe, 300);
+    for quarter in [299, 1, 128, 127, 40, 256] {
+        let (mut jumped, probe) = create();
+        jumped.modulation.tick(SongPosition::new(quarter, 1 << 31));
+        let value = jumped.track_probe(probe);
+        assert_eq!(value.to_bits(), values[quarter as usize].to_bits());
+    }
+}
+
+#[test]
+fn the_range_and_the_polarity_limit_the_random_values() {
+    let play = |range, polarity| {
+        let (mut track, place, probe) = modulator(ModulatorKind::Random, Scope::Track);
+        track.set(place, 1, division(7));
+        track.set(place, 3, range);
+        track.set(place, 6, polarity);
+        random_steps(&mut track, probe, 200)
+    };
+    let whole = play(Norm::ONE, Norm::ZERO);
+    for (range, limit) in [(Norm::ZERO, 0.0), (Norm::HALF, 0.5), (Norm::ONE, 1.0)] {
+        let (bipolar, unipolar) = (play(range, Norm::ZERO), play(range, UNIPOLAR));
+        for ((value, bipolar), unipolar) in whole.iter().zip(bipolar).zip(unipolar) {
+            assert_close(bipolar, limit * value, 1e-6);
+            assert_close(unipolar, limit * f32::midpoint(*value, 1.0), 1e-6);
+        }
+    }
+}
+
+#[test]
+fn each_voice_draws_its_own_values_that_keep_near_each_other() {
+    let (mut track, place, probe) = modulator(ModulatorKind::Random, Scope::Voice);
+    track.set(place, 0, rate(40.0));
+    track.set(place, 4, random_step(0.05));
+    track.note_on(0, 0);
+    track.note_on(1, 1);
+    let mut before: Option<[f32; 2]> = None;
+    let mut has_differed = false;
+    for _ in 0..2000 {
+        track.tick();
+        let values = [0, 1].map(|voice| track.voice_probe(probe, voice));
+        for (value, before) in values.iter().zip(before.unwrap_or(values)) {
+            assert!((value - before).abs() < 0.101);
+        }
+        has_differed |= (values[0] - values[1]).abs() > 0.2;
+        before = Some(values);
+    }
+    assert!(has_differed);
 }
 
 #[test]
@@ -433,7 +582,7 @@ fn each_note_has_random_values_of_its_own() {
     track.note_on(1, 1);
     track.tick();
     assert_ne!(track.voice_probe(probe, 0), track.voice_probe(probe, 1));
-    track.set(place, 4, NEVER);
+    track.set(place, 5, NEVER);
     track.note_on(2, 2);
     track.note_on(3, 3);
     track.tick();
@@ -446,7 +595,7 @@ fn a_change_from_a_note_value_to_a_rate_keeps_the_phase() {
     track.set(place, 0, SAW);
     track.set(place, 1, rate(0.1));
     track.set(place, 2, division(7));
-    track.set(place, 6, NEVER);
+    track.set(place, 5, NEVER);
     track.modulation.tick(SongPosition::new(9, 3 << 30));
     let before = track.track_probe(probe);
     track.set(place, 2, division(0));
@@ -459,7 +608,7 @@ fn synchronized_saw(scope: Scope, restart: Norm) -> (Track, ParameterIndex) {
     let (mut track, place, probe) = modulator(ModulatorKind::Lfo, scope);
     track.set(place, 0, SAW);
     track.set(place, 2, division(7));
-    track.set(place, 6, restart);
+    track.set(place, 5, restart);
     (track, probe)
 }
 
@@ -549,7 +698,7 @@ fn only_the_chosen_event_restarts_an_oscillator_of_the_track() {
     let run = |restart, event: fn(&mut Track)| {
         let (mut track, place, probe) = modulator(ModulatorKind::Lfo, Scope::Track);
         track.set(place, 0, SAW);
-        track.set(place, 6, restart);
+        track.set(place, 5, restart);
         track.run(0.3);
         event(&mut track);
         track.tick();
@@ -592,12 +741,12 @@ fn free_steps_and_random_values_follow_their_rate() {
 }
 
 #[test]
-fn random_values_slew_from_the_one_before() {
+fn random_values_move_smoothly_from_the_one_before() {
     for repeat in [0, 3] {
         let (mut track, place, probe) = modulator(ModulatorKind::Random, Scope::Track);
         track.set(place, 1, division(7));
-        track.set(place, 3, Norm::for_choice(repeat, 17));
-        track.set(place, 4, NEVER);
+        track.set(place, 7, Norm::for_choice(repeat, 17));
+        track.set(place, 5, NEVER);
         let values = random_steps(&mut track, probe, 5);
         track.set(place, 2, Norm::HALF);
         for step in 0..5 {
@@ -725,9 +874,9 @@ fn the_random_value_of_a_note_depends_on_the_note_the_track_and_the_seed() {
 #[test]
 fn a_clip_that_starts_in_the_middle_has_the_phase_of_one_that_played() {
     for (kind, restart, rate) in [
-        (ModulatorKind::Lfo, 6, 2),
+        (ModulatorKind::Lfo, 5, 2),
         (ModulatorKind::Steps, 4, 2),
-        (ModulatorKind::Random, 4, 1),
+        (ModulatorKind::Random, 5, 1),
     ] {
         for scope in [Scope::Track, Scope::Voice] {
             let create = || {

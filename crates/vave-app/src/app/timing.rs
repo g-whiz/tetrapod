@@ -3,11 +3,8 @@ mod both_cores;
 use core::{fmt, hint::black_box, iter::zip};
 
 use static_cell::{ConstStaticCell, StaticCell};
-use vave_demo::Sound;
-use vave_kernels::{
-    BlockOutput, Event, Mixer, PlayedSong, Probes, SongPlayer, SongSequencer, SongState, Track,
-    load::DELAY_SAMPLES,
-};
+use vave_demo::{Parts, Sound};
+use vave_kernels::{Event, PlayedSong, Probes, SongPlayer, SongSequencer, SongState};
 use vave_recovery::LoadReport;
 use vave_ui::Session;
 
@@ -63,63 +60,39 @@ const LOOP_RUNS: u32 = 32;
 
 /// Everything that a [`SongTimer`] keeps outside of the stack.
 struct Memory {
-    tracks: [StaticCell<Track>; TRACKS],
-    mixer: StaticCell<Mixer>,
-    events: StaticCell<BlockOutput>,
     state: StaticCell<SongState>,
-    delay: ConstStaticCell<[i16; DELAY_SAMPLES]>,
     probes: ConstStaticCell<Probes>,
     results: ConstStaticCell<Results>,
 }
 
 /// The memory of the only measurement of a program.
 static MEMORY: Memory = Memory {
-    tracks: [const { StaticCell::new() }; _],
-    mixer: StaticCell::new(),
-    events: StaticCell::new(),
     state: StaticCell::new(),
-    delay: ConstStaticCell::new([0; _]),
     probes: ConstStaticCell::new(Probes::new()),
     results: ConstStaticCell::new(Results::NONE),
 };
 
-fn track(cell: &'static StaticCell<Track>) -> &'static mut Track {
-    cell.init_with(|| const { Track::new() })
-}
-
-/// Returns before the next part is set up, so that its temporary copy leaves the stack.
-#[inline(never)]
-fn mixer(cell: &'static StaticCell<Mixer>) -> &'static mut Mixer {
-    cell.init_with(Mixer::new)
-}
-
-#[inline(never)]
-fn events(cell: &'static StaticCell<BlockOutput>) -> &'static mut BlockOutput {
-    cell.init_with(BlockOutput::new)
-}
-
 #[inline(never)]
 fn state(cell: &'static StaticCell<SongState>) -> &'static mut SongState {
-    cell.init_with(SongState::new)
+    cell.init_with(|| const { SongState::new() })
 }
 
-/// Sets up the player of the songs, which takes the memory of the delay and the reverb from
-/// `sound`: for the reverb of the songs and for the loops of the metal oscillators. Returns
-/// nothing when this program has already set one up, or when the recording of the sampler is
-/// refused, which does not happen.
+/// Sets up the player of the songs, which takes the engine from `sound`. Returns nothing when
+/// this program has already set one up, or when the recording of the sampler is refused, which
+/// does not happen.
 #[inline(never)]
-fn set_up(sound: &mut Sound) -> Option<(SongPlayer<'static>, &'static mut Probes)> {
+fn set_up(sound: &mut Option<Sound>) -> Option<(SongPlayer<'static>, &'static mut Probes)> {
     let probes = MEMORY.probes.try_take()?;
-    let lines = sound.take_lines()?;
-    let loops = lines.delay.first_chunk_mut()?;
-    loops.fill(0);
-    lines.reverb.fill(0);
-    let tracks = MEMORY.tracks.each_ref().map(track);
-    let mixer = mixer(&MEMORY.mixer);
-    let events = events(&MEMORY.events);
+    let Parts {
+        tracks,
+        mixer,
+        events,
+        loops,
+        delay,
+        reverb,
+    } = sound.take()?.into_parts();
     let state = state(&MEMORY.state);
-    let lines = (MEMORY.delay.take(), &mut lines.reverb);
-    let player = SongPlayer::new(tracks, mixer, events, state, loops, lines)?;
+    let player = SongPlayer::new(tracks, mixer, events, state, loops, (delay, reverb))?;
     Some((player, probes))
 }
 
@@ -359,7 +332,7 @@ impl fmt::Debug for SongTimer {
 impl SongTimer {
     /// Sets the measurement up. Returns nothing when this program has already set one up.
     #[inline(never)]
-    pub(super) fn start(sound: &mut Sound, clock: Clock) -> Option<Self> {
+    pub(super) fn start(sound: &mut Option<Sound>, clock: Clock) -> Option<Self> {
         let (player, probes) = set_up(sound)?;
         Some(Self {
             player,

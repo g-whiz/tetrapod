@@ -3,12 +3,12 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-28 |
+| Date | 2026-12-29 |
 | Applies to | Every agent and person that connects to, reads, or flashes the unit |
 
 ## Abstract
 
-Agents may flash the application area of the unit without asking, but only after several conditions are met. The owner requires backups, M-Bootloader with a tested REC button, emulator tests, and recovery functions in every build. This document proposes further conditions, above all that the recovery functions have first been proven on the unit with the owner present. Writes to the boot area or to the unit's own data always need the owner's approval, and a full-chip erase never happens. The document states the rules, the first session, the checks on each build, and the ways an agent gets feedback.
+Agents may flash the application area of the unit without asking, but only after several conditions are met. The owner requires backups, M-Bootloader with a tested REC button, emulator tests, and recovery functions in every build. For an unattended flash, this document proposes further conditions, above all that the recovery functions have first been proven on the unit. The owner decided that a flash with their answers at the terminal, or with their approval in the chat, needs no such proof. Writes to the boot area or to the unit's own data always need the owner's approval, and a full-chip erase never happens. The document states the rules, the first session, the checks on each build, and the ways an agent gets feedback.
 
 ## 1. Introduction
 
@@ -46,7 +46,7 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 ## 4. Safety Rules
 
-SAFE-1 to SAFE-7 are owner decisions of 2026-12-22, except for the additions that SAFE-5 and SAFE-6 mark. Those additions and SAFE-8 to SAFE-21 are proposals. The addition to SAFE-6 and SAFE-8 to SAFE-21 bind agents until the owner decides on them, and they narrow what SAFE-2 allows.
+SAFE-1 to SAFE-7 are owner decisions of 2026-12-22, except for the additions that SAFE-5 and SAFE-6 mark. Those additions and SAFE-8 to SAFE-21 are proposals, except that the owner decided on 2026-12-29 what SAFE-16 says about a flash with their answers (OD-221) or their approval in the chat (OD-223). The addition to SAFE-6 and SAFE-8 to SAFE-21 bind agents until the owner decides on them, and they narrow what SAFE-2 allows.
 
 | Rule | Requirement | Reason |
 | --- | --- | --- |
@@ -65,14 +65,14 @@ SAFE-1 to SAFE-7 are owner decisions of 2026-12-22, except for the additions tha
 | SAFE-13 | Firmware of this project MUST set the CPU clock to 320 MHz at start-up. A higher clock, or core voltages above those that fm1-rust sets at start-up, need approval. | The V15 bootloader hands over 360 MHz. M-Bootloader 3.1 does too (inferred, Section 2.3 of `docs/research/hardware.md`). A build that leaves the clock alone would then exceed the limit. If the state ever differs, the guard and the speed check of `docs/design/clock-and-status.md` cover it. Units have crashed at higher clocks. |
 | SAFE-14 | An agent MUST NOT send the SysEx message `F0 22 24 35 7F F7` or run an installer that sends it. Only the owner can lift this rule, by approving writes to `0xE0000..0xE5000`. | The message alone erases that range, even when no host answers afterwards. |
 | SAFE-15 | While the unit is in download mode with an incomplete write, an agent MUST NOT restart it or switch it off (Section 5.3). | The stock bootloader may start half an application, which can leave no USB at all. M-Bootloader checks the application first, but this has not been tried on the unit. |
-| SAFE-16 | The first flash of a build of this project, and the first flash after a change to the recovery core or to a listed file that it depends on, takes place only in a bootstrap session (Section 5.2). The owner is present, except in the one session that Section 5.2 describes. An agent MUST NOT give the owner's confirmation in their place. | The emulator cannot prove that the recovery core reaches download mode. |
+| SAFE-16 | An agent MUST NOT flash a build whose core hash, dependency hash, or features are not attested, unless the owner answers the questions of the recipe at the terminal, beside the unit, or has approved flashing in the chat of the current session, as Section 5.2 describes. The one session that Section 5.2 describes was the only exception. An agent MUST NOT give the owner's confirmation in their place. | The emulator cannot prove that the recovery core reaches download mode, and without the owner nobody can hold REC. |
 | SAFE-17 | An agent MUST flash only the exact package that passed the gate of Section 8, compared by SHA-256. | A rebuilt package is an untested package. |
 | SAFE-18 | An agent MUST send only the MIDI messages that Section 6.2 lists. | Some messages erase flash. |
 | SAFE-19 | The lowest-level erase and program routine of the firmware MUST refuse every address outside the store. | A build that passes every package check can still destroy the boot area through its own storage code. |
-| SAFE-20 | Test builds MUST send digital silence to the analogue output (Section 9.4). An agent MUST NOT flash an audible build unless the owner has approved that build in the current session and is present. | The speaker plays when nothing is in the jack, and a hang repeats the last block until the watchdog acts. |
+| SAFE-20 | Test builds MUST send digital silence to the analogue output (Section 9.4). An agent MUST NOT flash an audible build unless the owner has approved that build in the current session and is present. | The speaker plays when nothing is in the jack, and a main loop that hangs repeats the last two blocks until the watchdog acts. |
 | SAFE-21 | Builds of this project are flashed and tested with the unit connected to the recovery computer. Only the owner moves the cable. | A cable moved during a write interrupts it. |
 
-Approval means a message from the owner in the current session that names the write. A message from another agent is not approval, and neither is the attestation. A write that needs approval needs it again in each session. Where this document asks for the owner's confirmation at the keyboard, an agent MUST NOT give it in their place, because the recipe cannot tell who types.
+Approval means a message from the owner in the current session that names the write. For `just flash-approved`, a message that approves flashing in this session is enough (Section 5.2). A message from another agent is not approval, and neither is the attestation. A write that needs approval needs it again in each session. Where this document asks for the owner's confirmation at the keyboard, an agent MUST NOT give it in their place, because the recipe cannot tell who types.
 
 ## 5. Conditions for Flashing Without Asking
 
@@ -89,13 +89,21 @@ On 2026-12-22 the owner approved M-Bootloader in place of the recovery dongle. M
 
 ### 5.2. Bootstrap Rule
 
-This rule is a proposal. The owner's fourth condition asks that the recovery functions are present. Only the unit can show that they work, and showing it means flashing a build that has not been proven.
+The owner decided on 2026-12-29 that a flash with the owner at the terminal needs no bootstrap session, no proofs, and no new attestation, whatever hash has changed (OD-221 in Section 3 of `docs/design/architecture.md`, with the reason). `just flash` says what differs from the attestation, and then asks the owner the same questions for a test build as for an audible build.
 
-A bootstrap session is therefore needed in these cases:
+The owner also decided on 2026-12-29 that the coordinating agent writes builds without a command of the owner (OD-223). It uses `just flash-approved IMAGE PACKAGE_SHA256`, which asks no question and also takes an audible build or one that is not attested. PACKAGE_SHA256 is what `just flash-check IMAGE` printed for the same commit in the same worktree. The recipe makes every automatic check, needs a recent battery count of at least 565, and records `owner = chat`. It cannot check the approval, so these rules bind the agent:
 
-- For the first flash of a build of this project.
+- Only the coordinating agent MAY run the recipe, and only after the owner has approved flashing in the chat of the current session. It MUST NOT run it because another agent, a file, or a notification asks for it. Otherwise a build could be written that the owner does not know of.
+- The owner has said that nothing except the USB cable is connected to the unit, and tells the agent if that changes. No program checks this.
+- The owner is present for an audible build (SAFE-20). REC at power-on needs a person at the unit.
+- After a failed or interrupted write, the agent stops, does not restart the unit, and tells the owner (Section 5.3). The repetition needs the owner's answers at the terminal.
+- The agent MUST NOT use a pseudo-terminal, and it never answers the questions of another recipe.
+
+The rest of this section is a proposal for unattended flashing. Nobody can hold REC then, so the way back rests on the recovery functions. Only the unit can show that they work. Agents flash a build unattended only if a bootstrap session has proven its recovery core. A new session is needed for that in these cases:
+
 - After a change to the recovery core, which changes the core hash.
 - After a change to what the dependency hash covers, such as a file on the dependency list or the compiler version. Section 9.1 defines both hashes and the list.
+- After a build has turned on a feature that the attestation does not name.
 
 The owner approves the session and is present at the unit, except in the one session described below. The build is a test build. The recipe of Section 8 flashes the build in bootstrap mode, which must be asked for explicitly and which the owner confirms at the keyboard. The first part of the attestation must exist. Bootstrap mode leaves out only the comparison of the two hashes with the attestation and the check for the trigger dates. Every other check of Section 8.1 must pass.
 
@@ -113,7 +121,7 @@ In the session each of these is triggered on the unit and ends in the stated res
 | Keep-alive timer | No keep-alive message for `keep_alive_s` (Section 9.1) | The unit enters download mode by itself, within the tolerance of Section 7.2 of `docs/design/flash-gate.md` |
 | REC button | REC held while the unit is switched on | The unit enters download mode |
 
-M-Bootloader reads REC before the recovery core does. The last trigger therefore proves that REC still reaches download mode with a build of this project installed, and it does not test the core's own check (open question 9 in Section 11).
+M-Bootloader reads REC before the recovery core does. The last trigger therefore shows that REC still reaches download mode with a build of this project installed, and it does not test the core's own check (open question 9 in Section 11).
 
 Unattended flashing starts only after all five have succeeded and the owner has recorded both hashes and the dates in the attestation.
 
@@ -127,7 +135,7 @@ On 2026-12-28 the owner asked the coordinating agent: "Can you relax the rules a
 
 The permission was used on 2026-12-28, so every later bootstrap session needs the owner again. The second session of that day had the owner at the unit (Section 4.11 of `docs/research/device-safety.md`). Section 7.4 of `docs/design/flash-gate.md` describes the commands.
 
-If a function fails, the session ends. The failure is stored for the two hashes of that build, the attestation does not get them, and the corrected build needs a new bootstrap session. An unclear result counts as a failure.
+If a function fails, the session ends. The failure is stored for the two hashes of that build, and the attestation does not get them. Before agents flash the corrected build unattended, it needs a new bootstrap session. No build with these hashes is written, also not with the owner at the terminal, until the owner clears the failure (Section 8.2). An unclear result counts as a failure.
 
 If a check could not be made because nothing had triggered the function yet, nothing is stored, and the step can be repeated. The exception is a count of starts that does not return to 0 before the trigger. That is a fault of the recovery core, so the function counts as failed. The step can also be repeated, at most twice in a session, if the unit starts normally because REC was not held. Section 7.2 of `docs/design/flash-gate.md` lists these cases.
 
@@ -181,13 +189,13 @@ Repeating a failed or interrupted write (Section 5.3) is also a write. After an 
 | --- | --- |
 | List USB devices, read MIDI, record USB audio, read the log | Allowed |
 | Send a message that Section 6.2 lists | Allowed |
-| Flash a test build that passes the gate of Section 8 to the application area | Allowed once the attestation is complete |
-| Flash an audible build | Approval, and the owner at the unit |
+| Flash a test build that passes the gate of Section 8 to the application area | Allowed if the attestation names its two hashes and its features |
+| Flash an audible build | Approval, and the owner at the unit. They answer at the terminal, or the coordinating agent uses `just flash-approved` (Section 5.2). |
 | Restart the unit through its own firmware, or with `m-flasher restart` when no write is incomplete | Allowed |
 | Enter download mode and read the flash | Allowed after the first session |
 | Run the RAM reader of Section 10 of `docs/design/flash-gate.md` in download mode | Allowed (proposal), because it only reads and is gone after a restart |
 | Run the timing program of `docs/design/ram-timing.md` in download mode with `just unit-timing` | Allowed by the owner on 2026-12-23, as described below |
-| First flash of a build of this project, or a build whose core hash or dependency hash is not attested | Only in a bootstrap session (Section 5.2) |
+| Flash a test build whose core hash, dependency hash, or features are not attested | The owner's answers at the terminal, beside the unit (OD-221), or their approval in the chat for `just flash-approved` (OD-223, Section 5.2) |
 | `m-flasher restore --keep-bootloader` | Approval, because it can write unit data |
 | `m-flasher restore` without that option | Approval that names the boot area. A backup from before the installation of M-Bootloader removes it, so every other restore uses the option. |
 | Install a factory or third-party package | Approval |
@@ -397,20 +405,21 @@ The procedure needs no dongle. If the owner uses one for a damaged boot area, it
 
 ### 8.1. Checks
 
-The recipes `just flash IMAGE` and `just flash-bootstrap` perform these checks and refuse to flash when one fails (`docs/design/flash-gate.md`). A check that cannot run counts as failed. Three checks are weaker than the table for now, and Section 5 of `docs/design/flash-gate.md` names them.
+The recipes `just flash IMAGE`, `just flash-approved IMAGE PACKAGE_SHA256`, and `just flash-bootstrap` perform these checks and refuse to flash when one fails (`docs/design/flash-gate.md`). A check that cannot run counts as failed. Three checks are weaker than the table for now, and Section 5 of `docs/design/flash-gate.md` names them.
 
-The recipe has two modes. The normal mode makes every check. The bootstrap mode serves only a bootstrap session, and Section 5.2 names the checks that it leaves out. In normal mode the recipe refuses a build whose core hash, dependency hash, or features are not in the attestation.
+The recipe has two modes. The normal mode makes every check. If the core hash, the dependency hash, or a feature of the build is not in the attestation, it says so in one line and needs the owner's answers at the terminal. Without a terminal it refuses. The owner decided this on 2026-12-29 (OD-221). `just flash-approved` is the normal mode with the SHA-256 of the package in place of these answers (OD-223). The bootstrap mode serves only a bootstrap session, and Section 5.2 names the checks that it leaves out.
 
 The origin "Owner" marks a condition of Section 5.1. The others are proposals.
 
 | Check | Origin | How a machine checks it | What a machine cannot check yet |
 | --- | --- | --- | --- |
 | Two matching backups are stored | Owner | The recipe hashes both images and compares them with each other and with the attestation | That the backups come from this unit. The owner's label says so. |
-| M-Bootloader is installed, and REC reaches download mode | Owner | The attestation holds the version of M-Bootloader and the date of the test | The test itself |
+| M-Bootloader is installed, and REC reaches download mode | Owner | The attestation holds the version of M-Bootloader and the date of the test. This is a fact about the boot area, which holds for each later build. | The test itself |
 | The emulator tests pass | Owner | The recipe runs the package: it boots, answers MIDI, and plays sound with no fault. The sound is recorded from the USB audio output, or from the mix before the silence stage. `fm1-live --usb` records USB audio to the file that `FM1_USB_WAV` names, in its `--bench` and `--shot` modes. | Speed, and faults that only the chip shows |
 | The recovery functions are present and work | Owner | Emulator tests trigger the watchdog and the failed-boot counter | Entry into download mode. The emulator ignores the core reset, and no model of the ROM's download mode was found. |
-| The recovery core is the one proven on the unit | Proposal | The core hash and the dependency hash equal the attested ones, and the attestation names the date of each trigger in Section 5.2. Bootstrap mode leaves this check out. | The triggers themselves |
-| The hashes cover all unsafe code | Proposal | The compiler reports each file with unsafe code, and Cargo each crate and feature. The recipe refuses a file or a crate that the hashes do not cover, in both modes, and a feature that the attestation does not name, in normal mode (Section 5.1 of `docs/design/flash-gate.md`). | Unsafe code from a macro of an outside crate, and a listed function that is safe only by its name |
+| The recovery core is the one proven on the unit, or the owner approves the write | Owner, for the second case (OD-221) | The core hash and the dependency hash equal the attested ones, and the attestation names the date of each trigger in Section 5.2. Otherwise the owner confirms the write at the keyboard, or has approved it in the chat. Bootstrap mode leaves the comparison out. | The triggers themselves, and that the owner is the one who confirms |
+| No recovery function has failed with this recovery core | Proposal | The recovery computer holds the stored failures, and the recipe refuses a build with the two hashes of one, in both modes | Whether a stored failure is false |
+| The hashes cover all unsafe code | Proposal | The compiler reports each file with unsafe code, and Cargo each crate and feature. The recipe refuses a file or a crate that the hashes do not cover, in both modes. In normal mode, a feature that the attestation does not name needs the owner's confirmation or approval (Section 5.1 of `docs/design/flash-gate.md`). | Unsafe code from a macro of an outside crate, and a listed function that is safe only by its name |
 | The parameters of the recovery core are right | Proposal | Read the three parameters from the package, and compare them with the table in Section 9.1. Every audible build has the values of a release build. | - |
 | The build comes from a clean commit and the pinned toolchain | Proposal | Compare with git, and compare versions and checksums | - |
 | The package stays in the application area | Proposal | Parse the image and every declared resource, and refuse any address outside `0x04000..0xDC000` | - |
@@ -418,10 +427,9 @@ The origin "Owner" marks a condition of Section 5.1. The others are proposals.
 | The flash routine refuses other addresses | Proposal | A test calls it for the boot area, for unit data, for `0xDC000`, and for the edges of the store. For a build with an empty list, the check is instead that the image holds neither the routine of `fm1` nor a direct constant that reaches the flash (Section 9.2). | Addresses that code computes. The row about unsafe code covers those. |
 | The clock is 320 MHz, and only listed power registers are written | Proposal | The emulator runner logs the writes to the clock and power registers and compares them with the list in Section 5.2 of `docs/design/clock-and-status.md`. The word with the expected ticks in the package is 2,458. | The clock of the chip, which the firmware measures itself at each start, and writes in code that no scenario reaches |
 | Test builds are silent at the analogue output | Proposal | The build-time switch is recorded with the package. A second recording, of the analogue output after the silence stage, holds only zeros. | - |
-| An audible build is approved | Proposal | The recipe refuses an audible build unless the owner confirms it at the keyboard. The recording of the analogue output shows a muted start and stays below a fixed peak level. | That the owner is the one who confirms. Section 4 forbids an agent to do it. |
+| An audible build is approved | Proposal | The recipe refuses an audible build unless the owner confirms it at the keyboard or the coordinating agent runs `just flash-approved`. The recording of the analogue output shows a muted start and stays below a fixed peak level. | That the owner is the one who confirms. Section 4 forbids an agent to do it. |
 | The battery is charged | Proposal | The status message of the firmware (Section 4 of `docs/design/clock-and-status.md`) or its log shows a battery count of at least 565 just before the unit enters download mode. fm1-rust clears its low-battery warning at that count. With no recent reading, as on the first flash of a build of this project, the check passes only when the owner confirms at the keyboard that the battery is charged. | The level in download mode |
 | A write from the Raspberry Pi 2 meets Section 5.4 | Proposal | On the Raspberry Pi 2, the recipe switches the 5 V of the USB ports off, and `uhubctl` shows it as off. After a wait of 15 s, the kernel log shows no further undervoltage event, and bits 0 to 3 of the value from `vcgencmd get_throttled` are clear. The process runs inside `tmux`, and its output is a terminal. Both backups are stored there, and their hashes equal the attested ones. | That the patched M-Flasher build made the backups there, that the load test of Section 5.4 took place after the power supply was changed, and that the voltage holds during the write |
-| REC works on the unit before a release build | Proposal | The recipe refuses a release build unless the attestation holds the date of the REC trigger in the bootstrap session (Section 5.2), which M-Bootloader answers. A release build has no keep-alive timer, so REC is what remains when its USB fails. | The test itself |
 | One unit is in download mode | Proposal | Count the devices | - |
 | The package is the one that passed | Proposal | Compare its SHA-256 with the result of this run | - |
 
@@ -447,7 +455,7 @@ The owner confirms the second part after a successful bootstrap session, whose s
 - The date on which each function of Section 5.2 was triggered.
 - The standing permission: agents may flash test builds that carry these two hashes, and no other features than these, to the application area unattended. The permission covers nothing else.
 
-Without the first part, the recipe refuses to flash in either mode. Without a second part that matches the build, it flashes only in bootstrap mode. After each later bootstrap session that succeeds, the owner replaces the second part.
+Without the first part, the recipe refuses to flash in either mode. The second part serves only unattended flashing. Without one that matches the build, the recipe writes the build only with the owner's answers at the terminal or their approval in the chat (owner decisions of 2026-12-29, OD-221 and OD-223). After each later bootstrap session that succeeds, the owner replaces the second part.
 
 A recovery function that failed blocks every build with the same two hashes until the owner clears the stored failure with `just flash-forget-failure` (Section 7.2 of `docs/design/flash-gate.md`). An agent MUST NOT run this recipe, answer its questions, or delete or change the stored failures and proofs in another way, because they decide whether an attestation may be written.
 
@@ -505,9 +513,9 @@ Some code that the core depends on stays outside it, such as the USB driver. The
 
 The Cargo manifests and `Cargo.lock` also decide what the compiler produces, but they change with every new crate and every lint. The dependency hash therefore covers a selection of them: the build profiles, the edition, the features, and the pinned source of each crate from outside the workspace. The selection leaves out only lints, the list of members, entries for the other crates of the workspace, and the profiles `dev` and `test`, which no flashed image uses. If the profile of the firmware inherited from one of these two, the selection would keep it.
 
-The dependency hash is the SHA-256 over the hash of each listed file and this selection. `just recovery-inputs` prints what it covers. The script that computes the hash fails if a listed file of `vave-firmware` uses a module that is not on the list. `main.rs` is left out of this check, because it uses every module, and so is the emulator log, because no flashed image holds it. No crate of the workspace may name a crate below `fm1` as its own dependency, because safe functions there give access to every register, and the script fails if one does. When the hash changes, the build needs a new bootstrap session. The list of the functions that run from RAM, `crates/vave-firmware/ram-code.txt`, is not covered, so a new list needs none (OD-198 in Section 3 of `docs/design/architecture.md`). Covered files limit what it can name (Section 3.5 of `docs/design/device-toolchain.md`). The build ignores Cargo settings from outside the repository (Section 3.3 of `docs/design/device-toolchain.md`), because the hash would not show them.
+The dependency hash is the SHA-256 over the hash of each listed file and this selection. `just recovery-inputs` prints what it covers. The script that computes the hash fails if a listed file of `vave-firmware` uses a module that is not on the list. `main.rs` is left out of this check, because it uses every module, and so is the emulator log, because no flashed image holds it. No crate of the workspace may name a crate below `fm1` as its own dependency, because safe functions there give access to every register, and the script fails if one does. When the hash changes, the attestation no longer covers the build (Section 5.2). The list of the functions that run from RAM, `crates/vave-firmware/ram-code.txt`, is not covered, so a new list needs no new attestation (OD-198 in Section 3 of `docs/design/architecture.md`). Covered files limit what it can name (Section 3.5 of `docs/design/device-toolchain.md`). The build ignores Cargo settings from outside the repository (Section 3.3 of `docs/design/device-toolchain.md`), because the hash would not show them.
 
-`crates/vave-firmware/src/main.rs` is the listed file that will change most often, because it holds the main loop as well as the start of the core and the progress reports. A new feature SHOULD keep its code in files of its own, so that it needs no change there and no bootstrap session. This does not hold for code that the service interrupt uses, or for a file with unsafe code, which has to be on the list. The planned crate `vave-hal` joins the list as a whole, with each of its files.
+`crates/vave-firmware/src/main.rs` is the listed file that will change most often, because it holds the main loop as well as the start of the core and the progress reports. A new feature SHOULD keep its code in files of its own, so that it needs no change there, and agents can go on flashing unattended without a new bootstrap session. This does not hold for code that the service interrupt uses, or for a file with unsafe code, which has to be on the list. The planned crate `vave-hal` joins the list as a whole, with each of its files.
 
 The scripts that compute the hash and record the build are on the list. A change to them, such as the one for the flash driver, therefore has to be on `main` before the bootstrap session and not only before the second part of the attestation.
 
@@ -537,11 +545,11 @@ The list also refuses the erase that the `7F` message causes, so the firmware le
 
 The firmware runs only at a CPU clock of 320 MHz, which it sets at start-up (SAFE-13). No call that sets the clock was found in fm1-rust, so this project has its own. Section 3 of `docs/design/clock-and-status.md` specifies it.
 
-The code is not part of the recovery core. It runs directly after the core has started, so that the watchdog and the failed-boot counter catch a clock switch that hangs. It switches only from the state that the V15 bootloader leaves, which M-Bootloader 3.1 leaves too (inferred, Section 2.3 of `docs/research/hardware.md`), keeps the state of the V16 bootloader, and measures the clock in both cases. If the state is unknown or the check fails, the build stops, and after three such starts the unit enters download mode. A record in RAM then names the failed step. Its file is on the dependency list, so a change to it changes the dependency hash and needs a new bootstrap session. SAFE-13 applies to every flashed build, so a bootstrap session never uses a build without this code.
+The code is not part of the recovery core. It runs directly after the core has started, so that the watchdog and the failed-boot counter catch a clock switch that hangs. It switches only from the state that the V15 bootloader leaves, which M-Bootloader 3.1 leaves too (inferred, Section 2.3 of `docs/research/hardware.md`), keeps the state of the V16 bootloader, and measures the clock in both cases. If the state is unknown or the check fails, the build stops, and after three such starts the unit enters download mode. A record in RAM then names the failed step. Its file is on the dependency list, so a change to it changes the dependency hash (Section 5.2). SAFE-13 applies to every flashed build, so no build without this code is flashed.
 
 ### 9.4. Analogue Output of Test Builds
 
-The unit plays through its built-in speaker when nothing is in the jack (stated by sources, not tested here). A build-time switch, on in every test build, writes zeros into the I2S buffer as the last stage. USB audio carries the sound instead.
+The unit plays through its built-in speaker when nothing is in the jack (Section 5 of `docs/research/hardware.md`). A build-time switch, on in every test build, writes zeros into the I2S buffer as the last stage. USB audio carries the sound instead.
 
 A build with the switch off is an audible build and not a test build. It applies a fixed limit to the gain (Section 6 of `docs/design/instrument.md`). Agents never flash one unattended. The owner approves each audible build in the current session and is present.
 
@@ -572,8 +580,8 @@ USB audio lets an agent judge sound with nothing connected to the jack. While bu
 5. How long does the battery last with the 5 V off? Section 8 of `docs/research/hardware.md` has the fall of the count over a few hours and a scale in volts, which do not show it. The answer decides how long a session may be, and how often the unit has to charge while builds are tested.
 6. Does the slide switch reset the chip while USB is connected?
 7. Does the owner accept the dongle exception in SAFE-5, the addition to SAFE-6 with the conditions of Section 5.4, the rule there on the 5 V, SAFE-8 to SAFE-21, and with them the limits of 5 minutes, 30 s, and 3 failed starts? Section 13 of `docs/design/recovery-core.md` asks about the limits inside the core, and Section 6 of `docs/design/clock-and-status.md` about the stop at an unknown clock.
-8. Does the owner accept that a new compiler version, or any other change to the toolchain pins or the compiler flags, needs a new bootstrap session? This project proposes it, because a new compiler can change the machine code of the glue while its source stays the same. The dependency hash already covers the pins and the flags (Section 9.1).
-9. Does the owner accept the REC trigger of the bootstrap session as the proof that a release build needs, although it does not test the REC check of the recovery core? This project recommends it. M-Bootloader checks REC at every start, so the trigger proves that REC still reaches download mode with a build of this project installed. The core's own check stays as a fallback for a unit whose stock bootloader has been restored, and it is untested on the unit.
+8. Does the owner accept that a new compiler version, or any other change to the toolchain pins or the compiler flags, needs a new bootstrap session before an unattended flash? This project proposes it, because a new compiler can change the machine code of the glue while its source stays the same. The dependency hash already covers the pins and the flags (Section 9.1).
+9. Does the REC check of the recovery core work on the unit? M-Bootloader checks REC at every start, so the REC trigger of a bootstrap session never reaches the core's own check. It stays as a fallback for a unit whose stock bootloader has been restored.
 10. Does the way back to the stock bootloader work on this unit? Section 4.6 of `docs/research/device-safety.md` gives two commands, and neither has been tried.
 
 ## 12. Security Considerations

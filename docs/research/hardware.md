@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Living document |
-| Date | 2026-12-28 |
+| Date | 2026-12-29 |
 | Applies to | The M-VAVE FM-1, for the design of the firmware and of the hardware crates |
 
 ## Abstract
@@ -249,7 +249,39 @@ The table compares the unit with two figures from a profile of the same build in
 - The display fell from 25 pictures per second while the song was stopped to between 0 and 2 while it played. The main loop draws only when no block is due, so nearly no time was left for drawing.
 - Blocks came late in the intervals whose mean was above 100%.
 
+The model of Section 2.5.9 gives 0.95 times the measured mean while the song is stopped, and 1.8 to 1.9 times while it plays (Section 8.2 of `docs/design/instrument.md`).
+
 One build ran on one unit. The clock was not recorded with these figures. Section 2.5 holds the measurement of the full sound engine.
+
+On 2026-12-29, the release build of commit `7d7a40aad` ran on the unit. It is the first build with sound that plays the real engine and renders the synthesizers on CPU1. The status message gave these values while the song was stopped (measured):
+
+- The mean block took 27.2% of its length and the slowest one 29.0%. No block was late.
+- The display had 24 pictures per second. This count leaves out the water (Section 8.2 of `docs/design/instrument.md`).
+- No fault was set, so CPU1 had started and rendered. The bits for a plug and for a stereo output were 0.
+
+No value was read while the song played. One unit ran the build. Neither its revision nor the clock from the status message was recorded.
+
+On the same day, the release build of commit `d65a4c5c6` ran on the unit. It adds the insert effects with their options, the modulators, the 8-point interpolation of the breaks, and a list for the code in RAM from the scenes with all of this. In the first 34 s after its start, with no song playing, the status message gave these values (measured):
+
+- The mean block took 30.3% to 30.4% of its length and the slowest one 32.8%. No block was late.
+- The display had 25 pictures per second.
+- The clock was 320.1 MHz, and no fault was set.
+
+This is about 3 points more than the build before it needed at rest. No measurement says which of the changes causes it.
+
+The same start of this build then ran for more than 5 hours. After 19,388 s, with a song that the owner had set up, the status message gave these values (measured):
+
+- The mean block took 39.2% of its length and the slowest one since the answer before 43.1%.
+- No block had been late since the start.
+
+Nobody recorded the settings of that song, or whether it played at that moment. These values therefore cannot be compared with the model for a scene (Section 8.2 of `docs/design/instrument.md`).
+
+At about 20:45 UTC on the same day, the release build of commit `82b225696` was written, and its write was verified. It adds a sound for each chop, FM and noise for the drum kit, and the modulators for the effects, the mixer, and the sampler. At 26 s after its start, the status message gave these values (measured):
+
+- The mean block took 30.9% of its length and the slowest one 33.2%.
+- No block was late.
+
+The write covered 173 sectors, `0x04000..0xB1000`. That of commit `d65a4c5c6` covered 168 sectors, `0x04000..0xAC000`. The owner has not judged the sound of commit `82b225696` yet.
 
 ### 2.5. The Sound Engine Compared With the Estimate and With a Model of the Cache
 
@@ -849,14 +881,17 @@ The unit works with `key_mac` blank. No source that was read says whether that i
 | Block in the vendor SDK | 128 frames, which is 2.9 ms | [OPEN] | High |
 | Sample format | Interleaved stereo, signed Q23 in 32-bit words | [BSP] | High |
 | Outputs | 3.5 mm stereo jack, and a built-in speaker that a plug in the jack mutes | [MAN] | High |
-| Jack detection | PB5 reads 0 when a plug is inserted | [BSP] | High |
+| Channels of the speaker | The left one only | Observed by the owner on the unit on 2026-12-29 | High |
+| Jack detection | PB5 reads 0 when a plug is inserted, and bounces for about 150 ms | [BSP] `boards/fm1/fm1_jack.h` | High |
 | Analogue inputs | None | [OPEN] | High |
 
-With nothing plugged into the jack, the unit plays through the built-in speaker. fm1-rust states that a plug mutes the speaker ([RUST-BSP] `fm1-audio/README.md`), and an owner reports the speaker working ([WIKI-TEAR]). It was not tested here (code and web, High).
+With nothing plugged into the jack, the unit plays through the built-in speaker. fm1-rust states that a plug mutes the speaker ([RUST-BSP] `fm1-audio/README.md`), and an owner reports the speaker working ([WIKI-TEAR]) (code and web, High). That a plug mutes it was not tested here.
+
+The built-in speaker plays only the left channel. The owner heard this on 2026-12-29 with the first build with sound on the unit: sounds that were panned hard to the right could not be heard at all. No source was found that says so. Firmware therefore has to put both channels into the left one while the speaker plays (Section 6 of `docs/design/instrument.md`).
 
 Firmware can silence the speaker by sending zeros, which silences the jack too. No source shows a pin that mutes the speaker or its amplifier. PC6, which one source calls a codec reset, is the I2S data line ([WIKI-AUDIO], code, High).
 
-The chip reads MASTER through an ADC on pin PB6, so its position changes the volume only when the firmware applies it ([WIKI-CTRL], code, High). When the firmware hangs, the DMA repeats the last block and nothing silences it ([BSP] `boards/fm1/fm1_audio.h`, code, High).
+The chip reads MASTER through an ADC on pin PB6, so its position changes the volume only when the firmware applies it ([WIKI-CTRL], code, High). When the firmware hangs, the DMA repeats the last block unless something clears the run bit of the output ([BSP] `boards/fm1/fm1_audio.h`, code, High).
 
 ## 6. Controls and Display
 

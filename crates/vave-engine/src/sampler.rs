@@ -23,7 +23,8 @@ type Table = ParameterTable<{ table_size(&SAMPLER) }>;
 /// The number of a note selects a chop, from 0 to 15. One chop sounds at a time. The next
 /// one replaces it, and it then fades out. A chop that reaches its end fades out before it,
 /// over up to [`FadeOut::FRAMES`](vave_dsp::FadeOut::FRAMES) frames, so what follows in the
-/// recording is never heard.
+/// recording is never heard. The [settings](crate::chops::ChopSettings) of the chop say how it
+/// sounds until then, and a change of them reaches a chop that sounds already.
 ///
 /// In each control tick, the caller passes the notes, moves the modulation on, renders the
 /// tick, and finishes it, in this order. All functions but [`new`](Self::new) are safe to
@@ -111,7 +112,7 @@ impl Sampler {
     /// Returns the chops, for a change of one or of all of them.
     ///
     /// A sounding chop keeps the recording, the start, and the end that it had when its note
-    /// started. The function is safe to call in the audio path.
+    /// started, but follows its settings. The function is safe to call in the audio path.
     pub const fn chops_mut(&mut self) -> &mut Chops {
         &mut self.chops
     }
@@ -182,6 +183,7 @@ impl Sampler {
     ///
     /// `context` holds the modulation after its tick. The report counts a
     /// [`Fault::SilentRecording`] if the recording of a new chop is gone.
+    #[inline(never)]
     pub fn render(
         &mut self,
         context: &TickContext<'_>,
@@ -207,7 +209,7 @@ impl Sampler {
         if next.is_none() && self.voice.is_none() {
             return;
         }
-        let values = Values::read(&self.table, context.modulation(), index);
+        let values = Values::read(self.table, context.modulation(), index);
         if let Some(next) = next {
             self.voice = Some(Voice::new(next.note, next.chop, &values));
             let [last, _] = self.last_ticks.parts_mut(self.older);
@@ -216,13 +218,17 @@ impl Sampler {
         let Some(voice) = &mut self.voice else {
             return;
         };
-        voice.set(&values);
+        let number = self.voices.number(index);
+        if let Some(chop) = number.and_then(|number| self.chops.get(number.number())) {
+            voice.follow(chop.settings());
+        }
         let chop = voice.chop();
         let recording = recordings.get(usize::from(chop.recording()));
         let is_sounding = recording.is_some_and(|recording| {
-            let speed = values.speed(recording, context.quarter_notes_per_frame());
+            let speed = voice.wanted_speed(&values, recording, context.quarter_notes_per_frame());
             let recording = recording.up_to(chop.end());
             let frames_left = voice.set_speed(speed, &recording);
+            voice.set_gains(&values, &recording);
             let frames = self.voices.frames(index);
             let [_, samples] = self.last_ticks.parts_mut(self.older);
             voice.add(&recording, frames_left, frames, samples, [left, right])

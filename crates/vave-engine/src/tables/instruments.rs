@@ -1,21 +1,39 @@
 use vave_mod::{Curve, Descriptor, ModuleDescriptor, ModuleKind, Norm, NoteValue, Unit};
 
-use super::{
-    CUTOFF, FILTER_TYPES, FLAT, ON_OFF, RESONANCE, SHARE, choice, level, pan, pitch, time,
-};
+use super::{CUTOFF, FLAT, ON_OFF, RESONANCE, SHARE, choice, level, pan, pitch, time};
 use crate::SYNTHESIZER_VOICES;
 
 /// The sampler, which plays chops of recordings.
 pub static SAMPLER: ModuleDescriptor =
     ModuleDescriptor::declare(ModuleKind::new(1), &SAMPLER_PARAMETERS);
 
-static SAMPLER_PARAMETERS: [Descriptor; 6] = [
-    choice(0, "Speed", &["Keep pitch", "Follow tempo"], 0),
-    pitch(1, "Pitch").with_note_value(NoteValue::Engine),
-    time(2, "Attack", 0.1, Norm::saturating(3277)),
-    time(3, "Release", 1.0, Norm::saturating(5676)),
-    level(4, "Level", Norm::ONE).per_voice(),
-    pan(5, "Pan").per_voice(),
+/// The number of the level in [`SAMPLER`].
+pub const SAMPLER_LEVEL: u8 = 0;
+/// The number of the pitch in [`SAMPLER`].
+pub const SAMPLER_PITCH: u8 = 1;
+/// The number of the pan in [`SAMPLER`].
+pub const SAMPLER_PAN: u8 = 2;
+
+static SAMPLER_PARAMETERS: [Descriptor; 3] = [
+    level(SAMPLER_LEVEL, "Level", Norm::ONE).per_voice(),
+    pitch(SAMPLER_PITCH, "Pitch").with_note_value(NoteValue::Engine),
+    pan(SAMPLER_PAN, "Pan").per_voice(),
+];
+
+/// The values of a chop, each at the place of its number. They belong to the chop and not to
+/// the patch, so no modulator and no lane moves them.
+///
+/// The pitch in semitones, the level in decibels, and the pan add to those of [`SAMPLER`], which
+/// belong to all chops together.
+pub static CHOP: [Descriptor; 8] = [
+    choice(0, "Speed", &["Fixed", "Tempo"], 0),
+    pitch(1, "Pitch"),
+    level(2, "Level", Norm::ONE),
+    pan(3, "Pan"),
+    choice(4, "Mode", &["Shot", "Env"], 0),
+    Descriptor::new(5, "Fade-out", Unit::Percent, SHARE, Norm::ZERO),
+    time(6, "Attack", 0.1, Norm::saturating(3277)),
+    time(7, "Release", 1.0, Norm::saturating(5734)),
 ];
 
 /// The virtual analogue synthesizer, which filters the sum of two oscillators.
@@ -30,7 +48,7 @@ static SYNTHESIZER_PARAMETERS: [Descriptor; 24] = [
     Descriptor::new(4, "Interval", Unit::Semitones, INTERVAL, Norm::HALF).per_voice(),
     share(5, "Mix", SHARE),
     pitch(6, "Pitch").per_voice(),
-    choice(7, "Filter", FILTER_TYPES, 0),
+    choice(7, "Filter", FILTERS, 1),
     Descriptor::new(8, "Cutoff", Unit::Hertz, CUTOFF, Norm::saturating(21_845))
         .with_note_value(NoteValue::Engine),
     Descriptor::new(9, "Resonance", Unit::None, RESONANCE, FLAT).per_voice(),
@@ -64,6 +82,9 @@ static SYNTHESIZER_PARAMETERS: [Descriptor; 24] = [
 
 const DETUNE: Curve = Curve::Square { max: 1.0 };
 const SHAPES: &[&str] = &["Saw", "Pulse"];
+const FILTERS: &[&str] = &[
+    "Low 6", "Low 12", "Low 24", "Band", "High 6", "High 12", "High 24",
+];
 const VOICE_COUNTS: &[&str] = &["1", "2", "3", "4"];
 const WIDTH: Curve = Curve::Linear {
     min: 0.05,

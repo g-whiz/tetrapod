@@ -1,6 +1,6 @@
 use core::hint::black_box;
 
-use vave_dsp::filter::{Cutoff, Filter, Output, Resonance};
+use vave_dsp::filter::{Cutoff, Filter, Resonance, Response};
 
 use crate::{Kernel, LINE_SAMPLES, Process};
 
@@ -19,10 +19,10 @@ fn set_up(_: &mut [i16; LINE_SAMPLES], drive: &mut dyn FnMut(&mut Process<'_>)) 
         return;
     };
     let mut filter = Filter::new(
-        black_box(Output::High),
+        black_box(Response::High12),
         black_box(Cutoff::MAX),
         black_box(Resonance::MIN),
     );
-    filter.set(black_box(Output::Low), cutoff, resonance);
+    filter.set(black_box(Response::Low12), cutoff, resonance);
     drive(&mut |left, right| filter.process(left, right));
 }

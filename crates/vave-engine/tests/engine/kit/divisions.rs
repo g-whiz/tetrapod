@@ -1,7 +1,9 @@
 use vave_engine::{Recording, SampleFormat};
 use vave_mod::Norm;
 
-use super::stage::{NOISE, Stage, constant, hit, largest, memory, number, sound};
+use super::stage::{
+    ENTRIES, FM_KICK, KICK_808, NOISE, Stage, constant, hit, largest, memory, number, sound,
+};
 
 const FRAMES: usize = 4000;
 
@@ -15,9 +17,11 @@ fn play(entry: u8, frame: usize) -> Vec<f32> {
     let mut stage = Stage::new(&mut memory).with_recordings(&recordings);
     if entry <= NOISE {
         stage.set(5, number::SAMPLE, sound(entry));
-        stage.set(5, number::SWEEP, Norm::ZERO);
     } else {
         stage.select(5, entry);
+    }
+    if !(KICK_808..FM_KICK).contains(&entry) {
+        stage.set(5, number::SWEEP, Norm::ZERO);
     }
     stage.play(&[hit(frame, 5)]);
     stage.run(frame + FRAMES);
@@ -29,7 +33,7 @@ fn play(entry: u8, frame: usize) -> Vec<f32> {
 /// can differ.
 #[test]
 fn a_hit_sounds_the_same_from_any_frame_on() {
-    for entry in [0, 1, 2].into_iter().chain(NOISE..81) {
+    for entry in [0, 1, 2].into_iter().chain(NOISE..ENTRIES) {
         let expected = play(entry, 0);
         assert!(expected[..FRAMES].iter().any(|sample| *sample != 0.0));
         for frame in [1, 13, 31, 32, 100, 127, 128, 1000] {

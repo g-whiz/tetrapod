@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-27 |
+| Date | 2026-12-29 |
 | Applies to | The portable crate `vave-seq`: clock, steps, clips, scenes, note effects, and tunings |
 
 ## Abstract
@@ -177,7 +177,7 @@ The clips share a pool of 64 note chunks (8 notes) and a pool of 64 lane pages (
 | History for the undo (Section 6.3) | 256 x 16 + 64 | 4,160 |
 | Total in RAM, 33.9 KiB | | 34,672 |
 
-The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. The open project shares 56 KiB with a second project of 15,188 bytes (Section 7.1 of `docs/design/architecture.md`), so 7.3 KiB stay free. The chops of a sampler, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
+The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. The open project shares 56 KiB with a second project of 15,700 bytes (Section 7.1 of `docs/design/architecture.md`), so 6.8 KiB stay free. The chops of a sampler, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
 
 These are sizes in RAM and not in flash, where a project is stored in another form. `docs/design/project-format.md` specifies that form, its size, and how a save survives a power cut.
 
@@ -218,10 +218,8 @@ A note stores its length in the same way on every track, and its repeats divide 
 | Instrument | At the end of the note |
 | --- | --- |
 | Synthesizer | The note gets its release |
-| Sampler | The chop gets its release (Section 4.2.2 of `docs/design/engine.md`). In the planned shot mode, it plays on to its end. |
+| Sampler | A chop with an envelope gets its release, and one in shot mode plays on to its end (Section 4.2.8 of `docs/design/engine.md`). |
 | Drum kit | The hit sounds until it dies away. Only the envelopes among the modulators of the hit get their release. |
-
-The simple sounds of `vave-demo` ignore the end of a note for drums and for chops.
 
 For a single drum hit without repeats, the length changes nothing in the sound of the hit itself (OD-168). It still sets when the modulation envelopes are released, and over which time repeats spread once the user adds them. The rejected alternative was to cut the hit at the end of its note, because short notes would then cut off cymbals.
 
@@ -345,7 +343,7 @@ A larger ring was compared. The largest gesture that is realistic clears a track
 | More than now | 7.6 KiB | 4.5 KiB, if both forms share one buffer |
 | Effect on the rest | A position no longer fits into a byte | A second kind of entry of variable length, for which undo and redo have to swap a clip with its stored form |
 
-The ring keeps 256 entries. They cover four clips of 63 notes with settings of their own and no lanes, or four of 40 notes with two lanes of 16 steps each. A denser form would take about 60% of the 7.3 KiB that are free, for a gesture that is rare and is now refused instead of half undone.
+The ring keeps 256 entries. They cover four clips of 63 notes with settings of their own and no lanes, or four of 40 notes with two lanes of 16 steps each. A denser form would take about 65% of the 6.8 KiB that are free, for a gesture that is rare and is now refused instead of half undone.
 
 These are the slowest calls, measured as in Section 12. The stack is that of the deepest path from the call, and `next_block` needs 1,256 bytes on its own. The path of `apply` is that of a swing, whichever edit it gets:
 
@@ -488,13 +486,13 @@ A take goes through the undo:
 
 - One undo takes back the whole recording (OD-96), which is every note since `Record`, in all passes and in all clips that the track played in between. A redo brings all of them back.
 - An entry of the step is a place for a note in a clip. A place takes one entry however often the take changes it, and a clip has 128 places, so the 256 entries always hold two full clips.
-- Only a take that changes more than 256 places can exceed them. It has to fill parts of three or four clips. No note is lost then, and recording goes on. The step forgets its oldest entries instead, so the undo takes back the last 256 places, and the oldest notes of the take stay in their clips. A ring for the largest take needs 512 entries and 4 KiB more. That is 55% of the 7.3 KiB that are free (Section 4), for a case that is rare, so this design does not propose it.
+- Only a take that changes more than 256 places can exceed them. It has to fill parts of three or four clips. No note is lost then, and recording goes on. The step forgets its oldest entries instead, so the undo takes back the last 256 places, and the oldest notes of the take stay in their clips. A ring for the largest take needs 512 entries and 4 KiB more. That is 59% of the 6.8 KiB that are free (Section 4), for a case that is rare, so this design does not propose it.
 - An undo during the take leaves nothing that was played before it. `History::undo_recorded` also drops all notes that the song does not have yet, such as one whose key is still down or one of the take before, and the redo does not bring these back. Recording goes on, and what the user plays from then on is another step.
 - Another change during a take, such as an edited step, is a step of its own, and so are the notes after it. An edit that is refused or changes nothing does not divide the take. Undo goes back in the order of time, so it takes back these notes, then the edit, and then the notes before it. The interface has to do nothing for this, and its calls of `end_step` do not divide a take. Before the history also covers the knobs of the sound (Section 12), this rule has to be reconsidered, because people turn knobs while they record, and each turn would divide the take.
 
 No note is lost without a count. `store_recorded` returns the reason if the step, the clip, or the pool is full, and `lost_notes` counts the note. The sequencer holds up to 32 notes that are down or not stored yet, and it also counts those beyond. One call of `store_recorded` for each block is enough for ten fingers.
 
-The button REC needs these parts of the interface (proposal):
+The button REC needs these parts of the interface (proposal). They hold on every screen but the overview, where REC arms a track and records nothing (OD-204, Section 3.25 of `docs/design/interface.md`):
 
 | Control | Meaning |
 | --- | --- |

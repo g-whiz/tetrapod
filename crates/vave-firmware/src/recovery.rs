@@ -8,6 +8,11 @@ use vave_recovery::{
     interface::{STATE_BYTES, Table},
 };
 
+/// Whether the image starts the second processor, so that an exception has to find out which one
+/// took it.
+#[cfg(target_os = "none")]
+pub(crate) const STARTS_SECOND_CORE: bool = true;
+
 #[cfg(target_os = "none")]
 mod image {
     #![expect(
@@ -93,7 +98,6 @@ pub(crate) fn report(path: Path) {
 
 /// Holds the second processor unless it is held already, and returns whether the hold reads
 /// back. The caller has masked interrupts.
-#[cfg(feature = "recovery-test")]
 #[inline(never)]
 pub(crate) fn hold_second_core() -> bool {
     (table().hold_second_core)() != 0
@@ -101,20 +105,20 @@ pub(crate) fn hold_second_core() -> bool {
 
 /// Opens or closes the access to the debug registers, and returns whether it was open. The
 /// caller has masked interrupts.
-#[cfg(all(feature = "recovery-test", target_os = "none"))]
+#[cfg(target_os = "none")]
 #[inline(never)]
 pub(crate) fn set_debug_access(open: bool) -> bool {
     (table().set_debug_access)(open.into()) != 0
 }
 
-#[cfg(all(feature = "recovery-test", target_os = "none"))]
+#[cfg(target_os = "none")]
 #[inline(never)]
 pub(crate) fn shared_faults() -> u32 {
     (table().shared_faults)()
 }
 
 /// Clears these faults. The access to the debug registers is open.
-#[cfg(all(feature = "recovery-test", target_os = "none"))]
+#[cfg(target_os = "none")]
 #[inline(never)]
 pub(crate) fn clear_shared_faults(faults: u32) {
     (table().clear_shared_faults)(faults);

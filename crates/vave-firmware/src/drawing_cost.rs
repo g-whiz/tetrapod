@@ -13,11 +13,15 @@ mod panel_lines {
     pub(crate) const fn blank() {}
 }
 
+#[cfg(target_os = "none")]
+#[path = "no_recovery.rs"]
+mod recovery;
+
 use core::hint::black_box;
 
 use fm1::{Board, entry};
 use static_cell::{ConstStaticCell, StaticCell};
-use vave_demo::{Frame, Memory, Sound};
+use vave_demo::{Breaks, ComputedBreaks, Frame, Memory, Sound};
 use vave_kernels::drawing_log::{DRAWN, END, PART, PICTURE, SCREEN, START, TILE};
 use vave_seq::{
     BLOCK_FRAMES, BlockOutput, Chance, ClipId, ClipIndex, ClipSettings, ClipStep, Edit, Note,
@@ -102,14 +106,27 @@ const PAGES: [&str; 7] = [
     "page 6, knobs",
     "page 7, knobs",
 ];
-/// The white key of a hit of each kind.
-const HITS: [(u8, &str); 6] = [
-    (0, "kick"),
-    (1, "snare"),
-    (2, "clap"),
-    (4, "hi-hat"),
-    (5, "cymbal"),
-    (7, "cowbell"),
+/// The kinds of insert effects, in the order in which ALGORITHM finds them.
+const EFFECTS: [&str; 6] = [
+    "filter",
+    "distortion",
+    "EQ",
+    "compressor",
+    "gate",
+    "ring modulator",
+];
+/// The kinds of modulators, in the order in which ALGORITHM finds them.
+const MODULATORS: [&str; 4] = ["LFO", "envelope", "steps", "random"];
+/// The white key of a hit of each kind, and the clicks of ALGORITHM that lead to it.
+const HITS: [(u8, i8, &str); 8] = [
+    (0, 0, "kick"),
+    (1, 0, "snare"),
+    (2, 0, "clap"),
+    (4, 0, "hi-hat"),
+    (5, 0, "cymbal"),
+    (7, 0, "cowbell"),
+    (6, 2, "FM"),
+    (3, 2, "noise"),
 ];
 /// The knobs with their turns on every page of a sound.
 const TURNS: [(Knob, i8); 4] = [
@@ -123,7 +140,10 @@ static SESSION: ConstStaticCell<Session> = ConstStaticCell::new(Session::new());
 static DRAWING: ConstStaticCell<Picture> = ConstStaticCell::new(Picture::new());
 static OUTPUT: ConstStaticCell<BlockOutput> = ConstStaticCell::new(BlockOutput::new());
 static INTERFACE: StaticCell<Interface> = StaticCell::new();
+/// The interface after the list of projects, which the first one keeps offering.
+static LATER_INTERFACE: StaticCell<Interface> = StaticCell::new();
 static MEMORY: Memory = Memory::new();
+static BREAKS: ComputedBreaks = ComputedBreaks::new();
 static BLOCK: ConstStaticCell<[Frame; FRAMES]> = ConstStaticCell::new([[0; 2]; FRAMES]);
 
 struct Device {
@@ -138,7 +158,7 @@ struct Device {
 
 fn run(_: Board) -> ! {
     let session = SESSION.take();
-    let (sound, filled) = Sound::with_demo(&MEMORY, session);
+    let (sound, filled) = Sound::with_demo(&MEMORY, Breaks::Computed(&BREAKS), session);
     if filled.is_err() {
         write_line("the demo does not fit");
         stop::halt_masked();
@@ -149,7 +169,7 @@ fn run(_: Board) -> ! {
         block: BLOCK.take(),
         output: OUTPUT.take(),
         sound,
-        interface: interface(),
+        interface: interface(&INTERFACE),
         blocks: 0,
     };
     if device.sound.take_refusal() {
@@ -162,13 +182,8 @@ fn run(_: Board) -> ! {
 }
 
 #[inline(never)]
-fn interface() -> &'static mut Interface {
-    INTERFACE.init_with(Interface::new)
-}
-
-#[inline(never)]
-fn renew(interface: &mut Interface) {
-    *interface = Interface::new();
+fn interface(cell: &'static StaticCell<Interface>) -> &'static mut Interface {
+    cell.init_with(Interface::new)
 }
 
 fn name(marker: &str, name: &str) {
@@ -194,14 +209,18 @@ impl Device {
             self.measure(name);
         }
         name(PART, "bass");
-        self.show_pages(8, 0);
+        self.show_pages(8, (0, 0));
         self.show_engines();
-        for (hit, sound) in HITS {
+        for (hit, clicks, sound) in HITS {
             name(PART, sound);
-            self.show_pages(0, hit);
+            self.show_pages(0, (hit, clicks));
         }
+        name(PART, "effects");
+        self.show_effects();
+        self.show_modulators();
         name(PART, "demo");
         self.show_chop();
+        self.show_chop_pages();
         self.tap(home);
         self.tap(home);
         self.show_water();
@@ -246,7 +265,7 @@ impl Device {
         self.turn(Knob::Select, 1);
         self.tap(Control::Button(Button::Sel));
         self.measure("save question");
-        renew(self.interface);
+        self.interface = interface(&LATER_INTERFACE);
     }
 
     /// Moves the frame over the engines of a synthesizer.
@@ -262,28 +281,130 @@ impl Device {
     }
 
     /// Turns each knob on every page of a sound. `key` is a white key of its track on the
-    /// overview, and `sound` one on the first screen of the track. The button for the next page
-    /// is dark on the last one.
-    fn show_pages(&mut self, key: u8, sound: u8) {
+    /// overview, and `sound` one on the first screen of the track. ALGORITHM turns by `clicks`
+    /// there.
+    fn show_pages(&mut self, key: u8, (sound, clicks): (u8, i8)) {
         self.open(key);
         self.tap(Control::Button(Button::Seq));
         self.tap(white(sound));
+        if clicks != 0 {
+            self.turn(Knob::Algorithm, clicks);
+        }
         self.tap(Control::Button(Button::Edit));
-        let next = Control::Button(Button::OctaveUp);
+        self.turn_pages(|page| name(SCREEN, page));
+        self.tap(Control::Button(Button::Home));
+    }
+
+    /// Puts each kind of insert effect into the first slot of a synthesizer and turns the knobs
+    /// on its pages and on those of the delay and the reverb. The slots are empty afterwards.
+    #[inline(never)]
+    fn show_effects(&mut self) {
+        let [home, fx, edit] = [Button::Home, Button::Fx, Button::Edit].map(Control::Button);
+        self.open(8);
+        self.tap(fx);
+        for kind in EFFECTS {
+            name(SCREEN, "slots");
+            self.turn(Knob::Algorithm, 1);
+            self.measure_picture();
+            name(SCREEN, kind);
+            self.tap(edit);
+            self.turn_pages(|_| ());
+            self.tap(home);
+        }
+        self.turn(Knob::Algorithm, -6);
+        self.tap(home);
+        self.tap(home);
+        self.tap(black(1));
+        self.tap(fx);
+        name(SCREEN, "sends");
+        self.turn_pages(|_| ());
+        self.tap(home);
+        self.tap(home);
+    }
+
+    /// Turns each knob on every page from the first one on. The button for the
+    /// next page is dark on the last one. `begin` gets the name of each page.
+    fn turn_pages(&mut self, begin: impl Fn(&str)) {
         for page in PAGES {
-            name(SCREEN, page);
+            begin(page);
             self.picture.forget();
             self.measure_picture();
             for (knob, detents) in TURNS {
                 self.turn(knob, detents);
+                self.read_waveforms();
                 self.measure_picture();
             }
             if !self.is_lit(Button::OctaveUp) {
                 break;
             }
-            self.tap(next);
+            self.tap(Control::Button(Button::OctaveUp));
         }
-        self.tap(Control::Button(Button::Home));
+    }
+
+    /// Assigns a modulator of a synthesizer, gives each of the four another kind, and turns the
+    /// knobs on their pages. The points on the curves and the marks at the values move.
+    #[inline(never)]
+    fn show_modulators(&mut self) {
+        let [home, lfo, edit] = [Button::Home, Button::Lfo, Button::Edit].map(Control::Button);
+        self.open(8);
+        self.tap(Control::Button(Button::Seq));
+        self.press(Some(lfo));
+        for knob in [Knob::One, Knob::Two, Knob::Three, Knob::Four] {
+            self.turn(knob, 20);
+        }
+        self.measure("assignment");
+        self.release(Some(lfo));
+        self.measure("moving values");
+        self.press(Some(lfo));
+        self.tap(edit);
+        self.release(Some(lfo));
+        for detents in [1, 2, 3] {
+            self.turn(Knob::Select, 1);
+            self.turn(Knob::Algorithm, detents);
+        }
+        self.measure("modulators");
+        self.turn(Knob::Select, -3);
+        for kind in MODULATORS {
+            self.tap(edit);
+            self.measure(kind);
+            self.turn_pages(|_| ());
+            self.tap(home);
+            self.turn(Knob::Select, 1);
+        }
+        self.tap(home);
+        self.show_every_connection();
+        self.tap(home);
+    }
+
+    /// Lets all four modulators move each of the four values on the first screen of a synthesizer,
+    /// and then each stage of its envelope.
+    #[inline(never)]
+    fn show_every_connection(&mut self) {
+        let [home, lfo, edit] = [Button::Home, Button::Lfo, Button::Edit].map(Control::Button);
+        self.assign_all();
+        self.measure("assignment of four");
+        self.release(Some(lfo));
+        self.measure("values moved by four");
+        self.turn(Knob::Select, -3);
+        self.turn(Knob::Select, 1);
+        self.tap(edit);
+        self.assign_all();
+        self.measure("page, assignment of four");
+        self.release(Some(lfo));
+        self.measure("page, values moved by four");
+        self.tap(home);
+    }
+
+    /// Holds LFO and assigns each modulator to the values of all four knobs.
+    fn assign_all(&mut self) {
+        self.press(Some(Control::Button(Button::Lfo)));
+        self.turn(Knob::Algorithm, -3);
+        for next in [1, 1, 1, 0] {
+            for knob in [Knob::One, Knob::Two, Knob::Three, Knob::Four] {
+                self.turn(knob, 10);
+            }
+            self.turn(Knob::Algorithm, next);
+        }
     }
 
     fn show_chop(&mut self) {
@@ -296,6 +417,20 @@ impl Device {
         self.measure("chop");
         self.measure_scrolling();
         self.measure_reading();
+    }
+
+    /// Turns each knob on both pages with the settings of a chop.
+    fn show_chop_pages(&mut self) {
+        self.tap(Control::Button(Button::Home));
+        self.tap(Control::Button(Button::OctaveUp));
+        self.read_waveforms();
+        name(PART, "chop");
+        self.turn_pages(|page| name(SCREEN, page));
+        self.tap(Control::Button(Button::Home));
+        name(PART, "demo");
+        name(SCREEN, "faded chops");
+        self.picture.forget();
+        self.measure_picture();
     }
 
     fn show_performance(&mut self) {
@@ -315,6 +450,7 @@ impl Device {
         self.press(glo);
         self.blocks += BLOCKS_OF_HOLD;
         self.interface.advance(self.session, self.now());
+        self.interface.move_water(self.session, self.now());
         self.measure("battery, one bar");
         self.set_battery(640);
         self.measure("battery, three bars");
@@ -329,6 +465,7 @@ impl Device {
         for _ in 0..READINGS {
             self.blocks += BLOCKS_OF_READING;
             self.interface.advance(self.session, self.now());
+            self.interface.move_water(self.session, self.now());
         }
     }
 
@@ -351,11 +488,13 @@ impl Device {
                 self.blocks += BLOCKS_BETWEEN;
                 if is_drawn {
                     self.interface.advance(self.session, self.now());
+                    self.interface.move_water(self.session, self.now());
                     self.measure_picture();
                 } else {
                     write_line(PICTURE);
                     write_line(START);
                     self.interface.advance(self.session, self.now());
+                    self.interface.move_water(self.session, self.now());
                     write_line(DRAWN);
                 }
             }
@@ -521,6 +660,7 @@ impl Device {
         self.sound.render(self.session, self.block);
         self.blocks += blocks;
         self.interface.advance(self.session, self.now());
+        self.interface.move_water(self.session, self.now());
     }
 
     /// Returns the page of 16 steps that plays on a track, so that the measured editor

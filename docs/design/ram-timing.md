@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-28 |
+| Date | 2026-12-29 |
 | Applies to | The crate `vave-ram-timing`, its checks, and the recipe `unit-timing` |
 
 ## Abstract
@@ -12,7 +12,7 @@ The timing program measures on the unit what single instructions and a few kerne
 
 ## 1. Introduction
 
-Every cost in Section 5.5 of `docs/design/benchmark.md` is an estimate. The benchmark image of that document needs a bootstrap session first, because it is flashed. The timing program does not, so it can test the estimate earlier. It does not replace the benchmark image, because it runs without a cache, without CPU1, and at the clock of the ROM.
+Every cost in Section 5.5 of `docs/design/benchmark.md` is an estimate. The benchmark image of that document is flashed, so it needs a bootstrap session or the owner at the terminal. The timing program needs neither, so it can test the estimate earlier. It does not replace the benchmark image, because it runs without a cache, without CPU1, and at the clock of the ROM.
 
 The owner allowed the program on 2026-12-23. Section 6.1 of `docs/design/device-access.md` holds the permission and its limits. Everything else here is a proposal.
 
@@ -125,7 +125,7 @@ The recipe tries to restart the unit after every end of `run-ram`, so a program 
    - In the code, it rejects each constant in `0x10000..0x60000` and `0x01C00000..0x02400000` that lies outside the program and is neither a register of Section 5 nor a listed number. Each listed number is one exact value with its origin and the functions that may hold it.
    - In the data, it rejects each word in `0x11C00..0x11D00` (SPI0), `0x40200..0x40400` (the flash controller), and `0x01C00000..0x02400000` (RAM and mapped flash) that lies outside the program. It does not check the other registers there, because small numbers are common in data.
    - It counts the words of the data from the start of each section that the linker put there, as the map of the linker shows. A word across two sections, such as the end of a text and the start of the next constant, is therefore no address.
-   - Between the instructions, it takes each word that names an even place in the code for an address, and follows it. Two distances in a table of jumps can form such a word with an odd place, which is no address, because every instruction is at an even one. A word in a table that names an even place is followed too, because the script can take the bytes behind a table for more distances.
+   - Between the instructions, it takes each word that names an even place in the code for an address, and follows it. Two distances in a table of jumps can form such a word with an odd place, which is no address, because every instruction is at an even one. A word in a table that names an even place is followed too, because the script can take the bytes behind a table for more distances. A jump to an address from a table ends its path if the table lies directly behind it, although a condition shortly before could cover the jump. Otherwise, the words of the table would count as instructions.
    - Two kinds of tables hold words that look like addresses. The table of the decoder is accepted only with the content whose SHA-256 the script knows. In a table that describes parameters, the script accepts the words with the small fields if every field of every row has a valid value and the rows are numbered in order.
 2. The check `ram-timing` of the emulator runner calls the program as the ROM does and runs every case. It repeats the kernels, and it sends the commands of a load once more after an interruption and with one command too many. The output must stay the same. Any access outside the program, the parameters, the two stacks, and the registers of Section 5 is a failure, and so is a register that is not put back, a changed register that the caller owns, a write outside the program's own data, or a command that takes too long. The runs cover stopped clocks, a timer that is in use, and commands that the program must refuse.
 

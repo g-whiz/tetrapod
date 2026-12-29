@@ -424,6 +424,7 @@ fn chops(sink: &mut dyn Sink, chops: &Chops) {
             let [low, middle, high, _] = sample.to_le_bytes();
             sink.put(&[low, middle, high]);
         }
+        sink.put(&chop.settings().to_bytes());
     }
 }
 

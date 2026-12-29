@@ -1,4 +1,4 @@
-//! The interface with simple sounds, for the emulator only.
+//! The interface with the sound engine on one core, for the emulator only.
 //!
 //! The image holds no recovery core and starts no watchdog, so it must never be
 //! flashed. It says so on its first screen and writes to the log of the emulator.
@@ -19,6 +19,10 @@ mod stop;
 #[path = "../vector.rs"]
 mod vector;
 
+#[cfg(target_os = "none")]
+#[path = "../no_recovery.rs"]
+mod recovery;
+
 use fm1::{
     Board,
     audio::{Refill, RefillInterval, Stream},
@@ -27,7 +31,8 @@ use fm1::{
     time::cycles,
 };
 use static_cell::ConstStaticCell;
-use vave_app::{App, BLOCK_FRAMES, Block, Input, REGION_HEIGHT, Region, Storage, Time};
+use vave_app::{App, BLOCK_FRAMES, Block, Input, OneCore, REGION_HEIGHT, Region, Storage, Time};
+use vave_demo::ComputedBreaks;
 use vave_ui::{
     Picture, ProjectMemory, Shown,
     canvas::{Canvas, Colour, SMALL},
@@ -49,6 +54,7 @@ const NOTICE: [&str; 6] = [
 ];
 
 static STORAGE: Storage = Storage::new();
+static BREAKS: ComputedBreaks = ComputedBreaks::new();
 static NOTICE_PICTURE: ConstStaticCell<Picture> = ConstStaticCell::new(Picture::new());
 static PROJECTS: ConstStaticCell<ProjectMemory> = ConstStaticCell::new(ProjectMemory::new());
 static BLOCK: ConstStaticCell<Block> = ConstStaticCell::new([[0; 2]; BLOCK_FRAMES]);
@@ -61,7 +67,8 @@ fn run(board: Board) -> ! {
 #[inline(never)]
 fn set_up(board: Board) -> Device {
     vector::enable_exceptions();
-    let mut app = App::new(&STORAGE, cycles);
+    let mut app = App::with_computed_breaks(&STORAGE, &BREAKS, cycles);
+    app.set_stereo(true);
     let projects = PROJECTS.take();
     app.offer_projects(projects);
     if !app.has_whole_demo() {
@@ -124,7 +131,7 @@ impl Device {
                 emulator_log::write_line("vave-prototype: late audio");
                 self.app.give_way();
             }
-            self.app.render(self.block);
+            self.app.render(self.block, &mut OneCore);
             if self.app.take_refusal() {
                 emulator_log::write_line("vave-prototype: a setting is refused");
             }

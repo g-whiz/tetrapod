@@ -1,9 +1,11 @@
 //! The grid of the sampler and the editor of a chop.
 
-use vave_engine::chops::Chop;
+use vave_engine::chops::{Chop, ChopMode, ChopSettings, ChopSpeed};
+use vave_mod::Norm;
+use vave_seq::{ClipStep, Command, Edit, Note, NoteLength, NoteNumber, Pitch, Tempo};
 use vave_ui::{Button, Knob, Screen};
 
-use crate::stage::{BREAK_SAMPLES, Stage, button, white};
+use crate::stage::{BREAK_SAMPLES, Stage, button, clip, white};
 
 const START: Knob = Knob::One;
 const FINE: Knob = Knob::Two;
@@ -277,4 +279,257 @@ fn scrolling_moves_the_view_and_shows_nothing_of_a_chop_outside_it() {
         let place = picture.iter().position(|pixel| *pixel == inside);
         assert_eq!(place, None, "after {detents} detents");
     }
+}
+
+/// Opens the page with the speed of a chop, or the one with its mode.
+fn sound_page(number: u8, page: u8) -> Stage {
+    let mut stage = grid();
+    stage.tap(white(number));
+    for _ in 0..=page {
+        stage.tap(button(Button::OctaveUp));
+    }
+    assert_eq!(stage.interface.screen(), Screen::Sound);
+    stage
+}
+
+fn settings(stage: &Stage, number: u8) -> ChopSettings {
+    stage.session.chops().get(number).unwrap().settings()
+}
+
+fn undo(stage: &mut Stage) {
+    stage.chord(button(Button::Edit), button(Button::OctaveDown));
+}
+
+#[test]
+fn octaves_lead_from_the_grid_through_the_pages_and_back() {
+    let mut stage = grid();
+    let up = button(Button::OctaveUp);
+    let down = button(Button::OctaveDown);
+    stage.tap(up);
+    let first = stage.drawn_from(0);
+    stage.tap(up);
+    let second = stage.drawn_from(0);
+    assert!(first != second, "the pages differ");
+    assert!(!stage.is_lit(up));
+    stage.tap(down);
+    assert!(stage.drawn_from(0) == first, "OCT- leads back");
+    assert!(stage.is_lit(down));
+    stage.tap(down);
+    assert_eq!(stage.interface.screen(), Screen::Track);
+    stage.tap(up);
+    stage.tap(button(Button::Home));
+    assert_eq!(stage.interface.screen(), Screen::Track);
+}
+
+#[test]
+fn each_knob_changes_its_value_of_one_chop_and_can_be_undone() {
+    let numbers = [
+        [
+            ChopSettings::SPEED,
+            ChopSettings::PITCH,
+            ChopSettings::LEVEL,
+            ChopSettings::PAN,
+        ],
+        [
+            ChopSettings::MODE,
+            ChopSettings::FADE_OUT,
+            ChopSettings::ATTACK,
+            ChopSettings::RELEASE,
+        ],
+    ];
+    let knobs = [Knob::One, Knob::Two, Knob::Three, Knob::Four];
+    for (page, numbers) in (0_u8..).zip(numbers) {
+        for (knob, number) in knobs.into_iter().zip(numbers) {
+            let mut stage = sound_page(6, page);
+            let before = stage.session.chops().clone();
+            let old = settings(&stage, 6);
+            let is_highest = number == ChopSettings::SPEED || old.value(number) == Norm::ONE;
+            let detents = if is_highest { -1 } else { 1 };
+            stage.turn(knob, detents);
+            stage.turn(knob, -detents);
+            stage.turn(knob, detents);
+            let new = settings(&stage, 6);
+            assert_ne!(new, old, "{number}");
+            assert_eq!(new.with(number, old.value(number)), old, "{number} alone");
+            for other in (0..16).filter(|other| *other != 6) {
+                assert_eq!(stage.session.chops().get(other), before.get(other));
+            }
+            stage.tap(white(9));
+            let other_page = [Button::OctaveUp, Button::OctaveDown][usize::from(page)];
+            stage.tap(button(other_page));
+            for _ in 0..3 {
+                if settings(&stage, 6) != old {
+                    undo(&mut stage);
+                }
+            }
+            assert_eq!(*stage.session.chops(), before, "undo of {number}");
+            stage.turn(knob, detents);
+            assert_ne!(settings(&stage, 6), old, "the undo shows {number}");
+            assert_eq!(settings(&stage, 6).with(number, old.value(number)), old);
+            assert_eq!(stage.interface.screen(), Screen::Sound);
+        }
+    }
+}
+
+#[test]
+fn a_chop_of_a_break_follows_the_tempo_and_plays_to_its_end() {
+    let stage = grid();
+    for number in 0..16 {
+        let settings = settings(&stage, number);
+        assert_eq!(settings.speed(), ChopSpeed::Tempo);
+        assert_eq!(settings.mode(), ChopMode::Shot);
+    }
+}
+
+#[test]
+fn a_moved_edge_and_another_break_keep_the_settings() {
+    let mut stage = sound_page(5, 0);
+    stage.turn(Knob::Two, 3);
+    let kept = settings(&stage, 5);
+    stage.tap(button(Button::Home));
+    stage.tap(button(Button::Edit));
+    assert_eq!(stage.interface.screen(), Screen::Chop);
+    stage.turn(START, 1);
+    assert_eq!(settings(&stage, 5), kept);
+    stage.turn(Knob::Presets, 1);
+    assert_eq!(settings(&stage, 5), kept);
+    undo(&mut stage);
+    assert_eq!(settings(&stage, 5), kept);
+}
+
+#[test]
+fn a_fade_out_changes_only_the_end_of_the_waveform() {
+    let mut stage = sound_page(5, 1);
+    stage.turn(Knob::Two, 1);
+    stage.read_waveforms();
+    let before = stage.drawn_from(0);
+    while settings(&stage, 5).value(ChopSettings::FADE_OUT) < Norm::saturating(13_000) {
+        stage.turn(Knob::Two, 1);
+    }
+    stage.read_waveforms();
+    let after = stage.drawn_from(0);
+    let is_changed = |column: usize| {
+        let rows = 10..130;
+        rows.map(|row| row * 240 + column)
+            .any(|pixel| before[pixel] != after[pixel])
+    };
+    assert!(!(0..130).any(is_changed), "the start sounds as before");
+    let changed = (160..230).filter(|column| is_changed(*column)).count();
+    assert!(changed > 40, "{changed} of 70 columns are smaller");
+}
+
+#[test]
+fn a_sign_in_the_grid_tells_the_mode_of_a_chop() {
+    let mut stage = sound_page(5, 1);
+    stage.tap(button(Button::Home));
+    stage.read_waveforms();
+    let before = stage.drawn_from(0);
+    stage.tap(button(Button::Env));
+    stage.turn(Knob::One, 1);
+    stage.turn(Knob::Three, -100);
+    stage.turn(Knob::Four, -100);
+    stage.tap(button(Button::Home));
+    stage.read_waveforms();
+    let after = stage.drawn_from(0);
+    let changed = (0..240 * 240).filter(|pixel| before[*pixel] != after[*pixel]);
+    let changed: Vec<_> = changed.map(|pixel| (pixel % 240, pixel / 240)).collect();
+    let is_in_cell = |(x, y): &(usize, usize)| (61..120).contains(x) && (61..120).contains(y);
+    assert!(changed.iter().all(is_in_cell), "{changed:?}");
+    let is_in_sign = |(x, y): &(usize, usize)| *x < 84 && *y < 82;
+    assert!(changed.iter().filter(|pixel| is_in_sign(pixel)).count() > 20);
+}
+
+#[test]
+fn a_turn_plays_the_chop_only_while_the_song_is_stopped() {
+    let mut stage = sound_page(5, 0);
+    stage.starts.clear();
+    stage.turn(Knob::Two, 1);
+    assert_eq!(stage.starts_within(50), [(1, 5)]);
+    stage.tap(button(Button::Home));
+    stage.play(100);
+    assert_eq!(stage.sounding(), []);
+
+    let play_song = |detents| {
+        let mut stage = sound_page(5, 0);
+        stage.tap(button(Button::Play));
+        stage.play(300);
+        let before = settings(&stage, 5);
+        stage.turn(Knob::Two, detents);
+        assert_eq!(settings(&stage, 5) == before, detents == 0);
+        stage.starts_within(700)
+    };
+    assert_eq!(play_song(1), play_song(0));
+}
+
+#[test]
+fn the_pages_of_a_chop_that_is_not_set_change_nothing() {
+    let mut stage = Stage::without_breaks();
+    stage.turn(Knob::Select, 1);
+    stage.tap(button(Button::Edit));
+    stage.tap(white(2));
+    for _ in 0..2 {
+        stage.tap(button(Button::OctaveUp));
+        assert_eq!(stage.interface.screen(), Screen::Sound);
+        for knob in [Knob::One, Knob::Two, Knob::Three, Knob::Four] {
+            stage.turn(knob, 3);
+        }
+        stage.draw();
+    }
+    assert_eq!(stage.session.chops().get(2), None);
+}
+
+/// Sets the pitch of the chop on the first page, and returns the picture of its waveform.
+fn waveform_at_pitch(stage: &mut Stage, pitch: u16) -> Vec<[u8; 2]> {
+    let pitch = Norm::saturating(pitch);
+    let mut detents = |step, is_done: fn(Norm, Norm) -> bool| {
+        while !is_done(settings(stage, 5).value(ChopSettings::PITCH), pitch) {
+            stage.turn(Knob::Two, step);
+        }
+    };
+    detents(-1, |value, pitch| value <= pitch);
+    detents(1, |value, pitch| value >= pitch);
+    stage.read_waveforms();
+    stage.drawn_from(0)[..120 * 240].to_vec()
+}
+
+#[test]
+fn the_waveform_of_an_envelope_follows_the_speed_up_to_its_limit() {
+    let mut stage = sound_page(5, 0);
+    stage.turn(Knob::One, -1);
+    assert_eq!(settings(&stage, 5).speed(), ChopSpeed::Fixed);
+    stage.tap(button(Button::OctaveUp));
+    stage.turn(Knob::One, 1);
+    stage.turn(Knob::Three, 60);
+    stage.tap(button(Button::OctaveDown));
+    let mut at = |pitch| waveform_at_pitch(&mut stage, pitch);
+    assert!(at(16_384) != at(22_000), "a faster chop has a wider attack");
+    assert!(at(30_000) != at(32_000), "the speed is below its limit");
+    stage.turn(Knob::One, 1);
+    stage.session.command(Command::Tempo(Tempo::MAX));
+    stage.play(10);
+    assert_eq!(stage.session.tempo(), Tempo::MAX);
+    let mut at = |pitch| waveform_at_pitch(&mut stage, pitch);
+    assert!(at(30_000) == at(32_000), "the engine plays both alike");
+}
+
+/// The length of its note ends a chop only with an envelope.
+#[test]
+fn only_a_line_shows_the_length_of_a_single_chop_in_shot_mode() {
+    let mut second_steps = Vec::new();
+    for turns in [0, 1] {
+        let mut stage = sound_page(0, 1);
+        stage.turn(Knob::One, turns);
+        stage.tap(button(Button::Home));
+        stage.tap(button(Button::Home));
+        let step = ClipStep::new(2).unwrap();
+        let pitch = Pitch::Note(NoteNumber::new(0).unwrap());
+        let note = Note::new(step, NoteLength::new(480).unwrap(), pitch);
+        let id = clip(1, 3);
+        stage.session.edit(&Edit::Note(id, note)).unwrap();
+        stage.open(1, 3);
+        let picture = stage.drawn_from(0);
+        let row = 29 * 240 + 55;
+        second_steps.push(picture[row + 17] == picture[row + 5]);
+    }
+    assert_eq!(second_steps, [false, true]);
 }

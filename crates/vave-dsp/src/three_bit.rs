@@ -9,11 +9,9 @@
 //! step sizes and what a code does to them are therefore those of the 4-bit format, and
 //! both decoders share one table.
 
-use core::slice;
-
-use crate::decoder::{
-    self, BLOCK_SAMPLES as SAMPLES_PER_BLOCK, CODE_SIZES, DecodeError, End, FRACTION_BITS,
-    LARGEST_AHEAD, LAST_STEP_INDEX, ONE, ONE_AS_F32, PART_END, Speed, check, divide, follow,
+use crate::{
+    decoder::{self, BLOCK_SAMPLES as SAMPLES_PER_BLOCK, DecodeError, Speed, check, divide, step},
+    playback::{ONE_AS_F32, Playback},
 };
 
 /// The number of samples in a block.
@@ -57,15 +55,7 @@ pub fn pack(codes: [u8; 8]) -> [u8; 3] {
     [low, middle, high]
 }
 
-/// The bytes of a block after its header.
-const CODE_BYTES: u16 = 189;
-
-/// What follows the data. It decodes to 0 at the same cost as any other block.
-static SILENCE: [u8; BLOCK_BYTES] = [0; BLOCK_BYTES];
-
-/// The mark above the codes of a group. Only the mark is left after the last code.
-const MARK: u32 = 1 << 24;
-const NO_CODES: u32 = 1;
+type Player = Playback<BLOCK_BYTES, 3>;
 
 /// A voice that plays one recording of 3-bit samples.
 ///
@@ -94,41 +84,24 @@ const NO_CODES: u32 = 1;
 /// ```
 #[derive(Clone, Debug)]
 pub struct Decoder {
-    step: u32,
-    /// The part of the data that holds the next frame.
-    part: Part,
-    /// The position of the next frame in that part, in whole samples and in the bits
-    /// after the binary point.
-    ahead: u32,
-    fraction: u32,
+    playback: Player,
 }
 
 impl Decoder {
     /// Creates a decoder that starts at the first sample.
     #[must_use]
     pub fn new(speed: Speed) -> Self {
-        let mut decoder = Self {
-            step: 0,
-            part: Part::before(0),
-            ahead: 0,
-            fraction: 0,
-        };
-        decoder.set(speed);
-        decoder.start_at(0);
-        decoder
+        Self {
+            playback: Playback::new(step(speed)),
+        }
     }
 
     /// Changes the speed and goes on from the current place.
     ///
     /// The pitch jumps and the signal does not, so the change makes no click. The
     /// function is safe to call in the audio path.
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "a speed is positive and at most 4, so the product is at most 2 to the power of 26"
-    )]
     pub fn set(&mut self, speed: Speed) {
-        self.step = (speed.value() * ONE_AS_F32) as u32;
+        self.playback.set_step(step(speed));
     }
 
     /// Moves to `sample`, counted from 0 at the start of the data.
@@ -136,23 +109,21 @@ impl Decoder {
     /// Sample `n` lies in block `n / 505`, which starts at byte `n / 505 * 192`. A caller
     /// that lends only the data from that byte on starts at sample `n % 505` instead.
     ///
-    /// A block can only be decoded from its start. The next call to
-    /// [`render`](Self::render) therefore also decodes the samples of the block that lie
-    /// before `sample`, which are up to 504. A place after the end of the data gives
-    /// silence. The function is safe to call in the audio path.
+    /// A block can only be decoded from its start, and the interpolation also reads the
+    /// three samples before `sample`. The next call to [`render`](Self::render) therefore
+    /// also decodes up to 507 samples that lie before `sample`. A place after the end of
+    /// the data gives silence. The function is safe to call in the audio path.
     pub fn start_at(&mut self, sample: u32) {
-        let (block, sample) = block_of(sample);
-        self.part = Part::before(block);
-        self.ahead = sample + 3;
-        self.fraction = 0;
+        self.playback.start_at(sample);
     }
 
-    /// Replaces `output` with the next samples of `data`, from -1 to 1.
+    /// Replaces `output` with the next samples of `data`.
     ///
     /// `data` consists of whole blocks and is the same in each call. Between two samples
-    /// the decoder interpolates in a straight line. After the last sample it gives
-    /// silence. No content of `data` can make it panic. The function is safe to call in
-    /// the audio path.
+    /// the decoder interpolates like [the other one](crate::decoder::Decoder::render), which
+    /// can give values up to 2.
+    /// After the last sample it gives silence. No content of `data` can make it panic. The
+    /// function is safe to call in the audio path.
     ///
     /// # Errors
     ///
@@ -164,31 +135,11 @@ impl Decoder {
     /// - [`DecodeError::StepIndex`] when playback reaches a block whose header holds an
     ///   index above 88.
     pub fn render(&mut self, data: &[u8], output: &mut [f32]) -> Result<(), DecodeError> {
-        let (_, rest) = divide(data.len(), BLOCK_BYTES);
-        if rest > 0 {
+        if divide(data.len(), BLOCK_BYTES).1 != 0 {
             output.fill(0.0);
             return Err(DecodeError::Truncated);
         }
-        let mut reader = Reader::new(data, &self.part);
-        let mut frames = output.iter_mut();
-        loop {
-            self.play(&mut reader, &mut frames);
-            if frames.len() == 0 {
-                self.part = reader.part();
-                return Ok(());
-            }
-            match Header::read(data, reader.next_block) {
-                Ok(header) => {
-                    reader.open(&header);
-                    self.ahead -= 1;
-                }
-                Err(error) => {
-                    self.part = reader.part();
-                    frames.into_slice().fill(0.0);
-                    return Err(error);
-                }
-            }
-        }
+        self.playback.render(data, output)
     }
 
     /// Replaces `output` like [`render`](Self::render), up to the last of `samples`.
@@ -205,23 +156,17 @@ impl Decoder {
         samples: &Samples<'_>,
         output: &mut [f32],
     ) -> Result<(), DecodeError> {
-        let end = samples.end();
-        let first_block = self.part.next_block;
         let result = self.render(samples.data, output);
-        if let Some(blocks) = end.blocks_before(first_block, self.part.next_block) {
-            let samples = blocks * SAMPLES_PER_BLOCK + self.part.decoded() + self.ahead;
-            end.silence_surplus(samples, self.fraction, self.step, output);
-        }
+        self.playback
+            .silence_after_last(samples.blocks(), samples.last, output);
         result
     }
 
     /// Returns whether the last of `samples` lies before the next frame, so that
     /// [`render_samples`](Self::render_samples) gives only silence from now on.
     ///
-    /// The result holds after a call to that function with the same `samples`. If
-    /// the last sample is the first one of its block, it can be true only one call later,
-    /// because the decoder has not read that block yet. The function is safe to call in the
-    /// audio path.
+    /// The result holds after a call to that function with the same `samples`. The function
+    /// is safe to call in the audio path.
     ///
     /// # Examples
     ///
@@ -241,12 +186,12 @@ impl Decoder {
     /// ```
     #[must_use]
     pub fn has_played(&self, samples: &Samples<'_>) -> bool {
-        let end = samples.end();
-        end.blocks_before(0, self.part.next_block)
-            .is_some_and(|blocks| {
-                let samples = blocks * SAMPLES_PER_BLOCK + self.part.decoded() + self.ahead;
-                end.distance_behind(samples, self.fraction) > 0
-            })
+        self.playback.is_behind(samples.blocks(), samples.last)
+    }
+
+    fn whole_samples_behind(&self, samples: &Samples<'_>) -> i32 {
+        self.playback
+            .whole_samples_behind(samples.blocks(), samples.last)
     }
 
     /// Returns how many samples lie between the next frame and the last of `samples`, with a
@@ -272,46 +217,12 @@ impl Decoder {
     /// ```
     #[must_use]
     #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_possible_wrap,
         clippy::cast_precision_loss,
-        reason = "data has fewer blocks than an i32 counts, and rounding far from the end changes nothing"
+        reason = "rounding far from the end changes nothing"
     )]
     pub fn samples_left(&self, samples: &Samples<'_>) -> f32 {
-        const FAR: i32 = 4_000_000;
-        let blocks = samples.end().block as i32;
-        let blocks = blocks.wrapping_sub_unsigned(self.part.next_block);
-        let place = (self.part.decoded() + self.ahead).cast_signed();
-        let whole = blocks.clamp(-FAR, FAR) * SAMPLES_PER_BLOCK.cast_signed();
-        let whole = whole + 2 + i32::from(samples.last) - place;
-        whole as f32 - self.fraction as f32 / ONE_AS_F32
-    }
-
-    /// Plays until all `frames` are written, or until the next one needs the header of
-    /// the next block.
-    fn play(&mut self, reader: &mut Reader<'_>, frames: &mut slice::IterMut<'_, f32>) {
-        while self.ahead > LARGEST_AHEAD && reader.advance() {
-            self.ahead -= 2;
-        }
-        if self.ahead > LARGEST_AHEAD {
-            return;
-        }
-        let mut position = (self.ahead << FRACTION_BITS) | self.fraction;
-        'parts: loop {
-            while position >= PART_END {
-                if !reader.advance() {
-                    break 'parts;
-                }
-                position -= PART_END;
-            }
-            let Some(sample) = frames.next() else {
-                break;
-            };
-            *sample = reader.interpolate(position);
-            position += self.step;
-        }
-        self.ahead = position >> FRACTION_BITS;
-        self.fraction = position & (ONE - 1);
+        let whole = self.whole_samples_behind(samples);
+        -(whole as f32) - self.playback.fraction() as f32 / ONE_AS_F32
     }
 }
 
@@ -385,7 +296,7 @@ impl<'a> Samples<'a> {
             return Self { data: &[], last: 0 };
         };
         let (block, last) = block_of(last);
-        let blocks = self.end().block;
+        let blocks = self.blocks();
         let (block, last) = (block as usize, last as u16);
         if block >= blocks || (block + 1 == blocks && last >= self.last) {
             return *self;
@@ -418,206 +329,18 @@ impl<'a> Samples<'a> {
     /// # Ok::<(), Box<dyn core::error::Error>>(())
     /// ```
     pub fn decode_block(&self, block: u32, output: &mut [i16; BLOCK_SAMPLES]) -> usize {
-        let blocks = self.end().block;
+        let blocks = self.blocks();
         let is_present = usize::try_from(block).is_ok_and(|block| block < blocks);
-        let Some(header) = is_present
-            .then(|| Header::read(self.data, block).ok())
-            .flatten()
-        else {
-            return 0;
-        };
-        let (mut sample, mut moves) = (header.sample, header.moves);
-        let [first, others @ ..] = output;
-        *first = to_16_bits(sample);
-        let (groups, _) = header.groups.as_chunks::<3>();
-        let (outputs, _) = others.as_chunks_mut::<8>();
-        for ([low, middle, high], outputs) in groups.iter().zip(outputs) {
-            let mut codes = u32::from_le_bytes([*low, *middle, *high, 0]) << 1;
-            for output in outputs {
-                let [code, ..] = codes.to_le_bytes();
-                (sample, moves) = follow(sample, moves, code & 0xe);
-                *output = to_16_bits(sample);
-                codes >>= 3;
-            }
-        }
-        if block as usize + 1 == blocks {
+        if !is_present || Player::decode_block(self.data, block, output).is_none() {
+            0
+        } else if block as usize + 1 == blocks {
             usize::from(self.last) + 1
         } else {
             BLOCK_SAMPLES
         }
     }
 
-    fn end(&self) -> End {
-        End {
-            block: divide(self.data.len(), BLOCK_BYTES).0,
-            sample: self.last,
-        }
+    fn blocks(&self) -> usize {
+        divide(self.data.len(), BLOCK_BYTES).0
     }
-}
-
-/// Three samples in a row, of which the last two belong to two codes in a row. The part
-/// of a header has only two, which are its last ones.
-#[derive(Clone, Debug)]
-struct Part {
-    first: i16,
-    middle: i16,
-    last: i16,
-    /// The place in the table of the first entry for the code after the part.
-    moves: u16,
-    /// The codes of the group that follow the part, below a mark.
-    codes: u32,
-    /// The block after that of the part.
-    next_block: u32,
-    /// The number of code bytes of the block up to the end of the group.
-    bytes: u16,
-}
-
-impl Part {
-    /// Creates a silent part that ends before `block`.
-    const fn before(block: u32) -> Self {
-        Self {
-            first: 0,
-            middle: 0,
-            last: 0,
-            moves: 0,
-            codes: NO_CODES,
-            next_block: block,
-            bytes: CODE_BYTES,
-        }
-    }
-
-    /// Returns the number of codes of the block up to the end of the part.
-    #[expect(clippy::cast_possible_truncation, reason = "a block has 505 samples")]
-    fn decoded(&self) -> u32 {
-        let bits = 8 * usize::from(self.bytes) - self.codes.ilog2() as usize;
-        divide(bits, 3).0 as u32
-    }
-}
-
-/// A [`Part`] with the data after it, in the types for which the processor needs the
-/// fewest instructions.
-struct Reader<'a> {
-    first: i32,
-    middle: i32,
-    last: i32,
-    moves: u32,
-    codes: u32,
-    groups: &'a [u8],
-    next_block: u32,
-}
-
-impl<'a> Reader<'a> {
-    fn new(data: &'a [u8], part: &Part) -> Self {
-        let [_, _, _, groups @ ..] = block_at(data, part.next_block.wrapping_sub(1));
-        Self {
-            first: part.first.into(),
-            middle: part.middle.into(),
-            last: part.last.into(),
-            moves: part.moves.into(),
-            codes: part.codes,
-            groups: groups.get(part.bytes.into()..).unwrap_or_default(),
-            next_block: part.next_block,
-        }
-    }
-
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "samples are limited to 16 bits, places are below 1024, and a block has 189 code bytes"
-    )]
-    fn part(&self) -> Part {
-        Part {
-            first: self.first as i16,
-            middle: self.middle as i16,
-            last: self.last as i16,
-            moves: self.moves as u16,
-            codes: self.codes,
-            next_block: self.next_block,
-            bytes: CODE_BYTES - self.groups.len() as u16,
-        }
-    }
-
-    /// Goes to the part of the next two codes. Returns false if the block has none left.
-    #[inline]
-    fn advance(&mut self) -> bool {
-        if self.codes == NO_CODES {
-            core::hint::cold_path();
-            let [low, middle, high, groups @ ..] = self.groups else {
-                return false;
-            };
-            self.codes = u32::from_le_bytes([*low, *middle, *high, 0]) | MARK;
-            self.groups = groups;
-        }
-        let [code, ..] = (self.codes << 1).to_le_bytes();
-        let [next, ..] = (self.codes >> 2 & !1).to_le_bytes();
-        self.first = self.last;
-        (self.middle, self.moves) = follow(self.last, self.moves, code);
-        (self.last, self.moves) = follow(self.middle, self.moves, next);
-        self.codes >>= 6;
-        true
-    }
-
-    /// Goes to the part of `header`, which starts with its second sample.
-    fn open(&mut self, header: &Header<'a>) {
-        self.middle = self.last;
-        self.last = header.sample;
-        self.moves = header.moves;
-        self.codes = NO_CODES;
-        self.groups = header.groups;
-        self.next_block = self.next_block.saturating_add(1);
-    }
-
-    /// Returns the value at `position`, which lies before [`PART_END`].
-    #[inline]
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "samples, their differences, and fractions have at most 24 bits, which an f32 holds exactly"
-    )]
-    fn interpolate(&self, position: u32) -> f32 {
-        let (current, next) = if position < ONE {
-            (self.first, self.middle)
-        } else {
-            (self.middle, self.last)
-        };
-        let fraction = (position & (ONE - 1)) as f32 / ONE_AS_F32;
-        (current as f32 + (next - current) as f32 * fraction) / 32_768.0
-    }
-}
-
-/// The first sample of a block, the place in the table for the code after it, and all
-/// groups of codes.
-struct Header<'a> {
-    sample: i32,
-    moves: u32,
-    groups: &'a [u8],
-}
-
-impl<'a> Header<'a> {
-    fn read(data: &'a [u8], block: u32) -> Result<Self, DecodeError> {
-        let [low, high, step_index, groups @ ..] = block_at(data, block);
-        let step_index = u32::from(*step_index);
-        if step_index > LAST_STEP_INDEX {
-            return Err(DecodeError::StepIndex);
-        }
-        Ok(Self {
-            sample: i16::from_le_bytes([*low, *high]).into(),
-            moves: step_index * CODE_SIZES,
-            groups,
-        })
-    }
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "each sample of a decoder is limited to 16 bits"
-)]
-const fn to_16_bits(sample: i32) -> i16 {
-    sample as i16
-}
-
-fn block_at(data: &[u8], block: u32) -> &[u8; BLOCK_BYTES] {
-    usize::try_from(block)
-        .ok()
-        .filter(|block| *block < data.len())
-        .and_then(|block| data.get(block * BLOCK_BYTES..)?.first_chunk())
-        .unwrap_or(&SILENCE)
 }

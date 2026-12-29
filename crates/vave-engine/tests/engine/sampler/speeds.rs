@@ -1,10 +1,8 @@
 use vave_dsp::SAMPLE_RATE;
-use vave_engine::{Recording, SampleFormat};
+use vave_engine::{Recording, SampleFormat, chops::ChopSettings};
 use vave_mod::Norm;
 
-use super::stage::{
-    PLAIN, Stage, assert_plays, chop, down, noise, number, parts, recording, reference,
-};
+use super::stage::{PLAIN, Stage, assert_plays, chop, down, noise, parts, recording, reference};
 
 /// Returns blocks whose samples all have the same value.
 fn constant(blocks: usize) -> Vec<u8> {
@@ -41,7 +39,7 @@ fn assert_near(value: f32, expected: f32) {
 #[test]
 fn a_recording_that_follows_the_tempo_lasts_its_bars() {
     let data = constant(90);
-    let settings = [(number::SPEED, Norm::ONE)];
+    let settings = [(ChopSettings::SPEED, Norm::ONE)];
     for bars in 1..=3 {
         let samples = 505 * 90 - 17;
         let recording =
@@ -70,7 +68,7 @@ fn the_pitch_changes_the_speed() {
     let original = length(recording, &[], 0.0);
     let octave = Norm::new(16_384 + 6144).unwrap();
     assert_near(
-        length(recording, &[(number::PITCH, octave)], 0.0),
+        length(recording, &[(ChopSettings::PITCH, octave)], 0.0),
         original / 2.0,
     );
 }

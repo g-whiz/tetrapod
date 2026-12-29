@@ -304,21 +304,30 @@ device-build IMAGE:
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-device-tests check-device-images
+check-device: check-device-tests check-device-self-test check-device-images check-device-recovery check-device-package check-device-scenes
 
-# Run the part of check-device that tests the emulator runner and the checks themselves, which CI runs beside the other part
+# Run the part of check-device that tests the emulator runner and the checks of the programs for download mode, which CI runs beside the other parts
 [group('device')]
-check-device-tests: check-emulator-runner test-emulator-runner check-device-ram-reader-self-test check-device-ram-timing-self-test ram-code-propose-self-test check-device-self-test
+check-device-tests: check-emulator-runner test-emulator-runner check-device-ram-reader-self-test check-device-ram-timing-self-test ram-code-propose-self-test
 
 # Run the part of check-device that checks the images, the RAM reader, and the timing program, and reports the image sizes
 [group('device')]
-check-device-images: check-device-sound check-device-silence check-device-dsp check-device-cost-table check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-frame-sizes check-device-ram-code check-device-flash-code check-device-build-record check-device-package check-device-prototype check-device-song-times check-device-core-times device-drawing-cost check-device-ram-reader check-device-ram-timing device-size
+check-device-images: check-device-sound check-device-silence check-device-dsp check-device-cost-table check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-frame-sizes check-device-ram-code check-device-flash-code check-device-wide-math check-device-build-record check-device-prototype check-device-song-times check-device-core-times device-drawing-cost check-device-ram-reader check-device-ram-timing device-size
 
 # Check that the release build starts the display with the whole list of commands, shows its screens and lights, obeys the keys, plays the song no louder than a quarter of full scale, answers status requests, that its emulator build also logs, and that its default build holds no address of the log register
 [group('device')]
 check-device-sound: (device-build "vave-firmware") (device-build "vave-firmware-emulator")
     @scripts/emulator-runner run -- sound target/device/vave-firmware.bin
     @scripts/emulator-runner run -- sound-with-log target/device/vave-firmware-emulator.bin
+
+# Check that each scene of the song in the release build plays without a late block and with at least 15 pictures a second and with moving water in the time that the chip needs by the model of its caches, also with three insert effects on each track, and with four modulators on each track, and with both, where the modulators also move an equalizer on each track, and with steep filters and the distortion that needs the most time as well
+[group('device')]
+check-device-scenes: (device-build "vave-firmware")
+    @scripts/emulator-runner run -- sound-in-time target/device/vave-firmware.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
+    @scripts/emulator-runner run -- effects-in-time target/device/vave-firmware.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
+    @scripts/emulator-runner run -- modulation-in-time target/device/vave-firmware.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
+    @scripts/emulator-runner run -- everything-in-time target/device/vave-firmware.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
+    @scripts/emulator-runner run -- costliest-in-time target/device/vave-firmware.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
 
 # Check that the kernels give the same results in the emulator as on the host, bit for bit, and that no portable code in them multiplies or divides 64-bit numbers
 [group('device')]
@@ -362,10 +371,16 @@ check-device-stack-depth: (device-build "vave-firmware") (device-build "vave-fir
 check-device-frame-sizes: (device-build "vave-dsp-check")
     @scripts/check-frame-sizes target/device/vave-dsp-check.elf
 
-# Check that the section for code in RAM of the test build holds the functions of crates/vave-firmware/ram-code.txt and no others, and that nothing calls them before they are copied
+# Check that the section for code in RAM holds the functions of crates/vave-firmware/ram-code.txt in the test build, and those of ram-code-release.txt in the release build, and no others, and that nothing calls them before they are copied
 [group('device')]
-check-device-ram-code: (device-build "vave-firmware-test")
+check-device-ram-code: (device-build "vave-firmware") (device-build "vave-firmware-test")
+    @scripts/check-ram-code crates/vave-firmware/ram-code-release.txt target/device/vave-firmware.elf
     @scripts/check-ram-code crates/vave-firmware/ram-code.txt target/device/vave-firmware-test.elf
+
+# Check that no function of the release build or the test build multiplies or divides 64-bit numbers, apart from the measurements of the test build and the recovery core, which the check does not see
+[group('device')]
+check-device-wide-math: (device-build "vave-firmware") (device-build "vave-firmware-test")
+    @scripts/check-wide-math target/device/vave-firmware.elf target/device/vave-firmware-test.elf
 
 # Check that no firmware image, and not the larger image of the interface, holds the storage routine of the board support crate or a direct constant that reaches the registers of the flash
 [group('device')]
@@ -459,17 +474,17 @@ check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmw
 device-cost: (device-build "vave-dsp-check")
     @scripts/emulator-runner run -- cost target/device/vave-dsp-check.bin
 
-# Record the lines of code that the test build runs while it times its songs in the emulator, for ram-code-propose, which takes some minutes. Best start from a build whose crates/vave-firmware/ram-code.txt holds only its comments
+# Record the lines of code that a build runs in the emulator, for ram-code-propose, which takes some minutes: vave-firmware-test while it times its songs, or vave-firmware while it plays its scenes. Best start from a build whose list, crates/vave-firmware/ram-code.txt or ram-code-release.txt, holds only its comments
 [group('device')]
-ram-code-record RECORDING: (device-build "vave-firmware-test")
-    @scripts/propose-ram-code record target/device/vave-firmware-test "$1"
+ram-code-record RECORDING IMAGE="vave-firmware-test": (device-build IMAGE)
+    @scripts/propose-ram-code record "target/device/$2" "$1"
 
-# Propose the lines of crates/vave-firmware/ram-code.txt that save the most missing lines of the cache in at most BYTES of RAM. RECORDING is what ram-code-record wrote for the same source
+# Propose the lines of crates/vave-firmware/ram-code.txt, or of ram-code-release.txt for the IMAGE vave-firmware, that save the most missing lines of the cache in at most BYTES of RAM. RECORDING is what ram-code-record wrote for the same source and IMAGE
 [group('device')]
-ram-code-propose RECORDING BYTES="92916": (device-build "vave-firmware-test")
-    @scripts/propose-ram-code list target/device/vave-firmware-test "$1" "$2"
+ram-code-propose RECORDING BYTES="92916" IMAGE="vave-firmware-test": (device-build IMAGE)
+    @scripts/propose-ram-code list "target/device/$3" "$1" "$2"
 
-# Check that the choice of the functions for RAM saves the most, stays within its limit, names nothing outside the engine, and refuses recordings and builds that it cannot read
+# Check that the choice of the functions for RAM saves the most, stays within its limit, names nothing outside the crates that may run from RAM, and refuses recordings and builds that it cannot read
 [group('device')]
 ram-code-propose-self-test: (device-build "vave-firmware-test")
     @scripts/self-test-ram-code-choice
@@ -621,10 +636,15 @@ test-emulator-runner:
 flash-check IMAGE:
     @scripts/flash-gate check "$1"
 
-# Check vave-firmware or vave-firmware-test and write it to the unit, through the recovery computer. A test build needs a complete attestation, and an audible build also needs the owner at a terminal
+# Check vave-firmware or vave-firmware-test and write it to the unit, through the recovery computer. The owner has to answer at a terminal, except for a test build that the attestation covers and whose unit has told a battery count in the last 10 minutes
 [group('unit')]
 flash IMAGE:
     @scripts/flash-gate flash "$1"
+
+# Check vave-firmware or vave-firmware-test and write it to the unit with nobody at a terminal, also an audible build or one that is not attested. Only the coordinating agent runs it, and only after the owner has approved the flash in the chat of the current session. PACKAGE_SHA256 is what flash-check printed for this commit in this worktree. The unit must have told a battery count of at least 565 in the last 10 minutes, and no answer replaces that
+[group('unit')]
+flash-approved IMAGE PACKAGE_SHA256:
+    @scripts/flash-gate approved "$1" "$2"
 
 # Check the test build and write it to the unit in a bootstrap session, which needs the owner at a terminal and proves the recovery core that the attestation does not name yet
 [group('unit')]
@@ -636,7 +656,7 @@ flash-bootstrap:
 flash-bootstrap-unattended PACKAGE_SHA256:
     @scripts/flash-gate bootstrap-unattended "$1"
 
-# Write the package of a failed or interrupted write once more, after reading why it failed. Needs the same permission or answers as the first write, and after a write without the owner their answers at a terminal, once they have lifted the stop
+# Write the package of a failed or interrupted write once more, after reading why it failed. Needs the same permission or answers as the first write, and after a write of flash-approved or flash-bootstrap-unattended their answers at a terminal. After the last one, the owner first lifts the stop
 [group('unit')]
 flash-repeat:
     @scripts/flash-gate repeat

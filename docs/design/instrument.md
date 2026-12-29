@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-28 |
+| Date | 2026-12-29 |
 | Applies to | The crates `vave-app` and `vave-panel`, and the display, the panel, and the main loop of `vave-firmware` |
 
 ## Abstract
@@ -14,7 +14,7 @@ The firmware images `vave-firmware` and `vave-firmware-test` run the interface a
 
 The owner decided that a unit with an audible build can be unplugged and played (OD-136). Everything else in this document is a proposal.
 
-The sounds are those of `vave-demo` (Section 4 of `docs/design/interface-code.md`), and not yet the tracks of `vave-engine`. The song is lost when the unit is switched off, because nothing stores it.
+The sounds are the four tracks and the mixer of `vave-engine`, which `vave-demo` connects with the interface (Section 4.1 of `docs/design/interface-code.md`). Both cores render them (Section 6.1). The song is lost when the unit is switched off, because nothing stores it.
 
 ## 2. Terminology
 
@@ -31,21 +31,28 @@ The sounds are those of `vave-demo` (Section 4 of `docs/design/interface-code.md
 
 | Call | What it does |
 | --- | --- |
-| `render` | Fills the next block of 256 frames |
-| `give_way` | Takes a voice away and counts a late block |
+| `render` | Fills the next block of 256 frames, with the `Cores` that the caller passes (Section 6.1) |
+| `set_stereo` | Chooses between the left and the right channel, and half their sum in both, which is the choice at the start (Section 6). Of the images, only `vave-prototype` calls it. |
+| `set_headphones` | Takes the raw state of the switch in the headphone jack, once a millisecond, and chooses the output by it (Section 6) |
+| `give_way` | Takes a voice away from the pads and counts a late block. No voice comes back before the next start. |
 | `take_refusal`, `has_whole_demo` | Tell whether an instrument has refused a setting, and whether the demo song fits and has all of its sounds and breaks. The builds that write to the log of the emulator ask for it. The load report tells it for every build (Section 3.1). |
 | `set_battery` | Takes the battery count and whether a USB host has a connection, once a millisecond before `advance`. The interface shows them (Section 3.5 of `docs/design/interface-code.md`). |
 | `offer_projects`, `serve_projects` | Give the interface the list of projects, and save and open them. Only `vave-prototype` calls them, because the firmware cannot save. |
 | `take` | Obeys an `Input`, which `Input::from_packet` reads from the packets of the panel |
 | `advance` | Lets the time pass, once a millisecond |
 | `lights` | Tells which lights are on and which ones pulse, one bit for each key and button, or that the whole panel is dark, which it is during the measurement of Section 3.2. None of them pulses yet, because the interface shows its slow pulse by switching the light on and off. |
-| `draw_next` | Prepares the next part of a waveform, or draws the next step of a picture when it is due, and passes on each region that changed. The next picture is due 40 ms after the end of the last one. When both are due, they take turns, so a knob that turns all the time does not stop the pictures. In the 40 ms, it moves the water of the overview until all of it is new. The load report counts these steps like those of a picture, and does not count the water as a picture. |
+| `draw_next` | Prepares the next part of a waveform, or draws the next step of a picture when it is due, and passes on each region that changed. The next picture is due 40 ms after the start of the last one, or once the water has been drawn if that takes longer. When both are due, they take turns, so a knob that turns all the time does not stop the pictures. In the 40 ms, it moves the water of the overview until all of it is new. The load report counts these steps like those of a picture, and does not count the water as a picture. |
 | `note_block`, `take_load` | Collect and return the figures of the load report (Section 4.1 of `docs/design/clock-and-status.md`) |
 | `play_demo` | Starts a scene as its key does, for the test command `17`. In the test build, the second call starts the measurement of Section 3.2. |
 
 The crate exists so that most changes stay out of the dependency hash. The hash covers `main.rs`, but no safe crate of the workspace except `vave-recovery`, `vave-panel`, and the files `lib.rs`, `lights.rs`, and `limit.rs` of `vave-app`. The service interrupt uses `lights.rs` (Section 5.1). `lib.rs` is covered because it decides which functions the firmware calls. The interface can let a light pulse without a new bootstrap session, because `App::lights` is not covered. Of the crates with sounds and screens, `main.rs` names only `vave-app`, so other sounds and screens need no new bootstrap session, as long as `lib.rs` stays the same. The list of the functions that run from RAM is not covered either (OD-198). Section 3.5 of `docs/design/device-toolchain.md` gives its limits.
 
-`App::new` computes the two breaks that stand in for the recordings of the sampler. This takes longer than a block, so the firmware creates the `App` before it starts the audio output.
+`App::new` gives the sampler the seven recordings in `assets/breaks/breaks.bin`. The release build holds the file behind its code (Section 5 of `docs/design/device-toolchain.md`), and the sampler reads it from the flash without a copy in RAM. Two images do without its 180,096 bytes, and compute the breaks of Section 4.1 of `docs/design/interface-code.md` into RAM instead:
+
+- The test build, because of the feature `measurement`. It plays no sound that anybody hears.
+- `vave-prototype`, which calls `App::with_computed_breaks`.
+
+The set-up takes longer than a block, so the firmware creates the `App` before it starts the audio output.
 
 The memory of an `App` lies in a `Storage`, which the firmware keeps in a static, because the main stack of 16 KiB could not hold it. The parts of a `Storage` have no value at the start, so they take no space in the flash image (Section 3.1).
 
@@ -56,15 +63,15 @@ The memory of an `App` lies in a `Storage`, which the firmware keeps in a static
 A version of the crate can measure instead of running the interface, without a new bootstrap session. The hashed files leave these choices to it, and Section 3.2 uses them:
 
 - Memory: `vave-app` defines the type `Storage`. All statics of the image together have 476 KiB. A static whose start value is not all zero is stored in the image as a whole, zeros included, and counts for the part from `0x01C40000` on, which has 220 KiB. Large values therefore start uninitialized in a `StaticCell` and are set up at run time. A value that the compiler does not build in place is first built on the stack or copied from a constant in flash. `just check-device-stack-depth` finds the first kind and `just device-size` the second.
-- Other uses of this memory: the measurement of Section 3.2 takes the memory of the delay and the reverb from the demo sounds, which it replaces for good, and it plays the songs with the sequencer of the session, which loses its project. In the test build, the code in RAM takes up to 92 KiB of both figures (Section 3.5 of `docs/design/device-toolchain.md`).
+- Other uses of this memory: the measurement of Section 3.2 takes the tracks, the mixer, and the memory of the delay and the reverb from the instrument, which it replaces for good, and it plays the songs with the sequencer of the session, which loses its project. The code in RAM takes up to 92 KiB of both figures (Section 3.5 of `docs/design/device-toolchain.md`).
 - Values: the status message carries the blocks since the start and four numbers of 28 bits that `vave-app` chooses. `vave-app` also fills the numbers of the blocks and both times, so a measurement can use them for its results.
-- Time: `App::new` takes a function that returns the ticks of the 24 MHz crystal. The present version gives two times in these ticks as the first two values: the longest input, and the longest call of `draw_next` with its transfer to the display, each since the last answer. The third value tells what has gone wrong since the start: bit 0 means that the demo song is not whole, and bit 1 that an instrument has refused a setting. The checks of the instrument in the emulator accept only 0. The fourth value is the setting of the counters of stalls that the last reset has left, in a test build outside of a measurement (Section 5.9 of `docs/design/benchmark.md`). It is 0 in every other case.
+- Time: `App::new` takes a function that returns the ticks of the 24 MHz crystal. The present version gives two times in these ticks as the first two values: the longest input, and the longest call of `draw_next` with its transfer to the display, each since the last answer. Bits 0 to 7 of the third value tell what has gone wrong since the start: bit 0 means that the demo song is not whole, bit 1 that an instrument has refused a setting, and bit 2 that CPU1 does not render, so both synthesizers are silent (Section 6.1). Bit 2 is also set after a start that carries out a step of the test of CPU1. Bits 8 and 9 tell of the headphone jack: bit 8 is the raw state of its switch, 1 for a plug, and bit 9 is 1 while the output is stereo (Section 6). The checks of the instrument in the emulator accept only 0 while no plug is in. The fourth value is the setting of the counters of stalls that the last reset has left, in a test build outside of a measurement (Section 5.9 of `docs/design/benchmark.md`). It is 0 in every other case.
 
 ### 3.2. Measurement of the Real Engine
 
 The second test command `17` since the start replaces the instrument with a measurement, until the next reset. `vave-app` then plays silence, takes no input, and leaves the whole panel dark, also PLAY and the test lights of Section 5.1. It draws only for the cases beside a transfer in step 6. The recovery core, USB, and the status message go on as before. Nothing writes to the flash.
 
-Only the test build holds the measurement. The feature `recovery-test` of `vave-firmware` turns on the feature `measurement` of `vave-app`, without which the crate has no dependency on `vave-kernels`. The image names only the features of `vave-firmware`, so `check-build-record` refuses a build in which another crate of the workspace has a feature, with this one exception (Section 5.1 of `docs/design/flash-gate.md`). The release build has 377,736 bytes and the test build 583,360, which leaves 2,080 of the 585,440 bytes that the linker script allows. Their static RAM without the code in RAM is 197,248 and 373,344 bytes (measured with `just device-size`). The memory is lent once, so only one `App` of a program can measure.
+Only the test build holds the measurement. The feature `recovery-test` of `vave-firmware` turns on the feature `measurement` of `vave-app`, without which the crate has no dependency on `vave-kernels`. The image names only the features of `vave-firmware`, so `check-build-record` refuses a build in which another crate of the workspace has a feature, with this one exception (Section 5.1 of `docs/design/flash-gate.md`). The release build has 445,204 bytes and the test build 565,084, which leaves 20,356 of the 585,440 bytes that the linker script allows. Their static RAM without the code in RAM is 303,552 and 338,084 bytes (measured with `just device-size`). The memory is lent once, so only one `App` of a program can measure.
 
 `SongPlayer` of `vave-kernels` plays the songs `song-busy`, `song-load`, `song-drums`, and `song-slowest` (Section 5.6 of `docs/design/benchmark.md`), one block of 128 frames in each call of `advance`. `Probes` of the same crate runs small cases, of which none uses the engine, so their times stay comparable when the engine changes. The audio output and the messages get their turn between two steps. A round consists of these steps:
 
@@ -144,7 +151,7 @@ The driver of `fm1` resets the display and sends six commands. It leaves the sup
 
 `panel_setup.rs` therefore sends the start-up of felucca-bsp after `DisplayPort::init` and before the first picture. The table is `START_UP` in `crates/vave-panel`. It has the same bytes, order, and waits as `FM1_LCD_INIT` in `boards/fm1/fm1_lcd_init.h` at c29b169. The list goes out whether or not the display would work without it.
 
-The table starts with another reset, so the display is reset twice. `init` waits for 370 ms and the table for another 370 ms. The display is therefore ready about 740 ms after the service interrupt starts (calculated), and then the breaks are computed.
+The table starts with another reset, so the display is reset twice. `init` waits for 370 ms and the table for another 370 ms. The display is therefore ready about 740 ms after the service interrupt starts (calculated), and then the instrument is set up.
 
 In the emulator at 240 MHz, the main loop answers its first message 1,140 ms after a reset. The chip needs more cycles for the same instructions, and the time on the unit is not measured. The recovery core gives a start 5 s (Section 5.3 of `docs/design/recovery-core.md`).
 
@@ -208,7 +215,7 @@ A pulse uses only the 15 fractions from 1/4 to 1 whose denominator is at most 7,
 
 The alternative was a pattern of 4 sweeps with 1 to 4 lit ones, and a mixture of neighbouring patterns for the levels between them. It has finer steps, but the mixture adds slow changes. At a level of 21/64 it changes the brightness by 41% of its mean, up and down, at 36 Hz, and at 19/64 by 30% at 21 Hz (calculated). The eye sees changes at these rates.
 
-While the panel shows lights, the test build adds some for a comparison on five buttons. The interface leaves FX, LFO, and GLO dark on every screen. Where it switches SEL on, for example in the choice of an engine, SEL is solid and does not blink. ENV has the brightness of the comparison also where the interface switches it on:
+While the panel shows lights, the test build adds some for a comparison on five buttons. The interface leaves GLO dark on every screen. Where it switches SEL on, for example in the choice of an engine, SEL is solid and does not blink. ENV, FX, and LFO have the look of the comparison also where the interface switches them on:
 
 | Button | Light |
 | --- | --- |
@@ -293,23 +300,32 @@ In a trial in the emulator, both scans gave the same result. Each of the 41 keys
 
 A click of a knob has four states, and each needs a sweep, so a knob can turn by about 113 clicks a second without a jump over a state (calculated from 455 sweeps a second). The decoder makes good a jump over one state, as that of `fm1` does. Neither limit has changed.
 
-### 5.3. Lights After a Hang
+### 5.3. Lights and Sound After a Hang
 
-The interrupt lights one column at a time, so an image that stops leaves the lights of one column on, one to three of them (emulator). They then get their full current until the watchdog resets the unit after up to 8 s, which is about 11 times their usual mean. What stops the image for good therefore clears the four light bits first:
+The interrupt lights one column at a time, so an image that stops leaves the lights of one column on, one to three of them (emulator). They then get their full current until the watchdog resets the unit after up to 8 s, which is about 11 times their usual mean. The audio output would also go on, because its DMA needs no processor and repeats the last two blocks. What stops the image for good therefore clears the four light bits and then the run bit of the output, which is bit 11 of `0x12E00`:
 
-| What stops | Who clears the lights |
+| What stops | Who clears the lights and stops the output |
 | --- | --- |
 | A panic, and each stop with masked interrupts | `stop::halt_masked` |
 | An exception | `vave_exception_entry`, with three registers and no stack |
 | TIMER2, or the interrupt never comes for another reason | The main loop. If the millisecond of the interrupt has not moved for 100 ms, it calls `halt_masked`. |
-| The main loop alone | Nobody. The interrupt goes on, so the lights stay dimmed until the reset. |
+| The main loop alone, in a loop | Nobody. The interrupt goes on, so the lights stay dimmed, but the output repeats its last two blocks for up to about 10 s, until the reset. |
 | The interrupt itself, in a loop | Nobody. The lights of one column stay on until the reset. |
 
-The check in the main loop takes nothing from the recovery core. Only the interrupt feeds the watchdog and answers the host, so without it the unit was already on its way to the reset. The core cannot make the check, because it runs in the same interrupt. In the emulator, no row had a light 20 ms after a panic, a masked stop, or an exception, or 170 ms after TIMER2 was stopped. The watchdog then reset the image.
+The check in the main loop takes nothing from the recovery core. Only the interrupt feeds the watchdog and answers the host, so without it the unit was already on its way to the reset. The core cannot make the check, because it runs in the same interrupt. `fm1` clears the same run bit when its stream ends [BSP-AUDIO], and so does the recovery core on the way into download mode, which has worked on this unit (Section 8 of `docs/design/recovery-core.md`).
+
+The stop should not click more loudly than the repeated blocks:
+
+- The output falls once, from the last sample to rest, so this step is at most a quarter of full scale. The two blocks hold the same samples, and they also jump about 86 times a second, where the second one ends and the first one begins (calculated).
+- The data sheet of the CS4344 says that its outputs discharge gradually when its master clock stops [CS4344]. Whether the run bit stops this clock is not known, and nobody has heard the stop on the unit.
+
+`just check-device-recovery` checks that the output stands still from 20 ms after a panic, a masked stop, and an exception until the reset. The last one also runs in the release build during a scene.
+
+In the emulator, no row had a light 20 ms after a panic, a masked stop, or an exception, or 170 ms after TIMER2 was stopped. The watchdog then reset the image.
 
 ### 5.4. Refused Code in RAM
 
-If the processor may not run code from the RAM of the engine (Section 3.5 of `docs/design/device-toolchain.md`), the test build goes on without the instrument. It plays silence, the display stays dark, and so does the whole panel, also PLAY and the test lights of Section 5.1. The recovery core, USB, and the status message work as before, and the status says why (Section 4.1 of `docs/design/clock-and-status.md`).
+If the processor may not run the code in RAM (Section 3.5 of `docs/design/device-toolchain.md`), the firmware goes on without the instrument. It plays silence, the display stays dark, and so does the whole panel, also PLAY and the test lights of Section 5.1. The recovery core, USB, and the status message work as before, and the status says why (Section 4.1 of `docs/design/clock-and-status.md`).
 
 ## 6. The Main Loop
 
@@ -328,12 +344,60 @@ A look at the lights goes through the notes of the clip on the screen once for a
 
 The output holds two blocks of 256 frames, about 5.8 ms each.
 
+`App::render` ends with the choice of the output, after the limiter of the mix and MASTER. Without a plug in the jack, the firmware plays half the sum of the left and the right channel in both outputs, because the built-in speaker plays only the left one (Section 5 of `docs/research/hardware.md`). Half the sum is never louder than the louder channel. A sound in the middle keeps its level, and one that is panned hard to a side loses 6 dB in its own channel.
+
+With a plug in the jack, each output plays its own channel:
+
+- The main loop reads the switch of the jack once a millisecond and passes the raw state to `App::set_headphones`.
+- The switch bounces for about 150 ms, so the output becomes stereo only after a plug has been in for 250 ms without a break (proposal). It becomes mono as soon as one reading says that no plug is in.
+- Each change fades over one block, which is 5.8 ms, so that it does not click.
+- Mono is the state at the start. An input that wavers keeps the output mono, because it never stays at one level for 250 ms.
+- An input that stays at 0 without a plug would give stereo, and the speaker would lose the right channel again. The firmware sets no pull on this pin, and nobody has read it on the unit yet. The status message tells its raw state (Section 3.1), so it can be checked there first.
+
 The last stage of a block depends on the build:
 
 | Build | Last stage |
 | --- | --- |
 | Test build | Replaces every sample with 0, after the work to render it. The load report therefore shows the real load. |
 | Audible build | `limit` of `vave-app` limits each sample to full scale and divides it by 4, so no sample is louder than -12 dB relative to full scale |
+
+### 6.1. Both Cores
+
+CPU0 and CPU1 render each block of 128 frames together (proposal). Measured with the songs of the test build on 2026-12-28, the slowest block needed 59 to 72% of its length this way (Section 5.9 of `docs/design/benchmark.md`). One core alone cannot keep up.
+
+| Core | Work |
+| --- | --- |
+| CPU0 | Interrupts, USB, the interface, the sequencer, the patches, tracks 1 and 2 (the drums and the sampler), the mixer with its effects, and the display |
+| CPU1 | Tracks 3 and 4, which are the synthesizers |
+
+A block goes through these steps, which `Sound::render_on` of `vave-demo` takes in order:
+
+1. CPU0 brings the changes of the screens into the patches and the mixer, and lets the sequencer compute the events of the block.
+2. CPU0 passes a job to CPU1. The job borrows tracks 3 and 4 for writing, and the events, patches, chops, and loops for reading. CPU0 renders tracks 1 and 2 meanwhile and writes to nothing that the job borrows.
+3. CPU0 waits until the job is done, and then runs the mixer.
+
+There is one hand-over for each block, and CPU1 never sees the mixer, so a failure of CPU1 cannot damage the delay, the reverb, or the limiter. The hand-over is the one of the test of CPU1 (Section 5.9 of `docs/design/benchmark.md`): a request with a check word in RAM, and a number that CPU1 writes back.
+
+The changes reach the tracks as follows:
+
+- Notes, launches, and lanes come from the sequencer with their frames.
+- Values of a sound, levels, pans, sends, and insert effects become changes of a patch. A new kind of insert comes with all of its values in one block, and its slot fades from the old effect to the new one. Each track takes at most 16 of them in a block, and the rest follows in the next blocks. No patch is loaded while the instrument plays, because a load makes a block expensive.
+- Mutes, solos, throws, and MASTER go to the mixer of the engine, which fades them. So do the settings of the delay and the reverb.
+- Chops belong to the session. The sampler reads them in the block that comes next.
+
+The image starts CPU1 at every start, before the board, because the ROM can start it only early and once after a reset. A test build that was told to carry out a step of the test of CPU1 does not start it for the instrument. The core holds CPU1 at each start and on every way into download mode (Section 8 of `docs/design/recovery-core.md`), and a panic holds it too.
+
+CPU1 can fail in four ways. It does not start, it takes an exception, it has not finished 20 ms after CPU0, or it has written to the lowest 256 bytes of its stack. CPU0 ends the wait early after an exception. The image then does the following:
+
+- It holds CPU1 until the next reset. If the hold does not read back after a block, CPU1 could still write into the memory of the tracks, so the image stops with a silent output (Section 5.3), and the watchdog resets the unit. A CPU1 that does not answer at the start has been lent nothing, so the image then goes on in any case.
+- It never reads tracks 3 and 4 again. They are silent from this block on, and CPU0 plays the drums, the sampler, and the mixer.
+- It shows the icon and the level of both tracks in red on the overview, and sets bit 2 of the faults in the load report.
+
+The synthesizers stop without a fade, which can click. The limiter still bounds the output, so the click is no louder than the instrument. While CPU0 waits, the output repeats its two buffers for up to 20 ms.
+
+Drawing gets the time that is left. CPU0 draws one step of a picture only in a pass of the main loop that played no block. CPU1 is idle then, so the shared code cache serves the drawing alone.
+
+These files on the dependency list of the recovery core differ from those of commit `b549b84f`, so the dependency hash of a build is another one: `build.rs`, `main.rs`, `ram_code.rs`, `retained.rs`, `recovery.rs`, `stop.rs`, `vector.rs`, and `second_core.rs` with `device.rs` and `steps.rs` in `vave-firmware`, `lib.rs` of `vave-app`, and the scripts `check-ram-code` and `device-build`. The code of the recovery core itself stays as it was attested.
 
 ## 7. Without a Cable
 
@@ -351,20 +415,21 @@ The test build enters download mode after 300 s without a keep-alive message, so
 
 ## 8. Checks
 
-Host tests cover `vave-app`, with every value of the measurement for a clock that they set, and with samples above full scale for its limit and every brightness of a pulse, and `vave-panel`. One of them compares the start-up with a second copy of the published list.
+Host tests cover `vave-app`, with every value of the measurement for a clock that they set, and with samples above full scale for its limit, with a signal in one channel and the largest samples for the mono output, and every brightness of a pulse, and `vave-panel`. One of them compares the start-up with a second copy of the published list.
 
 `just check-device-sound` and `just check-device-silence` run a script on an image in the emulator. They check this:
 
 - The display gets the six commands of the driver, the whole start-up with its waits, and then a picture. Nothing else comes between them.
 - No command `FA`, `FC`, or `FE` ever goes out. The runner checks this in every scenario.
-- The light of a clip is on, and the light of REC is off.
-- In the test build, the light of FX pulses twice in 4.1 s, that of SEL blinks, and those of ENV, LFO, and GLO have their steady brightness. In the release build, ENV is fully lit, because it works on the overview, and the other four are dark.
+- The light of a clip is on, and the light of ARP is off, because ARP has no function yet.
+- In the test build, the light of FX pulses twice in 4.1 s, that of SEL blinks, and those of ENV, LFO, and GLO have their steady brightness. In the release build, ENV and FX are fully lit, because they work on the overview, LFO is on for 1.6 s of every 2 s, and the other two are dark.
 - While the test build measures (`just check-device-song-times`), and when it may not run code from RAM (`just check-device-recovery`), the whole panel is dark.
 - The keys start the song and open screens.
 - No sample is louder than a quarter of full scale, also with MASTER and the levels of all tracks at their ends. After the turn of each of the knobs 1 to 4, the overview has to show the level of its track at its end, and those of the later tracks not yet. The loudest one must then be above an eighth, so that a missing division shows. In the test build every sample is 0.
 - The song goes on when the cable is put in or pulled, and when the battery is empty.
-- Both channels play, and the song has no gap as long as a block.
-- No block is late in the time of the emulator, and the status message shows pictures.
+- Both channels play, they are the same in the release build, and the song has no gap as long as a block.
+- No block is late in the time of the emulator, which knows no caches, and the status message shows pictures.
+- In the release build, each of the four scenes plays on the overview without a late block and with at least 15 pictures in every second, and moves the water at least every 60 ms, in the time that the chip needs by the model of its caches (Section 8.2).
 
 The tests of the runner plant a fault in each byte of the start-up, in its waits, and in its length, and send each forbidden command. `just check-device-self-test` changes the table in a whole image. The scenarios of `just check-device-recovery` cover the rest of Section 7. In some of them the display fails at the start or during a song. The song must go on, and only a failure during the song may cause a late block, one at most. In another one, a key goes up while the queue of the panel is full, and the firmware must notice the release.
 
@@ -377,7 +442,7 @@ These checks belong to the bootstrap session of the test of CPU1 (Section 5.9 of
 | Check | What the owner does | What is right | What we do if it is wrong |
 | --- | --- | --- | --- |
 | U1: keys, before any song | On the overview, turn SELECT to the last track and tap EDIT. Hold each of the 27 keys for a second. | The light of the held key comes on, and no other light changes, apart from the test lights (Section 5.1). | Write down which key lit what. A whole column that is wrong means that an edge is too short. Stop, and correct it in a new build with a new session. |
-| U1: buttons | Tap OCT+, OCT-, SEQ, SEQ, and HOME. Then hold FX, SEL, LFO, GLO, SAVE, ARP, REC, and ENV one after another. For each, the agent runs `status` before and while the button is held. HOME and PLAY come last. | The first five change the screen or their light. GLO shows the battery while it is held, and ENV opens the page with the envelope. The other six change nothing. For all eight, the first number of `values` is 0 before and above 0 while the button is held. PLAY starts the song. | As for the keys. |
+| U1: buttons | Tap OCT+, OCT-, SEQ, SEQ, and HOME. Then hold FX, and tap HOME twice after it. Hold SEL, LFO, GLO, SAVE, ARP, REC, and ENV one after another. For each, the agent runs `status` before and while the button is held. HOME and PLAY come last. | The first five change the screen or their light. FX opens the insert slots of the selected track, GLO shows the battery while it is held, and ENV opens the page with the envelope. REC arms the last track, whose icon the overview then shows on a white square, and its light pulses. The other four change nothing. For all eight, the first number of `values` is 0 before and above 0 while the button is held. PLAY starts the song. | As for the keys. |
 | U1: knobs | On the overview, turn SELECT and the knobs 1 to 4 by five clicks to the right and back. On the last track, tap EDIT and SEQ, turn PRESETS by three clicks to the right and back, and turn ALGORITHM. Turn MASTER while the agent runs `status`. | SELECT moves by one track for each click, and the knobs 1 to 4 return to their old level. PRESETS moves the view by 16 steps for each click, and ALGORITHM moves the notes by one row. MASTER gives a first number above 0. | Count the clicks that were lost or doubled. This does not stop the session. |
 | U2: first run from RAM | Watch the unit. The agent runs `status`, then `test play-demo` twice, and collects for 4 minutes. | `ram_code_refused = no`. After the second command every light goes dark, also PLAY and the test lights, and the agent gets reports whose numbers go on. | If the status says `yes`, the windows are closed, and the panel and the display stay dark from the start: keep the four `values`, and go on with the proofs. If the unit restarts or does not answer, do not repeat it. The agent reads the records in download mode, and the engine goes back into the flash. |
 | U2: restart without a power cycle | Leave the power switch alone. The agent runs `test stop-masked`, waits for the restart, and repeats the row above. | The same, and the keep-alive answer names the watchdog | As above. A failure only here points to old code in a cache (Section 3.5 of `docs/design/device-toolchain.md`). |
@@ -385,6 +450,136 @@ These checks belong to the bootstrap session of the test of CPU1 (Section 5.9 of
 | U4: share of the interrupts | Do not touch the unit during the 4 minutes of U2. | `just song-times FILE` prints the share. It should be from 4% to 5.5% (Section 5.2). | Above 8%, the time of the songs is not to be trusted. Look for the cause in the slot before anyone chooses more functions for the RAM. |
 
 U3 needs a start after U2, because the measurement takes no input until the next reset. Before each command that stops the image, the agent waits until `keep-alive` shows a count of starts of 0, because three such stops in a row lead to download mode. The agent also stores the two windows, which `vave-unit records` prints after the first read of the records. After each read, it writes down `second_core_control` with the kind of reset before the last start, because each start replaces this value. Keep-alive messages have to go on between the checks, except during `status`, because each of them also takes a report of the values.
+
+### 8.2. Time of the Scenes in the Release Build
+
+The time of the emulator says nothing about the caches, so `just check-device-scenes` plays each scene of the demo song in the time of the model in Section 2.5.9 of `docs/research/hardware.md`. Each scene runs on a board of its own, for three looks of about a second and then with turning knobs. The check fails if a block is late, if the scene does not sound, if any look has fewer than 15 pictures a second, or if the water skips. The limits are proposals.
+
+In this model, each core takes the time of its own instructions and of its own missing lines, and both share the caches. The release build with empty effect slots gave these shares (calculated by the model, on 2026-12-29):
+
+| Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 41.9% | 51.8% | 57.8% | 61.6% | 3.2% | 14.2% | 22.0% | At least 25 | 41 ms |
+| 2 | 46.2% | 58.1% | 64.1% | 68.5% | 0.1% | 14.4% | 22.4% | At least 25 | 42 ms |
+| 3 | 42.8% | 56.7% | 59.2% | 64.0% | 1.7% | 14.2% | 21.0% | At least 25 | 41 ms |
+| 4 | 43.6% | 57.3% | 60.2% | 65.0% | 0.3% | 14.4% | 21.9% | At least 25 | 41 ms |
+
+The number of pictures does not show whether the display skips, because it leaves out the water. The check therefore also notes each region that reaches the display, and measures the time between two moves of the water. A transfer to the display takes its real time at 12 MHz in this check. These were the longest gaps and the number of gaps above 60 ms (calculated by the model, on 2026-12-29):
+
+| Scene | Build of commit `0bf7ce70d` | Build of commit `7d7a40aad` | Water behind the picture | Water before the picture |
+| --- | --- | --- | --- | --- |
+| 1 | 53 ms, 0 | 48 ms, 0 | 45 ms, 0 | 41 ms, 0 |
+| 2 | 105 ms, 7 | 58 ms, 0 | 57 ms, 0 | 42 ms, 0 |
+| 3 | 94 ms, 3 | 86 ms, 3 | 58 ms, 0 | 41 ms, 0 |
+| 4 | 98 ms, 5 | 87 ms, 3 | 53 ms, 0 | 41 ms, 0 |
+
+- The owner saw a few skips on the unit with the build of commit `0bf7ce70d` (observed on 2026-12-29). Nobody has judged the last column on the unit.
+- The water had a clock of its own of 40 ms, and a picture followed the last one after about 42 ms. The two drifted, so a move was left out from time to time and the next one came after about 80 ms. In the first build, pictures also cut moves in two.
+- Now each round of 40 ms draws one whole move of the water and then the picture (Section 3.4 of `docs/design/interface-code.md`). Behind the picture, a move came later in a round in which the lines of several clips changed.
+- A gap at an edge of the measurement counts too, from its start to the first move and from the last move to its end. Water that stands still from some time on therefore fails the check.
+- The check fails if a gap is longer than 60 ms. This is one and a half rounds. A move that is left out makes a gap of 80 ms, and a move that only waits for a block or for many clips stays below 60 ms. The limit is a proposal.
+- The page of the drum kit is complete 132 to 144 ms after ENV goes down, and up to 286 ms in the most expensive run below. The check fails if it is not complete after 400 ms.
+
+- The blocks are those that CPU0 counts, with its waits. They have 256 frames. A job of CPU1 stands for 128 frames, and its share is that of these 128.
+- The breaks are the recorded ones, which the sampler reads from the flash. The interpolation from 8 points (Section 4.2.1 of `docs/design/engine.md`) raises the cost of a chop by about 4,000 cycles in each half of a block, by the costs with which `vave-engine` plans. The list for the code in RAM comes from the scenes with effects and modulators. With the list from the scenes without them, the mean of a scene was 38.3% to 42.4%, so this table shows more than the least that is possible.
+- For the two columns with knobs, one of the four value knobs turns by one step every 20 ms, for about a second on each screen. The check also fails if a block is late then.
+- The slots for insert effects are empty, and the four LFOs of each track move nothing.
+
+The recipe then plays the scenes again with a filter, a distortion, and an equalizer on each track, all with their defaults. These are the most expensive kinds, and the controls of the front panel put them there. The check fails for the same reasons (calculated by the same model):
+
+| Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | Slowest block while knobs turn on the pages of the three effects | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 56.0% | 67.1% | 73.8% | 70.0% | 78.3% | 3.0% | 27.1% | 39.7% | At least 25 | 41 ms |
+| 2 | 60.2% | 73.5% | 80.3% | 82.6% | 87.6% | 0.3% | 28.0% | 40.9% | At least 24 | 42 ms |
+| 3 | 56.8% | 72.4% | 76.9% | 78.3% | 82.7% | 1.8% | 27.2% | 37.7% | At least 25 | 41 ms |
+| 4 | 58.2% | 72.5% | 77.4% | 79.8% | 82.9% | 0.8% | 27.8% | 39.0% | At least 25 | 41 ms |
+
+The modulators give these shares, with one of each kind on each track. Each one moves another value by 25%, and the insert slots are empty. On the sampler, three of them move the pitch, the level, and the pan of all chops (calculated by the same model):
+
+| Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 43.0% | 53.7% | 68.8% | 58.3% | 3.8% | 15.6% | 24.7% | At least 25 | 41 ms |
+| 2 | 45.6% | 62.5% | 65.9% | 63.2% | 0.5% | 16.0% | 24.7% | At least 25 | 41 ms |
+| 3 | 43.4% | 56.9% | 62.9% | 66.7% | 1.8% | 15.6% | 23.7% | At least 25 | 41 ms |
+| 4 | 44.4% | 57.7% | 62.8% | 66.8% | 0.6% | 15.8% | 24.5% | At least 25 | 41 ms |
+
+The third run has both. In addition, the four modulators of each track, the sampler included, move four values of its equalizer. An equalizer whose bands move is the most expensive one, so this is close to the largest load that the controls can make (calculated by the same model):
+
+| Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | Slowest block while knobs turn on the pages of the three effects | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 59.7% | 72.4% | 80.0% | 78.7% | 84.4% | 3.6% | 31.5% | 45.0% | At least 24 | 41 ms |
+| 2 | 62.6% | 77.7% | 83.8% | 86.3% | 91.3% | 0.8% | 32.4% | 46.3% | At least 24 | 41 ms |
+| 3 | 60.5% | 76.9% | 82.8% | 80.4% | 88.9% | 1.9% | 31.7% | 42.8% | At least 24 | 42 ms |
+| 4 | 61.3% | 76.1% | 80.2% | 83.4% | 86.6% | 1.0% | 32.2% | 44.4% | At least 24 | 42 ms |
+
+Before the modulators could move the equalizers and the sampler, the same run had a mean of 55.7% to 58.2% and a slowest block of 80.1%. An equalizer whose bands move needs 42,100 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
+
+The last run also chooses the most expensive settings that the controls reach. The filters of the first slot and of both synthesizers have 24 dB per octave, and the distortion is a sine fold with a bias, a tone, and a mix (calculated by the same model):
+
+| Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | Slowest block while knobs turn on the pages of the three effects | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 68.5% | 81.9% | 88.5% | 82.3% | 89.5% | 3.7% | 40.3% | 55.8% | At least 25 | 41 ms |
+| 2 | 71.6% | 86.9% | 95.1% | 89.4% | 95.1% | 1.1% | 41.4% | 56.1% | At least 24 | 42 ms |
+| 3 | 68.9% | 87.1% | 89.3% | 86.2% | 92.6% | 2.1% | 40.4% | 52.6% | At least 23 | 41 ms |
+| 4 | 70.2% | 87.2% | 90.3% | 88.9% | 91.1% | 1.2% | 41.0% | 53.9% | At least 24 | 41 ms |
+
+- No block is late in this run, but a block with turning knobs needs up to 95.1%. An image of the same code from another computer needed 94.5%, because the linker placed its functions a little differently (inferred). The model was 1% to 5% too low on CPU0, so a late block on the unit is possible with these settings.
+- The loop of the filters with 6 and 24 dB per octave now runs from RAM. With the list before that, scene 2 of this run had a mean of 75.0% and a slowest block of 96.4%, and the water stood still for up to 76 ms. With the same new list without this loop, they were 73.4%, 93.9%, and 75 ms.
+- A picture that is late now stops for the water (Section 3.4 of `docs/design/interface-code.md`). Before that, the same code gave 54 ms or 64 ms in scene 2, depending on where the linker put it.
+
+- Scene 2 has the highest mean in every run. CPU0 is the core that decides, because it plays the drums and the breaks and mixes the tracks.
+- The demo song uses two simple synthesizer sounds. The songs of the benchmark load CPU1 much more (Section 5.6 of `docs/design/benchmark.md`).
+
+The model was compared with the only measurement of this kind, the silent test build of commit `520f8086`, which had all of its code in the flash (Section 2.4 of `docs/research/hardware.md`):
+
+| State of the song | Mean block, model | Mean block, on the unit (measured) | Model divided by unit (calculated) |
+| --- | --- | --- | --- |
+| Stopped | 64% | 67% | 0.95 |
+| Scene 1, key 15 | 174% | 93% | 1.87 |
+| Scene 2, key 17 | 188% | Up to 105% | At least 1.79 |
+
+- For that build the model is far too high while the song plays. Its cache drops all lines of a loop that is a little too large for it, and the cache of the chip seems to keep some of them (inferred).
+- The model lets both cores load missing lines at the same time without a wait for each other. On the unit, both can lose more time when they miss lines at once (Section 2.5.13 of `docs/research/hardware.md`).
+- For code in RAM the error is small and has the other sign. The model was 1% to 5% too low on CPU0 for the songs of the real engine (Section 5.6 of `docs/design/benchmark.md`).
+- Every other screen, and playing on the keys while the song runs, was left out.
+
+### 8.3. First Try With Sound
+
+This list is for the owner, for the first session with the release build. The owner writes the build with `just flash vave-firmware` in a plain terminal window and answers its questions (Section 7.1 of `docs/design/flash-gate.md`), or approves in the chat that the coordinating agent writes it with `just flash-approved` (OD-223). No bootstrap session comes before it (owner decision, Section 5.2 of `docs/design/device-access.md`). If the build misbehaves, REC held at power-on leads to download mode. Before the first sound, nothing is in the jack, so the unit plays through its built-in speaker. No headphones or other speakers are connected in that session (Section 4 of `docs/design/device-access.md`). Turn MASTER down before the start, and then up slowly.
+
+What to try:
+
+- [ ] PLAY starts scene 1, and PLAY stops it. Does it click or go on sounding?
+- [ ] The black keys 7 to 10, counted from the left, start the four scenes at the next bar. Black key 11 plays a fill while it is held.
+- [ ] Each group of four white keys starts the clips of one track: the drums, the breaks, the bass, and the pads. A second press takes back a start that waits.
+- [ ] The knobs 1 to 4 set the levels of the tracks. MASTER sets the volume.
+- [ ] Sounds that are panned hard to the right are as loud from the speaker as those panned hard to the left.
+- [ ] Before anything is in the jack, `just unit status` prints a third value in which bits 8 and 9 are 0. If they are not, the pin cannot be trusted.
+- [ ] Black key 2 opens the mixer. SELECT picks the row for the knobs. The four white keys of a track are mute, solo, and the throws into the delay and the reverb.
+- [ ] SELECT chooses a track on the overview, and a tap on EDIT opens it. Play it on the keys, while the song is stopped and while it runs. Does the sound come at once? OCT- and OCT+ shift the keys of the bass and the pads.
+- [ ] REC on the overview arms the selected track (OD-204). All keys then play only this track, also over a running song. REC again or HOME ends it.
+- [ ] ENV on the bass or the pads, then the knobs. Do you hear each change?
+- [ ] On the first screen of the drums, choose a hit with a key or SELECT. Turn PRESETS for its type and ALGORITHM for its engine. Does each sound come at once, and does it fit its type? Judge the sounds of FM and Noise above all, because nobody has judged them yet. Hold EDIT and tap OCT- to bring the old sound back.
+- [ ] On a page of the bass, hold LFO and turn a knob. Does the sound move, and does the picture show it? A turn back to 0 ends it. LFO with EDIT opens the four modulators.
+- [ ] FX with a track selected opens its three effects. SELECT chooses the slot, and ALGORITHM its kind. Knobs 1 to 3 switch the slots on and off. EDIT opens the pages with the values, and OCT- and OCT+ turn them.
+- [ ] On the page of a distortion, SELECT chooses one of 8 types. Does a change of the type, or of `Tone` from 0 dB, click?
+- [ ] On the page of a filter, knob 4 sets the slope to 6, 12, or 24 dB. On page 4 of the bass or the pads, knob 1 chooses one of seven filters. Does the curve fit what you hear?
+- [ ] LFO with EDIT, then ALGORITHM, chooses the kind of a modulator. The LFO has a polarity and no fade-in, and random has a range, a largest step, and a repeat length.
+- [ ] SEQ opens the steps of a clip. Tap steps in and out while the song plays. Hold a step and turn SELECT and the knobs 1 to 4 for its length, level, pan, pitch, and chance.
+- [ ] The sampler plays the recorded breaks. Do their kicks still ring?
+- [ ] EDIT on the track of the breaks opens the chop editor. Hold EDIT and tap OCT- to undo, or OCT+ to redo.
+- [ ] Is the picture smooth enough while each scene plays? Does the icon of the bass and the pads turn red? CPU1 has then failed, and both stay silent until the next start (Section 6.1). Do the chords of the pads become thinner? A late block takes a voice from them until the next start, so this is a sign of too much load.
+- [ ] HOME leaves each screen, and a long press leads to the overview. This is the only way back where the black keys do nothing, as on the screens of the drums and the breaks.
+
+What does nothing yet:
+
+- SAVE, ARP, and a tap on GLO, which only shows the battery while it is held. The tempo and the key of the song cannot be changed.
+- The screens for performance effects and macros are empty.
+- PRESETS loads no presets, and ALGORITHM finds only one engine for a synthesizer. For a drum hit, both work.
+
+What is lost when the unit is switched off, and also after a reset by the watchdog: everything. Each start begins with the demo song again, so write down what you want to keep.
+
+If the sound stops and the lights go out, the firmware has crashed. It starts again by itself after about 8 s. If a short piece of sound repeats and the unit does not react, wait for up to about 10 s. Switch it off after that.
 
 ## 9. Open Questions
 
@@ -417,8 +612,10 @@ Files without a date were read on 2026-12-24 and 2026-12-25.
 
 - [BSP-INIT], [BSP-SPI] felucca-bsp at c29b169, `boards/fm1/fm1_lcd_init.h`, and `boards/fm1/fm1_lcd.h` with `boards/fm1/fm1_lcd_hw.h`, <https://github.com/hugelton/felucca-bsp>.
 - [74HC595] Nexperia, "74HC595 and 74HCT595", data sheet, Rev. 9, 28 February 2017, read 2026-12-27 in a copy, <https://pdf.datasheet.support/76dd8f34/nexperia/74HCT595PW,118.html>.
+- [BSP-AUDIO] fm1-rust at d498a7d, `fm1/src/audio.rs` and `wl82-hal/src/alnk.rs`, <https://github.com/fm1-rust/fm1-rust>.
 - [BSP-INPUT] felucca-bsp at 5e54988, `boards/fm1/fm1_input.h`, read 2026-12-27, <https://github.com/hugelton/felucca-bsp>.
 - [BSP-PANEL] fm1-rust at d498a7d, `fm1/src/panel/controls.rs`, <https://github.com/fm1-rust/fm1-rust>.
+- [CS4344] Cirrus Logic, "CS4344/5/8", data sheet, DS613F2, July 2013, Section 4.5.2, read 2026-12-29 in a copy, <https://manualsdir.com/manuals/466283/cirrus-logic-cs4348-cs4345-cs4344.html?page=15>.
 - [HAL-GPIO], [HAL-SPI] fm1-rust at d498a7d, `fm1/src/gpio.rs`, and `wl82-hal/src/spi.rs`.
 - [SN74HC595] Texas Instruments, "SN74HC595", data sheet, SCLS041J, October 2021, read 2026-12-27, <https://www.ti.com/document-viewer/SN74HC595/datasheet>.
 - [ST7789V] Sitronix, "ST7789V", data sheet, version 1.6, Section 9.2.21, September 2017, <https://www.crystalfontz.com/controllers/uploaded/ST7789V_SPEC_V1.6.pdf>.
