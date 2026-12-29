@@ -189,7 +189,7 @@ When another screen opens, the drawing starts again at the top. The old screen s
 - The first screen of each track, and the choice of an engine with the frame on each of the four cards.
 - The 7 pages of the bass, and the pages of one hit of each kind: kick, snare, clap, open hi-hat, cymbal, cowbell, FM, and noise. Each page is drawn as a whole, and again after a turn of each knob.
 - The slots of a track with each kind of insert effect, and the pages of each kind and of the delay and the reverb.
-- The assignment of a modulator, the four modulators of a track with one of each kind, the list of four connections, and the pages of each kind, while the points move.
+- The assignment of a modulator, also when all four modulators move each of the four values of a page, the page of these values, the four modulators of a track with one of each kind, the list of four connections, and the pages of each kind, while the points move.
 - The overview with the loudest hits in the water, while nothing else moves, and one move of the water without drawing it.
 - The overview with a low battery, and the battery page with one bar and with three, all with a USB host.
 - The editor of a chop, also while it scrolls, the list of projects, and the question about unsaved changes.
@@ -199,7 +199,7 @@ Each screen without another rule in this list is drawn four times, 46 ms apart, 
 
 CPU0 has about 928,800 cycles in a block of 128 frames (calculated for 320 MHz). A step may need 20% of them, which is a proposal, because the audio needs most of a block. The recipe fails if any step needs more, and `just check-device` runs it.
 
-The table holds estimates with the firmware profile, each for the dearest scene of the demo. A later picture is the dearest of the three after the first one. The last three columns are the slowest step with full clips, long notes, and full rolls. Since this table was made, the pages for effects, modulators, and chops have come, and the values of the older screens have moved a little. In the build that joins them, the slowest step of all screens needs 18.8% of a block (estimated on 2026-12-29):
+The table holds estimates with the firmware profile, each for the dearest scene of the demo. A later picture is the dearest of the three after the first one. The last three columns are the slowest step with full clips, long notes, and full rolls. Since this table was made, the pages for effects, modulators, and chops have come, and the values of the older screens have moved a little. In the build that joins them, the slowest step of all screens needs 19.5% of a block, where LFO is held on a page whose four values all four modulators move (estimated on 2026-12-29):
 
 | Screen | Whole picture, million cycles | Later picture, million cycles | Most tiles of a later picture | Slowest step, part of a block | Full clips | Long notes | Full rolls |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -237,6 +237,9 @@ For the screens of the sounds, this table also gives the most steps of a later p
 | Pages of the insert effects, the delay, and the reverb | 2.53 to 3.61 | not measured | not measured | 8.1 to 10.8% |
 | Amounts of a modulator, while LFO is held | 4.72 | 0.51, while the point and four marks move | 6 | 15.9% |
 | Page of a sound whose four values move | 4.76 | 0.32, while the marks move | 6 | 17.4% |
+| Amounts of a modulator, while LFO is held, with all four modulators on each of the four values | 5.20 to 5.30 | 0.20 to 0.65 | 7 | 17.9 to 19.5% |
+| Page of an effect or a sound with all four modulators on each of the four values | 5.14 to 5.43 | 0.04 to 0.52 | 5 | 17.2 to 18.3% |
+| Connections of a modulator | 3.20 | 0.01 | 2 | 8.0% |
 | Modulators of a track | 4.08 | 1.76, while all four points move | 24 | 11.3% |
 | Pages of a modulator | 3.42 to 4.24 | not measured | not measured | 9.9 to 15.2% |
 
