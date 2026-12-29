@@ -459,15 +459,15 @@ In this model, each core takes the time of its own instructions and of its own m
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 38.4% | 46.9% | 45.9% | 48.4% | 3.9% | 12.1% | 20.5% | At least 23 |
-| 2 | 42.2% | 53.4% | 53.0% | 55.8% | 0.2% | 12.1% | 20.4% | At least 23 |
-| 3 | 39.0% | 49.5% | 48.6% | 52.0% | 2.1% | 12.0% | 18.2% | At least 24 |
-| 4 | 39.8% | 51.7% | 51.3% | 54.9% | 0.5% | 12.2% | 18.5% | At least 23 |
+| 1 | 40.9% | 49.2% | 50.6% | 54.6% | 3.9% | 14.0% | 22.1% | At least 23 |
+| 2 | 44.6% | 56.9% | 59.2% | 62.3% | 0.2% | 14.0% | 22.7% | At least 23 |
+| 3 | 41.5% | 53.4% | 52.9% | 56.2% | 2.1% | 13.9% | 21.1% | At least 24 |
+| 4 | 42.3% | 55.3% | 56.2% | 63.2% | 0.5% | 14.1% | 22.6% | At least 23 |
 
 - The blocks are those that CPU0 counts, with its waits. They have 256 frames. A job of CPU1 stands for 128 frames, and its share is that of these 128.
 - The breaks are the recorded ones, which the sampler reads from the flash.
 - For the two columns with knobs, one of the four value knobs turns by one step every 20 ms, for about a second on each screen. The check also fails if a block is late then.
-- The slots for insert effects are empty.
+- The slots for insert effects are empty, and the four LFOs of each track move nothing.
 
 The recipe then plays the scenes again with a filter, a distortion, and an equalizer on each track, all with their defaults. These are the most expensive kinds, and the controls of the front panel put them there. The check fails for the same reasons (measured in the same model):
 
@@ -478,7 +478,18 @@ The recipe then plays the scenes again with a filter, a distortion, and an equal
 | 3 | 53.4% | 68.4% | 69.7% | 68.2% | 2.2% | 25.3% | 37.6% | At least 23 |
 | 4 | 54.4% | 69.0% | 71.6% | 75.4% | 1.0% | 25.8% | 37.3% | At least 23 |
 
-These runs do not move the values of the effects. An equalizer whose bands move needs 42,100 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
+The modulators give these shares, with one of each kind on the drums and on both synthesizers. Each one moves another value by 25%, and the insert slots are empty (measured in the same model). The sampler has no value that a modulator can move:
+
+| Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 42.9% | 53.2% | 53.8% | 58.2% | 4.4% | 15.8% | 25.7% | At least 23 |
+| 2 | 44.8% | 58.3% | 59.2% | 60.6% | 0.8% | 16.1% | 26.0% | At least 23 |
+| 3 | 43.1% | 54.5% | 55.3% | 61.4% | 2.3% | 15.8% | 24.4% | At least 23 |
+| 4 | 43.7% | 56.8% | 56.5% | 62.1% | 1.0% | 16.0% | 25.2% | At least 23 |
+
+No run has both effects and modulators.
+
+The runs with effects are older than the modulators and do not move the values of the effects. An equalizer whose bands move needs 42,100 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
 - Scene 2 is the slowest one. CPU0 is the core that decides, because it plays the drums and the breaks and mixes the tracks.
 - The demo song uses two simple synthesizer sounds. The songs of the benchmark load CPU1 much more (Section 5.6 of `docs/design/benchmark.md`).
 
@@ -511,6 +522,7 @@ What to try:
 - [ ] SELECT chooses a track on the overview, and a tap on EDIT opens it. Play it on the keys, while the song is stopped and while it runs. Does the sound come at once? OCT- and OCT+ shift the keys of the bass and the pads.
 - [ ] REC on the overview arms the selected track (OD-204). All keys then play only this track, also over a running song. REC again or HOME ends it.
 - [ ] ENV on the bass or the pads, then the knobs. Do you hear each change?
+- [ ] On a page of the bass, hold LFO and turn a knob. Does the sound move, and does the picture show it? A turn back to 0 ends it. LFO with EDIT opens the four modulators.
 - [ ] SEQ opens the steps of a clip. Tap steps in and out while the song plays. Hold a step and turn SELECT and the knobs 1 to 4 for its length, level, pan, pitch, and chance.
 - [ ] The sampler plays the recorded breaks. Do their kicks still ring?
 - [ ] EDIT on the track of the breaks opens the chop editor. Hold EDIT and tap OCT- to undo, or OCT+ to redo.
