@@ -103,6 +103,8 @@ pub struct Shown {
     changes: [u32; 2],
     view: Option<View>,
     moving: Moving,
+    /// The marks that show where modulators have moved the values.
+    marks: [Option<(i16, i16)>; 4],
     /// The number of moves of the water on this screen.
     water: u32,
 }
@@ -116,6 +118,7 @@ impl Shown {
             changes: [number, u32::MAX],
             view: None,
             moving: Moving::Nothing,
+            marks: [None; 4],
             water: 0,
         }
     }
@@ -202,6 +205,11 @@ impl Shown {
             changes,
             view: Some(view),
             moving,
+            marks: if interface.shows_battery() {
+                [None; 4]
+            } else {
+                draw::moving_marks(interface, session)
+            },
             water: interface.shown_breakwater().map_or(0, Breakwater::moves),
         }
     }
@@ -241,10 +249,18 @@ impl Shown {
         if self.changes != old.changes || self.is_other_view(old) {
             return Strips::ALL;
         }
-        if self.moving == old.moving {
-            return Strips::default();
-        }
         let mut strips = Strips::default();
+        for (new, old) in self.marks.into_iter().zip(old.marks) {
+            if new != old {
+                for mark in [new, old].into_iter().flatten() {
+                    let (first, end) = draw::mark_rows(mark);
+                    strips.add(Strips::of_rows(first, end));
+                }
+            }
+        }
+        if self.moving == old.moving {
+            return strips;
+        }
         match (self.moving, old.moving) {
             (Moving::Tracks(new), Moving::Tracks(old)) => {
                 for ((track, new), old) in TrackIndex::all().zip(new).zip(old) {

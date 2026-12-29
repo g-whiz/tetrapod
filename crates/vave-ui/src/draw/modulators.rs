@@ -6,7 +6,7 @@ use vave_mod::{
 use vave_seq::TrackIndex;
 
 use super::{
-    CARD_RADIUS, CARD_SIZE, COLUMN_WIDTH, GAP, Label, PANEL_RADIUS, card, card_place,
+    CARD_RADIUS, CARD_SIZE, COLUMN, COLUMN_WIDTH, GAP, Label, PANEL_RADIUS, card, card_place,
     effects::insert_icon,
     plot::{curve, root},
     sound::{
@@ -16,14 +16,17 @@ use super::{
     text_around, text_before, value,
 };
 use crate::{
-    Interface, MixerRow, Screen, Session,
+    Interface, MixerRow, Screen, Session, TrackKind,
     canvas::{Area, Canvas, Colour, Icon},
     modulators::{Destination, Field, ModulatorSettings, is_movable, pages, parameter},
+    pages::MAIN_VALUES,
     shapes, theme,
 };
 
 /// The curve in the panel of a page.
 const LARGE: Area = Area::new(16, 40, 208, 90);
+/// The radius of the mark for the present place of a value.
+const MARK: i16 = 3;
 /// The radius of the dot with its border.
 const DOT: i16 = 6;
 /// The number of values that the picture of an endless random sequence shows.
@@ -479,6 +482,21 @@ fn symbol_of(session: &Session, track: TrackIndex, destination: Destination) -> 
     }
 }
 
+/// Returns the row for the range of the main value on a card of a synthesizer.
+pub(super) fn on_card(number: u8) -> (i16, i16, i16) {
+    let (x, y) = card_place(number);
+    (x + 11, y + 33, 92)
+}
+
+/// Returns the row for the range of a value below the hits of a kit.
+pub(super) const fn in_kit(column: i16) -> (i16, i16, i16) {
+    (
+        GAP + column * COLUMN + CARD_RADIUS,
+        VALUES_TOP + 46,
+        COLUMN_WIDTH - 2 * CARD_RADIUS,
+    )
+}
+
 /// Returns the row for the range of a value at the upper edge of its card.
 pub(super) const fn above(card: Area) -> (i16, i16, i16) {
     (
@@ -520,8 +538,8 @@ pub(super) fn channel_range(
     canvas.fill(area, theme::SELECTED);
 }
 
-/// Draws how far the modulators move a value within its range, as a line of a given width, and
-/// marks the value itself. Draws nothing for a value that nothing moves.
+/// Draws how far the modulators move a value within its range, as a line of a given width, with a
+/// line for the value itself and a dot for its present place. Draws nothing for a value that nothing moves.
 pub(super) fn range(
     canvas: &mut Canvas<'_>,
     session: &Session,
@@ -546,4 +564,45 @@ pub(super) fn range(
     );
     let mark = Area::new(middle - 1, y - 1, GAP / 2, HEIGHT + 2);
     canvas.fill(mark, theme::TEXT);
+    if let Some(moved) = session.moved_value(track, destination) {
+        let (x, _) = point(area, moved, 0.0);
+        disc(canvas, (x, y + 1), MARK, theme::TEXT);
+    }
+}
+
+/// Returns the middles of the marks that show where the modulators have moved the values on the
+/// screen.
+pub(crate) fn moving_marks(interface: &Interface, session: &Session) -> [Option<(i16, i16)>; 4] {
+    let track = interface.track();
+    let mark = |destination: Destination, (x, y, width): (i16, i16, i16)| {
+        let moved = session.moved_value(track, destination)?;
+        Some((point(Area::new(x, y, width, 1), moved, 0.0).0, y + 1))
+    };
+    let mut columns = 0..;
+    let is_kit = match interface.screen() {
+        Screen::Sound | Screen::Insert => false,
+        Screen::Track if interface.is_assigning() => false,
+        Screen::Track if Session::kind(track) == TrackKind::Synthesizer => {
+            return MAIN_VALUES.map(|number| {
+                let card = columns.next()?;
+                mark(Destination::of_instrument(number?), on_card(card))
+            });
+        }
+        Screen::Track => true,
+        _ => return [None; 4],
+    };
+    interface.destinations(session).map(|destination| {
+        let column = columns.next().map(i16::from)?;
+        let place = if is_kit {
+            in_kit(column)
+        } else {
+            above(value_area(column))
+        };
+        mark(destination?.1, place)
+    })
+}
+
+/// Returns the rows of a mark, from the first to the one below it.
+pub(crate) const fn mark_rows((_, y): (i16, i16)) -> (i16, i16) {
+    (y - MARK, y + MARK + 1)
 }

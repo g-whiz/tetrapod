@@ -21,7 +21,7 @@ use vave_seq::{
     TrackIndex, TrackStatus,
 };
 
-pub(crate) use self::modulators::{MovingPoint, moving_points};
+pub(crate) use self::modulators::{MovingPoint, mark_rows, moving_marks, moving_points};
 use self::{
     large::{Look, Panel},
     note::{MARK_HEIGHT, Place},

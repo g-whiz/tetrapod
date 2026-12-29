@@ -94,11 +94,7 @@ fn kit_values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session)
             );
         }
         let destination = Destination::of_instrument(number);
-        let place = (
-            x + CARD_RADIUS,
-            VALUES_TOP + 46,
-            COLUMN_WIDTH - 2 * CARD_RADIUS,
-        );
+        let place = modulators::in_kit(column);
         modulators::range(canvas, session, track, destination, place);
     }
 }

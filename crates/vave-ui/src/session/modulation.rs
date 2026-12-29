@@ -90,6 +90,29 @@ impl Session {
         }
     }
 
+    /// Returns where the modulators have moved a parameter, from 0 to 1, or `None` if none of them
+    /// can move it. One that does not run moves nothing.
+    pub(crate) fn moved_value(&self, track: TrackIndex, destination: Destination) -> Option<f32> {
+        let assignments = self.modulation.track(track).assignments().iter().flatten();
+        let target = (destination.place, destination.number);
+        let mut assignments = assignments
+            .filter(|assignment| assignment.target() == target)
+            .peekable();
+        assignments.peek()?;
+        let (_, stored) = self.parameter(track, destination)?;
+        let sum = assignments.fold(stored.to_f32(), |sum, assignment| {
+            let slot = assignment.slot();
+            let position = self.modulator_position(track, slot);
+            let kind = self.modulation.track(track).get(slot).kind();
+            let position = position.filter(|position| position.kind() == kind);
+            let output = position.map_or(0.0, |position| {
+                self.modulator_curve(track, slot).output(position)
+            });
+            sum + assignment.amount().to_f32() * output
+        });
+        Some(sum.clamp(0.0, 1.0))
+    }
+
     /// Turns the amount by which a modulator moves a parameter. An amount of 0 takes the
     /// connection back. Returns the limit if no more connection fits.
     pub(crate) fn turn_assignment(

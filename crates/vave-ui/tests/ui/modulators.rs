@@ -540,3 +540,46 @@ fn envelopes_on_effects_and_channels_need_no_connection_of_the_voices() {
     let place = Place::Insert(InsertIndex::new(0).unwrap());
     assert_eq!(targets(&stage, 0).last(), Some(&(0, place, 2, 10)));
 }
+
+#[test]
+fn a_mark_that_moves_leaves_the_same_picture_as_a_new_one() {
+    let on = |on: i8, taps: &[Button]| {
+        let mut stage = first_screen(on);
+        for tap in taps {
+            stage.tap(button(*tap));
+        }
+        assign(&mut stage, &KNOBS.map(|knob| (knob, 40)));
+        (stage, on.unsigned_abs())
+    };
+    let mut on_effect = open_effect(1, 1);
+    assign(&mut on_effect, &[(Knob::Two, 40)]);
+    let mut held = first_screen(2);
+    held.press(button(LFO));
+    held.turn(Knob::Three, 40);
+    let stages = [
+        on(0, &[]),
+        on(0, &[Button::Edit]),
+        on(2, &[]),
+        on(2, &[Button::Edit]),
+        (on_effect, 1),
+        (held, 2),
+    ];
+    for (case, (mut stage, on)) in stages.into_iter().enumerate() {
+        stage.draw();
+        let still = stage.display.clone();
+        let mut has_moved = false;
+        for number in 0..12_u8 {
+            let place = f32::from(number * 7 % 12) / 12.0;
+            let position = ModulatorPosition::new(ModulatorKind::Lfo, 0, number.into(), place);
+            let positions = [Some(position), None, None, None];
+            stage.session.set_modulator_positions(track(on), positions);
+            stage.draw();
+            let moved = stage.display.clone();
+            has_moved |= moved != still;
+            stage.forget_picture();
+            stage.draw();
+            assert!(moved == stage.display, "case {case} at {number}");
+        }
+        assert!(has_moved, "no mark has moved in case {case}");
+    }
+}

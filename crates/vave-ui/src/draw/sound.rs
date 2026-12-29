@@ -78,7 +78,7 @@ pub(super) fn synthesizer(canvas: &mut Canvas<'_>, interface: &Interface, sessio
                 text_before(canvas, label.as_str(), end, text);
             }
             let destination = Destination::of_instrument(value_number);
-            let place = (x + 11, y + 33, 92);
+            let place = modulators::on_card(number);
             modulators::range(canvas, session, track, destination, place);
         }
         let inside = Area::new(x + 11, y + 40, 92, 62);
