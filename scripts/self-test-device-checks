@@ -639,10 +639,10 @@ resize_stacks() {
 resize_stacks "${work}/small-main.elf" __sstack_top 0x01c7b800
 resize_stacks "${work}/small-interrupts.elf" __interrupt_stack_end 0x01c77b00
 
-# The entry for exceptions starts with `cli; csync; r0 = 0x50000`. The first of them becomes
+# The entry for exceptions starts with `cli; csync; r0 = cnum`. The first of them becomes
 # `[--sp] = rets`. Other code masks interrupts with the same instruction, so the text holds
-# all three. The last byte of the third one is a line feed, where `sed` ends its line.
-replace '\x60\x00\x20\x00\x60\xe0\xa0$' '\x10\x04\x20\x00\x60\xe0\xa0' "${images}/vave-firmware.elf" \
+# all three.
+replace '\x60\x00\x20\x00\x64\xe0\x00\x06' '\x10\x04\x20\x00\x64\xe0\x00\x06' "${images}/vave-firmware.elf" \
     "${work}/exception-stack.elf"
 "${toolchain}/llvm/bin/llvm-objcopy" --strip-symbol=vave_exception_entry "${images}/vave-firmware.elf" \
     "${work}/no-exception.elf"
