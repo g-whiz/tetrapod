@@ -20,7 +20,7 @@ pub(crate) type SlotValues = [f32; SLOT_PARAMETERS];
 )]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ModulatorKind {
-    /// A low-frequency oscillator, which repeats a wave from -1 to 1.
+    /// A low-frequency oscillator, which repeats a wave from -1 or from 0 to 1.
     Lfo,
     /// A rise and fall from 0 to 1 that follows a note.
     Envelope,
@@ -78,6 +78,13 @@ pub(crate) enum Restart {
     Note,
     Clip,
     Never,
+}
+
+/// Whether a modulator moves a parameter to both sides of its set value or to one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Polarity {
+    Bipolar,
+    Unipolar,
 }
 
 /// A note, as far as the modulators that restart with it depend on it.
@@ -192,7 +199,7 @@ impl Settings {
                 for ((state, note), output) in voices {
                     if let State::Clock(clock) = state {
                         clock.advance(&movement, note.position);
-                        *output = clock.wave(settings) * clock.fade_in(settings.fade_in);
+                        *output = settings.output.apply(clock.wave(settings));
                     }
                 }
             }

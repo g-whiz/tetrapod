@@ -2,9 +2,9 @@ use crate::{
     ModulatorKind, TICK_SECONDS,
     cycles::Ratio,
     modulator::{
-        Restart, Shape, SlotValues,
+        Polarity, Restart, Shape, SlotValues,
         clock::turn,
-        tables::{DIVISIONS, RESTARTS, SHAPES, envelope, lfo, random, steps},
+        tables::{DIVISIONS, POLARITIES, RESTARTS, SHAPES, envelope, lfo, random, steps},
     },
 };
 
@@ -26,7 +26,14 @@ pub(crate) struct LfoSettings {
     /// The part of the cycle that the first half of the wave takes, which lies
     /// between 0 and 1.
     pub(crate) skew: f32,
-    pub(crate) fade_in: f32,
+    pub(crate) output: OutputRange,
+}
+
+/// The values that a wave from -1 to 1 turns into.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OutputRange {
+    centre: f32,
+    reach: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -75,7 +82,7 @@ impl Settings {
                 shape: chosen(&SHAPES, value(lfo::SHAPE)).unwrap_or(Shape::Sine),
                 phase: turn(value(lfo::PHASE)),
                 skew: value(lfo::SKEW),
-                fade_in: value(lfo::FADE_IN),
+                output: OutputRange::new(value(lfo::POLARITY), 1.0),
             }),
             ModulatorKind::Envelope => Self::Envelope(EnvelopeSettings {
                 attack: value(envelope::ATTACK),
@@ -110,6 +117,27 @@ impl ClockSettings {
             step: (rate * (TICK_SECONDS * 4_294_967_296.0) + 0.5) as u32,
             ratio: chosen(&DIVISIONS, division).flatten(),
         }
+    }
+}
+
+impl OutputRange {
+    /// Creates a range that goes from `-limit` or from 0 up to `limit`.
+    fn new(polarity: f32, limit: f32) -> Self {
+        match chosen(&POLARITIES, polarity).unwrap_or(Polarity::Bipolar) {
+            Polarity::Bipolar => Self {
+                centre: 0.0,
+                reach: limit,
+            },
+            Polarity::Unipolar => Self {
+                centre: 0.5 * limit,
+                reach: 0.5 * limit,
+            },
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn apply(self, wave: f32) -> f32 {
+        self.centre + self.reach * wave
     }
 }
 

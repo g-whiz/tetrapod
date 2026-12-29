@@ -92,7 +92,7 @@ A connection runs per voice if its source and its target both do. A voice source
 
 | Source in the first version | Scope and range | Parameters or meaning |
 | --- | --- | --- |
-| LFO | Slot, bipolar | Shape (sine, triangle, saw, square), rate or note division, phase, skew, restart |
+| LFO | Slot, bipolar or unipolar | Shape (sine, triangle, saw, square), rate or note division, phase, skew, restart, polarity |
 | Envelope | Slot, unipolar | Attack, hold, decay, sustain, release, bend |
 | Steps | Slot, bipolar | Up to 16 values, length, rate or note division, slew, restart |
 | Random | Slot, bipolar | Rate or note division, slew, repeat length, restart |
@@ -120,6 +120,7 @@ The modulators have these parameters. Projects store the place of a value in its
 | Rate | `Exponential`, 0.01 to 40 Hz | 1 Hz |
 | Division | Free, 1/32, 1/16T, 1/16, 1/8T, 1/8, 1/4T, 1/4, 1/2T, 1/2, 1/1, 2/1, 4/1. T is a triplet, and Free uses the rate. | Free |
 | Restart | Note, Clip, Never | Note |
+| Polarity of the LFO | Bipolar from -1 to 1, or Unipolar from 0 to 1 | Bipolar |
 | Shape of the LFO | Sine, Triangle, Saw, Square | Sine |
 | Phase of the LFO | 0 to 100% of a cycle | 0% |
 | Skew of the LFO | 1 to 99% of a cycle for the first half of the wave | 50% |
@@ -131,11 +132,11 @@ The modulators have these parameters. Projects store the place of a value in its
 | Repeat length of random | Off, 1 to 16 | Off |
 | Slew of steps and random | 0 to 100% of a step | 0% |
 
-The two tables above describe the present code, apart from the fade-in of the LFO. `vave-mod` still has one as parameter 5 and has to drop it (OD-205). After a review of the modulators of Bitwig Studio [BITWIG-MOD], the project proposes these parameters for the LFO and for random:
+The two tables above describe the present code. The LFO has no fade-in (OD-205). After a review of the modulators of Bitwig Studio [BITWIG-MOD], the project proposes these parameters for the LFO and for random:
 
 | Modulator | Parameters | Change from the present code |
 | --- | --- | --- |
-| LFO | Shape, rate, phase, skew, restart, polarity | Polarity is new, and the fade-in goes |
+| LFO | Shape, rate, phase, skew, restart, polarity | None |
 | Random | Rate, smoothness, range, step, restart, polarity, repeat length | Smoothness, range, step, and polarity are new. Smoothness takes the place of the slew. |
 
 The rate includes the note division, which is a parameter of its own. With it, random fills all 8 places of a slot, and the LFO takes 7. Polarity is the switch between unipolar and bipolar (OD-107).

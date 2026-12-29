@@ -343,13 +343,14 @@ slot, module 0, parameter 3 Phase: takes a connection
 slot, module 0, parameter 4 Skew: Track Linear { min: 0.01, max: 0.99 }
 slot, module 0, parameter 4 Skew: takes a lane
 slot, module 0, parameter 4 Skew: takes a connection
-slot, module 0, parameter 5 Fade-in: Track Square { max: 10.0 }
-slot, module 0, parameter 5 Fade-in: takes a lane
-slot, module 0, parameter 5 Fade-in: takes a connection
-slot, module 0, parameter 6 Restart: Track Choices
-slot, module 0, parameter 6 Restart: entry 0 Note
-slot, module 0, parameter 6 Restart: entry 1 Clip
-slot, module 0, parameter 6 Restart: entry 2 Never
+slot, module 0, parameter 5 Restart: Track Choices
+slot, module 0, parameter 5 Restart: entry 0 Note
+slot, module 0, parameter 5 Restart: entry 1 Clip
+slot, module 0, parameter 5 Restart: entry 2 Never
+slot, module 0, parameter 6 Polarity: Track Choices
+slot, module 0, parameter 6 Polarity: entry 0 Bipolar
+slot, module 0, parameter 6 Polarity: entry 1 Unipolar
+slot, module 0, parameter 6 Polarity: takes a lane
 slot, module 1
 slot, module 1: first parameters 0-5
 slot, module 1, parameter 0 Attack: Track Square { max: 10.0 }

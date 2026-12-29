@@ -1,7 +1,6 @@
 use vave_dsp::sine;
 
 use crate::{
-    TICK_SECONDS,
     cycles::{Cycles, Ratio},
     modulator::LfoSettings,
 };
@@ -31,17 +30,16 @@ pub(crate) enum Movement {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Clock {
     cycles: Cycles,
-    ticks: u32,
 }
 
 impl Clock {
     pub(crate) const START: Self = Self::starting_at(Cycles::ZERO);
 
     pub(crate) const fn starting_at(cycles: Cycles) -> Self {
-        Self { cycles, ticks: 0 }
+        Self { cycles }
     }
 
-    pub(crate) const fn cycles(&self) -> Cycles {
+    pub(crate) const fn cycles(self) -> Cycles {
         self.cycles
     }
 
@@ -57,7 +55,7 @@ impl Clock {
 
     /// Returns the wave from -1 to 1.
     #[inline]
-    pub(crate) fn wave(&self, settings: &LfoSettings) -> f32 {
+    pub(crate) fn wave(self, settings: &LfoSettings) -> f32 {
         let LfoSettings { phase, skew, .. } = *settings;
         let place = Cycles::fraction_of(self.cycles.fraction.wrapping_add(phase));
         let bent = if place < skew {
@@ -87,29 +85,12 @@ impl Clock {
         }
     }
 
-    /// Counts the tick and returns the factor from 0 to 1 of a fade-in that takes
-    /// `seconds`.
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a fade is over long before the count needs more than 24 bits"
-    )]
-    #[inline]
-    pub(crate) fn fade_in(&mut self, seconds: f32) -> f32 {
-        self.ticks = self.ticks.saturating_add(1);
-        let elapsed = self.ticks as f32 * TICK_SECONDS;
-        if elapsed < seconds {
-            elapsed / seconds
-        } else {
-            1.0
-        }
-    }
-
     /// Returns the value of the current step, which `value_at` gives for its
     /// index. The value of the step before it goes over into it during the part
     /// `slew` of the cycle. The index starts again after `count` steps, or never
     /// when `count` is 0.
     #[inline]
-    pub(crate) fn step(&self, count: u32, slew: f32, value_at: impl Fn(u32) -> f32) -> f32 {
+    pub(crate) fn step(self, count: u32, slew: f32, value_at: impl Fn(u32) -> f32) -> f32 {
         let index = |step: u32| {
             if step < count {
                 step

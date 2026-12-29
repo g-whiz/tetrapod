@@ -11,6 +11,7 @@ use crate::{
 const SAW: Norm = Norm::for_choice(2, 4);
 const NEVER: Norm = Norm::for_choice(2, 3);
 const CLIP: Norm = Norm::for_choice(1, 3);
+const UNIPOLAR: Norm = Norm::for_choice(1, 2);
 
 /// The place in a time parameter that is close to `seconds`.
 #[expect(
@@ -100,7 +101,7 @@ fn a_synchronized_oscillator_matches_the_song_position() {
     ];
     let (mut track, place, probe) = modulator(ModulatorKind::Lfo, Scope::Track);
     track.set(place, 0, SAW);
-    track.set(place, 6, NEVER);
+    track.set(place, 5, NEVER);
     let mut random = Random::new(0x3c6e_f372);
     for (index, (factor, divisor)) in (1..).zip(cycles) {
         track.set(place, 2, division(index));
@@ -133,7 +134,7 @@ fn the_shapes_run_through_their_known_points() {
         let (mut track, place, probe) = modulator(ModulatorKind::Lfo, Scope::Track);
         track.set(place, 0, Norm::for_choice(shape, 4));
         track.set(place, 2, division(7));
-        track.set(place, 6, NEVER);
+        track.set(place, 5, NEVER);
         for (index, expected) in (0..).zip(expected) {
             track.modulation.tick(SongPosition::new(5, index * quarter));
             assert_close(track.track_probe(probe), expected, 1e-5);
@@ -149,7 +150,7 @@ fn the_skew_moves_the_middle_of_the_wave() {
     let (mut track, place, probe) = modulator(ModulatorKind::Lfo, Scope::Track);
     track.set(place, 0, SAW);
     track.set(place, 2, division(7));
-    track.set(place, 6, NEVER);
+    track.set(place, 5, NEVER);
     for (skew, middle) in [(Norm::ZERO, 0.01), (Norm::HALF, 0.5), (Norm::ONE, 0.99)] {
         track.set(place, 4, skew);
         for (place_in_cycle, expected) in [
@@ -171,17 +172,31 @@ fn the_skew_moves_the_middle_of_the_wave() {
 }
 
 #[test]
-fn a_fade_in_starts_again_with_each_note() {
-    let (mut track, place, probe) = modulator(ModulatorKind::Lfo, Scope::Voice);
-    track.set(place, 0, Norm::ONE);
-    track.set(place, 1, Norm::ZERO);
-    track.set(place, 5, time(1.0));
-    for count in 0..2 {
-        track.note_on(0, count);
-        track.run(0.5);
-        assert_close(track.voice_probe(probe, 0), 0.5, 1e-3);
-        track.run(0.6);
-        assert_close(track.voice_probe(probe, 0), 1.0, 1e-6);
+fn a_unipolar_oscillator_moves_its_target_to_one_side() {
+    for shape in 0..4 {
+        let play = |polarity| {
+            let (mut track, place, probe) = modulator(ModulatorKind::Lfo, Scope::Voice);
+            track.set(place, 0, Norm::for_choice(shape, 4));
+            track.set(place, 1, rate(10.0));
+            track.set(place, 6, polarity);
+            track.note_on(0, 0);
+            let values = (0..200).map(|_| {
+                track.tick();
+                track.voice_probe(probe, 0)
+            });
+            values.collect::<Vec<_>>()
+        };
+        let (bipolar, unipolar) = (play(Norm::ZERO), play(UNIPOLAR));
+        for (wave, value) in bipolar.iter().zip(&unipolar) {
+            assert_close(*value, f32::midpoint(*wave, 1.0), 1e-6);
+        }
+        let (lowest, highest) = unipolar
+            .iter()
+            .fold((1.0_f32, 0.0_f32), |(lowest, highest), value| {
+                (lowest.min(*value), highest.max(*value))
+            });
+        assert_close(lowest, 0.0, 0.02);
+        assert_close(highest, 1.0, 0.02);
     }
 }
 
@@ -189,7 +204,7 @@ fn a_fade_in_starts_again_with_each_note() {
 fn an_oscillator_that_never_restarts_has_one_phase_for_all_notes() {
     let (mut track, place, probe) = modulator(ModulatorKind::Lfo, Scope::Voice);
     track.set(place, 0, SAW);
-    track.set(place, 6, NEVER);
+    track.set(place, 5, NEVER);
     track.note_on(0, 0);
     track.run(0.3);
     track.note_on(3, 1);
@@ -197,7 +212,7 @@ fn an_oscillator_that_never_restarts_has_one_phase_for_all_notes() {
     let first = track.voice_probe(probe, 0);
     assert_eq!(first.to_bits(), track.voice_probe(probe, 3).to_bits());
 
-    track.set(place, 6, Norm::ZERO);
+    track.set(place, 5, Norm::ZERO);
     track.note_on(2, 2);
     track.tick();
     assert_close(track.voice_probe(probe, 2), -1.0, 2.5 * TICK_SECONDS);
@@ -209,7 +224,7 @@ fn a_new_clip_restarts_what_follows_the_clip() {
         let (mut track, place, probe) = modulator(ModulatorKind::Lfo, Scope::Voice);
         track.set(place, 0, SAW);
         track.set(place, 2, division(index));
-        track.set(place, 6, CLIP);
+        track.set(place, 5, CLIP);
         track.note_on(0, 0);
         track.run(0.2);
         track.note_on(3, 0);
@@ -446,7 +461,7 @@ fn a_change_from_a_note_value_to_a_rate_keeps_the_phase() {
     track.set(place, 0, SAW);
     track.set(place, 1, rate(0.1));
     track.set(place, 2, division(7));
-    track.set(place, 6, NEVER);
+    track.set(place, 5, NEVER);
     track.modulation.tick(SongPosition::new(9, 3 << 30));
     let before = track.track_probe(probe);
     track.set(place, 2, division(0));
@@ -459,7 +474,7 @@ fn synchronized_saw(scope: Scope, restart: Norm) -> (Track, ParameterIndex) {
     let (mut track, place, probe) = modulator(ModulatorKind::Lfo, scope);
     track.set(place, 0, SAW);
     track.set(place, 2, division(7));
-    track.set(place, 6, restart);
+    track.set(place, 5, restart);
     (track, probe)
 }
 
@@ -549,7 +564,7 @@ fn only_the_chosen_event_restarts_an_oscillator_of_the_track() {
     let run = |restart, event: fn(&mut Track)| {
         let (mut track, place, probe) = modulator(ModulatorKind::Lfo, Scope::Track);
         track.set(place, 0, SAW);
-        track.set(place, 6, restart);
+        track.set(place, 5, restart);
         track.run(0.3);
         event(&mut track);
         track.tick();
@@ -725,7 +740,7 @@ fn the_random_value_of_a_note_depends_on_the_note_the_track_and_the_seed() {
 #[test]
 fn a_clip_that_starts_in_the_middle_has_the_phase_of_one_that_played() {
     for (kind, restart, rate) in [
-        (ModulatorKind::Lfo, 6, 2),
+        (ModulatorKind::Lfo, 5, 2),
         (ModulatorKind::Steps, 4, 2),
         (ModulatorKind::Random, 4, 1),
     ] {

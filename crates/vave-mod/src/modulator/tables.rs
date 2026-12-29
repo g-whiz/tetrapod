@@ -1,7 +1,7 @@
 use crate::{
     Access, Curve, Descriptor, ModuleDescriptor, ModuleKind, Norm, STEPS, Unit,
     cycles::Ratio,
-    modulator::{Restart, Shape},
+    modulator::{Polarity, Restart, Shape},
 };
 
 /// The numbers of the parameters, which are also their places in the tables.
@@ -11,8 +11,8 @@ pub(super) mod lfo {
     pub(in crate::modulator) const DIVISION: u8 = 2;
     pub(in crate::modulator) const PHASE: u8 = 3;
     pub(in crate::modulator) const SKEW: u8 = 4;
-    pub(in crate::modulator) const FADE_IN: u8 = 5;
-    pub(in crate::modulator) const RESTART: u8 = 6;
+    pub(in crate::modulator) const RESTART: u8 = 5;
+    pub(in crate::modulator) const POLARITY: u8 = 6;
 }
 
 pub(super) mod envelope {
@@ -73,9 +73,15 @@ pub(super) const RESTARTS: Choices<Restart, 3> = [
     ("Never", Restart::Never),
 ];
 
+pub(super) const POLARITIES: Choices<Polarity, 2> = [
+    ("Bipolar", Polarity::Bipolar),
+    ("Unipolar", Polarity::Unipolar),
+];
+
 const SHAPE_NAMES: &[&str] = &names(&SHAPES);
 const DIVISION_NAMES: &[&str] = &names(&DIVISIONS);
 const RESTART_NAMES: &[&str] = &names(&RESTARTS);
+const POLARITY_NAMES: &[&str] = &names(&POLARITIES);
 
 /// The number of steps after which a pattern repeats, which each entry gives by
 /// its place.
@@ -124,6 +130,10 @@ const fn choice(
 
 const fn restart(number: u8) -> Descriptor {
     choice(number, "Restart", RESTART_NAMES, Norm::ZERO).with_access(Access::Fixed)
+}
+
+const fn polarity(number: u8) -> Descriptor {
+    choice(number, "Polarity", POLARITY_NAMES, Norm::ZERO)
 }
 
 /// From 0.01 to 40 Hz, with 1 Hz as the default.
@@ -184,8 +194,8 @@ pub(super) const LFO: ModuleDescriptor = modulator(
             },
             Norm::HALF,
         ),
-        time(lfo::FADE_IN, "Fade-in", 0),
         restart(lfo::RESTART),
+        polarity(lfo::POLARITY),
     ],
 );
 
