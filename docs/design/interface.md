@@ -324,7 +324,7 @@ The interface shows the state of the battery, and the global values, which EDIT 
 
 ### 3.23. Breakwater
 
-A strip of tetrapods with waves lies at the lower edge of the overview. A large breakwater is part of an animation at the start of the unit (OD-54). The animation has this flow (OD-212):
+A strip of tetrapods with waves lies at the lower edge of the overview. The waves are to show the parts of the sound: bass makes large waves, mids make ripples, and treble makes spray (OD-222). A large breakwater is part of an animation at the start of the unit (OD-54). The animation has this flow (OD-212):
 
 1. The breakwater shows as a darkened outline, as in the calm sketch. The clouds and the storm are on the screen from the start.
 2. It storms and rains.
@@ -1041,16 +1041,51 @@ The project takes over only the numbers of other projects, as facts, and copies 
 
 ### 5.15. Breakwater
 
-The strip and the large breakwater at the start are decided (OD-54), and so is the flow of the animation (OD-212, Section 3.23). The rest of this section is a proposal, except where it cites a decision.
+The strip and the large breakwater at the start are decided (OD-54), and so are the flow of the animation (OD-212, Section 3.23) and the look of the waves in the strip (OD-222). The rest of this section is a proposal, except where it cites a decision.
 
-The strip on the overview:
+The strip on the overview, as it is built:
 
-- The waves follow the loudness of the sound, and spray rises on loud hits, by the principle of Section 3.19. The sound enters at the left edge and crosses the strip in 0.6 s.
+- The waves follow only the loudness of the sound, and spray rises on loud hits, by the principle of Section 3.19. The sound enters at the left edge and crosses the strip in 0.6 s.
 - From a quarter of full scale on, the waves have a crest of white foam in place of a blue one, and a hit throws up spray if it is at least a quarter louder than the sound before it. The limit is the same for both, so white water always means a loud sound.
 - The waves are highest when the loudest track reaches half of full scale, because a track of the demo seldom gets louder.
 - Without sound, the water moves calmly and only every 160 ms.
 - The eight tetrapods stand still. They are five fixed pictures of 28 x 17 pixels in seven greys, and four of the eight are mirrored.
 - Each square of a track gives up 10 of its 114 rows for the strip, and each square of a clip gives up 5 of its 36.
+
+The waves that show the spectrum are not built. The owner chose a sketch of them (OD-222), which works as follows. Its look is decided, and its values and its method are proposals.
+
+| Part of the sound | In the water |
+| --- | --- |
+| Bass, below about 140 Hz | Large waves enter at the left edge and cross the strip in 1.2 s. A kick starts a new wave at once. If treble sounds with it, its crest carries foam. |
+| Mids, about 350 Hz to 2.5 kHz | Ripples on the whole surface, which get higher with the mids |
+| Treble, above about 6 kHz | Fine spray at random places and flecks of foam. A hit, such as that of a hi-hat, throws up more of it. |
+| Mids and treble that rise together, as in a snare | Rings run away from a gap between the tetrapods, and thick drops fly up there |
+
+The ripples are irregular, as the owner asked:
+
+- The surface has turning points at random distances of 3 to 13 columns, each with a height of its own. The points drift slowly to the left, and each takes a new height after 1.2 s on average.
+- A second line of finer ripples drifts to the right, so the pattern does not repeat.
+- Patches of 18 to 52 columns between their turning points make the ripples calmer or rougher, from half to twice the usual height. They drift too. This is the moderate version.
+- Each large wave has a slightly different length, height, and steepness.
+
+The range follows the loudness, so that a quiet song and a loud one move the water alike:
+
+- It follows the loudest moment of the last 2 s, for the three parts together. The balance between bass, mids, and treble therefore stays visible.
+- It adapts to louder sound with a time constant of about 0.4 s, and to quieter sound with one of about 2.5 s.
+- It gets more sensitive only while there were two hits within the last 2.4 s. A fading pad therefore does not turn into large waves.
+- It moves by at most 24 dB in both directions.
+
+The sketch has two known limits:
+
+- A kick of the Amen probably shows as a snare, because the recording has mids and treble in it.
+- After a loud song, a much quieter one needs about 6 s until its waves have their full height.
+
+The cost is an estimate from counting operations, and nothing has been measured:
+
+- The filters for the three parts need about 0.6% of one core.
+- Each move of the water, every 40 ms, needs 50,000 to 80,000 cycles, against about 25,000 today.
+
+The waves are built after the real breaks and the real sound engine are in the firmware.
 
 The animation at the start:
 
