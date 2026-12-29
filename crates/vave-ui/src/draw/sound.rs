@@ -135,16 +135,21 @@ impl Look {
 
     /// Returns a curve in the colour of the track above a filled area.
     pub(super) fn filled(&self) -> [Layer; 2] {
-        [
-            Layer::Below(self.area()),
-            Layer::Line(LINE, self.shades.full),
-        ]
+        filled(self.shades.full, self.back)
     }
 
     /// Returns the colour of a line in the background of a picture.
     pub(super) fn guide(&self) -> Colour {
         self.back.mixed(theme::QUIET_TEXT, 70)
     }
+}
+
+/// Returns a curve above a filled area, for a panel with the colour `back`.
+pub(super) fn filled(colour: Colour, back: Colour) -> [Layer; 2] {
+    [
+        Layer::Below(back.mixed(colour, AREA_SHARE)),
+        Layer::Line(LINE, colour),
+    ]
 }
 
 fn synthesizer_picture(
@@ -604,12 +609,7 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
             continue;
         };
         let (symbol, has_effect) = value_of(session, track, number);
-        let (back, front, text) = if has_effect {
-            (theme::PANEL, colour, theme::TEXT)
-        } else {
-            let back = theme::QUIET_PANEL;
-            (back, back.mixed(colour, QUIET_SHARE), theme::QUIET_TEXT)
-        };
+        let (back, front, text) = colours(colour, has_effect);
         value_card(canvas, column, back);
         let destination = Destination::of_instrument(number);
         let place = modulators::above(area);
@@ -646,6 +646,16 @@ pub(super) const fn value_area(column: i16) -> Area {
         COLUMN_WIDTH,
         VALUES_HEIGHT,
     )
+}
+
+/// Returns the colours of the card of a value, of its icon, and of its text.
+pub(super) const fn colours(colour: Colour, has_effect: bool) -> (Colour, Colour, Colour) {
+    if has_effect {
+        (theme::PANEL, colour, theme::TEXT)
+    } else {
+        let back = theme::QUIET_PANEL;
+        (back, back.mixed(colour, QUIET_SHARE), theme::QUIET_TEXT)
+    }
 }
 
 /// Draws the empty card of a value, and returns its area.
