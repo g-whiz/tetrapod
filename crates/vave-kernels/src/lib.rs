@@ -92,8 +92,9 @@ pub mod drawing_log {
     pub const START: &str = "start";
     /// The step ends.
     pub const DRAWN: &str = "drawn";
-    /// The step has changed one more tile. The line follows [`DRAWN`].
-    pub const TILE: &str = "tile";
+    /// The step has changed one more tile. The line follows [`DRAWN`]. It fits into one word,
+    /// because the emulator keeps at most 1 MiB of the log, and most lines are this one.
+    pub const TILE: &str = "box";
     /// Everything is drawn.
     pub const END: &str = "end";
 }
