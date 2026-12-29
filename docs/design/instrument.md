@@ -539,6 +539,7 @@ What to try:
 - [ ] SELECT chooses a track on the overview, and a tap on EDIT opens it. Play it on the keys, while the song is stopped and while it runs. Does the sound come at once? OCT- and OCT+ shift the keys of the bass and the pads.
 - [ ] REC on the overview arms the selected track (OD-204). All keys then play only this track, also over a running song. REC again or HOME ends it.
 - [ ] ENV on the bass or the pads, then the knobs. Do you hear each change?
+- [ ] On the first screen of the drums, choose a hit with a key or SELECT. Turn PRESETS for its type and ALGORITHM for its engine. Does each sound come at once, and does it fit its type? Judge the sounds of FM and Noise above all, because nobody has heard them yet. Hold EDIT and tap OCT- to bring the old sound back.
 - [ ] On a page of the bass, hold LFO and turn a knob. Does the sound move, and does the picture show it? A turn back to 0 ends it. LFO with EDIT opens the four modulators.
 - [ ] SEQ opens the steps of a clip. Tap steps in and out while the song plays. Hold a step and turn SELECT and the knobs 1 to 4 for its length, level, pan, pitch, and chance.
 - [ ] The sampler plays the recorded breaks. Do their kicks still ring?
@@ -550,7 +551,7 @@ What does nothing yet:
 
 - SAVE, ARP, and a tap on GLO, which only shows the battery while it is held. The tempo and the key of the song cannot be changed.
 - The screens for performance effects and macros are empty.
-- PRESETS loads no presets, and ALGORITHM finds only one engine.
+- PRESETS loads no presets, and ALGORITHM finds only one engine for a synthesizer. For a drum hit, both work.
 
 What is lost when the unit is switched off, and also after a reset by the watchdog: everything. Each start begins with the demo song again, so write down what you want to keep.
 

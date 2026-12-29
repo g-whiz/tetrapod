@@ -3,7 +3,11 @@
 mod effects;
 mod modulation;
 
-use vave_engine::{Recording, chops::Chop};
+use vave_engine::{
+    Recording,
+    chops::Chop,
+    kit::{HitEngine, HitType},
+};
 use vave_seq::{
     CLIP_STEPS, CLIPS, Changed, ClipId, ClipIndex, ClipStep, Command, Edit, HistoryError, Launch,
     NoteNumber, PULSES_PER_QUARTER, Pitch, SceneIndex, Status, TRACKS, TrackIndex, TrackStatus,
@@ -22,7 +26,7 @@ use crate::{
     pages::{self, CARDS, Knobs, Page},
     projects::{PROJECTS, RequestOutcome},
     session::{NO_SOUND, UndoKey},
-    sound::{HITS, HitIndex, KIT_PITCH, Sounds, place},
+    sound::{HITS, HitIndex, KIT_PITCH, Sounds, place, with_engine, with_type},
     waves::{Part, Progress, Waves},
 };
 
@@ -213,12 +217,12 @@ struct TappedNote {
     since: Time,
 }
 
-/// The note with which the editor lets the user hear a changed chop.
+/// The note with which a screen lets the user hear a changed chop or hit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Replay {
     key: Key,
     since: Time,
-    /// Whether an edge moved after that note began.
+    /// Whether the sound changed after that note began.
     is_due: bool,
 }
 
@@ -602,7 +606,7 @@ impl Interface {
             .replay
             .is_some_and(|replay| replay.is_due && now.millis_since(replay.since) >= REPLAY_MILLIS)
         {
-            self.replay_chop(session, now);
+            self.replay_sound(session, now);
         }
         self.end_sounds_of_others(played, session);
     }
@@ -647,6 +651,9 @@ impl Interface {
         self.events = self.events.wrapping_add(1);
         let played = self.played_track();
         self.begin_gesture(event, session, now);
+        if matches!(event, Event::Press(_)) && Session::kind(self.track) == TrackKind::Drums {
+            self.end_replay(session);
+        }
         if self.seq == Seq::Down && !matches!(event, Event::Release(_)) {
             self.seq = Seq::Used;
         }
@@ -679,7 +686,11 @@ impl Interface {
             Event::Release(Control::Button(_)) => {}
             Event::Turn(knob, detents) => self.turn(knob, detents, session, now),
         }
-        if self.screen != Screen::Chop {
+        let is_heard = match Session::kind(self.track) {
+            TrackKind::Drums => matches!(self.screen, Screen::Track | Screen::Sound),
+            TrackKind::Sampler | TrackKind::Synthesizer => self.screen == Screen::Chop,
+        };
+        if !is_heard {
             self.end_replay(session);
         }
         self.end_sounds_of_others(played, session);
@@ -1482,7 +1493,7 @@ impl Interface {
     fn envelope_page(&self, session: &Session) -> Option<u8> {
         let decay = match Session::kind(self.track) {
             TrackKind::Synthesizer => pages::DECAY,
-            TrackKind::Drums => pages::HIT_DECAY,
+            TrackKind::Drums => pages::decay_of_hit(session.sounds().kit().kind(self.hit())),
             TrackKind::Sampler => return None,
         };
         self.page_of(decay, session)
@@ -1751,6 +1762,8 @@ impl Interface {
                     self.turn_page(detents, session);
                 } else if self.screen == Screen::Chop {
                     self.change_break(detents, session, now);
+                } else if self.screen == Screen::Track {
+                    self.choose_hit(|present| with_type(present, detents), session, now);
                 }
                 return;
             }
@@ -1768,6 +1781,8 @@ impl Interface {
                 {
                     self.engine = ENGINE_IN_USE;
                     self.show(Screen::Engines, session);
+                } else if matches!(self.screen, Screen::Track | Screen::Sound) {
+                    self.choose_hit(|present| with_engine(present, detents), session, now);
                 }
                 return;
             }
@@ -2180,14 +2195,38 @@ impl Interface {
         if result.is_err() {
             return;
         }
-        match &mut self.replay {
-            Some(replay) if now.millis_since(replay.since) < REPLAY_MILLIS => replay.is_due = true,
-            _ => self.replay_chop(session, now),
+        self.let_hear(session, now);
+    }
+
+    /// Gives the selected hit of a drum track the sound that `choose` returns for its type and
+    /// its engine. The user hears it, unless the song plays the hit anyway.
+    fn choose_hit(
+        &mut self,
+        choose: impl FnOnce((HitType, HitEngine)) -> Option<u8>,
+        session: &mut Session,
+        now: Time,
+    ) {
+        if Session::kind(self.track) != TrackKind::Drums {
+            return;
+        }
+        let hit = self.hit();
+        let result = session.choose_sound(self.track, hit, choose);
+        self.note(result.map(|_| ()));
+        if result == Ok(true) && !session.plays(self.track, hit.number()) {
+            self.let_hear(session, now);
         }
     }
 
-    /// Plays the chop in the editor from its start.
-    fn replay_chop(&mut self, session: &mut Session, now: Time) {
+    /// Plays the selected sound, at most every 100 ms while a knob turns.
+    fn let_hear(&mut self, session: &mut Session, now: Time) {
+        match &mut self.replay {
+            Some(replay) if now.millis_since(replay.since) < REPLAY_MILLIS => replay.is_due = true,
+            _ => self.replay_sound(session, now),
+        }
+    }
+
+    /// Plays the selected hit or chop from its start.
+    fn replay_sound(&mut self, session: &mut Session, now: Time) {
         self.end_replay(session);
         let key = Key::white(self.sound());
         if let (Some(key), Ok(number)) = (key, NoteNumber::new(self.sound())) {
@@ -2377,6 +2416,11 @@ impl Interface {
                     && track == self.track
                 {
                     self.show_value(number, session);
+                }
+                if let Some(UndoKey::Hit(track, hit, _)) = UndoKey::from_number(key)
+                    && track == self.track
+                {
+                    self.select_sound(hit.number());
                 }
             }
             (

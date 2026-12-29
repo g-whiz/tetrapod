@@ -42,12 +42,14 @@ pub(super) fn text(parameter: &Descriptor, value: Norm) -> (Label, &'static str)
     }
 }
 
-/// Returns the part of a name that fits below an icon. A drum model is named by its machine.
+/// Returns the part of a name that fits below an icon. The sound of a hit is named by its engine.
 fn short(name: &'static str) -> &'static str {
     match name {
         _ if name.starts_with(|first: char| first.is_ascii_digit()) => {
             name.split(' ').next().unwrap_or(name)
         }
+        _ if name.starts_with("FM ") => "FM",
+        _ if name.starts_with("Nse ") => "Noise",
         _ => name,
     }
 }
@@ -144,6 +146,12 @@ mod tests {
     }
 
     #[test]
+    fn the_index_of_a_modulation_is_no_level() {
+        let index = vave_engine::kit::model_descriptor(81, 8).unwrap();
+        assert_text(&index, Norm::HALF, ("5", ""));
+    }
+
+    #[test]
     fn a_level_has_a_decimal_unless_it_has_two_digits_before_it() {
         let level = Curve::Decibels {
             min: -40.0,
@@ -158,6 +166,8 @@ mod tests {
     #[test]
     fn a_model_is_named_by_its_machine() {
         let sample = KIT.parameters()[0];
-        assert_text(&sample, Norm::for_choice(66, 81), ("808", ""));
+        assert_text(&sample, Norm::for_choice(66, 95), ("808", ""));
+        assert_text(&sample, Norm::for_choice(81, 95), ("FM", ""));
+        assert_text(&sample, Norm::for_choice(94, 95), ("Noise", ""));
     }
 }

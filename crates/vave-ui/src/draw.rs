@@ -14,6 +14,7 @@ mod value;
 
 use core::fmt::{self, Write as _};
 
+use vave_engine::kit::HitType;
 use vave_engine::{chops::Chop, waveform::Column};
 use vave_mod::Norm;
 use vave_seq::{
@@ -28,8 +29,8 @@ use self::{
     rows::{Editor, Row},
 };
 use crate::{
-    Interface, Miniature, MixerRow, ProjectNumber, Screen, Send, Session, Time, TrackKind, battery,
-    breakwater,
+    HitIndex, Interface, KitSound, Miniature, MixerRow, ProjectNumber, Screen, Send, Session, Time,
+    TrackKind, battery, breakwater,
     canvas::{Area, Canvas, Colour, Icon, SMALL},
     chop::Edge,
     interface::{MELODY_ROWS, SOUNDS_IN_VIEW, is_wait_on},
@@ -41,16 +42,22 @@ use crate::{
     waves::{COLUMNS, Part},
 };
 
-const KIT_ICONS: [(&Icon, &Icon); 8] = [
-    (&shapes::KICK, &shapes::LARGE_KICK),
-    (&shapes::SNARE, &shapes::LARGE_SNARE),
-    (&shapes::CLAP, &shapes::LARGE_CLAP),
-    (&shapes::CLOSED, &shapes::LARGE_CLOSED),
-    (&shapes::OPEN, &shapes::LARGE_OPEN),
-    (&shapes::CYMBAL, &shapes::LARGE_CYMBAL),
-    (&shapes::TOM, &shapes::LARGE_TOM),
-    (&shapes::BELL, &shapes::LARGE_BELL),
-];
+/// Returns the small and the large icon of what a hit of the kit plays.
+fn hit_icons(kit: &KitSound, hit: HitIndex) -> (&'static Icon, &'static Icon) {
+    let (hit, _) = kit.choice(hit);
+    match hit {
+        HitType::Kick => (&shapes::KICK, &shapes::LARGE_KICK),
+        HitType::Snare => (&shapes::SNARE, &shapes::LARGE_SNARE),
+        HitType::Clap => (&shapes::CLAP, &shapes::LARGE_CLAP),
+        HitType::ClosedHat => (&shapes::CLOSED, &shapes::LARGE_CLOSED),
+        HitType::OpenHat => (&shapes::OPEN, &shapes::LARGE_OPEN),
+        HitType::Cymbal => (&shapes::CYMBAL, &shapes::LARGE_CYMBAL),
+        HitType::Tom => (&shapes::TOM, &shapes::LARGE_TOM),
+        HitType::Rim => (&shapes::RIM, &shapes::LARGE_RIM),
+        HitType::Claves => (&shapes::CLAVES, &shapes::LARGE_CLAVES),
+        HitType::Cowbell => (&shapes::BELL, &shapes::LARGE_BELL),
+    }
+}
 
 /// The distance between the edges of the display and the shapes, and between shapes.
 const GAP: i16 = 4;
@@ -1046,6 +1053,7 @@ fn hits(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, kind:
     }
     let editor = Hits {
         interface,
+        session,
         kind,
         colour: theme::track(clip.track()).full,
     };
@@ -1060,6 +1068,7 @@ fn hits(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, kind:
 /// The step editor of drums or chops. The row of the selected sound is higher.
 #[derive(Clone, Copy, Debug)]
 struct Hits<'interface> {
+    session: &'interface Session,
     interface: &'interface Interface,
     kind: TrackKind,
     colour: Colour,
@@ -1104,7 +1113,8 @@ impl Editor for Hits<'_> {
             self.colour
         };
         if self.kind == TrackKind::Drums {
-            if let Some((icon, _)) = KIT_ICONS.get(usize::from(sound)) {
+            if let Some(hit) = HitIndex::new(sound) {
+                let (icon, _) = hit_icons(self.session.sounds().kit(), hit);
                 canvas.icon(icon, (6, y + (height - 19) / 2), front);
             }
         } else {

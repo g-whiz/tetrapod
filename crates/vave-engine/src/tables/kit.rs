@@ -163,6 +163,20 @@ const SOUNDS: &[&str] = &[
     "808 cowbell",
     "808 clap",
     "909 clap",
+    "FM kick",
+    "FM snare",
+    "FM hat cl",
+    "FM hat op",
+    "FM cymbal",
+    "FM tom",
+    "FM rim",
+    "FM claves",
+    "FM cowbell",
+    "Nse snare",
+    "Nse clap",
+    "Nse hat cl",
+    "Nse hat op",
+    "Nse cymbal",
 ];
 
 /// The place of the noise in [`SOUNDS`]. The recordings come before it, each at its number.
@@ -201,6 +215,10 @@ pub(super) const fn sweep(number: u8, name: &'static str, default: Norm) -> Desc
 
 pub(super) const fn ratio(number: u8, name: &'static str, default: Norm) -> Descriptor {
     Descriptor::new(number, name, Unit::None, RATIO, default)
+}
+
+pub(super) const fn index(number: u8, name: &'static str, default: Norm) -> Descriptor {
+    Descriptor::new(number, name, Unit::None, INDEX, default)
 }
 
 /// Describes an angle by which one oscillator moves the phase of another.

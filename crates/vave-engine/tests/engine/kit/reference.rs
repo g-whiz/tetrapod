@@ -24,7 +24,7 @@ use vave_mod::{Descriptor, Norm, Sum, hash};
 
 use super::{
     models::PRESETS,
-    stage::{Hit, KICK_808, NOISE, PITCH, TICK, number},
+    stage::{FM_KICK, Hit, KICK_808, NOISE, PITCH, TICK, number},
 };
 
 /// The stored values of all parameters of a kit, by their numbers.
@@ -179,7 +179,7 @@ enum Sample {
 
 impl Hybrid {
     fn new(values: Values, seed: u32, recordings: &[Recording<'_>]) -> Self {
-        let sample = if values.entry == NOISE {
+        let sample = if values.entry == NOISE || values.entry >= FM_KICK {
             Sample::Noise(Noise::new(seed, brightness(&values)))
         } else if let Some(recording) = recording(recordings, values.entry) {
             let start = speed(&values, recording);
@@ -322,7 +322,11 @@ enum Kernel {
 
 impl Kernel {
     fn new(values: Values, seed: u32, recordings: &[Recording<'_>]) -> Self {
-        let Some(place) = values.entry.checked_sub(KICK_808) else {
+        let Some(place) = values
+            .entry
+            .checked_sub(KICK_808)
+            .filter(|_| values.entry < FM_KICK)
+        else {
             return Self::Hybrid(Hybrid::new(values, seed, recordings));
         };
         match PRESETS[usize::from(place)].sound {

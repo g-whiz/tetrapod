@@ -1,18 +1,18 @@
 //! The first screen of the drum kit, and the pictures of the pages of a hit.
 
-use core::f32::consts::LOG2_E;
+use core::f32::consts::{FRAC_1_PI, LOG2_E};
 
 use vave_dsp::{exp2, log2};
 
 use super::{
-    CARD_RADIUS, COLUMN, COLUMN_WIDTH, GAP, KIT_ICONS, Label, PANEL_RADIUS, card, modulators,
+    CARD_RADIUS, COLUMN, COLUMN_WIDTH, GAP, Label, PANEL_RADIUS, card, hit_icons, modulators,
     plot::{LINE, THIN_LINE, curve, fall, fraction, root, sine_of},
     sound::{self, LEFT_PANEL, Look, PANEL, RIGHT_PANEL, disc, dot, point, stage, stage_place},
     text_around, text_before, value,
 };
 use crate::{
     HitIndex, HitKind, Interface, KitSound, Session,
-    canvas::{Area, Canvas, Icon, Layer},
+    canvas::{Area, Canvas, Icon, Layer, SMALL},
     modulators::Destination,
     pages::HitPicture,
     shapes,
@@ -56,9 +56,8 @@ fn hit_cards(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) 
         card(canvas, area, CARD_RADIUS, is_selected, back);
         let number = Label::new(format_args!("{}", hit.number() + 1));
         text_before(canvas, number.as_str(), (x + 47, y + 13), text);
-        if let Some((_, large)) = KIT_ICONS.get(usize::from(hit.number())) {
-            canvas.icon(large, (x + 10, y + 24), colour);
-        }
+        let (_, large) = hit_icons(kit, hit);
+        canvas.icon(large, (x + 10, y + 24), colour);
         if kit.choke_group(hit).is_some() {
             canvas.icon(&shapes::SMALL_CHOKE, (x + 8, y + 6), theme::TEXT);
         }
@@ -115,25 +114,27 @@ fn sample(session: &Session, hit: HitIndex) -> (Label, &'static str) {
 
 /// Returns the icon of a value of the kit.
 pub(super) fn icon(kit: &KitSound, number: u8) -> Option<&'static Icon> {
-    use HitKind::{Clap, Kick, Snare};
+    use HitKind::{Clap, Fm, Kick, Snare};
     let (hit, number) = HitIndex::of_value(number)?;
     let kind = kit.kind(hit);
     Some(match number {
-        0 => KIT_ICONS.get(usize::from(hit.number()))?.0,
+        0 => hit_icons(kit, hit).0,
         1 | 3 | 10 => &shapes::SOUND_LEVEL,
         2 => &shapes::TONE,
-        4 if matches!(kind, Kick | Snare) => &shapes::PITCH,
+        4 if matches!(kind, Kick | Snare | Fm) => &shapes::PITCH,
         4 => &shapes::LOW_CUT,
         5 if kind == Clap => &shapes::SPACING,
         5 => &shapes::SWEEP,
         6 => &shapes::TIME,
         7 if kind == Kick => &shapes::HOLD,
-        7 if kind == Snare => &shapes::INTERVAL,
+        7 if matches!(kind, Snare | Fm) => &shapes::INTERVAL,
         7 => &shapes::BITE,
         8 if kind == Snare => &shapes::MIX,
+        8 if kind == Fm => &shapes::BITE,
         8 => &shapes::NOISE,
         9 | 12 => &shapes::FALL,
         11 => &shapes::SOUND_PAN,
+        13 if kind == Fm => &shapes::FEEDBACK,
         13 => &shapes::DRIVE,
         14 => &shapes::CHOKE,
         KIT_PITCH => &shapes::PITCH,
@@ -180,8 +181,10 @@ pub(super) fn picture(
     }
     canvas.begin_part(0);
     let (name, _) = sample(session, hit);
-    canvas.rounded(Area::new(191, 11, 37, 20), 8, theme::RAISED);
-    text_around(canvas, name.as_str(), (209, 21), theme::TEXT);
+    let width = (SMALL.width(name.as_str()) + 8).max(37);
+    let left = 228 - width;
+    canvas.rounded(Area::new(left, 11, width, 20), 8, theme::RAISED);
+    text_around(canvas, name.as_str(), (left + width / 2, 21), theme::TEXT);
 }
 
 /// A hit whose sound a picture shows.
@@ -229,17 +232,30 @@ fn drum(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
     curve(canvas, UPPER, 4, &[Layer::BothSides(look.area())], height);
     let sweep = hit.value(5) / 17.0;
     let sweep_time = hit.share(6).max(0.01);
-    let (pace, drive) = (0.08 * root(hit.value(4) / 52.0), 8.0 * hit.share(13));
+    let pace = 0.08 * root(hit.value(4) / 52.0);
+    let is_fm = hit.kit.kind(hit.number) == HitKind::Fm;
+    let drive = if is_fm { 0.0 } else { 8.0 * hit.share(13) };
     let mut turns = 0.0;
     let wave = |along: f32| {
         let octaves = sweep * exp2(-5.8 * along / sweep_time);
         turns += (pace * exp2(octaves)).min(0.4);
-        let sine = sine_of(turns);
+        let bend = if is_fm { modulator(hit, turns) } else { 0.0 };
+        let sine = sine_of(turns + bend);
         let driven = sine * (1.0 + drive) / (1.0 + drive * sine.abs());
         0.5 + 0.5 * driven * height(along)
     };
     let line = Layer::Line(LINE, look.shades.full);
     curve(canvas, WHOLE, 2, &[line], wave);
+}
+
+/// Returns the turns by which the second oscillator of a tone with frequency modulation moves
+/// the first one, which has made `turns`.
+fn modulator(hit: &Hit<'_>, turns: f32) -> f32 {
+    /// The turns of an angle of 1.
+    const TURN: f32 = FRAC_1_PI / 2.0;
+    let own = turns * hit.value(7);
+    let fed_back = TURN * hit.value(13) * sine_of(own);
+    TURN * hit.value(8) * sine_of(own + fed_back)
 }
 
 const FALLS: Area = Area::new(14, 18, 212, 112);
@@ -449,13 +465,10 @@ fn hits(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
             } else {
                 theme::QUIET_TEXT
             };
-            if let Some((icon, _)) = KIT_ICONS.get(usize::from(member.number())) {
-                canvas.icon(icon, (x, 16), colour);
-            }
+            canvas.icon(hit_icons(hit.kit, member).0, (x, 16), colour);
             x += 26;
         }
     }
-    if let Some((_, large)) = KIT_ICONS.get(usize::from(hit.number.number())) {
-        sound::tile(canvas, at(hit.number), (large, 17), look);
-    }
+    let (_, large) = hit_icons(hit.kit, hit.number);
+    sound::tile(canvas, at(hit.number), (large, 17), look);
 }

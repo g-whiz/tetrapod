@@ -135,7 +135,7 @@ impl<'a> Stage<'a> {
     /// Selects a sound of a hit, with the default values of a drum model.
     pub(crate) fn select(&mut self, track: usize, hit: u8, entry: u8) {
         let first = 16 * hit;
-        self.set(track, Place::Instrument, first, Norm::for_choice(entry, 81));
+        self.set(track, Place::Instrument, first, Norm::for_choice(entry, 95));
         for number in 1..15 {
             if let Some(parameter) = model_descriptor(entry, number) {
                 let value = parameter.default_value();

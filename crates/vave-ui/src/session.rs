@@ -3,6 +3,7 @@ mod modulation;
 use vave_engine::{
     Recording,
     chops::{Chop, ChopLength, Chops},
+    kit::{HitEngine, HitType, choice_of},
 };
 use vave_mod::{InsertIndex, ModulatorPosition, Norm, Patch, SLOTS};
 use vave_seq::{
@@ -17,7 +18,8 @@ use crate::{
     effects::{Effect, EffectPart},
     mixer::FULL,
     modulators::Part,
-    sound,
+    notes,
+    sound::{self, HitIndex, PART_VALUES, SoundPart},
 };
 
 /// Stands for the sound where it makes no difference, such as for the position in a
@@ -258,6 +260,44 @@ impl Session {
         self.record(UndoKey::Sound(track, number), to_bytes(old))?;
         self.sounds.replace(track, number, new);
         Ok(())
+    }
+
+    /// Gives a hit of a drum track another sound with its own values. The level, the position,
+    /// and the choke group stay. Returns whether the sound is another one.
+    pub(crate) fn choose_sound(
+        &mut self,
+        track: TrackIndex,
+        hit: HitIndex,
+        choose: impl FnOnce((HitType, HitEngine)) -> Option<u8>,
+    ) -> Result<bool, HistoryError> {
+        let present = self.sounds.kit().choice(hit);
+        let Some(entry) = choose(present) else {
+            return Ok(false);
+        };
+        if choice_of(entry) == Some(present) {
+            return Ok(false);
+        }
+        for part in SoundPart::ALL {
+            let old = part_to_bytes(self.sounds.kit().part((hit, part)));
+            self.record(UndoKey::Hit(track, hit, part), old)?;
+        }
+        for part in SoundPart::ALL {
+            let values = self.sounds.kit().start_values((hit, part), entry);
+            self.sounds.kit_mut().replace_part((hit, part), values);
+        }
+        Ok(true)
+    }
+
+    /// Returns whether the song plays a clip of a track that holds a note with this number.
+    pub(crate) fn plays(&self, track: TrackIndex, number: u8) -> bool {
+        let has_note = |clip: ClipId| {
+            let mut notes = self.clip(clip).notes();
+            notes.any(|note| notes::number(note).map(NoteNumber::number) == Some(number))
+        };
+        self.is_running()
+            && ClipIndex::all()
+                .map(|clip| ClipId::new(track, clip))
+                .any(|clip| self.position(clip).is_some() && has_note(clip))
     }
 
     /// Sets the recordings from which the sampler can play chops, and cuts the first one
@@ -624,6 +664,8 @@ pub(crate) enum UndoKey {
     Chop(u8),
     /// The value with this number in the sound of a track.
     Sound(TrackIndex, u8),
+    /// A part of what the sound of a hit of a drum track sets.
+    Hit(TrackIndex, HitIndex, SoundPart),
     Effect(EffectPart),
     /// A part of the modulators of a track.
     Modulation(TrackIndex, Part),
@@ -637,6 +679,11 @@ const INSERT_KEYS: u8 = 5;
 const SEND_KEYS: u8 = 9;
 const MODULATION_KEYS: u8 = 128;
 
+/// The first key of the hits among those of the sound of a track, which has fewer values, and
+/// the number of keys of each hit.
+const FIRST_HIT: u8 = 128;
+const HIT_KEYS: u8 = 2;
+
 /// The keys of an insert slot: one for its kind, and one for each half of its values.
 const SLOT_KEYS: u8 = 4;
 
@@ -645,6 +692,13 @@ impl UndoKey {
         let key = match self {
             Self::Chop(number) => [CHOP_KEYS, number],
             Self::Sound(track, number) => [SOUND_KEYS + track.number(), number],
+            Self::Hit(track, hit, part) => {
+                let second = u8::from(part == SoundPart::Second);
+                [
+                    SOUND_KEYS + track.number(),
+                    FIRST_HIT + hit.number() * HIT_KEYS + second,
+                ]
+            }
             Self::Effect(EffectPart::Kind(track, slot)) => {
                 [INSERT_KEYS + track.number(), slot.number() * SLOT_KEYS]
             }
@@ -669,7 +723,14 @@ impl UndoKey {
         Some(match group {
             CHOP_KEYS => Self::Chop(number),
             SOUND_KEYS..INSERT_KEYS => {
-                Self::Sound(TrackIndex::new(group - SOUND_KEYS).ok()?, number)
+                let track = TrackIndex::new(group - SOUND_KEYS).ok()?;
+                match number.checked_sub(FIRST_HIT) {
+                    None => Self::Sound(track, number),
+                    Some(number) => {
+                        let part = SoundPart::ALL.get(usize::from(number % HIT_KEYS))?;
+                        Self::Hit(track, HitIndex::new(number / HIT_KEYS)?, *part)
+                    }
+                }
             }
             INSERT_KEYS..SEND_KEYS => {
                 let track = TrackIndex::new(group - INSERT_KEYS).ok()?;
@@ -696,6 +757,22 @@ fn to_bytes(value: Norm) -> [u8; OTHER_BYTES] {
     bytes
 }
 
+fn part_to_bytes(values: [Norm; PART_VALUES]) -> [u8; OTHER_BYTES] {
+    let mut bytes = [0; OTHER_BYTES];
+    for (bytes, value) in bytes.as_chunks_mut().0.iter_mut().zip(values) {
+        *bytes = value.steps().to_le_bytes();
+    }
+    bytes
+}
+
+fn part_from_bytes(bytes: [u8; OTHER_BYTES]) -> [Norm; PART_VALUES] {
+    let mut steps = bytes.as_chunks().0.iter();
+    [(); PART_VALUES].map(|()| {
+        let steps = steps.next().copied().unwrap_or_default();
+        Norm::saturating(u16::from_le_bytes(steps))
+    })
+}
+
 /// Puts back what the undo kept, and returns what it replaces.
 fn exchange(
     (chops, sounds, effects, modulation): (&mut Chops, &mut Sounds, &mut Effects, &mut Modulation),
@@ -711,6 +788,12 @@ fn exchange(
             let [low, high, ..] = other.value();
             let value = Norm::saturating(u16::from_le_bytes([low, high]));
             sounds.replace(track, number, value).map(to_bytes)
+        }
+        Some(UndoKey::Hit(_, hit, part)) => {
+            let values = part_from_bytes(other.value());
+            Some(part_to_bytes(
+                sounds.kit_mut().replace_part((hit, part), values),
+            ))
         }
         Some(UndoKey::Modulation(track, part)) => modulation.exchange((track, part), other.value()),
         Some(UndoKey::Effect(part)) => Some(effects.exchange(part, other.value())),
