@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-28 |
+| Date | 2026-12-29 |
 | Applies to | The screens of the firmware, and what the keys, buttons, and knobs do on them |
 
 ## Abstract
@@ -197,13 +197,14 @@ Larger shapes have rounded corners, such as the squares of the overview. The not
 
 ### 3.12. Modulators
 
-On the overview, the LFO button replaces the 16 squares of the clips with the 16 modulators, four for each track. This view shows information about each modulator without clutter.
+A view shows the four modulators of one track, and no view shows all 16 of the project (OD-206). On the overview, the LFO button opens the view for the selected track (proposal). The view shows information about each modulator without clutter (OD-104).
 
 | Action on the overview | Result |
 | --- | --- |
 | Hold LFO | The view shows as long as the button is held. Releasing it after a hold does nothing more (OD-104). |
-| Hold LFO and press a white key | The modulator of that key opens. Each track has four of the 16 keys (OD-105). |
-| Tap LFO | The view stays, with a yellow outline on one modulator. SELECT moves the outline through all 16, and SEL or EDIT opens the modulator (OD-106). |
+| Tap LFO | The view stays, with a yellow outline on one modulator. SELECT moves the outline, and SEL or EDIT opens the modulator (OD-106). |
+
+OD-105 gave each of the 16 modulators a white key, which opened it while LFO was held. Which keys open the four modulators of one track is open (question 21 in Section 6).
 
 On the screen of a modulator, EDIT opens a page with all its connections (OD-111).
 
@@ -254,6 +255,16 @@ The basic Tetra is concrete grey, without hair, and wears headphones in the blue
 
 Presets are saved separately from projects, in 4 preset slots for each of the three instruments (OD-150). The firmware also has factory presets, each with a grey, dressed Tetra (OD-152).
 
+Three controls lead to the presets (OD-211). "The screens of an instrument" are the first screen of a track and the pages of its instrument, which is the project's reading of "instrument edit screen":
+
+| Where | Control | Result |
+| --- | --- | --- |
+| Overview | Press SEL | The list of the presets for the selected track opens |
+| The screens of an instrument | Press SAVE | The list opens to save the sound. It jumps to the first free preset slot, or the user chooses a preset slot to overwrite and confirms this in a dialog. |
+| The overview, for the selected track, and the screens of an instrument | Turn PRESETS | The list shows for a short time, and each click loads another preset without a confirmation |
+
+If a turn of PRESETS replaces a sound that was changed and not saved, undo brings it back (OD-211).
+
 `docs/design/tetra.md` lists the wardrobe and proposes how looks and presets are stored. Section 5.12 proposes the screens.
 
 ### 3.19. Pictures of the Sound
@@ -278,7 +289,7 @@ The light of each of the 14 buttons has one of five states, and each state has t
 | Flashes with the beat | Something plays or records |
 | Flashes fast | The unit waits for the user or for the next bar |
 
-- SAVE is lit only while the project has unsaved changes.
+- SAVE is lit only while the project has unsaved changes. The screens of an instrument are an exception, because SAVE saves the preset there (the project's reading of OD-211).
 - OCT- and OCT+ are dark where there is no further page, octave, or set of chops, and in the step editor of a drum clip (OD-202).
 - The lights of the piano keys are an exception. They show what is there, such as clips, steps, and notes (OD-130, OD-132). Only in the list of projects are the keys of empty places lit too (OD-171).
 
@@ -309,7 +320,16 @@ The interface shows the state of the battery, and the settings that GLO opens ar
 
 ### 3.23. Breakwater
 
-A strip of tetrapods with waves lies at the lower edge of the overview. A large breakwater is part of an animation at the start of the unit (OD-54). Section 5.15 proposes the details.
+A strip of tetrapods with waves lies at the lower edge of the overview. A large breakwater is part of an animation at the start of the unit (OD-54). The animation has this flow (OD-212):
+
+1. The breakwater shows as a darkened outline, as in the calm sketch.
+2. A storm comes, with rain.
+3. Thunder clouds follow, and flashes of lightning briefly light up the breakwater with Tetra.
+4. A large wave crashes onto the breakwater from left to right.
+5. The storm clears, the sky brightens, and the breakwater with Tetra fades to full light.
+6. The title "tetra pod" fades in over the scene, with its words on two lines. It is styled like the concrete of the tetrapods.
+
+Section 5.15 proposes the details.
 
 ## 4. Wishes and Ideas of the Owner
 
@@ -374,7 +394,7 @@ The levels are proposals. A way that cites an owner decision (OD) is decided.
 | 2 | The other screens for performing, such as the mixer | Their screen keys (OD-77) |
 | 3 | A track | The overview, with EDIT alone, which opens the selected track, or switch-on with the empty project (Section 5.2) |
 | 3 | The step editor of a clip | The overview, with the key of the clip held and EDIT |
-| 3 | The view of the 16 modulators | The overview or a track, with a tap on LFO (OD-106 and Section 5.10.2). While LFO is held on the overview, the view is only a preview (OD-104). |
+| 3 | The view of the four modulators of a track (OD-206) | The overview or a track, with a tap on LFO (OD-106 and Section 5.10.2). While LFO is held on the overview, the view is only a preview (OD-104). |
 | 3 | The settings of a clip | The overview, with the key of the clip held and GLO (OD-157) |
 | 3 | The scenes | The overview, with SEQ (OD-157) |
 | 3 | The choice of the instrument of a track | The overview, with a turn of ALGORITHM (OD-157) |
@@ -390,11 +410,11 @@ The levels are proposals. A way that cites an owner decision (OD) is decided.
 | 4 | The effects of a track | The track, with FX (OD-157) |
 | 4 | The note effects of a track | The track, with ARP (OD-157) |
 | 4 | The seed | The settings of the project (OD-157) |
-| 4 | The presets of an instrument | The track, with a turn of PRESETS (proposal) |
+| 4 | The presets of an instrument | The overview, with SEL for the selected track. A turn of PRESETS on the overview or on the screens of an instrument shows them only for a short time (OD-211). |
 | 4 | The pages of a note | A step editor, with the note held and EDIT (OD-190) |
 | 4 | The curve of an automated value | The page that shows the value, with SEQ held and a turn of its knob (OD-191) |
-| 4 | The page of one modulator | The view of the 16 modulators, with SEL or EDIT (OD-106), or the overview, with LFO held and a white key (OD-105) |
-| 5 | Saving a preset | The presets of the instrument, with SAVE (proposal, question 54 in Section 6) |
+| 4 | The page of one modulator | The view of the four modulators, with SEL or EDIT (OD-106) |
+| 5 | Saving a preset | The screens of an instrument, with SAVE (OD-211) |
 | 5 | The page of one insert | The effects of the track, where SELECT chooses a card and EDIT opens it (OD-109 and Section 5.10) |
 | 5 | The connections of one modulator | Its page, with EDIT (OD-111) |
 
@@ -420,7 +440,7 @@ This table gives the functions that change with the screen. A cell or a part of 
 
 | Screen | White keys | Black keys | SELECT | Knobs 1 to 4 | PRESETS and ALGORITHM |
 | --- | --- | --- | --- | --- | --- |
-| Overview | Launch the 16 clips or stop a playing one (OD-131), take a launch back (OD-180, OD-181), and select an empty slot (OD-182), four keys for each track. The lights show the state of each clip (OD-130, OD-132, OD-180). | Section 5.6 | Selects the track (OD-73) | Set the mixer levels of tracks 1 to 4 | ALGORITHM chooses the instrument of the selected track (OD-157). PRESETS has its general function. |
+| Overview | Launch the 16 clips or stop a playing one (OD-131), take a launch back (OD-180, OD-181), and select an empty slot (OD-182), four keys for each track. The lights show the state of each clip (OD-130, OD-132, OD-180). | Section 5.6 | Selects the track (OD-73) | Set the mixer levels of tracks 1 to 4 | ALGORITHM chooses the instrument of the selected track (OD-157). PRESETS loads another preset for the selected track (OD-211). |
 | Mixer | Four keys for each track (Section 5.7) | Section 5.6 | Chooses the row | Change the value of the row for tracks 1 to 4 | General function |
 | First screen of a synthesizer track | Play the instrument | Play notes (Section 5.6) | Chooses the card, and EDIT opens it (OD-109) | Change the main values of the four cards (Section 5.11.1) | ALGORITHM opens the picker (OD-140). PRESETS has its general function. |
 | Pages of a synthesizer | Play the instrument | Play notes (Section 5.6) | - | Change the values of the page (Section 5.11.1) | General function of PRESETS. ALGORITHM: - |
@@ -438,7 +458,7 @@ This table gives the functions that change with the screen. A cell or a part of 
 | Curve of an automated value | The steps. While one is held, the knob of the value sets it there (OD-191). | - | - | The knob of the value sets it at the held step (OD-191) | - |
 | Effects of a track | Play the instrument | Section 5.6 | Chooses the card, and EDIT opens it (OD-109) | - | General function |
 | Page of an insert | Play the instrument | Section 5.6 | - | Change the values of the insert (Section 5.10.1) | General function |
-| View of the 16 modulators | Open the modulator of the key. This is decided while LFO is held (OD-105), and proposed while the view stays. | - | Moves through the 16 modulators (OD-106) | - | General function |
+| View of the four modulators of a track | Question 21 in Section 6 | - | Moves through the four modulators (OD-106, OD-206) | - | General function |
 | Page of a modulator | Play the instrument, or select one of the 16 steps on the page of the steps | Section 5.6 | - | Change the values of the modulator (Section 5.10.2) | General function |
 | Connections of a modulator | Play the instrument | Section 5.6 | Chooses the connection | 1 changes the amount | - |
 | Pages of a note | - | - | - | Change the values of the page (Section 5.8) | - |
@@ -449,7 +469,7 @@ This table gives the functions that change with the screen. A cell or a part of 
 | Sends | - | - | - | - | ALGORITHM changes the effect (Section 5.7). PRESETS: - |
 | Scenes, settings of a clip, and settings of the project and the device | - | - | - | - | - |
 
-The general function of PRESETS is to change the content: a preset, a break, or a sample. For a preset, it opens the presets of the instrument of the track (Section 5.12). In the step editors, PRESETS turns the pages instead (OD-201, OD-202). The general function of ALGORITHM is to change the kind: the instrument of a track, the engine of a synthesizer, or the type of an effect. While LFO is held on a screen with parameters, ALGORITHM chooses the modulator instead (OD-108).
+The general function of PRESETS is to change the content: a preset, a break, or a sample. For a preset, it shows the presets of the instrument for a short time and loads another one with each click. This is decided on the overview and on the screens of an instrument (OD-211), and proposed on the other screens with this function. In the step editors, PRESETS turns the pages instead (OD-201, OD-202). The general function of ALGORITHM is to change the kind: the instrument of a track, the engine of a synthesizer, or the type of an effect. While LFO is held on a screen with parameters, ALGORITHM chooses the modulator instead (OD-108).
 
 The name of a button says what it opens, on every screen (OD-157). What this is in detail depends on the screen for SEQ, ENV, FX, LFO, SEL, OCT-, and OCT+. Tapping a button opens its page or does its action, as the next table shows. Holding some of the buttons gives a second function.
 
@@ -459,12 +479,12 @@ The name of a button says what it opens, on every screen (OD-157). What this is 
 | EDIT | When released, opens whatever is selected (OD-109) or held (OD-66). In the list of projects, it opens the project actions and not the project (the project's reading of OD-173). Held with OCT- or OCT+, it undoes or redoes one step (OD-116). |
 | SEQ | Opens the steps of the clip. On the overview, it opens the scenes. Held while a knob turns, it opens the curve of the knob's value on every page of the sound (OD-157, OD-191). Held with OCT- or OCT+, it changes the octave in the step editor of a melody (OD-186), as these buttons do there without SEQ (OD-201), and the set of 8 chops in that of a sampler clip (OD-185, OD-202). |
 | ENV | Opens how a sound changes over time (OD-157): the envelope of the synthesizer, the decay of a drum hit, or the shot mode, the fade-out, the attack, and the release of a chop (OD-164) |
-| LFO | Leads to the modulators (OD-157). Tapping it opens the view of the 16 modulators, from the overview (OD-106) or from inside a track (Section 5.10.2). Holding it shows this view on the overview (OD-104), and assigns a modulator on a screen with parameters (OD-108). |
+| LFO | Leads to the modulators (OD-157). Tapping it opens the view of the four modulators of a track (OD-206), from the overview (OD-106) or from inside a track (Section 5.10.2). Holding it shows this view on the overview (OD-104), and assigns a modulator on a screen with parameters (OD-108). |
 | FX | Opens the effects of the track (Section 5.10.1). In the mixer, it opens the two sends (OD-157). |
 | ARP | Opens the note effects of the track (OD-157) |
 | GLO | A tap opens everything about the project: the tempo, the key, and the seed, then the settings of the device (OD-157). Holding it shows the battery page until it is released (suggested in OD-194, details in Section 5.14). |
-| SAVE | Saves the project (OD-157). The owner objected to a second function that only a hold reaches (OD-193), and question 54 in Section 6 asks how a preset is saved instead. |
-| SEL | Confirms, also in the picker (OD-140). In the list of projects, it opens the selected one (OD-171). In the view of the 16 modulators, it opens the selected one (OD-106). |
+| SAVE | Saves the project (OD-157). On the screens of an instrument, it saves the preset instead (the project's reading of OD-211). It has no second function that only a hold reaches, because the owner objected to that (OD-193). |
+| SEL | Confirms, also in the picker (OD-140). On the overview, it opens the list of presets for the selected track (OD-211). In the list of projects, it opens the selected one (OD-171). In the view of the modulators, it opens the selected one (OD-106). |
 | OCT-, OCT+ | Turn the pages on every screen that has pages (OD-112), except in the step editors. In that of a melody, they change the octave (OD-201). In that of a sampler clip, they change the set of 8 chops, and in that of a drum clip they do nothing (OD-202). In the grid of the sampler, OCT+ opens the sound page (OD-163). On the other screens, they change the octave. While EDIT is held, they undo and redo (OD-116). |
 | PLAY/STOP, REC | Section 6.4 of `docs/design/sequencer.md` proposes what REC does, and what PLAY/STOP does during a count-in. There is no other proposal yet. |
 
@@ -474,7 +494,7 @@ If a button was held and used for something else, its release does nothing. This
 
 These proposals complete the functions of OD-157:
 
-- A press of SAVE saves the project, and holding it does nothing more (question 54 in Section 6).
+- A press of SAVE saves the project or, on the screens of an instrument, the preset (OD-211). Holding it does nothing more.
 - GLO pressed while the key of a clip is held opens the settings of the clip, however long the press lasts. Otherwise a tap opens the settings of the project when GLO is released, and holding GLO shows the battery (Section 5.14).
 - A press counts as held after 350 ms, for GLO as for HOME. The simulation uses this time for the screen keys, for HOME, and for GLO.
 - If the held thing has no function for a button, the button acts as if nothing were held. This matters on screens where the keys play notes.
@@ -494,7 +514,7 @@ These proposals complete the lights of Section 3.20:
 - The function that can be "on" is so far only that of ARP, whose light pulses while a note effect of the track is on.
 - PLAY/STOP is solid while the song is stopped and flashes with the beat while it plays. Section 6.4 of `docs/design/sequencer.md` gives the light of REC.
 - OCT- and OCT+ are solid where they change the octave or the set of chops, and dark at the end of the range. While EDIT is held, they are solid if there is a step to undo or to redo.
-- SEL is solid where it confirms a choice.
+- SEL is solid where it confirms a choice, and on the overview, where it opens the presets (OD-211).
 - In the question about unsaved changes, SAVE and HOME are solid (OD-172), and so is SEL.
 - A fast flash is twice as fast as the beat, for the buttons as for the keys of the clips.
 
@@ -578,7 +598,7 @@ The unit has 11 black keys. This table lists what they do on every screen. A cel
 | Step editor of a sampler clip | 8 keys choose a chop of the set in view (the project's reading of OD-185), 2 choose the set (OD-185), and 1 does nothing. Keys 1 to 8 from the left stand for the chops, 9 for the first set, and 10 for the second. |
 | Step editor of a melody | Play and enter notes (OD-76) |
 | Editor of a chop, pages of a note, and curve of an automated value | Nothing proposed yet |
-| Picker, choice of the instrument, and view of the 16 modulators | Nothing proposed yet |
+| Picker, choice of the instrument, and view of the four modulators | Nothing proposed yet |
 | List of projects, project actions, presets, saving a preset, dressing Tetra, and the seed | Nothing proposed yet |
 | Sends, scenes, settings of a clip, and settings of the project and the device | Nothing proposed yet |
 
@@ -685,13 +705,13 @@ The licence notices ship with the firmware: that of Tokyo Night (Apache-2.0), th
 
 ### 5.10. Effects and Modulators
 
-On 2026-12-24, the owner saw a first sketch of these screens and said: "I'm liking the sketches, and the sounds are good. I will review modulator assignment later". The direction of the screens is therefore welcome. Later that day, the owner decided how to reach and assign the modulators (Section 3.12), how to move between levels (Section 3.1), and how to turn pages (Section 3.13). On 2026-12-26, the owner decided that FX opens the effects (OD-157). The other controls on these screens are proposals, and the tables in Section 5.4 list them all.
+On 2026-12-24, the owner saw a first sketch of these screens and said: "I'm liking the sketches, and the sounds are good. I will review modulator assignment later". The direction of the screens is therefore welcome. Later that day, the owner decided how to reach and assign the modulators (Section 3.12), how to move between levels (Section 3.1), and how to turn pages (Section 3.13). On 2026-12-26, the owner decided that FX opens the effects (OD-157). On 2026-12-29, they said that "the sketches look like a decent start" (OD-214) and named what is off (OD-205 to OD-210). The other controls on these screens are proposals, and the tables in Section 5.4 list them all.
 
 On the screen of the effects, SELECT chooses a card, and EDIT opens it (OD-109).
 
 The owner has been told of two more changes to the sketch, which are proposals:
 
-- The white keys play the instrument for every kind of track, and SELECT replaces them for choosing a card. The view of the 16 modulators and the page of the steps are exceptions (Section 5.10.2).
+- The white keys play the instrument for every kind of track, and SELECT replaces them for choosing a card. The page of the steps is an exception (Section 5.10.2), and the view of the four modulators can become one (question 21 in Section 6).
 - The filter page shows when a modulator moves a value.
 
 #### 5.10.1. Effects of a Track
@@ -705,19 +725,24 @@ The page of an insert shows a curve and up to four values. Knob 4 always switche
 | Filter | The frequencies that pass, with a dot at the cutoff | Type | Cutoff | Resonance |
 | Distortion | How the input is bent, and a wave before and after | Drive | Level | Free |
 
-If a modulator moves a value of the filter, the page shows it. ALGORITHM changes the kind of the effect. PRESETS opens the presets of the instrument, each of which includes all inserts of the track (OD-150), and a single insert has no presets. The effects of the sends open from the mixer (Section 5.7). What EDIT opens on the card of the sends here is question 23 in Section 6.
+These pages will change:
+
+- Distortion: It gets more options, and which ones is open (OD-207).
+- Filter: It gets a choice of its slope if the computing power allows it (OD-208, and Section 8.1 of `docs/design/engine.md`). The page has no free knob for it.
+- EQ: The owner misses an equalizer (OD-209). The engine has one with a low shelf, two peaks, and a high shelf, and only its page is missing. Its four bands have 10 values beside the switch, so they do not fit on one page (question 65 in Section 6).
+
+If a modulator moves a value of the filter, the page shows it. ALGORITHM changes the kind of the effect. PRESETS loads another preset of the instrument, each of which includes all inserts of the track (OD-150), and a single insert has no presets. The effects of the sends open from the mixer (Section 5.7). What EDIT opens on the card of the sends here is question 23 in Section 6.
 
 #### 5.10.2. Modulators
 
-The view of the 16 modulators (Section 3.12) replaces the screen of the sketch with four cards for one track. The project proposes these details, which the owner has been told of and has not confirmed (question 21 in Section 6):
+The view shows the four modulators of one track (OD-206), as the sketch with four cards does. The project proposes these details (question 21 in Section 6):
 
-- Tapping LFO inside a track opens the same view, with a modulator of that track selected. That LFO leads to the modulators is decided (OD-157).
-- In the view that stays open, a white key opens its modulator and launches no clip.
-- While the view covers the clips, the light of a white key shows whether its modulator exists, because the keys show what is there (OD-158).
+- On the overview, LFO opens the view for the selected track.
+- Tapping LFO inside a track opens the view for that track. That LFO leads to the modulators is decided (OD-157).
 - HOME leaves the view.
-- On the page of a modulator, a tap on HOME goes up to the view, also if LFO and a white key opened the page.
+- On the page of a modulator, a tap on HOME goes up to the view.
 
-Each square can show what the cards of the sketch showed: the shape, a dot at the present position, and the number of connections. ALGORITHM changes the kind of the selected modulator.
+Each card shows the shape, a dot at the present position, and the number of connections. ALGORITHM changes the kind of the selected modulator.
 
 The switch between unipolar and bipolar (OD-107) has no control yet. Section 5 of `docs/design/modulation.md` still fixes this property for each kind of modulator, so `vave-mod` and the stored format have to change.
 
@@ -727,8 +752,10 @@ Two pages are drawn. Those of the envelope and of random are not.
 
 | Modulator | Knob 1 | Knob 2 | Knob 3 | Knob 4 |
 | --- | --- | --- | --- | --- |
-| LFO | Shape | Length of a cycle | Skew | Fade-in |
+| LFO | Shape | Length of a cycle | Skew | Free, because the fade-in of the sketch goes (OD-205) |
 | Steps | Value of the selected step | Number of steps | Length of a step | Slew |
+
+The page of random needs the choice between the jumpy and the smooth kind, and the limits for magnitude and rate (OD-210). Section 5 of `docs/design/modulation.md` describes both kinds.
 
 The second page of the LFO has its rate, its phase, its restart, and the choice between one per track and one per voice. Which knob changes which value is open.
 
@@ -740,7 +767,7 @@ Section 3.12 describes the decided way: hold LFO, choose the modulator with ALGO
 
 - Turning the knob sets the amount. Turning the amount back to 0 removes the connection.
 - Turning the knob of a parameter that cannot be modulated does nothing. Such parameters are choices, on and off, and the macros (Section 3 of `docs/design/modulation.md`).
-- Inside a track, LFO opens the view of the 16 modulators only when it is released, because holding it assigns. If the user has assigned or chosen something in the meantime, the release opens nothing.
+- Inside a track, LFO opens the view of the four modulators only when it is released, because holding it assigns. If the user has assigned or chosen something in the meantime, the release opens nothing.
 
 On the overview and the mixer, knobs 1 to 4 belong to different tracks, so the project proposes that nothing can be assigned there. OD-108 names no such exception.
 
@@ -846,7 +873,7 @@ As long as the value is not taken over, no page shows it.
 
 ### 5.12. Tetra, Projects, and Presets
 
-The content and the controls of the list of projects are decided (Section 3.5), and so is the way to the seed with GLO (OD-157). The rest is a proposal. The way to saving a preset is open again (OD-193 and question 54 in Section 6). The screens with a Tetra use the signs and sizes of Section 7 of `docs/design/tetra.md`, by which a preset is a head inside a round knob.
+The content and the controls of the list of projects are decided (Section 3.5), and so are the way to the seed with GLO (OD-157) and the ways to the presets (OD-211, Section 3.18). The rest is a proposal. The screens with a Tetra use the signs and sizes of Section 7 of `docs/design/tetra.md`, by which a preset is a head inside a round knob.
 
 | Screen | Content |
 | --- | --- |
@@ -861,6 +888,13 @@ The content and the controls of the list of projects are decided (Section 3.5), 
 Only presets can be dressed, so the screen for dressing opens only from the screen for saving a preset.
 
 The list of presets shows only heads, without the extra. A random look always differs from the others there (Section 5.2 of `docs/design/tetra.md`), but a user who dresses Tetra can still make two presets that look alike.
+
+The project reads OD-211 as follows: if a preset slot is free, SAVE jumps to the first free one. If none is free, the user chooses the one to overwrite, and a dialog asks for a confirmation.
+
+That undo takes back a loaded preset is decided (OD-211), and it has to be built. The history takes single values of the instruments today, and no modules, connections, or other values of a patch (Section 6.3 of `docs/design/sequencer.md`). A new module can even empty the history (Section 5.11.2). These details are proposals:
+
+- Turning PRESETS through several presets counts as one step. Undo then brings back the sound from before the first turn.
+- The sound from before gets a place of its own outside the history. A `Patch` takes 944 bytes (Section 6 of `docs/design/modulation.md`), and a sampler also needs its chops. The patch would fit into the 4 KiB of the history, but at 12 bytes of old values for each entry it would take 79 of the 256 entries (calculated) and push out older steps.
 
 ### 5.13. Pages of the Sampler
 
@@ -926,7 +960,7 @@ The project takes over only the numbers of other projects, as facts, and copies 
 
 ### 5.15. Breakwater
 
-The strip and the large breakwater at the start are decided (OD-54). The rest of this section is a proposal, except where it cites a decision.
+The strip and the large breakwater at the start are decided (OD-54), and so is the flow of the animation (OD-212, Section 3.23). The rest of this section is a proposal, except where it cites a decision.
 
 The strip on the overview:
 
@@ -939,14 +973,14 @@ The strip on the overview:
 
 The animation at the start:
 
-- It lasts at most 3 s. A press of any key or button ends it and also does what it does on the screen that follows.
+- It lasts at most 3 s. This was proposed before the flow of OD-212, and whether its six parts fit into 3 s is open (question 61 in Section 6). A press of any key or button ends it and also does what it does on the screen that follows.
 - The sound and the keys work from the beginning.
-- A calm and a lively variant exist as sketches (question 61 in Section 6).
+- The earlier sketches show a calm and a lively variant. The flow of OD-212 replaces both and needs new sketches.
 - Tetra sits on the breakwater with its basic look (OD-196) and has the same size as the other tetrapods (OD-54). In the sketches, each of them is 64 pixels wide. The drawing of Tetra is 64 x 69 pixels, so the whole figure fits, which needs at least 48 pixels (Section 7 of `docs/design/tetra.md`).
 
 If the time for drawing is short, the water stops first, because the sound and the rest of the screen matter more. Section 3.4 of `docs/design/interface-code.md` says how the strip keeps this order.
 
-These figures are calculated from the sketches, for 25 pictures per second and a screen bus of 12 MHz:
+These figures are calculated from the earlier sketches, for 25 pictures per second and a screen bus of 12 MHz. They do not hold for the flow of OD-212:
 
 | Animation | Changed pixels for each picture, on average | Longest transfer of a picture |
 | --- | --- | --- |
@@ -956,13 +990,15 @@ These figures are calculated from the sketches, for 25 pictures per second and a
 
 A picture may take 40 ms at this rate, so the longest transfer of the lively start leaves about 5 ms. The figures leave out the time for drawing.
 
+A flash of lightning, the brightening sky, and the fade to full light can change most of the picture at once. A full frame takes about 77 ms to send (Section 1), so at most about 13 such pictures fit into a second (calculated). The new sketches have to respect this limit.
+
 The display of a test build reached only 0 to 2 pictures per second there during playback (measured by this project on 2026-12-27, Section 2.4 of `docs/research/hardware.md`). As long as this is so, the water has few steps there and moves in jumps.
 
 The slowest step of drawing the overview with the strip stays below the proposed limit of 20% of a block on CPU0, also with the loudest hits. Section 3.2 of `docs/design/interface-code.md` gives the estimates.
 
-The animation at the start does not depend on playback. It waits for the choice of a variant (question 61 in Section 6) and for space in flash.
+The animation at the start does not depend on playback. It waits for new sketches with the flow of OD-212 and for space in flash.
 
-The pictures of the start take 16,185 bytes of flash (calculated from the sketches), and those of the strip 1,222, because the rows that the water always covers are left out. Together, this is 17.0 KiB. They count towards the 528 KiB for code and tables, because the rows of the flash plan already fill the whole area (Section 7.2 of `docs/design/architecture.md`). Whether they fit there is open until the size of the image is known (question 15 in Section 10 of the same document). If they do not, the strip alone needs only 1.2 KiB for its pictures. With its pictures, its code, and its measurement, the image `vave-drawing-cost` grew by 4,940 bytes.
+The pictures of the start take 16,185 bytes of flash (calculated from the earlier sketches, without the storm, the large wave, and the title), and those of the strip 1,222, because the rows that the water always covers are left out. Together, this is 17.0 KiB. They count towards the 528 KiB for code and tables, because the rows of the flash plan already fill the whole area (Section 7.2 of `docs/design/architecture.md`). Whether they fit there is open until the size of the image is known (question 15 in Section 10 of the same document). If they do not, the strip alone needs only 1.2 KiB for its pictures. With its pictures, its code, and its measurement, the image `vave-drawing-cost` grew by 4,940 bytes.
 
 ## 6. Open Questions
 
@@ -991,7 +1027,7 @@ The owner answers these questions, unless one names another way.
 18. Answered by OD-114 (Section 3.2).
 19. Answered by OD-112 (Section 3.13).
 20. Answered by OD-109 and OD-111. EDIT opens a card of the effects and the connections of a modulator.
-21. Does the owner agree with the proposed details of the view of the 16 modulators (Section 5.10.2)? If the view was opened inside a track, does a tap on HOME lead back to that track or to the overview?
+21. Does LFO on the overview open the four modulators of the selected track (OD-206), and does the owner agree with the other details of this view (Section 5.10.2)? Which white keys, if any, open a modulator, now that OD-105 with its 16 keys no longer fits? If the view was opened inside a track, does a tap on HOME lead back to that track or to the overview?
 22. Answered by OD-190 (Section 5.8). Question 57 asks about two values without a place.
 23. What does EDIT open on the card of the sends among the effects of a track (Section 5.10.1)? The effects of the sends themselves open with FX in the mixer (OD-157). All tracks share them, so a change on the screen of one track would change the others too.
 24. How does the user select a clip on the overview, so that EDIT alone opens it (OD-109)? SELECT selects a track there (OD-73), so for now only holding the key of a clip and pressing EDIT opens a clip that has notes. An empty slot is selected by its key (OD-182), and SEQ opens it until the screen of the scenes exists. How does the user leave that selection, so that EDIT opens the track again?
@@ -1011,7 +1047,7 @@ The owner answers these questions, unless one names another way.
 38. Which controls choose an entry or an icon on the screens of Section 5.12, apart from the list of projects (OD-171)? That list and Section 4.1 use SELECT and SEL. In the settings that GLO opens, how does the user get from the values to the seed?
 39. How long does the screen with the break of a chop stay (Section 5.12)? By OD-69, the editor of a chop itself shows only the start, the end, and the waveform.
 40. Answered by OD-163, OD-164, and OD-169 (Section 5.13).
-41. Where does a tap on HOME lead from a screen that a button opens from several places, such as the settings of the project or the screen for saving a preset? It could lead back to the screen before, or to one fixed screen. Question 21 asks the same for the view of the 16 modulators.
+41. Where does a tap on HOME lead from a screen that a button opens from several places, such as the settings of the project or the screen for saving a preset? It could lead back to the screen before, or to one fixed screen. Question 21 asks the same for the view of the four modulators.
 42. What does the user hear while they set an automation value, and does the clip get a list of all its lanes? OD-191 answers the rest.
 43. What happens to the clips, connections, and lanes of a track when the user chooses another instrument for it on the overview (OD-157)?
 44. Do the lights still flicker when they are dimmed in every sweep, and how fast is the fast flash (Section 3.20)? A trial on the unit answers this. The slow pulse is settled (OD-166).
@@ -1024,15 +1060,17 @@ The owner answers these questions, unless one names another way.
 51. Answered by OD-179 (Section 3.21). Question 21 in Section 16 of `docs/design/engine.md` asks about its details.
 52. Did the owner mean the way to the project actions with "edit/home" (OD-173)? Are copying and deleting the right actions (Section 5.12), and what does EDIT do on an empty place?
 53. Answered by OD-171 (Section 3.5).
-54. How does the user save a preset, if not by holding SAVE (OD-193)? The owner wants to look at the list of presets first. The proposal is that SAVE saves the project on every screen but one. In the list of presets, it saves the sound into the chosen place. Its light would then be solid there without unsaved changes, which OD-158 excludes, so the owner would have to allow this exception.
+54. Answered by OD-211 (Section 3.18). Question 64 asks about the readings of that decision.
 55. Do the black keys in the step editors of drums and chops also play the hit or the chop that they choose? Does their order from the left suit the owner (Section 5.6)?
 56. When one press cuts a longer note (OD-187), does a roll keep its speed and lose the later repeats, as Section 5.8 proposes, or keep its number of repeats and play faster, as after a split?
 57. Does the owner agree that the condition of a note is on knob 3 of its second page, and that no control changes its fine offset (Section 5.8)?
 58. What happens to the lanes of a clip that is copied to another track (OD-183)? The other track can have other inserts or another synthesizer engine, so a lane may have no parameter to move there. `vave-seq` has no edit that copies a clip.
 59. Does the owner agree with the details of the held GLO, the other places, and the form of the battery indicator in Section 5.14 (OD-194)? Does the overview always show it, or only when the battery is low, as it does now? Do the step editors and the other screens need it, too? Is a bolt useful that shows a connected computer and not the charging? Do the question to save and the limit under which no save starts suit the owner?
 60. Do the black keys play notes on the first screen, the pages, the effects, and the modulators of a synthesizer track, as Section 5.6 proposes? They then give up the screen keys, the scenes, and the fill there. OD-76 decides this only for the step editor of a melody.
-61. Does the animation at the start use the calm or the lively variant (OD-54), and do the details of Section 5.15 suit the owner?
+61. How long may the animation at the start last, now that OD-212 decides its flow, and do the other details of Section 5.15 suit the owner? OD-212 answers whether the start is calm or lively.
 62. Does an open hi-hat also end a closed one, or does only a closed one end an open one (Section 5.11.4)?
+64. Are the readings of OD-211 right (Sections 3.18 and 5.12)? They are that SAVE saves the preset on the first screen of a track and on the pages of its instrument, and that it asks for a preset slot to overwrite only if none is free. Is SAVE lit there without unsaved changes of the project? Does one undo take back all presets that PRESETS has passed?
+65. How do the four bands of the EQ share its pages (Section 5.10.1)?
 
 ## 7. Security Considerations
 

@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-27 |
+| Date | 2026-12-29 |
 | Applies to | The mascot Tetra, its looks, which stand in place of names for presets, and the presets of the instruments |
 
 ## Abstract
@@ -12,7 +12,7 @@ Tetra is the mascot of the firmware. The user dresses it by turning through eigh
 
 ## 1. Introduction
 
-The owner decided on the mascot, on looks in place of names, and on presets on 2026-12-26 (OD-145 to OD-152 in Section 3 of `docs/design/architecture.md`). On 2026-12-27, they decided that a project has no look (OD-170), what the basic Tetra looks like (OD-196), and that the breaks keep their looks (OD-197). Section 3 repeats what these decisions fix. Everything else here is a proposal, unless it cites a decision.
+The owner decided on the mascot, on looks in place of names, and on presets on 2026-12-26 (OD-145 to OD-152 in Section 3 of `docs/design/architecture.md`). On 2026-12-27, they decided that a project has no look (OD-170), what the basic Tetra looks like (OD-196), and that the breaks keep their looks (OD-197). On 2026-12-29, they decided how the user reaches the presets (OD-211). Section 3 repeats what these decisions fix. Everything else here is a proposal, unless it cites a decision.
 
 A look is chosen with knobs and takes 32 bits, so the unit needs no screen for typing and no room for typed text.
 
@@ -42,6 +42,7 @@ Section 2 of `docs/design/architecture.md` defines track, insert, send, and modu
 - The seed of a project has a Tetra of its own (OD-148).
 - Samples have looks too (OD-149). Those of the seven breaks stay as they are (OD-197).
 - Presets are saved separately from projects and shared between them. There are 4 preset slots each for drum kits, samplers, and synthesizers, and a preset includes the modulators and the effects of the track (OD-150).
+- SEL on the overview, SAVE on the screens of an instrument, and a turn of PRESETS on both lead to the presets. Undo takes back a loaded preset (OD-211).
 - The wardrobe has ties and no shirts, jackets, or trousers. Tetra holds the drumsticks in its two outer legs, and a djembe stands for the Apache break (OD-151).
 - The firmware has factory presets, and each shows a grey, dressed Tetra. The owner may change this after the first release (OD-152).
 
@@ -174,7 +175,7 @@ The four main colours stand only for the tracks (OD-72), so the colour of an ins
 
 ## 8. Presets
 
-OD-150 fixes the number of the preset slots and that a preset includes the modulators and the effects of its track. The rest of this section is a proposal.
+OD-150 fixes the number of the preset slots and that a preset includes the modulators and the effects of its track. OD-211 fixes how the user reaches, loads, and saves a preset. The rest of this section is a proposal.
 
 ### 8.1. Content
 
@@ -230,6 +231,8 @@ The flash allow-list covers only the projects (Section 9.2 of `docs/design/devic
 
 - Loading a preset copies its sound into the project. Changing or deleting the preset later changes no project.
 - Saving a preset writes flash, so it works only while playback is stopped, as for projects (OD-18).
+- On the screens of an instrument, SAVE saves its preset. It jumps to the first free preset slot, or the user chooses a preset slot to overwrite and confirms this (OD-211).
+- A turn of PRESETS on the overview or on the screens of an instrument loads another preset without a confirmation, and undo brings back the sound from before (OD-211). Section 5.12 of `docs/design/interface.md` describes both.
 - A preset that names a missing recording loads, and the chop is silent, as in a project (Section 3.2 of `docs/design/project-format.md`).
 
 ## 9. Drawings
@@ -250,7 +253,7 @@ Questions 1 to 4, 10, and 11 are for the owner.
 4. Should the comparison for a random look also ignore the face (Section 5.2)? Faces are hard to tell apart below 96 pixels, so two presets that differ only in the face look alike in a list.
 5. What happens to the lanes in the clips of a track when it gets a preset? A new module removes the lanes of the old one (Section 4 of `docs/design/sequencer.md`), so loading a preset would delete automation.
 6. Can a preset load while the song plays?
-7. How does the undo take back a loaded preset? The present undo covers no change of a module (Section 5.11.2 of `docs/design/interface.md`).
+7. How does the undo take back a loaded preset? That it does is decided (OD-211), but the present undo covers no change of a module. Section 5.12 of `docs/design/interface.md` proposes a way.
 8. Which function mixes the bits of a seed, and how does its result select the items (Section 5.3)?
 9. How long does the unit take to draw Tetra at each size? A measurement on the unit answers this.
 10. How does a user preset differ from a factory preset, now that the basic Tetra is grey too (Section 7)? The proposal is the ring: grey for a factory preset, and the colour of the instrument with a white pointer for a user preset.

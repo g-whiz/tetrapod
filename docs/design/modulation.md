@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-27 |
+| Date | 2026-12-29 |
 | Applies to | The portable crate `vave-mod`: parameters, modulators, connections, and automation curves |
 
 ## Abstract
@@ -19,6 +19,7 @@ The owner decided on a fixed number of modulator slots per track (OD-14), a valu
 - LFO, envelope, steps, and random come first. The envelope follower comes later, and it has to accept the signal of another track (OD-44).
 - Each lane has a phantom step at the end of the clip (OD-41, Section 7).
 - A project has one seed for all random values, which is frozen by default (OD-40).
+- The LFO has no fade-in (OD-205), and the random modulator offers a jumpy and a smooth kind (OD-210).
 
 Everything else here is a proposal. Section 3 of `docs/design/architecture.md` holds the decisions, and its Section 5 the proposals cited as PROP.
 
@@ -91,7 +92,7 @@ A connection runs per voice if its source and its target both do. A voice source
 
 | Source in the first version | Scope and range | Parameters or meaning |
 | --- | --- | --- |
-| LFO | Slot, bipolar | Shape (sine, triangle, saw, square), rate or note division, phase, skew, fade-in, restart |
+| LFO | Slot, bipolar | Shape (sine, triangle, saw, square), rate or note division, phase, skew, restart |
 | Envelope | Slot, unipolar | Attack, hold, decay, sustain, release, bend |
 | Steps | Slot, bipolar | Up to 16 values, length, rate or note division, slew, restart |
 | Random | Slot, bipolar | Rate or note division, slew, repeat length, restart |
@@ -112,7 +113,7 @@ An envelope follower, which follows the loudness of a signal, comes in a later v
 
 Later versions can also add these modulators of Bitwig Studio [BITWIG-MOD]: Segments, Curves, ParSeq-8, the attack-hold-decay envelope on release, 4-Stage, Note Counter, Sample and Hold, Quantize, Math, and Expressions for key pressure. An LFO with a scaling source covers Vibrato, and Audio Rate is left out, because control ticks give only 1,379 values per second.
 
-The modulators have these parameters. Projects store the place of a value in its range or list, so after the first release a range can never change (Section 3), and a list can only get new entries at its end. All of them are proposals, and question 3 in Section 11 asks the owner about them.
+The modulators have these parameters. Projects store the place of a value in its range or list, so after the first release a range can never change (Section 3), and a list can only get new entries at its end. All of them are proposals, and questions 3 and 4 in Section 11 ask the owner about them.
 
 | Parameter | Range or list | Default |
 | --- | --- | --- |
@@ -122,7 +123,6 @@ The modulators have these parameters. Projects store the place of a value in its
 | Shape of the LFO | Sine, Triangle, Saw, Square | Sine |
 | Phase of the LFO | 0 to 100% of a cycle | 0% |
 | Skew of the LFO | 1 to 99% of a cycle for the first half of the wave | 50% |
-| Fade-in of the LFO | `Square`, 0 to 10 s | 0 s |
 | Attack, hold | `Square`, 0 to 10 s | 10 ms, 0 s |
 | Decay, release | `Square`, 0 to 10 s | 0.4 s |
 | Sustain | 0 to 100% | 50% |
@@ -130,6 +130,15 @@ The modulators have these parameters. Projects store the place of a value in its
 | Length of the steps | 1 to 16 | 16 |
 | Repeat length of random | Off, 1 to 16 | Off |
 | Slew of steps and random | 0 to 100% of a step | 0% |
+
+The LFO gets no fade-in (OD-205). The code of `vave-mod` still has one, as parameter 5 of the LFO, and has to drop it.
+
+The owner wants two kinds of random modulator to choose from (OD-210). By the project's reading, they differ as follows:
+
+- Jumpy: Each random value is drawn anew.
+- Smooth: The value varies smoothly, because each random value is a change from the one before.
+
+Options limit how far and how fast the value moves. The present random modulator is of the jumpy kind, and its slew only smooths the way from one value to the next. It has a rate and no limit for the magnitude, so the choice, the smooth kind, and this limit are missing. Question 4 in Section 11 asks for the details.
 
 A modulator can modulate another one, as in Bitwig Studio [BITWIG-UMS]. Slots run in ascending order, and a slot can drive or scale a connection to a parameter of another slot only if that slot has a higher number. No loop can exist then, and one pass per tick is enough. A connection against this rule returns an error.
 
@@ -349,6 +358,7 @@ Note effects run on CPU0, which knows their base values and lanes. CPU1 therefor
 1. Is a ramp of 32 frames free of clicks for a level (listening test), and how many active lanes does a clip need (design of `vave-seq`)?
 2. Does the per-note level suit every engine as a term of the sum, or does an engine apply it as a gain factor and leave it unmarked? Section 4.5 of `docs/design/engine.md` proposes that every instrument applies it as a gain factor and leaves it unmarked.
 3. Do the ranges, lists, and defaults of the modulators in Section 5 suit the owner? After the first release, ranges are fixed, and lists can only grow at the end. (Owner)
+4. Which parameters does the LFO get beside the present ones (OD-205), and which does the random modulator get for the choice of its kind and the limits of magnitude and rate (OD-210)? For the LFO, the owner asked for a review of the options in Bitwig Studio first. (Owner)
 
 ## 12. Security Considerations
 

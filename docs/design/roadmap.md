@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-28 |
+| Date | 2026-12-29 |
 | Applies to | The order of the work, from the repository to the full feature set |
 
 ## Abstract
@@ -39,7 +39,7 @@ M3 does not depend on M2, so the two can run side by side.
 
 The owner and the agents plan the screens and controls together (OD-48), and `docs/design/interface.md` records the results. This work waits for no milestone and runs beside M3 to M5, because M6 needs its result. Settling the interface modes (OD-34) in the same work is a proposal. The breakwater on the overview and at the start is decided (OD-54), and Section 6 says what the animation at the start waits for.
 
-The owner judges the interface on the unit and not on the published page (OD-133). The project therefore proposes to build a firmware with the interface for the unit before further work on the page. It takes the drivers for the screen and the controls from M5, and waits for neither the rest of M4 nor the rest of M5.
+A version that the owner can play on the unit comes first (OD-213). The owner judges the interface there and not on the published page (OD-133), and said that "a lot of the detailed review requires actual user testing". By the project's reading, this version is a firmware with the interface and sound. It comes before further work on the page and does not have to be the whole of M6. What else it contains is not decided. It takes the drivers for the screen and the controls from M5, and waits for neither the rest of M4 nor the rest of M5.
 
 This firmware needs a new bootstrap session (Section 5.2 of `docs/design/device-access.md`). The owner has to approve the session and be present. A build with sound is an audible build, so the owner has to approve each one in the current session and be present (SAFE-20 in Section 4 of the same document).
 
@@ -120,18 +120,18 @@ Swing, live recording, and the external clock come right after the first playabl
 | Presets | 12 user presets that projects share (OD-150), factory presets (OD-152), and their screens. They need the looks and the project store of M6, a format of their own, and a wider flash allow-list (Section 8 of `docs/design/tetra.md`). |
 | Arrangement | 4 clips per track (OD-37) and 4 scenes (OD-56). Key and mode per scene need the scenes, so they arrive here and not with the note effects (OD-32). A scene has no tuning, because tuning is only a note effect of each track (OD-45). |
 | Sampler | The sampler engines and features of OD-144. Section 4.2.7 of `docs/design/engine.md` describes them and says under which condition they fit. The proposed order is the larger record of a stored chop (Section 5.4 of `docs/design/project-format.md`), then the reader with reverse, both loops, and the speed limit, then the movable start and Crunch, then Stretch (OD-141), Freeze, the keys mode, and Cycle. Section 8 of `docs/design/project-format.md` says why the record comes first. Shot mode with its fade-out (OD-153, Section 4.2.8 of `docs/design/engine.md`), an attack and a release for each chop (OD-164), and a speed, pitch, level, and pan for each chop (OD-163) also need this record. Their place in the order is open. |
-| Insert effects | Compressor, gate, multiband EQ, and ring modulation |
+| Insert effects | Compressor, gate, multiband EQ, and ring modulation. The owner misses an equalizer (OD-209), and the EQ needs only its screen. More options for the distortion (OD-207), after a review of other distortions. |
 | Sends | One free effect for each of the two sends, with delay and reverb at the start (OD-113). The free effects replace the fixed delay and the fixed reverb of the engine and the stored format. The format should change before its version 1 is fixed (proposal, Section 8 of `docs/design/project-format.md`). |
-| Filters | Acid or dirty, then comb, formant, and phaser (owner's order) |
+| Filters | Acid or dirty, then comb, formant, and phaser (owner's order). A choice of the slope for the clean filter, if the computing power allows it (OD-208, and Section 8.1 of `docs/design/engine.md`). Its place in the order is open. |
 | Synthesizer engines | FM, then wavetable (owner's order), and physical modelling as the fourth engine (OD-57). Warps, described below the table, are a wish and not decided. |
 | Glide | An adjustable glide curve (OD-47) |
 | Master chain | EQ, compressor, and limiter in full. A safety limiter comes before the first audible build, and M4 needs no audible build (proposal). |
-| Modulation | More modulator types, first the envelope follower (OD-44) |
+| Modulation | More modulator types, first the envelope follower (OD-44). A smooth kind of the random modulator, with limits for its magnitude and rate (OD-210), whose place in the order is open. |
 | Sidechain | For the compressor, the gate, and the envelope follower |
 | USB audio | 4 stereo tracks beside the master |
 | Storage | Saving during playback. Switching projects without stopping the music, for which memory is already reserved (OD-118, and Section 7.1 of `docs/design/architecture.md`). Several projects (OD-58) and the choice at power-on (OD-60) also belong here if the owner refuses the proposal of Section 5. |
 | Analysis screens | A live spectrum and an oscilloscope, each for the master or for one track. They are a wish (OD-156), described below the table. |
-| Breakwater | The animation at the start (OD-54). It does not depend on playback and waits for the choice of a variant and for space in flash (Section 5.15 of `docs/design/interface.md`). |
+| Breakwater | The animation at the start (OD-54). Its flow is decided (OD-212). It does not depend on playback, and waits for new sketches and for space in flash (Section 5.15 of `docs/design/interface.md`). |
 | Experiments | A time-stretch with the FFT unit, after the live spectrum (PROP-11 in Section 5 of `docs/design/architecture.md`) |
 
 On 2026-12-26 the owner wished to "consider how far we can push our synth engines", with "features like from Serum where one can apply warp parameters. For example, one could frequency modulate one oscillator using another with a variable parameter." Serum is a software synthesizer, and a warp changes the waveform of an oscillator while it plays. This is a wish for later and not a decision to build it.

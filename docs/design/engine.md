@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-27 |
+| Date | 2026-12-29 |
 | Applies to | The portable crate `vave-engine`, of which every step in Section 15 exists except a part of 15 and a part of 17: tracks, instruments, voices, inserts, sends, mixer, and safety limiter |
 
 ## Abstract
@@ -1267,6 +1267,12 @@ The kinds are 1 for the filter, 2 for the distortion, 3 for the EQ, 4 for the co
 
 The channel uses all 8 places that `CHANNEL_PARAMETERS` allows, so a further one needs a larger count. The distortion has no mix with the dry signal, because its antialiasing delays the sound by half a sample and the sum would lose treble.
 
+The owner named three wishes for the inserts:
+
+- More options for the distortion (OD-207). Which ones is open until the distortions of Bitwig Studio and other plug-ins have been reviewed.
+- A choice of the filter's slope, if the computing power allows it (OD-208). Section 8.1 proposes how and estimates the cost.
+- An equalizer with 3 or 4 fixed bands (OD-209). The EQ of the table has a low shelf, two peaks, and a high shelf, so only its screen is missing.
+
 ### 7.4. From a Tick to the Kernels
 
 When a module enters the patch, the engine takes the `ParameterIndex` of each of its numbers from `Patch::parameters`, which goes through the table once, and keeps them in an array. The kit and the inserts need no array. The kit takes the values of all its hits with `TrackModulation::track_values` as one slice, once in each tick. A slot does the same for its insert, from the parameter `On` onwards, so the numbers of an insert must start at 0 and have no gaps. The compiler checks this. In a tick, it calls `voice_value` for parameters per voice and `track_value` for all others, and only for modules, voices, and hits that sound. The synthesizer reads its parameters per voice with `voice_values`, which returns the values of all voices at once and looks up the parameter only once.
@@ -1324,6 +1330,18 @@ All these figures come from an earlier build. The kernels `insert-*` gave the em
 - EQ: a moving parameter of any band makes the kernel compute all four bands again, twice in each tick, and once more at its start. A filter that follows an envelope is therefore cheaper as a `Filter` than as a band of the EQ.
 - Compressor and gate: a moving parameter costs nothing in the kernel, because both compute their settings in each tick in any case.
 - Quiet input: a distortion took 3,200 more than with loud noise, because it uses another path when the driven input changes by less than 0.01 from one frame to the next. The difference of the present code, which favours loud input, has not been estimated. A gate takes 180 more, and the others the same (both estimated in an earlier build).
+
+The project proposes these slopes for the filter of the inserts (OD-208). The owner spoke about the sketches of the effects, so whether the filter of the synthesizer gets the choice too is open.
+
+| Slope | Way |
+| --- | --- |
+| 6 dB per octave | One pole |
+| 12 dB per octave | The present filter, which is of the second order |
+| 24 dB per octave | A second stage after the present one |
+
+By the table above, a filter whose parameters stand still costs 9,476 cycles more in a block than empty slots, and a moving one 10,748. A second stage that costs as much as the first one would add about this again for each slot, which is about 1% of the 929,000 cycles that one core has in a block at 320 MHz. This is a rough calculation, and nobody has built or measured such a stage. The cost of a filter with one pole has not been estimated.
+
+The filter does not need the FFT unit that the owner asked about. A filter through the FFT has to collect a block of samples first, so it would add a delay of a block or more.
 
 A change of the insert runs the old and the new one for 256 frames, and a change to the EQ for 512. The new EQ hears the input for the first 256 of them without being heard, because it starts at rest and rings at the frequencies that it raises. This makes the change longer and no block dearer. These figures are for the block in which the change begins, with the creation of the new kernel:
 
