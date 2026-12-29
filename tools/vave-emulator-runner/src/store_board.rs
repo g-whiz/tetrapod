@@ -215,6 +215,12 @@ impl StoreBoard {
         self.skips_waits = false;
     }
 
+    /// Changes the control word that the bootloader leaves.
+    pub(crate) const fn set_control(&mut self, control: u32) {
+        self.control = control;
+        self.facts.control = control;
+    }
+
     /// Returns whether the image has turned the window off.
     pub(crate) const fn is_window_off(&self) -> bool {
         self.control == 0

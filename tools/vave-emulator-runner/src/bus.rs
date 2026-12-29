@@ -168,7 +168,7 @@ pub(crate) struct BoardBus {
     pub(crate) lost_holds: u32,
     /// The control register and the clock register of the flash controller, which the emulator
     /// leaves out.
-    pub(crate) flash_setting: [u32; 2],
+    flash_setting: [u32; 2],
     pub(crate) cpu1_rules: Rules,
     cpu1_release: Release,
     /// The flash of an image that saves projects.
@@ -310,6 +310,15 @@ impl BoardBus {
         let addresses = self.audio_memory.clone().step_by(4);
         let words = addresses.map(|address| self.soc.read32(address));
         words.map(|word| word.cast_signed().unsigned_abs()).max()
+    }
+
+    /// Lets the flash controller have another control word and divider from now on, also after
+    /// a reset.
+    pub(crate) fn set_flash_controller(&mut self, setting: [u32; 2]) {
+        self.flash_setting = setting;
+        if let Some(store) = &mut self.store {
+            store.set_control(setting[0]);
+        }
     }
 
     /// Returns whether the image can use the flash chip now.

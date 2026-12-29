@@ -244,10 +244,15 @@ impl Board {
         self.cpu1 = Some(self.bus.start_cpu1(program));
     }
 
-    /// Returns whether the image has erased or programmed flash.
+    /// Returns whether the flash of the emulator has changed, which the store board stands in
+    /// for.
+    pub(crate) fn emulator_flash_has_changed(&self) -> bool {
+        self.soc().flash.revision != 0 || self.soc().flash.mem != self.flash
+    }
+
+    /// Returns whether the image has erased or programmed flash that it may not.
     pub(crate) fn flash_has_changed(&self) -> bool {
-        self.soc().flash.revision != 0
-            || self.soc().flash.mem != self.flash
+        self.emulator_flash_has_changed()
             || self
                 .bus
                 .store

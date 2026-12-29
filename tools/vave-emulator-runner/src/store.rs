@@ -261,7 +261,7 @@ impl Saver {
                 })?;
             }
         }
-        ensure(!self.board.flash_has_changed(), || {
+        ensure(!self.board.emulator_flash_has_changed(), || {
             "the emulator has written flash itself".to_owned()
         })?;
         let first = core::mem::take(&mut self.first);
