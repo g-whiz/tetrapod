@@ -107,7 +107,7 @@ fn inserts() -> [KernelCycles; 10] {
 fn exact() -> Vec<KernelCycles> {
     use VoiceKind::{
         Chop, Clap, Cowbell, Cymbal, Hat, Kick, LargeRecording, PlainChop, PlainCymbal, PlainSnare,
-        PlainSynthesizer, Recording, ReplacingChop, Snare, Synthesizer,
+        PlainSynthesizer, Recording, ReplacingChop, Snare, StretchedChop, Synthesizer,
     };
     let chops = [start(Chop), running(ReplacingChop), start(ReplacingChop)];
     let plain_chops = [start(PlainChop), running(PlainChop), start(PlainChop)];
@@ -150,6 +150,14 @@ fn exact() -> Vec<KernelCycles> {
             Stage::Sampler,
             plain_chops,
             costs::PLAIN_SAMPLER_MODULATION,
+        ),
+        one_block(
+            "sampler-stretch",
+            &[(Stage::Sampler, number(StretchedChop.cost().start()))],
+        ),
+        one_block(
+            "sampler-stretch-alone",
+            &[(Stage::Sampler, number(StretchedChop.cost().running()))],
         ),
         endings("sampler-tail", Stage::Sampler, &with_tail),
         endings("synthesizer-endings", Stage::Synthesizer, &of_voices),
@@ -248,6 +256,8 @@ fn each_part_that_costs_more_than_the_table_says_is_too_low() {
         ("synthesizer-plain", Stage::Synthesizer),
         ("sampler-plain", Stage::Sampler),
         ("sampler", Stage::Sampler),
+        ("sampler-stretch", Stage::Sampler),
+        ("sampler-stretch-alone", Stage::Sampler),
         ("synthesizer", Stage::Synthesizer),
         ("kit-recordings", Stage::Drums),
         ("kit-models", Stage::Drums),

@@ -85,7 +85,7 @@ A project whose recording is missing still loads (proposal). This crate does not
 | Seed that is not frozen (OD-40) | A field of the settings. Only the value for a frozen seed is accepted until the sequencer draws new ones (Section 9 of `docs/design/sequencer.md`). |
 | Other note effects (OD-25, OD-26, OD-33) | New parameter numbers in the note effects of the track, or a new kind for drums and breaks |
 | Adjustable glide curve (OD-47), sidechain source (OD-9, OD-44) | New parameter numbers |
-| Akai-style time-stretch (OD-141) and the other sampler engines and features (OD-144) | New parameter numbers for the values of the track, which need no new format version (Section 8). The choice of the sampler engine is a field of the chop, together with the speed (Section 5.4). |
+| The other sampler engines and features (OD-144) | New parameter numbers for the values of the track, which need no new format version (Section 8). The choice of the sampler engine is a field of the chop, together with the speed (Section 5.4). |
 | Settings of a recording (Section 6.4 of `docs/design/sequencer.md`) | Open. Fields of the settings while version 1 is not fixed, or a new section later (Section 8) |
 | Direction and loop of each chop (OD-144) | Bits that the record of a chop reserves (Section 5.4) |
 | FM, wavetable, and physical modelling (OD-13, OD-57), other inserts and filters (OD-7, OD-8) | New kinds in the catalogue |
@@ -297,7 +297,7 @@ The settings of a chop are the 8 bytes of `ChopSettings::to_bytes` (Section 4.2.
 
 | Field | Bytes |
 | --- | --- |
-| Speed in bits 0 to 2, and shot mode in bit 6. Bits 3 to 5 are for the planned loop and direction. They and bit 7 have to be 0. | 1 |
+| Speed in bits 0 to 2, of which 0 to 4 are in use, and shot mode in bit 6. Bits 3 to 5 are for the planned loop and direction. They and bit 7 have to be 0. | 1 |
 | Pitch, in the stored form of a `Norm` | 2 |
 | Level, from 0 to 240 | 1 |
 | Pan, from 0 to 240, with 120 in the centre | 1 |

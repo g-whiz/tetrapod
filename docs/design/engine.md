@@ -113,7 +113,7 @@ The number of a note selects one of 16 chops. A chop is a part of a recording wi
 
 - One chop sounds at a time, and the one that it replaces fades out as a tail. These are the 2 voices of OD-10. `vave-mod` sees one voice, because a tail reads no parameters.
 - With the speed `Fixed`, the speed of the decoder is the sample rate of the recording divided by `SAMPLE_RATE`. With `Tempo`, it is length x q / (4 x bars), where q is the number of quarter notes per frame, so the whole recording would last as many bars as it states (OD-11). A chop therefore takes the tempo from the bars of its recording and not from its own length.
-- The sum p of the pitch of the chop, the parameter `Pitch`, and the pitch of the note multiplies both speeds by 2^(p / 12), and the limits of the speed apply last.
+- The sum p of the pitch of the chop, the parameter `Pitch`, and the pitch of the note multiplies both speeds by 2^(p / 12), and the limits of the speed apply last. With a time-stretch, the place in the chop moves as with `Tempo` and without p, which then changes the pitch alone (Section 4.2.6).
 
 #### 4.2.1. Format of the Recordings
 
@@ -299,26 +299,30 @@ Nothing is stored with the recordings. The kernel `waveform` estimates at most 3
 
 The last row is the worst case for a grid of all chops, and real chops are far shorter. A picture of 56 columns takes 112 bytes, so 16 of them take 1,792 bytes. `add_block` uses about 1.1 KiB of the stack. The rejected alternative was an overview that is stored in flash, which would take space from the samples and would not serve the close views.
 
-#### 4.2.6. Planned Time-Stretch
+#### 4.2.6. Time-Stretch
 
-The speed of a chop is to get a third choice, an Akai-style time-stretch (OD-141). Its design is incomplete. Section 6 of `docs/design/roadmap.md` proposes its place in the order.
+An Akai-style time-stretch plays a break in short pieces, called cycles (OD-141). The owner heard examples of it and liked the sound (OD-143). The speed of a chop has three entries for it, which differ in the length of a cycle:
 
-The stretch plays a break in short pieces, called cycles. The owner heard examples of it and liked the sound (OD-143). An agent then told the owner that the project would use the details below, and the owner has not objected. They are proposals:
+| Entry | `ChopSpeed` | Cycle in frames | Cycle in time (calculated) |
+| --- | --- | --- | --- |
+| `Str 15` | `ShortStretch` | 672 | 15.2 ms |
+| `Str 35` | `Stretch` | 1,536 | 34.8 ms |
+| `Str 80` | `LongStretch` | 3,520 | 79.8 ms |
 
-- A cycle lasts 35 ms by default. The user sets this length from 15 to 80 ms, and modulators can move it. The sampler reads the value at the start of each cycle.
-- One cycle fades into the next with a linear crossfade of 128 frames, which has no control of its own.
+`ChopSpeed::cycle` is the only place that holds the lengths. The owner has not judged them on the FM-1 yet. An entry of the list needs no knob, no page, and no stored byte of its own. The rejected alternative was a parameter with a free length, which modulators could move.
+
+These rules are proposals:
+
+- `Stretch` keeps the place in the chop that the tempo has reached. It moves as with `Tempo`, so a chop stays in time while the tempo changes.
+- A cycle starts at that place, at a control tick, and reads the recording at its original speed times the pitch. The pitch therefore does not depend on the tempo, and a knob or a modulator moves it alone.
+- One cycle fades into the next with a linear crossfade of 128 frames, which has no control. A cycle that would start within a sample of the place that is read already goes on without a crossfade. At the tempo of the recording, a stretched chop therefore gives the same bits as one with `Fixed`.
 - Each chop starts a new cycle.
+- A cycle reads at most 2 samples for each frame, because two places sound during a crossfade. In a very short chop, the limit is lower.
+- The amount of the stretch has no limit of its own. The place moves by 1/64 to 4 samples for each frame, as in any chop.
+- Nothing from the end of the chop on is heard. A cycle starts so early that it does not reach the end before the tempo does, so the last piece repeats. Section 4.2.3 describes the fade at the end, which stays the same.
+- A replaced chop fades out with a crossfade that has begun, and starts no new cycle. At most three places therefore sound at once.
 
-The examples had cycles of 672, 1,536, and 3,520 frames, which are about 15, 35, and 80 ms at 44.1 kHz (calculated). They computed the start of each cycle from the output time, so rounding errors did not add up. Their cycles ran through the whole loop without a restart at the chops, so the owner has not heard the third proposal.
-
-During a crossfade, the stretch reads the break in two places, and a decoder passes up to 507 samples to reach its place (Section 4.2.1). Section 4.2.7 gives the estimated cost and the limits on the speed and the number of reads.
-
-The design still has to settle these points:
-
-- How a stretched chop ends, because nothing from its end on may be heard (Section 4.2.3).
-- What the smallest and the largest stretch are.
-- Whether `Pitch` stays independent of the tempo.
-- What the stretch costs on the unit.
+A `Reader` holds the decoder of a chop and, during a crossfade, that of the place it leaves. Section 4.2.7 gives what it costs.
 
 #### 4.2.7. Planned Sampler Engines
 
@@ -327,7 +331,7 @@ The owner wants four sampler engines and the features below, on the condition th
 | Sampler engine | What it does |
 | --- | --- |
 | Classic | Plays a chop as the sampler does now, with the speeds `Fixed` and `Tempo` |
-| Stretch | Plays a chop with the time-stretch of Section 4.2.6 |
+| Stretch | Plays a chop with the time-stretch of Section 4.2.6, which is built |
 | Freeze | Holds one place of the break as a grainy, sustained sound. A knob or a modulator moves the place. |
 | Cycle | Repeats a tiny piece of the break so fast that it becomes a tone that can be played |
 
@@ -339,7 +343,7 @@ These features come with them:
 - A start that modulators and automation can move. The first version does not automate the chops (Section 4.2.2).
 - A keys mode, which plays one chop across the keyboard, with one voice at first.
 
-A trial on 2026-12-25 ran code for the four engines and the six features in the emulator. That code is not merged. The rules that follow from it are proposals:
+A trial on 2026-12-25 ran code for the four engines and the six features in the emulator. That code is not merged, and the time-stretch as built is new code. The rules that follow from it are proposals:
 
 - A chop reads at most 2 samples for each output frame if it plays with Stretch or Freeze, in reverse, or in a loop. For the breaks at about 21.8 kHz, this is still about two octaves above the original pitch (calculated). A chop with Classic and neither reverse nor a loop keeps the limit of 4. Cycle has no limit of 2.
 - A sounding chop has at most two reads, and two only during a crossfade. A replaced chop fades out and starts no new cycle, jump, or turn. A new chop starts with one read, and its first cycle lasts at least 640 frames. There are therefore never more than three reads at once.
@@ -428,7 +432,7 @@ Each chop has a speed, a pitch, a level, and a pan of its own (OD-163), beside i
 
 | Number | Name | Curve and range | Default |
 | --- | --- | --- | --- |
-| 0 | `Speed` | `Fixed`, `Tempo` | `Fixed` |
+| 0 | `Speed` | `Fixed`, `Tempo`, `Str 15`, `Str 35`, `Str 80` | `Fixed` |
 | 1 | `Pitch` | `Linear`, -32 to 32 semitones | 0 |
 | 2 | `Level` | `Decibels`, -60 to 0 dB | 0 dB |
 | 3 | `Pan` | `Linear`, -1 to 1 | 0 |
@@ -441,7 +445,7 @@ Each chop has a speed, a pitch, a level, and a pan of its own (OD-163), beside i
 - The parameters `Speed`, `Attack`, and `Release` of the track do not exist any more. A lane can therefore not switch or move them.
 - The pitch has the steps of a `Norm`. The other five values with a range have 240 steps, which one byte holds.
 - The tail of a replaced chop keeps its last speed and gain and reads no settings, so the two chops may differ in all of them.
-- One list for each chop is to hold `Fixed`, `Tempo`, Stretch, Freeze, and Cycle. The choice then stays the same while a note sounds.
+- The list of the speed is to get entries for Freeze and Cycle too. A change of the speed reaches a chop that sounds already, as every setting does.
 
 The trial of Section 4.2.7 timed one sampler engine for the whole track. The cost of a tail beside a chop with another engine is therefore unknown.
 

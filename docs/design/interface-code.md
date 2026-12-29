@@ -156,6 +156,7 @@ Two pages hold the settings of the selected chop. Both show its number and its w
 | 2 | ENV, or OCT+ from page 1 | Mode, fade-out, attack, release (OD-169) |
 
 - The values that the mode does not use are dim and still turn (OD-169).
+- The speed has the entries `Fixed`, `Tempo`, `Str 15`, `Str 35`, and `Str 80`. The last three stretch the chop in cycles of about so many milliseconds, so the pitch stays when the tempo changes (Section 4.2.6 of `docs/design/engine.md`). With them, the pitch does not change the length of an attack or a release in the picture.
 - A chop that sounds follows each turn. While the song is stopped, a turn plays the chop again, as a moving edge does (proposal).
 - Each value has an undo of its own. An undo of the start or the end of a chop leaves its settings alone.
 - A new chop that the program cuts from a break has the speed `Tempo`, so that a break keeps the time of the song.

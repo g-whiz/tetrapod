@@ -175,6 +175,24 @@ fn a_setting_comes_back_as_it_was_set() {
     }
 }
 
+/// The entries of the time-stretch are named after their cycles in milliseconds.
+#[test]
+fn the_names_of_the_speeds_tell_the_length_of_a_cycle() {
+    let Curve::Choices(names) = CHOP[usize::from(ChopSettings::SPEED)].curve() else {
+        panic!("the speed is a list");
+    };
+    let count = u8::try_from(names.len()).unwrap();
+    for (index, name) in (0..count).zip(names) {
+        let choice = Norm::for_choice(index, count);
+        let settings = ChopSettings::DEFAULT.with(ChopSettings::SPEED, choice);
+        let cycle = settings.speed().cycle();
+        let milliseconds = cycle.map(|frames| f32::from(frames) * 1000.0 / SAMPLE_RATE);
+        let expected = milliseconds.map(|time| format!("Str {time:.0}"));
+        let is_stretched = name.starts_with("Str ");
+        assert_eq!(expected, is_stretched.then(|| (*name).to_owned()));
+    }
+}
+
 #[test]
 fn bytes_that_no_settings_give_are_refused() {
     let bytes = ChopSettings::DEFAULT.to_bytes();

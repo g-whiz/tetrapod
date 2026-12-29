@@ -313,6 +313,14 @@ fn instruments(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableErr
     let first = find(kernels, "sampler")?.largest(Stage::Sampler, is_first)?;
     let chop = VoiceKind::Chop.cost();
     figures.push(figure("sampler, start", chop.start(), first));
+    let stretched = VoiceKind::StretchedChop.cost();
+    for (name, table) in [
+        ("sampler-stretch", stretched.start()),
+        ("sampler-stretch-alone", stretched.running()),
+    ] {
+        let estimate = find(kernels, name)?.largest(Stage::Sampler, any)?;
+        figures.push(figure(name, table, estimate));
+    }
     Ok(figures)
 }
 

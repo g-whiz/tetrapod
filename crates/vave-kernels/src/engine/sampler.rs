@@ -154,6 +154,15 @@ pub(super) fn run_stretch_plain(memory: &mut Memory, emit: &mut dyn FnMut(Event)
     play(memory, &song, emit);
 }
 
+/// Plays one stretched chop without a replacement, whose cycles start with blocks 5, 10, and 15.
+pub(super) fn run_stretch_alone(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
+    let song = Song {
+        blocks_per_chop: BLOCKS,
+        ..STRETCH
+    };
+    play(memory, &song, emit);
+}
+
 /// The chop is so short that its cycles last 640 frames.
 const STRETCH: Song = Song {
     speed: ChopSpeed::ShortStretch,

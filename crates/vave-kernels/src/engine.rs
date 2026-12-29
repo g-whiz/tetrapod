@@ -90,6 +90,11 @@ pub(crate) const KERNELS: &[Kernel] = &[
         sampler::run_stretch_plain,
         (80, 0xf902_4ab3_f0a0_3393),
     ),
+    Kernel::from_state(
+        "sampler-stretch-alone",
+        sampler::run_stretch_alone,
+        (80, 0x7a1b_a1d1_120e_b667),
+    ),
     Kernel::from_state("inserts", inserts::run, (240, 0x8947_1262_ca1a_cfd6)),
     Kernel::from_state(
         "insert-none",
