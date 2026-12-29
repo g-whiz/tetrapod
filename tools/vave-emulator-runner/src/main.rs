@@ -33,6 +33,7 @@ const USAGE: &str = "usage: vave-emulator-runner CHECK IMAGE ...
        vave-emulator-runner sound-in-time IMAGE CODE DATA INTERRUPT
        vave-emulator-runner modulation-in-time IMAGE CODE DATA INTERRUPT
        vave-emulator-runner effects-in-time IMAGE CODE DATA INTERRUPT
+       vave-emulator-runner everything-in-time IMAGE CODE DATA INTERRUPT
        vave-emulator-runner ram-timing-estimate PROGRAM OUTPUT
        vave-emulator-runner ram-timing-executed PROGRAM OUTPUT
        vave-emulator-runner ram-timing-arguments
@@ -100,8 +101,9 @@ sound-in-time plays each scene of that song in the time of the same model, and f
 a block comes too late, the screen shows fewer than 15 pictures in a second, or the
 water of the overview stands still for more than 60 ms.
 effects-in-time does the same after the controls have put three insert effects on each
-track, and modulation-in-time after they have assigned four modulators on each track but
-the one of the sampler.
+track, and lets the water stand still for up to 70 ms. modulation-in-time does it after
+they have assigned four modulators on each track but the one of the sampler, and
+everything-in-time after both, with the limit of 70 ms.
 ram-timing-estimate writes the results that PROGRAM would give if the lowest
 estimate were right, in the form that ram-timing-report reads.
 ram-timing-executed runs the check ram-timing, and writes the address of each
@@ -114,7 +116,12 @@ Exits 1 when a file fails the check, and 2 when one cannot be read or written.
 const START_LOG: &[u8] = b"vave-firmware: started\n";
 const LIMIT_MS: u64 = 10_000;
 const DRAWING_LIMIT_MS: u64 = 60_000;
-const IN_TIME: [&str; 3] = ["sound-in-time", "effects-in-time", "modulation-in-time"];
+const IN_TIME: [&str; 4] = [
+    "sound-in-time",
+    "effects-in-time",
+    "modulation-in-time",
+    "everything-in-time",
+];
 const HOLDS_LOG_REGISTER: &str = "the image holds the address of the log register";
 
 fn main() -> io::Result<ExitCode> {
@@ -342,6 +349,7 @@ fn sound_in_time(
     let setup = match check {
         "effects-in-time" => SceneSetup::Effects,
         "modulation-in-time" => SceneSetup::Modulators,
+        "everything-in-time" => SceneSetup::Everything,
         _ => SceneSetup::Plain,
     };
     let image = match fs::read(path) {

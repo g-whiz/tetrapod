@@ -326,6 +326,7 @@ check-device-sound: (device-build "vave-firmware") (device-build "vave-firmware-
 check-device-effects: (device-build "vave-firmware")
     @scripts/emulator-runner run -- effects-in-time target/device/vave-firmware.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
     @scripts/emulator-runner run -- modulation-in-time target/device/vave-firmware.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
+    @scripts/emulator-runner run -- everything-in-time target/device/vave-firmware.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
 
 # Check that the kernels give the same results in the emulator as on the host, bit for bit, and that no portable code in them multiplies or divides 64-bit numbers
 [group('device')]
