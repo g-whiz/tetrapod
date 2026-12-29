@@ -184,7 +184,7 @@ fn a_broken_block_is_silent_and_the_track_starts_anew() {
     let mut material = Material::new();
     let material = material.lend();
     let [first, slot] = [0, 1].map(|index| Place::Insert(InsertIndex::new(index).unwrap()));
-    for (instrument, number) in [(&SYNTHESIZER, 40), (&KIT, 1), (&SAMPLER, 2)] {
+    for (instrument, number) in [(&SYNTHESIZER, 40), (&KIT, 1), (&SAMPLER, 1)] {
         let mut stage = Stage::new(&material);
         stage.equip(0, instrument);
         stage.change(0, PatchChange::Module(Place::Channel, Some(&BROKEN)));

@@ -1,0 +1,270 @@
+use vave_mod::{Norm, Sum};
+
+use crate::tables::CHOP;
+
+/// What decides how fast a chop plays.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChopSpeed {
+    /// The chop keeps the speed, and with it the pitch, of its recording.
+    Fixed,
+    /// The bars of the recording last as long as those of the song, which changes the pitch,
+    /// too.
+    Tempo,
+}
+
+/// What ends a chop, beside its last sample and the next chop.
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "a chop either ends with its note or it does not"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChopMode {
+    /// Nothing. The chop plays to its last sample, however long its note is, and can fade out
+    /// on the way.
+    Shot,
+    /// The end of its note, after which the release begins. An attack comes first.
+    Envelope,
+}
+
+/// A value from 0 to 1 in a byte. The number of steps makes half a decibel, a hundredth of a
+/// position, and the default of the attack whole numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Share(u8);
+
+impl Share {
+    const STEPS: u8 = 240;
+
+    fn new(value: Norm) -> Self {
+        Self::nearest(value.to_f32() * f32::from(Self::STEPS))
+    }
+
+    fn norm(self) -> Norm {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "the product lies between 0 and the largest value"
+        )]
+        Norm::saturating((self.to_f32() * f32::from(Norm::ONE.steps()) + 0.5) as u16)
+    }
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the number lies between 0 and the number of steps"
+    )]
+    fn nearest(steps: f32) -> Self {
+        Self(((steps + 0.5) as u8).min(Self::STEPS))
+    }
+
+    fn to_f32(self) -> f32 {
+        const STEP: f32 = 1.0 / Share::STEPS as f32;
+        f32::from(self.0) * STEP
+    }
+
+    const fn from_byte(byte: u8) -> Option<Self> {
+        if byte <= Self::STEPS {
+            Some(Self(byte))
+        } else {
+            None
+        }
+    }
+}
+
+/// How a chop sounds, with the values that [`CHOP`] describes.
+///
+/// Each value has a number, which is that of its description. A level, a position, a time, and
+/// the fade-out are stored in 240 steps, so a value that is read back can differ a little
+/// from the one that was set.
+///
+/// # Examples
+///
+/// ```
+/// use vave_engine::chops::{ChopMode, ChopSettings};
+/// use vave_mod::Norm;
+///
+/// let settings = ChopSettings::DEFAULT.with(ChopSettings::FADE_OUT, Norm::HALF);
+/// assert_eq!(settings.mode(), ChopMode::Shot);
+/// assert_eq!(settings.gain_before_end(0.5), 1.0);
+/// assert_eq!(settings.gain_before_end(0.25), 0.25);
+/// assert_eq!(settings.gain_before_end(0.0), 0.0);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChopSettings {
+    speed: ChopSpeed,
+    mode: ChopMode,
+    pitch: Norm,
+    level: Share,
+    pan: Share,
+    fade_out: Share,
+    attack: Share,
+    release: Share,
+}
+
+impl ChopSettings {
+    /// The number of the speed, whose choices are those of [`ChopSpeed`].
+    pub const SPEED: u8 = 0;
+    /// The number of the pitch.
+    pub const PITCH: u8 = 1;
+    /// The number of the level.
+    pub const LEVEL: u8 = 2;
+    /// The number of the position between left and right.
+    pub const PAN: u8 = 3;
+    /// The number of the mode, whose choices are those of [`ChopMode`].
+    pub const MODE: u8 = 4;
+    /// The number of the fade-out, which is the part of the chop that it takes.
+    pub const FADE_OUT: u8 = 5;
+    /// The number of the attack.
+    pub const ATTACK: u8 = 6;
+    /// The number of the release.
+    pub const RELEASE: u8 = 7;
+
+    /// The settings of a new chop. It plays once at its own speed and does not fade out.
+    pub const DEFAULT: Self = Self {
+        speed: ChopSpeed::Fixed,
+        mode: ChopMode::Shot,
+        pitch: Norm::HALF,
+        level: Share(Share::STEPS),
+        pan: Share(Share::STEPS / 2),
+        fade_out: Share(0),
+        attack: Share(24),
+        release: Share(42),
+    };
+
+    /// The bytes of [`to_bytes`](Self::to_bytes).
+    pub const BYTES: usize = 8;
+
+    const SPEEDS: [ChopSpeed; 2] = [ChopSpeed::Fixed, ChopSpeed::Tempo];
+    const MODES: [ChopMode; 2] = [ChopMode::Shot, ChopMode::Envelope];
+
+    /// Returns the value with this number, or 0 if there is none.
+    #[must_use]
+    pub fn value(self, number: u8) -> Norm {
+        match number {
+            Self::SPEED => Norm::for_choice(self.speed as u8, 2),
+            Self::PITCH => self.pitch,
+            Self::LEVEL => self.level.norm(),
+            Self::PAN => self.pan.norm(),
+            Self::MODE => Norm::for_choice(self.mode as u8, 2),
+            Self::FADE_OUT => self.fade_out.norm(),
+            Self::ATTACK => self.attack.norm(),
+            Self::RELEASE => self.release.norm(),
+            _ => Norm::ZERO,
+        }
+    }
+
+    /// Returns the same settings with another value. An unknown number changes nothing.
+    #[must_use]
+    pub fn with(mut self, number: u8, value: Norm) -> Self {
+        let place = usize::from(value.choice(2));
+        match number {
+            Self::SPEED => self.speed = *Self::SPEEDS.get(place).unwrap_or(&self.speed),
+            Self::PITCH => self.pitch = value,
+            Self::LEVEL => self.level = Share::new(value),
+            Self::PAN => self.pan = Share::new(value),
+            Self::MODE => self.mode = *Self::MODES.get(place).unwrap_or(&self.mode),
+            Self::FADE_OUT => self.fade_out = Share::new(value),
+            Self::ATTACK => self.attack = Share::new(value),
+            Self::RELEASE => self.release = Share::new(value),
+            _ => {}
+        }
+        self
+    }
+
+    /// Returns what decides how fast the chop plays.
+    #[must_use]
+    pub const fn speed(self) -> ChopSpeed {
+        self.speed
+    }
+
+    /// Returns what ends the chop.
+    #[must_use]
+    pub const fn mode(self) -> ChopMode {
+        self.mode
+    }
+
+    /// Returns a value in its unit, which is a gain for the level.
+    #[must_use]
+    pub fn applied(self, number: u8) -> f32 {
+        let value = match number {
+            Self::PITCH => self.pitch.to_f32(),
+            Self::LEVEL => self.level.to_f32(),
+            Self::PAN => self.pan.to_f32(),
+            Self::FADE_OUT => self.fade_out.to_f32(),
+            Self::ATTACK => self.attack.to_f32(),
+            Self::RELEASE => self.release.to_f32(),
+            _ => self.value(number).to_f32(),
+        };
+        let parameter = CHOP.get(usize::from(number));
+        parameter.map_or(0.0, |parameter| parameter.curve().apply(Sum::new(value)))
+    }
+
+    /// Returns the gain of the fade-out where `rest` of the length of the chop is still to
+    /// come, which goes from 1 at its start to 0 at its end.
+    ///
+    /// The gain is 1 before the fade, and in the fade the square of the part of it that is
+    /// left. With an envelope or without a fade-out, it is always 1.
+    #[must_use]
+    pub fn gain_before_end(self, rest: f32) -> f32 {
+        let fade_out = self.fade_out.to_f32();
+        if self.mode == ChopMode::Envelope || rest >= fade_out {
+            return 1.0;
+        }
+        let left = rest.max(0.0) / fade_out;
+        left * left
+    }
+
+    /// Returns the settings in the form that a project stores.
+    ///
+    /// The first byte holds the speed in its bits 0 to 2 and the shot mode in bit 6. The pitch
+    /// follows in two bytes, the low one first, and then a byte each for the level, the
+    /// position, the fade-out, the attack, and the release.
+    #[must_use]
+    pub const fn to_bytes(self) -> [u8; Self::BYTES] {
+        let shot = match self.mode {
+            ChopMode::Shot => Self::SHOT_BIT,
+            ChopMode::Envelope => 0,
+        };
+        let [low, high] = self.pitch.steps().to_le_bytes();
+        [
+            self.speed as u8 | shot,
+            low,
+            high,
+            self.level.0,
+            self.pan.0,
+            self.fade_out.0,
+            self.attack.0,
+            self.release.0,
+        ]
+    }
+
+    /// Returns the settings that [`to_bytes`](Self::to_bytes) turned into bytes, or `None` for
+    /// bytes that it never gives.
+    #[must_use]
+    pub fn from_bytes(bytes: [u8; Self::BYTES]) -> Option<Self> {
+        let [first, low, high, level, pan, fade_out, attack, release] = bytes;
+        let speed = usize::from(first & !Self::SHOT_BIT);
+        Some(Self {
+            speed: *Self::SPEEDS.get(speed)?,
+            mode: if first & Self::SHOT_BIT == 0 {
+                ChopMode::Envelope
+            } else {
+                ChopMode::Shot
+            },
+            pitch: Norm::new(u16::from_le_bytes([low, high])).ok()?,
+            level: Share::from_byte(level)?,
+            pan: Share::from_byte(pan)?,
+            fade_out: Share::from_byte(fade_out)?,
+            attack: Share::from_byte(attack)?,
+            release: Share::from_byte(release)?,
+        })
+    }
+
+    const SHOT_BIT: u8 = 1 << 6;
+}
+
+impl Default for ChopSettings {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}

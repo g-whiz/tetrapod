@@ -1,7 +1,10 @@
-use vave_engine::{Recording, SAMPLER, SampleFormat, chops::Chop};
+use vave_engine::{
+    Recording, SAMPLER, SampleFormat,
+    chops::{CHOP, Chop},
+};
 use vave_mod::Norm;
 
-use super::stage::{Press, Stage, noise};
+use super::stage::{Press, Stage, noise, with};
 use crate::random::Random;
 
 #[test]
@@ -28,6 +31,11 @@ fn random_notes_settings_and_tempos_stay_finite_and_end() {
         let start = random.below(13_000);
         let end = start + 256 + random.below(13_000) / [1, 10, 100][random.byte_below(3) as usize];
         let chop = Chop::new(random.byte_below(8), start, end).unwrap();
+        let settings = CHOP.map(|parameter| {
+            let value = u16::try_from(random.below(32_769)).unwrap();
+            (parameter.number(), Norm::new(value).unwrap())
+        });
+        let chop = with(chop, &settings);
         let chops = stage.sampler.chops_mut();
         chops.set(random.byte_below(16), Some(chop)).unwrap();
         stage.quarter_notes_per_frame =

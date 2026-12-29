@@ -1,25 +1,15 @@
 instrument, module 1
 instrument, module 1: first parameters 0-5
-instrument, module 1, parameter 0 Speed: Track Choices
-instrument, module 1, parameter 0 Speed: entry 0 Keep pitch
-instrument, module 1, parameter 0 Speed: entry 1 Follow tempo
-instrument, module 1, parameter 0 Speed: takes a lane
-instrument, module 1, parameter 1 Pitch: Voice Linear { min: -32.0, max: 32.0 }
-instrument, module 1, parameter 1 Pitch: adds the Engine of a note
-instrument, module 1, parameter 1 Pitch: takes a lane
-instrument, module 1, parameter 1 Pitch: takes a connection
-instrument, module 1, parameter 2 Attack: Track Square { max: 0.1 }
-instrument, module 1, parameter 2 Attack: takes a lane
-instrument, module 1, parameter 2 Attack: takes a connection
-instrument, module 1, parameter 3 Release: Track Square { max: 1.0 }
-instrument, module 1, parameter 3 Release: takes a lane
-instrument, module 1, parameter 3 Release: takes a connection
-instrument, module 1, parameter 4 Level: Voice Decibels { min: -60.0, max: 0.0 }
-instrument, module 1, parameter 4 Level: takes a lane
-instrument, module 1, parameter 4 Level: takes a connection
-instrument, module 1, parameter 5 Pan: Voice Linear { min: -1.0, max: 1.0 }
-instrument, module 1, parameter 5 Pan: takes a lane
-instrument, module 1, parameter 5 Pan: takes a connection
+instrument, module 1, parameter 0 Pitch: Voice Linear { min: -32.0, max: 32.0 }
+instrument, module 1, parameter 0 Pitch: adds the Engine of a note
+instrument, module 1, parameter 0 Pitch: takes a lane
+instrument, module 1, parameter 0 Pitch: takes a connection
+instrument, module 1, parameter 1 Level: Voice Decibels { min: -60.0, max: 0.0 }
+instrument, module 1, parameter 1 Level: takes a lane
+instrument, module 1, parameter 1 Level: takes a connection
+instrument, module 1, parameter 2 Pan: Voice Linear { min: -1.0, max: 1.0 }
+instrument, module 1, parameter 2 Pan: takes a lane
+instrument, module 1, parameter 2 Pan: takes a connection
 instrument, module 1 on 1 of 4 tracks
 instrument, module 1 with chops
 instrument, module 3

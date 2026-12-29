@@ -4,6 +4,7 @@ mod ends;
 mod extremes;
 mod notes;
 mod plans;
+mod settings;
 mod speeds;
 mod stage;
 mod values;

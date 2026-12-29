@@ -177,7 +177,7 @@ The clips share a pool of 64 note chunks (8 notes) and a pool of 64 lane pages (
 | History for the undo (Section 6.3) | 256 x 16 + 64 | 4,160 |
 | Total in RAM, 33.9 KiB | | 34,672 |
 
-The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. The open project shares 56 KiB with a second project of 15,188 bytes (Section 7.1 of `docs/design/architecture.md`), so 7.3 KiB stay free. The chops of a sampler, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
+The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. The open project shares 56 KiB with a second project of 15,700 bytes (Section 7.1 of `docs/design/architecture.md`), so 6.8 KiB stay free. The chops of a sampler, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
 
 These are sizes in RAM and not in flash, where a project is stored in another form. `docs/design/project-format.md` specifies that form, its size, and how a save survives a power cut.
 
@@ -218,7 +218,7 @@ A note stores its length in the same way on every track, and its repeats divide 
 | Instrument | At the end of the note |
 | --- | --- |
 | Synthesizer | The note gets its release |
-| Sampler | The chop gets its release (Section 4.2.2 of `docs/design/engine.md`). In the planned shot mode, it plays on to its end. |
+| Sampler | A chop with an envelope gets its release, and one in shot mode plays on to its end (Section 4.2.8 of `docs/design/engine.md`). |
 | Drum kit | The hit sounds until it dies away. Only the envelopes among the modulators of the hit get their release. |
 
 For a single drum hit without repeats, the length changes nothing in the sound of the hit itself (OD-168). It still sets when the modulation envelopes are released, and over which time repeats spread once the user adds them. The rejected alternative was to cut the hit at the end of its note, because short notes would then cut off cymbals.

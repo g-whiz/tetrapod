@@ -195,9 +195,6 @@ pub(crate) fn set_up(
     screens: Screens<'_>,
     voices: u8,
 ) -> bool {
-    /// Stretches the bars of a break to the tempo of the song by their speed.
-    const FOLLOWS_TEMPO: Norm = Norm::for_choice(1, 2);
-
     let modules: &[(Place, &'static ModuleDescriptor)] =
         match Session::KINDS.get(usize::from(track.number())) {
             Some(TrackKind::Drums) => &[(Place::Instrument, &KIT)],
@@ -211,12 +208,6 @@ pub(crate) fn set_up(
     let mut is_accepted = true;
     for (place, module) in modules.iter().chain(&[(Place::Channel, &CHANNEL)]) {
         let change = PatchChange::Module(*place, Some(module));
-        is_accepted &= patch.apply(&change).is_ok();
-    }
-    if Session::KINDS.get(usize::from(track.number())) == Some(&TrackKind::Sampler)
-        && let Some(parameter) = patch.parameter(Place::Instrument, 0)
-    {
-        let change = PatchChange::Base(parameter, FOLLOWS_TEMPO);
         is_accepted &= patch.apply(&change).is_ok();
     }
     for setting in wanted(patch, track, screens, voices) {

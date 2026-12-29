@@ -3,13 +3,13 @@ use core::hint::black_box;
 use vave_dsp::SAMPLE_RATE;
 use vave_engine::{
     Recording, SAMPLER, SampleFormat, TickBuffer, TrackReport,
-    chops::Chop,
+    chops::{Chop, ChopSettings},
     context::TickContext,
     overload::{Cycles, TrackPlan},
     sampler::Sampler,
     voices::Placement,
 };
-use vave_mod::{CONNECTIONS, ModulatorKind, Scope, TrackModulation};
+use vave_mod::{CONNECTIONS, ModulatorKind, Norm, Scope, TrackModulation};
 use vave_seq::{
     BLOCK_FRAMES, Frames, Level, LiveNote, NoteEnd, NoteNumber, NoteSource, NoteStart, Pitch,
     TrackIndex,
@@ -41,8 +41,8 @@ const SET_UP: SetUp = SetUp {
     module: &SAMPLER,
     modulators: &EVERY_MODULATOR,
     connections: CONNECTIONS,
-    voice_parameters: &[1, 4, 5],
-    track_parameters: &[2, 3],
+    voice_parameters: &[0, 1, 2],
+    track_parameters: &[],
     settings: &[],
 };
 
@@ -54,7 +54,7 @@ const PLAIN: SetUp = SetUp {
         (ModulatorKind::Envelope, Scope::Voice),
     ],
     connections: 2,
-    voice_parameters: &[5, 4],
+    voice_parameters: &[2, 1],
     track_parameters: &[],
     settings: &[],
 };
@@ -129,6 +129,7 @@ pub(super) fn run_plain(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
     let song = Song {
         set_up: &PLAIN,
         sample_rate: SAMPLE_RATE,
+        fade_out: Norm::ZERO,
         ..FAST
     };
     play(memory, &song, emit);
@@ -140,6 +141,7 @@ struct Song {
     sample_rate: f32,
     /// The first sample of each chop, and the end.
     chop: (u32, u32),
+    fade_out: Norm,
     blocks: u32,
     /// The block at whose start a plan ends the chop. No other one follows.
     ending: Option<u32>,
@@ -149,6 +151,7 @@ const FAST: Song = Song {
     set_up: &SET_UP,
     sample_rate: 8.0 * SAMPLE_RATE,
     chop: (START, END),
+    fade_out: Norm::ONE,
     blocks: BLOCKS,
     ending: None,
 };
@@ -175,7 +178,8 @@ fn play(memory: &mut Memory, song: &Song, emit: &mut dyn FnMut(Event)) {
     set_up(song.set_up, modulation, sequencer);
     let sampler = create(sampler, modulation);
     let (start, end) = song.chop;
-    let chop = Chop::new(0, start, end);
+    let settings = ChopSettings::DEFAULT.with(ChopSettings::FADE_OUT, song.fade_out);
+    let chop = Chop::new(0, start, end).map(|chop| chop.with_settings(settings));
     if sampler.chops_mut().set(NUMBER, chop.ok()).is_err() {
         return;
     }

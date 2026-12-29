@@ -439,7 +439,7 @@ The linker script gives static data, code in RAM, and both stacks 496 KiB. This 
 | Loops of the metal oscillators for both drum kits (Section 4.3.3 of `docs/design/engine.md`) | 15 |
 | Reserve | 9 |
 
-Of the 56 KiB for both projects, the open one uses 34,672 bytes so far, with 4,160 bytes for the history of the undo (Section 4 of `docs/design/sequencer.md`). The second project takes 15,188 bytes (Section 7.9 of `docs/design/project-format.md`).
+Of the 56 KiB for both projects, the open one uses 34,672 bytes so far, with 4,160 bytes for the history of the undo (Section 4 of `docs/design/sequencer.md`). The second project takes 15,700 bytes (Section 7.9 of `docs/design/project-format.md`).
 
 Together they take 49,860 bytes, or 48.7 KiB, so 7.3 KiB of the row stay free (calculated). The name, the settings, and the chops of the open project and the state of the screen also need room there, and Section 7.9 of `docs/design/project-format.md` counts what is left for the screen.
 

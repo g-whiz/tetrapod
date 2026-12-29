@@ -4,7 +4,7 @@ use vave_mod::Norm;
 
 use super::stage::{
     MIDDLE, PLAIN, Stage, TICK, assert_plays, chop, down, noise, number, parts, recording,
-    reference, up,
+    reference, up, with,
 };
 
 /// The frames in which the shortest attack ends.
@@ -173,7 +173,11 @@ fn a_changed_chop_sounds_from_the_next_note_on() {
     let mut stage = Stage::new(&recordings, &[before], &PLAIN);
     stage.press(&presses);
     stage.run(1000);
-    stage.sampler.chops_mut().set(0, Some(after)).unwrap();
+    stage
+        .sampler
+        .chops_mut()
+        .set(0, Some(with(after, &PLAIN)))
+        .unwrap();
     stage.run(9000);
     let first = Stage::play(&recordings, &[before], &PLAIN, &presses, 9000);
     let second = Stage::play(&recordings, &[after], &PLAIN, &[down(5100, 0)], 9000);

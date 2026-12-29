@@ -1,4 +1,4 @@
-use vave_engine::chops::Chops;
+use vave_engine::chops::{ChopSettings, Chops};
 use vave_mod::{
     CHANNEL_PARAMETERS, CONNECTIONS, INSERT_PARAMETERS, INSERTS, INSTRUMENT_PARAMETERS, LANES,
     NOTE_EFFECT_PARAMETERS, SLOT_PARAMETERS, STEPS,
@@ -67,7 +67,7 @@ pub(crate) const STEP_VALUES: usize = 1 + STEPS * VALUE;
 const CONNECTION_RECORD: usize = 7;
 pub(crate) const CLIP_RECORD: usize = 5;
 pub(crate) const LANE_RECORD: usize = 15;
-const CHOP_RECORD: usize = 8;
+const CHOP_RECORD: usize = 8 + ChopSettings::BYTES;
 
 /// The bytes of the section with every chop of a track.
 pub(crate) const CHOPS: usize = SECTION_HEADER + Chops::COUNT * CHOP_RECORD;
@@ -97,7 +97,7 @@ const _: () = {
     let slots = FORMAT_SLOTS * (SLOT_RECORD + SLOT_PARAMETERS * VALUE + STEP_VALUES);
     let shared = SHARED_PLACES * module_record(SHARED_PARAMETERS);
     let largest = FULL_LISTS + TRACKS * (modules + slots) + shared + CHOPS;
-    assert!(largest == 14_238, "the largest body has another size");
+    assert!(largest == 14_366, "the largest body has another size");
     assert!(largest <= BODY_BYTES, "the largest body does not fit");
     assert!(
         TRACKS == 4 && CLIPS == 4 && SCENES == 4,
