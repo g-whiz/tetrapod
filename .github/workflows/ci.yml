@@ -152,6 +152,19 @@ jobs:
       - name: Run just check-device-tests
         run: just check-device-tests
 
+  device-scenes:
+    name: Play the scenes in the time of the chip on Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - *device-rust
+      - *device-tools
+      - *device-cache
+      - *device-toolchain
+      - name: Run just check-device-scenes
+        run: just check-device-scenes
+
   page:
     name: Build the page that simulates the interface on Linux
     runs-on: ubuntu-latest

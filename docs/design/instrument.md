@@ -453,7 +453,7 @@ U3 needs a start after U2, because the measurement takes no input until the next
 
 ### 8.2. Time of the Scenes in the Release Build
 
-The time of the emulator says nothing about the caches, so `just check-device-sound` also plays each scene of the demo song in the time of the model in Section 2.5.9 of `docs/research/hardware.md`. Each scene runs on a board of its own, for three looks of about a second and then with turning knobs. The check fails if a block is late, if the scene does not sound, or if any look has fewer than 15 pictures a second. The limit is a proposal. A further run first assigns four modulators, one of each kind, on the drums and on both synthesizers through the controls.
+The time of the emulator says nothing about the caches, so `just check-device-scenes` plays each scene of the demo song in the time of the model in Section 2.5.9 of `docs/research/hardware.md`. Each scene runs on a board of its own, for three looks of about a second and then with turning knobs. The check fails if a block is late, if the scene does not sound, or if any look has fewer than 15 pictures a second. The limit is a proposal. A further run first assigns four modulators, one of each kind, on the drums and on both synthesizers through the controls.
 
 In this model, each core takes the time of its own instructions and of its own missing lines, and both share the caches. The release build with the engine on both cores gave these shares (calculated by the model, on 2026-12-29):
 
@@ -468,30 +468,30 @@ In this model, each core takes the time of its own instructions and of its own m
 - The breaks are the recorded ones, which the sampler reads from the flash.
 - For the two columns with knobs, one of the four value knobs turns by one step every 20 ms, for about a second on each screen. The check also fails if a block is late then.
 - The slots for insert effects are empty, and the four LFOs of each track move nothing.
+- Scene 2 is the slowest one. CPU0 is the core that decides, because it plays the drums and the breaks and mixes the tracks.
+- The demo song uses two simple synthesizer sounds. The songs of the benchmark load CPU1 much more (Section 5.6 of `docs/design/benchmark.md`).
 
-The recipe then plays the scenes again with a filter, a distortion, and an equalizer on each track, all with their defaults. These are the most expensive kinds, and the controls of the front panel put them there. The check fails for the same reasons (measured in the same model):
-
-| Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 52.8% | 62.7% | 67.9% | 69.3% | 3.7% | 25.1% | 36.3% | At least 22 |
-| 2 | 56.4% | 71.1% | 73.7% | 73.7% | 0.4% | 25.7% | 37.5% | At least 22 |
-| 3 | 53.4% | 68.4% | 69.7% | 68.2% | 2.2% | 25.3% | 37.6% | At least 23 |
-| 4 | 54.4% | 69.0% | 71.6% | 75.4% | 1.0% | 25.8% | 37.3% | At least 23 |
-
-The modulators give these shares, with one of each kind on the drums and on both synthesizers. Each one moves another value by 25%, and the insert slots are empty (measured in the same model). The sampler has no value that a modulator can move:
+The recipe then plays the scenes again with a filter, a distortion, and an equalizer on each track, all with their defaults. These are the most expensive kinds, and the controls of the front panel put them there. The check fails for the same reasons (calculated by the same model):
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 42.9% | 53.2% | 53.8% | 58.2% | 4.4% | 15.8% | 25.7% | At least 23 |
-| 2 | 44.8% | 58.3% | 59.2% | 60.6% | 0.8% | 16.1% | 26.0% | At least 23 |
-| 3 | 43.1% | 54.5% | 55.3% | 61.4% | 2.3% | 15.8% | 24.4% | At least 23 |
-| 4 | 43.7% | 56.8% | 56.5% | 62.1% | 1.0% | 16.0% | 25.2% | At least 23 |
+| 1 | 55.5% | 68.3% | 65.1% | 73.2% | 3.6% | 27.1% | 41.6% | At least 22 |
+| 2 | 59.5% | 72.7% | 73.1% | 79.7% | 0.4% | 27.9% | 41.0% | At least 22 |
+| 3 | 56.4% | 70.5% | 69.9% | 74.8% | 2.2% | 27.4% | 40.2% | At least 23 |
+| 4 | 57.4% | 71.5% | 72.8% | 79.6% | 1.0% | 28.0% | 40.8% | At least 22 |
+
+The modulators give these shares, with one of each kind on the drums and on both synthesizers. Each one moves another value by 25%, and the insert slots are empty (calculated by the same model). The sampler has no value that a modulator can move:
+
+| Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 43.0% | 54.1% | 54.6% | 60.7% | 4.5% | 15.8% | 25.6% | At least 23 |
+| 2 | 44.9% | 59.6% | 58.1% | 63.1% | 0.8% | 16.1% | 25.3% | At least 23 |
+| 3 | 43.2% | 57.5% | 55.7% | 62.5% | 2.4% | 15.8% | 25.7% | At least 24 |
+| 4 | 43.8% | 58.7% | 58.0% | 60.7% | 1.0% | 16.0% | 24.6% | At least 23 |
 
 No run has both effects and modulators.
 
-The runs with effects are older than the modulators and do not move the values of the effects. An equalizer whose bands move needs 42,100 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
-- Scene 2 is the slowest one. CPU0 is the core that decides, because it plays the drums and the breaks and mixes the tracks.
-- The demo song uses two simple synthesizer sounds. The songs of the benchmark load CPU1 much more (Section 5.6 of `docs/design/benchmark.md`).
+The runs with effects do not move the values of the effects. An equalizer whose bands move needs 42,100 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
 
 The model was compared with the only measurement of this kind, the silent test build of commit `520f8086`, which had all of its code in the flash (Section 2.4 of `docs/research/hardware.md`):
 
