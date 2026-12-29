@@ -459,10 +459,10 @@ In this model, each core takes the time of its own instructions and of its own m
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 38.7% | 46.7% | 47.3% | 49.7% | 4.1% | 12.2% | 19.5% | At least 25 |
-| 2 | 42.4% | 53.1% | 52.3% | 58.4% | 0.2% | 12.3% | 20.1% | At least 25 |
-| 3 | 39.2% | 49.6% | 48.5% | 53.1% | 2.2% | 12.1% | 18.5% | At least 25 |
-| 4 | 40.0% | 52.6% | 51.8% | 58.1% | 0.6% | 12.4% | 19.0% | At least 25 |
+| 1 | 38.3% | 46.2% | 45.6% | 48.8% | 3.5% | 12.1% | 19.1% | At least 25 |
+| 2 | 42.4% | 52.6% | 52.5% | 57.9% | 0.1% | 12.1% | 20.4% | At least 25 |
+| 3 | 39.2% | 49.8% | 49.1% | 52.3% | 1.9% | 12.0% | 17.7% | At least 25 |
+| 4 | 40.0% | 51.8% | 50.7% | 57.4% | 0.3% | 12.2% | 19.1% | At least 25 |
 
 The number of pictures does not show whether the display skips, because it leaves out the water. The check therefore also notes each region that reaches the display, and measures the time between two moves of the water. A transfer to the display takes its real time at 12 MHz in this check. These were the longest gaps and the number of gaps above 60 ms (calculated by the model, on 2026-12-29):
 
@@ -480,7 +480,7 @@ The number of pictures does not show whether the display skips, because it leave
 - The page of the drum kit is complete 110 to 117 ms after ENV goes down.
 
 - The blocks are those that CPU0 counts, with its waits. They have 256 frames. A job of CPU1 stands for 128 frames, and its share is that of these 128.
-- The breaks are the recorded ones, which the sampler reads from the flash. The interpolation from 8 points (Section 4.2.1 of `docs/design/engine.md`) raised the mean of a scene by at most 0.3 points, with a new list for the code in RAM.
+- The breaks are the recorded ones, which the sampler reads from the flash. The interpolation from 8 points (Section 4.2.1 of `docs/design/engine.md`) did not raise the mean of a scene, because the list for the code in RAM changed with it.
 - For the two columns with knobs, one of the four value knobs turns by one step every 20 ms, for about a second on each screen. The check also fails if a block is late then.
 - The slots for insert effects are empty, and the four LFOs of each track move nothing.
 
