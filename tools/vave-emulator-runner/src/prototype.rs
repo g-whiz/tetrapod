@@ -29,14 +29,18 @@ pub(crate) const CLIP_KEYS: [u8; 3] = [FIRST_KEY, FIRST_KEY + 2, FIRST_KEY + 14]
 pub(crate) const OVERVIEW_KEY: u8 = FIRST_KEY + 1;
 pub(crate) const MIXER_KEY: u8 = FIRST_KEY + 3;
 pub(crate) const SCENE_KEY: u8 = FIRST_KEY + 15;
+pub(crate) const FX: u8 = 2;
 const SEL: u8 = 3;
 pub(crate) const ENV: u8 = 4;
+pub(crate) const LFO: u8 = 5;
 const GLO: u8 = 7;
 const SEQ: u8 = 11;
 const REC: u8 = 13;
 /// The buttons that work on the overview of a song that is stopped and saved, without PLAY. The
 /// green light of PLAY is on then, and the emulator shows only its other light.
-const LIT_BUTTONS: [u8; 5] = [ENV, EDIT, HOME, SEQ, REC];
+const LIT_BUTTONS: [u8; 7] = [FX, ENV, LFO, EDIT, HOME, SEQ, REC];
+/// Longer than the 400 ms for which the pulse of LFO is dark.
+const LIGHTS_MILLIS: u64 = 1_000;
 const SELECT: u8 = 0;
 const PRESETS: u8 = 6;
 
@@ -247,7 +251,7 @@ impl Script {
     /// Checks which of the 14 buttons are lit on the overview.
     fn expect_lights(&mut self) -> Result<(), PrototypeError> {
         self.board.bus().soc.periph.led_take();
-        self.wait(100)?;
+        self.wait(LIGHTS_MILLIS)?;
         let shares = self.board.bus().soc.periph.led_take();
         let buttons = (0..FIRST_KEY).zip(shares);
         let lit: Vec<u8> = buttons

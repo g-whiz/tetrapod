@@ -6,7 +6,7 @@ use std::thread;
 use crate::{
     chip_model::{ChipModel, ChipTime},
     machine::power_on_firmware,
-    prototype::{EDIT, FIRST_KEY, HOME, Heard, PrototypeError, Script},
+    prototype::{EDIT, FIRST_KEY, HOME, Heard, LFO, PrototypeError, Script},
     unit::Load,
 };
 
@@ -234,7 +234,6 @@ pub fn check_modulated_scenes(image: &[u8], model: ChipModel) -> Result<Vec<Scen
 /// Lets each modulator of three tracks move the value of another knob, and chooses a kind for
 /// each.
 fn assign_modulators(script: &mut Script) -> Result<(), PrototypeError> {
-    const LFO: u8 = 5;
     const SELECT: u8 = 0;
     const ALGORITHM: u8 = 2;
     const FIRST_VALUE: u8 = 3;
