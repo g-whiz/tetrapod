@@ -18,7 +18,7 @@ const RELEASE_RAM_CODE: &str = "ram-code-release.txt";
 /// The most bytes that these functions may take in the test build, which also holds the memory
 /// of the timed songs, and in every other build.
 const RAM_CODE_BYTES: u32 = 92 * 1024;
-const RELEASE_RAM_CODE_BYTES: u32 = 136 * 1024;
+const RELEASE_RAM_CODE_BYTES: u32 = 124 * 1024;
 /// What they have to leave free below the stacks of the first core.
 const RESERVED_BYTES: u32 = 4 * 1024;
 /// The crates whose functions may run from RAM, as their names appear in those of

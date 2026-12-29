@@ -62,10 +62,9 @@ image="$1"
 if [[ -n "${ram_code:-}" ]]; then
     # The test build also holds the timed songs, the kernels, and the test of the second core.
     # A package holds no more than the linker allows, so what is not timed is built for size.
-    # The other builds do the same with all but the sound, which gains from speed.
-    small=(vave-app vave-panel)
-    [[ "${image}" != vave-firmware-test ]] || small+=(vave-demo)
-    for crate in "${small[@]}"; do
+    # The other builds do the same, because smaller code leaves more room for code in RAM. At
+    # level 3, vave-demo would also divide with products of 64 bits, which can fail on the chip.
+    for crate in vave-app vave-demo vave-panel; do
         selection+=(--config "profile.firmware.package.${crate}.opt-level=\"s\"")
     done
 fi
