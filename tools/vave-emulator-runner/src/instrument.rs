@@ -4,8 +4,8 @@ use crate::{
     bus::Jack,
     machine::{NOMINAL_MHZ, power_on_firmware},
     prototype::{
-        CLIP_KEYS, EDIT, ENV, HOME, MIXER_KEY, OVERVIEW_KEY, PrototypeError, SCENE_KEY, Script,
-        expect,
+        CLIP_KEYS, EDIT, ENV, FX, HOME, LFO, MIXER_KEY, OVERVIEW_KEY, PrototypeError, SCENE_KEY,
+        Script, expect,
     },
     unit::{BATTERY_CHANNEL, StatusAnswer},
 };
@@ -36,10 +36,10 @@ const SILENCE: u16 = 2;
 const ARP: u8 = 10;
 
 /// The buttons whose light a test build lets pulse, and blink slowly.
-const PULSING: u8 = 2;
+const PULSING: u8 = FX;
 const BLINKING: u8 = 3;
 /// The buttons whose light a test build dims, and which part of the sweeps shows each one.
-const STEADY_LIGHTS: [(u8, f32); 3] = [(ENV, 1.0 / 7.0), (5, 1.0 / 4.0), (7, 2.0 / 7.0)];
+const STEADY_LIGHTS: [(u8, f32); 3] = [(ENV, 1.0 / 7.0), (LFO, 1.0 / 4.0), (7, 2.0 / 7.0)];
 /// The length of a look at the lights in milliseconds, which is about 20 sweeps.
 const LOOK: u64 = 44;
 /// The looks in two pulses of 2,048 ms.
@@ -373,22 +373,41 @@ fn look_at_lights(script: &mut Script) -> Result<Vec<[f32; 41]>, InstrumentError
     Ok(looks)
 }
 
-/// Checks that the light of ENV, which the interface switches on, has its full brightness, and
-/// that the others are dark.
+/// Checks the lights that the interface shows on the overview: those of FX and ENV have their
+/// full brightness, that of LFO goes on and off, and the others are dark.
 fn expect_no_test_lights(looks: &[[f32; 41]]) -> Result<(), InstrumentError> {
     let mut buttons = [PULSING, BLINKING]
         .into_iter()
         .chain(STEADY_LIGHTS.map(|(button, _)| button));
     let is_right = |button: u8| {
-        let wanted = if button == ENV { 1.0 } else { 0.0 };
+        let wanted = if [FX, ENV].contains(&button) {
+            1.0
+        } else {
+            0.0
+        };
         let mut parts = looks.iter().map(|look| look[usize::from(button)]);
-        parts.all(|part| (part - wanted).abs() <= LOOK_ERROR)
+        if button == LFO {
+            blinks(looks, button)
+        } else {
+            parts.all(|part| (part - wanted).abs() <= LOOK_ERROR)
+        }
     };
     if buttons.all(is_right) {
         Ok(())
     } else {
         Err(InstrumentError::Light("a light of the test build"))
     }
+}
+
+/// Returns whether a light is on for 1.6 s of every 2 s.
+fn blinks(looks: &[[f32; 41]], button: u8) -> bool {
+    let light = || {
+        let looks = looks.iter().take(BLINK_LOOKS);
+        looks.map(|look| look[usize::from(button)])
+    };
+    let dark = light().filter(|light| *light == 0.0).count();
+    let lit = light().filter(|light| (light - 1.0).abs() <= LOOK_ERROR);
+    DARK_LOOKS.contains(&dark) && dark + lit.count() + CHANGING_LOOKS >= BLINK_LOOKS
 }
 
 /// Checks that the test build shows two whole pulses, a slow blink, and the steady lights.
@@ -405,15 +424,7 @@ fn expect_test_lights(looks: &[[f32; 41]]) -> Result<(), InstrumentError> {
         return Err(InstrumentError::Light("the pulse"));
     }
 
-    let dark = light(BLINKING)
-        .take(BLINK_LOOKS)
-        .filter(|light| *light == 0.0)
-        .count();
-    let lit = light(BLINKING)
-        .take(BLINK_LOOKS)
-        .filter(|light| is_near(*light, 1.0))
-        .count();
-    if !DARK_LOOKS.contains(&dark) || dark + lit + CHANGING_LOOKS < BLINK_LOOKS {
+    if !blinks(looks, BLINKING) {
         return Err(InstrumentError::Light("the blink"));
     }
 

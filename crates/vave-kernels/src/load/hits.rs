@@ -67,7 +67,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
         |_, _, drive| {
             play(&presets::CLAP_808, 0.0, drive);
         },
-        (24, 0x9b66_a651_7230_4373),
+        (24, 0x654c_ad14_8e12_5390),
     ),
     hit(
         "hit-kick-moving",
@@ -109,7 +109,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
         |_, _, drive| {
             play(&presets::CLAP_808, 1.0, drive);
         },
-        (24, 0x521a_733a_81c9_dd8d),
+        (24, 0x90b8_1f15_9aae_2ea1),
     ),
 ];
 

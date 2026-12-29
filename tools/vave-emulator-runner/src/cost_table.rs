@@ -425,7 +425,12 @@ fn inserts(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableError> 
     let mut figures = vec![figure("channel", costs::CHANNEL, channel + empty)];
     for (name, kind) in [
         ("insert-filter", InsertKind::Filter),
+        ("insert-filter-high-24", InsertKind::SteepFilter),
         ("insert-distortion", InsertKind::Distortion),
+        (
+            "insert-distortion-moving",
+            InsertKind::DistortionWithOptions,
+        ),
         ("insert-eq-at-rest", InsertKind::EqAtRest),
         ("insert-eq", InsertKind::Eq),
         ("insert-compressor", InsertKind::Compressor),

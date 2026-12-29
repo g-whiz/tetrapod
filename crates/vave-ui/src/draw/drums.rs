@@ -5,7 +5,7 @@ use core::f32::consts::LOG2_E;
 use vave_dsp::{exp2, log2};
 
 use super::{
-    CARD_RADIUS, COLUMN, COLUMN_WIDTH, GAP, KIT_ICONS, Label, PANEL_RADIUS, card,
+    CARD_RADIUS, COLUMN, COLUMN_WIDTH, GAP, KIT_ICONS, Label, PANEL_RADIUS, card, modulators,
     plot::{LINE, THIN_LINE, curve, fall, fraction, root, sine_of},
     sound::{self, LEFT_PANEL, Look, PANEL, RIGHT_PANEL, disc, dot, point, stage, stage_place},
     text_around, text_before, value,
@@ -13,6 +13,7 @@ use super::{
 use crate::{
     HitIndex, HitKind, Interface, KitSound, Session,
     canvas::{Area, Canvas, Icon, Layer},
+    modulators::Destination,
     pages::HitPicture,
     shapes,
     sound::{KIT_PITCH, place},
@@ -92,6 +93,13 @@ fn kit_values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session)
                 theme::TEXT,
             );
         }
+        let destination = Destination::of_instrument(number);
+        let place = (
+            x + CARD_RADIUS,
+            VALUES_TOP + 46,
+            COLUMN_WIDTH - 2 * CARD_RADIUS,
+        );
+        modulators::range(canvas, session, track, destination, place);
     }
 }
 

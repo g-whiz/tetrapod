@@ -9,13 +9,22 @@ pub(super) fn text(parameter: &Descriptor, value: Norm) -> (Label, &'static str)
     match (parameter.unit(), parameter.curve()) {
         (_, Curve::Choices(names)) => {
             let count = u8::try_from(names.len()).unwrap_or(u8::MAX);
-            let name = names.get(usize::from(value.choice(count)));
-            (
-                Label::new(format_args!("{}", short(name.unwrap_or(&"")))),
-                "",
-            )
+            let name = names.get(usize::from(value.choice(count))).unwrap_or(&"");
+            let unit = if name.ends_with(" dB") { "dB" } else { "" };
+            (Label::new(format_args!("{}", short(name))), unit)
+        }
+        _ if sound::is_decibels(parameter) => {
+            let label = match parameter.curve() {
+                Curve::Linear { min, max } if min < 0.0 && max > 0.0 && number > 0.04 => {
+                    Label::new(format_args!("+{}", tenths(number).as_str()))
+                }
+                _ => tenths(number),
+            };
+            (label, "dB")
         }
         (Unit::Hertz, _) if number >= 999.5 => (tenths(number / 1_000.0), "kHz"),
+        (Unit::Hertz, _) if number < 0.995 => (hundredths(number), "Hz"),
+        (Unit::Hertz, _) if number < 9.95 => (tenths(number), "Hz"),
         (Unit::Hertz, _) => (whole(number), "Hz"),
         (Unit::Decibels, _) if value == Norm::ZERO => (Label::new(format_args!("Off")), ""),
         (Unit::Decibels, Curve::Decibels { min, max }) => {
@@ -63,6 +72,11 @@ fn tenths(number: f32) -> Label {
     let sign = if tenths < 0 { "-" } else { "" };
     let tenths = tenths.unsigned_abs();
     Label::new(format_args!("{sign}{}.{}", tenths / 10, tenths % 10))
+}
+
+/// Writes a positive number below 1 with two decimals.
+fn hundredths(number: f32) -> Label {
+    Label::new(format_args!("0.{:02}", nearest(number * 100.0)))
 }
 
 /// Writes a plus sign before a positive number whose range also has negative ones.

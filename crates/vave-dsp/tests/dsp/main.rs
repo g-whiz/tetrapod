@@ -27,6 +27,8 @@ mod fades;
 #[cfg(test)]
 mod filter;
 #[cfg(test)]
+mod filter_slopes;
+#[cfg(test)]
 mod fm;
 #[cfg(test)]
 mod gain;

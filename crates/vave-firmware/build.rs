@@ -5,11 +5,15 @@
 use core::{error::Error, fmt::Write as _};
 use std::{env, fs, path::Path};
 
-/// The end of the application area in the flash window. The linker script of `fm1`
-/// leaves the last third of this area out by default, and the image with the
-/// results of all kernels needs it. The firmware keeps the smaller limit, which the packager
-/// has too.
-const APPLICATION_END: u32 = 0x020D_8000;
+/// The images and where the code of each one has to end in the flash window. The linker
+/// script of `fm1` leaves the last third of the application area out by default. Those that
+/// only the emulator runs may take all of it, and the firmware leaves the last 24 sectors to
+/// the presets and the projects.
+const CODE_ENDS: [(&str, u32); 3] = [
+    ("vave-dsp-check", 0x020D_8000),
+    ("vave-prototype", 0x020D_8000),
+    ("vave-firmware", 0x020C_0000),
+];
 
 /// The file with the recorded breaks, which the release build holds.
 const BREAKS: &str = "../../assets/breaks/breaks.bin";
@@ -55,11 +59,17 @@ fn features() -> String {
 /// into RAM. A name can also be that of a table in a static, which then leaves the cache for
 /// constants to others.
 ///
+/// The section lies as high as its largest size allows, because a call reaches 4 MiB and the
+/// flash begins 3.5 to 4 MiB above the RAM. Higher code reaches more of the flash.
+///
 /// The section is not part of what the start-up code of `fm1` copies, because the watchdog
 /// does not run yet at that time. The firmware copies it from `__ram_code_load` on to
 /// `__ram_code_start`. A name that fits no function stops the link.
 fn ram_code_script(list: &str, names: &str) -> Result<String, String> {
-    let mut script = "SECTIONS {\n  .ram_code : ALIGN(4) {\n".to_owned();
+    let most = RAM_CODE_BYTES + RESERVED_BYTES;
+    let mut script = format!(
+        "SECTIONS {{\n  .ram_code MAX(ALIGN(__data_end, 4), __interrupt_stack_end - {most}) : ALIGN(4) {{\n"
+    );
     for name in names.lines().filter(|line| !line.starts_with('#')) {
         let is_known = RAM_CODE_CRATES.iter().any(|start| name.starts_with(start));
         let is_plain = |letter: char| letter.is_ascii_alphanumeric() || "_*".contains(letter);
@@ -120,7 +130,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "cargo::rustc-link-arg-bin=vave-firmware=-T{}",
         script.display()
     );
-    // The test build has no recordings.
+    // The test build has no recordings, but a table, which leaves its place to code this way.
     if ram_code == RELEASE_RAM_CODE {
         let size = fs::metadata(Path::new(directory).join(BREAKS))
             .map_err(|error| format!("cannot read {BREAKS}: {error}"))?
@@ -129,12 +139,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!("cargo::rerun-if-changed=breaks.ld");
         println!("cargo::rustc-link-arg-bin=vave-firmware=--defsym=__breaks_bytes={size}");
         println!("cargo::rustc-link-arg-bin=vave-firmware=-T{directory}/breaks.ld");
+    } else {
+        println!("cargo::rerun-if-changed=table.ld");
+        println!("cargo::rustc-link-arg-bin=vave-firmware=-T{directory}/table.ld");
     }
     println!("cargo::rustc-link-arg-bins=-Tfm1.ld");
     println!("cargo::rustc-link-arg-bins=-T{directory}/stacks.ld");
-    println!(
-        "cargo::rustc-link-arg-bin=vave-dsp-check=--defsym=__fm1_assets_xip_end={APPLICATION_END:#x}"
-    );
+    for (image, end) in CODE_ENDS {
+        println!("cargo::rustc-link-arg-bin={image}=--defsym=__fm1_assets_xip_end={end:#x}");
+    }
     for script in ["../vave-recovery-core/layout.ld", "image.ld"] {
         println!("cargo::rerun-if-changed={script}");
         println!("cargo::rustc-link-arg-bin=vave-firmware=-T{directory}/{script}");

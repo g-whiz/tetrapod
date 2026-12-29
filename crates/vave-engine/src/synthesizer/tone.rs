@@ -129,7 +129,7 @@ impl Tone {
             shapes: shapes(settings, values),
             mix: Ramp::new(values.mix),
             mix_target: values.mix,
-            filter: Filter::new(settings.output, values.cutoff, values.resonance),
+            filter: Filter::new(settings.response, values.cutoff, values.resonance),
             envelope,
             gain: StereoGain::new(left, right),
             level,
@@ -165,7 +165,7 @@ impl Tone {
             self.mix_target = values.mix;
         }
         self.filter
-            .set(settings.output, values.cutoff, values.resonance);
+            .set(settings.response, values.cutoff, values.resonance);
         self.envelope.set(
             settings.attack,
             settings.decay,

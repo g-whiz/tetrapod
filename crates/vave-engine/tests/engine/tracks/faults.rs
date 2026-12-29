@@ -189,7 +189,7 @@ fn a_broken_block_is_silent_and_the_track_starts_anew() {
         stage.equip(0, instrument);
         stage.change(0, PatchChange::Module(Place::Channel, Some(&BROKEN)));
         stage.change(0, PatchChange::Module(first, Some(&DISTORTION)));
-        stage.set(0, first, 1, Norm::ONE);
+        stage.set(0, first, 2, Norm::ONE);
         stage.change(0, PatchChange::Module(slot, Some(&FILTER)));
         stage.set(0, slot, 2, Norm::saturating(20_000));
         stage.set(0, slot, 3, Norm::ONE);

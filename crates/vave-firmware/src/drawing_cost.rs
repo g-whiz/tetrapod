@@ -106,6 +106,15 @@ const PAGES: [&str; 7] = [
     "page 6, knobs",
     "page 7, knobs",
 ];
+/// The kinds of insert effects, in the order in which ALGORITHM finds them.
+const EFFECTS: [&str; 6] = [
+    "filter",
+    "distortion",
+    "EQ",
+    "compressor",
+    "gate",
+    "ring modulator",
+];
 /// The white key of a hit of each kind.
 const HITS: [(u8, &str); 6] = [
     (0, "kick"),
@@ -127,6 +136,8 @@ static SESSION: ConstStaticCell<Session> = ConstStaticCell::new(Session::new());
 static DRAWING: ConstStaticCell<Picture> = ConstStaticCell::new(Picture::new());
 static OUTPUT: ConstStaticCell<BlockOutput> = ConstStaticCell::new(BlockOutput::new());
 static INTERFACE: StaticCell<Interface> = StaticCell::new();
+/// The interface after the list of projects, which the first one keeps offering.
+static LATER_INTERFACE: StaticCell<Interface> = StaticCell::new();
 static MEMORY: Memory = Memory::new();
 static BREAKS: ComputedBreaks = ComputedBreaks::new();
 static BLOCK: ConstStaticCell<[Frame; FRAMES]> = ConstStaticCell::new([[0; 2]; FRAMES]);
@@ -154,7 +165,7 @@ fn run(_: Board) -> ! {
         block: BLOCK.take(),
         output: OUTPUT.take(),
         sound,
-        interface: interface(),
+        interface: interface(&INTERFACE),
         blocks: 0,
     };
     if device.sound.take_refusal() {
@@ -167,13 +178,8 @@ fn run(_: Board) -> ! {
 }
 
 #[inline(never)]
-fn interface() -> &'static mut Interface {
-    INTERFACE.init_with(Interface::new)
-}
-
-#[inline(never)]
-fn renew(interface: &mut Interface) {
-    *interface = Interface::new();
+fn interface(cell: &'static StaticCell<Interface>) -> &'static mut Interface {
+    cell.init_with(Interface::new)
 }
 
 fn name(marker: &str, name: &str) {
@@ -205,6 +211,8 @@ impl Device {
             name(PART, sound);
             self.show_pages(0, hit);
         }
+        name(PART, "effects");
+        self.show_effects();
         name(PART, "demo");
         self.show_chop();
         self.tap(home);
@@ -251,7 +259,7 @@ impl Device {
         self.turn(Knob::Select, 1);
         self.tap(Control::Button(Button::Sel));
         self.measure("save question");
-        renew(self.interface);
+        self.interface = interface(&LATER_INTERFACE);
     }
 
     /// Moves the frame over the engines of a synthesizer.
@@ -267,16 +275,48 @@ impl Device {
     }
 
     /// Turns each knob on every page of a sound. `key` is a white key of its track on the
-    /// overview, and `sound` one on the first screen of the track. The button for the next page
-    /// is dark on the last one.
+    /// overview, and `sound` one on the first screen of the track.
     fn show_pages(&mut self, key: u8, sound: u8) {
         self.open(key);
         self.tap(Control::Button(Button::Seq));
         self.tap(white(sound));
         self.tap(Control::Button(Button::Edit));
-        let next = Control::Button(Button::OctaveUp);
+        self.turn_pages(|page| name(SCREEN, page));
+        self.tap(Control::Button(Button::Home));
+    }
+
+    /// Puts each kind of insert effect into the first slot of a synthesizer and turns the knobs
+    /// on its pages and on those of the delay and the reverb. The slots are empty afterwards.
+    #[inline(never)]
+    fn show_effects(&mut self) {
+        let [home, fx, edit] = [Button::Home, Button::Fx, Button::Edit].map(Control::Button);
+        self.open(8);
+        self.tap(fx);
+        for kind in EFFECTS {
+            name(SCREEN, "slots");
+            self.turn(Knob::Algorithm, 1);
+            self.measure_picture();
+            name(SCREEN, kind);
+            self.tap(edit);
+            self.turn_pages(|_| ());
+            self.tap(home);
+        }
+        self.turn(Knob::Algorithm, -6);
+        self.tap(home);
+        self.tap(home);
+        self.tap(black(1));
+        self.tap(fx);
+        name(SCREEN, "sends");
+        self.turn_pages(|_| ());
+        self.tap(home);
+        self.tap(home);
+    }
+
+    /// Turns each knob on every page from the first one on. The button for the
+    /// next page is dark on the last one. `begin` gets the name of each page.
+    fn turn_pages(&mut self, begin: impl Fn(&str)) {
         for page in PAGES {
-            name(SCREEN, page);
+            begin(page);
             self.picture.forget();
             self.measure_picture();
             for (knob, detents) in TURNS {
@@ -286,9 +326,8 @@ impl Device {
             if !self.is_lit(Button::OctaveUp) {
                 break;
             }
-            self.tap(next);
+            self.tap(Control::Button(Button::OctaveUp));
         }
-        self.tap(Control::Button(Button::Home));
     }
 
     fn show_chop(&mut self) {

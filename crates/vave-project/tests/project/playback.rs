@@ -270,7 +270,7 @@ fn connect(project: &mut Project, on: u8) {
         (Place::Instrument, 1),
         (Place::Instrument, 4),
         (insert(0), 2),
-        (insert(1), 1),
+        (insert(1), 2),
     ];
     for ((index, number), (place, target)) in ConnectionIndex::all().zip(0..).zip(targets) {
         let target = parameter(project, on, place, target);

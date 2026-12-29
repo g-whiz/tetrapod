@@ -215,7 +215,7 @@ A pulse uses only the 15 fractions from 1/4 to 1 whose denominator is at most 7,
 
 The alternative was a pattern of 4 sweeps with 1 to 4 lit ones, and a mixture of neighbouring patterns for the levels between them. It has finer steps, but the mixture adds slow changes. At a level of 21/64 it changes the brightness by 41% of its mean, up and down, at 36 Hz, and at 19/64 by 30% at 21 Hz (calculated). The eye sees changes at these rates.
 
-While the panel shows lights, the test build adds some for a comparison on five buttons. The interface leaves FX, LFO, and GLO dark on every screen. Where it switches SEL on, for example in the choice of an engine, SEL is solid and does not blink. ENV has the brightness of the comparison also where the interface switches it on:
+While the panel shows lights, the test build adds some for a comparison on five buttons. The interface leaves GLO dark on every screen. Where it switches SEL on, for example in the choice of an engine, SEL is solid and does not blink. ENV, FX, and LFO have the look of the comparison also where the interface switches them on:
 
 | Button | Light |
 | --- | --- |
@@ -381,8 +381,8 @@ There is one hand-over for each block, and CPU1 never sees the mixer, so a failu
 The changes reach the tracks as follows:
 
 - Notes, launches, and lanes come from the sequencer with their frames.
-- Values of a sound, levels, pans, and sends become changes of a patch. Each track takes at most 16 of them in a block, and the rest follows in the next blocks. No patch is loaded while the instrument plays, because a load makes a block expensive.
-- Mutes, solos, throws, and MASTER go to the mixer of the engine, which fades them.
+- Values of a sound, levels, pans, sends, and insert effects become changes of a patch. A new kind of insert comes with all of its values in one block, and its slot fades from the old effect to the new one. Each track takes at most 16 of them in a block, and the rest follows in the next blocks. No patch is loaded while the instrument plays, because a load makes a block expensive.
+- Mutes, solos, throws, and MASTER go to the mixer of the engine, which fades them. So do the settings of the delay and the reverb.
 - Chops belong to the session. The sampler reads them in the block that comes next.
 
 The image starts CPU1 at every start, before the board, because the ROM can start it only early and once after a reset. A test build that was told to carry out a step of the test of CPU1 does not start it for the instrument. The core holds CPU1 at each start and on every way into download mode (Section 8 of `docs/design/recovery-core.md`), and a panic holds it too.
@@ -422,7 +422,7 @@ Host tests cover `vave-app`, with every value of the measurement for a clock tha
 - The display gets the six commands of the driver, the whole start-up with its waits, and then a picture. Nothing else comes between them.
 - No command `FA`, `FC`, or `FE` ever goes out. The runner checks this in every scenario.
 - The light of a clip is on, and the light of ARP is off, because ARP has no function yet.
-- In the test build, the light of FX pulses twice in 4.1 s, that of SEL blinks, and those of ENV, LFO, and GLO have their steady brightness. In the release build, ENV is fully lit, because it works on the overview, and the other four are dark.
+- In the test build, the light of FX pulses twice in 4.1 s, that of SEL blinks, and those of ENV, LFO, and GLO have their steady brightness. In the release build, ENV and FX are fully lit, because they work on the overview, LFO is on for 1.6 s of every 2 s, and the other two are dark.
 - While the test build measures (`just check-device-song-times`), and when it may not run code from RAM (`just check-device-recovery`), the whole panel is dark.
 - The keys start the song and open screens.
 - No sample is louder than a quarter of full scale, also with MASTER and the levels of all tracks at their ends. After the turn of each of the knobs 1 to 4, the overview has to show the level of its track at its end, and those of the later tracks not yet. The loudest one must then be above an eighth, so that a missing division shows. In the test build every sample is 0.
@@ -442,7 +442,7 @@ These checks belong to the bootstrap session of the test of CPU1 (Section 5.9 of
 | Check | What the owner does | What is right | What we do if it is wrong |
 | --- | --- | --- | --- |
 | U1: keys, before any song | On the overview, turn SELECT to the last track and tap EDIT. Hold each of the 27 keys for a second. | The light of the held key comes on, and no other light changes, apart from the test lights (Section 5.1). | Write down which key lit what. A whole column that is wrong means that an edge is too short. Stop, and correct it in a new build with a new session. |
-| U1: buttons | Tap OCT+, OCT-, SEQ, SEQ, and HOME. Then hold FX, SEL, LFO, GLO, SAVE, ARP, REC, and ENV one after another. For each, the agent runs `status` before and while the button is held. HOME and PLAY come last. | The first five change the screen or their light. GLO shows the battery while it is held, and ENV opens the page with the envelope. REC arms the last track, whose icon the overview then shows on a white square, and its light pulses. The other five change nothing. For all eight, the first number of `values` is 0 before and above 0 while the button is held. PLAY starts the song. | As for the keys. |
+| U1: buttons | Tap OCT+, OCT-, SEQ, SEQ, and HOME. Then hold FX, and tap HOME twice after it. Hold SEL, LFO, GLO, SAVE, ARP, REC, and ENV one after another. For each, the agent runs `status` before and while the button is held. HOME and PLAY come last. | The first five change the screen or their light. FX opens the insert slots of the selected track, GLO shows the battery while it is held, and ENV opens the page with the envelope. REC arms the last track, whose icon the overview then shows on a white square, and its light pulses. The other four change nothing. For all eight, the first number of `values` is 0 before and above 0 while the button is held. PLAY starts the song. | As for the keys. |
 | U1: knobs | On the overview, turn SELECT and the knobs 1 to 4 by five clicks to the right and back. On the last track, tap EDIT and SEQ, turn PRESETS by three clicks to the right and back, and turn ALGORITHM. Turn MASTER while the agent runs `status`. | SELECT moves by one track for each click, and the knobs 1 to 4 return to their old level. PRESETS moves the view by 16 steps for each click, and ALGORITHM moves the notes by one row. MASTER gives a first number above 0. | Count the clicks that were lost or doubled. This does not stop the session. |
 | U2: first run from RAM | Watch the unit. The agent runs `status`, then `test play-demo` twice, and collects for 4 minutes. | `ram_code_refused = no`. After the second command every light goes dark, also PLAY and the test lights, and the agent gets reports whose numbers go on. | If the status says `yes`, the windows are closed, and the panel and the display stay dark from the start: keep the four `values`, and go on with the proofs. If the unit restarts or does not answer, do not repeat it. The agent reads the records in download mode, and the engine goes back into the flash. |
 | U2: restart without a power cycle | Leave the power switch alone. The agent runs `test stop-masked`, waits for the restart, and repeats the row above. | The same, and the keep-alive answer names the watchdog | As above. A failure only here points to old code in a cache (Section 3.5 of `docs/design/device-toolchain.md`). |
@@ -482,6 +482,31 @@ The number of pictures does not show whether the display skips, because it leave
 - The blocks are those that CPU0 counts, with its waits. They have 256 frames. A job of CPU1 stands for 128 frames, and its share is that of these 128.
 - The breaks are the recorded ones, which the sampler reads from the flash. The interpolation from 8 points (Section 4.2.1 of `docs/design/engine.md`) did not raise the mean of a scene, because the list for the code in RAM changed with it.
 - For the two columns with knobs, one of the four value knobs turns by one step every 20 ms, for about a second on each screen. The check also fails if a block is late then.
+- The slots for insert effects are empty, and the four LFOs of each track move nothing.
+
+`just check-device-effects` plays the scenes again with a filter, a distortion, and an equalizer on each track, all with their defaults. These are the most expensive kinds, and the controls of the front panel put them there. The check fails for the same reasons, but allows a gap of 70 ms between two moves of the water (calculated by the same model):
+
+| Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 53.3% | 63.1% | 67.5% | 69.3% | 3.7% | 25.0% | 37.2% | At least 25 | 46 ms |
+| 2 | 56.5% | 68.0% | 73.9% | 74.9% | 0.4% | 25.6% | 38.3% | At least 24 | 62 ms |
+| 3 | 53.7% | 66.2% | 64.6% | 70.6% | 2.3% | 25.2% | 35.7% | At least 24 | 64 ms |
+| 4 | 55.0% | 67.1% | 66.7% | 75.6% | 1.0% | 25.7% | 37.1% | At least 24 | 58 ms |
+
+With these effects, single moves of the water come late, but none is left out, which would make a gap of 80 ms. The limit of 70 ms is a proposal.
+
+The modulators give these shares, with one of each kind on the drums and on both synthesizers. Each one moves another value by 25%, and the insert slots are empty (measured in the same model). The sampler has no value that a modulator can move:
+
+| Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 42.9% | 53.2% | 53.8% | 58.2% | 4.4% | 15.8% | 25.7% | At least 23 |
+| 2 | 44.8% | 58.3% | 59.2% | 60.6% | 0.8% | 16.1% | 26.0% | At least 23 |
+| 3 | 43.1% | 54.5% | 55.3% | 61.4% | 2.3% | 15.8% | 24.4% | At least 23 |
+| 4 | 43.7% | 56.8% | 56.5% | 62.1% | 1.0% | 16.0% | 25.2% | At least 23 |
+
+No run has both effects and modulators.
+
+The runs with effects are older than the modulators and do not move the values of the effects. An equalizer whose bands move needs 42,100 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
 - Scene 2 is the slowest one. CPU0 is the core that decides, because it plays the drums and the breaks and mixes the tracks.
 - The demo song uses two simple synthesizer sounds. The songs of the benchmark load CPU1 much more (Section 5.6 of `docs/design/benchmark.md`).
 
@@ -514,6 +539,7 @@ What to try:
 - [ ] SELECT chooses a track on the overview, and a tap on EDIT opens it. Play it on the keys, while the song is stopped and while it runs. Does the sound come at once? OCT- and OCT+ shift the keys of the bass and the pads.
 - [ ] REC on the overview arms the selected track (OD-204). All keys then play only this track, also over a running song. REC again or HOME ends it.
 - [ ] ENV on the bass or the pads, then the knobs. Do you hear each change?
+- [ ] On a page of the bass, hold LFO and turn a knob. Does the sound move, and does the picture show it? A turn back to 0 ends it. LFO with EDIT opens the four modulators.
 - [ ] SEQ opens the steps of a clip. Tap steps in and out while the song plays. Hold a step and turn SELECT and the knobs 1 to 4 for its length, level, pan, pitch, and chance.
 - [ ] The sampler plays the recorded breaks. Do their kicks still ring?
 - [ ] EDIT on the track of the breaks opens the chop editor. Hold EDIT and tap OCT- to undo, or OCT+ to redo.
@@ -522,8 +548,8 @@ What to try:
 
 What does nothing yet:
 
-- SAVE, ARP, FX, LFO, and a tap on GLO, which only shows the battery while it is held. The tempo and the key of the song cannot be changed.
-- The screens for effects and macros are empty.
+- SAVE, ARP, and a tap on GLO, which only shows the battery while it is held. The tempo and the key of the song cannot be changed.
+- The screens for performance effects and macros are empty.
 - PRESETS loads no presets, and ALGORITHM finds only one engine.
 
 What is lost when the unit is switched off, and also after a reset by the watchdog: everything. Each start begins with the demo song again, so write down what you want to keep.

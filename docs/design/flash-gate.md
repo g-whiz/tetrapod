@@ -60,18 +60,18 @@ The packager is `fm1-cli` of fm1-rust, at the revision that pins `fm1`. Its sour
 The only input is the linked file `target/device/IMAGE.elf`. The packager writes a `.bin` and a `.fwsc` beside its input and would replace the raw image, so `scripts/device-package` first copies the file to a directory of its own. The program is called `fm1`, and the script runs this command:
 
 ```sh
-fm1 package /tmp/package/vave-firmware-test.elf --app-only --product-id FM-1_902
+fm1 package /tmp/package/vave-firmware-test.elf --product-id FM-1_902
 ```
 
 M-Flasher installs a package only if the identity names the connected model before the underscore [MF-OPS]. The release build has the identity `FM-1_901`, the default of the packager, and the test build has `FM-1_902`. M-Flasher prints the identity in its plan, so the plan shows which build it would write. The SHA-256 of the package stays the check that decides (Section 8.2).
 
-With `--app-only`, the packager refuses an application that reaches beyond physical `0x93000` and a file with separate assets [CLI-RUN]. The script therefore leaves this option out for the release build, whose recorded breaks lie in the section `.fm1_assets` behind the code (Section 5 of `docs/design/device-toolchain.md`). The code of both builds still has to end before `0x93000`, because the linker gives it no more room. The written range has to end at `0xDC000` at the latest, which `flash-gate` and `check-package` check for both.
+With `--app-only`, the packager refuses an application that reaches beyond physical `0x93000` and a file with separate assets [CLI-RUN]. The script therefore leaves this option out for both builds, because each of them holds data in the section `.fm1_assets` behind the code (Section 5 of `docs/design/device-toolchain.md`). The code of both builds still has to end before `0x93000`, because the linker gives it no more room. The written range has to end at `0xDC000` at the latest, which `flash-gate` and `check-package` check for both.
 
 ### 4.2. Content
 
-The package holds a header with the identity, and one entry, `flash.bin`. It has no `VM` or `USR` record and no signature. In `flash.bin`, `0x00000..0x04000` holds only `FF` in place of the boot area. The records `app_area_head` and `app.bin` start at `0x04000`, and the application starts at `0x04120`. Both are scrambled with the chip key `0x980F`, and the end is filled to a whole sector [CLI-FWSC].
+The package holds a header with the identity, and one entry, `flash.bin`. It has no `VM` or `USR` record and no signature. In `flash.bin`, `0x00000..0x04000` holds only `FF` in place of the boot area. The records `app_area_head`, `app.bin`, and `assets.bin` start at `0x04000`, and the application starts at `0x04120`. Both are scrambled with the chip key `0x980F`, and the end is filled to a whole sector [CLI-FWSC].
 
-The package of the release build has a third record, `assets.bin`, for the breaks. They start at the first sector behind the application, are scrambled with the same key, and have a CRC of their own. The unused bytes in front of and behind them are `FF` in the flash. In the package of the test build, which has no such record, the unused bytes are `FF` before they are scrambled.
+The third record holds the breaks in the release build and the table of the measurements in the test build. It starts at the first sector behind the application, is scrambled with the same key, and has a CRC of its own. The unused bytes in front of and behind it are `FF` in the flash.
 
 M-Flasher takes only the part from `0x04000` to the end of `flash.bin`, and writes the sectors that differ. Its command `firmware` never writes the boot area. Before the first write it saves a backup [MF-OPS].
 

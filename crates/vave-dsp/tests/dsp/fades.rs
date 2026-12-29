@@ -3,7 +3,7 @@ use core::{f64::consts::TAU, ops::Range};
 use vave_dsp::{
     FadeOut, RangeError, StereoGain, TICK_FRAMES,
     envelope::{Attack, Decay, Envelope, Release, Sustain},
-    filter::{Cutoff, Filter, Output, Resonance},
+    filter::{Cutoff, Filter, Resonance, Response},
 };
 
 use crate::support::SAMPLE_RATE;
@@ -237,9 +237,9 @@ fn a_takeover_by_a_quieter_note_clicks_no_more_than_a_release_or_its_own_decay()
 fn a_crossfade_into_a_filter_clicks_as_little_as_a_fade() -> Result<(), RangeError> {
     let levels = fade_out();
     for (output, cutoff) in [
-        (Output::Low, 100.0),
-        (Output::Low, 1000.0),
-        (Output::High, 1000.0),
+        (Response::Low12, 100.0),
+        (Response::Low12, 1000.0),
+        (Response::High12, 1000.0),
     ] {
         let filter = Filter::new(output, Cutoff::new(cutoff)?, Resonance::new(0.7)?);
         for hertz in [40.0, 55.0] {
@@ -266,7 +266,7 @@ fn a_crossfade_into_a_filter_clicks_as_little_as_a_fade() -> Result<(), RangeErr
 
 #[test]
 fn a_filter_changes_its_output_without_a_click() -> Result<(), RangeError> {
-    let outputs = [Output::Low, Output::Band, Output::High];
+    let outputs = [Response::Low12, Response::Band, Response::High12];
     let (cutoff, resonance) = (Cutoff::new(71.0)?, Resonance::new(1.5)?);
     for (old, new) in outputs
         .into_iter()
