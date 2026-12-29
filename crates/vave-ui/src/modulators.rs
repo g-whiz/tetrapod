@@ -331,12 +331,12 @@ impl Modulators {
             .count()
     }
 
-    /// Returns the place of the first assignment to a module.
-    pub(crate) fn first_on(&self, place: Place) -> Option<u8> {
-        let mut assignments = (0..).zip(self.assignments);
-        assignments.find_map(|(index, assignment)| {
-            (assignment?.destination.place == place).then_some(index)
-        })
+    /// Returns the assignments to a module, each with its place.
+    pub(crate) fn on(&self, place: Place) -> impl Iterator<Item = (u8, Assignment)> + Clone {
+        (0..)
+            .zip(&self.assignments)
+            .filter_map(|(index, assignment)| Some((index, (*assignment)?)))
+            .filter(move |(_, assignment)| assignment.destination.place == place)
     }
 
     /// Returns how many assignments run for each voice if the modulator in `slot` has this kind.
@@ -479,6 +479,16 @@ impl Modulation {
         self.0
             .get(usize::from(track.number()))
             .unwrap_or(&self.0[0])
+    }
+
+    /// Removes every assignment to a module of a track.
+    pub(crate) fn remove(&mut self, track: TrackIndex, place: Place) {
+        if let Some(track) = self.0.get_mut(usize::from(track.number())) {
+            let is_there = |assignment: &mut Assignment| assignment.destination.place == place;
+            for assignment in &mut track.assignments {
+                assignment.take_if(is_there);
+            }
+        }
     }
 
     /// Replaces a part and returns the old one, both as bytes. Returns `None` for bytes that
