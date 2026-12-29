@@ -31,7 +31,7 @@ OUTPUT must not exist, and it must not lie in a git repository that does not ign
   --fade SECONDS   fade at the end of the part, up to 0.5 (default 0.03)
   --pad            keep the rate and fill the last block with silence
   --shaping PART   noise moved from high to low frequencies, from 0 to 0.9 (default 0)
-  --boost          raise the treble by what the player takes from it
+  --boost          raise the treble for a player with straight lines
   --force          replace OUTPUT if it exists
   --help           print this text
 ";

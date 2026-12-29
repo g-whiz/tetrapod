@@ -480,7 +480,7 @@ The number of pictures does not show whether the display skips, because it leave
 - The page of the drum kit is complete 110 to 117 ms after ENV goes down.
 
 - The blocks are those that CPU0 counts, with its waits. They have 256 frames. A job of CPU1 stands for 128 frames, and its share is that of these 128.
-- The breaks are the recorded ones, which the sampler reads from the flash.
+- The breaks are the recorded ones, which the sampler reads from the flash. The interpolation from 8 points (Section 4.2.1 of `docs/design/engine.md`) raised the mean of a scene by at most 0.3 points, with a new list for the code in RAM.
 - For the two columns with knobs, one of the four value knobs turns by one step every 20 ms, for about a second on each screen. The check also fails if a block is late then.
 - The slots for insert effects are empty, and the four LFOs of each track move nothing.
 

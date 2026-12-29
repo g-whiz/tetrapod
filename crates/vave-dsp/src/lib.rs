@@ -54,6 +54,7 @@ mod log2;
 pub mod noise;
 pub mod oscillator;
 mod parameter;
+mod playback;
 mod ramp;
 pub mod reverb;
 mod ring_down;

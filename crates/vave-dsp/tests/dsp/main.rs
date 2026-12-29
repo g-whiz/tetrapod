@@ -43,6 +43,8 @@ mod oscillator;
 #[cfg(test)]
 mod parameter;
 #[cfg(test)]
+mod playback;
+#[cfg(test)]
 mod ramp;
 #[cfg(test)]
 mod reverb;

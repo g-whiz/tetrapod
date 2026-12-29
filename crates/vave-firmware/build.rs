@@ -52,7 +52,8 @@ fn features() -> String {
 }
 
 /// Returns the linker script that moves the functions of `names`, which the file `list` holds,
-/// into RAM.
+/// into RAM. A name can also be that of a table in a static, which then leaves the cache for
+/// constants to others.
 ///
 /// The section lies as high as its largest size allows, because a call reaches 4 MiB and the
 /// flash begins 3.5 to 4 MiB above the RAM. Higher code reaches more of the flash.
@@ -75,7 +76,7 @@ fn ram_code_script(list: &str, names: &str) -> Result<String, String> {
         }
         writeln!(
             script,
-            "    __ram_code_mark = .;\n    *(.text._R*{name})\n    ASSERT(. > __ram_code_mark, \"{list} holds {name}, and the image holds no other function of this name\")"
+            "    __ram_code_mark = .;\n    *(.text._R*{name} .rodata._R*{name})\n    ASSERT(. > __ram_code_mark, \"{list} holds {name}, and the image holds no other function of this name\")"
         )
         .map_err(|error| error.to_string())?;
     }

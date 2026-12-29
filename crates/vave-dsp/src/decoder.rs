@@ -5,9 +5,12 @@
 //! channel. It starts with the first sample in 16 bits, the index of the step
 //! size, and a reserved byte, which the decoder ignores.
 
-use core::{hint::black_box, slice};
+use core::hint::black_box;
 
-use crate::parameter::parameter;
+use crate::{
+    parameter::parameter,
+    playback::{ONE_AS_F32, Playback},
+};
 
 parameter! {
     /// The number of samples that a decoder moves ahead for each frame of its
@@ -46,28 +49,6 @@ impl core::error::Error for DecodeError {}
 
 const BLOCK_BYTES: usize = 256;
 pub(crate) const BLOCK_SAMPLES: u32 = 505;
-/// The bytes of a block after its header, with two samples in each.
-const CODE_BYTES: u16 = 252;
-
-/// What follows the data. It decodes to 0 at the same cost as any other block.
-static SILENCE: [u8; BLOCK_BYTES] = [0; BLOCK_BYTES];
-
-/// The number of bits after the binary point of a position between two samples.
-pub(crate) const FRACTION_BITS: u32 = 24;
-/// The distance between two samples, as a position and as its value in `f32`.
-pub(crate) const ONE: u32 = 1 << FRACTION_BITS;
-pub(crate) const ONE_AS_F32: f32 = 16_777_216.0;
-
-/// The position of the last sample of a part, counted from the first one.
-pub(crate) const PART_END: u32 = 2 * ONE;
-
-/// The largest position that a speed leads to, in whole samples.
-pub(crate) const LARGEST_AHEAD: u32 = 5;
-
-/// The number of frames that are silenced at once. At the highest speed, they cover 128
-/// samples, and a `u32` holds a distance of up to 255.
-const SURPLUS_FRAMES: u32 = 32;
-
 /// The distances between decoded samples, by step index. An encoder needs them.
 pub const STEP_SIZES: [u16; 89] = [
     7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66,
@@ -179,7 +160,7 @@ impl Place {
         reason = "a sample is limited to 16 bits"
     )]
     pub fn follow(self, code: u8) -> Self {
-        let (sample, moves) = follow(self.sample.into(), self.moves, code);
+        let (sample, moves) = follow(self.sample.into(), self.moves, code.into());
         Self {
             sample: sample as i16,
             moves,
@@ -215,41 +196,24 @@ impl Place {
 /// ```
 #[derive(Clone, Debug)]
 pub struct Decoder {
-    step: u32,
-    /// The part of the data that holds the next frame.
-    part: Part,
-    /// The position of the next frame in that part, in whole samples and in the bits
-    /// after the binary point.
-    ahead: u32,
-    fraction: u32,
+    playback: Playback<BLOCK_BYTES, 4>,
 }
 
 impl Decoder {
     /// Creates a decoder that starts at the first sample.
     #[must_use]
     pub fn new(speed: Speed) -> Self {
-        let mut decoder = Self {
-            step: 0,
-            part: Part::before(0),
-            ahead: 0,
-            fraction: 0,
-        };
-        decoder.set(speed);
-        decoder.start_at(0);
-        decoder
+        Self {
+            playback: Playback::new(step(speed)),
+        }
     }
 
     /// Changes the speed and goes on from the current place.
     ///
     /// The pitch jumps and the signal does not, so the change makes no click. The
     /// function is safe to call in the audio path.
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "a speed is positive and at most 4, so the product is at most 2 to the power of 26"
-    )]
     pub fn set(&mut self, speed: Speed) {
-        self.step = (speed.value() * ONE_AS_F32) as u32;
+        self.playback.set_step(step(speed));
     }
 
     /// Moves to `sample`, counted from 0 at the start of the data.
@@ -258,23 +222,24 @@ impl Decoder {
     /// 505`, which starts at byte `n / 505 * 256`. A caller that lends only the
     /// data from that byte on starts at sample `n % 505` instead.
     ///
-    /// A block can only be decoded from its start. The next call to
-    /// [`render`](Self::render) therefore also decodes the samples of the block
-    /// that lie before `sample`, which are up to 504. A place after the end of the
-    /// data gives silence. The function is safe to call in the audio path.
+    /// A block can only be decoded from its start, and the interpolation also reads the
+    /// three samples before `sample`. The next call to [`render`](Self::render)
+    /// therefore also decodes up to 507 samples that lie before `sample`. A place after
+    /// the end of the data gives silence. The function is safe to call in the audio path.
     pub fn start_at(&mut self, sample: u32) {
-        let (block, sample) = block_of(sample);
-        self.part = Part::before(block);
-        self.ahead = sample + 3;
-        self.fraction = 0;
+        self.playback.start_at(sample);
     }
 
-    /// Replaces `output` with the next samples of `data`, from -1 to 1.
+    /// Replaces `output` with the next samples of `data`.
     ///
     /// `data` consists of whole blocks and is the same in each call. Between two
-    /// samples the decoder interpolates in a straight line. After the last sample
-    /// it gives silence. No content of `data` can make it panic. The function is
-    /// safe to call in the audio path.
+    /// samples the decoder interpolates with a filter that reads 4 samples on each
+    /// side, and silence before the first sample. It can give values up to 2 there.
+    /// After the last sample it gives silence. No content of `data` can make it panic.
+    /// The function is safe to call in the audio path.
+    ///
+    /// Above a speed of 1, the frequencies above half the output rate fold back, because
+    /// the filter leaves them in.
     ///
     /// # Errors
     ///
@@ -286,31 +251,11 @@ impl Decoder {
     /// - [`DecodeError::StepIndex`] when playback reaches a block whose header
     ///   holds an index above 88.
     pub fn render(&mut self, data: &[u8], output: &mut [f32]) -> Result<(), DecodeError> {
-        let (blocks, rest) = data.as_chunks::<BLOCK_BYTES>();
-        if !rest.is_empty() {
+        if !data.len().is_multiple_of(BLOCK_BYTES) {
             output.fill(0.0);
             return Err(DecodeError::Truncated);
         }
-        let mut reader = Reader::new(blocks, &self.part);
-        let mut frames = output.iter_mut();
-        loop {
-            self.play(&mut reader, &mut frames);
-            if frames.len() == 0 {
-                self.part = reader.part();
-                return Ok(());
-            }
-            match Header::read(blocks, reader.next_block) {
-                Ok(header) => {
-                    reader.open(&header);
-                    self.ahead -= 1;
-                }
-                Err(error) => {
-                    self.part = reader.part();
-                    frames.into_slice().fill(0.0);
-                    return Err(error);
-                }
-            }
-        }
+        self.playback.render(data, output)
     }
 
     /// Replaces `output` like [`render`](Self::render), up to the last of `samples`.
@@ -327,23 +272,18 @@ impl Decoder {
         samples: &Samples<'_>,
         output: &mut [f32],
     ) -> Result<(), DecodeError> {
-        let end = samples.end();
-        let first_block = self.part.next_block;
         let result = self.render(samples.data, output);
-        if let Some(blocks) = end.blocks_before(first_block, self.part.next_block) {
-            let samples = blocks * BLOCK_SAMPLES + 2 * u32::from(self.part.bytes) + self.ahead;
-            end.silence_surplus(samples, self.fraction, self.step, output);
-        }
+        let blocks = samples.data.len() / BLOCK_BYTES;
+        self.playback
+            .silence_after_last(blocks, samples.last, output);
         result
     }
 
     /// Returns whether the last of `samples` lies before the next frame, so that
     /// [`render_samples`](Self::render_samples) gives only silence from now on.
     ///
-    /// The result holds after a call to that function with the same `samples`. If
-    /// the last sample is the first one of its block, it can be true only one call later,
-    /// because the decoder has not read that block yet. The function is safe to call in the
-    /// audio path.
+    /// The result holds after a call to that function with the same `samples`. The function
+    /// is safe to call in the audio path.
     ///
     /// # Examples
     ///
@@ -360,207 +300,20 @@ impl Decoder {
     /// ```
     #[must_use]
     pub fn has_played(&self, samples: &Samples<'_>) -> bool {
-        let end = samples.end();
-        end.blocks_before(0, self.part.next_block)
-            .is_some_and(|blocks| {
-                let samples = blocks * BLOCK_SAMPLES + 2 * u32::from(self.part.bytes) + self.ahead;
-                end.distance_behind(samples, self.fraction) > 0
-            })
-    }
-
-    /// Plays until all `frames` are written, or until the next one needs the header
-    /// of the next block.
-    fn play(&mut self, reader: &mut Reader<'_>, frames: &mut slice::IterMut<'_, f32>) {
-        while self.ahead > LARGEST_AHEAD && reader.advance() {
-            self.ahead -= 2;
-        }
-        if self.ahead > LARGEST_AHEAD {
-            return;
-        }
-        let mut position = (self.ahead << FRACTION_BITS) | self.fraction;
-        'frames: loop {
-            while position >= PART_END {
-                if !reader.advance() {
-                    break 'frames;
-                }
-                position -= PART_END;
-            }
-            let Some(sample) = frames.next() else {
-                break;
-            };
-            *sample = reader.interpolate(position);
-            position += self.step;
-        }
-        self.ahead = position >> FRACTION_BITS;
-        self.fraction = position & (ONE - 1);
+        let blocks = samples.data.len() / BLOCK_BYTES;
+        let whole = self.playback.whole_samples_behind(blocks, samples.last);
+        whole > 0 || whole == 0 && self.playback.fraction() > 0
     }
 }
 
-/// Three samples in a row, of which the last two belong to one code byte. The part
-/// of a header has only two, which are its last ones.
-#[derive(Clone, Debug)]
-struct Part {
-    first: i16,
-    middle: i16,
-    last: i16,
-    /// The place in [`MOVES`] of the first entry for the code after the part.
-    moves: u16,
-    /// The number of code bytes of the block up to the end of the part.
-    bytes: u16,
-    /// The block after that of the part.
-    next_block: u32,
-}
-
-impl Part {
-    /// Creates a silent part that ends before `block`.
-    const fn before(block: u32) -> Self {
-        Self {
-            first: 0,
-            middle: 0,
-            last: 0,
-            moves: 0,
-            bytes: CODE_BYTES,
-            next_block: block,
-        }
-    }
-}
-
-/// A [`Part`] with the data after it, in the types for which the processor needs the
-/// fewest instructions.
-struct Reader<'a> {
-    first: i32,
-    middle: i32,
-    last: i32,
-    moves: u32,
-    codes: slice::Iter<'a, u8>,
-    next_block: u32,
-}
-
-impl<'a> Reader<'a> {
-    fn new(blocks: &'a [[u8; BLOCK_BYTES]], part: &Part) -> Self {
-        let [_, _, _, _, codes @ ..] = block_at(blocks, part.next_block.wrapping_sub(1));
-        Self {
-            first: part.first.into(),
-            middle: part.middle.into(),
-            last: part.last.into(),
-            moves: part.moves.into(),
-            codes: codes.get(part.bytes.into()..).unwrap_or_default().iter(),
-            next_block: part.next_block,
-        }
-    }
-
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "samples are limited to 16 bits, places are below 1024, and a block has 252 code bytes"
-    )]
-    fn part(&self) -> Part {
-        Part {
-            first: self.first as i16,
-            middle: self.middle as i16,
-            last: self.last as i16,
-            moves: self.moves as u16,
-            bytes: CODE_BYTES - self.codes.len() as u16,
-            next_block: self.next_block,
-        }
-    }
-
-    /// Goes to the part of the next code byte. Returns false if the block has none
-    /// left.
-    #[inline]
-    fn advance(&mut self) -> bool {
-        let Some(byte) = self.codes.next() else {
-            return false;
-        };
-        self.first = self.last;
-        (self.middle, self.moves) = follow(self.last, self.moves, *byte);
-        (self.last, self.moves) = follow(self.middle, self.moves, *byte >> 4);
-        true
-    }
-
-    /// Goes to the part of `header`, which starts with its second sample.
-    fn open(&mut self, header: &Header<'a>) {
-        self.middle = self.last;
-        self.last = header.sample;
-        self.moves = header.moves;
-        self.codes = header.codes.iter();
-        self.next_block = self.next_block.saturating_add(1);
-    }
-
-    /// Returns the value at `position`, which lies before [`PART_END`].
-    #[inline]
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "samples, their differences, and fractions have at most 24 bits, which an f32 holds exactly"
-    )]
-    fn interpolate(&self, position: u32) -> f32 {
-        let (current, next) = if position < ONE {
-            (self.first, self.middle)
-        } else {
-            (self.middle, self.last)
-        };
-        let fraction = (position & (ONE - 1)) as f32 / ONE_AS_F32;
-        (current as f32 + (next - current) as f32 * fraction) / 32_768.0
-    }
-}
-
-/// The end of a recording, for the decoders of both formats.
-pub(crate) struct End {
-    /// The number of blocks of the data.
-    pub(crate) block: usize,
-    /// The place of the last sample in the last block.
-    pub(crate) sample: u16,
-}
-
-impl End {
-    /// Returns how many blocks after the last one a decoder stands that has moved from the
-    /// block before `first` to that before `next`. Returns nothing if it has written only
-    /// frames that need no change.
-    ///
-    /// What follows the data is silent anyway, so a place far behind it needs no precision.
-    #[inline]
-    pub(crate) fn blocks_before(&self, first: u32, next: u32) -> Option<u32> {
-        const FAR: u32 = 1 << 20;
-        let blocks = (next as usize).checked_sub(self.block)?;
-        (first as usize <= self.block + 1)
-            .then(|| u32::try_from(blocks).map_or(FAR, |blocks| blocks.min(FAR)))
-    }
-
-    /// Returns how far the next frame lies behind the last sample, in the unit of a
-    /// position. The arguments are those of [`silence_surplus`](Self::silence_surplus).
-    #[inline]
-    pub(crate) fn distance_behind(&self, samples: u32, fraction: u32) -> i64 {
-        let whole = i64::from(samples) - 2 - i64::from(self.sample);
-        (whole << FRACTION_BITS) + i64::from(fraction)
-    }
-
-    /// Silences the frames of `output` after the last sample.
-    ///
-    /// The decoder has written `output`, and its next frame lies `samples` samples and
-    /// `fraction` after the place 2 samples before the first one of the last block.
-    #[inline(never)]
-    pub(crate) fn silence_surplus(
-        &self,
-        samples: u32,
-        fraction: u32,
-        step: u32,
-        output: &mut [f32],
-    ) {
-        let mut distance = self.distance_behind(samples, fraction);
-        for frames in output.rchunks_mut(SURPLUS_FRAMES as usize) {
-            if distance <= 0 {
-                return;
-            }
-            let surplus = u32::try_from(distance - 1)
-                .ok()
-                .and_then(|distance| distance.checked_div(step))
-                .map_or(frames.len(), |surplus| surplus as usize);
-            let kept = frames.len().saturating_sub(surplus);
-            if let Some(surplus) = frames.get_mut(kept..) {
-                surplus.fill(0.0);
-            }
-            distance -= i64::from(step * SURPLUS_FRAMES);
-        }
-    }
+/// Returns the positions that a decoder moves ahead for each frame.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a speed is positive and at most 4, so the product is at most 2 to the power of 26"
+)]
+pub(crate) fn step(speed: Speed) -> u32 {
+    (speed.value() * ONE_AS_F32) as u32
 }
 
 /// Divides `value` by `divisor`, which is above 0, and returns the remainder too.
@@ -650,53 +403,16 @@ impl<'a> Samples<'a> {
         let last = check::<BLOCK_BYTES>(data, count)?;
         Ok(Self { data, last })
     }
-
-    const fn end(&self) -> End {
-        End {
-            block: self.data.len() / BLOCK_BYTES,
-            sample: self.last,
-        }
-    }
-}
-
-/// The first sample of a block, the place in [`MOVES`] for the code after it, and
-/// all code bytes.
-struct Header<'a> {
-    sample: i32,
-    moves: u32,
-    codes: &'a [u8],
-}
-
-impl<'a> Header<'a> {
-    fn read(blocks: &'a [[u8; BLOCK_BYTES]], block: u32) -> Result<Self, DecodeError> {
-        let [low, high, step_index, _, codes @ ..] = block_at(blocks, block);
-        let step_index = u32::from(*step_index);
-        if step_index > LAST_STEP_INDEX {
-            return Err(DecodeError::StepIndex);
-        }
-        Ok(Self {
-            sample: i16::from_le_bytes([*low, *high]).into(),
-            moves: step_index * CODE_SIZES,
-            codes,
-        })
-    }
-}
-
-fn block_at(blocks: &[[u8; BLOCK_BYTES]], block: u32) -> &[u8; BLOCK_BYTES] {
-    let block = usize::try_from(block).ok();
-    block
-        .and_then(|block| blocks.get(block))
-        .unwrap_or(&SILENCE)
 }
 
 /// Returns the sample after `sample`, and the place in [`MOVES`] for the code that
-/// follows. The code is in the lower 4 bits of `codes`, and `moves` is its place.
+/// follows. `code` has 4 bits, and `moves` is its place.
 #[inline]
-pub(crate) fn follow(sample: i32, moves: u32, codes: u8) -> (i32, u32) {
-    let place = moves as usize + usize::from(codes & 7);
+pub(crate) fn follow(sample: i32, moves: u32, code: u32) -> (i32, u32) {
+    let place = moves as usize + (code & 7) as usize;
     let entry = MOVES[place % MOVES.len()];
     let distance = (entry >> 16).cast_signed();
-    let sign = (u32::from(codes) << 28).cast_signed() >> 31;
+    let sign = (code << 28).cast_signed() >> 31;
     let next = sample + ((distance ^ sign) - sign);
     (next.clamp(i16::MIN.into(), i16::MAX.into()), entry & 0xffff)
 }

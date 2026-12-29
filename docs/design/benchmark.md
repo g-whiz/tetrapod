@@ -45,7 +45,7 @@ All kernels are written from the cited descriptions, and no code is copied. The 
 | Ring modulator | Product of the signal and a sine from `sine` of `vave-dsp`, mixed with the signal | 32 bytes | Stereo |
 | Delay | 16-bit line at half the rate, with a half-band filter, interpolation from 8 points, and feedback | 128 bytes | Stereo, plus `line: &mut [i16]` |
 | Reverb | Four all-pass diffusers into a recirculating tank [PLATE], 16-bit at half the rate | 256 bytes, and at most 32 KiB lent | As the delay |
-| Decoder | 4-bit mono IMA ADPCM [IMA] in 256-byte blocks of 505 samples [RIFF], with linear interpolation | 32 bytes | `render(&mut self, data: &[u8], output: &mut [f32]) -> Result<(), DecodeError>` |
+| Decoder | 4-bit mono IMA ADPCM [IMA] in 256-byte blocks of 505 samples [RIFF], with an interpolation from 8 points | 52 bytes | `render(&mut self, data: &[u8], output: &mut [f32]) -> Result<(), DecodeError>` |
 | FM pair | Phase modulation of one sine by another, with feedback, on a sine of its own with a polynomial of degree 5 [FM] | 48 bytes | `render(&mut self, output: &mut [f32])` |
 | Noise | Linear congruential generator into the band-pass output of the filter, with a gain that keeps the level (Section 4.3 of `docs/design/engine.md`) | 96 bytes | `render(&mut self, output: &mut [f32])` |
 | Drum models | `Kick`, `Snare`, `Metal`, and `Clap`, and the loops and oscillators of `Metal` (Section 4.3.1 of `docs/design/engine.md`) | 328 bytes, 12 for the oscillators, and 14,784 bytes lent for the loops | `render(&mut self, output: &mut [f32])`. `Metal` also takes the square waves. |
@@ -113,9 +113,9 @@ Both effects compute several samples in one pass, step by step, because short lo
 
 The delay line clips at 4 times the full scale, which is +12 dBFS. The output of the reverb is not limited. Full-scale noise at the longest decay gave a peak of 3.1 (measured on the host), so the caller has to scale the send or the output of the reverb.
 
-The decoder reads one code byte with its two samples at a time, because decoding a whole ADPCM block at once would make one audio block cost more than the next (RT-6). It stores its place and the last three samples and has no buffer. A table of 4 KiB in flash gives the step and the next index for each code, so no code needs a branch or a multiplication. The decoder plays at up to 4 times the speed, so it reads at most 512 samples per audio block. A slice that starts inside an ADPCM block adds up to 504 samples to its first audio block, because an ADPCM block can only be decoded from its start.
+The decoder reads groups of 8 codes, as many as the next 32 frames need, because decoding a whole ADPCM block at once would make one audio block cost more than the next (RT-6). It stores its place and up to 16 samples that the next frames need again. The samples for 32 frames lie in a buffer on the stack, from which the filter of Section 4.2.1 of `docs/design/engine.md` reads them, so no read has to look for a border. A table of 4 KiB in flash gives the step and the next index for each code, so no code needs a branch or a multiplication. The decoder plays at up to 4 times the speed, so it reads at most 512 samples per audio block. A slice that starts inside an ADPCM block adds up to 507 samples to its first audio block, because an ADPCM block can only be decoded from its start and the filter also reads the three samples before the slice.
 
-A recording can end inside its last block. The type `Samples` holds checked data with the number of its samples, and `Decoder::render_samples` plays silence after the last one. Up to there it gives the same results as `render`. By the calibrated estimate, it costs about 120 cycles more per audio block than `render`, which takes about 9,000 for a drum hit and 24,000 for a break at four times the speed. From the last sample until at most one ADPCM block later, silencing the surplus costs up to about 2,000 cycles more per audio block.
+A recording can end inside its last block. The type `Samples` holds checked data with the number of its samples, and `Decoder::render_samples` plays silence after the last one. Up to there it gives the same results as `render`. By the calibrated estimate, it costs about 120 cycles more per audio block than `render`, which takes about 13,000 for a drum hit at 0.6 times the speed and 26,000 for a break at four times the speed. From the last sample until at most one ADPCM block later, silencing the surplus costs up to about 2,000 cycles more per audio block.
 
 `vave-dsp` also has a decoder for the 3-bit format of the breaks (Section 4.2.1 of `docs/design/engine.md`). The kernels `decoder-3-bit`, `decoder-3-bit-slow`, and `decoder-3-bit-end` check it in the emulator. The loads still play breaks with the 4-bit decoder. Section 5.5 estimates the difference.
 
@@ -487,6 +487,15 @@ This is a proposal for `just device-cost`:
 
 The high value takes 10 cycles for each conditional branch that is taken. The low value takes 7.5 for a forward branch and 6.3 for a backward one, which is what regular loops on an FM-1 pay for each pass [MATRYOSHKA]. A regular loop is therefore not nearly free. The unit gave 6 cycles for each pass of the shortest loop. A branch that changes its direction irregularly costs no more than a regular one (Section 2.2.2 of `docs/research/hardware.md`).
 
+The tables of the loads in this section come from an image whose decoders still interpolated with a straight line. With the filter of 8 points, the present image takes this much at 3, in thousands of cycles:
+
+| Case at 3 | Both cores | CPU1 | CPU0 | Left on CPU1 | Other core, on CPU1 | Left on CPU0 | Other core, on CPU0 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Slowest load | 1,038 | 692 | 351 | 29 | 38 | 9 | 19 |
+| Busy load | 933 | 609 | 330 | 115 | 33 | 31 | 17 |
+
+The filter adds 80 to the slowest load, which plays 8 drum hits with recordings and 2 slices. By the estimate, this load therefore lacks 9 on CPU1 and 10 on CPU0 with the work of the other core, and the busy load still fits. The songs with real patches change little (Section 5.6). The other rows and the conclusions below were not calculated again.
+
 The tables show the slowest block of each load in thousands of cycles, with the whole image at `opt-level = "s"`, and with `opt-level = 3` for the sound engine. The profile of the firmware uses the second setting, as the end of this section explains. CPU1 may use 742, CPU0 371, and both together 1,114. "Left" is the limit less the calibrated value plus 3%, so a negative number is over the limit. "Other core" is what the work of the other core adds, at 0.1 cycle for each instruction [MATRYOSHKA-EMU]. The instructions are counted by `just device-cost`:
 
 | Case at `"s"` | Both cores | CPU1 | CPU0 | Left on CPU1 | Other core, on CPU1 | Left on CPU0 | Other core, on CPU0 |
@@ -513,9 +522,9 @@ The tables show the slowest block of each load in thousands of cycles, with the 
 | The same with 2 synthesizer tracks on CPU0 | 838 | 532 | 309 | 194 | 29 | 53 | 16 |
 | Busy load | 876 | 576 | 306 | 149 | 31 | 56 | 16 |
 
-At 3, the first and the last row come from the present image. At `"s"`, these two rows come from an earlier image, whose loads compute the same.
+At 3, the first and the last row come from the last image before the filter of 8 points. At `"s"`, these two rows come from an earlier image, whose loads compute the same.
 
-At 3, all other rows are calculated from the first one and from the single tracks and the modulation of the present image. At `"s"`, they come from earlier builds, less what the shorter sine of the FM pair now saves in their drum hits, and with what the present EQ adds (calculated). The sine saves 10 with two drum tracks and 5 with one.
+At 3, all other rows are calculated from the first one and from the single tracks and the modulation of the same image. At `"s"`, they come from earlier builds, less what the shorter sine of the FM pair now saves in their drum hits, and with what the present EQ adds (calculated). The sine saves 10 with two drum tracks and 5 with one.
 
 In the rows with 2 synthesizer tracks on CPU0, a synthesizer track takes the place of the break track. At `"s"`, they come from a trial. The conclusions use the larger value for each core.
 
@@ -545,14 +554,24 @@ One track costs this much, with its modulation, its three inserts, and its level
 
 The two slices read up to 16 lines of 64 bytes from flash in the block in which they start. If none of them is cached, these add 8 to 12 (calculated). A break track then still costs less than a synthesizer track.
 
-The loads play breaks with the 4-bit decoder. The decoder for the 3-bit format of OD-64 costs this much by the calibrated value at `"s"`, in cycles per frame and voice, without the start of a slice. `just device-cost` prints these figures after the loads:
+The loads play breaks with the 4-bit decoder. The decoder for the 3-bit format of OD-64 costs this much by the calibrated value with the profile of the firmware, in cycles per frame and voice, without the start of a slice. `just device-cost` prints these figures after the loads. The straight line is the interpolation that the decoders had before:
 
-| Speed of the recording | 4 bits | 3 bits |
-| --- | --- | --- |
-| 0.6 | 52 | 56 |
-| 3.9 | 140 | 154 |
+| Speed of the recording | 4 bits | 3 bits | 4 bits, straight line | 3 bits, straight line |
+| --- | --- | --- | --- | --- |
+| 0.6 | 103 | 104 | 47 | 60 |
+| 3.9 | 200 | 202 | 130 | 142 |
 
-With 3 bits, two slices in the slowest block, of which one starts, take about 6 thousand cycles more (calculated).
+About 68 of these cycles belong to the loop of the filter (calculated from its instructions). It loads 16 words for each frame, which takes 32 cycles, and half of its products and additions run beside these loads. Several forms were tried, all for a speed of 0.6 with 3 bits:
+
+| Form | Cycles per frame |
+| --- | --- |
+| Samples and factors of 16 bits, with a buffer that each call clears | 117 |
+| Factors of 32 bits, sums of 64 bits, and a buffer without a call of `memset` or `memcpy` | 100 |
+| As built: samples and factors of 32 bits, sums of 32 bits | 104 |
+
+The form with sums of 64 bits is not used, because such multiplications beside loads can fail on the chip (Section 9 of `docs/research/hardware.md`). This is no proof of a limit in the sense of Section 5.7. The instruction for two products of 16 bits would take about 34 cycles for the 8 points (calculated from Section 2.5.12 of `docs/research/hardware.md`), but it needs assembly, which `vave-dsp` cannot hold because it is unsafe code.
+
+With 3 bits, two slices in the slowest block, of which one starts, take a few thousand cycles more (estimated).
 
 The loads play drum hits with a recording and a tone, and none with a drum model. The kernels `hit-*` time one hit of each model for an audio block, without its level and pan and without the kit. In the kernels with settings that move, a new hit starts in every fourth block, and `just device-cost` prints that block, because it is the slowest one. The other columns hold the blocks without a start. The calibrated values in thousands of cycles are:
 
@@ -574,16 +593,16 @@ The kernels `kit-*` time the kit of `vave-engine`. Four hits start in the same b
 | --- | --- | --- | --- | --- |
 | `kit-models` | Cymbal and three snares | 8 | 224 | 158 |
 | `kit-plain` | The same | 2 | 215 | 149 |
-| `kit-recordings` | Four with a recording of 3 bits and a tone | 8 | 215 | 165 |
-| `kit-recordings-4-bit` | Four with a recording of 4 bits and a tone | 8 | 205 | 156 |
+| `kit-recordings` | Four with a recording of 3 bits and a tone | 8 | 215, with a straight line between the samples | 188 |
+| `kit-recordings-4-bit` | Four with a recording of 4 bits and a tone | 8 | 205, with a straight line between the samples | 187 |
 | Hand-made hits of the loads | Four with a recording and a tone | - | 110 | 106 |
 
 - The modulation of the track takes 28 at `"s"` and 30 at 3 with 8 settings per hit, and 14 and 14 with 2. Its modulators are LFOs that belong to the track. Modulators of a voice cost more. The loads count their own modulation.
 - The kernels alone, with moving settings and with level and pan, add up to 144 at `"s"` and 124 at 3 for the cymbal and the three snares (calculated). The kit adds the reading and conversion of its settings, the starts, the ring-down, and the buffers.
-- A cymbal and three snares take 7 less at 3 than four recordings of 3 bits with their tones. In the trial of Section 4.3.5 of `docs/design/engine.md`, four cymbals took 232. The build of that trial took 168 for a cymbal and three snares, and four cymbals were not timed again. The recordings themselves are only a part of what their hits take, because each hit also has an FM pair, two envelopes, and the conversion of 8 settings.
+- A cymbal and three snares take 30 less at 3 than four recordings of 3 bits with their tones. In the trial of Section 4.3.5 of `docs/design/engine.md`, four cymbals took 232. The build of that trial took 168 for a cymbal and three snares, and four cymbals were not timed again. The recordings themselves are only a part of what their hits take, because each hit also has an FM pair, two envelopes, and the conversion of 8 settings.
 - Section 4.3.5 of `docs/design/engine.md` holds the cost of each kind of hit.
 
-Both kits run on CPU1. The slowest load has two kits and the busy load has one. This is what they leave there of the 742 thousand cycles that CPU1 may use, if the kits of the kernels take the place of the hand-made hits (calculated):
+Both kits run on CPU1. The slowest load has two kits and the busy load has one. This is what they leave there of the 742 thousand cycles that CPU1 may use, if the kits of the kernels take the place of the hand-made hits (calculated before the filter of 8 points, which takes 23 more from each kit with recordings of 3 bits, 31 with 4 bits, and up to 65 from the loads on CPU1):
 
 | Hits in each kit | Slowest load at `"s"` | Slowest load at 3 | Busy load at `"s"` | Busy load at 3 |
 | --- | --- | --- | --- | --- |
@@ -748,6 +767,7 @@ CPU1 may use 742, CPU0 371, and both together 1,114. The columns "Left" include 
 | `song-slowest` with a break track in place of one synthesizer (calculated) | 363 | 648 | 1,011 | -2 | 75 | - | - |
 | `song-slowest` with a control tick of 64 frames, OD-51 (calculated) | 361 | 601 | 962 | -1 | 124 | - | - |
 
+- These figures come from an image whose decoders interpolated with a straight line. With the filter of 8 points, `song-busy` takes 770 with 255 on CPU0, which leaves 109 there, and `song-load` takes 774. The filter adds about 11 to the break track. The other songs have no break track, and their figures stay the same.
 - `song-busy` fits on both cores by the estimate, also with the work of the other core, but the estimate leaves out the slowdown that Section 5.5 reports. If the master chain gets its EQ and compressor, 151 of the 213 are left on CPU1 after the work of the other core. The table below shows what other inserts leave.
 - The load of a whole patch adds 4 to the slowest block, which is the difference between `song-load` and `song-busy`. It was 46 before most of the load moved to the end of the fade. The value for CPU0 is calculated from it. By the estimate, and without this slowdown, the song still fits, also with the load on CPU1, where 208 are then left (calculated). The loaded patch has the same kinds of inserts, so no slot crossfades.
 - The end of the fade meets the first part of the load, in the block before the beat. This block takes 30 more than the same one of `song-busy`, by the counted instructions of the scratch build of this change, and stays far below that of the beat.
