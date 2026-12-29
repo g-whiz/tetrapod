@@ -2038,7 +2038,7 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 | Reserve | 448 | |
 | Total | 32,768 | |
 
-These sizes were measured with `size_of` on a target with addresses of 32 bits:
+These sizes hold for a target with addresses of 32 bits. They were measured with `size_of`, except the calculated ones:
 
 | Type | Bytes |
 | --- | --- |
@@ -2048,10 +2048,8 @@ These sizes were measured with `size_of` on a target with addresses of 32 bits:
 | `Kit`, `Synthesizer`, `Sampler` | 2,796, 2,620, and 860 |
 | `InsertSlot` | 452 |
 | `TrackAudio` | 1,056 |
-| `TrackReport`, `Channel` | 64 and 104 |
+| `TrackReport`, `Channel` | 128 (calculated) and 104 |
 | `Mixer`, without the lines of the delay and the reverb | 5,900 |
-
-The table is older than the positions of the modulators in the report. With them, `TrackReport` takes 128 bytes, `Track` 11,528, and `Engine` 52,012 (calculated).
 
 A track has one instrument, because the old one fades out before the new one starts (Section 9). The second instrument of the table is therefore free. The fade and what waits for its end take 272 bytes of the track (calculated).
 
@@ -2078,7 +2076,7 @@ These limits are proposals. They hold for each core on which the engine runs:
 - Large values are built in place, in the static that holds them. A function that returns a large value, or takes one by value, can put a copy into the frame of each function on the way.
 - A function that builds a large value does not call the code that renders, because its frame would stay below all of it.
 
-On CPU0 the engine shares the main stack with the main loop. Of its 16 KiB (Section 7.1 of `docs/design/architecture.md`), 1 KiB stays unused. In the release build, the deepest path of the main stack takes 11,680 bytes with the engine (calculated from the linked image, Section 5 of `docs/design/device-toolchain.md`). `Save::step`, the deepest function of the project store, takes 3,848 bytes (Section 9 of `docs/design/project-format.md`), so it must not be called from the code that renders. On CPU1, a stack of 8 KiB would hold the 6 KiB, the 1 KiB that stays unused, and 1 KiB for the worker.
+On CPU0 the engine shares the main stack with the main loop. Of its 16 KiB (Section 7.1 of `docs/design/architecture.md`), 1 KiB stays unused. Section 5 of `docs/design/device-toolchain.md` gives the deepest path of the main stack with the engine in the release build. `Save::step`, the deepest function of the project store, takes 3,848 bytes (Section 9 of `docs/design/project-format.md`), so it must not be called from the code that renders. On CPU1, a stack of 8 KiB would hold the 6 KiB, the 1 KiB that stays unused, and 1 KiB for the worker.
 
 The limits leave room for what exists. These depths include every function below the named one (calculated from linked device images with the firmware profile):
 

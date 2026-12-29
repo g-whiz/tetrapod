@@ -1758,23 +1758,7 @@ impl Interface {
                 }
                 return;
             }
-            Knob::Algorithm => {
-                if self.shows_melody() {
-                    self.scroll(detents);
-                } else if self.screen == Screen::Engines {
-                    self.engine = moved(self.engine, detents, ENGINES.into());
-                } else if matches!(self.screen, Screen::Modulators | Screen::Modulator) {
-                    self.turn_modulator_kind(detents, session);
-                } else if matches!(self.screen, Screen::Inserts | Screen::Insert) {
-                    self.change_effect(detents, session);
-                } else if self.screen == Screen::Track
-                    && Session::kind(self.track) == TrackKind::Synthesizer
-                {
-                    self.engine = ENGINE_IN_USE;
-                    self.show(Screen::Engines, session);
-                }
-                return;
-            }
+            Knob::Algorithm => return self.turn_algorithm(detents, session),
             Knob::One => 0,
             Knob::Two => 1,
             Knob::Three => 2,
@@ -1796,6 +1780,35 @@ impl Interface {
             | Screen::SecondFree
             | Screen::Engines
             | Screen::Modulators
+            | Screen::Projects
+            | Screen::SaveQuestion => {}
+        }
+    }
+
+    fn turn_algorithm(&mut self, detents: i8, session: &mut Session) {
+        if self.shows_melody() {
+            return self.scroll(detents);
+        }
+        match self.screen {
+            Screen::Engines => self.engine = moved(self.engine, detents, ENGINES.into()),
+            Screen::Modulators | Screen::Modulator => self.turn_modulator_kind(detents, session),
+            Screen::Inserts | Screen::Insert => self.change_effect(detents, session),
+            Screen::Track if Session::kind(self.track) == TrackKind::Synthesizer => {
+                self.engine = ENGINE_IN_USE;
+                self.show(Screen::Engines, session);
+            }
+            Screen::Overview
+            | Screen::Mixer
+            | Screen::Effects
+            | Screen::Macros
+            | Screen::FirstFree
+            | Screen::SecondFree
+            | Screen::Track
+            | Screen::Steps
+            | Screen::Note
+            | Screen::Chop
+            | Screen::Sound
+            | Screen::Sends
             | Screen::Projects
             | Screen::SaveQuestion => {}
         }

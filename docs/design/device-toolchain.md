@@ -156,7 +156,7 @@ A list has to be chosen again when functions in it are split, renamed, or get an
 1. Leave only the comments in the list. A line for a function that is gone would stop the link.
 2. Run `just ram-code-record RECORDING`, and the runner writes down the lines of code that the build runs in the emulator. The test build times its songs, in the time that the chip needs by the model of its caches. The release build plays its four scenes on the overview, with three effects and modulators on the tracks. Its time leaves out the missing lines, because it would draw nothing without code in RAM. `scripts/ram-code-choice --help` describes the form.
 3. Run `just ram-code-propose RECORDING BYTES`, which prints the lines for the list. It proposes no tables.
-4. Run `just check-device-ram-code`. `just song-times-model` shows the gain in the test build, and `just check-device-sound` that in the release build.
+4. Run `just check-device-ram-code`. `just song-times-model` shows the gain in the test build, and `just check-device-scenes` that in the release build.
 
 `just ram-code-propose-self-test` checks the program with small recordings. It sends the recording through the model of the instruction cache. In ten steps, it adds the functions that save the most cycles for each byte in the slowest block of each song, or in all of each scene. The code between two blocks of a song also goes through the cache. A line of the list is the name of a function with stars for what the compiler can change. A large function can be missing in a proposal although it runs often, because it stays in the cache once the rest is in RAM.
 
@@ -322,7 +322,7 @@ The image must be silent before the first key is pressed. This includes the mute
 1. The two DMA buffers of `fm1`. At the pinned revision, `fm1` fills both with zeros and drives the data line of the converter low before it starts the output. It raises the line only once the output sends silence [BSP-AUDIO].
 2. The first block that `vave-firmware` hands over, which is silent too.
 
-`check-device-sound` checks two images, and then the time that the scenes need in the second one (Section 8.2 of `docs/design/instrument.md`). `vave-firmware-emulator` must also log the line that names its start. `vave-firmware` must log nothing, and its bytes must not contain the address of the log register. The search skips the recovery core, which is the same in every image and uses this register and two beside it.
+`check-device-sound` checks two images. `check-device-scenes` checks the time that the scenes need in the second one (Section 8.2 of `docs/design/instrument.md`). `vave-firmware-emulator` must also log the line that names its start. `vave-firmware` must log nothing, and its bytes must not contain the address of the log register. The search skips the recovery core, which is the same in every image and uses this register and two beside it.
 
 `check-device-silence` checks `vave-firmware-test` with the same script. The image must obey it, play only silent frames, and log nothing. Its bytes must not contain the address of the log register.
 
@@ -380,7 +380,7 @@ The check does not see the recovery core, whose bytes lie in both images without
 
 `just check` stays limited to the host, so it needs no device toolchain. `just check-device` runs Clippy, rustdoc, `check-feature-docs`, `cargo-deny`, and the tests on the runner, builds the six images, runs the checks of Sections 6 and 7, of Section 11 of `docs/design/recovery-core.md`, of Section 5 of `docs/design/clock-and-status.md`, of the RAM reader (Section 5), of the timing program (Section 7 of `docs/design/ram-timing.md`), of the stacks (Section 5), of the interface (Section 4 of `docs/design/interface-code.md`), of the time to draw it (Section 5), and of Section 4 of `docs/design/flash-gate.md` with their self-tests, and reports the image sizes. `AGENTS.md` says when it is required.
 
-`just check-device` has two parts. `just check-device-tests` runs the checks and tests of the runner, the self-tests of the device checks, and the scenes with insert effects, and `just check-device-images` runs everything else. CI runs the parts in two jobs beside each other, `device-tests` and `device`, because one job came close to its limit of 60 minutes on a slow machine. The limit of `device` is 90 minutes. The model of the caches for both cores takes minutes for each scene, and a job reached 60 minutes on a slow machine after all of its checks had passed.
+`just check-device` has three parts. `just check-device-tests` runs the checks and tests of the runner and the self-tests of the device checks, `just check-device-scenes` plays the scenes of the song in the time of the chip, and `just check-device-images` runs everything else. CI runs the parts in three jobs beside each other, `device-tests`, `device-scenes`, and `device`, because one job came close to its limit of 60 minutes on a slow machine. The limits of `device` and `device-tests` are 90 minutes. The model of the caches for both cores takes minutes for each scene, and a job reached 60 minutes on a slow machine after all of its checks had passed.
 
 The CI job `device` does the following:
 

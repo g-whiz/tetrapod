@@ -200,7 +200,7 @@ impl Picture {
         });
         self.waiting.add(changed);
         self.decorated.add(decorated);
-        if old != Some(shown) {
+        if !old.is_some_and(|old| shown.has_same_curves(&old)) {
             self.curves.forget();
         }
         if changed.contains(self.next.0) || decorated.contains(self.next.0) {

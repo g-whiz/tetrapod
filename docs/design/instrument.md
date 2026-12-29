@@ -453,7 +453,7 @@ U3 needs a start after U2, because the measurement takes no input until the next
 
 ### 8.2. Time of the Scenes in the Release Build
 
-The time of the emulator says nothing about the caches, so `just check-device-sound` also plays each scene of the demo song in the time of the model in Section 2.5.9 of `docs/research/hardware.md`. Each scene runs on a board of its own, for three looks of about a second and then with turning knobs. The check fails if a block is late, if the scene does not sound, if any look has fewer than 15 pictures a second, or if the water skips. The limits are proposals.
+The time of the emulator says nothing about the caches, so `just check-device-scenes` plays each scene of the demo song in the time of the model in Section 2.5.9 of `docs/research/hardware.md`. Each scene runs on a board of its own, for three looks of about a second and then with turning knobs. The check fails if a block is late, if the scene does not sound, if any look has fewer than 15 pictures a second, or if the water skips. The limits are proposals.
 
 In this model, each core takes the time of its own instructions and of its own missing lines, and both share the caches. The release build with empty effect slots gave these shares (calculated by the model, on 2026-12-29):
 
@@ -484,7 +484,7 @@ The number of pictures does not show whether the display skips, because it leave
 - For the two columns with knobs, one of the four value knobs turns by one step every 20 ms, for about a second on each screen. The check also fails if a block is late then.
 - The slots for insert effects are empty, and the four LFOs of each track move nothing.
 
-`just check-device-effects` plays the scenes again with a filter, a distortion, and an equalizer on each track, all with their defaults. These are the most expensive kinds, and the controls of the front panel put them there. The check fails for the same reasons (calculated by the same model):
+The recipe then plays the scenes again with a filter, a distortion, and an equalizer on each track, all with their defaults. These are the most expensive kinds, and the controls of the front panel put them there. The check fails for the same reasons (calculated by the same model):
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -493,7 +493,7 @@ The number of pictures does not show whether the display skips, because it leave
 | 3 | 54.9% | 68.1% | 70.3% | 74.2% | 1.5% | 26.0% | 33.1% | At least 25 | 41 ms |
 | 4 | 56.2% | 70.6% | 72.0% | 79.6% | 0.3% | 26.3% | 35.2% | At least 25 | 41 ms |
 
-The modulators give these shares, with one of each kind on the drums and on both synthesizers. Each one moves another value by 25%, and the insert slots are empty (measured in the same model). The sampler has no value that a modulator can move:
+The modulators give these shares, with one of each kind on the drums and on both synthesizers. Each one moves another value by 25%, and the insert slots are empty (calculated by the same model). The sampler has no value that a modulator can move:
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

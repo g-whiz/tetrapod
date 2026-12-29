@@ -1,8 +1,6 @@
 //! The screens of the modulators, and the marks of what they move.
 
-use vave_mod::{
-    Amount, ModulatorCurve, ModulatorKind, ModulatorPosition, Norm, SLOTS, STEPS, SlotIndex,
-};
+use vave_mod::{Amount, ModulatorCurve, ModulatorKind, ModulatorPosition, Norm, SLOTS, SlotIndex};
 use vave_seq::TrackIndex;
 
 use super::{
@@ -12,7 +10,7 @@ use super::{
         Look, PANEL, VALUES_HEIGHT, VALUES_TOP, colours, disc, dot, draw_symbol, empty_card, marks,
         point, value_area, value_card, value_of, value_text,
     },
-    text_around, value,
+    text_around, text_before, value,
 };
 use crate::{
     Interface, Screen, Session,
@@ -31,17 +29,24 @@ const RANDOM_VALUES: u8 = 8;
 const STAGE_WIDTH: f32 = 0.21;
 const SUSTAIN_WIDTH: f32 = 0.16;
 
-/// A modulator as a picture shows it: some cycles beside each other, or the stages of an
-/// envelope.
+/// A modulator as a picture shows it.
 struct Plot {
     kind: ModulatorKind,
     curve: ModulatorCurve,
-    /// The note, and the first cycle in view.
-    window: (u32, u32),
-    cycles: u8,
-    /// The places where the stages of an envelope end.
-    ends: [f32; 5],
+    movement: Movement,
     position: Option<ModulatorPosition>,
+}
+
+/// What stands beside each other in the picture of a modulator.
+enum Movement {
+    Cycles {
+        note: u32,
+        /// The first cycle in view.
+        first: u32,
+        count: u8,
+    },
+    /// The stages of an envelope, with the places where they end.
+    Stages([f32; 5]),
 }
 
 impl Plot {
@@ -51,54 +56,72 @@ impl Plot {
         let position = session
             .modulator_position(track, slot)
             .filter(|position| position.kind() == kind);
-        let (note, cycle) = position.map_or((0, 0), |at| (at.note(), at.cycle()));
-        let (cycles, window) = match kind {
-            ModulatorKind::Lfo | ModulatorKind::Envelope => (1, (0, 0)),
-            ModulatorKind::Steps => (settings.choice("Length") + 1, (0, 0)),
-            ModulatorKind::Random => match settings.choice("Repeat") {
-                0 => {
-                    let first = cycle - cycle % u32::from(RANDOM_VALUES);
-                    (RANDOM_VALUES, (note, first))
+        let cycles = |count| Movement::Cycles {
+            note: 0,
+            first: 0,
+            count,
+        };
+        let movement = match kind {
+            ModulatorKind::Envelope => Movement::Stages(ends(settings)),
+            ModulatorKind::Lfo => cycles(1),
+            ModulatorKind::Steps => cycles(settings.choice("Length") + 1),
+            ModulatorKind::Random => {
+                let (note, cycle) = position.map_or((0, 0), |at| (at.note(), at.cycle()));
+                match settings.choice("Repeat") {
+                    0 => Movement::Cycles {
+                        note,
+                        first: cycle - cycle % u32::from(RANDOM_VALUES),
+                        count: RANDOM_VALUES,
+                    },
+                    count => Movement::Cycles {
+                        note,
+                        first: 0,
+                        count,
+                    },
                 }
-                count => (count, (note, 0)),
-            },
+            }
         };
         Self {
             kind,
             curve: session.modulator_curve(track, slot),
-            window,
-            cycles,
-            ends: ends(settings),
+            movement,
             position,
+        }
+    }
+
+    /// Returns the note and the first cycle in view.
+    const fn window(&self) -> (u32, u32) {
+        match self.movement {
+            Movement::Cycles { note, first, .. } => (note, first),
+            Movement::Stages(_) => (0, 0),
         }
     }
 
     /// Returns the height of the curve at a place, both from 0 to 1.
     fn height(&mut self, place: f32) -> f32 {
-        let (note, first) = self.window;
-        let position = if self.kind == ModulatorKind::Envelope {
-            let mut start = 0.0;
-            let mut found = ModulatorPosition::new(self.kind, 0, 5, 0.0);
-            for (stage, end) in (0..).zip(self.ends) {
-                if place < end {
-                    let part = (place - start) / (end - start);
-                    found = ModulatorPosition::new(self.kind, 0, stage, part);
-                    break;
+        let position = match &self.movement {
+            Movement::Stages(ends) => {
+                let mut start = 0.0;
+                let mut found = ModulatorPosition::new(self.kind, 0, 5, 0.0);
+                for (stage, end) in (0..).zip(*ends) {
+                    if place < end {
+                        let part = (place - start) / (end - start);
+                        found = ModulatorPosition::new(self.kind, 0, stage, part);
+                        break;
+                    }
+                    start = end;
                 }
-                start = end;
+                found
             }
-            found
-        } else {
-            let (cycle, part) = split(place * f32::from(self.cycles));
-            if cycle < u32::from(self.cycles) {
-                ModulatorPosition::new(self.kind, note, first.wrapping_add(cycle), part)
-            } else {
-                ModulatorPosition::new(
-                    self.kind,
-                    note,
-                    first.wrapping_add(cycle).wrapping_sub(1),
-                    1.0,
-                )
+            Movement::Cycles { note, first, count } => {
+                let (cycle, part) = split(place * f32::from(*count));
+                let last = u32::from(*count) - 1;
+                let (cycle, part) = if cycle > last {
+                    (last, 1.0)
+                } else {
+                    (cycle, part)
+                };
+                ModulatorPosition::new(self.kind, *note, first.wrapping_add(cycle), part)
             }
         };
         self.height_at(position)
@@ -106,42 +129,44 @@ impl Plot {
 
     fn height_at(&mut self, position: ModulatorPosition) -> f32 {
         let output = self.curve.output(position);
-        if self.kind == ModulatorKind::Envelope {
-            output
-        } else {
-            0.5 + 0.5 * output
+        match self.movement {
+            Movement::Stages(_) => output,
+            Movement::Cycles { .. } => 0.5 + 0.5 * output,
         }
     }
 
     /// Returns the place and the height of the moving point.
     fn point(&mut self) -> Option<(f32, f32)> {
         let position = self.position?;
-        let place = if self.kind == ModulatorKind::Envelope {
-            let stage = usize::try_from(position.cycle()).ok()?;
-            let end = *self.ends.get(stage)?;
-            let start = stage
-                .checked_sub(1)
-                .and_then(|before| self.ends.get(before));
-            let start = start.copied().unwrap_or_default();
-            start + (end - start) * position.place()
-        } else {
-            let cycles = u32::from(self.cycles);
-            let cycle = position.cycle().wrapping_sub(self.window.1) % cycles;
-            let cycle = u8::try_from(cycle).unwrap_or_default();
-            (f32::from(cycle) + position.place()) / f32::from(self.cycles)
+        let place = match &self.movement {
+            Movement::Stages(ends) => {
+                let stage = usize::try_from(position.cycle()).ok()?;
+                let end = *ends.get(stage)?;
+                let start = stage.checked_sub(1).and_then(|before| ends.get(before));
+                let start = start.copied().unwrap_or_default();
+                start + (end - start) * position.place()
+            }
+            Movement::Cycles { first, count, .. } => {
+                let cycle = position.cycle().wrapping_sub(*first) % u32::from(*count);
+                let cycle = u8::try_from(cycle).unwrap_or_default();
+                (f32::from(cycle) + position.place()) / f32::from(*count)
+            }
         };
         Some((place, self.height_at(position)))
     }
 
-    fn draw(&mut self, canvas: &mut Canvas<'_>, area: Area, look: &Look, has_point: bool) {
-        if self.kind == ModulatorKind::Envelope {
-            curve(canvas, area, 1, &look.filled(), |place| self.height(place));
-        } else {
-            let middle = area.y + area.height / 2;
-            canvas.fill(Area::new(area.x, middle, area.width, 1), look.guide());
-            curve(canvas, area, 1, &look.line(), |place| self.height(place));
+    fn draw(&mut self, canvas: &mut Canvas<'_>, area: Area, look: &Look) {
+        match self.movement {
+            Movement::Stages(_) => {
+                curve(canvas, area, 1, &look.filled(), |place| self.height(place));
+            }
+            Movement::Cycles { .. } => {
+                let middle = area.y + area.height / 2;
+                canvas.fill(Area::new(area.x, middle, area.width, 1), look.guide());
+                curve(canvas, area, 1, &look.line(), |place| self.height(place));
+            }
         }
-        if let Some((place, height)) = self.point().filter(|_| has_point) {
+        if let Some((place, height)) = self.point() {
             canvas.begin_part(0);
             dot(canvas, point(area, place, height), look.back);
         }
@@ -203,23 +228,20 @@ impl MovingPoint {
     }
 }
 
-/// Returns the moving points of the present screen.
+/// Returns the moving points of a screen that shows modulators.
 pub(crate) fn moving_points(
     interface: &Interface,
     session: &Session,
 ) -> [Option<MovingPoint>; SLOTS] {
     let mut points = [None; SLOTS];
     let is_list = interface.screen() == Screen::Modulators;
-    if !is_list && interface.screen() != Screen::Modulator && !interface.is_assigning() {
-        return points;
-    }
     for (moving, slot) in points.iter_mut().zip(SlotIndex::all()) {
         let area = if is_list { small(slot) } else { LARGE };
         if is_list || slot == interface.modulator() {
             let mut plot = Plot::new(session, interface.track(), slot);
             *moving = plot.point().map(|(place, height)| MovingPoint {
                 place: point(area, place, height),
-                window: plot.window,
+                window: plot.window(),
             });
         }
     }
@@ -232,7 +254,8 @@ fn small(slot: SlotIndex) -> Area {
     Area::new(x + 11, y + 40, 92, 62)
 }
 
-/// Draws a card for each modulator, with a small dot for each parameter that it moves.
+/// Draws a card for each modulator, with a small dot for each parameter that it moves, or
+/// their number if there are more than 8.
 pub(super) fn list(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     const MOST_DOTS: usize = 8;
     let track = interface.track();
@@ -240,7 +263,7 @@ pub(super) fn list(canvas: &mut Canvas<'_>, interface: &Interface, session: &Ses
     for slot in SlotIndex::all() {
         let (x, y) = card_place(slot.number());
         let area = Area::new(x, y, CARD_SIZE, CARD_SIZE);
-        if !canvas.touches(area.inset(-2)) {
+        if !canvas.touches(area.inset(-2)) || canvas.is_full() {
             continue;
         }
         let is_selected = slot == interface.modulator();
@@ -259,16 +282,22 @@ pub(super) fn list(canvas: &mut Canvas<'_>, interface: &Interface, session: &Ses
             badge_colour(is_selected, is_full),
         );
         let dots = if is_full { theme::FULL } else { theme::TEXT };
-        let mut column = x + 100;
-        for _ in 0..modulators.count(slot).min(MOST_DOTS) {
-            disc(canvas, (column, y + 18), 3, dots);
-            column -= 9;
+        let count = modulators.count(slot);
+        if count > MOST_DOTS {
+            let number = Label::new(format_args!("{count}"));
+            text_before(canvas, number.as_str(), (x + 104, y + 18), dots);
+        } else {
+            let mut column = x + 100;
+            for _ in 0..count {
+                disc(canvas, (column, y + 18), 3, dots);
+                column -= 9;
+            }
         }
         let look = Look {
             shades: theme::track(track),
             back,
         };
-        Plot::new(session, track, slot).draw(canvas, small(slot), &look, true);
+        Plot::new(session, track, slot).draw(canvas, small(slot), &look);
     }
 }
 
@@ -307,21 +336,19 @@ fn panel(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
         badge(canvas, (x, 12), slot, back);
     }
     let mut plot = Plot::new(session, interface.track(), interface.modulator());
-    if interface
-        .modulator_fields(session)
-        .contains(&Some(Field::Step))
-        && interface.screen() == Screen::Modulator
+    if let Movement::Cycles { count, .. } = plot.movement
+        && interface.selects_steps(session)
     {
         let step = interface.modulator_step();
-        if step < plot.cycles {
-            let place = |step: u8| f32::from(step) / f32::from(plot.cycles);
+        if step < count {
+            let place = |step: u8| f32::from(step) / f32::from(count);
             let [(start, _), (end, _)] =
                 [step, step + 1].map(|step| point(LARGE, place(step), 0.0));
             let area = Area::new(start, LARGE.y - 3, end - start, LARGE.height + 6);
             canvas.rounded(area, 2, theme::RAISED);
         }
     }
-    plot.draw(canvas, LARGE, &look, true);
+    plot.draw(canvas, LARGE, &look);
 }
 
 /// Draws the page of the selected modulator that is in view.
@@ -340,9 +367,11 @@ pub(super) fn page(canvas: &mut Canvas<'_>, interface: &Interface, session: &Ses
                     continue;
                 }
                 Some(Field::Step) => {
-                    let step = usize::from(interface.modulator_step()) % STEPS;
-                    let label = percent(settings.steps()[step]);
-                    (Some(&shapes::SOUND_LEVEL), label, "%")
+                    let step = usize::from(interface.modulator_step());
+                    let Some(value) = settings.steps().get(step) else {
+                        continue;
+                    };
+                    (Some(&shapes::SOUND_LEVEL), percent(*value), "%")
                 }
                 Some(Field::Parameter(name)) => {
                     let Some(descriptor) = parameter(kind, name) else {

@@ -173,6 +173,8 @@ When another screen opens, the drawing starts again at the top. The old screen s
 - The overview, the mixer, and the step editors for each of the four scenes, also with the large view of a held step and the two pages of a note. It draws them again for full clips, which are clips with 128 notes on one page. For long notes, which are 128 notes that last four pages and lie over each other, it leaves out the mixer. For full rolls, which are full clips whose notes have 8 repeats that fall in level, an early or late start, and a chance of 50%, it draws only the step editors.
 - The first screen of each track, and the choice of an engine with the frame on each of the four cards.
 - The 7 pages of the bass, and the pages of one hit of each kind: kick, snare, clap, open hi-hat, cymbal, and cowbell. Each page is drawn as a whole, and again after a turn of each knob.
+- The slots of a track with each kind of insert effect, and the pages of each kind and of the delay and the reverb.
+- The assignment of a modulator, the four modulators of a track with one of each kind, and the pages of each kind, while the points move.
 - The overview with the loudest hits in the water, while nothing else moves, and one move of the water without drawing it.
 - The overview with a low battery, and the battery page with one bar and with three, all with a USB host.
 - The editor of a chop, also while it scrolls, the list of projects, and the question about unsaved changes.
@@ -217,6 +219,9 @@ For the screens of the sounds, this table also gives the most steps of a later p
 | Pages of a hit | 3.13 to 4.71 | 1.00 to 2.07 | 19 to 29 | 8.7 to 17.4% |
 | Slots of a track | 2.56 to 2.79 | not measured | not measured | 12.4% |
 | Pages of the insert effects, the delay, and the reverb | 2.53 to 3.61 | not measured | not measured | 8.1 to 10.8% |
+| Amounts of a modulator, while LFO is held | 4.00 | 0.22, while the point moves | 4 | 12.1% |
+| Modulators of a track | 4.08 | 1.76, while all four points move | 24 | 11.3% |
+| Pages of a modulator | 3.42 to 4.24 | not measured | not measured | 9.9 to 15.2% |
 
 With one step in each block, a turn of a knob on a page shows within 0.10 s, and a turn in the choice of an engine within 0.13 s (calculated). The slowest turn is the one that switches the unison of a synthesizer, because it changes the whole page. A test limits the steps of a turn on the pages to 38.
 
@@ -260,7 +265,7 @@ These points are proposals:
 - On the question, SEL, SAVE, HOME, and PLAY/STOP work, and holding GLO shows the battery page (Section 3.5). The other buttons and the keys do nothing.
 - SAVE saves the open project on every other screen, but only if it has unsaved changes and the song is stopped (OD-18). Otherwise SAVE is dark and does nothing.
 - The green and the red are `green9` and `red9` of the palette of Radix [RADIX]. The owner agreed to both, although the red is close to the colour of track 1.
-- A change of a note, a chop, a value of a sound, an effect, or a value of the mixer, including mute and solo, makes a project unsaved. So does an undo, even one that leads back to what was saved. A launch and a throw do not.
+- A change of a note, a chop, a value of a sound, an effect, a modulator, what a modulator moves, or a value of the mixer, including mute and solo, makes a project unsaved. So does an undo, even one that leads back to what was saved. A launch and a throw do not.
 
 The interface does not store anything itself. `Interface::project_request` returns what the keeper of the projects is to do, which is to save the session in a place or to open the project of a place. The keeper takes as many steps as it needs and then calls `Interface::finish_project_request` with a `RequestOutcome`, which is `Done` or `Failed`. After a failed save, the project stays unsaved and no other one opens. After each failed request, a red crossed-out disk covers the middle of any screen for 1 s, or until a later request succeeds (proposal). Until the call, the interface takes no presses and no turns. The song is stopped before each request that opens a project (OD-118).
 
@@ -370,6 +375,7 @@ Each track has four modulators, and `Modulation` in the session holds their kind
 - LFO pressed alone draws nothing. After the first turn of a knob while it is held, the screen shows the curve of the selected modulator and the amounts in place of the values.
 - One detent changes an amount by 1%. An amount of 0 removes the connection. A connection that finds no free place is refused.
 - An envelope needs one of the 16 connections of the voices for each value that it moves. A turn of ALGORITHM skips it if too few are left, and goes on to the next kind. After a skipped kind or a refused connection, the numbers and the dots of the modulators that use up the connections are red until the next turn or press (proposal).
+- A dot on the card of a modulator stands for each value that it moves. With more than 8 values, the card shows their number.
 - A yellow bar over each value that a modulator moves shows the range that the modulators can reach together. It follows the polarity and `Range` of each modulator.
 - Only parameters that `vave-mod` lets a modulator move can be assigned, so choices cannot. `Interface::destinations` returns the parameters of a screen, and `Session::parameter` their values, so a further screen needs an entry in both.
 - `ModulatorCurve` of `vave-mod` draws each curve with the functions that the sound uses. After each block, the track reports the position of its modulators, and `Session::set_modulator_positions` takes them for the moving point. A point that moves redraws only its rows.

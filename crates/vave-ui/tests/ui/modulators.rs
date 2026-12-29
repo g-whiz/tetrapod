@@ -47,8 +47,12 @@ fn settings(stage: &Stage, on: u8, slot: u8) -> ModulatorSettings {
     modulators.get(SlotIndex::new(slot).unwrap()).clone()
 }
 
-fn with_glo(stage: &mut Stage, octave: Button) {
-    stage.chord(button(Button::Edit), button(octave));
+fn undo(stage: &mut Stage) {
+    stage.chord(button(Button::Edit), button(Button::OctaveDown));
+}
+
+fn redo(stage: &mut Stage) {
+    stage.chord(button(Button::Edit), button(Button::OctaveUp));
 }
 
 /// Opens the four modulators of the track on the screen.
@@ -72,9 +76,9 @@ fn a_turn_with_lfo_assigns_and_a_turn_back_to_zero_takes_it_away() {
     assign(&mut stage, &[(Knob::Three, 10)]);
     assert_eq!(assignments(&stage, 2), [(0, 8, 25), (1, 5, 5)]);
     assert_eq!(*stage.session.sounds(), sound, "the values stay");
-    with_glo(&mut stage, Button::OctaveDown);
+    undo(&mut stage);
     assert_eq!(assignments(&stage, 2), all);
-    with_glo(&mut stage, Button::OctaveUp);
+    redo(&mut stage);
     assert_eq!(assignments(&stage, 2), [(0, 8, 25), (1, 5, 5)]);
     for other in [0, 1, 3] {
         assert_eq!(assignments(&stage, other), []);
@@ -231,7 +235,7 @@ fn every_knob_of_the_pages_changes_one_value_and_undo_brings_it_back() {
                     let after = settings(&stage, 3, 0);
                     let number = changed(&before, &after);
                     if number.is_some() {
-                        with_glo(&mut stage, Button::OctaveDown);
+                        undo(&mut stage);
                     }
                     assert_eq!(settings(&stage, 3, 0), before);
                     number
@@ -314,6 +318,24 @@ fn a_kind_without_room_is_skipped_and_the_envelopes_turn_red() {
 }
 
 #[test]
+fn an_envelope_can_take_all_connections_of_the_voices() {
+    let mut stage = first_screen(0);
+    for hit in 0..8 {
+        stage.tap(white(hit));
+        assign(
+            &mut stage,
+            &[Knob::Two, Knob::Three, Knob::Four].map(|knob| (knob, 3)),
+        );
+    }
+    let moved = assignments(&stage, 0);
+    assert_eq!(moved.len(), VOICE_CONNECTIONS);
+    open_modulators(&mut stage);
+    stage.turn(Knob::Algorithm, 1);
+    assert_eq!(settings(&stage, 0, 0).kind(), ModulatorKind::Envelope);
+    assert_eq!(assignments(&stage, 0), moved);
+}
+
+#[test]
 fn a_position_of_another_kind_draws_no_point() {
     let mut stage = first_screen(2);
     open_modulators(&mut stage);
@@ -388,10 +410,14 @@ fn a_point_that_moves_leaves_the_same_picture_as_a_new_one() {
     };
     for screen in [Screen::Modulators, Screen::Modulator] {
         assert_eq!(stage.interface.screen(), screen);
+        stage.draw();
         for number in 0..12 {
+            let before = stage.display.clone();
             position(&mut stage, number);
             stage.draw();
             let moved = stage.display.clone();
+            let is_visible = screen == Screen::Modulators;
+            assert!(!is_visible || moved != before, "no point has moved");
             stage.forget_picture();
             stage.draw();
             assert!(moved == stage.display, "{screen:?} at {number}");

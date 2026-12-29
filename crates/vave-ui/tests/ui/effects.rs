@@ -180,8 +180,10 @@ fn the_undo_brings_an_effect_back_with_its_values() {
     undo(&mut stage);
     undo(&mut stage);
     let mut knob = values(&stage, 2, 0);
+    let before = knob[9].1;
     stage.turn(Knob::Four, 1);
     knob[9].1 = values(&stage, 2, 0)[9].1;
+    assert_ne!(knob[9].1, before);
     assert_eq!(
         values(&stage, 2, 0),
         knob,
