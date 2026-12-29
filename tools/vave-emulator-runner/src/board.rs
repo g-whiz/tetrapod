@@ -143,6 +143,8 @@ pub(crate) struct Board {
     paces_cpu1: bool,
     /// The address of the last single step.
     stepped: Option<u32>,
+    /// Where the second processor was at each step during the last [`step_in_time`](Self::step_in_time).
+    second_places: Vec<u32>,
     found: StackPointers,
     flash: Vec<u8>,
 }
@@ -174,6 +176,7 @@ impl Board {
             steps_singly: false,
             paces_cpu1: false,
             stepped: None,
+            second_places: Vec::new(),
         }
     }
 
@@ -366,6 +369,7 @@ impl Board {
         self.bus.flash_reads.get_or_insert_default().clear();
         self.bus.questions_for_work = 0;
         self.stepped = None;
+        self.second_places.clear();
         self.steps_singly = true;
         self.paces_cpu1 = true;
         let stop = self.advance(1);
@@ -385,13 +389,19 @@ impl Board {
     }
 
     fn follow_with_cpu1(&mut self, time: &mut ChipTime, passed: u64) -> Result<(), String> {
-        let Self { cpu1, bus, .. } = self;
+        let Self {
+            cpu1,
+            bus,
+            second_places,
+            ..
+        } = self;
         let Some(cpu1) = cpu1 else {
             return Ok(());
         };
         time.note_work(Cpu1::is_at_work(&mut bus.soc), bus.questions_for_work > 0);
         time.follow(passed);
         while time.is_behind() {
+            second_places.push(cpu1.place());
             cpu1.step_in_time(&mut bus.soc, bus.cpu1_rules, time)?;
         }
         Ok(())
@@ -403,9 +413,10 @@ impl Board {
         Some((self.stepped?, !self.cpu.user))
     }
 
-    /// Returns where the second processor goes on, if the image has started it.
-    pub(crate) fn second_place(&self) -> Option<u32> {
-        self.cpu1.as_ref().map(Cpu1::place)
+    /// Returns where the second processor was at each step that it took beside the last
+    /// instruction of the first one.
+    pub(crate) fn second_places(&self) -> &[u32] {
+        &self.second_places
     }
 
     /// Returns the pointer of the main stack, or `None` during an interrupt, which has a

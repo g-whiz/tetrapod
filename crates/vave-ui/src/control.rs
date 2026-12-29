@@ -228,6 +228,10 @@ impl Time {
         self.0.wrapping_sub(earlier.0)
     }
 
+    pub(crate) const fn after(self, millis: u32) -> Self {
+        Self(self.0.wrapping_add(millis))
+    }
+
     /// Returns whether something that blinks is on now.
     pub(crate) const fn is_blink_on(self) -> bool {
         (self.0 / 250).is_multiple_of(2)

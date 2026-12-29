@@ -253,6 +253,14 @@ The model of Section 2.5.9 gives 0.95 times the measured mean while the song is 
 
 One build ran on one unit. The clock was not recorded with these figures. Section 2.5 holds the measurement of the full sound engine.
 
+On 2026-12-29, the release build of commit `7d7a40aad` ran on the unit. It is the first build with sound that plays the real engine and renders the synthesizers on CPU1. The status message gave these values while the song was stopped (measured):
+
+- The mean block took 27.2% of its length and the slowest one 29.0%. No block was late.
+- The display had 24 pictures per second. This count leaves out the water (Section 8.2 of `docs/design/instrument.md`).
+- No fault was set, so CPU1 had started and rendered. The bits for a plug and for a stereo output were 0.
+
+No value was read while the song played.
+
 ### 2.5. The Sound Engine Compared With the Estimate and With a Model of the Cache
 
 On 2026-12-27, this project timed the songs of the real engine on its unit. The build was the silent test build of commit `1e7c2bbe`, whose package has a SHA-256 that starts with `87be2845`. Section 3.2 of `docs/design/instrument.md` describes the method. This build had only the songs, the loop, and the stages in a row, in 54 reports with three values each. The unit ran 109 rounds at 319.9 MHz, by the status message. The interrupts took 15.9% of the time (calculated from the loop of known length).

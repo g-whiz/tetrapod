@@ -96,7 +96,8 @@ record-songs writes the lines of code that the songs run, for the program that
 proposes the functions for RAM. START is the address at which a block starts.
 record-scenes writes those that the demo song of a release build runs.
 sound-in-time plays each scene of that song in the time of the same model, and fails if
-a block comes too late or the screen shows fewer than 15 pictures in a second.
+a block comes too late, the screen shows fewer than 15 pictures in a second, or the
+water of the overview stands still for more than 60 ms.
 effects-in-time does the same after the controls have put three insert effects on each
 track.
 ram-timing-estimate writes the results that PROGRAM would give if the lowest

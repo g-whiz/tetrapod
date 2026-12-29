@@ -51,7 +51,7 @@ fn flashes(device: &mut Device) -> bool {
 #[test]
 fn a_new_device_is_silent_and_shows_its_first_picture() {
     let mut device = device();
-    assert_eq!(run(&mut device, 100), 0.0);
+    assert_eq!(run(&mut device, 30), 0.0);
     assert_eq!(device.pictures(), 1);
     assert_eq!(run(&mut device, 1_600), 0.0);
     let moves = device.pictures() - 1;

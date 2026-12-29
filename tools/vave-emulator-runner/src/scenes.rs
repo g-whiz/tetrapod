@@ -7,6 +7,7 @@ use fm1_soc::periph::Action;
 
 use crate::{
     chip_model::{ChipModel, ChipTime},
+    display_watch::DisplayWatch,
     machine::power_on_firmware,
     prototype::{ALGORITHM, ENV, FIRST_KEY, FX, HOME, Heard, PrototypeError, SELECT, Script},
     unit::Load,
@@ -22,6 +23,8 @@ const SCENE_KEYS: [u8; 4] = [
 /// The time in which the image starts, which the model leaves out.
 const START_MILLIS: u64 = 1_500;
 const PRESS_MILLIS: u64 = 50;
+/// A new page is complete after this time.
+const PAGE_MILLIS: u64 = 300;
 /// The time in which the sounds of a scene come in.
 const LAUNCH_MILLIS: u64 = 1_700;
 /// The image counts its pictures in each second, so each of these looks takes a bit longer.
@@ -41,6 +44,9 @@ const TURNS: usize = 50;
 const RECORDED_MILLIS: [u64; 2] = [100, 700];
 /// Fewer pictures in a second look like a display that stands still.
 const LEAST_PICTURES: u8 = 15;
+/// The water moves every 40 ms. A move that is left out makes a gap of 80 ms, and one that waits
+/// for a block or for many clips stays below this.
+const LONGEST_GAP_MILLIS: u64 = 60;
 /// The loudest sample of a scene is at least this, of 32,768.
 const LEAST_LEVEL: u16 = 500;
 
@@ -109,13 +115,22 @@ pub struct SceneLoad {
     /// The time of the slowest block while knobs are turned on the overview and on the page of
     /// a sound of the drum kit, in thousandths of its length.
     pub turning: [u16; 2],
+    /// The longest time between two moves of the water, in milliseconds.
+    pub gap: u64,
+    /// The first strip of the display and the number of strips above the water that were drawn
+    /// during this time.
+    pub gap_strips: (u32, u32),
+    /// How many times between two moves were longer than 60 ms.
+    pub gaps: usize,
+    /// The time from the button to the complete page of the drum kit, in milliseconds.
+    pub page: u64,
 }
 
 impl fmt::Display for SceneLoad {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "scene {}: a block takes {} thousandths of its length, the slowest {}, with at least {} pictures a second, CPU0 waits for {} thousandths of the time, and CPU1 works for {}, its longest piece for {} of its length. The slowest block takes {} while knobs turn on the overview, and {} on a page of the drum kit",
+            "scene {}: a block takes {} thousandths of its length, the slowest {}, with at least {} pictures a second, CPU0 waits for {} thousandths of the time, and CPU1 works for {}, its longest piece for {} of its length. The slowest block takes {} while knobs turn on the overview, and {} on a page of the drum kit. The water stands still for at most {} ms, while {} other strips from strip {} on are drawn, {} times for more than 60 ms, and the page of the drum kit is complete after {} ms",
             self.scene,
             self.mean,
             self.slowest,
@@ -124,7 +139,12 @@ impl fmt::Display for SceneLoad {
             self.second,
             self.longest,
             self.turning[0],
-            self.turning[1]
+            self.turning[1],
+            self.gap,
+            self.gap_strips.1,
+            self.gap_strips.0,
+            self.gaps,
+            self.page
         )
     }
 }
@@ -133,6 +153,7 @@ impl fmt::Display for SceneLoad {
 struct ChipScript {
     script: Script,
     time: ChipTime,
+    display: DisplayWatch,
 }
 
 impl ChipScript {
@@ -150,8 +171,12 @@ impl ChipScript {
         if effects == SceneEffects::Three {
             add_effects(&mut script).map_err(|error| error.to_string())?;
         }
-        let time = ChipTime::new(model);
-        let mut playing = Self { script, time };
+        script.board.bus().soc.lcd_timed = true;
+        let mut playing = Self {
+            display: DisplayWatch::new(script.board.soc()),
+            time: ChipTime::new(model),
+            script,
+        };
         for (is_down, millis) in [(true, PRESS_MILLIS), (false, LAUNCH_MILLIS)] {
             let key = Action::Key {
                 id: key,
@@ -168,6 +193,7 @@ impl ChipScript {
         let end = self.script.board.soc().periph.ms() + millis;
         while self.script.board.soc().periph.ms() < end {
             self.script.board.step_in_time(&mut self.time)?;
+            self.display.note(self.script.board.soc());
             each(&self.script);
         }
         Ok(())
@@ -180,16 +206,20 @@ impl ChipScript {
     }
 
     /// Turns the knobs one after the other on the overview, and then on the first page of the
-    /// drum kit. Returns the slowest block of both.
-    fn turn_knobs(&mut self, scene: usize) -> Result<[u16; 2], String> {
-        let mut slowest = [0; 2];
-        for (number, slowest) in slowest.iter_mut().enumerate() {
+    /// drum kit. Notes the slowest block of both, and how long the page takes to open.
+    fn turn_knobs(&mut self, result: &mut SceneLoad) -> Result<(), String> {
+        let scene = result.scene;
+        for (number, slowest) in result.turning.iter_mut().enumerate() {
             if number > 0 {
+                self.display.forget();
+                let start = self.script.board.soc().periph.ms();
                 for down in [true, false] {
                     let key = Action::Key { id: ENV, down };
                     self.script.board.bus().soc.periph.apply(&key);
                     self.wait(PRESS_MILLIS, |_| ())?;
                 }
+                self.wait(PAGE_MILLIS, |_| ())?;
+                result.page = self.display.page_after(start);
                 self.load()?;
             }
             for (turn, enc) in VALUE_KNOBS.into_iter().cycle().take(TURNS).enumerate() {
@@ -210,7 +240,7 @@ impl ChipScript {
             }
             *slowest = load.slowest;
         }
-        Ok(slowest)
+        Ok(())
     }
 
     fn measure(&mut self, scene: usize) -> Result<SceneLoad, String> {
@@ -225,7 +255,12 @@ impl ChipScript {
             second: 0,
             longest: 0,
             turning: [0; 2],
+            gap: 0,
+            gap_strips: (0, 0),
+            gaps: 0,
+            page: 0,
         };
+        self.display.forget();
         self.time.take_work();
         for _ in 0..LOOKS {
             self.wait(LOOK_MILLIS, |_| ())?;
@@ -242,7 +277,13 @@ impl ChipScript {
             result.second = result.second.max(share(work.second));
             result.longest = result.longest.max(work.longest * 1000 / PIECE_CYCLES);
         }
-        result.turning = self.turn_knobs(scene)?;
+        let gaps = self.display.gaps();
+        if let Some(longest) = gaps.iter().max_by_key(|gap| gap.millis) {
+            (result.gap, result.gap_strips) = (longest.millis, longest.others);
+        }
+        let long = gaps.iter().filter(|gap| gap.millis > LONGEST_GAP_MILLIS);
+        result.gaps = long.count();
+        self.turn_knobs(&mut result)?;
         let samples = &self.script.board.soc().periph.audio;
         let loudest = Heard::of(samples.get(first..).unwrap_or_default()).loudest();
         if loudest < LEAST_LEVEL {
@@ -252,6 +293,10 @@ impl ChipScript {
         } else if result.pictures < LEAST_PICTURES {
             Err(format!(
                 "expected at least {LEAST_PICTURES} pictures a second, {result}"
+            ))
+        } else if gaps.is_empty() || result.gaps > 0 {
+            Err(format!(
+                "expected water that moves at least every {LONGEST_GAP_MILLIS} ms, {result}"
             ))
         } else {
             Ok(result)
@@ -267,11 +312,15 @@ impl ChipScript {
             let first = script.board.last_step().map(|(address, is_interrupted)| {
                 (address / 64) | (u32::from(is_interrupted) << 31)
             });
-            let second = script.board.second_place().map(|address| address / 64);
-            for (last, word) in last.iter_mut().zip([first, second]) {
-                if word.is_some() && *last != word {
-                    *last = word;
-                    words.extend(word);
+            let second = script.board.second_places().iter();
+            let steps = first.map(|word| (0, word));
+            for (processor, word) in steps
+                .into_iter()
+                .chain(second.map(|address| (1, address / 64)))
+            {
+                if last[processor] != Some(word) {
+                    last[processor] = Some(word);
+                    words.push(word);
                 }
             }
         })?;

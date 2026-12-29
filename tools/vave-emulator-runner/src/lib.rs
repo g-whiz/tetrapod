@@ -45,6 +45,7 @@ mod cost;
 mod cost_table;
 mod cpu1;
 mod cpu1_bus;
+mod display_watch;
 mod download_mode;
 mod drawing;
 mod emulator_package;

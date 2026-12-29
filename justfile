@@ -306,20 +306,24 @@ device-build IMAGE:
 [group('device')]
 check-device: check-device-tests check-device-images
 
-# Run the part of check-device that tests the emulator runner and the checks themselves, which CI runs beside the other part
+# Run the part of check-device that tests the emulator runner and the checks themselves, and that plays the scenes with effects, which CI runs beside the other part
 [group('device')]
-check-device-tests: check-emulator-runner test-emulator-runner check-device-ram-reader-self-test check-device-ram-timing-self-test ram-code-propose-self-test check-device-self-test
+check-device-tests: check-emulator-runner test-emulator-runner check-device-ram-reader-self-test check-device-ram-timing-self-test ram-code-propose-self-test check-device-self-test check-device-effects
 
 # Run the part of check-device that checks the images, the RAM reader, and the timing program, and reports the image sizes
 [group('device')]
-check-device-images: check-device-sound check-device-silence check-device-dsp check-device-cost-table check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-frame-sizes check-device-ram-code check-device-flash-code check-device-build-record check-device-package check-device-prototype check-device-song-times check-device-core-times device-drawing-cost check-device-ram-reader check-device-ram-timing device-size
+check-device-images: check-device-sound check-device-silence check-device-dsp check-device-cost-table check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-frame-sizes check-device-ram-code check-device-flash-code check-device-wide-math check-device-build-record check-device-package check-device-prototype check-device-song-times check-device-core-times device-drawing-cost check-device-ram-reader check-device-ram-timing device-size
 
-# Check that the release build starts the display with the whole list of commands, shows its screens and lights, obeys the keys, plays the song no louder than a quarter of full scale, answers status requests, that its emulator build also logs, that its default build holds no address of the log register, and that each scene of the song plays without a late block and with at least 15 pictures a second in the time that the chip needs by the model of its caches, also with three insert effects on each track
+# Check that the release build starts the display with the whole list of commands, shows its screens and lights, obeys the keys, plays the song no louder than a quarter of full scale, answers status requests, that its emulator build also logs, that its default build holds no address of the log register, and that each scene of the song plays without a late block and with at least 15 pictures a second and a move of the water every 60 ms in the time that the chip needs by the model of its caches
 [group('device')]
 check-device-sound: (device-build "vave-firmware") (device-build "vave-firmware-emulator")
     @scripts/emulator-runner run -- sound target/device/vave-firmware.bin
     @scripts/emulator-runner run -- sound-with-log target/device/vave-firmware-emulator.bin
     @scripts/emulator-runner run -- sound-in-time target/device/vave-firmware.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
+
+# Check that each scene also plays without a late block, with enough pictures, and with moving water when the controls have put three insert effects on each track
+[group('device')]
+check-device-effects: (device-build "vave-firmware")
     @scripts/emulator-runner run -- effects-in-time target/device/vave-firmware.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
 
 # Check that the kernels give the same results in the emulator as on the host, bit for bit, and that no portable code in them multiplies or divides 64-bit numbers
@@ -369,6 +373,11 @@ check-device-frame-sizes: (device-build "vave-dsp-check")
 check-device-ram-code: (device-build "vave-firmware") (device-build "vave-firmware-test")
     @scripts/check-ram-code crates/vave-firmware/ram-code-release.txt target/device/vave-firmware.elf
     @scripts/check-ram-code crates/vave-firmware/ram-code.txt target/device/vave-firmware-test.elf
+
+# Check that no function of the release build or the test build multiplies or divides 64-bit numbers, apart from the measurements of the test build
+[group('device')]
+check-device-wide-math: (device-build "vave-firmware") (device-build "vave-firmware-test")
+    @scripts/check-wide-math target/device/vave-firmware.elf target/device/vave-firmware-test.elf
 
 # Check that no firmware image, and not the larger image of the interface, holds the storage routine of the board support crate or a direct constant that reaches the registers of the flash
 [group('device')]

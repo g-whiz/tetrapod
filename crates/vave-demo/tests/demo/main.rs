@@ -434,13 +434,23 @@ fn the_preview_of_a_chop_falls_silent_without_a_key() {
 /// Runs the second job ahead of the first one, or loses it from a call on.
 struct Swapped {
     calls_before_loss: usize,
+    calls: usize,
+}
+
+impl Swapped {
+    fn new(calls_before_loss: usize) -> Self {
+        Self {
+            calls_before_loss,
+            calls: 0,
+        }
+    }
 }
 
 impl Cores<Job<'_>> for Swapped {
     fn join(&mut self, here: impl FnOnce(), there: &mut Job<'_>) -> bool {
-        let is_lost = self.calls_before_loss == 0;
+        let is_lost = self.calls >= self.calls_before_loss;
+        self.calls += 1;
         if !is_lost {
-            self.calls_before_loss -= 1;
             there.run();
         }
         here();
@@ -448,20 +458,24 @@ impl Cores<Job<'_>> for Swapped {
     }
 }
 
-/// Plays the demo song for two seconds, and returns its frames and whether the second
-/// processor was lost.
-fn play_on(cores: &mut impl for<'a> Cores<Job<'a>>) -> (Vec<Frame>, bool) {
+/// Plays tracks of the demo song, and returns its frames and whether the second processor was
+/// lost.
+fn play_on(
+    cores: &mut impl for<'a> Cores<Job<'a>>,
+    tracks: impl IntoIterator<Item = u8>,
+    seconds: usize,
+) -> (Vec<Frame>, bool) {
     let mut session = Box::new(Session::new());
     let memory = Box::leak(Box::new(Memory::new()));
     let breaks = Breaks::Computed(Box::leak(Box::new(ComputedBreaks::new())));
     let (mut sound, filled) = Sound::with_demo(memory, breaks, &mut session);
     filled.unwrap();
-    for track in 0..4 {
+    for track in tracks {
         let launch = Launch::Start(ClipIndex::new(0).unwrap());
         session.command(Command::Launch(TrackIndex::new(track).unwrap(), launch));
     }
     session.command(Command::Start);
-    let mut frames = vec![[0; 2]; 2 * SECOND];
+    let mut frames = vec![[0; 2]; seconds * SECOND];
     sound.render_on(cores, &mut session, &mut frames);
     assert!(!sound.take_refusal());
     (frames, sound.is_alone())
@@ -469,9 +483,8 @@ fn play_on(cores: &mut impl for<'a> Cores<Job<'a>>) -> (Vec<Frame>, bool) {
 
 #[test]
 fn the_order_of_the_two_jobs_does_not_change_a_bit() {
-    let (one, _) = play_on(&mut OneCore);
-    let calls_before_loss = usize::MAX;
-    let (two, is_alone) = play_on(&mut Swapped { calls_before_loss });
+    let (one, _) = play_on(&mut OneCore, 0..4, 2);
+    let (two, is_alone) = play_on(&mut Swapped::new(usize::MAX), 0..4, 2);
     assert!(!is_alone);
     assert!(one == two, "the output depends on the order");
 }
@@ -479,12 +492,160 @@ fn the_order_of_the_two_jobs_does_not_change_a_bit() {
 #[test]
 fn a_lost_processor_leaves_the_drums_and_the_sampler() {
     let calls_before_loss = 344;
-    let (whole, _) = play_on(&mut OneCore);
-    let (frames, is_alone) = play_on(&mut Swapped { calls_before_loss });
+    let (whole, _) = play_on(&mut OneCore, 0..4, 2);
+    let mut cores = Swapped::new(calls_before_loss);
+    let (frames, is_alone) = play_on(&mut cores, 0..4, 2);
     assert!(is_alone);
+    assert_eq!(cores.calls, calls_before_loss + 1, "nobody asks it again");
     let before = calls_before_loss * 128;
     assert_eq!(whole[..before], frames[..before]);
     let rest = &frames[before..];
     assert!(peak(rest) > 1 << 16, "the first processor plays on");
     assert!(whole[before..] != *rest, "the synthesizers are silent");
+}
+
+#[test]
+fn a_lost_processor_leaves_only_the_echoes_of_the_synthesizers() {
+    let (frames, is_alone) = play_on(&mut Swapped::new(344), 2..4, 12);
+    assert!(is_alone);
+    assert!(peak(&frames[..SECOND]) > 1 << 14);
+    assert_eq!(peak(&frames[11 * SECOND..]), 0);
+}
+
+/// Plays one track of the demo song for a second and a half after `change`, which starts on the
+/// mixer.
+fn play_mixed(track: u8, change: impl FnOnce(&mut dyn FnMut(Event))) -> Vec<Frame> {
+    let mut sound = sound();
+    let mut session = Box::new(Session::new());
+    session.set_breaks(sound.breaks());
+    fill_with_demo(&mut session).unwrap();
+    let mut interface = Interface::new();
+    let mut send = |event| interface.handle(event, &mut session, Time::from_millis(0));
+    press(&mut send, Key::black(1).unwrap());
+    change(&mut send);
+    let launch = Launch::Start(ClipIndex::new(0).unwrap());
+    session.command(Command::Launch(TrackIndex::new(track).unwrap(), launch));
+    session.command(Command::Start);
+    let mut frames = vec![[0; 2]; SECOND * 3 / 2];
+    sound.render(&mut session, &mut frames);
+    frames
+}
+
+fn press(send: &mut dyn FnMut(Event), key: Key) {
+    send(Event::Press(Control::Key(key)));
+    send(Event::Release(Control::Key(key)));
+}
+
+fn mixer_key(track: u8, number: u8) -> Key {
+    Key::white(4 * track + number).unwrap()
+}
+
+fn first_difference(one: &[Frame], two: &[Frame]) -> Option<usize> {
+    one.iter().zip(two).position(|(one, two)| one != two)
+}
+
+#[test]
+fn a_mute_silences_its_track_and_a_solo_the_others() {
+    for track in 0..4 {
+        let plain = play_mixed(track, |_| {});
+        for changed in 0..4 {
+            let muted = play_mixed(track, |send| press(send, mixer_key(changed, 0)));
+            let solo = play_mixed(track, |send| press(send, mixer_key(changed, 1)));
+            let (silent, heard) = if changed == track {
+                (muted, solo)
+            } else {
+                (solo, muted)
+            };
+            assert_eq!(peak(&silent[SECOND / 2..]), 0, "{track}, {changed}");
+            assert!(heard == plain, "{track}, {changed}");
+        }
+    }
+}
+
+#[test]
+fn throws_and_sends_reach_the_delay_and_the_reverb_of_their_track() {
+    for track in 0..4 {
+        let plain = play_mixed(track, |_| {});
+        let throw = |changed: u8, number: u8| {
+            let key = Control::Key(mixer_key(changed, number));
+            first_difference(&play_mixed(track, |send| send(Event::Press(key))), &plain)
+        };
+        let send = |changed: u8, row: i8| {
+            let frames = play_mixed(track, |send| {
+                send(Event::Turn(Knob::Select, row));
+                send(Event::Turn(KNOBS[usize::from(changed)], 60));
+            });
+            first_difference(&frames, &plain)
+        };
+        for changed in 0..4 {
+            let [delay, reverb] = [throw(changed, 2), throw(changed, 3)];
+            let [sent_to_delay, sent_to_reverb] = [send(changed, 2), send(changed, 3)];
+            if changed == track {
+                assert!(delay.unwrap() > reverb.unwrap(), "echoes come later");
+                assert!(sent_to_delay.unwrap() > sent_to_reverb.unwrap(), "{track}");
+            } else {
+                let differences = [delay, reverb, sent_to_delay, sent_to_reverb];
+                assert_eq!(differences, [None; 4], "{track}, {changed}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_position_moves_its_track_to_the_side_of_the_turn() {
+    let side = |detents: i8| {
+        let frames = play_mixed(0, |send| {
+            send(Event::Turn(Knob::Select, 1));
+            send(Event::Turn(Knob::One, detents));
+        });
+        [0, 1].map(|side| frames.iter().map(|frame| frame[side].abs()).max().unwrap())
+    };
+    let [left, right] = side(-120);
+    assert!(left > 4 * right, "{left}, {right}");
+    let [left, right] = side(120);
+    assert!(right > 4 * left, "{left}, {right}");
+}
+
+/// A block takes at most 16 changes of a track, so these need two.
+#[test]
+fn many_changes_at_once_arrive_like_changes_one_by_one() {
+    let turns: Vec<(u8, Knob)> = (0..6)
+        .flat_map(|page| KNOBS.map(|knob| (page, knob)))
+        .filter(|turn| !matches!(turn, (1 | 3 | 4, Knob::Four) | (4, Knob::Three)))
+        .collect();
+    assert!(turns.len() > 16);
+    let play = |blocks_between: usize| {
+        let mut sound = sound();
+        let mut session = Box::new(Session::new());
+        let mut interface = Interface::new();
+        let time = Time::from_millis(0);
+        let mut handle = |event, session: &mut Session| interface.handle(event, session, time);
+        handle(Event::Turn(Knob::Select, 2), &mut session);
+        for _ in 0..2 {
+            tap(&mut |event| handle(event, &mut session), Button::Edit);
+        }
+        let mut render = |session: &mut Session, blocks: usize| {
+            let mut frames = vec![[0; 2]; blocks * 128];
+            sound.render(session, &mut frames);
+            frames
+        };
+        render(&mut session, 1);
+        let mut shown = 0;
+        for (page, knob) in &turns {
+            while shown < *page {
+                tap(&mut |event| handle(event, &mut session), Button::OctaveUp);
+                shown += 1;
+            }
+            let detents = if matches!(page, 0 | 5) { -1 } else { 1 };
+            handle(Event::Turn(*knob, detents), &mut session);
+            render(&mut session, blocks_between);
+        }
+        render(&mut session, 100 - blocks_between * turns.len());
+        let key = Control::Key(Key::white(0).unwrap());
+        handle(Event::Press(key), &mut session);
+        render(&mut session, 100)
+    };
+    let one_by_one = play(1);
+    assert!(peak(&one_by_one) > 1 << 14);
+    assert_eq!(play(0), one_by_one);
 }
