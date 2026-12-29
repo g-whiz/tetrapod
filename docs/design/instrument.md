@@ -433,6 +433,7 @@ What to try:
 - [ ] The knobs 1 to 4 set the levels of the tracks. MASTER sets the volume.
 - [ ] Black key 2 opens the mixer. SELECT picks the row for the knobs. The four white keys of a track are mute, solo, and the throws into the delay and the reverb.
 - [ ] SELECT chooses a track on the overview, and a tap on EDIT opens it. Play it on the keys, while the song is stopped and while it runs. Does the sound come at once? OCT- and OCT+ shift the keys of the bass and the pads.
+- [ ] REC on the overview arms the selected track (OD-204). All keys then play only this track, also over a running song. REC again or HOME ends it.
 - [ ] ENV on the bass or the pads, then the knobs. Do you hear each change?
 - [ ] SEQ opens the steps of a clip. Tap steps in and out while the song plays. Hold a step and turn SELECT and the knobs 1 to 4 for its length, level, pan, pitch, and chance.
 - [ ] EDIT on the track of the breaks opens the chop editor. Hold EDIT and tap OCT- to undo, or OCT+ to redo.
@@ -441,7 +442,7 @@ What to try:
 
 What does nothing yet:
 
-- SAVE, REC, ARP, FX, LFO, and a tap on GLO, which only shows the battery while it is held. The tempo and the key of the song cannot be changed.
+- SAVE, ARP, FX, LFO, and a tap on GLO, which only shows the battery while it is held. The tempo and the key of the song cannot be changed.
 - The screens for effects and macros are empty.
 - PRESETS loads no presets, and ALGORITHM finds only one engine.
 - Some knobs on the sound pages of the drums change only the picture, because the drums of `vave-demo` are simpler than the pictured model.
