@@ -223,7 +223,7 @@ The layout of the header and the confirmation never changes, so that every firmw
 
 A name has 0 to 12 characters. Allowed are the ASCII characters from `0x20`, the space, to `0x7E`, the tilde, as in the names of parameters. The first and the last character are not spaces, and only bytes of 0 follow the last character.
 
-A project has neither a look nor a typed name (OD-170, of which the second part is the project's reading). The name should therefore leave the header before version 1 is fixed (proposal). This is not built yet. Apart from the list in Section 7.8, the rest of this document describes the name that the crate stores until then. One field then follows the CRC of the body:
+A project has neither a look nor a typed name (OD-170, of which the second part is the project's reading). The name should therefore leave the header before version 1 is fixed (proposal). This is not built yet, and it can happen together with the rename of the project. Until then, the interface saves every project with an empty name, whose 12 bytes are 0 like those of the reserved field, so the change will not make these projects unreadable. Apart from the list in Section 7.8, the rest of this document describes the name that the crate stores until then. One field then follows the CRC of the body:
 
 | Offset | Bytes | Field |
 | --- | --- | --- |

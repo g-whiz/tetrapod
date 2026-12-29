@@ -284,6 +284,8 @@ An interface has the list only after a call of `Interface::offer_projects`. With
 
 A level from 1 to 4 in the mixer lies below the lowest gain of the engine and comes back as 0, which sounds the same. A project is refused if it holds something that no screen shows, such as another instrument on a track.
 
+A save fails if the only room holds a newer, damaged version of another project (`SaveError::DamagedCopy`). The interface has no question for this case yet and shows the sign of a failed request. Deleting that project in the list makes room.
+
 A write goes on in steps, and the keeper calls a function of its caller after each one. It needs `KeeperMemory`, which holds one `Project` and a `Patch`, about 16 KB, and the flash. `RamFlash` is a flash of 80 KiB in RAM for the prototype and the page, whose projects are lost at the end of the program. `ProjectMemory` of `vave-ui` is a simpler keeper for the tests of that crate, which have no sound.
 
 ### 3.4. The Breakwater
