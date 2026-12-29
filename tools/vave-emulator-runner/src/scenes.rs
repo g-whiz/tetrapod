@@ -49,8 +49,6 @@ const LEAST_PICTURES: u8 = 15;
 /// The water moves every 40 ms. A move that is left out makes a gap of 80 ms, and one that waits
 /// for a block or for many clips stays below this.
 const LONGEST_GAP_MILLIS: u64 = 60;
-/// The same with three effects on each track, where a move waits longer but none is left out.
-const LONGEST_GAP_WITH_EFFECTS_MILLIS: u64 = 70;
 /// The loudest sample of a scene is at least this, of 32,768.
 const LEAST_LEVEL: u16 = 500;
 
@@ -200,15 +198,6 @@ struct ChipScript {
     display: DisplayWatch,
 }
 
-impl SceneSetup {
-    const fn longest_gap_millis(self) -> u64 {
-        match self {
-            Self::Plain | Self::Modulators => LONGEST_GAP_MILLIS,
-            Self::Effects | Self::Everything => LONGEST_GAP_WITH_EFFECTS_MILLIS,
-        }
-    }
-}
-
 impl ChipScript {
     /// Starts the image and one scene of its song, and waits until all of its sounds play.
     fn playing(image: &[u8], model: ChipModel, key: u8, setup: SceneSetup) -> Result<Self, String> {
@@ -297,7 +286,7 @@ impl ChipScript {
         Ok(())
     }
 
-    fn measure(&mut self, scene: usize, longest_gap: u64) -> Result<SceneLoad, String> {
+    fn measure(&mut self, scene: usize) -> Result<SceneLoad, String> {
         self.load()?;
         let first = self.script.board.soc().periph.audio.len();
         let mut result = SceneLoad {
@@ -348,9 +337,9 @@ impl ChipScript {
             Err(format!(
                 "expected at least {LEAST_PICTURES} pictures a second, {result}"
             ))
-        } else if gaps.is_empty() || result.gap > longest_gap {
+        } else if gaps.is_empty() || result.gap > LONGEST_GAP_MILLIS {
             Err(format!(
-                "expected water that moves at least every {longest_gap} ms, {result}"
+                "expected water that moves at least every {LONGEST_GAP_MILLIS} ms, {result}"
             ))
         } else {
             Ok(result)
@@ -415,10 +404,7 @@ pub fn check_scenes(
     model: ChipModel,
     setup: SceneSetup,
 ) -> Result<Vec<SceneLoad>, String> {
-    let longest_gap = setup.longest_gap_millis();
-    for_each_scene(|scene, key| {
-        ChipScript::playing(image, model, key, setup)?.measure(scene, longest_gap)
-    })
+    for_each_scene(|scene, key| ChipScript::playing(image, model, key, setup)?.measure(scene))
 }
 
 /// Returns the lines of code that an image runs while each scene of its song plays, in the time

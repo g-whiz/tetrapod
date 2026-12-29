@@ -111,10 +111,13 @@ fn samples_have_24_bits() {
 
 #[test]
 fn a_picture_is_drawn_once_in_40_ms_and_only_where_it_changed() {
+    const FIRST_ROW_OF_THE_WATER: u16 = 216;
     let mut app = new_app();
     assert!(draw(&mut app, Time::from_millis(0)) >= 30);
     assert!(!app.draw_next(Time::from_millis(39), |_| {}));
-    assert_eq!(draw(&mut app, Time::from_millis(40)), 0);
+    draw_each(&mut app, Time::from_millis(40), |region| {
+        assert!(region.y() >= FIRST_ROW_OF_THE_WATER, "{}", region.y());
+    });
 }
 
 /// The water is all that changes in the last three strips of the first screen.
