@@ -651,7 +651,7 @@ expect_rejection sound "${images}/vave-firmware-emulator.bin" "the address of th
 expect_rejection sound-with-log "${images}/vave-firmware.bin" "expected only the line of the start"
 expect_rejection sound "${images}/vave-dsp-check.bin" "the address of the log register"
 expect_rejection sound-with-log "${images}/vave-dsp-check.bin" "expected only the line of the start"
-expect_rejection results "${images}/vave-firmware.bin" "no end within"
+expect_rejection results "${images}/vave-prototype.bin" "no end within"
 expect_rejection results "${work}/stack.bin" "the main stack has fewer than 1024 bytes left"
 
 expect_rejection sound "${work}/truncated.bin" "faulted"
@@ -702,7 +702,7 @@ expect_package_failure "does not name the FM-1" prototype.fwsc "${images}/vave-p
 cp -- "${images}/vave-prototype.bin" "${work}/prototype.bin"
 expect_package_failure "does not name the FM-1" prototype.bin "${images}/vave-prototype.elf"
 expect_rejection recovery-block "${images}/vave-prototype.bin" "${test}" "${core}" "the recovery core in the release build differs"
-expect_rejection prototype "${images}/vave-firmware-emulator.bin" "expected only the line of the start"
+expect_rejection prototype "${images}/vave-dsp-check.bin" "expected only the line of the start"
 expect_rejection prototype "${work}/blind.bin" "the screen stays the same after: a key on the first screen"
 expect_rejection prototype "${work}/deaf.bin" "the screen stays the same after: a held GLO"
 expect_rejection prototype "${work}/mute.bin" "the loudest sample is 0 in: a clip of drums"
@@ -775,7 +775,7 @@ expect_depth_failure "with two depths of the stack" loop.elf
 expect_depth_failure "of the 2048 bytes of the main stack, and 1024 must stay unused" small-main.elf
 expect_depth_failure "of the 1280 bytes of the stack of the interrupts, and 1024 must" small-interrupts.elf
 expect_depth_failure "vave_exception_entry uses 4 bytes of a stack" exception-stack.elf
-expect_depth_failure "it does not hold vave_exception_entry" no-exception.elf
+expect_depth_failure "vave_exception_entry calls shared_faults of the recovery core 0 times" no-exception.elf
 
 expect_failure "the frame of vave_engine::other has 2052 bytes, above 2048" \
     "${root}/scripts/check-frame-sizes" "${work}/large-frame.elf"
