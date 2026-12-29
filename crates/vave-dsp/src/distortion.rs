@@ -507,10 +507,10 @@ impl Input<'_> {
             is_moving = !channels.silent.rests_at(target) || bias.moving_frames(1) > 0;
             if is_moving {
                 self.drive(silence);
-                channels.silent.bend(kind, silence, (0.0, 1.0));
+                channels.silent.bend(kind, silence, Finish::NONE);
             } else {
                 level = [target];
-                channels.silent.bend(kind, &mut level, (0.0, 1.0));
+                channels.silent.bend(kind, &mut level, Finish::NONE);
             }
         }
         let [level] = level;
@@ -518,12 +518,12 @@ impl Input<'_> {
         for ((samples, channel), gain) in channels.zip(self.gains) {
             self.drive(samples);
             if is_moving {
-                channel.bend(kind, samples, (0.0, 1.0));
+                channel.bend(kind, samples, Finish::NONE);
                 unrolled::each_with(samples, silence, |sample, silence| {
                     *sample = (*sample - silence) * gain;
                 });
             } else {
-                channel.bend(kind, samples, (level, gain));
+                channel.bend(kind, samples, Finish { level, gain });
             }
         }
     }
@@ -595,6 +595,22 @@ impl Input<'_> {
     }
 }
 
+/// What happens to the signal behind a curve.
+#[derive(Clone, Copy, Debug)]
+struct Finish {
+    /// The level that is taken away.
+    level: f32,
+    /// The gain that is applied after that.
+    gain: f32,
+}
+
+impl Finish {
+    const NONE: Self = Self {
+        level: 0.0,
+        gain: 1.0,
+    };
+}
+
 impl Channel {
     /// Sends `samples` through `drive`, the curve, and `finish`. Each of the two functions
     /// gets one frame after another.
@@ -641,7 +657,7 @@ impl Channel {
 
     /// Sends driven samples through the curve of a kind, takes a level away, and applies a
     /// gain. A kind without a curve leaves them as they are.
-    fn bend(&mut self, kind: Kind, samples: &mut [f32], (level, gain): (f32, f32)) {
+    fn bend(&mut self, kind: Kind, samples: &mut [f32], Finish { level, gain }: Finish) {
         let finish = move |mean| (mean - level) * gain;
         match kind {
             Kind::Soft => self.run::<Soft>(samples, |sample| sample, finish),

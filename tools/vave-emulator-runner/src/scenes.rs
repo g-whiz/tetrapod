@@ -253,7 +253,8 @@ pub struct SceneLoad {
     pub turning: [u16; 2],
     /// The same on the page of each insert effect of the drum kit, if it has any.
     pub effects: Option<[u16; 3]>,
-    /// The longest time between two moves of the water, in milliseconds.
+    /// The longest time between two moves of the water, or between one and an edge of the
+    /// measurement, in milliseconds.
     pub gap: u64,
     /// The first strip of the display and the number of strips above the water that were drawn
     /// during this time.
@@ -396,7 +397,13 @@ impl ChipScript {
         self.display.forget();
         let start = self.script.board.soc().periph.ms();
         self.tap(ENV)?;
-        result.page = self.display.page_after(start);
+        let now = self.script.board.soc().periph.ms();
+        result.page = self.display.page_after(start, now).ok_or_else(|| {
+            format!(
+                "scene {} shows no complete page of the drum kit after ENV",
+                result.scene
+            )
+        })?;
         result.turning = [overview, self.turn_knobs(result.scene)?];
         if !setup.has_effects() {
             return Ok(());
@@ -439,6 +446,7 @@ impl ChipScript {
             page: 0,
         };
         self.display.forget();
+        let start = self.script.board.soc().periph.ms();
         self.time.take_work();
         for _ in 0..LOOKS {
             self.wait(LOOK_MILLIS, |_| ())?;
@@ -455,7 +463,8 @@ impl ChipScript {
             result.second = result.second.max(share(work.second));
             result.longest = result.longest.max(work.longest * 1000 / PIECE_CYCLES);
         }
-        let gaps = self.display.gaps();
+        let end = self.script.board.soc().periph.ms();
+        let gaps = self.display.gaps(start, end);
         if let Some(longest) = gaps.iter().max_by_key(|gap| gap.millis) {
             (result.gap, result.gap_strips) = (longest.millis, longest.others);
         }
@@ -472,7 +481,7 @@ impl ChipScript {
             Err(format!(
                 "expected at least {LEAST_PICTURES} pictures a second, {result}"
             ))
-        } else if gaps.is_empty() || result.gap > LONGEST_GAP_MILLIS {
+        } else if result.gap > LONGEST_GAP_MILLIS {
             Err(format!(
                 "expected water that moves at least every {LONGEST_GAP_MILLIS} ms, {result}"
             ))
@@ -548,17 +557,21 @@ pub fn check_scenes(
 /// that the chip needs by a model.
 ///
 /// The words are those of [`record_songs`](crate::record_songs), except that a word of all ones
-/// stands before each scene and at the end. All scenes come twice, and the first time is short.
+/// stands before each scene and at the end. The scenes play with both setups that have modulators
+/// and effects, one after the other. All of this comes twice, and the first time is short.
 ///
 /// # Errors
 ///
 /// Returns a description of an instruction whose cost no source gives, or of a fault.
 pub fn record_scenes(image: &[u8], model: ChipModel) -> Result<Vec<u32>, String> {
-    let scenes = for_each_scene(|_, key| {
-        let mut script = ChipScript::playing(image, model, key, SceneSetup::Costliest)?;
-        let [first, second] = RECORDED_MILLIS;
-        Ok([script.record(first)?, script.record(second)?])
-    })?;
+    let mut scenes = Vec::new();
+    for setup in [SceneSetup::Everything, SceneSetup::Costliest] {
+        scenes.extend(for_each_scene(|_, key| {
+            let mut script = ChipScript::playing(image, model, key, setup)?;
+            let [first, second] = RECORDED_MILLIS;
+            Ok([script.record(first)?, script.record(second)?])
+        })?);
+    }
     let rounds = [0, 1].map(|round| scenes.iter().flat_map(move |scene| &scene[round]));
     let words = rounds.into_iter().flatten().copied();
     Ok(words.chain([u32::MAX]).collect())

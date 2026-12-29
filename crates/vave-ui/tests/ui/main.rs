@@ -41,6 +41,8 @@ mod random;
 #[cfg(test)]
 mod sampler;
 #[cfg(test)]
+mod schedule;
+#[cfg(test)]
 mod shapes;
 #[cfg(test)]
 mod shaping;

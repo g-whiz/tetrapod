@@ -15,9 +15,9 @@ mod value;
 
 use core::fmt::{self, Write as _};
 
-use vave_engine::kit::HitType;
 use vave_engine::{
     chops::{Chop, ChopMode},
+    kit::HitType,
     waveform::Column,
 };
 use vave_mod::Norm;

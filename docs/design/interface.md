@@ -403,7 +403,7 @@ The levels are proposals. A way that cites an owner decision (OD) is decided.
 | 4 | The effects of a track | The track, with FX (OD-157) |
 | 4 | The note effects of a track | The track, with ARP (OD-157) |
 | 4 | The seed | The settings of the project (OD-157) |
-| 4 | The presets of an instrument | The track, with a turn of PRESETS (proposal) |
+| 4 | The presets of an instrument | The track, with a turn of PRESETS. For a drum kit, the overview, because PRESETS chooses the type of a hit on the first screen of the track (proposal) |
 | 4 | The pages of a note | A step editor, with the note held and EDIT (OD-190) |
 | 4 | The curve of an automated value | The page that shows the value, with SEQ held and a turn of its knob (OD-191) |
 | 4 | The page of one modulator | The view of the 16 modulators, with SEL or EDIT (OD-106), or the overview, with LFO held and a white key (OD-105) |
@@ -1035,7 +1035,7 @@ The owner answers these questions, unless one names another way.
 33. Does pressing one of the first 8 white keys on the drum kit also select its hit, as in the grid of the sampler (Section 5.11.3)? OD-192 answers what the other 8 keys do.
 34. Answered by OD-192 (Section 5.11.3).
 35. Does the owner agree with the order of the 8 pages of the synthesizer and with the pages of the hits, apart from the parts that Sections 3.16 and 3.21 decide (Sections 5.11.1 and 5.11.4)?
-36. Answered: a new type or engine takes effect at once, and the undo brings the old settings back (Section 3.8 of `docs/design/interface-code.md`).
+36. Does the user have to confirm a new type or engine of a hit? At present, it takes effect at once, and the undo brings the old settings back (proposal, Section 3.8 of `docs/design/interface-code.md`).
 37. How does the user swing the notes of a clip (OD-120)? They choose a grid size and an amount, and all notes of the clip move at once (Section 3.2 of `docs/design/sequencer.md`). The form of the screen and its place are open, and the owner wants to think about them later. The settings of a clip (OD-157) are one possible place.
 38. Which controls choose an entry or an icon on the screens of Section 5.12, apart from the list of projects (OD-171)? That list and Section 4.1 use SELECT and SEL. In the settings that GLO opens, how does the user get from the values to the seed?
 39. How long does the screen with the break of a chop stay (Section 5.12)? By OD-69, the editor of a chop itself shows only the start, the end, and the waveform.
