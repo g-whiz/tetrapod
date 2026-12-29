@@ -2,12 +2,14 @@ mod clock;
 mod envelope;
 mod settings;
 mod tables;
+mod view;
 
 use crate::{Amount, ModuleDescriptor, SLOT_PARAMETERS, STEPS, Scope, cycles::Cycles};
 
 pub(crate) use clock::{Clock, Movement, Shape};
 pub(crate) use envelope::Envelope;
 pub(crate) use settings::{ClockSettings, EnvelopeSettings, LfoSettings, Settings};
+pub use view::{ModulatorCurve, ModulatorPosition};
 
 use crate::hash::RandomStream;
 

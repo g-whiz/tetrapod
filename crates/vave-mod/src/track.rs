@@ -1,9 +1,9 @@
 use core::{mem, slice};
 
 use crate::{
-    Curve, InsertIndex, LANES, LaneIndex, MacroIndex, Modulator, ModulatorKind, NoteValues,
-    ParameterIndex, Patch, PatchChange, PatchError, Place, SLOT_PARAMETERS, SLOTS, Scope, Segment,
-    SlotIndex, SongPosition, Source, Sum, VOICES, VoiceIndex,
+    Curve, InsertIndex, LANES, LaneIndex, MacroIndex, Modulator, ModulatorKind, ModulatorPosition,
+    NoteValues, ParameterIndex, Patch, PatchChange, PatchError, Place, SLOT_PARAMETERS, SLOTS,
+    Scope, Segment, SlotIndex, SongPosition, Source, Sum, VOICES, VoiceIndex,
     counts::PARAMETERS,
     cycles::Cycles,
     hash::RandomStream,
@@ -527,6 +527,43 @@ impl TrackModulation {
             }
         }
         macros != 0 && self.targets.reads(parameter, macros)
+    }
+
+    /// Returns where the modulator of a slot was at the end of the last [`tick`](Self::tick).
+    ///
+    /// One that runs once per voice gives the position in the voice that started last, or `None`
+    /// if that voice is silent. An empty slot has no position.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_mod::{
+    ///     Modulator, ModulatorKind, PatchChange, Scope, SlotIndex, SongPosition, TrackModulation,
+    /// };
+    ///
+    /// let mut track = TrackModulation::new();
+    /// let slot = SlotIndex::new(0)?;
+    /// assert_eq!(track.modulator_position(slot), None);
+    /// let lfo = Modulator::new(ModulatorKind::Lfo, Scope::Track);
+    /// track.apply(&PatchChange::Slot(slot, Some(lfo)))?;
+    /// track.tick(SongPosition::START);
+    /// assert!(track.modulator_position(slot).is_some_and(|position| position.place() > 0.0));
+    /// # Ok::<(), Box<dyn core::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn modulator_position(&self, index: SlotIndex) -> Option<ModulatorPosition> {
+        let slot = self.slots.get(index.position())?;
+        slot.modulator?;
+        let note = match slot.restart {
+            Restart::Note => self.latest_note.count,
+            Restart::Clip | Restart::Never => 0,
+        };
+        let Some(row) = slot.row.position() else {
+            return Some(ModulatorPosition::of(&slot.state, note));
+        };
+        let column = self.voices.sounding(self.latest?)?;
+        let state = self.voices.states.get(row)?.get(column.position())?;
+        Some(ModulatorPosition::of(state, note))
     }
 
     /// Returns the value of a parameter for a voice after its curve.

@@ -3,8 +3,8 @@ mod leaving;
 
 use vave_dsp::drums::metal::Loops;
 use vave_mod::{
-    ModuleDescriptor, ModuleKind, ParameterIndex, Patch, PatchChange, Place, TrackModulation,
-    VoiceIndex,
+    ModuleDescriptor, ModuleKind, ParameterIndex, Patch, PatchChange, Place, SLOTS, SlotIndex,
+    TrackModulation, VoiceIndex,
 };
 use vave_seq::{BlockOutput, Event, NoteStart, TICKS, TickIndex, TrackIndex};
 
@@ -291,6 +291,11 @@ impl Track {
         }
         let values = input.shown.iter();
         report.set_shown(values.map(|parameter| chain.modulation.track_value(*parameter)));
+        let mut positions = [None; SLOTS];
+        for (place, slot) in positions.iter_mut().zip(SlotIndex::all()) {
+            *place = chain.modulation.modulator_position(slot);
+        }
+        report.set_modulators(positions);
         if chain.leaving.is_some() && chain.is_silent {
             chain.replace(input.patch);
             chain.modulation.prepare();

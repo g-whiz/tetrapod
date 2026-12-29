@@ -57,9 +57,8 @@ impl Envelope {
             attack,
             hold,
             decay,
-            sustain,
             release,
-            bend,
+            ..
         } = *settings;
         let mut left = TICK_SECONDS;
         for _ in 0..TIMED_STAGES_IN_A_ROW {
@@ -79,15 +78,46 @@ impl Envelope {
             self.progress = 0.0;
             self.stage = next;
         }
+        self.level = self.present_level(settings);
+        self.level
+    }
+
+    #[inline]
+    fn present_level(&self, settings: &EnvelopeSettings) -> f32 {
+        let EnvelopeSettings { sustain, bend, .. } = *settings;
         let part = self.progress / (self.progress + bend * (1.0 - self.progress));
-        self.level = match self.stage {
+        match self.stage {
             Stage::Attack => self.from + (1.0 - self.from) * part,
             Stage::Hold => 1.0,
             Stage::Decay => 1.0 + (sustain - 1.0) * part,
             Stage::Sustain => sustain,
             Stage::Release => self.from * (1.0 - part),
             Stage::Finished => 0.0,
+        }
+    }
+
+    /// Returns the number of the stage and the part of it that has passed.
+    pub(crate) const fn position(&self) -> (u32, f32) {
+        (self.stage as u32, self.progress)
+    }
+
+    /// Returns the level at a place of a stage, for an attack from 0 and a release from the
+    /// sustain.
+    pub(crate) fn level_at(stage: u32, progress: f32, settings: &EnvelopeSettings) -> f32 {
+        let (stage, from) = match stage {
+            0 => (Stage::Attack, 0.0),
+            1 => (Stage::Hold, 1.0),
+            2 => (Stage::Decay, 1.0),
+            3 => (Stage::Sustain, settings.sustain),
+            4 => (Stage::Release, settings.sustain),
+            _ => (Stage::Finished, 0.0),
         };
-        self.level
+        let envelope = Self {
+            progress,
+            from,
+            level: from,
+            stage,
+        };
+        envelope.present_level(settings)
     }
 }
