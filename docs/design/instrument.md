@@ -380,7 +380,7 @@ The synthesizers stop without a fade, which can click. The limiter still bounds 
 
 Drawing gets the time that is left. CPU0 draws one step of a picture only in a pass of the main loop that played no block. CPU1 is idle then, so the shared code cache serves the drawing alone.
 
-Files on the dependency list change with this section, so its first flash needs a bootstrap session with the owner: `main.rs`, `retained.rs`, `recovery.rs`, `stop.rs`, `vector.rs`, and the files of `second_core` in `vave-firmware`, and `lib.rs` of `vave-app`.
+Files on the dependency list change with this section, so its first flash needs a bootstrap session with the owner: `build.rs`, `main.rs`, `ram_code.rs`, `retained.rs`, `recovery.rs`, `stop.rs`, `vector.rs`, and `second_core.rs` with `device.rs` and `steps.rs` in `vave-firmware`, `lib.rs` of `vave-app`, and the scripts `check-ram-code` and `device-build`. The code of the recovery core itself stays as it was attested.
 
 ## 7. Without a Cable
 

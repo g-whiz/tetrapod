@@ -227,7 +227,7 @@ None of these files names a single kernel. A new kernel changes only `vave-dsp` 
 
 ### 4.2. CPU1
 
-Only the steps of Section 5.9 start CPU1, in the test build and on request. fm1-rust offers a start in its feature `cpu1-probe` [BSP-CPU1]. This project does not enable it and has a start of its own.
+The firmware starts CPU1 for the sound at every start (Section 6.1 of `docs/design/instrument.md`), and the steps of Section 5.9 start it on request in the test build. fm1-rust offers a start in its feature `cpu1-probe` [BSP-CPU1]. This project does not enable it and has a start of its own.
 
 A study tried the feature in a copy of the firmware. Its results are of four kinds. "Emulator" means run in the emulator with code on both cores, "read" means read in the source, "measured by others" means on another FM-1, and "inferred" means concluded from the rest. Nothing was tried on the unit.
 
