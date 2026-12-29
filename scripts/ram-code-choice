@@ -28,8 +28,8 @@ until the next block also goes through the cache, but its missing lines do not c
 The first round starts with a cold cache, so it only fills it.
 
 With --scenes, FILE is a release build, and RECORDING holds what it ran while the 4
-scenes of its song played. A mark starts each scene, a round has the 4 scenes, and one
-more mark ends the last round. A scene counts in full, with the drawing of the screen.
+scenes of its song played, with effects and modulators, and once more with the steep
+filters and the slowest distortion. A mark starts each of these 8 parts, and one more mark ends the last round. A scene counts in full, with the drawing of the screen.
 
 The program simulates the cache, adds the functions that save the most in the
 slowest block of each song for each byte, simulates again, and goes on until the
@@ -65,7 +65,11 @@ Function = collections.namedtuple("Function", "start size name")
 # out.
 Round = collections.namedtuple("Round", "songs blocks others")
 TIMED_SONGS = Round(("busy", "load", "drums", "slowest"), 8, 5)
-SCENES = Round(("scene 1", "scene 2", "scene 3", "scene 4"), 1, 0)
+SCENES = Round(
+    tuple(f"scene {number}{costly}" for costly in ("", " at its costliest") for number in range(1, 5)),
+    1,
+    0,
+)
 
 
 def fail(message):
