@@ -142,6 +142,8 @@ For the first 5 s after the first `tick`, paths that have not begun do not count
 
 USB progress means that a USB device exists and that its poll has returned. It does not mean that a host has answered, because the unit must also work with no computer attached. The driver panics when it finds its buffers damaged or a copy failed (Section 9). It also counts register accesses that time out, but these are normal with no active bus [BSP-USB0], so they do not stop the reports.
 
+The driver waits for TIMER4 without a limit during a transfer (`wait_cycles` in [BSP-TIME]). If TIMER4 stops at such a moment, the service interrupt never ends. No message then arrives, so `7D` does not lead to download mode, and the watchdog resets the chip. In the emulator this took 7.8 s after the timer had stopped (measured with `vave-firmware-store-sector`). The next start has a running timer again.
+
 A hang resets the chip after about 10 s: 2 s until feeding stops, and 8 s until the watchdog expires.
 
 ## 6. Boot Record
@@ -302,7 +304,7 @@ A new mode of `tools/vave-emulator-runner`, run by `just check-device`, boots th
 | `clear_after_s` passes in a test build, with and without an exchange | Count 0, and count stays 1 |
 | `clear_after_s` passes in a release build with no exchange | Count 0 |
 | `7D` message whole, split over packets with realtime bytes between, and with the main loop stopped | Download mode with reason 1 |
-| `7D` message during an open transfer, and with TIMER4 stopped | Download mode with reason 1 |
+| `7D` message during an open transfer, and with TIMER4 stopped outside an interrupt | Download mode with reason 1 |
 | CPU1 runs before a `7D` message, a missing keep-alive message, REC held, a lost record, and a bridge that stays busy. Each runs with CPU1 idle, overwriting the boot record, and keeping the hardware lock. | Download mode with the reason of each, an intact record, and CPU1 held |
 | CPU1 keeps the hardware lock at a start after three failed starts | Download mode with reason 2, and CPU1 held |
 | `7D` message when the first two holds of CPU1 are lost | Download mode with reason 1, and CPU1 held |

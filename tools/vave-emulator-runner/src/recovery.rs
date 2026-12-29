@@ -472,7 +472,7 @@ const SCENARIOS: &[Scenario] = &[
     }),
     ("download message with TIMER4 stopped", |images| {
         let mut unit = images.connected(PATIENT)?;
-        unit.stop_timer4();
+        unit.stop_timer4()?;
         unit.send_download();
         enters_download_mode(unit, MESSAGE)
     }),

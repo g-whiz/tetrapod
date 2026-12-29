@@ -297,8 +297,21 @@ impl Unit {
         self.soc().periph.schedule(cycle, action);
     }
 
-    pub(crate) fn stop_timer4(&mut self) {
-        self.soc().write32(TIMER4_CONTROL, 0);
+    /// Stops the timer from which the image takes its times, as soon as no interrupt runs.
+    ///
+    /// The USB driver waits for this timer without a limit inside the service interrupt. If the
+    /// timer stops there, no message arrives any more, and the watchdog resets the chip.
+    pub(crate) fn stop_timer4(&mut self) -> Result<(), String> {
+        /// More instructions than an interrupt takes.
+        const MOST_INSTRUCTIONS: u32 = 1_000_000;
+        for _ in 0..MOST_INSTRUCTIONS {
+            if self.board.main_stack_pointer().is_some() {
+                self.soc().write32(TIMER4_CONTROL, 0);
+                return Ok(());
+            }
+            self.board.next_instruction()?;
+        }
+        Err("the interrupt does not end".to_owned())
     }
 
     /// Leaves the causes of exceptions behind, as the bootloader may.
