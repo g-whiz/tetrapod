@@ -2,7 +2,7 @@ use vave_dsp::{
     Frequency, Ramp, StereoGain, TICK_FRAMES,
     envelope::{Envelope, Release},
     exp2,
-    filter::SlopedFilter,
+    filter::Filter,
     oscillator::{Oscillator, Shape},
 };
 use vave_mod::{Amount, Norm};
@@ -31,7 +31,7 @@ pub(super) struct Tone {
     /// The share of the second oscillator.
     mix: Ramp,
     mix_target: f32,
-    filter: SlopedFilter,
+    filter: Filter,
     envelope: Envelope,
     /// The gains of the level, the pan, and the level of the note.
     gain: StereoGain,
@@ -129,7 +129,7 @@ impl Tone {
             shapes: shapes(settings, values),
             mix: Ramp::new(values.mix),
             mix_target: values.mix,
-            filter: SlopedFilter::new(settings.response, values.cutoff, values.resonance),
+            filter: Filter::new(settings.response, values.cutoff, values.resonance),
             envelope,
             gain: StereoGain::new(left, right),
             level,

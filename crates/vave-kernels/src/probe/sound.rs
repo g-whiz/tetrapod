@@ -2,7 +2,7 @@ use core::hint::black_box;
 
 use vave_dsp::{
     Frequency, exp2,
-    filter::{Cutoff, Filter, Output, Resonance},
+    filter::{Cutoff, Filter, Resonance, Response},
     limiter::Limiter,
     oscillator::{Oscillator, Shape},
 };
@@ -36,7 +36,7 @@ impl Parts {
             Cutoff::new(black_box(1000.0)),
             Resonance::new(black_box(2.0)),
         ) {
-            let filter = Filter::new(Output::Low, cutoff, resonance);
+            let filter = Filter::new(Response::Low12, cutoff, resonance);
             others = Some((Oscillator::new(frequency), filter));
         }
         Self {

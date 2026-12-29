@@ -222,13 +222,14 @@ impl InsertKind {
     ///
     /// The figures come from the kernels `insert-*`. All parameters move, except those of
     /// [`EqAtRest`](Self::EqAtRest) and the options of [`Distortion`](Self::Distortion). A
-    /// distortion gets a quiet signal, which takes the longest. While an insert changes, the old and the new one both count.
+    /// distortion gets a quiet signal, which takes the longest. While an insert changes, the
+    /// old and the new one both count.
     #[must_use]
     pub const fn cost(self) -> Cycles {
         Cycles::new(match self {
             Self::Filter => 11_200,
             Self::SteepFilter => 21_700,
-            Self::Distortion => 22_700,
+            Self::Distortion => 22_900,
             Self::DistortionWithOptions => 80_000,
             Self::EqAtRest => 28_800,
             Self::Eq => 42_100,

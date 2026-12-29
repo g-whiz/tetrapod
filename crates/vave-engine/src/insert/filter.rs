@@ -1,4 +1,4 @@
-use vave_dsp::filter::{Cutoff, Resonance, Response, SlopedFilter};
+use vave_dsp::filter::{Cutoff, Filter, Resonance, Response};
 
 use super::InsertValues;
 use crate::{TickBuffer, context::chosen};
@@ -17,14 +17,14 @@ const RESPONSES: [[Response; 3]; 3] = [
 
 #[derive(Clone, Debug)]
 pub(crate) struct FilterInsert {
-    filter: SlopedFilter,
+    filter: Filter,
 }
 
 impl FilterInsert {
     pub(super) fn new(values: &InsertValues) -> Self {
         let (response, cutoff, resonance) = read(values);
         Self {
-            filter: SlopedFilter::new(response, cutoff, resonance),
+            filter: Filter::new(response, cutoff, resonance),
         }
     }
 

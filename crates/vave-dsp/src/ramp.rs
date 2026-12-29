@@ -227,17 +227,6 @@ impl<const COUNT: usize, const FRAMES: u16, const GROUP: u16> Ramps<COUNT, FRAME
         limit.min(self.remaining.into())
     }
 
-    /// Moves to other values, and goes on with a change that already leads to them.
-    #[expect(
-        clippy::float_cmp,
-        reason = "a value that differs at all is another one"
-    )]
-    pub(crate) fn change(&mut self, target: [f32; COUNT]) {
-        if self.target != target {
-            self.set_target(target);
-        }
-    }
-
     /// Returns whether the values stay at `values`.
     #[expect(
         clippy::float_cmp,

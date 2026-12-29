@@ -36,9 +36,8 @@ All kernels are written from the cited descriptions, and no code is copied. The 
 | Kernel | Algorithm | State | Interface |
 | --- | --- | --- | --- |
 | Oscillator | Saw and pulse with a two-sample polynomial correction at each step (PolyBLEP) [BLEP] [STMLIB] | 32 bytes | `render(&mut self, shape: Shape, output: &mut [f32])` |
-| Filter | State-variable filter with trapezoidal integration, and low, band, and high outputs [SVF] | 72 bytes | Stereo |
-| Filter with slopes | The same filter, with one pole for 6 dB per octave and a second stage for 24. The responses of 12 dB per octave have the same samples as `Filter`. | 100 bytes | Stereo |
-| Distortion | Soft clip x - 4x^3/27 up to x = 1.5, and 1 beyond, with first-order antiderivative antialiasing [ADAA]. Below an input step of 0.01 it uses the curve at the midpoint. Section 7.3 of `docs/design/engine.md` describes the other types and options. | 168 bytes | Stereo |
+| Filter | State-variable filter with trapezoidal integration, and low, band, and high outputs [SVF]. One pole gives 6 dB per octave, and a second stage 24. | 100 bytes | Stereo |
+| Distortion | Soft clip x - 4x^3/27 up to x = 1.5, and 1 beyond, with first-order antiderivative antialiasing [ADAA]. Below an input step of 0.01 it uses the curve at the midpoint. Section 7.3 of `docs/design/engine.md` describes the other types and options. | 172 bytes | Stereo |
 | Compressor | Feedforward, with a soft knee and smoothing in decibels [COMP]. The channels share one gain, computed every 8 frames and ramped. | 64 bytes | Stereo |
 | EQ | Low shelf, two peaks, and high shelf with the responses of [COOKBOOK], as state-variable filters with trapezoidal integration [SVF] | 204 bytes | Stereo |
 | Gate | Opens at a peak of the louder channel, and closes 6 dB below the threshold after a hold time. The channels share one gain, which follows an exponential curve, computed every 8 frames and ramped. | 64 bytes | Stereo |
@@ -185,8 +184,7 @@ The constructor `new` takes the parameters in the order of this table. A functio
 | Module | Type | Parameters of `new` and `set` |
 | --- | --- | --- |
 | `oscillator` | `Oscillator` | `Frequency`. The shape is an argument of `render`. |
-| `filter` | `Filter` | `Output`, `Cutoff`, `Resonance` |
-| `filter` | `SlopedFilter` | `Response`, `Cutoff`, `Resonance` |
+| `filter` | `Filter` | `Response`, `Cutoff`, `Resonance` |
 | `distortion` | `Distortion` | `Drive`, and `Options` with `Kind`, `Bias`, `Tone`, and `Mix` |
 | `compressor` | `Compressor` | `Threshold`, `Ratio`, `Knee`, `Attack`, `Release`, `Makeup` |
 | `eq` | `Eq` | `Shelf` (low), `Peak`, `Peak`, `Shelf` (high) |

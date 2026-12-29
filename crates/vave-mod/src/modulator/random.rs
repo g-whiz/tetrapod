@@ -1,5 +1,4 @@
 use crate::{
-    cycles::Cycles,
     hash::NoteStream,
     modulator::{Clock, RandomSettings},
 };
@@ -33,17 +32,13 @@ impl RandomClock {
     /// goes over during the part `smoothness` of the step.
     #[inline]
     pub(crate) fn value(&mut self, settings: &RandomSettings, stream: NoteStream) -> f32 {
-        let Cycles { whole, fraction } = self.clock.cycles();
+        let whole = self.clock.cycles().whole;
         let pair = match self.pair {
             Some(pair) if pair.step == whole && pair.stream == stream => pair,
             before => *self.pair.insert(settings.pair(before, stream, whole)),
         };
-        let place = Cycles::fraction_of(fraction);
-        if place < settings.smoothness {
-            pair.previous + (pair.current - pair.previous) * (place / settings.smoothness)
-        } else {
-            pair.current
-        }
+        self.clock
+            .glide(settings.smoothness, pair.current, || pair.previous)
     }
 }
 

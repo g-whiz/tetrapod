@@ -282,8 +282,8 @@ impl Distortion {
             self.tone = options.tone;
             self.tilt.set(options.tone);
         }
-        self.bias.change([options.bias.value()]);
-        self.mix.change([options.mix.share()]);
+        self.bias.set_target([options.bias.value()]);
+        self.mix.set_target([options.mix.share()]);
         self.kind.wanted = options.kind;
         self.is_plain = false;
     }
@@ -316,11 +316,16 @@ impl Distortion {
 
     #[inline]
     fn process_with_gains(&mut self, gains: [f32; 2], left: &mut [f32], right: &mut [f32]) {
+        let ([.., left_input], [.., right_input]) = (&*left, &*right) else {
+            return;
+        };
+        let inputs = [*left_input, *right_input];
         if self.is_plain && self.kind.new == Kind::Soft {
             self.process_plain(gains, left, right);
         } else {
             self.process_other(gains, left, right);
         }
+        self.inputs = inputs;
     }
 
     /// Runs the soft curve without any option. Its loops apply the drive too,
@@ -531,10 +536,17 @@ impl Input<'_> {
     fn drive(&self, samples: &mut [f32]) {
         let (mut line, [target]) = (self.gain.line(), self.gain.target());
         if let Some(bias) = self.bias {
-            let mut biases = bias.line();
-            unrolled::each_in_pairs(samples, |sample| {
+            let (mut biases, [bias_target]) = (bias.line(), bias.target());
+            let frames = samples.len();
+            let moving = self
+                .gain
+                .moving_frames(frames)
+                .max(bias.moving_frames(frames));
+            let (moving, rest) = samples.split_at_mut(moving);
+            unrolled::each_in_pairs(moving, |sample| {
                 *sample = *sample * line.advance_or_rest()[0] + biases.advance_or_rest()[0];
             });
+            unrolled::each(rest, |sample| *sample = *sample * target + bias_target);
             return;
         }
         let (moving, rest) = samples.split_at_mut(self.gain.moving_frames(samples.len()));

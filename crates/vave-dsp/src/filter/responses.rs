@@ -4,11 +4,12 @@ use super::{Coefficients, Cutoff, Resonance, shape};
 use crate::{
     TICK_FRAMES,
     choice_fade::ChoiceFade,
+    one_pole,
     ramp::{Line, Ramps},
     unrolled,
 };
 
-/// What a [`SlopedFilter`] lets through, and how steeply it attenuates the rest.
+/// What a [`Filter`] lets through, and how steeply it attenuates the rest.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Response {
@@ -49,22 +50,24 @@ impl Response {
 
 /// A stereo filter with a choice of slopes.
 ///
-/// [`Response::Low12`], [`Response::Band`], and [`Response::High12`] are the outputs of a
-/// [`Filter`](super::Filter) and give the same samples. The filters with 24 dB per octave
-/// send the output of this stage through a second one with a quality factor of 1. The gain at
-/// the cutoff is therefore the [`Resonance`] for these slopes too. The filters with 6 dB per
-/// octave have one pole and lie 3 dB down at the cutoff, whatever the resonance is.
+/// [`Response::Low12`], [`Response::Band`], and [`Response::High12`] are the outputs of one
+/// stage of the second order. The filters with 24 dB per octave send its output through a
+/// second one with a quality factor of 1. The gain at the cutoff is therefore the
+/// [`Resonance`] for these slopes too. The filters with 6 dB per octave have one pole and lie
+/// 3 dB down at the cutoff, whatever the resonance is.
 ///
-/// Like a `Filter`, it integrates with the trapezoidal rule and stays stable while its
-/// parameters move, however fast.
+/// The filter integrates with the trapezoidal rule. The gain at the cutoff is therefore exact,
+/// and the frequencies above it are pressed together towards half the
+/// [sample rate](crate::SAMPLE_RATE), where the low-pass and the band-pass reach zero. It stays
+/// stable while its parameters move, however fast.
 ///
 /// # Examples
 ///
 /// ```
-/// use vave_dsp::filter::{Cutoff, Resonance, Response, SlopedFilter};
+/// use vave_dsp::filter::{Cutoff, Filter, Resonance, Response};
 ///
 /// let (cutoff, resonance) = (Cutoff::new(1000.0)?, Resonance::new(0.7)?);
-/// let mut filter = SlopedFilter::new(Response::Low24, cutoff, resonance);
+/// let mut filter = Filter::new(Response::Low24, cutoff, resonance);
 /// let (mut left, mut right) = ([1.0; 256], [0.0; 256]);
 /// filter.process(&mut left, &mut right);
 /// assert!(left[0] < 0.001 && left[255] > 0.95);
@@ -72,7 +75,7 @@ impl Response {
 /// # Ok::<(), vave_dsp::RangeError>(())
 /// ```
 #[derive(Clone, Debug)]
-pub struct SlopedFilter {
+pub struct Filter {
     /// The tangent of half the angle that the cutoff turns in one sample, and the
     /// damping 1/Q.
     shape: Ramps<2, TICK_FRAMES>,
@@ -120,15 +123,15 @@ impl States {
     fn filter(&mut self, response: Response, shape: [f32; 2], samples: &mut [f32]) {
         match response {
             Response::Low6 => {
-                let part = part(shape);
+                let part = one_pole::part(shape[0]);
                 unrolled::each_in_pairs(samples, |sample| {
-                    *sample = step_pole(part, *sample, &mut self.pole);
+                    *sample = one_pole::step(part, *sample, &mut self.pole);
                 });
             }
             Response::High6 => {
-                let part = part(shape);
+                let part = one_pole::part(shape[0]);
                 unrolled::each_in_pairs(samples, |sample| {
-                    *sample -= step_pole(part, *sample, &mut self.pole);
+                    *sample -= one_pole::step(part, *sample, &mut self.pole);
                 });
             }
             Response::Low24 => {
@@ -167,7 +170,7 @@ impl States {
                 input: *sample,
                 low,
                 band,
-                pole: step_pole(stages.part, *sample, &mut self.pole),
+                pole: one_pole::step(stages.part, *sample, &mut self.pole),
             };
             let [old_share] = line.advance();
             let [old, new] = [old, new].map(|response| stages.finish(response, &taps, self));
@@ -176,7 +179,7 @@ impl States {
     }
 }
 
-impl SlopedFilter {
+impl Filter {
     /// Creates a filter at rest.
     #[must_use]
     pub fn new(response: Response, cutoff: Cutoff, resonance: Resonance) -> Self {
@@ -250,7 +253,7 @@ impl SlopedFilter {
             Response::High12 => {
                 self.run_stage(resting, channels, |input, low, band| input - low - band);
             }
-            response => {
+            response @ (Response::Low6 | Response::Low24 | Response::High6 | Response::High24) => {
                 self.each_group(resting, &mut channels, |shape, _, samples, states| {
                     states.filter(response, shape, samples);
                 });
@@ -327,7 +330,7 @@ impl Stages {
         Self {
             first: Coefficients::new(shape),
             second: Coefficients::second(shape),
-            part: part(shape),
+            part: one_pole::part(shape[0]),
         }
     }
 
@@ -357,18 +360,4 @@ impl Coefficients {
     fn second([angle, _]: [f32; 2]) -> Self {
         Self::new([angle, 1.0])
     }
-}
-
-/// Returns the part of the way to the input that one pole goes in half a frame.
-fn part([angle, _]: [f32; 2]) -> f32 {
-    angle / (1.0 + angle)
-}
-
-/// Moves the state of one pole by one frame and returns its low-pass output.
-#[inline]
-fn step_pole(part: f32, sample: f32, state: &mut f32) -> f32 {
-    let way = part * (sample - *state);
-    let low = *state + way;
-    *state = low + way;
-    low
 }

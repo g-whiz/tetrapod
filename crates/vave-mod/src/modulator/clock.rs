@@ -87,8 +87,8 @@ impl Clock {
 
     /// Returns the value of the current step, which `value_at` gives for its
     /// index. The value of the step before it goes over into it during the part
-    /// `slew` of the cycle. The index starts again after `count` steps, or never
-    /// when `count` is 0.
+    /// `slew` of the cycle. The index starts again after `count` steps, which is at
+    /// least 1.
     #[inline]
     pub(crate) fn step(self, count: u32, slew: f32, value_at: impl Fn(u32) -> f32) -> f32 {
         let index = |step: u32| {
@@ -98,16 +98,21 @@ impl Clock {
                 step.checked_rem(count).unwrap_or(step)
             }
         };
-        let current = value_at(index(self.cycles.whole));
+        let step = self.cycles.whole;
+        let current = value_at(index(step));
+        self.glide(slew, current, || {
+            value_at(index(step.checked_sub(1).unwrap_or(count - 1)))
+        })
+    }
+
+    /// Returns `current`, into which the value that `previous` gives goes over during the
+    /// part `share` of the cycle.
+    #[inline]
+    pub(super) fn glide(self, share: f32, current: f32, previous: impl FnOnce() -> f32) -> f32 {
         let place = Cycles::fraction_of(self.cycles.fraction);
-        if place < slew {
-            let before = match (self.cycles.whole, count) {
-                (0, 0) => 0,
-                (0, count) => count - 1,
-                (step, _) => step - 1,
-            };
-            let previous = value_at(index(before));
-            previous + (current - previous) * (place / slew)
+        if place < share {
+            let previous = previous();
+            previous + (current - previous) * (place / share)
         } else {
             current
         }

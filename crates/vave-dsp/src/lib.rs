@@ -52,6 +52,7 @@ mod half_rate;
 pub mod limiter;
 mod log2;
 pub mod noise;
+mod one_pole;
 pub mod oscillator;
 mod parameter;
 mod playback;

@@ -7,7 +7,7 @@ use core::{array, f64::consts::TAU};
 use vave_dsp::{
     Crossfade, StereoGain,
     distortion::{Distortion, Drive},
-    filter::{Cutoff, Filter, Output, Resonance},
+    filter::{Cutoff, Filter, Resonance, Response},
 };
 use vave_engine::{
     COMPRESSOR, DISTORTION, EQ, FILTER, Fault, GATE, RING_MODULATOR, TrackReport,
@@ -132,7 +132,7 @@ fn each_effect_gives_the_bits_of_its_kernels() {
     strong_filter(&mut rack, 2);
     rack.process([[0.0; TICK]; 2]);
     let mut filter = Filter::new(
-        Output::High,
+        Response::High12,
         Cutoff::new(rack.value(2)).unwrap(),
         Resonance::new(rack.value(3)).unwrap(),
     );
@@ -196,8 +196,9 @@ fn fade_of(index: u8) -> [Vec<[[u32; TICK]; 2]>; 2] {
             [left, right] = input;
             let cutoff = Cutoff::new(rack.value(2)).unwrap();
             let resonance = Resonance::new(rack.value(3)).unwrap();
-            let filter = filter.get_or_insert_with(|| Filter::new(Output::High, cutoff, resonance));
-            filter.set(Output::High, cutoff, resonance);
+            let filter =
+                filter.get_or_insert_with(|| Filter::new(Response::High12, cutoff, resonance));
+            filter.set(Response::High12, cutoff, resonance);
             filter.process(&mut left, &mut right);
             fade.process(&old, &mut left, &mut right);
         }

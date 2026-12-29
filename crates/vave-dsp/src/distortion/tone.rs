@@ -1,7 +1,7 @@
 use core::f32::consts::PI;
 
 use super::Tone;
-use crate::{SAMPLE_RATE, TICK_FRAMES, decibels_to_gain, ramp::Ramps, tan};
+use crate::{SAMPLE_RATE, TICK_FRAMES, decibels_to_gain, one_pole, ramp::Ramps, tan};
 
 /// The frequency in hertz whose level stays the same.
 const PIVOT: f32 = 1000.0;
@@ -14,6 +14,9 @@ pub(super) struct Tilt {
     /// the treble, and the gain of the bass above it.
     shape: Ramps<3, TICK_FRAMES>,
     lows: [f32; 2],
+    /// Whether the low-pass has not followed the signal, because the filter was level. It then
+    /// starts from the next sample.
+    is_behind: bool,
 }
 
 impl Tilt {
@@ -21,10 +24,12 @@ impl Tilt {
         Self {
             shape: Ramps::new(shape(tone)),
             lows: [0.0; 2],
+            is_behind: false,
         }
     }
 
     pub(super) fn set(&mut self, tone: Tone) {
+        self.is_behind |= self.is_level();
         self.shape.set_target(shape(tone));
     }
 
@@ -39,6 +44,12 @@ impl Tilt {
         if self.is_level() {
             return;
         }
+        if self.is_behind
+            && let ([left, ..], [right, ..]) = (&*left, &*right)
+        {
+            self.lows = [*left, *right];
+            self.is_behind = false;
+        }
         let [mut left_low, mut right_low] = self.lows;
         self.shape.each_frame(left, right, |left, right, shape| {
             tilt(left, &mut left_low, shape);
@@ -50,9 +61,7 @@ impl Tilt {
 
 #[inline]
 fn tilt(sample: &mut f32, state: &mut f32, [part, treble, bass]: [f32; 3]) {
-    let way = part * (*sample - *state);
-    let low = *state + way;
-    *state = low + way;
+    let low = one_pole::step(part, *sample, state);
     *sample = treble * *sample + bass * low;
 }
 
@@ -62,5 +71,5 @@ fn shape(tone: Tone) -> [f32; 3] {
     let treble = decibels_to_gain(tone.decibels());
     let angle = tan(PI * PIVOT / SAMPLE_RATE * treble);
     let bass = 1.0 / treble;
-    [angle / (1.0 + angle), treble, bass - treble]
+    [one_pole::part(angle), treble, bass - treble]
 }

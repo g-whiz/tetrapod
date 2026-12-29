@@ -1,6 +1,6 @@
 use core::f64::consts::PI;
 
-use vave_dsp::filter::{Cutoff, Filter, Output, Resonance, Response, SlopedFilter};
+use vave_dsp::filter::{Cutoff, Filter, Resonance, Response};
 
 use crate::support::{
     SAMPLE_RATE, decibels,
@@ -12,14 +12,14 @@ use crate::support::{
 
 const TICK: usize = vave_dsp::TICK_FRAMES as usize;
 
-fn set(filter: &mut SlopedFilter, response: Response, cutoff: f32, resonance: f32) {
+fn set(filter: &mut Filter, response: Response, cutoff: f32, resonance: f32) {
     let cutoff = Cutoff::new(cutoff).unwrap();
     filter.set(response, cutoff, Resonance::new(resonance).unwrap());
 }
 
-fn filter(response: Response, cutoff: f32, resonance: f32) -> SlopedFilter {
+fn filter(response: Response, cutoff: f32, resonance: f32) -> Filter {
     let (cutoff, resonance) = (Cutoff::new(cutoff), Resonance::new(resonance));
-    SlopedFilter::new(response, cutoff.unwrap(), resonance.unwrap())
+    Filter::new(response, cutoff.unwrap(), resonance.unwrap())
 }
 
 /// Returns the gain in decibels of the analogue filter whose frequencies the trapezoidal
@@ -60,43 +60,7 @@ fn every_response_is_the_analytic_one() {
 
 #[test]
 fn the_state_is_small() {
-    assert!(
-        size_of::<SlopedFilter>() <= 112,
-        "{}",
-        size_of::<SlopedFilter>()
-    );
-}
-
-#[test]
-fn the_responses_of_one_stage_have_the_bits_of_the_plain_filter() {
-    let mut random = Random::new(7);
-    for (response, output) in [
-        (Response::Low12, Output::Low),
-        (Response::Band, Output::Band),
-        (Response::High12, Output::High),
-    ] {
-        let mut sloped = filter(response, 300.0, 4.0);
-        let mut plain = Filter::new(
-            output,
-            Cutoff::new(300.0).unwrap(),
-            Resonance::new(4.0).unwrap(),
-        );
-        for cutoff in [300.0, 5000.0, 5000.0, 80.0] {
-            set(&mut sloped, response, cutoff, 0.7);
-            plain.set(
-                output,
-                Cutoff::new(cutoff).unwrap(),
-                Resonance::new(0.7).unwrap(),
-            );
-            let (mut left, mut right) = ([0.0; 77], [0.0; 77]);
-            random.fill(&mut left);
-            random.fill(&mut right);
-            let mut others = (left, right);
-            sloped.process(&mut left, &mut right);
-            plain.process(&mut others.0, &mut others.1);
-            assert_eq!((left, right), others, "{response:?}");
-        }
-    }
+    assert!(size_of::<Filter>() <= 112, "{}", size_of::<Filter>());
 }
 
 #[test]

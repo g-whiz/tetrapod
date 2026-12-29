@@ -103,7 +103,7 @@ fn limit_voices(&mut self, count: u8, modulation: &mut TrackModulation);
 - `table_size` calculates the size of a `ParameterTable` from the descriptor of the module, at compile time. A number can be larger than the number of parameters: the kit has 121 parameters and needs 127 places.
 - `Voices::note_off` also returns a voice that is leaving, because its note can end while it fades out. The instrument does not give such a voice its normal release.
 
-A voice computes one channel, and its level and pan then place it in the stereo field. `SlopedFilter::process_mono` and `StereoGain` of `vave-dsp` do both for one channel.
+A voice computes one channel, and its level and pan then place it in the stereo field. `Filter::process_mono` and `StereoGain` of `vave-dsp` do both for one channel.
 
 ### 4.2. Sampler
 
@@ -701,7 +701,7 @@ A synthesizer track has 1 to 4 voices, set by the parameter `Voices`. With 1 voi
 
 The module `synthesizer` follows these rules, which are proposals:
 
-- A change of `Filter` during a note fades from one response of the filter to the other over the 256 frames of `Crossfade`. The kernel `SlopedFilter` calculates both from the same first stage, so the voice needs no second filter. Another change waits until the fade is over. This costs about 21,500 cycles more in a block in which 4 voices fade, and up to 1,500 in every other block (estimated with `just device-cost`). Two cheaper ways were rejected. A change with the next note leaves a held note as it was while the user turns the knob, and it clicks when the note takes over a sounding voice, because the filter keeps its state. A dip of the level to 0 and back takes 512 frames and is heard as a gap.
+- A change of `Filter` during a note fades from one response of the filter to the other over the 256 frames of `Crossfade`. The kernel `Filter` calculates both from the same first stage, so the voice needs no second filter. Another change waits until the fade is over. This costs about 21,500 cycles more in a block in which 4 voices fade, and up to 1,500 in every other block (estimated with `just device-cost`). Two cheaper ways were rejected. A change with the next note leaves a held note as it was while the user turns the knob, and it clicks when the note takes over a sounding voice, because the filter keeps its state. A dip of the level to 0 and back takes 512 frames and is heard as a gap.
 - `Mix` is the share m of the second oscillator, in a sum of (1 - m) and m. It moves in a straight line over a tick.
 - A voice that is taken over keeps all its old parameters up to the exact frame of the new note. The new values begin there, except for the place between left and right. The voice moves to it over 256 frames.
 - With `Retrigger` off, the envelope goes on only if the glide says `PreviousNote::Connected` and the voice is still held. An old note that ends on the frame of the new one counts as held. In all other cases, the envelope starts its attack from the present level.
@@ -934,7 +934,7 @@ Near its cutoff, a filter turns the phase, and the crossfade changes more than a
 | `Band` | -54.2 dB | -58.7 dB |
 | `High` | -49.0 dB | -55.9 dB |
 
-The kernel `SlopedFilter` fades between its responses by itself, so a change of `Type` in a slot starts no second filter. It gives these values with the same filter, at 8 phases for the slot and 16 for the kernel (measured on the host). A change over one tick, as before, clicked at -24 to -20 dB in a slot and at -23 to -15 dB in a voice (measured in a review):
+The kernel `Filter` fades between its responses by itself, so a change of `Type` in a slot starts no second filter. It gives these values with the same filter, at 8 phases for the slot and 16 for the kernel (measured on the host). A change over one tick, as before, clicked at -24 to -20 dB in a slot and at -23 to -15 dB in a voice (measured in a review):
 
 | From | To | Slot | Kernel |
 | --- | --- | --- | --- |
@@ -1328,6 +1328,7 @@ With the defaults, the distortion computes the same samples as the one without t
 | `Rectify` | The size of x, up to 1 |
 
 - Every curve is antialiased with its integral. The aliases of each type are in Section 3.3 of `docs/design/benchmark.md`. `Bits` and `Rate` have no antialiasing, because their aliases are their sound.
+- A `Tone` that leaves 0 dB starts its low-pass from the next sample, because the filter does not run at 0 dB. From an earlier state, a bass note jumped by up to 0.18 of full scale (calculated in a review). A `Mix` that leaves 1 also starts from the last input.
 - The mean of each sample and the one before it delays the input for the mix by half a sample, as the antialiasing does. It also dampens the treble by 0.6 dB at 5 kHz and 2.4 dB at 10 kHz (calculated), as the kernel does for a small signal. Both signals therefore fit together. `Bits` and `Rate` have no such delay, so their mix loses up to 2.4 dB at 10 kHz.
 - A new type fades in over 256 frames in the kernel, and both types run during this time.
 - `Rectify` and a bias give a loud sound a DC offset, which the DC blocker of the master removes (Section 8.2).
@@ -1394,22 +1395,22 @@ These are the costs of the types and options of the distortion in one block, wit
 
 | Distortion | Cycles | Beside the plain one |
 | --- | --- | --- |
-| `Soft`, without an option | 23,011 | - |
-| `Tube` | 31,459 | +8,448 |
-| `Hard` | 22,178 | -833 |
-| `Fold` | 30,696 | +7,685 |
-| `Sine fold` | 35,801 | +12,790 |
-| `Rectify` | 22,738 | -273 |
-| `Bits` | 10,232 | -12,779 |
-| `Rate` | 7,730 | -15,281 |
-| `Soft` with a resting `Bias` | 33,256 | +10,245 |
-| `Soft` with a resting `Tone` | 33,980 | +10,969 |
-| `Soft` with a resting `Mix` below 1 | 37,674 | +14,663 |
-| `Sine fold` with every parameter moving | 79,881 | +56,870 |
+| `Soft`, without an option | 22,807 | - |
+| `Tube` | 31,275 | +8,468 |
+| `Hard` | 21,994 | -813 |
+| `Fold` | 30,512 | +7,705 |
+| `Sine fold` | 35,617 | +12,810 |
+| `Rectify` | 22,554 | -253 |
+| `Bits` | 10,032 | -12,775 |
+| `Rate` | 7,530 | -15,277 |
+| `Soft` with a resting `Bias` | 32,788 | +9,981 |
+| `Soft` with a resting `Tone` | 34,006 | +11,199 |
+| `Soft` with a resting `Mix` below 1 | 37,858 | +15,051 |
+| `Sine fold` with every parameter moving | 79,031 | +56,224 |
 
-An option costs nothing while it is at its default. The four kernels `song-*` that play the real engine take less than 0.1% more than before the options, although each track has two distortions. The plain curve therefore has loops of its own. For all other cases, one pass applies the drive and the bias, and each curve has a single loop after it. A loop for each combination of curve, bias, and movement was rejected. It saved 2,300 to 5,000 cycles for each of these cases, but its code took about 33 KB in place of 11.5 KB. The release build did not link with it, because a call from the code in RAM reaches only 2 MiB, and the functions for copying memory lie at the end of the code in the flash.
+An option costs nothing while it is at its default. The four kernels `song-*` that play the real engine take less than 0.1% more than before the options, although each track has two distortions. The plain curve therefore has loops of its own. For all other cases, one pass applies the drive and the bias, and each curve has a single loop after it. A loop for each combination of curve, bias, and movement was rejected. It saved 2,300 to 5,000 cycles for each of these cases, but its code took about 33 KB in place of 11.5 KB. The release build of that time did not link with it, because the code in RAM lay too low to reach the functions for copying memory at the end of the flash.
 
-The filter of the inserts and that of the synthesizer have a choice of three slopes (OD-208). In the insert, `Slope` is a parameter of its own, and `Band` ignores it. In the synthesizer, one choice sets the type and the slope together. The kernel `SlopedFilter` of `vave-dsp` works in these ways:
+The filter of the inserts and that of the synthesizer have a choice of three slopes (OD-208). In the insert, `Slope` is a parameter of its own, and `Band` ignores it. In the synthesizer, one choice sets the type and the slope together. The kernel `Filter` of `vave-dsp` works in these ways:
 
 | Slope | Way | Gain at the cutoff |
 | --- | --- | --- |
@@ -1423,12 +1424,12 @@ With the default `Resonance` of 0.7, the filter with 24 dB per octave raises the
 
 | Response | Insert | Synthesizer |
 | --- | --- | --- |
-| `Low 6` | 10,378 | 80,120 |
-| `Low 12` | 11,188 | 81,558 |
-| `Low 24` | 19,818 | 99,056 |
-| `High 24` | 21,674 | 102,902 |
+| `Low 6` | 10,260 | 80,225 |
+| `Low 12` | 10,886 | 81,596 |
+| `Low 24` | 19,700 | 99,161 |
+| `High 24` | 21,556 | 103,013 |
 
-A second stage therefore costs 8,600 to 10,500 cycles more for each slot, which is about 1% of the 929,000 cycles that one core has in a block at 320 MHz, and about 4,400 to 5,300 more for each voice. A synthesizer with 4 voices needs 2% more of a core with it. The loops for 6 and 24 dB per octave are shared by the inserts and the voices and jump once for every two samples, because the test build has little room in the flash (Section 5 of `docs/design/device-toolchain.md`). A version with loops of their own took 7 KB more and saved up to 6% of these costs. The songs `song-*` take 0.1% to 0.2% less than with the filter before it.
+A second stage therefore costs 8,800 to 10,700 cycles more for each slot, which is about 1% of the 929,000 cycles that one core has in a block at 320 MHz, and about 4,400 to 5,300 more for each voice. A synthesizer with 4 voices needs 2% more of a core with it. The loops for 6 and 24 dB per octave are shared by the inserts and the voices and jump once for every two samples, because the test build has little room in the flash (Section 5 of `docs/design/device-toolchain.md`). A version with loops of their own took 7 KB more and saved up to 6% of these costs. The songs `song-*` take 0.1% to 0.2% less than with the filter before it.
 
 The filter does not need the FFT unit that the owner asked about. A filter through the FFT has to collect a block of samples first, so it would add a delay of a block or more.
 
@@ -1972,22 +1973,22 @@ The table takes a block of each planned load with division A and pressure 0 in w
 
 | Load | Left on CPU0 | Fewer voices | Left on CPU1 | Fewer voices |
 | --- | --- | --- | --- | --- |
-| `song-busy` with a usual patch | 10 | 0 of 5 | 23 | 0 of 8 |
-| `song-busy` with every parameter moving | -39 | 2 of 5 | -58 | 2 of 8 |
-| `song-breaks` | -58 | 3 of 5 | -125 | 3 of 8 |
-| `song-slowest` | -108 | 5 of 8 | -125 | 3 of 8 |
-| `song-synthesizers` | -108 | 5 of 8 | 10 | 0 of 8 |
+| `song-busy` with a usual patch | 4 | 0 of 5 | 22 | 0 of 8 |
+| `song-busy` with every parameter moving | -44 | 3 of 5 | -58 | 2 of 8 |
+| `song-breaks` | -70 | 3 of 5 | -126 | 3 of 8 |
+| `song-slowest` | -108 | 5 of 8 | -126 | 3 of 8 |
+| `song-synthesizers` | -108 | 5 of 8 | 9 | 0 of 8 |
 
 The kernels `song-*` play the real tracks. The table of costs gives more than they take. The sums take the notes that these kernels start (calculated from the table):
 
 | Kernel | By the table, CPU0 | By the kernel, CPU0 | By the table, CPU1 | By the kernel, CPU1 |
 | --- | --- | --- | --- | --- |
-| `song-busy` | 330 | 244 | 648 | 514 |
+| `song-busy` | 335 | 253 | 648 | 514 |
 | `song-slowest` | 448 | 409 | 791 | 648 |
 
 One entry explains a part of the difference on CPU1. `MIXER` includes the EQ and the compressor of the master chain, which take 32 and which the engine does not have yet. The plan can therefore end voices in blocks that would fit by the kernels.
 
-`song-busy` with a usual patch therefore loses no voice, even in the block in which its kit replaces a cymbal and three snares and all other voices start. Four cymbals with a usual patch would take 66 more, which is 43 more than CPU1 has left, so voices would end in that block (calculated from the table).
+`song-busy` with a usual patch therefore loses no voice, even in the block in which its kit replaces a cymbal and three snares and all other voices start. Four cymbals with a usual patch would take 66 more, which is 44 more than CPU1 has left, so voices would end in that block (calculated from the table).
 
 With 44% of a block for CPU0 in place of 40%, 36 more are left there. On CPU0, `song-busy` with every parameter moving then loses 1 voice, `song-breaks` 2, and `song-slowest` 4.
 
@@ -2121,7 +2122,7 @@ The click test of Section 12.2 cannot use this limit for every event, because th
 | Event | Limit for 40 and 55 Hz |
 | --- | --- |
 | Fade with `FadeOut`: a replaced chop, the end of a chop, a mute, and a change of the instrument | -54.5 dB |
-| Crossfade of an insert slot, and a new response of `SlopedFilter`, with the filter of Section 5.3. Also a step of 1/128 of any parameter of an insert. | -48.5 dB |
+| Crossfade of an insert slot, and a new response of `Filter`, with the filter of Section 5.3. Also a step of 1/128 of any parameter of an insert. | -48.5 dB |
 | Release, and a takeover by a quieter note with a sustain level of 1 or a decay of at least 30 ms | -44.5 dB |
 | Release while a chop already fades out before its end, or up to 64 frames before that fade | -43.5 dB |
 
@@ -2436,7 +2437,7 @@ Each step is a change of its own that passes `just check`, is reviewed, and is m
 | 3 | `vave-mod`: 4 voices, with the cases of the benchmark, which exist | 2 |
 | 4 | `vave-dsp`: the fade kernel, and the kernel `envelope` with the simulation of Section 12.1, which exist | 2 |
 | 5 | `vave-dsp`: the kernel `limiter`, which exists | 2 |
-| 6 | `vave-dsp`: `SlopedFilter::process_mono` and `StereoGain`, which exist | 2 |
+| 6 | `vave-dsp`: `Filter::process_mono` and `StereoGain`, which exist | 2 |
 | 7 | `vave-mod`: `TrackModulation::load`, and the indices of a place in one pass with `Patch::parameters`, which exist | 3 |
 | 8 | `vave-engine`: `counts`, `recording`, `report`, the tables, and `voices` with tails, which exist. Also `context`, `note`, and empty modules for steps 9 to 11. `Pressure` came with the module `overload`, which needs only step 8. | 1, 3, 4 |
 | 9 | Module `synthesizer`, with takeover, glide, and unison, which exists | 6, 7, 8 |

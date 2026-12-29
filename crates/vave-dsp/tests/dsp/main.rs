@@ -26,6 +26,7 @@ mod exp2;
 mod fades;
 #[cfg(test)]
 mod filter;
+mod filter_slopes;
 #[cfg(test)]
 mod fm;
 #[cfg(test)]
@@ -55,7 +56,6 @@ mod ring_modulator;
 #[cfg(test)]
 mod sine;
 #[cfg(test)]
-mod sloped_filter;
 #[cfg(test)]
 mod square_root;
 #[cfg(test)]

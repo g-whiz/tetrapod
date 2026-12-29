@@ -158,7 +158,7 @@ fn a_distortion_stays_finite_and_falls_silent() {
 
 #[test]
 fn the_state_of_a_distortion_is_small() {
-    assert!(size_of::<Distortion>() <= 168);
+    assert!(size_of::<Distortion>() <= 172);
 }
 
 #[test]
@@ -408,6 +408,50 @@ fn the_tone_turns_the_level_around_1000_hz() {
             assert!(
                 (difference - expected).abs() < 0.35,
                 "{difference} dB at {hertz} Hz for {tone} dB"
+            );
+        }
+    }
+}
+
+/// Returns the left channel of a distortion that plays `before` with its defaults and then
+/// `input` with `options`.
+fn changed(options: Options, before: &[f32], input: &[f32]) -> Vec<f32> {
+    let mut kernel = Distortion::new(Drive::new(0.0).unwrap());
+    let (mut left, mut right) = (before.to_vec(), before.to_vec());
+    kernel.process(&mut left, &mut right);
+    kernel.set_options(options);
+    let (mut left, mut right) = (input.to_vec(), input.to_vec());
+    kernel.process(&mut left, &mut right);
+    assert_eq!(left, right);
+    left
+}
+
+#[test]
+fn a_tone_that_leaves_0_db_starts_from_the_sound_and_not_from_silence() {
+    let level = 0.01;
+    for tone in [-12.0, 6.0, 12.0_f32] {
+        let options = options(Kind::Soft, [0.0, tone, 1.0]);
+        let output = changed(options, &[level; 256], &[level; 256]);
+        let end = level * 10.0_f32.powf(-tone / 20.0);
+        let (low, high) = (level.min(end) - 1e-4, level.max(end) + 1e-4);
+        assert!(
+            output.iter().all(|sample| (low..high).contains(sample)),
+            "{tone} dB: {output:?}"
+        );
+        assert!((output[255] - end).abs() < 1e-4, "{tone} dB");
+    }
+}
+
+#[test]
+fn a_mix_that_leaves_1_starts_from_the_last_input() {
+    let level = 0.01;
+    for kind in [Kind::Soft, Kind::Tube] {
+        for tone in [0.0, 0.001] {
+            let options = options(kind, [0.0, tone, 0.0]);
+            let output = changed(options, &[level; 256], &[level; 256]);
+            assert!(
+                output.iter().all(|sample| (sample - level).abs() < 2e-5),
+                "{kind:?}: {output:?}"
             );
         }
     }
