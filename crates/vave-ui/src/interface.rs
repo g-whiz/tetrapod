@@ -565,12 +565,8 @@ impl Interface {
     /// held. Also reads the count of the battery.
     ///
     /// Nothing does while a request for a project waits. Also takes the sign of a failed
-    /// request away after a second, and moves the water on the overview, even during such a
-    /// request. The water stands still if the caller calls this only around events.
+    /// request away after a second, even during such a request.
     pub fn advance(&mut self, session: &mut Session, now: Time) {
-        if self.shown_breakwater().is_some() {
-            self.breakwater.advance(session.loudness(), now);
-        }
         if self.battery.advance(now) {
             self.events = self.events.wrapping_add(1);
         }
@@ -609,6 +605,14 @@ impl Interface {
             self.replay_chop(session, now);
         }
         self.end_sounds_of_others(played, session);
+    }
+
+    /// Moves the water on the overview, at most every 40 ms. The caller calls it once after each
+    /// complete picture, so that every move is drawn before the next one.
+    pub fn move_water(&mut self, session: &Session, now: Time) {
+        if self.shown_breakwater().is_some() {
+            self.breakwater.advance(session.loudness(), now);
+        }
     }
 
     /// Reads the next 505 samples for the waveforms on the screens. Returns whether there

@@ -1,7 +1,9 @@
 use crate::{Picture, Region, Shown, Time, canvas::Canvas};
 
-/// The pause after a picture.
-const PAUSE_MILLIS: u32 = 40;
+/// The time from the start of a picture to that of the next one.
+const ROUND_MILLIS: u32 = 40;
+/// A picture that starts later than this does not make the next one earlier.
+const LATE_MILLIS: u32 = 48;
 
 /// What the next step of the display is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -9,22 +11,23 @@ const PAUSE_MILLIS: u32 = 40;
 pub enum Turn {
     /// A picture is due or not complete.
     Picture,
-    /// The pause after a picture, in which decoration still moves.
+    /// What moves by itself is drawn, after a picture.
     Decoration,
-    /// The rest of the pause, in which nothing is left to draw.
+    /// The rest of the round, in which nothing is left to draw.
     Nothing,
 }
 
 /// Decides when a [`Picture`] draws what changed, and when its decoration.
 ///
-/// A picture is due 40 ms after the end of the last one. In between, decoration that moves by
-/// itself goes on until none is left.
+/// A round starts every 40 ms with a picture. Its decoration follows, and the next round waits
+/// until it is complete. Decoration that moves once in each round therefore shows every move, and
+/// never two at once.
 #[derive(Clone, Copy, Debug)]
 pub struct Schedule {
     /// What the last step was for, or what follows if it completed that.
     turn: Turn,
-    /// The end of the last picture.
-    end: Time,
+    /// The start of the round, or nothing before the first one.
+    start: Option<Time>,
 }
 
 impl Default for Schedule {
@@ -38,19 +41,26 @@ impl Schedule {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            turn: Turn::Picture,
-            end: Time::from_millis(0),
+            turn: Turn::Nothing,
+            start: None,
         }
     }
 
     /// Returns what the next step at the time `now` is for.
     #[must_use]
     pub const fn turn(self, now: Time) -> Turn {
-        if now.millis_since(self.end) >= PAUSE_MILLIS {
-            Turn::Picture
-        } else {
-            self.turn
+        match (self.turn, self.start) {
+            (Turn::Nothing, Some(start)) if now.millis_since(start) < ROUND_MILLIS => Turn::Nothing,
+            (Turn::Nothing, _) => Turn::Picture,
+            (turn, _) => turn,
         }
+    }
+
+    /// Returns the time of the round, which is 40 ms after the last one unless the display was
+    /// too slow. After a complete picture, decoration moves to this time.
+    #[must_use]
+    pub fn round(self) -> Time {
+        self.start.unwrap_or(Time::from_millis(0))
     }
 
     /// Takes the next step at the time `now`, with `shown`, `draw`, and `show` as for
@@ -63,13 +73,20 @@ impl Schedule {
         draw: impl Fn(&mut Canvas<'_>),
         show: impl FnOnce(Region<'_>),
     ) -> bool {
-        self.turn = self.turn(now);
-        match self.turn {
+        let turn = self.turn(now);
+        if turn != self.turn {
+            let on_time = self
+                .start
+                .filter(|start| now.millis_since(*start) < LATE_MILLIS)
+                .map(|start| start.after(ROUND_MILLIS));
+            self.start = Some(on_time.unwrap_or(now));
+            self.turn = turn;
+        }
+        match turn {
             Turn::Picture => {
                 let is_complete = picture.draw_next(shown, draw, show);
                 if is_complete {
                     self.turn = Turn::Decoration;
-                    self.end = now;
                 }
                 is_complete
             }

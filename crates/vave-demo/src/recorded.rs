@@ -17,7 +17,7 @@ pub(crate) fn read(data: &[u8]) -> Option<[Recording<'_>; COUNT]> {
     let recordings = [(); COUNT].map(|()| {
         let mut fields = lines.next()?.split('\t');
         let bars = fields.next()?.parse().ok()?;
-        let samples: u32 = fields.next()?.parse().ok()?;
+        let samples = read_count(fields.next()?)?;
         let rate = read_rate(fields.next()?)?;
         let blocks = usize::try_from(samples).ok()?.div_ceil(BLOCK_SAMPLES);
         let (data, after) = rest.split_at_checked(blocks * BLOCK_BYTES)?;
@@ -27,6 +27,18 @@ pub(crate) fn read(data: &[u8]) -> Option<[Recording<'_>; COUNT]> {
     let [first, second, third, fourth, fifth, sixth, seventh] = recordings;
     let recordings = [first?, second?, third?, fourth?, fifth?, sixth?, seventh?];
     rest.is_empty().then_some(recordings)
+}
+
+/// Reads a number of up to 9 digits. The parser of `core` for a `u32` would take a product
+/// of 64 bits, which can fail on the chip.
+fn read_count(text: &str) -> Option<u32> {
+    if !(1..=9).contains(&text.len()) {
+        return None;
+    }
+    text.bytes().try_fold(0, |number, byte| {
+        let digit = byte.is_ascii_digit().then(|| byte - b'0')?;
+        Some(number * 10 + u32::from(digit))
+    })
 }
 
 /// Reads a number with three decimals. The parser of `core` for an `f32` would take about
