@@ -631,6 +631,7 @@ Holding the note and pressing EDIT opens its full pages (OD-190). The owner appr
 | 2 | Earlier or later | Number of repeats | Condition (proposal) | Level of the repeats: falls, rises, or stays |
 
 - OCT- and OCT+ turn these pages (OD-112), and HOME leads back to the step editor (OD-110).
+- The instrument value of a note on a chop is its pitch in semitones (OD-229). A detent moves it by a semitone, up to 32 to each side, and the page shows it with its sign, and with lines at the octaves (proposal).
 - Each knob has the same value on these pages as in the step editor while the key is held (proposal). The sketch had the level of the repeats on knob 3 of page 2, and knob 4 was free, because the spacing stays even (OD-190).
 - The sketches have no place for the condition and the fine offset of a note, which Section 4 of `docs/design/sequencer.md` lists. The condition has the free place, and no control changes the fine offset (question 57 in Section 6).
 
@@ -880,11 +881,13 @@ OD-163, OD-164, and OD-169 decide which values these pages hold, and that the va
 | Page | Reached with | Knob 1 | Knob 2 | Knob 3 | Knob 4 |
 | --- | --- | --- | --- | --- | --- |
 | Sound | OCT+ from the grid (OD-163) | Speed | Pitch | Level | Pan |
+| Stretch | OCT+ from the sound page (proposal) | Speed | Pitch | Cycle | Length |
 | Envelope | ENV (OD-157) | Shot mode or envelope | Fade-out | Attack | Release |
 
-- Both pages act on the highlighted chop. A white key highlights and plays another one (proposal).
+- All pages act on the highlighted chop. A white key highlights and plays another one (proposal).
 - OCT- leads from the sound page back to the grid (proposal).
 - The envelope page shows the waveform of the chop, shaped by the values in use (proposal). In shot mode, attack and release are dim. With an envelope, the fade-out is dim (OD-169).
+- The stretch page has the values of the time-stretch (OD-229). The cycle and the length are dim if the speed does not use them.
 
 Section 3.1 of `docs/design/interface-code.md` describes the code, and Section 4.2.9 of `docs/design/engine.md` the values.
 

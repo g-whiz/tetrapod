@@ -148,21 +148,23 @@ The steps of knobs 1 and 2 depend on the zoom. A detent of knob 2 moves the edge
 
 While an edge moves, the interface plays the chop again, at most every 100 ms and once after the last change.
 
-Two pages hold the settings of the selected chop. Both show its number and its waveform above the values:
+Three pages hold the settings of the selected chop. All show its number and its waveform above the values:
 
 | Page | Reached with | Knobs 1 to 4 |
 | --- | --- | --- |
 | 1 | OCT+ from the grid (OD-163) | Speed, pitch, level, pan |
-| 2 | ENV, or OCT+ from page 1 | Mode, fade-out, attack, release (OD-169) |
+| 2 | OCT+ from page 1 | Speed, pitch, cycle, length |
+| 3 | ENV, or OCT+ from page 2 | Mode, fade-out, attack, release (OD-169) |
 
-- The values that the mode does not use are dim and still turn (OD-169).
-- The speed has the entries `Fixed`, `Tempo`, `Str 15`, `Str 35`, and `Str 80`. The last three stretch the chop in cycles of about so many milliseconds, so the pitch stays when the tempo changes (Section 4.2.6 of `docs/design/engine.md`). With them, the pitch does not change the length of an attack or a release in the picture.
+- The values that the mode does not use are dim and still turn (OD-169). So are the cycle and the length if the speed does not use them.
+- Page 2 holds what belongs to the time-stretch. The speed and the pitch keep their knobs there (proposal).
+- The speed has the entries `Fixed`, `Tempo`, `Stretch`, and `Free`. The last two stretch the chop in cycles, so the pitch and the length are independent (Section 4.2.6 of `docs/design/engine.md`). With them, the pitch does not change the length of an attack or a release in the picture.
 - A chop that sounds follows each turn. While the song is stopped, a turn plays the chop again, as a moving edge does (proposal).
 - Each value has an undo of its own. An undo of the start or the end of a chop leaves its settings alone.
 - A new chop that the program cuts from a break has the speed `Tempo`, so that a break keeps the time of the song.
-- A modulator that is assigned to the pitch, the level, or the pan of a chop moves the parameter of the track with that name, and with it all chops (proposal). The other values of a chop take no modulator.
+- A modulator that is assigned to the pitch, the level, or the pan of a chop moves the parameter of the track with that name, and with it all chops (proposal). The same applies to the cycle and the length. The other values of a chop take no modulator.
 
-Every waveform of a chop is as high as the chop is loud there, by its level, its fade-out, or its attack and release (OD-154). With an envelope, the picture takes a note that ends so early that the release is over at the end of the chop (proposal). In the editor and on both pages, the waveform of the recording stays behind it and is very dim. The grid has no room for that. `Interface::prepare` computes the gains of the columns once for each change of the settings or the tempo, because their exponential function would take too long in every strip of a picture. The gains of the 16 cells follow only while the grid shows, so they never slow another screen down.
+Every waveform of a chop is as high as the chop is loud there, by its level, its fade-out, or its attack and release (OD-154). With an envelope, the picture takes a note that ends so early that the release is over at the end of the chop (proposal). In the editor and on the three pages, the waveform of the recording stays behind it and is very dim. The grid has no room for that. `Interface::prepare` computes the gains of the columns once for each change of the settings or the tempo, because their exponential function would take too long in every strip of a picture. The gains of the 16 cells follow only while the grid shows, so they never slow another screen down.
 
 `Interface::prepare` reads the waveforms, 505 samples in each call. The caller calls it in the time that is left until it returns `false`. The editor shows the last finished waveform until the next one is ready. The markers belong to the same view as the waveform, so both move together. A block of samples costs at most 23,315 cycles with the calibrated costs, which is 2.5% of a block of 128 frames.
 
