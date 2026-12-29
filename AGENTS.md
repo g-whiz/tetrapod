@@ -117,7 +117,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | `justfile` | Every recipe, in the groups `checks`, `host`, `rust`, `git`, `device`, and `unit` |
 | `scripts/` | The custom checkers, the scripts that recipes run, the pins of the three toolchain archives in `device-pins.bash`, and the dependency list of the recovery core in `recovery-dependencies.txt` |
 | `clippy.toml`, `deny.toml`, `taplo.toml`, `typos.toml`, `.config/nextest.toml` | Tool configuration |
-| `.github/workflows/ci.yml` | CI, with the jobs `check`, `ci-only`, `coverage`, `device`, `device-tests`, and `page` |
+| `.github/workflows/ci.yml` | CI, with the jobs `check`, `ci-only`, `coverage`, `device`, `device-tests`, `device-scenes`, and `page` |
 | `.github/workflows/pages.yml` | The workflow that publishes both pages, which starts only by hand |
 | `.pre-commit-config.yaml` | The git hooks |
 | `.claude/settings.json` | Claude Code settings |
@@ -184,14 +184,14 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | The costs with which the engine plans a block, or code that they describe | `just check-device-cost-table` |
 | The RAM reader or its checks | `just check-device-ram-reader`, `just check-device-ram-reader-self-test` |
 | The timing program or its checks | `just check-device-ram-timing`, `just check-device-ram-timing-self-test`, `just test-emulator-runner`. `just ram-timing-unexecuted LEVEL` prints what a review has to read. |
-| The sound, the display, or the controls of the firmware | `just check-device-sound`, `just check-device-silence`, `just check-device-effects` |
+| The sound, the display, or the controls of the firmware | `just check-device-sound`, `just check-device-scenes`, `just check-device-silence` |
 | The measurement of the songs in the test build | `just check-device-song-times`, `just check-device-self-test`. `just song-times FILE` prints the table for answers of the unit. |
 | The test of CPU1, or the measurement of both cores | `just check-device-recovery`, `just check-device-stack-depth`, `just check-device-flash-code`, `just check-device-core-times`, `just check-device-self-test`. `just core-times FILE` and `just instruction-times FILE` print the tables for answers of the unit. |
 | The interface or its image | `just test-host`, `just check-device-prototype`. `just interface-screens DIRECTORY` draws the screens, `just emulator-page` shows the image in the browser, and `just interface-page` shows the page of the simulation. |
 | Code that the firmware runs, for multiplies with a result of 64 bits, which can fail on the chip | `just check-device-wide-math` |
 | Unsafe code, a crate, or a feature of the firmware, or the scripts that record a build | `just check-device-build-record`, `just check-device-flash-code`, `just check-device-self-test` |
 | Code that the firmware runs, or the sizes of its stacks | `just check-device-stack-depth` |
-| The functions that run from RAM, or their names | `just check-device-ram-code`, and for the gain `just song-times-model` for the test build and `just check-device-sound` for the release build. `just ram-code-record RECORDING` and `just ram-code-propose RECORDING` propose a new list, which for the release build take `vave-firmware` as their last argument, the second one after a number of bytes, and `just ram-code-propose-self-test` checks the programs for it. |
+| The functions that run from RAM, or their names | `just check-device-ram-code`, and for the gain `just song-times-model` for the test build and `just check-device-scenes` for the release build. `just ram-code-record RECORDING` and `just ram-code-propose RECORDING` propose a new list, which for the release build take `vave-firmware` as their last argument, the second one after a number of bytes, and `just ram-code-propose-self-test` checks the programs for it. |
 | Code of the sound engine with large values on the stack | `just check-device-frame-sizes` |
 | The package, its scripts, or its parser | `just check-device-package`, `just test-emulator-runner`, `just check-device-self-test` |
 | Rust code, for everything that compiles on the host | `just check-host` |

@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-27 |
+| Date | 2026-12-29 |
 | Applies to | The portable crate `vave-mod`: parameters, modulators, connections, and automation curves |
 
 ## Abstract

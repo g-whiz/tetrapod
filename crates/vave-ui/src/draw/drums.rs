@@ -92,7 +92,7 @@ fn kit_values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session)
                 theme::TEXT,
             );
         }
-        let destination = Destination::of_instrument(number);
+        let destination = Destination(number);
         let place = (
             x + CARD_RADIUS,
             VALUES_TOP + 46,

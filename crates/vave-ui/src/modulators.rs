@@ -1,8 +1,8 @@
 //! The modulators of the tracks and what they move, and the pages that show them.
 
 use vave_mod::{
-    Access, Amount, CONNECTIONS, Curve, Descriptor, InsertIndex, ModulatorKind, Norm, Place,
-    SLOT_PARAMETERS, SLOTS, STEPS, Scope, SlotIndex, VOICE_CONNECTIONS,
+    Access, Amount, CONNECTIONS, Curve, Descriptor, ModulatorKind, Norm, Place, SLOT_PARAMETERS,
+    SLOTS, STEPS, Scope, SlotIndex, VOICE_CONNECTIONS,
 };
 use vave_seq::{OTHER_BYTES, TRACKS, TrackIndex};
 
@@ -101,22 +101,9 @@ const fn scope(kind: ModulatorKind) -> Scope {
     }
 }
 
-/// A parameter in the patch of a track.
+/// The number of a parameter of the instrument of a track.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Destination {
-    pub(crate) place: Place,
-    /// The number of the parameter in the table of its module.
-    pub(crate) number: u8,
-}
-
-impl Destination {
-    pub(crate) const fn of_instrument(number: u8) -> Self {
-        Self {
-            place: Place::Instrument,
-            number,
-        }
-    }
-}
+pub(crate) struct Destination(pub(crate) u8);
 
 /// Returns whether a modulator can move a parameter.
 pub(crate) fn is_movable(parameter: &Descriptor) -> bool {
@@ -145,7 +132,7 @@ impl Assignment {
     /// The function is safe to call in the audio path.
     #[must_use]
     pub const fn target(self) -> (Place, u8) {
-        (self.destination.place, self.destination.number)
+        (Place::Instrument, self.destination.0)
     }
 
     /// Returns how far the parameter moves, as a part of its range.
@@ -159,47 +146,21 @@ impl Assignment {
     pub(crate) fn to_bytes(self) -> [u8; OTHER_BYTES] {
         let [low, high] = self.amount.steps().to_le_bytes();
         let mut bytes = [0; OTHER_BYTES];
-        [bytes[0], bytes[1], bytes[2]] = [1, self.slot.number(), code(self.destination.place)];
-        [bytes[3], bytes[4], bytes[5]] = [self.destination.number, low, high];
+        [bytes[0], bytes[1], bytes[2]] = [1, self.slot.number(), self.destination.0];
+        [bytes[3], bytes[4]] = [low, high];
         bytes
     }
 
     fn from_bytes(bytes: [u8; OTHER_BYTES]) -> Option<Self> {
-        let [1, slot, place, number, low, high, ..] = bytes else {
+        let [1, slot, number, low, high, ..] = bytes else {
             return None;
         };
         Some(Self {
             slot: SlotIndex::new(slot).ok()?,
-            destination: Destination {
-                place: place_of(place)?,
-                number,
-            },
+            destination: Destination(number),
             amount: Amount::new(i16::from_le_bytes([low, high])).ok()?,
         })
     }
-}
-
-const FIRST_INSERT: u8 = 3;
-const FIRST_SLOT: u8 = 8;
-
-const fn code(place: Place) -> u8 {
-    match place {
-        Place::Instrument => 0,
-        Place::NoteEffects => 1,
-        Place::Channel => 2,
-        Place::Insert(insert) => FIRST_INSERT + insert.number(),
-        Place::Slot(slot) => FIRST_SLOT + slot.number(),
-    }
-}
-
-fn place_of(code: u8) -> Option<Place> {
-    Some(match code {
-        0 => Place::Instrument,
-        1 => Place::NoteEffects,
-        2 => Place::Channel,
-        FIRST_INSERT..FIRST_SLOT => Place::Insert(InsertIndex::new(code - FIRST_INSERT).ok()?),
-        _ => Place::Slot(SlotIndex::new(code - FIRST_SLOT).ok()?),
-    })
 }
 
 /// The connections that a change of a modulator has no room for.
@@ -606,7 +567,7 @@ pub(crate) fn parameter(kind: ModulatorKind, name: &str) -> Option<&'static Desc
 mod tests {
     use vave_mod::{Amount, ModulatorKind, SlotIndex};
 
-    use super::{Field, Item, Part, code, moved, pages, parameter, place_of};
+    use super::{Field, Item, Part, moved, pages, parameter};
 
     #[test]
     fn the_pages_show_every_parameter_except_the_fade_in() {
@@ -635,7 +596,7 @@ mod tests {
     }
 
     #[test]
-    fn the_codes_of_parts_and_places_lead_back() {
+    fn the_codes_of_parts_lead_back() {
         for slot in SlotIndex::all() {
             let items = (0..4).flat_map(|kind| (0..8).map(move |number| Item::Value(kind, number)));
             let items = items.chain((0..16).map(Item::Step)).chain([Item::Kind]);
@@ -645,12 +606,5 @@ mod tests {
         }
         let part = Part::Assignment(31);
         assert_eq!(Part::from_bytes(part.to_bytes()), Some(part));
-        let places = (0..12).filter_map(|number| Some((number, place_of(number)?)));
-        let mut count = 0;
-        for (number, place) in places {
-            assert_eq!(code(place), number);
-            count += 1;
-        }
-        assert_eq!(count, 10);
     }
 }

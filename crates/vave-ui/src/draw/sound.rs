@@ -74,7 +74,7 @@ pub(super) fn synthesizer(canvas: &mut Canvas<'_>, interface: &Interface, sessio
                 let end = (end.0 - SMALL.width(unit) - 4, end.1);
                 text_before(canvas, label.as_str(), end, text);
             }
-            let destination = Destination::of_instrument(value_number);
+            let destination = Destination(value_number);
             let place = (x + 11, y + 33, 92);
             modulators::range(canvas, session, track, destination, place);
         }
@@ -611,7 +611,7 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
         let (symbol, has_effect) = value_of(session, track, number);
         let (back, front, text) = colours(colour, has_effect);
         value_card(canvas, column, back);
-        let destination = Destination::of_instrument(number);
+        let destination = Destination(number);
         let place = modulators::above(area);
         modulators::range(canvas, session, track, destination, place);
         match symbol {
