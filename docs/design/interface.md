@@ -1021,6 +1021,39 @@ The sound of the animation is a wish (OD-216). The animation runs on the unit fi
 - When a key skips the animation, the sound fades out.
 - A setting turns the sound off. Where the unit stores its settings is question 10 in Section 6.
 
+### 5.17. Rules and Map of the Controls
+
+On 2026-12-29, the owner asked for rules by which a user can discover every function "through exploration and following the button illumination conventions", without a manual. They also asked for "a structured format that encodes the map", to which the rules can be "deterministically applied".
+
+The map is `docs/design/interface-map.toml`. For each screen and each state that changes the controls, it holds what each control does, what its light shows, where it leads, its source, and whether it is built. The head of the file describes its fields. `just check-interface-map` applies these rules:
+
+| Rule | Status | Statement |
+| --- | --- | --- |
+| 1 | Decided by the owner | On a screen, a button is either pressed or held with another control, never both. |
+| 2 | Proposed | A button that does something is lit, and one that does nothing is dark. This follows OD-158, but the proposals of Section 5.4 leave a button dark if only a hold does something. While a button is held, only the controls that work with it are lit. |
+| 3 | Decided by the owner as a principle | No function is hidden. That each step from the overview needs a visible sign, which is a light or something on the screen, is the project's reading. |
+| 4 | Proposed | A button that is to be held has a light of its own. |
+| 5 | Proposed, from OD-109 and OD-110 | HOME goes up one level everywhere. |
+| 6 | Proposed, from OD-157 | A button or a named knob means the same everywhere. |
+| 7 | Proposed | The screen shows the value of every knob that does something. |
+| 8 | Proposed | Every screen can be reached and left, looks like no other, and has a use. |
+| 9 | Proposed | Whatever deletes or replaces something can be undone or asks first. |
+| 10 | Proposed | Each function is at most 5 gestures away from the overview. A choice with a knob and another page do not count. |
+| 11 | Proposed | A button or a key does not have one function for a press and another one for a hold alone. |
+| 12 | Proposed | A key that is held to name a thing starts nothing else when it goes down. |
+
+The model reads the words of the owner as follows:
+
+- Rule 1 covers buttons that are held with a knob too. The owner named only another button.
+- A key that is held stands for a thing, such as a note, and the button beside it is only pressed. This does not break rule 1, but rule 12 limits it.
+- A button that is held alone falls under rule 11, because the owner's words cover only a hold with another control.
+
+The present design breaks these rules in many places. The entries `known` of the map list each problem with the decision that it touches and one proposed solution. The check passes with them, and it fails for a new violation and for an entry that no longer fits. The entries `exception` hold the deviations that the project proposes to keep. The owner decides on both, and until then no control changes.
+
+`just interface-map-violations` prints each violation. `just interface-map DIRECTORY` writes the map as a Mermaid flowchart and as JSON.
+
+The entries of the built screens come from reading `vave-ui`. No test compares the map with the code yet, so either can change alone.
+
 ## 6. Open Questions
 
 The owner answers these questions, unless one names another way.
@@ -1093,6 +1126,7 @@ The owner answers these questions, unless one names another way.
 64. Are the readings of OD-211 right (Sections 3.18 and 5.12)? They are that SAVE saves the preset on the first screen of a track and on the pages of its instrument, and that it asks for a preset slot to overwrite only if none is free. Is SAVE lit there without unsaved changes of the project? Does one undo take back all presets that PRESETS has passed?
 65. Do the proposed pages and knobs of the filter, the distortion, the EQ, the LFO, and random suit the owner (Sections 5.10.1 and 5.10.2)? Question 4 in Section 11 of `docs/design/modulation.md` asks about the values of the LFO and of random.
 66. Answered by OD-208 (Section 5.11.1).
+68. Which of the solutions and exceptions in `docs/design/interface-map.toml` does the owner accept, and which of the rules that Section 5.17 proposes? They would change OD-66, OD-77, OD-104, OD-108, OD-110, OD-116, OD-157, OD-185, OD-186, OD-191, and OD-194.
 
 ## 7. Security Considerations
 
