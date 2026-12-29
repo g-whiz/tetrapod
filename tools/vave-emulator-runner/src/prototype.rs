@@ -29,6 +29,7 @@ pub(crate) const CLIP_KEYS: [u8; 3] = [FIRST_KEY, FIRST_KEY + 2, FIRST_KEY + 14]
 pub(crate) const OVERVIEW_KEY: u8 = FIRST_KEY + 1;
 pub(crate) const MIXER_KEY: u8 = FIRST_KEY + 3;
 pub(crate) const SCENE_KEY: u8 = FIRST_KEY + 15;
+pub(crate) const FX: u8 = 2;
 const SEL: u8 = 3;
 pub(crate) const ENV: u8 = 4;
 const GLO: u8 = 7;
@@ -36,8 +37,9 @@ const SEQ: u8 = 11;
 const REC: u8 = 13;
 /// The buttons that work on the overview of a song that is stopped and saved, without PLAY. The
 /// green light of PLAY is on then, and the emulator shows only its other light.
-const LIT_BUTTONS: [u8; 5] = [ENV, EDIT, HOME, SEQ, REC];
-const SELECT: u8 = 0;
+const LIT_BUTTONS: [u8; 6] = [FX, ENV, EDIT, HOME, SEQ, REC];
+pub(crate) const SELECT: u8 = 0;
+pub(crate) const ALGORITHM: u8 = 1;
 const PRESETS: u8 = 6;
 
 /// The matrix lights each of its 11 columns in turn, so a lit LED is on for about 9 % of the

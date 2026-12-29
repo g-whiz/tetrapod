@@ -373,14 +373,18 @@ fn look_at_lights(script: &mut Script) -> Result<Vec<[f32; 41]>, InstrumentError
     Ok(looks)
 }
 
-/// Checks that the light of ENV, which the interface switches on, has its full brightness, and
-/// that the others are dark.
+/// Checks that the lights of ENV and FX, which the interface switches on, have their full
+/// brightness, and that the others are dark.
 fn expect_no_test_lights(looks: &[[f32; 41]]) -> Result<(), InstrumentError> {
     let mut buttons = [PULSING, BLINKING]
         .into_iter()
         .chain(STEADY_LIGHTS.map(|(button, _)| button));
     let is_right = |button: u8| {
-        let wanted = if button == ENV { 1.0 } else { 0.0 };
+        let wanted = if [ENV, PULSING].contains(&button) {
+            1.0
+        } else {
+            0.0
+        };
         let mut parts = looks.iter().map(|look| look[usize::from(button)]);
         parts.all(|part| (part - wanted).abs() <= LOOK_ERROR)
     };

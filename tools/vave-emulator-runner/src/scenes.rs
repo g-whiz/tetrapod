@@ -6,7 +6,7 @@ use std::thread;
 use crate::{
     chip_model::{ChipModel, ChipTime},
     machine::power_on_firmware,
-    prototype::{FIRST_KEY, Heard, Script},
+    prototype::{ALGORITHM, FIRST_KEY, FX, HOME, Heard, PrototypeError, SELECT, Script},
     unit::Load,
 };
 
@@ -36,6 +36,43 @@ const RECORDED_MILLIS: [u64; 2] = [100, 700];
 const LEAST_PICTURES: u8 = 15;
 /// The loudest sample of a scene is at least this, of 32,768.
 const LEAST_LEVEL: u16 = 500;
+
+/// The turns of ALGORITHM from an empty slot that lead to a filter, a distortion, and an
+/// equalizer. These are the most expensive kinds, and each one goes into a slot of its own.
+const EFFECTS: [i32; 3] = [1, 2, 3];
+const TRACKS: usize = 4;
+
+/// Whether the tracks have insert effects while a scene plays.
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "a check measures only these two cases"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SceneEffects {
+    /// The scene as it starts.
+    None,
+    /// Three effects on each track, which the controls of the front panel put there.
+    Three,
+}
+
+/// Puts three effects on each track, with the controls that a user has.
+fn add_effects(script: &mut Script) -> Result<(), PrototypeError> {
+    for track in 0..TRACKS {
+        if track > 0 {
+            script.turn(SELECT, 1)?;
+        }
+        script.tap(FX)?;
+        for (slot, kind) in EFFECTS.into_iter().enumerate() {
+            if slot > 0 {
+                script.turn(SELECT, 1)?;
+            }
+            script.turn(ALGORITHM, kind)?;
+        }
+        script.tap(HOME)?;
+        script.tap(HOME)?;
+    }
+    Ok(())
+}
 
 /// What a scene needs while it plays on the overview.
 #[non_exhaustive]
@@ -83,11 +120,19 @@ struct ChipScript {
 
 impl ChipScript {
     /// Starts the image and one scene of its song, and waits until all of its sounds play.
-    fn playing(image: &[u8], model: ChipModel, key: u8) -> Result<Self, String> {
+    fn playing(
+        image: &[u8],
+        model: ChipModel,
+        key: u8,
+        effects: SceneEffects,
+    ) -> Result<Self, String> {
         let mut script = Script::new(power_on_firmware(image), b"");
         script.board.bus().soc.usb_plug();
         let started = script.wait(START_MILLIS);
         started.map_err(|error| error.to_string())?;
+        if effects == SceneEffects::Three {
+            add_effects(&mut script).map_err(|error| error.to_string())?;
+        }
         let time = ChipTime::new(model);
         let mut playing = Self { script, time };
         for (is_down, millis) in [(true, PRESS_MILLIS), (false, LAUNCH_MILLIS)] {
@@ -203,13 +248,18 @@ fn for_each_scene<T: Send>(
 }
 
 /// Plays each scene of the demo song in the time that the chip needs by a model, and checks that
-/// it sounds, that no block comes too late, and that the screen shows enough pictures.
+/// it sounds, that no block comes too late, and that the screen shows enough pictures. `effects`
+/// says whether the tracks have insert effects.
 ///
 /// # Errors
 ///
 /// Returns a description of the first scene that fails.
-pub fn check_scenes(image: &[u8], model: ChipModel) -> Result<Vec<SceneLoad>, String> {
-    for_each_scene(|scene, key| ChipScript::playing(image, model, key)?.measure(scene))
+pub fn check_scenes(
+    image: &[u8],
+    model: ChipModel,
+    effects: SceneEffects,
+) -> Result<Vec<SceneLoad>, String> {
+    for_each_scene(|scene, key| ChipScript::playing(image, model, key, effects)?.measure(scene))
 }
 
 /// Returns the lines of code that an image runs while each scene of its song plays, in the time
@@ -223,7 +273,7 @@ pub fn check_scenes(image: &[u8], model: ChipModel) -> Result<Vec<SceneLoad>, St
 /// Returns a description of an instruction whose cost no source gives, or of a fault.
 pub fn record_scenes(image: &[u8], model: ChipModel) -> Result<Vec<u32>, String> {
     let scenes = for_each_scene(|_, key| {
-        let mut script = ChipScript::playing(image, model, key)?;
+        let mut script = ChipScript::playing(image, model, key, SceneEffects::None)?;
         let [first, second] = RECORDED_MILLIS;
         Ok([script.record(first)?, script.record(second)?])
     })?;
