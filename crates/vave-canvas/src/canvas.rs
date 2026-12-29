@@ -945,9 +945,11 @@ impl<'pixels> Canvas<'pixels> {
     /// Each line has an upper and a lower end in sixteenths of a pixel. Pixels at the ends
     /// are covered partly.
     pub fn lines(&mut self, area: Area, lines: impl Iterator<Item = (i16, i16)>, colour: Colour) {
-        /// The estimated cycles to compute the ends of a line.
-        const COLUMN: u32 = 60;
-        if !self.takes(area, SINGLE) {
+        /// The estimated cycles to compute the ends of a line and to find or draw it.
+        const COLUMN: u32 = 130;
+        /// Lines next to each other with other ends are drawn one by one.
+        const LINES: Effort = (200, 60);
+        if !self.takes(area, LINES) {
             return;
         }
         let first = area.x.max(self.columns.0);

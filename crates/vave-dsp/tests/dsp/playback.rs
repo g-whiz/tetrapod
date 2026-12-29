@@ -230,7 +230,7 @@ fn a_constant_level_stays_exactly_as_it_is_between_the_samples() {
         let mut level = format.header(place);
         level.resize(data.len(), 0);
         let output = format.play(&level, 8, 1.0 / 64.0, 480 * 64);
-        assert!(output.iter().all(|sample| *sample == 0.25), "{format:?}");
+        assert_eq!(output, vec![0.25; output.len()], "{format:?}");
     }
 }
 

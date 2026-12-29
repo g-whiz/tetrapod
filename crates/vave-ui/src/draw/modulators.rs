@@ -444,12 +444,24 @@ pub(super) fn range(
     session: &Session,
     track: TrackIndex,
     destination: Destination,
+    place: (i16, i16, i16),
+) {
+    if let Some((_, stored)) = session.parameter(track, destination) {
+        range_around(canvas, session, track, (destination, stored), place);
+    }
+}
+
+/// Draws the range as [`range`] does, but around a value that is not the one of the destination
+/// itself, as the value of a chop is.
+pub(super) fn range_around(
+    canvas: &mut Canvas<'_>,
+    session: &Session,
+    track: TrackIndex,
+    (destination, stored): (Destination, Norm),
     (x, y, width): (i16, i16, i16),
 ) {
     const HEIGHT: i16 = 3;
-    let reach = session.modulation().track(track).reach(destination);
-    let parameter = session.parameter(track, destination);
-    let (Some((low, high)), Some((_, stored))) = (reach, parameter) else {
+    let Some((low, high)) = session.modulation().track(track).reach(destination) else {
         return;
     };
     let area = Area::new(x, y, width, HEIGHT);

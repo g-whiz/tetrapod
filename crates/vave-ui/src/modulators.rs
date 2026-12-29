@@ -1,10 +1,13 @@
 //! The modulators of the tracks and what they move, and the pages that show them.
 
+use vave_engine::chops::ChopSettings;
 use vave_mod::{
     Access, Amount, CONNECTIONS, Curve, Descriptor, InsertIndex, ModulatorKind, Norm, Place,
     SLOT_PARAMETERS, SLOTS, STEPS, Scope, SlotIndex, VOICE_CONNECTIONS,
 };
 use vave_seq::{OTHER_BYTES, TRACKS, TrackIndex};
+
+use crate::{Session, TrackKind, chop};
 
 const KINDS: usize = ModulatorKind::ALL.len();
 
@@ -122,6 +125,20 @@ impl Destination {
             place: Place::Instrument,
             number,
         }
+    }
+
+    /// Returns the parameter that a modulator moves on the card of a value in the sound of a
+    /// track. For the pitch, the level, and the pan of a chop, it is the one of the sampler, which
+    /// moves all chops. The other values of a chop have none.
+    pub(crate) fn of_value(track: TrackIndex, number: u8) -> Option<Self> {
+        if Session::kind(track) != TrackKind::Sampler {
+            return Some(Self::of_instrument(number));
+        }
+        let (_, number) = chop::of_value(number);
+        let number = [ChopSettings::PITCH, ChopSettings::LEVEL, ChopSettings::PAN]
+            .iter()
+            .position(|other| *other == number)?;
+        u8::try_from(number).ok().map(Self::of_instrument)
     }
 }
 

@@ -112,7 +112,7 @@ impl Interface {
             return [None; 4];
         }
         let numbers = self.sound_knobs(session).unwrap_or_default();
-        numbers.map(|number| number.map(Destination::of_instrument))
+        numbers.map(|number| Destination::of_value(self.track, number?))
     }
 
     fn modulator_kind(&self, session: &Session) -> ModulatorKind {

@@ -215,6 +215,7 @@ impl Device {
         self.show_effects();
         name(PART, "demo");
         self.show_chop();
+        self.show_chop_pages();
         self.tap(home);
         self.tap(home);
         self.show_water();
@@ -321,6 +322,7 @@ impl Device {
             self.measure_picture();
             for (knob, detents) in TURNS {
                 self.turn(knob, detents);
+                self.read_waveforms();
                 self.measure_picture();
             }
             if !self.is_lit(Button::OctaveUp) {
@@ -340,6 +342,20 @@ impl Device {
         self.measure("chop");
         self.measure_scrolling();
         self.measure_reading();
+    }
+
+    /// Turns each knob on both pages with the settings of a chop.
+    fn show_chop_pages(&mut self) {
+        self.tap(Control::Button(Button::Home));
+        self.tap(Control::Button(Button::OctaveUp));
+        self.read_waveforms();
+        name(PART, "chop");
+        self.turn_pages(|page| name(SCREEN, page));
+        self.tap(Control::Button(Button::Home));
+        name(PART, "demo");
+        name(SCREEN, "faded chops");
+        self.picture.forget();
+        self.measure_picture();
     }
 
     fn show_performance(&mut self) {

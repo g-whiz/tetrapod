@@ -1,5 +1,6 @@
 //! What each screen shows.
 
+mod chops;
 mod drums;
 mod effects;
 mod engines;
@@ -21,11 +22,15 @@ use vave_seq::{
     TrackIndex, TrackStatus,
 };
 
-pub(crate) use self::modulators::{MovingPoint, moving_points};
 use self::{
+    chops::{chop_waveform, waveform},
     large::{Look, Panel},
     note::{MARK_HEIGHT, Place},
     rows::{Editor, Row},
+};
+pub(crate) use self::{
+    modulators::{MovingPoint, moving_points},
+    plot::fall,
 };
 use crate::{
     Interface, Miniature, MixerRow, ProjectNumber, Screen, Send, Session, Time, TrackKind, battery,
@@ -719,35 +724,12 @@ fn track(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
         let number = Label::new(format_args!("{}", sound + 1));
         let number = number.as_str();
         text_before(canvas, number, (x + 49, y + 11), text);
+        if let Some(chop) = session.chops().get(sound) {
+            let sign = chops::sign(chop.settings().mode());
+            canvas.icon(sign, (x + 6, y + 4), text);
+        }
         chop_cell(canvas, interface, session, sound, (x + 5, y + 35));
     }
-}
-
-/// Returns the upper and the lower end of the lines of a waveform, in sixteenths of a
-/// pixel. The loudest sample is `height` pixels away from the row `middle`. Each line
-/// reaches the one before it, so that a close view has no gaps.
-fn waveform(
-    canvas: &mut Canvas<'_>,
-    x: i16,
-    columns: &[Column],
-    (middle, height): (i16, i16),
-    colour: Colour,
-) {
-    let mut before = None;
-    let lines = columns.iter().map(move |column| {
-        let Some((lowest, highest)) = column.range() else {
-            return (0, 0);
-        };
-        let (last_lowest, last_highest) = before
-            .replace((lowest, highest))
-            .unwrap_or((lowest, highest));
-        let place = |sample: i8| middle * 16 - i16::from(sample) * height / 8;
-        let (highest, lowest) = (highest.max(last_lowest), lowest.min(last_highest));
-        (place(highest) - 8, place(lowest) + 8)
-    });
-    let width = i16::try_from(columns.len()).unwrap_or(240);
-    let area = Area::new(x, middle - height - 1, width, 2 * height + 2);
-    canvas.lines(area, lines, colour);
 }
 
 fn chop_cell(
@@ -764,7 +746,14 @@ fn chop_cell(
     if canvas.shows(middle - HEIGHT - 1, 2 * HEIGHT + 2) {
         let colour = theme::recording(theme::track(interface.track()), chop.recording());
         let columns = interface.waves().cell(number);
-        waveform(canvas, x, columns, (middle, HEIGHT), colour);
+        let gains = interface.waves().cell_gains(number);
+        chop_waveform(
+            canvas,
+            x,
+            (columns, gains),
+            (middle, HEIGHT),
+            (colour, None),
+        );
     }
 }
 
@@ -876,17 +865,20 @@ fn part_in_view(
         }
         canvas.fill(area(filled), shades.clip);
     }
-    for (range, colour) in [
-        (0..start, theme::OUTSIDE),
-        (start..end, colour),
-        (end..COLUMNS, theme::OUTSIDE),
-    ] {
-        let first = x(range.start);
-        let range = usize::from(range.start)..usize::from(range.end);
-        let columns = columns.get(range).unwrap_or_default();
-        let middle = PANEL.y + PANEL.height / 2;
-        waveform(canvas, first, columns, (middle, 76), colour);
+    let place = (PANEL.y + PANEL.height / 2, 76);
+    let of = |range: core::ops::Range<u16>| {
+        let columns = columns.get(usize::from(range.start)..usize::from(range.end));
+        (x(range.start), columns.unwrap_or_default())
+    };
+    for outside in [0..start, end..COLUMNS] {
+        let (first, columns) = of(outside);
+        waveform(canvas, first, columns, place, theme::OUTSIDE);
     }
+    let (first, columns) = of(start..end);
+    let gains = interface.waves().view_gains();
+    let gains = gains.get(usize::from(start)..usize::from(end));
+    let inside = (columns, gains.unwrap_or_default());
+    chop_waveform(canvas, first, inside, place, (colour, Some(shades.clip)));
     for is_drawn_selected in [false, true] {
         for edge in Edge::BOTH {
             let (sample, is_selected) = (edge.of(chop), edge == interface.edge());

@@ -2034,7 +2034,7 @@ These sizes were measured with `size_of` on a target with addresses of 32 bits:
 | `Engine` | 51,756 |
 | `Track` | 11,464, of the 15,360 that the limits allow without the reserved rows |
 | `TrackModulation` | 6,080 |
-| `Kit`, `Synthesizer`, `Sampler` | 2,796, 2,620, and 860 |
+| `Kit`, `Synthesizer`, `Sampler` | 2,796, 2,620, and 1,068 |
 | `InsertSlot` | 452 |
 | `TrackAudio` | 1,056 |
 | `TrackReport`, `Channel` | 64 and 104 |

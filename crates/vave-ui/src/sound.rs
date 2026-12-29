@@ -403,7 +403,7 @@ impl Sounds {
     /// Returns whether a knob changes a value. No screen lists what a hit can play yet, and
     /// the sounds that a turn would lead to are missing.
     pub(crate) fn can_turn(track: TrackIndex, number: u8) -> bool {
-        Session::kind(track) == TrackKind::Synthesizer || !number.is_multiple_of(HIT_NUMBERS)
+        Session::kind(track) != TrackKind::Drums || !number.is_multiple_of(HIT_NUMBERS)
     }
 }
 
