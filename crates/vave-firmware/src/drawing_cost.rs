@@ -377,7 +377,39 @@ impl Device {
             self.turn(Knob::Select, 1);
         }
         self.tap(home);
+        self.show_every_connection();
         self.tap(home);
+    }
+
+    /// Lets all four modulators move each of the four values on the first screen of a synthesizer,
+    /// and then each stage of its envelope.
+    #[inline(never)]
+    fn show_every_connection(&mut self) {
+        let [home, lfo, edit] = [Button::Home, Button::Lfo, Button::Edit].map(Control::Button);
+        self.assign_all();
+        self.measure("assignment of four");
+        self.release(Some(lfo));
+        self.measure("values moved by four");
+        self.turn(Knob::Select, -3);
+        self.turn(Knob::Select, 1);
+        self.tap(edit);
+        self.assign_all();
+        self.measure("page, assignment of four");
+        self.release(Some(lfo));
+        self.measure("page, values moved by four");
+        self.tap(home);
+    }
+
+    /// Holds LFO and assigns each modulator to the values of all four knobs.
+    fn assign_all(&mut self) {
+        self.press(Some(Control::Button(Button::Lfo)));
+        self.turn(Knob::Algorithm, -3);
+        for next in [1, 1, 1, 0] {
+            for knob in [Knob::One, Knob::Two, Knob::Three, Knob::Four] {
+                self.turn(knob, 10);
+            }
+            self.turn(Knob::Algorithm, next);
+        }
     }
 
     fn show_chop(&mut self) {

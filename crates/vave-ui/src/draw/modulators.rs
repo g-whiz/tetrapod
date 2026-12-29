@@ -449,6 +449,7 @@ pub(super) fn assignments(canvas: &mut Canvas<'_>, interface: &Interface, sessio
         return;
     }
     canvas.begin_part(0);
+    let mut outputs = Outputs::new(session);
     for (column, destination) in (0..).zip(interface.destinations(session)) {
         let parameter = destination.and_then(|(track, destination)| {
             Some((track, destination, session.parameter(track, destination)?))
@@ -469,7 +470,8 @@ pub(super) fn assignments(canvas: &mut Canvas<'_>, interface: &Interface, sessio
             let amount = modulators.amount(interface.modulator(), destination);
             value_text(canvas, area, (percent(amount).as_str(), "%"), text);
             if let Some(stored) = stored(interface, session, column, (track, destination)) {
-                range_around(canvas, session, track, (destination, stored), above(area));
+                let target = (destination, stored);
+                range_around(canvas, &mut outputs, track, target, above(area));
             }
         }
     }
@@ -725,6 +727,10 @@ pub(super) fn channel_range(
     (start, end): ((i16, i16), (i16, i16)),
 ) {
     const THICKNESS: i16 = 2;
+    let (width, height) = (end.0 - start.0 + THICKNESS, start.1 - end.1 + THICKNESS);
+    if !canvas.touches(Area::new(start.0, end.1, width, height)) {
+        return;
+    }
     let destination = Destination::of_channel(row);
     let Some((low, high)) = session.modulation().track(track).reach(destination) else {
         return;
@@ -748,17 +754,47 @@ pub(super) fn channel_range(
     canvas.fill(area, theme::SELECTED);
 }
 
+/// The present outputs of the modulators, each of which one pass over a part of the display computes
+/// at most once.
+pub(super) struct Outputs<'a> {
+    session: &'a Session,
+    known: [[Option<f32>; SLOTS]; TRACKS],
+}
+
+impl<'a> Outputs<'a> {
+    pub(super) const fn new(session: &'a Session) -> Self {
+        Self {
+            session,
+            known: [[None; SLOTS]; TRACKS],
+        }
+    }
+
+    fn of(&mut self, track: TrackIndex, slot: SlotIndex) -> f32 {
+        let output = || self.session.modulator_output(track, slot);
+        let of_track = self.known.get_mut(usize::from(track.number()));
+        let known = of_track.and_then(|known| known.get_mut(usize::from(slot.number())));
+        known.map_or(0.0, |known| *known.get_or_insert_with(output))
+    }
+
+    /// Returns where the modulators have moved a parameter from a value, from 0 to 1, or `None` if
+    /// none of them can move it.
+    fn moved(&mut self, track: TrackIndex, target: (Destination, Norm)) -> Option<f32> {
+        let session = self.session;
+        session.moved_value(track, target, |slot| self.of(track, slot))
+    }
+}
+
 /// Draws how far the modulators move a value within its range, as a line of a given width, with a
 /// line for the value itself and a dot for its present place. Draws nothing for a value that nothing moves.
 pub(super) fn range(
     canvas: &mut Canvas<'_>,
-    session: &Session,
+    outputs: &mut Outputs<'_>,
     track: TrackIndex,
     destination: Destination,
     place: (i16, i16, i16),
 ) {
-    if let Some((_, stored)) = session.parameter(track, destination) {
-        range_around(canvas, session, track, (destination, stored), place);
+    if let Some((_, stored)) = outputs.session.parameter(track, destination) {
+        range_around(canvas, outputs, track, (destination, stored), place);
     }
 }
 
@@ -766,16 +802,19 @@ pub(super) fn range(
 /// itself, as the value of a chop is.
 pub(super) fn range_around(
     canvas: &mut Canvas<'_>,
-    session: &Session,
+    outputs: &mut Outputs<'_>,
     track: TrackIndex,
     (destination, stored): (Destination, Norm),
     (x, y, width): (i16, i16, i16),
 ) {
     const HEIGHT: i16 = 3;
-    if !canvas.shows(y - 2, HEIGHT + 4) {
+    let border = MARK + 1;
+    let around = Area::new(x - border, y - 2, width + 2 * border, HEIGHT + 4);
+    if !canvas.touches(around) {
         return;
     }
-    let Some((low, high)) = session.modulation().track(track).reach(destination) else {
+    let modulators = outputs.session.modulation().track(track);
+    let Some((low, high)) = modulators.reach(destination) else {
         return;
     };
     let area = Area::new(x, y, width, HEIGHT);
@@ -789,8 +828,7 @@ pub(super) fn range_around(
     );
     let mark = Area::new(middle - 1, y - 1, GAP / 2, HEIGHT + 2);
     canvas.fill(mark, theme::TEXT);
-    let output = |slot| session.modulator_output(track, slot);
-    if let Some(moved) = session.moved_value(track, (destination, stored), output) {
+    if let Some(moved) = outputs.moved(track, (destination, stored)) {
         let (x, _) = point(area, moved, 0.0);
         disc(canvas, (x, y + 1), MARK, theme::TEXT);
     }
@@ -799,37 +837,45 @@ pub(super) fn range_around(
 /// Returns the middles of the marks that show where the modulators have moved the values on the
 /// screen.
 pub(crate) fn moving_marks(interface: &Interface, session: &Session) -> [Option<(i16, i16)>; 4] {
-    let mut outputs = [[None; SLOTS]; TRACKS];
+    let mut outputs = Outputs::new(session);
     let mut mark = |column, target: (TrackIndex, Destination), place| {
         let (x, y, width): (i16, i16, i16) = place;
         let (track, destination) = target;
         let stored = stored(interface, session, column, target)?;
-        let moved = session.moved_value(track, (destination, stored), |slot| {
-            let output = || session.modulator_output(track, slot);
-            let of_track = outputs.get_mut(usize::from(track.number()));
-            let known = of_track.and_then(|known| known.get_mut(usize::from(slot.number())));
-            known.map_or(0.0, |known| *known.get_or_insert_with(output))
-        })?;
+        let moved = outputs.moved(track, (destination, stored))?;
         Some((point(Area::new(x, y, width, 1), moved, 0.0).0, y + 1))
     };
     let track = interface.track();
-    let screen = interface.screen();
+    let is_assigning = interface.is_assigning();
     let mut columns = 0..;
-    if screen == Screen::Track
-        && Session::kind(track) == TrackKind::Synthesizer
-        && !interface.is_assigning()
-    {
-        return MAIN_VALUES.map(|number| {
-            let card = columns.next()?;
-            let destination = Destination::of_instrument(number?);
-            mark(card.into(), (track, destination), on_card(card))
-        });
-    }
-    let is_kit = match screen {
-        _ if interface.is_assigning() => false,
+    let is_kit = match interface.screen() {
+        _ if is_assigning => false,
+        Screen::Track if Session::kind(track) == TrackKind::Synthesizer => {
+            return MAIN_VALUES.map(|number| {
+                let card = columns.next()?;
+                let destination = Destination::of_instrument(number?);
+                mark(card.into(), (track, destination), on_card(card))
+            });
+        }
         Screen::Sound | Screen::Insert => false,
         Screen::Track => true,
-        _ => return [None; 4],
+        Screen::Overview
+        | Screen::Mixer
+        | Screen::Effects
+        | Screen::Macros
+        | Screen::FirstFree
+        | Screen::SecondFree
+        | Screen::Steps
+        | Screen::Note
+        | Screen::Chop
+        | Screen::Engines
+        | Screen::Modulators
+        | Screen::Modulator
+        | Screen::Connections
+        | Screen::Inserts
+        | Screen::Sends
+        | Screen::Projects
+        | Screen::SaveQuestion => return [None; 4],
     };
     interface.destinations(session).map(|target| {
         let column = columns.next()?.into();

@@ -4,6 +4,7 @@ use vave_mod::{
     InsertIndex, ModulatorKind, ModulatorPosition, Place, SLOTS, STEPS, SlotIndex,
     VOICE_CONNECTIONS,
 };
+use vave_seq::HistoryError;
 use vave_ui::{Assignment, Button, Knob, ModulatorSettings, Screen};
 
 use crate::stage::{Stage, black, button, track, white};
@@ -416,17 +417,18 @@ fn a_point_that_moves_leaves_the_same_picture_as_a_new_one() {
     for screen in [Screen::Modulators, Screen::Modulator] {
         assert_eq!(stage.interface.screen(), screen);
         stage.draw();
+        let mut has_moved = false;
         for number in 0..12 {
             let before = stage.display.clone();
             position(&mut stage, number);
             stage.draw();
             let moved = stage.display.clone();
-            let is_visible = screen == Screen::Modulators;
-            assert!(!is_visible || moved != before, "no point has moved");
+            has_moved |= moved != before;
             stage.forget_picture();
             stage.draw();
             assert!(moved == stage.display, "{screen:?} at {number}");
         }
+        assert!(has_moved, "no point has moved on {screen:?}");
         stage.tap(button(Button::Edit));
     }
 }
@@ -662,7 +664,7 @@ fn a_removed_connection_stays_in_the_list_until_another_one_is_selected() {
     let others = [(0, 5, 20), (0, 8, 40)];
     assert_eq!(assignments(&stage, 2), others);
     let removed = stage.drawn_from(0);
-    assert!(removed != before);
+    assert!(removed != before, "the removed row looks as before");
     stage.now += 2_000;
     stage.turn(Knob::One, -4);
     let back = [(0, 5, 20), (0, 13, -4), (0, 8, 40)];
@@ -677,7 +679,7 @@ fn a_removed_connection_stays_in_the_list_until_another_one_is_selected() {
         "the undo selects what it brings back"
     );
     redo(&mut stage);
-    assert!(without == stage.drawn_from(0));
+    assert!(without == stage.drawn_from(0), "the redo removes it");
     stage.turn(Knob::One, 1);
     assert_eq!(assignments(&stage, 2), [(0, 5, 20), (0, 8, 41)]);
 }
@@ -706,7 +708,7 @@ fn a_modulator_without_connections_has_an_empty_list_that_does_nothing() {
     stage.turn(Knob::Select, -1);
     stage.turn(Knob::One, 9);
     assert_eq!(*stage.session.modulation(), session);
-    assert!(empty == stage.drawn_from(0));
+    assert!(empty == stage.drawn_from(0), "a control changes the list");
     assert!(!stage.is_lit(button(Button::Edit)));
     stage.press(white(0));
     stage.play(20);
@@ -760,5 +762,137 @@ fn the_list_tells_the_bands_of_an_equalizer_apart() {
     assert_eq!(pictures.len(), 10);
     for (number, picture) in pictures.iter().enumerate() {
         assert!(pictures[..number].iter().all(|other| other != picture));
+    }
+}
+
+/// Enters notes while the key of a sound is held, so that all of them are one step of the undo.
+fn enter_notes(stage: &mut Stage, count: u8) {
+    stage.open(0, 0);
+    stage.press(black(4));
+    for (clip, count) in [(0, count.min(128)), (1, count.saturating_sub(128))] {
+        stage.open(0, clip);
+        stage.turn(Knob::Select, -7);
+        for note in 0..count {
+            if note > 0 && note % 16 == 0 {
+                stage.turn(Knob::Select, 1);
+            }
+            stage.tap(white(note % 16));
+        }
+        assert_eq!(stage.notes(0, clip).len(), usize::from(count));
+    }
+}
+
+#[test]
+fn a_change_of_an_effect_that_the_undo_refuses_changes_nothing() {
+    let mut fits = Vec::new();
+    for count in 248..=255 {
+        let mut stage = Stage::new();
+        stage.tap(button(Button::Edit));
+        stage.tap(button(Button::Fx));
+        stage.turn(Knob::Algorithm, 1);
+        stage.tap(button(Button::Edit));
+        assign(&mut stage, &[(Knob::Two, 20), (Knob::Three, 20)]);
+        let connections = targets(&stage, 0);
+        assert_eq!(connections.len(), 2);
+        stage.wait(2_000);
+        enter_notes(&mut stage, count);
+        stage.tap(button(Button::Fx));
+        assert_eq!(stage.interface.screen(), Screen::Inserts);
+        assert_eq!(stage.interface.take_refusal(), None);
+        let effects = *stage.session.effects();
+        let changes = *stage.session.modulation_changes();
+        stage.turn(Knob::Algorithm, 1);
+        let refusal = stage.interface.take_refusal();
+        if refusal.is_none() {
+            assert_ne!(*stage.session.effects(), effects);
+            assert_eq!(targets(&stage, 0), []);
+        } else {
+            assert_eq!(refusal, Some(HistoryError::StepTooLarge));
+            assert_eq!(*stage.session.effects(), effects);
+            assert_eq!(targets(&stage, 0), connections);
+            assert_eq!(*stage.session.modulation_changes(), changes);
+        }
+        fits.push(refusal.is_none());
+    }
+    assert!(
+        fits.is_sorted_by(|before, after| before >= after),
+        "{fits:?}"
+    );
+    assert!(fits[0] && !fits[5], "{fits:?}");
+}
+
+#[test]
+fn the_card_of_a_modulator_shows_how_many_values_it_moves() {
+    let cards = [8, 9, 10].map(|count| {
+        let mut stage = first_screen(0);
+        for place in 0..count {
+            stage.tap(white(place / 2));
+            let knob = [Knob::Two, Knob::Four][usize::from(place % 2)];
+            assign(&mut stage, &[(knob, 3)]);
+        }
+        assert_eq!(assignments(&stage, 0).len(), usize::from(count));
+        open_modulators(&mut stage);
+        stage.drawn_from(0)
+    });
+    assert!(cards[0] != cards[1] && cards[1] != cards[2] && cards[0] != cards[2]);
+}
+
+#[test]
+fn the_card_of_a_chop_shows_the_range_around_the_value_of_the_selected_one() {
+    let range = |picture: &[[u8; 2]]| -> Vec<_> {
+        let rows = picture.chunks(240).skip(147).take(7);
+        rows.flat_map(|row| row[128..172].to_vec()).collect()
+    };
+    let mut stage = first_screen(1);
+    stage.tap(button(Button::OctaveUp));
+    stage.tap(white(2));
+    stage.turn(Knob::Three, -30);
+    let mut ranges = Vec::new();
+    assign(&mut stage, &[(Knob::Three, 10)]);
+    for chop in [2, 3] {
+        stage.tap(white(chop));
+        let on_page = stage.drawn_from(0);
+        let mut held = stage.fork();
+        held.press(button(LFO));
+        held.turn(Knob::Three, 1);
+        held.turn(Knob::Three, -1);
+        let assigned = held.drawn_from(0);
+        assert!(assigned != on_page, "chop {chop}: LFO changes nothing");
+        assert!(range(&assigned) == range(&on_page), "chop {chop}");
+        ranges.push(range(&assigned));
+    }
+    assert!(ranges[0] != ranges[1], "both chops show the same value");
+}
+
+#[test]
+fn the_mixer_shows_the_range_beside_the_slider_of_the_value() {
+    let rows = [
+        (97..99, 38..137),
+        (92..110, 162..164),
+        (88..114, 180..182),
+        (88..114, 198..200),
+    ];
+    let mut stage = Stage::with_demo();
+    stage.tap(black(1));
+    for (number, (columns, lines)) in rows.into_iter().enumerate() {
+        assign(&mut stage, &[(Knob::Two, 1), (Knob::Two, -1)]);
+        let before = stage.drawn_from(0);
+        for amount in [30, 100] {
+            assign(&mut stage, &[(Knob::Two, amount)]);
+            let shown = stage.drawn_from(0);
+            let changed = (0..240 * 240).filter(|place| shown[*place] != before[*place]);
+            let changed: Vec<_> = changed.collect();
+            assert!(!changed.is_empty(), "row {number} shows no range");
+            for place in changed {
+                let (x, y) = (place % 240, place / 240);
+                assert!(
+                    columns.contains(&x) && lines.contains(&y),
+                    "{number}: {x}, {y}"
+                );
+            }
+            assign(&mut stage, &[(Knob::Two, -amount)]);
+            assert!(stage.drawn_from(0) == before, "row {number}");
+        }
+        stage.turn(Knob::Select, 1);
     }
 }

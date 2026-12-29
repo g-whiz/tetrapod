@@ -2,7 +2,7 @@
 
 use vave_engine::SAMPLER;
 use vave_mod::{
-    Descriptor, ModulatorCurve, ModulatorPosition, Norm, Place, SLOTS, SlotIndex, hash,
+    Descriptor, ModulatorCurve, ModulatorPosition, Norm, Place, SLOTS, SlotIndex, Sum, hash,
 };
 use vave_seq::{HistoryError, OTHER_BYTES, TRACKS, TrackIndex};
 
@@ -109,10 +109,11 @@ impl Session {
             .filter(|assignment| assignment.target() == target)
             .peekable();
         assignments.peek()?;
-        let sum = assignments.fold(stored.to_f32(), |sum, assignment| {
-            sum + assignment.amount().to_f32() * output(assignment.slot())
+        let sum = assignments.fold(Sum::from(stored), |sum, assignment| {
+            let output = output(assignment.slot());
+            sum.connection(assignment.amount().to_f32(), output, None)
         });
-        Some(sum.clamp(0.0, 1.0))
+        Some(sum.limited())
     }
 
     /// Returns the present output of a modulator, which is 0 for one that does not run.
@@ -145,18 +146,6 @@ impl Session {
                 Ok(None)
             }
         }
-    }
-
-    /// Takes back every connection to a module that goes.
-    pub(super) fn remove_assignments(
-        &mut self,
-        track: TrackIndex,
-        place: Place,
-    ) -> Result<(), HistoryError> {
-        while let Some(index) = self.modulation.track(track).first_on(place) {
-            self.change_modulation(track, Part::Assignment(index), [0; OTHER_BYTES])?;
-        }
-        Ok(())
     }
 
     /// Turns the parameter of a modulator that has this name.
@@ -236,9 +225,14 @@ impl Session {
             self.modulation.exchange(place, old);
             return Err(error);
         }
+        self.count_modulation_change(track);
+        Ok(())
+    }
+
+    /// Counts a change of the modulators of a track.
+    pub(super) fn count_modulation_change(&mut self, track: TrackIndex) {
         if let Some(count) = self.modulation_changes.get_mut(usize::from(track.number())) {
             *count = count.wrapping_add(1);
         }
-        Ok(())
     }
 }
