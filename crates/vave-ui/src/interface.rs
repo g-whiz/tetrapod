@@ -590,7 +590,9 @@ impl Interface {
         self.advance(session, now);
         if self.project_request().is_some() {
             if let Event::Release(control) = event {
+                let played = self.played_track();
                 self.release_during_request(control, session, now);
+                self.end_sounds_of_others(played, session);
             }
             return;
         }
@@ -697,6 +699,11 @@ impl Interface {
     /// Returns the armed track while the keys play it, which they do only on the overview.
     fn played_track(&self) -> Option<TrackIndex> {
         self.armed.filter(|_| self.screen == Screen::Overview)
+    }
+
+    /// Returns the track that the keys and the octave buttons belong to.
+    fn keyed_track(&self) -> TrackIndex {
+        self.played_track().unwrap_or(self.track)
     }
 
     pub(crate) fn clip(&self) -> ClipId {
@@ -1511,7 +1518,7 @@ impl Interface {
 
     /// Returns where an octave button leads, or `None` if it does nothing here.
     fn octave_move(&self, direction: i8, session: &Session) -> Option<OctaveMove> {
-        let track = self.played_track().unwrap_or(self.track);
+        let track = self.keyed_track();
         match (self.screen, Session::kind(track)) {
             (Screen::Overview, TrackKind::Synthesizer) if self.armed.is_none() => None,
             (Screen::Steps | Screen::Track | Screen::Overview, TrackKind::Synthesizer) => {
@@ -1589,7 +1596,7 @@ impl Interface {
     }
 
     fn change_octave(&mut self, octaves: i8) {
-        let track = self.played_track().unwrap_or(self.track);
+        let track = self.keyed_track();
         if let Some(octave) = self.octaves.get_mut(usize::from(track.number())) {
             let old = *octave;
             *octave = old

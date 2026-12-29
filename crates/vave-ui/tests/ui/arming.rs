@@ -52,6 +52,19 @@ fn marked(stage: &Stage) -> Vec<usize> {
     (0..4).filter(|on| is_marked(MARKS[*on])).collect()
 }
 
+/// Returns whether the icon of a track is dark, and whether it has the colour of the track.
+fn icon_colours(stage: &Stage, on: usize) -> (bool, bool) {
+    const TRACKS: [u16; 4] = [0xda69, 0x4536, 0x76d9, 0xbcde];
+    let picture = stage.drawn_from(0);
+    let (left, top) = MARKS[on];
+    let has = |colour: u16| {
+        let mut rows = (top + 4..top + 16).map(|y| &picture[y * 240 + left + 3..][..16]);
+        rows.any(|row| row.contains(&colour.to_be_bytes()))
+    };
+    let ink = 0x0862;
+    (has(ink), has(TRACKS[on]))
+}
+
 /// Returns whether REC is lit now and at the end of a pulse.
 fn rec_light(stage: &Stage) -> (bool, bool) {
     let mut stage = stage.fork();
@@ -84,6 +97,21 @@ fn rec_arms_the_highlighted_track_moves_to_another_one_and_ends() {
     stage.tap(REC);
     assert_eq!((played(&stage), marked(&stage)), (None, vec![]));
     assert_eq!(rec_light(&stage), SOLID);
+}
+
+#[test]
+fn the_icon_of_the_armed_track_is_dark_on_its_mark() {
+    for on in 0..4_i8 {
+        let stage = armed(on);
+        for other in 0..4 {
+            let is_armed = other == usize::from(on.unsigned_abs());
+            assert_eq!(
+                icon_colours(&stage, other),
+                (is_armed, !is_armed),
+                "{other}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -364,6 +392,58 @@ fn a_note_from_another_screen_ends_when_the_armed_track_takes_the_keys() {
 }
 
 #[test]
+fn a_note_from_the_step_editor_ends_when_the_armed_track_takes_the_keys() {
+    type Way = (&'static str, bool, fn(&mut Stage));
+    let ways: [Way; 3] = [
+        ("HOME is tapped", true, |stage| stage.tap(HOME)),
+        ("HOME is held", true, |stage| {
+            stage.press(HOME);
+            stage.play(400);
+        }),
+        ("REC arms the track", false, |stage| {
+            stage.tap(HOME);
+            stage.play(10);
+            assert_eq!(stage.sounding().len(), 1, "without an armed track");
+            stage.tap(REC);
+        }),
+    ];
+    for (name, is_armed, way) in ways {
+        let mut stage = Stage::with_demo();
+        stage.turn(Knob::Select, 3);
+        if is_armed {
+            stage.tap(REC);
+        }
+        stage.tap(button(Button::Seq));
+        stage.press(white(2));
+        stage.play(10);
+        assert_eq!(stage.sounding(), [(3, PADS + WHITE[2])], "{name}");
+        way(&mut stage);
+        stage.play(10);
+        assert_eq!(stage.interface.screen(), Screen::Overview, "{name}");
+        assert_eq!(stage.sounding(), [], "{name}");
+    }
+}
+
+#[test]
+fn a_note_ends_when_a_peek_ends_during_a_request_for_a_project() {
+    let mut stage = Stage::with_projects();
+    stage.memory = None;
+    stage.turn(Knob::One, -1);
+    stage.tap(black(1));
+    stage.press(black(0));
+    stage.tap(REC);
+    stage.press(white(2));
+    stage.play(400);
+    assert_eq!(stage.sounding(), [(0, 2)]);
+    stage.tap(button(Button::Save));
+    assert!(stage.interface.project_request().is_some());
+    stage.release(black(0));
+    assert_eq!(stage.interface.screen(), Screen::Mixer);
+    stage.play(10);
+    assert_eq!(stage.sounding(), []);
+}
+
+#[test]
 fn a_key_that_was_down_before_rec_plays_only_after_another_press() {
     let mut stage = Stage::with_demo();
     stage.press(white(0));
@@ -473,7 +553,7 @@ fn no_note_stays_and_no_key_leaves_the_overview_under_random_events() {
     let controls: Vec<Control> = keys().chain(BUTTONS.map(button)).collect();
     let mut armed_presses = 0;
     let mut ends = 0;
-    for round in 0..40_u32 {
+    for round in 0..100_u32 {
         let mut random = round * 7_919 + 3;
         let mut below = |end: usize| {
             random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -486,12 +566,15 @@ fn no_note_stays_and_no_key_leaves_the_overview_under_random_events() {
         };
         for event in 0..200 {
             let was_armed = rec_light(&stage) == PULSE;
+            let sounded = !stage.sounding().is_empty();
+            let mut is_rec = false;
             let before = (stage.interface.screen(), status(&stage));
             let down = stage.held.clone();
             match below(8) {
                 0..3 => {
                     let control = controls[below(controls.len())];
                     if !down.contains(&control) {
+                        is_rec = control == REC;
                         stage.press(control);
                         if was_armed && matches!(control, Control::Key(_)) {
                             armed_presses += 1;
@@ -505,11 +588,13 @@ fn no_note_stays_and_no_key_leaves_the_overview_under_random_events() {
                 _ => stage.play(u32::try_from(below(300)).unwrap()),
             }
             let is_armed = rec_light(&stage) == PULSE;
-            let covers = stage.held.contains(&button(Button::Glo));
-            if was_armed && !is_armed && !covers && !stage.session.is_running() {
+            let glo = button(Button::Glo);
+            let covers = stage.held.contains(&glo) || down.contains(&glo);
+            let is_changed = was_armed != is_armed || is_armed && is_rec;
+            if is_changed && !covers && !stage.session.is_running() {
                 stage.play(10);
                 assert_eq!(stage.sounding(), [], "round {round}, event {event}");
-                ends += 1;
+                ends += u32::from(sounded);
             }
         }
         for control in stage.held.clone() {
@@ -520,5 +605,5 @@ fn no_note_stays_and_no_key_leaves_the_overview_under_random_events() {
         assert_eq!(stage.sounding(), [], "round {round}");
     }
     assert!(armed_presses > 100, "{armed_presses} presses");
-    assert!(ends > 10, "{ends} ends");
+    assert!(ends > 10, "{ends} notes end early");
 }
