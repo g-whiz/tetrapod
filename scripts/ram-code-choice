@@ -9,9 +9,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-DESCRIPTION = """Proposes the functions of the sound engine that should run from RAM, and prints
-the lines for crates/vave-firmware/ram-code.txt. The comments at its top stay as
-they are.
+DESCRIPTION = """Proposes the functions that should run from RAM, and prints the lines for
+crates/vave-firmware/ram-code.txt, or with --scenes those for ram-code-release.txt.
+The comments at the top of the file stay as they are.
 
 RECORDING holds what one test build ran while it timed the songs of the engine, and
 FILE is the ELF file of the same build. It does not matter which functions that
@@ -27,22 +27,31 @@ which are left out. A block ends when the function that called it goes on. What 
 until the next block also goes through the cache, but its missing lines do not count.
 The first round starts with a cold cache, so it only fills it.
 
+With --scenes, FILE is a release build, and RECORDING holds what it ran while the 4
+scenes of its song played. A mark starts each scene, a round has the 4 scenes, and one
+more mark ends the last round. A scene counts in full, with the drawing of the screen.
+
 The program simulates the cache, adds the functions that save the most in the
 slowest block of each song for each byte, simulates again, and goes on until the
-limit is reached. All songs count the same. Nothing outside the four crates of the
-engine is proposed, because the recovery functions must work without RAM."""
+limit is reached. All songs count the same. Nothing outside the crates of the sound
+and of the screen is proposed, because the recovery functions must work without RAM."""
 
 BLOCK_STARTS = 0xFFFFFFFF
 IN_INTERRUPT = 1 << 31
 IS_CONSTANT = 1 << 30
 LINE = 64
-SONGS = ("busy", "load", "drums", "slowest")
-BLOCKS = 8
-BLOCKS_IN_ROUND = BLOCKS * len(SONGS) + 5
 STEPS = 10
 # The linker starts each function at a multiple of 2 or 4 bytes.
 PADDING = 2
-CRATES = ("8vave_dsp", "8vave_mod", "8vave_seq", "11vave_engine")
+CRATES = (
+    "8vave_dsp",
+    "8vave_mod",
+    "8vave_seq",
+    "11vave_engine",
+    "9vave_demo",
+    "11vave_canvas",
+    "7vave_ui",
+)
 OTHER_CRATES = re.compile(r"13vave_firmware|[0-9]vave_recovery|10vave_panel|3fm1|9wl82_pac|8wl82_hal")
 # The parts of a mangled name: the hash of a crate, a reference to an earlier part, the
 # number of an implementation, a constant, and the length of an identifier.
@@ -52,6 +61,11 @@ PART = re.compile(
 )
 
 Function = collections.namedtuple("Function", "start size name")
+# What a round of a recording holds: the blocks of each song, and then others that are left
+# out.
+Round = collections.namedtuple("Round", "songs blocks others")
+TIMED_SONGS = Round(("busy", "load", "drums", "slowest"), 8, 5)
+SCENES = Round(("scene 1", "scene 2", "scene 3", "scene 4"), 1, 0)
 
 
 def fail(message):
@@ -81,7 +95,7 @@ def only(functions, pattern):
     return found[0]
 
 
-def read_blocks(path, functions):
+def read_blocks(path, functions, layout):
     """Returns the rounds, each with the blocks of its songs. A block has the lines from its
     start to the next block, and the number of those until it ends."""
     words = array.array("I")
@@ -89,13 +103,15 @@ def read_blocks(path, functions):
     words.frombytes(data[: len(data) // 4 * 4])
     if sys.byteorder != "little":
         words.byteswap()
-    caller = only(functions, "^_RNv[^ ]*9SongTimer10time_block$")
-    places = [function.start for function in functions]
-    after = {
-        line
-        for line in range(caller.start // LINE, (caller.start + caller.size - 1) // LINE + 1)
-        if not any(may_move(functions[owner].name) for owner in owners_of(line, functions, places))
-    }
+    after = set()
+    if layout == TIMED_SONGS:
+        caller = only(functions, "^_RNv[^ ]*9SongTimer10time_block$")
+        places = [function.start for function in functions]
+        after = {
+            line
+            for line in range(caller.start // LINE, (caller.start + caller.size - 1) // LINE + 1)
+            if not any(may_move(functions[owner].name) for owner in owners_of(line, functions, places))
+        }
     blocks = []
     kept = (word for word in words if word == BLOCK_STARTS or not word & IS_CONSTANT)
     words = array.array("I", kept)
@@ -104,10 +120,10 @@ def read_blocks(path, functions):
         block = words[start + 1 : end]
         length = next((place for place, word in enumerate(block) if word in after), len(block))
         blocks.append((block, length))
-    songs = BLOCKS * len(SONGS)
+    songs = layout.blocks * len(layout.songs)
     rounds = [
         blocks[first : first + songs]
-        for first in range(0, len(blocks) - songs + 1, BLOCKS_IN_ROUND)
+        for first in range(0, len(blocks) - songs + 1, songs + layout.others)
     ]
     if len(rounds) < 2:
         fail(f"{path}: rejected, it holds {len(rounds)} whole rounds, and 2 are needed")
@@ -125,7 +141,7 @@ class Cache:
         self.sets = size * 1024 // LINE // self.ways
 
 
-def simulate(rounds, functions, chosen, cache):
+def simulate(rounds, functions, chosen, cache, layout):
     """Returns the cost of the missing lines in the slowest block of each song, and that
     of each function there, both as means over the rounds after the first one."""
     starts = [function.start for function in functions]
@@ -159,9 +175,9 @@ def simulate(rounds, functions, chosen, cache):
     measured = len(rounds) - 1
     slowest = []
     by_function = collections.Counter()
-    for song in range(len(SONGS)):
+    for song in range(len(layout.songs)):
         block = max(
-            range(song * BLOCKS, (song + 1) * BLOCKS),
+            range(song * layout.blocks, (song + 1) * layout.blocks),
             key=lambda block: sum(costs[block].values()),
         )
         slowest.append(sum(costs[block].values()) / measured)
@@ -229,8 +245,8 @@ def pattern_of(name, functions):
 
 
 def may_move(name):
-    """Whether a function belongs to a crate of the engine and to no crate that the recovery
-    functions need."""
+    """Whether a function belongs to a crate of the sound or of the screen and to no crate that
+    the recovery functions need."""
     if not name.startswith("_R") or OTHER_CRATES.search(name):
         return False
     first = next((text for kind, text in parts_of(name) if kind == "length"), "")
@@ -251,27 +267,34 @@ def main():
         "--cache", default="32:8:64:lru:746/484", help="the cache, as KIB:WAYS:64:lru:APART/NEXT"
     )
     parser.add_argument(
+        "--scenes",
+        action="store_true",
+        help="take a recording of the scenes that a release build plays",
+    )
+    parser.add_argument(
         "--start",
         action="store_true",
         help="print the address at which a block starts, which a recording needs, and stop",
     )
     arguments = parser.parse_args()
     functions = read_functions(arguments.nm, arguments.elf)
-    start = only(functions, "10SongPlayer6render[^_].*9SongTimer10time_block").start
-    if arguments.start:
-        print(f"{start:x}")
-        return
+    if not arguments.scenes:
+        start = only(functions, "10SongPlayer6render[^_].*9SongTimer10time_block").start
+        if arguments.start:
+            print(f"{start:x}")
+            return
     if arguments.limit is None:
         parser.error("RECORDING and BYTES are missing")
-    rounds = read_blocks(arguments.recording, functions)
+    layout = SCENES if arguments.scenes else TIMED_SONGS
+    rounds = read_blocks(arguments.recording, functions, layout)
     cache = Cache(arguments.cache)
     names = [function.name for function in functions]
     chosen = {}
     used = 0
     for step in range(1, STEPS + 2):
-        slowest, costs = simulate(rounds, functions, chosen, cache)
+        slowest, costs = simulate(rounds, functions, chosen, cache, layout)
         figures = ", ".join(
-            f"{song} {cost / 1000:.0f}" for song, cost in zip(SONGS, slowest)
+            f"{song} {cost / 1000:.0f}" for song, cost in zip(layout.songs, slowest)
         )
         print(
             f"{used} bytes in RAM: missing lines take {figures} thousand cycles",

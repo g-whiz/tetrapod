@@ -3,6 +3,12 @@ set -euo pipefail
 # shellcheck source=scripts/fixtures/flash-gate/fake.bash
 source "${FAKE_LIBRARY}"
 # The list has to be that of the exported commit, not that of the worktree.
-[[ "$1" == */target/flash/run/source/crates/vave-firmware/ram-code.txt ]]
+list=ram-code.txt
+[[ "$2" != */vave-firmware.elf ]] || list=ram-code-release.txt
+[[ "$1" == */target/flash/run/source/crates/vave-firmware/"${list}" ]]
 record "check-ram-code $(<"$2")"
-[[ "$(value check-ram-code good)" == good ]]
+case "$(value check-ram-code good)" in
+    good) ;;
+    broken-test) [[ "${list}" == ram-code-release.txt ]] ;;
+    *) exit 1 ;;
+esac

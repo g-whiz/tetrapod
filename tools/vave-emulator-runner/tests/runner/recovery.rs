@@ -33,6 +33,7 @@ fn an_image_without_a_recovery_core_fails_every_scenario() {
         "steps 1 to 4 with the second processor",
         "clock left at 360 MHz",
         "battery counts",
+        "audio output after a panic",
         "silence when the demo song ends in a panic",
         "display that never answers",
     ] {
@@ -41,7 +42,7 @@ fn an_image_without_a_recovery_core_fails_every_scenario() {
             "{failures:?}"
         );
     }
-    assert_eq!(failures.len(), 142, "{failures:?}");
+    assert_eq!(failures.len(), 146, "{failures:?}");
 }
 
 #[test]

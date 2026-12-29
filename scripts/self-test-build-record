@@ -185,7 +185,7 @@ restore
 cp -- "${root}/crates/vave-firmware/build.rs" crates/vave-firmware/build.rs
 
 # The list of the functions for RAM. No hash covers it, so whatever it holds, these files
-# have to refuse everything but functions of the engine. The names are those of the
+# have to refuse everything but functions of the crates that may run from RAM. The names are those of the
 # recovery functions, the interrupts, the exception entry, the panel scan, the USB driver,
 # the copy itself, the clock switch, and the copy functions of the compiler.
 ram_code=crates/vave-firmware/ram-code.txt
@@ -206,9 +206,9 @@ for name in '13vave_recovery10supervisor*' '19vave_recovery_core*' '13vave_firmw
     '13vave_firmware7scanner*' '13vave_firmware11panel_lines*' '10vave_panel6matrix*' '3fm18usb_midi*' \
     '13vave_firmware8ram_code4load' '13vave_firmware5clock*' '17compiler_builtins3mem6memcpy' memcpy \
     '4core*' '8vave_app*' '*' '*8vave_dsp*' ' 8vave_dsp*' '' '8vave_dsp*)' '8vave_dsp?' '8vave_dsp[a-z]*'; do
-    adds_to_ram "${name}" 'which names no function of the sound engine'
+    adds_to_ram "${name}" 'which names no function that may run from RAM'
 done
-adds_to_ram '11vave_engine*) } > ram' 'which names no function of the sound engine'
+adds_to_ram '11vave_engine*) } > ram' 'which names no function that may run from RAM'
 adds_to_ram '11vave_engine*no_such_function' 'the image holds no other function of this name'
 sed --in-place 's/^const RAM_CODE_BYTES: u32 = .*/const RAM_CODE_BYTES: u32 = 64 * 1024;/' crates/vave-firmware/build.rs
 fails_to_build "the code for RAM is too large"
@@ -223,7 +223,7 @@ cp -- "${root}/${ram_code}" "${ram_code}"
 # list that ships, because a list without it leaves so much code in the flash that the jumps
 # between the flash and the RAM become too long to link.
 for name in '8vave_seq5event7NoteEnd*14slice_contains*' '8vave_seq6tuning12TuningOffset*17equal_same_length*'; do
-    adds_to_ram "${name}" "the engine does not define"
+    adds_to_ram "${name}" "no crate that may run from RAM defines"
 done
 # The default method of a trait of another crate, whose name starts with the type of the
 # engine that has it.
@@ -240,7 +240,7 @@ trait Boost {
 impl Boost for Patch {}
 EOT
 sed --in-place 's/^        let patches = patches(&memory\.patches);/&\n        patches[0].boost();/' "${demo}"
-adds_to_ram '8vave_mod5patch*5Boost5boost*' "the engine does not define"
+adds_to_ram '8vave_mod5patch*5Boost5boost*' "no crate that may run from RAM defines"
 grep --quiet '_R.*Y.*8vave_mod5patch.*5Boost5boost.*, which' "${work}/errors" || die "the case has no default method:"$'\n'"$(<"${work}/errors")"
 cp -- "${root}/${demo}" "${demo}"
 rm -- "${ram_code}"

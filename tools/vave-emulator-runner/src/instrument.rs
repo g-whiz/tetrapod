@@ -130,7 +130,7 @@ impl fmt::Display for InstrumentReport {
         let [main, interrupts] = self.stacks;
         write!(
             f,
-            "sets the display up, answers its keys, and plays in time, the loudest sample is {} of 32,768, and in the emulated time a block takes {} thousandths of its length, the slowest {}, with {} pictures a second. It used {main} bytes of the main stack and {interrupts} of that of the interrupts",
+            "sets the display up and answers its keys, the loudest sample is {} of 32,768, and in the time of the emulator, which has no caches, no block is late and one takes {} thousandths of its length, the slowest {}, with {} pictures a second. It used {main} bytes of the main stack and {interrupts} of that of the interrupts",
             self.loudest, load.mean, load.slowest, load.pictures
         )
     }
