@@ -19,13 +19,9 @@ mod stop;
 #[path = "../vector.rs"]
 mod vector;
 
-/// This image never starts the second processor, so a panic has none to hold.
 #[cfg(target_os = "none")]
-mod recovery {
-    pub(crate) const STARTS_SECOND_CORE: bool = false;
-
-    pub(crate) const fn hold_second_core() {}
-}
+#[path = "../no_recovery.rs"]
+mod recovery;
 
 use fm1::{
     Board,
