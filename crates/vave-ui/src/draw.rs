@@ -242,7 +242,11 @@ fn overview(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, n
         let icon_colour = if interface.armed() == Some(track) {
             let (x, y) = icon;
             canvas.rounded(Area::new(x - 4, y - 3, 26, 24), CLIP_RADIUS, theme::TEXT);
-            theme::INK
+            if interface.is_lost(track) {
+                theme::LOST
+            } else {
+                theme::INK
+            }
         } else {
             colour
         };
