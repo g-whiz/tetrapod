@@ -662,6 +662,9 @@ fn channel(canvas: &mut Canvas<'_>, session: &Session, track: TrackIndex, select
         theme::BACKGROUND.mixed(handle, 90),
     );
 
+    let ends = ((x + 34, BOTTOM - 4), (x + 34, BOTTOM - 4 - HEIGHT + 8));
+    modulators::channel_range(canvas, session, (track, MixerRow::Level), ends);
+
     let lit = lit_rows(session, track);
     canvas.rounded(Area::new(x + 39, TOP, 6, HEIGHT), 3, back);
     if lit > 0 {
@@ -673,6 +676,8 @@ fn channel(canvas: &mut Canvas<'_>, session: &Session, track: TrackIndex, select
     canvas.rounded(Area::new(x + 25, 154, 24, 4), 2, back);
     let dot = x + 33 + strip.value(MixerRow::Pan) * 8 / FULL;
     canvas.rounded(Area::new(dot, 152, 8, 8), 4, pan_colour);
+    let ends = ((x + 29, 162), (x + 45, 162));
+    modulators::channel_range(canvas, session, (track, MixerRow::Pan), ends);
     for (icon, send, row, y) in [
         (&shapes::DELAY, Send::Delay, MixerRow::Delay, 168),
         (&shapes::REVERB, Send::Reverb, MixerRow::Reverb, 186),
@@ -680,6 +685,8 @@ fn channel(canvas: &mut Canvas<'_>, session: &Session, track: TrackIndex, select
         let colour = colour_of(row);
         canvas.icon(icon, (x + 7, y), colour);
         slider(canvas, (x + 25, y + 4, 24), strip.send(send), back, colour);
+        let ends = ((x + 25, y + 12), (x + 49, y + 12));
+        modulators::channel_range(canvas, session, (track, row), ends);
     }
 
     for (letter, is_on, x) in [("M", strip.is_muted, x + 6), ("S", strip.is_solo, x + 29)] {

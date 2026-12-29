@@ -1,11 +1,12 @@
 //! The screens of the modulators, and LFO held on the screens with parameters.
 
 use vave_mod::{
-    ModulatorKind, ModulatorPosition, Place, SLOTS, STEPS, SlotIndex, VOICE_CONNECTIONS,
+    InsertIndex, ModulatorKind, ModulatorPosition, Place, SLOTS, STEPS, SlotIndex,
+    VOICE_CONNECTIONS,
 };
 use vave_ui::{Assignment, Button, Knob, ModulatorSettings, Screen};
 
-use crate::stage::{Stage, button, track, white};
+use crate::stage::{Stage, black, button, track, white};
 
 const LFO: Button = Button::Lfo;
 const KNOBS: [Knob; 4] = [Knob::One, Knob::Two, Knob::Three, Knob::Four];
@@ -34,12 +35,16 @@ fn assignments(stage: &Stage, on: u8) -> Vec<(u8, u8, i16)> {
         .map(|assignment: &Assignment| {
             let (place, number) = assignment.target();
             assert_eq!(place, Place::Instrument);
-            let percent = f32::from(assignment.amount().steps()) / 163.84;
-            #[expect(clippy::cast_possible_truncation, reason = "a percentage is small")]
-            let percent = percent.round() as i16;
-            (assignment.slot().number(), number, percent)
+            (assignment.slot().number(), number, percent(assignment))
         })
         .collect()
+}
+
+fn percent(assignment: &Assignment) -> i16 {
+    let percent = f32::from(assignment.amount().steps()) / 163.84;
+    #[expect(clippy::cast_possible_truncation, reason = "a percentage is small")]
+    let percent = percent.round() as i16;
+    percent
 }
 
 fn settings(stage: &Stage, on: u8, slot: u8) -> ModulatorSettings {
@@ -424,4 +429,114 @@ fn a_point_that_moves_leaves_the_same_picture_as_a_new_one() {
         }
         stage.tap(button(Button::Edit));
     }
+}
+
+/// Returns where the assignments of a track lead to, with the slot and the percentage.
+fn targets(stage: &Stage, on: u8) -> Vec<(u8, Place, u8, i16)> {
+    let modulators = stage.session.modulation().track(track(on));
+    let assignments = modulators.assignments().iter().flatten();
+    assignments
+        .map(|assignment| {
+            let (place, number) = assignment.target();
+            (
+                assignment.slot().number(),
+                place,
+                number,
+                percent(assignment),
+            )
+        })
+        .collect()
+}
+
+/// Puts an effect into the first slot of a track and opens its page.
+fn open_effect(on: i8, kind: i8) -> Stage {
+    let mut stage = first_screen(on);
+    stage.tap(button(Button::Fx));
+    stage.turn(Knob::Algorithm, kind);
+    stage.tap(button(Button::Edit));
+    assert_eq!(stage.interface.screen(), Screen::Insert);
+    stage
+}
+
+#[test]
+fn lfo_assigns_to_the_values_of_an_effect_but_not_to_its_choices() {
+    let place = Place::Insert(InsertIndex::new(0).unwrap());
+    for on in 0..4 {
+        let mut stage = open_effect(on, 1);
+        assert!(stage.is_lit(button(LFO)));
+        let turns = KNOBS.map(|knob| (knob, 20));
+        assign(&mut stage, &turns);
+        let on = on.unsigned_abs();
+        let filter = [(0, place, 2, 20), (0, place, 3, 20)];
+        assert_eq!(targets(&stage, on), filter);
+        for left in [&filter[..1], &[]] {
+            undo(&mut stage);
+            assert_eq!(targets(&stage, on), left);
+        }
+        redo(&mut stage);
+        redo(&mut stage);
+        assert_eq!(targets(&stage, on), filter);
+    }
+}
+
+#[test]
+fn another_effect_in_a_slot_takes_the_connections_along_and_undo_brings_them_back() {
+    let mut stage = open_effect(2, 1);
+    assign(&mut stage, &[(Knob::Two, 20), (Knob::Three, 20)]);
+    stage.tap(button(Button::Fx));
+    stage.tap(button(Button::Fx));
+    assert_eq!(stage.interface.screen(), Screen::Track);
+    assign(&mut stage, &[(Knob::Three, 25)]);
+    let all = targets(&stage, 2);
+    assert_eq!(all.len(), 3);
+    stage.tap(button(Button::Fx));
+    stage.turn(Knob::One, -1);
+    assert_eq!(targets(&stage, 2), all, "an effect that is off keeps them");
+    stage.turn(Knob::Algorithm, 1);
+    assert_eq!(targets(&stage, 2), [(0, Place::Instrument, 8, 25)]);
+    undo(&mut stage);
+    assert_eq!(targets(&stage, 2), all);
+}
+
+#[test]
+fn lfo_assigns_to_the_row_of_the_mixer_and_to_the_levels_on_the_overview() {
+    let mut stage = Stage::with_demo();
+    let mixer = *stage.session.mixer();
+    assign(&mut stage, &[(Knob::Three, -30)]);
+    assert_eq!(targets(&stage, 2), [(0, Place::Channel, 4, -30)]);
+    let mut other = stage.fork();
+    open_modulators(&mut other);
+    other.turn(Knob::Algorithm, 1);
+    let kind = settings(&other, 2, 0).kind();
+    assert_eq!(kind, ModulatorKind::Envelope, "the knob selects its track");
+    stage.tap(black(1));
+    assert_eq!(stage.interface.screen(), Screen::Mixer);
+    for number in 5..8 {
+        stage.turn(Knob::Select, 1);
+        assign(&mut stage, &[(Knob::Four, 10)]);
+        assert_eq!(
+            targets(&stage, 3).last(),
+            Some(&(0, Place::Channel, number, 10))
+        );
+    }
+    assert_eq!(*stage.session.mixer(), mixer, "the values stay");
+}
+
+#[test]
+fn envelopes_on_effects_and_channels_need_no_connection_of_the_voices() {
+    let mut stage = first_screen(0);
+    open_modulators(&mut stage);
+    stage.turn(Knob::Algorithm, 1);
+    stage.tap(button(Button::Home));
+    for hit in 0..8 {
+        stage.tap(white(hit));
+        assign(&mut stage, &KNOBS.map(|knob| (knob, 3)));
+    }
+    assert_eq!(targets(&stage, 0).len(), VOICE_CONNECTIONS);
+    stage.tap(button(Button::Fx));
+    stage.turn(Knob::Algorithm, 1);
+    stage.tap(button(Button::Edit));
+    assign(&mut stage, &[(Knob::Two, 10)]);
+    let place = Place::Insert(InsertIndex::new(0).unwrap());
+    assert_eq!(targets(&stage, 0).last(), Some(&(0, place, 2, 10)));
 }

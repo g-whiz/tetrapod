@@ -701,7 +701,9 @@ impl Interface {
 
     /// Returns the breakwater if the present screen shows it.
     pub(crate) fn shown_breakwater(&self) -> Option<&Breakwater> {
-        (self.screen == Screen::Overview && !self.shows_battery()).then_some(&self.breakwater)
+        let is_shown =
+            self.screen == Screen::Overview && !self.shows_battery() && !self.is_assigning();
+        is_shown.then_some(&self.breakwater)
     }
 
     pub(crate) const fn charge(&self) -> Charge {
@@ -982,14 +984,7 @@ impl Interface {
                 None => Light::Solid,
                 Some(_) => Light::Pulse,
             },
-            Button::Lfo
-                if matches!(
-                    self.screen,
-                    Screen::Overview | Screen::Track | Screen::Sound
-                ) =>
-            {
-                Light::Pulse
-            }
+            Button::Lfo if self.shows_parameters() => Light::Pulse,
             Button::Fx => Light::solid_if(self.effects_target().is_some()),
             Button::Lfo | Button::Glo | Button::Arp | Button::Rec => Light::Off,
         }

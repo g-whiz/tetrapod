@@ -7,6 +7,7 @@ use vave_seq::{HistoryError, OTHER_BYTES, TRACKS, TrackIndex};
 
 use super::{Session, UndoKey, to_bytes};
 use crate::{
+    MixerRow,
     modulators::{Assignment, Destination, Item, Limit, Modulation, Part, moved_step, parameter},
     sound,
 };
@@ -80,7 +81,12 @@ impl Session {
     ) -> Option<(Descriptor, Norm)> {
         match destination.place {
             Place::Instrument => self.sounds.get(track, destination.number),
-            Place::Insert(_) | Place::NoteEffects | Place::Channel | Place::Slot(_) => None,
+            Place::Insert(slot) => self.effects.slot(track, slot).get(destination.number),
+            Place::Channel => {
+                let row = MixerRow::of_number(destination.number)?;
+                Some((*row.descriptor(), self.mixer.strip(track).stored(row)))
+            }
+            Place::NoteEffects | Place::Slot(_) => None,
         }
     }
 
@@ -103,6 +109,18 @@ impl Session {
                 Ok(None)
             }
         }
+    }
+
+    /// Takes back every connection to a module that goes.
+    pub(super) fn remove_assignments(
+        &mut self,
+        track: TrackIndex,
+        place: Place,
+    ) -> Result<(), HistoryError> {
+        while let Some(index) = self.modulation.track(track).first_on(place) {
+            self.change_modulation(track, Part::Assignment(index), [0; OTHER_BYTES])?;
+        }
+        Ok(())
     }
 
     /// Turns the parameter of a modulator that has this name.

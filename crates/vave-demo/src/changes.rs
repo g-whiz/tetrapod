@@ -2,7 +2,6 @@
 
 use core::iter;
 
-use vave_dsp::log2;
 use vave_engine::{
     CHANNEL, KIT, MIXER, SAMPLER, SYNTHESIZER,
     mixer::{MixerChange, Performance},
@@ -12,7 +11,7 @@ use vave_mod::{
 };
 use vave_seq::{MELODIC_EFFECTS, TRACKS, TrackIndex};
 use vave_ui::{
-    EffectKind, Effects, Mixer, MixerRow, Modulation, Send, Session, Sounds, Strip, TrackKind,
+    EffectKind, Effects, Mixer, Modulation, Send, Session, Sounds, TrackKind, stored_level,
 };
 
 use crate::modulators;
@@ -30,17 +29,10 @@ const VOICE_COUNTS: u8 = 4;
 
 /// The number of the parameter of the mixer that sets the level of the whole mix.
 const MASTER_LEVEL: u8 = 6;
+/// The range of the level of a track, which has the number 4 in its channel.
+const LEVEL_RANGE: f32 = decibels(&CHANNEL, 4);
 /// The number of the parameter that mutes the first track.
 const FIRST_MUTE: u8 = 8;
-
-/// The numbers of the parameters of a channel.
-const LEVEL: u8 = 4;
-const PAN: u8 = 5;
-const DELAY: u8 = 6;
-const REVERB: u8 = 7;
-
-/// The decibels of a level between its lowest value above 0 and its highest one.
-const LEVEL_RANGE: f32 = decibels(&CHANNEL, LEVEL);
 
 const _: () = {
     assert!(
@@ -48,14 +40,8 @@ const _: () = {
         "another parameter has the number of the voices"
     );
     assert!(
-        matches!(curve(&CHANNEL, PAN), Some(Curve::Linear { .. })),
-        "another parameter has the number of the position"
-    );
-    assert!(
-        decibels(&CHANNEL, DELAY) == LEVEL_RANGE
-            && decibels(&CHANNEL, REVERB) == LEVEL_RANGE
-            && decibels(&MIXER, MASTER_LEVEL) == LEVEL_RANGE,
-        "the levels have different ranges"
+        decibels(&MIXER, MASTER_LEVEL) == LEVEL_RANGE,
+        "the volume has another range than the levels"
     );
     let mut track = 0_u8;
     while (track as usize) < TRACKS {
@@ -300,7 +286,7 @@ fn wanted<'a>(
                 };
                 Some(Setting::Value(parameter, value))
             });
-    let channel = channel(mixer.strip(track));
+    let channel = mixer.strip(track).parameters();
     let of_channel = patch
         .parameters(Place::Channel)
         .filter_map(move |(descriptor, parameter)| {
@@ -316,38 +302,6 @@ fn wanted<'a>(
             .chain(values.map(move |(number, value)| Setting::NewValue(place, number, value)))
     });
     of_instrument.chain(of_channel).chain(of_inserts)
-}
-
-/// Returns the values of a channel with their numbers. The mixer of the engine adds the throws.
-fn channel(strip: &Strip) -> [(u8, Norm); 4] {
-    let share = |row| f32::from(strip.value(row)) / 128.0;
-    [
-        (LEVEL, level(share(MixerRow::Level))),
-        (PAN, norm(0.5 + share(MixerRow::Pan) / 2.0)),
-        (DELAY, level(share(MixerRow::Delay))),
-        (REVERB, level(share(MixerRow::Reverb))),
-    ]
-}
-
-/// Returns the value of a level whose gain is the square of `share`, which goes from 0 to 1.
-fn level(share: f32) -> Norm {
-    /// The decibels that a square has for each octave of its root.
-    const DECIBELS: f32 = 12.041_2;
-    if share > 0.0 {
-        norm(1.0 + log2(share) * (DECIBELS / LEVEL_RANGE))
-    } else {
-        Norm::ZERO
-    }
-}
-
-/// Returns the value for a number from 0 to 1. Others are limited to this range.
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "the product lies between 0 and the largest value"
-)]
-fn norm(share: f32) -> Norm {
-    Norm::saturating((share.clamp(0.0, 1.0) * f32::from(Norm::ONE.steps()) + 0.5) as u16)
 }
 
 /// Returns the changes that set the delay and the reverb as the session does.
@@ -382,5 +336,5 @@ pub(crate) fn performance(mixer: &Mixer) -> Performance {
 
 /// Returns the change that sets the volume of the whole mix, from 0 to 1.
 pub(crate) fn volume(volume: f32) -> MixerChange {
-    MixerChange::new(MASTER_LEVEL, level(volume))
+    MixerChange::new(MASTER_LEVEL, stored_level(volume))
 }

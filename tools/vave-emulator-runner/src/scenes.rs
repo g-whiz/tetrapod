@@ -58,6 +58,7 @@ const EFFECTS: [i32; 3] = [1, 2, 3];
 /// The turns of SELECT from the first slot to the last one. The screen opens with the slot that
 /// was selected last.
 const LAST_SLOT: i32 = 2;
+const LAST_MODULATOR: i32 = 3;
 const TRACKS: i32 = 4;
 
 /// What the controls of the front panel do before a scene plays.
@@ -102,7 +103,6 @@ fn add_effects(script: &mut Script) -> Result<(), PrototypeError> {
 /// Lets each modulator of three tracks move the value of another knob, chooses a kind for each,
 /// and selects the first track again.
 fn assign_modulators(script: &mut Script) -> Result<(), PrototypeError> {
-    const LAST_MODULATOR: i32 = 3;
     for (distance, opens_page) in [(0, true), (2, false), (1, false)] {
         script.turn(SELECT, distance)?;
         script.tap(EDIT)?;
@@ -130,6 +130,35 @@ fn assign_modulators(script: &mut Script) -> Result<(), PrototypeError> {
         script.tap(HOME)?;
         script.tap(HOME)?;
         script.expect_new_screen("HOME from the modulators")?;
+    }
+    script.turn(SELECT, 1 - TRACKS)
+}
+
+/// Lets each modulator of every track move a value of the equalizer in the last slot, and selects
+/// the first track again.
+fn move_effects(script: &mut Script) -> Result<(), PrototypeError> {
+    for track in 0..TRACKS {
+        if track > 0 {
+            script.turn(SELECT, 1)?;
+        }
+        script.tap(FX)?;
+        script.turn(SELECT, LAST_SLOT)?;
+        script.tap(EDIT)?;
+        script.expect_new_screen("EDIT on an effect")?;
+        script.key(LFO, true)?;
+        script.turn(ALGORITHM, -LAST_MODULATOR)?;
+        for (number, knob) in VALUE_KNOBS.into_iter().enumerate() {
+            if number > 0 {
+                script.turn(ALGORITHM, 1)?;
+            }
+            script.turn(knob, 25)?;
+        }
+        script.expect_new_screen("LFO and the knobs on an effect")?;
+        script.key(LFO, false)?;
+        for _ in 0..3 {
+            script.tap(HOME)?;
+        }
+        script.expect_new_screen("HOME from an effect")?;
     }
     script.turn(SELECT, 1 - TRACKS)
 }
@@ -210,7 +239,8 @@ impl ChipScript {
             SceneSetup::Modulators => assign_modulators(&mut script),
             SceneSetup::Everything => {
                 add_effects(&mut script)?;
-                assign_modulators(&mut script)
+                assign_modulators(&mut script)?;
+                move_effects(&mut script)
             }
         });
         prepared.map_err(|error| error.to_string())?;

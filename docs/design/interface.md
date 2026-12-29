@@ -750,7 +750,7 @@ Section 3.12 describes the decided way: hold LFO, choose the modulator with ALGO
 - Turning the knob of a parameter that cannot be modulated does nothing. Such parameters are choices, on and off, and the macros (Section 3 of `docs/design/modulation.md`).
 - Inside a track, LFO opens the view of the 16 modulators only when it is released, because holding it assigns. If the user has assigned or chosen something in the meantime, the release opens nothing.
 
-On the overview and the mixer, knobs 1 to 4 belong to different tracks, so the project proposes that nothing can be assigned there. OD-108 names no such exception.
+On the overview and the mixer, knobs 1 to 4 belong to different tracks. Each knob assigns a modulator of its own track there, as OD-108 names no exception. The selected number stands for the modulator with this number in each track (proposal).
 
 While LFO is held, each parameter shows its set value, its present position, and an arrow for each modulator that moves it, with the badge below. More than two modulators on one parameter do not fit yet.
 

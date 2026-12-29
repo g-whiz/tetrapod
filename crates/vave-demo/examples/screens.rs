@@ -326,6 +326,40 @@ fn show_modulators(device: &mut Device, sound: &Sound) -> Result<(), Box<dyn cor
         device.save(&format!("modulator-{name}-2"))?;
         device.tap(Control::Button(Button::Home));
     }
+    show_moved_effects(device)
+}
+
+/// Shows the assignment to an equalizer and to the channels in the mixer.
+fn show_moved_effects(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
+    let [home, fx, edit, lfo] =
+        [Button::Home, Button::Fx, Button::Edit, Button::Lfo].map(Control::Button);
+    device.tap(home);
+    device.tap(fx);
+    device.event(Event::Turn(Knob::Algorithm, 3));
+    device.tap(edit);
+    device.event(Event::Press(lfo));
+    device.event(Event::Turn(Knob::Two, 25));
+    device.event(Event::Turn(Knob::Four, -15));
+    device.save("assign-eq")?;
+    device.event(Event::Release(lfo));
+    device.save("eq-modulated")?;
+    for _ in 0..3 {
+        device.tap(home);
+    }
+    device.tap(Key::black(1).map(Control::Key).ok_or("no such key")?);
+    for (row, detents) in [(0, -30), (1, 40), (1, 30), (1, 50)] {
+        device.event(Event::Turn(Knob::Select, row));
+        device.event(Event::Press(lfo));
+        for knob in [Knob::One, Knob::Two, Knob::Three, Knob::Four] {
+            device.event(Event::Turn(knob, detents));
+        }
+        if row == 0 {
+            device.save("assign-mixer")?;
+        }
+        device.event(Event::Release(lfo));
+    }
+    device.save("mixer-modulated")?;
+    device.tap(home);
     Ok(())
 }
 

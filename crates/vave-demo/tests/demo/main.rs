@@ -839,6 +839,95 @@ fn the_position_moves_its_track_to_the_side_of_the_turn() {
     assert!(right > 4 * left, "{left}, {right}");
 }
 
+/// Turns knobs while LFO is held.
+fn assign(send: &mut dyn FnMut(Event), turns: &[(Knob, i8)]) {
+    send(Event::Press(Control::Button(Button::Lfo)));
+    for (knob, detents) in turns {
+        send(Event::Turn(*knob, *detents));
+    }
+    send(Event::Release(Control::Button(Button::Lfo)));
+}
+
+#[test]
+fn a_modulator_moves_each_value_of_its_own_channel() {
+    for track in 0..4 {
+        let plain = play_mixed(track, |_| {});
+        for row in 0..4 {
+            for changed in 0..4 {
+                let moved = play_mixed(track, |send| {
+                    send(Event::Turn(Knob::Select, row));
+                    assign(send, &[(KNOBS[usize::from(changed)], 50)]);
+                });
+                assert_eq!(moved != plain, changed == track, "{track} {row} {changed}");
+            }
+        }
+    }
+}
+
+/// The LFO starts with a chord of the pads, so it is on the right after a quarter of a second.
+#[test]
+fn an_lfo_on_the_pan_moves_a_track_from_side_to_side() {
+    let frames = play_mixed(3, |send| {
+        send(Event::Turn(Knob::Select, 1));
+        assign(send, &[(Knob::Four, 100)]);
+    });
+    let is_left = |frames: &[Frame]| {
+        let [left, right] =
+            [0, 1].map(|side| frames.iter().map(|frame| frame[side].abs()).max().unwrap());
+        assert!(left.max(right) > 2 * left.min(right), "{left}, {right}");
+        left > right
+    };
+    let part = |number: usize| &frames[number * SECOND / 8..(number + 1) * SECOND / 8];
+    assert_eq!([2, 6].map(|number| is_left(part(number))), [false, true]);
+}
+
+/// The first modulator is an envelope in half of the cases, which follows the last note there.
+#[test]
+fn a_modulator_moves_each_value_of_an_effect_that_is_no_choice() {
+    let mut count = 0;
+    for (track, kind) in (1..=6).flat_map(|kind| [(0, kind), (1, kind), (2, kind)]) {
+        for is_envelope in [false, true] {
+            let mut sound = sound();
+            let mut session = Box::new(Session::new());
+            session.set_breaks(sound.breaks());
+            fill_with_demo(&mut session).unwrap();
+            let mut interface = Interface::new();
+            open_track(&mut interface, &mut session, track);
+            let mut send = |event| interface.handle(event, &mut session, Time::from_millis(0));
+            if is_envelope {
+                send(Event::Press(Control::Button(Button::Lfo)));
+                tap(&mut send, Button::Edit);
+                send(Event::Release(Control::Button(Button::Lfo)));
+                send(Event::Turn(Knob::Algorithm, 1));
+                tap(&mut send, Button::Home);
+            }
+            tap(&mut send, Button::Fx);
+            send(Event::Turn(Knob::Algorithm, kind));
+            tap(&mut send, Button::Edit);
+            for _ in 0..3 {
+                assign(&mut send, &KNOBS.map(|knob| (knob, 20)));
+                tap(&mut send, Button::OctaveUp);
+            }
+            let index = TrackIndex::new(track.unsigned_abs()).unwrap();
+            session.command(Command::Launch(
+                index,
+                Launch::Start(ClipIndex::new(0).unwrap()),
+            ));
+            session.command(Command::Start);
+            let mut frames = vec![[0; 2]; SECOND];
+            sound.render(&mut session, &mut frames);
+            assert!(!sound.take_refusal(), "{track} {kind}");
+            let wanted = session.modulation().track(index).assignments();
+            let patch = &sound.patches()[usize::from(track.unsigned_abs())];
+            for (place, wanted) in vave_mod::ConnectionIndex::all().zip(wanted) {
+                assert_eq!(patch.connection(place), connection_of(patch, *wanted));
+                count += usize::from(wanted.is_some());
+            }
+        }
+    }
+    assert!(count > 100, "only {count} connections");
+}
+
 /// A block takes at most 16 changes of a track, so these need two.
 #[test]
 fn many_changes_at_once_arrive_like_changes_one_by_one() {

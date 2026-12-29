@@ -72,7 +72,7 @@ These controls lead from screen to screen:
 | OCT- and OCT+ | Turn the pages of a note, of a sound, of an insert effect, and of the delay and the reverb. Change the octave of a synthesizer on its first screen and in the step editor of a melody. On the overview, change the octave of an armed synthesizer. In the step editor of the sampler, show the first and the second 8 chops (OD-202). In that of the drums, both are dark. |
 | REC | On the overview, arms the highlighted track in place of any other one, or ends this if it is armed. It does nothing on the other screens. |
 | PRESETS | In a step editor, turns the pages of 16 steps (OD-201, OD-202). While a note is held there, turns between the two pages of its values. In the editor of a chop, takes another break. |
-| LFO, held | Does nothing alone. With EDIT, it opens the four modulators of the track (proposal). With knobs 1 to 4 on the first screen or a page of a synthesizer or of a hit, it assigns the selected modulator, and with ALGORITHM, it selects one (Section 3.7). |
+| LFO, held | Does nothing alone. With EDIT, it opens the four modulators of the track (proposal). With knobs 1 to 4, it assigns the selected modulator to what the knob changes without it: on the first screen or a page of a synthesizer or of a hit, on the page of an insert effect, on the mixer, and on the overview, where the knobs change the levels. With ALGORITHM, it selects a modulator (Section 3.7). |
 | ALGORITHM | Opens the choice of an engine from the first screen of a synthesizer, and moves the frame there. On the slots and on the page of an insert effect, changes the kind of the effect, and on both screens of the modulators that of the selected one. In a melody, it scrolls. |
 | GLO, held for 350 ms | Shows the battery page over the present screen until it goes up (Section 3.5). A tap does nothing yet. |
 | SEL | Takes the engine in the frame if it exists, and leads back to the first screen. Opens the selected modulator. Section 3.3 gives its functions for the projects. It does nothing on the other screens. |
@@ -377,12 +377,16 @@ Each track has four modulators, and `Modulation` in the session holds their kind
 - An envelope needs one of the 16 connections of the voices for each value that it moves. A turn of ALGORITHM skips it if too few are left, and goes on to the next kind. After a skipped kind or a refused connection, the numbers and the dots of the modulators that use up the connections are red until the next turn or press (proposal).
 - A dot on the card of a modulator stands for each value that it moves. With more than 8 values, the card shows their number.
 - A yellow bar over each value that a modulator moves shows the range that the modulators can reach together. It follows the polarity and `Range` of each modulator.
+- On the mixer and the overview, each knob belongs to another track. The modulator with the selected number of that track then moves the value, and the turn also selects the track, whose modulator the screen shows (proposal).
+- The mixer shows the reach of the modulators as a yellow line beside each slider. The overview shows none.
+- An envelope on an effect or a channel follows the last note, because both play all voices together. It needs no connection of the voices.
+- Another kind of effect in a slot, or none, takes back the connections to that slot. One undo brings the effect and its connections back. An effect that is off keeps them.
 - Only parameters that `vave-mod` lets a modulator move can be assigned, so choices cannot. `Interface::destinations` returns the parameters of a screen, and `Session::parameter` their values, so a further screen needs an entry in both.
 - `ModulatorCurve` of `vave-mod` draws each curve with the functions that the sound uses. After each block, the track reports the position of its modulators, and `Session::set_modulator_positions` takes them for the moving point. A point that moves redraws only its rows.
 - `Session::modulator_curve` gives a random modulator the seed of the project and the number of the track, as the patch gets them, so the curve shows the values that play.
 - LFO with EDIT opens the modulators of the selected track. This is an assumption of the project, which the owner has not confirmed. LFO held alone only lights EDIT. The owner decided that no view shows all 16 modulators of a project, and that a button is on one screen either pressed or held.
 
-These parts are missing: the switch between one direction and both for the envelope and the steps, the screen with all connections of a modulator, an assignment on the screens of the effects, the mixer, and the chops, and the values in a stored project.
+These parts are missing: the switch between one direction and both for the envelope and the steps, the screen with all connections of a modulator, an assignment on the chops, on the delay and the reverb, and on the pages of the modulators, and the values in a stored project.
 
 ## 4. The Image `vave-prototype`
 

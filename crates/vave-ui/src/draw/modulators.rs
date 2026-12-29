@@ -1,19 +1,22 @@
 //! The screens of the modulators, and the marks of what they move.
 
-use vave_mod::{Amount, ModulatorCurve, ModulatorKind, ModulatorPosition, Norm, SLOTS, SlotIndex};
+use vave_mod::{
+    Amount, ModulatorCurve, ModulatorKind, ModulatorPosition, Norm, Place, SLOTS, SlotIndex,
+};
 use vave_seq::TrackIndex;
 
 use super::{
     CARD_RADIUS, CARD_SIZE, COLUMN_WIDTH, GAP, Label, PANEL_RADIUS, card, card_place,
+    effects::insert_icon,
     plot::{curve, root},
     sound::{
-        Look, PANEL, VALUES_HEIGHT, VALUES_TOP, colours, disc, dot, draw_symbol, empty_card, marks,
-        point, value_area, value_card, value_of, value_text,
+        Look, PANEL, Symbol, VALUES_HEIGHT, VALUES_TOP, colours, disc, dot, draw_symbol,
+        empty_card, marks, point, value_area, value_card, value_of, value_text,
     },
     text_around, text_before, value,
 };
 use crate::{
-    Interface, Screen, Session,
+    Interface, MixerRow, Screen, Session,
     canvas::{Area, Canvas, Colour, Icon},
     modulators::{Destination, Field, ModulatorSettings, is_movable, pages, parameter},
     shapes, theme,
@@ -434,26 +437,45 @@ pub(super) fn assignments(canvas: &mut Canvas<'_>, interface: &Interface, sessio
         return;
     }
     canvas.begin_part(0);
-    let track = interface.track();
-    let modulators = session.modulation().track(track);
     for (column, destination) in (0..).zip(interface.destinations(session)) {
-        let parameter = destination
-            .and_then(|destination| Some((destination, session.parameter(track, destination)?)));
-        let Some((destination, (descriptor, _))) = parameter else {
+        let parameter = destination.and_then(|(track, destination)| {
+            Some((track, destination, session.parameter(track, destination)?))
+        });
+        let Some((track, destination, (descriptor, _))) = parameter else {
             empty_card(canvas, value_area(column));
             continue;
         };
         let is_movable = is_movable(&descriptor);
         let (back, front, text) = colours(theme::track(track).full, is_movable, theme::QUIET_PANEL);
         let area = value_card(canvas, column, back);
-        if let Some(symbol) = value_of(session, track, destination.number).0 {
+        if let Some(symbol) = symbol_of(session, track, destination) {
             draw_symbol(canvas, &symbol, area, front);
         }
         if is_movable {
+            let modulators = session.modulation().track(track);
             let amount = modulators.amount(interface.modulator(), destination);
             value_text(canvas, area, (percent(amount).as_str(), "%"), text);
             range(canvas, session, track, destination, above(area));
         }
+    }
+}
+
+/// Returns what stands for a parameter on its card.
+fn symbol_of(session: &Session, track: TrackIndex, destination: Destination) -> Option<Symbol> {
+    let number = destination.number;
+    match destination.place {
+        Place::Instrument => value_of(session, track, number).0,
+        Place::Insert(slot) => {
+            let kind = session.effects().slot(track, slot).kind()?;
+            Some(Symbol::Icon(insert_icon(kind, number)))
+        }
+        Place::Channel => Some(Symbol::Icon(match MixerRow::of_number(number)? {
+            MixerRow::Level => &shapes::SOUND_LEVEL,
+            MixerRow::Pan => &shapes::PAN,
+            MixerRow::Delay => &shapes::DELAY,
+            MixerRow::Reverb => &shapes::REVERB,
+        })),
+        Place::NoteEffects | Place::Slot(_) => None,
     }
 }
 
@@ -464,6 +486,38 @@ pub(super) const fn above(card: Area) -> (i16, i16, i16) {
         card.y + 3,
         COLUMN_WIDTH - 2 * CARD_RADIUS,
     )
+}
+
+/// Draws how far the modulators move a value of a channel, as a line beside its slider. The
+/// slider goes from the first to the second end, which lie on one row or in one column.
+pub(super) fn channel_range(
+    canvas: &mut Canvas<'_>,
+    session: &Session,
+    (track, row): (TrackIndex, MixerRow),
+    (start, end): ((i16, i16), (i16, i16)),
+) {
+    const THICKNESS: i16 = 2;
+    let destination = Destination::of_channel(row);
+    let Some((low, high)) = session.modulation().track(track).reach(destination) else {
+        return;
+    };
+    let base = session.mixer().strip(track).stored(row).to_f32();
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a slider is shorter than the display"
+    )]
+    let [low, high] = [base + low, base + high].map(|stored| {
+        let place = row.place(stored.clamp(0.0, 1.0));
+        let between = |from: i16, to: i16| from + (f32::from(to - from) * place) as i16;
+        (between(start.0, end.0), between(start.1, end.1))
+    });
+    let area = Area::new(
+        low.0,
+        high.1,
+        (high.0 - low.0).max(THICKNESS),
+        (low.1 - high.1).max(THICKNESS),
+    );
+    canvas.fill(area, theme::SELECTED);
 }
 
 /// Draws how far the modulators move a value within its range, as a line of a given width, and

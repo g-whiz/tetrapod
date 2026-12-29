@@ -6,6 +6,8 @@ use vave_mod::{
 };
 use vave_seq::{OTHER_BYTES, TRACKS, TrackIndex};
 
+use crate::MixerRow;
+
 const KINDS: usize = ModulatorKind::ALL.len();
 
 /// The amount that a detent adds to a connection, and to a step.
@@ -122,6 +124,19 @@ impl Destination {
             place: Place::Instrument,
             number,
         }
+    }
+
+    pub(crate) const fn of_channel(row: MixerRow) -> Self {
+        Self {
+            place: Place::Channel,
+            number: row.number(),
+        }
+    }
+
+    /// Returns whether an envelope moves the parameter for each voice. An effect and the channel
+    /// play all voices together, and there it follows the last note.
+    fn is_per_voice(self) -> bool {
+        self.place == Place::Instrument
     }
 }
 
@@ -286,6 +301,22 @@ impl Modulators {
             })
     }
 
+    /// Returns how many parameters of voices a modulator moves.
+    fn voice_count(&self, slot: SlotIndex) -> usize {
+        let assignments = self.assignments.iter().flatten();
+        assignments
+            .filter(|assignment| assignment.slot == slot && assignment.destination.is_per_voice())
+            .count()
+    }
+
+    /// Returns the place of the first assignment to a module.
+    pub(crate) fn first_on(&self, place: Place) -> Option<u8> {
+        let mut assignments = (0..).zip(self.assignments);
+        assignments.find_map(|(index, assignment)| {
+            (assignment?.destination.place == place).then_some(index)
+        })
+    }
+
     /// Returns how many assignments run for each voice if the modulator in `slot` has this kind.
     fn voice_assignments(&self, slot: SlotIndex, kind: ModulatorKind) -> usize {
         SlotIndex::all()
@@ -297,18 +328,20 @@ impl Modulators {
                 };
                 scope(kind) == Scope::Voice
             })
-            .map(|other| self.count(other))
+            .map(|other| self.voice_count(other))
             .sum()
     }
 
     /// Returns whether a modulator uses up connections of this limit. The one in `turned` asked
     /// for more of them.
     pub(crate) fn fills(&self, slot: SlotIndex, limit: Limit, turned: SlotIndex) -> bool {
-        let counts = match limit {
-            Limit::OfVoices => slot == turned || self.get(slot).scope() == Scope::Voice,
-            Limit::OfTrack => true,
-        };
-        counts && self.count(slot) > 0
+        match limit {
+            Limit::OfVoices => {
+                let runs = slot == turned || self.get(slot).scope() == Scope::Voice;
+                runs && self.voice_count(slot) > 0
+            }
+            Limit::OfTrack => self.count(slot) > 0,
+        }
     }
 
     /// Returns the place of an assignment and what it holds after a turn, or `None` if nothing
@@ -329,7 +362,8 @@ impl Modulators {
             index
         } else {
             let kind = self.get(slot).kind;
-            if scope(kind) == Scope::Voice
+            if destination.is_per_voice()
+                && scope(kind) == Scope::Voice
                 && self.voice_assignments(slot, kind) >= VOICE_CONNECTIONS
             {
                 return Err(Limit::OfVoices);

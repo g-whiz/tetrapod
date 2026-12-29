@@ -1,11 +1,11 @@
 //! The screens of the modulators, and what LFO does while it is held.
 
-use vave_mod::{ModulatorKind, SlotIndex};
-use vave_seq::HistoryError;
+use vave_mod::{ModulatorKind, Place, SlotIndex};
+use vave_seq::{HistoryError, TrackIndex};
 
 use super::{Interface, Screen, moved};
 use crate::{
-    Button, Knob, Session,
+    Button, Knob, MixerRow, Session,
     control::Light,
     modulators::{self, Destination, Field, Fields, Limit, Part, is_movable},
 };
@@ -96,18 +96,46 @@ impl Interface {
         self.modulation.lfo == Lfo::Assigning && self.shows_parameters()
     }
 
-    fn shows_parameters(&self) -> bool {
-        matches!(self.screen, Screen::Track | Screen::Sound)
+    /// Returns whether knobs 1 to 4 change something that a modulator can move.
+    pub(super) fn shows_parameters(&self) -> bool {
+        matches!(
+            self.screen,
+            Screen::Overview | Screen::Mixer | Screen::Track | Screen::Sound | Screen::Insert
+        )
     }
 
-    /// Returns the parameters that knobs 1 to 4 change on the present screen. A modulator can
-    /// be assigned to each of them that it can move.
-    pub(crate) fn destinations(&self, session: &Session) -> [Option<Destination>; 4] {
-        if !self.shows_parameters() {
-            return [None; 4];
+    /// Returns the parameters that knobs 1 to 4 change on the present screen, each with its
+    /// track. A modulator can be assigned to each of them that it can move.
+    pub(crate) fn destinations(&self, session: &Session) -> [Option<(TrackIndex, Destination)>; 4] {
+        let of_track = |destination| (self.track, destination);
+        match self.screen {
+            Screen::Overview => channels(MixerRow::Level),
+            Screen::Mixer => channels(self.mixer_row()),
+            Screen::Track | Screen::Sound => {
+                let numbers = self.sound_knobs(session).unwrap_or_default();
+                numbers.map(|number| number.map(Destination::of_instrument).map(of_track))
+            }
+            Screen::Insert => {
+                let place = Place::Insert(self.slot());
+                let destination = |number| Destination { place, number };
+                self.effect_knobs(session)
+                    .map(|number| number.map(destination).map(of_track))
+            }
+            Screen::Effects
+            | Screen::Macros
+            | Screen::FirstFree
+            | Screen::SecondFree
+            | Screen::Steps
+            | Screen::Note
+            | Screen::Chop
+            | Screen::Engines
+            | Screen::Modulators
+            | Screen::Modulator
+            | Screen::Inserts
+            | Screen::Sends
+            | Screen::Projects
+            | Screen::SaveQuestion => [None; 4],
         }
-        let numbers = self.sound_knobs(session).unwrap_or_default();
-        numbers.map(|number| number.map(Destination::of_instrument))
     }
 
     fn modulator_kind(&self, session: &Session) -> ModulatorKind {
@@ -165,7 +193,8 @@ impl Interface {
         }
     }
 
-    /// Does what a knob does while LFO is held.
+    /// Does what a knob does while LFO is held. A knob of another track also selects that track,
+    /// whose modulator the screen then shows.
     pub(super) fn turn_with_lfo(&mut self, knob: Knob, detents: i8, session: &mut Session) {
         if !self.shows_parameters() {
             return;
@@ -183,9 +212,10 @@ impl Interface {
         };
         self.modulation.lfo = Lfo::Assigning;
         let destinations = self.destinations(session);
-        let Some(destination) = destinations.get(number).copied().flatten() else {
+        let Some((track, destination)) = destinations.get(number).copied().flatten() else {
             return;
         };
+        self.track = track;
         let parameter = session.parameter(self.track, destination);
         if parameter.is_some_and(|(descriptor, _)| is_movable(&descriptor)) {
             let slot = self.modulator();
@@ -245,4 +275,10 @@ impl Interface {
             self.modulation.slot = slot;
         }
     }
+}
+
+/// Returns a value of the channel of each track.
+fn channels(row: MixerRow) -> [Option<(TrackIndex, Destination)>; 4] {
+    let mut tracks = TrackIndex::all();
+    [(); 4].map(|()| Some((tracks.next()?, Destination::of_channel(row))))
 }

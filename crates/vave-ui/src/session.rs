@@ -4,7 +4,7 @@ use vave_engine::{
     Recording,
     chops::{Chop, ChopLength, Chops},
 };
-use vave_mod::{InsertIndex, ModulatorPosition, Norm, Patch, SLOTS};
+use vave_mod::{InsertIndex, ModulatorPosition, Norm, Patch, Place, SLOTS};
 use vave_seq::{
     BLOCK_FRAMES, BlockOutput, Changed, ClipId, ClipIndex, ClipPosition, ClipView, Command, Edit,
     EditError, Frames, History, HistoryError, Launch, LaunchQuantization, Level, LiveNote,
@@ -203,13 +203,17 @@ impl Session {
         Ok(())
     }
 
-    /// Replaces the effect in a slot of a track, or some of its values.
+    /// Replaces the effect in a slot of a track, or some of its values. Another kind has other
+    /// values, so nothing that moved the old ones stays.
     pub(crate) fn set_effect(
         &mut self,
         track: TrackIndex,
         slot: InsertIndex,
         effect: Effect,
     ) -> Result<(), HistoryError> {
+        if effect.kind() != self.effects.slot(track, slot).kind() {
+            self.remove_assignments(track, Place::Insert(slot))?;
+        }
         let mut effects = self.effects;
         effects.set_slot(track, slot, effect);
         self.change_effects(&effects, &EffectPart::of_slot(track, slot))
