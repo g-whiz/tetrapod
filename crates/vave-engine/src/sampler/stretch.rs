@@ -91,7 +91,6 @@ impl Stretch {
             let cycle = f32::from(cycle).min(longest).max(SHORTEST);
             let needed = (cycle + TAIL_FRAMES).min(frames_left) * speed;
             let left = self.samples_left(end).max(needed);
-            // `unread` ends at the last sample, and `left` behind it.
             if (left - unread - 1.0).abs() >= 1.0 {
                 reader.move_to(end.saturating_sub(to_u32(left)).max(start));
             }
