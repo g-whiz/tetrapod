@@ -144,7 +144,7 @@ unsafe extern "C" {
     static __vave_look_load: u32;
 }
 
-#[cfg(feature = "flash-store")]
+#[cfg(feature = "flash-sector")]
 unsafe extern "C" {
     static mut __vave_write_start: u32;
     static __vave_write_end: u32;
@@ -161,7 +161,7 @@ extern "C" fn look_from_ram(look: &mut Look) -> u32 {
 
 /// The writing routine, the only code of the project that erases and programs flash. The
 /// linker gives it an address in RAM.
-#[cfg(feature = "flash-store")]
+#[cfg(feature = "flash-sector")]
 #[unsafe(link_section = ".vave_write")]
 #[unsafe(export_name = "vave_store_write")]
 #[inline(never)]
@@ -187,7 +187,7 @@ impl Overlay {
         }
     }
 
-    #[cfg(feature = "flash-store")]
+    #[cfg(feature = "flash-sector")]
     fn write() -> Self {
         let (start, end) = (&raw mut __vave_write_start, &raw const __vave_write_end);
         Self {
@@ -256,17 +256,17 @@ impl Hardware for Device {
         code
     }
 
-    #[cfg(feature = "flash-store")]
+    #[cfg(feature = "flash-sector")]
     fn load_writer(&mut self) {
         Overlay::write().load();
     }
 
-    #[cfg(feature = "flash-store")]
+    #[cfg(feature = "flash-sector")]
     fn has_writer(&mut self) -> bool {
         Overlay::write().is_intact()
     }
 
-    #[cfg(feature = "flash-store")]
+    #[cfg(feature = "flash-sector")]
     fn write(&mut self, job: &mut Job<'_>) -> u32 {
         if !self.has_writer() {
             return Refusal::Routine as u32;
@@ -277,25 +277,25 @@ impl Hardware for Device {
         entry(job)
     }
 
-    #[cfg(feature = "flash-store")]
+    #[cfg(feature = "flash-sector")]
     fn remove_writer(&mut self) {
         Overlay::write().remove();
     }
 
-    #[cfg(not(feature = "flash-store"))]
+    #[cfg(not(feature = "flash-sector"))]
     fn load_writer(&mut self) {}
 
-    #[cfg(not(feature = "flash-store"))]
+    #[cfg(not(feature = "flash-sector"))]
     fn has_writer(&mut self) -> bool {
         false
     }
 
-    #[cfg(not(feature = "flash-store"))]
+    #[cfg(not(feature = "flash-sector"))]
     fn write(&mut self, _: &mut Job<'_>) -> u32 {
         Refusal::Routine as u32
     }
 
-    #[cfg(not(feature = "flash-store"))]
+    #[cfg(not(feature = "flash-sector"))]
     fn remove_writer(&mut self) {}
 
     fn application_header(&mut self) -> [u32; HEADER_WORDS] {

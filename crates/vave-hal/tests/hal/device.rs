@@ -328,8 +328,7 @@ impl Registers for SimulatedDevice {
                 assert!(!is_selected || self.control == 0, "the window is on");
                 let command = self.port.select(is_selected, self.time, &mut self.memory);
                 self.log.extend(command);
-                let has_begun =
-                    command.is_some_and(|command| command.has_effect && command.code != 0x01);
+                let has_begun = command.is_some_and(|command| command.has_effect);
                 if has_begun && self.stops_timer_in == command.map(|command| command.code) {
                     self.stopped_at = Some(self.time);
                 }

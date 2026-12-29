@@ -79,7 +79,6 @@ fn a_chip_that_stays_busy_is_reset_before_the_cores() {
 fn a_bus_that_fails_in_a_save_stops_the_driver_or_the_cores() {
     let mut resets = 0;
     let mut refusals = 0;
-    // The first bytes protect the boot area, and the others erase and program.
     for bytes in (0..60).chain((60..700).step_by(9)) {
         let mut unit = unit_with_project();
         unit.device().port.fail_after(Some(bytes));
@@ -106,6 +105,42 @@ fn a_bus_that_fails_in_a_save_stops_the_driver_or_the_cores() {
         unit.save(0, &project("New", 0)).unwrap();
     }
     assert!(resets > 70 && refusals > 3, "{resets} {refusals}");
+}
+
+/// A bus that always answers with the same byte would show a chip that is ready, or one that
+/// never is.
+#[test]
+fn a_chip_that_answers_wrongly_during_a_save_resets_the_cores() {
+    for answer in [0x00, 0x02, 0xff] {
+        for operation in 1..6 {
+            let mut unit = unit_with_project();
+            let begun = unit.device().port.operations();
+            unit.device().port.set_variant(Variant {
+                stuck_answer: Some((begun + operation, answer)),
+                ..VARIANT
+            });
+            assert!(unit.save(0, &project("New", 30)).is_err());
+            let port = &unit.device().port;
+            assert_eq!(port.operations(), begun + operation, "{answer:#x}");
+            check_after_reset(unit);
+        }
+    }
+}
+
+/// The store reads everything back, so a chip that changes nothing cannot lose a project.
+#[test]
+fn a_chip_that_changes_nothing_keeps_the_old_project() {
+    let mut unit = unit_with_project();
+    unit.device().port.set_variant(Variant {
+        is_worn: true,
+        ..VARIANT
+    });
+    assert!(unit.save(0, &project("New", 30)).is_err());
+    assert!(!unit.device().has_reset);
+    unit.device().port.set_variant(VARIANT);
+    unit.restart(|device| device.restart(Extent::Full));
+    assert_eq!(unit.load(0).as_deref(), Some("Old"));
+    assert!(unit.device().is_untouched_outside());
 }
 
 #[test]

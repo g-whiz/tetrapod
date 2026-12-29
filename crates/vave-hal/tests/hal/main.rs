@@ -7,8 +7,6 @@ mod faults;
 #[cfg(test)]
 mod operations;
 #[cfg(test)]
-mod protection;
-#[cfg(test)]
 mod refusals;
 #[cfg(test)]
 mod store_range;

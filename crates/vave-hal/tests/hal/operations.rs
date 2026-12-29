@@ -1,4 +1,4 @@
-use vave_hal::{simulated::Extent, store_range::STORE};
+use vave_hal::simulated::{Command, Extent, find_misuse};
 
 use crate::{
     device::{SimulatedDevice, USUAL_STATUS},
@@ -45,15 +45,29 @@ fn projects_are_saved_deleted_and_loaded() {
 }
 
 #[test]
-fn the_boot_area_is_protected_only_during_a_save() {
-    let mut unit = Unit::new();
-    assert_eq!(unit.device().port.status(), USUAL_STATUS);
-    unit.flash().open().unwrap();
-    let port = &unit.device().port;
-    assert_eq!(port.status(), [0x6c, 0x02]);
-    assert!(port.protects(0) && port.protects(0x3fff));
-    assert!(!port.protects(0x4000) && !STORE.step_by(0x100).any(|page| port.protects(page)));
-    unit.flash().close();
+fn a_command_that_writes_a_status_register_is_a_misuse() {
+    for code in [0x01, 0x11, 0x31, 0x50] {
+        let command = Command {
+            code,
+            bytes: 2,
+            address: None,
+            value: 0x6c,
+            has_effect: false,
+            status: USUAL_STATUS,
+        };
+        assert!(find_misuse(&[command], false).is_some(), "{code:#x}");
+        assert!(find_misuse(&[command], true).is_some(), "{code:#x}");
+    }
+}
+
+/// A reset can come between the permission to write and the write.
+#[test]
+fn a_permission_that_is_left_does_not_stop_the_store() {
+    let mut device = SimulatedDevice::new();
+    device.port.set_status([0x02, 0x02]);
+    let mut unit = Unit::start(device);
+    assert_eq!(unit.flash().fault(), None);
+    unit.save(0, &project("A", 0)).unwrap();
     assert_eq!(unit.device().port.status(), USUAL_STATUS);
 }
 

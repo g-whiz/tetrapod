@@ -7,7 +7,7 @@ use vave_project::{
 use crate::{
     Refusal,
     reports::Reports,
-    routine::{self, ALL_PROTECTED, BOOT_AREA_PROTECTED, DONE, Facts, Job, Look, Request},
+    routine::{self, DONE, Facts, Job, Look, MAY_WRITE, Request},
     store_range::STORE,
 };
 
@@ -75,8 +75,8 @@ enum State {
 ///
 /// Reading needs nothing else. Before the first step of a save or a deletion, the caller stops
 /// playback, holds the second processor, fills the audio buffer with zeros, checks the battery,
-/// and calls [`open`](Self::open). After the last step, it calls [`close`](Self::close). Between
-/// the two, the routine that writes lies in RAM, and the boot area is protected by the chip.
+/// and calls [`open`](Self::open). After the last step, it calls [`close`](Self::close). Only
+/// between the two, the routine that writes lies in RAM.
 ///
 /// Every error of the driver is a [`Refusal`] and thus a [`FlashError::Refused`]. After a
 /// fault in an operation that has begun, the driver resets the cores.
@@ -87,7 +87,7 @@ pub struct StoreFlash<H> {
     reports: &'static Reports,
     state: State,
     refusal: Option<Refusal>,
-    /// When the last operation ended.
+    /// When the last operation ended, or when the flash was opened.
     last_end: Option<u32>,
 }
 
@@ -152,19 +152,14 @@ impl<H: Hardware> StoreFlash<H> {
             self.hardware.load_writer();
             self.state = State::Open;
         }
-        self.run(Request::Protect, (0, 0), None)
+        let result = self.prepare();
+        // The first operation waits until every path has reported once more.
+        self.last_end = Some(self.hardware.ticks());
+        result.inspect_err(|refusal| self.refuse(*refusal))
     }
 
     /// Ends a save or a deletion. The function does nothing when the flash is closed.
     pub fn close(&mut self) {
-        if self.state == State::Open {
-            // After a refusal, the flash is closed as well.
-            let _is_released = self.run(Request::Release, (0, 0), None).is_ok();
-        }
-        self.shut();
-    }
-
-    fn shut(&mut self) {
         self.hardware.remove_writer();
         if self.state == State::Open {
             self.state = State::Closed;
@@ -198,19 +193,14 @@ impl<H: Hardware> StoreFlash<H> {
         }
         let [first, second] = look.status;
         let [usual, expected] = self.facts.status;
-        let is_left_over = first == BOOT_AREA_PROTECTED || first == ALL_PROTECTED;
-        if second != expected || first != usual && !is_left_over {
+        // A reset between the permission to write and the write leaves the permission behind.
+        if second != expected || first & !MAY_WRITE != usual {
             return Err(Refusal::Status);
         }
         for (place, page) in FlashPlace::all().zip(&look.pages) {
             if !self.hardware.window(place).starts_with(page) {
                 return Err(Refusal::Window);
             }
-        }
-        if first != usual {
-            self.hardware.load_writer();
-            self.call(Request::Release, (0, 0), None)?;
-            self.hardware.remove_writer();
         }
         Ok(())
     }
@@ -245,46 +235,36 @@ impl<H: Hardware> StoreFlash<H> {
             last_feed: &self.reports.watchdog,
             page: page.copied().unwrap_or([0xff; PAGE_BYTES]),
         };
-        if !self.hardware.has_writer() {
-            return Err(Refusal::Routine);
-        }
         let code = self.hardware.write(&mut job);
         self.last_end = Some(self.hardware.ticks());
         into_result(code)
     }
 
-    /// Makes the checks before an operation and calls the writing routine. After a refusal,
-    /// the flash is closed.
-    fn run(
-        &mut self,
-        request: Request,
-        numbers: (u8, u8),
-        page: Option<&[u8; PAGE_BYTES]>,
-    ) -> Result<(), Refusal> {
-        let result = match self.state {
+    /// Makes the checks before an operation.
+    fn prepare(&mut self) -> Result<(), Refusal> {
+        match self.state {
             State::Off(refusal) => Err(refusal),
             State::Closed => Err(Refusal::Closed),
-            State::Open => self.await_reports().and_then(|()| {
+            State::Open => {
+                self.await_reports()?;
                 let last_feed = &self.reports.watchdog;
                 self.hardware.check_before_write(&self.facts, last_feed)?;
-                self.call(request, numbers, page)
-            }),
-        };
-        let Err(refusal) = result else {
-            return Ok(());
-        };
+                if self.hardware.has_writer() {
+                    Ok(())
+                } else {
+                    Err(Refusal::Routine)
+                }
+            }
+        }
+    }
+
+    /// Notes a refusal and closes the flash.
+    fn refuse(&mut self, refusal: Refusal) {
         self.refusal = Some(refusal);
-        let mut last = Err(refusal);
-        if self.state == State::Open && refusal != Refusal::Bus && request != Request::Release {
-            // The protection ends too if the reason of the refusal lets it. Otherwise it stays
-            // until the next save, the next start, or a loss of power.
-            last = self.call(Request::Release, (0, 0), None);
+        if refusal == Refusal::Bus {
+            self.state = State::Off(refusal);
         }
-        if last == Err(Refusal::Bus) {
-            self.state = State::Off(Refusal::Bus);
-        }
-        self.shut();
-        Err(refusal)
+        self.close();
     }
 
     fn change(
@@ -293,8 +273,13 @@ impl<H: Hardware> StoreFlash<H> {
         numbers: (u8, u8),
         page: Option<&[u8; PAGE_BYTES]>,
     ) -> Result<(), FlashError> {
-        let result = self.run(request, numbers, page);
-        result.map_err(|_refusal| FlashError::Refused)
+        let result = self
+            .prepare()
+            .and_then(|()| self.call(request, numbers, page));
+        result.map_err(|refusal| {
+            self.refuse(refusal);
+            FlashError::Refused
+        })
     }
 }
 

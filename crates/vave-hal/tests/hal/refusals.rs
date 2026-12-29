@@ -128,6 +128,8 @@ fn check_save((refusal, change): Case) {
     assert_eq!(unit.load(0).as_deref(), Some("Old"));
 
     unit.device().settings = settings;
+    unit.device().port.set_status(USUAL_STATUS);
+    unit.device().port.set_variant(VARIANT);
     unit.save(0, &project("New", 30)).unwrap();
     assert_eq!(unit.device().port.status(), USUAL_STATUS);
     assert!(
@@ -138,7 +140,7 @@ fn check_save((refusal, change): Case) {
 
 #[test]
 fn a_refused_save_leaves_the_place_in_use() {
-    let cases: [Case; 14] = [
+    let cases: [Case; 16] = [
         (Refusal::SecondProcessor, |device| {
             device.settings.cpu1_control = 0;
         }),
@@ -164,9 +166,23 @@ fn a_refused_save_leaves_the_place_in_use() {
         }),
         (Refusal::Busy, |device| device.settings.cache = 0),
         (Refusal::Processor, |device| device.settings.processor = 1),
-        (Refusal::Pins, |device| device.settings.port_d = (0b1001, 0)),
-        (Refusal::Pins, |device| {
-            device.settings.port_d = (0b1101, 0b1000);
+        (Refusal::Status, |device| {
+            device.port.set_status([0x04, 0x02]);
+        }),
+        (Refusal::Status, |device| {
+            device.port.set_status([0x00, 0x00]);
+        }),
+        (Refusal::Chip, |device| {
+            device.port.set_variant(simulated::Variant {
+                stuck_answer: Some((0, 0x00)),
+                ..VARIANT
+            });
+        }),
+        (Refusal::Chip, |device| {
+            device.port.set_variant(simulated::Variant {
+                stuck_answer: Some((0, 0xff)),
+                ..VARIANT
+            });
         }),
         (Refusal::Reports, |device| device.settings.reporters.clear()),
     ];

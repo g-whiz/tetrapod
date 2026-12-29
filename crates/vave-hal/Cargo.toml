@@ -11,7 +11,8 @@ repository.workspace = true
 
 [features]
 flash-read = []
-flash-store = ["flash-read"]
+flash-sector = ["flash-read"]
+flash-store = ["flash-sector"]
 simulated-chip = []
 
 [dependencies]

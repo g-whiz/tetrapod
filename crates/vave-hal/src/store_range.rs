@@ -7,6 +7,11 @@ use vave_project::{
 /// The addresses of the store in flash, from the first byte to the one after the last.
 pub const STORE: core::ops::Range<u32> = START..END;
 
+/// The only sector that an image with the feature `flash-sector` and without `flash-store` may
+/// write. The three bytes of its address differ, so an address whose bytes are in another
+/// order leads elsewhere.
+pub const TEST_SECTOR: core::ops::Range<u32> = 0xd_5000..0xd_6000;
+
 const START: u32 = 0xc_8000;
 const END: u32 = 0xd_c000;
 /// What a flash write to the application may cover.
@@ -38,6 +43,8 @@ const _: () = {
         assert!(end <= START || END <= start);
         index += 1;
     }
+    assert!(START <= TEST_SECTOR.start && TEST_SECTOR.end <= END);
+    assert!(TEST_SECTOR.end - TEST_SECTOR.start == SECTOR);
     assert!(PLACES == 5 && PLACE_BYTES == 0x4000 && SECTOR_BYTES == 0x1000 && PAGE_BYTES == 0x100);
 };
 
@@ -84,6 +91,23 @@ pub const fn address(place: u32, unit: Unit, number: u32) -> Option<u32> {
         return None;
     }
     Some(address)
+}
+
+/// Returns the address like [`address`], and `None` for a unit that `limit` does not hold.
+#[inline(always)]
+#[must_use]
+pub(crate) const fn address_within(
+    limit: &core::ops::Range<u32>,
+    place: u32,
+    unit: Unit,
+    number: u32,
+) -> Option<u32> {
+    match address(place, unit, number) {
+        Some(address) if limit.start <= address && address <= limit.end - unit.bytes() => {
+            Some(address)
+        }
+        _ => None,
+    }
 }
 
 /// Returns the flash address of a sector.

@@ -56,20 +56,16 @@ refusals! {
     Address = 12, "address outside the store";
     /// The status registers of the chip hold other values than expected.
     Status = 13, "unexpected status of the flash chip";
-    /// The write-protect pin or the hold pin of the chip is not driven high.
-    Pins = 14, "flash pins not driven";
-    /// The chip did not take over the protection of the boot area.
-    Protection = 15, "boot area not protected";
     /// The chip has another identifier than expected.
-    Chip = 16, "unknown flash chip";
+    Chip = 14, "unknown flash chip";
     /// The installed application reaches into the store, or has no valid header.
-    Application = 17, "application in the way";
+    Application = 15, "application in the way";
     /// The counter that every time limit depends on stands still.
-    Timer = 18, "timer stopped";
+    Timer = 16, "timer stopped";
     /// The window shows other bytes than the chip holds.
-    Window = 19, "window shows other bytes";
+    Window = 17, "window shows other bytes";
     /// The routine in RAM differs from its original, or the image holds none.
-    Routine = 20, "no intact routine in ram";
+    Routine = 18, "no intact routine in ram";
 }
 
 impl core::error::Error for Refusal {}

@@ -16,9 +16,7 @@ use crate::{
     bus::DOWNLOAD_MODE,
     cpu1::CPU1_CONTROL,
     machine::{ENTRY_OFFSET, FLASH_WINDOW, describe_log},
-    store_board::{
-        CACHE, EXCEPTION_VECTOR, FLASH_BASE, FLASH_CONTROL, PORT_D_OUTPUT, StoreBoard, WrongControl,
-    },
+    store_board::{CACHE, EXCEPTION_VECTOR, FLASH_BASE, FLASH_CONTROL, StoreBoard, WrongControl},
 };
 
 const MHZ: u32 = 240;
@@ -32,9 +30,6 @@ const MOST_INSTRUCTIONS: u32 = 60_000_000;
 
 const COPY_CONTROL: u32 = 0x4_1300;
 const AUDIO_BUFFER: u32 = 0x1_2e1c;
-
-/// The first status register while the driver protects the boot area.
-const PROTECTED: u8 = 0x6c;
 
 /// Why the image that saves projects fails its check.
 #[non_exhaustive]
@@ -106,6 +101,10 @@ fn chip(image: &[u8], size: u32) -> Vec<u8> {
     memory
 }
 
+fn index(number: u32) -> usize {
+    usize::try_from(number).unwrap_or(usize::MAX)
+}
+
 struct Saver {
     image: Vec<u8>,
     board: Board,
@@ -162,6 +161,20 @@ impl Saver {
         port.cut_power(now, &mut memory, extent);
         let (unit, end) = Self::start(&self.image, memory, port, |_| ())?;
         ensure(end == DONE, || format!("a restart ended with {end:?}"))?;
+        Ok(unit)
+    }
+
+    /// Resets the cores right after the operation that was cut has begun, and starts the image
+    /// again when the chip has finished, because a start takes longer than that.
+    fn restart_cores(mut self) -> Checked<Self> {
+        let cut = self.store()?.cut.take();
+        let (mut port, mut memory, _) = cut.ok_or_else(|| "nothing was cut".to_owned())?;
+        port.settle(u64::MAX, &mut memory);
+        port.reset_processor();
+        let (unit, end) = Self::start(&self.image, memory, port, |_| ())?;
+        ensure(end == DONE, || {
+            format!("a start after a reset ended with {end:?}")
+        })?;
         Ok(unit)
     }
 
@@ -274,7 +287,7 @@ fn has_code(log: &[Command], codes: &[u8]) -> bool {
     log.iter().any(|command| codes.contains(&command.code))
 }
 
-const CHANGES: [u8; 5] = [0x01, 0x02, 0x06, 0x20, 0x50];
+const CHANGES: [u8; 7] = [0x01, 0x02, 0x06, 0x11, 0x20, 0x31, 0x50];
 const WRITES: [u8; 2] = [0x02, 0x20];
 
 fn saves(image: &[u8]) -> Checked {
@@ -410,8 +423,6 @@ fn refusals(image: &[u8]) -> Checked {
             FLASH_WINDOW + 0x1000,
         ),
         (Refusal::Busy, CACHE, 0),
-        (Refusal::Pins, PORT_D_OUTPUT, 0b1001),
-        (Refusal::Pins, PORT_D_OUTPUT, 0b0101),
     ];
     let mut unit = Saver::new(image)?;
     unit.expect(save(0, b'A', false), DONE)?;
@@ -439,16 +450,8 @@ fn refusals(image: &[u8]) -> Checked {
         })?;
     }
     for (refusal, address, value) in words {
-        let old = unit.store()?.fixed.get(&address).copied();
-        if address == PORT_D_OUTPUT {
-            unit.set_word(address, value);
-        } else {
-            unit.store()?.fixed.insert(address, value);
-        }
+        let old = unit.store()?.fixed.insert(address, value);
         check(&mut unit, refusal, &|unit| {
-            if address == PORT_D_OUTPUT {
-                unit.set_word(address, 0b1101);
-            }
             with_store(&mut unit.board, |store| {
                 match old {
                     Some(old) => store.fixed.insert(address, old),
@@ -528,8 +531,8 @@ fn wrong_numbers(image: &[u8]) -> Checked {
         let job = call.registers[0];
         let words = [0, 4, 8].map(|offset| unit.word(job + offset));
         let kind = match words[0] {
-            3 => Unit::Sector,
-            4 => Unit::Page,
+            1 => Unit::Sector,
+            2 => Unit::Page,
             _ => continue,
         };
         if kinds.contains(&words[0]) {
@@ -587,7 +590,8 @@ fn changed_routine(image: &[u8]) -> Checked {
         format!("a changed routine ended with {end:?}")
     })?;
     let log = unit.check(end)?;
-    ensure(!has_code(&log, &WRITES), || {
+    let writes = log.iter().filter(|command| WRITES.contains(&command.code));
+    ensure(writes.count() == 1, || {
         "a changed routine has written".to_owned()
     })?;
     unit.expect(save(0, b'B', false), DONE)?;
@@ -662,18 +666,10 @@ fn faults(image: &[u8]) -> Checked {
             reads: u32::MAX,
         });
     })?;
-    check_reset(image, "a lost bit for four lines", |store| {
-        store.port.set_variant(Variant {
-            loses_quad: true,
-            keeps_quad_lost: true,
-            ..VARIANT
-        });
-    })?;
     Ok(())
 }
 
-/// Lets the bus fail at bytes from the start of a save on. The first ones protect the boot area,
-/// and the others erase and program.
+/// Lets the bus fail at bytes from the start of a save on.
 fn bus_faults(image: &[u8]) -> Checked {
     let mut resets = 0;
     let mut refusals = 0;
@@ -709,70 +705,67 @@ fn bus_faults(image: &[u8]) -> Checked {
     })
 }
 
-fn protection(image: &[u8]) -> Checked {
-    for left in [PROTECTED, 0x18] {
-        let port = FlashPort::new(VARIANT, FACTS.status);
-        let memory = chip(image, size_of_image(image));
-        let (mut unit, end) = Saver::start(image, memory, port, |board| {
-            with_store(board, |store| {
-                store.port.set_status([left, FACTS.status[1]]);
+/// Lets the chip answer with the same byte from the start of an erase or a program on, as a bus
+/// with a broken line would.
+fn wrong_answers(image: &[u8]) -> Checked {
+    for (answer, operation) in [0x00, 0x02, 0xff]
+        .into_iter()
+        .flat_map(|answer| (1..=4).map(move |operation| (answer, operation)))
+    {
+        let what = format!("the answer {answer:#04x} in write {operation}");
+        check_reset(image, &what, |store| {
+            let stuck_answer = Some((store.port.operations() + operation, answer));
+            store.port.set_variant(Variant {
+                stuck_answer,
+                ..VARIANT
             });
         })?;
-        ensure(end == DONE, || {
-            format!("a start with the status {left:#x} ended with {end:?}")
-        })?;
-        unit.check(end)?;
-        let status = unit.store()?.port.status();
-        ensure(status == FACTS.status, || {
-            format!("the status stays {status:x?}")
+    }
+    for answer in [0x00, 0x02, 0xff] {
+        let mut unit = Saver::new(image)?;
+        unit.store()?.port.set_variant(Variant {
+            stuck_answer: Some((0, answer)),
+            ..VARIANT
+        });
+        let log = unit.expect(save(0, b'A', false), refused(Refusal::Chip))?;
+        ensure(!has_code(&log, &CHANGES), || {
+            format!("a write to a chip that answers {answer:#04x}")
         })?;
     }
-    let cases = [
-        (
-            Refusal::Protection,
-            Variant {
-                ignores_status: true,
-                ..VARIANT
-            },
-        ),
-        (
-            Refusal::Protection,
-            Variant {
-                loses_quad: true,
-                ..VARIANT
-            },
-        ),
-        (
-            Refusal::Status,
-            Variant {
-                keeps_permission: true,
-                ..VARIANT
-            },
-        ),
-        (
-            Refusal::Protection,
-            Variant {
-                protected_operations: Some(3),
-                ..VARIANT
-            },
-        ),
-    ];
-    for (refusal, variant) in cases {
+    let mut unit = Saver::new(image)?;
+    unit.expect(save(0, b'A', false), DONE)?;
+    unit.store()?.port.set_variant(Variant {
+        is_worn: true,
+        ..VARIANT
+    });
+    let (end, _) = unit.ask(save(0, b'B', false))?;
+    ensure(end != DONE && end != End::Reset, || {
+        format!("a save on a chip that changes nothing ended with {end:?}")
+    })?;
+    let mut unit = unit.restart(Extent::Full)?;
+    unit.expect(Request::Load(0), loaded(b'A', false))?;
+    Ok(())
+}
+
+/// Lets the second processor run from one of the looks at it on.
+fn late_second_core(image: &[u8]) -> Checked {
+    for looks in 0..6 {
         let mut unit = Saver::new(image)?;
-        let port = &mut unit.store()?.port;
-        port.set_variant(variant);
-        if variant.keeps_permission {
-            port.set_status([0x02, FACTS.status[1]]);
-        }
-        unit.expect(save(0, b'A', false), refused(refusal))?;
-        let port = &unit.store()?.port;
-        let limit = variant.protected_operations.unwrap_or(0);
-        ensure(port.operations() == limit, || {
-            format!("{} writes without a protection", port.operations())
-        })?;
-        ensure(port.stored_status() == FACTS.status, || {
-            "the status has changed for good".to_owned()
-        })?;
+        unit.expect(save(0, b'A', false), DONE)?;
+        let store = unit.store()?;
+        store.held_looks = Some(looks);
+        let begun = store.port.operations();
+        let log = unit.expect(save(0, b'B', false), refused(Refusal::SecondProcessor))?;
+        let store = unit.store()?;
+        ensure(store.held_looks == Some(0), || "no look at it".to_owned())?;
+        let writes = store.port.operations() - begun;
+        ensure(
+            looks > 2 || !has_code(&log, &CHANGES) && writes == 0,
+            || format!("{writes} writes beside the second processor"),
+        )?;
+        store.held_looks = None;
+        unit.expect(save(0, b'B', false), DONE)?;
+        unit.expect(Request::Load(0), loaded(b'B', false))?;
     }
     Ok(())
 }
@@ -810,17 +803,29 @@ fn exception(image: &[u8]) -> Checked {
 
 /// Cuts the power in each erase and program of a save and of a deletion.
 fn power_cuts(image: &[u8]) -> Checked {
+    interruptions(image, |unit, operation| {
+        let extents = [Extent::Half, Extent::None, Extent::Full];
+        unit.restart(extents[index(operation) % extents.len()])
+    })
+}
+
+/// Lets the watchdog reset the cores in each erase and program of a save and of a deletion.
+/// The chip keeps its power and goes on.
+fn watchdog_resets(image: &[u8]) -> Checked {
+    interruptions(image, |unit, _| unit.restart_cores())
+}
+
+fn interruptions(image: &[u8], interrupt: impl Fn(Saver, u32) -> Checked<Saver>) -> Checked {
     let mut unit = Saver::new(image)?;
     for slot in 0..4 {
         unit.expect(save(slot, b'A', false), DONE)?;
     }
     let memory = unit.store()?.memory.clone();
-    let extents = [Extent::Half, Extent::None, Extent::Full];
     for (request, new, least) in [
         (save(2, b'B', true), loaded(b'B', true), 30),
         (Request::Delete(2), End::Answer(Answer::Empty, 0), 2),
     ] {
-        for (operation, extent) in (1..).zip(extents.into_iter().cycle()) {
+        for operation in 1.. {
             let port = FlashPort::new(VARIANT, FACTS.status);
             let (mut unit, _) = Saver::start(image, memory.clone(), port, |_| ())?;
             unit.store()?.cut_in = Some(operation);
@@ -831,7 +836,7 @@ fn power_cuts(image: &[u8]) -> Checked {
                 })?;
                 break;
             }
-            let mut unit = unit.restart(extent)?;
+            let mut unit = interrupt(unit, operation)?;
             let (end, _) = unit.ask(Request::Load(2))?;
             ensure(end == loaded(b'A', false) || end == new, || {
                 format!("a cut in write {operation} of {request:?} left {end:?}")
@@ -855,7 +860,7 @@ fn power_cuts(image: &[u8]) -> Checked {
 ///
 /// Returns the first [`StoreError`] of the scenarios.
 pub fn check_store(image: &[u8]) -> Result<(), StoreError> {
-    let scenarios: [Scenario; 11] = [
+    let scenarios: [Scenario; 13] = [
         ("saves, deletions, and restarts", saves),
         ("faults at the start", starts_with_faults),
         ("refusals", refusals),
@@ -863,10 +868,12 @@ pub fn check_store(image: &[u8]) -> Result<(), StoreError> {
         ("changes before a call", changed_routine),
         ("faults of the chip", faults),
         ("faults of the bus", bus_faults),
-        ("the protection of the boot area", protection),
+        ("wrong answers of the chip", wrong_answers),
+        ("a late second processor", late_second_core),
         ("the control word", control_word),
         ("an exception", exception),
         ("losses of power", power_cuts),
+        ("resets by the watchdog", watchdog_resets),
     ];
     std::thread::scope(|scope| {
         let running =

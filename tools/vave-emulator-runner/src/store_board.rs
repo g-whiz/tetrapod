@@ -76,6 +76,8 @@ pub(crate) struct StoreBoard {
     /// The addresses in RAM from which code of the image has run.
     pub(crate) ram_code: Range<u32>,
     pub(crate) has_bus_fault: bool,
+    /// How many looks at the second processor find it held, before one finds it running.
+    pub(crate) held_looks: Option<u32>,
     shown: Vec<u8>,
     control: u32,
     wrong_reads: u32,
@@ -114,6 +116,7 @@ impl StoreBoard {
             cut: None,
             ram_code: 0..0,
             has_bus_fault: false,
+            held_looks: None,
             shown: vec![0; index(STORE.end - STORE.start)],
             control: FACTS.control,
             wrong_reads: 0,
@@ -142,7 +145,12 @@ impl StoreBoard {
     /// Lets the time pass faster at a read of the timer when the image can only wait for the end
     /// of its limit.
     pub(crate) fn pass_time(&self, soc: &mut Soc, address: u32) {
-        let is_hopeless = self.port.has_failed() || self.port.is_busy(u64::MAX);
+        let is_hopeless = self.port.has_failed()
+            || self.port.is_busy(u64::MAX)
+            || self
+                .port
+                .stuck_answer()
+                .is_some_and(|answer| answer & 1 != 0);
         if address == TIMER4_COUNT && self.control == 0 && is_hopeless {
             soc.add_ticks(HOPELESS_CYCLES);
         }
@@ -224,6 +232,14 @@ impl StoreBoard {
             let word = shown.iter().rev();
             return Some(word.fold(0, |word, byte| word << 8 | u32::from(*byte)));
         }
+        if address == CPU1_CONTROL
+            && let Some(looks) = &mut self.held_looks
+        {
+            if *looks == 0 {
+                return Some(0);
+            }
+            *looks -= 1;
+        }
         if let Some(value) = self.fixed.get(&address) {
             return Some(*value);
         }
@@ -281,7 +297,7 @@ impl StoreBoard {
                 let command = self.port.select(is_selected, now, &mut self.memory);
                 if let Some(command) = command {
                     self.log.push(command);
-                    if command.has_effect && command.code != 0x01 {
+                    if command.has_effect {
                         self.begun += 1;
                         if self.cut_in == Some(self.begun) {
                             self.cut = Some((self.port.clone(), self.memory.clone(), now));

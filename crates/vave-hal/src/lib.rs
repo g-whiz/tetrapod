@@ -18,8 +18,10 @@
 //! - `flash-read`: Adds `Device`, which links the routine that reads the flash chip into an image
 //!   for the device and has no values on the host. The driver then checks the device and loads
 //!   projects, and it refuses every write. Off by default.
-//! - `flash-store`: Turns on `flash-read`, and links the routine that erases and programs flash.
-//!   Off by default. Only an image for the emulator turns it on.
+//! - `flash-sector`: Turns on `flash-read`, and links the routine that erases and programs
+//!   flash, which then refuses every address outside one sector of the store. Off by default.
+//! - `flash-store`: Turns on `flash-sector`, and lets the routine write the whole store. Off by
+//!   default. Only an image for the emulator turns it on.
 //! - `simulated-chip`: Adds a model of the flash chip and of the bus to
 //!   it, for tests on the host and for the emulator. Off by default.
 
@@ -41,7 +43,7 @@ mod reports;
 #[cfg_attr(
     not(any(
         feature = "simulated-chip",
-        all(target_os = "none", feature = "flash-store")
+        all(target_os = "none", feature = "flash-sector")
     )),
     expect(dead_code, reason = "only a chip to write to uses all of the routines")
 )]

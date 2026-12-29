@@ -4,14 +4,17 @@
 //! in the window would run whatever the bus returns. The tests run the same code with
 //! simulated registers.
 
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::{
+    ops::Range,
+    sync::atomic::{AtomicU32, Ordering},
+};
 
 use vave_project::PAGE_BYTES;
 
 use crate::{
     Refusal,
     registers::{RamWord, Register, Registers, is_in_ram},
-    store_range::{self, STORE, Unit, window_address},
+    store_range::{self, STORE, TEST_SECTOR, Unit, window_address},
 };
 
 /// The routine has done its work.
@@ -50,8 +53,6 @@ const CACHE_IDLE: u32 = 1 << 14;
 const WINDOW_BASE: u32 = 0x4000;
 const PINS_OF_CONTROLLER: u32 = 1 << 5;
 const CHIP_SELECT: u32 = 1;
-/// The pins that the chip takes as its write protection and its hold.
-const HIGH_PINS: u32 = 0b1100;
 const HOLDS_CPU1: u32 = 1 << 1;
 const COPY_RUNS: u32 = 1 << 1;
 const COPY_DONE: u32 = 1 << 7;
@@ -72,13 +73,7 @@ const LINE: u32 = 32;
 
 /// The bits of the first status register.
 const CHIP_BUSY: u8 = 1;
-const MAY_WRITE: u8 = 1 << 1;
-/// The bit of the second status register without which the window cannot work.
-const QUAD: u8 = 1 << 1;
-/// The first status register while exactly the boot area is protected.
-pub(crate) const BOOT_AREA_PROTECTED: u8 = 0x6c;
-/// The first status register while the whole chip is protected.
-pub(crate) const ALL_PROTECTED: u8 = 0x18;
+pub(crate) const MAY_WRITE: u8 = 1 << 1;
 
 const READ_IDENTIFIER: u8 = 0x9f;
 const READ_FIRST_STATUS: u8 = 0x05;
@@ -88,10 +83,15 @@ const PERMIT_WRITE: u8 = 0x06;
 const FORBID_WRITE: u8 = 0x04;
 const ERASE_SECTOR: u8 = 0x20;
 const PROGRAM_PAGE: u8 = 0x02;
-const PERMIT_VOLATILE_STATUS: u8 = 0x50;
-const WRITE_STATUS: u8 = 0x01;
 const ENABLE_RESET: u8 = 0x66;
 const RESET_CHIP: u8 = 0x99;
+
+/// What the writing routine may change.
+const WRITABLE: Range<u32> = if cfg!(all(feature = "flash-sector", not(feature = "flash-store"))) {
+    TEST_SECTOR
+} else {
+    STORE
+};
 
 /// What is known about the flash of one device.
 #[expect(
@@ -102,7 +102,7 @@ const RESET_CHIP: u8 = 0x99;
 pub struct Facts {
     /// The identifier of the flash chip.
     pub identifier: [u8; 3],
-    /// The status registers of the chip outside a save.
+    /// The status registers of the chip. Nothing writes them.
     pub status: [u8; 2],
     /// The control word of the controller of the window.
     pub control: u32,
@@ -116,12 +116,8 @@ pub struct Facts {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub(crate) enum Request {
-    /// Protects the boot area until [`Release`](Self::Release) or a loss of power.
-    Protect = 1,
-    /// Gives the first status register its usual value.
-    Release = 2,
-    Erase = 3,
-    Program = 4,
+    Erase = 1,
+    Program = 2,
 }
 
 /// The work of one call of the writing routine.
@@ -156,9 +152,9 @@ enum Trouble {
     Refused(Refusal),
     /// SPI0 does not finish a byte.
     Bus,
-    /// The chip stays busy.
+    /// The chip stays busy, or no longer gives its identifier.
     Stuck,
-    /// The chip cannot serve the window any more.
+    /// The controller does not take its setting back.
     Unusable,
 }
 
@@ -259,8 +255,8 @@ pub(crate) fn check_before_write(
     Ok(())
 }
 
-/// Protects the boot area, brings the usual protection back, erases a sector, or programs a
-/// page, and returns [`DONE`], the code of a [`Refusal`], or [`RESET`].
+/// Erases a sector or programs a page, and returns [`DONE`], the code of a [`Refusal`], or
+/// [`RESET`].
 #[inline(always)]
 pub(crate) fn write(registers: &mut impl Registers, job: &Job<'_>) -> u32 {
     let gates = registers.close_gates();
@@ -526,6 +522,18 @@ impl<R: Registers> Chip<'_, R> {
     }
 
     #[inline(always)]
+    fn read_identifier(&mut self) -> Result<[u8; 3], Trouble> {
+        let mut identifier = [0; 3];
+        self.select(true);
+        self.send(READ_IDENTIFIER)?;
+        for byte in &mut identifier {
+            *byte = self.receive()?;
+        }
+        self.select(false);
+        Ok(identifier)
+    }
+
+    #[inline(always)]
     fn read_both(&mut self) -> Result<[u8; 2], Trouble> {
         Ok([
             self.read_status(READ_FIRST_STATUS)?,
@@ -550,8 +558,7 @@ impl<R: Registers> Chip<'_, R> {
         while !wait.is_over(self.registers) {}
     }
 
-    /// Ends whatever the chip does, and gives it time to recover. The chip then has its stored
-    /// settings again.
+    /// Ends whatever the chip does, and gives it time to recover.
     #[inline(always)]
     fn reset_chip(&mut self) -> Result<(), Trouble> {
         self.command(ENABLE_RESET)?;
@@ -574,12 +581,7 @@ impl<R: Registers> Chip<'_, R> {
 
     #[inline(always)]
     fn look(&mut self, look: &mut Look) -> Result<(), Trouble> {
-        self.select(true);
-        self.send(READ_IDENTIFIER)?;
-        for byte in &mut look.identifier {
-            *byte = self.receive()?;
-        }
-        self.select(false);
+        look.identifier = self.read_identifier()?;
         look.status = self.read_both()?;
         for (place, page) in (0..).zip(&mut look.pages) {
             let address = store_range::address(place, Unit::Page, 0);
@@ -616,30 +618,37 @@ impl<R: Registers> Chip<'_, R> {
 
     #[inline(always)]
     fn carry_out(&mut self, job: &Job<'_>) -> Result<(), Trouble> {
-        let [usual, _] = job.facts.status;
         if job.request == Request::Erase as u32 {
             self.change(job, Unit::Sector)
         } else if job.request == Request::Program as u32 {
             self.change(job, Unit::Page)
-        } else if job.request == Request::Protect as u32 {
-            self.set_status(job, BOOT_AREA_PROTECTED)
-        } else if job.request == Request::Release as u32 {
-            self.set_status(job, usual)
         } else {
             Err(Trouble::Refused(Refusal::Address))
         }
     }
 
     /// Erases a sector or programs a page.
+    ///
+    /// The chip ignores the command for its identifier while it works. A bus that always
+    /// answers 0 thus cannot pass for a chip that is ready.
     #[inline(always)]
     fn change(&mut self, job: &Job<'_>, unit: Unit) -> Result<(), Trouble> {
-        let Some(address) = store_range::address(job.place, unit, job.number) else {
+        let Some(address) = store_range::address_within(&WRITABLE, job.place, unit, job.number)
+        else {
             return Err(Trouble::Refused(Refusal::Address));
         };
+        if self.read_identifier()? != job.facts.identifier {
+            return Err(Trouble::Refused(Refusal::Chip));
+        }
+        let [first, second] = self.read_both()?;
+        let [usual, expected] = job.facts.status;
+        if first & !MAY_WRITE != usual || second != expected {
+            return Err(Trouble::Refused(Refusal::Status));
+        }
         self.command(PERMIT_WRITE)?;
-        if self.read_status(READ_FIRST_STATUS)? != BOOT_AREA_PROTECTED | MAY_WRITE {
+        if self.read_status(READ_FIRST_STATUS)? != usual | MAY_WRITE {
             self.command(FORBID_WRITE)?;
-            return Err(Trouble::Refused(Refusal::Protection));
+            return Err(Trouble::Refused(Refusal::Status));
         }
         self.has_begun = true;
         self.select(true);
@@ -661,49 +670,10 @@ impl<R: Registers> Chip<'_, R> {
             }
         }
         self.command(FORBID_WRITE)?;
+        if self.read_identifier()? != job.facts.identifier {
+            return Err(Trouble::Stuck);
+        }
         self.discard(address, unit.bytes());
         Ok(())
-    }
-
-    /// Writes the first status register until the next loss of power.
-    ///
-    /// The write is permanent if the chip still permits writes from an earlier command, so
-    /// nothing is written until the chip has shown that it does not.
-    #[inline(always)]
-    fn set_status(&mut self, job: &Job<'_>, value: u8) -> Result<(), Trouble> {
-        let [usual, second] = job.facts.status;
-        let mut found = self.read_both()?;
-        if found[0] & MAY_WRITE != 0 {
-            self.command(FORBID_WRITE)?;
-            found = self.read_both()?;
-        }
-        let is_known =
-            found[0] == usual || found[0] == BOOT_AREA_PROTECTED || found[0] == ALL_PROTECTED;
-        if !is_known || found[1] != second {
-            return Err(Trouble::Refused(Refusal::Status));
-        }
-        if found[0] == value {
-            return Ok(());
-        }
-        let output = self.registers.read(Register::PORT_D_OUTPUT);
-        let direction = self.registers.read(Register::PORT_D_DIRECTION);
-        if output & HIGH_PINS != HIGH_PINS || direction & HIGH_PINS != 0 {
-            return Err(Trouble::Refused(Refusal::Pins));
-        }
-        self.command(PERMIT_VOLATILE_STATUS)?;
-        self.has_begun = true;
-        self.select(true);
-        self.send(WRITE_STATUS)?;
-        self.send(value)?;
-        self.select(false);
-        self.await_ready(PROGRAM_WAIT, PROGRAM_LOOKS)?;
-        if self.read_both()? == [value, second] {
-            return Ok(());
-        }
-        self.reset_chip()?;
-        if self.read_status(READ_SECOND_STATUS)? & QUAD == 0 {
-            return Err(Trouble::Unusable);
-        }
-        Err(Trouble::Refused(Refusal::Protection))
     }
 }

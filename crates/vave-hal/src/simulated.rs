@@ -22,7 +22,6 @@ const SECTOR: usize = 4096;
 
 const BUSY: u8 = 1;
 const MAY_WRITE: u8 = 1 << 1;
-const QUAD: u8 = 1 << 1;
 const COMPLEMENT: u8 = 1 << 6;
 
 const ENABLE: u32 = 1 << 3;
@@ -62,8 +61,7 @@ pub const fn set_numbers(job: &mut Job<'_>, place: u32, number: u32) {
 /// How a chip differs from the usual one.
 #[expect(
     clippy::exhaustive_structs,
-    clippy::struct_excessive_bools,
-    reason = "a test names the faults that it wants, and they are independent"
+    reason = "a test names the faults that it wants"
 )]
 #[derive(Clone, Copy, Debug)]
 pub struct Variant {
@@ -71,18 +69,12 @@ pub struct Variant {
     pub identifier: [u8; 3],
     /// How long an erase takes, or `None` if it never ends.
     pub erase_time: Option<u64>,
-    /// How long a program or a write of the status takes, or `None` if it never ends.
+    /// How long a program takes, or `None` if it never ends.
     pub program_time: Option<u64>,
-    /// A write of the first status register with one byte clears the bit for four lines.
-    pub loses_quad: bool,
-    /// The bit for four lines does not come back with a reset of the chip.
-    pub keeps_quad_lost: bool,
-    /// The permission to write stays after the command that ends it.
-    pub keeps_permission: bool,
-    /// A write of the status has no effect.
-    pub ignores_status: bool,
-    /// The protection is lost after this many erases and programs.
-    pub protected_operations: Option<u32>,
+    /// Erases and programs take their time and change nothing.
+    pub is_worn: bool,
+    /// From this erase or program on, counted from 1, every byte that is read is this one.
+    pub stuck_answer: Option<(u32, u8)>,
 }
 
 impl Variant {
@@ -93,11 +85,8 @@ impl Variant {
             identifier: [0xb3, 0x60, 0x14],
             erase_time: Some(erase_time),
             program_time: Some(program_time),
-            loses_quad: false,
-            keeps_quad_lost: false,
-            keeps_permission: false,
-            ignores_status: false,
-            protected_operations: None,
+            is_worn: false,
+            stuck_answer: None,
         }
     }
 }
@@ -132,7 +121,7 @@ pub struct Command {
     pub address: Option<u32>,
     /// The first byte after the code.
     pub value: u8,
-    /// Whether the chip has begun an erase, a program, or a write of the status.
+    /// Whether the chip has begun an erase or a program.
     pub has_effect: bool,
     /// The status registers before the command.
     pub status: [u8; 2],
@@ -141,7 +130,8 @@ pub struct Command {
 /// Returns the first command of a log that the driver must not send, with the reason.
 ///
 /// The driver sends only commands that it needs. Each erase and program lies in the store, begins
-/// at a sector or a page, and follows a permission and a look at the protection of the boot area.
+/// at a sector or a page, and follows a permission and a look at the status. No command may
+/// write a status register.
 /// With a failing bus, a command may end too early.
 #[must_use]
 pub fn find_misuse(log: &[Command], has_bus_fault: bool) -> Option<(usize, &'static str)> {
@@ -153,11 +143,8 @@ pub fn find_misuse(log: &[Command], has_bus_fault: bool) -> Option<(usize, &'sta
         let has_length =
             |bytes: usize| command.bytes == bytes || has_bus_fault && command.bytes < bytes;
         match command.code {
-            0x01 if !has_length(2) => Some("a write of the status has the wrong length"),
-            0x01 if before(1) != Some(0x50) || command.status[0] & 3 != 0 => {
-                Some("a write of the status could be permanent")
-            }
-            0x9f | 0x05 | 0x35 | 0x03 | 0x06 | 0x04 | 0x66 | 0x99 | 0x50 | 0x01 => None,
+            0x9f | 0x05 | 0x35 | 0x03 | 0x06 | 0x04 | 0x66 | 0x99 => None,
+            0x01 | 0x31 | 0x11 | 0x50 => Some("the driver writes a status register"),
             0x02 | 0x20 => {
                 let (bytes, unit) = if command.code == 0x20 {
                     (4, SECTOR)
@@ -175,8 +162,8 @@ pub fn find_misuse(log: &[Command], has_bus_fault: bool) -> Option<(usize, &'sta
                     Some("a write has the wrong length")
                 } else if [before(2), before(1)] != [Some(0x06), Some(0x05)] {
                     Some("a write does not follow a permission and a look at the status")
-                } else if command.status[0] != 0x6e {
-                    Some("the boot area is not protected during a write")
+                } else if command.status[0] != MAY_WRITE {
+                    Some("a write follows another status than the usual one")
                 } else if after.is_some_and(|after| !matches!(after.code, 0x04 | 0x66)) {
                     Some("the permission to write stays after a write")
                 } else {
@@ -214,9 +201,6 @@ pub struct FlashPort {
     page: [u8; PAGE],
     status: [u8; 2],
     stored_status: [u8; 2],
-    /// The status that holds when the present write of it ends.
-    next_status: Option<[u8; 2]>,
-    permits_volatile: bool,
     is_reset_enabled: bool,
     /// When the present operation ends. `None` stands for never.
     busy_until: Option<u64>,
@@ -242,8 +226,6 @@ impl FlashPort {
             page: [0xff; PAGE],
             status: stored_status,
             stored_status,
-            next_status: None,
-            permits_volatile: false,
             is_reset_enabled: false,
             busy_until: Some(0),
             operation: None,
@@ -301,11 +283,11 @@ impl FlashPort {
 
     /// Ends the present operation after a part of it.
     fn end(&mut self, memory: &mut [u8], extent: Extent) {
-        if let Some(status) = self.next_status.take()
-            && extent == Extent::Full
-        {
-            self.status = status;
-        }
+        let extent = if self.variant.is_worn {
+            Extent::None
+        } else {
+            extent
+        };
         let part = |bytes: usize| match extent {
             Extent::None => 0,
             Extent::Half => bytes / 2,
@@ -331,7 +313,7 @@ impl FlashPort {
 
     /// Lets the chip finish what is due by the time `now`.
     pub fn settle(&mut self, now: u64, memory: &mut [u8]) {
-        if (self.operation.is_some() || self.next_status.is_some()) && !self.is_busy(now) {
+        if self.operation.is_some() && !self.is_busy(now) {
             self.end(memory, Extent::Full);
         }
     }
@@ -404,7 +386,6 @@ impl FlashPort {
 
     /// Carries out a command that ends, and returns whether it changes the chip.
     fn finish(&mut self, now: u64, memory: &mut [u8]) -> bool {
-        let permits_volatile = core::mem::take(&mut self.permits_volatile);
         let is_reset_enabled = core::mem::take(&mut self.is_reset_enabled);
         if self.code == 0x66 && self.bytes == 1 {
             self.is_reset_enabled = true;
@@ -412,11 +393,7 @@ impl FlashPort {
         }
         if self.code == 0x99 && self.bytes == 1 && is_reset_enabled {
             self.end(memory, Extent::Half);
-            let quad = self.status[1] & QUAD;
             self.status = self.stored_status;
-            if self.variant.keeps_quad_lost && quad == 0 {
-                self.status[1] &= !QUAD;
-            }
             self.busy_until = Some(now);
             return false;
         }
@@ -428,37 +405,17 @@ impl FlashPort {
         let lasts = |time: Option<u64>| time.map(|time| now + time);
         match self.code {
             0x06 if self.bytes == 1 => self.status[0] |= MAY_WRITE,
-            0x04 if self.bytes == 1 && !self.variant.keeps_permission => {
-                self.status[0] &= !MAY_WRITE;
-            }
-            0x50 if self.bytes == 1 => self.permits_volatile = true,
-            0x01 if self.bytes == 2 && (may_write || permits_volatile) => {
-                let usual = self.status[1];
-                let second = if self.variant.loses_quad {
-                    usual & !QUAD
-                } else {
-                    usual
-                };
-                let next = [self.value & !(BUSY | MAY_WRITE), second];
-                if !self.variant.ignores_status {
-                    self.next_status = Some(next);
-                    if may_write {
-                        self.stored_status = next;
-                    }
-                }
-                self.busy_until = lasts(self.variant.program_time);
-                return true;
-            }
+            0x04 if self.bytes == 1 => self.status[0] &= !MAY_WRITE,
             0x20 if self.bytes == 4 && may_write && !self.protects(self.address) => {
                 self.operation = Some(Operation::Erase(start & !(SECTOR - 1)));
                 self.busy_until = lasts(self.variant.erase_time);
-                self.count();
+                self.operations += 1;
                 return true;
             }
             0x02 if self.bytes > 4 && may_write && !self.protects(self.address) => {
                 self.operation = Some(Operation::Program(start & !(PAGE - 1)));
                 self.busy_until = lasts(self.variant.program_time);
-                self.count();
+                self.operations += 1;
                 return true;
             }
             _ => {}
@@ -466,17 +423,22 @@ impl FlashPort {
         false
     }
 
-    const fn count(&mut self) {
-        self.operations += 1;
-        if let Some(limit) = self.variant.protected_operations
-            && self.operations >= limit
-        {
-            self.status[0] = self.stored_status[0] | MAY_WRITE;
+    /// Exchanges a byte with the chip.
+    fn exchange(&mut self, sent: u8, now: u64, memory: &[u8]) -> u8 {
+        let answer = self.answer(sent, now, memory);
+        self.stuck_answer().unwrap_or(answer)
+    }
+
+    /// Returns the byte that every read gives, if the chip has that fault by now.
+    #[must_use]
+    pub const fn stuck_answer(&self) -> Option<u8> {
+        match self.variant.stuck_answer {
+            Some((operation, byte)) if self.operations >= operation => Some(byte),
+            _ => None,
         }
     }
 
-    /// Exchanges a byte with the chip.
-    fn exchange(&mut self, sent: u8, now: u64, memory: &[u8]) -> u8 {
+    fn answer(&mut self, sent: u8, now: u64, memory: &[u8]) -> u8 {
         if !self.is_selected {
             return 0xff;
         }
