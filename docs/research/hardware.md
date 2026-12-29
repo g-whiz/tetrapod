@@ -267,7 +267,28 @@ On the same day, the release build of commit `d65a4c5c6` ran on the unit. It add
 - The display had 25 pictures per second.
 - The clock was 320.1 MHz, and no fault was set.
 
-This is about 3 points more than the build before it needed at rest. No measurement says which of the changes causes it. No value was read while the song played.
+This is about 3 points more than the build before it needed at rest. No measurement says which of the changes causes it.
+
+The same start of this build then ran for more than 5 hours. After 19,388 s, with a song that the owner had set up, the status message gave these values (measured):
+
+- The mean block took 39.2% of its length and the slowest one since the answer before 43.1%.
+- No block had been late since the start.
+
+Nobody recorded the settings of that song, or whether it played at that moment. These values therefore cannot be compared with the model for a scene (Section 8.2 of `docs/design/instrument.md`).
+
+At about 20:45 UTC on the same day, the release build of commit `82b225696` was written, and its write was verified. It adds a sound for each chop, FM and noise for the drum kit, and the modulators for the effects, the mixer, and the sampler. At 26 s after its start, the status message gave these values (measured):
+
+- The mean block took 30.9% of its length and the slowest one 33.2%.
+- No block was late.
+
+The write covered 173 sectors, `0x04000..0xB1000`. That of commit `d65a4c5c6` covered 168 sectors, `0x04000..0xAC000`.
+
+The owner played this build on the same day and noticed no dropouts of the sound. The owner has not yet judged the breaks, the headphones, and the new drum sounds. At 1,717 s after its start, the status message gave these values (measured):
+
+- The mean block took 39.3% of its length and the slowest one 43.1%.
+- No block had been late.
+
+Nobody recorded whether a song played at that moment, so these values cannot be compared with the model for a scene either.
 
 ### 2.5. The Sound Engine Compared With the Estimate and With a Model of the Cache
 

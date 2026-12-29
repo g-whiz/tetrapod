@@ -204,9 +204,13 @@ impl Session {
     /// Keeps what a change outside the song is about to replace, for the undo.
     fn record(&mut self, key: UndoKey, old: [u8; OTHER_BYTES]) -> Result<(), HistoryError> {
         self.history.record(&self.song, key.entry(old))?;
+        self.count_change();
+        Ok(())
+    }
+
+    const fn count_change(&mut self) {
         self.is_unsaved = true;
         self.changes = self.changes.wrapping_add(1);
-        Ok(())
     }
 
     /// Replaces the effect in a slot of a track, or some of its values. Another kind has other
@@ -217,12 +221,11 @@ impl Session {
         slot: InsertIndex,
         effect: Effect,
     ) -> Result<(), HistoryError> {
-        if effect.kind() != self.effects.slot(track, slot).kind() {
-            self.remove_assignments(track, Place::Insert(slot))?;
-        }
+        let is_other = effect.kind() != self.effects.slot(track, slot).kind();
         let mut effects = self.effects;
         effects.set_slot(track, slot, effect);
-        self.change_effects(&effects, &EffectPart::of_slot(track, slot))
+        let replaced = is_other.then_some((track, Place::Insert(slot)));
+        self.change_effects(&effects, &EffectPart::of_slot(track, slot), replaced)
     }
 
     /// Turns a value of the delay or the reverb by a number of detents.
@@ -232,22 +235,42 @@ impl Session {
         };
         let mut effects = self.effects;
         effects.set_send(number, sound::turned(&parameter, old, detents));
-        self.change_effects(&effects, &[EffectPart::Sends])
+        self.change_effects(&effects, &[EffectPart::Sends], None)
     }
 
-    /// Takes other effects, which differ from the present ones only in `parts`.
+    /// Takes other effects, which differ from the present ones only in `parts`, and takes back every
+    /// connection to the module in `replaced`. If the undo has no room for all of this, nothing
+    /// changes.
     fn change_effects(
         &mut self,
         effects: &Effects,
         parts: &[EffectPart],
+        replaced: Option<(TrackIndex, Place)>,
     ) -> Result<(), HistoryError> {
-        for part in parts {
-            let old = self.effects.part(*part);
-            if old != effects.part(*part) {
-                self.record(UndoKey::Effect(*part), old)?;
-            }
+        let old = &self.effects;
+        let values = parts.iter().filter_map(|part| {
+            let value = old.part(*part);
+            (value != effects.part(*part)).then(|| UndoKey::Effect(*part).entry(value))
+        });
+        let modulation = &self.modulation;
+        let connections = replaced.into_iter().flat_map(|(track, place)| {
+            let assignments = modulation.track(track).on(place);
+            assignments.map(move |(index, assignment)| {
+                UndoKey::Modulation(track, Part::Assignment(index)).entry(assignment.to_bytes())
+            })
+        });
+        let has_connections = connections.clone().next().is_some();
+        let entries = values.chain(connections);
+        if entries.clone().next().is_none() {
+            return Ok(());
         }
+        self.history.record_all(&self.song, entries)?;
+        self.count_change();
         self.effects = *effects;
+        if let Some((track, place)) = replaced.filter(|_| has_connections) {
+            self.modulation.remove(track, place);
+            self.count_modulation_change(track);
+        }
         Ok(())
     }
 

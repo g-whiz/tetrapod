@@ -255,7 +255,9 @@ impl Mixer {
 
 #[cfg(test)]
 mod tests {
-    use super::{FULL, MixerRow, Strip};
+    use vave_mod::Norm;
+
+    use super::{FULL, MixerRow, Strip, stored_level};
 
     #[test]
     fn a_stored_value_leads_back_to_its_place_on_the_slider() {
@@ -271,10 +273,21 @@ mod tests {
                     place
                 };
                 let shown = row.place(strip.stored(row).to_f32());
-                assert!((shown - place).abs() < 0.03, "{row:?} {value} {shown}");
+                let is_silent = row != MixerRow::Pan && value == 1;
+                let place = if is_silent { 0.0 } else { place };
+                assert!((shown - place).abs() < 0.001, "{row:?} {value} {shown}");
             }
         }
         assert_eq!(MixerRow::of_number(3), None);
         assert_eq!(MixerRow::of_number(8), None);
+    }
+
+    #[test]
+    fn half_of_a_slider_is_a_quarter_of_the_gain() {
+        let decibels = |share| 60.0 * (stored_level(share).to_f32() - 1.0);
+        assert!((decibels(0.5) + 12.041).abs() < 0.002);
+        assert!((decibels(0.1) + 40.0).abs() < 0.002);
+        assert_eq!(stored_level(1.0), Norm::ONE);
+        assert_eq!(stored_level(0.0), Norm::ZERO);
     }
 }
