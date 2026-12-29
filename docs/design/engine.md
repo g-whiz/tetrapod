@@ -14,7 +14,7 @@ The engine turns the events of the sequencer into sound. Each track holds its mo
 
 The owner decided on 4 tracks at most (OD-4), 3 inserts and shared sends (OD-6), the instruments (OD-10 to OD-13), three values per note (OD-16), glide with two curves (OD-27, OD-47), one break track at most (OD-49), 4 sounding drum hits (OD-50), a control tick that may last 64 frames (OD-51), and 2 drum tracks at most (OD-52). Depth of sound design comes before tracks and voices (OD-5).
 
-On 2026-12-23, the owner also decided on at most 4 modulators per track (OD-55), with 32 connections and 4 macros (OD-43), 3 inserts (OD-6), and 8 configurable drum hits (OD-12) as before, and on physical modelling as the fourth synthesizer engine after virtual analogue, FM, and wavetable (OD-57). The 4 scenes (OD-56) and 4 projects (OD-58) of that day do not affect the engine. OD-63 gives a drum hit noise as an alternative to a recording, and parameters for a separate decay of the recording or noise, the FM feedback of the tone, and a choke. On 2026-12-24, the owner accepted the sound of separate models for the drums of two analogue machines (OD-93).
+On 2026-12-23, the owner also decided on at most 4 modulators per track (OD-55), with 32 connections and 4 macros (OD-43), 3 inserts (OD-6), and 8 configurable drum hits (OD-12) as before. The 4 scenes (OD-56) and 4 projects (OD-58) of that day do not affect the engine. OD-63 gives a drum hit noise as an alternative to a recording, and parameters for a separate decay of the recording or noise, the FM feedback of the tone, and a choke. On 2026-12-24, the owner accepted the sound of separate models for the drums of two analogue machines (OD-93). On 2026-12-29, they decided on two synthesizer engines, virtual analogue and wavetable (OD-224).
 
 Everything else here is a proposal. Section 3 of `docs/design/architecture.md` holds the decisions, and its Section 5 the proposals cited as PROP.
 
@@ -77,7 +77,7 @@ One constant, `TICK_FRAMES` of `vave-dsp`, sets the length of the tick. `vave-en
 
 ### 4.1. Shared Interface
 
-`Instrument` is an enum with the variants `Empty`, `Sampler`, `Kit`, and `Synthesizer`. FM, wavetable, and physical modelling become further variants (Section 4.6). An enum has a fixed size and needs no allocation. The rejected alternative was a trait object, which needs a place of unknown size.
+`Instrument` is an enum with the variants `Empty`, `Sampler`, `Kit`, and `Synthesizer`. The wavetable engine becomes a further variant (Section 4.6). An enum has a fixed size and needs no allocation. The rejected alternative was a trait object, which needs a place of unknown size.
 
 Each variant has these functions, with the same names and arguments:
 
@@ -823,24 +823,56 @@ The pan is left out of that sum too, because `vave-mod` adds it to the normalize
 
 `Pitch` runs from -32 to 32 semitones. One step of the engine value, which has 64 on each side, is then exactly one semitone.
 
-### 4.6. Later Synthesizer Engines
+### 4.6. Wavetable Engine
 
-FM, wavetable, and physical modelling (OD-13, OD-57) use the same functions, voices, takeover, envelopes, and glide as the virtual analogue engine. Only the source of the sound and the parameter table differ. FM and wavetable need no memory per voice beyond the state of their kernels.
+A wavetable engine joins the virtual analogue one and replaces the other engines of OD-13 and OD-57 (OD-224). The number of its cycles is unknown, because no kernel exists. A measurement of a voice on the unit comes first, before the design is fixed.
 
-Physical modelling also needs a short delay line per voice, which holds one period of the lowest note:
+These parts are decided (OD-224, OD-225, OD-227):
 
-| Line of 16-bit samples | Lowest pitch (calculated) | 4 voices of a track | 4 tracks |
-| --- | --- | --- | --- |
-| 1,024 | 43.1 Hz | 8 KiB | 32 KiB |
-| 2,048 | 21.5 Hz | 16 KiB | 64 KiB |
+- A voice has two wavetable oscillators, a sub oscillator, and noise.
+- One oscillator modulates the frequency of the other while the note plays.
+- Unison of about two is a goal. If the measurement leads to a cap on voices, both oscillators share one budget for unison (Section 5.11.6 of `docs/design/interface.md`).
+- A warp is rendered into a new table, in which its amount rises from the first wave to the last. Warps can be stacked, and undo brings the old table back.
+- The user can keep tables in user slots and resample the sound of the synthesizer into a table.
 
-The proposal is 1,024 samples, for which Section 11 reserves the memory. A line that runs at half the rate for low notes, as the delay kernel does, reaches 21.5 Hz in the same memory.
+These details are proposals:
 
-- The lines belong to the track and not to the instrument, because an instrument may take at most 2,816 bytes (Section 11) and the lines of 4 voices take 8 KiB. A track has one instrument at a time, so one set suffices.
-- `TickContext` lends the lines to `render`, which then takes the context as `&mut`. This changes the inside of the crate and not its interface.
-- A takeover needs no second line, because the new note excites the sounding line again. A note in a free voice first writes its excitation over the part of the line that it uses, so nothing old is heard.
+- The engine uses the same functions, voices, takeover, envelopes, and glide as the virtual analogue one. Only the source of the sound and the parameter table differ.
+- The FM is calculated as an offset of the phase, and its ratio need not be whole.
+- Ring and amplitude modulation between the two oscillators are also live, because they only multiply. FM from the sub oscillator and the noise is a later option.
+- The position in the table is a parameter, so modulators can reach it.
+- A table takes 8 KiB in 8 bits, as 32 waves of 256 points or as 64 waves of 128 points (calculated). The factory tables lie in flash, and the engine calculates the basic waves.
+- A rendered table lies in RAM and plays without being saved. Section 11 reserves 8 KiB in each track for one such table. The table belongs to the track and not to the instrument, because an instrument may take at most 2,816 bytes.
+- `TickContext` lends the table to `render`. This changes the inside of the crate and not its interface.
 
-The first version has no such lines. The number of cycles is unknown, because no kernel exists.
+A table holds one cycle for each wave, so a resampled table keeps only the harmonics of the note. The beating of a unison, noise, and inharmonic tones become a snapshot in each wave.
+
+These points are open:
+
+- Which of the two forms of a table sounds better? A listening test decides.
+- How do high notes stay free of aliasing, and how much memory does this take?
+- Where does the old table wait for the undo? A factory table is still in flash, but a table that was rendered before needs another 8 KiB. If each of the two oscillators plays a rendered table, the second table also needs 8 KiB.
+- How does a project or a preset keep a rendered table that is in no user slot? A preset is to fit in 1 KiB (Section 8.2 of `docs/design/tetra.md`), so it cannot hold a table.
+- How many user slots are there? The proposal is 2 or 3 slots of 8 KiB (Section 7.2 of `docs/design/architecture.md`).
+
+#### 4.6.1. Warps
+
+This list is a proposal, and the owner has not confirmed it. It follows the warps of the software synthesizer Serum 1, as its manual describes them [SERUM]. Serum can also render a warp into a table, but not FM, AM, and RM [SERUM-UNISON].
+
+| Set | Warp | What it does to a wave |
+| --- | --- | --- |
+| First | Sync | Restarts the wave several times within one cycle. An optional window softens the restarts. |
+| First | Bend | Moves both halves towards the middle or towards the edges |
+| First | Asymmetric bend | Moves the whole wave towards one side |
+| First | Pulse width | Squeezes the wave to one side of the cycle |
+| First | Mirror | Makes the second half a reflection of the first |
+| First | Flip | Turns the polarity over from a position on |
+| First | Quantize | Divides the wave into steps in time |
+| Second | Remap | Reads the wave along a curve, over the whole wave, mirrored, or four times. The user of Serum draws the curve, and a few fixed curves suit the unit better. |
+
+The manual of Serum 1.0.1 describes the warps in words and gives no formulas [SERUM]. Those of this project are therefore its own, and the owner judges them by ear. No code of GPL-3.0-only projects is copied.
+
+If the measurement shows room, a cheap warp, such as sync, could also be calculated while the note plays (OD-225).
 
 ## 5. Voices
 
@@ -1192,7 +1224,7 @@ The next table gives the name of each number, and the one after it the curves. A
 - Times of a model are the times of a fall by 60 dB. `Clk noise` is the share of noise in the click, `Balance` the share of the second sine, and `Bite` the strength of the uneven amplifier. `Attack` is how much louder a hit starts, up to twice its level, and `Swell` the share of the tail that is missing at first.
 - The hi-hats have no tail, so `Tail level`, `Tail decay`, `Swell`, and `Swell time` have no effect on them, and the kit does not read them for a hi-hat.
 - `Sample` and `Choke` are choices for each model, and no other number is one. This has to stay so, because a project stores a choice by its index and all other values as steps (Section 5.6 of `docs/design/project-format.md`). The descriptors that `vave-mod` and `vave-project` read therefore need no knowledge of the models. For the interface, `model_descriptor` returns the descriptor of a number for an entry of `Sample`. The kit converts the value that the curve of the hit gives back to the stored one, and applies the curve of the model.
-- Two machines share one table for each kernel, so a new kind of an existing kernel is only a new entry at the end of the list. The LinnDrum, which comes next for the owner (OD-93), needs none, because it plays recordings.
+- Two machines share one table for each kernel, so a new kind of an existing kernel is only a new entry at the end of the list.
 
 Number 15 is `Pitch`, `Linear` from -32 to 32 semitones, per voice, with `NoteValue::Engine`. For the hit that the voice plays, it shifts the tone and either the recording or the brightness of the noise, or a model as Section 4.3.2 states. The parameters of the hits exist once per track, because an entry per voice for 8 hits would multiply the targets (Section 4 of `docs/design/modulation.md`).
 
@@ -1963,7 +1995,7 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 | Output block with the send levels | 1,088 | 2 x 128 x 4, and 2 levels per tick |
 | Channel with its parameter indices, and report | 512 | 2 bytes for each number, up to the largest one of the module. An instrument holds its own indices, and an insert finds its parameters by the first one. |
 | Reserved for the delay lines of inserts | 9,216 | 768 stereo frames of 16 bits, or 17 ms, in each of 3 slots |
-| Reserved for the delay lines of physical modelling | 8,192 | 1,024 samples of 16 bits for each of 4 voices (Section 4.6) |
+| Reserved for a rendered wavetable | 8,192 | One table in 8 bits (Section 4.6) |
 | Reserve | 448 | |
 | Total | 32,768 | |
 
@@ -1990,7 +2022,7 @@ The last two ticks of the voices and the ring-down take 1,072 bytes of the synth
 
 No instrument needs more than 4 voices in `vave-mod`, because tails have none there.
 
-Longer lines for physical modelling would take the reserve and most of the lines of the inserts. The two reserved rows can also share their memory, if a track with physical modelling may use fewer inserts with a delay line. The design of the first such effect decides.
+A second rendered table would take most of the lines of the inserts. The two reserved rows can share their memory, if a track with two rendered tables may use fewer inserts with a delay line. The design of the wavetable engine decides.
 
 The loops of Section 4.3.3 belong to no track.
 
@@ -2454,6 +2486,8 @@ The crate has no Cargo features and supports the host and the device. Section 10
 - [LCG-WIKI] Wikipedia, "Linear congruential generator", read on 2026-12-23, <https://en.wikipedia.org/wiki/Linear_congruential_generator>. It gives the conditions after Hull and Dobell, "Random Number Generators", SIAM Review 4(3), 1962, whose text was not read.
 - [MURMUR] Appleby, `src/MurmurHash3.cpp` of SMHasher, function `fmix32`, read on 2026-12-23, <https://github.com/aappleby/smhasher>.
 - [NUMREC] Press, Teukolsky, Vetterling, Flannery, "Numerical Recipes in C", second edition, Cambridge University Press, 1992, Section 7.1, equation 7.1.6. Only the numbers are used, and no code.
+- [SERUM] Xfer Records, "Serum Synthesizer Manual", version 1.0.1, 2014-10-21, read on 2026-12-29, <https://s3.amazonaws.com/decembercymatics/Serum_Manual.pdf>. This is a copy on the site of a third party.
+- [SERUM-UNISON] Unison, "A Complete Guide To Reverse-Engineering Any Preset In Serum", 2018-06-14, <https://unison.audio/reverse-engineer-presets-in-serum/>.
 - [TR-808] Roland, "TR-808 Service Notes", June 1981, text from a scan, read on 2026-12-24, <https://archive.org/stream/synthmanual-roland-tr-808-service-notes/rolandtr-808servicenotes_djvu.txt>.
 - [TR-909] Roland, "TR-909 Service Notes", June 1984, text from a scan, read on 2026-12-24, <https://archive.org/stream/synth_Roland_TR-909_service_notes/Roland_TR-909_service_notes_djvu.txt>.
 - [WERNER-BD] Werner, Abel, and Smith, "A Physically-Informed, Circuit-Bendable, Digital Model of the Roland TR-808 Bass Drum Circuit", DAFx-14, September 2014, <https://dafx14.fau.de/papers/dafx14_kurt_james_werner_a_physically_informed,_ci.pdf>.

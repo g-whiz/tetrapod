@@ -185,6 +185,7 @@ OD-150 fixes the number of the preset slots and that a preset includes the modul
 | The 4 modulators and the 32 connections | Yes |
 | The 3 inserts | Yes |
 | Chops of a sampler | Yes. A chop names its break, and the preset holds no recording. |
+| Wavetables of a synthesizer (OD-224) | Only which tables it plays, because a table of 8 KiB does not fit. What happens to a rendered table that is in no user slot is open (Section 4.6 of `docs/design/engine.md`). |
 | Look of the preset | Yes |
 | Macros | Yes, because connections can read them |
 | Volume, pan, and send levels | No, they stay with the project |
@@ -213,13 +214,13 @@ The largest preset of each instrument therefore fits in 1 KiB. The present inser
 Two limits apply:
 
 - A sector of 4 KiB holds 4 presets of 1 KiB only if nothing else is in it. If each sector gets a header and a confirmation on pages of their own, as in the project store, they take 512 bytes. Each preset then has 896 bytes. The sampler with note effects of the largest size leaves only 2 of them free, or 8 without `Speed`, `Attack`, and `Release`, which Section 5.4 of `docs/design/project-format.md` proposes to remove.
-- A new parameter of an instrument adds 2 bytes. The key tracking of the filter (OD-177) and the 4 proposed parameters of the sub oscillator (OD-179) therefore take the largest synthesizer preset from 670 to 680 bytes (calculated). The planned engines of the sampler (OD-144) add some. A sampler with all 128 values that the project format allows would take 1,048 bytes without look and macros, and would not fit in 1 KiB.
+- A new parameter of an instrument adds 2 bytes. The key tracking of the filter (OD-177) and the 4 proposed parameters of the sub oscillator (OD-179) therefore take the largest synthesizer preset from 670 to 680 bytes (calculated). The planned engines of the sampler (OD-144) add some. The parameters of the wavetable engine (OD-224) are not designed, so the size of its presets is unknown. A sampler with all 128 values that the project format allows would take 1,048 bytes without look and macros, and would not fit in 1 KiB.
 
 The build should check the largest preset of the catalogue, as `Catalogue::new` does for projects.
 
 ### 8.3. Place in Flash
 
-The proposed place is the free 16 KiB below the projects, `0xC4000..0xC8000`. They are 4 sectors: 3 with 4 presets each, and an empty one. The proposed samples counted on the same 16 KiB, so this decision waits until the size of the image is known. Section 7.2 of `docs/design/architecture.md` names the options (question 15 in Section 10 there).
+The proposed place is the free 16 KiB below the projects, `0xC4000..0xC8000`. They are 4 sectors: 3 with 4 presets each, and an empty one. The proposed samples and wavetables count on the same 16 KiB, so this decision waits until the size of the image is known. Section 7.2 of `docs/design/architecture.md` names the options (question 15 in Section 10 there).
 
 A save writes the 4 presets of one sector into the empty sector, with the new or changed one among them. The old sector counts as empty only after the new one is complete, so a save that fails or loses power loses nothing. This is the method of the project store (Section 7 of `docs/design/project-format.md`), whose rules for confirmations and weak bits apply here too.
 

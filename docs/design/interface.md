@@ -242,7 +242,7 @@ The page shows two pictures side by side, each above the two knobs that change i
 
 This way is provisional, because the owner wants to come back to it (OD-140):
 
-1. Turning ALGORITHM on the first screen of a synthesizer track opens the picker. It shows four pictures, one for each engine of OD-57. The engines that do not exist yet are dim (OD-174).
+1. Turning ALGORITHM on the first screen of a synthesizer track opens the picker. It shows one picture for each engine, the virtual analogue and the wavetable one (OD-224). An engine that does not exist yet is dim (OD-174).
 2. SEL confirms the choice, and HOME cancels it.
 
 The settings that the engines share stay, such as the envelope of the loudness and the glide. The settings of the new engine start with a good basic sound. A preset brings its engine with it.
@@ -454,7 +454,7 @@ This table gives the functions that change with the screen. A cell or a part of 
 | Mixer | Four keys for each track (Section 5.7) | Section 5.6 | Chooses the row | Change the value of the row for tracks 1 to 4 | General function |
 | First screen of a synthesizer track | Play the instrument | Play notes (Section 5.6) | Chooses the card, and EDIT opens it (OD-109) | Change the main values of the four cards (Section 5.11.1) | ALGORITHM opens the picker (OD-140). PRESETS has its general function. |
 | Pages of a synthesizer | Play the instrument | Play notes (Section 5.6) | - | Change the values of the page (Section 5.11.1) | General function of PRESETS. ALGORITHM: - |
-| Picker | - | - | - | - | ALGORITHM moves through the four engines. SEL confirms, and HOME cancels (OD-140). |
+| Picker | - | - | - | - | ALGORITHM moves through the engines. SEL confirms, and HOME cancels (OD-140). |
 | Choice of the instrument of a track | - | - | - | - | ALGORITHM moves through the instruments. SEL confirms, and HOME cancels, as in the picker (OD-157). |
 | First screen of a drum track | The first 8 play and select the 8 hits (OD-220, Section 5.11.3). The others do nothing (OD-192). | Section 5.6 | Chooses the hit (OD-220), and EDIT opens it (OD-109) | Change the pitch of the kit, and the pan, the choke, and the level of the selected hit (OD-192) | PRESETS chooses the type of the selected hit, and ALGORITHM its engine (OD-220, Section 5.11.5). |
 | Pages of a hit | Play the 8 hits, as on the first screen | Section 5.6 | - | Change the values of the page (Section 5.11.4). Those of the first page of a hi-hat are decided (OD-139). | ALGORITHM chooses the engine of the hit (OD-220). PRESETS: - |
@@ -837,6 +837,7 @@ The present code works as follows, which is a proposal:
 
 - The first turn of ALGORITHM only opens the picker, with the frame on the engine in use. An accidental turn therefore changes nothing. Each further turn moves the frame.
 - An engine that does not exist is dim, and SEL does nothing on it (question 32 in Section 6).
+- The picker still shows the four engines of OD-57. It has to change to the two of OD-224.
 
 Two parts of OD-140 do not work with the present design, and a third is only proposed:
 
@@ -915,23 +916,23 @@ The next table shows which engine has a sound for which type. The names of the t
 - "Values" means that the engine has the FM tone or the noise, but nobody has chosen values for this type.
 - A dash means that nothing exists or is planned.
 
-| Type | 808 | 909 | LinnDrum | FM | Noise |
-| --- | --- | --- | --- | --- | --- |
-| Kick | Yes, 2 | Yes, 3 | Recording | Values | - |
-| Snare | Yes, 2 | Yes, 3 | Recording | Values | Values |
-| Clap | Yes, 1 | Yes, 1 | Recording | - | Values |
-| Closed hi-hat | Yes, 1 | Recording | Recording | Values | Values |
-| Open hi-hat | Yes, 1 | Recording | Recording | Values | Values |
-| Tom | Yes, 3 | Yes, 2 | Recording | Values | - |
-| Conga | Fitted, 3, without an entry | - | - | Values | - |
-| Rim shot | Yes, 1 | Yes, 1 | Recording | Values | - |
-| Claves | Yes, 1 | - | - | Values | - |
-| Cowbell | Yes, 1 | - | Recording | Values | - |
-| Cymbal | Yes, 1 | Recording | Recording | Values | Values |
-| Ride | - | Recording | Recording | Values | - |
-| Maracas | Recording | - | - | - | Values |
+| Type | 808 | 909 | FM | Noise |
+| --- | --- | --- | --- | --- |
+| Kick | Yes, 2 | Yes, 3 | Values | - |
+| Snare | Yes, 2 | Yes, 3 | Values | Values |
+| Clap | Yes, 1 | Yes, 1 | - | Values |
+| Closed hi-hat | Yes, 1 | Recording | Values | Values |
+| Open hi-hat | Yes, 1 | Recording | Values | Values |
+| Tom | Yes, 3 | Yes, 2 | Values | - |
+| Conga | Fitted, 3, without an entry | - | Values | - |
+| Rim shot | Yes, 1 | Yes, 1 | Values | - |
+| Claves | Yes, 1 | - | Values | - |
+| Cowbell | Yes, 1 | - | Values | - |
+| Cymbal | Yes, 1 | Recording | Values | Values |
+| Ride | - | Recording | Values | - |
+| Maracas | Recording | - | - | Values |
 
-The plan names only the crash and the ride among the 12 sounds of the LinnDrum. The other entries of that column are the project's guess from the recordings that it has for comparison. Which types FM and noise suit is a guess too.
+The LinnDrum is not among the engines, because OD-226 drops it. Which types FM and noise suit is the project's guess.
 
 These are the gaps:
 
@@ -948,7 +949,7 @@ What the code needs before this can be built:
 | --- | --- | --- |
 | `vave-engine`, sounds | The kit plays all 15 model entries, noise, and the FM tone. A new entry applies from the next note, and a sounding hit keeps the old one. | Entries for the conga and for the types of FM and noise |
 | `vave-engine`, tables | `model_descriptor` gives the names, curves, and default values of a model | A table with the type and the engine of each entry |
-| Recordings | The kit decodes them, with places for 64 | The recordings of the 909, the LinnDrum, and the maracas in the flash |
+| Recordings | The kit decodes them, with places for 64 | The recordings of the 909 and the maracas in the flash |
 | `vave-ui`, controls | SELECT and the keys select the hit | PRESETS and ALGORITHM on both screens. `Sounds::can_turn` blocks each change of `Sample` so far. |
 | `vave-ui`, values | One value can be changed, with undo | A change of `Sample` with the default values, which are up to 12 values in one step. The history can hold them, because a step may have many entries. |
 | `vave-ui`, screens | The pictures and pages follow the entry for the models | The overlay, the removal of the sound from the last page, and pictures for FM, noise, and recordings, which show as a kick now |
@@ -956,6 +957,18 @@ What the code needs before this can be built:
 | Playing it | The first build with sound uses the simple drums of `vave-demo` | The kit of `vave-engine` in the firmware. The simple drums do not follow the engine of a hit. |
 
 The project builds this together with the real sound engine.
+
+#### 5.11.6. Budget of the Unison Voices
+
+This section applies only if the measurement of a voice leads to a cap for the wavetable engine (OD-224). For that case, the owner decided on these points:
+
+- Unison is one shared budget of the synthesizer. Each of the two oscillators takes a part of it.
+- The screen shows how much of the budget is used and how much is left.
+- When the budget is full, turning a value up stops there, and no other value changes.
+
+The number of notes that can sound at once draws on the same budget (proposal). The screen then shows the used part as notes x (unison of oscillator 1 + unison of oscillator 2). With 4 notes, a unison of 2 on oscillator 1, and 1 on oscillator 2, that is 4 x (2 + 1) = 12 (calculated).
+
+The size of the budget and the form of the display are open until the measurement.
 
 ### 5.12. Tetra, Projects, and Presets
 
