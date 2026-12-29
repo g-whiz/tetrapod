@@ -96,6 +96,7 @@ expect changed crates/vave-app/src/lights.rs '2i\// another pulse'
 expect changed crates/vave-firmware/Cargo.toml 's/^recovery-test = .*/recovery-test = []/'
 expect same crates/vave-app/src/app.rs '2i\// another instrument'
 expect same crates/vave-firmware/ram-code.txt '/7Limiter7process$/d'
+expect same crates/vave-firmware/ram-code-release.txt '/8add_area$/d'
 expect changed crates/vave-firmware/src/ram_code.rs '2i\// another copy'
 expect same crates/vave-dsp/Cargo.toml 's/^description = .*/description = "Another."/'
 

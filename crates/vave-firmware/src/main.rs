@@ -11,8 +11,8 @@
 //! main loop, the audio path, and the USB poll all run. A panic or a processor
 //! exception stops the image with interrupts masked, so the watchdog resets it.
 //!
-//! A test build copies the busiest functions of the sound engine into RAM once the core,
-//! the watchdog, and the interrupt run, and before anything calls the engine. If the
+//! The image copies the busiest functions of the sound and the drawing into RAM once the core,
+//! the watchdog, and the interrupt run, and before anything calls them. If the
 //! processor may not run code from there, the image runs on with silence and a dark display,
 //! and its status message says so.
 //!

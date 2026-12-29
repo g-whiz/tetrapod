@@ -20,8 +20,8 @@ target/device/IMAGE.bin. The last four are for the emulator only:
 The recovery core is linked first, and its bytes go into every image of
 vave-firmware. For the first two images, also writes target/device/IMAGE.record,
 which says which crates and features the image holds and which files bring unsafe code
-or nightly features into it. A test build has to pass check-ram-code before it replaces
-the one of before.
+or nightly features into it. An image of vave-firmware has to pass check-ram-code before
+it replaces the one of before.
 EOF
 }
 
@@ -30,16 +30,18 @@ case "${1:-}" in
         usage
         exit 0
         ;;
-    vave-firmware) selection=(--bin vave-firmware) ;;
+    vave-firmware)
+        selection=(--bin vave-firmware)
+        ram_code=ram-code-release.txt
+        ;;
     vave-firmware-test)
         selection=(--bin vave-firmware --features recovery-test)
-        # This image also holds the timed songs, the kernels, and the test of the second core.
-        # A package holds no more than the linker allows, so what is not timed is built for size.
-        for crate in vave-app vave-demo vave-panel; do
-            selection+=(--config "profile.firmware.package.${crate}.opt-level=\"s\"")
-        done
+        ram_code=ram-code.txt
         ;;
-    vave-firmware-emulator) selection=(--bin vave-firmware --features emulator-log) ;;
+    vave-firmware-emulator)
+        selection=(--bin vave-firmware --features emulator-log)
+        ram_code=ram-code-release.txt
+        ;;
     vave-dsp-check) selection=(--bin vave-dsp-check --features emulator-log) ;;
     vave-prototype)
         selection=(--bin vave-prototype --features emulator-prototype)
@@ -57,6 +59,14 @@ case "${1:-}" in
         ;;
 esac
 image="$1"
+if [[ -n "${ram_code:-}" ]]; then
+    # The test build also holds the timed songs, the kernels, and the test of the second core.
+    # A package holds no more than the linker allows, so what is not timed is built for size.
+    # The other builds do the same, because smaller code leaves more room for code in RAM.
+    for crate in vave-app vave-demo vave-panel; do
+        selection+=(--config "profile.firmware.package.${crate}.opt-level=\"s\"")
+    done
+fi
 
 # shellcheck source=scripts/device-toolchain.bash
 source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
@@ -116,10 +126,9 @@ else
 fi
 cp -- "${built}/${selection[1]}" "${output}/${image}.elf.part"
 extract "${output}/${image}.elf.part" "${output}/${image}.bin.part"
-ram_code="${root}/crates/vave-firmware/ram-code.txt"
 # A list without a function leaves all code in flash, as the recording for a new list needs.
-if [[ "${image}" == vave-firmware-test ]] && grep --quiet --invert-match '^#' "${ram_code}"; then
-    "${scripts}/check-ram-code" "${ram_code}" "${output}/${image}.elf.part" >&2
+if [[ -n "${ram_code:-}" ]] && grep --quiet --invert-match '^#' "${root}/crates/vave-firmware/${ram_code}"; then
+    "${scripts}/check-ram-code" "${root}/crates/vave-firmware/${ram_code}" "${output}/${image}.elf.part" >&2
 fi
 # A check that reads an image meanwhile sees the old one or the new one.
 [[ "${recorded}" == no ]] || mv -- "${record}" "${output}/${image}.record"

@@ -7,7 +7,8 @@ from pathlib import Path
 USAGE = """usage: self-test-ram-code-choice
 
 Gives ram-code-choice small recordings of a program that does not exist, and fails unless
-it proposes the functions that miss most, within the limit, and none outside the engine.
+it proposes the functions that miss most, within the limit, and none outside the crates
+that may run from RAM.
 Broken recordings and builds must be refused. At the end, propose-ram-code reads the
 present test build, which must be built."""
 
@@ -26,6 +27,7 @@ FAST = "_RNvNtCs3_8vave_dsp4fast3hot"
 SLOW = "_RNvNtCs4_11vave_engine4slow4cold"
 FOR_FIRMWARE = "_RINvNtCs3_8vave_dsp4fast5applyNtNtCs9_13vave_firmware7service7ServiceE"
 RECOVERY = "_RNvNtCs5_13vave_recovery10supervisor4tick"
+DEMO = "_RNvNtCs8_9vave_demo5sound6render"
 OF_CORE = "_RNvXNtCs6_4core3cmpNtNtCs3_8vave_dsp4fast3Hot2eq"
 # The functions in the order of their addresses, with their sizes in lines.
 PROGRAM = {TIMER: 1, START: 1, FAST: 20, SLOW: 40, FOR_FIRMWARE: 40, RECOVERY: 40, OF_CORE: 40}
@@ -52,6 +54,13 @@ def recording(places, program, rounds=3, runs=3, marks=0):
             for name in list(program)[2:]:
                 words += [places[name] + line | marks for line in range(program[name])]
         words.append(places[TIMER])
+    return b"".join(word.to_bytes(4, "little") for word in words)
+
+
+def scene_recording(places, program, rounds=2, runs=3):
+    """Runs every function a few times in each of 4 scenes, and ends with a mark."""
+    code = [places[name] + line for name in program for line in range(program[name])]
+    words = ([BLOCK_STARTS] + code * runs) * 4 * rounds + [BLOCK_STARTS]
     return b"".join(word.to_bytes(4, "little") for word in words)
 
 
@@ -105,6 +114,10 @@ def main(argv):
         trial.expect("a copy of the compiler", [COLD, HOT], everything, program=copies)
         generic = "_RINvMs_NtCs3_8vave_dsp4fastINtB2_4LoopKj4_E3runNtNtCs7_4core3ops3AddE"
         trial.expect("a generic function", ["8vave_dsp4fast*4Loop*3run*4core3ops3Add*"], everything, program={TIMER: 1, START: 1, generic: 20})
+        scenes = {FAST: 20, SLOW: 40, FOR_FIRMWARE: 40, DEMO: 20}
+        words = scene_recording(listing(scenes)[1], scenes)
+        trial.expect("scenes", [COLD, HOT, "9vave_demo5sound6render"], everything, "--scenes", program=scenes, words=words)
+        trial.refuse("one round of scenes", "it holds 1 whole rounds, and 2 are needed", everything, "--scenes", program=scenes, words=words[: len(words) // 2 + 4])
         trial.expect("the start of a block", [f"{(FIRST_LINE + 1) * LINE:x}"], "--start")
         trial.refuse("one round", "it holds 1 whole rounds, and 2 are needed", everything, rounds=1)
         trial.refuse("an empty recording", "it holds 0 whole rounds", everything, words=b"")

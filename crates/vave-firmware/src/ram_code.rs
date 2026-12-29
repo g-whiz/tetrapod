@@ -1,6 +1,7 @@
-//! The copy of the busiest functions of the sound engine into RAM, which `ram-code.txt`
-//! lists. The recovery core and the watchdog run before it, and the service interrupt
-//! during it, so a copy that fails or never ends leads to a reset.
+//! The copy of the busiest functions into RAM, which `ram-code.txt` lists for the test build
+//! and `ram-code-release.txt` for every other one. The recovery core and the watchdog run
+//! before it, and the service interrupt during it, so a copy that fails or never ends leads
+//! to a reset.
 
 use vave_recovery::CodeWindows;
 
@@ -24,14 +25,14 @@ pub(crate) struct Loaded(());
 /// `check-ram-code` finds the function by its name.
 #[inline(never)]
 #[cfg_attr(
-    not(all(target_os = "none", feature = "recovery-test")),
+    not(target_os = "none"),
     expect(
         clippy::unnecessary_wraps,
-        reason = "only the test build for the device can be refused"
+        reason = "only a build for the device can be refused"
     )
 )]
 pub(crate) fn load() -> Result<Loaded, CodeWindows> {
-    #[cfg(all(target_os = "none", feature = "recovery-test"))]
+    #[cfg(target_os = "none")]
     {
         let found = windows();
         crate::retained::CODE_WINDOWS.write(found.to_words());
@@ -46,7 +47,9 @@ pub(crate) fn load() -> Result<Loaded, CodeWindows> {
 }
 
 #[cfg(all(target_os = "none", feature = "recovery-test"))]
-pub(crate) use section::{WINDOWS, windows};
+pub(crate) use section::WINDOWS;
+#[cfg(target_os = "none")]
+pub(crate) use section::windows;
 
 /// Stands for windows that hold nothing.
 #[cfg(all(not(target_os = "none"), feature = "recovery-test"))]
@@ -57,7 +60,7 @@ pub(crate) const fn windows() -> CodeWindows {
     }
 }
 
-#[cfg(all(target_os = "none", feature = "recovery-test"))]
+#[cfg(target_os = "none")]
 mod section {
     #![expect(
         unsafe_code,

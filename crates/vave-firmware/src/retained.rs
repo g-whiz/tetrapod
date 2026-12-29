@@ -2,7 +2,7 @@
 
 use core::ptr::with_exposed_provenance_mut;
 
-#[cfg(all(target_os = "none", feature = "recovery-test"))]
+#[cfg(target_os = "none")]
 use vave_recovery::CodeWindows;
 #[cfg(feature = "recovery-test")]
 use vave_recovery::{FailingStarts, Mailbox, SecondCoreStart, StepMark, StepReport};
@@ -11,7 +11,7 @@ use vave_recovery::{Record, interface};
 const BOOT_RECORD: Words<{ Record::WORDS }> = Words(interface::BOOT_RECORD_ADDRESS);
 #[cfg(feature = "recovery-test")]
 pub(crate) const FAILING_STARTS: Words<{ FailingStarts::WORDS }> = Words(FailingStarts::ADDRESS);
-#[cfg(all(target_os = "none", feature = "recovery-test"))]
+#[cfg(target_os = "none")]
 pub(crate) const CODE_WINDOWS: Words<{ CodeWindows::WORDS }> = Words(CodeWindows::ADDRESS);
 #[cfg(feature = "recovery-test")]
 pub(crate) const SECOND_CORE_START: Words<{ SecondCoreStart::WORDS }> =
@@ -48,7 +48,7 @@ impl<const N: usize> Words<N> {
         unsafe { address.read_volatile() }
     }
 
-    #[cfg(feature = "recovery-test")]
+    #[cfg(any(target_os = "none", feature = "recovery-test"))]
     #[expect(unsafe_code, reason = "this RAM lies outside the memory of Rust")]
     pub(crate) fn write(&self, words: [u32; N]) {
         let address = with_exposed_provenance_mut::<[u32; N]>(self.0);
