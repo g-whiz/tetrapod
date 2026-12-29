@@ -11,6 +11,8 @@ mod buttons;
 #[cfg(test)]
 mod controls;
 #[cfg(test)]
+mod effects;
+#[cfg(test)]
 mod hits;
 #[cfg(test)]
 mod holds;

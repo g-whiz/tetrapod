@@ -2,7 +2,7 @@ use vave_engine::{
     Recording,
     chops::{Chop, ChopLength, Chops},
 };
-use vave_mod::{Norm, Patch};
+use vave_mod::{InsertIndex, Norm, Patch};
 use vave_seq::{
     BLOCK_FRAMES, BlockOutput, Changed, ClipId, ClipIndex, ClipPosition, ClipView, Command, Edit,
     EditError, Frames, History, HistoryError, Launch, LaunchQuantization, Level, LiveNote,
@@ -10,7 +10,12 @@ use vave_seq::{
     TRACKS, Tempo, TrackIndex,
 };
 
-use crate::{Key, Mixer, Sounds, Strip, chop, mixer::FULL, sound};
+use crate::{
+    Effects, Key, Mixer, Sounds, Strip, chop,
+    effects::{Effect, EffectPart},
+    mixer::FULL,
+    sound,
+};
 
 /// Stands for the sound where it makes no difference, such as for the position in a
 /// clip.
@@ -51,6 +56,7 @@ pub(crate) struct Content {
     mixer: Mixer,
     chops: Chops,
     sounds: Sounds,
+    effects: Effects,
     playback: Playback,
 }
 
@@ -77,6 +83,7 @@ impl Content {
             mixer: Mixer::START,
             chops: Chops::new(),
             sounds: Sounds::new(),
+            effects: Effects::START,
             playback: Playback::START,
         }
     }
@@ -93,6 +100,7 @@ pub struct Session {
     breaks: &'static [Recording<'static>],
     chops: Chops,
     sounds: Sounds,
+    effects: Effects,
     block_start: u32,
     /// The loudest sample of each track in its last blocks, from 0 to 128.
     peaks: [u8; TRACKS],
@@ -133,6 +141,7 @@ impl Session {
             breaks: &[],
             chops: Chops::new(),
             sounds: Sounds::new(),
+            effects: Effects::START,
             block_start: 0,
             peaks: [0; TRACKS],
             loudness: [0; TRACKS],
@@ -168,6 +177,59 @@ impl Session {
         &self.sounds
     }
 
+    /// Returns the insert effects of the tracks, and the settings of the delay and the reverb.
+    /// The function is safe to call in the audio path.
+    #[must_use]
+    pub const fn effects(&self) -> &Effects {
+        &self.effects
+    }
+
+    /// Keeps what a change outside the song is about to replace, for the undo.
+    fn record(&mut self, key: UndoKey, old: [u8; OTHER_BYTES]) -> Result<(), HistoryError> {
+        self.history.record(&self.song, key.entry(old))?;
+        self.is_unsaved = true;
+        self.changes = self.changes.wrapping_add(1);
+        Ok(())
+    }
+
+    /// Replaces the effect in a slot of a track, or some of its values.
+    pub(crate) fn set_effect(
+        &mut self,
+        track: TrackIndex,
+        slot: InsertIndex,
+        effect: Effect,
+    ) -> Result<(), HistoryError> {
+        let mut effects = self.effects;
+        effects.set_slot(track, slot, effect);
+        self.change_effects(&effects, &EffectPart::of_slot(track, slot))
+    }
+
+    /// Turns a value of the delay or the reverb by a number of detents.
+    pub(crate) fn turn_send(&mut self, number: u8, detents: i8) -> Result<(), HistoryError> {
+        let Some((parameter, old)) = self.effects.send(number) else {
+            return Ok(());
+        };
+        let mut effects = self.effects;
+        effects.set_send(number, sound::turned(&parameter, old, detents));
+        self.change_effects(&effects, &[EffectPart::Sends])
+    }
+
+    /// Takes other effects, which differ from the present ones only in `parts`.
+    fn change_effects(
+        &mut self,
+        effects: &Effects,
+        parts: &[EffectPart],
+    ) -> Result<(), HistoryError> {
+        for part in parts {
+            let old = self.effects.part(*part);
+            if old != effects.part(*part) {
+                self.record(UndoKey::Effect(*part), old)?;
+            }
+        }
+        self.effects = *effects;
+        Ok(())
+    }
+
     /// Turns a value of the sound of a track by a number of detents.
     pub(crate) fn turn_sound(
         &mut self,
@@ -182,13 +244,8 @@ impl Session {
         if new == old {
             return Ok(());
         }
-        self.history.record(
-            &self.song,
-            UndoKey::Sound(track, number).entry(to_bytes(old)),
-        )?;
+        self.record(UndoKey::Sound(track, number), to_bytes(old))?;
         self.sounds.replace(track, number, new);
-        self.is_unsaved = true;
-        self.changes = self.changes.wrapping_add(1);
         Ok(())
     }
 
@@ -251,6 +308,7 @@ impl Session {
         content.mixer = self.mixer.without_throws();
         content.chops.clone_from(&self.chops);
         content.sounds.clone_from(&self.sounds);
+        content.effects = self.effects;
         content.playback = Playback {
             tempo: status.tempo(),
             quantization: status.quantization(),
@@ -268,12 +326,14 @@ impl Session {
             self.mixer = content.mixer;
             self.chops.clone_from(&content.chops);
             self.sounds.clone_from(&content.sounds);
+            self.effects = content.effects;
             content.playback
         } else {
             let reset = self.song.apply(&Edit::Reset);
             debug_assert!(reset.is_ok(), "a song can always be emptied");
             self.mixer = Mixer::START;
             self.sounds = Sounds::new();
+            self.effects = Effects::START;
             if !self.place_bars() {
                 self.cut_first_break();
             }
@@ -305,11 +365,8 @@ impl Session {
 
     pub(crate) fn set_chop(&mut self, number: u8, chop: Chop) -> Result<(), HistoryError> {
         if let Some(old) = self.chops.get(number) {
-            let old = UndoKey::Chop(number).entry(chop::to_bytes(old));
-            self.history.record(&self.song, old)?;
+            self.record(UndoKey::Chop(number), chop::to_bytes(old))?;
         }
-        self.is_unsaved = true;
-        self.changes = self.changes.wrapping_add(1);
         let set = self.chops.set(number, Some(chop));
         debug_assert!(set.is_ok(), "the interface shows only chops that exist");
         Ok(())
@@ -345,9 +402,10 @@ impl Session {
             song,
             chops,
             sounds,
+            effects,
             ..
         } = self;
-        let changed = history.undo(song, |other| exchange(chops, sounds, other));
+        let changed = history.undo(song, |other| exchange((chops, sounds, effects), other));
         self.is_unsaved |= changed.is_some();
         changed
     }
@@ -360,9 +418,10 @@ impl Session {
             song,
             chops,
             sounds,
+            effects,
             ..
         } = self;
-        let changed = history.redo(song, |other| exchange(chops, sounds, other));
+        let changed = history.redo(song, |other| exchange((chops, sounds, effects), other));
         self.is_unsaved |= changed.is_some();
         changed
     }
@@ -542,22 +601,53 @@ pub(crate) enum UndoKey {
     Chop(u8),
     /// The value with this number in the sound of a track.
     Sound(TrackIndex, u8),
+    Effect(EffectPart),
 }
+
+/// The first half of the keys of what belongs to the chops, to the sound of the first track, to
+/// its insert effects, and to the delay and the reverb.
+const CHOP_KEYS: u8 = 0;
+const SOUND_KEYS: u8 = 1;
+const INSERT_KEYS: u8 = 5;
+const SEND_KEYS: u8 = 9;
+
+/// The keys of an insert slot: one for its kind, and one for each half of its values.
+const SLOT_KEYS: u8 = 4;
 
 impl UndoKey {
     fn entry(self, value: [u8; OTHER_BYTES]) -> Other {
         let key = match self {
-            Self::Chop(number) => [0, number],
-            Self::Sound(track, number) => [track.number() + 1, number],
+            Self::Chop(number) => [CHOP_KEYS, number],
+            Self::Sound(track, number) => [SOUND_KEYS + track.number(), number],
+            Self::Effect(EffectPart::Kind(track, slot)) => {
+                [INSERT_KEYS + track.number(), slot.number() * SLOT_KEYS]
+            }
+            Self::Effect(EffectPart::Values(track, slot, half)) => [
+                INSERT_KEYS + track.number(),
+                slot.number() * SLOT_KEYS + 1 + half,
+            ],
+            Self::Effect(EffectPart::Sends) => [SEND_KEYS, 0],
         };
         Other::new(u16::from_be_bytes(key), value)
     }
 
     pub(crate) fn from_number(key: u16) -> Option<Self> {
-        let [track, number] = key.to_be_bytes();
-        Some(match track.checked_sub(1) {
-            None => Self::Chop(number),
-            Some(track) => Self::Sound(TrackIndex::new(track).ok()?, number),
+        let [group, number] = key.to_be_bytes();
+        Some(match group {
+            CHOP_KEYS => Self::Chop(number),
+            SOUND_KEYS..INSERT_KEYS => {
+                Self::Sound(TrackIndex::new(group - SOUND_KEYS).ok()?, number)
+            }
+            INSERT_KEYS..SEND_KEYS => {
+                let track = TrackIndex::new(group - INSERT_KEYS).ok()?;
+                let slot = InsertIndex::new(number / SLOT_KEYS).ok()?;
+                Self::Effect(match (number % SLOT_KEYS).checked_sub(1) {
+                    None => EffectPart::Kind(track, slot),
+                    Some(half) => EffectPart::Values(track, slot, half),
+                })
+            }
+            SEND_KEYS => Self::Effect(EffectPart::Sends),
+            _ => return None,
         })
     }
 }
@@ -569,7 +659,10 @@ fn to_bytes(value: Norm) -> [u8; OTHER_BYTES] {
 }
 
 /// Puts back what the undo kept, and returns what it replaces.
-fn exchange(chops: &mut Chops, sounds: &mut Sounds, other: Other) -> [u8; OTHER_BYTES] {
+fn exchange(
+    (chops, sounds, effects): (&mut Chops, &mut Sounds, &mut Effects),
+    other: Other,
+) -> [u8; OTHER_BYTES] {
     let old = match UndoKey::from_number(other.key()) {
         Some(UndoKey::Chop(number)) => {
             let present = chops.get(number).map(chop::to_bytes);
@@ -581,6 +674,7 @@ fn exchange(chops: &mut Chops, sounds: &mut Sounds, other: Other) -> [u8; OTHER_
             let value = Norm::saturating(u16::from_le_bytes([low, high]));
             sounds.replace(track, number, value).map(to_bytes)
         }
+        Some(UndoKey::Effect(part)) => Some(effects.exchange(part, other.value())),
         None => None,
     };
     debug_assert!(old.is_some(), "the undo keeps only what existed");

@@ -228,7 +228,7 @@ fn mix(canvas: &mut Canvas<'_>, sound: &SynthesizerSound, area: Area, periods: f
 
 /// The loudness of a filter from 36 dB below that of the input to 18 dB above it, from 0 to
 /// 1, at a place from 20 to 20,000 Hz.
-struct Response {
+pub(super) struct Response {
     /// The type of the filter: low, band, or high.
     kind: u8,
     cutoff: f32,
@@ -241,17 +241,18 @@ struct Response {
 impl Response {
     const OCTAVES: f32 = 9.965_784;
 
-    fn new(sound: &SynthesizerSound) -> Self {
-        let peak = 2.0 * log2(sound.value(9));
+    /// Takes the type as its place in the list, the cutoff, and the resonance in its unit.
+    pub(super) fn new(kind: u8, cutoff: Norm, resonance: f32) -> Self {
+        let peak = 2.0 * log2(resonance);
         Self {
-            kind: sound.stored(7).choice(3),
-            cutoff: sound.stored(8).to_f32(),
+            kind,
+            cutoff: cutoff.to_f32(),
             peak,
             damping: exp2(-peak),
         }
     }
 
-    fn at(&self, place: f32) -> f32 {
+    pub(super) fn at(&self, place: f32) -> f32 {
         /// The decibels of a power that doubles.
         const DOUBLED: f32 = 3.010_3;
         let octaves = 2.0 * Self::OCTAVES * (place - self.cutoff);
@@ -268,7 +269,7 @@ impl Response {
 }
 
 fn filter(canvas: &mut Canvas<'_>, sound: &SynthesizerSound, area: Area, look: &Look) {
-    let response = Response::new(sound);
+    let response = Response::new(sound.stored(7).choice(3), sound.stored(8), sound.value(9));
     curve(canvas, area, 3, &look.filled(), |place| response.at(place));
     canvas.begin_part(0);
     let place = point(area, response.cutoff, response.at(response.cutoff));
@@ -574,8 +575,7 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
             Some((number, descriptor, stored))
         });
         let Some((number, descriptor, stored)) = parameter else {
-            canvas.rounded(area, CARD_RADIUS, theme::EMPTY_OUTLINE);
-            canvas.rounded(area.inset(1), CARD_RADIUS - 1, theme::BACKGROUND);
+            empty_card(canvas, area);
             continue;
         };
         let (symbol, has_effect) = if let Some(sound) = session.sounds().synthesizer(track) {
@@ -609,8 +609,14 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     }
 }
 
+/// Draws the outline of a card without content.
+pub(super) fn empty_card(canvas: &mut Canvas<'_>, area: Area) {
+    canvas.rounded(area, CARD_RADIUS, theme::EMPTY_OUTLINE);
+    canvas.rounded(area.inset(1), CARD_RADIUS - 1, theme::BACKGROUND);
+}
+
 /// Returns the area of the card above a knob.
-const fn value_area(column: i16) -> Area {
+pub(super) const fn value_area(column: i16) -> Area {
     Area::new(
         GAP + column * COLUMN,
         VALUES_TOP,

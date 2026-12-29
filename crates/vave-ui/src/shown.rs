@@ -143,6 +143,9 @@ impl Shown {
             | Screen::Chop
             | Screen::Sound
             | Screen::Engines
+            | Screen::Inserts
+            | Screen::Insert
+            | Screen::Sends
             | Screen::Projects
             | Screen::SaveQuestion => Moving::Nothing,
         };
@@ -157,10 +160,13 @@ impl Shown {
                     | Screen::Note
                     | Screen::Chop
                     | Screen::Engines
+                    | Screen::Inserts
+                    | Screen::Insert
             )
             .then(|| interface.track()),
             page: match screen {
                 Screen::Sound => Some(interface.sound_page(session)),
+                Screen::Insert | Screen::Sends => Some(interface.effect_pages(session).1),
                 Screen::Note => Some(interface.value_page() as u8),
                 Screen::Steps => Some(interface.page()),
                 Screen::Overview
@@ -172,6 +178,7 @@ impl Shown {
                 | Screen::Track
                 | Screen::Chop
                 | Screen::Engines
+                | Screen::Inserts
                 | Screen::Projects
                 | Screen::SaveQuestion => None,
             }
