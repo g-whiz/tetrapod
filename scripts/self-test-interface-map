@@ -13,15 +13,21 @@ for, and unless a map that is not valid is refused."""
 
 ROOT = Path(__file__).resolve().parent.parent
 MAP = """limit = 3
+exclusive = [["empty", "note"]]
+
+[conditions]
+empty = "a"
+note = "a"
 
 [meanings]
 HOME = "up"
 EDIT = "down"
 
 [groups.top]
-others = { SEQ = "off" }
+rest = { SEQ = "pulse" }
 controls = [
-    { control = "PLAY", does = "starts", light = "solid", what = "Starts", source = "a" },
+    { control = "PLAY", does = "starts", light = "solid", active = "beat", what = "Starts", source = "a" },
+    { control = "SAVE", holding = "SEQ", does = "saves", light = "solid", what = "Saves", source = "a" },
 ]
 
 [[context]]
@@ -47,12 +53,24 @@ built = true
 looks = "Hits"
 path = ["press EDIT"]
 use = ["top"]
+rest = { "WHITE 1-8" = "pulse" }
 controls = [
     { control = "HOME", does = "opens", to = "overview", light = "solid", what = "Up", source = "a" },
-    { control = "SEQ", gesture = "hold", does = "shows", light = "hold", sign = "a", what = "Shows", source = "a" },
-    { control = "WHITE 1-8", does = "plays", sign = "the frame", what = "Plays", source = "a" },
-    { control = "KNOB 1", holding = "WHITE 1-8", does = "changes", shows = "a", sign = "a", what = "Changes", source = "a" },
+    { control = "FX", does = "opens", to = "effects", light = "solid", what = "Opens", source = "a" },
+    { control = "FX", gesture = "preview", does = "shows", to = "effects", what = "Shows", source = "a" },
+    { control = "WHITE 1-8", does = "enters", light = "solid", when = "empty", what = "Enter", source = "a" },
+    { control = "KNOB 1", holding = "WHITE 1-8", does = "changes", when = "note", shows = "a", what = "Changes", source = "a" },
+    { control = "GLO", gesture = "hold", does = "shows", what = "Shows", source = "a", interim = true },
 ]
+
+[[context]]
+id = "effects"
+name = "Effects"
+level = 3
+parent = "track"
+built = false
+looks = "Slots"
+controls = [{ control = "HOME", does = "opens", to = "track", light = "solid", what = "Up", source = "a" }]
 """
 TRACK_HOME = '{ control = "HOME", does = "opens", to = "overview", light = "solid", what = "Up", source = "a" },'
 SELECT = '{ control = "SELECT", does = "selects", shows = "the frame", what = "Selects", source = "a" },'
@@ -80,25 +98,32 @@ def swap(old, new):
 
 
 HELD = '{ control = "%s", holding = "SEQ", does = "changes", light = "solid", what = "%s", source = "a" },'
-SEQ_PRESS = '{ control = "SEQ", does = "changes", light = "%s", what = "a", source = "a" },'
+SEQ_PRESS = '{ control = "SEQ", does = "changes", light = "solid", what = "a", source = "a" },'
+ENTER = 'does = "enters", light = "solid"'
 VIOLATIONS = [
-    ({1, 11}, more(f'{SEQ_PRESS % "hold"} {HELD % ("OCT+", "a")}')),
+    ({1}, more(SEQ_PRESS)),
+    ({1}, swap('when = "empty", ', "")),
+    ({1}, more('{ control = "FX", gesture = "double", does = "changes", light = "solid", sign = "a", what = "a", source = "a" },')),
+    ({1, 3, 4}, more('{ control = "FX", gesture = "hold", does = "shows", what = "a", source = "a" },')),
     ({2, 3}, more('{ control = "SEL", does = "changes", what = "a", source = "a" },')),
     ({2}, more('{ control = "SEL", does = "nothing", light = "solid", what = "a", source = "a" },')),
-    ({2}, lambda text: more(HELD % ("OCT+", "a"))(text).replace('SEQ = "off"', 'SEQ = "as before"')),
-    ({3}, swap('sign = "the frame", what = "Plays"', 'what = "Plays"')),
-    ({3}, swap('shows = "a", sign = "a"', 'shows = "a"')),
-    ({4, 2}, swap('light = "hold", ', "")),
+    ({2}, more('{ control = "SEL", does = "changes", light = "pulse", what = "a", source = "a" },')),
+    ({2}, swap('active = "beat"', 'active = "pulse"')),
+    ({2}, swap(ENTER, 'does = "enters", light = "content"')),
+    ({2}, more(HELD.replace('"solid"', '"beat"') % ("OCT+", "a"))),
+    ({2, 3}, swap('SEQ = "pulse"', 'SEQ = "solid"')),
+    ({2}, swap('SEQ = "pulse"', 'SEQ = "pulse", SEL = "pulse"')),
+    ({2, 3}, swap(ENTER, 'does = "enters"')),
+    ({3, 7}, swap('when = "note", shows = "a"', 'when = "note", sign = ""')),
+    ({4, 3}, more('{ control = "SEL", gesture = "hold", does = "shows", what = "a", source = "a" },')),
     ({5}, swap('to = "overview", light', 'to = "?", light')),
-    ({5}, swap("level = 2", "level = 3")),
-    ({6}, swap('what = "Up"', 'means = "a", what = "Up"')),
-    ({7}, swap('shows = "a", sign', "sign")),
+    ({5}, swap("level = 2", "level = 4")),
+    ({6}, swap('to = "overview", light = "solid"', 'to = "overview", light = "solid", means = "a"')),
+    ({7}, swap('when = "note", shows = "a"', 'when = "note", sign = "a"')),
     ({8}, swap('looks = "Hits"', 'looks = "Tracks"')),
     ({8}, swap('looks = "Hits"', 'looks = "Hits"\nempty = true')),
     ({9}, swap(SELECT, LOSES)),
     ({10}, swap("limit = 3", "limit = 2")),
-    ({11}, more('{ control = "WHITE 1-8", gesture = "hold", does = "shows", sign = "a", what = "a", source = "a" },')),
-    ({12}, swap('does = "plays"', 'does = "starts"')),
 ]
 UNREACHABLE = """
 [[context]]
@@ -115,10 +140,14 @@ INVALID = [
     ("unknown context 'nowhere'", swap('to = "track"', 'to = "nowhere"')),
     ("no built control does 'press SEL'", swap('path = ["press EDIT"]', 'path = ["press SEL"]')),
     ("its path leads to ['overview']", swap('path = ["press EDIT"]', "path = []")),
-    ("a key has two functions", more('{ control = "WHITE 8-9", does = "plays", sign = "a", what = "a", source = "a" },')),
-    ("does nothing but is held", swap('holding = "WHITE 1-8"', 'holding = "WHITE 9"')),
+    ("a key has two functions", more('{ control = "WHITE 8-9", does = "plays", light = "solid", what = "a", source = "a" },')),
+    ("has no light at rest", swap('holding = "WHITE 1-8"', 'holding = "WHITE 9"')),
     ("no such keys", swap('"WHITE 1-8", does', '"WHITE 1-18", does')),
     ("safe is missing", swap(SELECT, SELECT.replace("source", 'replaces = "a", source'))),
+    ("shows what no press opens", swap('"preview", does = "shows", to = "effects"', '"preview", does = "shows", to = "overview"')),
+    ("share keys", swap('control = "WHITE 1-8", does', 'control = "WHITE 1-9", does')),
+    ("unknown condition", swap('note = "a"\n', "")),
+    ("a knob has no light", swap(SELECT, SELECT.replace("shows", 'light = "solid", shows'))),
     ("cannot read", swap("limit = 3", "limit = ")),
 ]
 

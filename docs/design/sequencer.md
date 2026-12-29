@@ -501,7 +501,7 @@ The button REC needs these parts of the interface (proposal):
 | Press REC while the song plays | Begins a take on the shown track, or ends it. If the track plays no clip, the shown clip is launched as well. |
 | Press REC while the song is stopped | Waits for the start, or stops waiting. PLAY then starts the count-in, the song, and the take. |
 | Press REC or PLAY during the count-in | Cancels it. |
-| Hold REC | Shows the record quantization, the count-in, and the metronome on three of the four knobs. The release then neither begins nor ends a take. |
+| Hold GLO and press REC | Opens a page with the record quantization, the count-in, and the metronome on three of the four knobs. REC itself is only pressed (OD-217). |
 | Undo | Calls `undo_recorded` in place of `undo`, also when nothing is recorded. |
 | Light of REC | Solid for `RecordStatus::Off` where a take can begin, and otherwise dark. It flashes fast for `Waiting` and `CountIn`, and with the beat for `Recording`. `Status::recording` gives the value and the track. |
 | Screen | The notes appear as they are stored. If `lost_notes` rises, a message gives the reason of the refusal. |
@@ -699,7 +699,7 @@ The owner answers the other questions. Questions 2 and 3 concern the undo of Sec
 
 2. Is it acceptable that the first undo covers clips, scenes, tunings, the seed, chops, and the values of the instruments, or does it have to include the mixer from the start?
 3. Is one gesture one step, as Section 6.3 describes it, with a pause of 1 s between two turns of the same knob?
-4. Answered by OD-116, which also gives the controls for undo and redo.
+4. Answered by OD-116. OD-218 now gives the controls for undo and redo.
 5. If a chord has more notes than a synthesizer track with several voices can play, which notes are lost? The crate loses the higher ones (Section 3.5), and Section 3 of `docs/design/architecture.md` proposes the rule of OD-117 instead. For a sound with one voice, OD-117 has decided this. The crate plays the lowest note there, so it has to change, and for the last note played it needs the order in which the notes were added, which no project stores. A drum kit loses the hits with the lower numbers. Is that right?
 
 The owner decides the next one by ear. The simulation plays micro-timing and repeats, and Section 4.1 describes what the crate does until then:

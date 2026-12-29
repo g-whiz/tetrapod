@@ -8,7 +8,7 @@
 
 ## Abstract
 
-The interface is a hierarchy of screens. EDIT opens whatever is selected or held, HOME goes back up one level, and holding HOME leads to the overview. The owner has decided on these rules, on screens without help text or names under icons, on the colour palette and rounded shapes, on black keys that switch the screen except in the step editors, and on the main content of five screens: the overview that launches and stops clips, the step editors of a drum clip and of a melody, the grid of the sampler, and the editor of one chop. The owner has also decided how the user reaches the modulators and assigns them to parameters, what the first page of a hi-hat shows, that a roll looks and works the same in every step editor, and that the speed, pitch, level, and pan of the sampler share one page. The list of projects shows small pictures of the clips of each project. The mascot Tetra has a prominent role, and its looks stand in place of names for presets. As a principle for all screens, the user sees what they hear. The names of the buttons say what they open, and each state of a button's light has one meaning on every screen. How the user chooses a synthesizer engine is decided provisionally. Most other controls are proposals or open questions, and one table lists what each control does on each screen.
+The interface is a hierarchy of screens. EDIT opens whatever is selected or held, HOME goes back up one level, and holding HOME leads to the overview. The owner has decided on these rules, on screens without help text or names under icons, on the colour palette and rounded shapes, on black keys that switch the screen except in the step editors, and on the main content of five screens: the overview that launches and stops clips, the step editors of a drum clip and of a melody, the grid of the sampler, and the editor of one chop. The owner has also decided how the user reaches the modulators and assigns them to parameters, what the first page of a hi-hat shows, that a roll looks and works the same in every step editor, and that the speed, pitch, level, and pan of the sampler share one page. The list of projects shows small pictures of the clips of each project. The mascot Tetra has a prominent role, and its looks stand in place of names for presets. As a principle for all screens, the user sees what they hear. The names of the buttons say what they open, and each state of a light has one meaning on every screen. On one screen, a button or a key is either pressed or held with another control, and its light tells which. How the user chooses a synthesizer engine is decided provisionally. Most other controls are proposals or open questions, and one table lists what each control does on each screen.
 
 ## 1. Introduction
 
@@ -48,11 +48,11 @@ EDIT goes down one level, and HOME goes up:
 
 - EDIT alone opens whatever is selected or highlighted (OD-109).
 - Holding a thing and pressing EDIT opens the editor of exactly that thing, on the whole device (OD-66).
-- Holding a thing and pressing another button opens the function of that button for that thing (OD-157). For example, a clip and GLO open the settings of the clip, and a drum hit and ENV open its decay.
+- Holding a thing and pressing another button opens the function of that button for that thing (OD-157). For example, a clip and GLO open the settings of the clip, and a drum hit and ENV open its decay. OD-217 rules this out for a key that also has a function for a press, and Section 5.17 proposes what replaces it.
 - A tap on HOME goes up one level. In the overview, it opens the list of projects (OD-110).
 - Holding HOME leads straight to the overview (OD-110).
 
-EDIT acts when it is released, because holding it also gives the undo (OD-116 and Section 3.15).
+EDIT opens something and is only pressed. Until the undo moves to GLO (OD-218), the interface lets EDIT act when it is released.
 
 The owner said about OD-109: "I need to think more about the details". The details can therefore change.
 
@@ -104,7 +104,7 @@ SELECT and the first four white keys choose a project (OD-171):
 | Press one of the first four white keys | Selects the project of that key |
 | Press the key of the selected project | Opens the project |
 
-The light of the selected project's key pulses, and the lights of the other three keys are solid, also for empty places (OD-171). The slow pulse of Section 3.20 is the project's reading of "pulse".
+The light of the selected project's key pulses, and the lights of the other three keys are solid, also for empty places (OD-171). The slow pulse was the project's reading of "pulse". By OD-217, a slow pulse stands for a function for a hold, so Section 5.17 proposes solid lights for all four keys. The screen shows which project is selected.
 
 EDIT opens the project actions of the selected project, and HOME leads back to the list. The owner's comment named no exact place, so this is the project's reading (OD-173). Section 5.12 proposes what the actions are.
 
@@ -124,7 +124,7 @@ What a press of a key does depends on the state of its slot:
 
 - The key of a playing clip stops the clip at the start of the next bar (OD-131).
 - If another clip of the track waits, the key of the playing clip drops the waiting one instead, and the playing clip stays (the project's reading of OD-181).
-- The key of a waiting clip takes its launch back. Pressing GLO while the key is held does not (OD-180).
+- The key of a waiting clip takes its launch back. Pressing GLO while the key is held does not (OD-180), but the key has only one kind of function by OD-217 (Section 5.17).
 - The key of an empty slot selects the slot, which a yellow plus marks (OD-182).
 
 A clip can be copied into a free slot of its own track, or to another track with the same instrument (OD-183). Section 5.4 proposes the details of the lights and the stop.
@@ -215,6 +215,8 @@ On its own screen, a modulator can be switched between two ways of moving a para
 
 A modulator is assigned on the screen that shows the parameter. The user holds LFO and turns the knob of the parameter, which is one of knobs 1 to 4. While LFO is held, ALGORITHM chooses which of the four modulators of the track is assigned (OD-108).
 
+By OD-217, LFO cannot have both the tap and the hold on one screen, and a hold alone shows nothing. Section 5.17 proposes that LFO is only held, and that EDIT opens the view then.
+
 ### 3.13. Pages
 
 If a screen has several pages, OCT+ moves forward to the next one, and OCT- moves back (OD-112). The step editors are an exception. A page there is 16 steps (OD-75), and PRESETS turns the pages (OD-201, OD-202).
@@ -225,7 +227,7 @@ The two effects that all tracks share are called sends. Each send gets one free 
 
 ### 3.15. Undo
 
-Holding EDIT and pressing OCT- undoes one step. Holding EDIT and pressing OCT+ redoes it. If one of these buttons was pressed while EDIT was held, releasing EDIT opens nothing (OD-116).
+On every screen, holding GLO and pressing OCT- undoes one step, and holding GLO and pressing OCT+ redoes it (OD-218). The interface still uses EDIT in place of GLO, as OD-116 had it. If OCT- or OCT+ was pressed while EDIT was held, releasing EDIT opens nothing.
 
 ### 3.16. First Page of a Hi-Hat
 
@@ -279,19 +281,21 @@ The principle guides new screens and proposals. It does not change a screen that
 
 ### 3.20. Lights of the Buttons
 
-The light of each of the 14 buttons has one of five states, and each state has the same meaning on every screen (OD-158):
+The light of each button and each key has the same meaning on every screen (OD-158, OD-217):
 
 | Light | Meaning |
 | --- | --- |
-| Off | The button does nothing here |
-| Solid | The button works here |
-| Slow pulse | The screen of the button is open, or its function is on |
+| Off | It does nothing here |
+| Solid | A press does something. While another control is held, a press together with it does something. |
+| Slow pulse | It is held together with another button, key, or knob, and does nothing alone |
 | Flashes with the beat | Something plays or records |
 | Flashes fast | The unit waits for the user or for the next bar |
 
+The first three states are the owner's words of 2026-12-29 (OD-217). The last two date from OD-158. The owner did not mention them on that day, and the project proposes to keep them for controls with a press. Before OD-217, the slow pulse meant that the screen of a button was open or its function was on. The interface still shows this older meaning, and Section 5.17 proposes what replaces it.
+
 - SAVE is lit only while the project has unsaved changes. The screens of an instrument are an exception, because SAVE saves the preset there (the project's reading of OD-211).
 - OCT- and OCT+ are dark where there is no further page, octave, or set of chops, and in the step editor of a drum clip (OD-202).
-- The lights of the piano keys are an exception. They show what is there, such as clips, steps, and notes (OD-130, OD-132). Only in the list of projects are the keys of empty places lit too (OD-171).
+- The lights of the piano keys show what is there, such as clips, steps, and notes (OD-130, OD-132). OD-217 covers the keys too, so Section 5.17 proposes how both fit together. Only in the list of projects are the keys of empty places lit too (OD-171).
 
 fm1-rust, the board support code, only switches a light on or off [BSP-PANEL]. A test build therefore dimmed lights by switching them quickly, and the owner saw it on the unit (OD-166):
 
@@ -316,7 +320,7 @@ Section 4.4 of `docs/design/engine.md` proposes the details of these parameters,
 
 ### 3.22. Battery
 
-The interface shows the state of the battery, and the settings that GLO opens are one place for it (OD-194). The owner suggested holding GLO to see it quickly. Section 5.14 proposes the details, the other places, and the form.
+The interface shows the state of the battery, and the global values, which EDIT opens while GLO is held, are the place that can be reached from every screen (OD-194, OD-218). Section 5.14 proposes the details, the other places, and the form.
 
 ### 3.23. Breakwater
 
@@ -405,7 +409,7 @@ The levels are proposals. A way that cites an owner decision (OD) is decided.
 | 3 | The scenes | The overview, with SEQ (OD-157) |
 | 3 | The choice of the instrument of a track | The overview, with a turn of ALGORITHM (OD-157) |
 | 3 | The two sends | The mixer, with FX (OD-157) |
-| 3 | The settings of the project, then those of the device | A tap on GLO (OD-157). While GLO is held, the battery page is only a preview (Section 5.14). |
+| 3 | The settings of the project with the battery, then those of the device | Any screen, with GLO held and EDIT (OD-218) |
 | 4 | A part of a track, such as a chop | Its track |
 | 4 | The two pages of a note | The step editor, with the key of the note held and EDIT (Section 5.8) |
 | 4 | The pages of a synthesizer | The first screen of the track, where EDIT opens the selected card (OD-109 and Section 5.11.1). ENV opens the page of the envelope (OD-157). |
@@ -482,44 +486,44 @@ The name of a button says what it opens, on every screen (OD-157). What this is 
 | Button | Function |
 | --- | --- |
 | HOME | A tap goes up one level, and in the overview it opens the list of projects. Holding it leads to the overview (OD-110). In the picker (OD-140) and in the question about unsaved changes (OD-172), it cancels. |
-| EDIT | When released, opens whatever is selected (OD-109) or held (OD-66). In the list of projects, it opens the project actions and not the project (the project's reading of OD-173). Held with OCT- or OCT+, it undoes or redoes one step (OD-116). |
+| EDIT | Opens whatever is selected (OD-109) or held (OD-66). While GLO is held, it opens the global values (OD-218). In the list of projects, it opens the project actions and not the project (the project's reading of OD-173). |
 | SEQ | Opens the steps of the clip. On the overview, it opens the scenes. Held while a knob turns, it opens the curve of the knob's value on every page of the sound (OD-157, OD-191). Held with OCT- or OCT+, it changes the octave in the step editor of a melody (OD-186), as these buttons do there without SEQ (OD-201), and the set of 8 chops in that of a sampler clip (OD-185, OD-202). |
 | ENV | Opens how a sound changes over time (OD-157): the envelope of the synthesizer, the decay of a drum hit, or the shot mode, the fade-out, the attack, and the release of a chop (OD-164) |
 | LFO | Leads to the modulators (OD-157). Tapping it opens the view of the four modulators of a track (OD-206), from the overview (OD-106) or from inside a track (Section 5.10.2). Holding it shows this view on the overview (OD-104), and assigns a modulator on a screen with parameters (OD-108). |
 | FX | Opens the effects of the track (Section 5.10.1). In the mixer, it opens the two sends (OD-157). |
 | ARP | Opens the note effects of the track (OD-157) |
-| GLO | A tap opens everything about the project: the tempo, the key, and the seed, then the settings of the device (OD-157). Holding it shows the battery page until it is released (suggested in OD-194, details in Section 5.14). |
+| GLO | Is only held, on every screen, and does nothing alone. With OCT- it undoes, with OCT+ it redoes, and with EDIT it opens the global values: the tempo, the key, the seed, and the battery, then the settings of the device (OD-218). |
 | SAVE | Saves the project (OD-157). On the screens of an instrument, it saves the preset instead (the project's reading of OD-211). It has no second function that only a hold reaches, because the owner objected to that (OD-193). |
 | SEL | Confirms, also in the picker (OD-140). On the overview, it opens the list of presets for the selected track (OD-211). In the list of projects, it opens the selected one (OD-171). In the view of the modulators, it opens the selected one (OD-106). |
-| OCT-, OCT+ | Turn the pages on every screen that has pages (OD-112), except in the step editors. In that of a melody, they change the octave (OD-201). In that of a sampler clip, they change the set of 8 chops, and in that of a drum clip they do nothing (OD-202). In the grid of the sampler, OCT+ opens the sound page (OD-163). On the other screens, they change the octave. While EDIT is held, they undo and redo (OD-116). |
+| OCT-, OCT+ | Turn the pages on every screen that has pages (OD-112), except in the step editors. In that of a melody, they change the octave (OD-201). In that of a sampler clip, they change the set of 8 chops, and in that of a drum clip they do nothing (OD-202). In the grid of the sampler, OCT+ opens the sound page (OD-163). On the other screens, they change the octave. While GLO is held, they undo and redo (OD-218). |
 | PLAY/STOP, REC | Section 6.4 of `docs/design/sequencer.md` proposes what REC does, and what PLAY/STOP does during a count-in. There is no other proposal yet. |
+
+This table gives SEQ, LFO, HOME, and the keys of clips and steps what the owner chose before OD-217, which rules out some of it. Section 5.17 proposes how to resolve that.
 
 On the other screens where OCT- and OCT+ turn the pages and the keys play the instrument, holding SEQ and pressing one of them also changes the octave (proposal, question 1 in Section 6). The step editor of a melody has this control too (OD-186).
 
-If a button was held and used for something else, its release does nothing. This holds for EDIT (OD-116) and for LFO (OD-104 and Section 5.10.3). For SEQ it is a proposal: after a knob was turned, or another key or button was pressed, the release opens nothing.
+Until the interface follows OD-217 and OD-218, a button that was held and used for something else does nothing when it is released. This holds for EDIT and for LFO (OD-104 and Section 5.10.3). For SEQ it is a proposal: after a knob was turned, or another key or button was pressed, the release opens nothing.
 
 These proposals complete the functions of OD-157:
 
 - A press of SAVE saves the project or, on the screens of an instrument, the preset (OD-211). Holding it does nothing more.
-- GLO pressed while the key of a clip is held opens the settings of the clip, however long the press lasts. Otherwise a tap opens the settings of the project when GLO is released, and holding GLO shows the battery (Section 5.14).
-- A press counts as held after 350 ms, for GLO as for HOME. The simulation uses this time for the screen keys, for HOME, and for GLO.
+- GLO opens the settings of a clip together with its key. Section 5.17 proposes the order: first GLO, then the key.
+- In the present interface, a press of a screen key, HOME, or GLO counts as held after 350 ms.
 - If the held thing has no function for a button, the button acts as if nothing were held. This matters on screens where the keys play notes.
-- SEQ acts when it is released, because holding it has functions of its own.
 - On the overview and the mixer, holding SEQ automates nothing, because no lane reaches the values of the mixer (OD-14).
 - On the overview, ENV, FX, and ARP act on the selected track.
 - ENV opens page 4 of a synthesizer (Section 5.11.1) and the first page of a hit (Section 5.11.4), because these pages hold the envelope and the decay. The shot mode, the fade-out, the attack, and the release of a chop get a page of their own, because the editor of a chop shows only the start, the end, and the waveform (OD-69).
 
 These proposals complete the lights of Section 3.20:
 
-- The light of a button stands for a short press. A function that only a hold reaches does not light the button.
+- The present interface lights a button only for a press. The light of GLO, which is only held, is therefore still off (OD-217 asks for the slow pulse).
 - SAVE is also dark while the song plays, because a press does nothing then. This applies as long as the unit can save only while playback is stopped (OD-18).
 - SAVE is also dark while the battery is too low for a save (Section 5.14), because a press does nothing then. This includes the question about unsaved changes, where SAVE is otherwise solid (OD-172).
 - A button whose screen is not built yet is dark, because it does nothing yet.
 - If several meanings apply at the same time, the one furthest down in the table of Section 3.20 wins.
-- The light of a button also pulses on the screens below its own, such as that of FX on the page of an insert.
-- The function that can be "on" is so far only that of ARP, whose light pulses while a note effect of the track is on.
+- The button of the open screen is off (Section 5.17).
 - PLAY/STOP is solid while the song is stopped and flashes with the beat while it plays. Section 6.4 of `docs/design/sequencer.md` gives the light of REC.
-- OCT- and OCT+ are solid where they change the octave or the set of chops, and dark at the end of the range. While EDIT is held, they are solid if there is a step to undo or to redo.
+- OCT- and OCT+ are solid where they change the octave or the set of chops, and dark at the end of the range. While GLO is held, they are solid if there is a step to undo or to redo.
 - SEL is solid where it confirms a choice, and on the overview, where it opens the presets (OD-211).
 - In the question about unsaved changes, SAVE and HOME are solid (OD-172), and so is SEL.
 - A fast flash is twice as fast as the beat, for the buttons as for the keys of the clips.
@@ -545,7 +549,7 @@ Even when the launch quantization is finer than a bar, the stop waits for the ne
 
 On a stopped unit, the key of a clip also starts playback. By Section 5 of `docs/design/sequencer.md`, a launch on a stopped unit waits until playback starts, so that section has to change once the owner confirms this proposal.
 
-On the overview, holding the key of a clip and pressing EDIT opens the clip (OD-66), but pressing the key also launches the clip or, if it plays, asks for its stop. EDIT and GLO, which opens the settings of the held clip (OD-157), treat this side effect differently:
+By OD-217, the key of a clip cannot keep both its press and its hold, and Section 5.17 proposes to hold SEQ or GLO first. Until the owner has decided, this applies: on the overview, holding the key of a clip and pressing EDIT opens the clip (OD-66), but pressing the key also launches the clip or, if it plays, asks for its stop. EDIT and GLO, which opens the settings of the held clip (OD-157), treat this side effect differently:
 
 - EDIT takes back the launch or the stop that this press asked for (proposal). This works as long as it still waits, which by default lasts until the next bar.
 - GLO does not take a launch back (OD-180). The clip therefore starts at the next bar while its settings are open.
@@ -553,7 +557,7 @@ On the overview, holding the key of a clip and pressing EDIT opens the clip (OD-
 
 The command `CancelLaunch` of `vave-seq` takes back a waiting launch or stop (Section 5 of `docs/design/sequencer.md`). Question 11 in Section 6 asks about EDIT and the other cases.
 
-A change applies at once, and leaving an editor with HOME never asks for a confirmation. The user can undo it (OD-116). Applying a change does not save the project (OD-59).
+A change applies at once, and leaving an editor with HOME never asks for a confirmation. The user can undo it (OD-218). Applying a change does not save the project (OD-59).
 
 ### 5.5. Colours
 
@@ -608,7 +612,7 @@ The unit has 11 black keys. This table lists what they do on every screen. A cel
 | List of projects, project actions, presets, saving a preset, dressing Tetra, and the seed | Nothing proposed yet |
 | Sends, scenes, settings of a clip, and settings of the project and the device | Nothing proposed yet |
 
-Keys that do nothing are dark, because the lights of the keys show what is there (OD-158).
+Keys that do nothing are dark (OD-217).
 
 The general functions are the same on every screen that has them:
 
@@ -668,7 +672,7 @@ The black keys choose the row in these two editors (OD-184, OD-185):
 - Keys 1 to 8 from the left choose a row: the hit of that number, or the chop at that place in the set of 8 in view.
 - In a sampler clip, keys 9 and 10 choose the first and the second set of 8 chops. The place in the set stays (proposal).
 - The other keys do nothing and are dark.
-- The light of each key that works is solid, and that of the selected row pulses slowly. The key of the set in view pulses too (proposal).
+- The light of each key that works is solid, and that of the selected row pulses slowly. The key of the set in view pulses too (proposal). OD-217 rules this pulse out, so Section 5.17 proposes solid lights, and the screen shows the row.
 - OCT- and OCT+ also show the first and the second set of chops (OD-202), at the same place in the set.
 - If a step is held while another row is chosen, its note stays, and the knobs no longer change it (proposal).
 
@@ -925,18 +929,13 @@ At present, all six parameters of the sampler belong to the whole track (Section
 
 ### 5.14. Battery Indicator
 
-The settings that GLO opens show the battery (OD-194). The rest of this section is a proposal, apart from the statements that cite the owner.
+The global values show the battery, and holding GLO and pressing EDIT opens them from every screen (OD-194, OD-218). The rest of this section is a proposal, apart from the statements that cite the owner.
 
-The battery indicator is large on the battery page, which belongs to the settings of the device. There are two ways to it:
+The global values show the indicator in small. It is large on the battery page, which belongs to the settings of the device, and OCT+ leads there from the global values.
 
-- Holding GLO on any screen shows the page until GLO is released, and then the earlier screen returns. The owner suggested the hold with a question mark. A held LFO on the overview (OD-104) and a held screen key (OD-77) also show a screen only until the release.
-- A tap on GLO opens the settings as before, and the page is among those of the device. The battery therefore does not depend on a hold alone, which the owner objected to for SAVE (OD-193).
+The interface does not have this way yet. It shows the battery page while GLO is held alone, which OD-217 and OD-218 end. While the page shows, the other buttons, the knobs, and the lights of the buttons are off. The keys work until the page appears and do nothing while it shows. A key that was already down keeps its note until it goes up.
 
-Section 5.4 says when a press counts as held, and what GLO does while the key of a clip is held.
-
-The list of projects also always shows the battery indicator, in small where the four cards meet. The overview shows it in the same place between the tracks, but only when the battery is low. Whether it always shows there is open (question 59 in Section 6). The other screens do not show it, because their shapes leave no free place that is common to all. Holding GLO shows it from each of them.
-
-While GLO is held, the other buttons, the knobs, and the lights of the buttons are off. The keys work until the page appears and do nothing while it shows. A key that was already down keeps its note until it goes up.
+The list of projects also always shows the battery indicator, in small where the four cards meet. The overview shows it in the same place between the tracks, but only when the battery is low. Whether it always shows there is open (question 59 in Section 6). The other screens do not show it, because their shapes leave no free place that is common to all.
 
 Section 3.5 of `docs/design/interface-code.md` describes the code.
 
@@ -1023,36 +1022,51 @@ The sound of the animation is a wish (OD-216). The animation runs on the unit fi
 
 ### 5.17. Rules and Map of the Controls
 
-On 2026-12-29, the owner asked for rules by which a user can discover every function "through exploration and following the button illumination conventions", without a manual. They also asked for "a structured format that encodes the map", to which the rules can be "deterministically applied".
+On 2026-12-29, the owner asked for rules by which a user can discover every function "through exploration and following the button illumination conventions", without a manual. They also asked for "a structured format that encodes the map", to which the rules can be "deterministically applied". On the same day they explained the rules (OD-217, OD-218):
+
+> It is not that I want buttons to never be held or keys to never be pressed only. What I want is for it to be the case that in a specific context that a button or key has only a press function or a hold function never both simultaneously.
+>
+> Solid illumination should indicate a press function. Slow pulse illumination should indicate a hold function.
+>
+> When a button with a hold function is held, the other buttons or keys that can be pressed in combination with the held button should be illuminated solid.
 
 The map is `docs/design/interface-map.toml`. For each screen and each state that changes the controls, it holds what each control does, what its light shows, where it leads, its source, and whether it is built. The head of the file describes its fields. `just check-interface-map` applies these rules:
 
 | Rule | Status | Statement |
 | --- | --- | --- |
-| 1 | Decided by the owner | On a screen, a button is either pressed or held with another control, never both. |
-| 2 | Proposed | A button that does something is lit, and one that does nothing is dark. This follows OD-158, but the proposals of Section 5.4 leave a button dark if only a hold does something. While a button is held, only the controls that work with it are lit. |
-| 3 | Decided by the owner as a principle | No function is hidden. That each step from the overview needs a visible sign, which is a light or something on the screen, is the project's reading. |
-| 4 | Proposed | A button that is to be held has a light of its own. |
+| 1 | Decided (OD-217) | On a screen, a button or a key has a function for a press or functions for a hold with other controls, never both. |
+| 2 | Decided (OD-217) | The light is solid for a press, pulses slowly for a hold, and is off if the control does nothing. While a control is held, the buttons and keys that work with it are solid. That a flash with the beat or a fast one also stands for a press is a proposal. |
+| 3 | Decided as a principle | No function is hidden. That each step from the overview needs a visible sign, which is a light or something on the screen, is the project's reading. |
+| 4 | Decided (OD-217) | A control that is held alone does nothing except light its partners. |
 | 5 | Proposed, from OD-109 and OD-110 | HOME goes up one level everywhere. |
-| 6 | Proposed, from OD-157 | A button or a named knob means the same everywhere. |
+| 6 | Proposed, from OD-157 | The press of a button and the turn of a named knob mean the same everywhere. While another control is held, they can mean something else. |
 | 7 | Proposed | The screen shows the value of every knob that does something. |
 | 8 | Proposed | Every screen can be reached and left, looks like no other, and has a use. |
 | 9 | Proposed | Whatever deletes or replaces something can be undone or asks first. |
-| 10 | Proposed | Each function is at most 5 gestures away from the overview. A choice with a knob and another page do not count. |
-| 11 | Proposed | A button or a key does not have one function for a press and another one for a hold alone. |
-| 12 | Proposed | A key that is held to name a thing starts nothing else when it goes down. |
+| 10 | Proposed | Each function is at most 5 gestures away from the overview. A held control and its partner count as two, and a choice with a knob and another page do not count. |
 
-The model reads the words of the owner as follows:
+A control with a press may show a preview of what the press opens until it is released (OD-217). The map calls this a preview, and it breaks no rule. The two kinds can also change with what a key stands for: the key of an empty step can be pressed while that of a step with a note is held.
 
-- Rule 1 covers buttons that are held with a knob too. The owner named only another button.
-- A key that is held stands for a thing, such as a note, and the button beside it is only pressed. This does not break rule 1, but rule 12 limits it.
-- A button that is held alone falls under rule 11, because the owner's words cover only a hold with another control.
+The knobs have no lights. The screen therefore has to mark the values whose knobs work while a button is held.
 
-The present design breaks these rules in many places. The entries `known` of the map list each problem with the decision that it touches and one proposed solution. The check passes with them, and it fails for a new violation and for an entry that no longer fits. The entries `exception` hold the deviations that the project proposes to keep. The owner decides on both, and until then no control changes.
+What the owner decided earlier collides with these rules in many places. The entries `known` of the map list each collision with the decisions that it touches and one proposed solution. The check passes with them, and it fails for a new violation and for an entry that no longer fits. The entries `exception` hold deviations from the proposed rules 5 and 6 that the project wants to keep, and none from a decided rule.
+
+The solutions follow one pattern: GLO, SEQ, and LFO are held on every screen where they do something, and all other buttons are pressed.
+
+| Held | Partners |
+| --- | --- |
+| GLO | OCT- and OCT+ undo and redo, and EDIT opens the global values (OD-218). HOME leads straight to the overview, REC opens the settings of the recording, and on the overview the key of a clip opens the settings of the clip (proposals). |
+| SEQ | EDIT opens the steps, or the scenes on the overview, and there the key of a clip opens its steps (proposals). Knobs 1 to 4 open the curve of a value (OD-191). OCT- and OCT+ move the keys on screens with pages (proposal). |
+| LFO | Knobs 1 to 4 assign, and ALGORITHM chooses the modulator (OD-108). EDIT opens the four modulators (proposal). |
+| The key of a step with a note | Knobs 1 to 4, SELECT, PRESETS, and EDIT as before (OD-188, OD-190). SEL removes the note (proposal). |
+
+The light has five states then: off, solid, slow pulse, flash with the beat for something that plays, records, or is armed, and fast flash for waiting. Nothing marks an open screen or a selection on the buttons and keys, because the screen itself shows both. The button of the open screen is off.
+
+With the solutions, one collision with a decided rule remains. The keys of empty steps and empty slots are dark, because the lights show what is there (OD-130 to OD-132), although a press does something. The owner decides whether they stay dark. No control changes in the interface until the owner has answered for it, except those of OD-218.
 
 `just interface-map-violations` prints each violation. `just interface-map DIRECTORY` writes the map as a Mermaid flowchart and as JSON.
 
-The entries of the built screens come from reading `vave-ui`. No test compares the map with the code yet, so either can change alone.
+The entries of the built screens come from reading `vave-ui`. What the interface still does until OD-218 is built is marked `interim`. No test compares the map with the code yet, so either can change alone.
 
 ## 6. Open Questions
 
@@ -1062,7 +1076,7 @@ The owner answers these questions, unless one names another way.
 2. Answered by OD-54 (Section 3.23). Question 61 asks about the animation at the start.
 3. Which screens do the screen keys open besides the overview and the mixer? Section 5.6 proposes two more and leaves two free.
 4. Do the black keys have their general functions in the grid of the sampler and on its two pages, as Section 5.6 proposes? OD-184 and OD-185 answer this for the step editors.
-5. How many changes does the undo take back (OD-116)? Today `vave-seq` holds up to 256 entries in 4 KiB of RAM (Section 6.3 of `docs/design/sequencer.md`), and the oldest ones make room for new ones.
+5. How many changes does the undo take back (OD-218)? Today `vave-seq` holds up to 256 entries in 4 KiB of RAM (Section 6.3 of `docs/design/sequencer.md`), and the oldest ones make room for new ones.
 6. Which controls edit a scene? SEQ on the overview opens the scenes (OD-157), and Section 5.6 proposes how to start one.
 7. Which modes of OD-34 remain once the levels are fixed, which performance effects are there, and do they get one of the six screens of Section 5.6? The first two parts are question 14 in Section 10 of `docs/design/architecture.md`. The owner has put off the performance effects.
 8. Which unit do the values in the editor of a chop have, how large are the coarse and fine steps, and from which zoom on do the values have decimals? A trial on the unit can settle the steps and the zoom.
@@ -1085,7 +1099,7 @@ The owner answers these questions, unless one names another way.
 22. Answered by OD-190 (Section 5.8). Question 57 asks about two values without a place.
 23. What does EDIT open on the card of the sends among the effects of a track (Section 5.10.1)? The effects of the sends themselves open with FX in the mixer (OD-157). All tracks share them, so a change on the screen of one track would change the others too.
 24. How does the user select a clip on the overview, so that EDIT alone opens it (OD-109)? SELECT selects a track there (OD-73), so for now only holding the key of a clip and pressing EDIT opens a clip that has notes. An empty slot is selected by its key (OD-182), and SEQ opens it until the screen of the scenes exists. How does the user leave that selection, so that EDIT opens the track again?
-25. What does EDIT do if the user holds it for long and releases it without pressing OCT- or OCT+?
+25. Answered by OD-218: EDIT is no longer held for the undo, so it acts on every press.
 26. Does the light of a clip's key also flash fast while the clip waits for its stop (Section 5.4)? OD-180 answers this for the launch.
 27. Answered by OD-182 (Section 3.6).
 28. Answered by OD-137 (Section 1).
@@ -1098,7 +1112,7 @@ The owner answers these questions, unless one names another way.
 35. Does the owner agree with the order of the 8 pages of the synthesizer and with the pages of the hits, apart from the parts that Sections 3.16 and 3.21 decide (Sections 5.11.1 and 5.11.4)?
 36. Does the user have to confirm a new `Sample` on the last page of a hit? Otherwise, each entry that the knob passes on the way sets the values of the hit to defaults (Section 4.3.2 of `docs/design/engine.md`), and the user loses the old settings.
 37. How does the user swing the notes of a clip (OD-120)? They choose a grid size and an amount, and all notes of the clip move at once (Section 3.2 of `docs/design/sequencer.md`). The form of the screen and its place are open, and the owner wants to think about them later. The settings of a clip (OD-157) are one possible place.
-38. Which controls choose an entry or an icon on the screens of Section 5.12, apart from the list of projects (OD-171)? That list and Section 4.1 use SELECT and SEL. In the settings that GLO opens, how does the user get from the values to the seed?
+38. Which controls choose an entry or an icon on the screens of Section 5.12, apart from the list of projects (OD-171)? That list and Section 4.1 use SELECT and SEL. In the global values, how does the user get from the values to the seed?
 39. How long does the screen with the break of a chop stay (Section 5.12)? By OD-69, the editor of a chop itself shows only the start, the end, and the waveform.
 40. Answered by OD-163, OD-164, and OD-169 (Section 5.13).
 41. Where does a tap on HOME lead from a screen that a button opens from several places, such as the settings of the project or the screen for saving a preset? It could lead back to the screen before, or to one fixed screen. Question 21 asks the same for the view of the four modulators.
@@ -1119,14 +1133,14 @@ The owner answers these questions, unless one names another way.
 56. When one press cuts a longer note (OD-187), does a roll keep its speed and lose the later repeats, as Section 5.8 proposes, or keep its number of repeats and play faster, as after a split?
 57. Does the owner agree that the condition of a note is on knob 3 of its second page, and that no control changes its fine offset (Section 5.8)?
 58. What happens to the lanes of a clip that is copied to another track (OD-183)? The other track can have other inserts or another synthesizer engine, so a lane may have no parameter to move there. `vave-seq` has no edit that copies a clip.
-59. Does the owner agree with the details of the held GLO, the other places, and the form of the battery indicator in Section 5.14 (OD-194)? Does the overview always show it, or only when the battery is low, as it does now? Do the step editors and the other screens need it, too? Is a bolt useful that shows a connected computer and not the charging? Do the question to save and the limit under which no save starts suit the owner?
+59. Does the owner agree with the other places and the form of the battery indicator in Section 5.14 (OD-194)? Does the overview always show it, or only when the battery is low, as it does now? Do the step editors and the other screens need it, too? Is a bolt useful that shows a connected computer and not the charging? Do the question to save and the limit under which no save starts suit the owner?
 60. Do the black keys play notes on the first screen, the pages, the effects, and the modulators of a synthesizer track, as Section 5.6 proposes? They then give up the screen keys, the scenes, and the fill there. OD-76 decides this only for the step editor of a melody.
 61. May the animation at the start last 6.7 s, as in the sketches? Do the other details of Section 5.15 suit the owner, such as the proposed sounds? OD-212 decides the flow, the sun, and the title.
 62. Does an open hi-hat also end a closed one, or does only a closed one end an open one (Section 5.11.4)?
 64. Are the readings of OD-211 right (Sections 3.18 and 5.12)? They are that SAVE saves the preset on the first screen of a track and on the pages of its instrument, and that it asks for a preset slot to overwrite only if none is free. Is SAVE lit there without unsaved changes of the project? Does one undo take back all presets that PRESETS has passed?
 65. Do the proposed pages and knobs of the filter, the distortion, the EQ, the LFO, and random suit the owner (Sections 5.10.1 and 5.10.2)? Question 4 in Section 11 of `docs/design/modulation.md` asks about the values of the LFO and of random.
 66. Answered by OD-208 (Section 5.11.1).
-68. Which of the solutions and exceptions in `docs/design/interface-map.toml` does the owner accept, and which of the rules that Section 5.17 proposes? They would change OD-66, OD-77, OD-104, OD-108, OD-110, OD-116, OD-157, OD-185, OD-186, OD-191, and OD-194.
+68. Which of the solutions in Section 5.17 and in `docs/design/interface-map.toml` does the owner accept for the collisions with OD-217? They concern SEQ and LFO, which are only held, the keys of steps with a note, the dark keys of empty places, and the flash with the beat for an armed track. They would change OD-66, OD-74, OD-76, OD-104, OD-106, OD-110, OD-157, OD-171, OD-184, OD-185, OD-187, and OD-189. Which of the proposed rules of Section 5.17 does the owner accept?
 
 ## 7. Security Considerations
 

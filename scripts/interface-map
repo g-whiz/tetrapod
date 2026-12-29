@@ -18,22 +18,23 @@ violation with its known entry, and the counts. write puts the whole graph into
 DIRECTORY, as map.json with every control of every context, and as map.mmd, a
 Mermaid flowchart without the way up that HOME takes everywhere.
 
- 1. A button is either pressed or held with another control, never both.
- 2. A button that does something is lit, and one that does nothing is dark.
-    While a button is held, only the controls that work with it are lit.
+ 1. In a context, a button or a key has either a function for a press or
+    functions for a hold with other controls, never both. A preview, which a
+    press shows until the release, is no function of its own.
+ 2. A light tells the kind: solid for a press, a slow pulse for a hold, off for
+    nothing. The partners of a held control are solid. A flash with the beat or
+    a fast one stands for a press too. `content` breaks this rule, because the
+    key is dark while its place is empty.
  3. Each function has a visible sign, on a way of visible signs from the
     overview.
- 4. The light of a button that is to be held differs from every other one.
+ 4. A control that is held alone does nothing but light its partners.
  5. HOME goes up one level everywhere.
- 6. A control means the same everywhere.
+ 6. A press or a turn of a control means the same everywhere.
  7. The screen shows the value of every knob that does something.
  8. Every screen can be reached and left, looks like no other, and has a use.
  9. Whatever deletes or replaces something can be undone or asks first.
 10. Each function is at most `limit` gestures away from the overview. A held
     control and its partner count as two, and a choice or another page as none.
-11. A button or a key does not have one function for a press and another one
-    for a hold alone.
-12. A key that is held to name a thing starts nothing else when it goes down.
 
 Exits 1 if the check fails, and 2 if the map cannot be read or is not valid."""
 
@@ -42,20 +43,20 @@ KNOBS = ["SELECT", "PRESETS", "ALGORITHM", "KNOB 1", "KNOB 2", "KNOB 3", "KNOB 4
 KEYS = re.compile(r"(WHITE|BLACK) (\d+)(?:-(\d+))?|KEYS")
 KEY_COUNTS = {"WHITE": 16, "BLACK": 11}
 EFFECTS = {"opens", "shows", "selects", "changes", "starts", "plays", "enters", "saves", "removes", "nothing"}
-LIGHTS = {"off", "solid", "pulse", "beat", "fast", "hold"}
-RULES = range(1, 13)
+LIGHTS = {"off", "solid", "pulse", "beat", "fast", "content"}
+PRESS_LIGHTS = {"solid", "beat", "fast"}
+RULES = range(1, 11)
 CONTROL_FIELDS = {
-    "control", "gesture", "holding", "does", "what", "to", "light", "when", "shows", "sign", "means",
+    "control", "gesture", "holding", "does", "what", "to", "light", "active", "when", "shows", "sign", "means",
     "replaces", "safe", "feature", "source", "built", "interim",
 }
 CONTEXT_FIELDS = {
-    "id", "name", "base", "level", "parent", "parents", "built", "temporary", "empty", "same_as", "looks", "path",
-    "use", "others", "undecided", "controls",
+    "id", "name", "base", "level", "parent", "parents", "built", "temporary", "empty", "interim", "same_as", "looks",
+    "path", "use", "rest", "undecided", "controls",
 }
 KNOWN_FIELDS = {"title", "reason", "decided", "solution", "covers"}
 COVER_FIELDS = {"rule", "control", "contexts", "detail", "count"}
 EXCEPTION_FIELDS = {"rule", "control", "contexts", "detail", "count", "reason"}
-OTHERS = {"as before", "off"}
 
 
 class MapError(Exception):
@@ -95,7 +96,7 @@ class Binding:
         need(is_button(self.control) or self.control in KNOBS or keys_of(self.control), f"{where}: unknown control '{self.control}'")
         where = f"{where}, {self.control}"
         self.gesture = table.get("gesture", "turn" if self.control in KNOBS else "press")
-        need(self.gesture in ("press", "turn", "hold", "double"), f"{where}: unknown gesture '{self.gesture}'")
+        need(self.gesture in ("press", "turn", "hold", "preview", "double"), f"{where}: unknown gesture '{self.gesture}'")
         need((self.gesture == "turn") == (self.control in KNOBS), f"{where}: a knob turns, and nothing else does")
         self.holding = table.get("holding")
         need(self.holding is None or is_button(self.holding) or keys_of(self.holding), f"{where}: '{self.holding}' cannot be held")
@@ -103,7 +104,10 @@ class Binding:
         need(self.does in EFFECTS, f"{where}: unknown effect '{self.does}'")
         self.light = table.get("light", "off")
         need(self.light in LIGHTS, f"{where}: unknown light '{self.light}'")
-        need(is_button(self.control) or "light" not in table, f"{where}: only a button has a light here")
+        need(self.control not in KNOBS or "light" not in table, f"{where}: a knob has no light")
+        need(self.light != "content" or not is_button(self.control), f"{where}: only a key shows content")
+        self.active = table.get("active", self.light)
+        need(self.active in LIGHTS, f"{where}: unknown light '{self.active}'")
         need(table.get("what") and table.get("source"), f"{where}: what and source are missing")
         self.to = as_list(table["to"]) if "to" in table else []
         need(self.does != "opens" or self.to, f"{where}: opens nothing")
@@ -121,7 +125,7 @@ class Binding:
         return (self.control, self.gesture, self.holding, self.is_interim)
 
     def gesture_text(self):
-        verb = {"press": "press", "turn": "turn", "hold": "hold", "double": "press twice"}[self.gesture]
+        verb = {"press": "press", "turn": "turn", "hold": "hold", "preview": "hold", "double": "press twice"}[self.gesture]
         text = f"{verb} {self.control}"
         return f"hold {self.holding}, {text}" if self.holding else text
 
@@ -145,30 +149,44 @@ class Context:
         self.undecided = table.get("undecided", [])
         for control in self.undecided:
             need(is_button(control) or control in KNOBS or keys_of(control), f"{where}: unknown control '{control}'")
-        self.others = dict(self.base.others) if self.base else {}
+        self.rest = dict(self.base.rest) if self.base else {}
         found = {}
         for name in table.get("use", []):
             need(name in groups, f"{where}: unknown group '{name}'")
-            self.others |= groups[name][1]
+            self.rest |= groups[name][1]
             found |= {binding.key: binding for binding in groups[name][0]}
         if self.base:
             found |= {binding.key: binding for binding in self.base.bindings}
         own = [Binding(where, entry) for entry in table.get("controls", [])]
         need(len({b.key for b in own}) == len(own), f"{where}: a control has the same gesture twice")
         found |= {binding.key: binding for binding in own}
-        self.others |= table.get("others", {})
-        need(all(is_button(c) and o in OTHERS for c, o in self.others.items()), f"{where}: others is not valid")
+        self.rest |= table.get("rest", {})
+        need(all((is_button(c) or keys_of(c)) and light in LIGHTS for c, light in self.rest.items()), f"{where}: rest is not valid")
+        self.is_interim = table.get("interim", False)
         self.bindings = list(found.values())
         self.planned = [b for b in self.bindings if not b.is_interim and b.does != "nothing"]
         self.check_keys(where)
+        for binding in self.planned:
+            if binding.gesture == "preview":
+                press = self.pressed(binding.control)
+                need(press and set(binding.to) <= set(press.to), f"{where}: the preview of {binding.control} shows what no press opens")
 
     def check_keys(self, where):
         pressed = [b for b in self.planned if b.gesture == "press" and not b.holding and keys_of(b.control)]
         count = Counter(key for binding in pressed for key in keys_of(binding.control))
         need(max(count.values(), default=1) == 1, f"{where}: a key has two functions")
         for binding in self.planned:
-            if binding.holding and keys_of(binding.holding):
-                need(any(b.control == binding.holding for b in pressed), f"{where}: {binding.holding} does nothing but is held")
+            if binding.holding:
+                need(self.at_rest(binding.holding) or self.pressed(binding.holding), f"{where}: {binding.holding} is held and has no light at rest")
+            for press in pressed if keys_of(binding.holding or "") else []:
+                same = press.control == binding.holding or not keys_of(press.control) & keys_of(binding.holding)
+                need(same, f"{where}: {press.control} and {binding.holding} share keys, so name both alike")
+
+    def at_rest(self, control):
+        return self.rest.get(control)
+
+    def partners(self, control):
+        return [b for b in self.planned if b.holding == control]
 
     def exists_now(self, binding):
         return self.is_built and (binding.is_interim or binding.is_built is not False)
@@ -194,16 +212,18 @@ class Map:
             data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
             raise MapError(f"cannot read {path}: {error}") from None
-        unknown = set(data) - {"limit", "meanings", "conditions", "groups", "context", "known", "exception"}
+        unknown = set(data) - {"limit", "meanings", "conditions", "exclusive", "groups", "context", "known", "exception"}
         need(not unknown, f"unknown fields {sorted(unknown)}")
         need(isinstance(data.get("limit"), int), "limit is missing")
         self.limit = data["limit"]
         self.meanings = data.get("meanings", {})
         self.conditions = data.get("conditions", {})
+        self.exclusive = [set(pair) for pair in data.get("exclusive", [])]
+        need(all(pair <= set(self.conditions) for pair in self.exclusive), "exclusive names an unknown condition")
         groups = {}
         for name, table in data.get("groups", {}).items():
             bindings = [Binding(f"group '{name}'", entry) for entry in table["controls"]]
-            groups[name] = (bindings, table.get("others", {}))
+            groups[name] = (bindings, table.get("rest", {}))
         self.contexts = {}
         used = set()
         for table in data.get("context", []):
@@ -243,21 +263,14 @@ class Map:
                 need(name in self.contexts, f"{where}: unknown context '{name}'")
 
     def is_signed(self, context, binding):
+        if binding.gesture == "preview":
+            return self.is_signed(context, context.pressed(binding.control))
         if binding.sign:
             return True
-        if binding.holding is None:
-            if binding.gesture == "press":
-                return is_button(binding.control) and binding.light != "off"
-            if binding.gesture == "hold":
-                return self.has_hold_light(context, binding.control)
-            return binding.gesture == "turn" and bool(binding.shows)
-        if is_button(binding.holding):
-            return self.has_hold_light(context, binding.holding) and (binding.light != "off" or bool(binding.shows))
-        alone = context.pressed(binding.control)
-        return is_button(binding.control) and binding.light != "off" and (alone is None or alone.light != binding.light)
-
-    def has_hold_light(self, context, control):
-        return any(b.control == control and b.light == "hold" for b in context.planned)
+        is_visible = bool(binding.shows) if binding.gesture == "turn" else binding.light != "off"
+        if binding.holding:
+            return context.at_rest(binding.holding) == "pulse" and is_visible
+        return binding.gesture in ("press", "turn") and is_visible
 
     def distances(self, start, allows):
         found = {start: 0}
@@ -291,53 +304,64 @@ class Map:
 
     def violations(self):
         checks = [
-            self.one_way, self.light_is_true, self.nothing_is_hidden, self.hold_has_a_light, self.home_goes_up,
+            self.one_kind, self.light_is_true, self.nothing_is_hidden, self.hold_alone_is_quiet, self.home_goes_up,
             self.same_meaning, self.knobs_show_values, self.no_dead_ends, self.nothing_is_lost, self.not_too_far,
-            self.press_or_hold, self.held_key_is_quiet,
         ]
         found = []
         for rule, check in zip(RULES, checks, strict=True):
-            for context in self.contexts.values():
+            for context in (c for c in self.contexts.values() if not c.is_interim):
                 inherited = set(check(context.base)) if context.base else set()
                 found += [Violation(rule, context.id, *found_here) for found_here in check(context) if found_here not in inherited]
         return found
 
-    def one_way(self, context):
-        for button in BUTTONS:
-            partners = [b for b in context.planned if b.holding == button]
-            press = context.pressed(button)
-            if press and partners:
-                yield button, f"a press {press.does} something, and held with {names(partners)} it does something else"
+    def kinds(self, context):
+        controls = [b.control for b in context.planned] + [b.holding for b in context.planned if b.holding]
+        for control in dict.fromkeys(c for c in controls if c not in KNOBS):
+            alone = [b for b in context.planned if b.control == control and not b.holding and b.gesture != "preview"]
+            yield control, [b for b in alone if b.gesture == "press"], [b for b in alone if b.gesture != "press"], context.partners(control)
+
+    def can_meet(self, one, other):
+        return {one.table.get("when"), other.table.get("when")} not in self.exclusive
+
+    def one_kind(self, context):
+        for control, press, others, partners in self.kinds(context):
+            clash = [b for b in others + partners if any(self.can_meet(p, b) for p in press)]
+            if clash:
+                yield control, f"a press {press[0].does} something, and there is also: {'; '.join(dict.fromkeys(b.gesture_text() for b in clash))}"
 
     def light_is_true(self, context):
-        for button in BUTTONS:
-            press = [b for b in context.bindings if b.key == (button, "press", None, False)]
-            held = [b for b in context.planned if b.holding == button or b.control == button and b.gesture == "hold"]
-            light = press[0].light if press else "hold" if self.has_hold_light(context, button) else "off"
-            if light == "off" and (held or press and press[0].does != "nothing"):
-                yield button, "it does something here, and its light is off"
-            elif light != "off" and press and press[0].does == "nothing":
-                yield button, "it does nothing here, and its light is on"
-            elif held and light not in ("off", "hold") and context.is_built and not any(
-                b.control == button and b.gesture == "press" and not b.holding for b in context.now()
-            ) and any(context.exists_now(b) for b in held):
-                yield button, "holding it does something in the present build, and its light is off there"
-        for button, others in context.others.items():
-            if others != "off" and any(b.holding == button for b in context.planned):
-                yield button, "while it is held, the lights of controls that do not belong to it stay on"
+        for control, press, _, partners in self.kinds(context):
+            for binding in press:
+                if binding.light == "content":
+                    yield control, "a press does something, and its light is off while its place is empty", "content"
+                elif binding.light not in PRESS_LIGHTS:
+                    yield control, f"a press does something, and its light is {binding.light}", binding.light
+                elif binding.active not in PRESS_LIGHTS and binding.active != "off":
+                    yield control, f"a press does something, and its light turns to {binding.active}", binding.active
+            is_split = press and all(not self.can_meet(p, b) for p in press for b in partners)
+            if partners and (not press or is_split) and context.at_rest(control) != "pulse":
+                yield control, f"it is to be held, and its light is {context.at_rest(control)}", "hold"
+            for binding in partners:
+                if binding.control not in KNOBS and binding.light != "solid":
+                    yield binding.control, f"it works while {control} is held, and its light is {binding.light} then", f"with {control}"
+        for binding in context.bindings:
+            if binding.does == "nothing" and not binding.is_interim and binding.light != "off":
+                yield binding.control, f"it does nothing, and its light is {binding.light}", "idle"
+        for control, light in context.rest.items():
+            if not context.partners(control) and light != "off":
+                yield control, f"it has nothing to be held with, and its light is {light}", "idle"
 
     def nothing_is_hidden(self, context):
         if context.id not in self.signed:
             if context.id in self.all and not (context.is_temporary and self.has_open_twin(context)):
                 yield "-", "every way to this screen has a step without a visible sign"
         for binding in context.planned:
-            if not self.is_signed(context, binding) and not (context.is_temporary and not binding.holding):
+            if binding.gesture != "preview" and not self.is_signed(context, binding):
                 kind = "a hidden shortcut" if self.has_signed_way(context, binding) else "a hidden function"
                 yield binding.control, f"{kind}, because nothing tells the user to {binding.gesture_text()}: {binding.table['what']}", binding.holding or binding.gesture
 
     def has_open_twin(self, context):
-        twin = context.table.get("same_as")
-        return twin in self.signed
+        return context.table.get("same_as") in self.signed
 
     def has_signed_way(self, context, binding):
         if binding.feature:
@@ -350,11 +374,11 @@ class Map:
         reached = self.distances(context.id, self.is_signed)
         return bool(targets) and all(name in reached for name in targets)
 
-    def hold_has_a_light(self, context):
-        for button in BUTTONS:
-            held = [b for b in context.planned if b.holding == button or b.control == button and b.gesture == "hold"]
-            if held and not self.has_hold_light(context, button):
-                yield button, "no light tells that the button is to be held"
+    def hold_alone_is_quiet(self, context):
+        for control, press, others, _ in self.kinds(context):
+            for binding in others:
+                if binding.gesture == "hold":
+                    yield control, f"held alone, it {binding.does} something: {binding.table['what']}"
 
     def home_goes_up(self, context):
         if context.is_temporary:
@@ -373,10 +397,9 @@ class Map:
 
     def same_meaning(self, context):
         for binding in context.planned:
-            if binding.means:
+            if binding.means and not binding.holding:
                 usual = self.meanings.get(binding.control)
-                detail = f"{binding.means} with {binding.holding}" if binding.holding else binding.means
-                yield binding.control, f"it means '{binding.means}' here ({binding.gesture_text()}), and elsewhere '{usual}'", detail
+                yield binding.control, f"it means '{binding.means}' here ({binding.gesture_text()}), and elsewhere '{usual}'", binding.means
 
     def knobs_show_values(self, context):
         for binding in context.planned:
@@ -416,18 +439,6 @@ class Map:
         same = lambda other: (other.control, other.table["what"]) == (wanted.control, wanted.table["what"])
         found = [self.gestures_to(c, b) for c in self.contexts.values() for b in c.planned if same(b)]
         return min(length for length in found if length is not None)
-
-    def press_or_hold(self, context):
-        for binding in context.planned:
-            if binding.gesture == "hold" and context.pressed(binding.control):
-                yield binding.control, "a press and a hold alone do different things"
-
-    def held_key_is_quiet(self, context):
-        for control in sorted({b.holding for b in context.planned if b.holding and keys_of(b.holding)}):
-            press = context.pressed(control)
-            if press.does in ("starts", "opens", "removes"):
-                partners = [b for b in context.planned if b.holding == control]
-                yield control, f"the user holds it for {names(partners)}, and its press already {press.does} something"
 
     def matches(self, entry, violation):
         return (
@@ -474,14 +485,13 @@ class Map:
         for context in self.contexts.values():
             named = [b.control for b in context.bindings]
             covered = set().union(*(keys_of(c) for c in named if keys_of(c)), set())
-            undecided = set(context.undecided)
             silent = [c for c in BUTTONS + KNOBS if c not in named]
             for colour, count in KEY_COUNTS.items():
                 silent += [f"{colour} {n}" for n in range(1, count + 1) if (colour, n) not in covered]
-            entry = {k: v for k, v in context.table.items() if k not in ("use", "controls", "others", "undecided")}
+            entry = {k: v for k, v in context.table.items() if k not in ("use", "controls", "rest", "undecided")}
             entry["steps_from_overview"] = self.signed.get(context.id, self.all.get(context.id))
             entry["is_way_visible"] = context.id in self.signed
-            entry["others_while_held"] = context.others
+            entry["rest"] = context.rest
             entry["controls"] = [
                 b.table
                 | {
@@ -493,7 +503,7 @@ class Map:
                 }
                 for b in context.bindings
             ] + [
-                {"control": c, "does": "undecided" if c in undecided or "KEYS" in undecided and keys_of(c) else "nothing", "light": "off"}
+                {"control": c, "does": self.idle(context, c), "light": context.rest.get(c, "off")}
                 for c in silent
             ]
             contexts.append(entry)
@@ -505,6 +515,11 @@ class Map:
         return json.dumps(
             {"meanings": self.meanings, "conditions": self.conditions, "contexts": contexts, "violations": violations}, indent=1
         )
+
+    def idle(self, context, control):
+        if control in context.undecided or "KEYS" in context.undecided and keys_of(control):
+            return "undecided"
+        return "is held" if context.partners(control) else "nothing"
 
     def as_mermaid(self):
         lines = ["flowchart LR"]
@@ -519,8 +534,9 @@ class Map:
         for context in self.contexts.values():
             inherited = {b.key for b in context.base.bindings if b.table in [x.table for x in context.bindings]} if context.base else set()
             for binding in context.planned:
-                if binding.control in ("HOME", "GLO") and context.id != "overview" and binding.to != ["?"]:
-                    continue
+                if "HOME" in (binding.control, binding.holding) or binding.holding == "GLO":
+                    if context.id != "overview":
+                        continue
                 if binding.key in inherited:
                     continue
                 for name in binding.to:
