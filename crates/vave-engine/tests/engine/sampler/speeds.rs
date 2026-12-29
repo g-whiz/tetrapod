@@ -5,7 +5,7 @@ use vave_mod::Norm;
 use super::stage::{PLAIN, Stage, assert_plays, chop, down, noise, parts, recording, reference};
 
 /// The setting with which a chop follows the tempo.
-const TEMPO: Norm = Norm::for_choice(1, 5);
+const TEMPO: Norm = Norm::for_choice(1, 4);
 
 /// Returns blocks whose samples all have the same value.
 pub(super) fn constant(blocks: usize) -> Vec<u8> {

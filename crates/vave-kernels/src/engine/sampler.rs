@@ -41,7 +41,7 @@ const SET_UP: SetUp = SetUp {
     module: &SAMPLER,
     modulators: &EVERY_MODULATOR,
     connections: CONNECTIONS,
-    voice_parameters: &[1, 0, 2],
+    voice_parameters: &[1, 0, 2, 3, 4],
     track_parameters: &[],
     settings: &[],
 };
@@ -165,7 +165,7 @@ pub(super) fn run_stretch_alone(memory: &mut Memory, emit: &mut dyn FnMut(Event)
 
 /// The chop is so short that its cycles last 640 frames.
 const STRETCH: Song = Song {
-    speed: ChopSpeed::ShortStretch,
+    speed: ChopSpeed::Stretch,
     chop: (START, START + 896 * 2),
     blocks_per_chop: 5,
     delay: 32,

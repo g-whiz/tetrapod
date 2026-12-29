@@ -31,6 +31,7 @@ pub(super) fn text(parameter: &Descriptor, value: Norm) -> (Label, &'static str)
             (tenths(min + (max - min) * value.to_f32()), "dB")
         }
         (Unit::Seconds, _) if number >= 0.9995 => (tenths(number), "s"),
+        (Unit::Seconds, _) if number < 0.00995 => (tenths(number * 1_000.0), "ms"),
         (Unit::Seconds, _) => (whole(number * 1_000.0), "ms"),
         (Unit::Semitones, Curve::Square { .. }) => (tenths(number * 100.0), "ct"),
         (Unit::Semitones, curve) => (signed(number, curve), "st"),

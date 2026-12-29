@@ -1,6 +1,6 @@
 use vave_dsp::SAMPLE_RATE;
 use vave_engine::{
-    Recording, SampleFormat,
+    Recording, SAMPLER_CYCLE, SAMPLER_LENGTH, SampleFormat,
     chops::{ChopSettings, ChopSpeed},
 };
 use vave_mod::Norm;
@@ -11,11 +11,8 @@ use super::{
 };
 use crate::random::Random;
 
-const STRETCHES: [ChopSpeed; 3] = [
-    ChopSpeed::ShortStretch,
-    ChopSpeed::Stretch,
-    ChopSpeed::LongStretch,
-];
+/// Cycles of 3, 15, 35, and 96 ms, as numbers of the 240 steps of the setting.
+const CYCLES: [u16; 4] = [0, 112, 170, 240];
 /// The frames of a crossfade between two cycles.
 const CROSSFADE: usize = 128;
 /// The frames in which a chop fades out before its end, with a tick of room.
@@ -24,6 +21,27 @@ const FADE: usize = 256 + 32;
 fn speed(speed: ChopSpeed) -> (u8, Norm) {
     let settings = ChopSettings::DEFAULT.with_speed(speed);
     (ChopSettings::SPEED, settings.value(ChopSettings::SPEED))
+}
+
+/// Returns the setting of a cycle for a step from 0 to 240.
+fn cycle(step: u16) -> (u8, Norm) {
+    let steps = (u32::from(step) * 32_768).div_ceil(240);
+    let value = Norm::new(u16::try_from(steps).unwrap()).unwrap();
+    (ChopSettings::CYCLE, value)
+}
+
+/// Returns the setting of a free length in octaves from the own one.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a length from -2 to 3 octaves gives a step of a norm"
+)]
+fn free(octaves: f32) -> [(u8, Norm); 2] {
+    let steps = ((octaves + 2.0) / 5.0 * 32_768.0 + 0.5) as u16;
+    [
+        speed(ChopSpeed::Free),
+        (ChopSettings::LENGTH, Norm::new(steps).unwrap()),
+    ]
 }
 
 fn pitch(semitones: f32) -> (u8, Norm) {
@@ -59,10 +77,10 @@ fn a_stretched_recording_lasts_its_bars_at_any_pitch() {
     let data = constant(90);
     let samples = 505 * 90 - 17;
     let recording = Recording::new(SampleFormat::ThreeBit, &data, 22_050.0, samples, 1).unwrap();
-    for stretch in STRETCHES {
+    for step in CYCLES {
         for semitones in [-12.0, 0.0, 7.0] {
             for tempo in [60.0, 120.0, 180.0] {
-                let settings = [speed(stretch), pitch(semitones)];
+                let settings = [speed(ChopSpeed::Stretch), cycle(step), pitch(semitones)];
                 let expected = 4.0 * 60.0 / tempo * SAMPLE_RATE;
                 assert_near(length(recording, &settings, tempo), expected);
             }
@@ -75,7 +93,13 @@ fn a_stretched_recording_lasts_its_bars_at_any_pitch() {
 fn each_cycle_starts_where_the_tempo_is_and_keeps_the_pitch() {
     let data = noise(60);
     let recording = recording(&data, 30_000, 1);
-    let settings = [speed(ChopSpeed::ShortStretch), PLAIN[0], PLAIN[1], PLAIN[2]];
+    let settings = [
+        speed(ChopSpeed::Stretch),
+        cycle(112),
+        PLAIN[0],
+        PLAIN[1],
+        PLAIN[2],
+    ];
     for (pace, places) in [
         (0.5, [0, 336, 672, 1008, 1344]),
         (1.5, [0, 1008, 2016, 3024, 4032]),
@@ -100,13 +124,19 @@ fn each_cycle_starts_where_the_tempo_is_and_keeps_the_pitch() {
 fn a_stretched_chop_at_its_own_tempo_plays_as_it_is() {
     let data = noise(60);
     let recording = recording(&data, 30_000, 1);
-    for stretch in STRETCHES {
+    for step in CYCLES {
         let mut fixed = stage(recording, (100, 25_100), &PLAIN, 1.0);
-        let settings = [speed(stretch), PLAIN[0], PLAIN[1], PLAIN[2]];
+        let settings = [
+            speed(ChopSpeed::Stretch),
+            cycle(step),
+            PLAIN[0],
+            PLAIN[1],
+            PLAIN[2],
+        ];
         let mut stretched = stage(recording, (100, 25_100), &settings, 1.0);
         fixed.run(26_000);
         stretched.run(26_000);
-        assert_eq!(fixed.audio, stretched.audio, "{stretch:?}");
+        assert_eq!(fixed.audio, stretched.audio, "{step}");
     }
 }
 
@@ -128,7 +158,8 @@ fn nothing_after_the_end_of_a_stretched_chop_sounds() {
         .unwrap();
         let start = 5046 - 256 - 18 * u32::from(random.byte_below(255));
         let settings = [
-            speed(STRETCHES[usize::from(random.byte_below(3))]),
+            speed(ChopSpeed::Stretch),
+            cycle(random.byte_below(241).into()),
             pitch(f32::from(random.byte_below(48)) - 24.0),
         ];
         let pace = f32::from(random.byte_below(40) + 2) / 20.0;
@@ -154,7 +185,8 @@ fn cycles_leave_no_gap_and_no_step() {
         let length = 256 + u32::from(random.byte_below(255)) * u32::from(random.byte_below(30) + 1);
         let end = (start + length).min(samples);
         let settings = [
-            speed(STRETCHES[usize::from(random.byte_below(3))]),
+            speed(ChopSpeed::Stretch),
+            cycle(random.byte_below(241).into()),
             PLAIN[0],
             PLAIN[1],
             PLAIN[2],
@@ -200,7 +232,7 @@ fn cycles_leave_no_gap_and_no_step() {
 fn a_replaced_chop_fades_out_without_a_step() {
     let data = constant(40);
     let recording = Recording::new(SampleFormat::ThreeBit, &data, 22_050.0, 505 * 40, 1).unwrap();
-    let settings = [speed(ChopSpeed::ShortStretch)];
+    let settings = [speed(ChopSpeed::Stretch), cycle(112)];
     let silent = vec![0; 192 * 40];
     let silent = Recording::new(SampleFormat::ThreeBit, &silent, 22_050.0, 505 * 40, 1).unwrap();
     for frame in (600..1500).step_by(37) {
@@ -214,4 +246,62 @@ fn a_replaced_chop_fades_out_without_a_step() {
             assert!((pair[1] - pair[0]).abs() < 0.03, "{frame}: {pair:?}");
         }
     }
+}
+
+#[test]
+fn a_free_length_is_a_multiple_of_the_own_one_at_any_tempo_and_pitch() {
+    let data = constant(90);
+    let recording = Recording::new(SampleFormat::ThreeBit, &data, 22_050.0, 45_000, 1).unwrap();
+    let own = 45_000.0 / 22_050.0 * SAMPLE_RATE;
+    for octaves in [-1.0, 0.0, 1.0] {
+        for semitones in [-12.0, 0.0, 7.0] {
+            for tempo in [0.0, 170.0] {
+                let [speed, free] = free(octaves);
+                let settings = [speed, free, pitch(semitones)];
+                let expected = own * f32::exp2(octaves);
+                assert_near(length(recording, &settings, tempo), expected);
+            }
+        }
+    }
+}
+
+/// The repeats of a cycle of 4 ticks make a tone of their own.
+#[test]
+fn the_shortest_cycles_repeat_after_four_ticks() {
+    let data = noise(60);
+    let recording = recording(&data, 30_000, 1);
+    let [free_speed, length] = free(3.0);
+    let settings = [free_speed, length, cycle(0), PLAIN[0], PLAIN[1], PLAIN[2]];
+    let mut stage = stage(recording, (100, 25_100), &settings, 0.0);
+    stage.run(2048);
+    for number in 1..12_u32 {
+        let first = usize::try_from(number * 128).unwrap();
+        let expected = reference(&recording, 100 + number * 16, 128);
+        for frame in 64..128 {
+            let output = stage.audio[0][first + frame];
+            assert!((output - MIDDLE * expected[frame]).abs() < 1e-5);
+        }
+    }
+}
+
+/// The track moves all chops by octaves.
+#[test]
+fn the_track_shifts_the_cycle_and_the_free_length() {
+    let data = noise(60);
+    let recording = recording(&data, 30_000, 1);
+    let up = Norm::new(16_384 + 3277).unwrap();
+    let render = |step: u16, octaves: f32, shifts: [Norm; 2]| {
+        let [speed, length] = free(octaves);
+        let settings = [speed, length, cycle(step), PLAIN[0], PLAIN[1], PLAIN[2]];
+        let mut stage = Stage::new(&[recording], &[chop(0, 100, 25_100)], &settings);
+        stage.set(SAMPLER_CYCLE, shifts[0]);
+        stage.set(SAMPLER_LENGTH, shifts[1]);
+        stage.press(&[down(0, 0)]);
+        stage.run(8000);
+        stage.audio
+    };
+    let plain = render(112, 1.0, [Norm::HALF; 2]);
+    assert_eq!(render(112, 0.0, [Norm::HALF, up]), plain);
+    assert_eq!(render(64, 1.0, [up, Norm::HALF]), plain);
+    assert_ne!(render(64, 0.0, [Norm::HALF; 2]), plain);
 }

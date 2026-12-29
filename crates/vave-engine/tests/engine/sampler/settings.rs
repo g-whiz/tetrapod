@@ -183,7 +183,7 @@ fn a_chop_that_starts_at_the_end_of_its_recording_stays_finite_and_short() {
     for left in [1, 2, 20, 31, 32, 33, 100, 128, 200] {
         for (pitch, speed) in [Norm::ZERO, Norm::HALF, Norm::ONE]
             .into_iter()
-            .flat_map(|pitch| (0..5).map(move |speed| (pitch, Norm::for_choice(speed, 5))))
+            .flat_map(|pitch| (0..4).map(move |speed| (pitch, Norm::for_choice(speed, 4))))
         {
             let start = SAMPLES - left;
             let settings = [(PITCH, pitch), (ChopSettings::SPEED, speed)];

@@ -1,4 +1,4 @@
-use vave_engine::chops::{Chop, ChopSettings, ChopSpeed, Chops};
+use vave_engine::chops::{Chop, ChopSettings, Chops};
 use vave_mod::{
     Access, Connection, ConnectionIndex, InsertIndex, Interpolation, LaneIndex, MacroIndex,
     Modulator, ModulatorKind, ModuleDescriptor, Norm, PatchChange, Place, Scope, SlotIndex, Source,
@@ -106,17 +106,13 @@ pub(crate) fn fill_chops(project: &mut Project, on: u8) {
     set_chop(project, on, 0, Chop::new(0, 0, Chop::MIN_SAMPLES).unwrap());
 }
 
-/// Returns a chop without a time-stretch, which came after the files of version 1.
 fn random_chop(random: &mut Random) -> Chop {
     let start = random.below(1 << 23);
     let end = start + Chop::MIN_SAMPLES + random.below(1 << 23);
     let chop = Chop::new(random.byte_below(64), start, end.min(Chop::MAX_END)).unwrap();
-    let speeds = [ChopSpeed::Fixed, ChopSpeed::Tempo];
-    let speed = speeds[usize::from(random.norm().choice(2))];
-    let settings = (1..8).fold(
-        ChopSettings::DEFAULT.with_speed(speed),
-        |settings, number| settings.with(number, random.norm()),
-    );
+    let settings = (0..10).fold(ChopSettings::DEFAULT, |settings, number| {
+        settings.with(number, random.norm())
+    });
     chop.with_settings(settings)
 }
 

@@ -1,5 +1,5 @@
 use vave_dsp::{
-    FadeOut, StereoGain, TICK_FRAMES,
+    FadeOut, SAMPLE_RATE, StereoGain, TICK_FRAMES,
     decoder::Speed,
     envelope::{Attack, Decay, Envelope, Release, Sustain},
     exp2,
@@ -13,8 +13,9 @@ use super::{
     stretch::{Pace, Span, Stretch, to_f32},
 };
 use crate::{
-    Recording, SAMPLER_LEVEL, SAMPLER_PAN, SAMPLER_PITCH, TickBuffer,
-    chops::{Chop, ChopMode, ChopSettings},
+    Recording, SAMPLER_CYCLE, SAMPLER_LENGTH, SAMPLER_LEVEL, SAMPLER_PAN, SAMPLER_PITCH,
+    TickBuffer,
+    chops::{Chop, ChopMode, ChopSettings, ChopSpeed},
     note::pan_gains,
     voices::{NoteFrames, Reader, Tail},
 };
@@ -28,6 +29,9 @@ pub(super) struct Values {
     pitch: f32,
     level: f32,
     pan: f32,
+    /// The shift of the cycles and that of the free length in octaves.
+    cycle: f32,
+    length: f32,
 }
 
 impl Values {
@@ -37,6 +41,8 @@ impl Values {
             pitch: of_voice(SAMPLER_PITCH),
             level: of_voice(SAMPLER_LEVEL),
             pan: of_voice(SAMPLER_PAN),
+            cycle: of_voice(SAMPLER_CYCLE),
+            length: of_voice(SAMPLER_LENGTH),
         }
     }
 }
@@ -50,6 +56,10 @@ struct Sound {
     pan: f32,
     attack: Attack,
     release: Release,
+    /// The length of a cycle in frames.
+    cycle: f32,
+    /// The free length, compared with the own one.
+    length: f32,
 }
 
 impl Sound {
@@ -67,6 +77,8 @@ impl Sound {
                 .unwrap_or(Attack::MIN),
             release: Release::new(release.clamp(Release::MIN.seconds(), Release::MAX.seconds()))
                 .unwrap_or(Release::MIN),
+            cycle: settings.applied(ChopSettings::CYCLE) * SAMPLE_RATE,
+            length: settings.applied(ChopSettings::LENGTH),
         }
     }
 
@@ -81,10 +93,17 @@ impl Sound {
 pub(super) struct Speeds {
     /// How many samples of the recording pass in each frame.
     place: Speed,
-    /// The factor that the pitch puts on the speed of a cycle.
+    /// The cycles, if the chop is stretched.
+    cycles: Option<Cycles>,
+}
+
+/// The cycles of a stretched chop.
+#[derive(Clone, Copy, Debug)]
+struct Cycles {
+    /// The factor that the pitch puts on the speed of the recording.
     pitch: f32,
-    /// The length of a cycle in frames if the chop is stretched.
-    cycle: Option<u16>,
+    /// Their length in frames.
+    length: f32,
 }
 
 /// The sounding chop.
@@ -105,6 +124,8 @@ pub(super) struct Voice {
     fade: Option<FadeOut>,
     /// The gain that the level of the note gives.
     note_gain: f32,
+    /// The fine offset of the note in semitones.
+    note_offset: f32,
     note_pan: Amount,
     is_released: bool,
     has_ended: bool,
@@ -130,6 +151,7 @@ impl Voice {
             gain: StereoGain::new(left, right),
             fade: None,
             note_gain,
+            note_offset: note.pitch().semitones() - f32::from(note.number().number()),
             note_pan,
             is_released: false,
             has_ended: false,
@@ -164,17 +186,17 @@ impl Voice {
         recording: &Recording<'_>,
         quarter_notes_per_frame: f32,
     ) -> Speeds {
-        let speed = self.chop.settings().speed();
-        let semitones = self.sound.pitch + values.pitch;
-        let cycle = speed.cycle();
+        let settings = self.chop.settings();
+        let semitones = self.sound.pitch + values.pitch + self.note_offset;
+        let is_free = settings.speed() == ChopSpeed::Free;
+        let shift = if is_free { exp2(values.length) } else { 1.0 };
+        let length = self.sound.length * shift;
         Speeds {
-            place: speed.playback(recording, quarter_notes_per_frame, semitones),
-            pitch: if cycle.is_some() {
-                exp2(semitones * (1.0 / 12.0))
-            } else {
-                1.0
-            },
-            cycle,
+            place: settings.playback(recording, quarter_notes_per_frame, semitones, length),
+            cycles: settings.speed().is_stretched().then(|| Cycles {
+                pitch: exp2(semitones * (1.0 / 12.0)),
+                length: self.sound.cycle * exp2(values.cycle),
+            }),
         }
     }
 
@@ -216,7 +238,7 @@ impl Voice {
     )]
     pub(super) fn set_speeds(&mut self, wanted: Speeds, recording: &Recording<'_>) -> usize {
         let end = self.end(recording);
-        if wanted.cycle.is_none() {
+        if wanted.cycles.is_none() {
             self.stretch = None;
         } else if self.stretch.is_none() {
             let unread = recording.samples_left(self.reader.decoder());
@@ -234,14 +256,14 @@ impl Voice {
         };
         self.speed = Some(speed);
         let frames_left = left / speed.value() + 1.0;
-        if let (Some(stretch), Some(cycle)) = (&mut self.stretch, wanted.cycle) {
+        if let (Some(stretch), Some(cycles)) = (&mut self.stretch, wanted.cycles) {
             let span = Span {
                 start: self.chop.start(),
                 end,
             };
             let pace = Pace {
-                pitch: wanted.pitch,
-                cycle,
+                pitch: cycles.pitch,
+                cycle: cycles.length,
                 frames_left,
             };
             stretch.follow(&mut self.reader, recording, span, pace);

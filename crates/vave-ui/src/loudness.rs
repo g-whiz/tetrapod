@@ -65,8 +65,8 @@ impl Loudness {
         }
         let quarter_notes_per_frame = f32::from(tempo.hundredths()) / (SECONDS * SAMPLE_RATE);
         let pitch = settings.applied(ChopSettings::PITCH);
-        let speed = settings.speed();
-        let speed = speed.playback(recording, quarter_notes_per_frame, pitch);
+        let own = settings.applied(ChopSettings::LENGTH);
+        let speed = settings.playback(recording, quarter_notes_per_frame, pitch, own);
         let share = speed.value() * SAMPLE_RATE / length;
         Self::Envelope {
             attack: settings.applied(ChopSettings::ATTACK) * share,

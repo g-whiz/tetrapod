@@ -6,14 +6,16 @@ use crate::{Recording, voices::Reader};
 /// places at once, so it may take only half as many samples in each.
 const FASTEST: f32 = 2.0;
 
+const TICK: f32 = TICK_FRAMES as f32;
+
 #[expect(
     clippy::cast_precision_loss,
     reason = "a float holds the length exactly"
 )]
 const TAIL_FRAMES: f32 = FadeOut::FRAMES as f32;
 
-/// The shortest cycle in frames, which only a short chop with a high pitch has.
-const SHORTEST: f32 = TAIL_FRAMES;
+/// The shortest cycle in ticks.
+const SHORTEST: u16 = 4;
 
 /// Plays a chop in short pieces, called cycles. Each one starts at the place that the tempo has
 /// reached, and reads the recording at the speed that the pitch asks for.
@@ -38,8 +40,8 @@ pub(super) struct Span {
 pub(super) struct Pace {
     /// The factor that the pitch puts on the speed of the recording.
     pub(super) pitch: f32,
-    /// The length of a cycle in frames.
-    pub(super) cycle: u16,
+    /// The length of a cycle in frames, before it is rounded to ticks.
+    pub(super) cycle: f32,
     /// The frames after which the tempo reaches the end of the chop.
     pub(super) frames_left: f32,
 }
@@ -81,20 +83,21 @@ impl Stretch {
         }: Pace,
     ) {
         let samples = to_f32(end.saturating_sub(start));
-        let fastest = (samples * (1.0 / (SHORTEST + TAIL_FRAMES))).min(FASTEST);
+        let fastest = (samples * (1.0 / (f32::from(SHORTEST) * TICK + TAIL_FRAMES))).min(FASTEST);
         let speed = recording.sample_rate() * (1.0 / SAMPLE_RATE) * pitch;
         let speed = speed.min(fastest).max(Speed::MIN.value());
         let unread = recording.samples_left(reader.decoder());
-        let last = (TAIL_FRAMES + f32::from(TICK_FRAMES)).min(frames_left);
+        let last = (TAIL_FRAMES + TICK).min(frames_left);
         if !reader.is_moving() && (self.frames == 0 || unread < last * speed) {
             let longest = samples / speed - TAIL_FRAMES;
-            let cycle = f32::from(cycle).min(longest).max(SHORTEST);
-            let needed = (cycle + TAIL_FRAMES).min(frames_left) * speed;
+            let ticks = to_u16(cycle.min(longest) * (1.0 / TICK) + 0.5).max(SHORTEST);
+            let frames = ticks * TICK_FRAMES;
+            let needed = (f32::from(frames) + TAIL_FRAMES).min(frames_left) * speed;
             let left = self.samples_left(end).max(needed);
             if (left - unread - 1.0).abs() >= 1.0 {
-                reader.move_to(end.saturating_sub(to_u32(left)).max(start));
+                reader.move_to(end.saturating_sub(to_u32(left)).max(start), frames / 2);
             }
-            self.frames = to_u16(cycle);
+            self.frames = frames;
         }
         if let Ok(speed) = Speed::new(speed) {
             reader.decoder_mut().set(speed);

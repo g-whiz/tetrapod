@@ -17,9 +17,9 @@ const TICK: usize = TICK_FRAMES as usize;
 /// let recording = Recording::new(SampleFormat::ThreeBit, &data, 44_100.0, 1010, 1)?;
 ///
 /// let mut reader = Reader::from(Decoder::new(Speed::new(1.0)?));
-/// reader.move_to(600);
+/// reader.move_to(600, 128);
 /// let mut output = [0.0; 32];
-/// for _ in 0..Reader::FADE_FRAMES / output.len() {
+/// for _ in 0..4 {
 ///     assert!(reader.is_moving());
 ///     reader.render(&recording, &mut output)?;
 /// }
@@ -36,8 +36,9 @@ pub struct Reader {
 #[derive(Clone, Debug)]
 struct Left {
     decoder: Decoder,
-    /// How loud the new place is, from 0 to 1.
-    share: f32,
+    /// The frames that it still sounds, and how much louder the new place gets in each.
+    frames: u16,
+    step: f32,
 }
 
 impl From<Decoder> for Reader {
@@ -50,17 +51,23 @@ impl From<Decoder> for Reader {
 }
 
 impl Reader {
-    /// The frames over which the sound of one place fades into that of the next one.
-    pub const FADE_FRAMES: usize = 128;
+    /// The most frames over which the sound of one place fades into that of the next one.
+    pub const FADE_FRAMES: u16 = 128;
 
-    /// Goes on at `sample`, while the sound of the old place fades out at its last speed. If
-    /// the reader still moves, the place before the old one is cut off.
+    /// Goes on at `sample`, while the sound of the old place fades out at its last speed.
+    ///
+    /// The fade lasts `frames`, rounded down to ticks, but at least a tick and at most
+    /// [`FADE_FRAMES`](Self::FADE_FRAMES). If the reader still moves, the place before the old one
+    /// is cut off.
     ///
     /// The function is safe to call in the audio path.
-    pub fn move_to(&mut self, sample: u32) {
+    pub fn move_to(&mut self, sample: u32, frames: u16) {
+        let ticks = frames / TICK_FRAMES * TICK_FRAMES;
+        let frames = ticks.clamp(TICK_FRAMES, Self::FADE_FRAMES);
         self.left = Some(Left {
             decoder: self.decoder.clone(),
-            share: 0.0,
+            frames,
+            step: 1.0 / f32::from(frames),
         });
         self.decoder.start_at(sample);
     }
@@ -111,20 +118,16 @@ impl Left {
         recording: &Recording<'_>,
         output: &mut [f32],
     ) -> Result<bool, RecordingError> {
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "a float holds the length exactly"
-        )]
-        const STEP: f32 = 1.0 / Reader::FADE_FRAMES as f32;
         let mut old = [0.0; TICK];
         let old = old.get_mut(..output.len().min(TICK)).unwrap_or_default();
         recording.render_three_bit(&mut self.decoder, old)?;
-        let mut share = self.share;
-        for (output, old) in output.iter_mut().zip(old) {
-            share += STEP;
+        let mut share = 1.0 - f32::from(self.frames) * self.step;
+        for (output, old) in output.iter_mut().zip(old.iter()) {
+            share += self.step;
             *output = *old + (*output - *old) * share;
         }
-        self.share = share;
-        Ok(share < 1.0)
+        let played = u16::try_from(old.len()).unwrap_or(u16::MAX);
+        self.frames = self.frames.saturating_sub(played);
+        Ok(self.frames > 0)
     }
 }

@@ -113,8 +113,9 @@ pub(crate) static SYNTHESIZER: [Page; CARD_OF_PAGE.len()] = [
     ),
 ];
 
-/// The sound of a chop, and how it begins and ends.
-pub(crate) static CHOP: [Page; 2] = [
+/// The sound of a chop, its time-stretch, and how it begins and ends. The speed and the pitch keep
+/// their knobs on the second page, because they are a part of the stretch.
+pub(crate) static CHOP: [Page; 3] = [
     page(
         Picture::Chop,
         [
@@ -122,6 +123,15 @@ pub(crate) static CHOP: [Page; 2] = [
             Some(ChopSettings::PITCH),
             Some(ChopSettings::LEVEL),
             Some(ChopSettings::PAN),
+        ],
+    ),
+    page(
+        Picture::Chop,
+        [
+            Some(ChopSettings::SPEED),
+            Some(ChopSettings::PITCH),
+            Some(ChopSettings::CYCLE),
+            Some(ChopSettings::LENGTH),
         ],
     ),
     page(

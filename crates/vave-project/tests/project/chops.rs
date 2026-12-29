@@ -43,12 +43,19 @@ fn chops_have_their_bytes() {
             .unwrap()
             .with_settings(settings),
     );
-    let stretched = ChopSettings::DEFAULT.with_speed(ChopSpeed::LongStretch);
+    let stretched = ChopSettings::DEFAULT
+        .with_speed(ChopSpeed::Free)
+        .with(ChopSettings::CYCLE, Norm::ZERO)
+        .with(ChopSettings::LENGTH, Norm::ONE);
     let last = Chop::new(63, 0, 256).unwrap();
     set_chop(&mut project, 1, 15, last.with_settings(stretched));
     let expected = [
-        [2, 5, 3, 2, 1, 6, 5, 4, 0x01, 1, 0x20, 0, 240, 120, 24, 80],
-        [15, 63, 0, 0, 0, 0, 1, 0, 0x44, 0, 0x40, 240, 120, 0, 24, 42],
+        [
+            2, 5, 3, 2, 1, 6, 5, 4, 0x01, 1, 0x20, 0, 240, 120, 24, 80, 170, 96, 0, 0,
+        ],
+        [
+            15, 63, 0, 0, 0, 0, 1, 0, 0x43, 0, 0x40, 240, 120, 0, 24, 42, 0, 240, 0, 0,
+        ],
     ]
     .concat();
     assert_eq!(section(&project, 0x25), expected);

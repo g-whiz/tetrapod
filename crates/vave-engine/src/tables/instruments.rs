@@ -14,24 +14,26 @@ pub const SAMPLER_PITCH: u8 = 1;
 /// The number of the pan in [`SAMPLER`].
 pub const SAMPLER_PAN: u8 = 2;
 
-static SAMPLER_PARAMETERS: [Descriptor; 3] = [
+/// The number of the shift of the cycles in [`SAMPLER`].
+pub const SAMPLER_CYCLE: u8 = 3;
+/// The number of the shift of the free length in [`SAMPLER`].
+pub const SAMPLER_LENGTH: u8 = 4;
+
+static SAMPLER_PARAMETERS: [Descriptor; 5] = [
     level(SAMPLER_LEVEL, "Level", Norm::ONE).per_voice(),
     pitch(SAMPLER_PITCH, "Pitch").with_note_value(NoteValue::Engine),
     pan(SAMPLER_PAN, "Pan").per_voice(),
+    octaves(SAMPLER_CYCLE, "Cycle"),
+    octaves(SAMPLER_LENGTH, "Length"),
 ];
 
 /// The values of a chop, each at the place of its number. They belong to the chop and not to
 /// the patch, so no modulator and no lane moves them.
 ///
 /// The pitch in semitones, the level in decibels, and the pan add to those of [`SAMPLER`], which
-/// belong to all chops together.
-pub static CHOP: [Descriptor; 8] = [
-    choice(
-        0,
-        "Speed",
-        &["Fixed", "Tempo", "Str 15", "Str 35", "Str 80"],
-        0,
-    ),
+/// belong to all chops together. Its shifts in octaves multiply the cycle and the length.
+pub static CHOP: [Descriptor; 10] = [
+    choice(0, "Speed", &["Fixed", "Tempo", "Stretch", "Free"], 0),
     pitch(1, "Pitch"),
     level(2, "Level", Norm::ONE),
     pan(3, "Pan"),
@@ -39,7 +41,31 @@ pub static CHOP: [Descriptor; 8] = [
     Descriptor::new(5, "Fade-out", Unit::Percent, SHARE, Norm::ZERO),
     time(6, "Attack", 0.1, Norm::saturating(3277)),
     time(7, "Release", 1.0, Norm::saturating(5734)),
+    Descriptor::new(8, "Cycle", Unit::Seconds, CYCLE, Norm::saturating(23_211)),
+    Descriptor::new(9, "Length", Unit::Percent, LENGTH, Norm::saturating(13_107)),
 ];
+
+/// The octaves between the ends of the ranges of a cycle and of a free length.
+const OCTAVES: f32 = 5.0;
+/// From 3 to 96 ms.
+const CYCLE: Curve = Curve::Exponential {
+    min: 0.003,
+    octaves: OCTAVES,
+};
+/// From a quarter to 8 times the own length.
+const LENGTH: Curve = Curve::Exponential {
+    min: 0.25,
+    octaves: OCTAVES,
+};
+
+/// Describes a shift that moves a value from any place of its range to any other one.
+const fn octaves(number: u8, name: &'static str) -> Descriptor {
+    let curve = Curve::Linear {
+        min: -OCTAVES,
+        max: OCTAVES,
+    };
+    Descriptor::new(number, name, Unit::None, curve, Norm::HALF).per_voice()
+}
 
 /// The virtual analogue synthesizer, which filters the sum of two oscillators.
 pub static SYNTHESIZER: ModuleDescriptor =

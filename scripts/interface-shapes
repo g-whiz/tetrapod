@@ -543,6 +543,19 @@ def draw_speed(paper):
         paper.line((x, 4), (x + 8, 12), (x, 20))
 
 
+def draw_cycle(paper):
+    for x in (1, 8.5, 16):
+        paper.line((x, 18), (x + 3.5, 6), (x + 7, 18))
+
+
+def draw_length(paper):
+    paper.line((2, 5), (2, 19))
+    paper.line((22, 5), (22, 19))
+    paper.line((5, 12), (19, 12))
+    paper.line((8.5, 8.5), (5, 12), (8.5, 15.5))
+    paper.line((15.5, 8.5), (19, 12), (15.5, 15.5))
+
+
 def draw_shot(paper):
     paper.line((2, 12), (21, 12))
     paper.line((14, 5), (21, 12), (14, 19))
@@ -750,6 +763,7 @@ ICONS = [
     ("LEVEL", draw_level, 14, 1.6),
     ("NOTE_PAN", draw_pan, 14, 1.6),
     ("ENGINE_VALUE", draw_knob, 14, 1.6),
+    ("NOTE_PITCH", draw_pitch, 14, 1.6),
     ("CHANCE", draw_chance, 14, 1.6),
     ("MICRO_TIMING", draw_timing, 14, 1.6),
     ("REPEATS", draw_repeats, 14, 1.6),
@@ -785,6 +799,8 @@ ICONS = [
             ("SPREAD", draw_spread),
             ("TIME", draw_time),
             ("SPEED", draw_speed),
+            ("CYCLE", draw_cycle),
+            ("LENGTH", draw_length),
             ("SHOT", draw_shot),
             ("ENVELOPE", draw_envelope),
             ("FADE_OUT", draw_fade_out),
