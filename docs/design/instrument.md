@@ -454,10 +454,10 @@ In this model, each core takes the time of its own instructions and of its own m
 
 | Scene | Mean block | Slowest block | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 38.2% | 47.6% | 4.1% | 12.2% | 18.3% | At least 23 |
-| 2 | 41.6% | 52.6% | 0.2% | 12.2% | 18.2% | At least 23 |
-| 3 | 38.5% | 49.3% | 2.3% | 12.2% | 16.8% | At least 23 |
-| 4 | 39.5% | 51.4% | 0.6% | 12.4% | 18.3% | At least 23 |
+| 1 | 38.8% | 49.8% | 4.1% | 12.2% | 19.0% | At least 23 |
+| 2 | 42.2% | 53.3% | 0.2% | 12.3% | 19.5% | At least 22 |
+| 3 | 39.2% | 49.7% | 2.3% | 12.2% | 17.5% | At least 23 |
+| 4 | 40.2% | 52.7% | 0.7% | 12.4% | 18.5% | At least 23 |
 
 - The blocks are those that CPU0 counts, with its waits. They have 256 frames. A job of CPU1 stands for 128 frames, and its share is that of these 128.
 - Scene 2 is the slowest one. CPU0 is the core that decides, because it plays the drums and the breaks and mixes the tracks.
