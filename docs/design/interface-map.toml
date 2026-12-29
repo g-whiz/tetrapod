@@ -7,6 +7,9 @@
 #   `undecided` names the controls for which nothing is decided or proposed.
 #   `rest` is the light of a control that is only held, while nobody touches it.
 #   `same_as` names the screen that shows the same and stays open. `empty` marks a screen without a use.
+#   `dual` names the keys that have a function for a press and others for a hold, each with the reason.
+#   `only_partners` names the keys that switch every button off that does not work with them while
+#   they are held.
 # control: `gesture` is press or turn if the entry names none, or else hold for a hold alone, double, or
 #   preview, which shows what a press opens until the release. `holding` is the control that is down
 #   meanwhile. `to` is where it leads, and "?" means that this is open.
@@ -19,7 +22,6 @@
 #   `source` is a decision, or proposal, or code for what only the program does.
 #   `built` overrides that of the context. `interim` marks what the program does until a planned
 #   function replaces it. The rules leave it out.
-# exclusive: pairs of conditions that are never true together.
 #
 # known: problems that wait for a decision, the most important one first. `covers` names the violations
 #   of each by rule, control, and, where these do not suffice, by context and by `detail`, with their
@@ -57,8 +59,6 @@ next = "There is a next part."
 exists = "The selected engine exists."
 playing = "The song plays."
 armed = "A track is armed."
-empty = "The place of the key holds no note."
-note = "The place of the key holds a note."
 
 [groups.top]
 rest = { GLO = "pulse" }
@@ -298,6 +298,7 @@ looks = "Four tracks with four clips each"
 path = []
 use = ["undo", "screen-keys"]
 rest = { GLO = "pulse" }
+dual = { "WHITE 1-16" = "A press launches, and a hold names the clip to open (OD-66, OD-157)." }
 controls = [
     { control = "HOME", does = "opens", to = "projects", light = "solid", when = "projects", what = "Opens the list of projects", source = "OD-110" },
     { control = "PLAY", does = "starts", to = "overview-playing", light = "solid", what = "Starts the song", source = "OD-158" },
@@ -387,7 +388,7 @@ built = false
 looks = "The icon of the armed track on a white square"
 controls = [
     { control = "HOME", does = "changes", to = "overview", light = "solid", what = "Ends the arming", means = "ends the arming", source = "OD-204" },
-    { control = "REC", does = "changes", to = "overview", light = "pulse", what = "Ends the arming, or arms the selected track instead", means = "arms a track", source = "OD-204" },
+    { control = "REC", does = "changes", to = "overview", light = "beat", what = "Ends the arming, or arms the selected track instead", means = "arms a track", source = "OD-204, OD-219" },
     { control = "OCT-", does = "changes", feature = "octave", light = "solid", when = "previous", what = "Moves the keys of a synthesizer down by an octave", means = "octave", source = "proposal" },
     { control = "OCT+", does = "changes", feature = "octave", light = "solid", when = "next", what = "Moves the keys of a synthesizer up by an octave", means = "octave", source = "proposal" },
     { control = "WHITE 1-16", does = "plays", sign = "The key lights while it sounds, and the clip lights go out", what = "Play the armed track", source = "OD-204" },
@@ -537,6 +538,7 @@ built = true
 looks = "Eight hits"
 path = ["press EDIT"]
 use = ["top", "undo", "track", "sound", "instrument"]
+dual = { "WHITE 1-8" = "A press plays, and a hold names the hit to open (OD-66, OD-157)." }
 controls = [
     { control = "HOME", does = "opens", to = "overview", light = "solid", what = "Leads to the overview", source = "OD-110" },
     { control = "EDIT", does = "opens", to = "hit-pages", light = "solid", what = "Opens the pages of the selected hit", source = "OD-109" },
@@ -547,6 +549,8 @@ controls = [
     { control = "KNOB 3", does = "changes", shows = "the choke group", what = "Changes the choke group of the hit", source = "OD-192" },
     { control = "KNOB 4", does = "changes", shows = "the level", what = "Changes the level of the hit", source = "OD-192" },
     { control = "WHITE 1-8", does = "plays", sign = "The played hit gets the yellow frame", what = "Play a hit and select it", source = "proposal" },
+    { control = "EDIT", holding = "WHITE 1-8", does = "opens", to = "hit-pages", light = "solid", what = "Opens the held hit", source = "OD-66" },
+    { control = "ENV", holding = "WHITE 1-8", does = "opens", to = "hit-pages", light = "solid", what = "Opens the envelope or the decay of the held hit", source = "OD-157" },
 ]
 
 [[context]]
@@ -558,12 +562,15 @@ built = true
 looks = "16 waveforms"
 path = ["turn SELECT", "press EDIT"]
 use = ["top", "undo", "track", "instrument"]
+dual = { "WHITE 1-16" = "A press plays, and a hold names the chop to open (OD-66, OD-157)." }
 controls = [
     { control = "HOME", does = "opens", to = "overview", light = "solid", what = "Leads to the overview", source = "OD-110" },
     { control = "EDIT", does = "opens", to = "chop", light = "solid", what = "Opens the editor of the highlighted chop", source = "OD-66, OD-109" },
     { control = "ENV", does = "opens", to = "chop-envelope", light = "solid", what = "Opens the envelope of the highlighted chop", source = "OD-157, OD-164", built = false },
     { control = "OCT+", does = "opens", to = "chop-sound", light = "solid", what = "Opens the sound page of the highlighted chop", source = "OD-163", built = false },
     { control = "WHITE 1-16", does = "plays", sign = "The played chop gets the yellow frame", what = "Play a chop and highlight it", source = "OD-68" },
+    { control = "EDIT", holding = "WHITE 1-16", does = "opens", to = "chop", light = "solid", what = "Opens the held chop", source = "OD-66" },
+    { control = "ENV", holding = "WHITE 1-16", does = "opens", to = "chop-envelope", light = "solid", what = "Opens the envelope or the decay of the held chop", source = "OD-157", built = false },
 ]
 
 [[context]]
@@ -719,6 +726,7 @@ built = true
 looks = "Eight rows with 16 steps"
 path = ["press EDIT", "press SEQ"]
 use = ["top", "undo", "steps", "held-step"]
+dual = { "WHITE 1-16" = "A tap adds or removes a note, and a hold names the note to change (OD-74, OD-78, OD-190)." }
 controls = [
     { control = "ENV", does = "opens", to = "hit-pages", light = "solid", what = "Opens the decay of the selected hit", source = "OD-157" },
     { control = "SELECT", does = "selects", shows = "the taller row", what = "Selects a hit", source = "OD-74" },
@@ -735,6 +743,7 @@ built = true
 looks = "Eight of 16 rows with 16 steps"
 path = ["turn SELECT", "press EDIT", "press SEQ"]
 use = ["top", "undo", "steps", "held-step"]
+dual = { "WHITE 1-16" = "A tap adds or removes a note, and a hold names the note to change (OD-74, OD-78, OD-190)." }
 controls = [
     { control = "ENV", does = "opens", to = "chop-envelope", light = "solid", what = "Opens the envelope of the selected chop", source = "OD-157", built = false },
     { control = "SELECT", does = "selects", shows = "the taller row", what = "Selects a chop", source = "proposal" },
@@ -756,6 +765,7 @@ built = true
 looks = "A piano roll"
 path = ["turn SELECT", "press EDIT", "press SEQ"]
 use = ["top", "undo", "steps"]
+dual = { KEYS = "A tap adds or removes a note, a hold names the note to change, and a double tap splits it (OD-76, OD-78, OD-189, OD-190)." }
 controls = [
     { control = "ENV", does = "opens", to = "synth-pages", light = "solid", what = "Opens the envelope of the loudness", source = "OD-157" },
     { control = "SELECT", does = "selects", shows = "the lit column", what = "Moves the selected step", source = "proposal, from an idea in OD-76" },
@@ -1264,21 +1274,12 @@ controls = [
 ]
 
 [[known]]
-title = "The step keys"
-decided = "OD-74, OD-76, OD-187, OD-188, OD-189, OD-190"
-reason = "A press enters or removes a note, and the same key is held to change the note. Two quick taps split a note. Nothing tells of these."
-solution = "The key of an empty step is pressed and enters a note. The key of a step with a note is only held and pulses slowly. Knobs 1 to 4, SELECT, PRESETS, and EDIT keep what they do while it is held, SEL removes the note, and the strip shows the length and the pages. On the pages of a note, SEL splits it."
+title = "Values of a held note without a sign"
+decided = "OD-76, OD-188, OD-189, OD-190"
+reason = "While a step is held, EDIT lights up and the screen shows the four values. Nothing tells that SELECT changes the length, that PRESETS turns to more values, and that two quick taps split a note."
+solution = "The strip with the four values also shows the length beside a sign for SELECT, and small dots for its pages. On the pages of a note, SEL is lit and splits it too. The two taps stay."
 covers = [
-    { rule = 1, control = [
-        "WHITE 1-16",
-        "KEYS",
-    ], contexts = [
-        "steps-drums",
-        "steps-sampler",
-        "steps-melody",
-    ], count = 3 },
     { rule = 3, control = [
-        "EDIT",
         "SELECT",
         "PRESETS",
     ], detail = [
@@ -1288,35 +1289,15 @@ covers = [
         "steps-drums",
         "steps-sampler",
         "steps-melody",
-    ], count = 8 },
+    ], count = 5 },
     { rule = 3, control = "KEYS", detail = "double", count = 1 },
-    { rule = 3, control = "-", contexts = [
-        "note",
-    ], count = 1 },
-]
-
-[[known]]
-title = "Keys of empty places"
-decided = "OD-74, OD-76, OD-131"
-reason = "The light of the key of a clip or a step shows what is in its place. An empty place is dark, although a press does something there."
-solution = "Empty places stay dark, and the screen shows them as empty. A key that is lit follows the rule. This needs a decision of the owner, because it limits the rule. Otherwise the keys of empty places are solid."
-covers = [
-    { rule = 2, control = [
-        "WHITE 1-16",
-        "KEYS",
-    ], detail = "content", contexts = [
-        "overview",
-        "steps-drums",
-        "steps-sampler",
-        "steps-melody",
-    ], count = 4 },
 ]
 
 [[known]]
 title = "SEQ"
 decided = "OD-157, OD-185, OD-186, OD-191"
 reason = "SEQ opens the steps, and held with a knob it opens a curve. Held with OCT- and OCT+, it moves the keys on screens with pages."
-solution = "SEQ is only held. With EDIT it opens the steps, and on the overview the scenes. With a knob it opens the curve. In the step editors SEQ is off, and HOME leads back."
+solution = "SEQ is only held. With EDIT it opens the steps, and on the overview the scenes. With a knob it opens the curve. In the step editors SEQ is off, and HOME leads back. The owner was asked and has not answered, so this is an assumption."
 covers = [
     { rule = 1, control = "SEQ", count = 14 },
     { rule = 3, control = [
@@ -1339,7 +1320,7 @@ covers = [
 title = "LFO"
 decided = "OD-104, OD-106, OD-108"
 reason = "LFO opens the modulators, and held with a knob it assigns one. Held alone on the overview, it shows them."
-solution = "LFO is only held. With a knob it assigns, with ALGORITHM it chooses the modulator, and with EDIT it opens the four modulators. The view while it is held alone goes."
+solution = "LFO is only held. With a knob it assigns, with ALGORITHM it chooses the modulator, and with EDIT it opens the four modulators. The view while it is held alone goes. The owner was asked and has not answered, so this is an assumption."
 covers = [
     { rule = 1, control = "LFO", count = 10 },
     { rule = 3, control = [
@@ -1354,24 +1335,21 @@ covers = [
 ]
 
 [[known]]
-title = "The keys of clips"
-decided = "OD-66, OD-157"
-reason = "A press launches a clip, and the same key is held with EDIT for its steps and with GLO for its settings. The clip has already been launched by then."
-solution = "The keys of clips are only pressed. SEQ or GLO is held first, and then the key of a clip opens its steps or its settings without a launch."
+title = "The settings of a clip"
+decided = "OD-157, OD-180"
+reason = "GLO is only held (OD-218), so it cannot be pressed while the key of a clip is held."
+solution = "GLO is held first, and then the key of a clip opens its settings. This launches nothing. If the key goes down first, GLO does nothing with it, and the launch stays."
+covers = [{ rule = 1, control = "GLO", count = 1 }]
+
+[[known]]
+title = "The sign for the held key of a clip"
+decided = "OD-66"
+reason = "EDIT is lit on the overview before and after the key goes down, so nothing tells that it now opens the clip."
+solution = "While the key of a clip is held, only EDIT stays lit, and the other buttons are off and do nothing."
 covers = [
-    { rule = 1, control = "WHITE 1-16", contexts = [
+    { rule = 3, control = "EDIT", detail = "WHITE 1-16", contexts = [
         "overview",
     ], count = 1 },
-    { rule = 3, control = [
-        "EDIT",
-        "GLO",
-    ], detail = "WHITE 1-16", contexts = [
-        "overview",
-    ], count = 2 },
-    { rule = 3, control = "-", contexts = [
-        "clip-settings",
-        "clip-copy",
-    ], count = 2 },
 ]
 
 [[known]]
@@ -1400,10 +1378,10 @@ covers = [
 ]
 
 [[known]]
-title = "Lights of what is open, selected, or on"
-decided = "OD-158, OD-171, OD-184, OD-185, OD-204"
-reason = "A slow pulse shows that a screen is open, a thing is selected, or a function is on. The owner has given the slow pulse to the buttons that are held."
-solution = "The button of the open screen is off, because HOME leaves it. The key of a selected thing is solid like the others, and the screen shows the selection. REC flashes with the beat while a track is armed."
+title = "Lights of what is open or on"
+decided = "OD-158"
+reason = "The button of the open screen pulses slowly. The owner has given the slow pulse to the buttons that are held."
+solution = "The button of the open screen is off, because HOME leaves it."
 covers = [
     { rule = 2, control = [
         "ARP",
@@ -1411,35 +1389,15 @@ covers = [
         "FX",
         "LFO",
         "SEQ",
-        "REC",
-        "BLACK 1-8",
-        "BLACK 9-10",
-        "WHITE 1-4",
-    ], detail = "pulse", count = 24 },
+    ], detail = "pulse", count = 19 },
 ]
 
 [[known]]
-title = "Dark keys that play or act"
-decided = "OD-68, OD-77, OD-204, and proposals"
-reason = "The keys of hits, chops, notes, scenes, the fill, the screens, mute, solo, and the throws do something and are dark."
+title = "Dark keys without a sign"
+decided = "OD-77, and proposals"
+reason = "The keys of the screens, the scenes, the fill, and the throws are dark, and no screen shows them."
 solution = "These keys are solid. The key of a playing scene flashes with the beat, and that of the open screen is off. The mixer shows the signs of the two sends beside M and S."
 covers = [
-    { rule = 2, control = [
-        "KEYS",
-        "WHITE 1-8",
-        "BLACK 1-2",
-        "BLACK 11",
-        "BLACK 7-10",
-        "WHITE 1-2",
-        "WHITE 5-6",
-        "WHITE 9-10",
-        "WHITE 13-14",
-        "WHITE 3-4",
-        "WHITE 7-8",
-        "WHITE 11-12",
-        "WHITE 15-16",
-    ], detail = "off", count = 27 },
-    { rule = 2, control = "WHITE 1-16", detail = "off", count = 11 },
     { rule = 3, control = [
         "BLACK 1-2",
         "BLACK 7-10",
@@ -1454,30 +1412,6 @@ covers = [
         "sends",
         "send-choice",
     ], count = 3 },
-]
-
-[[known]]
-title = "Keys that only show where notes are"
-decided = "OD-191"
-reason = "In a curve, a white key is held with a knob, and its light shows the notes of the clip."
-solution = "The white keys pulse slowly, because they are only held."
-covers = [
-    { rule = 2, control = "WHITE 1-16", detail = "hold", count = 1 },
-    { rule = 3, control = "KNOB 1", detail = "WHITE 1-16", contexts = [
-        "curve",
-    ], count = 1 },
-]
-
-[[known]]
-title = "Keys that a press selects or fills"
-decided = "OD-183, and proposal"
-reason = "The keys of the step modulator and those for a copy of a clip show what their places hold."
-solution = "All 16 keys of the step modulator are solid. For a copy, the keys of the free slots are solid, and the others are off."
-covers = [
-    { rule = 2, control = "WHITE 1-16", detail = "content", contexts = [
-        "clip-copy",
-        "step-modulator",
-    ], count = 2 },
 ]
 
 [[known]]
@@ -1517,7 +1451,6 @@ decided = "proposal"
 reason = "Four dark black keys lead to panels that look alike and hold nothing."
 solution = "The keys do nothing until their screens exist."
 covers = [
-    { rule = 2, control = "BLACK 3-6", detail = "off", count = 5 },
     { rule = 3, control = "BLACK 3-6", count = 5 },
     { rule = 3, control = "-", contexts = [
         "performance-effects",

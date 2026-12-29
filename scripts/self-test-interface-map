@@ -13,11 +13,6 @@ for, and unless a map that is not valid is refused."""
 
 ROOT = Path(__file__).resolve().parent.parent
 MAP = """limit = 3
-exclusive = [["empty", "note"]]
-
-[conditions]
-empty = "a"
-note = "a"
 
 [meanings]
 HOME = "up"
@@ -53,13 +48,14 @@ built = true
 looks = "Hits"
 path = ["press EDIT"]
 use = ["top"]
-rest = { "WHITE 1-8" = "pulse" }
+dual = { "WHITE 1-8" = "a" }
 controls = [
     { control = "HOME", does = "opens", to = "overview", light = "solid", what = "Up", source = "a" },
     { control = "FX", does = "opens", to = "effects", light = "solid", what = "Opens", source = "a" },
     { control = "FX", gesture = "preview", does = "shows", to = "effects", what = "Shows", source = "a" },
-    { control = "WHITE 1-8", does = "enters", light = "solid", when = "empty", what = "Enter", source = "a" },
-    { control = "KNOB 1", holding = "WHITE 1-8", does = "changes", when = "note", shows = "a", what = "Changes", source = "a" },
+    { control = "WHITE 1-8", does = "enters", light = "content", what = "Enter", source = "a" },
+    { control = "KNOB 1", holding = "WHITE 1-8", does = "changes", shows = "a", sign = "a", what = "Changes", source = "a" },
+    { control = "SEL", holding = "WHITE 1-8", does = "changes", light = "solid", what = "Changes", source = "a" },
     { control = "GLO", gesture = "hold", does = "shows", what = "Shows", source = "a", interim = true },
 ]
 
@@ -99,27 +95,32 @@ def swap(old, new):
 
 HELD = '{ control = "%s", holding = "SEQ", does = "changes", light = "solid", what = "%s", source = "a" },'
 SEQ_PRESS = '{ control = "SEQ", does = "changes", light = "solid", what = "a", source = "a" },'
-ENTER = 'does = "enters", light = "solid"'
+ENTER = 'does = "enters", light = "content"'
+DUAL = 'dual = { "WHITE 1-8" = "a" }\n'
+SEL_PRESS = '{ control = "SEL", does = "saves", light = "solid", what = "a", source = "a" },'
 VIOLATIONS = [
     ({1}, more(SEQ_PRESS)),
-    ({1}, swap('when = "empty", ', "")),
+    ({1}, swap(DUAL, "")),
+    ({1}, swap(DUAL, 'dual = { "WHITE 1-8" = "a", "BLACK 1" = "a" }\n')),
+    ({1}, lambda text: more(HELD.replace('"SEQ"', '"SEL"') % ("OCT+", "a"))(text).replace(DUAL, DUAL + 'rest = { SEL = "pulse" }\n')),
+    ({3}, more(SEL_PRESS)),
     ({1}, more('{ control = "FX", gesture = "double", does = "changes", light = "solid", sign = "a", what = "a", source = "a" },')),
     ({1, 3, 4}, more('{ control = "FX", gesture = "hold", does = "shows", what = "a", source = "a" },')),
-    ({2, 3}, more('{ control = "SEL", does = "changes", what = "a", source = "a" },')),
-    ({2}, more('{ control = "SEL", does = "nothing", light = "solid", what = "a", source = "a" },')),
-    ({2}, more('{ control = "SEL", does = "changes", light = "pulse", what = "a", source = "a" },')),
+    ({2, 3}, more('{ control = "ARP", does = "changes", what = "a", source = "a" },')),
+    ({2}, more('{ control = "ARP", does = "nothing", light = "solid", what = "a", source = "a" },')),
+    ({2}, more('{ control = "ARP", does = "changes", light = "pulse", what = "a", source = "a" },')),
     ({2}, swap('active = "beat"', 'active = "pulse"')),
-    ({2}, swap(ENTER, 'does = "enters", light = "content"')),
+    ({2, 3}, swap('holding = "WHITE 1-8", does = "changes", light = "solid"', 'holding = "WHITE 1-8", does = "changes"')),
     ({2}, more(HELD.replace('"solid"', '"beat"') % ("OCT+", "a"))),
     ({2, 3}, swap('SEQ = "pulse"', 'SEQ = "solid"')),
-    ({2}, swap('SEQ = "pulse"', 'SEQ = "pulse", SEL = "pulse"')),
-    ({2, 3}, swap(ENTER, 'does = "enters"')),
-    ({3, 7}, swap('when = "note", shows = "a"', 'when = "note", sign = ""')),
-    ({4, 3}, more('{ control = "SEL", gesture = "hold", does = "shows", what = "a", source = "a" },')),
+    ({2}, swap('SEQ = "pulse"', 'SEQ = "pulse", ARP = "pulse"')),
+    ({3}, swap(ENTER, 'does = "enters"')),
+    ({3}, swap('shows = "a", sign = "a"', 'shows = "a"')),
+    ({4, 3}, more('{ control = "ARP", gesture = "hold", does = "shows", what = "a", source = "a" },')),
     ({5}, swap('to = "overview", light', 'to = "?", light')),
     ({5}, swap("level = 2", "level = 4")),
     ({6}, swap('to = "overview", light = "solid"', 'to = "overview", light = "solid", means = "a"')),
-    ({7}, swap('when = "note", shows = "a"', 'when = "note", sign = "a"')),
+    ({7}, swap('shows = "a", sign = "a"', 'sign = "a"')),
     ({8}, swap('looks = "Hits"', 'looks = "Tracks"')),
     ({8}, swap('looks = "Hits"', 'looks = "Hits"\nempty = true')),
     ({9}, swap(SELECT, LOSES)),
@@ -146,7 +147,8 @@ INVALID = [
     ("safe is missing", swap(SELECT, SELECT.replace("source", 'replaces = "a", source'))),
     ("shows what no press opens", swap('"preview", does = "shows", to = "effects"', '"preview", does = "shows", to = "overview"')),
     ("share keys", swap('control = "WHITE 1-8", does', 'control = "WHITE 1-9", does')),
-    ("unknown condition", swap('note = "a"\n', "")),
+    ("dual needs keys with a reason", swap(DUAL, 'dual = { SEQ = "a" }\n')),
+    ("dual needs keys with a reason", swap(DUAL, DUAL.replace('"a"', '""'))),
     ("a knob has no light", swap(SELECT, SELECT.replace("shows", 'light = "solid", shows'))),
     ("cannot read", swap("limit = 3", "limit = ")),
 ]

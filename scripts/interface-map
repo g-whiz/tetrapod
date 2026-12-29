@@ -18,13 +18,14 @@ violation with its known entry, and the counts. write puts the whole graph into
 DIRECTORY, as map.json with every control of every context, and as map.mmd, a
 Mermaid flowchart without the way up that HOME takes everywhere.
 
- 1. In a context, a button or a key has either a function for a press or
-    functions for a hold with other controls, never both. A preview, which a
-    press shows until the release, is no function of its own.
- 2. A light tells the kind: solid for a press, a slow pulse for a hold, off for
-    nothing. The partners of a held control are solid. A flash with the beat or
-    a fast one stands for a press too. `content` breaks this rule, because the
-    key is dark while its place is empty.
+ 1. In a context, a button has either a function for a press or functions for a
+    hold with other controls, never both. A key may have both if `dual` gives
+    the reason. A preview, which a press shows until the release, is no
+    function of its own.
+ 2. The light of a button tells the kind: solid for a press, a slow pulse for a
+    hold, off for nothing. A flash with the beat or a fast one stands for a
+    press too. The keys show what their places hold. The buttons and keys that
+    work with a held control are solid.
  3. Each function has a visible sign, on a way of visible signs from the
     overview.
  4. A control that is held alone does nothing but light its partners.
@@ -52,7 +53,7 @@ CONTROL_FIELDS = {
 }
 CONTEXT_FIELDS = {
     "id", "name", "base", "level", "parent", "parents", "built", "temporary", "empty", "interim", "same_as", "looks",
-    "path", "use", "rest", "undecided", "controls",
+    "path", "use", "rest", "dual", "only_partners", "undecided", "controls",
 }
 KNOWN_FIELDS = {"title", "reason", "decided", "solution", "covers"}
 COVER_FIELDS = {"rule", "control", "contexts", "detail", "count"}
@@ -162,6 +163,10 @@ class Context:
         found |= {binding.key: binding for binding in own}
         self.rest |= table.get("rest", {})
         need(all((is_button(c) or keys_of(c)) and light in LIGHTS for c, light in self.rest.items()), f"{where}: rest is not valid")
+        self.dual = (self.base.dual if self.base else {}) | table.get("dual", {})
+        need(all(keys_of(c) and reason for c, reason in self.dual.items()), f"{where}: dual needs keys with a reason")
+        self.only_partners = table.get("only_partners", self.base.only_partners if self.base else [])
+        need(all(keys_of(c) for c in self.only_partners), f"{where}: only_partners names something that is no key")
         self.is_interim = table.get("interim", False)
         self.bindings = list(found.values())
         self.planned = [b for b in self.bindings if not b.is_interim and b.does != "nothing"]
@@ -176,11 +181,11 @@ class Context:
         count = Counter(key for binding in pressed for key in keys_of(binding.control))
         need(max(count.values(), default=1) == 1, f"{where}: a key has two functions")
         for binding in self.planned:
-            if binding.holding:
-                need(self.at_rest(binding.holding) or self.pressed(binding.holding), f"{where}: {binding.holding} is held and has no light at rest")
             for press in pressed if keys_of(binding.holding or "") else []:
                 same = press.control == binding.holding or not keys_of(press.control) & keys_of(binding.holding)
                 need(same, f"{where}: {press.control} and {binding.holding} share keys, so name both alike")
+            if binding.holding:
+                need(self.at_rest(binding.holding) or self.pressed(binding.holding), f"{where}: {binding.holding} is held and has no light at rest")
 
     def at_rest(self, control):
         return self.rest.get(control)
@@ -212,14 +217,12 @@ class Map:
             data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
             raise MapError(f"cannot read {path}: {error}") from None
-        unknown = set(data) - {"limit", "meanings", "conditions", "exclusive", "groups", "context", "known", "exception"}
+        unknown = set(data) - {"limit", "meanings", "conditions", "groups", "context", "known", "exception"}
         need(not unknown, f"unknown fields {sorted(unknown)}")
         need(isinstance(data.get("limit"), int), "limit is missing")
         self.limit = data["limit"]
         self.meanings = data.get("meanings", {})
         self.conditions = data.get("conditions", {})
-        self.exclusive = [set(pair) for pair in data.get("exclusive", [])]
-        need(all(pair <= set(self.conditions) for pair in self.exclusive), "exclusive names an unknown condition")
         groups = {}
         for name, table in data.get("groups", {}).items():
             bindings = [Binding(f"group '{name}'", entry) for entry in table["controls"]]
@@ -268,9 +271,18 @@ class Map:
         if binding.sign:
             return True
         is_visible = bool(binding.shows) if binding.gesture == "turn" else binding.light != "off"
+        if keys_of(binding.holding or ""):
+            return is_visible and self.is_noticed(context, binding)
         if binding.holding:
             return context.at_rest(binding.holding) == "pulse" and is_visible
         return binding.gesture in ("press", "turn") and is_visible
+
+    def is_noticed(self, context, binding):
+        """Tells whether something changes for the user when the key goes down."""
+        if binding.gesture == "turn":
+            return binding.holding not in context.dual
+        press = context.pressed(binding.control)
+        return press is None or binding.to and set(binding.to) == set(press.to) or binding.holding in context.only_partners
 
     def distances(self, start, allows):
         found = {start: 0}
@@ -320,26 +332,29 @@ class Map:
             alone = [b for b in context.planned if b.control == control and not b.holding and b.gesture != "preview"]
             yield control, [b for b in alone if b.gesture == "press"], [b for b in alone if b.gesture != "press"], context.partners(control)
 
-    def can_meet(self, one, other):
-        return {one.table.get("when"), other.table.get("when")} not in self.exclusive
-
     def one_kind(self, context):
+        both = set()
         for control, press, others, partners in self.kinds(context):
-            clash = [b for b in others + partners if any(self.can_meet(p, b) for p in press)]
+            if is_button(control):
+                press = press + [b for b in context.planned if b.control == control and b.holding]
+            clash = others + partners if press else []
+            if clash and control not in context.dual:
+                texts = [press[0].gesture_text(), *dict.fromkeys(b.gesture_text() for b in clash)]
+                rule = "a button has one kind" if is_button(control) else "nothing marks this as a choice"
+                yield control, f"it has functions for a press and for a hold, and {rule}: {'; '.join(texts)}"
             if clash:
-                yield control, f"a press {press[0].does} something, and there is also: {'; '.join(dict.fromkeys(b.gesture_text() for b in clash))}"
+                both.add(control)
+        for control in set(context.table.get("dual", {})) - both:
+            yield control, "it is marked as dual, and it does not have both kinds"
 
     def light_is_true(self, context):
         for control, press, _, partners in self.kinds(context):
-            for binding in press:
-                if binding.light == "content":
-                    yield control, "a press does something, and its light is off while its place is empty", "content"
-                elif binding.light not in PRESS_LIGHTS:
+            for binding in press if is_button(control) else []:
+                if binding.light not in PRESS_LIGHTS:
                     yield control, f"a press does something, and its light is {binding.light}", binding.light
                 elif binding.active not in PRESS_LIGHTS and binding.active != "off":
                     yield control, f"a press does something, and its light turns to {binding.active}", binding.active
-            is_split = press and all(not self.can_meet(p, b) for p in press for b in partners)
-            if partners and (not press or is_split) and context.at_rest(control) != "pulse":
+            if is_button(control) and partners and not press and context.at_rest(control) != "pulse":
                 yield control, f"it is to be held, and its light is {context.at_rest(control)}", "hold"
             for binding in partners:
                 if binding.control not in KNOBS and binding.light != "solid":
