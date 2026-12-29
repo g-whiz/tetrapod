@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-27 |
+| Date | 2026-12-29 |
 | Applies to | The clock switch and the status message in `vave-firmware`, and their emulator tests |
 
 ## Abstract
@@ -238,7 +238,7 @@ This is the clock and power check of Section 8.1 of `docs/design/device-access.m
 | `0x1000C`, `0x10014`, `0x119A8`, `0x119AC` | Section 3.3 | Clock switch |
 | `0x10014`, `0x10010`, `0x11900` | Clear bits 8 to 11, bits 0 and 1, and bit 14 | `fm1`: audio [BSP-AUDIO], USB [BSP-USB], ADC [BSP-PANEL] |
 | `0x10000`, and P33 `0x17`, `0x80`, `0xA0` | Sections 5 and 8 of `docs/design/recovery-core.md` | Recovery core |
-| `0x10008` | Set and restore bit 3, only in the start of CPU1 in a test build | The start in `second_core/device.rs` [ISA-CPU1] |
+| `0x10008` | Set and restore bit 3, only in the start of CPU1 | The start in `second_core/device.rs` [ISA-CPU1] |
 | P33 `0x00`, `0x01`, `0x02`, `0x05` to `0x09`, `0x16`, `0x74` | The values in `set_up_supplies`. `0x06` and `0x09` rise by one step at a time, to at most 7 and 15. | `fm1`, supplies [BSP-POWER] |
 
 ### 5.3. What Only the Unit Shows

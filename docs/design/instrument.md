@@ -387,7 +387,7 @@ The changes reach the tracks as follows:
 
 The image starts CPU1 at every start, before the board, because the ROM can start it only early and once after a reset. A test build that was told to carry out a step of the test of CPU1 does not start it for the instrument. The core holds CPU1 at each start and on every way into download mode (Section 8 of `docs/design/recovery-core.md`), and a panic holds it too.
 
-CPU1 can fail in three ways. It does not start, it takes an exception, or it has not finished 20 ms after CPU0. CPU0 ends the wait early after an exception. The image then does the following:
+CPU1 can fail in four ways. It does not start, it takes an exception, it has not finished 20 ms after CPU0, or it has written to the lowest 256 bytes of its stack. CPU0 ends the wait early after an exception. The image then does the following:
 
 - It holds CPU1 until the next reset. If the hold does not read back after a block, CPU1 could still write into the memory of the tracks, so the image stops with a silent output (Section 5.3), and the watchdog resets the unit. A CPU1 that does not answer at the start has been lent nothing, so the image then goes on in any case.
 - It never reads tracks 3 and 4 again. They are silent from this block on, and CPU0 plays the drums, the sampler, and the mixer.
