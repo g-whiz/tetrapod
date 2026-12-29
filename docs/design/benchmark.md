@@ -489,10 +489,10 @@ The tables of the loads in this section come from an image whose decoders still 
 
 | Case at 3 | Both cores | CPU1 | CPU0 | Left on CPU1 | Other core, on CPU1 | Left on CPU0 | Other core, on CPU0 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Slowest load | 1,038 | 692 | 351 | 29 | 38 | 9 | 19 |
-| Busy load | 933 | 609 | 330 | 115 | 33 | 31 | 17 |
+| Slowest load | 1,025 | 682 | 349 | 39 | 38 | 12 | 19 |
+| Busy load | 930 | 606 | 330 | 118 | 33 | 31 | 17 |
 
-The filter adds 80 to the slowest load, which plays 8 drum hits with recordings and 2 slices. By the estimate, this load therefore lacks 9 on CPU1 and 10 on CPU0 with the work of the other core, and the busy load still fits. The songs with real patches change little (Section 5.6). The other rows and the conclusions below were not calculated again.
+The filter adds 67 to the slowest load, which plays 8 drum hits with recordings and 2 slices. By the estimate, this load therefore just fits on CPU1 and lacks 7 on CPU0 with the work of the other core, and the busy load still fits. The songs with real patches change little (Section 5.6). The other rows and the conclusions below were not calculated again.
 
 The tables show the slowest block of each load in thousands of cycles, with the whole image at `opt-level = "s"`, and with `opt-level = 3` for the sound engine. The profile of the firmware uses the second setting, as the end of this section explains. CPU1 may use 742, CPU0 371, and both together 1,114. "Left" is the limit less the calibrated value plus 3%, so a negative number is over the limit. "Other core" is what the work of the other core adds, at 0.1 cycle for each instruction [MATRYOSHKA-EMU]. The instructions are counted by `just device-cost`:
 
@@ -556,8 +556,8 @@ The loads play breaks with the 4-bit decoder. The decoder for the 3-bit format o
 
 | Speed of the recording | 4 bits | 3 bits | 4 bits, straight line | 3 bits, straight line |
 | --- | --- | --- | --- | --- |
-| 0.6 | 103 | 104 | 47 | 60 |
-| 3.9 | 200 | 202 | 130 | 142 |
+| 0.6 | 102 | 103 | 47 | 60 |
+| 3.9 | 176 | 177 | 130 | 142 |
 
 About 68 of these cycles belong to the loop of the filter (calculated from its instructions). It loads 16 words for each frame, which takes 32 cycles, and half of its products and additions run beside these loads. Several forms were tried, all for a speed of 0.6 with 3 bits:
 
@@ -565,7 +565,7 @@ About 68 of these cycles belong to the loop of the filter (calculated from its i
 | --- | --- |
 | Samples and factors of 16 bits, with a buffer that each call clears | 117 |
 | Factors of 32 bits, sums of 64 bits, and a buffer without a call of `memset` or `memcpy` | 100 |
-| As built: samples and factors of 32 bits, sums of 32 bits | 104 |
+| As built: samples and factors of 32 bits, sums of 32 bits | 103 |
 
 The form with sums of 64 bits is not used, because such multiplications beside loads can fail on the chip (Section 9 of `docs/research/hardware.md`). This is no proof of a limit in the sense of Section 5.7. The instruction for two products of 16 bits would take about 34 cycles for the 8 points (calculated from Section 2.5.12 of `docs/research/hardware.md`), but it needs assembly, which `vave-dsp` cannot hold because it is unsafe code.
 

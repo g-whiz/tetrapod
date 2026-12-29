@@ -488,10 +488,10 @@ The recipe then plays the scenes again with a filter, a distortion, and an equal
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 53.8% | 64.2% | 65.0% | 70.4% | 3.0% | 25.9% | 35.2% | At least 25 | 41 ms |
-| 2 | 58.6% | 71.2% | 76.2% | 78.8% | 0.1% | 26.1% | 37.4% | At least 25 | 42 ms |
-| 3 | 54.9% | 68.1% | 70.3% | 74.2% | 1.5% | 26.0% | 33.1% | At least 25 | 41 ms |
-| 4 | 56.2% | 70.6% | 72.0% | 79.6% | 0.3% | 26.3% | 35.2% | At least 25 | 41 ms |
+| 1 | 54.4% | 64.6% | 65.1% | 73.1% | 3.1% | 26.1% | 35.7% | At least 25 | 41 ms |
+| 2 | 58.8% | 72.5% | 76.6% | 79.6% | 0.2% | 26.4% | 37.9% | At least 25 | 42 ms |
+| 3 | 55.1% | 69.9% | 69.8% | 74.6% | 1.7% | 26.1% | 34.2% | At least 25 | 41 ms |
+| 4 | 56.4% | 70.3% | 72.5% | 79.5% | 0.4% | 26.5% | 36.5% | At least 25 | 42 ms |
 
 The modulators give these shares, with one of each kind on each track. Each one moves another value by 25%, and the insert slots are empty. On the sampler, three of them move the pitch, the level, and the pan of all chops (calculated by the same model):
 
@@ -511,7 +511,7 @@ The third run has both. In addition, the four modulators of each track, the samp
 | 3 | 61.4% | 77.4% | 75.6% | 80.9% | 2.1% | 32.1% | 43.1% | At least 24 | 46 ms |
 | 4 | 62.4% | 77.7% | 79.9% | 83.2% | 1.3% | 32.7% | 44.4% | At least 25 | 42 ms |
 
-Before the modulators could move the equalizers and the sampler, the same run had a mean of 55.2% to 57.9% and a slowest block of 79.9%. An equalizer whose bands move needs 42,100 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
+Before the modulators could move the equalizers and the sampler, the same run had a mean of 55.7% to 58.2% and a slowest block of 80.1%. An equalizer whose bands move needs 42,100 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
 
 - Scene 2 has the highest mean in every run. CPU0 is the core that decides, because it plays the drums and the breaks and mixes the tracks.
 - The demo song uses two simple synthesizer sounds. The songs of the benchmark load CPU1 much more (Section 5.6 of `docs/design/benchmark.md`).
