@@ -392,10 +392,13 @@ fn cleared() -> Buffer {
 }
 
 /// Returns a block, or one of silence after the last one. It decodes to 0 at the same cost.
+/// The number is limited first, because a checked multiplication would take a product of
+/// 64 bits, which can fail on the chip.
 fn block_at<const BYTES: usize>(data: &[u8], block: u32) -> &[u8; BYTES] {
-    let block = usize::try_from(block).ok();
-    block
-        .and_then(|block| data.get(block.checked_mul(BYTES)?..)?.first_chunk())
+    usize::try_from(block)
+        .ok()
+        .filter(|block| *block <= const { usize::MAX / BYTES })
+        .and_then(|block| data.get(block * BYTES..)?.first_chunk())
         .unwrap_or(const { &[0; BYTES] })
 }
 

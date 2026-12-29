@@ -6,8 +6,9 @@ use core::f64::consts::PI;
 pub enum Treble {
     /// Nothing.
     Plain,
-    /// They get louder by what the straight lines between the decoded samples take from
-    /// them, up to 0.4 times the new rate. Above that, the gain stays the same.
+    /// They get louder by what a player with straight lines between the samples takes from
+    /// them, up to 0.4 times the new rate. Above that, the gain stays the same. The
+    /// decoders of `vave-dsp` need no such boost.
     Boosted,
 }
 

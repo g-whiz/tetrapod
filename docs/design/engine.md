@@ -274,10 +274,10 @@ A break at 22.05 kHz with its original pitch has a speed of 0.5, so its shortest
 
 | Stage | Kernel `sampler`, first block | Kernel `sampler-tail`, block with a replaced chop | `load-track-breaks`, slowest block without its inserts |
 | --- | --- | --- | --- |
-| Modulation | 50,007 | 31,050 | 31,563 |
-| Sampler | 47,849 | 74,862 | 55,235 |
+| Modulation | 45,157 | 30,863 | 31,501 |
+| Sampler | 50,278 | 85,087 | 70,240 |
 
-The first tick of a new patch costs more modulation than any later one, but the block with a replaced chop is the slowest one. There, a chop replaces another one at the largest speed, whose tail lasts for the whole block, and its first sample lies 504 samples into a block of the format, which the decoder has to pass first. In the kernel `sampler`, the replaced chop ends within that block, so its sampler takes only 61,774. In the next block, the tail costs 27,200 beside the new chop. All 32 connections are used, and all parameters that a modulator can move change in each tick. The hand-made track plays 4 bits, and its decoder is cheaper for each frame. Its sampler takes about 20,000 cycles less than the replaced chop of the kernel, and the figures of the full load do not include this difference. The fastest block of the kernel `sampler` takes 61,735 cycles for both parts.
+The first tick of a new patch costs more modulation than any later one, but the block with a replaced chop is the slowest one. There, a chop replaces another one at the largest speed, whose tail lasts for the whole block, and its first sample lies 504 samples into a block of the format, which the decoder has to pass first. In the kernel `sampler`, the replaced chop ends within that block, so its sampler takes only 67,919. In a later block, the tail costs 34,218 beside the new chop. All 32 connections are used, and all parameters that a modulator can move change in each tick. The sampler of the hand-made track takes about 15,000 cycles less than the replaced chop of the kernel, and the figures of the full load do not include this difference. The fastest block of the kernel `sampler` takes 68,923 cycles for both parts.
 
 By the call graph of the image, the kernels use at most 1,828 bytes of stack, through the tail of a replaced chop. The function that renders a block has a frame of 944 bytes.
 
@@ -352,6 +352,8 @@ The two tables below give the slowest block of the sampler track, and what is th
 - 371 is the limit of CPU0, and 14 is the work of the other core.
 - 287.0 is the busy song on CPU0 with the trial code. Without that code it takes 279.1 (both estimated), so part of the difference from the figure in Section 5.6 of `docs/design/benchmark.md` is the dearer reader of the trial.
 - 75.9 is the sampler track with Classic.
+
+All these figures come from a build whose decoders interpolated with a straight line. The filter of 8 points adds about 45 cycles for each frame of a read at 0.6 times the speed and up to 70 at 3.9 times, so 6 to 9 thousand cycles in a block for each read (calculated from Section 5.5 of `docs/design/benchmark.md`).
 
 The formula assumes that the slowest moments coincide, and that the sampler patch of the song costs about the same as the one of the trial.
 
@@ -627,6 +629,7 @@ The first six columns say what a single hit adds to a kit in a block of 128 fram
 - With four hits, each one costs more than a single one: 14% more for a snare or a bass drum, 20% for a clap, 9% for a tone alone, and 6% for a recording or noise. A cymbal costs 3% more, and a hi-hat or a cowbell 2 to 5% less, because the oscillators run only once. The first hit writes its sound where an empty kit writes silence, which saves about 5 at 3. Each further hit pays its full cost, about 31 for a snare. The plan of Section 10.1 therefore uses the figures of four hits.
 - The rows of `Metal` come from an earlier build, like the whole table. In the present one, the kernels of the models take 1.0 less for a hi-hat, the same for a cowbell, and 4.8 less for a cymbal in the block of the start, with settings that move and at 3 (Section 5.5 of `docs/design/benchmark.md`).
 - A single hit of `Metal` includes the shared oscillators, which take 13 at `"s"` and 4 at 3 for one width of the squares. A second such hit does not pay them again, unless one of the two is a cymbal and the other is not. A hi-hat beside a cymbal adds 33 to 35 at 3 for this reason (calculated from the same trial).
+- The rows with a recording come from before the filter of 8 points (Section 4.2.1). In the present build, one of four hits with a recording and a tone takes 45 in the block of the start and 44 later with 3 bits, and 44 and 43 with 4 bits (estimated at 3 from the kernels `kit-recordings` and `kit-recordings-4-bit`, rounded up).
 - A cymbal costs more than a hi-hat because it has a second band, noise, a second high-pass, and the square of the signal.
 - A hit that ends frees what it costs while it sounds. The first block of its ring-down takes back 2, or 5 if the hit has a low part (Section 5.6), whether it dies away, is replaced, or is ended by `end_hit` or `end_oldest_hit`.
 - Because a silent hit ends (Section 4.3), a hit of a short recording with a long `Smp decay` no longer costs this for seconds.
@@ -659,14 +662,14 @@ These figures are inaudible beside the hit itself, so all three forms stay. Some
 - The rounding also moves the pole of such a filter. The pole lies up to 24 cents beside its place between 20 and 30 Hz, up to 11 between 30 and 60 Hz, up to 3 between 60 and 240 Hz, and at most 0.2 above (calculated for a Q from 0.7 to 40). This shifts the place of a filter and not the pitch of a drum.
 - The FM pair differs by up to -60 dB at an index of 10 and a feedback of 1 (measured on the host), because the modulation multiplies the error. Section 3.2 of `docs/design/benchmark.md` gives its errors.
 
-With all three forms, a cymbal and three snares take 158 at 3, and four recordings of 3 bits with tones 165 (Section 5.5 of `docs/design/benchmark.md`). Two more changes are proposals, and the code contains neither. The error of the second one would have to be heard first, and the unit has not measured yet how much time is left:
+With all three forms, a cymbal and three snares take 158 at 3, and four recordings of 3 bits with tones 188 (Section 5.5 of `docs/design/benchmark.md`). Two more changes are proposals, and the code contains neither. The error of the second one would have to be heard first, and the unit has not measured yet how much time is left:
 
 | Proposal | Error | Saves with a cymbal and three snares | Saves with recordings and tones |
 | --- | --- | --- | --- |
 | 1. Moving filters get new coefficients every 16 frames instead of 8 | -52 dB, and none at rest | 4 | 0 |
 | 2. Each hit reads its settings in every second tick | -19 dB, and none at rest | 9 | 9 |
 
-The error of proposal 2 comes mostly from small shifts in time, because a moving pitch arrives up to 0.7 ms later. The level of a third of an octave changes by 0.06 dB on average and by 1.4 dB at most. With both proposals, a cymbal and three snares would take about 145 and the recordings about 156 (calculated).
+The error of proposal 2 comes mostly from small shifts in time, because a moving pitch arrives up to 0.7 ms later. The level of a third of an octave changes by 0.06 dB on average and by 1.4 dB at most. With both proposals, a cymbal and three snares would take about 145 and the recordings about 179 (calculated).
 
 The code of the kit is split so that a block reads little of it from flash. Each model, the start of a hit, its new settings, and the square waves are functions of their own, which the compiler does not put into `Kit::render`. `exp2` and `tan` are functions of their own too, and each exists once in the image.
 
@@ -824,7 +827,7 @@ Every part that the Reese bass, the plucks, and the lead form of the supersaw ne
 
 These parts stay open proposals, and none of them is built:
 
-- Chorus: an insert that reads a delay line at a time that an LFO moves. The line needs the 3,072 bytes that Section 11 reserves for a slot, which hold 17 ms of stereo sound. The cycles are calculated and not measured. A read with interpolation at a changing place costs about as much as a voice of the 4-bit decoder at its lowest speed, or 52 cycles per frame. With one read for each channel, and about 36 cycles for the writes and the mix, a chorus takes about 18,000 cycles per block. With two reads for each channel, it takes about 31,000. Both are more than the 14,300 of a distortion.
+- Chorus: an insert that reads a delay line at a time that an LFO moves. The line needs the 3,072 bytes that Section 11 reserves for a slot, which hold 17 ms of stereo sound. The cycles are calculated and not measured. A read with interpolation at a changing place costs about as much as a voice of the 4-bit decoder at its lowest speed, or 52 cycles per frame with a straight line between the samples. With one read for each channel, and about 36 cycles for the writes and the mix, a chorus takes about 18,000 cycles per block. With two reads for each channel, it takes about 31,000. Both are more than the 14,300 of a distortion.
 - Chords in unison, the acid filter, and a slide setting for a step, as the table describes them.
 
 ### 4.5. Values of a Note
@@ -1632,7 +1635,7 @@ Neither changes the ordinary limits, and `limit_voices` stays for a limit from o
 
 #### Costs
 
-The table is in `overload::costs`, with the origin of each figure, and nowhere else. The hits take the figures of four equal hits in Section 4.3.5, rounded up. Some kinds differ from them. A bass drum takes the kernel of its model, which gives 1 more for the start and 2 more for the later blocks. A snare does so for its later blocks only, which gives 2 more. A cymbal takes what the kernel `kit-models` leaves for it beside 3 snares, and a hi-hat and a cowbell the kernels of their models with the oscillators, because each of them has to pay for these alone. The cymbal and the cowbell are separate kinds. A single hit costs up to 5 less than the table says. The unit replaces all of them. `just check-device-cost-table` compares the table with the estimates of the kernels, and fails if a figure is more than 2% lower, or more than 10% higher. For the plan itself, the ring-down of a kit, and the further ends and later blocks of the ring-down of a synthesizer, which are small, 80% is allowed. It does not see these figures, because no kernel measures them alone:
+The table is in `overload::costs`, with the origin of each figure, and nowhere else. The hits take the figures of four equal hits in Section 4.3.5, rounded up. Some kinds differ from them. A hit with a recording takes a quarter of what its kernel leaves after the empty kit. A bass drum takes the kernel of its model, which gives 1 more for the start and 2 more for the later blocks. A snare does so for its later blocks only, which gives 2 more. A cymbal takes what the kernel `kit-models` leaves for it beside 3 snares, and a hi-hat and a cowbell the kernels of their models with the oscillators, because each of them has to pay for these alone. The cymbal and the cowbell are separate kinds. A single hit costs up to 5 less than the table says. The unit replaces all of them. `just check-device-cost-table` compares the table with the estimates of the kernels, and fails if a figure is more than 2% lower, or more than 10% higher. For the plan itself, the ring-down of a kit, and the further ends and later blocks of the ring-down of a synthesizer, which are small, 80% is allowed. It does not see these figures, because no kernel measures them alone:
 
 - a hit with a tone alone, and one with noise
 - the ring-down of a sampler, which counts as that of a synthesizer, and the later blocks of the ring-down of a kit

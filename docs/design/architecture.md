@@ -441,6 +441,8 @@ Together they take 49,860 bytes, or 48.7 KiB, so 7.3 KiB of the row stay free (c
 
 The main code has a stack of 16 KiB, and the interrupts have one of 4 KiB directly below it. `crates/vave-firmware/stacks.ld` sets both sizes and fails the build if the static data reaches the stacks. The kernels already fill three quarters of a stack of 8 KiB, and rendering on CPU0 (PROP-4) comes on top of the main loop. The interrupts use little, because none of them renders (Section 6.1). `just check-device-stack-depth` reports the use of both stacks (Section 5 of `docs/design/device-toolchain.md`). CPU1 needs a stack of its own, which has to fit into the other 12 KiB of the row.
 
+The release build may use 136 KiB for code in RAM until the tracks of `vave-engine` need that room (Section 3.5 of `docs/design/device-toolchain.md`).
+
 ### 7.2. Flash
 
 | Use | KiB |
