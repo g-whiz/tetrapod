@@ -1,9 +1,9 @@
 //! How loud each part of a chop sounds, compared with its recording.
 
-use vave_dsp::exp2;
+use vave_dsp::SAMPLE_RATE;
 use vave_engine::{
     Recording,
-    chops::{Chop, ChopMode, ChopSettings, ChopSpeed},
+    chops::{Chop, ChopMode, ChopSettings},
 };
 use vave_mod::Norm;
 use vave_seq::Tempo;
@@ -50,7 +50,6 @@ impl Loudness {
         let length = (chop.end() - chop.start()) as f32;
         let place = |sample: u32| (sample as f32 - chop.start() as f32) / length;
         let view = (place(part.start), place(part.end));
-        let level = settings.applied(ChopSettings::LEVEL);
         if settings.mode() == ChopMode::Shot {
             let is_whole = settings.value(ChopSettings::FADE_OUT) == Norm::ZERO
                 && settings.value(ChopSettings::LEVEL) == Norm::ONE;
@@ -59,23 +58,20 @@ impl Loudness {
             } else {
                 Self::Shot {
                     settings,
-                    level,
+                    level: settings.applied(ChopSettings::LEVEL),
                     view,
                 }
             };
         }
-        let original = match settings.speed() {
-            ChopSpeed::Tempo => {
-                let beats = 4.0 * f32::from(recording.bars());
-                recording.samples() as f32 * f32::from(tempo.hundredths()) / (SECONDS * beats)
-            }
-            _ => recording.sample_rate(),
-        };
-        let share = original * exp2(settings.applied(ChopSettings::PITCH) / 12.0) / length;
+        let quarter_notes_per_frame = f32::from(tempo.hundredths()) / (SECONDS * SAMPLE_RATE);
+        let pitch = settings.applied(ChopSettings::PITCH);
+        let speed = settings.speed();
+        let speed = speed.playback(recording, quarter_notes_per_frame, pitch);
+        let share = speed.value() * SAMPLE_RATE / length;
         Self::Envelope {
             attack: settings.applied(ChopSettings::ATTACK) * share,
             release: settings.applied(ChopSettings::RELEASE) * share,
-            level,
+            level: settings.applied(ChopSettings::LEVEL),
             view,
         }
     }
@@ -90,7 +86,7 @@ impl Loudness {
             clippy::cast_precision_loss,
             reason = "a waveform has at most as many columns as the display"
         )]
-        let step = (view.1 - view.0) / gains.len().max(1) as f32;
+        let step = (view.1 - view.0) / gains.len() as f32;
         let mut place = view.0 + step / 2.0;
         for gain in gains {
             #[expect(

@@ -305,7 +305,7 @@ The settings of a chop are the 8 bytes of `ChopSettings::to_bytes` (Section 4.2.
 | Attack, from 0 to 240 | 1 |
 | Release, from 0 to 240 | 1 |
 
-A load refuses every other value. The five values of one byte have 240 steps over the range that their entry in the table `CHOP` states, because 240 has the exact half that the centre of the pan needs, and gives the level steps of a quarter of a decibel (proposal). The largest step of the attack is 0.8 ms, and that of the release 8.3 ms (calculated).
+A load refuses a loop or a direction with `LaterFeature` and every other value with `Range`. The five values of one byte have 240 steps over the range that their entry in the table `CHOP` states, because 240 has the exact half that the centre of the pan needs, and gives the level steps of a quarter of a decibel (proposal). The largest step of the attack is 0.8 ms, and that of the release 8.3 ms (calculated).
 
 Shot mode uses the fade-out, and a chop with an envelope uses the attack and the release. Each value has a byte of its own all the same, so switching between the two modes loses none. The table compares the sizes, with the largest body that chops on all 4 tracks give (calculated):
 

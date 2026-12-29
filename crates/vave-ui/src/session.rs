@@ -14,7 +14,8 @@ use vave_seq::{
 };
 
 use crate::{
-    Effects, Key, Mixer, Modulation, Sounds, Strip, chop,
+    Effects, Key, Mixer, Modulation, Sounds, Strip,
+    chop::{self, ChopValue},
     effects::{Effect, EffectPart, Half},
     mixer::FULL,
     modulators::Part,
@@ -251,7 +252,7 @@ impl Session {
     /// values of a sampler are those of its chops.
     pub(crate) fn value(&self, track: TrackIndex, number: u8) -> Option<(Descriptor, Norm)> {
         if Self::kind(track) == TrackKind::Sampler {
-            chop::value(&self.chops, number)
+            chop::value(&self.chops, ChopValue::from_number(number))
         } else {
             self.sounds.get(track, number)
         }
@@ -272,11 +273,7 @@ impl Session {
             return Ok(());
         }
         self.record(UndoKey::Sound(track, number), to_bytes(old))?;
-        if Self::kind(track) == TrackKind::Sampler {
-            chop::replace(&mut self.chops, number, new);
-        } else {
-            self.sounds.replace(track, number, new);
-        }
+        replace_value((&mut self.chops, &mut self.sounds), track, number, new);
         Ok(())
     }
 
@@ -798,6 +795,20 @@ fn part_from_bytes(bytes: [u8; OTHER_BYTES]) -> [Norm; PART_VALUES] {
     })
 }
 
+/// Replaces the value with this number in the sound of a track, and returns the old one.
+fn replace_value(
+    (chops, sounds): (&mut Chops, &mut Sounds),
+    track: TrackIndex,
+    number: u8,
+    value: Norm,
+) -> Option<Norm> {
+    if Session::kind(track) == TrackKind::Sampler {
+        chop::replace(chops, ChopValue::from_number(number), value)
+    } else {
+        sounds.replace(track, number, value)
+    }
+}
+
 /// Puts back what the undo kept, and returns what it replaces.
 fn exchange(
     (chops, sounds, effects, modulation): (&mut Chops, &mut Sounds, &mut Effects, &mut Modulation),
@@ -815,12 +826,7 @@ fn exchange(
         Some(UndoKey::Sound(track, number)) => {
             let [low, high, ..] = other.value();
             let value = Norm::saturating(u16::from_le_bytes([low, high]));
-            let old = if Session::kind(track) == TrackKind::Sampler {
-                chop::replace(chops, number, value)
-            } else {
-                sounds.replace(track, number, value)
-            };
-            old.map(to_bytes)
+            replace_value((chops, sounds), track, number, value).map(to_bytes)
         }
         Some(UndoKey::Hit(_, hit, part)) => {
             let values = part_from_bytes(other.value());
