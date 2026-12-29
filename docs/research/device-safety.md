@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Living document |
-| Date | 2026-12-28 |
+| Date | 2026-12-29 |
 | Applies to | Every action that reads, writes, or restarts an FM-1 |
 
 ## Abstract
@@ -14,7 +14,7 @@ This document records what published sources say about updating, backing up, and
 
 This document states facts and their sources. `docs/design/device-access.md` states what an agent may do.
 
-This project has backed up one unit (Section 4.5) and installed M-Bootloader on it (Section 4.6). It has started two programs in the RAM of the unit (Sections 4.7 and 4.8), and it has flashed test builds of its own firmware (Sections 4.9 to 4.11). It has not had to recover a unit from a broken application. Section 1 of `docs/research/hardware.md` explains the evidence words and the confidence levels.
+This project has backed up one unit (Section 4.5) and installed M-Bootloader on it (Section 4.6). It has started two programs in the RAM of the unit (Sections 4.7 and 4.8), and it has flashed test builds (Sections 4.9 to 4.11) and release builds of its own firmware (Section 2.4 of `docs/research/hardware.md`). It has not had to recover a unit from a broken application. Section 1 of `docs/research/hardware.md` explains the evidence words and the confidence levels.
 
 ## 2. How the Unit Starts
 

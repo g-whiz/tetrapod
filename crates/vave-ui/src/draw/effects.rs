@@ -53,6 +53,7 @@ pub(super) fn chain(canvas: &mut Canvas<'_>, interface: &Interface, session: &Se
     if canvas.shows(WAY_TOP, WAY_WIDTH) {
         canvas.fill(Area::new(0, WAY_TOP, 240, WAY_WIDTH), full);
     }
+    let mut outputs = modulators::Outputs::new(session);
     for (column, (slot, effect)) in (0..).zip(session.effects().slots(interface.track())) {
         canvas.begin_part(0);
         let is_selected = slot == interface.slot();
@@ -72,7 +73,7 @@ pub(super) fn chain(canvas: &mut Canvas<'_>, interface: &Interface, session: &Se
             has_effect: effect.is_on(),
             destination: effect.is_on().then_some(Destination { place, number }),
         });
-        value_in(canvas, column, value, (interface, session, full));
+        value_in(canvas, column, value, (interface, &mut outputs, full));
     }
     let effect = interface.effect(session);
     let switch = effect.get(ON).map(|(descriptor, stored)| Value {
@@ -82,7 +83,7 @@ pub(super) fn chain(canvas: &mut Canvas<'_>, interface: &Interface, session: &Se
         has_effect: effect.is_on(),
         destination: None,
     });
-    value_in(canvas, 3, switch, (interface, session, full));
+    value_in(canvas, 3, switch, (interface, &mut outputs, full));
 }
 
 /// Draws a slot with the icon of its effect, and the way of the sound there.
@@ -344,9 +345,10 @@ fn page(
 ) {
     if canvas.shows(VALUES_TOP, VALUES_HEIGHT) {
         canvas.begin_part(0);
+        let mut outputs = modulators::Outputs::new(session);
         for (column, number) in (0..).zip(interface.effect_knobs(session)) {
             let value = number.and_then(&value_of);
-            value_in(canvas, column, value, (interface, session, colour));
+            value_in(canvas, column, value, (interface, &mut outputs, colour));
         }
     }
     let (pages, number) = interface.effect_pages(session);
@@ -358,7 +360,7 @@ fn value_in(
     canvas: &mut Canvas<'_>,
     column: i16,
     value: Option<Value>,
-    (interface, session, colour): (&Interface, &Session, Colour),
+    (interface, outputs, colour): (&Interface, &mut modulators::Outputs<'_>, Colour),
 ) {
     if !canvas.shows(VALUES_TOP, VALUES_HEIGHT) {
         return;
@@ -374,7 +376,7 @@ fn value_in(
     value_text(canvas, area, (label.as_str(), unit), text);
     if let Some(destination) = value.destination {
         let place = modulators::above(area);
-        modulators::range(canvas, session, interface.track(), destination, place);
+        modulators::range(canvas, outputs, interface.track(), destination, place);
     }
 }
 
