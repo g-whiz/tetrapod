@@ -175,13 +175,13 @@ fn the_next_note_of_a_row_ends_a_longer_one() {
 }
 
 #[test]
-fn only_a_line_shows_the_length_of_a_single_drum_hit() {
+fn only_a_line_shows_the_length_of_a_single_drum_hit_or_chop_in_shot_mode() {
     for editor in EDITORS {
         let picture = editor.draw(|note| long(note, 2), &[]);
         let (first, second) = (editor.shade(&picture, 5), editor.shade(&picture, 17));
         let empty = editor.shade(&editor.draw(|note| note, &[]), 17);
-        if editor.track == 0 {
-            assert_eq!(second, empty, "the hit does not end there");
+        if editor.track < 2 {
+            assert_eq!(second, empty, "the note does not end the sound");
             let edge = brightness(picture[(editor.y + 1) * 240 + 55 + 17]);
             assert!(empty < edge && edge < first, "{edge}");
         } else {

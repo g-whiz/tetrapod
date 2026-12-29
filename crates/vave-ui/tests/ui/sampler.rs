@@ -2,9 +2,10 @@
 
 use vave_engine::chops::{Chop, ChopMode, ChopSettings, ChopSpeed};
 use vave_mod::Norm;
+use vave_seq::{ClipStep, Edit, Note, NoteLength, NoteNumber, Pitch};
 use vave_ui::{Button, Knob, Screen};
 
-use crate::stage::{BREAK_SAMPLES, Stage, button, white};
+use crate::stage::{BREAK_SAMPLES, Stage, button, clip, white};
 
 const START: Knob = Knob::One;
 const FINE: Knob = Knob::Two;
@@ -447,4 +448,43 @@ fn a_turn_plays_the_chop_only_while_the_song_is_stopped() {
     stage.tap(button(Button::Home));
     stage.play(100);
     assert_eq!(stage.sounding(), []);
+}
+
+#[test]
+fn the_speed_offers_three_lengths_of_the_time_stretch() {
+    let mut stage = sound_page(6, 0);
+    for speed in [
+        ChopSpeed::ShortStretch,
+        ChopSpeed::Stretch,
+        ChopSpeed::LongStretch,
+    ] {
+        stage.turn(Knob::One, 1);
+        assert_eq!(settings(&stage, 6).speed(), speed);
+    }
+    for _ in 0..5 {
+        stage.turn(Knob::One, -1);
+    }
+    assert_eq!(settings(&stage, 6).speed(), ChopSpeed::Fixed);
+}
+
+/// The length of its note ends a chop only with an envelope.
+#[test]
+fn only_a_line_shows_the_length_of_a_single_chop_in_shot_mode() {
+    let mut second_steps = Vec::new();
+    for turns in [0, 1] {
+        let mut stage = sound_page(0, 1);
+        stage.turn(Knob::One, turns);
+        stage.tap(button(Button::Home));
+        stage.tap(button(Button::Home));
+        let step = ClipStep::new(2).unwrap();
+        let pitch = Pitch::Note(NoteNumber::new(0).unwrap());
+        let note = Note::new(step, NoteLength::new(480).unwrap(), pitch);
+        let id = clip(1, 3);
+        stage.session.edit(&Edit::Note(id, note)).unwrap();
+        stage.open(1, 3);
+        let picture = stage.drawn_from(0);
+        let row = 29 * 240 + 55;
+        second_steps.push(picture[row + 17] == picture[row + 5]);
+    }
+    assert_eq!(second_steps, [false, true]);
 }
