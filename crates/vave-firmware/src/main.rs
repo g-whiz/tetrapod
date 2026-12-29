@@ -151,7 +151,7 @@ fn run() -> ! {
     #[cfg(feature = "recovery-test")]
     let is_told = second_core::is_told();
     #[cfg(feature = "store-sector")]
-    let writes_sector = !is_told && flash_sector::take_mark();
+    let writes_sector = flash_sector::take_mark() && !is_told;
     #[cfg(feature = "store-sector")]
     let is_told = is_told || writes_sector;
     #[cfg(feature = "recovery-test")]

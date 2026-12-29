@@ -11,19 +11,18 @@ use {fm1::time::cycles, vave_hal::Reporter};
 /// How often the chip is read. A byte that goes wrong only now and then shows as a difference.
 const LOOKS: u8 = 16;
 
-static REPORTS: Reports = Reports::new();
 /// The watchdog was fed at most this long ago when the recovery core has just run. It feeds
 /// every 250 ms, as long as every path makes progress, or a little later when the bridge to
 /// the watchdog is in use.
 #[cfg(feature = "store-sector")]
 const FEED_LAG_TICKS: u32 = 300 * vave_recovery::TICKS_PER_MS;
 
+static REPORTS: Reports = Reports::new();
 static ANSWER: [AtomicU32; FlashAnswer::BYTES / 4] =
     [const { AtomicU32::new(0) }; FlashAnswer::BYTES / 4];
 
 /// Reads the chip with the window off, keeps what it has found for the host, and returns the
-/// driver. After a
-/// refusal, nothing touches the chip any more, and the build goes on.
+/// driver. After a refusal, nothing touches the chip any more, and the build goes on.
 ///
 /// # Safety
 ///
