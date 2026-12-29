@@ -593,8 +593,8 @@ fn spread(canvas: &mut Canvas<'_>, live: &Live<SynthesizerSound>, look: &Look) {
             disc(canvas, end, 6, colour);
         }
     };
-    let (_, is_unison) = voice_count(&live.middle());
-    if is_unison && live.is_fast(&[DETUNE, WIDTH]) {
+    let (count, is_unison) = voice_count(&live.middle());
+    if is_unison && count > 1 && live.is_fast(&[DETUNE, WIDTH]) {
         for sound in live.along() {
             draw(&sound, crossed(look.shades.full, look.back));
         }

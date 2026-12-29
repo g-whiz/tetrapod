@@ -8,7 +8,7 @@ use vave_seq::TrackIndex;
 
 use super::{
     CARD_RADIUS, COLUMN, COLUMN_WIDTH, GAP, Label, PANEL_RADIUS, card, hit_icons,
-    live::{self, Live, Movable, Plot, crossed, live_curve},
+    live::{Live, Movable, Plot, crossed, live_curve},
     modulators,
     plot::{LINE, THIN_LINE, fall, fraction, root, sine_of},
     sound::{self, LEFT_PANEL, Look, PANEL, RIGHT_PANEL, disc, dot, point, stage, stage_place},
@@ -17,6 +17,7 @@ use super::{
 use crate::{
     HitIndex, HitKind, Interface, KitSound, Session,
     canvas::{Area, Canvas, Colour, Icon, Layer, SMALL},
+    live::stored,
     modulators::Destination,
     pages::HitPicture,
     shapes,
@@ -202,7 +203,7 @@ impl Movable for Hit<'_> {
         let of_hit = HitIndex::of_value(number).filter(|(hit, _)| *hit == self.number);
         let value = of_hit.and_then(|(_, number)| self.values.get_mut(usize::from(number)));
         if let Some(value) = value {
-            *value = live::stored(place);
+            *value = stored(place);
         }
         self
     }

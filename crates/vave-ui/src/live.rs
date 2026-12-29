@@ -5,7 +5,7 @@
 
 use vave_dsp::SAMPLE_RATE;
 use vave_engine::SHOWN_PARAMETERS;
-use vave_mod::{Curve, Place};
+use vave_mod::{Curve, Norm, Place};
 use vave_seq::{BLOCK_FRAMES, TRACKS, TrackIndex};
 
 use crate::modulators::Destination;
@@ -211,6 +211,17 @@ impl Live {
         }
         keys
     }
+}
+
+/// Returns a place from 0 to 1 as a patch stores it.
+pub(crate) fn stored(place: f32) -> Norm {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the limited place gives a number that fits"
+    )]
+    let steps = (place.clamp(0.0, 1.0) * f32::from(Norm::ONE.steps())) as u16;
+    Norm::saturating(steps)
 }
 
 #[cfg(test)]

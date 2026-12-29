@@ -221,6 +221,8 @@ impl Device {
         self.show_effects();
         self.show_modulators();
         self.show_live_values();
+        self.show_live_sounds("moving", None);
+        self.show_live_sounds("blurred", Some(60));
         name(PART, "demo");
         self.show_chop();
         self.show_chop_pages();
@@ -424,6 +426,9 @@ impl Device {
             (1, "filter, moving", "filter, blurred"),
             (1, "distortion, moving", "distortion, blurred"),
             (1, "EQ, moving", "EQ, blurred"),
+            (1, "compressor, moving", "compressor, blurred"),
+            (1, "gate, moving", "gate, blurred"),
+            (1, "ring modulator, moving", "ring modulator, blurred"),
         ] {
             self.turn(Knob::Algorithm, clicks);
             self.tap(edit);
@@ -449,7 +454,7 @@ impl Device {
             }
             self.tap(home);
         }
-        self.turn(Knob::Algorithm, -3);
+        self.turn(Knob::Algorithm, -6);
         self.tap(home);
         self.tap(home);
         self.tap(black(1));
@@ -467,6 +472,81 @@ impl Device {
             }
         }
         self.tap(home);
+    }
+
+    /// Lets an LFO move the four values of each page of a synthesizer, of some hits, and of a
+    /// chop. `rate` is the turn of its rate that makes it too fast for the display.
+    #[inline(never)]
+    fn show_live_sounds(&mut self, part: &str, rate: Option<i8>) {
+        const SOUNDS: [(u8, u8, i8, &str); 7] = [
+            (8, 0, 0, "synthesizer"),
+            (4, 0, 0, "chop"),
+            (0, 0, 0, "kick"),
+            (0, 1, 0, "snare"),
+            (0, 2, 0, "clap"),
+            (0, 4, 0, "hi-hat"),
+            (0, 6, 2, "FM"),
+        ];
+        let [home, lfo, edit, seq] =
+            [Button::Home, Button::Lfo, Button::Edit, Button::Seq].map(Control::Button);
+        name(PART, part);
+        let mut last = None;
+        for (track, key, clicks, sound) in SOUNDS {
+            self.open(track);
+            if let Some(rate) = rate.filter(|_| last != Some(track)) {
+                self.press(Some(lfo));
+                self.tap(edit);
+                self.release(Some(lfo));
+                self.tap(edit);
+                self.turn(Knob::Two, rate);
+                self.tap(home);
+                self.tap(home);
+                self.open(track);
+            }
+            last = Some(track);
+            self.tap(seq);
+            self.tap(white(key));
+            if clicks != 0 {
+                self.turn(Knob::Algorithm, clicks);
+            }
+            if track == 4 {
+                self.tap(Control::Button(Button::OctaveUp));
+                self.read_waveforms();
+            } else {
+                self.show_live_page(sound, rate.is_some());
+                self.tap(edit);
+            }
+            for _ in PAGES {
+                self.show_live_page(sound, rate.is_some());
+                if !self.is_lit(Button::OctaveUp) {
+                    break;
+                }
+                self.tap(Control::Button(Button::OctaveUp));
+            }
+            self.tap(home);
+        }
+    }
+
+    /// Measures a page while the first modulator moves its values, and removes the connections.
+    fn show_live_page(&mut self, screen: &str, is_fast: bool) {
+        const KNOBS: [Knob; 4] = [Knob::One, Knob::Two, Knob::Three, Knob::Four];
+        let lfo = Some(Control::Button(Button::Lfo));
+        for amount in [40, -40] {
+            self.press(lfo);
+            for knob in KNOBS {
+                self.turn(knob, amount);
+            }
+            self.release(lfo);
+            if amount < 0 {
+                return;
+            }
+            self.read_waveforms();
+            if is_fast {
+                self.measure_fast(screen);
+            } else {
+                self.measure(screen);
+            }
+        }
     }
 
     /// Measures a screen as [`measure`](Self::measure) does, but plays every block, so that the

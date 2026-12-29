@@ -671,6 +671,7 @@ fn moving_pages() -> Vec<(String, Stage, u8)> {
             stage.tap(button(Button::OctaveUp));
         }
         if page == 5 {
+            stage.turn(Knob::One, 3);
             stage.turn(Knob::Two, 1);
         }
         pages.push((format!("synthesizer page {page}"), stage, 2));

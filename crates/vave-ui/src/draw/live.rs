@@ -4,14 +4,14 @@
 //! that the curve crosses, which stands still.
 
 use vave_engine::SHOWN_PARAMETERS;
-use vave_mod::{Norm, Place};
+use vave_mod::Place;
 use vave_seq::TrackIndex;
 
 use super::plot::{PLACE_CYCLES, THIN_LINE, dear_curve};
 use crate::{
     Effect, Session, SynthesizerSound,
     canvas::{Area, Canvas, Colour, Layer},
-    live::Moved,
+    live::{Moved, stored},
 };
 
 /// The values of a picture, each of which a modulator can move.
@@ -30,17 +30,6 @@ impl Movable for SynthesizerSound {
     fn moved(self, number: u8, place: f32) -> Self {
         self.with(number, stored(place))
     }
-}
-
-/// Returns a place from 0 to 1 as a patch stores it.
-pub(super) fn stored(place: f32) -> Norm {
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "the limited place gives a number that fits"
-    )]
-    let steps = (place.clamp(0.0, 1.0) * f32::from(Norm::ONE.steps())) as u16;
-    Norm::saturating(steps)
 }
 
 /// The values of a picture as the modulators have moved them.

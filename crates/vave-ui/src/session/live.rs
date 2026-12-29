@@ -112,3 +112,49 @@ impl Session {
         self.live.moved(track, destination)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use vave_engine::{
+        SAMPLER_LEVEL, SAMPLER_PAN, SAMPLER_PITCH,
+        chops::{CHOP, ChopSettings},
+    };
+    use vave_mod::Sum;
+    use vave_seq::TrackIndex;
+
+    use crate::{Session, live::stored, modulators::Destination};
+
+    /// Returns the value that a card of a chop shows for a set place and one of the sampler.
+    fn on_card(setting: u8, number: u8, own: f32, all: f32) -> f32 {
+        let session = Session::new();
+        let track = TrackIndex::new(1).unwrap();
+        let destination = Destination::of_instrument(number);
+        let curve = CHOP[usize::from(setting)].curve();
+        let own = stored(curve.place_of(own));
+        let (sampler, _) = session.parameter(track, destination).unwrap();
+        let all = sampler.curve().place_of(all);
+        curve.apply(Sum::new(session.place_on_card(
+            track,
+            (destination, own),
+            all,
+        )))
+    }
+
+    #[test]
+    fn a_card_of_a_chop_shows_what_the_sampler_plays() {
+        for (setting, number, own, all, together) in [
+            (ChopSettings::PITCH, SAMPLER_PITCH, 5.0, 0.0, 5.0),
+            (ChopSettings::PITCH, SAMPLER_PITCH, 5.0, -7.0, -2.0),
+            (ChopSettings::PAN, SAMPLER_PAN, 0.25, 0.5, 0.75),
+            (ChopSettings::PAN, SAMPLER_PAN, 0.75, 0.5, 1.0),
+            (ChopSettings::LEVEL, SAMPLER_LEVEL, 0.5, 1.0, 0.5),
+            (ChopSettings::LEVEL, SAMPLER_LEVEL, 0.5, 0.5, 0.25),
+        ] {
+            let shown = on_card(setting, number, own, all);
+            assert!(
+                (shown - together).abs() < 0.01,
+                "{number}: {shown}, not {together}"
+            );
+        }
+    }
+}
