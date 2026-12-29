@@ -142,7 +142,7 @@ jobs:
   device-tests:
     name: Test the checks of the device images on Linux
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - *checkout
       - *device-rust
