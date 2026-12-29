@@ -83,7 +83,7 @@ case "${command}" in
         ;;
     *" power "*) [[ "$(value ssh-power good)" == good ]] || exit 255 ;;
     *" forget "*) [[ "$(value ssh-forget good)" == good ]] || exit 255 ;;
-    *" failures "*) [[ "$(value ssh-failures good)" == good ]] || exit 255 ;;
+    *" failures "* | *" failure "*) [[ "$(value ssh-failures good)" == good ]] || exit 255 ;;
     *hash-backups*)
         if [[ "$(value ssh-hash good)" != good ]]; then
             printf 'no hash\n'

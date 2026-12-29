@@ -5,10 +5,13 @@ usage() {
     cat <<'EOT'
 usage: flash-confirm write COMMIT KIND FEATURES RANGE SHA256 [battery REPORT]
        flash-confirm battery REPORT
+       flash-confirm failure REPORT
 
 Asks the owner at the keyboard to approve one flash write. Only the owner
 answers. KIND is test or audible, and FEATURES are those of the build. With the word battery, also shows REPORT, which
 says what is known about the battery, and asks whether it is charged.
+With the word failure, shows REPORT, the stored failure of a recovery function,
+and asks whether the owner accepts it.
 Exits 0 only when every answer is right.
 
 Reads the answers from the terminal and never from standard input. Refuses
@@ -22,7 +25,7 @@ case "$#:${1:-}" in
         usage
         exit 0
         ;;
-    2:battery | 6:write) ;;
+    2:battery | 2:failure | 6:write) ;;
     8:write) [[ "$7" == battery ]] || {
         usage >&2
         exit 2
@@ -55,7 +58,11 @@ if [[ "$1" == write ]]; then
     ask_yes "I am at the unit and approve this flash write."
     ask_yes "Nothing except the USB cable is connected to the unit."
 fi
-if [[ $# -ne 6 ]]; then
+if [[ "$1" == failure ]]; then
+    printf '\n%s\n' "A recovery function of this build has failed on the unit:" >&3
+    tr -cd '[:print:]\n' <<<"$2" | sed 's/^/  /' >&3
+    ask_yes "I know of this failure and want to flash the build all the same."
+elif [[ $# -ne 6 ]]; then
     printf '\n%s\n' "What is known about the battery: ${!#}." >&3
     ask_yes "I know that the battery of the unit is charged."
 fi

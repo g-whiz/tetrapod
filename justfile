@@ -623,7 +623,7 @@ test-emulator-runner:
 flash-check IMAGE:
     @scripts/flash-gate check "$1"
 
-# Check vave-firmware or vave-firmware-test and write it to the unit, through the recovery computer. A test build needs a complete attestation, and an audible build also needs the owner at a terminal
+# Check vave-firmware or vave-firmware-test and write it to the unit, through the recovery computer. The owner has to answer at a terminal, except for a test build that the attestation covers and whose recovery core has no stored failure
 [group('unit')]
 flash IMAGE:
     @scripts/flash-gate flash "$1"

@@ -484,11 +484,15 @@ case_bootstrap_writes_after_the_owner_confirms() {
     contains "${FAKE_DIRECTORY}/bootstrap" "features = recovery-test"
 }
 
+newest_package() {
+    compgen -G "${FAKE_DIRECTORY}/runs/*/package.fwsc" | xargs ls -t | head -1
+}
+
 # What the owner confirms is what the recovery computer got.
 shows_the_written_package() {
     contains output "  commit   $(git -C repository rev-parse HEAD)"
     contains output "  writes   0x04000..0x10000"
-    contains output "  SHA-256  $(hash_of "$(compgen -G "${FAKE_DIRECTORY}/runs/*/package.fwsc")")"
+    contains output "  SHA-256  $(hash_of "$(newest_package)")"
 }
 
 case_bootstrap_holds_a_verified_build_that_does_not_start() {
@@ -541,12 +545,102 @@ case_audible_refuses_piped_answers() {
     nothing_written
 }
 
-case_audible_needs_the_rec_trigger() {
+# The first part of the attestation says that M-Bootloader answers REC.
+forget_second_part() {
     local name
     for name in core_hash dependency_hash features watchdog failed_boot_counter usb_recovery_command keep_alive_timer rec_button permission; do
         forget "${name}"
     done
-    refuses_before_contact "no date for the REC trigger" vave-firmware
+}
+
+case_owner_writes_an_audible_build_without_proofs() {
+    forget_second_part
+    refuses_before_contact "not attested, so the build needs the owner at a terminal: the core hash, the dependency hash" vave-firmware
+    attended 0 @digits yes yes -- flash-gate flash vave-firmware
+    contains output "flash-gate: not attested, so the owner decides: the core hash, the dependency hash"
+    contains output "AUDIBLE BUILD"
+    shows_the_written_package
+    same "$(count --yes)" 1
+}
+
+case_owner_writes_an_audible_build_with_other_hashes() {
+    attest core_hash "$(hash_of unit/m-flasher)"
+    attest dependency_hash "$(hash_of unit/m-flasher)"
+    attended 1 @digits yes no -- flash-gate flash vave-firmware
+    contains output "refused: an audible build needs the owner at a terminal"
+    nothing_written
+    attended 0 @digits yes yes -- flash-gate flash vave-firmware
+    contains output "not attested, so the owner decides: the core hash, the dependency hash"
+    shows_the_written_package
+}
+
+case_owner_writes_a_test_build_that_is_not_attested() {
+    local name
+    for name in core_hash dependency_hash; do
+        cp -f attestation kept
+        attest "${name}" "$(hash_of unit/m-flasher)"
+        : >fake/commands
+        printf 'running\n' >fake/unit
+        rm -f fake/restarted
+        attended 0 @digits yes yes -- flash-gate flash vave-firmware-test
+        contains output "flash-gate: not attested, so the owner decides: the ${name//_/ }"
+        lacks output "What is known about the battery"
+        shows_the_written_package
+        contains output "keep-alive messages are sent in the tmux session"
+        [[ ! -e "${FAKE_DIRECTORY}/bootstrap" ]] || fail "there is a record of a session"
+        same "$(count --yes)" 1
+        cp -f kept attestation
+    done
+}
+
+case_owner_writes_a_test_build_with_a_new_feature() {
+    fake features "features = flash-store,recovery-test"
+    attended 0 @digits yes yes -- flash-gate flash vave-firmware-test
+    contains output "not attested, so the owner decides: the feature flash-store"
+    contains output "  features flash-store,recovery-test"
+}
+
+case_test_build_that_is_not_attested_needs_the_right_answers() {
+    attest dependency_hash "$(hash_of unit/m-flasher)"
+    attended 1 00000000 yes yes -- flash-gate flash vave-firmware-test
+    contains output "refused: the digits are not those of the package"
+    contains output "refused: this test build needs the owner at a terminal"
+    nothing_written
+    attended 1 @digits no yes -- flash-gate flash vave-firmware-test
+    contains output "refused: the owner did not confirm"
+    nothing_written
+    attended 1 @digits yes no -- flash-gate flash vave-firmware-test
+    contains output "refused: the owner did not confirm"
+    nothing_written
+}
+
+case_test_build_that_is_not_attested_ignores_piped_answers() {
+    local digits status=0 variable
+    unattended 0 flash-gate check vave-firmware-test
+    digits="$(sed -n 's/^ *package SHA-256 *//p' output | head -c 8)"
+    attest core_hash "$(hash_of unit/m-flasher)"
+    printf '%s\nyes\nyes\n' "${digits}" | setsid --wait repository/scripts/flash-gate flash vave-firmware-test >output 2>&1 || status=$?
+    same "${status}" 1
+    contains output "refused: there is no terminal at which the owner can answer"
+    contains output "refused: not attested, so the build needs the owner at a terminal: the core hash"
+    nothing_written
+    for variable in owner=yes unattested= failure=none mode=bootstrap answer=yes; do
+        export "${variable?}"
+    done
+    refuses_before_contact "not attested, so the build needs the owner at a terminal: the core hash"
+    unattended 2 flash-gate flash vave-firmware-test yes
+    TMUX=/tmp/tmux,1,0 attended 1 @digits yes yes -- flash-gate flash vave-firmware-test
+    contains output "refused: the owner cannot answer inside tmux, screen, or herdr"
+    nothing_written
+}
+
+case_test_build_that_is_not_attested_without_a_battery_count() {
+    attest core_hash "$(hash_of unit/m-flasher)"
+    fake status-exit 8
+    attended 1 @digits yes yes no -- flash-gate flash vave-firmware-test
+    contains output "What is known about the battery: no battery count from the last 10 minutes"
+    nothing_written
+    attended 0 @digits yes yes yes -- flash-gate flash vave-firmware-test
 }
 
 confirm() {
@@ -669,7 +763,7 @@ write_run() {
     cp -- "${fixtures}/vave-unit" "$1/vave-unit"
     printf 'reader\n' >"$1/ram-reader.bin"
     cp -- repository/scripts/flash-unit "$1/flash-unit"
-    printf '%s = %s\n' commit "$(git -C repository rev-parse HEAD)" kind test mode normal battery count owner no \
+    printf '%s = %s\n' commit "$(git -C repository rev-parse HEAD)" kind test mode normal battery count owner no failure none \
         core_hash "$(hash_of unit/first.bin)" dependency_hash "$(hash_of unit/first.bin)" features recovery-test product_id FM-1_902 \
         package_sha256 "$(hash_of "$1/package.fwsc")" written_end 0x10000 \
         flash_chip "0x123456 (new)" m_bootloader_version "m-bootloader 9.9-abcdef0 (fm1)" \
@@ -1178,15 +1272,29 @@ case_repeat_needs_the_current_permission() {
     write_fails failed "failed: the write is not verified"
     cp attestation kept
     attest core_hash "$(hash_of unit/m-flasher)"
-    repeat_refuses "the core hash is not attested"
+    repeat_refuses "not attested, so the build needs the owner at a terminal: the core hash"
     cp -f kept attestation
     attest dependency_hash "$(hash_of unit/m-flasher)"
-    repeat_refuses "the dependency hash is not attested"
+    repeat_refuses "not attested, so the build needs the owner at a terminal: the dependency hash"
     cp -f kept attestation
     attest features other
-    repeat_refuses "the feature recovery-test is not attested"
+    repeat_refuses "not attested, so the build needs the owner at a terminal: the feature recovery-test"
     rm -f attestation
     repeat_refuses "the attestation is missing"
+}
+
+case_repeat_of_a_build_that_is_not_attested_needs_the_owner() {
+    attest core_hash "$(hash_of unit/m-flasher)"
+    fake write failed
+    attended 1 @digits yes yes -- flash-gate flash vave-firmware-test
+    contains output "failed: the write is not verified"
+    repeat_refuses "not attested, so the build needs the owner at a terminal: the core hash"
+    fake write good
+    attended 1 @digits no -- flash-gate repeat
+    contains output "refused: this test build needs the owner at a terminal"
+    same "$(count --yes)" 1
+    attended 0 @digits yes yes -- flash-gate repeat
+    contains output "not attested, so the owner decides: the core hash"
 }
 
 case_repeat_uses_the_current_settings() {
@@ -1250,7 +1358,7 @@ case_repeat_of_an_unreadable_run() {
     contains output "refused: the earlier run cannot be read"
     fake ssh-cat good
     printf '\n' >>"$(sed -n 's/^run = //p' "${marker}")/write/expected"
-    repeat_refuses "line 23 of the list of the earlier run does not have the form name = value"
+    repeat_refuses "line 24 of the list of the earlier run does not have the form name = value"
     sed -i 's/^$/note = one/' "$(sed -n 's/^run = //p' "${marker}")/write/expected"
     repeat_refuses "the value of the earlier run note is unknown"
     sed -i '/^note /d' "$(sed -n 's/^run = //p' "${marker}")/write/expected"
@@ -1525,25 +1633,25 @@ case_attestation_with_two_different_backups() {
 
 case_hash_of_the_core() {
     attest core_hash "$(hash_of unit/m-flasher)"
-    refuses_before_contact "the core hash is not attested"
+    refuses_before_contact "not attested, so the build needs the owner at a terminal: the core hash"
 }
 
 case_hash_of_the_dependencies() {
     attest dependency_hash "$(hash_of unit/m-flasher)"
-    refuses_before_contact "the dependency hash is not attested"
+    refuses_before_contact "not attested, so the build needs the owner at a terminal: the dependency hash"
 }
 
 case_features_that_are_not_attested() {
     fake features "features = flash-store,recovery-test"
-    refuses_before_contact "the feature flash-store is not attested"
+    refuses_before_contact "not attested, so the build needs the owner at a terminal: the feature flash-store"
     fake features "features = flash-store"
-    refuses_before_contact "the feature flash-store is not attested" vave-firmware
+    refuses_before_contact "not attested, so the build needs the owner at a terminal: the feature flash-store" vave-firmware
 }
 
 case_second_feature_that_is_not_attested() {
     fake features "features = flash-store,recovery-test"
     attest features flash-store
-    refuses_before_contact "the feature recovery-test is not attested"
+    refuses_before_contact "not attested, so the build needs the owner at a terminal: the feature recovery-test"
 }
 
 case_features_with_an_underscore() {
@@ -2724,7 +2832,7 @@ ends_the_session() {
     same "$(count 'm-flasher restart')" 0
     : >fake/commands
     unattended 1 flash-gate prove watchdog
-    contains output "refused: $1 has failed on the unit with this recovery core, so a corrected build needs a new bootstrap session"
+    contains output "refused: $1 has failed on the unit with this recovery core. Only the owner can write the build all the same"
     same "$(count 'vave-unit prove')" 0
     attest_refuses "$1 has failed on the unit with this recovery core" "${attest_answers[@]}" yes
 }
@@ -3124,10 +3232,48 @@ case_failed_core_is_not_written_again() {
     unattended 1 flash-gate prove usb-recovery
     printf 'running\n' >fake/unit
     unattended 1 flash-gate flash vave-firmware-test
-    contains output "refused: usb-recovery has failed on the unit with this recovery core"
+    contains output "refused: a recovery function has failed on the unit with this recovery core, so the build needs the owner at a terminal"
     attended 1 @digits yes yes yes -- flash-gate bootstrap
     contains output "refused: usb-recovery has failed on the unit with this recovery core"
     same "$(count --yes)" 0
+}
+
+case_owner_decides_about_a_failed_core() {
+    local image
+    has_failed
+    printf 'running\n' >fake/unit
+    : >fake/commands
+    for image in vave-firmware-test vave-firmware; do
+        attended 1 no @digits yes yes -- flash-gate flash "${image}"
+        contains output "A recovery function of this build has failed on the unit:"
+        contains output "  name = usb-recovery"
+        contains output "  reason = it did not leave"
+        contains output "refused: a recovery function has failed on the unit with this recovery core"
+        nothing_written
+    done
+    attended 1 yes @digits no -- flash-gate flash vave-firmware-test
+    contains output "refused: this test build needs the owner at a terminal"
+    nothing_written
+    rm -f fake/restarted
+    attended 0 yes @digits yes yes -- flash-gate flash vave-firmware-test
+    same "$(count --yes)" 1
+    contains "$(failures)" "name = usb-recovery"
+}
+
+case_failure_that_the_owner_has_not_seen() {
+    local run="${FAKE_DIRECTORY}/runs/one" hash
+    hash="$(hash_of unit/first.bin)"
+    write_run "${run}"
+    sed -i 's/^failure = .*/failure = 00000000/; s/^owner = .*/owner = yes/' "${run}/write/expected"
+    printf 'name = watchdog\n' >"${FAKE_DIRECTORY}/failed-${hash}-${hash}"
+    in_tmux "${run}/write"
+    contains result "refused: watchdog has failed on the unit with this recovery core"
+    nothing_written
+}
+
+case_failures_that_cannot_be_read() {
+    fake ssh-failures broken
+    refuses "the recovery computer cannot say whether a recovery function has failed"
 }
 
 case_prove_takes_the_watchdog_first() {

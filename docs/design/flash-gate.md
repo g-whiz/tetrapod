@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-28 |
+| Date | 2026-12-29 |
 | Applies to | The programs that package a build, check it, write it to the unit, and talk to the unit |
 
 ## Abstract
@@ -101,9 +101,10 @@ The rows are those of Section 8.1 of `docs/design/device-access.md`, in the same
 | M-Bootloader and REC | Dev, `flash-gate` | `the attestation names no M-Bootloader test` |
 | Emulator tests | Dev, runner: `sound`, `silence`, and `recovery` | `the emulator check NAME failed` |
 | Recovery functions | Dev, runner: `recovery` | `the emulator check recovery failed` |
-| Proven recovery core | Dev, `recovery-hashes` and `flash-gate`, not in bootstrap mode | `the core hash is not attested`, `the dependency hash is not attested`, or `no date for FUNCTION` |
+| Proven recovery core, or the owner's answers | Dev, `recovery-hashes` and `flash-gate`, not in bootstrap mode | `not attested, so the build needs the owner at a terminal: the core hash, the dependency hash`, with only what differs, `this test build needs the owner at a terminal`, or `no date for FUNCTION` for a damaged attestation |
+| No failed recovery function, or the owner's answer | Pi, `flash-unit`, and `flash-confirm` in normal mode | `a recovery function has failed on the unit with this recovery core, so the build needs the owner at a terminal`, or `NAME has failed on the unit with this recovery core` |
 | Covered code | Dev, `check-build-record`, in every mode | `the recovery hashes do not cover the build`, or `the features of the build cannot be read` |
-| Features | Dev, `flash-gate`, the kind in every mode and the attested ones not in bootstrap mode | `the features are not those of IMAGE`, or `the feature NAME is not attested` |
+| Features | Dev, `flash-gate`, the kind in every mode and the attested ones not in bootstrap mode | `the features are not those of IMAGE`, or the message `not attested` of the row above with `the feature NAME` |
 | Parameters | Dev, runner: `recovery-block` | `the parameters are not those of this build` |
 | Clean commit and toolchain | Dev, `flash-gate` with git and `device-toolchain.bash` | `the worktree has changes`, `the commit cannot be exported`, or `the pinned toolchain cannot be used` |
 | Pinned crates | Dev, `check-crates`, in every mode and before `unit-timing` | `a crate is not the pinned one` |
@@ -116,7 +117,6 @@ The rows are those of Section 8.1 of `docs/design/device-access.md`, in the same
 | Audible build | Dev, runner: `sound`, then `flash-confirm` | `an audible build needs the owner at a terminal` |
 | Battery | Pi, `vave-unit status`, or the owner's answer from `flash-confirm` | `the battery count is below 565` or `no battery count from the last 10 minutes`, each with the last count and its age |
 | Conditions of the Raspberry Pi 2 | Pi, `flash-unit` | `undervoltage since the 5 V was switched off`, `undervoltage now`, `the 5 V is still on`, or `not in tmux with a terminal` |
-| REC before a release build | Dev, `flash-gate` | `no date for the REC trigger` |
 | One unit | Pi, `flash-unit` with `lsusb` and `m-flasher find` | `found N units in download mode, expected 1` |
 | Same package | Pi, `flash-unit` with `sha256sum` | `the package is not the one that passed` |
 
@@ -168,10 +168,10 @@ These gaps remain:
 
 - A list of functions for RAM can leave a build slow, or make its main loop depend on code in RAM that a stray write can damage. The recovery functions do not depend on that code (Section 14 of `docs/design/recovery-core.md`).
 - `check-ram-code` trusts the names of the functions in the linked file. It accepts no default method of a trait, because such a name does not start with the crate that defines the trait.
-- A listed file can offer a safe function that does something unsafe, or turn on a nightly feature for its whole crate. Its text is in the hash, so the owner's session covers it, but a new use of it in another file changes no hash. A review has to look at this.
+- A listed file can offer a safe function that does something unsafe, or turn on a nightly feature for its whole crate. Its text is in the hash, so the comparison with the attestation covers it, but a new use of it in another file changes no hash. A review has to look at this.
 - A fault in the compiler, or a fault of listed unsafe code that safe code triggers, can write anywhere.
 
-These programs of the gate are on no hash, so a change to one of them needs no new session, and a review has to look at it:
+These programs of the gate are on no hash, so a change to one of them needs no new attestation, and a review has to look at it:
 
 - `flash-gate` with `flash-common.bash`, which decides which checks run.
 - `check-flash-code` and `flash-constants`.
@@ -179,7 +179,7 @@ These programs of the gate are on no hash, so a change to one of them needs no n
 - `check-clock-code`, `device-package`, and `check-package`.
 - What runs on the Raspberry Pi 2, and `flash-confirm`, `flash-attest`, and `flash-forget-failure`.
 
-`build-record`, `expand-crate`, `check-build-record`, `check-crates`, `check-ram-code`, `stack-depth-code`, `pi32v2_code.py`, `device-build`, `device-toolchain.bash`, `recovery-hashes`, and `recovery-build-inputs` are on the dependency list themselves. A change to one of them after a bootstrap session makes a new session necessary. Changes of these programs that are known to be needed therefore have to be on `main` before a session.
+`build-record`, `expand-crate`, `check-build-record`, `check-crates`, `check-ram-code`, `stack-depth-code`, `pi32v2_code.py`, `device-build`, `device-toolchain.bash`, `recovery-hashes`, and `recovery-build-inputs` are on the dependency list themselves. After a change to one of them, unattended flashing needs a new bootstrap session. Changes of these programs that are known to be needed therefore have to be on `main` before a session.
 
 ## 6. Files Outside the Repository
 
@@ -225,7 +225,7 @@ The file is a plain file. File ownership cannot protect it, because the agents' 
 
 ### 7.1. Questions
 
-`just flash IMAGE` is the normal mode, and `just flash-bootstrap` is the bootstrap mode, which takes only the test build. It leaves out the row "Proven recovery core", as Section 5.2 of `docs/design/device-access.md` allows, and nothing else. `just flash-bootstrap-unattended` is the same mode without a person (Section 7.4). A build with a feature that no session has seen gets its entry in this way, so the owner sees the names of the features before the answer.
+`just flash IMAGE` is the normal mode, and `just flash-bootstrap` is the bootstrap mode, which takes only the test build. It leaves out the row "Proven recovery core, or the owner's answers", as Section 5.2 of `docs/design/device-access.md` allows, and nothing else. `just flash-bootstrap-unattended` is the same mode without a person (Section 7.4). A build with a feature that no session has seen gets its entry in the attestation in this way, so the owner sees the names of the features before the answer.
 
 After the checks on the development computer, `flash-confirm` shows the commit, the kind of build, the features, the written range, and the SHA-256 of the package. The owner then answers in this order, and any other answer refuses:
 
@@ -234,7 +234,15 @@ After the checks on the development computer, `flash-confirm` shows the commit, 
 3. `yes`, to confirm that nothing except the USB cable is connected to the unit.
 4. Only without a recent battery count, as with stock V15: `yes`, to confirm that the battery is charged.
 
-The normal mode asks the same for an audible build. For a test build it asks only about the battery, and only if a recent count is missing. The battery question shows the last stored count and its age, so an old low count is visible. A recent count below 565 refuses, and no answer replaces it.
+The normal mode asks the same in these cases:
+
+- For an audible build.
+- For a test build whose core hash, dependency hash, or features the attestation does not name. The owner decided on 2026-12-29 that such a build needs no bootstrap session, no proofs, and no new attestation (OD-221 in Section 3 of `docs/design/architecture.md`). `flash-gate` prints one line before the questions, for example `not attested, so the owner decides: the core hash, the dependency hash`. An audible build gets the same line. Without a terminal, the gate refuses such a build before the emulator checks.
+- For a test build whose recovery core has a stored failure (Section 7.2).
+
+If a failure is stored for the two hashes of the build, `flash-confirm` first shows it with the function, the reason, the time, and the commit. The owner types `yes` to flash the build all the same (OD-221). `flash-gate` passes the code of this failure on, and `flash-unit` refuses any other one.
+
+For any other test build, the normal mode asks only about the battery, and only if a recent count is missing. Apart from the one session of Section 7.4, whose permission is used, no other build is written without the owner. The battery question shows the last stored count and its age, so an old low count is visible. A recent count below 565 refuses, and no answer replaces it.
 
 The script reads `/dev/tty` and ignores standard input, so a pipe cannot answer, and a shell without a controlling terminal refuses. This assumes that the shell tool of an agent has no such terminal. The script also refuses inside `tmux`, `screen`, and `herdr`, because another process can type into them, and it asks for a plain terminal window.
 
@@ -279,7 +287,7 @@ If the unit does not come back on USB in the step `rec`, the function counts as 
 
 If it is unclear which case applies, the function counts as failed. This covers every error after the trigger, such as a boot record that cannot be read in two attempts, and an end of the script that nobody expected. The script therefore stores the failure before the trigger and removes it only after a proof or in the last two cases. If it cannot store the failure, for example on a full disk, it refuses and triggers nothing.
 
-A failure is a file in `host_directory` whose name holds the two hashes. While it exists, `unit-prove` refuses every further step for these hashes, `flash-attest` refuses the second part, and `flash-unit` refuses to write a build that has them. Only the one repetition of an incomplete write stays possible. A corrected build has another hash and needs a new bootstrap session.
+A failure is a file in `host_directory` whose name holds the two hashes. While it exists, `unit-prove` refuses every further step for these hashes, `flash-attest` refuses the second part, and `flash-unit` refuses to write a build that has them, unless the owner has accepted this failure in the normal mode (Section 7.1). A corrected build has another hash. It needs a new bootstrap session before agents flash it unattended.
 
 Only the owner can clear a stored failure, by running `just flash-forget-failure`. This is for a failure that something else caused, such as a program that broke off. Agents never run it (Section 8.2 of `docs/design/device-access.md`). The recipe reads the answers in the same way as `flash-confirm` (Section 7.1), and it has these steps:
 
@@ -416,7 +424,7 @@ The owner ends the session with `just unit-prove rec`, `just unit-step 9`, and `
 
 ### 8.1. Handover
 
-`flash-gate` copies the package, `flash-unit`, `vave-unit`, the RAM reader, and a list of expected values to a new directory on the Raspberry Pi 2 with `scp`. The programs come from the export of the commit, and it compares the worktree with the commit once more before the copy, because whoever changed it meanwhile probably does not mean this commit. The list holds the commit, the two hashes, the features, the identity and the SHA-256 of the package, the end of the written range, the attested values, the mode, and the answer about the battery.
+`flash-gate` copies the package, `flash-unit`, `vave-unit`, the RAM reader, and a list of expected values to a new directory on the Raspberry Pi 2 with `scp`. The programs come from the export of the commit, and it compares the worktree with the commit once more before the copy, because whoever changed it meanwhile probably does not mean this commit. The list holds the commit, the two hashes, the features, the identity and the SHA-256 of the package, the end of the written range, the attested values, the mode, the answer about the battery, and the code of a failure that the owner has accepted.
 
 The script then starts `flash-unit` in a new `tmux` session through `ssh` and polls for a result file. A dropped connection ends only the polling, because `tmux` sessions on the Raspberry Pi 2 survived the end of the SSH session in a test by this project on 2026-12-22.
 
@@ -467,7 +475,7 @@ After any other end of the write, the marker stays, and the script prints the st
 
 While the marker exists, every recipe that would write another package or restart the unit refuses. These include `unit test`, `unit download-mode`, `unit-restart`, and `unit-prove`. A marker that cannot be read counts as a marker.
 
-`just flash-repeat` is the one repetition that Section 5.3 allows, and someone has to start it on purpose. It accepts only the package that the marker names, and leaves out the battery check of step 2, because nothing can read the battery in download mode. It still ends the keep-alive session and takes the lock of the keep-alive program. It reads the settings and the attestation again and needs the same permission as the first attempt: the two hashes and the features for a test build, and the questions of Section 7.1 for an audible build and in bootstrap mode.
+`just flash-repeat` is the one repetition that Section 5.3 allows, and someone has to start it on purpose. It accepts only the package that the marker names, and leaves out the battery check of step 2, because nothing can read the battery in download mode. It still ends the keep-alive session and takes the lock of the keep-alive program. It reads the settings and the attestation again and needs the same permission as the first attempt: the two hashes and the features of the attestation, or the questions of Section 7.1.
 
 If the marker records undervoltage, `flash-repeat` refuses with `undervoltage during the write`. The marker also holds the start of the count in the kernel log, so an event counts even if the script died before it could record one. After a restart of the Raspberry Pi 2 the old log is gone, and nobody can tell whether the supply held, so the repetition then needs the owner's answers for a test build too.
 
@@ -587,7 +595,8 @@ A flash write in the same session should work afterwards, because the loader ins
 - For each message of Sections 5 and 6, one bad case has to refuse with that message before `m-flasher` receives `--yes`. The copies of the scripts log the line of each refusal, failure, and unknown outcome, and the test fails if no case reached one of them.
 - A write with a wrong status, a missing success text, or a lost `tmux` session must not lead to `restart` or to a new attempt.
 - A start that arrives after the cancellation must not write, and an open outcome must not look like a refusal.
-- One case runs the whole session of Section 7.2, from the first attestation to the first unattended write. `unit-prove` must store a proof only with the exit status of `vave-unit` and the reason in the boot record. A failure or an unclear end must block the rest of the session, the attestation, and another write of that recovery core, and a check that could not be made must store nothing. Two starts without REC must store nothing either, and the third must count as a failure. For `rec`, only an unchanged or lost boot record may give a proof. Other programs in the worktree must have no effect, and a changed program of the session must refuse. A check has to go on after its connection has ended, and it must trigger nothing if the failure cannot be stored.
+- One case runs the whole session of Section 7.2, from the first attestation to the first unattended write. `unit-prove` must store a proof only with the exit status of `vave-unit` and the reason in the boot record. A failure or an unclear end must block the rest of the session, the attestation, and another write of that recovery core without the owner, and a check that could not be made must store nothing. Two starts without REC must store nothing either, and the third must count as a failure. For `rec`, only an unchanged or lost boot record may give a proof. Other programs in the worktree must have no effect, and a changed program of the session must refuse. A check has to go on after its connection has ended, and it must trigger nothing if the failure cannot be stored.
+- `flash` has to write an audible build and a test build with foreign hashes or features only after the owner's answers, also with the first part of the attestation alone. With one foreign hash, it has to refuse without a terminal, with piped answers, with variables that name the owner, inside `tmux`, and after each wrong answer. A stored failure has to be shown, and it has to refuse without the `yes`.
 - `flash-attest` has to write the file only after the last `yes`, and to replace one only after another. Without a terminal, inside `tmux`, with two different backups, with a missing proof, with proofs of another build, or with a wrong value it has to refuse.
 - `flash-forget-failure` has to delete the failure and every proof of its build, and nothing of another build. Without a terminal, inside `tmux` or `herdr`, with a wrong code, without the `yes`, or during a check it has to change nothing.
 - A step has to refuse without the four proofs, out of order, with a stored failure, and while a stop exists. A step that does not pass has to leave the stop, and then no write, restart, proof, or message may reach the unit. Times that are incomplete leave none.
