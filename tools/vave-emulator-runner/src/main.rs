@@ -103,9 +103,9 @@ a block comes too late, the screen shows fewer than 15 pictures in a second, or 
 water of the overview stands still for more than 60 ms.
 effects-in-time does the same after the controls have put three insert effects on each
 track, modulation-in-time after they have assigned four modulators on each track, and
-everything-in-time after both. costliest-in-time also makes each filter steep, and
-chooses the distortion that needs the most time. With effects, the knobs also turn on
-their pages.
+everything-in-time after both, where the modulators also move an equalizer on each
+track. costliest-in-time also makes each filter steep, and chooses the distortion
+that needs the most time. With effects, the knobs also turn on their pages.
 ram-timing-estimate writes the results that PROGRAM would give if the lowest
 estimate were right, in the form that ram-timing-report reads.
 ram-timing-executed runs the check ram-timing, and writes the address of each

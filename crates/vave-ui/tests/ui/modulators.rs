@@ -1011,7 +1011,7 @@ fn the_card_of_a_chop_shows_the_range_around_the_value_of_the_selected_one() {
         held.turn(Knob::Three, 1);
         held.turn(Knob::Three, -1);
         let assigned = held.drawn_from(0);
-        assert!(assigned != on_page, "chop {chop}: LFO changes nothing");
+        assert_ne!(assigned, on_page);
         assert!(range(&assigned) == range(&on_page), "chop {chop}");
         ranges.push(range(&assigned));
     }
