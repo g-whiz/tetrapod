@@ -283,6 +283,87 @@ fn envelopes_stop_at_the_connections_that_voices_have_room_for() {
 }
 
 #[test]
+fn a_kind_without_room_is_skipped_and_the_envelopes_turn_red() {
+    let mut stage = first_screen(0);
+    for hit in 0..8 {
+        stage.tap(white(hit));
+        assign(&mut stage, &KNOBS.map(|knob| (knob, 3)));
+    }
+    let moved = assignments(&stage, 0);
+    assert!(moved.len() > VOICE_CONNECTIONS, "{moved:?}");
+    open_modulators(&mut stage);
+    let before = stage.drawn_from(0);
+    let kind = |stage: &Stage| settings(stage, 0, 0).kind();
+    stage.turn(Knob::Algorithm, 1);
+    assert_eq!(
+        kind(&stage),
+        ModulatorKind::Steps,
+        "the envelope is skipped"
+    );
+    let red = stage.drawn_from(0);
+    stage.turn(Knob::Algorithm, 0);
+    assert!(
+        red != stage.drawn_from(0),
+        "the next turn takes the red away"
+    );
+    stage.turn(Knob::Algorithm, -1);
+    assert_eq!(kind(&stage), ModulatorKind::Lfo);
+    stage.turn(Knob::Algorithm, 0);
+    assert!(before == stage.drawn_from(0), "the red is gone");
+    assert_eq!(assignments(&stage, 0), moved);
+}
+
+#[test]
+fn a_position_of_another_kind_draws_no_point() {
+    let mut stage = first_screen(2);
+    open_modulators(&mut stage);
+    let without = stage.drawn_from(0);
+    let at = |kind| Some(ModulatorPosition::new(kind, 0, 1, 0.3));
+    let slots = |kind| [at(kind), None, None, None];
+    stage
+        .session
+        .set_modulator_positions(track(2), slots(ModulatorKind::Envelope));
+    assert!(without == stage.drawn_from(0), "a stage is no cycle");
+    stage
+        .session
+        .set_modulator_positions(track(2), slots(ModulatorKind::Lfo));
+    assert!(without != stage.drawn_from(0), "the LFO has a point");
+}
+
+#[test]
+fn a_random_curve_is_drawn_again_when_its_first_position_arrives() {
+    let mut stage = first_screen(2);
+    open_modulators(&mut stage);
+    stage.turn(Knob::Algorithm, 3);
+    stage.draw();
+    let position = ModulatorPosition::new(ModulatorKind::Random, 7, 0, 0.5);
+    let positions = [Some(position), None, None, None];
+    stage.session.set_modulator_positions(track(2), positions);
+    stage.draw();
+    let moved = stage.display.clone();
+    stage.forget_picture();
+    stage.draw();
+    assert!(moved == stage.display, "rows are out of date");
+}
+
+#[test]
+fn a_project_that_opens_selects_the_first_modulator() {
+    let mut stage = Stage::with_projects();
+    open_modulators(&mut stage);
+    stage.turn(Knob::Select, 3);
+    stage.tap(button(Button::Home));
+    stage.tap(button(Button::Home));
+    stage.tap(button(Button::Home));
+    stage.turn(Knob::Select, 2);
+    stage.tap(button(Button::Sel));
+    assert_eq!(stage.interface.screen(), Screen::Overview);
+    stage.tap(button(Button::Edit));
+    assign(&mut stage, &[(Knob::Two, 5), (Knob::Three, 5)]);
+    let moved = assignments(&stage, 0);
+    assert!(!moved.is_empty() && moved.iter().all(|(slot, ..)| *slot == 0));
+}
+
+#[test]
 fn a_point_that_moves_leaves_the_same_picture_as_a_new_one() {
     let mut stage = first_screen(2);
     assign(&mut stage, &[(Knob::Three, 25)]);
@@ -291,10 +372,18 @@ fn a_point_that_moves_leaves_the_same_picture_as_a_new_one() {
         stage.turn(Knob::Algorithm, slot);
         stage.turn(Knob::Select, 1);
     }
+    let kinds = [0, 1, 2, 3].map(|slot| settings(&stage, 2, slot).kind());
+    assert_eq!(kinds, ModulatorKind::ALL);
     let position = |stage: &mut Stage, number: u32| {
         let place = f32::from(u8::try_from(number * 37 % 100).unwrap()) / 100.0;
-        let at = |cycle| Some(ModulatorPosition::new(number / 3, cycle, place));
-        let positions = [at(number), at(number % 6), None, at(number * 5)];
+        let at = |kind, cycle| Some(ModulatorPosition::new(kind, number / 3, cycle, place));
+        let [lfo, envelope, _, random] = kinds;
+        let positions = [
+            at(lfo, number),
+            at(envelope, number % 6),
+            None,
+            at(random, number * 5),
+        ];
         stage.session.set_modulator_positions(track(2), positions);
     };
     for screen in [Screen::Modulators, Screen::Modulator] {

@@ -348,6 +348,8 @@ These points are proposals:
 - The screen of the slots has no card for the sends. They open from the mixer.
 - The keys do nothing on the screen of the delay and the reverb.
 
+The page of an effect has no switch, because the owner decided that the effects are switched on the screen of the slots.
+
 The curve of the filter follows its values, with its slope, as do the pictures of the delay and the reverb roughly. The picture of a distortion shows two periods of a sine of 690 Hz with 0.7 of full scale behind the drive, the bias, the type, and the mix. `BentWave` of `vave-dsp` computes it with the curves of the sound. It leaves out the tone and the antialiasing, and shows the offset that the bias gives, which the sound does not have. The pictures of the other kinds only stand for the kind. They are to follow the values later.
 
 ### 3.7. The Modulators
@@ -366,11 +368,13 @@ Each track has four modulators, and `Modulation` in the session holds their kind
 - An envelope runs for each voice, and the other kinds run once for the track (proposal).
 - The white keys select a step on page 1 of the steps, and play the instrument on every other page.
 - LFO pressed alone draws nothing. After the first turn of a knob while it is held, the screen shows the curve of the selected modulator and the amounts in place of the values.
-- One detent changes an amount by 1%. An amount of 0 removes the connection. A connection that finds no free place is refused without a sign on the screen.
+- One detent changes an amount by 1%. An amount of 0 removes the connection. A connection that finds no free place is refused.
+- An envelope needs one of the 16 connections of the voices for each value that it moves. A turn of ALGORITHM skips it if too few are left, and goes on to the next kind. After a skipped kind or a refused connection, the numbers and the dots of the modulators that use up the connections are red until the next turn or press (proposal).
 - A yellow bar over each value that a modulator moves shows the range that the modulators can reach together. It follows the polarity and `Range` of each modulator.
 - Only parameters that `vave-mod` lets a modulator move can be assigned, so choices cannot. `Interface::destinations` returns the parameters of a screen, and `Session::parameter` their values, so a further screen needs an entry in both.
 - `ModulatorCurve` of `vave-mod` draws each curve with the functions that the sound uses. After each block, the track reports the position of its modulators, and `Session::set_modulator_positions` takes them for the moving point. A point that moves redraws only its rows.
-- `vave-demo` never sets the seed, so the random values of a track are always those of the seed 0, as in the curve.
+- `Session::modulator_curve` gives a random modulator the seed of the project and the number of the track, as the patch gets them, so the curve shows the values that play.
+- LFO with EDIT opens the modulators of the selected track. This is an assumption of the project, which the owner has not confirmed. LFO held alone only lights EDIT. The owner decided that no view shows all 16 modulators of a project, and that a button is on one screen either pressed or held.
 
 These parts are missing: the switch between one direction and both for the envelope and the steps, the screen with all connections of a modulator, an assignment on the screens of the effects, the mixer, and the chops, and the values in a stored project.
 

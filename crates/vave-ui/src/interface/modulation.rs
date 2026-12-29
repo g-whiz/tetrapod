@@ -1,12 +1,13 @@
 //! The screens of the modulators, and what LFO does while it is held.
 
 use vave_mod::{ModulatorKind, STEPS, SlotIndex};
+use vave_seq::HistoryError;
 
 use super::{Interface, Screen, moved};
 use crate::{
     Button, Knob, Session,
     control::Light,
-    modulators::{self, Destination, Field, Fields, Part, is_movable},
+    modulators::{self, Destination, Field, Fields, Limit, Part, is_movable},
 };
 
 /// The selected modulator, and what its page shows.
@@ -16,6 +17,8 @@ pub(super) struct ModulationView {
     page: u8,
     step: u8,
     lfo: Lfo,
+    /// The limit that the last turn has met.
+    limit: Option<Limit>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +36,7 @@ impl ModulationView {
             page: 0,
             step: 0,
             lfo: Lfo::Up,
+            limit: None,
         }
     }
 
@@ -46,8 +50,20 @@ impl ModulationView {
         slot.expect("a track has modulators")
     }
 
+    /// Selects the first modulator. LFO stays held if it is.
+    pub(super) fn look_from_start(&mut self) {
+        *self = Self {
+            lfo: self.lfo,
+            ..Self::new()
+        };
+    }
+
     pub(super) const fn is_lfo_held(self) -> bool {
         !matches!(self.lfo, Lfo::Up)
+    }
+
+    pub(super) const fn forget_limit(&mut self) {
+        self.limit = None;
     }
 
     pub(super) const fn release_lfo(&mut self) {
@@ -59,6 +75,19 @@ impl Interface {
     /// Returns the selected modulator.
     pub(crate) const fn modulator(&self) -> SlotIndex {
         self.modulation.slot
+    }
+
+    /// Returns whether a modulator uses up the connections that the last turn asked for.
+    pub(crate) fn is_full(&self, session: &Session, slot: SlotIndex) -> bool {
+        let modulators = session.modulation().track(self.track);
+        let limit = self.modulation.limit;
+        limit.is_some_and(|limit| modulators.fills(slot, limit, self.modulator()))
+    }
+
+    fn note_limit(&mut self, result: Result<Option<Limit>, HistoryError>) {
+        let limit = result.as_ref().ok().copied().flatten();
+        self.modulation.limit = limit;
+        self.note(result.map(drop));
     }
 
     /// Returns the selected step of the steps modulator.
@@ -168,7 +197,7 @@ impl Interface {
         if parameter.is_some_and(|(descriptor, _)| is_movable(&descriptor)) {
             let slot = self.modulator();
             let result = session.turn_assignment(self.track, slot, destination, detents);
-            self.note(result);
+            self.note_limit(result);
         }
     }
 
@@ -182,7 +211,7 @@ impl Interface {
     pub(super) fn turn_modulator_kind(&mut self, detents: i8, session: &mut Session) {
         let result = session.turn_modulator_kind(self.track, self.modulator(), detents);
         self.modulation.page = 0;
-        self.note(result);
+        self.note_limit(result);
     }
 
     /// Opens the pages of the selected modulator.

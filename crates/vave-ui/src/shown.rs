@@ -252,9 +252,7 @@ impl Shown {
             }
             (Moving::Modulators(new), Moving::Modulators(old)) => {
                 for (new, old) in new.into_iter().zip(old).filter(|(new, old)| new != old) {
-                    if let (Some(new), Some(old)) = (new, old)
-                        && !new.has_same_curve(old)
-                    {
+                    if !MovingPoint::has_same_curve(new, old) {
                         return Strips::ALL;
                     }
                     for point in [new, old].into_iter().flatten() {

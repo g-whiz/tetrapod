@@ -85,6 +85,7 @@ fn add_effects(script: &mut Script) -> Result<(), PrototypeError> {
             script.turn(SELECT, 1)?;
         }
         script.tap(FX)?;
+        script.expect_new_screen("FX on a track")?;
         script.turn(SELECT, -LAST_SLOT)?;
         for (slot, kind) in EFFECTS.into_iter().enumerate() {
             if slot > 0 {
@@ -92,8 +93,10 @@ fn add_effects(script: &mut Script) -> Result<(), PrototypeError> {
             }
             script.turn(ALGORITHM, kind)?;
         }
+        script.expect_new_screen("three effects")?;
         script.tap(HOME)?;
         script.tap(HOME)?;
+        script.expect_new_screen("HOME from the slots")?;
     }
     script.turn(SELECT, 1 - TRACKS)
 }

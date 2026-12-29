@@ -7,8 +7,8 @@ use super::{
     GAP, PANEL_RADIUS, card,
     plot::{LINE, curve, fall, sine_of},
     sound::{
-        PANEL, Pass, QUIET_SHARE, Response, Slope, VALUES_HEIGHT, VALUES_TOP, empty_card, marks,
-        value_area, value_card, value_text,
+        PANEL, Pass, QUIET_SHARE, Response, Slope, VALUES_HEIGHT, VALUES_TOP, colours, empty_card,
+        filled, marks, value_area, value_card, value_text,
     },
     value,
 };
@@ -32,9 +32,6 @@ const WAY_ROWS: [i16; 2] = [16, 54];
 
 /// The height of the row with the type of a distortion.
 const TYPE_HEIGHT: i16 = 18;
-
-/// The part of a colour in the area under a curve, of 256.
-const AREA_SHARE: u16 = 92;
 
 /// The number of the delay's parameter that sets its time, which only the free time uses, and
 /// that of the list with the free time.
@@ -248,12 +245,7 @@ fn page(
                 empty_card(canvas, value_area(column));
                 continue;
             };
-            let (back, front, text) = if value.has_effect {
-                (theme::PANEL, colour, theme::TEXT)
-            } else {
-                let back = theme::QUIET_PANEL;
-                (back, back.mixed(colour, QUIET_SHARE), theme::QUIET_TEXT)
-            };
+            let (back, front, text) = colours(colour, value.has_effect, theme::QUIET_PANEL);
             let area = value_card(canvas, column, back);
             canvas.icon(value.icon, (area.x + 16, area.y + 7), front);
             let (label, unit) = value::text(&value.descriptor, value.stored);
@@ -291,13 +283,6 @@ const fn insert_icon(kind: EffectKind, number: u8) -> &'static Icon {
         (EffectKind::Gate, _) => &shapes::FLOOR,
         (EffectKind::RingModulator, _) => &shapes::MIX,
     }
-}
-
-fn filled(colour: Colour, back: Colour) -> [Layer; 2] {
-    [
-        Layer::Below(back.mixed(colour, AREA_SHARE)),
-        Layer::Line(LINE, colour),
-    ]
 }
 
 /// Draws the picture of an insert effect, which is dim for one that is off. Those of a filter
