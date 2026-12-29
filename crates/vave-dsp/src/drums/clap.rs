@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     SAMPLE_RATE,
-    filter::{Filter, Output, Resonance},
+    filter::{BandPass, Resonance},
     noise::Random,
     parameter::parameter,
     unrolled::each,
@@ -201,7 +201,7 @@ pub struct Clap {
     level: Line,
     tail_level: Line,
     tail_low: f32,
-    filter: Filter,
+    filter: BandPass,
     low: f32,
     random: Random,
 }
@@ -228,11 +228,7 @@ impl Clap {
             level: Line::new(constants.level * WORD * settings.level.value()),
             tail_level: Line::new(constants.level * WORD * settings.tail.value()),
             tail_low: 0.0,
-            filter: Filter::new(
-                Output::Band,
-                shifted(constants.hertz, tone_ratio),
-                resonance(constants),
-            ),
+            filter: BandPass::new(shifted(constants.hertz, tone_ratio), resonance(constants)),
             low: 0.0,
             random: Random::new(seed),
         }
@@ -265,7 +261,7 @@ impl Clap {
             }
             let (part, later) = rest.split_at_mut(frames);
             self.render_noise(part);
-            self.filter.process_mono(part);
+            self.filter.process(part);
             let ([_, smoothing], mut low) = (self.rates.smoothing, self.low);
             each(part, |output| {
                 low += smoothing * (*output - low);
@@ -307,11 +303,8 @@ impl Clap {
         if changes.contains(TONE) {
             let ratio = ratio(settings.tone.semitones());
             rates.smoothing[0] = shift_smoothing(constants.tail_hertz, ratio);
-            self.filter.set(
-                Output::Band,
-                shifted(constants.hertz, ratio),
-                resonance(constants),
-            );
+            self.filter
+                .set(shifted(constants.hertz, ratio), resonance(constants));
         }
         for level in [&mut self.burst, &mut self.tail] {
             if *level < END {
