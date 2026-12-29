@@ -155,8 +155,7 @@ fn main() -> io::Result<ExitCode> {
             });
         }
         ("sound-in-time" | "effects-in-time", [image, code, data, interrupt]) => {
-            let effects = scene_effects(check);
-            return sound_in_time(image, chip_model(code, data, interrupt), effects);
+            return sound_in_time(image, chip_model(code, data, interrupt), check);
         }
         ("ram-timing-estimate", [program, output]) => {
             return convert(program, output, |program| {
@@ -332,19 +331,16 @@ fn lines_of_code(words: &[u32], output: &str) -> (Vec<u8>, Option<String>) {
     (bytes, Some(format!("wrote the lines of code to {output}")))
 }
 
-fn scene_effects(check: &str) -> SceneEffects {
-    if check == "effects-in-time" {
-        SceneEffects::Three
-    } else {
-        SceneEffects::None
-    }
-}
-
 fn sound_in_time(
     path: &str,
     model: Result<ChipModel, String>,
-    effects: SceneEffects,
+    check: &str,
 ) -> io::Result<ExitCode> {
+    let effects = if check == "effects-in-time" {
+        SceneEffects::Three
+    } else {
+        SceneEffects::None
+    };
     let image = match fs::read(path) {
         Ok(image) => image,
         Err(error) => return file_error(path, &error),
