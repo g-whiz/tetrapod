@@ -98,12 +98,12 @@ impl HitEngine {
 /// The drum model that an entry of `Sample` names.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Model {
+    /// No model of a machine, but a tone and noise.
+    Parts,
     Kick(kick::Kind),
     Snare(snare::Kind),
     Metal(metal::Kind),
     Clap(clap::Kind),
-    /// No model of a machine, but a tone and noise.
-    Parts,
 }
 
 /// The type and the engine of an entry, its model, and its default values in the order of
