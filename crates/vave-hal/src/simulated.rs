@@ -406,7 +406,7 @@ impl FlashPort {
         let lasts = |time: Option<u64>| time.map(|time| now + time);
         match self.code {
             0x06 if self.bytes == 1 && !self.variant.ignores_permission => {
-                self.status[0] |= MAY_WRITE
+                self.status[0] |= MAY_WRITE;
             }
             0x04 if self.bytes == 1 => self.status[0] &= !MAY_WRITE,
             0x20 if self.bytes == 4 && may_write && !self.protects(self.address) => {
