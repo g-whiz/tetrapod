@@ -219,19 +219,6 @@ impl Effect {
         Some((*descriptor, self.stored(number)))
     }
 
-    /// Returns the effect with a value at a place from 0 to 1.
-    pub(crate) fn with_place(self, number: u8, place: f32) -> Self {
-        /// The steps of a stored value.
-        const STEPS: f32 = 32_768.0;
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "the limited place gives a number that fits"
-        )]
-        let steps = (place.clamp(0.0, 1.0) * STEPS) as u16;
-        self.with(number, Norm::saturating(steps))
-    }
-
     /// Returns the same effect with another value.
     pub(crate) fn with(mut self, number: u8, value: Norm) -> Self {
         if let Some(place) = self.values.get_mut(usize::from(number)) {

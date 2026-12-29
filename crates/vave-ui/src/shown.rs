@@ -3,7 +3,7 @@ use vave_mod::SLOTS;
 use vave_seq::{ClipId, ClipIndex, Launch, TRACKS, TrackIndex, TrackStatus};
 
 use crate::{
-    Interface, Screen, Session, Time,
+    Interface, Screen, Session, Time, TrackKind,
     breakwater::{self, Breakwater},
     canvas::{Canvas, ROWS, WIDTH},
     draw::{self, MARKS, MovingMark, MovingPoint},
@@ -81,7 +81,7 @@ enum Moving {
     Played(Option<u8>, u8),
     /// The points on the curves of the modulators.
     Modulators([Option<MovingPoint>; SLOTS]),
-    /// The values from which the picture of an effect is drawn.
+    /// The values from which the pictures of a sound or an effect are drawn.
     Values([i16; SHOWN_PARAMETERS]),
 }
 
@@ -145,7 +145,12 @@ impl Shown {
                 Moving::Tracks(each_track(|track| shown_track(status.track(track), now)))
             }
             Screen::Mixer => Moving::Meters(each_track(|track| draw::lit_rows(session, track))),
-            Screen::Insert => Moving::Values(session.live.key(interface.track())),
+            Screen::Insert | Screen::Sound | Screen::Inserts => {
+                Moving::Values(session.live.key(interface.track()))
+            }
+            Screen::Track if Session::kind(interface.track()) == TrackKind::Synthesizer => {
+                Moving::Values(session.live.key(interface.track()))
+            }
             Screen::Steps => Moving::Played(
                 draw::played_step(session, interface.clip()),
                 interface.page(),
@@ -157,10 +162,8 @@ impl Shown {
             | Screen::Track
             | Screen::Note
             | Screen::Chop
-            | Screen::Sound
             | Screen::Engines
             | Screen::Connections
-            | Screen::Inserts
             | Screen::Sends
             | Screen::Projects
             | Screen::SaveQuestion => Moving::Nothing,
@@ -298,7 +301,9 @@ impl Shown {
                 }
             }
             (Moving::Values(_), Moving::Values(_)) => {
-                strips.add(Strips::of_rows(0, draw::PANEL_END));
+                let has_cards = self.view.is_some_and(|view| view.screen == Screen::Track);
+                let end = if has_cards { 240 } else { draw::PANEL_END };
+                strips.add(Strips::of_rows(0, end));
             }
             (
                 Moving::Nothing

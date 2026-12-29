@@ -3,7 +3,7 @@
 use vave_mod::{
     Amount, ModulatorCurve, ModulatorKind, ModulatorPosition, Norm, Place, SLOTS, SlotIndex,
 };
-use vave_seq::{TRACKS, TrackIndex};
+use vave_seq::TrackIndex;
 
 use super::{
     CARD_RADIUS, CARD_SIZE, COLUMN, COLUMN_WIDTH, GAP, Label, PANEL_RADIUS, card, card_place,
@@ -451,7 +451,6 @@ pub(super) fn assignments(canvas: &mut Canvas<'_>, interface: &Interface, sessio
         return;
     }
     canvas.begin_part(0);
-    let mut outputs = Outputs::new(session);
     for (column, destination) in (0..).zip(interface.destinations(session)) {
         let parameter = destination.and_then(|(track, destination)| {
             Some((track, destination, session.parameter(track, destination)?))
@@ -478,7 +477,7 @@ pub(super) fn assignments(canvas: &mut Canvas<'_>, interface: &Interface, sessio
             value_text(canvas, area, (percent(amount).as_str(), "%"), text);
             if let Some(stored) = stored(interface, session, column, (track, destination)) {
                 let target = (destination, stored);
-                range_around(canvas, &mut outputs, track, target, above(area));
+                range_around(canvas, session, track, target, above(area));
             }
         }
     }
@@ -791,51 +790,17 @@ fn channel_mark((start, end): SliderEnds, row: MixerRow, stored: f32) -> (i16, i
     (between(start.0, end.0), between(start.1, end.1))
 }
 
-/// The present outputs of the modulators, each of which one pass over a part of the display computes
-/// at most once.
-pub(super) struct Outputs<'a> {
-    session: &'a Session,
-    known: [[Option<f32>; SLOTS]; TRACKS],
-}
-
-impl<'a> Outputs<'a> {
-    pub(super) const fn new(session: &'a Session) -> Self {
-        Self {
-            session,
-            known: [[None; SLOTS]; TRACKS],
-        }
-    }
-
-    fn of(&mut self, track: TrackIndex, slot: SlotIndex) -> f32 {
-        let output = || self.session.modulator_output(track, slot);
-        let of_track = self.known.get_mut(usize::from(track.number()));
-        let known = of_track.and_then(|known| known.get_mut(usize::from(slot.number())));
-        known.map_or(0.0, |known| *known.get_or_insert_with(output))
-    }
-
-    /// Returns where the modulators have moved a parameter from a value, or `None` if none of
-    /// them can move it. The engine reports this for every value but those of a chop.
-    fn moved(&mut self, track: TrackIndex, target: (Destination, Norm)) -> Option<Moved> {
-        let session = self.session;
-        if Session::kind(track) != TrackKind::Sampler || target.0.place != Place::Instrument {
-            return session.moved(track, target.0);
-        }
-        let place = session.moved_value(track, target, |slot| self.of(track, slot));
-        place.map(Moved::At)
-    }
-}
-
 /// Draws how far the modulators move a value within its range, as a line of a given width, with a
 /// line for the value itself and a dot for its present place. Draws nothing for a value that nothing moves.
 pub(super) fn range(
     canvas: &mut Canvas<'_>,
-    outputs: &mut Outputs<'_>,
+    session: &Session,
     track: TrackIndex,
     destination: Destination,
     place: (i16, i16, i16),
 ) {
-    if let Some((_, stored)) = outputs.session.parameter(track, destination) {
-        range_around(canvas, outputs, track, (destination, stored), place);
+    if let Some((_, stored)) = session.parameter(track, destination) {
+        range_around(canvas, session, track, (destination, stored), place);
     }
 }
 
@@ -843,7 +808,7 @@ pub(super) fn range(
 /// itself, as the value of a chop is.
 pub(super) fn range_around(
     canvas: &mut Canvas<'_>,
-    outputs: &mut Outputs<'_>,
+    session: &Session,
     track: TrackIndex,
     (destination, stored): (Destination, Norm),
     (x, y, width): (i16, i16, i16),
@@ -854,20 +819,25 @@ pub(super) fn range_around(
     if !canvas.touches(around) {
         return;
     }
-    let modulators = outputs.session.modulation().track(track);
+    let modulators = session.modulation().track(track);
     let Some((low, high)) = modulators.reach(destination) else {
         return;
     };
     let area = Area::new(x, y, width, HEIGHT);
-    let base = stored.to_f32();
-    let [(start, _), (middle, _), (end, _)] =
-        [base + low, base, base + high].map(|place| point(area, place, 0.0));
+    let target = (destination, stored);
+    let end = |way: f32| {
+        let (_, base) = session.parameter(track, destination).unzip();
+        let place = (base.unwrap_or(stored).to_f32() + way).clamp(0.0, 1.0);
+        point(area, session.place_on_card(track, target, place), 0.0).0
+    };
+    let (start, end) = (end(low), end(high));
+    let (middle, _) = point(area, stored.to_f32(), 0.0);
     canvas.fill(area, theme::OUTSIDE);
     canvas.fill(
         Area::new(start, y, (end - start).max(1), HEIGHT),
         theme::RANGE,
     );
-    let moved = outputs.moved(track, (destination, stored));
+    let moved = session.moved_on_card(track, target);
     if moved == Some(Moved::Blurred) {
         let way = Area::new(start, y - 1, (end - start).max(1), HEIGHT + 2);
         canvas.rounded(way, 2, theme::SELECTED);
@@ -925,12 +895,11 @@ pub(crate) fn moving_marks(
         }
         return marks;
     }
-    let mut outputs = Outputs::new(session);
-    let mut mark = |column, target: (TrackIndex, Destination), place| {
+    let mark = |column, target: (TrackIndex, Destination), place| {
         let (x, y, width): (i16, i16, i16) = place;
         let (track, destination) = target;
         let stored = stored(interface, session, column, target)?;
-        Some(match outputs.moved(track, (destination, stored))? {
+        Some(match session.moved_on_card(track, (destination, stored))? {
             Moved::At(moved) => {
                 MovingMark::At(point(Area::new(x, y, width, 1), moved, 0.0).0, y + 1)
             }

@@ -1,10 +1,15 @@
 //! The values of the screen that the modulators move, on their way from the engine.
 
-use vave_mod::Place;
+use vave_engine::{
+    SAMPLER_LEVEL,
+    chops::{CHOP, ChopSettings},
+};
+use vave_mod::{Norm, Place, Sum};
 use vave_seq::TrackIndex;
 
 use super::Session;
 use crate::{
+    TrackKind,
     live::{Moved, Wanted},
     modulators::Destination,
 };
@@ -41,6 +46,66 @@ impl Session {
     /// Takes the reported values for the next picture.
     pub(crate) fn sample_values(&mut self) {
         self.live.sample();
+    }
+
+    /// Returns where the modulators have moved the value on a card. `stored` is the set value
+    /// there.
+    pub(crate) fn moved_on_card(
+        &self,
+        track: TrackIndex,
+        (destination, stored): (Destination, Norm),
+    ) -> Option<Moved> {
+        Some(match self.moved(track, destination)? {
+            Moved::At(place) => Moved::At(self.place_on_card(track, (destination, stored), place)),
+            Moved::Blurred => Moved::Blurred,
+        })
+    }
+
+    /// Returns the lowest and the highest gain that the modulators give to all chops at present.
+    /// They differ only while the level moves too fast for the display.
+    pub(crate) fn moved_level_of_chops(&self, track: TrackIndex) -> (f32, f32) {
+        let destination = Destination::of_instrument(SAMPLER_LEVEL);
+        let moved = self.moved(track, destination);
+        let (Some(moved), Some((level, base))) = (moved, self.parameter(track, destination)) else {
+            return (1.0, 1.0);
+        };
+        let gain = |place: f32| level.curve().apply(Sum::new(place.clamp(0.0, 1.0)));
+        match moved {
+            Moved::At(place) => (gain(place), gain(place)),
+            Moved::Blurred => {
+                let reach = self.modulation().track(track).reach(destination);
+                let (low, high) = reach.unwrap_or_default();
+                (gain(base.to_f32() + low), gain(base.to_f32() + high))
+            }
+        }
+    }
+
+    /// Returns the place on a card for a place of the parameter behind it.
+    ///
+    /// They differ for a chop. Its card shows the value of the chop, and the parameter belongs
+    /// to all chops. The sampler multiplies both levels, and adds both pitches and both pans.
+    pub(crate) fn place_on_card(
+        &self,
+        track: TrackIndex,
+        (destination, stored): (Destination, Norm),
+        place: f32,
+    ) -> f32 {
+        let is_chop =
+            Self::kind(track) == TrackKind::Sampler && destination.place == Place::Instrument;
+        let setting = destination.setting_of_chop().filter(|_| is_chop);
+        let of_chop = setting.and_then(|setting| CHOP.get(usize::from(setting)));
+        let (Some(of_chop), Some((of_all, _))) = (of_chop, self.parameter(track, destination))
+        else {
+            return place;
+        };
+        let of_all = of_all.curve().apply(Sum::new(place));
+        let own = of_chop.curve().apply(Sum::from(stored));
+        let sum = if setting == Some(ChopSettings::LEVEL) {
+            own * of_all
+        } else {
+            own + of_all
+        };
+        of_chop.curve().place_of(sum)
     }
 
     pub(crate) fn moved(&self, track: TrackIndex, destination: Destination) -> Option<Moved> {

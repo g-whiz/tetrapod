@@ -5,6 +5,7 @@ mod drums;
 mod effects;
 mod engines;
 mod large;
+mod live;
 mod modulators;
 mod note;
 mod note_page;

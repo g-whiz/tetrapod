@@ -102,6 +102,13 @@ impl SynthesizerSound {
         self.0.get(usize::from(number)).copied().unwrap_or_default()
     }
 
+    pub(crate) fn with(mut self, number: u8, value: Norm) -> Self {
+        if let Some(place) = self.0.get_mut(usize::from(number)) {
+            *place = value;
+        }
+        self
+    }
+
     /// Returns a parameter of the instrument in its unit.
     pub(crate) fn value(&self, number: u8) -> f32 {
         let parameter = SYNTHESIZER.parameters().get(usize::from(number));

@@ -187,6 +187,12 @@ impl Live {
             .sampled
     }
 
+    /// Returns the last samples of the values of a track.
+    pub(crate) fn moves(&self, track: TrackIndex) -> impl Iterator<Item = (Destination, Moved)> {
+        self.track(track)
+            .filter_map(|value| Some((value.destination, value.sampled?)))
+    }
+
     /// Returns all samples of a track, in a form that compares fast. Places that look the same
     /// are equal.
     pub(crate) fn key(&self, track: TrackIndex) -> [i16; SHOWN_PARAMETERS] {

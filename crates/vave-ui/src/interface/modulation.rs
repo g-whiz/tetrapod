@@ -6,7 +6,7 @@ use vave_seq::{HistoryError, TRACKS, TrackIndex};
 
 use super::{Interface, Screen, moved};
 use crate::{
-    Button, Knob, MixerRow, Session, TrackKind,
+    Button, HitIndex, Knob, MixerRow, Session, TrackKind,
     control::Light,
     live::Wanted,
     modulators::{
@@ -167,15 +167,11 @@ impl Interface {
         session.want_values(&wanted);
     }
 
-    /// Returns the values that the present screen draws and that a modulator moves. The engine
-    /// adds the movement of a chop to the settings of each chop, so it has no value to report.
+    /// Returns the values that the present screen draws and that a modulator moves. Those
+    /// of the knobs come first, because the list of the engine can be too short for all.
     fn wanted_values(&self, session: &Session) -> Wanted {
         let mut wanted: Wanted = [[None; SHOWN_PARAMETERS]; TRACKS];
         let mut want = |track: TrackIndex, destination: Destination| {
-            if Session::kind(track) == TrackKind::Sampler && destination.place == Place::Instrument
-            {
-                return;
-            }
             let modulators = session.modulation().track(track);
             let of_track = wanted.get_mut(usize::from(track.number()));
             let (Some(of_track), Some((descriptor, _)), Some(_)) = (
@@ -197,18 +193,27 @@ impl Interface {
                 want(track, destination);
             }
         }
-        let (tracks, place) = match self.screen {
-            Screen::Mixer => (0..u8::MAX, Place::Channel),
-            Screen::Insert => {
-                let number = self.track.number();
-                (number..number + 1, Place::Insert(self.slot()))
+        let place = match self.screen {
+            Screen::Mixer => Place::Channel,
+            Screen::Insert => Place::Insert(self.slot()),
+            Screen::Sound => Place::Instrument,
+            Screen::Track if Session::kind(self.track) == TrackKind::Synthesizer => {
+                Place::Instrument
             }
             _ => return wanted,
         };
-        for track in TrackIndex::all().filter(|track| tracks.contains(&track.number())) {
+        let is_kit = Session::kind(self.track) == TrackKind::Drums;
+        let is_shown = |track: TrackIndex, number: u8| {
+            let is_of_hit = HitIndex::of_value(number).is_some_and(|(hit, _)| hit == self.hit());
+            let is_drawn = !is_kit || place != Place::Instrument || is_of_hit;
+            shows_channels || track == self.track && is_drawn
+        };
+        for track in TrackIndex::all() {
             for (_, assignment) in session.modulation().track(track).on(place) {
                 let (place, number) = assignment.target();
-                want(track, Destination { place, number });
+                if is_shown(track, number) {
+                    want(track, Destination { place, number });
+                }
             }
         }
         wanted

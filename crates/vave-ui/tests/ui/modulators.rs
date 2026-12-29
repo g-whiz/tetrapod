@@ -651,38 +651,91 @@ fn a_mark_that_moves_leaves_the_same_picture_as_a_new_one() {
     }
 }
 
-#[test]
-fn a_picture_follows_the_values_and_returns_when_the_engine_reports_none() {
-    for kind in [1, 2, 3] {
-        let mut stage = open_effect(2, kind);
-        let knob = if kind == 2 { Knob::One } else { Knob::Two };
-        assign(&mut stage, &[(knob, 40)]);
-        stage.draw();
-        let still = stage.display.clone();
-        for place in [0.2, 0.9] {
-            report(&mut stage, 2, |_| Some(place));
-            let panel = ..240 * 142;
-            assert!(stage.display[panel] != still[panel], "kind {kind}");
-        }
-        report(&mut stage, 2, |_| None);
-        assert!(stage.display == still, "kind {kind}");
+/// Goes to each page of the screen, and assigns a modulator to every value there that takes one,
+/// as long as connections are left.
+fn assign_page(stage: &mut Stage) {
+    assign(stage, &KNOBS.map(|knob| (knob, 30)));
+}
+
+/// Returns a name, a device on a page with moving values, and the number of its track, for each
+/// page that has a picture.
+fn moving_pages() -> Vec<(String, Stage, u8)> {
+    let mut pages = Vec::new();
+    for kind in 1..=6 {
+        pages.push((format!("effect {kind}"), open_effect(2, kind), 2));
     }
+    for page in 0..7 {
+        let mut stage = first_screen(2);
+        stage.tap(button(Button::Edit));
+        for _ in 0..page {
+            stage.tap(button(Button::OctaveUp));
+        }
+        if page == 5 {
+            stage.turn(Knob::Two, 1);
+        }
+        pages.push((format!("synthesizer page {page}"), stage, 2));
+    }
+    for hit in 0..8 {
+        for page in 0..5 {
+            let mut stage = first_screen(0);
+            stage.tap(white(hit));
+            stage.tap(button(Button::Edit));
+            for _ in 0..page {
+                stage.tap(button(Button::OctaveUp));
+            }
+            pages.push((format!("hit {hit} page {page}"), stage, 0));
+        }
+    }
+    pages.push(("synthesizer".to_owned(), first_screen(2), 2));
+    let mut chop = first_screen(1);
+    chop.tap(button(Button::OctaveUp));
+    chop.read_waveforms();
+    pages.push(("chop".to_owned(), chop, 1));
+    for (_, stage, _) in &mut pages {
+        assign_page(stage);
+        stage.read_waveforms();
+        stage.draw();
+    }
+    pages
+}
+
+const PICTURE: core::ops::Range<usize> = 240 * 4..240 * 142;
+
+#[test]
+fn every_picture_follows_the_values_and_returns_when_the_engine_reports_none() {
+    let mut still_pictures = Vec::new();
+    for (name, mut stage, on) in moving_pages() {
+        let still = stage.display.clone();
+        let mut has_moved = false;
+        for place in [0.2, 0.55, 0.9] {
+            report(&mut stage, on, |_| Some(place));
+            has_moved |= stage.display[PICTURE] != still[PICTURE];
+            let moved = stage.display.clone();
+            stage.forget_picture();
+            stage.draw();
+            assert!(moved == stage.display, "{name} at {place}");
+        }
+        report(&mut stage, on, |_| None);
+        assert!(stage.display == still, "{name}");
+        if !has_moved {
+            still_pictures.push(name);
+        }
+    }
+    assert_eq!(still_pictures, Vec::<String>::new());
 }
 
 #[test]
 fn a_value_that_is_faster_than_the_pictures_shows_its_whole_way_and_stands_still() {
-    for kind in [1, 3] {
-        let mut stage = open_effect(2, kind);
-        assign(&mut stage, &[(Knob::Two, 40)]);
+    for (name, mut stage, on) in moving_pages() {
+        let still = stage.display.clone();
         let mut pictures = Vec::new();
-        for block in 0..700_u16 {
+        for block in 0..280_u16 {
             stage.play_without_advance(1);
-            let shown = stage.session.shown_parameters(track(2)).count();
+            let shown = stage.session.shown_parameters(track(on)).count();
             let place = f32::from(block % 20) / 20.0;
             let value = 0.01 * 2_000_000.0_f32.powf(place);
-            stage
-                .session
-                .set_shown_values(track(2), vec![Some(value); shown]);
+            let values = vec![Some(value); shown];
+            stage.session.set_shown_values(track(on), values);
             if block % 14 == 0 {
                 stage.wait(40);
                 stage.draw();
@@ -690,8 +743,12 @@ fn a_value_that_is_faster_than_the_pictures_shows_its_whole_way_and_stands_still
             }
         }
         let last = pictures.pop().unwrap();
-        assert!(pictures[0] != last, "it moves at first");
-        assert!(pictures[10..].iter().all(|picture| *picture == last));
+        assert!(last != still, "{name}");
+        let settled = &pictures[12..];
+        assert!(settled.iter().all(|picture| *picture == last), "{name}");
+        stage.forget_picture();
+        stage.draw();
+        assert!(last == stage.display, "{name}");
     }
 }
 
@@ -856,7 +913,7 @@ fn the_list_tells_the_bands_of_an_equalizer_apart() {
             pictures.push(stage.drawn_from(0));
         }
     }
-    assert_eq!(pictures.len(), 10);
+    assert_eq!(pictures.len(), 11);
     for (number, picture) in pictures.iter().enumerate() {
         assert!(pictures[..number].iter().all(|other| other != picture));
     }
