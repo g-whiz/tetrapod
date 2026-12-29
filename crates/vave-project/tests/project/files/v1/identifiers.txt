@@ -1,5 +1,5 @@
 instrument, module 1
-instrument, module 1: first parameters 0-5
+instrument, module 1: first parameters 0-2
 instrument, module 1, parameter 0 Level: Voice Decibels { min: -60.0, max: 0.0 }
 instrument, module 1, parameter 0 Level: takes a lane
 instrument, module 1, parameter 0 Level: takes a connection
