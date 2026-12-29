@@ -438,7 +438,18 @@ U3 needs a start after U2, because the measurement takes no input until the next
 
 The time of the emulator says nothing about the caches, so `just check-device-sound` also plays each scene of the demo song in the time of the model in Section 2.5.9 of `docs/research/hardware.md`. Each scene runs on a board of its own, for three looks of about a second. The check fails if a block is late, if the scene does not sound, or if any look has fewer than 15 pictures a second. The limit is a proposal.
 
-`just check-device-sound` prints the shares of a block and the pictures for each scene. The figures of an earlier build, which played simple sounds on one core, no longer hold.
+In this model, each core takes the time of its own instructions and of its own missing lines, and both share the caches. The release build with the engine on both cores gave these shares (calculated by the model, on 2026-12-29):
+
+| Scene | Mean block | Slowest block | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 38.2% | 47.6% | 4.1% | 12.2% | 18.3% | At least 23 |
+| 2 | 41.6% | 52.6% | 0.2% | 12.2% | 18.2% | At least 23 |
+| 3 | 38.5% | 49.3% | 2.3% | 12.2% | 16.8% | At least 23 |
+| 4 | 39.5% | 51.4% | 0.6% | 12.4% | 18.3% | At least 23 |
+
+- The blocks are those that CPU0 counts, with its waits. They have 256 frames. A job of CPU1 stands for 128 frames, and its share is that of these 128.
+- Scene 2 is the slowest one. CPU0 is the core that decides, because it plays the drums and the breaks and mixes the tracks.
+- The demo song uses two simple synthesizer sounds. The songs of the benchmark load CPU1 much more (Section 5.6 of `docs/design/benchmark.md`).
 
 The model was compared with the only measurement of this kind, the silent test build of commit `520f8086`, which had all of its code in the flash (Section 2.4 of `docs/research/hardware.md`):
 
@@ -449,7 +460,7 @@ The model was compared with the only measurement of this kind, the silent test b
 | Scene 2, key 17 | 188% | Up to 105% | At least 1.79 |
 
 - For that build the model is far too high while the song plays. Its cache drops all lines of a loop that is a little too large for it, and the cache of the chip seems to keep some of them (inferred).
-- CPU1 runs one instruction for each one of CPU0, so the model knows its work and not its own missing lines. A block can therefore take longer on the unit than the table says.
+- The model lets both cores load missing lines at the same time without a wait for each other. On the unit, both can lose more time when they miss lines at once (Section 2.5.13 of `docs/research/hardware.md`).
 - For code in RAM the error is small and has the other sign. The model was 1% to 5% too low on CPU0 for the songs of the real engine (Section 5.6 of `docs/design/benchmark.md`).
 - Every other screen, and playing on the keys while the song runs, was left out.
 
