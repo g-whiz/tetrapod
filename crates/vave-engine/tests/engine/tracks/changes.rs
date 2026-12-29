@@ -163,13 +163,14 @@ fn a_track_shows_the_values_at_the_end_of_the_block() {
     let parameters: Vec<_> = stage.patches[0]
         .parameters(Place::Channel)
         .map(|(_, parameter)| parameter)
-        .chain(stage.patches[0].parameter(Place::Instrument, 0))
         .collect();
-    assert!(parameters.len() > SHOWN_PARAMETERS);
+    let count = SHOWN_PARAMETERS + 1;
+    let parameters: Vec<_> = parameters.into_iter().cycle().take(count).collect();
     stage.next_block();
     let mut track = Track::new();
     track.render(&stage.input(0).with_shown(&parameters));
-    let expected = [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+    let channel = [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+    let expected: Vec<f32> = channel.into_iter().cycle().take(SHOWN_PARAMETERS).collect();
     assert_eq!(track.report().shown(), expected);
     track.render(&stage.input(0));
     assert_eq!(track.report().shown(), []);
