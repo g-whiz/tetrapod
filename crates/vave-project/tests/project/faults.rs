@@ -356,7 +356,7 @@ fn chops_outside_their_limits_are_refused() {
     assert_eq!(chops(&chop.repeat(2)), Err((LoadFault::Order, 16)));
     assert_eq!(chops(&chop[..7]), Err((LoadFault::Truncated, 5)));
     assert_eq!(chops(&chop[..15]), Err((LoadFault::Truncated, 8)));
-    for (place, byte) in [(8, 2), (8, 0x80), (10, 0x81), (11, 241), (15, 255)] {
+    for (place, byte) in [(8, 5), (8, 0x80), (10, 0x81), (11, 241), (15, 255)] {
         let mut chop = chop.clone();
         chop[place] = byte;
         assert_eq!(chops(&chop), range(8));
