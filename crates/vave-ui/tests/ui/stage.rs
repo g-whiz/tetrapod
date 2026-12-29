@@ -171,6 +171,7 @@ impl Stage {
         self.now += millis;
         let now = self.time();
         self.interface.advance(&mut self.session, now);
+        self.interface.move_water(&self.session, now);
     }
 
     /// Presses a control for 50 ms.

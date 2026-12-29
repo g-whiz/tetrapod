@@ -6,6 +6,8 @@ use vave_app::{
 use vave_ui::ProjectMemory;
 
 pub(crate) const PLAY: u8 = 39;
+/// The colour of a lost track, as the display gets it.
+const RED: [u8; 2] = 0xe249_u16.to_be_bytes();
 /// The ticks of the 24 MHz crystal that a block lasts.
 const BLOCK_TICKS: u32 = 139_264;
 
@@ -45,9 +47,14 @@ pub(crate) fn loudest(app: &mut App, blocks: usize) -> u32 {
 /// Draws until the picture is complete, and returns the number of its regions.
 pub(crate) fn draw(app: &mut App, now: Time) -> usize {
     let mut regions = 0;
-    let steps = (0..2_000).take_while(|_| app.draw_next(now, |_| regions += 1));
-    assert!(steps.count() < 2_000, "the picture never ends");
+    draw_each(app, now, |_| regions += 1);
     regions
+}
+
+/// Draws until the picture is complete, and passes on its regions.
+fn draw_each(app: &mut App, now: Time, mut show: impl FnMut(Region<'_>)) {
+    let steps = (0..2_000).take_while(|_| app.draw_next(now, &mut show));
+    assert!(steps.count() < 2_000, "the picture never ends");
 }
 
 #[test]
@@ -122,6 +129,37 @@ fn the_water_moves_and_is_neither_a_picture_nor_missing_in_the_load() {
     }
     assert!(regions > 100, "{regions} regions of water");
     assert_eq!(app.take_load().pictures, 25);
+}
+
+/// A display that takes a millisecond for each step is busy for most of the time. A move that is
+/// left out makes a gap of about 80 ms.
+#[test]
+fn the_water_never_skips_a_move_while_the_song_plays() {
+    const FIRST_ROW: u16 = 224;
+    const LONGEST_BREAK: u32 = 8;
+    let mut app = new_app();
+    draw(&mut app, Time::from_millis(0));
+    app.play_demo(Time::from_millis(1));
+    let (mut last, mut starts) = (0, Vec::new());
+    for millis in 1..6_000 {
+        let now = Time::from_millis(millis);
+        if millis % 6 == 0 {
+            loudest(&mut app, 1);
+        }
+        app.advance(now);
+        app.draw_next(now, |region| {
+            if region.y() >= FIRST_ROW {
+                if millis > last + LONGEST_BREAK {
+                    starts.push(millis);
+                }
+                last = millis;
+            }
+        });
+    }
+    starts.retain(|start| *start > 3_000);
+    let gaps = starts.array_windows().map(|[one, two]| two - one);
+    let longest = gaps.max().unwrap();
+    assert!(longest < 60, "{longest} ms");
 }
 
 /// Returns the bytes of the parts that change.
@@ -319,6 +357,15 @@ fn a_lost_processor_is_reported_and_shown_and_the_drums_play_on() {
     assert!(loudest > 1 << 17, "the loudest sample is {loudest}");
     assert_eq!(app.take_load().values[2], 0b100);
     assert_eq!(app.take_load().values[2], 0b100, "the fault stays");
-    let later = Time::from_millis(200);
-    assert!(draw(&mut app, later) > 0, "the overview changes");
+    let mut red = [0; 4];
+    draw_each(&mut app, Time::from_millis(200), |region| {
+        for (place, pixel) in region.bytes().as_chunks::<2>().0.iter().enumerate() {
+            let column = usize::from(region.x()) + place % usize::from(region.width());
+            let row = usize::from(region.y()) + place / usize::from(region.width());
+            if *pixel == RED && row < 216 {
+                red[row / 108 * 2 + column / 120] += 1;
+            }
+        }
+    });
+    assert!(red[2] > 20 && red[3] > 20 && red[..2] == [0; 2], "{red:?}");
 }

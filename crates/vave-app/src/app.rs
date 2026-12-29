@@ -417,9 +417,9 @@ impl App {
     /// is due, and passes each region that changed to `show`. Returns whether it has done
     /// any work.
     ///
-    /// While a picture is due, both take turns, so that waveforms that change all the time
-    /// cannot keep the display from changing. In the pause after a picture, decoration that
-    /// moves by itself goes on.
+    /// While there is something to draw, both take turns, so that waveforms that change all the
+    /// time cannot keep the display from changing. After a picture, decoration that moves by itself
+    /// is drawn.
     ///
     /// While the instrument measures, it only draws when a case needs a transfer, and runs
     /// this case after the first region of the picture.
@@ -448,7 +448,7 @@ impl App {
         }
         let turn = self.schedule.turn(now);
         let start = self.clock.now();
-        let may_prepare = !(turn == Turn::Picture && self.has_prepared);
+        let may_prepare = turn == Turn::Nothing || !self.has_prepared;
         self.has_prepared = may_prepare && self.interface.prepare(self.session);
         if !self.has_prepared {
             if turn == Turn::Nothing {
@@ -474,6 +474,8 @@ impl App {
         let picture = &mut *self.picture;
         if self.schedule.step(now, picture, shown, draw, show) {
             self.load.add_picture();
+            self.interface
+                .move_water(self.session, self.schedule.round());
         }
     }
 
