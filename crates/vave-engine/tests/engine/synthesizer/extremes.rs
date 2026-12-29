@@ -50,11 +50,11 @@ fn every_parameter_at_its_ends_gives_finite_sound() {
 /// through the subnormal numbers.
 #[test]
 fn a_filtered_pulse_that_falls_through_subnormal_numbers_sounds_again() {
-    for choice in [1, 2] {
+    for choice in [3, 5, 6] {
         let mut settings = plain();
         settings.extend([
             (number::FIRST_SHAPE, Norm::ONE),
-            (number::FILTER, Norm::for_choice(choice, 3)),
+            (number::FILTER, Norm::for_choice(choice, 7)),
         ]);
         let sound = Stage::play(&settings, &[down(0, 0, 0, 128)], 30_000);
         assert!(sound.iter().any(|sample| sample.is_subnormal()));

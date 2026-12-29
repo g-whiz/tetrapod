@@ -3,7 +3,7 @@
 //! The track lends a [`TickContext`] to its instrument and its inserts in each tick. A
 //! [`ParameterTable`] finds the parameters of a module in it.
 
-use vave_dsp::{drums::metal::Loops, filter::Output};
+use vave_dsp::drums::metal::Loops;
 use vave_mod::{
     ModuleDescriptor, ParameterIndex, Patch, Place, TrackModulation, VOICES, VoiceIndex,
 };
@@ -21,17 +21,6 @@ use crate::Recording;
 pub(crate) fn chosen<T: Copy>(items: &[T], entry: f32, fallback: T) -> T {
     let place = usize::from((entry + 0.5) as u8);
     items.get(place).copied().unwrap_or(fallback)
-}
-
-/// Returns the output that an entry of the list of filter types names.
-pub(crate) fn filter_output(entry: f32) -> Output {
-    if entry < 0.5 {
-        Output::Low
-    } else if entry < 1.5 {
-        Output::Band
-    } else {
-        Output::High
-    }
 }
 
 /// The modulation of the track after the present tick, the recordings, and the tempo.

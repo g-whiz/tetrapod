@@ -1,16 +1,17 @@
 use vave_mod::{Curve, Descriptor, ModuleDescriptor, ModuleKind, Norm, Unit};
 
-use super::{CUTOFF, FILTER_TYPES, FLAT, ON_OFF, RESONANCE, SHARE, choice, level, time};
+use super::{CUTOFF, FLAT, ON_OFF, RESONANCE, SHARE, choice, level, time};
 
 /// The filter as an insert effect.
 pub static FILTER: ModuleDescriptor =
     ModuleDescriptor::declare(ModuleKind::new(1), &FILTER_PARAMETERS);
 
-static FILTER_PARAMETERS: [Descriptor; 4] = [
+static FILTER_PARAMETERS: [Descriptor; 5] = [
     choice(0, "On", ON_OFF, 0),
-    choice(1, "Type", FILTER_TYPES, 0),
+    choice(1, "Type", &["Low", "Band", "High"], 0),
     Descriptor::new(2, "Cutoff", Unit::Hertz, CUTOFF, Norm::ONE),
     Descriptor::new(3, "Resonance", Unit::None, RESONANCE, FLAT),
+    choice(4, "Slope", &["6 dB", "12 dB", "24 dB"], 1),
 ];
 
 /// The distortion as an insert effect.

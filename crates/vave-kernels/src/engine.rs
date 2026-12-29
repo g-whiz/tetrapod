@@ -45,6 +45,21 @@ pub(crate) const KERNELS: &[Kernel] = &[
         (80, 0xbea0_e0c8_2ffd_c6d2),
     ),
     Kernel::from_state(
+        "synthesizer-low-6",
+        |memory, emit| run(memory, &LOW_6, VOICES, emit),
+        (80, 0xda02_30d9_e30c_8ccd),
+    ),
+    Kernel::from_state(
+        "synthesizer-low-24",
+        |memory, emit| run(memory, &LOW_24, VOICES, emit),
+        (80, 0xfed1_19b3_c77e_e8dd),
+    ),
+    Kernel::from_state(
+        "synthesizer-high-24",
+        |memory, emit| run(memory, &HIGH_24, VOICES, emit),
+        (80, 0x4879_04a4_9014_cfbb),
+    ),
+    Kernel::from_state(
         "synthesizer-endings",
         endings::run,
         (162, 0x59be_26f8_6357_a471),
@@ -75,6 +90,21 @@ pub(crate) const KERNELS: &[Kernel] = &[
         "insert-filter",
         |memory, emit| inserts::run_single(memory, &inserts::ONE_FILTER, emit),
         (20, 0x1690_533f_7bbb_5992),
+    ),
+    Kernel::from_state(
+        "insert-filter-low-6",
+        |memory, emit| inserts::run_single(memory, &inserts::LOW_6, emit),
+        (20, 0x478b_d96d_c92a_e48f),
+    ),
+    Kernel::from_state(
+        "insert-filter-low-24",
+        |memory, emit| inserts::run_single(memory, &inserts::LOW_24, emit),
+        (20, 0x5e26_8fbc_6aeb_865b),
+    ),
+    Kernel::from_state(
+        "insert-filter-high-24",
+        |memory, emit| inserts::run_single(memory, &inserts::HIGH_24, emit),
+        (20, 0xe0ff_c960_d4d5_775a),
     ),
     Kernel::from_state(
         "insert-distortion",
@@ -296,6 +326,37 @@ const PLAIN: SetUp = SetUp {
     track_parameters: &[],
     settings: &[(2, Norm::ONE), (9, Norm::saturating(12_000))],
 };
+
+/// The same with a filter of another slope.
+const LOW_6: SetUp = SetUp {
+    settings: &[
+        (2, Norm::ONE),
+        (9, Norm::saturating(12_000)),
+        (7, Norm::for_choice(0, FILTERS)),
+    ],
+    ..PLAIN
+};
+
+const LOW_24: SetUp = SetUp {
+    settings: &[
+        (2, Norm::ONE),
+        (9, Norm::saturating(12_000)),
+        (7, Norm::for_choice(2, FILTERS)),
+    ],
+    ..PLAIN
+};
+
+const HIGH_24: SetUp = SetUp {
+    settings: &[
+        (2, Norm::ONE),
+        (9, Norm::saturating(12_000)),
+        (7, Norm::for_choice(6, FILTERS)),
+    ],
+    ..PLAIN
+};
+
+/// The entries of the list of filters that the synthesizer has.
+const FILTERS: u8 = 7;
 
 /// An instrument as a track plays it.
 trait Instrument {

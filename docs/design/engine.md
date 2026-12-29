@@ -103,7 +103,7 @@ fn limit_voices(&mut self, count: u8, modulation: &mut TrackModulation);
 - `table_size` calculates the size of a `ParameterTable` from the descriptor of the module, at compile time. A number can be larger than the number of parameters: the kit has 121 parameters and needs 127 places.
 - `Voices::note_off` also returns a voice that is leaving, because its note can end while it fades out. The instrument does not give such a voice its normal release.
 
-A voice computes one channel, and its level and pan then place it in the stereo field. `Filter::process_mono` and `StereoGain` of `vave-dsp` do both for one channel.
+A voice computes one channel, and its level and pan then place it in the stereo field. `SlopedFilter::process_mono` and `StereoGain` of `vave-dsp` do both for one channel.
 
 ### 4.2. Sampler
 
@@ -688,7 +688,7 @@ A synthesizer track has 1 to 4 voices, set by the parameter `Voices`. With 1 voi
 
 The module `synthesizer` follows these rules, which are proposals:
 
-- A change of `Filter` during a note fades from one output of the filter to the other over the 256 frames of `Crossfade`. The kernel of the filter calculates all three outputs from one state, so the voice needs no second filter. Another change waits until the fade is over. This costs about 21,500 cycles more in a block in which 4 voices fade, and up to 1,500 in every other block (estimated with `just device-cost`). Two cheaper ways were rejected. A change with the next note leaves a held note as it was while the user turns the knob, and it clicks when the note takes over a sounding voice, because the filter keeps its state. A dip of the level to 0 and back takes 512 frames and is heard as a gap.
+- A change of `Filter` during a note fades from one response of the filter to the other over the 256 frames of `Crossfade`. The kernel `SlopedFilter` calculates both from the same first stage, so the voice needs no second filter. Another change waits until the fade is over. This costs about 21,500 cycles more in a block in which 4 voices fade, and up to 1,500 in every other block (estimated with `just device-cost`). Two cheaper ways were rejected. A change with the next note leaves a held note as it was while the user turns the knob, and it clicks when the note takes over a sounding voice, because the filter keeps its state. A dip of the level to 0 and back takes 512 frames and is heard as a gap.
 - `Mix` is the share m of the second oscillator, in a sum of (1 - m) and m. It moves in a straight line over a tick.
 - A voice that is taken over keeps all its old parameters up to the exact frame of the new note. The new values begin there, except for the place between left and right. The voice moves to it over 256 frames.
 - With `Retrigger` off, the envelope goes on only if the glide says `PreviousNote::Connected` and the voice is still held. An old note that ends on the frame of the new one counts as held. In all other cases, the envelope starts its attack from the present level.
@@ -921,7 +921,7 @@ Near its cutoff, a filter turns the phase, and the crossfade changes more than a
 | `Band` | -54.2 dB | -58.7 dB |
 | `High` | -49.0 dB | -55.9 dB |
 
-The kernel `Filter` fades between its outputs by itself, so a change of `Type` in a slot starts no second filter. It gives these values with the same filter, at 8 phases for the slot and 16 for the kernel (measured on the host). A change over one tick, as before, clicked at -24 to -20 dB in a slot and at -23 to -15 dB in a voice (measured in a review):
+The kernel `SlopedFilter` fades between its responses by itself, so a change of `Type` in a slot starts no second filter. It gives these values with the same filter, at 8 phases for the slot and 16 for the kernel (measured on the host). A change over one tick, as before, clicked at -24 to -20 dB in a slot and at -23 to -15 dB in a voice (measured in a review):
 
 | From | To | Slot | Kernel |
 | --- | --- | --- | --- |
@@ -931,6 +931,8 @@ The kernel `Filter` fades between its outputs by itself, so a change of `Type` i
 | `Band` | `High` | -54.9 dB | -54.8 dB |
 | `High` | `Low` | -49.4 dB | -49.3 dB |
 | `High` | `Band` | -52.3 dB | -52.3 dB |
+
+The other slopes give at most -48.2 dB in a slot, for the change from `High` with 12 dB per octave to `Low` with 6 (measured on the host). This is 0.3 dB above the limit of Section 12.1.
 
 These values hold only for this filter. A cutoff and a resonance that turn or raise the tone more can give a louder click, and no test covers all settings.
 
@@ -1217,7 +1219,7 @@ Synthesizer:
 | 4 | `Interval` | `Linear`, -24 to 24 semitones | 0 | Voice |
 | 5 | `Mix` | `Linear`, 0 to 1 | 0.5 | Voice |
 | 6 | `Pitch` | `Linear`, -32 to 32 semitones | 0 | Voice |
-| 7 | `Filter` | `Low`, `Band`, `High` | `Low` | Choice |
+| 7 | `Filter` | `Low 6`, `Low 12`, `Low 24`, `Band`, `High 6`, `High 12`, `High 24` | `Low 12` | Choice |
 | 8 | `Cutoff` | `Exponential`, 20 Hz, 9.965784 octaves | 2,000 Hz | Voice, `NoteValue::Engine` |
 | 9 | `Resonance` | `Exponential`, 0.5, 6.321928 octaves | 0.7 | Voice |
 | 10, 11 | `Attack`, `Decay` | `Square`, 0 to 10 s | 5 ms, 0.4 s | Track |
@@ -1244,6 +1246,7 @@ The numbers from 24 to 127 are free. Section 4.4 proposes 24 for the key trackin
 | Filter | 1 | `Type` | Choice of `Low`, `Band`, `High` | `Low` |
 | Filter | 2 | `Cutoff` | As in the synthesizer, once per track | 20,000 Hz |
 | Filter | 3 | `Resonance` | As in the synthesizer, once per track | 0.7 |
+| Filter | 4 | `Slope` | Choice of `6 dB`, `12 dB`, `24 dB` | `12 dB` |
 | Distortion | 1 | `Type` | Choice of `Soft`, `Tube`, `Hard`, `Fold`, `Sine fold`, `Rectify`, `Bits`, `Rate` | `Soft` |
 | Distortion | 2 | `Drive` | `Linear`, 0 to 36 dB | 0 dB |
 | Distortion | 3 | `Bias` | `Linear`, -1 to 1 | 0 |
@@ -1273,7 +1276,7 @@ The numbers from 24 to 127 are free. Section 4.4 proposes 24 for the key trackin
 | Channel | 5 | `Pan` | `Linear`, -1 to 1 | 0 |
 | Channel | 6, 7 | `Delay send`, `Reverb send` | `Decibels`, -60 to 0 dB | 0, which is silent |
 
-The kinds are 1 for the filter, 2 for the distortion, 3 for the EQ, 4 for the compressor, 5 for the gate, and 6 for the ring modulator. The rows from the EQ to the ring modulator are proposals. Every parameter but `On` and `Type` takes modulators.
+The kinds are 1 for the filter, 2 for the distortion, 3 for the EQ, 4 for the compressor, 5 for the gate, and 6 for the ring modulator. The rows from the EQ to the ring modulator are proposals. Every parameter but `On`, `Type`, and `Slope` takes modulators.
 
 - A new insert leaves a sound almost as it is, so it changes the sound only when a knob turns. The compressor already turns peaks above -3 dBFS down a little, because of its knee, and the gate closes below -80 dBFS.
 - `Floor` is the gain of the closed gate. The gate opens at the threshold and closes 6 dB below it, once the hold time has passed. This distance is fixed. A hold of half a period keeps the gate open for a low tone, which is 13 ms for 40 Hz.
@@ -1286,7 +1289,7 @@ The channel uses all 8 places that `CHANNEL_PARAMETERS` allows, so a further one
 The owner named three wishes for the inserts:
 
 - More options for the distortion (OD-207). They exist and are described below.
-- A choice of the filter's slope, if the computing power allows it (OD-208). Section 8.1 proposes how and estimates the cost.
+- A choice of the filter's slope, if the computing power allows it (OD-208). It exists, and Section 8.1 gives the cost.
 - An equalizer with 3 or 4 fixed bands (OD-209). The EQ of the table has a low shelf, two peaks, and a high shelf, so only its screen is missing.
 
 The project took the parameters of the distortion from a review of the distortions of Bitwig Studio [BITWIG-DEST]. This document has no source for other plug-ins, which the owner also named. The order of the signal is `Drive`, `Bias`, `Type`, `Tone`, `Mix`, and `Level`:
@@ -1351,7 +1354,7 @@ A new insert needs its table, its type, and a variant with its arms in `Insert`.
 - A new slot takes the insert of the patch in its first tick without a crossfade, so the first note of a project already has its effect (proposal).
 - `PatchChange::Module` crossfades also to a module of the same kind. The slot cannot see this in the patch, so the track calls `InsertSlot::renew`.
 - A `load` crossfades only the slots whose kind changes. In the others, the new values of the whole patch move over one tick, which can click (question 19 in Section 16).
-- A new value of a parameter moves over a tick and starts no crossfade, whether a knob, a lane, or a modulator causes it. The `Type` of the filter and that of the distortion are the exceptions, because their kernels fade from the old one to the new one over 256 frames. A crossfade of the slot for `Type` was rejected. With the filter of the click test, it clicks 0 to 4 dB less, but it needs a second filter, and it adds 18,000 cycles in place of 10,400 for the length of the fade. Other filters turn this around: of 792 cases at a high resonance, 12 miss the limit of -48.5 dB with the fade in the kernel, and 159 with the crossfade of the slot (measured in a review).
+- A new value of a parameter moves over a tick and starts no crossfade, whether a knob, a lane, or a modulator causes it. The `Type` and the `Slope` of the filter and the `Type` of the distortion are the exceptions, because their kernels fade from the old one to the new one over 256 frames. A crossfade of the slot for `Type` was rejected. With the filter of the click test, it clicks 0 to 4 dB less, but it needs a second filter, and it adds 18,000 cycles in place of 10,400 for the length of the fade. Other filters turn this around: of 792 cases at a high resonance, 12 miss the limit of -48.5 dB with the fade in the kernel, and 159 with the crossfade of the slot (measured in a review).
 - A module of an unknown kind acts as none and counts one `UnknownModule` when it enters the slot.
 
 A slot takes 452 bytes on the device with both states and the crossfade, of the 512 that Section 11 allows. The EQ is the largest insert.
@@ -1393,15 +1396,26 @@ These are the costs of the types and options of the distortion in one block, wit
 
 An option costs nothing while it is at its default. The four kernels `song-*` that play the real engine take less than 0.1% more than before the options, although each track has two distortions. The plain curve therefore has loops of its own. For all other cases, one pass applies the drive and the bias, and each curve has a single loop after it. A loop for each combination of curve, bias, and movement was rejected. It saved 2,300 to 5,000 cycles for each of these cases, but its code took about 33 KB in place of 11.5 KB. The release build did not link with it, because a call from the code in RAM reaches only 2 MiB, and the functions for copying memory lie at the end of the code in the flash.
 
-The filter of the inserts and that of the synthesizer get a choice of three slopes, if there is enough computing power (OD-208). In the synthesizer, one choice sets the type and the slope together, as in "Low 6, Low 12, Low 24, Band...". The rest of this list is open. The project proposes these ways:
+The filter of the inserts and that of the synthesizer have a choice of three slopes (OD-208). In the insert, `Slope` is a parameter of its own, and `Band` ignores it. In the synthesizer, one choice sets the type and the slope together. The kernel `SlopedFilter` of `vave-dsp` works in these ways:
 
-| Slope | Way |
-| --- | --- |
-| 6 dB per octave | One pole |
-| 12 dB per octave | The present filter, which is of the second order |
-| 24 dB per octave | A second stage after the present one |
+| Slope | Way | Gain at the cutoff |
+| --- | --- | --- |
+| 6 dB per octave | One pole, which `Resonance` does not change | -3 dB |
+| 12 dB per octave | The filter of the second order that existed before, with the same samples | `Resonance` |
+| 24 dB per octave | A second stage after it with a quality factor of 1 | `Resonance` |
 
-By the table above, a filter whose parameters stand still costs 9,476 cycles more in a block than empty slots, and a moving one 10,748. A second stage that costs as much as the first one would add about this again for each slot, which is about 1% of the 929,000 cycles that one core has in a block at 320 MHz. This is a rough calculation, and nobody has built or measured such a stage. The cost of a filter with one pole has not been estimated. In the synthesizer, each voice has a filter of its own, so a second stage there runs up to 4 times for each track. Its cost has not been estimated either.
+With the default `Resonance` of 0.7, the filter with 24 dB per octave raises the passband by at most 0.6 dB near the cutoff (calculated). A new slope takes the sound over from the parts that already run: the pole starts at the low-pass of the first stage or the other way round, and the second low-pass stage starts with the state of the first one.
+
+`just device-cost` gives these costs of one filter in a block, less the empty slots, where the cutoff and the resonance move in each tick. The synthesizer has 4 voices with the patch of the kernel `synthesizer-plain`, whose cutoff moves, and the column gives the whole instrument:
+
+| Response | Insert | Synthesizer |
+| --- | --- | --- |
+| `Low 6` | 10,378 | 80,120 |
+| `Low 12` | 11,188 | 81,558 |
+| `Low 24` | 19,818 | 99,056 |
+| `High 24` | 21,674 | 102,902 |
+
+A second stage therefore costs 8,600 to 10,500 cycles more for each slot, which is about 1% of the 929,000 cycles that one core has in a block at 320 MHz, and about 4,400 to 5,300 more for each voice. A synthesizer with 4 voices needs 2% more of a core with it. The loops for 6 and 24 dB per octave are shared by the inserts and the voices and jump once for every two samples, because the test build has little room in the flash (Section 5 of `docs/design/device-toolchain.md`). A version with loops of their own took 7 KB more and saved up to 6% of these costs. The songs `song-*` take 0.1% to 0.2% less than with the filter before it.
 
 The filter does not need the FFT unit that the owner asked about. A filter through the FFT has to collect a block of samples first, so it would add a delay of a block or more.
 
@@ -1701,7 +1715,7 @@ The table is in `overload::costs`, with the origin of each figure, and nowhere e
 - the end of a bass drum, whose ring-down costs more than that of the hits in the kernels
 - the level, the pan, and the settings of a single hit, and the start of its modulators, for which it adds a constant
 
-The fixed cost of a track is the sum of `CHANNEL` and one `InsertKind::cost` for each slot. The channel includes three empty slots. An EQ has two kinds, `EqAtRest` and `Eq`, because one whose bands move costs more than one at rest. A distortion has two as well, `Distortion` for the soft curve alone and `DistortionWithOptions` for everything else. The second one takes the figure of the dearest case, so it counts a type without other options too high. The caller of the plan has to say which one it is.
+The fixed cost of a track is the sum of `CHANNEL` and one `InsertKind::cost` for each slot. The channel includes three empty slots. An EQ has two kinds, `EqAtRest` and `Eq`, because one whose bands move costs more than one at rest. A distortion has two as well, `Distortion` for the soft curve alone and `DistortionWithOptions` for everything else. The second one takes the figure of the dearest case, so it counts a type without other options too high. A filter with 24 dB per octave is a `SteepFilter`. A voice of a synthesizer costs up to 5 more with such a filter, so with a usual patch it counts as a `Synthesizer` and not as a `PlainSynthesizer`. The table does not cover such a voice if every parameter moves too. The caller of the plan has to say which one it is.
 
 The function `plan` relies on no value. The table rounds up to thousands, and to hundreds for a ring-down, for a channel, and for the plan itself. The examples below use the nearest figures of the synthesizer, which are 30 for a new voice and 25 for each later block if every parameter moves, and 25 and 20 with a usual patch.
 
@@ -2017,7 +2031,7 @@ These sizes were measured with `size_of` on a target with addresses of 32 bits:
 | `Engine` | 51,756 |
 | `Track` | 11,464, of the 15,360 that the limits allow without the reserved rows |
 | `TrackModulation` | 6,080 |
-| `Kit`, `Synthesizer`, `Sampler` | 2,796, 2,476, and 860 |
+| `Kit`, `Synthesizer`, `Sampler` | 2,796, 2,620, and 860 |
 | `InsertSlot` | 452 |
 | `TrackAudio` | 1,056 |
 | `TrackReport`, `Channel` | 64 and 104 |
@@ -2092,7 +2106,7 @@ The click test of Section 12.2 cannot use this limit for every event, because th
 | Event | Limit for 40 and 55 Hz |
 | --- | --- |
 | Fade with `FadeOut`: a replaced chop, the end of a chop, a mute, and a change of the instrument | -54.5 dB |
-| Crossfade of an insert slot, and a new output of `Filter`, with the filter of Section 5.3. Also a step of 1/128 of any parameter of an insert. | -48.5 dB |
+| Crossfade of an insert slot, and a new response of `SlopedFilter`, with the filter of Section 5.3. Also a step of 1/128 of any parameter of an insert. | -48.5 dB |
 | Release, and a takeover by a quieter note with a sustain level of 1 or a decay of at least 30 ms | -44.5 dB |
 | Release while a chop already fades out before its end, or up to 64 frames before that fade | -43.5 dB |
 
@@ -2407,7 +2421,7 @@ Each step is a change of its own that passes `just check`, is reviewed, and is m
 | 3 | `vave-mod`: 4 voices, with the cases of the benchmark, which exist | 2 |
 | 4 | `vave-dsp`: the fade kernel, and the kernel `envelope` with the simulation of Section 12.1, which exist | 2 |
 | 5 | `vave-dsp`: the kernel `limiter`, which exists | 2 |
-| 6 | `vave-dsp`: `Filter::process_mono` and `StereoGain`, which exist | 2 |
+| 6 | `vave-dsp`: `SlopedFilter::process_mono` and `StereoGain`, which exist | 2 |
 | 7 | `vave-mod`: `TrackModulation::load`, and the indices of a place in one pass with `Patch::parameters`, which exist | 3 |
 | 8 | `vave-engine`: `counts`, `recording`, `report`, the tables, and `voices` with tails, which exist. Also `context`, `note`, and empty modules for steps 9 to 11. `Pressure` came with the module `overload`, which needs only step 8. | 1, 3, 4 |
 | 9 | Module `synthesizer`, with takeover, glide, and unison, which exists | 6, 7, 8 |

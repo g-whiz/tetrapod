@@ -94,6 +94,18 @@ pub(super) const NONE: Single = Single {
 
 pub(super) const ONE_FILTER: Single = Single::moving(&FILTER);
 
+/// A filter with other settings.
+const fn one_filter_of(settings: &'static [(u8, Norm)]) -> Single {
+    Single {
+        settings,
+        ..ONE_FILTER
+    }
+}
+
+pub(super) const LOW_6: Single = one_filter_of(&[(1, Norm::ZERO), (4, Norm::ZERO)]);
+pub(super) const LOW_24: Single = one_filter_of(&[(1, Norm::ZERO), (4, Norm::ONE)]);
+pub(super) const HIGH_24: Single = one_filter_of(&[(1, Norm::ONE), (4, Norm::ONE)]);
+
 /// The signal is quiet, because a distortion takes longer for one that hardly changes.
 pub(super) const ONE_DISTORTION: Single = Single {
     level: 0.001,

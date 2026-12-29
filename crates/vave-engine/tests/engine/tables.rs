@@ -403,13 +403,16 @@ fn the_synthesizer_has_its_parameters() {
     assert_curve(&SYNTHESIZER, 22, [0.0, 1.0, 0.16]);
     assert_curve(&SYNTHESIZER, 23, [0.0, 1.0, 0.5]);
     assert_eq!(choices(&SYNTHESIZER, 21), ["Off", "On"]);
-    assert_eq!(choices(&SYNTHESIZER, 7), ["Low", "Band", "High"]);
+    let filters = [
+        "Low 6", "Low 12", "Low 24", "Band", "High 6", "High 12", "High 24",
+    ];
+    assert_eq!(choices(&SYNTHESIZER, 7), filters);
     assert_eq!(choices(&SYNTHESIZER, 14), ["1", "2", "3", "4"]);
     assert_eq!(choices(&SYNTHESIZER, 15), ["On", "Off"]);
     assert_eq!(choices(&SYNTHESIZER, 17), ["Even", "Settling"]);
     assert_eq!(choices(&SYNTHESIZER, 18), ["Always", "Connected"]);
     for (number, default) in [
-        (7, "Low"),
+        (7, "Low 12"),
         (14, "4"),
         (15, "On"),
         (17, "Even"),
@@ -422,7 +425,13 @@ fn the_synthesizer_has_its_parameters() {
 
 #[test]
 fn the_inserts_have_their_parameters() {
-    let filter = [(0, "On"), (1, "Type"), (2, "Cutoff"), (3, "Resonance")];
+    let filter = [
+        (0, "On"),
+        (1, "Type"),
+        (2, "Cutoff"),
+        (3, "Resonance"),
+        (4, "Slope"),
+    ];
     assert_eq!(names(&FILTER), filter);
     let distortion = [
         (0, "On"),
@@ -440,6 +449,8 @@ fn the_inserts_have_their_parameters() {
     }
     assert_eq!(choices(&FILTER, 1), ["Low", "Band", "High"]);
     assert_choice(&FILTER, 1, "Low");
+    assert_eq!(choices(&FILTER, 4), ["6 dB", "12 dB", "24 dB"]);
+    assert_choice(&FILTER, 4, "12 dB");
     assert_curve(&FILTER, 2, [20.0, 20_000.0, 20_000.0]);
     assert_curve(&FILTER, 3, [0.5, 40.0, 0.7]);
     let types = [

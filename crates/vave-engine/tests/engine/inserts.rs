@@ -437,21 +437,33 @@ fn a_switch_of_the_filter_does_not_click() {
     }
 }
 
+/// The other slopes may miss the limit of the types with 12 dB per octave by half a decibel,
+/// because a change from a high-pass to a low-pass with one pole does.
 #[test]
-fn a_change_of_the_type_of_the_filter_does_not_click() {
-    for (old, new) in [(0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)] {
-        let make = || {
-            let mut rack = Rack::new(Some(&FILTER));
-            strong_filter(&mut rack, old);
-            rack
-        };
-        let mut worst = f64::NEG_INFINITY;
-        for_each_phase(|hertz, phase| {
-            let event = |rack: &mut Rack| rack.set(1, Norm::for_choice(new, 3));
-            worst = worst.max(click_of(hertz, phase, &make, &event));
-        });
-        println!("from type {old} to {new}: {worst:.1} dB");
-        assert!(worst < LIMIT, "{worst} dB from type {old} to {new}");
+fn a_change_of_the_type_or_the_slope_of_the_filter_does_not_click() {
+    let shapes = [(0, 0), (0, 1), (0, 2), (1, 1), (2, 0), (2, 1), (2, 2)];
+    let set = |rack: &mut Rack, (kind, slope)| {
+        rack.set(1, Norm::for_choice(kind, 3));
+        rack.set(4, Norm::for_choice(slope, 3));
+    };
+    for old in shapes {
+        for new in shapes.into_iter().filter(|new| *new != old) {
+            let make = || {
+                let mut rack = Rack::new(Some(&FILTER));
+                strong_filter(&mut rack, 0);
+                set(&mut rack, old);
+                rack
+            };
+            let mut worst = f64::NEG_INFINITY;
+            for_each_phase(|hertz, phase| {
+                let event = |rack: &mut Rack| set(rack, new);
+                worst = worst.max(click_of(hertz, phase, &make, &event));
+            });
+            println!("from {old:?} to {new:?}: {worst:.1} dB");
+            let is_plain = old.1 == 1 && new.1 == 1;
+            let limit = if is_plain { LIMIT } else { LIMIT + 0.5 };
+            assert!(worst < limit, "{worst} dB from {old:?} to {new:?}");
+        }
     }
 }
 

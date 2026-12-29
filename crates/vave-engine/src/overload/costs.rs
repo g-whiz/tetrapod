@@ -196,8 +196,10 @@ pub const KIT: Cycles = Cycles::thousands(6);
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InsertKind {
-    /// A filter.
+    /// A filter with 6 or 12 dB per octave.
     Filter,
+    /// A filter with 24 dB per octave.
+    SteepFilter,
     /// A distortion with the soft curve and none of its options.
     Distortion,
     /// A distortion with any other type or with an option that is not at its default.
@@ -224,6 +226,7 @@ impl InsertKind {
     pub const fn cost(self) -> Cycles {
         Cycles::new(match self {
             Self::Filter => 11_200,
+            Self::SteepFilter => 21_700,
             Self::Distortion => 22_700,
             Self::DistortionWithOptions => 80_000,
             Self::EqAtRest => 28_800,

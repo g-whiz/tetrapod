@@ -48,9 +48,13 @@ instrument, module 3, parameter 6 Pitch: Voice Linear { min: -32.0, max: 32.0 }
 instrument, module 3, parameter 6 Pitch: takes a lane
 instrument, module 3, parameter 6 Pitch: takes a connection
 instrument, module 3, parameter 7 Filter: Track Choices
-instrument, module 3, parameter 7 Filter: entry 0 Low
-instrument, module 3, parameter 7 Filter: entry 1 Band
-instrument, module 3, parameter 7 Filter: entry 2 High
+instrument, module 3, parameter 7 Filter: entry 0 Low 6
+instrument, module 3, parameter 7 Filter: entry 1 Low 12
+instrument, module 3, parameter 7 Filter: entry 2 Low 24
+instrument, module 3, parameter 7 Filter: entry 3 Band
+instrument, module 3, parameter 7 Filter: entry 4 High 6
+instrument, module 3, parameter 7 Filter: entry 5 High 12
+instrument, module 3, parameter 7 Filter: entry 6 High 24
 instrument, module 3, parameter 7 Filter: takes a lane
 instrument, module 3, parameter 8 Cutoff: Voice Exponential { min: 20.0, octaves: 9.965784 }
 instrument, module 3, parameter 8 Cutoff: adds the Engine of a note
@@ -113,7 +117,7 @@ instrument, module 3 on 2 of 4 tracks
 instrument, module 3 on 3 of 4 tracks
 instrument, module 3 on 4 of 4 tracks
 insert, module 1
-insert, module 1: first parameters 0-3
+insert, module 1: first parameters 0-4
 insert, module 1, parameter 0 On: Track Choices
 insert, module 1, parameter 0 On: entry 0 On
 insert, module 1, parameter 0 On: entry 1 Off
@@ -129,6 +133,11 @@ insert, module 1, parameter 2 Cutoff: takes a connection
 insert, module 1, parameter 3 Resonance: Track Exponential { min: 0.5, octaves: 6.321928 }
 insert, module 1, parameter 3 Resonance: takes a lane
 insert, module 1, parameter 3 Resonance: takes a connection
+insert, module 1, parameter 4 Slope: Track Choices
+insert, module 1, parameter 4 Slope: entry 0 6 dB
+insert, module 1, parameter 4 Slope: entry 1 12 dB
+insert, module 1, parameter 4 Slope: entry 2 24 dB
+insert, module 1, parameter 4 Slope: takes a lane
 insert, module 2
 insert, module 2: first parameters 0-6
 insert, module 2, parameter 0 On: Track Choices

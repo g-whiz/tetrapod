@@ -122,7 +122,7 @@
 8vave_dsp5drums5metal*5Metal6render
 8vave_dsp5drums5snare*5Snare6render
 8vave_dsp5noise*5Noise6render
-8vave_dsp6filter*6Filter12process_mono
+8vave_dsp6filter*12SlopedFilter12process_mono
 8vave_dsp6filter5fixed*11FixedFilter*10for_groups*7process*
 8vave_dsp6reverb*4Line4pass*7Lattice*4Rest*
 8vave_dsp6reverb*4Line5write

@@ -1,15 +1,17 @@
 //! A state-variable filter, which computes a low-pass, a band-pass, and a
-//! high-pass output of the second order at once.
+//! high-pass output of the second order at once, and one with a choice of slopes.
 
 use core::{f32::consts::PI, mem};
 
 mod fixed;
+mod sloped;
 
 use crate::{
     SAMPLE_RATE, TICK_FRAMES, choice_fade::ChoiceFade, parameter::parameter, ramp::Ramps, tan,
 };
 
 pub use fixed::{BandPass, FixedFilter, HighPass};
+pub use sloped::{Response, SlopedFilter};
 
 parameter! {
     /// The frequency at which a filter starts to act, from 20 to 20,000 Hz.
