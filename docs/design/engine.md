@@ -1260,6 +1260,7 @@ The numbers from 24 to 127 are free. Section 4.4 proposes 24 for the key trackin
 | Filter | 2 | `Cutoff` | As in the synthesizer, once per track | 20,000 Hz |
 | Filter | 3 | `Resonance` | As in the synthesizer, once per track | 0.7 |
 | Filter | 4 | `Slope` | Choice of `6 dB`, `12 dB`, `24 dB` | `12 dB` |
+| Filter | 5 | `Mix` | `Linear`, 0 to 1 | 1 |
 | Distortion | 1 | `Type` | Choice of `Soft`, `Tube`, `Hard`, `Fold`, `Sine fold`, `Rectify`, `Bits`, `Rate` | `Soft` |
 | Distortion | 2 | `Drive` | `Linear`, 0 to 36 dB | 0 dB |
 | Distortion | 3 | `Bias` | `Linear`, -1 to 1 | 0 |
@@ -1269,19 +1270,22 @@ The numbers from 24 to 127 are free. Section 4.4 proposes 24 for the key trackin
 | EQ | 1, 3, 6, 9 | `Low freq`, `Mid 1 freq`, `Mid 2 freq`, `High freq` | `Exponential`, 40 to 16,000 Hz | 100, 500, 2,500, and 8,000 Hz |
 | EQ | 2, 4, 7, 10 | `Low gain`, `Mid 1 gain`, `Mid 2 gain`, `High gain` | `Linear`, -18 to 18 dB | 0 dB |
 | EQ | 5, 8 | `Mid 1 Q`, `Mid 2 Q` | `Exponential`, 0.25 to 4 | 1 |
+| EQ | 11 | `Mix` | `Linear`, 0 to 1 | 1 |
 | Compressor | 1 | `Threshold` | `Linear`, -60 to 0 dBFS | 0 dBFS |
 | Compressor | 2 | `Ratio` | `Exponential`, 1 to 20 | 4 |
 | Compressor | 3 | `Knee` | `Linear`, 0 to 24 dB | 6 dB |
 | Compressor | 4 | `Attack` | `Exponential`, 0.001 to 0.2 s | 0.01 s |
 | Compressor | 5 | `Release` | `Exponential`, 0.01 to 2 s | 0.1 s |
 | Compressor | 6 | `Makeup` | `Linear`, 0 to 24 dB | 0 dB |
-| Compressor | 7 | Kept for the source of a sidechain | | |
+| Compressor | 7 | `Mix` | `Linear`, 0 to 1 | 1 |
+| Compressor | 8 | Kept for the source of a sidechain | | |
 | Gate | 1 | `Threshold` | `Linear`, -80 to 0 dBFS | -80 dBFS |
 | Gate | 2 | `Floor` | `Decibels`, -60 to 0 dB | 0, which is silent |
 | Gate | 3 | `Attack` | `Exponential`, 0.001 to 0.2 s | 0.001 s |
 | Gate | 4 | `Hold` | `Square`, 0 to 0.5 s | 0.05 s |
 | Gate | 5 | `Release` | `Exponential`, 0.01 to 2 s | 0.1 s |
-| Gate | 6 | Kept for the source of a sidechain | | |
+| Gate | 6 | `Mix` | `Linear`, 0 to 1 | 1 |
+| Gate | 7 | Kept for the source of a sidechain | | |
 | Ring modulator | 1 | `Frequency` | `Exponential`, 4 to 8,192 Hz | 256 Hz |
 | Ring modulator | 2 | `Mix` | `Linear`, 0 to 1 | 0 |
 | Channel | 0 to 3 | The macros | `MACRO_PARAMETERS` | 0 |
@@ -1294,7 +1298,8 @@ The kinds are 1 for the filter, 2 for the distortion, 3 for the EQ, 4 for the co
 - A new insert leaves a sound almost as it is, so it changes the sound only when a knob turns. The compressor already turns peaks above -3 dBFS down a little, because of its knee, and the gate closes below -80 dBFS.
 - `Floor` is the gain of the closed gate. The gate opens at the threshold and closes 6 dB below it, once the hold time has passed. This distance is fixed. A hold of half a period keeps the gate open for a low tone, which is 13 ms for 40 Hz.
 - The time constants are those of the gain. After this time, 63% of the change has taken effect.
-- The EQ uses 11 of the 12 places that `INSERT_PARAMETERS` allows.
+- The EQ uses all 12 places that `INSERT_PARAMETERS` allows.
+- `Mix` is the share of the changed signal, and the rest is the input. The owner asked for it in every effect on 2026-12-29. Its default is 1, so a new effect sounds as it did without this value. That of the ring modulator is 0 (proposal), because it would otherwise bend every sound at once. A new ring modulator is therefore not heard until its `Mix` turns up.
 - Decibels that are no level have a `Linear` curve and no unit in their descriptor, as `Drive` does.
 
 The channel uses all 8 places that `CHANNEL_PARAMETERS` allows, so a further one needs a larger count.
@@ -1346,7 +1351,7 @@ When a module enters the patch, the engine takes the `ParameterIndex` of each of
 
 ### 8.1. Insert Slots
 
-`Insert` is an enum with the variants `Empty`, `Filter`, `Distortion`, `Eq`, `Compressor`, `Gate`, and `RingModulator`. Chorus and the other filters (OD-8) become further variants. `InsertSlot` holds the present insert and the one that leaves, and `Inserts` runs the three slots of a track in order. `Inserts::follow` finds the modules in the patch when one of them changes or a patch is loaded. `Inserts::read` takes the values from the modulation in each tick, and `Inserts::play` processes the block later, for one slot after another. The track and the kernels `insert-*` use the same three functions, so the estimates below hold for the track. `InsertSlot::process` does all of it for one slot and one tick, and only tests use it.
+`Insert` holds a `Kernel` and its mix. `Kernel` is an enum with the variants `Empty`, `Filter`, `Distortion`, `Eq`, `Compressor`, `Gate`, and `RingModulator`. Chorus and the other filters (OD-8) become further variants. `InsertSlot` holds the present insert and the one that leaves, and `Inserts` runs the three slots of a track in order. `Inserts::follow` finds the modules in the patch when one of them changes or a patch is loaded. `Inserts::read` takes the values from the modulation in each tick, and `Inserts::play` processes the block later, for one slot after another. The track and the kernels `insert-*` use the same three functions, so the estimates below hold for the track. `InsertSlot::process` does all of it for one slot and one tick, and only tests use it.
 
 Every insert is a type with the same three functions, and nothing outside the module `insert` tells one kind from another. `InsertValues` holds a copy of the values of one tick, because the next tick of the modulation overwrites them before the insert plays. It copies them in groups of 4, and only the groups that the insert has. `Insert` passes `new` on without the kind:
 
@@ -1362,7 +1367,27 @@ The compressor and the gate also have `start_from(left, right)`, which the slot 
 - The gate starts open if this peak reaches the threshold. Without it, a sound above the threshold would get a hole as long as the attack.
 - A tick lasts 0.7 ms, so a low tone can enter near its zero crossing. The compressor then starts with less reduction, and the gate starts closed.
 
-A new insert needs its table, its type, and a variant with its arms in `Insert`. Number 0 of each table is `On`, which only the slot reads. A slot that is off counts as one without an insert, so these rules cover both a switch and a change of the module:
+The kernels of the distortion and of the ring modulator apply their own `Mix`. For the other four, `Insert` does it after the kernel:
+
+- The share moves in a straight line over each tick, so neither a knob nor a modulator makes it click. The tests of Section 8.1.1 cover it as they do every other value.
+- While the share rests at 1, `Insert` calls the kernel alone and copies nothing. The only cost is one comparison in each tick.
+- At any other share, also at 0, the kernel runs too. Its filters and its levels therefore follow the signal, and a share that rises again brings back no old sound. An effect at 0 costs as much as one at 0.5. The switch `On` is there to save the time.
+
+The input and the changed signal have different phases behind a filter, so a mix of both can cancel a part of the sound. The table gives the deepest place of a mix against the quieter one of both signals there, for a low-pass at 1 kHz (measured in the host tests). The high-pass gives the same depths on the other side of the cutoff:
+
+| Slope | `Resonance` | `Mix` 0.25 | `Mix` 0.5 | `Mix` 0.75 |
+| --- | --- | --- | --- | --- |
+| 6 dB | Any | None | None | None |
+| 12 dB | 0.6 | None | -0.6 dB at 850 Hz | -2.8 dB at 1.6 kHz |
+| 12 dB | 2.5 | -5.2 dB at 1.3 kHz | -10.9 dB at 1.4 kHz | -13.7 dB at 1.9 kHz |
+| 24 dB | 0.6 | -3.2 dB at 760 Hz | -12.2 dB at 960 Hz | -10.0 dB at 1.1 kHz |
+| 24 dB | 2.5 | -15.7 dB at 1.0 kHz | -4.8 dB at 1.1 kHz | -2.6 dB at 1.3 kHz |
+
+- The dip moves with the cutoff, so a modulated cutoff sounds a little like a phaser with one notch. This is how a filter with a mix behaves in general, and nothing corrects it (proposal). A dry signal with the phase of the filter would need a second filter.
+- The band has no dip at any slope, and neither has a single band of the EQ beyond 0.3 dB. With all four bands at 18 dB in both directions, the EQ loses up to 1.8 dB.
+- The compressor and the gate only change the gain, so their mix has no dip. It gives parallel compression, and a gate that leaves a part of the sound.
+
+A new insert needs its table, its type, and a variant with its arms in `Kernel`. Number 0 of each table is `On`, which only the slot reads. A slot that is off counts as one without an insert, so these rules cover both a switch and a change of the module:
 
 - `On` set to `Off` crossfades to the unchanged signal. After the fade, the slot runs no kernel. Set to `On` again, the kernels start at rest.
 - A new slot takes the insert of the patch in its first tick without a crossfade, so the first note of a project already has its effect (proposal).
@@ -1484,7 +1509,7 @@ An effect with a delay line, such as a comb filter, gets a fixed buffer per slot
 
 A sidechain (OD-9, OD-44) reads the output of another track, so it breaks the independence of the tracks. It will read the previous block of that track, so it is one block (2.9 ms) late. It does not exist yet, and these places are ready for it:
 
-- Format: the parameter `Source` gets number 7 in the compressor and 6 in the gate, with the own track as its first choice. A project that was saved before has no value for it and takes the default, so the format keeps its version (Section 3.3 of `docs/design/project-format.md`).
+- Format: the parameter `Source` gets number 8 in the compressor and 7 in the gate, with the own track as its first choice. A project that was saved before has no value for it and takes the default, so the format keeps its version (Section 3.3 of `docs/design/project-format.md`).
 - Slot: `InsertSlot::play` runs after the ticks of the instrument, also while an insert leaves. It gets only the values of a tick and the two channels, so it needs a further parameter that lends the block of the other track. The `TickContext` that `read` gets does not reach the kernels.
 - Kernels: `Compressor` and `Gate` of `vave-dsp` share the type `Follower` there. It finds the peak of a frame in one function and applies the gain in another one. A variant of `process` with a second pair of slices for the peaks changes neither the state nor the parameters.
 

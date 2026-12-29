@@ -107,7 +107,7 @@ instrument, module 3 on 2 of 4 tracks
 instrument, module 3 on 3 of 4 tracks
 instrument, module 3 on 4 of 4 tracks
 insert, module 1
-insert, module 1: first parameters 0-4
+insert, module 1: first parameters 0-5
 insert, module 1, parameter 0 On: Track Choices
 insert, module 1, parameter 0 On: entry 0 On
 insert, module 1, parameter 0 On: entry 1 Off
@@ -128,6 +128,9 @@ insert, module 1, parameter 4 Slope: entry 0 6 dB
 insert, module 1, parameter 4 Slope: entry 1 12 dB
 insert, module 1, parameter 4 Slope: entry 2 24 dB
 insert, module 1, parameter 4 Slope: takes a lane
+insert, module 1, parameter 5 Mix: Track Linear { min: 0.0, max: 1.0 }
+insert, module 1, parameter 5 Mix: takes a lane
+insert, module 1, parameter 5 Mix: takes a connection
 insert, module 2
 insert, module 2: first parameters 0-6
 insert, module 2, parameter 0 On: Track Choices
@@ -160,7 +163,7 @@ insert, module 2, parameter 6 Level: Track Decibels { min: -60.0, max: 0.0 }
 insert, module 2, parameter 6 Level: takes a lane
 insert, module 2, parameter 6 Level: takes a connection
 insert, module 3
-insert, module 3: first parameters 0-10
+insert, module 3: first parameters 0-11
 insert, module 3, parameter 0 On: Track Choices
 insert, module 3, parameter 0 On: entry 0 On
 insert, module 3, parameter 0 On: entry 1 Off
@@ -195,8 +198,11 @@ insert, module 3, parameter 9 High freq: takes a connection
 insert, module 3, parameter 10 High gain: Track Linear { min: -18.0, max: 18.0 }
 insert, module 3, parameter 10 High gain: takes a lane
 insert, module 3, parameter 10 High gain: takes a connection
+insert, module 3, parameter 11 Mix: Track Linear { min: 0.0, max: 1.0 }
+insert, module 3, parameter 11 Mix: takes a lane
+insert, module 3, parameter 11 Mix: takes a connection
 insert, module 4
-insert, module 4: first parameters 0-6
+insert, module 4: first parameters 0-7
 insert, module 4, parameter 0 On: Track Choices
 insert, module 4, parameter 0 On: entry 0 On
 insert, module 4, parameter 0 On: entry 1 Off
@@ -219,8 +225,11 @@ insert, module 4, parameter 5 Release: takes a connection
 insert, module 4, parameter 6 Makeup: Track Linear { min: 0.0, max: 24.0 }
 insert, module 4, parameter 6 Makeup: takes a lane
 insert, module 4, parameter 6 Makeup: takes a connection
+insert, module 4, parameter 7 Mix: Track Linear { min: 0.0, max: 1.0 }
+insert, module 4, parameter 7 Mix: takes a lane
+insert, module 4, parameter 7 Mix: takes a connection
 insert, module 5
-insert, module 5: first parameters 0-5
+insert, module 5: first parameters 0-6
 insert, module 5, parameter 0 On: Track Choices
 insert, module 5, parameter 0 On: entry 0 On
 insert, module 5, parameter 0 On: entry 1 Off
@@ -240,6 +249,9 @@ insert, module 5, parameter 4 Hold: takes a connection
 insert, module 5, parameter 5 Release: Track Exponential { min: 0.01, octaves: 7.643856 }
 insert, module 5, parameter 5 Release: takes a lane
 insert, module 5, parameter 5 Release: takes a connection
+insert, module 5, parameter 6 Mix: Track Linear { min: 0.0, max: 1.0 }
+insert, module 5, parameter 6 Mix: takes a lane
+insert, module 5, parameter 6 Mix: takes a connection
 insert, module 6
 insert, module 6: first parameters 0-2
 insert, module 6, parameter 0 On: Track Choices

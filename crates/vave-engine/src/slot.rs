@@ -114,7 +114,7 @@ impl InsertSlot {
     pub const fn new(index: InsertIndex) -> Self {
         Self {
             index,
-            present: Insert::Empty,
+            present: Insert::EMPTY,
             leaving: None,
             unknown: None,
             module: Module::First,
