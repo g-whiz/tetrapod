@@ -467,6 +467,10 @@ impl App {
     }
 
     fn draw_step(&mut self, now: Time, show: impl FnMut(Region<'_>)) {
+        if self.schedule.is_late(now) {
+            self.interface
+                .move_water(self.session, self.schedule.round());
+        }
         let shown = self.interface.shown(self.session, now);
         let draw = |canvas: &mut Canvas<'_>| {
             self.interface.draw(canvas, self.session, now);

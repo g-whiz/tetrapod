@@ -1,8 +1,7 @@
 use vave_dsp::{
-    FadeOut, SAMPLE_RATE, StereoGain, TICK_FRAMES,
+    FadeOut, StereoGain, TICK_FRAMES,
     decoder::Speed,
     envelope::{Attack, Decay, Envelope, Release, Sustain},
-    exp2,
     three_bit::Decoder,
 };
 use vave_mod::{Amount, Norm, TrackModulation, VoiceIndex};
@@ -10,22 +9,13 @@ use vave_seq::NoteStart;
 
 use super::Table;
 use crate::{
-    Recording, TickBuffer,
-    chops::{Chop, ChopMode, ChopSettings, ChopSpeed},
+    Recording, SAMPLER_LEVEL, SAMPLER_PAN, SAMPLER_PITCH, TickBuffer,
+    chops::{Chop, ChopMode, ChopSettings},
     note::pan_gains,
     voices::{NoteFrames, Tail},
 };
 
 const TICK: usize = TICK_FRAMES as usize;
-
-const QUARTER_NOTES_PER_BAR: f32 = 4.0;
-
-/// The numbers of the parameters.
-mod number {
-    pub(super) const LEVEL: u8 = 0;
-    pub(super) const PITCH: u8 = 1;
-    pub(super) const PAN: u8 = 2;
-}
 
 /// The parameters that all chops share, in a tick.
 #[derive(Clone, Copy, Debug)]
@@ -40,9 +30,9 @@ impl Values {
     pub(super) fn read(table: Table, modulation: &TrackModulation, voice: VoiceIndex) -> Self {
         let of_voice = |number| table.voice_value(modulation, number, voice);
         Self {
-            pitch: of_voice(number::PITCH),
-            level: of_voice(number::LEVEL),
-            pan: of_voice(number::PAN),
+            pitch: of_voice(SAMPLER_PITCH),
+            level: of_voice(SAMPLER_LEVEL),
+            pan: of_voice(SAMPLER_PAN),
         }
     }
 }
@@ -156,15 +146,9 @@ impl Voice {
         recording: &Recording<'_>,
         quarter_notes_per_frame: f32,
     ) -> Speed {
-        let original = match self.chop.settings().speed() {
-            ChopSpeed::Fixed => recording.sample_rate() / SAMPLE_RATE,
-            ChopSpeed::Tempo => {
-                to_f32(recording.samples()) * quarter_notes_per_frame
-                    / (QUARTER_NOTES_PER_BAR * f32::from(recording.bars()))
-            }
-        };
-        let speed = original * exp2((self.sound.pitch + values.pitch) * (1.0 / 12.0));
-        Speed::new(speed.clamp(Speed::MIN.value(), Speed::MAX.value())).unwrap_or(Speed::MIN)
+        let speed = self.chop.settings().speed();
+        let pitch = self.sound.pitch + values.pitch;
+        speed.playback(recording, quarter_notes_per_frame, pitch)
     }
 
     /// Moves to the gains of a tick, after [`set_speed`](Self::set_speed). Those of a new chop

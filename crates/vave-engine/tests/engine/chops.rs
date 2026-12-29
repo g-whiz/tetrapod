@@ -128,7 +128,7 @@ fn a_recording_that_cannot_be_divided_changes_nothing() {
 #[test]
 fn a_new_chop_has_the_defaults_of_the_table() {
     let settings = Chop::new(0, 0, 256).unwrap().settings();
-    assert_eq!(settings, ChopSettings::default());
+    assert_eq!(settings, ChopSettings::DEFAULT);
     for (number, parameter) in (0..).zip(CHOP) {
         assert_eq!(parameter.number(), number);
         assert_eq!(

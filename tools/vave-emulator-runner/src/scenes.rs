@@ -398,9 +398,11 @@ impl ChipScript {
         let start = self.script.board.soc().periph.ms();
         self.tap(ENV)?;
         let now = self.script.board.soc().periph.ms();
-        let scene = result.scene;
         result.page = self.display.page_after(start, now).ok_or_else(|| {
-            format!("scene {scene} shows no complete page of the drum kit after ENV")
+            format!(
+                "scene {} shows no complete page of the drum kit after ENV",
+                result.scene
+            )
         })?;
         result.turning = [overview, self.turn_knobs(result.scene)?];
         if !setup.has_effects() {

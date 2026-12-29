@@ -1,6 +1,6 @@
 //! The view of the chop editor, how its controls move a chop, and the values of the chops.
 
-use vave_engine::chops::{CHOP, Chop, ChopSettings, ChopSpeed, Chops};
+use vave_engine::chops::{CHOP, Chop, ChopSpeed, Chops};
 use vave_mod::{Descriptor, Norm};
 use vave_seq::OTHER_BYTES;
 
@@ -197,40 +197,52 @@ pub(crate) fn from_bytes(bytes: [u8; OTHER_BYTES]) -> Option<Chop> {
     Chop::new(u8::try_from(recording).ok()?, start, end).ok()
 }
 
-/// The distance between the numbers of the values of two chops.
-const CHOP_NUMBERS: u8 = 16;
-
-/// Returns the number of a value of a chop among those of all chops.
-pub(crate) const fn place(chop: u8, number: u8) -> u8 {
-    chop * CHOP_NUMBERS + number
+/// A value of one of the chops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ChopValue {
+    pub(crate) chop: u8,
+    /// The number of the value in the settings of the chop.
+    pub(crate) setting: u8,
 }
 
-/// Returns the chop that a value belongs to, and the number of the value in it.
-pub(crate) const fn of_value(number: u8) -> (u8, u8) {
-    (number / CHOP_NUMBERS, number % CHOP_NUMBERS)
+impl ChopValue {
+    /// The distance between the numbers of the values of two chops.
+    const CHOP_NUMBERS: u8 = 16;
+
+    /// Returns the number of the value among those of all chops.
+    pub(crate) const fn number(self) -> u8 {
+        self.chop * Self::CHOP_NUMBERS + self.setting
+    }
+
+    /// Returns the value that has a number among those of all chops.
+    pub(crate) const fn from_number(number: u8) -> Self {
+        Self {
+            chop: number / Self::CHOP_NUMBERS,
+            setting: number % Self::CHOP_NUMBERS,
+        }
+    }
 }
 
 /// Returns a value of the chops, and what describes it.
-pub(crate) fn value(chops: &Chops, number: u8) -> Option<(Descriptor, Norm)> {
-    let (chop, number) = of_value(number);
+pub(crate) fn value(chops: &Chops, place: ChopValue) -> Option<(Descriptor, Norm)> {
+    let ChopValue { chop, setting } = place;
     let settings = chops.get(chop)?.settings();
-    Some((*CHOP.get(usize::from(number))?, settings.value(number)))
+    Some((*CHOP.get(usize::from(setting))?, settings.value(setting)))
 }
 
 /// Replaces a value of the chops and returns the old one.
-pub(crate) fn replace(chops: &mut Chops, number: u8, value: Norm) -> Option<Norm> {
-    let (number, of_chop) = of_value(number);
-    let chop = chops.get(number)?;
-    let settings = chop.settings();
-    let changed = chop.with_settings(settings.with(of_chop, value));
-    chops.set(number, Some(changed)).ok()?;
-    Some(settings.value(of_chop))
+pub(crate) fn replace(chops: &mut Chops, place: ChopValue, value: Norm) -> Option<Norm> {
+    let ChopValue { chop, setting } = place;
+    let old = chops.get(chop)?;
+    let settings = old.settings();
+    let changed = old.with_settings(settings.with(setting, value));
+    chops.set(chop, Some(changed)).ok()?;
+    Some(settings.value(setting))
 }
 
 /// Returns a chop whose bars last as long as those of the song.
 pub(crate) fn in_time(chop: Chop) -> Chop {
-    let speed = Norm::for_choice(ChopSpeed::Tempo as u8, 2);
-    chop.with_settings(chop.settings().with(ChopSettings::SPEED, speed))
+    chop.with_settings(chop.settings().with_speed(ChopSpeed::Tempo))
 }
 
 /// Returns the part of its recording that a chop plays.

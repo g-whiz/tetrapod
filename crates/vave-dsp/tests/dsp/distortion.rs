@@ -492,13 +492,11 @@ fn a_mix_is_the_sum_of_both_signals_by_their_shares() {
             let whole = shaped(20.0, options(kind, [bias, 0.0, 1.0]), &input);
             for mix in [0.0, 0.3, 0.7] {
                 let mixed = shaped(20.0, options(kind, [bias, 0.0, mix]), &input);
-                for frame in 1..input.len() {
-                    let dry = f32::midpoint(input[frame], input[frame - 1]);
-                    let expected = mix * whole[frame] + (1.0 - mix) * dry;
-                    assert!(
-                        (mixed[frame] - expected).abs() < 1e-5,
-                        "{kind:?} {bias} {mix}"
-                    );
+                let signals = mixed[1..].iter().zip(&whole[1..]).zip(input.windows(2));
+                for ((mixed, whole), pair) in signals {
+                    let dry = pair[0].midpoint(pair[1]);
+                    let expected = mix * whole + (1.0 - mix) * dry;
+                    assert!((mixed - expected).abs() < 1e-5, "{kind:?} {bias} {mix}");
                 }
             }
         }
