@@ -114,7 +114,6 @@
 8vave_dsp4gain*10StereoGain3set
 8vave_dsp4gain3run*3add*
 8vave_dsp4gate*4Gate10start_from
-8vave_dsp4log24log2
 8vave_dsp4ramp*5Ramps*10each_frame*4gain14multiply_frame*
 8vave_dsp5delay*5Delay3run
 8vave_dsp5drums4clap*4Clap6render
