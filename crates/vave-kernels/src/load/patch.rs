@@ -68,6 +68,9 @@ pub(super) enum Slots {
     Empty,
     /// This number of the same modulator in the same scope.
     Same(ModulatorKind, Scope, u8),
+    /// Random modulators per voice in every slot, whose values change at the highest rate, by
+    /// the smallest step, and all the time.
+    Wandering,
     /// One of each kind, all of them per voice. 4 oscillators per voice cost 2 to 3%
     /// more, but do not reach every kind.
     Full,
@@ -131,9 +134,23 @@ pub(super) fn set_up(track: &mut TrackModulation, filling: Filling) {
         let modulator = match filling.slots {
             Slots::Same(kind, scope, count) if number < count => Modulator::new(kind, scope),
             Slots::Empty | Slots::Same(..) => continue,
+            Slots::Wandering => Modulator::new(ModulatorKind::Random, Scope::Voice),
             Slots::Full => Modulator::new(KINDS[usize::from(number % 4)], Scope::Voice),
         };
         apply(track, PatchChange::Slot(slot, Some(modulator)));
+        if matches!(filling.slots, Slots::Wandering) {
+            for parameter in modulator.kind().descriptor().parameters() {
+                let value = match parameter.name() {
+                    "Rate" | "Smoothness" => Norm::ONE,
+                    "Step" => Norm::ZERO,
+                    _ => continue,
+                };
+                let place = Place::Slot(slot);
+                if let Some(parameter) = track.patch().parameter(place, parameter.number()) {
+                    apply(track, PatchChange::Base(parameter, value));
+                }
+            }
+        }
     }
     for place in ConnectionIndex::all() {
         let number = place.number();

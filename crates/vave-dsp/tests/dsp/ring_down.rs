@@ -2,7 +2,7 @@ use core::{f64::consts::TAU, ops::Range};
 
 use vave_dsp::{
     RingDown, StereoGain, TICK_FRAMES,
-    filter::{Cutoff, Filter, Output, Resonance},
+    filter::{Cutoff, Filter, Resonance, Response},
 };
 
 use crate::support::{
@@ -78,7 +78,7 @@ fn cymbal(seed: u32) -> Vec<f32> {
     let mut noise = vec![0.0; 2 * HALF];
     Random::new(seed).fill(&mut noise);
     let cutoff = Cutoff::new(7000.0).unwrap();
-    let mut filter = Filter::new(Output::High, cutoff, Resonance::new(0.8).unwrap());
+    let mut filter = Filter::new(Response::High12, cutoff, Resonance::new(0.8).unwrap());
     filter.process_mono(&mut noise);
     noise.split_off(HALF)
 }

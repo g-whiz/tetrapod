@@ -1,10 +1,11 @@
+use vave_mod::SLOTS;
 use vave_seq::{ClipId, ClipIndex, Launch, TRACKS, TrackIndex, TrackStatus};
 
 use crate::{
     Interface, Screen, Session, Time,
     breakwater::{self, Breakwater},
     canvas::{Canvas, ROWS, WIDTH},
-    draw,
+    draw::{self, MovingPoint},
     interface::is_wait_on,
     notes::PAGE_STEPS,
     session::NO_SOUND,
@@ -77,6 +78,8 @@ enum Moving {
     Meters([i16; TRACKS]),
     /// The step that plays in the clip of a step editor, and the page in view.
     Played(Option<u8>, u8),
+    /// The points on the curves of the modulators.
+    Modulators([Option<MovingPoint>; SLOTS]),
 }
 
 /// A screen, with the clip and the page that a step editor shows, or the page of a sound or a
@@ -125,6 +128,12 @@ impl Shown {
     ) -> Self {
         let moving = match interface.screen() {
             _ if interface.shows_battery() => Moving::Nothing,
+            Screen::Modulators | Screen::Modulator => {
+                Moving::Modulators(draw::moving_points(interface, session))
+            }
+            _ if interface.is_assigning() => {
+                Moving::Modulators(draw::moving_points(interface, session))
+            }
             Screen::Overview => {
                 let status = session.status(NO_SOUND);
                 Moving::Tracks(each_track(|track| shown_track(status.track(track), now)))
@@ -143,6 +152,9 @@ impl Shown {
             | Screen::Chop
             | Screen::Sound
             | Screen::Engines
+            | Screen::Inserts
+            | Screen::Insert
+            | Screen::Sends
             | Screen::Projects
             | Screen::SaveQuestion => Moving::Nothing,
         };
@@ -157,10 +169,16 @@ impl Shown {
                     | Screen::Note
                     | Screen::Chop
                     | Screen::Engines
+                    | Screen::Modulators
+                    | Screen::Modulator
+                    | Screen::Inserts
+                    | Screen::Insert
             )
             .then(|| interface.track()),
             page: match screen {
                 Screen::Sound => Some(interface.sound_page(session)),
+                Screen::Modulator => Some(interface.modulator_page(session)),
+                Screen::Insert | Screen::Sends => Some(interface.effect_pages(session).1),
                 Screen::Note => Some(interface.value_page() as u8),
                 Screen::Steps => Some(interface.page()),
                 Screen::Overview
@@ -172,6 +190,8 @@ impl Shown {
                 | Screen::Track
                 | Screen::Chop
                 | Screen::Engines
+                | Screen::Modulators
+                | Screen::Inserts
                 | Screen::Projects
                 | Screen::SaveQuestion => None,
             }
@@ -230,7 +250,25 @@ impl Shown {
                 }
                 strips.add(Strips::of_rows(0, draw::PAGES_END));
             }
-            (Moving::Nothing | Moving::Tracks(_) | Moving::Meters(_) | Moving::Played(..), _) => {
+            (Moving::Modulators(new), Moving::Modulators(old)) => {
+                for (new, old) in new.into_iter().zip(old).filter(|(new, old)| new != old) {
+                    if !MovingPoint::has_same_curve(new, old) {
+                        return Strips::ALL;
+                    }
+                    for point in [new, old].into_iter().flatten() {
+                        let (first, end) = point.rows();
+                        strips.add(Strips::of_rows(first, end));
+                    }
+                }
+            }
+            (
+                Moving::Nothing
+                | Moving::Tracks(_)
+                | Moving::Meters(_)
+                | Moving::Played(..)
+                | Moving::Modulators(_),
+                _,
+            ) => {
                 return Strips::ALL;
             }
         }

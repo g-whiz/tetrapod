@@ -34,7 +34,7 @@ use crate::{
 /// let index = InsertIndex::new(0)?;
 /// let mut modulation = TrackModulation::new();
 /// modulation.apply(&PatchChange::Module(Place::Insert(index), Some(&DISTORTION)))?;
-/// let drive = modulation.patch().parameter(Place::Insert(index), 1);
+/// let drive = modulation.patch().parameter(Place::Insert(index), 2);
 /// modulation.apply(&PatchChange::Base(drive.ok_or("no drive")?, Norm::ONE))?;
 /// modulation.tick(SongPosition::START);
 ///
@@ -144,7 +144,7 @@ impl InsertSlot {
     /// for (output, drive) in last.iter_mut().zip([Norm::ZERO, Norm::ONE]) {
     ///     modulation.apply(&PatchChange::Module(place, Some(&DISTORTION)))?;
     ///     slot.renew();
-    ///     let drive_place = modulation.patch().parameter(place, 1).ok_or("no drive")?;
+    ///     let drive_place = modulation.patch().parameter(place, 2).ok_or("no drive")?;
     ///     modulation.apply(&PatchChange::Base(drive_place, drive))?;
     ///     modulation.tick(SongPosition::START);
     ///
@@ -296,7 +296,7 @@ impl InsertSlot {
 /// let place = Place::Insert(InsertIndex::new(2)?);
 /// let mut modulation = TrackModulation::new();
 /// modulation.apply(&PatchChange::Module(place, Some(&DISTORTION)))?;
-/// let drive = modulation.patch().parameter(place, 1).ok_or("no drive")?;
+/// let drive = modulation.patch().parameter(place, 2).ok_or("no drive")?;
 /// modulation.apply(&PatchChange::Base(drive, Norm::ONE))?;
 ///
 /// let (mut inserts, mut report) = (Inserts::new(), TrackReport::new());

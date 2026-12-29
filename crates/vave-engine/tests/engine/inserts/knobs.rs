@@ -16,7 +16,7 @@ fn prepare(rack: &mut Rack, module: &ModuleDescriptor) {
     let settings: &[(u8, u16)] = if module.kind() == FILTER.kind() {
         &[(2, 24), (3, 32)]
     } else if module.kind() == DISTORTION.kind() {
-        &[(1, 40), (2, 110)]
+        &[(2, 40), (6, 110)]
     } else if module.kind() == EQ.kind() {
         &[
             (1, 10),

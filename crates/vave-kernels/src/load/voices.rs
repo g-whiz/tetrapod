@@ -3,7 +3,7 @@ use core::hint::black_box;
 use vave_dsp::{
     FadeOut, Frequency, StereoGain,
     decoder::{Decoder, Speed},
-    filter::{Cutoff, Filter, Output, Resonance},
+    filter::{Cutoff, Filter, Resonance, Response},
     fm::{Feedback, FmPair, Index, Ratio},
     oscillator::{Oscillator, Shape, Width},
 };
@@ -203,7 +203,7 @@ impl Synth {
         Self {
             oscillators: [Oscillator::new(Frequency::MIN); 2],
             width: Width::MIN,
-            filter: Filter::new(Output::Low, Cutoff::MIN, Resonance::MIN),
+            filter: Filter::new(Response::Low12, Cutoff::MIN, Resonance::MIN),
         }
     }
 }
@@ -220,7 +220,7 @@ impl Voice for Synth {
         }
         self.width = Width::new(0.5 + 0.4 * values.positions[0]).unwrap_or(Width::MIN);
         self.filter.set(
-            Output::Low,
+            Response::Low12,
             Cutoff::new(cutoff).unwrap_or(Cutoff::MIN),
             Resonance::new(5.0 + 4.0 * values.positions[1]).unwrap_or(Resonance::MIN),
         );

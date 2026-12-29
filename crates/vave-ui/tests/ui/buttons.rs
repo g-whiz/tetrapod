@@ -62,28 +62,30 @@ fn state(stage: &Stage) -> Vec<String> {
             .map(|(on, place)| stage.raw_notes(on, place))
             .collect();
         seen.push(format!(
-            "{:?} {:?} {:?} {:?} {:?} {:?} {notes:?}",
+            "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {notes:?}",
             stage.interface.screen(),
             session.status(&stage.patches),
             stage.interface.project_request(),
             session.mixer(),
             session.chops(),
             session.sounds(),
+            (session.modulation(), session.effects()),
         ));
     }
     seen
 }
 
-/// Checks for each button that its light is on exactly if a short press changes anything.
+/// Checks for each button that its light is on exactly if a short press changes anything, and
+/// for LFO, which works only while it is held, that it is on exactly if it can be held.
 ///
-/// Every press uses up a held HOME, so the comparison is with a press of FX in that case,
+/// Every press uses up a held HOME, so the comparison is with a press of ARP in that case,
 /// which has no function of its own.
 fn check_buttons(stage: &Stage, name: &str) {
     let [low, high] = lights_over_time(stage).map(u64::from);
     let lit = high << 32 | low;
     let mut untouched = stage.fork();
     if stage.held.contains(&button(Button::Home)) {
-        untouched.tap(button(Button::Fx));
+        untouched.tap(button(Button::Arp));
     } else {
         untouched.wait(50);
     }
@@ -99,8 +101,26 @@ fn check_buttons(stage: &Stage, name: &str) {
         pressed.tap(control);
         let is_same = (state(&pressed), lights(&pressed)) == before;
         let changes = !is_same || pressed.drawn_from(0) != picture;
-        assert_eq!(is_lit, changes, "{control:?} on {screen:?}, {name}");
+        if control == button(Button::Lfo) {
+            assert!(!changes, "LFO alone on {screen:?}, {name}");
+            check_lfo(stage, is_lit, name);
+        } else {
+            assert_eq!(is_lit, changes, "{control:?} on {screen:?}, {name}");
+        }
     }
+}
+
+/// Checks that LFO is lit exactly if it opens the modulators together with EDIT, because a press
+/// of it alone does nothing.
+fn check_lfo(stage: &Stage, is_lit: bool, name: &str) {
+    if stage.held.contains(&button(Button::Edit)) {
+        return;
+    }
+    let screen = stage.interface.screen();
+    let mut stage = stage.fork();
+    stage.chord(button(Button::Lfo), button(Button::Edit));
+    let opens = screen != Screen::Modulators && stage.interface.screen() == Screen::Modulators;
+    assert_eq!(is_lit, opens, "LFO with EDIT on {screen:?}, {name}");
 }
 
 /// Returns a device with four projects that asks before it opens another one.
@@ -160,11 +180,36 @@ fn screens() -> Vec<Stage> {
         stage.tap(button(Button::OctaveUp));
         stages.push(stage);
     }
+    for kind in 0..4 {
+        let mut stage = on_track(2);
+        stage.chord(button(Button::Lfo), button(Button::Edit));
+        stage.turn(Knob::Algorithm, kind);
+        stages.push(stage.fork());
+        stage.tap(button(Button::Edit));
+        stages.push(stage.fork());
+        stage.tap(button(Button::OctaveUp));
+        stages.push(stage);
+    }
     let mut engines = on_track(2);
     engines.turn(Knob::Algorithm, 1);
     stages.push(engines.fork());
     engines.turn(Knob::Algorithm, 1);
     stages.push(engines);
+    let mut slots = on_track(2);
+    slots.tap(button(Button::Fx));
+    stages.push(slots.fork());
+    slots.turn(Knob::Algorithm, 3);
+    stages.push(slots.fork());
+    slots.tap(button(Button::Edit));
+    stages.push(slots.fork());
+    slots.tap(button(Button::OctaveUp));
+    stages.push(slots);
+    let mut sends = device();
+    sends.tap(black(1));
+    sends.tap(button(Button::Fx));
+    stages.push(sends.fork());
+    sends.tap(button(Button::OctaveUp));
+    stages.push(sends);
     let mut list = device();
     list.tap(button(Button::Home));
     stages.push(list.fork());
@@ -201,7 +246,7 @@ fn a_button_is_lit_exactly_where_a_short_press_does_something() {
             seen.push(screen);
         }
     }
-    assert_eq!(seen.len(), 14, "{seen:?}");
+    assert_eq!(seen.len(), 19, "{seen:?}");
     for (name, way) in ways {
         for stage in &screens {
             let mut stage = stage.fork();

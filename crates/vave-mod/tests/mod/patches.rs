@@ -279,7 +279,7 @@ fn invalid_changes_are_refused() {
     let sound = track.instrument(0);
     let first_macro = track.parameter(Place::Channel, 0);
     let place = track.set_slot(0, ModulatorKind::Lfo, Scope::Track);
-    let restart = track.parameter(place, 6);
+    let restart = track.parameter(place, 5);
     track.apply(PatchChange::Module(Place::Instrument, None));
 
     let connect = |source, target| connecting(0, Connection::new(source, target, Amount::ONE));

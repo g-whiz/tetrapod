@@ -307,21 +307,22 @@ fn a_voice_that_a_plan_ends_is_free_for_its_modulators_too() {
 }
 
 /// The harmonics of the saw differ in each output of the filter, so the energy between
-/// 500 Hz and 2 kHz also changes without a click. The test compares samples instead.
+/// 500 Hz and 2 kHz also changes without a click. The test compares samples instead,
+/// for the three filters that share one state.
 #[test]
 fn a_change_of_the_filter_during_a_note_is_a_crossfade() {
     const START: usize = 8192;
     let play = |old: u8, new: u8| {
         let mut settings = settings();
-        settings.push((number::FILTER, Norm::for_choice(old, 3)));
+        settings.push((number::FILTER, Norm::for_choice(old, 7)));
         let mut stage = Stage::new(&settings);
         stage.press(&[down(0, 0, 33, 128)]);
         stage.run(8192);
-        stage.set(number::FILTER, Norm::for_choice(new, 3));
+        stage.set(number::FILTER, Norm::for_choice(new, 7));
         stage.run(8192 + 512);
         stage.audio[0].clone()
     };
-    for (old, new) in [(0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)] {
+    for (old, new) in [(1, 3), (1, 5), (3, 1), (3, 5), (5, 1), (5, 3)] {
         let (before, after, changed) = (play(old, old), play(new, new), play(old, new));
         let mut fade = Crossfade::new();
         for start in (START..START + 512).step_by(TICK) {

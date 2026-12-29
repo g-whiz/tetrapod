@@ -1,5 +1,8 @@
 //! The state of the screens, and what each control does on them.
 
+mod effects;
+mod modulation;
+
 use vave_engine::{Recording, chops::Chop};
 use vave_seq::{
     CLIP_STEPS, CLIPS, Changed, ClipId, ClipIndex, ClipStep, Command, Edit, HistoryError, Launch,
@@ -22,6 +25,8 @@ use crate::{
     sound::{HITS, HitIndex, KIT_PITCH, Sounds, place},
     waves::{Part, Progress, Waves},
 };
+
+use self::modulation::ModulationView;
 
 /// The number of engines that a synthesizer is to have, and the one that exists.
 pub(crate) const ENGINES: u8 = 4;
@@ -84,6 +89,16 @@ pub enum Screen {
     Sound,
     /// The choice of the engine of a synthesizer.
     Engines,
+    /// The four modulators of the selected track.
+    Modulators,
+    /// The pages with the values of a modulator.
+    Modulator,
+    /// The three slots of the selected track for insert effects.
+    Inserts,
+    /// The pages with the values of an insert effect.
+    Insert,
+    /// The pages with the values of the delay and the reverb.
+    Sends,
     /// The list of projects.
     Projects,
     /// The question whether to save before another project opens.
@@ -94,7 +109,12 @@ impl Screen {
     /// Returns the screen one level up. The list of projects is the highest one.
     const fn above(self) -> Self {
         match self {
-            Self::Chop | Self::Sound | Self::Engines => Self::Track,
+            Self::Chop | Self::Sound | Self::Engines | Self::Inserts | Self::Modulators => {
+                Self::Track
+            }
+            Self::Insert => Self::Inserts,
+            Self::Sends => Self::Mixer,
+            Self::Modulator => Self::Modulators,
             Self::Note => Self::Steps,
             Self::Overview | Self::Projects | Self::SaveQuestion => Self::Projects,
             Self::Mixer
@@ -262,6 +282,8 @@ pub struct Interface {
     sound_page: u8,
     /// The engine with the frame in the choice of an engine.
     engine: u8,
+    modulation: ModulationView,
+    effects: effects::View,
     /// The selected step of a melody.
     step: ClipStep,
     /// The number of the note in the top row of a melody.
@@ -358,8 +380,12 @@ enum OctaveMove {
     Chop(u8),
     /// Shows this page of a sound.
     SoundPage(u8),
+    /// Shows this page of an insert effect or of the sends.
+    EffectPage(u8),
     /// Shows this page of a note.
     NotePage(ValuePage),
+    /// Shows this page of a modulator.
+    ModulatorPage(u8),
 }
 
 impl Default for Interface {
@@ -390,6 +416,8 @@ impl Interface {
             page: 0,
             sound_page: 0,
             engine: ENGINE_IN_USE,
+            modulation: ModulationView::new(),
+            effects: effects::View::default(),
             step: notes::step(0),
             top: 72,
             value_page: ValuePage::Sound,
@@ -619,6 +647,9 @@ impl Interface {
         self.events = self.events.wrapping_add(1);
         let played = self.played_track();
         self.begin_gesture(event, session, now);
+        if !matches!(event, Event::Release(_)) {
+            self.modulation.forget_limit();
+        }
         if self.seq == Seq::Down && !matches!(event, Event::Release(_)) {
             self.seq = Seq::Used;
         }
@@ -647,6 +678,7 @@ impl Interface {
                 }
             }
             Event::Release(Control::Button(Button::Glo)) => self.glo = Glo::Up,
+            Event::Release(Control::Button(Button::Lfo)) => self.modulation.release_lfo(),
             Event::Release(Control::Button(_)) => {}
             Event::Turn(knob, detents) => self.turn(knob, detents, session, now),
         }
@@ -866,9 +898,13 @@ impl Interface {
     /// Returns the light of a button, and with it whether a short press does anything: a
     /// button whose light is [`Light::Off`] has no function on the present screen now.
     fn light(&self, button: Button, session: &Session) -> Light {
-        if self.project_request().is_some()
-            || self.glo != Glo::Up
-            || button == Button::Home && self.edit != EditButton::Up
+        if self.project_request().is_some() || self.glo != Glo::Up {
+            return Light::Off;
+        }
+        if self.modulation.is_lfo_held() {
+            return Self::light_with_lfo(button);
+        }
+        if button == Button::Home && self.edit != EditButton::Up
             || button == Button::Edit && self.home != Home::Up
         {
             return Light::Off;
@@ -890,6 +926,11 @@ impl Interface {
                 | Screen::Chop
                 | Screen::Sound
                 | Screen::Engines
+                | Screen::Modulators
+                | Screen::Modulator
+                | Screen::Inserts
+                | Screen::Insert
+                | Screen::Sends
                 | Screen::SaveQuestion => true,
             }),
             Button::Save => Light::solid_if(
@@ -897,7 +938,7 @@ impl Interface {
                     || self.projects.is_some() && session.is_unsaved() && !session.is_running(),
             ),
             Button::Sel => Light::solid_if(match self.screen {
-                Screen::Projects | Screen::SaveQuestion => true,
+                Screen::Projects | Screen::SaveQuestion | Screen::Modulators => true,
                 Screen::Engines => self.engine == ENGINE_IN_USE,
                 Screen::Overview
                 | Screen::Mixer
@@ -909,9 +950,13 @@ impl Interface {
                 | Screen::Steps
                 | Screen::Note
                 | Screen::Chop
-                | Screen::Sound => false,
+                | Screen::Modulator
+                | Screen::Sound
+                | Screen::Inserts
+                | Screen::Insert
+                | Screen::Sends => false,
             }),
-            Button::Edit => Light::solid_if(self.edit_target().is_some()),
+            Button::Edit => Light::solid_if(self.edit_target(session).is_some()),
             Button::Seq | Button::Env | Button::OctaveDown | Button::OctaveUp if is_question => {
                 Light::Off
             }
@@ -937,7 +982,16 @@ impl Interface {
                 None => Light::Solid,
                 Some(_) => Light::Pulse,
             },
-            Button::Fx | Button::Lfo | Button::Glo | Button::Arp | Button::Rec => Light::Off,
+            Button::Lfo
+                if matches!(
+                    self.screen,
+                    Screen::Overview | Screen::Track | Screen::Sound
+                ) =>
+            {
+                Light::Pulse
+            }
+            Button::Fx => Light::solid_if(self.effects_target().is_some()),
+            Button::Lfo | Button::Glo | Button::Arp | Button::Rec => Light::Off,
         }
     }
 
@@ -1026,7 +1080,19 @@ impl Interface {
             (Place::White(number), Screen::Projects) => {
                 self.light_of_project(number).is_on(session.beat(), now)
             }
-            (_, Screen::Track | Screen::Sound | Screen::Chop) => plays(),
+            (Place::White(number), Screen::Modulator) if self.selects_steps(session) => self
+                .light_of_step(number, session)
+                .is_on(session.beat(), now),
+            (
+                _,
+                Screen::Track
+                | Screen::Sound
+                | Screen::Chop
+                | Screen::Inserts
+                | Screen::Insert
+                | Screen::Modulators
+                | Screen::Modulator,
+            ) => plays(),
             (Place::Black(number), Screen::Steps)
                 if Session::kind(self.track) != TrackKind::Synthesizer =>
             {
@@ -1045,6 +1111,7 @@ impl Interface {
                 | Screen::FirstFree
                 | Screen::SecondFree
                 | Screen::Engines
+                | Screen::Sends
                 | Screen::Projects
                 | Screen::SaveQuestion,
             ) => is_down,
@@ -1133,9 +1200,19 @@ impl Interface {
                 self.press_project_key(number, session);
                 Action::Nothing
             }
-            (_, Screen::Track | Screen::Sound) => {
-                self.press_instrument_key(self.track, key, session)
+            (Place::White(number), Screen::Modulator) if self.selects_steps(session) => {
+                self.select_modulator_step(number);
+                Action::Nothing
             }
+            (
+                _,
+                Screen::Track
+                | Screen::Sound
+                | Screen::Inserts
+                | Screen::Insert
+                | Screen::Modulators
+                | Screen::Modulator,
+            ) => self.press_instrument_key(self.track, key, session),
             (_, Screen::Chop) => self.press_chop_key(key, session),
             (_, Screen::Steps) => match (Session::kind(self.track), place) {
                 (TrackKind::Synthesizer, _) => self.press_melody_key(key, session),
@@ -1155,6 +1232,7 @@ impl Interface {
                 | Screen::SecondFree
                 | Screen::Note
                 | Screen::Engines
+                | Screen::Sends
                 | Screen::Projects
                 | Screen::SaveQuestion,
             ) => Action::Nothing,
@@ -1184,6 +1262,7 @@ impl Interface {
             Control::Button(Button::Edit) => self.edit = EditButton::Up,
             Control::Button(Button::Seq) => self.seq = Seq::Up,
             Control::Button(Button::Glo) => self.glo = Glo::Up,
+            Control::Button(Button::Lfo) => self.modulation.release_lfo(),
             Control::Button(_) => {}
         }
     }
@@ -1248,6 +1327,12 @@ impl Interface {
     /// holding them has a function of its own.
     fn press_button(&mut self, button: Button, session: &mut Session, now: Time) {
         self.keep_held_notes();
+        if self.modulation.is_lfo_held() {
+            if self.light(button, session) != Light::Off {
+                self.press_with_lfo(button, session);
+            }
+            return;
+        }
         let is_with_edit = self.edit != EditButton::Up;
         if is_with_edit {
             self.edit = EditButton::Used;
@@ -1297,6 +1382,7 @@ impl Interface {
                 Screen::Projects => self.choose_project(session),
                 Screen::SaveQuestion => self.leave_project(!self.discards(), session),
                 Screen::Engines => self.show(Screen::Track, session),
+                Screen::Modulators => self.open_modulator(session),
                 Screen::Overview
                 | Screen::Mixer
                 | Screen::Effects
@@ -1307,14 +1393,24 @@ impl Interface {
                 | Screen::Steps
                 | Screen::Note
                 | Screen::Chop
-                | Screen::Sound => {}
+                | Screen::Modulator
+                | Screen::Sound
+                | Screen::Inserts
+                | Screen::Insert
+                | Screen::Sends => {}
             },
+            Button::Lfo => self.hold_lfo(),
             Button::Save if self.screen == Screen::SaveQuestion => {
                 self.leave_project(true, session);
             }
             Button::Save => self.save(session),
             Button::Rec => self.armed = (self.armed != Some(self.track)).then_some(self.track),
-            Button::Home | Button::Edit | Button::Fx | Button::Lfo | Button::Glo | Button::Arp => {}
+            Button::Fx => {
+                if let Some(screen) = self.effects_target() {
+                    self.show(screen, session);
+                }
+            }
+            Button::Home | Button::Edit | Button::Glo | Button::Arp => {}
         }
     }
 
@@ -1331,7 +1427,7 @@ impl Interface {
     }
 
     /// Returns what EDIT opens on the present screen, if anything.
-    fn edit_target(&self) -> Option<Target> {
+    fn edit_target(&self, session: &Session) -> Option<Target> {
         if let Some((clip, _)) = self.held_clip() {
             return Some(Target::Clip(clip));
         }
@@ -1351,15 +1447,16 @@ impl Interface {
             )
         });
         let is_overview = self.screen == Screen::Overview;
-        (self.shows_sound() || is_free && (is_overview || self.shows_chops()))
-            .then_some(Target::Selection)
+        let shows_effect = self.screen == Screen::Inserts && self.effect(session).kind().is_some();
+        let is_sound = self.shows_sound() || shows_effect || self.screen == Screen::Modulators;
+        (is_sound || is_free && (is_overview || self.shows_chops())).then_some(Target::Selection)
     }
 
     /// Remembers what the release of EDIT opens, and takes back what the key of a held
     /// clip did.
     fn press_edit(&mut self, session: &mut Session) {
         self.edit = self
-            .edit_target()
+            .edit_target(session)
             .map_or(EditButton::Used, EditButton::Down);
         if let Some((clip, undo)) = self.held_clip() {
             match undo {
@@ -1419,6 +1516,8 @@ impl Interface {
             Target::Selection if self.screen == Screen::Overview => {
                 self.show(Screen::Track, session);
             }
+            Target::Selection if self.screen == Screen::Modulators => self.open_modulator(session),
+            Target::Selection if self.screen == Screen::Inserts => self.open_effect(session),
             Target::Selection if self.shows_chops() => self.open_chop(session),
             Target::Selection if self.shows_sound() => {
                 self.sound_page = match Session::kind(self.track) {
@@ -1441,6 +1540,8 @@ impl Interface {
         self.mixer_row = MixerRow::Level;
         self.sounds = [0; TRACKS];
         self.octaves = OCTAVES;
+        self.effects = effects::View::default();
+        self.modulation.look_from_start();
         self.peek = None;
         self.replay = None;
         self.tapped = None;
@@ -1557,6 +1658,9 @@ impl Interface {
                 let page = self.sound_page(session).checked_add_signed(direction)?;
                 (usize::from(page) < count).then_some(OctaveMove::SoundPage(page))
             }
+            (Screen::Modulator, _) => self
+                .next_modulator_page(direction, session)
+                .map(OctaveMove::ModulatorPage),
             (Screen::Note, _) => {
                 let page = match self.value_page {
                     ValuePage::Sound if direction > 0 => ValuePage::Rhythm,
@@ -1565,10 +1669,13 @@ impl Interface {
                 };
                 Some(OctaveMove::NotePage(page))
             }
+            (Screen::Insert | Screen::Sends, _) => self.turn_effect_page(direction, session),
             (Screen::Track, TrackKind::Drums | TrackKind::Sampler)
             | (
                 Screen::Chop
                 | Screen::Engines
+                | Screen::Modulators
+                | Screen::Inserts
                 | Screen::Projects
                 | Screen::SaveQuestion
                 | Screen::Overview
@@ -1591,7 +1698,9 @@ impl Interface {
             }
             Some(OctaveMove::Chop(number)) => self.show_sound(number, session),
             Some(OctaveMove::SoundPage(page)) => self.show_page(page),
+            Some(OctaveMove::EffectPage(page)) => self.show_effect_page(page),
             Some(OctaveMove::NotePage(page)) => self.value_page = page,
+            Some(OctaveMove::ModulatorPage(page)) => self.show_modulator_page(page),
         }
     }
 
@@ -1629,6 +1738,9 @@ impl Interface {
 
     fn turn(&mut self, knob: Knob, detents: i8, session: &mut Session, now: Time) {
         self.keep_held_notes();
+        if self.modulation.is_lfo_held() {
+            return self.turn_with_lfo(knob, detents, session);
+        }
         let number = match knob {
             Knob::Select => return self.turn_select(detents, session),
             Knob::Presets => {
@@ -1651,6 +1763,10 @@ impl Interface {
                     self.scroll(detents);
                 } else if self.screen == Screen::Engines {
                     self.engine = moved(self.engine, detents, ENGINES.into());
+                } else if matches!(self.screen, Screen::Modulators | Screen::Modulator) {
+                    self.turn_modulator_kind(detents, session);
+                } else if matches!(self.screen, Screen::Inserts | Screen::Insert) {
+                    self.change_effect(detents, session);
                 } else if self.screen == Screen::Track
                     && Session::kind(self.track) == TrackKind::Synthesizer
                 {
@@ -1670,11 +1786,16 @@ impl Interface {
             Screen::Steps | Screen::Note => self.change_notes(number, detents, session),
             Screen::Chop => self.turn_chop(number, detents, session, now),
             Screen::Track | Screen::Sound => self.turn_sound(number.into(), detents, session),
+            Screen::Modulator => self.turn_field(number.into(), detents, session),
+            Screen::Inserts | Screen::Insert | Screen::Sends => {
+                self.turn_effect(number, detents, session);
+            }
             Screen::Effects
             | Screen::Macros
             | Screen::FirstFree
             | Screen::SecondFree
             | Screen::Engines
+            | Screen::Modulators
             | Screen::Projects
             | Screen::SaveQuestion => {}
         }
@@ -1776,12 +1897,15 @@ impl Interface {
                 self.edge = if detents < 0 { Edge::Start } else { Edge::End };
                 self.show_edge(session);
             }
+            (Screen::Modulators, _) => self.turn_modulator(detents),
             (Screen::Track, TrackKind::Synthesizer) => {
                 self.select_sound(moved(self.sound(), detents, CARDS.into()));
             }
             (Screen::Track, TrackKind::Drums) => {
                 self.select_sound(moved(self.sound(), detents, HITS.into()));
             }
+            (Screen::Inserts, _) => self.select_slot(detents),
+            (Screen::Insert, _) => self.turn_effect_type(detents, session),
             (Screen::Track, TrackKind::Sampler)
             | (
                 Screen::Effects
@@ -1790,7 +1914,9 @@ impl Interface {
                 | Screen::SecondFree
                 | Screen::Note
                 | Screen::Sound
-                | Screen::Engines,
+                | Screen::Modulator
+                | Screen::Engines
+                | Screen::Sends,
                 _,
             ) => {}
         }
@@ -2228,11 +2354,18 @@ impl Interface {
     fn go_back(&mut self, is_redo: bool, session: &mut Session) {
         self.finish_tap(session);
         self.let_go_of_notes(session);
+        let before = *session.effects();
         let changed = if is_redo {
             session.redo()
         } else {
             session.undo()
         };
+        if let Some(Changed::Other(key)) = changed
+            && let Some(UndoKey::Modulation(track, part)) = UndoKey::from_number(key)
+            && track == self.track
+        {
+            self.show_changed_modulator(part);
+        }
         match (changed, self.screen) {
             (Some(Changed::Clip(clip)), Screen::Steps | Screen::Note) if clip != self.clip() => {
                 self.open_steps(clip, session);
@@ -2264,10 +2397,16 @@ impl Interface {
                 | Screen::Chop
                 | Screen::Sound
                 | Screen::Engines
+                | Screen::Modulators
+                | Screen::Modulator
+                | Screen::Inserts
+                | Screen::Insert
+                | Screen::Sends
                 | Screen::Projects
                 | Screen::SaveQuestion,
             ) => {}
         }
+        self.show_changed_effects(&before, session);
         let opened = self.opened_note();
         if opened.is_some_and(|place| notes::get(session, place).is_none()) {
             self.show(Screen::Steps, session);

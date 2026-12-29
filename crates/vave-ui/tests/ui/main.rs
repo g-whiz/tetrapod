@@ -11,6 +11,8 @@ mod buttons;
 #[cfg(test)]
 mod controls;
 #[cfg(test)]
+mod effects;
+#[cfg(test)]
 mod hits;
 #[cfg(test)]
 mod holds;
@@ -22,6 +24,8 @@ mod lights;
 mod looks;
 #[cfg(test)]
 mod melodies;
+#[cfg(test)]
+mod modulators;
 #[cfg(test)]
 mod note_looks;
 #[cfg(test)]

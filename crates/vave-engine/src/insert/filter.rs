@@ -1,11 +1,19 @@
-use vave_dsp::filter::{Cutoff, Filter, Output, Resonance};
+use vave_dsp::filter::{Cutoff, Filter, Resonance, Response};
 
 use super::InsertValues;
-use crate::{TickBuffer, context::filter_output};
+use crate::{TickBuffer, context::chosen};
 
 const TYPE: u8 = 1;
 const CUTOFF: u8 = 2;
 const RESONANCE: u8 = 3;
+const SLOPE: u8 = 4;
+
+/// The responses of each type, in the order of the slopes. The band-pass has only one.
+const RESPONSES: [[Response; 3]; 3] = [
+    [Response::Low6, Response::Low12, Response::Low24],
+    [Response::Band; 3],
+    [Response::High6, Response::High12, Response::High24],
+];
 
 #[derive(Clone, Debug)]
 pub(crate) struct FilterInsert {
@@ -14,15 +22,15 @@ pub(crate) struct FilterInsert {
 
 impl FilterInsert {
     pub(super) fn new(values: &InsertValues) -> Self {
-        let (output, cutoff, resonance) = read(values);
+        let (response, cutoff, resonance) = read(values);
         Self {
-            filter: Filter::new(output, cutoff, resonance),
+            filter: Filter::new(response, cutoff, resonance),
         }
     }
 
     pub(super) fn set(&mut self, values: &InsertValues) {
-        let (output, cutoff, resonance) = read(values);
-        self.filter.set(output, cutoff, resonance);
+        let (response, cutoff, resonance) = read(values);
+        self.filter.set(response, cutoff, resonance);
     }
 
     pub(super) fn process(&mut self, left: &mut TickBuffer, right: &mut TickBuffer) {
@@ -30,10 +38,11 @@ impl FilterInsert {
     }
 }
 
-fn read(values: &InsertValues) -> (Output, Cutoff, Resonance) {
+fn read(values: &InsertValues) -> (Response, Cutoff, Resonance) {
     let value = |number| values.get(number);
+    let slopes = chosen(&RESPONSES, value(TYPE), [Response::Low12; 3]);
     (
-        filter_output(value(TYPE)),
+        chosen(&slopes, value(SLOPE), Response::Low12),
         Cutoff::limited(value(CUTOFF)),
         Resonance::limited(value(RESONANCE)),
     )

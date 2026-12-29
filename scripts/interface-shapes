@@ -590,6 +590,80 @@ def draw_drive(paper):
     paper.line(*wave(height, 89, 0.25))
 
 
+def draw_bias(paper):
+    paper.quiet_line((1, 19), (23, 19))
+    paper.line(*wave(lambda number: 9 - 5 * math.sin(number / 44 * 4 * math.pi)))
+
+
+def draw_slope(paper):
+    paper.quiet_line((9, 5), (22, 12))
+    paper.quiet_line((9, 5), (18, 20))
+    paper.line((1, 5), (9, 5), (11.5, 21))
+
+
+def draw_polarity(paper):
+    paper.line((12, 3), (12, 13))
+    paper.line((7, 8), (17, 8))
+    paper.line((7, 20), (17, 20))
+
+
+def draw_range(paper):
+    paper.line((3, 3), (21, 3))
+    paper.line((3, 21), (21, 21))
+    paper.line((12, 8), (12, 16))
+
+
+def draw_step(paper):
+    paper.line((1, 19), (8, 19), (8, 12), (15, 12), (15, 5), (23, 5))
+
+
+def draw_low_shelf(paper):
+    paper.line((1, 7), (7, 7), (13, 16), (23, 16))
+
+
+def draw_high_shelf(paper):
+    paper.line((1, 16), (11, 16), (17, 7), (23, 7))
+
+
+def draw_peak(paper):
+    paper.line((1, 18), (6, 17), (12, 4), (18, 17), (23, 18))
+
+
+def draw_frequency(paper):
+    paper.line((2, 12), (22, 12))
+    paper.line((6, 7.5), (2, 12), (6, 16.5))
+    paper.line((18, 7.5), (22, 12), (18, 16.5))
+
+
+def draw_threshold(paper):
+    paper.line((1, 10), (23, 10))
+    paper.quiet_line((3, 21), (12, 3), (21, 21))
+
+
+def draw_ratio(paper):
+    paper.quiet_line((12, 12), (21, 3))
+    paper.line((2, 22), (12, 12), (23, 8.5))
+
+
+def draw_knee(paper):
+    paper.line((2, 22), (8, 14), (12, 10.5), (16, 9), (23, 8))
+
+
+def draw_makeup(paper):
+    paper.line((12, 21), (12, 4))
+    paper.line((5.5, 10), (12, 3.5), (18.5, 10))
+
+
+def draw_floor(paper):
+    paper.quiet_line((2, 4), (9, 4), (9, 18))
+    paper.line((9, 19), (22, 19))
+
+
+def draw_note(paper):
+    paper.dot(8, 18.5, 4)
+    paper.line((12, 18.5), (12, 2.5), (18.5, 7))
+
+
 def draw_disk(paper):
     paper.fill([(2, 2), (18, 2), (22, 6), (22, 22), (2, 22)])
     paper.box(6.5, 2, 10, 6.8, 0, 0)
@@ -681,6 +755,22 @@ ICONS = [
             ("NOISE", draw_noise),
             ("FALL", draw_fall),
             ("DRIVE", draw_drive),
+            ("LOW_SHELF", draw_low_shelf),
+            ("HIGH_SHELF", draw_high_shelf),
+            ("PEAK", draw_peak),
+            ("FREQUENCY", draw_frequency),
+            ("THRESHOLD", draw_threshold),
+            ("RATIO", draw_ratio),
+            ("KNEE", draw_knee),
+            ("MAKEUP", draw_makeup),
+            ("FLOOR", draw_floor),
+            ("NOTE", draw_note),
+            ("FEEDBACK", draw_repeats),
+            ("BIAS", draw_bias),
+            ("SLOPE", draw_slope),
+            ("POLARITY", draw_polarity),
+            ("RANGE", draw_range),
+            ("STEP", draw_step),
         )
     ),
     ("LOUDNESS", draw_loudness, 27, 2.4),

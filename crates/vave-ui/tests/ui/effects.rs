@@ -1,0 +1,302 @@
+//! The screens of the insert effects, and those of the delay and the reverb.
+
+use vave_ui::{Button, EffectKind, Knob, Screen};
+
+use crate::stage::{Stage, button, track, white};
+
+const KNOBS: [Knob; 4] = [Knob::One, Knob::Two, Knob::Three, Knob::Four];
+const KINDS: [EffectKind; 6] = [
+    EffectKind::Filter,
+    EffectKind::Distortion,
+    EffectKind::Eq,
+    EffectKind::Compressor,
+    EffectKind::Gate,
+    EffectKind::RingModulator,
+];
+
+/// Returns a device with the chain of a track.
+fn chain(on: i8) -> Stage {
+    let mut stage = Stage::with_demo();
+    stage.turn(Knob::Select, on);
+    stage.tap(button(Button::Fx));
+    assert_eq!(stage.interface.screen(), Screen::Inserts);
+    stage
+}
+
+/// Returns the kind of each slot of a track, and whether its effect is on.
+fn slots(stage: &Stage, on: u8) -> Vec<(Option<EffectKind>, bool)> {
+    let slots = stage.session.effects().slots(track(on));
+    slots
+        .map(|(_, effect)| (effect.kind(), effect.is_on()))
+        .collect()
+}
+
+/// Returns the numbers and the values of a slot.
+fn values(stage: &Stage, on: u8, slot: usize) -> Vec<(u8, u16)> {
+    let mut slots = stage.session.effects().slots(track(on));
+    let (_, effect) = slots.nth(slot).unwrap();
+    let parameters = effect.parameters();
+    parameters
+        .map(|(number, value)| (number, value.steps()))
+        .collect()
+}
+
+fn undo(stage: &mut Stage) {
+    stage.chord(button(Button::Edit), button(Button::OctaveDown));
+}
+
+fn redo(stage: &mut Stage) {
+    stage.chord(button(Button::Edit), button(Button::OctaveUp));
+}
+
+#[test]
+fn the_chain_puts_a_kind_into_each_slot_and_switches_it() {
+    let mut stage = chain(2);
+    let empty = (None, false);
+    assert_eq!(slots(&stage, 2), [empty; 3]);
+    assert!(!stage.is_lit(button(Button::Edit)), "a slot is empty");
+    stage.turn(Knob::One, -1);
+    assert_eq!(slots(&stage, 2), [empty; 3], "it has no switch");
+
+    stage.turn(Knob::Algorithm, 2);
+    stage.turn(Knob::Select, 2);
+    stage.turn(Knob::Algorithm, 9);
+    let (drive, ring) = (EffectKind::Distortion, EffectKind::RingModulator);
+    let both = [(Some(drive), true), empty, (Some(ring), true)];
+    assert_eq!(slots(&stage, 2), both);
+    stage.turn(Knob::One, -1);
+    stage.turn(Knob::Three, -3);
+    let off = [(Some(drive), false), empty, (Some(ring), false)];
+    assert_eq!(slots(&stage, 2), off);
+    stage.turn(Knob::Three, 1);
+    stage.turn(Knob::Four, 1);
+    assert_eq!(slots(&stage, 2)[2], both[2]);
+    for on in [0, 1, 3] {
+        assert_eq!(slots(&stage, on), [empty; 3], "track {on}");
+    }
+    stage.turn(Knob::Algorithm, -6);
+    assert_eq!(slots(&stage, 2)[2], empty);
+}
+
+#[test]
+fn each_page_gives_each_knob_its_value() {
+    let pages: [&[[u8; 4]]; 6] = [
+        &[[1, 2, 3, 4]],
+        &[[2, 3, 4, 5], [6, 0, 0, 0]],
+        &[[2, 4, 7, 10], [1, 3, 6, 9], [0, 5, 8, 0]],
+        &[[1, 2, 3, 6], [4, 5, 0, 0]],
+        &[[1, 3, 4, 5], [2, 0, 0, 0]],
+        &[[1, 2, 0, 0]],
+    ];
+    for ((detents, kind), pages) in (1..).zip(KINDS).zip(pages) {
+        let mut stage = chain(1);
+        stage.turn(Knob::Algorithm, detents);
+        assert_eq!(slots(&stage, 1)[0], (Some(kind), true));
+        stage.tap(button(Button::Edit));
+        assert_eq!(stage.interface.screen(), Screen::Insert);
+        for (place, page) in pages.iter().enumerate() {
+            let lit = [Button::OctaveDown, Button::OctaveUp].map(|side| stage.is_lit(button(side)));
+            assert_eq!(lit, [place > 0, place + 1 < pages.len()], "{kind:?}");
+            for (knob, number) in KNOBS.into_iter().zip(page) {
+                let mut changed = Vec::new();
+                for detents in [1, -2, 1] {
+                    let before = values(&stage, 1, 0);
+                    stage.turn(knob, detents);
+                    let pairs = before.iter().zip(values(&stage, 1, 0));
+                    changed.extend(pairs.filter(|(old, new)| *old != new).map(|(old, _)| old.0));
+                }
+                changed.dedup();
+                let expected: Vec<u8> = Some(*number)
+                    .filter(|number| *number > 0)
+                    .into_iter()
+                    .collect();
+                assert_eq!(changed, expected, "{kind:?}, page {place}, {knob:?}");
+            }
+            stage.tap(button(Button::OctaveUp));
+        }
+    }
+}
+
+#[test]
+fn select_chooses_the_type_of_a_distortion_and_undo_brings_it_back() {
+    let mut stage = chain(1);
+    stage.turn(Knob::Algorithm, 2);
+    stage.tap(button(Button::Edit));
+    stage.tap(button(Button::OctaveUp));
+    let start = values(&stage, 1, 0);
+    let mut pictures = vec![stage.drawn_from(0)];
+    for _ in 0..7 {
+        stage.turn(Knob::Select, 1);
+        pictures.push(stage.drawn_from(0));
+        assert_eq!(values(&stage, 1, 0)[2..], start[2..]);
+    }
+    let last = values(&stage, 1, 0);
+    assert_eq!(last[1], (1, 30_720));
+    stage.turn(Knob::Select, 1);
+    assert_eq!(values(&stage, 1, 0), last);
+    pictures.sort_unstable();
+    pictures.dedup();
+    assert_eq!(pictures.len(), 8);
+    undo(&mut stage);
+    assert_ne!(values(&stage, 1, 0), last);
+
+    stage.turn(Knob::Algorithm, 1);
+    let eq = values(&stage, 1, 0);
+    stage.turn(Knob::Select, 3);
+    assert_eq!(values(&stage, 1, 0), eq, "only a distortion has a type");
+}
+
+#[test]
+fn a_detent_of_decibels_is_half_of_one() {
+    let mut stage = chain(1);
+    stage.turn(Knob::Algorithm, 4);
+    stage.tap(button(Button::Edit));
+    stage.turn(Knob::One, -24);
+    let threshold = 32_768.0 * (1.0 - 12.0 / 60.0);
+    let (number, steps) = values(&stage, 1, 0)[1];
+    assert_eq!(number, 1);
+    assert!((f32::from(steps) - threshold).abs() < 1.0, "{steps}");
+}
+
+#[test]
+fn the_undo_brings_an_effect_back_with_its_values() {
+    let mut stage = chain(2);
+    stage.turn(Knob::Algorithm, 3);
+    stage.tap(button(Button::Edit));
+    stage.tap(button(Button::OctaveUp));
+    stage.turn(Knob::Four, -12);
+    stage.tap(button(Button::OctaveUp));
+    stage.turn(Knob::Two, 5);
+    let eq = values(&stage, 2, 0);
+    stage.turn(Knob::Algorithm, 1);
+    assert_eq!(slots(&stage, 2)[0].0, Some(EffectKind::Compressor));
+    let compressor = values(&stage, 2, 0);
+
+    undo(&mut stage);
+    assert_eq!(values(&stage, 2, 0), eq);
+    redo(&mut stage);
+    assert_eq!(values(&stage, 2, 0), compressor);
+    undo(&mut stage);
+    undo(&mut stage);
+    undo(&mut stage);
+    let mut knob = values(&stage, 2, 0);
+    stage.turn(Knob::Four, 1);
+    knob[9].1 = values(&stage, 2, 0)[9].1;
+    assert_eq!(
+        values(&stage, 2, 0),
+        knob,
+        "the page with the frequencies shows"
+    );
+    undo(&mut stage);
+    undo(&mut stage);
+    assert_eq!(slots(&stage, 2)[0], (None, false));
+    assert_eq!(stage.interface.screen(), Screen::Inserts);
+}
+
+#[test]
+fn the_undo_of_the_switch_and_of_a_whole_step_with_a_held_key_works() {
+    let mut stage = chain(2);
+    stage.press(white(0));
+    stage.turn(Knob::Algorithm, 1);
+    stage.turn(Knob::One, -1);
+    stage.turn(Knob::Algorithm, 1);
+    stage.turn(Knob::One, -1);
+    stage.release(white(0));
+    let after = slots(&stage, 2);
+    assert_eq!(after[0], (Some(EffectKind::Distortion), false));
+    undo(&mut stage);
+    assert_eq!(slots(&stage, 2), [(None, false); 3]);
+    redo(&mut stage);
+    assert_eq!(slots(&stage, 2), after);
+}
+
+#[test]
+fn fx_and_home_lead_through_the_levels() {
+    let mut stage = chain(3);
+    let steps = [
+        (Button::Fx, Screen::Track),
+        (Button::Fx, Screen::Inserts),
+        (Button::Home, Screen::Track),
+        (Button::Seq, Screen::Steps),
+        (Button::Fx, Screen::Inserts),
+    ];
+    for (press, screen) in steps {
+        assert!(stage.is_lit(button(press)));
+        stage.tap(button(press));
+        assert_eq!(stage.interface.screen(), screen);
+    }
+    stage.turn(Knob::Algorithm, 1);
+    for way in [Button::Fx, Button::Home] {
+        stage.tap(button(Button::Edit));
+        assert_eq!(stage.interface.screen(), Screen::Insert);
+        stage.tap(button(way));
+        assert_eq!(stage.interface.screen(), Screen::Inserts);
+    }
+    stage.tap(button(Button::Edit));
+    stage.turn(Knob::Algorithm, -9);
+    let first = (Some(EffectKind::Filter), true);
+    assert_eq!(slots(&stage, 3)[0], first, "a page keeps an effect");
+}
+
+#[test]
+fn the_keys_play_the_track_on_the_screens_of_its_effects() {
+    let mut stage = chain(0);
+    stage.press(white(5));
+    assert_eq!(stage.starts_within(50), [(0, 5)]);
+    assert_eq!(stage.lit_keys(), (vec![5], vec![]));
+    stage.release(white(5));
+}
+
+#[test]
+fn the_sends_open_from_the_mixer_and_take_every_value() {
+    let mut stage = Stage::with_demo();
+    stage.tap(crate::stage::black(1));
+    assert_eq!(stage.interface.screen(), Screen::Mixer);
+    stage.tap(button(Button::Fx));
+    assert_eq!(stage.interface.screen(), Screen::Sends);
+    let sends = |stage: &Stage| {
+        let sends = stage.session.effects().sends();
+        sends.map(|(_, value)| value.steps()).collect::<Vec<_>>()
+    };
+    let start = sends(&stage);
+    for (page, knobs) in [(0, 4), (4, 2)] {
+        for (place, knob) in KNOBS.into_iter().take(knobs).enumerate() {
+            let before = sends(&stage);
+            stage.turn(knob, -3);
+            let mut expected = before.clone();
+            expected[page + place] = sends(&stage)[page + place];
+            assert_ne!(expected, before);
+            assert_eq!(sends(&stage), expected);
+        }
+        stage.tap(button(Button::OctaveUp));
+    }
+    for _ in 0..6 {
+        undo(&mut stage);
+    }
+    assert_eq!(sends(&stage), start);
+    stage.tap(button(Button::Home));
+    assert_eq!(stage.interface.screen(), Screen::Mixer);
+}
+
+#[test]
+fn every_kind_has_another_picture() {
+    let mut stage = chain(2);
+    let mut pictures = vec![stage.drawn_from(0)];
+    for _ in KINDS {
+        stage.turn(Knob::Algorithm, 1);
+        for _ in 0..2 {
+            pictures.push(stage.drawn_from(0));
+            stage.turn(Knob::One, -1);
+        }
+        stage.turn(Knob::One, 1);
+        stage.tap(button(Button::Edit));
+        pictures.push(stage.drawn_from(0));
+        let is_same = stage.drawn_from(-3) == *pictures.last().unwrap();
+        assert!(is_same, "the strips do not fit together");
+        stage.tap(button(Button::Home));
+    }
+    let count = pictures.len();
+    pictures.sort_unstable();
+    pictures.dedup();
+    assert_eq!(pictures.len(), count);
+}

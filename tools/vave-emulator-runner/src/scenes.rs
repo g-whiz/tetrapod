@@ -9,7 +9,9 @@ use crate::{
     chip_model::{ChipModel, ChipTime},
     display_watch::DisplayWatch,
     machine::power_on_firmware,
-    prototype::{ENV, FIRST_KEY, Heard, Script},
+    prototype::{
+        ALGORITHM, EDIT, ENV, FIRST_KEY, FX, HOME, Heard, LFO, PrototypeError, SELECT, Script,
+    },
     unit::Load,
 };
 
@@ -47,8 +49,92 @@ const LEAST_PICTURES: u8 = 15;
 /// The water moves every 40 ms. A move that is left out makes a gap of 80 ms, and one that waits
 /// for a block or for many clips stays below this.
 const LONGEST_GAP_MILLIS: u64 = 60;
+/// The same with three effects on each track, where a move waits longer but none is left out.
+const LONGEST_GAP_WITH_EFFECTS_MILLIS: u64 = 70;
 /// The loudest sample of a scene is at least this, of 32,768.
 const LEAST_LEVEL: u16 = 500;
+
+/// The turns of ALGORITHM from an empty slot that lead to a filter, a distortion, and an
+/// equalizer. These are the most expensive kinds, and each one goes into a slot of its own.
+const EFFECTS: [i32; 3] = [1, 2, 3];
+/// The turns of SELECT from the first slot to the last one. The screen opens with the slot that
+/// was selected last.
+const LAST_SLOT: i32 = 2;
+const TRACKS: i32 = 4;
+
+/// What the controls of the front panel do before a scene plays.
+#[expect(clippy::exhaustive_enums, reason = "a check measures only these cases")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SceneSetup {
+    /// Nothing, so the scene plays as it starts.
+    Plain,
+    /// They put three effects on each track.
+    Effects,
+    /// They assign one modulator of each kind on the drums and on both synthesizers. The sampler
+    /// has no value for them.
+    Modulators,
+    /// They do both.
+    Everything,
+}
+
+/// Puts three effects on each track, with the controls that a user has, and selects the first
+/// track again.
+fn add_effects(script: &mut Script) -> Result<(), PrototypeError> {
+    for track in 0..TRACKS {
+        if track > 0 {
+            script.turn(SELECT, 1)?;
+        }
+        script.tap(FX)?;
+        script.expect_new_screen("FX on a track")?;
+        script.turn(SELECT, -LAST_SLOT)?;
+        for (slot, kind) in EFFECTS.into_iter().enumerate() {
+            if slot > 0 {
+                script.turn(SELECT, 1)?;
+            }
+            script.turn(ALGORITHM, kind)?;
+        }
+        script.expect_new_screen("three effects")?;
+        script.tap(HOME)?;
+        script.tap(HOME)?;
+        script.expect_new_screen("HOME from the slots")?;
+    }
+    script.turn(SELECT, 1 - TRACKS)
+}
+
+/// Lets each modulator of three tracks move the value of another knob, chooses a kind for each,
+/// and selects the first track again.
+fn assign_modulators(script: &mut Script) -> Result<(), PrototypeError> {
+    const LAST_MODULATOR: i32 = 3;
+    for (distance, opens_page) in [(0, true), (2, false), (1, false)] {
+        script.turn(SELECT, distance)?;
+        script.tap(EDIT)?;
+        if opens_page {
+            script.tap(EDIT)?;
+        }
+        script.expect_new_screen("EDIT on a track")?;
+        script.key(LFO, true)?;
+        script.turn(ALGORITHM, -LAST_MODULATOR)?;
+        for (number, knob) in VALUE_KNOBS.into_iter().enumerate() {
+            if number > 0 {
+                script.turn(ALGORITHM, 1)?;
+            }
+            script.turn(knob, 25)?;
+        }
+        script.expect_new_screen("LFO and the knobs")?;
+        script.tap(EDIT)?;
+        script.key(LFO, false)?;
+        script.expect_new_screen("LFO and EDIT")?;
+        script.turn(SELECT, -LAST_MODULATOR)?;
+        for kind in 1..=LAST_MODULATOR {
+            script.turn(SELECT, 1)?;
+            script.turn(ALGORITHM, kind)?;
+        }
+        script.tap(HOME)?;
+        script.tap(HOME)?;
+        script.expect_new_screen("HOME from the modulators")?;
+    }
+    script.turn(SELECT, 1 - TRACKS)
+}
 
 /// What a scene needs while it plays on the overview.
 #[non_exhaustive]
@@ -114,13 +200,31 @@ struct ChipScript {
     display: DisplayWatch,
 }
 
+impl SceneSetup {
+    const fn longest_gap_millis(self) -> u64 {
+        match self {
+            Self::Plain | Self::Modulators => LONGEST_GAP_MILLIS,
+            Self::Effects | Self::Everything => LONGEST_GAP_WITH_EFFECTS_MILLIS,
+        }
+    }
+}
+
 impl ChipScript {
     /// Starts the image and one scene of its song, and waits until all of its sounds play.
-    fn playing(image: &[u8], model: ChipModel, key: u8) -> Result<Self, String> {
+    fn playing(image: &[u8], model: ChipModel, key: u8, setup: SceneSetup) -> Result<Self, String> {
         let mut script = Script::new(power_on_firmware(image), b"");
         script.board.bus().soc.usb_plug();
         let started = script.wait(START_MILLIS);
-        started.map_err(|error| error.to_string())?;
+        let prepared = started.and_then(|_| match setup {
+            SceneSetup::Plain => Ok(()),
+            SceneSetup::Effects => add_effects(&mut script),
+            SceneSetup::Modulators => assign_modulators(&mut script),
+            SceneSetup::Everything => {
+                add_effects(&mut script)?;
+                assign_modulators(&mut script)
+            }
+        });
+        prepared.map_err(|error| error.to_string())?;
         script.board.bus().soc.lcd_timed = true;
         let mut playing = Self {
             display: DisplayWatch::new(script.board.soc()),
@@ -193,7 +297,7 @@ impl ChipScript {
         Ok(())
     }
 
-    fn measure(&mut self, scene: usize) -> Result<SceneLoad, String> {
+    fn measure(&mut self, scene: usize, longest_gap: u64) -> Result<SceneLoad, String> {
         self.load()?;
         let first = self.script.board.soc().periph.audio.len();
         let mut result = SceneLoad {
@@ -244,9 +348,9 @@ impl ChipScript {
             Err(format!(
                 "expected at least {LEAST_PICTURES} pictures a second, {result}"
             ))
-        } else if gaps.is_empty() || result.gaps > 0 {
+        } else if gaps.is_empty() || result.gap > longest_gap {
             Err(format!(
-                "expected water that moves at least every {LONGEST_GAP_MILLIS} ms, {result}"
+                "expected water that moves at least every {longest_gap} ms, {result}"
             ))
         } else {
             Ok(result)
@@ -300,13 +404,21 @@ fn for_each_scene<T: Send>(
 }
 
 /// Plays each scene of the demo song in the time that the chip needs by a model, and checks that
-/// it sounds, that no block comes too late, and that the screen shows enough pictures.
+/// it sounds, that no block comes too late, and that the screen shows enough pictures. `setup`
+/// says what the controls do before.
 ///
 /// # Errors
 ///
 /// Returns a description of the first scene that fails.
-pub fn check_scenes(image: &[u8], model: ChipModel) -> Result<Vec<SceneLoad>, String> {
-    for_each_scene(|scene, key| ChipScript::playing(image, model, key)?.measure(scene))
+pub fn check_scenes(
+    image: &[u8],
+    model: ChipModel,
+    setup: SceneSetup,
+) -> Result<Vec<SceneLoad>, String> {
+    let longest_gap = setup.longest_gap_millis();
+    for_each_scene(|scene, key| {
+        ChipScript::playing(image, model, key, setup)?.measure(scene, longest_gap)
+    })
 }
 
 /// Returns the lines of code that an image runs while each scene of its song plays, in the time
@@ -320,7 +432,7 @@ pub fn check_scenes(image: &[u8], model: ChipModel) -> Result<Vec<SceneLoad>, St
 /// Returns a description of an instruction whose cost no source gives, or of a fault.
 pub fn record_scenes(image: &[u8], model: ChipModel) -> Result<Vec<u32>, String> {
     let scenes = for_each_scene(|_, key| {
-        let mut script = ChipScript::playing(image, model, key)?;
+        let mut script = ChipScript::playing(image, model, key, SceneSetup::Everything)?;
         let [first, second] = RECORDED_MILLIS;
         Ok([script.record(first)?, script.record(second)?])
     })?;

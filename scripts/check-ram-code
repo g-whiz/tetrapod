@@ -6,7 +6,8 @@ usage() {
 usage: check-ram-code NAMES FILE.elf ...
 
 Checks the functions that run from RAM. NAMES holds a pattern
-for each of them, in one line each. Prints how many functions and bytes are in RAM,
+for each of them, in one line each. A pattern can also name a table in a static, which
+counts as a function here. Prints how many functions and bytes are in RAM,
 and exits 1 in these cases:
 
   - NAMES is no regular file, or a line of it is no pattern for the crates of the

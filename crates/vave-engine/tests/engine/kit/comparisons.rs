@@ -59,9 +59,11 @@ impl<'a> Pair<'a> {
         }
     }
 
+    /// Both kits calculate the speed of a recording in their own way, so their places drift
+    /// apart a little, and the decoder can then choose the next one of its 64 filters.
     fn check(&self) {
         let largest = largest(&self.stage.audio[0]).max(largest(&self.stage.audio[1]));
-        assert!(largest > 0.0 && self.largest_error < 0.005 * largest);
+        assert!(largest > 0.0 && self.largest_error < 0.01 * largest);
     }
 }
 

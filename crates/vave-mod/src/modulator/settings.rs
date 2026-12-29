@@ -2,9 +2,9 @@ use crate::{
     ModulatorKind, TICK_SECONDS,
     cycles::Ratio,
     modulator::{
-        Restart, Shape, SlotValues,
+        Polarity, Restart, Shape, SlotValues,
         clock::turn,
-        tables::{DIVISIONS, RESTARTS, SHAPES, envelope, lfo, random, steps},
+        tables::{DIVISIONS, POLARITIES, RESTARTS, SHAPES, envelope, lfo, random, steps},
     },
 };
 
@@ -26,7 +26,14 @@ pub(crate) struct LfoSettings {
     /// The part of the cycle that the first half of the wave takes, which lies
     /// between 0 and 1.
     pub(crate) skew: f32,
-    pub(crate) fade_in: f32,
+    pub(crate) output: OutputRange,
+}
+
+/// The values that a wave from -1 to 1 turns into.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OutputRange {
+    centre: f32,
+    reach: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -42,9 +49,22 @@ pub(crate) struct EnvelopeSettings {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct StepSettings {
     pub(crate) clock: ClockSettings,
-    /// The number of steps, or 0 for an endless sequence.
     pub(crate) count: u32,
     pub(crate) slew: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RandomSettings {
+    pub(crate) clock: ClockSettings,
+    /// The number of steps after which the values repeat, or 0 for never.
+    pub(crate) count: u32,
+    /// The part of a step in which the value moves to the new one.
+    pub(crate) smoothness: f32,
+    /// The largest difference between two steps in a row, of values from -1 to 1.
+    pub(crate) reach: f32,
+    /// The number of steps, a power of two, in which a value can cross its whole range.
+    pub(crate) span: u32,
+    pub(crate) output: OutputRange,
 }
 
 /// The parameters of a modulator after their curves.
@@ -53,7 +73,7 @@ pub(crate) enum Settings {
     Lfo(LfoSettings),
     Envelope(EnvelopeSettings),
     Steps(StepSettings),
-    Random(StepSettings),
+    Random(RandomSettings),
 }
 
 impl Settings {
@@ -75,7 +95,7 @@ impl Settings {
                 shape: chosen(&SHAPES, value(lfo::SHAPE)).unwrap_or(Shape::Sine),
                 phase: turn(value(lfo::PHASE)),
                 skew: value(lfo::SKEW),
-                fade_in: value(lfo::FADE_IN),
+                output: OutputRange::new(value(lfo::POLARITY), 1.0),
             }),
             ModulatorKind::Envelope => Self::Envelope(EnvelopeSettings {
                 attack: value(envelope::ATTACK),
@@ -90,11 +110,17 @@ impl Settings {
                 count: u32::from(entry(value(steps::LENGTH))) + 1,
                 slew: value(steps::SLEW),
             }),
-            ModulatorKind::Random => Self::Random(StepSettings {
-                clock: ClockSettings::new(value(random::RATE), value(random::DIVISION)),
-                count: entry(value(random::REPEAT)).into(),
-                slew: value(random::SLEW),
-            }),
+            ModulatorKind::Random => {
+                let step = value(random::STEP);
+                Self::Random(RandomSettings {
+                    clock: ClockSettings::new(value(random::RATE), value(random::DIVISION)),
+                    count: entry(value(random::REPEAT)).into(),
+                    smoothness: value(random::SMOOTHNESS),
+                    reach: 2.0 * step,
+                    span: span(step),
+                    output: OutputRange::new(value(random::POLARITY), value(random::RANGE)),
+                })
+            }
         }
     }
 }
@@ -110,6 +136,44 @@ impl ClockSettings {
             step: (rate * (TICK_SECONDS * 4_294_967_296.0) + 0.5) as u32,
             ratio: chosen(&DIVISIONS, division).flatten(),
         }
+    }
+}
+
+/// Returns the smallest power of two that makes at least 1 with `step`, up to
+/// [`LONGEST_SPAN`].
+fn span(step: f32) -> u32 {
+    let (mut span, mut share) = (1, step);
+    while share < WHOLE && span < LONGEST_SPAN {
+        span *= 2;
+        share *= 2.0;
+    }
+    span
+}
+
+/// The part of the range that counts as all of it, because a curve rounds its end.
+const WHOLE: f32 = 0.999_999;
+
+/// The span of the smallest step, which is a hundredth of the range.
+const LONGEST_SPAN: u32 = 128;
+
+impl OutputRange {
+    /// Creates a range that goes from `-limit` or from 0 up to `limit`.
+    fn new(polarity: f32, limit: f32) -> Self {
+        match chosen(&POLARITIES, polarity).unwrap_or(Polarity::Bipolar) {
+            Polarity::Bipolar => Self {
+                centre: 0.0,
+                reach: limit,
+            },
+            Polarity::Unipolar => Self {
+                centre: 0.5 * limit,
+                reach: 0.5 * limit,
+            },
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn apply(self, wave: f32) -> f32 {
+        self.centre + self.reach * wave
     }
 }
 

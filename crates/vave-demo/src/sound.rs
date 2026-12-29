@@ -9,13 +9,13 @@ use vave_engine::{
     Cores, Fault, OneCore, Recording, StereoBlock, Track, TrackAudio,
     mixer::{DELAY_SAMPLES, Lines, MixerChange, Performance},
 };
-use vave_mod::Patch;
+use vave_mod::{Patch, SLOTS};
 use vave_seq::{BLOCK_FRAMES, BlockOutput, EditError, TRACKS, TrackIndex};
-use vave_ui::{Interface, Mixer, ProjectMemory, Session, Sounds};
+use vave_ui::{Effects, Interface, Mixer, Modulation, ProjectMemory, Session, Sounds};
 
 use crate::{
     breaks,
-    changes::{self, Changes, Progress},
+    changes::{self, Changes, Progress, Screens},
     cores::{FIRST_TRACKS, Job, Shared},
     recorded,
 };
@@ -41,6 +41,7 @@ pub struct Memory {
     changes: StaticCell<[Changes; TRACKS]>,
     tracks: [StaticCell<Track>; TRACKS],
     events: StaticCell<BlockOutput>,
+    effects: StaticCell<Effects>,
     mixed: ConstStaticCell<StereoBlock>,
     loops: ConstStaticCell<[i16; LOOP_SAMPLES]>,
     delay: ConstStaticCell<[i16; DELAY_SAMPLES]>,
@@ -75,6 +76,7 @@ impl Memory {
             tracks: [const { StaticCell::new() }; TRACKS],
             mixer: StaticCell::new(),
             events: StaticCell::new(),
+            effects: StaticCell::new(),
             mixed: ConstStaticCell::new(StereoBlock::SILENT),
             loops: ConstStaticCell::new([0; _]),
             delay: ConstStaticCell::new([0; _]),
@@ -226,7 +228,10 @@ pub struct Sound {
     /// The values of the screens that the patches follow.
     sounds: Sounds,
     mixer: Mixer,
+    effects: &'static mut Effects,
     performance: Performance,
+    /// The numbers of the last changes of the modulators that the patches follow.
+    modulation_changes: [u32; TRACKS],
     /// The tracks whose patches some values have not reached yet.
     behind: [bool; TRACKS],
     pad_voices: u8,
@@ -256,7 +261,8 @@ impl Sound {
             Breaks::Computed(computed) => computed.compute(),
             Breaks::Recorded(data) => read(memory, data),
         };
-        Self::with(memory, breaks.unwrap_or_default(), breaks.is_none())
+        let events = events(&memory.events);
+        Self::with(memory, events, breaks.unwrap_or_default(), breaks.is_none())
     }
 
     /// Creates the sounds of the demo project with the breaks of the firmware. `data` is the
@@ -267,26 +273,37 @@ impl Sound {
     /// Panics if another value has already used `memory`.
     #[must_use]
     pub fn with_breaks(memory: &'static Memory, data: &'static [u8]) -> Option<Self> {
-        Some(Self::with(memory, read(memory, data)?, false))
+        let breaks = read(memory, data)?;
+        Some(Self::with(memory, events(&memory.events), breaks, false))
     }
 
+    /// `events` comes from the caller, because filling it needs more stack than the frame of
+    /// this function leaves.
     #[inline(never)]
     fn with(
         memory: &'static Memory,
+        events: &'static mut BlockOutput,
         breaks: &'static [Recording<'static>],
         has_refused: bool,
     ) -> Self {
         let (sounds, mixer_of_session) = (Sounds::new(), Mixer::default());
+        let effects = memory.effects.init_with(Effects::default);
+        let screens = Screens {
+            sounds: &sounds,
+            mixer: &mixer_of_session,
+            effects,
+            modulation: const { &Modulation::new() },
+        };
         let patches = patches(&memory.patches);
         let mut is_set = true;
         for (index, patch) in TrackIndex::all().zip(&mut *patches) {
-            is_set &= changes::set_up(patch, index, &sounds, &mixer_of_session, PAD_VOICES);
+            is_set &= changes::set_up(patch, index, screens, PAD_VOICES);
         }
         let mut sound = Self {
             parts: Parts {
                 tracks: memory.tracks.each_ref().map(track),
                 mixer: mixer(&memory.mixer),
-                events: events(&memory.events),
+                events,
                 loops: Loops::new(memory.loops.take()),
                 delay: memory.delay.take(),
                 reverb: memory.reverb.take(),
@@ -297,7 +314,9 @@ impl Sound {
             breaks,
             sounds,
             mixer: mixer_of_session,
+            effects,
             performance: Performance::NONE,
+            modulation_changes: [0; TRACKS],
             behind: [false; TRACKS],
             pad_voices: PAD_VOICES,
             has_refused: has_refused || !is_set,
@@ -476,6 +495,21 @@ impl Sound {
             }
             self.sounds.clone_from(new);
         }
+        let changes = session.modulation_changes().iter();
+        let seen = changes.zip(&mut self.modulation_changes);
+        for ((new, seen), is_behind) in seen.zip(&mut self.behind) {
+            *is_behind |= new != seen;
+            *seen = *new;
+        }
+        if *self.effects != *session.effects() {
+            let old = mem::replace(self.effects, *session.effects());
+            for change in changes::sends(session.effects()) {
+                self.apply_to_mixer(change);
+            }
+            for (track, is_behind) in TrackIndex::all().zip(&mut self.behind) {
+                *is_behind |= !old.is_same_track(self.effects, track);
+            }
+        }
         let patches = self.patches.iter_mut().zip(&mut *self.changes);
         for ((track, is_behind), (patch, changes)) in
             TrackIndex::all().zip(&mut self.behind).zip(patches)
@@ -488,7 +522,12 @@ impl Sound {
             } else {
                 PAD_VOICES
             };
-            let wanted = (&self.sounds, &self.mixer);
+            let wanted = Screens {
+                sounds: &self.sounds,
+                mixer: &self.mixer,
+                effects: self.effects,
+                modulation: session.modulation(),
+            };
             match changes::follow(patch, changes, track, wanted, voices) {
                 Progress::Done => {}
                 Progress::Partial => *is_behind = true,
@@ -560,6 +599,13 @@ impl Sound {
 
     /// Does what a finished block leads to.
     fn finish(&mut self, session: &mut Session) {
+        let tracks = self.parts.tracks.iter().take(self.playing);
+        for (index, track) in TrackIndex::all().zip(tracks) {
+            session.set_modulator_positions(index, *track.report().modulators());
+        }
+        for lost in TrackIndex::all().skip(self.playing) {
+            session.set_modulator_positions(lost, [None; SLOTS]);
+        }
         for (index, patch) in TrackIndex::all().zip(&mut *self.patches) {
             for change in self.parts.events.patch_changes(index) {
                 self.has_refused |= patch.apply(&change).is_err();

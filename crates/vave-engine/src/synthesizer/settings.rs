@@ -1,13 +1,13 @@
 use vave_dsp::{
     SAMPLE_RATE,
     envelope::{Attack, Decay, Release, Sustain},
-    filter::{Cutoff, Output, Resonance},
+    filter::{Cutoff, Resonance, Response},
     oscillator::Width,
 };
 use vave_mod::{TrackModulation, VOICES, VoiceIndex};
 
 use super::Table;
-use crate::context::filter_output;
+use crate::context::chosen;
 
 /// The numbers of the parameters.
 pub(super) mod number {
@@ -46,7 +46,7 @@ pub(super) enum GlideCurve {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Settings {
     pub(super) has_pulse: [bool; 2],
-    pub(super) output: Output,
+    pub(super) response: Response,
     pub(super) attack: Attack,
     pub(super) decay: Decay,
     pub(super) sustain: Sustain,
@@ -68,7 +68,7 @@ impl Settings {
         let is_first = |number| value(number) < 0.5;
         Self {
             has_pulse: number::SHAPES.map(|number| !is_first(number)),
-            output: filter_output(value(number::FILTER)),
+            response: chosen(&Response::ALL, value(number::FILTER), Response::Low12),
             attack: Attack::limited(value(number::ATTACK)),
             decay: Decay::limited(value(number::DECAY)),
             sustain: Sustain::limited(value(number::SUSTAIN)),

@@ -306,9 +306,9 @@ device-build IMAGE:
 [group('device')]
 check-device: check-device-tests check-device-images
 
-# Run the part of check-device that tests the emulator runner and the checks themselves, which CI runs beside the other part
+# Run the part of check-device that tests the emulator runner and the checks themselves, and that plays the scenes with effects, which CI runs beside the other part
 [group('device')]
-check-device-tests: check-emulator-runner test-emulator-runner check-device-ram-reader-self-test check-device-ram-timing-self-test ram-code-propose-self-test check-device-self-test
+check-device-tests: check-emulator-runner test-emulator-runner check-device-ram-reader-self-test check-device-ram-timing-self-test ram-code-propose-self-test check-device-self-test check-device-effects
 
 # Run the part of check-device that checks the images, the RAM reader, and the timing program, and reports the image sizes
 [group('device')]
@@ -320,6 +320,13 @@ check-device-sound: (device-build "vave-firmware") (device-build "vave-firmware-
     @scripts/emulator-runner run -- sound target/device/vave-firmware.bin
     @scripts/emulator-runner run -- sound-with-log target/device/vave-firmware-emulator.bin
     @scripts/emulator-runner run -- sound-in-time target/device/vave-firmware.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
+
+# Check that each scene also plays without a late block, with enough pictures, and with moving water when the controls have put three insert effects on each track, and when they have assigned four modulators on the drums and on both synthesizers
+[group('device')]
+check-device-effects: (device-build "vave-firmware")
+    @scripts/emulator-runner run -- effects-in-time target/device/vave-firmware.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
+    @scripts/emulator-runner run -- modulation-in-time target/device/vave-firmware.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
+    @scripts/emulator-runner run -- everything-in-time target/device/vave-firmware.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
 
 # Check that the kernels give the same results in the emulator as on the host, bit for bit, and that no portable code in them multiplies or divides 64-bit numbers
 [group('device')]

@@ -1,3 +1,5 @@
+use vave_mod::{ModulatorPosition, SLOTS};
+
 use crate::SHOWN_PARAMETERS;
 
 /// Something that went wrong in the audio path, which goes on without it.
@@ -39,6 +41,7 @@ pub struct TrackReport {
     peaks: [f32; 2],
     shown: [f32; SHOWN_PARAMETERS],
     shown_count: usize,
+    modulators: [Option<ModulatorPosition>; SLOTS],
 }
 
 impl Default for TrackReport {
@@ -56,6 +59,7 @@ impl TrackReport {
             peaks: [0.0; 2],
             shown: [0.0; SHOWN_PARAMETERS],
             shown_count: 0,
+            modulators: [None; SLOTS],
         }
     }
 
@@ -97,6 +101,17 @@ impl TrackReport {
             *place = value;
             self.shown_count += 1;
         }
+    }
+
+    pub(crate) const fn set_modulators(&mut self, positions: [Option<ModulatorPosition>; SLOTS]) {
+        self.modulators = positions;
+    }
+
+    /// Returns where each modulator was at the end of the last block, or `None` for one that
+    /// does not run.
+    #[must_use]
+    pub const fn modulators(&self) -> &[Option<ModulatorPosition>; SLOTS] {
+        &self.modulators
     }
 
     /// Returns the values of the parameters on the screen, in the order in which they

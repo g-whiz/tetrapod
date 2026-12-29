@@ -53,9 +53,10 @@ fn play_with_changes(seed: u32, blocks: usize) {
             let insert = Place::Insert(InsertIndex::new(random.byte_below(3)).unwrap());
             let module = [None, Some(&FILTER), Some(&DISTORTION)][random.below(3) as usize];
             stage.change(number, PatchChange::Module(insert, module));
-            if module.is_some() {
-                stage.set(number, insert, 1, norm(&mut random));
-                stage.set(number, insert, 2, norm(&mut random));
+            if let Some(module) = module {
+                for parameter in &module.parameters()[1..] {
+                    stage.set(number, insert, parameter.number(), norm(&mut random));
+                }
             }
         }
         if block % 50 == 0 {

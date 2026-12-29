@@ -32,6 +32,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+mod choice_fade;
 pub mod compressor;
 pub mod dc_blocker;
 mod decibels;
@@ -51,8 +52,10 @@ mod half_rate;
 pub mod limiter;
 mod log2;
 pub mod noise;
+mod one_pole;
 pub mod oscillator;
 mod parameter;
+mod playback;
 mod ramp;
 pub mod reverb;
 mod ring_down;

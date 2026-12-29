@@ -87,6 +87,12 @@ impl InsertValues {
         self.third = (count > 2 * GROUP).then_some(*third);
     }
 
+    /// Returns the values of the first parameters, in the order of their numbers.
+    #[inline]
+    pub(crate) fn first_groups(&self) -> ([f32; GROUP], [f32; GROUP]) {
+        (self.first, self.second.unwrap_or_default())
+    }
+
     /// Returns the value of the parameter with a number, or 0 if there is none.
     #[inline]
     pub(crate) fn get(&self, number: u8) -> f32 {

@@ -92,6 +92,7 @@ fn record(name: &[u8], address: usize, length: usize, attribute: u8, data: &[u8]
     record
 }
 
+/// Scrambles an area. Bytes that are scrambled twice are as they were, so unused ones stay erased.
 fn scramble_area(area: &mut [u8]) {
     for (line, bytes) in area.chunks_mut(32).enumerate() {
         let address = u16::try_from((line * 8) & 0xffff).unwrap();

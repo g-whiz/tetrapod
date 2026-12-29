@@ -684,7 +684,8 @@ expect_package_failure() {
 package="${work}/vave-firmware.fwsc"
 head -c -4096 "${package}" >"${work}/short.fwsc"
 cp -- "${package}" "${work}/changed.fwsc"
-printf 'x' | dd of="${work}/changed.fwsc" bs=1 seek=30000 conv=notrunc status=none
+byte="$(od -An -tu1 -j 30000 -N 1 "${package}")"
+printf '%b' "\\x$(printf '%02x' "$((byte ^ 1))")" | dd of="${work}/changed.fwsc" bs=1 seek=30000 conv=notrunc status=none
 replace usb_update_mode usb_update_modf "${images}/vave-firmware.elf" "${work}/changed.elf"
 expect_package_failure "gives another size" short.fwsc "${images}/vave-firmware.elf"
 expect_package_failure "flash.bin has a wrong CRC" changed.fwsc "${images}/vave-firmware.elf"

@@ -22,6 +22,7 @@ mod breaks;
 mod changes;
 mod cores;
 mod drums;
+mod modulators;
 mod recorded;
 mod sound;
 

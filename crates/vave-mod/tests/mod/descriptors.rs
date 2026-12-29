@@ -124,8 +124,8 @@ fn projects_can_rely_on_the_numbers_of_the_modulators() {
                     (2, "Division"),
                     (3, "Phase"),
                     (4, "Skew"),
-                    (5, "Fade-in"),
-                    (6, "Restart"),
+                    (5, "Restart"),
+                    (6, "Polarity"),
                 ]
             ),
             (
@@ -154,9 +154,12 @@ fn projects_can_rely_on_the_numbers_of_the_modulators() {
                 vec![
                     (0, "Rate"),
                     (1, "Division"),
-                    (2, "Slew"),
-                    (3, "Repeat"),
-                    (4, "Restart"),
+                    (2, "Smoothness"),
+                    (3, "Range"),
+                    (4, "Step"),
+                    (5, "Restart"),
+                    (6, "Polarity"),
+                    (7, "Repeat"),
                 ]
             ),
         ]
@@ -171,6 +174,7 @@ fn the_choices_of_the_modulators_keep_their_order() {
         "Free", "1/32", "1/16T", "1/16", "1/8T", "1/8", "1/4T", "1/4", "1/2T", "1/2", "1/1", "2/1",
         "4/1",
     ];
+    let polarities: &[&str] = &["Bipolar", "Unipolar"];
     let restarts: &[&str] = &["Note", "Clip", "Never"];
     let repeats: &[&str] = &[
         "Off", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15",
@@ -180,7 +184,8 @@ fn the_choices_of_the_modulators_keep_their_order() {
         &[
             (0, "Shape", shapes),
             (2, "Division", divisions),
-            (6, "Restart", restarts),
+            (5, "Restart", restarts),
+            (6, "Polarity", polarities),
         ],
         &[],
         &[
@@ -190,8 +195,9 @@ fn the_choices_of_the_modulators_keep_their_order() {
         ],
         &[
             (1, "Division", divisions),
-            (3, "Repeat", repeats),
-            (4, "Restart", restarts),
+            (5, "Restart", restarts),
+            (6, "Polarity", polarities),
+            (7, "Repeat", repeats),
         ],
     ];
     for (kind, expected) in ModulatorKind::ALL.into_iter().zip(lists) {

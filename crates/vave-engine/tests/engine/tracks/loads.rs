@@ -757,7 +757,7 @@ fn a_broken_block_ends_the_fade_and_the_waiting_note_starts() {
     let working = player.stage.patches[0].clone();
     player.change(module(Place::Channel, &BROKEN));
     player.change(module(insert(0), &DISTORTION));
-    player.set(insert(0), 1, Norm::ONE);
+    player.set(insert(0), 2, Norm::ONE);
     player.change(module(insert(1), &FILTER));
     player.set(insert(1), 2, Norm::saturating(20_000));
     player.set(insert(1), 3, Norm::ONE);

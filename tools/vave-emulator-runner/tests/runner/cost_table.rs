@@ -83,13 +83,18 @@ fn endings(name: &'static str, stage: Stage, blocks: &[u64]) -> KernelCycles {
 }
 
 /// Returns the kernels that run one insert, and the one without an insert.
-fn inserts() -> [KernelCycles; 8] {
+fn inserts() -> [KernelCycles; 10] {
     let slots = |name, cycles| one_block(name, &[(Stage::Distortion, EMPTY_SLOTS + cycles)]);
     let insert = |name, kind: InsertKind| slots(name, number(kind.cost()));
     [
         slots("insert-none", 0),
         insert("insert-filter", InsertKind::Filter),
+        insert("insert-filter-high-24", InsertKind::SteepFilter),
         insert("insert-distortion", InsertKind::Distortion),
+        insert(
+            "insert-distortion-moving",
+            InsertKind::DistortionWithOptions,
+        ),
         insert("insert-eq-at-rest", InsertKind::EqAtRest),
         insert("insert-eq", InsertKind::Eq),
         insert("insert-compressor", InsertKind::Compressor),
@@ -220,7 +225,7 @@ fn wrong(kernels: &[KernelCycles]) -> Vec<String> {
 fn a_table_that_equals_the_estimates_is_right() {
     let kernels = exact();
     assert_eq!(wrong(&kernels), <[String; 0]>::default());
-    assert_eq!(compare_cost_table(&kernels).unwrap().len(), 65);
+    assert_eq!(compare_cost_table(&kernels).unwrap().len(), 67);
 }
 
 #[test]

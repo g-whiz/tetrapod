@@ -4,7 +4,7 @@ use core::f32::consts::PI;
 
 use crate::{
     SAMPLE_RATE, TICK_FRAMES, exp2,
-    filter::{Cutoff, Filter, Output, Resonance},
+    filter::{BandPass, Cutoff, Resonance},
     parameter::parameter,
     ramp::Ramps,
     square_root, tan,
@@ -60,7 +60,7 @@ pub struct Noise {
     angle: Ramps<1, TICK_FRAMES>,
     /// The factor from a random word to a sample ahead of the filter, for `angle`.
     gain: f32,
-    filter: Filter,
+    filter: BandPass,
 }
 
 impl Noise {
@@ -76,7 +76,7 @@ impl Noise {
             brightness,
             angle: Ramps::new([angle]),
             gain: gain(angle),
-            filter: Filter::new(Output::Band, centre, resonance()),
+            filter: BandPass::new(centre, resonance()),
         }
     }
 
@@ -92,7 +92,7 @@ impl Noise {
         self.brightness = brightness;
         let centre = centre(brightness);
         self.angle.set_target([angle(centre)]);
-        self.filter.set(Output::Band, centre, resonance());
+        self.filter.set(centre, resonance());
     }
 
     /// Writes the next samples over `output`.
@@ -109,7 +109,7 @@ impl Noise {
             rest = others;
         }
         self.random.fill(resting, self.gain);
-        self.filter.process_mono(output);
+        self.filter.process(output);
     }
 }
 
