@@ -70,7 +70,7 @@ A version of the crate can measure instead of running the interface, without a n
 
 The second test command `17` since the start replaces the instrument with a measurement, until the next reset. `vave-app` then plays silence, takes no input, and leaves the whole panel dark, also PLAY and the test lights of Section 5.1. It draws only for the cases beside a transfer in step 6. The recovery core, USB, and the status message go on as before. Nothing writes to the flash.
 
-Only the test build holds the measurement. The feature `recovery-test` of `vave-firmware` turns on the feature `measurement` of `vave-app`, without which the crate has no dependency on `vave-kernels`. The image names only the features of `vave-firmware`, so `check-build-record` refuses a build in which another crate of the workspace has a feature, with this one exception (Section 5.1 of `docs/design/flash-gate.md`). The release build has 550,460 bytes with the breaks and the test build 575,396 without them, which leaves 34,980 and 10,044 of the 585,440 bytes that the linker script allows. Their static RAM without the code in RAM is 144,160 and 375,716 bytes (measured with `just device-size`). The memory is lent once, so only one `App` of a program can measure.
+Only the test build holds the measurement. The feature `recovery-test` of `vave-firmware` turns on the feature `measurement` of `vave-app`, without which the crate has no dependency on `vave-kernels`. The image names only the features of `vave-firmware`, so `check-build-record` refuses a build in which another crate of the workspace has a feature, with this one exception (Section 5.1 of `docs/design/flash-gate.md`). The release build has 534,460 bytes with the breaks and the test build 575,396 without them, which leaves 50,980 and 10,044 of the 585,440 bytes that the linker script allows. Their static RAM without the code in RAM is 144,160 and 375,716 bytes (measured with `just device-size`). The memory is lent once, so only one `App` of a program can measure.
 
 `SongPlayer` of `vave-kernels` plays the songs `song-busy`, `song-load`, `song-drums`, and `song-slowest` (Section 5.6 of `docs/design/benchmark.md`), one block of 128 frames in each call of `advance`. `Probes` of the same crate runs small cases, of which none uses the engine, so their times stay comparable when the engine changes. The audio output and the messages get their turn between two steps. A round consists of these steps:
 
@@ -412,12 +412,12 @@ These are the figures of the model for the present release build on the overview
 
 | Scene | Mean block | Slowest block | Fewest pictures in a second |
 | --- | --- | --- | --- |
-| 1 | 73% | 84% | 21 |
-| 2 | 81% | 89% | 17 |
-| 3 | 74% | 85% | 22 |
-| 4 | 78% | 87% | 20 |
+| 1 | 73% | 81% | 21 |
+| 2 | 81% | 88% | 18 |
+| 3 | 73% | 81% | 22 |
+| 4 | 77% | 84% | 20 |
 
-The sampler plays the recorded breaks here. They run at 0.59 to 0.81 samples for each frame, and the computed ones ran at 0.50. With them and without the new list of functions for RAM, scene 2 took 83%, its slowest block 90%, and it had 16 pictures.
+The sampler plays the recorded breaks here. They run at 0.59 to 0.81 samples for each frame, and the computed ones ran at 0.50.
 
 The model was compared with the only measurement of this kind, the silent test build of commit `520f8086`, which had all of its code in the flash (Section 2.4 of `docs/research/hardware.md`):
 
