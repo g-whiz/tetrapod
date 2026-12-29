@@ -533,11 +533,11 @@ fn brightness_of_bass(detents: &[i8]) -> (Vec<f32>, Vec<Frame>) {
     (brightness.collect(), frames)
 }
 
+/// The LFO starts with the note, so it is highest after a quarter of each second.
 #[test]
 fn an_lfo_on_the_cutoff_makes_the_bass_brighter_and_darker_once_a_second() {
     let (still, unmoved) = brightness_of_bass(&[]);
     let (moved, _) = brightness_of_bass(&[25]);
-    // The LFO starts with the note, so it is highest after a quarter of each second.
     let [bright, dark, bright_again, dark_again] = [4, 12, 20, 28].map(|part| moved[part]);
     assert!(bright > 3.0 * dark, "{bright} is not far above {dark}");
     assert!(bright_again > 3.0 * dark_again);
