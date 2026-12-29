@@ -3,12 +3,12 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-28 |
+| Date | 2026-12-29 |
 | Applies to | The crates `vave-canvas`, `vave-ui`, `vave-demo`, and `vave-web`, the image `vave-prototype`, and the two pages |
 
 ## Abstract
 
-The crate `vave-ui` turns presses and turns of the controls into changes of a song, and the song into pictures and lights. The image `vave-prototype` runs this crate with simple sounds, so that the owner can try the interface in the web version of the emulator. The firmware runs the same crate on the unit (`docs/design/instrument.md`). A page of this project runs the same source without the emulator, also on a phone. This document specifies the parts of the crate, how it draws, what keeps the image away from the unit, and the two pages.
+The crate `vave-ui` turns presses and turns of the controls into changes of a song, and the song into pictures and lights. The image `vave-prototype` runs this crate with the sounds of `vave-demo`, so that the owner can try the interface in the web version of the emulator. The firmware runs the same crate on the unit (`docs/design/instrument.md`). A page of this project runs the same source without the emulator, also on a phone. This document specifies the parts of the crate, how it draws, what keeps the image away from the unit, and the two pages.
 
 ## 1. Introduction
 
@@ -301,21 +301,6 @@ These are the sources of the count:
 
 The image runs the `App` of `vave-app`, as the firmware does (Section 3 of `docs/design/instrument.md`), and adds the notice on its first screen and lines in the log. One core renders the sound and draws. The main loop hands over a finished block of 256 frames, renders the next one, and uses the time that is left to draw one step of a picture after another. An interrupt scans the panel every 200 us with the same source file as the firmware (Section 5 of `docs/design/instrument.md`). The lights and the handling of a full queue are therefore the same too. When a block comes late, the image writes a line to the log and takes one voice from the pads.
 
-The crate `vave-demo` makes the sounds. The bass and the pads use the synthesizer of `vave-engine`. The drums are placeholders of a sine and noise. They follow the pages of the drum kit, except for these values, which change only the picture on the page:
-
-| Hit | Values that the placeholder ignores |
-| --- | --- |
-| Kick and tom | `Drive`, `Hold`, `Clk noise` |
-| Snare | `Drive`, `Ratio`, `Balance` |
-| Clap | `Spacing`, `Bst decay`, `Low cut`, `Bst level` |
-| Hi-hats | `Bite`, `Low cut` |
-| Cymbal | `Bite`, `Low cut`, `Tail decay`, `Tail level` |
-| Cowbell | `Bite`, `Low cut`. `Tail decay` and `Tail level` change only the short noise at its start. |
-
-Two breaks of 2 bars are computed from such hits at the start, with an echo for the room, and coded with 3 bits for each sample. The sampler of `vave-engine` plays them, and the image holds no recording. `Sound::with_breaks` takes the breaks of the firmware instead, which the page of Section 5.2 does. The computed breaks take 49 KB of RAM.
-
-With 11 bars of breaks, `fill_with_demo` puts one bar on each of the first 11 chops, the quarters of the first bar on the next 4, and its first half on the last one (proposal). The sampler follows the tempo of the song. The cuts are even divisions, and the owner makes the final ones by hand (OD-91).
-
 The image is for the emulator only. It has no recovery core, starts no watchdog, and does not switch the clock. These things keep it away from the unit:
 
 - Its first screen says that it must never be flashed, and stays until a key or a knob is used.
@@ -326,6 +311,23 @@ The image is for the emulator only. It has no recovery core, starts no watchdog,
 `just check-device-prototype` plays a script on the image: it starts clips and the whole song, and expects sound in both channels, no gap as long as a block in the song, and a new screen after the keys that open one. A clip of drums and the song must reach 3,000 of 32,768, a new screen must differ in more than a tenth of its pixels, and at most 8 of 32,768 counts as silence. These limits are choices of this project. The script takes more than 30 s of emulated time. It does not judge how the image sounds or looks.
 
 These points do not stop a person who makes a package of the plain image with another tool. `check-device-self-test` packs the image in a form that only an emulator reads, to show that the check rejects such a package too.
+
+### 4.1. The Sounds
+
+The crate `vave-demo` connects the session of `vave-ui` with `vave-engine`. `Sound` holds the four tracks, their patches, and the mixer. Its patches hold a drum kit, a sampler, and two synthesizers, which have the note effects of a melodic track. The slots for inserts and modulators are empty.
+
+Every value that a screen can change changes the sound, and a test turns each knob of each page of a hit and a synthesizer. A level or a send of the mixer has the gain of its value squared. The table lists what the engine has and no screen reaches:
+
+| Part | State in this version |
+| --- | --- |
+| Inserts, modulators, macros, and note effects | None in the patches |
+| Delay and reverb | The defaults of the mixer (Section 8 of `docs/design/engine.md`) |
+| What a hit of the kit plays, and the levels, envelopes, and modes of the sampler | Fixed |
+| Plan under overload | Not used. After a late block, the pads lose a voice. |
+
+The breaks are the recordings of `assets/breaks/` where the caller lends them, which only the page of Section 5.2 does. Otherwise two breaks of 2 bars are computed from simple drums at the start, with an echo for the room, and coded with 3 bits for each sample. They take 49 KB of RAM. The recordings take 180,121 bytes. With them, the release build would have about 630 KB, and a package holds 585,440 bytes (Section 4.1 of `docs/design/flash-gate.md`).
+
+With 11 bars of breaks, `fill_with_demo` puts one bar on each of the first 11 chops, the quarters of the first bar on the next 4, and its first half on the last one (proposal). The sampler follows the tempo of the song. The cuts are even divisions, and the owner makes the final ones by hand (OD-91).
 
 ## 5. The Pages
 
@@ -425,7 +427,7 @@ These conditions hold for every page that is published:
 
 ## 6. Open Questions
 
-1. How much of one core the interface needs on the unit is not known. The emulator counts one cycle for each instruction, and the chip needs more. In a first test on the unit, the simple sounds took 2.1 to 2.4 times this plain count. They left nearly no time for drawing while a song played (Section 2.4 of `docs/research/hardware.md`).
+1. How much of one core the interface needs on the unit is not known. The emulator counts one cycle for each instruction, and the chip needs more. In a first test on the unit, the simple sounds that `vave-demo` had until 2026-12-28 took 2.1 to 2.4 times this plain count. They left nearly no time for drawing while a song played (Section 2.4 of `docs/research/hardware.md`).
 2. The names of projects, deleting them, a list of what a hit of the drum kit can play, and three of the four engines of a synthesizer are planned and not built. The sampler has no levels, envelopes, or modes on the screen yet.
 3. The speed of the simulation on a real phone is not measured.
 
@@ -433,7 +435,7 @@ These conditions hold for every page that is published:
 
 These points came up in the review of the first version. They are recorded here and not built.
 
-- The interface changes the session directly, also in the present firmware, where one main loop on CPU0 runs the interface and renders the sound. Only when the engine renders on CPU1, as Section 6.1 of `docs/design/architecture.md` proposes, do changes for the engine have to go there as commands, and its state has to come back as a snapshot.
+- The interface changes the session directly, also in the present firmware. This works because CPU1 reads the session only during a block, while the main loop of CPU0 waits or renders (Section 6.1 of `docs/design/instrument.md`). If CPU1 ever renders ahead, as Section 6.1 of `docs/design/architecture.md` proposes, changes have to go there as commands, and the state has to come back as a snapshot.
 - The values of the mixer are in this crate. They belong to the engine or to the project.
 - Each track has a fixed instrument. A project will choose it.
 - The editors expect steps of a sixteenth and notes with a number. `vave-seq` also has other step lengths and degrees of a scale.

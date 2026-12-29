@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-27 |
+| Date | 2026-12-29 |
 | Applies to | The portable crate `vave-engine`, of which every step in Section 15 exists except a part of 15 and a part of 17: tracks, instruments, voices, inserts, sends, mixer, and safety limiter |
 
 ## Abstract
@@ -1586,7 +1586,7 @@ Quick loads one after another, as when the user tries presets, each cut the soun
 
 The rejected alternative was to render both instruments, which would make the most expensive block still more expensive. The memory of a track would also have to hold a second instrument and a second modulation.
 
-The track may read the lent patch in any block. Whoever changes the patch therefore waits until the tracks of a block are finished, or lends a copy. This concerns CPU0, which changes the patches, while CPU1 renders.
+The track may read the lent patch in any block. Whoever changes the patch therefore waits until the tracks of a block are finished, or lends a copy. CPU0 changes the patches only while CPU1 has no job.
 
 At most one track loads its patch in a block during playback, because the load makes that block expensive. One request per block is not enough for this: a silent track loads in the block of its request, and one that sounds loads one to two blocks later, so two requests can meet in one block. The caller therefore keeps to two rules:
 
@@ -1968,7 +1968,7 @@ These limits are proposals. They hold for each core on which the engine runs:
 - Large values are built in place, in the static that holds them. A function that returns a large value, or takes one by value, can put a copy into the frame of each function on the way.
 - A function that builds a large value does not call the code that renders, because its frame would stay below all of it.
 
-On CPU0 the engine shares the main stack with the main loop. Of its 16 KiB (Section 7.1 of `docs/design/architecture.md`), 1 KiB stays unused. The main loop of the release build takes 7,004 bytes at most, of which the sounds of `vave-demo` take 3,856 (calculated from the linked image, Section 5 of `docs/design/device-toolchain.md`). The engine will take their place. With its 6 KiB on top of the whole main loop, 2,212 bytes would still be left (calculated). `Save::step`, the deepest function of the project store, takes 3,848 bytes (Section 9 of `docs/design/project-format.md`), so it must not be called from the code that renders. On CPU1, a stack of 8 KiB would hold the 6 KiB, the 1 KiB that stays unused, and 1 KiB for the worker.
+On CPU0 the engine shares the main stack with the main loop. Of its 16 KiB (Section 7.1 of `docs/design/architecture.md`), 1 KiB stays unused. In the release build, the deepest path of the main stack takes 12,760 bytes with the engine (calculated from the linked image, Section 5 of `docs/design/device-toolchain.md`). `Save::step`, the deepest function of the project store, takes 3,848 bytes (Section 9 of `docs/design/project-format.md`), so it must not be called from the code that renders. On CPU1, a stack of 8 KiB would hold the 6 KiB, the 1 KiB that stays unused, and 1 KiB for the worker.
 
 The limits leave room for what exists. These depths include every function below the named one (calculated from linked device images with the firmware profile):
 
@@ -2294,7 +2294,7 @@ The engine offers eight units of work and does not decide which core runs them:
 
 `Mixer::mix` runs the sum, both sends, and the master in order on one core. The firmware uses `Mixer::split` only for a division that gives a send to the other core.
 
-Section 5.1 of `docs/design/benchmark.md` proposes the present division, with two tracks on each core. Another one changes only the firmware. A unit of work stays on its core while audio runs, because no source establishes the memory order between the cores (HW-7). A new division therefore needs a stop of the audio.
+The firmware renders two tracks on each core and runs the whole mixer on CPU0 (Section 6.1 of `docs/design/instrument.md`). Another one changes only the firmware. A unit of work stays on its core while audio runs, because no source establishes the memory order between the cores (HW-7). A new division therefore needs a stop of the audio.
 
 The rejected alternative was a division by voices, which balances better but needs an exchange between the cores within each tick.
 

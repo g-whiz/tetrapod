@@ -45,7 +45,7 @@ pub(crate) fn load() -> Result<Loaded, CodeWindows> {
     Ok(Loaded(()))
 }
 
-#[cfg(all(target_os = "none", feature = "recovery-test"))]
+#[cfg(target_os = "none")]
 pub(crate) use section::{WINDOWS, windows};
 
 /// Stands for windows that hold nothing.
@@ -57,17 +57,16 @@ pub(crate) const fn windows() -> CodeWindows {
     }
 }
 
-#[cfg(all(target_os = "none", feature = "recovery-test"))]
+#[cfg(target_os = "none")]
 mod section {
     #![expect(
         unsafe_code,
         reason = "the copy of the section, the registers of the windows, and the barrier have no safe interface"
     )]
 
-    use core::{
-        arch::asm,
-        ptr::{with_exposed_provenance, with_exposed_provenance_mut},
-    };
+    use core::ptr::with_exposed_provenance;
+    #[cfg(feature = "recovery-test")]
+    use core::{arch::asm, ptr::with_exposed_provenance_mut};
 
     use vave_recovery::CodeWindows;
 
@@ -75,6 +74,7 @@ mod section {
     pub(crate) const WINDOWS: [[usize; 2]; 2] =
         [[0x01ee_e384, 0x01ee_e380], [0x01ee_e38c, 0x01ee_e388]];
 
+    #[cfg(feature = "recovery-test")]
     unsafe extern "C" {
         /// The section in RAM, and its place in the flash.
         safe static __ram_code_start: [u32; 0];
@@ -90,17 +90,29 @@ mod section {
         let read = |address| unsafe { with_exposed_provenance::<u32>(address).read_volatile() };
         CodeWindows {
             windows: WINDOWS.map(|window| window.map(read)),
-            code: [
-                (&raw const __ram_code_start).expose_provenance() as u32,
-                (&raw const __ram_code_end).expose_provenance() as u32,
-            ],
+            code: code(),
         }
+    }
+
+    #[cfg(feature = "recovery-test")]
+    fn code() -> [u32; 2] {
+        [
+            (&raw const __ram_code_start).expose_provenance() as u32,
+            (&raw const __ram_code_end).expose_provenance() as u32,
+        ]
+    }
+
+    /// Stands for the section that only a test build has, by an empty range at the start of RAM.
+    #[cfg(not(feature = "recovery-test"))]
+    const fn code() -> [u32; 2] {
+        [0x01c0_0000; 2]
     }
 
     /// Returns whether the section holds the same words as the flash.
     ///
     /// A reset leaves the contents of RAM, so without the comparison an old copy could hide
     /// that this one has failed.
+    #[cfg(feature = "recovery-test")]
     pub(super) fn copy() -> bool {
         let start = (&raw const __ram_code_start).expose_provenance();
         let end = (&raw const __ram_code_end).expose_provenance();

@@ -79,11 +79,11 @@ pub(crate) fn compute(
             }
             step += 1;
         }
-        let (mut left, mut right): (TickBuffer, TickBuffer) = Default::default();
+        let mut samples = TickBuffer::default();
         for hit in &mut hits {
-            hit.add(&mut left, &mut right);
+            hit.add(&mut samples);
         }
-        for pair in left.as_chunks::<2>().0 {
+        for pair in samples.as_chunks::<2>().0 {
             let [first, second] = *pair;
             let sample = (last + second) * 0.25 + first * 0.5;
             last = second;

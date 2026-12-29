@@ -405,6 +405,7 @@ impl TrackModulation {
     ///
     /// The position goes on from that of the last tick. After a jump,
     /// [`set_position`](Self::set_position) comes first.
+    #[inline(never)]
     pub fn tick(&mut self, position: SongPosition) {
         self.position = position.0;
         self.has_new_note = self.moved.notes;

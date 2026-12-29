@@ -1,4 +1,4 @@
-//! The interface with simple sounds, for the emulator only.
+//! The interface with the sound engine on one core, for the emulator only.
 //!
 //! The image holds no recovery core and starts no watchdog, so it must never be
 //! flashed. It says so on its first screen and writes to the log of the emulator.
@@ -19,6 +19,14 @@ mod stop;
 #[path = "../vector.rs"]
 mod vector;
 
+/// This image never starts the second processor, so a panic has none to hold.
+#[cfg(target_os = "none")]
+mod recovery {
+    pub(crate) const STARTS_SECOND_CORE: bool = false;
+
+    pub(crate) const fn hold_second_core() {}
+}
+
 use fm1::{
     Board,
     audio::{Refill, RefillInterval, Stream},
@@ -27,7 +35,7 @@ use fm1::{
     time::cycles,
 };
 use static_cell::ConstStaticCell;
-use vave_app::{App, BLOCK_FRAMES, Block, Input, REGION_HEIGHT, Region, Storage, Time};
+use vave_app::{App, BLOCK_FRAMES, Block, Input, OneCore, REGION_HEIGHT, Region, Storage, Time};
 use vave_ui::{
     Picture, ProjectMemory, Shown,
     canvas::{Canvas, Colour, SMALL},
@@ -124,7 +132,7 @@ impl Device {
                 emulator_log::write_line("vave-prototype: late audio");
                 self.app.give_way();
             }
-            self.app.render(self.block);
+            self.app.render(self.block, &mut OneCore);
             if self.app.take_refusal() {
                 emulator_log::write_line("vave-prototype: a setting is refused");
             }

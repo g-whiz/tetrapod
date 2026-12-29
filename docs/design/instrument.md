@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-28 |
+| Date | 2026-12-29 |
 | Applies to | The crates `vave-app` and `vave-panel`, and the display, the panel, and the main loop of `vave-firmware` |
 
 ## Abstract
@@ -14,7 +14,7 @@ The firmware images `vave-firmware` and `vave-firmware-test` run the interface a
 
 The owner decided that a unit with an audible build can be unplugged and played (OD-136). Everything else in this document is a proposal.
 
-The sounds are those of `vave-demo` (Section 4 of `docs/design/interface-code.md`), and not yet the tracks of `vave-engine`. The song is lost when the unit is switched off, because nothing stores it.
+The sounds are the four tracks and the mixer of `vave-engine`, which `vave-demo` connects with the interface (Section 4.1 of `docs/design/interface-code.md`). Both cores render them (Section 6.1). The song is lost when the unit is switched off, because nothing stores it.
 
 ## 2. Terminology
 
@@ -31,8 +31,8 @@ The sounds are those of `vave-demo` (Section 4 of `docs/design/interface-code.md
 
 | Call | What it does |
 | --- | --- |
-| `render` | Fills the next block of 256 frames |
-| `give_way` | Takes a voice away and counts a late block |
+| `render` | Fills the next block of 256 frames, with the `Cores` that the caller passes (Section 6.1) |
+| `give_way` | Takes a voice away from the pads and counts a late block. No voice comes back before the next start. |
 | `take_refusal`, `has_whole_demo` | Tell whether an instrument has refused a setting, and whether the demo song fits and has all of its sounds and breaks. The builds that write to the log of the emulator ask for it. The load report tells it for every build (Section 3.1). |
 | `set_battery` | Takes the battery count and whether a USB host has a connection, once a millisecond before `advance`. The interface shows them (Section 3.5 of `docs/design/interface-code.md`). |
 | `offer_projects`, `serve_projects` | Give the interface the list of projects, and save and open them. Only `vave-prototype` calls them, because the firmware cannot save. |
@@ -56,9 +56,9 @@ The memory of an `App` lies in a `Storage`, which the firmware keeps in a static
 A version of the crate can measure instead of running the interface, without a new bootstrap session. The hashed files leave these choices to it, and Section 3.2 uses them:
 
 - Memory: `vave-app` defines the type `Storage`. All statics of the image together have 476 KiB. A static whose start value is not all zero is stored in the image as a whole, zeros included, and counts for the part from `0x01C40000` on, which has 220 KiB. Large values therefore start uninitialized in a `StaticCell` and are set up at run time. A value that the compiler does not build in place is first built on the stack or copied from a constant in flash. `just check-device-stack-depth` finds the first kind and `just device-size` the second.
-- Other uses of this memory: the measurement of Section 3.2 takes the memory of the delay and the reverb from the demo sounds, which it replaces for good, and it plays the songs with the sequencer of the session, which loses its project. In the test build, the code in RAM takes up to 92 KiB of both figures (Section 3.5 of `docs/design/device-toolchain.md`).
+- Other uses of this memory: the measurement of Section 3.2 takes the tracks, the mixer, and the memory of the delay and the reverb from the instrument, which it replaces for good, and it plays the songs with the sequencer of the session, which loses its project. In the test build, the code in RAM takes up to 92 KiB of both figures (Section 3.5 of `docs/design/device-toolchain.md`).
 - Values: the status message carries the blocks since the start and four numbers of 28 bits that `vave-app` chooses. `vave-app` also fills the numbers of the blocks and both times, so a measurement can use them for its results.
-- Time: `App::new` takes a function that returns the ticks of the 24 MHz crystal. The present version gives two times in these ticks as the first two values: the longest input, and the longest call of `draw_next` with its transfer to the display, each since the last answer. The third value tells what has gone wrong since the start: bit 0 means that the demo song is not whole, and bit 1 that an instrument has refused a setting. The checks of the instrument in the emulator accept only 0. The fourth value is the setting of the counters of stalls that the last reset has left, in a test build outside of a measurement (Section 5.9 of `docs/design/benchmark.md`). It is 0 in every other case.
+- Time: `App::new` takes a function that returns the ticks of the 24 MHz crystal. The present version gives two times in these ticks as the first two values: the longest input, and the longest call of `draw_next` with its transfer to the display, each since the last answer. The third value tells what has gone wrong since the start: bit 0 means that the demo song is not whole, bit 1 that an instrument has refused a setting, and bit 2 that CPU1 does not render, so both synthesizers are silent (Section 6.1). Bit 2 is also set after a start that carries out a step of the test of CPU1. The checks of the instrument in the emulator accept only 0. The fourth value is the setting of the counters of stalls that the last reset has left, in a test build outside of a measurement (Section 5.9 of `docs/design/benchmark.md`). It is 0 in every other case.
 
 ### 3.2. Measurement of the Real Engine
 
@@ -334,6 +334,44 @@ The last stage of a block depends on the build:
 | --- | --- |
 | Test build | Replaces every sample with 0, after the work to render it. The load report therefore shows the real load. |
 | Audible build | `limit` of `vave-app` limits each sample to full scale and divides it by 4, so no sample is louder than -12 dB relative to full scale |
+
+### 6.1. Both Cores
+
+CPU0 and CPU1 render each block of 128 frames together (proposal). Measured with the songs of the test build on 2026-12-28, the slowest block needed 59 to 72% of its length this way (Section 5.9 of `docs/design/benchmark.md`). One core alone cannot keep up.
+
+| Core | Work |
+| --- | --- |
+| CPU0 | Interrupts, USB, the interface, the sequencer, the patches, tracks 1 and 2 (the drums and the sampler), the mixer with its effects, and the display |
+| CPU1 | Tracks 3 and 4, which are the synthesizers |
+
+A block goes through these steps, which `Sound::render_on` of `vave-demo` takes in order:
+
+1. CPU0 brings the changes of the screens into the patches and the mixer, and lets the sequencer compute the events of the block.
+2. CPU0 passes a job to CPU1. The job borrows tracks 3 and 4 for writing, and the events, patches, chops, and loops for reading. CPU0 renders tracks 1 and 2 meanwhile and writes to nothing that the job borrows.
+3. CPU0 waits until the job is done, and then runs the mixer.
+
+There is one hand-over for each block, and CPU1 never sees the mixer, so a failure of CPU1 cannot damage the delay, the reverb, or the limiter. The hand-over is the one of the test of CPU1 (Section 5.9 of `docs/design/benchmark.md`): a request with a check word in RAM, and a number that CPU1 writes back.
+
+The changes reach the tracks as follows:
+
+- Notes, launches, and lanes come from the sequencer with their frames.
+- Values of a sound, levels, pans, and sends become changes of a patch. Each track takes at most 16 of them in a block, and the rest follows in the next blocks. No patch is loaded while the instrument plays, because a load makes a block expensive.
+- Mutes, solos, throws, and MASTER go to the mixer of the engine, which fades them.
+- Chops belong to the session. The sampler reads them in the block that comes next.
+
+The image starts CPU1 at every start, before the board, because the ROM can start it only early and once after a reset. A test build that was told to carry out a step of the test of CPU1 does not start it for the instrument. The core holds CPU1 at each start and on every way into download mode (Section 8 of `docs/design/recovery-core.md`), and a panic holds it too.
+
+CPU1 can fail in three ways. It does not start, it takes an exception, or it has not finished 20 ms after CPU0. CPU0 ends the wait early after an exception. The image then does the following:
+
+- It holds CPU1 until the next reset. If the hold does not read back, CPU1 could still write into the memory of the tracks, so the image stops and the watchdog resets the unit.
+- It never reads tracks 3 and 4 again. They are silent from this block on, and CPU0 plays the drums, the sampler, and the mixer.
+- It shows the icon and the level of both tracks in red on the overview, and sets bit 2 of the faults in the load report.
+
+The synthesizers stop without a fade, which can click. The limiter still bounds the output, so the click is no louder than the instrument. While CPU0 waits, the output repeats its two buffers for up to 20 ms.
+
+Drawing gets the time that is left. CPU0 draws one step of a picture only in a pass of the main loop that played no block. CPU1 is idle then, so the shared code cache serves the drawing alone.
+
+Files on the dependency list change with this section, so its first flash needs a bootstrap session with the owner: `main.rs`, `retained.rs`, `recovery.rs`, `stop.rs`, `vector.rs`, and the files of `second_core` in `vave-firmware`, and `lib.rs` of `vave-app`.
 
 ## 7. Without a Cable
 

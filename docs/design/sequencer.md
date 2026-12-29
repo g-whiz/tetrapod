@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-27 |
+| Date | 2026-12-29 |
 | Applies to | The portable crate `vave-seq`: clock, steps, clips, scenes, note effects, and tunings |
 
 ## Abstract
@@ -220,8 +220,6 @@ A note stores its length in the same way on every track, and its repeats divide 
 | Synthesizer | The note gets its release |
 | Sampler | The chop gets its release (Section 4.2.2 of `docs/design/engine.md`). In the planned shot mode, it plays on to its end. |
 | Drum kit | The hit sounds until it dies away. Only the envelopes among the modulators of the hit get their release. |
-
-The simple sounds of `vave-demo` ignore the end of a note for drums and for chops.
 
 For a single drum hit without repeats, the length changes nothing in the sound of the hit itself (OD-168). It still sets when the modulation envelopes are released, and over which time repeats spread once the user adds them. The rejected alternative was to cut the hit at the end of its note, because short notes would then cut off cymbals.
 

@@ -5,7 +5,7 @@
     reason = "a failed step should stop the test at its line"
 )]
 
-use vave_demo::{Frame, Memory, Sound};
+use vave_demo::{Cores, Frame, Job, Memory, OneCore, Sound};
 use vave_dsp::{decoder::Speed, three_bit::Decoder};
 use vave_engine::Recording;
 use vave_seq::{
@@ -13,8 +13,7 @@ use vave_seq::{
     TrackIndex,
 };
 use vave_ui::{
-    Button, Control, Event, Interface, Key, Knob, ProjectMemory, Send, Session, Time,
-    fill_with_demo,
+    Button, Control, Event, Interface, Key, Knob, ProjectMemory, Session, Time, fill_with_demo,
 };
 
 const SECOND: usize = 344 * 128;
@@ -175,67 +174,6 @@ fn a_changed_chop_sounds_at_its_next_note() {
     assert!(unchanged != changed, "the sampler keeps the old chop");
 }
 
-/// Turns both sends of the last track down in the mixer.
-fn turn_sends_down(session: &mut Session) {
-    let mut interface = Interface::new();
-    let time = Time::from_millis(0);
-    let mixer = Control::Key(Key::black(1).unwrap());
-    let next_row = Event::Turn(Knob::Select, 1);
-    let down = Event::Turn(Knob::Four, i8::MIN);
-    let events = [
-        Event::Press(mixer),
-        Event::Release(mixer),
-        next_row,
-        next_row,
-        down,
-        next_row,
-        down,
-    ];
-    for event in events {
-        interface.handle(event, session, time);
-    }
-}
-
-/// The song sends its pads to both effects. Without the memory it has to sound as if it sent
-/// nothing.
-#[test]
-fn the_song_plays_on_without_the_memory_of_its_effects() {
-    let track = TrackIndex::new(3).unwrap();
-    let play = |has_sends: bool, has_memory: bool| {
-        let mut sound = Sound::new(Box::leak(Box::new(Memory::new())));
-        let mut session = Box::new(Session::new());
-        session.set_breaks(sound.breaks());
-        fill_with_demo(&mut session).unwrap();
-        if !has_sends {
-            turn_sends_down(&mut session);
-            let strip = session.mixer().strip(track);
-            assert_eq!(
-                [Send::Delay, Send::Reverb].map(|send| strip.send(send)),
-                [0; 2]
-            );
-        }
-        if !has_memory {
-            assert!(sound.take_lines().is_some());
-        }
-        let launch = Launch::Start(ClipIndex::new(0).unwrap());
-        session.command(Command::Launch(track, launch));
-        session.command(Command::Start);
-        let mut frames = vec![[0; 2]; SECOND];
-        sound.render(&mut session, &mut frames);
-        frames
-    };
-    let dry = play(false, true);
-    assert!(peak(&dry) > 1 << 16);
-    assert!(
-        play(true, true) != dry,
-        "the song sends nothing to the effects"
-    );
-    assert!(
-        play(true, false) == dry,
-        "the sends are heard without their effects"
-    );
-}
-
 #[test]
 fn the_breaks_of_the_firmware_fill_the_chops_and_follow_the_tempo() {
     let data = include_bytes!("../../../../assets/breaks/breaks.bin");
@@ -390,37 +328,21 @@ fn every_value_on_the_pages_of_a_synthesizer_is_heard() {
     }
 }
 
-/// Every value on the pages of a hit, by its knob, that the simple drums of the demo have no
-/// part for.
-const MISSING: [(u8, u8, Knob); 18] = [
-    (0, 1, Knob::Three),
-    (0, 2, Knob::Three),
-    (0, 3, Knob::Three),
-    (1, 1, Knob::Three),
-    (1, 2, Knob::Three),
-    (1, 2, Knob::Four),
-    (2, 1, Knob::One),
-    (2, 1, Knob::Two),
-    (2, 1, Knob::Four),
-    (2, 2, Knob::Three),
-    (3, 1, Knob::One),
-    (3, 1, Knob::Four),
-    (5, 1, Knob::One),
-    (5, 1, Knob::Four),
-    (5, 2, Knob::Two),
-    (5, 2, Knob::Four),
-    (7, 1, Knob::One),
-    (7, 1, Knob::Four),
-];
-
+/// The ratio of the two tones of a snare is heard only with both of them, so its case turns the
+/// balance first.
 #[test]
-fn the_values_of_a_hit_are_heard_as_far_as_the_demo_has_them() {
+fn every_value_on_the_pages_of_a_hit_is_heard() {
     let play = |hit: u8, page: u8, knob: Knob, detents: i8| {
         play_keys(0, &[hit], SECOND / 16, |send| {
             send(Event::Turn(Knob::Select, hit.cast_signed()));
             tap(send, Button::Edit);
-            for _ in 1..page {
-                tap(send, Button::OctaveUp);
+            for shown in 1..=page {
+                if (hit, shown) == (1, 2) && knob == Knob::Three {
+                    send(Event::Turn(Knob::Four, 40));
+                }
+                if shown < page {
+                    tap(send, Button::OctaveUp);
+                }
             }
             send(Event::Turn(knob, detents));
         })
@@ -430,6 +352,7 @@ fn the_values_of_a_hit_are_heard_as_far_as_the_demo_has_them() {
         3 => 2,
         _ => 3,
     };
+    let mut wrong = Vec::new();
     for hit in [0, 1, 2, 3, 5, 7] {
         for (page, knob) in (1..=count(hit)).flat_map(|page| KNOBS.map(|knob| (page, knob))) {
             let is_free = match (hit, page, knob) {
@@ -437,27 +360,27 @@ fn the_values_of_a_hit_are_heard_as_far_as_the_demo_has_them() {
                 (_, page, Knob::One | Knob::Three) => page == count(hit),
                 _ => false,
             };
-            let is_same = play(hit, page, knob, -9) == play(hit, page, knob, 0);
-            let is_missing = MISSING.contains(&(hit, page, knob));
-            assert_eq!(
-                is_same,
-                is_free || is_missing,
-                "hit {hit}, page {page}, {knob:?}"
-            );
+            let unchanged = play(hit, page, knob, 0);
+            let is_same = [-9, 9].map(|detents| play(hit, page, knob, detents) == unchanged);
+            if (is_same == [true; 2]) != is_free {
+                wrong.push((hit, page, knob));
+            }
         }
     }
+    assert_eq!(wrong, []);
 }
 
 #[test]
 fn a_choke_group_ends_its_other_hits() {
     let play = |detents: i8| {
-        play_keys(0, &[4, 0], 0, |send| {
+        play_keys(0, &[5, 4], 0, |send| {
+            send(Event::Turn(Knob::Select, 5));
             send(Event::Turn(Knob::Three, detents));
         })
     };
     let [apart, together] = [0, 1].map(play);
     assert_eq!(apart[..SECOND / 16], together[..SECOND / 16]);
-    assert_ne!(apart, together, "the kick ends the open hi-hat");
+    assert_ne!(apart, together, "the open hi-hat ends the cymbal");
 }
 
 #[test]
@@ -498,4 +421,60 @@ fn the_preview_of_a_chop_falls_silent_without_a_key() {
     sound.render(&mut session, &mut frames);
     assert!(peak(&frames[..SECOND / 2]) > 1 << 16);
     assert_eq!(peak(&frames[5 * SECOND..]), 0);
+}
+
+/// Runs the second job ahead of the first one, or loses it from a call on.
+struct Swapped {
+    calls_before_loss: usize,
+}
+
+impl Cores for Swapped {
+    fn join(&mut self, here: impl FnOnce(), there: &mut Job<'_>) -> bool {
+        let is_lost = self.calls_before_loss == 0;
+        if !is_lost {
+            self.calls_before_loss -= 1;
+            there.run();
+        }
+        here();
+        !is_lost
+    }
+}
+
+/// Plays the demo song for two seconds, and returns its frames and whether the second
+/// processor was lost.
+fn play_on(cores: &mut impl Cores) -> (Vec<Frame>, bool) {
+    let mut session = Box::new(Session::new());
+    let (mut sound, filled) = Sound::with_demo(Box::leak(Box::new(Memory::new())), &mut session);
+    filled.unwrap();
+    for track in 0..4 {
+        let launch = Launch::Start(ClipIndex::new(0).unwrap());
+        session.command(Command::Launch(TrackIndex::new(track).unwrap(), launch));
+    }
+    session.command(Command::Start);
+    let mut frames = vec![[0; 2]; 2 * SECOND];
+    sound.render_on(cores, &mut session, &mut frames);
+    assert!(!sound.take_refusal());
+    (frames, sound.is_alone())
+}
+
+#[test]
+fn the_order_of_the_two_jobs_does_not_change_a_bit() {
+    let (one, _) = play_on(&mut OneCore);
+    let calls_before_loss = usize::MAX;
+    let (two, is_alone) = play_on(&mut Swapped { calls_before_loss });
+    assert!(!is_alone);
+    assert!(one == two, "the output depends on the order");
+}
+
+#[test]
+fn a_lost_processor_leaves_the_drums_and_the_sampler() {
+    let calls_before_loss = 344;
+    let (whole, _) = play_on(&mut OneCore);
+    let (frames, is_alone) = play_on(&mut Swapped { calls_before_loss });
+    assert!(is_alone);
+    let before = calls_before_loss * 128;
+    assert_eq!(whole[..before], frames[..before]);
+    let rest = &frames[before..];
+    assert!(peak(rest) > 1 << 16, "the first processor plays on");
+    assert!(whole[before..] != *rest, "the synthesizers are silent");
 }

@@ -9,7 +9,7 @@ use crate::clock::Clock;
 pub(super) enum SongTimer {}
 
 impl SongTimer {
-    pub(super) const fn start(_: &mut Sound, _: Clock) -> Option<Self> {
+    pub(super) const fn start(_: &mut Option<Sound>, _: Clock) -> Option<Self> {
         None
     }
 

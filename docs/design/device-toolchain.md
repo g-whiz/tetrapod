@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-28 |
+| Date | 2026-12-29 |
 | Applies to | The pinned compiler, the emulator checks, and the crates that they build |
 
 ## Abstract
@@ -88,7 +88,7 @@ The other device recipes run Cargo offline. There are two exceptions to working 
 | Level of outside crates, `vave-firmware`, `vave-kernels`, `vave-project`, `vave-ram-timing`, `vave-recovery`, `vave-recovery-core`, `vave-seq`, and `vave-ui` | `opt-level = "s"` | Flash is limited |
 | Level of every other crate, also of one that does not exist yet | `opt-level = 3` | A new crate then needs no entry in the profile, which the dependency hash covers. The sound engine does not fit into the time of a block at `"s"` (Section 5.5 of `docs/design/benchmark.md`) |
 | Level of `vave-canvas` | `opt-level = 3`, as above | At `"s"`, the slowest step of the overview in the first scene needed 12.4% of a block instead of 7.9% (Section 3.2 of `docs/design/interface-code.md`) |
-| Level of `vave-app`, `vave-demo`, and `vave-panel` in the test build | `opt-level = "s"` | Only so does this build fit into a package. It takes 16 KiB less, and no measurement times this code. The interface and the simple sounds are therefore slower in the test build than in the release build. |
+| Level of `vave-app`, `vave-demo`, and `vave-panel` in the test build | `opt-level = "s"` | Only so does this build fit into a package. It takes 16 KiB less, and no measurement times this code. The interface is therefore slower in the test build than in the release build. The sound engine has the same level in both. |
 | Warnings | Denied, including those of the linker | A linker message can hide a broken image |
 | Settings from outside | Environment variables that start with `CARGO` or `RUST`, and Cargo configuration files outside `.toolchain/cargo/`, have no effect. A configuration file in that directory stops the build. | They would change an image, and the repository would not show it |
 | `core` | Built from source for the target `pi32v2-none` of fm1-rust | The verifier then also checks `core` |
@@ -120,7 +120,7 @@ The image tool `fm1-cli` of fm1-rust was rejected for raw images, because its co
 
 ### 3.5. Code in RAM
 
-The instruction cache is smaller than the code of the sound engine (Section 5.6 of `docs/design/benchmark.md`), so the test build copies the functions that cause the most misses into RAM at the start. `crates/vave-firmware/ram-code.txt` lists them. The release build never runs these functions, because only a test command starts the songs of the engine, so it leaves them in the flash.
+The instruction cache is smaller than the code of the sound engine (Section 5.6 of `docs/design/benchmark.md`), so the test build copies the functions that cause the most misses into RAM at the start. `crates/vave-firmware/ram-code.txt` lists them. The release build plays the same engine and still runs it from the flash. It needs such a copy before it can be played on the unit, because both cores share the code cache.
 
 - The dependency hash does not cover the list (OD-198 in Section 3 of `docs/design/architecture.md`), so a new list needs no bootstrap session. The hash covers the files that limit it: `build.rs`, `check-ram-code`, `stack-depth-code`, and `pi32v2_code.py`.
 - `build.rs` accepts only a regular file, and only lines that start with the name of `vave-dsp`, `vave-mod`, `vave-seq`, or `vave-engine` and hold nothing but letters, digits, underscores, and stars.
@@ -129,7 +129,7 @@ The instruction cache is smaller than the code of the sound engine (Section 5.6 
 - `ram_code::load` of `vave-firmware` copies the section once the watchdog, the clock switch, the service interrupt, and the display have started, and before the first call of the engine. It then compares the copy with the flash. If they differ, the main loop stops, and the watchdog resets the unit (Section 14 of `docs/design/recovery-core.md`). `load` returns a token, and the function that sets the engine up takes it, so the compiler rejects an engine that starts without the copy.
 - `load` first reads the two windows of addresses from which CPU0 may run code. felucca-bsp gives their registers, `0x01EEE380` to `0x01EEE38C`, and says that a fetch outside both raises an exception (`chip/fm1_guard.h` at 5e54988, code, Medium). Another FM-1 had both windows open over `0x00000000..0x07FFFFFF` in a program that the ROM had started, as the comment of fm1-emu says. No source says what M-Bootloader 3.1 leaves. The build writes none of these registers and stores what it found in a record in RAM (Section 10 of `docs/design/recovery-core.md`). If neither window holds the whole section, `load` copies nothing, and the image runs without the instrument (Section 5.4 of `docs/design/instrument.md`).
 - The script comes before that of `fm1`, because the linker gives a section to the first pattern that fits.
-- The code may take 92 KiB, and it has to leave 4 KiB free below the stacks of CPU0. The stacks of CPU1 lie elsewhere (Section 5.9 of `docs/design/benchmark.md`). `build.rs` sets both limits, and the link fails beyond either one. The present list takes 94,036 bytes and leaves 15,712, so the first limit is the smaller one. Only 172 bytes are left up to it, so a change that makes a listed function larger can stop the link. A line with a small gain then has to go.
+- The code may take 92 KiB, and it has to leave 4 KiB free below the stacks of CPU0. The stacks of CPU1 lie elsewhere (Section 5.9 of `docs/design/benchmark.md`). `build.rs` sets both limits, and the link fails beyond either one. The present list takes 92,336 bytes, so 1,872 bytes are left up to the first limit. A change that makes a listed function larger can stop the link. A line with a small gain then has to go. The compiler decides in each image anew which functions it puts into their callers, so the functions of the list that both images need are marked `#[inline(never)]`.
 - The limit of 92 KiB is the row for code in the split of Section 7.1 of `docs/design/architecture.md`. The memory of the measurement takes 196,996 bytes, which only the test build has. The release build has 223,576 bytes free between `.data` and its stacks, so 219,480 bytes of code would leave the 4 KiB (calculated from the linked image). It has 70,464 more below `.data`, which `fm1` puts at `0x01C40000` or higher. The voices, the projects, and the drum kits of the planned firmware take this room. Code in RAM of a release build needs a change of `build.rs` in any case, so the limit can change with it.
 - A call reaches 4 MiB in each direction, so calls between RAM and flash need no detour while the code lies high in RAM (calculated). The linker reports an address that is out of reach.
 
@@ -228,7 +228,7 @@ A frame that skips the last 1,024 bytes without a write to them is therefore cer
 
 The labels of the interface use the formatting code of `core`, which calls functions through their addresses. The check lists the functions of `core` that do this. For each of their calls it takes the deepest formatter or writer whose address is anywhere in the image. In the same way, it lists the function of `vave-app` that calls the clock through its address. The list also holds the number of functions that each call can lead to, which the check prints. It rejects an image with another number, because a pattern can miss a function whose name has changed.
 
-In the test build, the largest sums are 15,352 bytes for the main stack, 832 bytes for that of the interrupts, and 3,020 bytes for that of CPU1 (calculated by the check). The sum for the main stack comes from the measurement of the songs. In the release build it is 11,620 bytes and comes from the start, which sets up the working memory of `vave-demo`. The main loop of the release build takes at most 7,004 bytes, with the 1,556 bytes of `run`, which calls it. `just check-device-sound` and `just check-device-silence` print how much of each stack their run in the emulator used. `vave-dsp-check` is not part of this check.
+In the test build, the largest sums are 15,100 bytes for the main stack, 832 bytes for that of the interrupts, and 3,012 bytes for that of CPU1 (calculated by the check). The sum for the main stack comes from the measurement of the songs. In the release build the sums are 12,760, 848, and 2,940 bytes. `just check-device-sound` and `just check-device-silence` print how much of each stack their run in the emulator used. `vave-dsp-check` is not part of this check.
 
 `just check-device-frame-sizes` looks at `vave-dsp-check` and fails if a function of `vave-dsp`, `vave-mod`, `vave-seq`, or `vave-engine` has a frame above 2,048 bytes, which is the limit of Section 11.1 of `docs/design/engine.md`. It follows the paths through each function as `just check-device-stack-depth` does, and a frame is the most that the function itself takes on one of them. A function that ends with a jump into another one also gets the frame of that one, if it is larger. The check does not see the functions of the engine that the compiler puts into those of a kernel.
 
@@ -247,7 +247,7 @@ No source settles how the chip treats CPU1 in some cases, and the unit has answe
 
 | Option | Off | On |
 | --- | --- | --- |
-| The image may start CPU1 | The runner rejects the image | CPU1 begins at the address in `0x01C7FFF8` when the image clears the hold bit after it has set the run bit, while bit 3 of `0x10008` is set. A start without one of these, or a second one after the same reset, is a failure. |
+| The image may start CPU1, which is on for both firmware images | The runner rejects the image | CPU1 begins at the address in `0x01C7FFF8` when the image clears the hold bit after it has set the run bit, while bit 3 of `0x10008` is set. A start without one of these, or a second one after the same reset, is a failure. |
 | CPU1 runs through resets | Each reset holds CPU1 | A CPU1 that is not held goes on with its registers |
 | Faults of CPU1 reach CPU0 | Only CPU1 takes the exception | CPU0 takes it too, if it has enabled it |
 | CPU1 misses its faults | CPU1 takes the exception | CPU1 goes on after the instruction |
@@ -256,7 +256,7 @@ No source settles how the chip treats CPU1 in some cases, and the unit has answe
 | Restored windows stop CPU1 | CPU1 runs on | CPU1 stops when the image restores the limits of the program counter |
 | CPU1 stops after a number of instructions | It never stops | It stops for good |
 | The bootloader holds CPU1 | It does not | It holds a CPU1 that ran on through a reset, some instructions later |
-| Work of CPU1 shares the RAM | CPU1 writes only to its own places | It may also write to the memory below its own code, which is `.bss` with the engine, and to the main stack of CPU0, for step 8, whose jobs lie on that stack |
+| Work of CPU1 shares the RAM | CPU1 writes only to its own places | It may also write to the memory below its own code, which is `.bss` with the engine, and to the main stack of CPU0, on which the jobs lie. This is on for both firmware images. |
 
 CPU1 takes an exception through the vector at `0x01C7FE04`, which both processors share, with its cause in `0x01EEF2D4`. No instruction after the faulting one runs. If the vector is empty, the runner fails. The scenarios of the recovery core use the options.
 

@@ -108,7 +108,7 @@ impl fmt::Debug for SplitTimer {
 impl SplitTimer {
     /// Sets the measurement up. Returns nothing when this program has already set one up.
     #[inline(never)]
-    pub(in crate::app) fn start(sound: &mut Sound, clock: Clock) -> Option<Self> {
+    pub(in crate::app) fn start(sound: &mut Option<Sound>, clock: Clock) -> Option<Self> {
         let (player, probes) = set_up(sound)?;
         Some(Self {
             player,

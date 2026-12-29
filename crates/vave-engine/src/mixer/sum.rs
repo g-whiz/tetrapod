@@ -113,6 +113,7 @@ impl Sum {
     /// Adds the block of every track.
     ///
     /// The function is safe to call in the audio path.
+    #[inline(never)]
     pub fn run(&mut self, tracks: [&TrackAudio; TRACKS], performance: &Performance) {
         let mutes = self.mutes.get();
         let states: [_; TRACKS] = array::from_fn(|track| {

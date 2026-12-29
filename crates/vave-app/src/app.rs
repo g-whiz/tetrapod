@@ -17,13 +17,12 @@ use vave_ui::{
 use crate::{
     Input, PanelLights,
     clock::Clock,
+    cores::{Cores, Inner},
     load::{Fault, LoadMeter},
 };
 use timing::SongTimer;
 #[cfg(feature = "measurement")]
 use timing::SplitTimer;
-#[cfg(feature = "measurement")]
-use vave_kernels::Cores;
 
 /// The number of frames that [`App::render`] fills.
 pub const BLOCK_FRAMES: usize = 256;
@@ -94,7 +93,7 @@ fn interface(cell: &'static StaticCell<Interface>) -> &'static mut Interface {
 /// # Examples
 ///
 /// ```
-/// use vave_app::{App, BLOCK_FRAMES, Input, PacketKind, Storage, Time};
+/// use vave_app::{App, BLOCK_FRAMES, Input, OneCore, PacketKind, Storage, Time};
 ///
 /// static STORAGE: Storage = Storage::new();
 /// let mut app = App::new(&STORAGE, || 0);
@@ -103,7 +102,7 @@ fn interface(cell: &'static StaticCell<Interface>) -> &'static mut Interface {
 ///     app.take(input, Time::from_millis(1));
 /// }
 /// let mut block = [[1; 2]; BLOCK_FRAMES];
-/// app.render(&mut block);
+/// app.render(&mut block, &mut OneCore);
 /// assert_ne!(block, [[1; 2]; BLOCK_FRAMES]);
 /// ```
 #[derive(Debug)]
@@ -111,7 +110,8 @@ pub struct App {
     session: &'static mut Session,
     picture: &'static mut Picture,
     interface: &'static mut Interface,
-    sound: Sound,
+    /// Nothing once a measurement has taken the engine.
+    sound: Option<Sound>,
     schedule: Schedule,
     /// Whether the last step prepared a waveform.
     has_prepared: bool,
@@ -165,7 +165,7 @@ impl App {
             session,
             picture: picture(&storage.picture),
             interface: interface(&storage.interface),
-            sound,
+            sound: Some(sound),
             schedule: Schedule::new(),
             has_prepared: false,
             load,
@@ -211,9 +211,9 @@ impl App {
     /// further calls time the first one alone.
     #[cfg(feature = "measurement")]
     pub fn step_split(&mut self, cores: &mut impl Cores) -> BothCores {
-        self.split
-            .as_mut()
-            .map_or(BothCores::Off, |split| split.step(self.session, cores))
+        self.split.as_mut().map_or(BothCores::Off, |split| {
+            split.step(self.session, &mut Inner(cores))
+        })
     }
 
     /// Returns whether the whole demo song fits and has all of its sounds and breaks. What
@@ -251,7 +251,7 @@ impl App {
     ///
     /// With the feature `measurement`, the second call replaces the instrument for good with a
     /// measurement: it plays silence, takes no input, and times the songs of `vave-kernels`
-    /// with the real engine, and small pieces of work. It draws only what gives some of these
+    /// with the sound engine, and small pieces of work. It draws only what gives some of these
     /// a transfer to the display beside them. Only one instrument of a program can measure.
     /// Another one plays on, and so does every one without the feature.
     pub fn play_demo(&mut self, now: Time) {
@@ -273,17 +273,26 @@ impl App {
         }
     }
 
-    /// Replaces `block` with the next one, and moves the song on.
+    /// Replaces `block` with the next one, which both processors render, and moves the song on.
+    ///
+    /// Once the second processor is lost, its tracks stay silent, the overview marks them, and
+    /// each later [`LoadReport`] tells it.
     ///
     /// It is safe to call in the audio path.
-    pub fn render(&mut self, block: &mut Block) {
-        if self.is_measuring() {
+    pub fn render(&mut self, block: &mut Block, cores: &mut impl Cores) {
+        let Some(sound) = &mut self.sound else {
             *block = [[0; 2]; BLOCK_FRAMES];
-        } else {
-            self.sound.render(self.session, block);
-            if self.sound.take_refusal() {
-                self.has_refused = true;
-                self.load.add_fault(Fault::Setting);
+            return;
+        };
+        sound.render_on(&mut Inner(cores), self.session, block);
+        if sound.take_refusal() {
+            self.has_refused = true;
+            self.load.add_fault(Fault::Setting);
+        }
+        if sound.is_alone() && !self.load.has_fault(Fault::Processor) {
+            self.load.add_fault(Fault::Processor);
+            for track in Sound::tracks_of_second_processor() {
+                self.interface.set_lost(track);
             }
         }
     }
@@ -298,7 +307,9 @@ impl App {
     /// It is safe to call in the audio path.
     pub fn give_way(&mut self) {
         self.load.add_late_block();
-        self.sound.drop_voice();
+        if let Some(sound) = &mut self.sound {
+            sound.drop_voice();
+        }
     }
 
     /// Obeys an input.
@@ -309,7 +320,11 @@ impl App {
         let start = self.clock.now();
         match input {
             Input::Event(event) => self.interface.handle(event, self.session, now),
-            Input::Volume(volume) => self.sound.set_volume(volume),
+            Input::Volume(volume) => {
+                if let Some(sound) = &mut self.sound {
+                    sound.set_volume(volume);
+                }
+            }
         }
         self.load.add_input(self.clock.since(start));
     }

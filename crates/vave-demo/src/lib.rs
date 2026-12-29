@@ -1,10 +1,11 @@
-//! The simple sounds with which the interface is tried out.
+//! The sounds of the instrument: the four tracks and the mixer of `vave-engine`, played by a
+//! [`Session`](vave_ui::Session).
 //!
-//! [`Sound`] plays the four tracks of a [`Session`](vave_ui::Session): a bass and
-//! pads with the synthesizer of `vave-engine`, chops with its sampler, and drums that a
-//! sine and a noise stand in for. The breaks of the sampler are computed from such drums
-//! when the sounds are created, unless the caller lends the recordings of the firmware. A
-//! mixer with a delay and a reverb adds them. The crate holds no samples.
+//! [`Sound`] plays a drum kit, a sampler, and two synthesizers, and brings every value that the
+//! screens change into their patches and into the mixer. Two processors can share the work of a
+//! block, for which the caller passes [`Cores`]. The breaks of the sampler are computed from
+//! simple drums when the sounds are created, unless the caller lends the recordings of the
+//! firmware. The crate holds no samples.
 //!
 //! The crate is portable. It uses only `core`, allocates nothing, and holds no
 //! unsafe code. [`Memory`] holds everything that is too large for a stack.
@@ -17,10 +18,11 @@
 #![forbid(unsafe_code)]
 
 mod breaks;
-mod bus;
+mod changes;
+mod cores;
 mod drums;
 mod recorded;
 mod sound;
 
-pub use bus::Lines;
-pub use sound::{Frame, Memory, Sound};
+pub use cores::{Cores, Job, OneCore};
+pub use sound::{Frame, Memory, Parts, Sound};

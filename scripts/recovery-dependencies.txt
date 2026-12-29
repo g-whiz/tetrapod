@@ -31,6 +31,7 @@ crates/vave-firmware/src/ram_code.rs
 crates/vave-firmware/src/retained.rs
 crates/vave-firmware/src/second_core.rs
 crates/vave-firmware/src/second_core/device.rs
+crates/vave-firmware/src/second_core/steps.rs
 crates/vave-firmware/src/small_worker.rs
 crates/vave-firmware/src/flash_reading.rs
 crates/vave-firmware/src/instruction_cases.rs

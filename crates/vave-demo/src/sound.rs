@@ -1,59 +1,55 @@
 use core::{fmt, mem};
 
 use static_cell::{ConstStaticCell, StaticCell};
-use vave_dsp::{SAMPLE_RATE, TICK_FRAMES};
+use vave_dsp::{
+    drums::metal::{LOOP_SAMPLES, Loops},
+    reverb::Reverb,
+};
 use vave_engine::{
-    Recording, SAMPLER, SYNTHESIZER, TrackReport, context::TickContext, sampler::Sampler,
-    synthesizer::Synthesizer,
+    Fault, Recording, StereoBlock, Track, TrackAudio,
+    mixer::{DELAY_SAMPLES, Lines, MixerChange, Performance},
 };
-use vave_mod::{ModuleDescriptor, Norm, Patch, PatchChange, Place, TrackModulation};
-use vave_seq::{
-    BLOCK_FRAMES, BlockOutput, EditError, Event, MELODIC_EFFECTS, NoteStart, TRACKS, TickIndex,
-    TrackIndex,
-};
-use vave_ui::{HitIndex, Interface, KitSound, ProjectMemory, Session, Sounds, SynthesizerSound};
+use vave_mod::Patch;
+use vave_seq::{BLOCK_FRAMES, BlockOutput, EditError, TRACKS, TrackIndex};
+use vave_ui::{Interface, Mixer, ProjectMemory, Session, Sounds};
 
 use crate::{
     breaks,
-    bus::{Bus, Lines},
-    drums::{Hit, KIT, Recipe},
+    changes::{self, Changes, Progress},
+    cores::{Cores, FIRST_TRACKS, Job, OneCore, Shared},
     recorded,
 };
 
 /// A sample of 24 bits for the left and the right channel.
 pub type Frame = [i32; 2];
 
-const TICK: usize = TICK_FRAMES as usize;
-
-/// Stretches the bars of a break to the tempo of the song by their speed.
-const FOLLOWS_TEMPO: [(u8, Norm); 1] = [(0, Norm::for_choice(1, 2))];
-
-type Module = (Place, &'static ModuleDescriptor);
-/// The modules of a synthesizer track.
-const MELODIC: [Module; 2] = [
-    (Place::NoteEffects, &MELODIC_EFFECTS),
-    (Place::Instrument, &SYNTHESIZER),
-];
+/// The voices of the pads, which [`Sound::drop_voice`] takes away one by one.
+const PAD_VOICES: u8 = 4;
+const PADS: u8 = 3;
+const _: () = assert!(
+    FIRST_TRACKS <= PADS as usize,
+    "the second processor plays the pads"
+);
 
 /// Everything that a [`Sound`] keeps outside of the stack.
 ///
 /// A program holds it in a static and lends it to one [`Sound`]. All of its bytes are zero at
 /// first, so an image does not store them.
 pub struct Memory {
+    mixer: StaticCell<vave_engine::mixer::Mixer>,
     patches: StaticCell<[Patch; TRACKS]>,
-    output: StaticCell<BlockOutput>,
-    chops: StaticCell<TrackModulation>,
-    modulations: [StaticCell<TrackModulation>; 2],
-    lines: ConstStaticCell<Lines>,
-    kit: StaticCell<[Hit; KIT.len()]>,
+    changes: StaticCell<[Changes; TRACKS]>,
+    tracks: [StaticCell<Track>; TRACKS],
+    events: StaticCell<BlockOutput>,
+    mixed: ConstStaticCell<StereoBlock>,
+    loops: ConstStaticCell<[i16; LOOP_SAMPLES]>,
+    delay: ConstStaticCell<[i16; DELAY_SAMPLES]>,
+    reverb: ConstStaticCell<[i16; Reverb::LINE_SAMPLES]>,
     first_break: ConstStaticCell<breaks::Data>,
     second_break: ConstStaticCell<breaks::Data>,
     room: ConstStaticCell<breaks::Line>,
     computed: StaticCell<[Recording<'static>; breaks::COUNT]>,
     recorded: StaticCell<[Recording<'static>; recorded::COUNT]>,
-    sampler: StaticCell<Sampler>,
-    synthesizers: [StaticCell<Synthesizer>; 2],
-    bus: StaticCell<Bus>,
 }
 
 impl fmt::Debug for Memory {
@@ -71,34 +67,29 @@ impl Default for Memory {
 impl Memory {
     /// Creates the memory, which a constant or a static holds without a temporary
     /// copy on the stack.
+    #[expect(
+        clippy::large_stack_arrays,
+        reason = "a constant or a static holds the value without a copy on the stack"
+    )]
     #[must_use]
     pub const fn new() -> Self {
         Self {
             patches: StaticCell::new(),
-            output: StaticCell::new(),
-            chops: StaticCell::new(),
-            modulations: [const { StaticCell::new() }; 2],
-            lines: ConstStaticCell::new(Lines::new()),
-            kit: StaticCell::new(),
+            changes: StaticCell::new(),
+            tracks: [const { StaticCell::new() }; TRACKS],
+            mixer: StaticCell::new(),
+            events: StaticCell::new(),
+            mixed: ConstStaticCell::new(StereoBlock::SILENT),
+            loops: ConstStaticCell::new([0; _]),
+            delay: ConstStaticCell::new([0; _]),
+            reverb: ConstStaticCell::new([0; _]),
             first_break: ConstStaticCell::new(breaks::EMPTY),
             second_break: ConstStaticCell::new(breaks::EMPTY),
             room: ConstStaticCell::new([0.0; _]),
             computed: StaticCell::new(),
             recorded: StaticCell::new(),
-            sampler: StaticCell::new(),
-            synthesizers: [const { StaticCell::new() }; 2],
-            bus: StaticCell::new(),
         }
     }
-}
-
-#[inline(never)]
-fn hits<const COUNT: usize>(
-    cell: &'static StaticCell<[Hit; COUNT]>,
-    recipes: [Recipe; COUNT],
-) -> &'static mut [Hit; COUNT] {
-    let mut seeds = 1..;
-    cell.init_with(|| recipes.map(|recipe| Hit::new(recipe, seeds.next().unwrap_or_default())))
 }
 
 #[inline(never)]
@@ -107,46 +98,60 @@ fn patches(cell: &'static StaticCell<[Patch; TRACKS]>) -> &'static mut [Patch; T
 }
 
 #[inline(never)]
-fn modulation(cell: &'static StaticCell<TrackModulation>) -> &'static mut TrackModulation {
-    cell.init_with(TrackModulation::new)
+fn changes(cell: &'static StaticCell<[Changes; TRACKS]>) -> &'static mut [Changes; TRACKS] {
+    cell.init_with(|| [Changes::NONE; TRACKS])
+}
+
+/// Copies the start value from a constant, because no stack of the device can hold it.
+#[inline(never)]
+fn track(cell: &'static StaticCell<Track>) -> &'static mut Track {
+    cell.init_with(|| const { Track::new() })
 }
 
 #[inline(never)]
-fn output(cell: &'static StaticCell<BlockOutput>) -> &'static mut BlockOutput {
+fn mixer(
+    cell: &'static StaticCell<vave_engine::mixer::Mixer>,
+) -> &'static mut vave_engine::mixer::Mixer {
+    cell.init_with(vave_engine::mixer::Mixer::new)
+}
+
+#[inline(never)]
+fn events(cell: &'static StaticCell<BlockOutput>) -> &'static mut BlockOutput {
     cell.init_with(BlockOutput::new)
 }
 
 #[inline(never)]
-fn sampler(cell: &'static StaticCell<Sampler>, patch: &Patch) -> &'static mut Sampler {
-    cell.init_with(|| Sampler::new(patch))
+fn compute_breaks(memory: &'static Memory) -> Option<&'static [Recording<'static>]> {
+    let line = memory.room.take();
+    let [first, second] = breaks::PATTERNS;
+    let first = breaks::compute(first, memory.first_break.take(), line).ok()?;
+    let second = breaks::compute(second, memory.second_break.take(), line).ok()?;
+    Some(memory.computed.init([first, second]))
 }
 
-#[inline(never)]
-fn synthesizer(cell: &'static StaticCell<Synthesizer>, patch: &Patch) -> &'static mut Synthesizer {
-    let synthesizer = cell.init_with(|| Synthesizer::EMPTY);
-    synthesizer.follow(patch);
-    synthesizer
-}
-
-#[inline(never)]
-fn bus(cell: &'static StaticCell<Bus>, lines: &'static mut Lines) -> &'static mut Bus {
-    cell.init_with(|| Bus::new(lines))
-}
-
+/// The parts of the sound engine that a [`Sound`] has used, for something else that plays with
+/// them.
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "whoever takes the parts takes all of them"
+)]
 #[derive(Debug)]
-struct Chopped {
-    modulation: &'static mut TrackModulation,
-    sampler: &'static mut Sampler,
+pub struct Parts {
+    /// The four tracks.
+    pub tracks: [&'static mut Track; TRACKS],
+    /// The mixer of the engine.
+    pub mixer: &'static mut vave_engine::mixer::Mixer,
+    /// The events of a block.
+    pub events: &'static mut BlockOutput,
+    /// The finished loops of the metal oscillators.
+    pub loops: Loops<'static>,
+    /// The samples of the delay.
+    pub delay: &'static mut [i16; DELAY_SAMPLES],
+    /// The samples of the reverb.
+    pub reverb: &'static mut [i16; Reverb::LINE_SAMPLES],
 }
 
-#[derive(Debug)]
-struct Melodic {
-    modulation: &'static mut TrackModulation,
-    synthesizer: &'static mut Synthesizer,
-    voices: u8,
-}
-
-/// The four tracks and the mixer.
+/// The four tracks and the mixer of the sound engine, which play a [`Session`].
 ///
 /// # Examples
 ///
@@ -162,22 +167,34 @@ struct Melodic {
 /// ```
 #[derive(Debug)]
 pub struct Sound {
+    parts: Parts,
+    /// The patches as the tracks have them, apart from their changes in the present block.
     patches: &'static mut [Patch; TRACKS],
-    output: &'static mut BlockOutput,
-    kit: &'static mut [Hit; KIT.len()],
+    changes: &'static mut [Changes; TRACKS],
+    mixed: &'static mut StereoBlock,
     breaks: &'static [Recording<'static>],
-    chopped: Chopped,
-    melodic: [Melodic; 2],
-    /// The values that the instruments have at present.
+    /// The values of the screens that the patches follow.
     sounds: Sounds,
-    bus: &'static mut Bus,
+    mixer: Mixer,
+    performance: Performance,
+    /// Whether some values have not reached the patches yet.
+    is_behind: bool,
+    pad_voices: u8,
     has_refused: bool,
+    /// The refused changes that the tracks have counted.
+    refusals: u32,
+    /// The number of tracks that sound, which falls to [`FIRST_TRACKS`] for good when the
+    /// second processor is lost.
+    playing: usize,
+    peaks: [f32; TRACKS],
     /// Whether the meters skip the next block, so that they fall at half the rate.
     skips_meters: bool,
 }
 
 impl Sound {
     /// Creates the sounds of the demo project.
+    ///
+    /// It takes far longer than a block.
     ///
     /// # Panics
     ///
@@ -207,48 +224,48 @@ impl Sound {
         breaks: &'static [Recording<'static>],
         has_refused: bool,
     ) -> Self {
+        let (sounds, mixer_of_session) = (Sounds::new(), Mixer::default());
         let patches = patches(&memory.patches);
-        let chops = modulation(&memory.chops);
-        let [bass, pads] = memory.modulations.each_ref().map(modulation);
-        let [_, chop_patch, melodic_patches @ ..] = patches;
         let mut is_set = true;
-        is_set &= set_up(
-            chops,
-            chop_patch,
-            &[(Place::Instrument, &SAMPLER)],
-            &FOLLOWS_TEMPO,
-        );
-        let sounds = Sounds::new();
-        for ((modulation, patch), track) in [&mut *bass, &mut *pads]
-            .into_iter()
-            .zip(melodic_patches)
-            .zip(TrackIndex::all().skip(2))
-        {
-            is_set &= set_up(modulation, patch, &MELODIC, &[]);
-            if let Some(sound) = sounds.synthesizer(track) {
-                is_set &= shape(modulation, patch, sound);
-            }
+        for (index, patch) in TrackIndex::all().zip(&mut *patches) {
+            is_set &= changes::set_up(patch, index, &sounds, &mixer_of_session, PAD_VOICES);
         }
-        let [bass_cell, pad_cell] = &memory.synthesizers;
-        let melodic = [(bass, bass_cell, 1), (pads, pad_cell, 4)];
-        Self {
-            kit: hits(&memory.kit, KIT),
-            has_refused: has_refused || !is_set,
-            breaks,
-            chopped: Chopped {
-                sampler: sampler(&memory.sampler, chops.patch()),
-                modulation: chops,
+        let mut sound = Self {
+            parts: Parts {
+                tracks: memory.tracks.each_ref().map(track),
+                mixer: mixer(&memory.mixer),
+                events: events(&memory.events),
+                loops: Loops::new(memory.loops.take()),
+                delay: memory.delay.take(),
+                reverb: memory.reverb.take(),
             },
-            melodic: melodic.map(|(modulation, cell, voices)| Melodic {
-                synthesizer: synthesizer(cell, modulation.patch()),
-                modulation,
-                voices,
-            }),
-            sounds,
-            bus: bus(&memory.bus, memory.lines.take()),
             patches,
-            output: output(&memory.output),
+            changes: changes(&memory.changes),
+            mixed: memory.mixed.take(),
+            breaks,
+            sounds,
+            mixer: mixer_of_session,
+            performance: Performance::NONE,
+            is_behind: false,
+            pad_voices: PAD_VOICES,
+            has_refused: has_refused || !is_set,
+            refusals: 0,
+            playing: TRACKS,
+            peaks: [0.0; TRACKS],
             skips_meters: false,
+        };
+        sound.load();
+        sound
+    }
+
+    /// Lets each track take its whole patch, which takes too long for a block that is heard.
+    #[inline(never)]
+    fn load(&mut self) {
+        let Self { parts, patches, .. } = self;
+        let tracks = parts.tracks.iter_mut().zip(&**patches);
+        for (index, (track, patch)) in TrackIndex::all().zip(tracks) {
+            let input = vave_engine::TrackInput::new(index, parts.events, patch, &[]);
+            track.render(&input.with_load());
         }
     }
 
@@ -263,9 +280,29 @@ impl Sound {
         session: &mut Session,
     ) -> (Self, Result<(), EditError>) {
         let sound = Self::new(memory);
-        session.set_breaks(sound.breaks());
-        let filled = vave_ui::fill_with_demo(session);
+        let filled = sound.fill(session);
         (sound, filled)
+    }
+
+    /// Does what [`with_demo`](Self::with_demo) does, with the breaks of the firmware as in
+    /// [`with_breaks`](Self::with_breaks).
+    ///
+    /// # Panics
+    ///
+    /// Panics if another value has already used `memory`.
+    pub fn with_breaks_and_demo(
+        memory: &'static Memory,
+        data: &'static [u8],
+        session: &mut Session,
+    ) -> Option<(Self, Result<(), EditError>)> {
+        let sound = Self::with_breaks(memory, data)?;
+        let filled = sound.fill(session);
+        Some((sound, filled))
+    }
+
+    fn fill(&self, session: &mut Session) -> Result<(), EditError> {
+        session.set_breaks(self.breaks);
+        vave_ui::fill_with_demo(session)
     }
 
     /// Returns the breaks for [`Session::set_breaks`](vave_ui::Session::set_breaks).
@@ -317,34 +354,37 @@ impl Sound {
         self.patches
     }
 
-    /// Sets the volume of both channels, from 0 to 1.
-    pub fn set_volume(&mut self, volume: f32) {
-        self.bus.set_volume(volume);
+    /// Returns whether the second processor was lost, so the synthesizers are silent for good.
+    #[must_use]
+    pub const fn is_alone(&self) -> bool {
+        self.playing == FIRST_TRACKS
     }
 
-    /// Gives the memory of the delay and the reverb to something else that runs in place of
-    /// these sounds. They play without both effects from then on, and the next call returns nothing.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use vave_demo::{Memory, Sound};
-    ///
-    /// static MEMORY: Memory = Memory::new();
-    /// let mut sound = Sound::new(&MEMORY);
-    /// assert!(sound.take_lines().is_some());
-    /// assert!(sound.take_lines().is_none());
-    /// ```
-    pub const fn take_lines(&mut self) -> Option<&'static mut Lines> {
-        self.bus.take_lines()
+    /// Returns the tracks that are silent without the second processor.
+    pub fn tracks_of_second_processor() -> impl Iterator<Item = TrackIndex> {
+        TrackIndex::all().skip(FIRST_TRACKS)
+    }
+
+    /// Sets the volume of both channels, from 0 to 1.
+    pub fn set_volume(&mut self, volume: f32) {
+        self.apply_to_mixer(changes::volume(volume));
+    }
+
+    fn apply_to_mixer(&mut self, change: MixerChange) {
+        self.has_refused |= self.parts.mixer.apply(change).is_err();
+    }
+
+    /// Gives the parts of the engine to something else that plays with them.
+    #[must_use]
+    pub fn into_parts(self) -> Parts {
+        self.parts
     }
 
     /// Takes a voice away from the pads, down to one, when the sound does not finish
     /// in time.
     pub fn drop_voice(&mut self) {
-        let [_, pads] = &mut self.melodic;
-        pads.voices = pads.voices.saturating_sub(1).max(1);
-        pads.synthesizer.limit_voices(pads.voices, pads.modulation);
+        self.pad_voices = self.pad_voices.saturating_sub(1).max(1);
+        self.is_behind = true;
     }
 
     /// Replaces `frames` with the next ones, and moves the song and its meters on.
@@ -352,214 +392,141 @@ impl Sound {
     /// The function works in blocks of [`BLOCK_FRAMES`] frames, and leaves a rest that
     /// is smaller as it was. It is safe to call in the audio path.
     pub fn render(&mut self, session: &mut Session, frames: &mut [Frame]) {
-        for block in frames.as_chunks_mut::<{ BLOCK_FRAMES as usize }>().0 {
-            session.next_block(self.patches, self.output);
-            self.bus.follow(session.mixer());
-            if self.chopped.sampler.chops_mut() != session.chops() {
-                self.chopped.sampler.chops_mut().clone_from(session.chops());
-            }
-            if self.sounds != *session.sounds() {
-                self.follow_sounds(session.sounds());
-            }
-            let tempo = f32::from(session.tempo().hundredths()) / (100.0 * 60.0 * SAMPLE_RATE);
-            for (tick, frames) in TickIndex::all().zip(block.as_chunks_mut::<TICK>().0) {
-                self.render_tick(tick, tempo);
-                let [left, right] = self.bus.finish();
-                for ((frame, left), right) in frames.iter_mut().zip(left).zip(right) {
-                    *frame = [to_sample(left), to_sample(right)];
-                }
-            }
-            if self.skips_meters {
-                self.bus.show_peaks(session);
-            }
-            self.skips_meters = !self.skips_meters;
-        }
+        self.render_on(&mut OneCore, session, frames);
     }
 
-    #[inline(never)]
-    fn follow_sounds(&mut self, sounds: &Sounds) {
-        let tracks = TrackIndex::all().zip(&mut *self.patches).skip(2);
-        for (melodic, (track, patch)) in self.melodic.iter_mut().zip(tracks) {
-            if let Some(sound) = sounds.synthesizer(track)
-                && self.sounds.synthesizer(track) != Some(sound)
-            {
-                self.has_refused |= !shape(melodic.modulation, patch, sound);
-            }
-        }
-        if self.sounds.kit() != sounds.kit() {
-            for ((number, recipe), hit) in HitIndex::all().zip(&KIT).zip(&mut *self.kit) {
-                if !sounds.kit().is_same_hit(self.sounds.kit(), number) {
-                    hit.shape(recipe, number, sounds.kit());
-                }
-            }
-        }
-        self.sounds.clone_from(sounds);
-    }
-
-    fn render_tick(&mut self, tick: TickIndex, tempo: f32) {
-        for (number, track) in TrackIndex::all().enumerate() {
-            let (mut left, mut right) = ([0.0; TICK], [0.0; TICK]);
-            let events = self.output.events(track, tick);
-            match number {
-                0 => {
-                    for note in starts(events) {
-                        start_hit(self.kit, self.sounds.kit(), note);
-                    }
-                    for hit in &mut *self.kit {
-                        hit.add(&mut left, &mut right);
-                    }
-                }
-                1 => {
-                    let breaks = self.breaks;
-                    self.has_refused |= !self.chopped.take(events, breaks);
-                    self.chopped.modulation.tick(self.output.position(tick));
-                    self.chopped.render(breaks, tempo, &mut left, &mut right);
-                }
-                _ => {
-                    if let Some(melodic) = self.melodic.get_mut(number - 2) {
-                        self.has_refused |= !melodic.take(events);
-                        melodic.modulation.tick(self.output.position(tick));
-                        melodic.render(&mut left, &mut right);
-                    }
-                }
-            }
-            self.bus.add(track, &mut left, &mut right);
-        }
-    }
-}
-
-/// Gives a track an instrument with these settings, and returns whether it accepted
-/// all of them.
-fn set_up(
-    modulation: &mut TrackModulation,
-    patch: &mut Patch,
-    modules: &[Module],
-    settings: &[(u8, Norm)],
-) -> bool {
-    let mut is_accepted = true;
-    let mut apply = |modulation: &mut TrackModulation, change: PatchChange| {
-        is_accepted &= modulation.apply(&change).is_ok() && patch.apply(&change).is_ok();
-    };
-    for &(place, module) in modules {
-        apply(modulation, PatchChange::Module(place, Some(module)));
-    }
-    for &(number, value) in settings {
-        if let Some(parameter) = modulation.patch().parameter(Place::Instrument, number) {
-            apply(modulation, PatchChange::Base(parameter, value));
-        }
-    }
-    is_accepted
-}
-
-/// Gives a synthesizer the values of a sound, and returns whether it accepted all of them.
-fn shape(modulation: &mut TrackModulation, patch: &mut Patch, sound: &SynthesizerSound) -> bool {
-    let mut is_accepted = true;
-    for (number, value) in sound.parameters() {
-        if let Some(parameter) = patch.parameter(Place::Instrument, number)
-            && patch.base(parameter) != value
-        {
-            let change = PatchChange::Base(parameter, value);
-            is_accepted &= modulation.apply(&change).is_ok() && patch.apply(&change).is_ok();
-        }
-    }
-    is_accepted
-}
-
-fn starts(events: impl Iterator<Item = Event>) -> impl Iterator<Item = NoteStart> {
-    events.filter_map(|event| match event {
-        Event::NoteStart(note) => Some(note),
-        _ => None,
-    })
-}
-
-/// Starts a hit, and ends the others in its choke group. A note without a hit is silent.
-fn start_hit(hits: &mut [Hit], kit: &KitSound, note: NoteStart) {
-    let Some(number) = HitIndex::new(note.number().number()) else {
-        return;
-    };
-    let group = kit.choke_group(number);
-    for (other, hit) in HitIndex::all().zip(hits) {
-        if other == number {
-            hit.start(note);
-        } else if group.is_some() && kit.choke_group(other) == group {
-            hit.choke();
-        }
-    }
-}
-
-/// Passes on what does not start or end a note, and returns whether it was accepted.
-fn follow(modulation: &mut TrackModulation, event: Event) -> bool {
-    match event {
-        Event::Patch(change) => return modulation.apply(&change).is_ok(),
-        Event::Jump(position) => modulation.set_position(position),
-        Event::ClipStart(start) => modulation.start_clip(start.origin()),
-        Event::Segment(lane, segment) => modulation.set_segment(lane, segment),
-        Event::NoteStart(_) | Event::NoteEnd(_) => {}
-    }
-    true
-}
-
-#[inline(never)]
-fn compute_breaks(memory: &'static Memory) -> Option<&'static [Recording<'static>]> {
-    let line = memory.room.take();
-    let [first, second] = breaks::PATTERNS;
-    let first = breaks::compute(first, memory.first_break.take(), line).ok()?;
-    let second = breaks::compute(second, memory.second_break.take(), line).ok()?;
-    Some(memory.computed.init([first, second]))
-}
-
-impl Chopped {
-    /// Returns whether the sampler accepted every change.
-    fn take(&mut self, events: impl Iterator<Item = Event>, breaks: &[Recording<'_>]) -> bool {
-        let mut is_accepted = true;
-        for event in events {
-            match event {
-                Event::NoteStart(start) => {
-                    self.sampler.note_on(start, breaks, self.modulation);
-                }
-                Event::NoteEnd(end) => self.sampler.note_off(end, self.modulation),
-                event => is_accepted &= follow(self.modulation, event),
-            }
-        }
-        is_accepted
-    }
-
-    fn render(
+    /// Does what [`render`](Self::render) does with two processors. The drums, the sampler, and
+    /// the mixer stay on this one. The output has the same bits.
+    ///
+    /// If the second processor is lost, both synthesizers are silent from this block on, and
+    /// `cores` is not asked again.
+    pub fn render_on(
         &mut self,
-        breaks: &[Recording<'_>],
-        quarter_notes_per_frame: f32,
-        left: &mut [f32; TICK],
-        right: &mut [f32; TICK],
+        cores: &mut impl Cores,
+        session: &mut Session,
+        frames: &mut [Frame],
     ) {
-        let context = TickContext::new(self.modulation, breaks, quarter_notes_per_frame);
-        let mut report = TrackReport::new();
-        self.sampler.render(&context, &mut report, left, right);
-        self.sampler.finish_tick(self.modulation);
+        for block in frames.as_chunks_mut::<{ BLOCK_FRAMES as usize }>().0 {
+            self.follow(session);
+            session.next_block(self.patches, self.parts.events);
+            self.render_tracks(cores, session);
+            self.mix(session);
+            let channels = self.mixed.left().iter().zip(self.mixed.right());
+            for (frame, (left, right)) in block.iter_mut().zip(channels) {
+                *frame = [to_sample(*left), to_sample(*right)];
+            }
+            self.finish(session);
+        }
     }
-}
 
-impl Melodic {
-    /// Returns whether the instrument accepted every change.
-    #[inline(never)]
-    fn take(&mut self, events: impl Iterator<Item = Event>) -> bool {
-        let mut is_accepted = true;
-        for event in events {
-            match event {
-                Event::NoteStart(start) => {
-                    self.synthesizer.note_on(start, self.modulation);
+    /// Passes the values of the screens on that have changed.
+    fn follow(&mut self, session: &Session) {
+        self.changes.iter_mut().for_each(Changes::clear);
+        if self.mixer != *session.mixer() {
+            self.mixer = *session.mixer();
+            self.performance = changes::performance(&self.mixer);
+            for change in changes::mutes(&self.mixer) {
+                self.apply_to_mixer(change);
+            }
+            self.is_behind = true;
+        }
+        if self.sounds != *session.sounds() {
+            self.sounds.clone_from(session.sounds());
+            self.is_behind = true;
+        }
+        if self.is_behind {
+            self.is_behind = false;
+            let patches = self.patches.iter_mut().zip(&mut *self.changes);
+            for (track, (patch, changes)) in TrackIndex::all().zip(patches) {
+                let voices = if track.number() == PADS {
+                    self.pad_voices
+                } else {
+                    PAD_VOICES
+                };
+                let wanted = (&self.sounds, &self.mixer);
+                match changes::follow(patch, changes, track, wanted, voices) {
+                    Progress::Done => {}
+                    Progress::Partial => self.is_behind = true,
+                    Progress::Refused => self.has_refused = true,
                 }
-                Event::NoteEnd(end) => self.synthesizer.note_off(end, self.modulation),
-                event => is_accepted &= follow(self.modulation, event),
             }
         }
-        is_accepted
     }
 
-    fn render(&mut self, left: &mut [f32; TICK], right: &mut [f32; TICK]) {
-        let context = TickContext::new(self.modulation, &[], 0.0);
-        let mut report = TrackReport::new();
-        self.synthesizer.render(&context, &mut report, left, right);
-        self.synthesizer.finish_tick(self.modulation);
+    fn render_tracks(&mut self, cores: &mut impl Cores, session: &Session) {
+        let shared = Shared {
+            events: self.parts.events,
+            patches: self.patches,
+            changes: self.changes,
+            chops: session.chops(),
+            recordings: self.breaks,
+            loops: self.parts.loops,
+        };
+        let is_alone = self.is_alone();
+        let [drums, sampler, bass, pads] = &mut self.parts.tracks;
+        let mut here = || {
+            shared.render(0, drums);
+            shared.render(1, sampler);
+        };
+        if is_alone {
+            here();
+            return;
+        }
+        let mut there = Job {
+            tracks: [bass, pads],
+            shared,
+        };
+        if !cores.join(here, &mut there) {
+            self.playing = FIRST_TRACKS;
+        }
+    }
+
+    /// Adds the tracks. What a lost processor has left may be half written, so nothing reads
+    /// its tracks again.
+    fn mix(&mut self, session: &Session) {
+        static SILENT: TrackAudio = TrackAudio::SILENT;
+
+        let Parts {
+            tracks,
+            mixer,
+            events,
+            delay,
+            reverb,
+            ..
+        } = &mut self.parts;
+        let mut audio = [&SILENT; TRACKS];
+        let mut refusals = 0_u32;
+        let places = audio.iter_mut().zip(&mut self.peaks);
+        for (index, ((place, peak), track)) in
+            TrackIndex::all().zip(places.zip(tracks.iter().take(self.playing)))
+        {
+            *place = track.audio();
+            let report = track.report();
+            refusals = refusals.saturating_add(report.count(Fault::RefusedChange));
+            if session.mixer().is_heard(index) {
+                let [left, right] = report.peaks();
+                *peak = peak.max(left).max(right);
+            }
+        }
+        self.has_refused |= refusals > self.refusals;
+        self.refusals = refusals;
+        let mut lines = Lines::new(delay, reverb);
+        mixer.mix(audio, &self.performance, events, &mut lines, self.mixed);
+    }
+
+    /// Does what a finished block leads to.
+    fn finish(&mut self, session: &mut Session) {
+        for (index, patch) in TrackIndex::all().zip(&mut *self.patches) {
+            for change in self.parts.events.patch_changes(index) {
+                self.has_refused |= patch.apply(&change).is_err();
+            }
+        }
+        if self.skips_meters {
+            for (index, peak) in TrackIndex::all().zip(&mut self.peaks) {
+                session.set_peak(index, mem::take(peak));
+            }
+        }
+        self.skips_meters = !self.skips_meters;
     }
 }
 

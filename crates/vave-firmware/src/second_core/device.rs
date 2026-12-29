@@ -15,7 +15,7 @@ use core::{
 use vave_app::Job;
 use vave_recovery::{Mailbox, StepOutcome, TICKS_PER_MS};
 
-use super::{WORK_TICKS, wait};
+use super::{has_fault, wait};
 use crate::{
     ram_code,
     recovery::{clear_shared_faults, hold_second_core, set_debug_access, shared_faults},
@@ -207,6 +207,7 @@ global_asm!(
 
 // An illegal instruction, which the chip answers with an exception. If it does not, CPU1
 // stops here.
+#[cfg(feature = "recovery-test")]
 global_asm!(
     ".section .cpu1.text.vave_second_core_fault,\"ax\",@progbits",
     ".p2align 2",
@@ -219,6 +220,7 @@ global_asm!(
 
 unsafe extern "C" {
     fn vave_second_core_entry();
+    #[cfg(feature = "recovery-test")]
     fn vave_second_core_fault() -> !;
 }
 
@@ -226,8 +228,15 @@ pub(super) fn worker_entry() -> usize {
     (vave_second_core_entry as *const ()).expose_provenance()
 }
 
+/// Returns whether the processor may run the program of CPU1 and the functions of the sound
+/// engine from RAM.
+pub(super) fn may_run() -> bool {
+    let windows = ram_code::windows();
+    windows.allow(worker_code()) && windows.allow_code()
+}
+
 /// Returns where the entry and the program of CPU1 lie.
-pub(super) fn worker_code() -> Range<u32> {
+fn worker_code() -> Range<u32> {
     let main = (vave_second_core_main as *const ()).expose_provenance();
     let entry = worker_entry();
     entry.min(main) as u32..entry.max(main) as u32 + WORKER_BYTES
@@ -237,7 +246,9 @@ pub(super) fn worker_code() -> Range<u32> {
 pub(super) enum Work {
     Nothing,
     /// Raises the counter of the mailbox and never ends.
+    #[cfg(feature = "recovery-test")]
     Endless,
+    #[cfg(feature = "recovery-test")]
     Fault,
 }
 
@@ -245,7 +256,9 @@ pub(super) enum Work {
 const WORKER_BYTES: u32 = 1024;
 
 const NOTHING: u32 = 1;
+#[cfg(feature = "recovery-test")]
 const ENDLESS: u32 = 2;
+#[cfg(feature = "recovery-test")]
 const FAULT: u32 = 3;
 const JOB: u32 = 4;
 
@@ -286,25 +299,30 @@ pub(super) fn is_ready() -> bool {
 pub(super) fn submit(request: u32, work: Work) {
     let kind = match work {
         Work::Nothing => NOTHING,
+        #[cfg(feature = "recovery-test")]
         Work::Endless => ENDLESS,
+        #[cfg(feature = "recovery-test")]
         Work::Fault => FAULT,
     };
     write_request(request, kind, 0);
 }
 
 /// Runs `here` on CPU0 and `job` on CPU1. Returns only when CPU1 no longer uses what the
-/// job borrows: with `true` if it has finished, and with `false` if it was late and is
-/// held. If it is late and the hold fails, this calls `note_loss` and stops the image.
+/// job borrows: with `true` if it has finished, and with `false` if it had a fault or took
+/// longer than `ticks` after `here`, and is held. If the hold fails, this calls `note_loss`
+/// and stops the image.
 pub(super) fn run_beside(
     request: u32,
-    job: &mut Job<'_>,
+    ticks: u32,
+    job: &mut Job<'_, '_>,
     here: impl FnOnce(),
     note_loss: impl FnOnce(),
 ) -> bool {
     let address = ptr::from_mut(needs_send(job)).expose_provenance() as u32;
     write_request(request, JOB, address);
     here();
-    if wait(WORK_TICKS, || finished() == request) {
+    let has_ended = || finished() == request;
+    if wait(ticks, || has_ended() || has_fault()) && has_ended() {
         return true;
     }
     if !hold_beside_interrupts() {
@@ -362,11 +380,13 @@ extern "C" fn vave_second_core_main() -> ! {
             continue;
         }
         match kind {
+            #[cfg(feature = "recovery-test")]
             ENDLESS => count_for_ever(),
             // SAFETY: The function takes nothing and returns nothing.
+            #[cfg(feature = "recovery-test")]
             FAULT => unsafe { vave_second_core_fault() },
             JOB => {
-                let job = with_exposed_provenance_mut::<Job<'_>>(job as usize);
+                let job = with_exposed_provenance_mut::<Job<'_, '_>>(job as usize);
                 // SAFETY: The check word shows that `run_beside` has handed this job over. It
                 // borrows the job until this piece of work is done or CPU1 is held, and a
                 // job may go to another processor.
@@ -389,6 +409,7 @@ fn cycles() -> u32 {
     reason = "the program of CPU1 must not call flash"
 )]
 #[inline(always)]
+#[cfg(feature = "recovery-test")]
 fn count_for_ever() -> ! {
     let mut count = 0_u32;
     loop {

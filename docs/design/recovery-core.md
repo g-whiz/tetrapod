@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-28 |
+| Date | 2026-12-29 |
 | Applies to | The crates `vave-recovery` and `vave-recovery-core`, their glue in `vave-firmware`, and their emulator tests |
 
 ## Abstract
@@ -230,9 +230,9 @@ None of the existing functions for these resets stops the watchdog. In `fm1`, `e
 
 ## 9. Panic and Exceptions
 
-The panic handler of the firmware masks interrupts, switches the lights of the panel off, and stops. The service interrupt then no longer runs, so the watchdog resets the chip. `fm1` can also panic inside its USB poll, and the same path covers that. The core has a panic handler of its own that does the same, without the lights. In the test build, the panic handler of the firmware also holds CPU1 through the core, because CPU1 could otherwise run on until the reset. If CPU1 itself panics, it only stops, and it touches no light. The entry for exceptions and the command `13` hold nothing. A fault of CPU1 can reach CPU0 too, and a hold could then stop CPU1 before it has stored the fault that step 7 looks for.
+The panic handler of the firmware masks interrupts, switches the lights of the panel off, and stops. The service interrupt then no longer runs, so the watchdog resets the chip. `fm1` can also panic inside its USB poll, and the same path covers that. The core has a panic handler of its own that does the same, without the lights. The panic handler of the firmware also holds CPU1 through the core, because CPU1 could otherwise run on until the reset. If CPU1 itself panics, it only stops, and it touches no light. The entry for exceptions and the command `13` hold nothing. A fault of CPU1 can reach CPU0 too, and a hold could then stop CPU1 before it has stored the fault that step 7 looks for.
 
-The processor takes an exception, such as an illegal instruction, through vector 1. Both cores share this vector. The glue installs an entry there that masks interrupts. In the test build, which alone starts CPU1, it then reads the number of its core. On CPU0 it clears the four light bits (Section 5.3 of `docs/design/instrument.md`) and stops. On CPU1 it stores the causes and the address in the mailbox at `0x01C7F700` and stops. The entry uses no stack, because the stack pointer may be the fault.
+The processor takes an exception, such as an illegal instruction, through vector 1. Both cores share this vector. The glue installs an entry there that masks interrupts. It then reads the number of its core. On CPU0 it clears the four light bits (Section 5.3 of `docs/design/instrument.md`) and stops. On CPU1 it stores the causes and the address in the mailbox at `0x01C7F700` and stops. The entry uses no stack, because the stack pointer may be the fault.
 
 The glue installs the entry with the highest priority, directly after `Board::from_reset()`, which clears the interrupt configuration. It first clears the causes that the bootloader may have left, as felucca-bsp does [BSP-IRQ].
 
@@ -322,6 +322,8 @@ A new mode of `tools/vave-emulator-runner`, run by `just check-device`, boots th
 | Endless work without a `7D` message | CPU0 holds CPU1 |
 | Command `14` beside the endless work of step 5 | CPU1 held within 1 s, and then a watchdog reset |
 | Illegal instruction in step 7 that only CPU1 takes, that both take, or that raises nothing | The fault in the result, directly or after a reset, or a failed step |
+| CPU1 renders the synthesizers, never starts for them, or stops during the song, in a test build and in a release build | No reset, bit 2 of the faults in the load report only after a failure, sound of the other tracks in the release build, and download mode with reason 1 on `7D` |
+| CPU1 stops during the song, and its hold does not read back | Watchdog reset, and then a start that plays on both cores |
 | Step 8 to its end, with a CPU1 that stops in it, with a `7D` message, with another pause, read mode, or divider of the flash controller, and with a command that stops the main loop | Equal blocks on one core and on both, a job after its deadline, download mode with reason 1, no measurement, and a watchdog reset |
 | Every scenario | No change to flash |
 
@@ -342,7 +344,7 @@ Six more checks apply to every scenario, because the emulator itself accepts the
 
 The runner supplies register `0x100C0`: `0x01` after power-on, and `0x20` after every reset. The unit differs here, because it showed `0x01` after a watchdog reset (Section 4.9 of `docs/research/device-safety.md`). The setting of the exception source in `0x01EEF100` reads as 0. After download mode the runner does not judge the P33 reset cause, because the emulator reports `PR_PWR` there and the chip may not.
 
-Only the steps of the test start CPU1. For the other scenarios, the runner puts a short program into RAM and runs it on the second processor of the emulator, in turns of at most 128 instructions of CPU0. The hold bit stops the program. Section 5 of `docs/design/device-toolchain.md` describes what the runner assumes about CPU1. The run bit always reads 0 and bit 24 always 1, as in every read of a chip that this project found.
+The image starts CPU1 for the sound at every start (Section 6.1 of `docs/design/instrument.md`), except at a start that carries out a step of the test. The scenarios that need a CPU1 of their own keep the start of the image without effect. For them, the runner puts a short program into RAM and runs it on the second processor of the emulator, in turns of at most 128 instructions of CPU0. The hold bit stops the program. Section 5 of `docs/design/device-toolchain.md` describes what the runner assumes about CPU1. The run bit always reads 0 and bit 24 always 1, as in every read of a chip that this project found.
 
 The runner decides about each write to RAM in the two scenarios in which writes to the record can fail. They run without the just-in-time compiler, because compiled code writes to RAM directly.
 

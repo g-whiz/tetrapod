@@ -59,6 +59,7 @@ impl Limiter {
     /// slices have the same length, and the frames that only one of them has become
     /// silent. The function is safe to call in the audio path. Each frame costs the same,
     /// apart from samples that are not finite.
+    #[inline(never)]
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         let frames = left.len().min(right.len());
         let (left, left_only) = left.split_at_mut(frames);

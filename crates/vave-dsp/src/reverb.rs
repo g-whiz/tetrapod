@@ -266,6 +266,7 @@ impl Reverb {
 
     /// Replaces the sum of both channels in `left` with the echoes, and writes those of the
     /// right channel over `right`.
+    #[inline(never)]
     fn run(&mut self, left: &mut [f32], right: &mut [f32], line: &mut [i16]) {
         let Some(line) = line.first_chunk_mut() else {
             left.fill(0.0);

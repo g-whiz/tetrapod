@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-28 |
+| Date | 2026-12-29 |
 | Applies to | The firmware as a whole: its features, crates, data flow, and resource budgets |
 
 ## Abstract
@@ -292,13 +292,13 @@ Project Status of `AGENTS.md` says which crates exist. The names of crates that 
 | `vave-seq` | Portable | Clock, steps, clips, scenes, note effects, and tunings |
 | `vave-canvas` | Portable | The functions that draw shapes, apart from the screens so that they are built for speed |
 | `vave-ui` | Portable | The screens, the meaning of the controls, and the pictures |
-| `vave-demo` | Portable | The simple sounds with which the interface is tried out |
+| `vave-demo` | Portable | The sounds of the instrument: the tracks and the mixer of `vave-engine`, driven by the interface |
 | `vave-web` | Host tool, for a browser | The interface and these sounds as a WebAssembly module, and the page that shows them |
 | `vave-project` | Portable | The project format, its versions, and its validation |
 | `vave-hal` | Hardware | The interface to fm1-rust, the core mailbox, flash ranges, and the FFT unit |
 | `vave-recovery` | Portable | The decisions of the recovery core, as state machines |
 | `vave-recovery-core` | Hardware | The recovery core, a program linked on its own and embedded in the firmware image |
-| `vave-app` | Portable | The instrument as the firmware runs it: the interface, the sounds, the input, and the load report, and a measurement of the real engine that only the test build holds (`docs/design/instrument.md`) |
+| `vave-app` | Portable | The instrument as the firmware runs it: the interface, the sounds, the input, and the load report, and a measurement of the sound engine that only the test build holds (`docs/design/instrument.md`) |
 | `vave-panel` | Portable | The commands that set the display up, and the matrix of the keys, knobs, and lights, under the licence of their sources (Sections 4 and 5.2 of `docs/design/instrument.md`) |
 | `vave-firmware` | Hardware | The binary: start-up, scheduling, screen, controls, and USB. Its package also holds the test binary `vave-dsp-check`, which runs the test kernels as target code, and two binaries for the emulator only: `vave-prototype`, which runs the interface, and `vave-drawing-cost`, which draws its screens for an estimate of their time. |
 | `vave-kernels` | Portable | Test kernels that the host and the target both run, the log contract between the images and the runner, and the portable parts of the benchmark: the full load, the cases, the statistics, and the records |
@@ -320,9 +320,9 @@ Portable crates use `no_std` and allocate nothing. They take buffers and tables 
 | PROP-1 | Block | 128 frames, as in most FM-1 firmware | Benchmark |
 | PROP-2 | Control tick | 32 frames, which is 0.73 ms, with ramps between ticks. OD-51 allows 64 if the load does not fit. | Benchmark and listening |
 | PROP-3 | Clock | 320 MHz at first, set by the firmware at start-up because the V15 bootloader hands over 360 MHz, and M-Bootloader 3.1 does too according to its source code (`docs/design/clock-and-status.md`) | Stability test of this unit |
-| PROP-4 | Cores | CPU0 runs interrupts, USB, screen, controls, sequencing, and note effects. CPU1 renders. CPU0 takes over part of the rendering if CPU1 is too full. | Benchmark |
+| PROP-4 | Cores | CPU0 runs interrupts, USB, screen, controls, sequencing, and note effects. CPU1 renders. CPU0 takes over part of the rendering if CPU1 is too full. The present firmware renders two tracks and the mixer on CPU0 and the synthesizers on CPU1 (Section 6.1 of `docs/design/instrument.md`). | Benchmark |
 | PROP-5 | Budget | The slowest block of the heaviest supported project uses at most 80% of a block, which is 2,320 us, on each core. The figure is open again because of OD-195 (question 17 in Section 10). A reserve is needed, because the interrupts and the drawing also take time. | Owner, and measurements on the unit |
-| PROP-6 | Fallback | If CPU1 fails its checks, CPU0 renders with fewer voices | Benchmark |
+| PROP-6 | Fallback | If CPU1 fails its checks, CPU0 renders with fewer voices. In the present firmware, the tracks of CPU1 are silent instead. | Benchmark |
 | PROP-7 | Sample arithmetic | `f32` inside the engine, converted to Q23 at the output. WaveGraph's effects work in Q23, so reusing them needs conversions or a change to this proposal. | Benchmark |
 | PROP-8 | Codec | Breaks in 3 bits (OD-64), in blocks of 192 bytes with the step sizes of IMA ADPCM and with distances and index changes of their own. Drum hits in 4-bit IMA ADPCM, in blocks of 256 bytes (Section 4.2.1 of `docs/design/engine.md`). | Listening test of drum hits in 3 bits |
 | PROP-9 | Rate of the samples | 21.82 kHz for the breaks of OD-65, so that they fit in 176 KiB. 22.05 kHz by default for drum hits, and 44.1 kHz per sample. | Owner, and listening |
@@ -344,6 +344,8 @@ The battery check in Section 8.1 of `docs/design/device-access.md` uses the answ
 ## 6. Audio Path
 
 ### 6.1. Flow of a Block
+
+This is the plan. Section 6.1 of `docs/design/instrument.md` describes the simpler flow of the present firmware.
 
 1. CPU0 advances the sequencer by one block and passes the notes from the sequencer, the keys, and MIDI through the note effects of their track. It collects the resulting note events and the automation and control events with their frame offsets.
 2. CPU0 writes a job with the events, a job number, and a check word into the mailbox, and signals CPU1.

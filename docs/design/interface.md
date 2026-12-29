@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-28 |
+| Date | 2026-12-29 |
 | Applies to | The screens of the firmware, and what the keys, buttons, and knobs do on them |
 
 ## Abstract
@@ -113,6 +113,8 @@ When the user opens another project, the unit first saves the changes of the ope
 ### 3.6. Overview
 
 The overview shows the four tracks as large squares, each with four smaller squares for its clips. It is also the clip launcher. While a clip plays, a line runs clockwise along the border of its square and shows the progress through the clip (OD-71).
+
+If the processor that renders a track fails, the icon and the level of this track turn red on the overview, and the track stays silent until the next start (proposal, Section 6.1 of `docs/design/instrument.md`).
 
 The light of each clip's white key shows the state of the clip:
 

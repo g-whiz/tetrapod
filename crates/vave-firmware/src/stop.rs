@@ -27,7 +27,7 @@ fn mask_and_blank() {
     crate::panel_lines::blank();
 }
 
-#[cfg(all(target_os = "none", feature = "recovery-test"))]
+#[cfg(target_os = "none")]
 #[expect(
     unsafe_code,
     reason = "Rust has no other way to read the number of the core"
@@ -39,22 +39,18 @@ fn is_second_core() -> bool {
     number != 0
 }
 
-/// Stops the image. In a test build, the first processor also holds the second one, which
-/// could otherwise run on until the watchdog resets the chip. A panic of the second one
-/// touches nothing.
+/// Stops the image. The first processor also holds the second one, which could otherwise run on
+/// until the watchdog resets the chip. A panic of the second one touches nothing.
 #[cfg(target_os = "none")]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     #[cfg(feature = "emulator-log")]
     crate::emulator_log::write_line(concat!(env!("CARGO_BIN_NAME"), ": panic"));
-    #[cfg(feature = "recovery-test")]
-    {
-        if is_second_core() {
-            halt()
-        }
-        mask_and_blank();
-        crate::recovery::hold_second_core();
+    if is_second_core() {
+        halt()
     }
+    mask_and_blank();
+    crate::recovery::hold_second_core();
     halt_masked()
 }
 

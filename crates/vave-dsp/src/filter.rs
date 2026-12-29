@@ -110,6 +110,7 @@ impl Filter {
     ///
     /// It costs one division for the whole slice at rest, and one for every 8 frames
     /// while the cutoff or the resonance moves.
+    #[inline(never)]
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         let frames = left.len().min(right.len());
         let (left, _) = left.split_at_mut(frames);

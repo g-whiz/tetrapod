@@ -111,8 +111,7 @@ mod device {
     // An exception may come from a bad stack pointer, so its entry uses no
     // stack. Nothing feeds the watchdog any more, so it resets the chip. The
     // lights go off first, because a lit one would get its full current until then.
-    // The second processor, which only a test build starts, stores what it knows and stops,
-    // and the first one goes on.
+    // The second processor stores what it knows and stops, and the first one goes on.
     global_asm!(
         ".section .text.vave_exception_entry,\"ax\",@progbits",
         ".p2align 1",
@@ -120,7 +119,7 @@ mod device {
         "vave_exception_entry:",
         "cli",
         "csync",
-        ".if {has_second_core}",
+        ".if {starts_second_core}",
         "r0 = cnum",
         "if (r0 == 0) goto 2f",
         "r0 = {fault}",
@@ -154,7 +153,7 @@ mod device {
         "[r0+0] = r1",
         "csync",
         "1: goto 1b",
-        has_second_core = const cfg!(feature = "recovery-test") as u32,
+        starts_second_core = const crate::recovery::STARTS_SECOND_CORE as u32,
         fault = const Mailbox::FAULT,
         causes = const SECOND_CAUSES,
         shared_faults = const SHARED_FAULTS,

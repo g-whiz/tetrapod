@@ -182,6 +182,7 @@ impl Sampler {
     ///
     /// `context` holds the modulation after its tick. The report counts a
     /// [`Fault::SilentRecording`] if the recording of a new chop is gone.
+    #[inline(never)]
     pub fn render(
         &mut self,
         context: &TickContext<'_>,

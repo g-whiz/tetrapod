@@ -383,6 +383,7 @@ pub(super) fn run(memory: &mut Memory, song: &Song, share: Share, emit: &mut dyn
     } = memory.start_song();
     let (tracks, mixer) = engine.split();
     let tracks = tracks.each_mut();
+    let loops = Loops::new(loops);
     let Some(mut player) = SongPlayer::new(tracks, mixer, events, state, loops, (delay, line))
     else {
         return;
@@ -582,6 +583,7 @@ fn move_mixer(mixer: &mut Mixer, block: u32) {
 /// # Examples
 ///
 /// ```
+/// use vave_dsp::drums::metal::{LOOP_SAMPLES, Loops};
 /// use vave_kernels::{
 ///     Event, LINE_SAMPLES, Mixer, PlayedSong, SongPlayer, SongSequencer, SongState, Track,
 ///     load::DELAY_SAMPLES,
@@ -591,11 +593,12 @@ fn move_mixer(mixer: &mut Mixer, block: u32) {
 /// let [mut first, mut second, mut third, mut fourth] = [const { Track::new() }; 4];
 /// let tracks = [&mut first, &mut second, &mut third, &mut fourth];
 /// let (mut mixer, mut events, mut state) = (Mixer::new(), BlockOutput::new(), SongState::new());
-/// let mut loops = [0; SongPlayer::LOOP_SAMPLES];
+/// let mut loops = [0; LOOP_SAMPLES];
+/// let loops = Loops::new(&mut loops);
 /// let (mut delay, mut line) = ([0; DELAY_SAMPLES], [0; LINE_SAMPLES]);
 /// let lines = (&mut delay, &mut line);
 /// let mut player =
-///     SongPlayer::new(tracks, &mut mixer, &mut events, &mut state, &mut loops, lines).unwrap();
+///     SongPlayer::new(tracks, &mut mixer, &mut events, &mut state, loops, lines).unwrap();
 /// let (clips, mut sequencer) = (Song::new(), Sequencer::new());
 /// player.start(PlayedSong::Busy, SongSequencer::new(&clips, &mut sequencer));
 /// let mut stages = 0;
@@ -623,19 +626,14 @@ impl<'a> SongPlayer<'a> {
     /// The number of blocks of each song.
     pub const BLOCKS: u32 = BLOCKS;
 
-    /// The number of samples of the loops of the drums.
-    pub const LOOP_SAMPLES: usize = LOOP_SAMPLES;
-
-    /// Creates the player and computes the loops of the drums. Returns nothing when the
-    /// recording of the sampler is refused, which does not happen.
-    ///
-    /// It takes too long for the audio path.
+    /// Creates the player. `loops` are those of the drums. Returns nothing when the recording
+    /// of the sampler is refused, which does not happen.
     pub fn new(
         tracks: [&'a mut Track; TRACKS],
         mixer: &'a mut Mixer,
         events: &'a mut BlockOutput,
         state: &'a mut SongState,
-        loops: &'a mut [i16; LOOP_SAMPLES],
+        loops: Loops<'a>,
         lines: (&'a mut [i16; DELAY_SAMPLES], &'a mut [i16; LINE_SAMPLES]),
     ) -> Option<Self> {
         let recording = Recording::new(
@@ -651,7 +649,7 @@ impl<'a> SongPlayer<'a> {
             events,
             state,
             recording: recording.ok()?,
-            loops: Loops::new(loops),
+            loops,
             lines,
         })
     }

@@ -30,7 +30,7 @@ impl Threads {
 }
 
 impl Cores for Threads {
-    fn join(&mut self, here: impl FnOnce(), there: &mut Job<'_>) -> bool {
+    fn join(&mut self, here: impl FnOnce(), there: &mut Job<'_, '_>) -> bool {
         self.joins += 1;
         if self.lost_at.is_some_and(|lost| self.joins >= lost) {
             here();

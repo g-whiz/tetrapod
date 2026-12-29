@@ -262,10 +262,10 @@ fn the_bar_of_the_level_is_as_long_as_the_level() {
 #[test]
 fn a_lost_track_is_red_on_the_overview() {
     /// The brightest red of the palette as the display gets it.
-    const LOST: [u8; 2] = [0b11100_010, 0b010_01001];
+    const LOST: [u8; 2] = [0b1110_0010, 0b0100_1001];
 
     let mut stage = Stage::with_demo();
-    let mut count = |stage: &mut Stage| {
+    let count = |stage: &mut Stage| {
         stage.draw();
         stage.display.iter().filter(|pixel| **pixel == LOST).count()
     };

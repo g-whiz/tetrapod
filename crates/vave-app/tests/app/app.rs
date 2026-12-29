@@ -1,6 +1,8 @@
 use core::cell::Cell;
 
-use vave_app::{App, BLOCK_FRAMES, Block, Input, PacketKind, Region, Storage, Time};
+use vave_app::{
+    App, BLOCK_FRAMES, Block, Cores, Input, Job, OneCore, PacketKind, Region, Storage, Time,
+};
 use vave_ui::ProjectMemory;
 
 pub(crate) const PLAY: u8 = 39;
@@ -33,7 +35,7 @@ pub(crate) fn loudest(app: &mut App, blocks: usize) -> u32 {
     let mut block: Block = [[0; 2]; BLOCK_FRAMES];
     let mut loudest = 0;
     for _ in 0..blocks {
-        app.render(&mut block);
+        app.render(&mut block, &mut OneCore);
         let sizes = block.iter().flatten().map(|sample| sample.unsigned_abs());
         loudest = loudest.max(sizes.max().unwrap());
     }
@@ -279,7 +281,7 @@ fn a_late_block_takes_a_voice_from_the_pads() {
         }
         let mut blocks = vec![[[0; 2]; BLOCK_FRAMES]; 400];
         for block in &mut blocks {
-            app.render(block);
+            app.render(block, &mut OneCore);
         }
         blocks
     };
@@ -289,4 +291,34 @@ fn a_late_block_takes_a_voice_from_the_pads() {
     assert!(!is_same);
     let keeps_one_voice = thinner == song(9);
     assert!(keeps_one_voice);
+}
+
+/// Never starts its second processor.
+struct Lost;
+
+impl Cores for Lost {
+    fn join(&mut self, here: impl FnOnce(), _: &mut Job<'_, '_>) -> bool {
+        here();
+        false
+    }
+}
+
+#[test]
+fn a_lost_processor_is_reported_and_shown_and_the_drums_play_on() {
+    let now = Time::from_millis(1);
+    let mut app = new_app();
+    app.play_demo(now);
+    draw(&mut app, now);
+    let mut block: Block = [[0; 2]; BLOCK_FRAMES];
+    let mut loudest = 0;
+    for _ in 0..200 {
+        app.render(&mut block, &mut Lost);
+        let sizes = block.iter().flatten().map(|sample| sample.unsigned_abs());
+        loudest = loudest.max(sizes.max().unwrap());
+    }
+    assert!(loudest > 1 << 17, "the loudest sample is {loudest}");
+    assert_eq!(app.take_load().values[2], 0b100);
+    assert_eq!(app.take_load().values[2], 0b100, "the fault stays");
+    let later = Time::from_millis(200);
+    assert!(draw(&mut app, later) > 0, "the overview changes");
 }

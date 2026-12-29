@@ -2,6 +2,7 @@
 # loaded into the instruction cache again and again. Each line fits the mangled names of
 # functions. A star stands for what the compiler can change, such as the hash of a crate.
 11vave_engine11synthesizer*11Synthesizer11finish_tick
+11vave_engine11synthesizer*11Synthesizer11start_voice
 11vave_engine11synthesizer*11Synthesizer15release_surplus
 11vave_engine11synthesizer*11Synthesizer6render
 11vave_engine11synthesizer*11Synthesizer7note_on
@@ -16,6 +17,8 @@
 11vave_engine3kit8settings*13HitParameters3hat
 11vave_engine3kit8settings*13HitParameters4kick
 11vave_engine4note11note_values
+11vave_engine4slot*10InsertSlot6follow
+11vave_engine5mixer3sum*3Sum3run
 11vave_engine5mixer3sum3mix
 11vave_engine5mixer5level*5Level7process
 11vave_engine5mixer5sends*10ReverbSend3run
@@ -23,14 +26,15 @@
 11vave_engine5mixer6master*6Master3run
 11vave_engine5tempo*5Tempo6follow
 11vave_engine5track*5Chain12apply_events
-11vave_engine5track*5Track6render
+11vave_engine5track*5Chain4load
+11vave_engine5track*5Chain7replace
+11vave_engine5track10instrument*10Instrument7replace
 11vave_engine5track10instrument*10Instrument8note_off
 11vave_engine6voices*6Voices8quietest*6oldest*8Sounding15may_be_replaced*
 11vave_engine6voices4tail*4Tail3add
 11vave_engine7sampler*7Sampler6render
 11vave_engine7sampler*7Sampler7note_on
 11vave_engine7sampler5voice*6Values4read
-11vave_engine9recording*9Recording3new
 8vave_dsp10distortion*10Distortion18process_with_gains
 8vave_dsp10distortion*10Distortion3set
 8vave_dsp10oscillator*10Oscillator6render
@@ -41,6 +45,7 @@
 8vave_dsp4gain*10StereoGain3set
 8vave_dsp4gain*7FadeOut3add
 8vave_dsp4gain3run*3add*
+8vave_dsp4gate*4Gate10start_from
 8vave_dsp4ramp*5Ramps*10each_frame*4gain14multiply_frame*
 8vave_dsp5delay*5Delay3run
 8vave_dsp5drums5metal*11Oscillators3new
@@ -48,6 +53,7 @@
 8vave_dsp5drums5metal*5Metal6render
 8vave_dsp5drums5snare*5Snare6render
 8vave_dsp5noise*5Noise6render
+8vave_dsp6filter*6Filter12process_mono
 8vave_dsp6filter*6Filter3set
 8vave_dsp6filter5fixed*11FixedFilter*10for_groups*7process*
 8vave_dsp6filter5fixedINt*11FixedFilterKb0_E3set*
@@ -56,7 +62,6 @@
 8vave_dsp6reverb*4Line4pass*7Lattice*5Glide*
 8vave_dsp6reverb*4Line5write
 8vave_dsp6reverb*4Tank5cross*4Rest*
-8vave_dsp6reverb*6Reverb3run
 8vave_dsp6reverb5gains
 8vave_dsp7decoder*3End15silence_surplus
 8vave_dsp7limiter*7Limiter7process
@@ -69,13 +74,22 @@
 8vave_dsp9ring_down*8RingDown4stop
 8vave_dsp9three_bit*7Decoder10has_played
 8vave_dsp9three_bit*7Decoder14render_samples
+8vave_mod10descriptor*16ModuleDescriptor*4core3cmp9PartialEq2eq
 8vave_mod5curve*5Curve5apply
+8vave_mod5patch*5Patch14runs_per_voice
 8vave_mod5track*15TrackModulation11next_choice
+8vave_mod5track*15TrackModulation11set_segment
+8vave_mod5track*15TrackModulation4rest
 8vave_mod5track*15TrackModulation4tick
 8vave_mod5track*15TrackModulation7note_on
 8vave_mod5track*15TrackModulation8evaluate
 8vave_mod5track*15TrackModulation8is_moved
 8vave_mod5track*15TrackModulation8note_off
+8vave_mod5track*15TrackModulation8rest_all
 8vave_mod5track*15TrackModulation9end_voice
 8vave_mod5voice*6Voices8exchange
+8vave_mod7targets*12ParameterSet10take_first
+8vave_mod7targets*7Targets11add_targets
+8vave_mod7targets*7Targets8add_link
+8vave_mod7targets14prepared_curve
 8vave_mod9modulator*8settings8Settings7advance

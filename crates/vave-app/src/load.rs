@@ -16,6 +16,9 @@ pub(crate) enum Fault {
     Demo = 0,
     /// An instrument has refused a setting of the song.
     Setting = 1,
+    /// The second processor did not start, or did not finish its part of a block, so the
+    /// synthesizers are silent.
+    Processor = 2,
 }
 
 /// Counts what a [`LoadReport`] tells.

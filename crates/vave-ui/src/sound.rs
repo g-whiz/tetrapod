@@ -187,6 +187,14 @@ pub enum HitKind {
 pub struct KitSound([Norm; KIT_VALUES]);
 
 impl KitSound {
+    /// Returns the numbers and the values of the parameters of the instrument. It also returns
+    /// some numbers for which the instrument has no parameter.
+    ///
+    /// The function is safe to call in the audio path.
+    pub fn parameters(&self) -> impl Iterator<Item = (u8, Norm)> {
+        (0..).zip(self.0)
+    }
+
     /// Returns what makes the sound of a hit.
     ///
     /// The function is safe to call in the audio path.
@@ -224,15 +232,6 @@ impl KitSound {
     #[must_use]
     pub fn choke_group(&self, hit: HitIndex) -> Option<u8> {
         self.stored(place(hit, 14)).choice(5).checked_sub(1)
-    }
-
-    /// Returns whether a hit sounds the same in another kit.
-    ///
-    /// The function is safe to call in the audio path.
-    #[must_use]
-    pub fn is_same_hit(&self, other: &Self, hit: HitIndex) -> bool {
-        let same = |number: u8| self.stored(number) == other.stored(number);
-        (0..HIT_NUMBERS).all(|number| same(place(hit, number)))
     }
 
     fn applied(&self, number: u8) -> f32 {
