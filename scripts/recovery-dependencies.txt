@@ -17,6 +17,7 @@ scripts/pi32v2_code.py
 scripts/expand-crate
 scripts/check-crates
 crates/vave-firmware/build.rs
+crates/vave-firmware/breaks.ld
 crates/vave-firmware/image.ld
 crates/vave-firmware/stacks.ld
 crates/vave-recovery-core/build.rs

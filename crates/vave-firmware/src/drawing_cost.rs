@@ -136,6 +136,8 @@ static SESSION: ConstStaticCell<Session> = ConstStaticCell::new(Session::new());
 static DRAWING: ConstStaticCell<Picture> = ConstStaticCell::new(Picture::new());
 static OUTPUT: ConstStaticCell<BlockOutput> = ConstStaticCell::new(BlockOutput::new());
 static INTERFACE: StaticCell<Interface> = StaticCell::new();
+/// The interface after the list of projects, which the first one keeps offering.
+static LATER_INTERFACE: StaticCell<Interface> = StaticCell::new();
 static MEMORY: Memory = Memory::new();
 static BREAKS: ComputedBreaks = ComputedBreaks::new();
 static BLOCK: ConstStaticCell<[Frame; FRAMES]> = ConstStaticCell::new([[0; 2]; FRAMES]);
@@ -163,7 +165,7 @@ fn run(_: Board) -> ! {
         block: BLOCK.take(),
         output: OUTPUT.take(),
         sound,
-        interface: interface(),
+        interface: interface(&INTERFACE),
         blocks: 0,
     };
     if device.sound.take_refusal() {
@@ -176,13 +178,8 @@ fn run(_: Board) -> ! {
 }
 
 #[inline(never)]
-fn interface() -> &'static mut Interface {
-    INTERFACE.init_with(Interface::new)
-}
-
-#[inline(never)]
-fn renew(interface: &mut Interface) {
-    *interface = Interface::new();
+fn interface(cell: &'static StaticCell<Interface>) -> &'static mut Interface {
+    cell.init_with(Interface::new)
 }
 
 fn name(marker: &str, name: &str) {
@@ -262,7 +259,7 @@ impl Device {
         self.turn(Knob::Select, 1);
         self.tap(Control::Button(Button::Sel));
         self.measure("save question");
-        renew(self.interface);
+        self.interface = interface(&LATER_INTERFACE);
     }
 
     /// Moves the frame over the engines of a synthesizer.
@@ -304,6 +301,7 @@ impl Device {
 
     /// Puts each kind of insert effect into the first slot of a synthesizer and turns the knobs
     /// on its pages and on those of the delay and the reverb. The slots are empty afterwards.
+    #[inline(never)]
     fn show_effects(&mut self) {
         let [home, fx, edit] = [Button::Home, Button::Fx, Button::Edit].map(Control::Button);
         self.open(8);

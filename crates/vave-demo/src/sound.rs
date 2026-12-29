@@ -41,6 +41,7 @@ pub struct Memory {
     changes: StaticCell<[Changes; TRACKS]>,
     tracks: [StaticCell<Track>; TRACKS],
     events: StaticCell<BlockOutput>,
+    effects: StaticCell<Effects>,
     mixed: ConstStaticCell<StereoBlock>,
     loops: ConstStaticCell<[i16; LOOP_SAMPLES]>,
     delay: ConstStaticCell<[i16; DELAY_SAMPLES]>,
@@ -75,6 +76,7 @@ impl Memory {
             tracks: [const { StaticCell::new() }; TRACKS],
             mixer: StaticCell::new(),
             events: StaticCell::new(),
+            effects: StaticCell::new(),
             mixed: ConstStaticCell::new(StereoBlock::SILENT),
             loops: ConstStaticCell::new([0; _]),
             delay: ConstStaticCell::new([0; _]),
@@ -226,7 +228,7 @@ pub struct Sound {
     /// The values of the screens that the patches follow.
     sounds: Sounds,
     mixer: Mixer,
-    effects: Effects,
+    effects: &'static mut Effects,
     performance: Performance,
     /// The numbers of the last changes of the modulators that the patches follow.
     modulation_changes: [u32; TRACKS],
@@ -259,7 +261,8 @@ impl Sound {
             Breaks::Computed(computed) => computed.compute(),
             Breaks::Recorded(data) => read(memory, data),
         };
-        Self::with(memory, breaks.unwrap_or_default(), breaks.is_none())
+        let events = events(&memory.events);
+        Self::with(memory, events, breaks.unwrap_or_default(), breaks.is_none())
     }
 
     /// Creates the sounds of the demo project with the breaks of the firmware. `data` is the
@@ -270,21 +273,25 @@ impl Sound {
     /// Panics if another value has already used `memory`.
     #[must_use]
     pub fn with_breaks(memory: &'static Memory, data: &'static [u8]) -> Option<Self> {
-        Some(Self::with(memory, read(memory, data)?, false))
+        let breaks = read(memory, data)?;
+        Some(Self::with(memory, events(&memory.events), breaks, false))
     }
 
+    /// `events` comes from the caller, because filling it needs more stack than the frame of
+    /// this function leaves.
     #[inline(never)]
     fn with(
         memory: &'static Memory,
+        events: &'static mut BlockOutput,
         breaks: &'static [Recording<'static>],
         has_refused: bool,
     ) -> Self {
         let (sounds, mixer_of_session) = (Sounds::new(), Mixer::default());
-        let effects = Effects::default();
+        let effects = memory.effects.init_with(Effects::default);
         let screens = Screens {
             sounds: &sounds,
             mixer: &mixer_of_session,
-            effects: &effects,
+            effects,
             modulation: const { &Modulation::new() },
         };
         let patches = patches(&memory.patches);
@@ -296,7 +303,7 @@ impl Sound {
             parts: Parts {
                 tracks: memory.tracks.each_ref().map(track),
                 mixer: mixer(&memory.mixer),
-                events: events(&memory.events),
+                events,
                 loops: Loops::new(memory.loops.take()),
                 delay: memory.delay.take(),
                 reverb: memory.reverb.take(),
@@ -494,13 +501,13 @@ impl Sound {
             *is_behind |= new != seen;
             *seen = *new;
         }
-        if self.effects != *session.effects() {
-            let old = mem::replace(&mut self.effects, *session.effects());
+        if *self.effects != *session.effects() {
+            let old = mem::replace(self.effects, *session.effects());
             for change in changes::sends(session.effects()) {
                 self.apply_to_mixer(change);
             }
             for (track, is_behind) in TrackIndex::all().zip(&mut self.behind) {
-                *is_behind |= !old.is_same_track(&self.effects, track);
+                *is_behind |= !old.is_same_track(self.effects, track);
             }
         }
         let patches = self.patches.iter_mut().zip(&mut *self.changes);
@@ -518,7 +525,7 @@ impl Sound {
             let wanted = Screens {
                 sounds: &self.sounds,
                 mixer: &self.mixer,
-                effects: &self.effects,
+                effects: self.effects,
                 modulation: session.modulation(),
             };
             match changes::follow(patch, changes, track, wanted, voices) {

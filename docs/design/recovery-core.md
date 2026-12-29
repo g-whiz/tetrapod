@@ -77,7 +77,7 @@ Both addresses lie in the flash region of the linker, which starts at `0x0200012
 | Block | `0x02000400` | 4,096 bytes |
 | Parameters | `0x02000300` | 12 bytes |
 
-These values stay fixed, because a new address changes the linker script and needs a new bootstrap session. The start-up code of `fm1` lies below the parameters. The rest of the firmware starts at `0x02001400`, after the whole place of the block, so it does not move when the block changes its size.
+These values stay fixed, because a new address changes the linker script, and an unattended flash then needs a new bootstrap session. The start-up code of `fm1` lies below the parameters. The rest of the firmware starts at `0x02001400`, after the whole place of the block, so it does not move when the block changes its size.
 
 The parameters are `keep_alive_s`, `clear_after_s`, and `clear_needs_exchange`. The table in Section 9.1 of `docs/design/device-access.md` holds their values. They are durations and a flag, so an emulator test can write short durations into its copy of the image.
 

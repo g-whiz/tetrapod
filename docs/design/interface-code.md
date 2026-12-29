@@ -215,6 +215,8 @@ For the screens of the sounds, this table also gives the most steps of a later p
 | Choice of an engine | 3.67 | 2.55 | 45 | 12.1% |
 | First screen of the drum kit | 4.25 | 0.005 | 2 | 11.0% |
 | Pages of a hit | 3.13 to 4.71 | 1.00 to 2.07 | 19 to 29 | 8.7 to 17.4% |
+| Slots of a track | 2.56 to 2.79 | not measured | not measured | 12.4% |
+| Pages of the insert effects, the delay, and the reverb | 2.53 to 3.61 | not measured | not measured | 8.1 to 10.8% |
 
 With one step in each block, a turn of a knob on a page shows within 0.10 s, and a turn in the choice of an engine within 0.13 s (calculated). The slowest turn is the one that switches the unison of a synthesizer, because it changes the whole page. A test limits the steps of a turn on the pages to 38.
 
