@@ -131,7 +131,7 @@ Swing, live recording, and the external clock come right after the first playabl
 | USB audio | 4 stereo tracks beside the master |
 | Storage | Saving during playback. Switching projects without stopping the music, for which memory is already reserved (OD-118, and Section 7.1 of `docs/design/architecture.md`). Several projects (OD-58) and the choice at power-on (OD-60) also belong here if the owner refuses the proposal of Section 5. |
 | Analysis screens | A live spectrum and an oscilloscope, each for the master or for one track. They are a wish (OD-156), described below the table. |
-| Breakwater | The animation at the start (OD-54). Its flow is decided (OD-212). It does not depend on playback, and waits for a corrected sketch and for space in flash (Section 5.15 of `docs/design/interface.md`). |
+| Breakwater | The animation at the start (OD-54). Its flow is decided (OD-212). It does not depend on playback. It waits for a test of the drawing speed, in the emulator and then on the unit, and for space in flash (proposal, Section 5.15 of `docs/design/interface.md`). Once the animation has run on the unit, a measurement shows whether there is budget for sounds during it (OD-216). |
 | Experiments | A time-stretch with the FFT unit, after the live spectrum (PROP-11 in Section 5 of `docs/design/architecture.md`) |
 
 On 2026-12-26 the owner wished to "consider how far we can push our synth engines", with "features like from Serum where one can apply warp parameters. For example, one could frequency modulate one oscillator using another with a variable parameter." Serum is a software synthesizer, and a warp changes the waveform of an oscillator while it plays. This is a wish for later and not a decision to build it.

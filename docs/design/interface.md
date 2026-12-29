@@ -326,10 +326,10 @@ A strip of tetrapods with waves lies at the lower edge of the overview. A large 
 2. It storms and rains.
 3. Flashes of lightning from the thunder clouds briefly light up the breakwater with Tetra.
 4. A large wave crashes onto the breakwater from left to right.
-5. The storm clears. The clouds blow off the screen to the sides and give way to a clear sky. The sky brightens, and the breakwater with Tetra fades to full light. The owner suggested a sun with a question mark.
+5. The storm clears. The clouds blow off the screen to the sides and give way to a clear sky with a low sun. The sky brightens, and the breakwater with Tetra fades to full light.
 6. The title "tetra pod" fades in over the scene, with its words on two lines. It is styled like the concrete of the tetrapods, with bright top faces.
 
-Tetra blends in with the other tetrapods of the breakwater. In the sketch of this flow, the owner found that it sits unnaturally.
+Tetra is one of the blocks of the breakwater and blends in with the other tetrapods. Sounds during the animation are a wish for later (OD-216).
 
 Section 5.15 proposes the details.
 
@@ -819,7 +819,7 @@ EDIT opens the first page of the selected card. OCT+ and OCT- then turn through 
 
 The present code changes `Mix`, `Release`, `Cutoff`, and `Detune` with knobs 1 to 4 on the first screen. A value that has no effect at present is dim, such as `Detune` while `Unison` is off. The value `Connected` of `Glide when` is too wide for its card in the small characters, so the card shows it in narrower ones.
 
-- The filter also gets a choice of its slope if the computing power allows it (OD-208). Page 5 has no free knob for it (question 66 in Section 6).
+- The filter also gets a choice of its slope if the computing power allows it (OD-208). Knob 1 of page 5 then chooses the type and the slope together, as in "Low 6, Low 12, Low 24, Band...".
 - `Key track` and the four values of the sub oscillator do not exist yet. Their names and details are proposals in Section 4.4 of `docs/design/engine.md`.
 - While `Sub level` is 0, the other three values of page 3 have no effect and are dim (proposal).
 - `Glide when` has the entries `Always` and `Connected`. With `Connected`, only connected notes glide.
@@ -985,10 +985,11 @@ The strip on the overview:
 
 The animation at the start:
 
-- It lasts 6.7 s in the sketch of the flow of OD-212. The owner saw this sketch and neither objected to the length nor confirmed it (question 61 in Section 6). A press of any key or button ends it and also does what it does on the screen that follows.
+- It lasts 6.7 s in both sketches of the flow of OD-212. The owner did not object to the length and did not answer the question about it (question 61 in Section 6). A press of any key or button ends it and also does what it does on the screen that follows.
 - The sound and the keys work from the beginning.
-- The earlier sketches show a calm and a lively variant, and the flow of OD-212 replaces both. By the owner's comments, its sketch needs two corrections: the clouds and the storm start on the screen and clear to the sides, and Tetra blends in with the other tetrapods.
-- Whether a sun shows in the clear sky is open, because the owner only suggested it (question 61 in Section 6).
+- The earlier sketches show a calm and a lively variant, and the flow of OD-212 replaces both. The second sketch of this flow is the model for the animation, because the owner said that it "looks great" (OD-212).
+- The firmware computes the scene for each picture. Only the breakwater with Tetra, about 4 KB, and the title, about 6 KB, are stored as pictures (calculated from the sketch, nothing measured).
+- A test of the drawing speed comes first, in the emulator and then on the unit. It shows whether the scene can be computed fast enough.
 - Tetra is part of the breakwater with its basic look (OD-196) and has the same size as the other tetrapods (OD-54). In the earlier sketches, each of them is 64 pixels wide. The drawing of Tetra is 64 x 69 pixels, so the whole figure fits, which needs at least 48 pixels (Section 7 of `docs/design/tetra.md`).
 
 If the time for drawing is short, the water stops first, because the sound and the rest of the screen matter more. Section 3.4 of `docs/design/interface-code.md` says how the strip keeps this order.
@@ -1003,15 +1004,22 @@ These figures are calculated from the earlier sketches, for 25 pictures per seco
 
 A picture may take 40 ms at this rate, so the longest transfer of the lively start leaves about 5 ms. The figures leave out the time for drawing.
 
-A flash of lightning, the moving clouds, the brightening sky, and the fade to full light can change most of the picture at once. A full frame takes about 77 ms to send (Section 1), so at most about 13 such pictures fit into a second (calculated). The corrected sketch has to respect this limit.
+A flash of lightning, the moving clouds, the brightening sky, and the fade to full light can change most of the picture at once. A full frame takes about 77 ms to send (Section 1), so at most about 13 such pictures fit into a second (calculated). The animation has to respect this limit.
 
 The display of a test build reached only 0 to 2 pictures per second there during playback (measured by this project on 2026-12-27, Section 2.4 of `docs/research/hardware.md`). As long as this is so, the water has few steps there and moves in jumps.
 
 The slowest step of drawing the overview with the strip stays below the proposed limit of 20% of a block on CPU0, also with the loudest hits. Section 3.2 of `docs/design/interface-code.md` gives the estimates.
 
-The animation at the start does not depend on playback. It waits for the corrected sketch and for space in flash.
+The animation at the start does not depend on playback. It waits for the test of the drawing speed and for space in flash.
 
-The pictures of the start take 16,185 bytes of flash (calculated from the earlier sketches, without the storm, the large wave, and the title), and those of the strip 1,222, because the rows that the water always covers are left out. Together, this is 17.0 KiB. They count towards the 528 KiB for code and tables, because the rows of the flash plan already fill the whole area (Section 7.2 of `docs/design/architecture.md`). Whether they fit there is open until the size of the image is known (question 15 in Section 10 of the same document). If they do not, the strip alone needs only 1.2 KiB for its pictures. With its pictures, its code, and its measurement, the image `vave-drawing-cost` grew by 4,940 bytes.
+The pictures of the start take about 10 KB of flash (calculated from the sketch), without the code that computes the scene. Those of the strip take 1,222 bytes, because the rows that the water always covers are left out. Together, this is about 11 KB (calculated). They count towards the 528 KiB for code and tables, because the rows of the flash plan already fill the whole area (Section 7.2 of `docs/design/architecture.md`). Whether they fit there is open until the size of the image is known (question 15 in Section 10 of the same document). If they do not, the strip alone needs only 1.2 KiB for its pictures. With its pictures, its code, and its measurement, the image `vave-drawing-cost` grew by 4,940 bytes.
+
+The sound of the animation is a wish (OD-216). The animation runs on the unit first, and then a measurement shows whether there is budget for sound. The project proposes:
+
+- Rain, thunder, and the wave come from the noise generators that exist, without recordings.
+- The level is moderate.
+- When a key skips the animation, the sound fades out.
+- A setting turns the sound off. Where the unit stores its settings is question 10 in Section 6.
 
 ## 6. Open Questions
 
@@ -1080,11 +1088,11 @@ The owner answers these questions, unless one names another way.
 58. What happens to the lanes of a clip that is copied to another track (OD-183)? The other track can have other inserts or another synthesizer engine, so a lane may have no parameter to move there. `vave-seq` has no edit that copies a clip.
 59. Does the owner agree with the details of the held GLO, the other places, and the form of the battery indicator in Section 5.14 (OD-194)? Does the overview always show it, or only when the battery is low, as it does now? Do the step editors and the other screens need it, too? Is a bolt useful that shows a connected computer and not the charging? Do the question to save and the limit under which no save starts suit the owner?
 60. Do the black keys play notes on the first screen, the pages, the effects, and the modulators of a synthesizer track, as Section 5.6 proposes? They then give up the screen keys, the scenes, and the fill there. OD-76 decides this only for the step editor of a melody.
-61. May the animation at the start last 6.7 s, as in the sketch? Does a sun show in the clear sky? Do the other details of Section 5.15 suit the owner? OD-212 decides the flow and the title.
+61. May the animation at the start last 6.7 s, as in the sketches? Do the other details of Section 5.15 suit the owner, such as the proposed sounds? OD-212 decides the flow, the sun, and the title.
 62. Does an open hi-hat also end a closed one, or does only a closed one end an open one (Section 5.11.4)?
 64. Are the readings of OD-211 right (Sections 3.18 and 5.12)? They are that SAVE saves the preset on the first screen of a track and on the pages of its instrument, and that it asks for a preset slot to overwrite only if none is free. Is SAVE lit there without unsaved changes of the project? Does one undo take back all presets that PRESETS has passed?
 65. Do the proposed pages and knobs of the filter, the distortion, the EQ, the LFO, and random suit the owner (Sections 5.10.1 and 5.10.2)? Question 4 in Section 11 of `docs/design/modulation.md` asks about the values of the LFO and of random.
-66. Where does the user choose the slope of the filter in the synthesizer (OD-208), whose page has no free knob (Section 5.11.1)?
+66. Answered by OD-208 (Section 5.11.1).
 
 ## 7. Security Considerations
 

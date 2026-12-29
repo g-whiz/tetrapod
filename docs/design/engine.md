@@ -1348,7 +1348,7 @@ All these figures come from an earlier build. The kernels `insert-*` gave the em
 - Compressor and gate: a moving parameter costs nothing in the kernel, because both compute their settings in each tick in any case.
 - Quiet input: a distortion took 3,200 more than with loud noise, because it uses another path when the driven input changes by less than 0.01 from one frame to the next. The difference of the present code, which favours loud input, has not been estimated. A gate takes 180 more, and the others the same (both estimated in an earlier build).
 
-The filter of the inserts and that of the synthesizer get a choice of three slopes, if there is enough computing power (OD-208). The project proposes these ways:
+The filter of the inserts and that of the synthesizer get a choice of three slopes, if there is enough computing power (OD-208). In the synthesizer, one choice sets the type and the slope together, as in "Low 6, Low 12, Low 24, Band...". The rest of this list is open. The project proposes these ways:
 
 | Slope | Way |
 | --- | --- |
