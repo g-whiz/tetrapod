@@ -778,3 +778,21 @@ fn the_gate_and_the_ring_modulator_reach_the_limits_of_their_kernels() {
         (&RING_MODULATOR, 2, Mix::MIN.value(), Mix::MAX.value()),
     ]);
 }
+
+/// The names in a table and what the engine plays for them stand in two lists.
+#[test]
+fn each_name_of_a_choice_belongs_to_what_the_engine_plays() {
+    let names = |module: &ModuleDescriptor, number: usize| {
+        match module.parameters()[number].curve() {
+            Curve::Choices(names) => names
+                .iter()
+                .map(|name| name.replace(' ', "").to_lowercase()),
+            curve => panic!("{curve:?}"),
+        }
+        .collect::<Vec<_>>()
+    };
+    let kinds = distortion::Kind::ALL.map(|kind| format!("{kind:?}").to_lowercase());
+    assert_eq!(names(&DISTORTION, 1), kinds);
+    let responses = filter::Response::ALL.map(|response| format!("{response:?}").to_lowercase());
+    assert_eq!(names(&SYNTHESIZER, 7), responses);
+}
