@@ -15,7 +15,10 @@ mod value;
 
 use core::fmt::{self, Write as _};
 
-use vave_engine::{chops::Chop, waveform::Column};
+use vave_engine::{
+    chops::{Chop, ChopMode},
+    waveform::Column,
+};
 use vave_mod::Norm;
 use vave_seq::{
     ClipId, ClipIndex, ClipPosition, Condition, Launch, Level, Note, NoteNumber, RepeatLevel,
@@ -1038,6 +1041,7 @@ fn hits(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, kind:
     }
     let editor = Hits {
         interface,
+        session,
         kind,
         colour: theme::track(clip.track()).full,
     };
@@ -1052,6 +1056,7 @@ fn hits(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, kind:
 /// The step editor of drums or chops. The row of the selected sound is higher.
 #[derive(Clone, Copy, Debug)]
 struct Hits<'interface> {
+    session: &'interface Session,
     interface: &'interface Interface,
     kind: TrackKind,
     colour: Colour,
@@ -1118,15 +1123,22 @@ impl Editor for Hits<'_> {
         }
     }
 
-    /// Draws a note. A single drum hit ends after a step on the display, because the length
-    /// of its note does not end its sound.
+    /// Draws a note. A single drum hit and a single chop in shot mode end after a step on the
+    /// display, because the length of the note does not end the sound.
     fn note(&self, canvas: &mut Canvas<'_>, row: &Row, bar: Bar, played: Option<u8>) {
         let &Row { lane, y, height } = row;
         let (top, rows) = (y + 1, height - MARK_HEIGHT - 2);
         let is_held = bar.is_held;
         let bar = Place::new(bar, self.interface.page(), 1);
-        let is_single_hit = self.kind == TrackKind::Drums && bar.note.repeats().count() == 1;
-        let shown = if is_single_hit {
+        let ends_by_itself = match self.kind {
+            TrackKind::Drums => true,
+            TrackKind::Sampler => {
+                let chop = self.session.chops().get(lane.number());
+                chop.is_some_and(|chop| chop.settings().mode() == ChopMode::Shot)
+            }
+            TrackKind::Synthesizer => false,
+        };
+        let shown = if ends_by_itself && bar.note.repeats().count() == 1 {
             bar.of_one_step()
         } else {
             bar
