@@ -2,7 +2,7 @@ use crate::{
     Amount, ModulatorKind, Norm, SLOT_PARAMETERS, STEPS, SlotIndex, Sum,
     cycles::Cycles,
     hash::RandomStream,
-    modulator::{Clock, Envelope, Settings, SlotValues, State},
+    modulator::{Clock, Envelope, RandomClock, Settings, SlotValues, State},
 };
 
 /// Where a modulator is in its movement.
@@ -48,13 +48,13 @@ impl ModulatorPosition {
 
     pub(crate) fn of(present: &State, note: u32) -> Self {
         match present {
-            State::Clock(clock) => {
-                let Cycles { whole, fraction } = clock.cycles();
-                Self::new(note, whole, Cycles::fraction_of(fraction))
-            }
             State::Envelope(envelope) => {
                 let (stage, progress) = envelope.position();
                 Self::new(note, stage, progress)
+            }
+            State::Clock(_) | State::Random(_) => {
+                let Cycles { whole, fraction } = present.cycles();
+                Self::new(note, whole, Cycles::fraction_of(fraction))
             }
         }
     }
@@ -63,7 +63,7 @@ impl ModulatorPosition {
 /// The output of a modulator at any position, for a screen that draws it.
 ///
 /// It comes from the same functions as the sound. The parameters stand still, and the release
-/// of an envelope starts from its sustain. An LFO has no fade-in here.
+/// of an envelope starts from its sustain.
 ///
 /// # Examples
 ///
@@ -78,7 +78,7 @@ impl ModulatorPosition {
 ///     values[usize::from(parameter.number())] = parameter.default_value();
 /// }
 /// let steps = [Amount::ZERO; STEPS];
-/// let curve = ModulatorCurve::new(ModulatorKind::Lfo, &values, &steps, SlotIndex::new(0)?, 0);
+/// let mut curve = ModulatorCurve::new(ModulatorKind::Lfo, &values, &steps, SlotIndex::new(0)?, 0);
 /// let peak = curve.output(ModulatorPosition::new(0, 0, 0.25));
 /// assert!(peak > 0.99);
 /// # Ok::<(), vave_mod::RangeError>(())
@@ -88,6 +88,8 @@ pub struct ModulatorCurve {
     settings: Settings,
     steps: [Amount; STEPS],
     random: RandomStream,
+    /// It keeps the values of the last step, because each of them takes several hashes.
+    random_clock: RandomClock,
 }
 
 impl ModulatorCurve {
@@ -112,25 +114,26 @@ impl ModulatorCurve {
             settings: Settings::new(kind, &applied),
             steps: *steps,
             random: RandomStream::new(seed, slot.number()),
+            random_clock: RandomClock::new(Clock::START),
         }
     }
 
-    /// Returns the output, which is from 0 to 1 for an envelope and from -1 to 1 for the other
-    /// kinds.
+    /// Returns the output, which is from 0 to 1 for an envelope and for a unipolar LFO or random
+    /// modulator, and from -1 to 1 for the rest.
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "a place lies between 0 and 1, and a conversion to an integer saturates"
     )]
     #[must_use]
-    pub fn output(&self, position: ModulatorPosition) -> f32 {
+    pub fn output(&mut self, position: ModulatorPosition) -> f32 {
         let ModulatorPosition { note, cycle, place } = position;
         let clock = Clock::starting_at(Cycles {
             whole: cycle,
             fraction: (place * 4_294_967_296.0) as u32,
         });
         match &self.settings {
-            Settings::Lfo(settings) => clock.wave(settings),
+            Settings::Lfo(settings) => settings.output.apply(clock.wave(settings)),
             Settings::Envelope(settings) => Envelope::level_at(cycle, place, settings),
             Settings::Steps(settings) => clock.step(settings.count, settings.slew, |index| {
                 let step = usize::try_from(index)
@@ -138,9 +141,12 @@ impl ModulatorCurve {
                     .and_then(|index| self.steps.get(index));
                 step.map_or(0.0, |step| step.to_f32())
             }),
-            Settings::Random(settings) => clock.step(settings.count, settings.slew, |index| {
-                self.random.value(note, index)
-            }),
+            Settings::Random(settings) => {
+                let stream = self.random.of_note(note);
+                self.random_clock.clock = clock;
+                let wave = self.random_clock.value(settings, stream);
+                settings.output.apply(wave)
+            }
         }
     }
 }

@@ -17,7 +17,7 @@ use crate::{
 const NOTE_STREAM: u8 = u8::MAX;
 
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(size_of::<TrackModulation>() == 5808);
+const _: () = assert!(size_of::<TrackModulation>() == 6080);
 
 /// Evaluates the parameters of a track, its modulators, and its lanes at each
 /// control tick.
@@ -286,7 +286,9 @@ impl TrackModulation {
     /// still sounding.
     pub fn note_on(&mut self, voice: VoiceIndex, note: &NoteValues) {
         let (level, key) = note.sources();
-        let random = RandomStream::new(self.patch.seed(), NOTE_STREAM).value(note.count(), 0);
+        let random = RandomStream::new(self.patch.seed(), NOTE_STREAM)
+            .of_note(note.count())
+            .value(0);
         let sources = [level, key, random];
         let start = NoteStart {
             count: note.count(),

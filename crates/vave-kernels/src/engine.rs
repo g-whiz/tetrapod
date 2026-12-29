@@ -45,6 +45,21 @@ pub(crate) const KERNELS: &[Kernel] = &[
         (80, 0xbea0_e0c8_2ffd_c6d2),
     ),
     Kernel::from_state(
+        "synthesizer-low-6",
+        |memory, emit| run(memory, &LOW_6, VOICES, emit),
+        (80, 0xda02_30d9_e30c_8ccd),
+    ),
+    Kernel::from_state(
+        "synthesizer-low-24",
+        |memory, emit| run(memory, &LOW_24, VOICES, emit),
+        (80, 0xfed1_19b3_c77e_e8dd),
+    ),
+    Kernel::from_state(
+        "synthesizer-high-24",
+        |memory, emit| run(memory, &HIGH_24, VOICES, emit),
+        (80, 0x4879_04a4_9014_cfbb),
+    ),
+    Kernel::from_state(
         "synthesizer-endings",
         endings::run,
         (162, 0x59be_26f8_6357_a471),
@@ -77,9 +92,79 @@ pub(crate) const KERNELS: &[Kernel] = &[
         (20, 0x1690_533f_7bbb_5992),
     ),
     Kernel::from_state(
+        "insert-filter-low-6",
+        |memory, emit| inserts::run_single(memory, &inserts::LOW_6, emit),
+        (20, 0x478b_d96d_c92a_e48f),
+    ),
+    Kernel::from_state(
+        "insert-filter-low-24",
+        |memory, emit| inserts::run_single(memory, &inserts::LOW_24, emit),
+        (20, 0x5e26_8fbc_6aeb_865b),
+    ),
+    Kernel::from_state(
+        "insert-filter-high-24",
+        |memory, emit| inserts::run_single(memory, &inserts::HIGH_24, emit),
+        (20, 0xe0ff_c960_d4d5_775a),
+    ),
+    Kernel::from_state(
         "insert-distortion",
         |memory, emit| inserts::run_single(memory, &inserts::ONE_DISTORTION, emit),
         (20, 0x1783_cd03_a489_de0d),
+    ),
+    Kernel::from_state(
+        "insert-distortion-tube",
+        |memory, emit| inserts::run_single(memory, &inserts::TUBE, emit),
+        (20, 0xeef6_11cc_18c6_944c),
+    ),
+    Kernel::from_state(
+        "insert-distortion-hard",
+        |memory, emit| inserts::run_single(memory, &inserts::HARD, emit),
+        (20, 0x0710_c110_b1a3_059d),
+    ),
+    Kernel::from_state(
+        "insert-distortion-fold",
+        |memory, emit| inserts::run_single(memory, &inserts::FOLD, emit),
+        (20, 0x0710_c110_b1a3_059d),
+    ),
+    Kernel::from_state(
+        "insert-distortion-sine-fold",
+        |memory, emit| inserts::run_single(memory, &inserts::SINE_FOLD, emit),
+        (20, 0x8855_48b9_9751_5176),
+    ),
+    Kernel::from_state(
+        "insert-distortion-rectify",
+        |memory, emit| inserts::run_single(memory, &inserts::RECTIFY, emit),
+        (20, 0x0b8c_115a_8ab9_c728),
+    ),
+    Kernel::from_state(
+        "insert-distortion-bits",
+        |memory, emit| inserts::run_single(memory, &inserts::BITS, emit),
+        (20, 0xbb5a_77d2_977b_2ef9),
+    ),
+    Kernel::from_state(
+        "insert-distortion-rate",
+        |memory, emit| inserts::run_single(memory, &inserts::RATE, emit),
+        (20, 0x43bc_5328_ef61_49ec),
+    ),
+    Kernel::from_state(
+        "insert-distortion-bias",
+        |memory, emit| inserts::run_single(memory, &inserts::BIASED, emit),
+        (20, 0xfb30_8caa_836a_527f),
+    ),
+    Kernel::from_state(
+        "insert-distortion-tone",
+        |memory, emit| inserts::run_single(memory, &inserts::TILTED, emit),
+        (20, 0x008d_d409_88f2_8bdb),
+    ),
+    Kernel::from_state(
+        "insert-distortion-mix",
+        |memory, emit| inserts::run_single(memory, &inserts::MIXED, emit),
+        (20, 0x41cd_358a_8673_314d),
+    ),
+    Kernel::from_state(
+        "insert-distortion-moving",
+        |memory, emit| inserts::run_single(memory, &inserts::DISTORTION_MOVING, emit),
+        (20, 0x1644_2610_f860_16c8),
     ),
     Kernel::from_state(
         "insert-eq-at-rest",
@@ -241,6 +326,37 @@ const PLAIN: SetUp = SetUp {
     track_parameters: &[],
     settings: &[(2, Norm::ONE), (9, Norm::saturating(12_000))],
 };
+
+/// The same with a filter of another slope.
+const LOW_6: SetUp = SetUp {
+    settings: &[
+        (2, Norm::ONE),
+        (9, Norm::saturating(12_000)),
+        (7, Norm::for_choice(0, FILTERS)),
+    ],
+    ..PLAIN
+};
+
+const LOW_24: SetUp = SetUp {
+    settings: &[
+        (2, Norm::ONE),
+        (9, Norm::saturating(12_000)),
+        (7, Norm::for_choice(2, FILTERS)),
+    ],
+    ..PLAIN
+};
+
+const HIGH_24: SetUp = SetUp {
+    settings: &[
+        (2, Norm::ONE),
+        (9, Norm::saturating(12_000)),
+        (7, Norm::for_choice(6, FILTERS)),
+    ],
+    ..PLAIN
+};
+
+/// The entries of the list of filters that the synthesizer has.
+const FILTERS: u8 = 7;
 
 /// An instrument as a track plays it.
 trait Instrument {

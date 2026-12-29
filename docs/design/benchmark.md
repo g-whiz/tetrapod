@@ -37,7 +37,8 @@ All kernels are written from the cited descriptions, and no code is copied. The 
 | --- | --- | --- | --- |
 | Oscillator | Saw and pulse with a two-sample polynomial correction at each step (PolyBLEP) [BLEP] [STMLIB] | 32 bytes | `render(&mut self, shape: Shape, output: &mut [f32])` |
 | Filter | State-variable filter with trapezoidal integration, and low, band, and high outputs [SVF] | 72 bytes | Stereo |
-| Distortion | Soft clip x - 4x^3/27 up to x = 1.5, and 1 beyond, with first-order antiderivative antialiasing [ADAA]. Below an input step of 0.01 it uses the curve at the midpoint. | 48 bytes | Stereo |
+| Filter with slopes | The same filter, with one pole for 6 dB per octave and a second stage for 24. The responses of 12 dB per octave have the same samples as `Filter`. | 100 bytes | Stereo |
+| Distortion | Soft clip x - 4x^3/27 up to x = 1.5, and 1 beyond, with first-order antiderivative antialiasing [ADAA]. Below an input step of 0.01 it uses the curve at the midpoint. Section 7.3 of `docs/design/engine.md` describes the other types and options. | 168 bytes | Stereo |
 | Compressor | Feedforward, with a soft knee and smoothing in decibels [COMP]. The channels share one gain, computed every 8 frames and ramped. | 64 bytes | Stereo |
 | EQ | Low shelf, two peaks, and high shelf with the responses of [COOKBOOK], as state-variable filters with trapezoidal integration [SVF] | 204 bytes | Stereo |
 | Gate | Opens at a peak of the louder channel, and closes 6 dB below the threshold after a hold time. The channels share one gain, which follows an exponential curve, computed every 8 frames and ramped. | 64 bytes | Stereo |
@@ -130,7 +131,7 @@ The test profile optimizes `vave-dsp`, because some tests run minutes of sound. 
 | --- | --- |
 | Oscillator | Saw near 1,000 Hz: harmonics up to 5 kHz within 0.5 dB of 1/n, and aliases below the fundamental by at least 60 dB up to 5 kHz and 50 dB up to 10 kHz (calculated from the sinc^2 response of the correction) |
 | Filter | Within 0.1 dB of the analytic response above -60 dB, from 20 Hz to 18 kHz, for cutoffs of 100 Hz, 1 kHz, and 8 kHz and Q of 0.5, 2, and 20. For a 440 Hz sine and a cutoff that moves on every control tick, everything from 2 kHz up is at least 60 dB below the sine. |
-| Distortion | A small signal keeps its level to 0.1 dB up to 1 kHz. Above, the antialiasing takes treble away: 0.6 dB at 5 kHz and 2.4 dB at 10 kHz, each to 0.1 dB. For a 1,245 Hz sine at 20 dB of drive, the aliases below 10 kHz have at least 10 dB less power than with the plain curve. |
+| Distortion | A small signal keeps its level to 0.1 dB up to 1 kHz. Above, the antialiasing takes treble away: 0.6 dB at 5 kHz and 2.4 dB at 10 kHz, each to 0.1 dB. For a 1,245 Hz sine at 20 dB of drive, the aliases below 10 kHz have at least 10 dB less power than with the plain curve, for each of the 6 curves. |
 | Compressor | Within 0.1 dB of the static curve of [COMP] for constant inputs from -60 to 0 dBFS, and attack and release times within 5%. The limit applies to the time constant. The gain follows in groups of 8 frames, which may add up to 7 frames (0.16 ms, calculated). With jumping settings, within 0.00002 of a model of 64 bits. |
 | EQ | Within 0.1 dB of the analytic response from 20 Hz to 18 kHz, for bands from 40 Hz, Q up to 4, and gains of -18, 0, and 18 dB. For steps of 1/128 of a band under a full tone of 40 Hz, everything from 500 Hz up is below -48.5 dB, apart from the gain of the low shelf, which changes the level of the tone itself. |
 | Gate | Within 0.00002 of a model of 64 bits, for noise whose level and settings jump. Attack, hold, and release times within 5%, with up to 16 frames for the groups. Silence stays exactly silent. |
@@ -160,6 +161,21 @@ The helpers in `crates/vave-dsp/tests/dsp/support/` measure what the table asks 
 | `stability::assert_stays_finite`, `stability::assert_falls_to` | 60 s of noise with jumping parameters, silence, subnormal input, and a square wave, and then the decay to a limit |
 | `random::Random`, `range::assert_range` | Noise and parameters from a seed, and the range of a parameter type |
 
+The test of the distortion prints the power of the aliases below 10 kHz beside that of the whole output from 20 Hz to 20 kHz, for a full sine of 1,245 Hz at 20 dB of drive, without the other options (measured on the host):
+
+| Type | With the antialiasing | Plain curve |
+| --- | --- | --- |
+| `Soft` | -66.9 dB | -46.8 dB |
+| `Tube` | -59.9 dB | -43.0 dB |
+| `Hard` | -58.6 dB | -39.9 dB |
+| `Fold` | -36.8 dB | -21.3 dB |
+| `Sine fold` | -57.4 dB | -42.9 dB |
+| `Rectify` | -23.9 dB | -10.0 dB |
+| `Bits` | - | -33.7 dB |
+| `Rate` | - | -7.4 dB |
+
+`Bits` and `Rate` have no antialiasing on purpose. The value of `Rectify` is high because most of its output is a DC offset at this drive, which the measure leaves out.
+
 ### 3.4. Parameters and New Kernels
 
 Each kernel has a public module in `vave-dsp`, such as `vave_dsp::filter`, which holds its parameter types and the kernel. `Frequency` is shared and lies at the root of the crate. The API documentation of each type states its range. A kernel type exists only once it works, because an empty one would look finished.
@@ -170,7 +186,8 @@ The constructor `new` takes the parameters in the order of this table. A functio
 | --- | --- | --- |
 | `oscillator` | `Oscillator` | `Frequency`. The shape is an argument of `render`. |
 | `filter` | `Filter` | `Output`, `Cutoff`, `Resonance` |
-| `distortion` | `Distortion` | `Drive` |
+| `filter` | `SlopedFilter` | `Response`, `Cutoff`, `Resonance` |
+| `distortion` | `Distortion` | `Drive`, and `Options` with `Kind`, `Bias`, `Tone`, and `Mix` |
 | `compressor` | `Compressor` | `Threshold`, `Ratio`, `Knee`, `Attack`, `Release`, `Makeup` |
 | `eq` | `Eq` | `Shelf` (low), `Peak`, `Peak`, `Shelf` (high) |
 | `gate` | `Gate` | `Threshold`, `Floor`, `Attack`, `Hold`, `Release` |

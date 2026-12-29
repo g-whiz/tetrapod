@@ -1,32 +1,140 @@
-//! A distortion, which rounds off the peaks of a signal, and its parameter.
+//! A distortion, which adds overtones to a signal in one of eight ways, and its parameters.
 
 use core::hint::cold_path;
 
-use crate::{StereoGain, TICK_FRAMES, decibels_to_gain, parameter::parameter, ramp::Ramps};
+mod curve;
+mod tone;
+
+use crate::{
+    StereoGain, TICK_FRAMES,
+    choice_fade::ChoiceFade,
+    decibels_to_gain,
+    gain::POINT_FRAMES,
+    parameter::parameter,
+    ramp::{Line, Ramps},
+    unrolled,
+};
+use curve::{Curve, Fold, Hard, Rectified, SineFold, Soft, Tube, nearest};
+use tone::Tilt;
 
 parameter! {
     /// The gain ahead of the curve of a distortion, from 0 to 36 dB.
     ///
-    /// At 0 dB, a small signal passes with its level unchanged.
+    /// At 0 dB, a small signal passes with its level unchanged. [`Kind::Bits`] loses a bit
+    /// for every 6 dB, and [`Kind::Rate`] an octave.
     Drive as decibels from 0.0 to 36.0
 }
 
-/// The driven level from which the output stays at full scale.
-const KNEE: f32 = 1.5;
+parameter! {
+    /// What is added to the driven signal ahead of the curve, from -1 to 1.
+    ///
+    /// The curve then bends both halves of a wave in different ways, which adds even
+    /// overtones. The output at rest is taken away again, so silence stays silent.
+    Bias as value from -1.0 to 1.0
+}
+
+parameter! {
+    /// The gain of the treble after the curve, from -12 to 12 dB. The bass gets the opposite
+    /// gain, and 1 kHz keeps its level.
+    Tone as decibels from -12.0 to 12.0
+}
+
+parameter! {
+    /// The share of the distorted signal in the output, from 0 to 1. The rest is the input.
+    Mix as share from 0.0 to 1.0
+}
+
+/// The way in which a distortion changes a signal.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// A round curve, x - 4x^3/27 up to a driven level of 1.5 and full scale beyond.
+    Soft,
+    /// A round curve that ends earlier for the lower half of a wave, which also adds even
+    /// overtones.
+    Tube,
+    /// A straight line that is cut off at full scale.
+    Hard,
+    /// A line that turns back at full scale, again and again.
+    Fold,
+    /// The same with round turns, close to a sine.
+    SineFold,
+    /// The size of the level, cut off at full scale, which doubles the pitch of a tone.
+    Rectify,
+    /// Fewer steps of the level, from 8 bits without drive down to 2 bits.
+    Bits,
+    /// A lower sample rate, from the whole one without drive down to a 63rd of it.
+    Rate,
+}
+
+impl Kind {
+    /// Every kind.
+    pub const ALL: [Self; 8] = [
+        Self::Soft,
+        Self::Tube,
+        Self::Hard,
+        Self::Fold,
+        Self::SineFold,
+        Self::Rectify,
+        Self::Bits,
+        Self::Rate,
+    ];
+}
+
+/// The settings of a distortion besides its drive.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Options {
+    kind: Kind,
+    bias: Bias,
+    tone: Tone,
+    mix: Mix,
+}
+
+impl Options {
+    /// The soft curve alone.
+    pub const PLAIN: Self = Self {
+        kind: Kind::Soft,
+        bias: Bias(0.0),
+        tone: Tone(0.0),
+        mix: Mix::MAX,
+    };
+
+    /// Creates the settings.
+    #[must_use]
+    pub const fn new(kind: Kind, bias: Bias, tone: Tone, mix: Mix) -> Self {
+        Self {
+            kind,
+            bias,
+            tone,
+            mix,
+        }
+    }
+}
 
 /// The step of the driven input below which the difference of two areas would
 /// have too few digits.
 const SMALLEST_STEP: f32 = 0.01;
 
-/// A stereo distortion with a soft curve.
+/// The steps of the level between 0 and full scale that [`Kind::Bits`] has without drive.
+const LEVELS: f32 = 128.0;
+
+const TICK: usize = TICK_FRAMES as usize;
+
+/// The largest number of frames in a straight part of a fade.
+const POINT: usize = POINT_FRAMES as usize;
+
+/// A stereo distortion.
 ///
-/// The curve is x - 4x^3/27 up to a driven level of 1.5 and stays at full scale
-/// beyond. A curve adds overtones, and those above half the sample rate come back
+/// A curve adds overtones, and those above half the sample rate come back
 /// as aliases, which are tones that do not fit the note. The distortion weakens
 /// them because it does not take the curve at each sample. It takes the mean of the
 /// curve along the straight line from the sample before. The mean delays the sound
 /// by half a sample and also dampens the treble of a small signal, by 0.6 dB at 5
-/// kHz and 2.4 dB at 10 kHz.
+/// kHz and 2.4 dB at 10 kHz. The input that [`Mix`] adds gets the same delay and the same
+/// loss, so both fit together.
+///
+/// [`Kind::Bits`] and [`Kind::Rate`] do nothing against aliases, which are their sound, and
+/// have no such delay.
 ///
 /// # Examples
 ///
@@ -42,8 +150,20 @@ const SMALLEST_STEP: f32 = 0.01;
 #[derive(Clone, Debug)]
 pub struct Distortion {
     drive: Drive,
+    tone: Tone,
+    /// Whether the curve is all that the signal goes through.
+    is_plain: bool,
     gain: Ramps<1, TICK_FRAMES>,
-    channels: [Channel; 2],
+    channels: Channels,
+    kind: ChoiceFade<Kind>,
+    /// The channels of the kind that fades out.
+    old_channels: Channels,
+    bias: Ramps<1, TICK_FRAMES>,
+    tilt: Tilt,
+    mix: Ramps<1, TICK_FRAMES>,
+    /// The input of the last frame.
+    inputs: [f32; 2],
+    hold: Hold,
 }
 
 /// The driven input of the last frame, and the area under the curve up to it.
@@ -53,21 +173,93 @@ struct Channel {
     area: f32,
 }
 
+/// Both channels, and one that hears silence. Its output is what the bias gives alone.
+///
+/// While the kind has no curve, all three stay at 0.
+#[derive(Clone, Copy, Debug, Default)]
+struct Channels {
+    stereo: [Channel; 2],
+    silent: Channel,
+}
+
+impl Channels {
+    /// Returns the channels as if they had gone through the curve of `kind` all along.
+    fn with_kind(self, kind: Kind) -> Self {
+        let channel = |channel: Channel| match kind {
+            Kind::Soft => Channel::at::<Soft>(channel.input),
+            Kind::Tube => Channel::at::<Tube>(channel.input),
+            Kind::Hard => Channel::at::<Hard>(channel.input),
+            Kind::Fold => Channel::at::<Fold>(channel.input),
+            Kind::SineFold => Channel::at::<SineFold>(channel.input),
+            Kind::Rectify => Channel::at::<Rectified>(channel.input),
+            Kind::Bits | Kind::Rate => Channel::default(),
+        };
+        Self {
+            stereo: self.stereo.map(channel),
+            silent: channel(self.silent),
+        }
+    }
+}
+
+/// The sample that [`Kind::Rate`] repeats.
+#[derive(Clone, Copy, Debug)]
+struct Hold {
+    samples: [f32; 2],
+    /// The part of the time until the next sample that has passed.
+    elapsed: f32,
+}
+
 impl Distortion {
-    /// Creates a distortion that has heard only silence.
+    /// Creates a distortion with the soft curve alone that has heard only silence.
     #[must_use]
     pub fn new(drive: Drive) -> Self {
+        Self::with_options(drive, Options::PLAIN)
+    }
+
+    /// Creates a distortion that has heard only silence.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_dsp::distortion::{Bias, Distortion, Drive, Kind, Mix, Options, Tone};
+    ///
+    /// let options = Options::new(Kind::Hard, Bias::new(0.0)?, Tone::new(0.0)?, Mix::new(0.5)?);
+    /// let mut distortion = Distortion::with_options(Drive::new(20.0)?, options);
+    /// let (mut left, mut right) = ([0.5; 8], [-0.5; 8]);
+    /// distortion.process(&mut left, &mut right);
+    /// assert_eq!((left[7], right[7]), (0.75, -0.75));
+    /// # Ok::<(), vave_dsp::RangeError>(())
+    /// ```
+    #[must_use]
+    pub fn with_options(drive: Drive, options: Options) -> Self {
         Self {
             drive,
+            tone: options.tone,
+            is_plain: options
+                == Options {
+                    kind: options.kind,
+                    ..Options::PLAIN
+                },
             gain: Ramps::new([decibels_to_gain(drive.decibels())]),
-            channels: [Channel::default(); 2],
+            channels: Channels::default(),
+            kind: ChoiceFade::new(options.kind),
+            old_channels: Channels::default(),
+            bias: Ramps::new([options.bias.value()]),
+            tilt: Tilt::new(options.tone),
+            mix: Ramps::new([options.mix.share()]),
+            inputs: [0.0; 2],
+            hold: Hold {
+                samples: [0.0; 2],
+                elapsed: 1.0,
+            },
         }
     }
 
     /// Changes the drive, which takes effect gradually over the next [`TICK_FRAMES`] frames.
     ///
     /// The drive that is already set changes nothing, so a change that has begun goes on. A new
-    /// one costs one [`decibels_to_gain`]. The function is safe to call in the audio path.
+    /// one costs one [`decibels_to_gain`]. [`Kind::Bits`] and [`Kind::Rate`] follow it at once.
+    /// The function is safe to call in the audio path.
     pub fn set(&mut self, drive: Drive) {
         if drive != self.drive {
             self.drive = drive;
@@ -75,9 +267,27 @@ impl Distortion {
         }
     }
 
+    /// Changes the other settings.
+    ///
+    /// The bias, the tone, and the mix take effect gradually over the next [`TICK_FRAMES`]
+    /// frames. A new kind fades in over [`Crossfade::FRAMES`](crate::Crossfade::FRAMES)
+    /// frames, in which both kinds cost their time. Another one during a fade waits until it
+    /// is over, and then only the newest one counts. A setting that stays the same goes on with
+    /// its change. The function is safe to call in the audio path.
+    pub fn set_options(&mut self, options: Options) {
+        if options.tone != self.tone {
+            self.tone = options.tone;
+            self.tilt.set(options.tone);
+        }
+        self.bias.change([options.bias.value()]);
+        self.mix.change([options.mix.share()]);
+        self.kind.wanted = options.kind;
+        self.is_plain = false;
+    }
+
     /// Distorts one slice of each channel in place. Both have the same length.
     ///
-    /// The function is safe to call in the audio path.
+    /// The samples have to be finite. The function is safe to call in the audio path.
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         self.process_with_gains([1.0; 2], left, right);
     }
@@ -85,8 +295,8 @@ impl Distortion {
     /// Distorts one slice of each channel in place, and then applies `level` to them.
     ///
     /// The result is the same as that of [`process`](Self::process) and
-    /// [`StereoGain::process`] after it. While `level` rests, the samples are read and written
-    /// only once. The function is safe to call in the audio path.
+    /// [`StereoGain::process`] after it, but for rounding. While `level` rests, the samples
+    /// are read and written only once. The function is safe to call in the audio path.
     pub fn process_with_level(
         &mut self,
         level: &mut StereoGain,
@@ -101,43 +311,301 @@ impl Distortion {
         }
     }
 
+    #[inline]
     fn process_with_gains(&mut self, gains: [f32; 2], left: &mut [f32], right: &mut [f32]) {
+        if self.is_plain && self.kind.new == Kind::Soft {
+            self.process_plain(gains, left, right);
+        } else {
+            self.process_other(gains, left, right);
+        }
+    }
+
+    /// Runs the soft curve without any option. Its loops apply the drive too,
+    /// because most songs use only this curve.
+    #[inline(never)]
+    fn process_plain(&mut self, gains: [f32; 2], left: &mut [f32], right: &mut [f32]) {
         let frames = left.len().min(right.len());
         let moving = self.gain.moving_frames(frames);
         let line = self.gain.line();
         self.gain.skip(frames);
         let [target] = self.gain.target();
-        let channels = [left, right].into_iter().zip(&mut self.channels);
+        let channels = [left, right].into_iter().zip(&mut self.channels.stereo);
         for ((samples, channel), gain) in channels.zip(gains) {
             let (moving, rest) = samples[..frames].split_at_mut(moving);
             if !moving.is_empty() {
-                let mut line = line;
-                channel.run(moving, gain, || line.advance()[0]);
+                channel.run_with_line(moving, line, gain);
             }
-            channel.run(rest, gain, || target);
+            if !rest.is_empty() {
+                channel.run_at_rest(rest, target, gain);
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn process_other(&mut self, gains: [f32; 2], left: &mut [f32], right: &mut [f32]) {
+        let frames = left.len().min(right.len());
+        let (left, right) = (&mut left[..frames], &mut right[..frames]);
+        if !self.is_plain {
+            self.process_with_options(gains, left, right);
+            return;
+        }
+        let input = Input {
+            gain: &self.gain,
+            bias: None,
+            gains,
+        };
+        let voice = (self.kind.new, &mut self.channels, &mut self.hold);
+        input.bend_by(voice, left, right);
+        self.gain.skip(frames);
+    }
+
+    fn process_with_options(&mut self, gains: [f32; 2], left: &mut [f32], right: &mut [f32]) {
+        for (left, right) in left.chunks_mut(TICK).zip(right.chunks_mut(TICK)) {
+            if self.mix.rest_at([1.0]) {
+                self.bend_with_fade(gains, left, right);
+                self.tilt.process(left, right);
+            } else {
+                self.process_with_input(gains, left, right);
+            }
+        }
+        self.is_plain = !self.kind.is_fading()
+            && !self.is_biased()
+            && self.tilt.is_level()
+            && self.mix.rest_at([1.0]);
+    }
+
+    /// Returns whether the bias is not 0, or was not 0 in the frame before.
+    fn is_biased(&self) -> bool {
+        !self.bias.rest_at([0.0]) || !self.channels.silent.rests_at(0.0)
+    }
+
+    /// Mixes the distorted signal with its input, for up to a tick.
+    fn process_with_input(&mut self, gains: [f32; 2], left: &mut [f32], right: &mut [f32]) {
+        let mut sums = [[0.0; TICK]; 2];
+        let channels = sums.iter_mut().zip([&*left, &*right]);
+        for ((sums, samples), before) in channels.zip(&mut self.inputs) {
+            unrolled::each_with(sums, samples, |sum, sample| {
+                *sum = sample + *before;
+                *before = sample;
+            });
+        }
+        let [mix] = self.mix.target();
+        let is_moving = self.mix.moving_frames(1) > 0;
+        let share = if is_moving { 1.0 } else { mix };
+        self.bend_with_fade(gains.map(|gain| gain * share), left, right);
+        self.tilt.process(left, right);
+        let frames = left.len();
+        let moving = self.mix.moving_frames(frames);
+        for ((samples, sums), gain) in [left, right].into_iter().zip(&sums).zip(gains) {
+            let half = 0.5 * gain;
+            let (samples, rest) = samples.split_at_mut(moving);
+            let (sums, rest_sums) = sums[..frames].split_at(moving);
+            let mut line = self.mix.line();
+            unrolled::each_with(samples, sums, |sample, sum| {
+                let [mix] = line.advance();
+                *sample = *sample * mix + sum * (half * (1.0 - mix));
+            });
+            let input_gain = half * (1.0 - mix);
+            if is_moving {
+                unrolled::each_with(rest, rest_sums, |sample, sum| {
+                    *sample = *sample * mix + sum * input_gain;
+                });
+            } else {
+                unrolled::each_with(rest, rest_sums, |sample, sum| *sample += sum * input_gain);
+            }
+        }
+        self.mix.skip(frames);
+    }
+
+    /// Runs the curve over both channels, and the one before it too while it fades out.
+    fn bend_with_fade(&mut self, gains: [f32; 2], left: &mut [f32], right: &mut [f32]) {
+        let mut done = 0;
+        while done < left.len() {
+            let kind = self.kind.new;
+            let fading = self.kind.moving_frames(left.len() - done);
+            if self.kind.new != kind {
+                self.old_channels = self.channels;
+                self.channels = self.channels.with_kind(self.kind.new);
+                if self.kind.new == Kind::Rate {
+                    self.hold.elapsed = 1.0;
+                }
+            }
+            let end = if fading > 0 {
+                done + fading
+            } else {
+                left.len()
+            };
+            let (left, right) = (&mut left[done..end], &mut right[done..end]);
+            let input = Input {
+                gain: &self.gain,
+                bias: self.is_biased().then_some(&self.bias),
+                gains,
+            };
+            let new = (self.kind.new, &mut self.channels, &mut self.hold);
+            if fading > 0 {
+                let mut old = [[0.0; POINT]; 2];
+                let [old_left, old_right] = &mut old;
+                let (old_left, old_right) = (&mut old_left[..fading], &mut old_right[..fading]);
+                old_left.copy_from_slice(left);
+                old_right.copy_from_slice(right);
+                input.bend_by(new, left, right);
+                let last = (self.kind.old, &mut self.old_channels, &mut self.hold);
+                input.bend_by(last, old_left, old_right);
+                for (new, old) in [(left, old_left), (right, old_right)] {
+                    let mut line = self.kind.old_share();
+                    unrolled::each_with(new, old, |new, old| {
+                        let [share] = line.advance();
+                        *new += share * (old - *new);
+                    });
+                }
+                self.kind.skip(fading);
+            } else {
+                input.bend_by(new, left, right);
+            }
+            self.gain.skip(end - done);
+            self.bias.skip(end - done);
+            done = end;
         }
     }
 }
 
+/// A kind with its state in both channels. Only [`Kind::Rate`] uses the last part.
+type Voice<'a> = (Kind, &'a mut Channels, &'a mut Hold);
+
+/// What happens to a signal ahead of a curve and behind it.
+struct Input<'a> {
+    gain: &'a Ramps<1, TICK_FRAMES>,
+    /// The bias, unless it is 0.
+    bias: Option<&'a Ramps<1, TICK_FRAMES>>,
+    /// The gain of each channel behind the curve.
+    gains: [f32; 2],
+}
+
+impl Input<'_> {
+    #[inline(never)]
+    fn bend_by(&self, voice: Voice<'_>, left: &mut [f32], right: &mut [f32]) {
+        let (kind, channels, hold) = voice;
+        match kind {
+            Kind::Bits => return self.reduce_bits(left, right),
+            Kind::Rate => return self.reduce_rate(hold, left, right),
+            _ => {}
+        }
+        let mut silence = [0.0; TICK];
+        let silence = &mut silence[..left.len().min(TICK)];
+        let mut level = [0.0];
+        let mut is_moving = false;
+        if let Some(bias) = self.bias {
+            let [target] = bias.target();
+            is_moving = !channels.silent.rests_at(target) || bias.moving_frames(1) > 0;
+            if is_moving {
+                self.drive(silence);
+                channels.silent.bend(kind, silence, (0.0, 1.0));
+            } else {
+                level = [target];
+                channels.silent.bend(kind, &mut level, (0.0, 1.0));
+            }
+        }
+        let [level] = level;
+        let channels = [left, right].into_iter().zip(&mut channels.stereo);
+        for ((samples, channel), gain) in channels.zip(self.gains) {
+            self.drive(samples);
+            if is_moving {
+                channel.bend(kind, samples, (0.0, 1.0));
+                unrolled::each_with(samples, silence, |sample, silence| {
+                    *sample = (*sample - silence) * gain;
+                });
+            } else {
+                channel.bend(kind, samples, (level, gain));
+            }
+        }
+    }
+
+    /// Multiplies the samples by the drive and adds the bias.
+    ///
+    /// This is a pass of its own, so that each curve needs only one loop. The code of a loop
+    /// for each combination of curve, bias, and movement would take 33 KB.
+    #[inline(never)]
+    fn drive(&self, samples: &mut [f32]) {
+        let (mut line, [target]) = (self.gain.line(), self.gain.target());
+        if let Some(bias) = self.bias {
+            let mut biases = bias.line();
+            unrolled::each_in_pairs(samples, |sample| {
+                *sample = *sample * line.advance_or_rest()[0] + biases.advance_or_rest()[0];
+            });
+            return;
+        }
+        let (moving, rest) = samples.split_at_mut(self.gain.moving_frames(samples.len()));
+        unrolled::each(moving, |sample| *sample *= line.advance()[0]);
+        unrolled::each(rest, |sample| *sample *= target);
+    }
+
+    /// Rounds each sample to a step of the level. The bias moves the steps by up to half of
+    /// one.
+    #[inline(never)]
+    fn reduce_bits(&self, left: &mut [f32], right: &mut [f32]) {
+        let [drive] = self.gain.target();
+        let shift = self.bias.map_or(0.0, |bias| 0.5 * bias.target()[0]);
+        let steps = LEVELS / drive;
+        let step = drive * (1.0 / LEVELS);
+        for (samples, gain) in [left, right].into_iter().zip(self.gains) {
+            let size = step * gain;
+            unrolled::each(samples, |sample| {
+                *sample = nearest(*sample * steps + shift) * size;
+            });
+        }
+    }
+
+    /// Repeats a frame until the time of the next one has come.
+    #[inline(never)]
+    fn reduce_rate(&self, hold: &mut Hold, left: &mut [f32], right: &mut [f32]) {
+        let [drive] = self.gain.target();
+        let part = 1.0 / drive;
+        let [left_gain, right_gain] = self.gains;
+        let Hold {
+            samples: [mut left_sample, mut right_sample],
+            mut elapsed,
+        } = *hold;
+        unrolled::each_frame(left, right, |left, right| {
+            if elapsed >= 1.0 {
+                elapsed -= 1.0;
+                (left_sample, right_sample) = (*left, *right);
+            }
+            elapsed += part;
+            (*left, *right) = (left_sample * left_gain, right_sample * right_gain);
+        });
+        *hold = Hold {
+            samples: [left_sample, right_sample],
+            elapsed,
+        };
+    }
+}
+
 impl Channel {
+    /// Sends `samples` through `drive`, the curve, and `finish`. Each of the two functions
+    /// gets one frame after another.
     #[inline]
-    fn run(&mut self, samples: &mut [f32], gain: f32, mut drive: impl FnMut() -> f32) {
+    fn run<C: Curve>(
+        &mut self,
+        samples: &mut [f32],
+        mut drive: impl FnMut(f32) -> f32,
+        mut finish: impl FnMut(f32) -> f32,
+    ) {
         let mut before = *self;
         let (pairs, last) = samples.as_chunks_mut::<2>();
         for [first, second] in pairs {
-            let middle = Self::at(*first * drive());
-            let after = Self::at(*second * drive());
+            let middle = Self::at::<C>(drive(*first));
+            let after = Self::at::<C>(drive(*second));
             let steps = [middle.input - before.input, after.input - middle.input];
             let sizes = steps.map(f32::abs);
             let means = if sizes[0].min(sizes[1]) < SMALLEST_STEP {
                 if sizes[0].max(sizes[1]) < SMALLEST_STEP {
                     [
-                        curve(before.input + 0.5 * steps[0]),
-                        curve(middle.input + 0.5 * steps[1]),
+                        C::at(before.input + 0.5 * steps[0]),
+                        C::at(middle.input + 0.5 * steps[1]),
                     ]
                 } else {
                     cold_path();
-                    [before.mean(middle), middle.mean(after)]
+                    [before.mean::<C>(middle), middle.mean::<C>(after)]
                 }
             } else {
                 [
@@ -145,56 +613,76 @@ impl Channel {
                     (after.area - middle.area) / steps[1],
                 ]
             };
-            [*first, *second] = means.map(|mean| mean * gain);
+            [*first, *second] = means.map(&mut finish);
             before = after;
         }
         for sample in last {
-            let after = Self::at(*sample * drive());
-            *sample = before.mean(after) * gain;
+            let after = Self::at::<C>(drive(*sample));
+            *sample = finish(before.mean::<C>(after));
             before = after;
         }
         *self = before;
     }
 
+    /// Sends driven samples through the curve of a kind, takes a level away, and applies a
+    /// gain. A kind without a curve leaves them as they are.
+    fn bend(&mut self, kind: Kind, samples: &mut [f32], (level, gain): (f32, f32)) {
+        let finish = move |mean| (mean - level) * gain;
+        match kind {
+            Kind::Soft => self.run::<Soft>(samples, |sample| sample, finish),
+            Kind::Tube => self.run::<Tube>(samples, |sample| sample, finish),
+            Kind::Hard => self.run::<Hard>(samples, |sample| sample, finish),
+            Kind::Fold => self.run::<Fold>(samples, |sample| sample, finish),
+            Kind::SineFold => self.run::<SineFold>(samples, |sample| sample, finish),
+            Kind::Rectify => self.run::<Rectified>(samples, |sample| sample, finish),
+            Kind::Bits | Kind::Rate => {}
+        }
+    }
+
+    /// Runs the soft curve with a moving drive. The function stands alone, so that the
+    /// processor keeps the gains in registers.
+    #[inline(never)]
+    fn run_with_line(&mut self, samples: &mut [f32], mut line: Line<1>, gain: f32) {
+        let drive = move |sample| sample * line.advance()[0];
+        self.run::<Soft>(samples, drive, move |mean| mean * gain);
+    }
+
+    /// Runs the soft curve with a resting drive, for the same reason as
+    /// [`run_with_line`](Self::run_with_line).
+    #[inline(never)]
+    fn run_at_rest(&mut self, samples: &mut [f32], drive: f32, gain: f32) {
+        self.run::<Soft>(
+            samples,
+            move |sample| sample * drive,
+            move |mean| mean * gain,
+        );
+    }
+
+    /// Returns whether the last input was `input`.
+    #[expect(
+        clippy::float_cmp,
+        reason = "an input that differs at all is another one"
+    )]
+    fn rests_at(self, input: f32) -> bool {
+        self.input == input
+    }
+
     #[inline]
-    fn at(input: f32) -> Self {
+    fn at<C: Curve>(input: f32) -> Self {
         Self {
             input,
-            area: area(input),
+            area: C::area(input),
         }
     }
 
     /// Returns the mean of the curve on the way to the input of `after`.
     #[inline]
-    fn mean(self, after: Self) -> f32 {
+    fn mean<C: Curve>(self, after: Self) -> f32 {
         let step = after.input - self.input;
         if step.abs() < SMALLEST_STEP {
-            curve(self.input + 0.5 * step)
+            C::at(self.input + 0.5 * step)
         } else {
             (after.area - self.area) / step
         }
     }
-}
-
-#[inline]
-fn curve(x: f32) -> f32 {
-    if x > KNEE {
-        1.0
-    } else if x < -KNEE {
-        -1.0
-    } else {
-        x * (1.0 - x * x * (4.0 / 27.0))
-    }
-}
-
-/// Returns the integral of the curve from 0 to `x`.
-#[inline]
-fn area(x: f32) -> f32 {
-    let size = x.abs();
-    let mut area = size - 0.5625;
-    if size <= KNEE {
-        let square = x * x;
-        area = square * (0.5 - square * (1.0 / 27.0));
-    }
-    area
 }

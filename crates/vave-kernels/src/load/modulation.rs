@@ -68,6 +68,7 @@ kernels! {
     "mod-random-track": &[0], track(ModulatorKind::Random), Wires::Empty, false, Event::Nothing, (24, 0x456f_3723_9bcc_d9d5);
     "mod-random-common": &[0], voice(ModulatorKind::Random), Wires::Empty, false, Event::Nothing, (24, 0x456f_3723_9bcc_d9d5);
     "mod-random-voices": &[4], voice(ModulatorKind::Random), Wires::Empty, false, Event::Nothing, (24, 0x003d_61dd_91ea_1b45);
+    "mod-random-wandering": &[4], Slots::Wandering, Wires::Empty, false, Event::Nothing, (24, 0x003d_61dd_91ea_1b45);
     "mod-track-1-connection": &[0], ONE_LFO, Wires::Same(1, 1, 0), false, Event::Nothing, (24, 0x8fdb_e057_a28f_ac48);
     "mod-track-13-connections": &[0], ONE_LFO, Wires::Same(13, 1, 0), false, Event::Nothing, (24, 0x9962_ea01_aff6_88d0);
     "mod-track-13-linear": &[0], ONE_LFO, Wires::Same(13, 1, 4), false, Event::Nothing, (24, 0xdd37_6dc4_8e3d_fb9b);

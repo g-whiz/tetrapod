@@ -53,6 +53,8 @@ mod ring_modulator;
 #[cfg(test)]
 mod sine;
 #[cfg(test)]
+mod sloped_filter;
+#[cfg(test)]
 mod square_root;
 #[cfg(test)]
 mod support;

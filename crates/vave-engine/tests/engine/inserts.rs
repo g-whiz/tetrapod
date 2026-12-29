@@ -144,12 +144,12 @@ fn each_effect_gives_the_bits_of_its_kernels() {
     }
 
     let mut rack = Rack::new(Some(&DISTORTION));
-    rack.set(1, Norm::HALF);
-    rack.set(2, Norm::saturating(30_000));
+    rack.set(2, Norm::HALF);
+    rack.set(6, Norm::saturating(30_000));
     rack.process([[0.0; TICK]; 2]);
-    let mut distortion = Distortion::new(Drive::new(rack.value(1)).unwrap());
-    let level = rack.value(2);
-    assert!((rack.value(1) - 18.0).abs() < 0.01 && level < 0.9);
+    let mut distortion = Distortion::new(Drive::new(rack.value(2)).unwrap());
+    let level = rack.value(6);
+    assert!((rack.value(2) - 18.0).abs() < 0.01 && level < 0.9);
     let mut gain = StereoGain::new(level, level);
     for tick in 0..40 {
         let input = tone(110.0, 0.1, tick);
@@ -169,11 +169,11 @@ fn fade_of(index: u8) -> [Vec<[[u32; TICK]; 2]>; 2] {
         let change = PatchChange::Module(Place::Insert(other), Some(&FILTER));
         rack.modulation.apply(&change).unwrap();
     }
-    rack.set(1, Norm::HALF);
-    rack.set(2, Norm::saturating(30_000));
+    rack.set(2, Norm::HALF);
+    rack.set(6, Norm::saturating(30_000));
     rack.process([[0.0; TICK]; 2]);
-    let mut distortion = Distortion::new(Drive::new(rack.value(1)).unwrap());
-    let mut gain = StereoGain::new(rack.value(2), rack.value(2));
+    let mut distortion = Distortion::new(Drive::new(rack.value(2)).unwrap());
+    let mut gain = StereoGain::new(rack.value(6), rack.value(6));
     let mut filter = None;
     let mut fade = Crossfade::new();
     let mut sounds = [Vec::new(), Vec::new()];
@@ -437,21 +437,33 @@ fn a_switch_of_the_filter_does_not_click() {
     }
 }
 
+/// The other slopes may miss the limit of the types with 12 dB per octave by half a decibel,
+/// because a change from a high-pass to a low-pass with one pole does.
 #[test]
-fn a_change_of_the_type_of_the_filter_does_not_click() {
-    for (old, new) in [(0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)] {
-        let make = || {
-            let mut rack = Rack::new(Some(&FILTER));
-            strong_filter(&mut rack, old);
-            rack
-        };
-        let mut worst = f64::NEG_INFINITY;
-        for_each_phase(|hertz, phase| {
-            let event = |rack: &mut Rack| rack.set(1, Norm::for_choice(new, 3));
-            worst = worst.max(click_of(hertz, phase, &make, &event));
-        });
-        println!("from type {old} to {new}: {worst:.1} dB");
-        assert!(worst < LIMIT, "{worst} dB from type {old} to {new}");
+fn a_change_of_the_type_or_the_slope_of_the_filter_does_not_click() {
+    let shapes = [(0, 0), (0, 1), (0, 2), (1, 1), (2, 0), (2, 1), (2, 2)];
+    let set = |rack: &mut Rack, (kind, slope)| {
+        rack.set(1, Norm::for_choice(kind, 3));
+        rack.set(4, Norm::for_choice(slope, 3));
+    };
+    for old in shapes {
+        for new in shapes.into_iter().filter(|new| *new != old) {
+            let make = || {
+                let mut rack = Rack::new(Some(&FILTER));
+                strong_filter(&mut rack, 0);
+                set(&mut rack, old);
+                rack
+            };
+            let mut worst = f64::NEG_INFINITY;
+            for_each_phase(|hertz, phase| {
+                let event = |rack: &mut Rack| set(rack, new);
+                worst = worst.max(click_of(hertz, phase, &make, &event));
+            });
+            println!("from {old:?} to {new:?}: {worst:.1} dB");
+            let is_plain = old.1 == 1 && new.1 == 1;
+            let limit = if is_plain { LIMIT } else { LIMIT + 0.5 };
+            assert!(worst < limit, "{worst} dB from {old:?} to {new:?}");
+        }
     }
 }
 
@@ -585,8 +597,12 @@ fn a_sounding_effect_follows_each_of_its_parameters() {
         (&FILTER, 1, Norm::for_choice(2, 3)),
         (&FILTER, 2, Norm::saturating(12_000)),
         (&FILTER, 3, Norm::saturating(20_000)),
-        (&DISTORTION, 1, Norm::HALF),
-        (&DISTORTION, 2, Norm::saturating(28_000)),
+        (&DISTORTION, 1, Norm::for_choice(2, 8)),
+        (&DISTORTION, 2, Norm::HALF),
+        (&DISTORTION, 3, Norm::ONE),
+        (&DISTORTION, 4, Norm::ONE),
+        (&DISTORTION, 5, Norm::ZERO),
+        (&DISTORTION, 6, Norm::saturating(28_000)),
         (&EQ, 2, Norm::ONE),
         (&COMPRESSOR, 1, Norm::HALF),
         (&GATE, 2, Norm::saturating(28_000)),
@@ -698,6 +714,7 @@ fn random_changes_at_extreme_settings_stay_in_bounds() {
             limits.push(match module.map(ModuleDescriptor::kind) {
                 Some(kind) if kind == EQ.kind() => 100_000.0,
                 Some(kind) if [FILTER.kind(), COMPRESSOR.kind()].contains(&kind) => 1000.0,
+                Some(kind) if kind == DISTORTION.kind() => 32.0,
                 _ => 4.001,
             });
             let sounding = &limits[tick.saturating_sub(ALL_FADES)..];

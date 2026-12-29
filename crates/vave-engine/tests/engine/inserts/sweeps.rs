@@ -1,4 +1,4 @@
-use vave_engine::{COMPRESSOR, EQ, FILTER};
+use vave_engine::{COMPRESSOR, DISTORTION, EQ, FILTER};
 use vave_mod::{
     Access, Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, ModuleDescriptor, Norm,
     PatchChange, Place, Scope, SlotIndex, Source,
@@ -90,7 +90,8 @@ fn a_square_on_the_frequency_of_any_band_keeps_the_equalizer_in_bounds() {
 
 /// Returns the largest sample that a module may give for a tone with a peak of 0.9. Only an
 /// equalizer raises a sound without a limit of its own: four bands of 18 dB at one frequency
-/// give 3,981 times the input. The makeup gain of a compressor reaches 24 dB.
+/// give 3,981 times the input. The makeup gain of a compressor reaches 24 dB. The bias of a
+/// distortion moves its output by up to 1, and the tone raises a part of it by 12 dB.
 fn limit_of(module: &ModuleDescriptor) -> f32 {
     let kind = module.kind();
     if kind == EQ.kind() {
@@ -99,6 +100,8 @@ fn limit_of(module: &ModuleDescriptor) -> f32 {
         14.4
     } else if kind == FILTER.kind() {
         20.0
+    } else if kind == DISTORTION.kind() {
+        16.0
     } else {
         1.0001
     }

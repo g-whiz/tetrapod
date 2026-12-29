@@ -363,7 +363,7 @@ fn make_plucks(project: &mut Project) -> Result<()> {
         random,
         ModulatorKind::Random,
         Scope::Track,
-        &[("Division", 5.0), ("Slew", 0.5), ("Restart", 2.0)],
+        &[("Division", 5.0), ("Smoothness", 0.5), ("Restart", 2.0)],
     )?;
     sound.modulator(
         pan,

@@ -1,8 +1,6 @@
 use vave_mod::{Curve, Descriptor, ModuleDescriptor, ModuleKind, Norm, NoteValue, Unit};
 
-use super::{
-    CUTOFF, FILTER_TYPES, FLAT, ON_OFF, RESONANCE, SHARE, choice, level, pan, pitch, time,
-};
+use super::{CUTOFF, FLAT, ON_OFF, RESONANCE, SHARE, choice, level, pan, pitch, time};
 use crate::SYNTHESIZER_VOICES;
 
 /// The sampler, which plays chops of recordings.
@@ -30,7 +28,7 @@ static SYNTHESIZER_PARAMETERS: [Descriptor; 24] = [
     Descriptor::new(4, "Interval", Unit::Semitones, INTERVAL, Norm::HALF).per_voice(),
     share(5, "Mix", SHARE),
     pitch(6, "Pitch").per_voice(),
-    choice(7, "Filter", FILTER_TYPES, 0),
+    choice(7, "Filter", FILTERS, 1),
     Descriptor::new(8, "Cutoff", Unit::Hertz, CUTOFF, Norm::saturating(21_845))
         .with_note_value(NoteValue::Engine),
     Descriptor::new(9, "Resonance", Unit::None, RESONANCE, FLAT).per_voice(),
@@ -64,6 +62,9 @@ static SYNTHESIZER_PARAMETERS: [Descriptor; 24] = [
 
 const DETUNE: Curve = Curve::Square { max: 1.0 };
 const SHAPES: &[&str] = &["Saw", "Pulse"];
+const FILTERS: &[&str] = &[
+    "Low 6", "Low 12", "Low 24", "Band", "High 6", "High 12", "High 24",
+];
 const VOICE_COUNTS: &[&str] = &["1", "2", "3", "4"];
 const WIDTH: Curve = Curve::Linear {
     min: 0.05,

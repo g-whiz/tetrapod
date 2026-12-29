@@ -63,7 +63,7 @@ fn target(track: &TrackModulation, slot: u8, random: &mut Random) -> Option<Para
     } else {
         Place::Slot(SlotIndex::new(slot).ok()?)
     };
-    track.patch().parameter(place, random.below(7))
+    track.patch().parameter(place, random.below(8))
 }
 
 /// Sets up every modulator, and connections and lanes to random parameters. The
@@ -90,7 +90,7 @@ fn set_up(track: &mut TrackModulation, random: &mut Random, emit: &mut dyn FnMut
     for (slot, (kind, scope)) in SlotIndex::all().zip(SLOTS) {
         let modulator = Modulator::new(kind, scope);
         apply(track, PatchChange::Slot(slot, Some(modulator)));
-        for number in 0..7 {
+        for number in 0..8 {
             if let Some(parameter) = track.patch().parameter(Place::Slot(slot), number) {
                 apply(track, PatchChange::Base(parameter, random.norm()));
             }

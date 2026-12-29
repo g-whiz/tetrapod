@@ -7,7 +7,7 @@ use crate::{Kernel, LINE_SAMPLES, Process};
 pub(crate) const KERNELS: &[Kernel] = &[Kernel::from_blocks(
     "noise",
     set_up,
-    (2560, 0xb001_7555_f898_d68b),
+    (2560, 0x9fa3_8edc_e1a6_700e),
 )];
 
 /// Hands on a noise that is still moving to its brightness.

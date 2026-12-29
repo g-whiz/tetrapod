@@ -35,8 +35,9 @@
 11vave_engine7sampler*7Sampler6render
 11vave_engine7sampler*7Sampler7note_on
 11vave_engine7sampler5voice*6Values4read
-8vave_dsp10distortion*10Distortion18process_with_gains
+8vave_dsp10distortion*10Distortion13process_plain
 8vave_dsp10distortion*10Distortion3set
+8vave_dsp10distortion*7Channel11run_at_rest
 8vave_dsp10oscillator*10Oscillator6render
 8vave_dsp3tan3tan
 8vave_dsp4exp24exp2
@@ -53,8 +54,8 @@
 8vave_dsp5drums5metal*5Metal6render
 8vave_dsp5drums5snare*5Snare6render
 8vave_dsp5noise*5Noise6render
-8vave_dsp6filter*6Filter12process_mono
-8vave_dsp6filter*6Filter3set
+8vave_dsp6filter*12SlopedFilter12process_mono
+8vave_dsp6filter*12SlopedFilter3set
 8vave_dsp6filter5fixed*11FixedFilter*10for_groups*7process*
 8vave_dsp6filter5fixedINt*11FixedFilterKb0_E3set*
 8vave_dsp6filter5fixedINt*11FixedFilterKb1_E3set*

@@ -37,7 +37,6 @@ const RESONANCE: Curve = Curve::Exponential {
 /// A resonance of 0.7.
 const FLAT: Norm = Norm::saturating(2516);
 
-const FILTER_TYPES: &[&str] = &["Low", "Band", "High"];
 const ON_OFF: &[&str] = &["On", "Off"];
 
 /// Describes a parameter that selects an entry of a list, which no modulator may move.

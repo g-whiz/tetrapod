@@ -288,8 +288,7 @@ fn the_sound_goes_through_every_insert_in_the_order_of_the_slots() {
                 } else {
                     32_768
                 };
-                let number = if module == Some(&FILTER) { 2 } else { 1 };
-                stage.set(0, Place::Insert(index), number, Norm::saturating(value));
+                stage.set(0, Place::Insert(index), 2, Norm::saturating(value));
             }
         }
         stage.press(0, 0, 0, (33, 128));
@@ -323,14 +322,14 @@ fn a_new_insert_of_the_same_kind_fades_in_and_a_new_level_does_not() {
         let mut stage = Stage::new(&material);
         stage.equip(0, &SYNTHESIZER);
         stage.change(0, module);
-        stage.set(0, place, 2, level_before);
+        stage.set(0, place, 6, level_before);
         stage.press(0, 0, 0, (80, 128));
         let mut track = Track::new();
         render(&mut stage, &mut track, 20);
         if is_new {
             stage.change(0, module);
         }
-        stage.set(0, place, 2, Norm::ONE);
+        stage.set(0, place, 6, Norm::ONE);
         render(&mut stage, &mut track, 3)[0].clone()
     };
     let energy = |sound: &[f32]| sound.iter().map(|sample| sample * sample).sum::<f32>();
