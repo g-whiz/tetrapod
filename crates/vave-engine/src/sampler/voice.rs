@@ -29,9 +29,23 @@ pub(super) struct Values {
     pitch: f32,
     level: f32,
     pan: f32,
-    /// The shift of the cycles and that of the free length in octaves.
+}
+
+/// The shifts of the cycles and of the free length in octaves, which only stretched chops use.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Shifts {
     cycle: f32,
     length: f32,
+}
+
+impl Shifts {
+    pub(super) fn read(table: Table, modulation: &TrackModulation, voice: VoiceIndex) -> Self {
+        let of_voice = |number| table.voice_value(modulation, number, voice);
+        Self {
+            cycle: of_voice(SAMPLER_CYCLE),
+            length: of_voice(SAMPLER_LENGTH),
+        }
+    }
 }
 
 impl Values {
@@ -41,8 +55,6 @@ impl Values {
             pitch: of_voice(SAMPLER_PITCH),
             level: of_voice(SAMPLER_LEVEL),
             pan: of_voice(SAMPLER_PAN),
-            cycle: of_voice(SAMPLER_CYCLE),
-            length: of_voice(SAMPLER_LENGTH),
         }
     }
 }
@@ -179,23 +191,28 @@ impl Voice {
         }
     }
 
-    /// Returns the speeds that the settings and the parameters ask for.
+    /// Returns the speeds that the settings and the parameters ask for. A stretched chop has
+    /// `shifts`, and no other one.
     pub(super) fn wanted_speeds(
         &self,
         values: &Values,
+        shifts: Option<Shifts>,
         recording: &Recording<'_>,
         quarter_notes_per_frame: f32,
     ) -> Speeds {
         let settings = self.chop.settings();
         let semitones = self.sound.pitch + values.pitch + self.note_offset;
-        let is_free = settings.speed() == ChopSpeed::Free;
-        let shift = if is_free { exp2(values.length) } else { 1.0 };
-        let length = self.sound.length * shift;
+        let length = match shifts {
+            Some(shifts) if settings.speed() == ChopSpeed::Free => {
+                self.sound.length * exp2(shifts.length)
+            }
+            _ => self.sound.length,
+        };
         Speeds {
             place: settings.playback(recording, quarter_notes_per_frame, semitones, length),
-            cycles: settings.speed().is_stretched().then(|| Cycles {
+            cycles: shifts.map(|shifts| Cycles {
                 pitch: exp2(semitones * (1.0 / 12.0)),
-                length: self.sound.cycle * exp2(values.cycle),
+                length: self.sound.cycle * exp2(shifts.cycle),
             }),
         }
     }

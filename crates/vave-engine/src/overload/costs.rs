@@ -153,7 +153,7 @@ impl VoiceKind {
             Self::PlainSynthesizer => VoiceCost::thousands(25, 20),
             Self::Chop => VoiceCost::thousands(50, 40),
             Self::ReplacingChop => VoiceCost::thousands(82, 40),
-            Self::PlainChop => VoiceCost::thousands(63, 31),
+            Self::PlainChop => VoiceCost::thousands(62, 31),
             Self::StretchedChop => VoiceCost::thousands(79, 50),
             Self::Tone => VoiceCost::thousands(31, 30),
             Self::Recording => VoiceCost::thousands(45, 44),
