@@ -3,12 +3,13 @@
 //!
 //! [`Sound`] plays a drum kit, a sampler, and two synthesizers, and brings every value that the
 //! screens change into their patches and into the mixer. Two processors can share the work of a
-//! block, for which the caller passes [`Cores`]. The breaks of the sampler are computed from
-//! simple drums when the sounds are created, unless the caller lends the recordings of the
-//! firmware. The crate holds no samples.
+//! block, for which the caller passes [`Cores`]. [`Breaks`] says whether the sampler plays the
+//! recordings of the firmware, which the caller lends, or breaks that are computed from simple
+//! drums. The crate holds no samples.
 //!
 //! The crate is portable. It uses only `core`, allocates nothing, and holds no
-//! unsafe code. [`Memory`] holds everything that is too large for a stack.
+//! unsafe code. [`Memory`] and [`ComputedBreaks`] hold everything that is too large for a
+//! stack.
 //!
 //! # Features
 //!
@@ -25,4 +26,4 @@ mod recorded;
 mod sound;
 
 pub use cores::{Cores, Job, OneCore};
-pub use sound::{Frame, Memory, Parts, Sound};
+pub use sound::{Breaks, ComputedBreaks, Frame, Memory, Parts, Sound};

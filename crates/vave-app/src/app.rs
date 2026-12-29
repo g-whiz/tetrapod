@@ -8,7 +8,7 @@ mod timing;
 use core::{fmt, mem};
 
 use static_cell::StaticCell;
-use vave_demo::{Memory, Sound};
+use vave_demo::{Breaks, ComputedBreaks, Memory, Sound};
 use vave_recovery::LoadReport;
 use vave_ui::{
     Control, Event, Interface, Picture, ProjectMemory, Region, Schedule, Session, Time, Turn,
@@ -35,6 +35,10 @@ pub const REGION_HEIGHT: u16 = Canvas::HEIGHT.unsigned_abs();
 /// A block of audio, with samples of 24 bits for the left and the right channel.
 pub type Block = [[i32; 2]; BLOCK_FRAMES];
 
+/// The recordings of the sampler, which stay in the flash.
+#[cfg(not(feature = "measurement"))]
+static BREAKS: &[u8] = include_bytes!("../../../assets/breaks/breaks.bin");
+
 /// The number of the key that starts the scene.
 const DEMO_SCENE_KEY: u8 = 15;
 
@@ -46,6 +50,8 @@ pub struct Storage {
     picture: StaticCell<Picture>,
     interface: StaticCell<Interface>,
     sounds: Memory,
+    #[cfg(feature = "measurement")]
+    breaks: ComputedBreaks,
 }
 
 impl fmt::Debug for Storage {
@@ -63,6 +69,8 @@ impl Storage {
             picture: StaticCell::new(),
             interface: StaticCell::new(),
             sounds: Memory::new(),
+            #[cfg(feature = "measurement")]
+            breaks: ComputedBreaks::new(),
         }
     }
 }
@@ -146,8 +154,11 @@ pub enum BothCores {
 }
 
 impl App {
-    /// Creates the instrument with its demo song. It computes the breaks of the sampler,
-    /// which takes longer than a block of audio, so the caller creates it first.
+    /// Creates the instrument with its demo song, whose sampler plays the recordings of the
+    /// firmware. With the feature `measurement`, which leaves no room for them, it computes
+    /// breaks as [`with_computed_breaks`](Self::with_computed_breaks) does.
+    ///
+    /// This takes longer than a block of audio, so the caller creates the instrument first.
     ///
     /// `cycles` returns the ticks of the 24 MHz crystal, which wrap around. The instrument
     /// times its own parts with it.
@@ -157,8 +168,31 @@ impl App {
     /// Panics if another value has already used `storage`.
     #[must_use]
     pub fn new(storage: &'static Storage, cycles: fn() -> u32) -> Self {
+        #[cfg(feature = "measurement")]
+        let breaks = Breaks::Computed(&storage.breaks);
+        #[cfg(not(feature = "measurement"))]
+        let breaks = Breaks::Recorded(BREAKS);
+        Self::with(storage, breaks, cycles)
+    }
+
+    /// Creates the instrument like [`new`](Self::new), with breaks that are computed into
+    /// `breaks`. A program that uses only this function holds no recordings.
+    ///
+    /// # Panics
+    ///
+    /// Panics if another value has already used `storage` or `breaks`.
+    #[must_use]
+    pub fn with_computed_breaks(
+        storage: &'static Storage,
+        breaks: &'static ComputedBreaks,
+        cycles: fn() -> u32,
+    ) -> Self {
+        Self::with(storage, Breaks::Computed(breaks), cycles)
+    }
+
+    fn with(storage: &'static Storage, breaks: Breaks, cycles: fn() -> u32) -> Self {
         let session = session(&storage.session);
-        let (mut sound, filled) = Sound::with_demo(&storage.sounds, session);
+        let (mut sound, filled) = Sound::with_demo(&storage.sounds, breaks, session);
         let mut load = LoadMeter::default();
         if filled.is_err() || sound.take_refusal() {
             load.add_fault(Fault::Demo);

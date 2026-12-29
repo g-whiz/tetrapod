@@ -36,6 +36,7 @@ use fm1::{
 };
 use static_cell::ConstStaticCell;
 use vave_app::{App, BLOCK_FRAMES, Block, Input, OneCore, REGION_HEIGHT, Region, Storage, Time};
+use vave_demo::ComputedBreaks;
 use vave_ui::{
     Picture, ProjectMemory, Shown,
     canvas::{Canvas, Colour, SMALL},
@@ -57,6 +58,7 @@ const NOTICE: [&str; 6] = [
 ];
 
 static STORAGE: Storage = Storage::new();
+static BREAKS: ComputedBreaks = ComputedBreaks::new();
 static NOTICE_PICTURE: ConstStaticCell<Picture> = ConstStaticCell::new(Picture::new());
 static PROJECTS: ConstStaticCell<ProjectMemory> = ConstStaticCell::new(ProjectMemory::new());
 static BLOCK: ConstStaticCell<Block> = ConstStaticCell::new([[0; 2]; BLOCK_FRAMES]);
@@ -69,7 +71,7 @@ fn run(board: Board) -> ! {
 #[inline(never)]
 fn set_up(board: Board) -> Device {
     vector::enable_exceptions();
-    let mut app = App::new(&STORAGE, cycles);
+    let mut app = App::with_computed_breaks(&STORAGE, &BREAKS, cycles);
     app.set_stereo(true);
     let projects = PROJECTS.take();
     app.offer_projects(projects);

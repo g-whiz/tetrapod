@@ -328,7 +328,16 @@ Every value that a screen can change changes the sound, and a test turns each kn
 | What a hit of the kit plays, and the levels, envelopes, and modes of the sampler | Fixed |
 | Plan under overload | Not used. After a late block, the pads lose a voice. |
 
-The breaks are the recordings of `assets/breaks/` where the caller lends them, which only the page of Section 5.2 does. Otherwise two breaks of 2 bars are computed from simple drums at the start, with an echo for the room, and coded with 3 bits for each sample. They take 49 KB of RAM. The recordings take 180,121 bytes. With them, the release build would have about 630 KB, and a package holds 585,440 bytes (Section 4.1 of `docs/design/flash-gate.md`).
+The value `Breaks` chooses between the recordings of `assets/breaks/`, which the caller lends, and two breaks of 2 bars that are computed at the start. The release build and the page of Section 5.2 play the recordings. The computed ones are made from simple drums, with an echo for the room, and coded with 3 bits for each sample. They take 53 KB of RAM in a `ComputedBreaks`, which only a program that uses them holds.
+
+The owner heard "some weird ringing / harmonics" in the computed breaks, and named the kicks. The echo for the room is the main cause (calculated on the host for the first kick alone):
+
+| Part | Finding |
+| --- | --- |
+| Echo | Its four delays feed back and ring at fixed pitches. The strongest one below 500 Hz is at 445 Hz, with a gain of 9.4 dB and a decay of 60 dB in 0.64 s. From 200 to 300 ms after the kick, the echo is 3.5 dB louder than the kick itself, and from 300 to 400 ms 14 dB. |
+| 3 bits | The noise lies 19 dB below the kick in its first 50 ms, and 32 dB or more below it from 50 to 300 ms. |
+| Interpolation | The error lies 37 dB or more below the kick up to 300 ms, and 33 dB from 300 to 400 ms. |
+| Drive | It raises the band from 200 to 600 Hz by about 18 dB against the lowest band, which are harmonics of the kick. The echo raises the same band by another 5 to 11 dB. |
 
 With 11 bars of breaks, `fill_with_demo` puts one bar on each of the first 11 chops, the quarters of the first bar on the next 4, and its first half on the last one (proposal). The sampler follows the tempo of the song. The cuts are even divisions, and the owner makes the final ones by hand (OD-91).
 
@@ -447,7 +456,7 @@ These points came up in the review of the first version. They are recorded here 
 
 The threat is a flash write of this image by mistake, because a unit without the recovery functions may not come back. Section 4 lists what prevents it. An agent that acts against the rules of `docs/design/device-access.md` is out of scope. `vave-ui` holds no unsafe code and has no build script. Its events come from the panel and not from outside the device.
 
-This image has no recordings. The repository holds only those in `assets/breaks/`, and the public firmware contains them (OD-115). A release or an uploaded image still needs the owner's go-ahead.
+This image has no recordings, and neither has `vave-drawing-cost`. The repository holds only those in `assets/breaks/`, and the public firmware contains them (OD-115). A release or an uploaded image still needs the owner's go-ahead.
 
 ## 9. Operational Considerations
 

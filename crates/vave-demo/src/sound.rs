@@ -45,10 +45,6 @@ pub struct Memory {
     loops: ConstStaticCell<[i16; LOOP_SAMPLES]>,
     delay: ConstStaticCell<[i16; DELAY_SAMPLES]>,
     reverb: ConstStaticCell<[i16; Reverb::LINE_SAMPLES]>,
-    first_break: ConstStaticCell<breaks::Data>,
-    second_break: ConstStaticCell<breaks::Data>,
-    room: ConstStaticCell<breaks::Line>,
-    computed: StaticCell<[Recording<'static>; breaks::COUNT]>,
     recorded: StaticCell<[Recording<'static>; recorded::COUNT]>,
 }
 
@@ -83,13 +79,69 @@ impl Memory {
             loops: ConstStaticCell::new([0; _]),
             delay: ConstStaticCell::new([0; _]),
             reverb: ConstStaticCell::new([0; _]),
-            first_break: ConstStaticCell::new(breaks::EMPTY),
-            second_break: ConstStaticCell::new(breaks::EMPTY),
-            room: ConstStaticCell::new([0.0; _]),
-            computed: StaticCell::new(),
             recorded: StaticCell::new(),
         }
     }
+}
+
+/// The memory of the computed breaks, which a program without the recordings of the firmware
+/// holds in a static beside [`Memory`]. All of its bytes are zero at first.
+pub struct ComputedBreaks {
+    first: ConstStaticCell<breaks::Data>,
+    second: ConstStaticCell<breaks::Data>,
+    room: ConstStaticCell<breaks::Line>,
+    recordings: StaticCell<[Recording<'static>; breaks::COUNT]>,
+}
+
+impl fmt::Debug for ComputedBreaks {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ComputedBreaks")
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for ComputedBreaks {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ComputedBreaks {
+    /// Creates the memory, which a constant or a static holds without a temporary
+    /// copy on the stack.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            first: ConstStaticCell::new(breaks::EMPTY),
+            second: ConstStaticCell::new(breaks::EMPTY),
+            room: ConstStaticCell::new([0.0; _]),
+            recordings: StaticCell::new(),
+        }
+    }
+
+    #[inline(never)]
+    fn compute(&'static self) -> Option<&'static [Recording<'static>]> {
+        let line = self.room.take();
+        let [first, second] = breaks::PATTERNS;
+        let first = breaks::compute(first, self.first.take(), line).ok()?;
+        let second = breaks::compute(second, self.second.take(), line).ok()?;
+        Some(self.recordings.init([first, second]))
+    }
+}
+
+/// Where the breaks of the sampler come from.
+#[derive(Clone, Copy, Debug)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "a program chooses one of the only two sources"
+)]
+pub enum Breaks {
+    /// Two breaks that are computed into this memory, which takes some time.
+    Computed(&'static ComputedBreaks),
+    /// The recordings of the firmware. The value is the content of their file, which this
+    /// crate does not hold, and which the sampler reads in place.
+    Recorded(&'static [u8]),
 }
 
 #[inline(never)]
@@ -120,13 +172,9 @@ fn events(cell: &'static StaticCell<BlockOutput>) -> &'static mut BlockOutput {
     cell.init_with(BlockOutput::new)
 }
 
-#[inline(never)]
-fn compute_breaks(memory: &'static Memory) -> Option<&'static [Recording<'static>]> {
-    let line = memory.room.take();
-    let [first, second] = breaks::PATTERNS;
-    let first = breaks::compute(first, memory.first_break.take(), line).ok()?;
-    let second = breaks::compute(second, memory.second_break.take(), line).ok()?;
-    Some(memory.computed.init([first, second]))
+fn read(memory: &'static Memory, data: &'static [u8]) -> Option<&'static [Recording<'static>]> {
+    let recordings = recorded::read(data)?;
+    Some(memory.recorded.init(recordings))
 }
 
 /// The parts of the sound engine that a [`Sound`] has used, for something else that plays with
@@ -156,11 +204,13 @@ pub struct Parts {
 /// # Examples
 ///
 /// ```
-/// use vave_demo::{Memory, Sound};
+/// use vave_demo::{Breaks, ComputedBreaks, Memory, Sound};
 /// use vave_ui::Session;
 ///
 /// static MEMORY: Memory = Memory::new();
-/// let (mut sound, mut session) = (Sound::new(&MEMORY), Session::new());
+/// static BREAKS: ComputedBreaks = ComputedBreaks::new();
+/// let mut sound = Sound::new(&MEMORY, Breaks::Computed(&BREAKS));
+/// let mut session = Session::new();
 /// let mut frames = [[1; 2]; 128];
 /// sound.render(&mut session, &mut frames);
 /// assert_eq!(frames, [[0; 2]; 128]);
@@ -192,30 +242,32 @@ pub struct Sound {
 }
 
 impl Sound {
-    /// Creates the sounds of the demo project.
+    /// Creates the sounds of the demo project. If the file with the breaks is another one, the
+    /// sampler has none, and [`take_refusal`](Self::take_refusal) tells it.
     ///
     /// It takes far longer than a block.
     ///
     /// # Panics
     ///
-    /// Panics if another value has already used `memory`.
+    /// Panics if another value has already used `memory` or the memory of `breaks`.
     #[must_use]
-    pub fn new(memory: &'static Memory) -> Self {
-        let breaks = compute_breaks(memory);
+    pub fn new(memory: &'static Memory, breaks: Breaks) -> Self {
+        let breaks = match breaks {
+            Breaks::Computed(computed) => computed.compute(),
+            Breaks::Recorded(data) => read(memory, data),
+        };
         Self::with(memory, breaks.unwrap_or_default(), breaks.is_none())
     }
 
-    /// Creates the sounds of the demo project with the breaks of the firmware in place of
-    /// computed ones. `data` is the content of their file, which this crate does not hold.
-    /// Returns `None` if it is another one.
+    /// Creates the sounds of the demo project with the breaks of the firmware. `data` is the
+    /// content of their file. Returns `None` if it is another one.
     ///
     /// # Panics
     ///
     /// Panics if another value has already used `memory`.
     #[must_use]
     pub fn with_breaks(memory: &'static Memory, data: &'static [u8]) -> Option<Self> {
-        let breaks = recorded::read(data)?;
-        Some(Self::with(memory, memory.recorded.init(breaks), false))
+        Some(Self::with(memory, read(memory, data)?, false))
     }
 
     #[inline(never)]
@@ -274,12 +326,13 @@ impl Sound {
     ///
     /// # Panics
     ///
-    /// Panics if another value has already used `memory`.
+    /// Panics if another value has already used `memory` or the memory of `breaks`.
     pub fn with_demo(
         memory: &'static Memory,
+        breaks: Breaks,
         session: &mut Session,
     ) -> (Self, Result<(), EditError>) {
-        let sound = Self::new(memory);
+        let sound = Self::new(memory, breaks);
         let filled = sound.fill(session);
         (sound, filled)
     }
@@ -317,11 +370,13 @@ impl Sound {
     /// # Examples
     ///
     /// ```
-    /// use vave_demo::{Memory, Sound};
+    /// use vave_demo::{Breaks, ComputedBreaks, Memory, Sound};
     /// use vave_ui::{Interface, ProjectMemory, Session};
     ///
     /// static MEMORY: Memory = Memory::new();
-    /// let (sound, mut session) = (Sound::new(&MEMORY), Session::new());
+    /// static BREAKS: ComputedBreaks = ComputedBreaks::new();
+    /// let sound = Sound::new(&MEMORY, Breaks::Computed(&BREAKS));
+    /// let mut session = Session::new();
     /// let (mut interface, mut projects) = (Interface::new(), ProjectMemory::new());
     /// sound.set_up(&mut session, &mut interface, &mut projects)?;
     /// # Ok::<(), Box<dyn core::error::Error>>(())

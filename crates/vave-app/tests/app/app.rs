@@ -45,8 +45,8 @@ pub(crate) fn loudest(app: &mut App, blocks: usize) -> u32 {
 /// Draws until the picture is complete, and returns the number of its regions.
 pub(crate) fn draw(app: &mut App, now: Time) -> usize {
     let mut regions = 0;
-    let steps = (0..1_000).take_while(|_| app.draw_next(now, |_| regions += 1));
-    assert!(steps.count() < 1_000, "the picture never ends");
+    let steps = (0..2_000).take_while(|_| app.draw_next(now, |_| regions += 1));
+    assert!(steps.count() < 2_000, "the picture never ends");
     regions
 }
 

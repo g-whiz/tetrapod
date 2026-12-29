@@ -47,7 +47,12 @@ The sounds are the four tracks and the mixer of `vave-engine`, which `vave-demo`
 
 The crate exists so that most changes stay out of the dependency hash. The hash covers `main.rs`, but no safe crate of the workspace except `vave-recovery`, `vave-panel`, and the files `lib.rs`, `lights.rs`, and `limit.rs` of `vave-app`. The service interrupt uses `lights.rs` (Section 5.1). `lib.rs` is covered because it decides which functions the firmware calls. The interface can let a light pulse without a new bootstrap session, because `App::lights` is not covered. Of the crates with sounds and screens, `main.rs` names only `vave-app`, so other sounds and screens need no new bootstrap session, as long as `lib.rs` stays the same. The list of the functions that run from RAM is not covered either (OD-198). Section 3.5 of `docs/design/device-toolchain.md` gives its limits.
 
-`App::new` computes the two breaks that stand in for the recordings of the sampler. This takes longer than a block, so the firmware creates the `App` before it starts the audio output.
+`App::new` gives the sampler the seven recordings in `assets/breaks/breaks.bin`. The file is a part of the image of the release build, and the sampler reads it from the flash without a copy in RAM. Two images have no room for its 180,096 bytes, and compute the breaks of Section 4.1 of `docs/design/interface-code.md` into RAM instead:
+
+- The test build, because of the feature `measurement`. It plays no sound that anybody hears.
+- `vave-prototype`, which calls `App::with_computed_breaks`.
+
+The set-up takes longer than a block, so the firmware creates the `App` before it starts the audio output.
 
 The memory of an `App` lies in a `Storage`, which the firmware keeps in a static, because the main stack of 16 KiB could not hold it. The parts of a `Storage` have no value at the start, so they take no space in the flash image (Section 3.1).
 
@@ -146,7 +151,7 @@ The driver of `fm1` resets the display and sends six commands. It leaves the sup
 
 `panel_setup.rs` therefore sends the start-up of felucca-bsp after `DisplayPort::init` and before the first picture. The table is `START_UP` in `crates/vave-panel`. It has the same bytes, order, and waits as `FM1_LCD_INIT` in `boards/fm1/fm1_lcd_init.h` at c29b169. The list goes out whether or not the display would work without it.
 
-The table starts with another reset, so the display is reset twice. `init` waits for 370 ms and the table for another 370 ms. The display is therefore ready about 740 ms after the service interrupt starts (calculated), and then the breaks are computed.
+The table starts with another reset, so the display is reset twice. `init` waits for 370 ms and the table for another 370 ms. The display is therefore ready about 740 ms after the service interrupt starts (calculated), and then the instrument is set up.
 
 In the emulator at 240 MHz, the main loop answers its first message 1,140 ms after a reset. The chip needs more cycles for the same instructions, and the time on the unit is not measured. The recovery core gives a start 5 s (Section 5.3 of `docs/design/recovery-core.md`).
 
@@ -493,6 +498,7 @@ What to try:
 - [ ] REC on the overview arms the selected track (OD-204). All keys then play only this track, also over a running song. REC again or HOME ends it.
 - [ ] ENV on the bass or the pads, then the knobs. Do you hear each change?
 - [ ] SEQ opens the steps of a clip. Tap steps in and out while the song plays. Hold a step and turn SELECT and the knobs 1 to 4 for its length, level, pan, pitch, and chance.
+- [ ] The sampler plays the recorded breaks. Do their kicks still ring?
 - [ ] EDIT on the track of the breaks opens the chop editor. Hold EDIT and tap OCT- to undo, or OCT+ to redo.
 - [ ] Is the picture smooth enough while each scene plays? Does the icon of the bass and the pads turn red? CPU1 has then failed, and both stay silent until the next start (Section 6.1). Do the chords of the pads become thinner? A late block takes a voice from them until the next start, so this is a sign of too much load.
 - [ ] HOME leaves each screen, and a long press leads to the overview. This is the only way back where the black keys do nothing, as on the screens of the drums and the breaks.
@@ -502,7 +508,6 @@ What does nothing yet:
 - SAVE, ARP, FX, LFO, and a tap on GLO, which only shows the battery while it is held. The tempo and the key of the song cannot be changed.
 - The screens for effects and macros are empty.
 - PRESETS loads no presets, and ALGORITHM finds only one engine.
-- The breaks are computed stand-ins and not the recordings.
 
 What is lost when the unit is switched off, and also after a reset by the watchdog: everything. Each start begins with the demo song again, so write down what you want to keep.
 
