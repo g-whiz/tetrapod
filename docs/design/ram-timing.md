@@ -12,7 +12,7 @@ The timing program measures on the unit what single instructions and a few kerne
 
 ## 1. Introduction
 
-Every cost in Section 5.5 of `docs/design/benchmark.md` is an estimate. The benchmark image of that document needs a bootstrap session first, because it is flashed. The timing program does not, so it can test the estimate earlier. It does not replace the benchmark image, because it runs without a cache, without CPU1, and at the clock of the ROM.
+Every cost in Section 5.5 of `docs/design/benchmark.md` is an estimate. The benchmark image of that document is flashed, so it needs a bootstrap session or the owner at the terminal. The timing program needs neither, so it can test the estimate earlier. It does not replace the benchmark image, because it runs without a cache, without CPU1, and at the clock of the ROM.
 
 The owner allowed the program on 2026-12-23. Section 6.1 of `docs/design/device-access.md` holds the permission and its limits. Everything else here is a proposal.
 

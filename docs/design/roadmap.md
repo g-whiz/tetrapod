@@ -41,7 +41,7 @@ The owner and the agents plan the screens and controls together (OD-48), and `do
 
 The owner judges the interface on the unit and not on the published page (OD-133). The project therefore proposes to build a firmware with the interface for the unit before further work on the page. It takes the drivers for the screen and the controls from M5, and waits for neither the rest of M4 nor the rest of M5.
 
-This firmware needs a new bootstrap session (Section 5.2 of `docs/design/device-access.md`). The owner has to approve the session and be present. A build with sound is an audible build, so the owner has to approve each one in the current session and be present (SAFE-20 in Section 4 of the same document).
+The owner can flash this firmware at the terminal without a bootstrap session (OD-221). A build with sound is an audible build, so the owner has to approve each one in the current session and be present (SAFE-20 in Section 4 of the same document).
 
 The sampler of the page shows filled chops (OD-134) and plays the real recordings (OD-137). Section 5.3 of `docs/design/interface-code.md` lists what has to be true before this page is published.
 
@@ -49,7 +49,7 @@ The recovery core, the switch to 320 MHz, and the build gate are built after M2 
 
 The first images for the unit, in M4, also answer the status request, which returns the battery count (OD-35 and PROP-17 in `docs/design/architecture.md`, and Section 4 of `docs/design/clock-and-status.md`). From then on the unit stays connected for long periods, and an agent needs the answer to decide when to charge it.
 
-M4 starts with a bootstrap session in the owner's presence, because its first image is the first build of this project on the unit. That session triggers each recovery function on the unit (Section 5.2 of `docs/design/device-access.md`). Agents flash test builds without the owner only after it has succeeded and the owner has recorded the result in the attestation (Section 8.2 of the same document). A later change to the recovery core, or to a file that it depends on, needs another bootstrap session in any milestone.
+M4 starts with a bootstrap session in the owner's presence, because its first image is the first build of this project on the unit. That session triggers each recovery function on the unit (Section 5.2 of `docs/design/device-access.md`). Agents flash test builds without the owner only after it has succeeded and the owner has recorded the result in the attestation (Section 8.2 of the same document). After a later change to the recovery core, or to a file that it depends on, unattended flashing needs another bootstrap session in any milestone. A flash with the owner at the terminal needs none (OD-221).
 
 From M4 on, the unit is connected to the recovery computer, which is the Raspberry Pi 2, while builds are flashed and tested. Section 5.4 of `docs/design/device-access.md` states the conditions for writes from it. Every audible build needs the owner's approval and presence (SAFE-20 in Section 4 of `docs/design/device-access.md`).
 
@@ -76,7 +76,7 @@ The timing program has answered parts of these questions before M4, on CPU0, in 
 | 4 to 7 | Nothing | Everything |
 | 9 | The share of the interrupts, and the time of CPU0 for its tracks | The sequencer, the interface, and the engine in one image |
 
-`docs/design/benchmark.md` proposes how each question is measured, and which result leads to which decision. The first bootstrap session did not wait for the benchmark, which needs a session of its own (proposal).
+`docs/design/benchmark.md` proposes how each question is measured, and which result leads to which decision. The first bootstrap session did not wait for the benchmark, which needs a session of its own before agents flash it unattended (proposal).
 
 The rest of question 9 is a point for a later session on the unit, because no image measures it yet. An image without the interface and the sequencer gives only an upper limit, so M5 has to repeat the measurement.
 

@@ -212,7 +212,7 @@ The kernel list, statistics, and record format are portable code in `vave-kernel
 
 The caller lends 32 KiB of delay memory from a static, because the main stack is smaller than that and lies above that of the interrupts (Section 7.1 of `docs/design/architecture.md`). The state of the kernel lives only until the caller returns, so on CPU0 the caller does the work of the main loop between slices (Section 4.4). Hardware code goes into `crates/vave-firmware/src/benchmark/`.
 
-The first bootstrap session did not wait for the benchmark. It used the recovery test build without it, because its results on the clock, the watchdog, and the RAM that is kept over a reset shape the benchmark (Section 4.9 of `docs/research/device-safety.md`). The benchmark needs a new session, because it changes files on the dependency list of the recovery core.
+The first bootstrap session did not wait for the benchmark. It used the recovery test build without it, because its results on the clock, the watchdog, and the RAM that is kept over a reset shape the benchmark (Section 4.9 of `docs/research/device-safety.md`). Before agents flash the benchmark unattended, it needs a new session, because it changes files on the dependency list of the recovery core.
 
 All of the following is merged as one change, so that later kernels need no further session:
 
@@ -374,7 +374,7 @@ The rules use the largest time of the slowest load, because the slowest block de
 | --- | --- | --- |
 | 1. Kernel cost | Timing run | A kernel that is more than 10% faster in RAM is a candidate for the 64 KiB of RAM code, best gain per byte first. |
 | 2. Tracks | Full load | 4 tracks with 3 inserts fit if CPU1 alone stays within 742,400 cycles, or if a fixed split keeps CPU1 within 742,400 and CPU0 within 371,200. 4 tracks are also the maximum (OD-4). If they do not fit, Section 5.3 applies. |
-| 3. Two cores | Exchange run: 60 minutes of numbered jobs with check words, and compared digests | No error: PROP-4 stands. Errors that every check word catches: the owner decides. A wrong digest, a fault, or a failed start: CPU0 renders alone, within 371,200 cycles and with fewer voices (PROP-6). A test at 360 MHz needs the owner's approval (SAFE-13), a changed clock switch, and therefore a new bootstrap session. |
+| 3. Two cores | Exchange run: 60 minutes of numbered jobs with check words, and compared digests | No error: PROP-4 stands. Errors that every check word catches: the owner decides. A wrong digest, a fault, or a failed start: CPU0 renders alone, within 371,200 cycles and with fewer voices (PROP-6). A test at 360 MHz needs the owner's approval (SAFE-13), and a changed clock switch, whose build agents flash unattended only after a new bootstrap session. |
 | 4. Flash reads | Reads of constants of the image, in order and at random, while the other core runs code from flash | The decoder reads flash directly if the full load fits that way. Otherwise a RAM buffer is filled one ADPCM block ahead, and the load is measured again. |
 | 5. FFT | A driver of this project, because fm1-rust has none, from the registers in Section 3 of `docs/research/hardware.md`, on CPU0, with a wait of at most 1 ms | At most 5% of a block (46,400 cycles): the test for time-stretch goes ahead (PROP-11). Slower: spectrum display only. A result that differs from a software FFT by more than its rounding: unused. |
 | 6. Image size | `just device-size`, and the size of each kernel in the linked file | The kernels are compared with the 528 KiB for code. The rest of the firmware is missing, so CI goes on reporting the size. |
@@ -977,7 +977,7 @@ The steps have run on the unit, and Sections 4.10 and 4.11 of `docs/research/dev
 
 #### A Bootstrap Session
 
-The build of this test changes both recovery hashes, so it needs a bootstrap session.
+The steps of this test need the build of a bootstrap session on the unit (Section 7.3 of `docs/design/flash-gate.md`).
 
 On 2026-12-27, the owner decided that the start of CPU1 does not wait for a recovery dongle and accepted the risk below (OD-199 in Section 3 of `docs/design/architecture.md`).
 
