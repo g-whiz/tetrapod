@@ -72,7 +72,7 @@ These controls lead from screen to screen:
 | OCT- and OCT+ | Turn the pages of a note, of a sound, of an insert effect, and of the delay and the reverb. Change the octave of a synthesizer on its first screen and in the step editor of a melody. On the overview, change the octave of an armed synthesizer. In the step editor of the sampler, show the first and the second 8 chops (OD-202). In that of the drums, both are dark. On the grid of the sampler, OCT+ opens the first page of the selected chop, and OCT- leads back from there (OD-163). |
 | REC | On the overview, arms the highlighted track in place of any other one, or ends this if it is armed. It does nothing on the other screens. |
 | PRESETS | In a step editor, turns the pages of 16 steps (OD-201, OD-202). While a note is held there, turns between the two pages of its values. In the editor of a chop, takes another break. On the first screen of the drums, changes the type of the selected hit (Section 3.8). |
-| LFO, held | Does nothing alone. With EDIT, it opens the four modulators of the track (proposal). With knobs 1 to 4, it assigns the selected modulator to what the knob changes without it: on the first screen or a page of a synthesizer or of a hit, on the first page of a chop, where knob 1 has no value that moves, on the page of an insert effect, on the mixer, and on the overview, where the knobs change the levels. With ALGORITHM, it selects a modulator (Section 3.7). |
+| LFO, held | Does nothing alone. With EDIT, it opens the four modulators of the track (proposal). With knobs 1 to 4, it assigns the selected modulator to what the knob changes without it: on the first screen or a page of a synthesizer or of a hit, on the first page of a chop, where knob 1 has no value that moves, on the slots of a track, on the page of an insert effect, on the mixer, and on the overview, where the knobs change the levels. With ALGORITHM, it selects a modulator (Section 3.7). |
 | ALGORITHM | Opens the choice of an engine from the first screen of a synthesizer, and moves the frame there. On the slots and on the page of an insert effect, changes the kind of the effect, and on both screens of the modulators that of the selected one. On the first screen of the drums and on the pages of a hit, changes the engine of the hit (Section 3.8). In a melody, it scrolls. |
 | GLO, held for 350 ms | Shows the battery page over the present screen until it goes up (Section 3.5). A tap does nothing yet. |
 | SEL | Takes the engine in the frame if it exists, and leads back to the first screen. Opens the selected modulator. Section 3.3 gives its functions for the projects. It does nothing on the other screens. |
@@ -234,7 +234,7 @@ For the screens of the sounds, this table also gives the most steps of a later p
 | First screen of the drum kit | 4.25 | 0.005 | 2 | 11.0% |
 | Pages of a hit | 3.11 to 5.08 | 0.80 to 2.35 | 16 to 29 | 9.9 to 17.6% |
 | Pages of a chop | 4.65 to 6.26 | 3.28 to 3.36 | 41 to 42 | 15.4 to 15.7% |
-| Slots of a track | 2.56 to 2.79 | not measured | not measured | 12.4% |
+| Slots of a track, with one to three effects | 2.35 to 3.78 | 0.79, after a turn of a mix | 16 | 8.5 to 11.9% |
 | Page of a filter, a distortion, or an EQ, with all its pages and turns | 4.28 to 4.55 | not measured | not measured | 12.4 to 18.0% |
 | The same page while an LFO moves four values | 4.31 to 4.58 | 1.03 to 2.11 | 13 to 28 | 12.6 to 16.2% |
 | The same page while the LFO is too fast for the display | 5.94 to 6.11 | 0.03 | 2 | 17.6 to 18.3% |
@@ -341,34 +341,38 @@ These are the sources of the count:
 
 The modules named `effects` hold the insert effects, their screens, and what the controls do there. The parameters, their ranges, and their defaults come from the tables of `vave-engine` (Section 7.3 of `docs/design/engine.md`), and the page of a kind only names their numbers. A test fails if a parameter has no control.
 
-FX opens the three slots of the selected track, one below the other. A line shows the way of the sound. It runs through an effect that is on, and past one that is off or an empty slot. The controls there are these:
+FX opens the three slots of the selected track, side by side above their knobs. `slot_card` draws the icon of the kind and the way of the sound (Section 5.10.1 of `docs/design/interface.md`), and `kind_icons` is the only place that gives a kind its icon. The controls there are these:
 
 | Control | Function |
 | --- | --- |
 | SELECT | Selects a slot |
 | ALGORITHM | Changes the kind: none, filter, distortion, EQ, compressor, gate, ring modulator |
-| Knobs 1 to 3 | Switch slots 1 to 3 on with a turn to the right, and off with one to the left. They do nothing for an empty slot. |
+| Knobs 1 to 3 | Turn the `Mix` of slots 1 to 3. They do nothing for an effect that is off, whose value is dim, and for an empty slot, which has no value. |
+| Knob 4 | Switches the effect in the selected slot on with a turn to the right, and off with one to the left (proposal). Only `switch_effect` and the last card of `chain` know this. |
+| LFO, held | Knobs 1 to 3 assign the modulator to the `Mix` of the slots that are on (Section 3.7). The cards then show the icons of the kinds. |
 | EDIT | Opens the page of the effect in the selected slot |
 | Keys | Play the instrument |
 
 | Page | Knobs 1 to 4 |
 | --- | --- |
-| Filter | `Type`, `Cutoff`, `Resonance`, `Slope` |
+| Filter, page 1 | `Type`, `Cutoff`, `Resonance`, `Slope` |
+| Filter, page 2 | Free, free, free, `Mix` |
 | Distortion, page 1 | `Drive`, `Bias`, `Tone`, `Mix` |
 | Distortion, page 2 | `Level`, free, free, free |
 | EQ, page 1 | `Low gain`, `Mid 1 gain`, `Mid 2 gain`, `High gain` |
 | EQ, page 2 | `Low freq`, `Mid 1 freq`, `Mid 2 freq`, `High freq` |
-| EQ, page 3 | Free, `Mid 1 Q`, `Mid 2 Q`, free |
+| EQ, page 3 | Free, `Mid 1 Q`, `Mid 2 Q`, `Mix` |
 | Compressor, page 1 | `Threshold`, `Ratio`, `Knee`, `Makeup` |
-| Compressor, page 2 | `Attack`, `Release`, free, free |
+| Compressor, page 2 | `Attack`, `Release`, free, `Mix` |
 | Gate, page 1 | `Threshold`, `Attack`, `Hold`, `Release` |
-| Gate, page 2 | `Floor`, free, free, free |
+| Gate, page 2 | `Floor`, free, free, `Mix` |
 | Ring modulator | `Frequency`, `Mix`, free, free |
 | Delay | `Delay note`, `Delay time`, `Feedback`, `Delay level` |
 | Reverb | `Decay`, `Reverb level`, free, free |
 
 These points are proposals:
 
+- The `Mix` on the page of an effect is the same value as on the screen of the slots.
 - SELECT chooses the `Type` of a distortion on both of its pages. The panel shows the name and the place of the type among the 8 of them. SELECT does nothing on the pages of the other kinds.
 - `Resonance` is dim with a slope of 6 dB per octave, `Slope` is dim for the band, and `Bias` is dim for the type `Rate`, because these have no effect then. The page of a synthesizer dims `Resonance` in the same way.
 - ALGORITHM also changes the kind on the page of an effect, but only the slots offer none, because the page of an empty slot would have nothing to show.
@@ -380,7 +384,7 @@ These points are proposals:
 
 The page of an effect has no switch, because the owner decided that the effects are switched on the screen of the slots.
 
-The curve of the filter follows its values, with its slope, as do the pictures of the delay and the reverb roughly. The picture of a distortion shows two periods of a sine of 690 Hz with 0.7 of full scale behind the drive, the bias, the type, and the mix. `BentWave` of `vave-dsp` computes it with the curves of the sound. It leaves out the tone and the antialiasing, and shows the offset that the bias gives, which the sound does not have. The picture of an EQ shows the level that it gives to each frequency from 20 Hz to 20 kHz, with 24 dB above and below the middle. `Response` of `vave-dsp` computes it from the numbers with which the equalizer filters. The pictures of the compressor, the gate, and the ring modulator only stand for the kind. They are to follow the values later.
+The curve of the filter follows its values, with its slope, as do the pictures of the delay and the reverb roughly. The picture of a distortion shows two periods of a sine of 690 Hz with 0.7 of full scale behind the drive, the bias, the type, and the mix. `BentWave` of `vave-dsp` computes it with the curves of the sound. It leaves out the tone and the antialiasing, and shows the offset that the bias gives, which the sound does not have. The picture of an EQ shows the level that it gives to each frequency from 20 Hz to 20 kHz, with 24 dB above and below the middle. `Response` of `vave-dsp` computes it from the numbers with which the equalizer filters. The pictures of the compressor, the gate, and the ring modulator only stand for the kind. They are to follow the values later. The pictures do not show the `Mix` of an effect yet, apart from that of a distortion, because this would need the phase of the filters.
 
 ### 3.7. The Modulators
 

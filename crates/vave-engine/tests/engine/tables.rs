@@ -434,6 +434,7 @@ fn the_inserts_have_their_parameters() {
         (2, "Cutoff"),
         (3, "Resonance"),
         (4, "Slope"),
+        (5, "Mix"),
     ];
     assert_eq!(names(&FILTER), filter);
     let distortion = [
@@ -471,7 +472,15 @@ fn the_inserts_have_their_parameters() {
     assert_curve(&DISTORTION, 2, [0.0, 36.0, 0.0]);
     assert_curve(&DISTORTION, 3, [-1.0, 1.0, 0.0]);
     assert_curve(&DISTORTION, 4, [-12.0, 12.0, 0.0]);
-    assert_curve(&DISTORTION, 5, [0.0, 1.0, 1.0]);
+    for (module, number) in [
+        (&FILTER, 5),
+        (&DISTORTION, 5),
+        (&EQ, 11),
+        (&COMPRESSOR, 7),
+        (&GATE, 6),
+    ] {
+        assert_curve(module, number, [0.0, 1.0, 1.0]);
+    }
     assert_curve(&DISTORTION, 6, LEVEL);
 }
 
@@ -489,6 +498,7 @@ fn the_equalizer_has_its_parameters() {
         "Mid 2 Q",
         "High freq",
         "High gain",
+        "Mix",
     ];
     assert_eq!(names(&EQ), (0..).zip(expected).collect::<Vec<_>>());
     for (number, default) in [(1, 100.0), (3, 500.0), (6, 2500.0), (9, 8000.0)] {
@@ -510,6 +520,7 @@ fn the_compressor_and_the_gate_have_their_parameters() {
         "Attack",
         "Release",
         "Makeup",
+        "Mix",
     ];
     assert_eq!(names(&COMPRESSOR), (0..).zip(expected).collect::<Vec<_>>());
     assert_curve(&COMPRESSOR, 1, [-60.0, 0.0, 0.0]);
@@ -519,7 +530,15 @@ fn the_compressor_and_the_gate_have_their_parameters() {
     assert_curve(&COMPRESSOR, 5, [0.01, 2.0, 0.1]);
     assert_curve(&COMPRESSOR, 6, [0.0, 24.0, 0.0]);
 
-    let expected = ["On", "Threshold", "Floor", "Attack", "Hold", "Release"];
+    let expected = [
+        "On",
+        "Threshold",
+        "Floor",
+        "Attack",
+        "Hold",
+        "Release",
+        "Mix",
+    ];
     assert_eq!(names(&GATE), (0..).zip(expected).collect::<Vec<_>>());
     assert_curve(&GATE, 1, [-80.0, 0.0, -80.0]);
     assert_curve(&GATE, 2, [0.0, 1.0, 0.0]);

@@ -482,6 +482,31 @@ fn lfo_assigns_to_the_values_of_an_effect_but_not_to_its_choices() {
 }
 
 #[test]
+fn lfo_assigns_to_the_mix_of_the_slots_that_are_on() {
+    let mut stage = first_screen(2);
+    stage.tap(button(Button::Fx));
+    stage.turn(Knob::Algorithm, 1);
+    stage.turn(Knob::Select, 2);
+    stage.turn(Knob::Algorithm, 3);
+    let turns = KNOBS.map(|knob| (knob, -20));
+    assign(&mut stage, &turns);
+    let place = |slot| Place::Insert(InsertIndex::new(slot).unwrap());
+    let mixes = [(0, place(0), 5, -20), (0, place(2), 11, -20)];
+    assert_eq!(targets(&stage, 2), mixes, "the slot between them is empty");
+    undo(&mut stage);
+    assert_eq!(targets(&stage, 2), mixes[..1]);
+    redo(&mut stage);
+
+    stage.turn(Knob::Four, -1);
+    assign(&mut stage, &[(Knob::Three, -20)]);
+    assert_eq!(
+        targets(&stage, 2),
+        mixes,
+        "an effect that is off has no mix"
+    );
+}
+
+#[test]
 fn another_effect_in_a_slot_takes_the_connections_along_and_undo_brings_them_back() {
     let mut stage = open_effect(2, 1);
     assign(&mut stage, &[(Knob::Two, 20), (Knob::Three, 20)]);

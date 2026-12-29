@@ -106,7 +106,12 @@ impl Interface {
     pub(super) fn shows_parameters(&self) -> bool {
         matches!(
             self.screen,
-            Screen::Overview | Screen::Mixer | Screen::Track | Screen::Sound | Screen::Insert
+            Screen::Overview
+                | Screen::Mixer
+                | Screen::Track
+                | Screen::Sound
+                | Screen::Inserts
+                | Screen::Insert
         )
     }
 
@@ -127,6 +132,15 @@ impl Interface {
                 self.effect_knobs(session)
                     .map(|number| number.map(destination).map(of_track))
             }
+            Screen::Inserts => {
+                let mut slots = session.effects().slots(self.track);
+                [(); 4].map(|()| {
+                    let (slot, effect) = slots.next()?;
+                    let place = Place::Insert(slot);
+                    let destination = effect.mix().map(|number| Destination { place, number });
+                    destination.map(of_track)
+                })
+            }
             Screen::Effects
             | Screen::Macros
             | Screen::FirstFree
@@ -138,7 +152,6 @@ impl Interface {
             | Screen::Modulators
             | Screen::Modulator
             | Screen::Connections
-            | Screen::Inserts
             | Screen::Sends
             | Screen::Projects
             | Screen::SaveQuestion => [None; 4],

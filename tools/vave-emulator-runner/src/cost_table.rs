@@ -440,6 +440,8 @@ fn inserts(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableError> 
         let estimate = slots(name)?.saturating_sub(empty);
         figures.push(figure(name, kind.cost(), estimate));
     }
+    let mix = slots("insert-filter-mixed")?.saturating_sub(slots("insert-filter")?);
+    figures.push(figure("mix of an insert", costs::INSERT_MIX, mix));
     Ok(figures)
 }
 

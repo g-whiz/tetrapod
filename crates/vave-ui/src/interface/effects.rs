@@ -121,7 +121,7 @@ impl Interface {
     /// Chooses the type of a distortion on its page.
     pub(super) fn turn_effect_type(&mut self, detents: i8, session: &mut Session) {
         if self.effect(session).kind() == Some(EffectKind::Distortion) {
-            let result = self.turn_insert(distortion::TYPE, detents, session);
+            let result = self.turn_insert((self.slot(), distortion::TYPE), detents, session);
             self.note(result);
         }
     }
@@ -129,28 +129,38 @@ impl Interface {
     /// Does what a knob from 0 to 3 does on a screen of the effects.
     pub(super) fn turn_effect(&mut self, knob: u8, detents: i8, session: &mut Session) {
         let result = if self.screen == Screen::Inserts {
-            self.switch_effect(knob, detents, session)
+            match InsertIndex::new(knob) {
+                Ok(slot) => self.turn_mix(slot, detents, session),
+                Err(_) => self.switch_effect(detents, session),
+            }
         } else {
             let knobs = self.effect_knobs(session);
             match knobs.get(usize::from(knob)).copied().flatten() {
                 None => Ok(()),
                 Some(number) if self.screen == Screen::Sends => session.turn_send(number, detents),
-                Some(number) => self.turn_insert(number, detents, session),
+                Some(number) => self.turn_insert((self.slot(), number), detents, session),
             }
         };
         self.note(result);
     }
 
-    /// Switches the effect in a slot on with a turn to the right, and off with one to the left.
-    fn switch_effect(
+    /// Turns the mix of the effect in a slot, if it is on.
+    fn turn_mix(
         &self,
-        slot: u8,
+        slot: InsertIndex,
         detents: i8,
         session: &mut Session,
     ) -> Result<(), HistoryError> {
-        let Ok(slot) = InsertIndex::new(slot) else {
-            return Ok(());
-        };
+        match session.effects().slot(self.track, slot).mix() {
+            Some(number) => self.turn_insert((slot, number), detents, session),
+            None => Ok(()),
+        }
+    }
+
+    /// Switches the effect in the selected slot on with a turn to the right, and off with one to
+    /// the left.
+    fn switch_effect(&self, detents: i8, session: &mut Session) -> Result<(), HistoryError> {
+        let slot = self.slot();
         let effect = session.effects().slot(self.track, slot);
         if effect.kind().is_none() || detents == 0 {
             return Ok(());
@@ -161,16 +171,16 @@ impl Interface {
 
     fn turn_insert(
         &self,
-        number: u8,
+        (slot, number): (InsertIndex, u8),
         detents: i8,
         session: &mut Session,
     ) -> Result<(), HistoryError> {
-        let effect = self.effect(session);
+        let effect = session.effects().slot(self.track, slot);
         let Some((parameter, old)) = effect.get(number) else {
             return Ok(());
         };
         let effect = effect.with(number, sound::turned(&parameter, old, detents));
-        session.set_effect(self.track, self.slot(), effect)
+        session.set_effect(self.track, slot, effect)
     }
 
     /// Shows what an undo or a redo has changed since `before`, if this screen can.
