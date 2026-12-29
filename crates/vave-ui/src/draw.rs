@@ -144,11 +144,7 @@ impl fmt::Write for Label {
 
 pub(crate) fn screen(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, now: Time) {
     canvas.clear(theme::BACKGROUND);
-    if interface.shows_battery() {
-        battery::draw_page(canvas, interface.charge());
-    } else {
-        content(canvas, interface, session, now);
-    }
+    content(canvas, interface, session, now);
     if interface.shows_failure() {
         failure(canvas);
     }
@@ -176,6 +172,7 @@ fn content(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, no
         Screen::Sends => effects::send_page(canvas, interface, session),
         Screen::Projects => projects(canvas, interface),
         Screen::SaveQuestion => save_question(canvas, interface.discards()),
+        Screen::Settings => battery::draw_page(canvas, interface.charge()),
         Screen::Steps => match Session::kind(interface.track()) {
             TrackKind::Synthesizer => melody(canvas, interface, session),
             kind => hits(canvas, interface, session, kind),

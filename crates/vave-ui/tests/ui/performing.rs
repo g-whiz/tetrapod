@@ -139,7 +139,7 @@ fn an_empty_clip_opens_and_its_key_alone_selects_it() {
     assert_eq!(stage.interface.screen(), Screen::Overview);
     let is_marked = stage.drawn_from(0) != before;
     assert!(is_marked, "the display shows the selected clip");
-    stage.tap(button(Button::Seq));
+    stage.chord(button(Button::Seq), button(Button::Edit));
     stage.tap(white(0));
     assert_eq!(stage.notes(1, 1).len(), 1);
     stage.open(1, 2);
@@ -192,7 +192,7 @@ fn edit_and_home_move_between_the_levels() {
     );
     stage.tap(edit);
     assert_eq!(stage.interface.screen(), Screen::Track);
-    stage.tap(seq);
+    stage.chord(seq, edit);
     assert_eq!(stage.interface.screen(), Screen::Steps);
     stage.tap(edit);
     assert_eq!(stage.interface.screen(), Screen::Steps, "nothing is below");
@@ -210,35 +210,42 @@ fn edit_and_home_move_between_the_levels() {
 }
 
 #[test]
-fn edit_opens_when_it_goes_up() {
+fn edit_opens_when_it_goes_down() {
     let mut stage = Stage::with_demo();
     let edit = button(Button::Edit);
     stage.press(edit);
-    assert_eq!(stage.interface.screen(), Screen::Overview);
+    assert_eq!(stage.interface.screen(), Screen::Track);
     stage.release(edit);
     assert_eq!(stage.interface.screen(), Screen::Track);
     stage.tap(button(Button::Home));
     stage.press(white(9));
     stage.press(edit);
+    assert_eq!(stage.interface.screen(), Screen::Steps, "the key is held");
     stage.release(white(9));
     stage.release(edit);
-    assert_eq!(stage.interface.screen(), Screen::Steps, "the key was held");
+    assert_eq!(stage.interface.screen(), Screen::Steps);
 }
 
 #[test]
-fn a_held_home_leads_to_the_overview_and_its_release_does_nothing() {
+fn glo_with_home_leads_to_the_overview() {
     let home = button(Button::Home);
     let mut stage = Stage::with_demo();
     stage.turn(Knob::Select, 1);
     stage.tap(button(Button::Edit));
     stage.tap(button(Button::Edit));
+    let mut up = stage.fork();
+    up.press(home);
+    assert_eq!(up.interface.screen(), Screen::Track);
+    up.wait(1_000);
+    up.release(home);
+    assert_eq!(up.interface.screen(), Screen::Track, "a hold is a press");
+    stage.press(button(Button::Glo));
+    assert!(stage.is_lit(home));
     stage.press(home);
-    stage.wait(349);
-    assert_eq!(stage.interface.screen(), Screen::Chop);
-    stage.wait(1);
     assert_eq!(stage.interface.screen(), Screen::Overview);
     stage.tap(black(1));
     stage.release(home);
+    stage.release(button(Button::Glo));
     assert_eq!(stage.interface.screen(), Screen::Mixer);
 }
 
@@ -339,7 +346,7 @@ fn no_order_of_events_breaks_the_projects() {
     let others = [Button::Edit, Button::Save, Button::Play];
     let often = [Button::Home, Button::Sel].into_iter().cycle().take(40);
     let buttons: Vec<Button> = others.into_iter().chain(often).collect();
-    let questions = disturb(&mut stage, &buttons, 1_500);
+    let questions = disturb(&mut stage, &buttons, 4_000);
     assert!(questions > 0, "the question never shows");
 }
 
@@ -377,6 +384,11 @@ fn disturb(stage: &mut Stage, buttons: &[Button], events: u32) -> usize {
                 stage.turn(knobs[below(7) as usize], detents);
             }
             _ => stage.play(below(400)),
+        }
+        if below(12) == 0 {
+            for control in stage.held.clone() {
+                stage.release(control);
+            }
         }
         questions += usize::from(stage.interface.screen() == Screen::SaveQuestion);
         for _ in 0..below(8) {

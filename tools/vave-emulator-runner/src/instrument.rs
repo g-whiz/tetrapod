@@ -4,8 +4,8 @@ use crate::{
     bus::Jack,
     machine::{NOMINAL_MHZ, power_on_firmware},
     prototype::{
-        CLIP_KEYS, EDIT, ENV, FX, HOME, LFO, MIXER_KEY, OVERVIEW_KEY, PrototypeError, SCENE_KEY,
-        Script, expect,
+        CLIP_KEYS, EDIT, ENV, FX, GLO, HOME, LFO, MIXER_KEY, OVERVIEW_KEY, PrototypeError,
+        SCENE_KEY, Script, expect,
     },
     unit::{BATTERY_CHANNEL, StatusAnswer},
 };
@@ -39,7 +39,7 @@ const ARP: u8 = 10;
 const PULSING: u8 = FX;
 const BLINKING: u8 = 3;
 /// The buttons whose light a test build dims, and which part of the sweeps shows each one.
-const STEADY_LIGHTS: [(u8, f32); 3] = [(ENV, 1.0 / 7.0), (LFO, 1.0 / 4.0), (7, 2.0 / 7.0)];
+const STEADY_LIGHTS: [(u8, f32); 3] = [(ENV, 1.0 / 7.0), (LFO, 1.0 / 4.0), (GLO, 2.0 / 7.0)];
 /// The length of a look at the lights in milliseconds, which is about 20 sweeps.
 const LOOK: u64 = 44;
 /// The looks in two pulses of 2,048 ms.
@@ -374,7 +374,7 @@ fn look_at_lights(script: &mut Script) -> Result<Vec<[f32; 41]>, InstrumentError
 }
 
 /// Checks the lights that the interface shows on the overview: those of FX and ENV have their
-/// full brightness, that of LFO goes on and off, and the others are dark.
+/// full brightness, those of LFO and GLO go on and off, and the others are dark.
 fn expect_no_test_lights(looks: &[[f32; 41]]) -> Result<(), InstrumentError> {
     let mut buttons = [PULSING, BLINKING]
         .into_iter()
@@ -386,7 +386,7 @@ fn expect_no_test_lights(looks: &[[f32; 41]]) -> Result<(), InstrumentError> {
             0.0
         };
         let mut parts = looks.iter().map(|look| look[usize::from(button)]);
-        if button == LFO {
+        if [LFO, GLO].contains(&button) {
             blinks(looks, button)
         } else {
             parts.all(|part| (part - wanted).abs() <= LOOK_ERROR)

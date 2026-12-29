@@ -33,8 +33,8 @@ fn a_key_held_while_the_editor_opens_again_changes_no_note() {
     stage.press(white(0));
     stage.turn(Knob::Select, 1);
     assert_eq!(stage.notes(2, 0), [(5, 32, LOWEST, 100)]);
-    stage.tap(button(Button::Seq));
-    stage.tap(button(Button::Seq));
+    stage.tap(button(Button::Home));
+    stage.chord(button(Button::Seq), button(Button::Edit));
     assert_eq!(stage.interface.screen(), Screen::Steps);
     stage.turn(Knob::Select, 1);
     assert_eq!(stage.notes(2, 0), [(5, 32, LOWEST, 100)]);
@@ -54,8 +54,8 @@ fn a_longer_note_takes_the_place_of_those_it_covers_when_the_editor_opens_again(
     stage.turn(Knob::Select, -3);
     stage.press(white(0));
     stage.turn(Knob::Select, 5);
-    stage.tap(button(Button::Seq));
-    stage.tap(button(Button::Seq));
+    stage.tap(button(Button::Home));
+    stage.chord(button(Button::Seq), button(Button::Edit));
     stage.release(white(0));
     assert_eq!(stage.notes(2, 0), [(0, 96, LOWEST, 100)]);
 }
@@ -108,7 +108,7 @@ fn the_editor_opens_the_clip_that_a_scene_launched() {
     stage.tap(black(7));
     stage.play(50);
     stage.tap(button(Button::Edit));
-    stage.tap(button(Button::Seq));
+    stage.chord(button(Button::Seq), button(Button::Edit));
     let before = (stage.notes(0, 0), stage.notes(0, 1));
     stage.turn(Knob::Presets, 1);
     stage.tap(white(15));
@@ -127,7 +127,7 @@ fn a_clip_launched_while_the_overview_is_held_stays_selected() {
     stage.release(black(0));
     assert_eq!(stage.interface.screen(), Screen::Mixer);
     stage.tap(black(0));
-    stage.tap(button(Button::Seq));
+    stage.chord(button(Button::Seq), button(Button::Edit));
     let before = stage.notes(0, 1).len();
     stage.turn(Knob::Presets, 1);
     stage.tap(white(15));
@@ -211,21 +211,19 @@ fn several_looks_return_to_the_first_screen() {
 fn a_screen_that_opens_during_a_look_stays() {
     let mut stage = Stage::new();
     stage.press(black(1));
-    stage.tap(button(Button::Seq));
+    stage.chord(button(Button::Seq), button(Button::Edit));
     stage.wait(400);
     stage.release(black(1));
     assert_eq!(stage.interface.screen(), Screen::Steps);
 }
 
 #[test]
-fn edit_and_home_together_do_nothing() {
+fn edit_and_home_work_also_while_the_other_one_is_down() {
     let mut stage = Stage::new();
     let (edit, home) = (button(Button::Edit), button(Button::Home));
-    stage.chord(home, edit);
+    stage.chord(edit, home);
     assert_eq!(stage.interface.screen(), Screen::Overview);
     stage.tap(edit);
-    stage.chord(edit, home);
-    assert_eq!(stage.interface.screen(), Screen::Track);
     stage.chord(home, edit);
     assert_eq!(stage.interface.screen(), Screen::Track);
 }
@@ -264,7 +262,7 @@ fn a_short_press_removes_no_note_that_no_longer_shows() {
         assert!(!is_kept(on, |_| {}), "a tap removes a note of track {on}");
         let ways: [Way; 4] = [
             ("HOME", |stage| stage.tap(button(Button::Home))),
-            ("SEQ", |stage| stage.tap(button(Button::Seq))),
+            ("EDIT", |stage| stage.tap(button(Button::Edit))),
             ("OCT+", |stage| stage.tap(button(Button::OctaveUp))),
             ("OCT-", |stage| stage.tap(button(Button::OctaveDown))),
         ];

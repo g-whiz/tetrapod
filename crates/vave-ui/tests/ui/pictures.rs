@@ -132,12 +132,10 @@ const VIEWS: [View; 53] = [
     }),
     ("battery with a host", |stage| {
         charge(stage, 620, true);
-        stage.press(button(Button::Glo));
-        stage.wait(350);
+        stage.chord(button(Button::Glo), button(Button::Edit));
     }),
     ("battery before a reading", |stage| {
-        stage.press(button(Button::Glo));
-        stage.wait(350);
+        stage.chord(button(Button::Glo), button(Button::Edit));
     }),
     ("overview with a loud hit", |stage| {
         for _ in 0..20 {
@@ -748,7 +746,7 @@ fn no_strip_with_a_change_is_left_out() {
         (Screen::Steps, true, |stage| stage.turn(Knob::Select, 16)),
         (Screen::Steps, true, |stage| stage.press(white(3))),
         (Screen::Track, false, |stage| {
-            stage.tap(button(Button::Seq));
+            stage.open_track();
         }),
         (Screen::Track, false, |stage| {
             stage.tap(button(Button::Play));

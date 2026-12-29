@@ -174,12 +174,20 @@ fn picture(app: &mut App, now: Time) -> Vec<u8> {
     bytes
 }
 
-/// Holds GLO, and returns the bytes of the picture.
+/// Opens the settings of the project with GLO and EDIT, and returns the bytes of the picture.
 fn picture_with_battery(count: Option<u16>, is_host_connected: bool) -> Vec<u8> {
+    const EDIT: u8 = 33;
     const GLO: u8 = 34;
     let mut app = new_app();
-    let press = Input::from_packet([PacketKind::Press as u8, GLO, 0, 0]).unwrap();
-    app.take(press, Time::from_millis(0));
+    for (kind, control) in [
+        (PacketKind::Press, GLO),
+        (PacketKind::Press, EDIT),
+        (PacketKind::Release, EDIT),
+        (PacketKind::Release, GLO),
+    ] {
+        let input = Input::from_packet([kind as u8, control, 0, 0]).unwrap();
+        app.take(input, Time::from_millis(0));
+    }
     for now in (0..20).map(|reading| Time::from_millis(100 * reading)) {
         app.set_battery(count, is_host_connected);
         app.advance(now);

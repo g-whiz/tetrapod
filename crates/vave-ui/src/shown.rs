@@ -89,8 +89,6 @@ struct View {
     screen: Screen,
     track: Option<TrackIndex>,
     page: Option<(ClipIndex, u8)>,
-    /// Whether the battery page covers the screen.
-    is_covered: bool,
 }
 
 /// Stands for everything that the display shows.
@@ -130,7 +128,6 @@ impl Shown {
         changes: [u32; 2],
     ) -> Self {
         let moving = match interface.screen() {
-            _ if interface.shows_battery() => Moving::Nothing,
             Screen::Modulators | Screen::Modulator => {
                 Moving::Modulators(draw::moving_points(interface, session))
             }
@@ -159,7 +156,8 @@ impl Shown {
             | Screen::Insert
             | Screen::Sends
             | Screen::Projects
-            | Screen::SaveQuestion => Moving::Nothing,
+            | Screen::SaveQuestion
+            | Screen::Settings => Moving::Nothing,
         };
         let screen = interface.screen();
         let view = View {
@@ -196,20 +194,16 @@ impl Shown {
                 | Screen::Modulators
                 | Screen::Inserts
                 | Screen::Projects
-                | Screen::SaveQuestion => None,
+                | Screen::SaveQuestion
+                | Screen::Settings => None,
             }
             .map(|page| (interface.clip().clip(), page)),
-            is_covered: interface.shows_battery(),
         };
         Self {
             changes,
             view: Some(view),
             moving,
-            marks: if interface.shows_battery() {
-                [None; 4]
-            } else {
-                draw::moving_marks(interface, session)
-            },
+            marks: draw::moving_marks(interface, session),
             water: interface.shown_breakwater().map_or(0, Breakwater::moves),
         }
     }

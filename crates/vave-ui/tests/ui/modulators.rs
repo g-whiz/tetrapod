@@ -53,11 +53,11 @@ fn settings(stage: &Stage, on: u8, slot: u8) -> ModulatorSettings {
 }
 
 fn undo(stage: &mut Stage) {
-    stage.chord(button(Button::Edit), button(Button::OctaveDown));
+    stage.chord(button(Button::Glo), button(Button::OctaveDown));
 }
 
 fn redo(stage: &mut Stage) {
-    stage.chord(button(Button::Edit), button(Button::OctaveUp));
+    stage.chord(button(Button::Glo), button(Button::OctaveUp));
 }
 
 /// Opens the four modulators of the track on the screen.
@@ -135,7 +135,7 @@ fn lfo_pulses_where_it_can_be_held_and_then_shows_its_partner() {
         .filter(|other| stage.is_lit(button(*other)))
         .collect();
     assert_eq!(lit, [LFO, Button::Edit]);
-    stage.tap(button(Button::Seq));
+    stage.chord(button(Button::Seq), button(Button::Edit));
     stage.tap(button(Button::Home));
     assert_eq!(stage.interface.screen(), Screen::Track);
     stage.release(button(LFO));
@@ -483,8 +483,8 @@ fn lfo_assigns_to_the_values_of_an_effect_but_not_to_its_choices() {
 fn another_effect_in_a_slot_takes_the_connections_along_and_undo_brings_them_back() {
     let mut stage = open_effect(2, 1);
     assign(&mut stage, &[(Knob::Two, 20), (Knob::Three, 20)]);
-    stage.tap(button(Button::Fx));
-    stage.tap(button(Button::Fx));
+    stage.tap(button(Button::Home));
+    stage.tap(button(Button::Home));
     assert_eq!(stage.interface.screen(), Screen::Track);
     assign(&mut stage, &[(Knob::Three, 25)]);
     let all = targets(&stage, 2);

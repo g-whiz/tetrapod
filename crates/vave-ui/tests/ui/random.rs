@@ -61,12 +61,12 @@ fn song(stage: &Stage) -> Vec<(StepCount, Vec<Note>)> {
 /// number of steps.
 fn go(stage: &mut Stage, way: Button, most: usize) -> usize {
     let mut steps = 0;
-    stage.press(button(Button::Edit));
+    stage.press(button(Button::Glo));
     while steps < most && stage.is_lit(button(way)) {
         stage.tap(button(way));
         steps += 1;
     }
-    stage.release(button(Button::Edit));
+    stage.release(button(Button::Glo));
     steps
 }
 

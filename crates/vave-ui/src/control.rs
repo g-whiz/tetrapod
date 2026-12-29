@@ -1,4 +1,4 @@
-use vave_seq::PULSES_PER_QUARTER;
+use vave_seq::{PULSES_PER_QUARTER, Tempo};
 
 /// A key of the keyboard, from F3 on the left to G5 on the right.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -232,24 +232,31 @@ impl Time {
         Self(self.0.wrapping_add(millis))
     }
 
+    /// Returns the pulses since the last beat of a clock that runs with this tempo and is only
+    /// for the eye.
+    pub(crate) fn pulse_at(self, tempo: Tempo) -> u16 {
+        let beat_millis = 6_000_000 / u32::from(tempo.hundredths());
+        let pulse = self.0 % beat_millis * u32::from(PULSES_PER_QUARTER) / beat_millis;
+        u16::try_from(pulse).unwrap_or(0)
+    }
+
     /// Returns whether something that blinks is on now.
     pub(crate) const fn is_blink_on(self) -> bool {
         (self.0 / 250).is_multiple_of(2)
     }
 }
 
-/// What the light of a button tells, or that of a key on the list of projects. A short press
-/// without a light does nothing.
+/// What the light of a button tells, or that of a key that selects something. A button without
+/// a light does nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Light {
     /// The button does nothing here.
     Off,
-    /// The button works here.
+    /// A press does something.
     Solid,
-    /// The screen of the button is open, its function is on, or the button works while it is
-    /// held.
+    /// The button is held to work with other controls, or the key belongs to the selected thing.
     Pulse,
-    /// The song plays, and the light follows its beat.
+    /// The song plays or a track is armed, and the light follows the beat.
     Beat,
 }
 

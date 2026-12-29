@@ -1,4 +1,4 @@
-//! What a short press of each button does on each screen, and what its light says about it.
+//! What each button does on each screen, and what its light says about it.
 
 use vave_seq::{ClipSettings, Edit, StepCount, StepLength};
 use vave_ui::{Button, Control, Key, Knob, RequestOutcome, Screen};
@@ -75,20 +75,17 @@ fn state(stage: &Stage) -> Vec<String> {
     seen
 }
 
-/// Checks for each button that its light is on exactly if a short press changes anything, and
-/// for LFO, which works only while it is held, that it is on exactly if it can be held.
-///
-/// Every press uses up a held HOME, so the comparison is with a press of ARP in that case,
-/// which has no function of its own.
+/// The buttons that are held to work with others. A press of them alone does nothing.
+const HELD: [Button; 3] = [Button::Glo, Button::Seq, Button::Lfo];
+
+/// Checks for each button that its light is solid or follows the beat exactly if a press changes
+/// anything, or with a held button, that together with it. The light of a button that is held to
+/// work with others pulses, and a press of it changes nothing.
 fn check_buttons(stage: &Stage, name: &str) {
     let [low, high] = lights_over_time(stage).map(u64::from);
     let lit = high << 32 | low;
     let mut untouched = stage.fork();
-    if stage.held.contains(&button(Button::Home)) {
-        untouched.tap(button(Button::Arp));
-    } else {
-        untouched.wait(50);
-    }
+    untouched.wait(50);
     let before = (state(&untouched), lights(&untouched));
     let picture = untouched.drawn_from(0);
     for (number, control) in (Key::COUNT..).zip(Button::all().map(button)) {
@@ -101,26 +98,17 @@ fn check_buttons(stage: &Stage, name: &str) {
         pressed.tap(control);
         let is_same = (state(&pressed), lights(&pressed)) == before;
         let changes = !is_same || pressed.drawn_from(0) != picture;
-        if control == button(Button::Lfo) {
-            assert!(!changes, "LFO alone on {screen:?}, {name}");
-            check_lfo(stage, is_lit, name);
+        let is_held = HELD.map(button).contains(&control);
+        if is_held {
+            assert!(!changes, "{control:?} alone on {screen:?}, {name}");
         } else {
             assert_eq!(is_lit, changes, "{control:?} on {screen:?}, {name}");
         }
+        if is_lit && !stage.session.is_running() {
+            let (starts, _) = rhythm(&mut stage.fork(), control, 2_000);
+            assert_eq!(starts == 1, is_held, "{control:?} on {screen:?}, {name}");
+        }
     }
-}
-
-/// Checks that LFO is lit exactly if it opens the modulators together with EDIT, because a press
-/// of it alone does nothing.
-fn check_lfo(stage: &Stage, is_lit: bool, name: &str) {
-    if stage.held.contains(&button(Button::Edit)) {
-        return;
-    }
-    let screen = stage.interface.screen();
-    let mut stage = stage.fork();
-    stage.chord(button(Button::Lfo), button(Button::Edit));
-    let opens = screen != Screen::Modulators && stage.interface.screen() == Screen::Modulators;
-    assert_eq!(is_lit, opens, "LFO with EDIT on {screen:?}, {name}");
 }
 
 /// Returns a device with four projects that asks before it opens another one.
@@ -218,11 +206,14 @@ fn screens() -> Vec<Stage> {
     let mut question = device();
     ask(&mut question);
     stages.push(question);
+    let mut settings = device();
+    settings.chord(button(Button::Glo), button(Button::Edit));
+    stages.push(settings);
     stages
 }
 
 #[test]
-fn a_button_is_lit_exactly_where_a_short_press_does_something() {
+fn a_light_tells_what_a_button_does_on_every_screen() {
     type Way = (&'static str, fn(&mut Stage));
     let ways: [Way; 7] = [
         ("new", |_| {}),
@@ -234,9 +225,9 @@ fn a_button_is_lit_exactly_where_a_short_press_does_something() {
             stage.session.edit(&Edit::Clear(clip(1, 3))).unwrap();
         }),
         ("a key is down", |stage| stage.press(white(1))),
-        ("EDIT is down", |stage| stage.press(button(Button::Edit))),
-        ("HOME is down", |stage| stage.press(button(Button::Home))),
+        ("GLO is down", |stage| stage.press(button(Button::Glo))),
         ("SEQ is down", |stage| stage.press(button(Button::Seq))),
+        ("LFO is down", |stage| stage.press(button(Button::Lfo))),
     ];
     let screens = screens();
     let mut seen: Vec<Screen> = Vec::new();
@@ -246,7 +237,7 @@ fn a_button_is_lit_exactly_where_a_short_press_does_something() {
             seen.push(screen);
         }
     }
-    assert_eq!(seen.len(), 19, "{seen:?}");
+    assert_eq!(seen.len(), 20, "{seen:?}");
     for (name, way) in ways {
         for stage in &screens {
             let mut stage = stage.fork();
@@ -257,20 +248,42 @@ fn a_button_is_lit_exactly_where_a_short_press_does_something() {
 }
 
 #[test]
-fn a_held_home_or_edit_does_nothing_after_another_button() {
+fn only_the_partners_of_a_held_button_are_solid_and_nothing_else_is_lit() {
+    let with = |held, partner| held == Button::Glo || partner == Button::Edit;
     for stage in screens() {
-        for held in [Button::Home, Button::Edit] {
-            for other in Button::all().filter(|other| *other != held) {
-                let mut stage = stage.fork();
-                let screen = stage.interface.screen();
-                stage.press(button(held));
-                stage.tap(button(other));
-                let mut released = stage.fork();
-                released.release(button(held));
-                let name = format!("{held:?} with {other:?} on {screen:?}");
-                assert_eq!(state(&released), state(&stage), "{name}");
-                assert!(released.drawn_from(0) == stage.drawn_from(0), "{name}");
+        for held in HELD.into_iter().filter(|held| stage.is_lit(button(*held))) {
+            let mut stage = stage.fork();
+            stage.now = 0;
+            stage.press(button(held));
+            let screen = stage.interface.screen();
+            assert_eq!(stage.lit_keys(), (vec![], vec![]), "{held:?} on {screen:?}");
+            for other in Button::all() {
+                let (starts, on) = rhythm(&mut stage.fork(), button(other), 2_000);
+                if other == held {
+                    assert_eq!((starts, on), (1, 80), "{held:?} on {screen:?}");
+                } else {
+                    let is_steady = on == 0 || on == 100 && with(held, other);
+                    assert!(is_steady, "{held:?} with {other:?} on {screen:?}");
+                }
             }
+        }
+    }
+}
+
+#[test]
+fn a_button_does_nothing_when_it_goes_up() {
+    for stage in screens() {
+        for name in Button::all() {
+            let screen = stage.interface.screen();
+            let mut down = stage.fork();
+            down.press(button(name));
+            let mut up = down.fork();
+            up.release(button(name));
+            assert_eq!(state(&up), state(&down), "{name:?} on {screen:?}");
+            assert!(
+                up.drawn_from(0) == down.drawn_from(0),
+                "{name:?} on {screen:?}"
+            );
         }
     }
 }
@@ -367,24 +380,18 @@ fn a_turn_that_changes_nothing_leaves_the_project_saved() {
 }
 
 #[test]
-fn seq_pulses_in_the_step_editor_and_on_the_pages_below_it() {
+fn seq_pulses_where_it_opens_the_step_editor_and_is_dark_there() {
     let mut stage = device();
     let seq = button(Button::Seq);
-    let is_dark = |stage: &mut Stage| {
-        (0..20).any(|_| {
-            stage.wait(100);
-            !stage.is_lit(seq)
-        })
-    };
-    assert!(!is_dark(&mut stage), "on the overview");
+    assert_eq!(rhythm(&mut stage, seq, 8_000), (4, 80));
     stage.open(0, 0);
-    assert!(is_dark(&mut stage), "in the step editor");
+    assert_eq!(rhythm(&mut stage, seq, 4_000), (0, 0));
     if !stage.is_lit(white(5)) {
         stage.tap(white(5));
     }
     stage.chord(white(5), button(Button::Edit));
     assert_eq!(stage.interface.screen(), Screen::Note);
-    assert!(is_dark(&mut stage), "on the pages of a note");
+    assert_eq!(rhythm(&mut stage, seq, 4_000), (0, 0));
 }
 
 #[test]
@@ -397,28 +404,40 @@ fn a_device_without_projects_lights_neither_home_nor_save() {
 }
 
 #[test]
-fn a_hold_works_without_a_light() {
+fn an_undo_shows_with_glo_and_no_longer_with_edit() {
     let mut stage = device();
-    stage.tap(button(Button::Home));
-    assert_eq!(stage.interface.screen(), Screen::Projects);
-    assert!(!stage.is_lit(button(Button::Home)));
-    assert!(!stage.is_lit(button(Button::Edit)));
-    stage.press(button(Button::Home));
-    stage.wait(400);
-    stage.release(button(Button::Home));
-    assert_eq!(stage.interface.screen(), Screen::Overview);
-
     stage.open(0, 0);
     let before = stage.notes(0, 0);
     stage.tap(white(1));
-    assert_ne!(stage.notes(0, 0), before);
-    assert!(!stage.is_lit(button(Button::Edit)));
-    stage.press(button(Button::Edit));
-    assert!(stage.is_lit(button(Button::OctaveDown)));
-    assert!(!stage.is_lit(button(Button::OctaveUp)));
-    stage.tap(button(Button::OctaveDown));
+    let after = stage.notes(0, 0);
+    assert_ne!(after, before);
+    let (down, up) = (button(Button::OctaveDown), button(Button::OctaveUp));
+    stage.chord(button(Button::Edit), down);
+    assert_eq!(stage.notes(0, 0), after);
+    stage.press(button(Button::Glo));
+    assert_eq!([down, up].map(|name| stage.is_lit(name)), [true, false]);
+    stage.tap(down);
     assert_eq!(stage.notes(0, 0), before);
-    assert!(stage.is_lit(button(Button::OctaveUp)), "a step to redo");
+    assert!(stage.is_lit(up), "a step to redo");
+    stage.tap(up);
+    assert_eq!(stage.notes(0, 0), after);
+}
+
+#[test]
+fn rec_flashes_with_the_beat_while_a_track_is_armed() {
+    let rec = button(Button::Rec);
+    let mut stage = device();
+    assert_eq!(rhythm(&mut stage, rec, 4_000), (0, 100));
+    stage.tap(rec);
+    let (starts, on) = rhythm(&mut stage, rec, 4_000);
+    assert!((10..=12).contains(&starts), "{starts} beats at 165 BPM");
+    assert!((45..=55).contains(&on), "{on} %");
+    stage.tap(button(Button::Play));
+    stage.play(20);
+    for _ in 0..200 {
+        assert_eq!(stage.is_lit(rec), stage.is_lit(button(Button::Play)));
+        stage.play(12);
+    }
 }
 
 /// Returns how often a light goes on within `millis`, and the part of the time in which it
@@ -454,7 +473,6 @@ fn a_light_is_solid_flashes_with_the_beat_or_pulses() {
     assert!((40..=60).contains(&beat.1), "{beat:?}");
 
     stage.tap(button(Button::Home));
-    stage.tap(button(Button::Seq));
     let (starts, on) = rhythm(&mut stage, button(Button::Seq), 8_000);
     assert!((3..=5).contains(&starts), "{starts} pulses");
     assert!((75..=85).contains(&on), "{on} %");
@@ -482,7 +500,7 @@ fn play_flashes_with_the_beat_of_a_clip_and_also_in_an_empty_song() {
 }
 
 #[test]
-fn env_opens_the_page_with_the_decay_and_leads_back_to_the_track() {
+fn env_opens_the_page_with_the_decay_and_is_dark_there() {
     let env = button(Button::Env);
     for (on, page) in [(0, 0), (2, 2), (3, 2)] {
         let mut stage = on_track(on);
@@ -492,22 +510,18 @@ fn env_opens_the_page_with_the_decay_and_leads_back_to_the_track() {
         }
         let by_edit = stage.drawn_from(0);
         stage.tap(button(Button::Home));
-        for way in [Button::Env, Button::Seq, Button::Home] {
-            if way != Button::Env {
-                stage.tap(button(way));
+        for from_steps in [false, true] {
+            if from_steps {
+                stage.chord(button(Button::Seq), button(Button::Edit));
             }
             stage.tap(env);
-            assert_eq!(stage.interface.screen(), Screen::Sound, "{on}, {way:?}");
-            assert!(stage.drawn_from(0) == by_edit, "track {on}, after {way:?}");
-            let (starts, _) = rhythm(&mut stage, env, 4_000);
-            assert_eq!(starts, 2, "its page is open");
+            assert_eq!(stage.interface.screen(), Screen::Sound, "{on}");
+            assert!(stage.drawn_from(0) == by_edit, "track {on}, {from_steps}");
+            assert_eq!(rhythm(&mut stage, env, 4_000), (0, 0), "its page is open");
             stage.tap(button(Button::OctaveUp));
-            let (starts, _) = rhythm(&mut stage, env, 4_000);
-            assert_eq!(starts, 0, "another page is open");
+            assert_eq!(rhythm(&mut stage, env, 4_000), (0, 100));
             stage.tap(env);
             assert!(stage.drawn_from(0) == by_edit, "ENV leads back to its page");
-            stage.tap(env);
-            assert_eq!(stage.interface.screen(), Screen::Track);
         }
     }
 }

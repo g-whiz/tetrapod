@@ -181,14 +181,13 @@ fn a_moving_edge_plays_the_chop_again_ten_times_a_second_at_most() {
 }
 
 #[test]
-fn a_held_home_ends_the_chop_that_plays_again() {
+fn glo_with_home_ends_the_chop_that_plays_again() {
     let mut stage = editor(5);
     stage.play(200);
     stage.turn(FINE, 1);
     stage.play(20);
     assert_eq!(stage.sounding(), [(1, 5)]);
-    stage.press(button(Button::Home));
-    stage.wait(1_000);
+    stage.chord(button(Button::Glo), button(Button::Home));
     stage.play(20);
     assert_eq!(stage.sounding(), [], "nothing hangs outside the editor");
 }
@@ -296,7 +295,7 @@ fn settings(stage: &Stage, number: u8) -> ChopSettings {
 }
 
 fn undo(stage: &mut Stage) {
-    stage.chord(button(Button::Edit), button(Button::OctaveDown));
+    stage.chord(button(Button::Glo), button(Button::OctaveDown));
 }
 
 #[test]
@@ -447,4 +446,38 @@ fn a_turn_plays_the_chop_only_while_the_song_is_stopped() {
     stage.tap(button(Button::Home));
     stage.play(100);
     assert_eq!(stage.sounding(), []);
+}
+
+#[test]
+fn an_undo_brings_back_each_setting_of_each_chop_and_nothing_else() {
+    let mut undone = 0;
+    for chop in 0..16 {
+        for page in 1..=2 {
+            for knob in [Knob::One, Knob::Two, Knob::Three, Knob::Four] {
+                let mut stage = grid();
+                stage.tap(white(chop));
+                for _ in 0..page {
+                    stage.tap(button(Button::OctaveUp));
+                }
+                assert_eq!(stage.interface.screen(), Screen::Sound);
+                let before = (
+                    stage.session.sounds().clone(),
+                    stage.session.chops().clone(),
+                );
+                for detents in [3, -6] {
+                    stage.turn(knob, detents);
+                    if *stage.session.chops() != before.1 {
+                        undone += 1;
+                        stage.chord(button(Button::Glo), button(Button::OctaveDown));
+                    }
+                    let after = (
+                        stage.session.sounds().clone(),
+                        stage.session.chops().clone(),
+                    );
+                    assert!(after == before, "chop {chop}, page {page}, {knob:?}");
+                }
+            }
+        }
+    }
+    assert!(undone >= 16 * 8, "{undone} changes");
 }
