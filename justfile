@@ -314,12 +314,13 @@ check-device-tests: check-emulator-runner test-emulator-runner check-device-ram-
 [group('device')]
 check-device-images: check-device-sound check-device-silence check-device-dsp check-device-cost-table check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-frame-sizes check-device-ram-code check-device-flash-code check-device-build-record check-device-package check-device-prototype check-device-song-times check-device-core-times device-drawing-cost check-device-ram-reader check-device-ram-timing device-size
 
-# Check that the release build starts the display with the whole list of commands, shows its screens and lights, obeys the keys, plays the song no louder than a quarter of full scale, answers status requests, that its emulator build also logs, that its default build holds no address of the log register, and that each scene of the song plays without a late block and with at least 15 pictures a second in the time that the chip needs by the model of its caches
+# Check that the release build starts the display with the whole list of commands, shows its screens and lights, obeys the keys, plays the song no louder than a quarter of full scale, answers status requests, that its emulator build also logs, that its default build holds no address of the log register, and that each scene of the song plays without a late block and with at least 15 pictures a second in the time that the chip needs by the model of its caches, also with four modulators on the drums and on both synthesizers
 [group('device')]
 check-device-sound: (device-build "vave-firmware") (device-build "vave-firmware-emulator")
     @scripts/emulator-runner run -- sound target/device/vave-firmware.bin
     @scripts/emulator-runner run -- sound-with-log target/device/vave-firmware-emulator.bin
     @scripts/emulator-runner run -- sound-in-time target/device/vave-firmware.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
+    @scripts/emulator-runner run -- modulation-in-time target/device/vave-firmware.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
 
 # Check that the kernels give the same results in the emulator as on the host, bit for bit, and that no portable code in them multiplies or divides 64-bit numbers
 [group('device')]

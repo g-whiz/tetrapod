@@ -6,7 +6,7 @@ use std::thread;
 use crate::{
     chip_model::{ChipModel, ChipTime},
     machine::power_on_firmware,
-    prototype::{FIRST_KEY, Heard, Script},
+    prototype::{EDIT, FIRST_KEY, HOME, Heard, PrototypeError, Script},
     unit::Load,
 };
 
@@ -82,12 +82,19 @@ struct ChipScript {
 }
 
 impl ChipScript {
-    /// Starts the image and one scene of its song, and waits until all of its sounds play.
-    fn playing(image: &[u8], model: ChipModel, key: u8) -> Result<Self, String> {
+    /// Starts the image and one scene of its song, and waits until all of its sounds play. Runs
+    /// `prepare` before the scene, in a time of its own.
+    fn playing(
+        image: &[u8],
+        model: ChipModel,
+        key: u8,
+        prepare: impl FnOnce(&mut Script) -> Result<(), PrototypeError>,
+    ) -> Result<Self, String> {
         let mut script = Script::new(power_on_firmware(image), b"");
         script.board.bus().soc.usb_plug();
         let started = script.wait(START_MILLIS);
-        started.map_err(|error| error.to_string())?;
+        let prepared = started.and_then(|_| prepare(&mut script));
+        prepared.map_err(|error| error.to_string())?;
         let time = ChipTime::new(model);
         let mut playing = Self { script, time };
         for (is_down, millis) in [(true, PRESS_MILLIS), (false, LAUNCH_MILLIS)] {
@@ -209,7 +216,53 @@ fn for_each_scene<T: Send>(
 ///
 /// Returns a description of the first scene that fails.
 pub fn check_scenes(image: &[u8], model: ChipModel) -> Result<Vec<SceneLoad>, String> {
-    for_each_scene(|scene, key| ChipScript::playing(image, model, key)?.measure(scene))
+    for_each_scene(|scene, key| ChipScript::playing(image, model, key, |_| Ok(()))?.measure(scene))
+}
+
+/// Does what [`check_scenes`] does after assigning modulators on the drums and both
+/// synthesizers, with one of each kind on each track. The sampler has no value for them.
+///
+/// # Errors
+///
+/// Returns a description of the first scene that fails.
+pub fn check_modulated_scenes(image: &[u8], model: ChipModel) -> Result<Vec<SceneLoad>, String> {
+    for_each_scene(|scene, key| {
+        ChipScript::playing(image, model, key, assign_modulators)?.measure(scene)
+    })
+}
+
+/// Lets each modulator of three tracks move the value of another knob, and chooses a kind for
+/// each.
+fn assign_modulators(script: &mut Script) -> Result<(), PrototypeError> {
+    const LFO: u8 = 5;
+    const SELECT: u8 = 0;
+    const ALGORITHM: u8 = 2;
+    const FIRST_VALUE: u8 = 3;
+    for (distance, opens_page) in [(0, true), (2, false), (1, false)] {
+        script.turn(SELECT, distance)?;
+        script.tap(EDIT)?;
+        if opens_page {
+            script.tap(EDIT)?;
+        }
+        script.key(LFO, true)?;
+        for knob in 0..4 {
+            script.turn(ALGORITHM, i32::from(knob > 0))?;
+            script.turn(FIRST_VALUE + knob, 25)?;
+        }
+        script.expect_new_screen("LFO and the knobs")?;
+        script.tap(EDIT)?;
+        script.key(LFO, false)?;
+        script.expect_new_screen("LFO and EDIT")?;
+        script.turn(SELECT, -3)?;
+        for kind in 1..4 {
+            script.turn(SELECT, 1)?;
+            script.turn(ALGORITHM, kind)?;
+        }
+        script.tap(HOME)?;
+        script.tap(HOME)?;
+        script.expect_new_screen("HOME from the modulators")?;
+    }
+    Ok(())
 }
 
 /// Returns the lines of code that an image runs while each scene of its song plays, in the time
@@ -223,7 +276,7 @@ pub fn check_scenes(image: &[u8], model: ChipModel) -> Result<Vec<SceneLoad>, St
 /// Returns a description of an instruction whose cost no source gives, or of a fault.
 pub fn record_scenes(image: &[u8], model: ChipModel) -> Result<Vec<u32>, String> {
     let scenes = for_each_scene(|_, key| {
-        let mut script = ChipScript::playing(image, model, key)?;
+        let mut script = ChipScript::playing(image, model, key, |_| Ok(()))?;
         let [first, second] = RECORDED_MILLIS;
         Ok([script.record(first)?, script.record(second)?])
     })?;
