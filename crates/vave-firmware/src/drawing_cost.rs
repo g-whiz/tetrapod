@@ -17,7 +17,7 @@ use core::hint::black_box;
 
 use fm1::{Board, entry};
 use static_cell::{ConstStaticCell, StaticCell};
-use vave_demo::{Frame, Memory, Sound};
+use vave_demo::{Breaks, ComputedBreaks, Frame, Memory, Sound};
 use vave_kernels::drawing_log::{DRAWN, END, PART, PICTURE, SCREEN, START, TILE};
 use vave_seq::{
     BLOCK_FRAMES, BlockOutput, Chance, ClipId, ClipIndex, ClipSettings, ClipStep, Edit, Note,
@@ -124,6 +124,7 @@ static DRAWING: ConstStaticCell<Picture> = ConstStaticCell::new(Picture::new());
 static OUTPUT: ConstStaticCell<BlockOutput> = ConstStaticCell::new(BlockOutput::new());
 static INTERFACE: StaticCell<Interface> = StaticCell::new();
 static MEMORY: Memory = Memory::new();
+static BREAKS: ComputedBreaks = ComputedBreaks::new();
 static BLOCK: ConstStaticCell<[Frame; FRAMES]> = ConstStaticCell::new([[0; 2]; FRAMES]);
 
 struct Device {
@@ -138,7 +139,7 @@ struct Device {
 
 fn run(_: Board) -> ! {
     let session = SESSION.take();
-    let (sound, filled) = Sound::with_demo(&MEMORY, session);
+    let (sound, filled) = Sound::with_demo(&MEMORY, Breaks::Computed(&BREAKS), session);
     if filled.is_err() {
         write_line("the demo does not fit");
         stop::halt_masked();

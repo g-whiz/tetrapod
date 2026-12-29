@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use vave_demo::{Memory, Sound};
+use vave_demo::{Breaks, ComputedBreaks, Memory, Sound};
 use vave_mod::Patch;
 use vave_seq::{
     Balance, BlockOutput, Chance, ClipId, ClipIndex, ClipStep, Edit, Level, Note, NoteLength,
@@ -151,7 +151,7 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
         now: 1_000,
         directory: directory.into(),
     };
-    let sound = Sound::new(Box::leak(Box::new(Memory::new())));
+    let sound = sound();
     let mut projects = ProjectMemory::new();
     sound.set_up(&mut device.session, &mut device.interface, &mut projects)?;
     let white = |number| Key::white(number).map(Control::Key).ok_or("no such key");
@@ -382,9 +382,14 @@ fn show_notes(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
     Ok(())
 }
 
+fn sound() -> Sound {
+    let breaks = Box::leak(Box::new(ComputedBreaks::new()));
+    Sound::new(Box::leak(Box::new(Memory::new())), Breaks::Computed(breaks))
+}
+
 /// Shows each state of the battery on its page, and on the overview and the list of projects.
 fn show_battery(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
-    let sound = Sound::new(Box::leak(Box::new(Memory::new())));
+    let sound = sound();
     for (name, count, is_host_connected) in [
         ("unknown", None, false),
         ("three", Some(620), false),

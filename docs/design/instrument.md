@@ -46,7 +46,12 @@ The sounds are those of `vave-demo` (Section 4 of `docs/design/interface-code.md
 
 The crate exists so that most changes stay out of the dependency hash. The hash covers `main.rs`, but no safe crate of the workspace except `vave-recovery`, `vave-panel`, and the files `lib.rs`, `lights.rs`, and `limit.rs` of `vave-app`. The service interrupt uses `lights.rs` (Section 5.1). `lib.rs` is covered because it decides which functions the firmware calls. The interface can let a light pulse without a new bootstrap session, because `App::lights` is not covered. Of the crates with sounds and screens, `main.rs` names only `vave-app`, so other sounds and screens need no new bootstrap session, as long as `lib.rs` stays the same. The list of the functions that run from RAM is not covered either (OD-198). Section 3.5 of `docs/design/device-toolchain.md` gives its limits.
 
-`App::new` computes the two breaks that stand in for the recordings of the sampler. This takes longer than a block, so the firmware creates the `App` before it starts the audio output.
+`App::new` gives the sampler the seven recordings in `assets/breaks/breaks.bin`. The file is a part of the image of the release build, and the sampler reads it from the flash without a copy in RAM. Two images have no room for its 180,096 bytes, and compute the breaks of Section 4 of `docs/design/interface-code.md` into RAM instead:
+
+- The test build, because of the feature `measurement`. It plays no sound that anybody hears.
+- `vave-prototype`, which calls `App::with_computed_breaks`.
+
+The set-up takes longer than a block, so the firmware creates the `App` before it starts the audio output.
 
 The memory of an `App` lies in a `Storage`, which the firmware keeps in a static, because the main stack of 16 KiB could not hold it. The parts of a `Storage` have no value at the start, so they take no space in the flash image (Section 3.1).
 
@@ -65,7 +70,7 @@ A version of the crate can measure instead of running the interface, without a n
 
 The second test command `17` since the start replaces the instrument with a measurement, until the next reset. `vave-app` then plays silence, takes no input, and leaves the whole panel dark, also PLAY and the test lights of Section 5.1. It draws only for the cases beside a transfer in step 6. The recovery core, USB, and the status message go on as before. Nothing writes to the flash.
 
-Only the test build holds the measurement. The feature `recovery-test` of `vave-firmware` turns on the feature `measurement` of `vave-app`, without which the crate has no dependency on `vave-kernels`. The image names only the features of `vave-firmware`, so `check-build-record` refuses a build in which another crate of the workspace has a feature, with this one exception (Section 5.1 of `docs/design/flash-gate.md`). The release build has 353,592 bytes and the test build 575,488, which leaves 9,952 of the 585,440 bytes that the linker script allows. Their static RAM without the code in RAM is 197,472 and 375,684 bytes (measured with `just device-size`). The memory is lent once, so only one `App` of a program can measure.
+Only the test build holds the measurement. The feature `recovery-test` of `vave-firmware` turns on the feature `measurement` of `vave-app`, without which the crate has no dependency on `vave-kernels`. The image names only the features of `vave-firmware`, so `check-build-record` refuses a build in which another crate of the workspace has a feature, with this one exception (Section 5.1 of `docs/design/flash-gate.md`). The release build has 550,460 bytes with the breaks and the test build 575,396 without them, which leaves 34,980 and 10,044 of the 585,440 bytes that the linker script allows. Their static RAM without the code in RAM is 144,160 and 375,716 bytes (measured with `just device-size`). The memory is lent once, so only one `App` of a program can measure.
 
 `SongPlayer` of `vave-kernels` plays the songs `song-busy`, `song-load`, `song-drums`, and `song-slowest` (Section 5.6 of `docs/design/benchmark.md`), one block of 128 frames in each call of `advance`. `Probes` of the same crate runs small cases, of which none uses the engine, so their times stay comparable when the engine changes. The audio output and the messages get their turn between two steps. A round consists of these steps:
 
@@ -145,7 +150,7 @@ The driver of `fm1` resets the display and sends six commands. It leaves the sup
 
 `panel_setup.rs` therefore sends the start-up of felucca-bsp after `DisplayPort::init` and before the first picture. The table is `START_UP` in `crates/vave-panel`. It has the same bytes, order, and waits as `FM1_LCD_INIT` in `boards/fm1/fm1_lcd_init.h` at c29b169. The list goes out whether or not the display would work without it.
 
-The table starts with another reset, so the display is reset twice. `init` waits for 370 ms and the table for another 370 ms. The display is therefore ready about 740 ms after the service interrupt starts (calculated), and then the breaks are computed.
+The table starts with another reset, so the display is reset twice. `init` waits for 370 ms and the table for another 370 ms. The display is therefore ready about 740 ms after the service interrupt starts (calculated), and then the instrument is set up.
 
 In the emulator at 240 MHz, the main loop answers its first message 1,140 ms after a reset. The chip needs more cycles for the same instructions, and the time on the unit is not measured. The recovery core gives a start 5 s (Section 5.3 of `docs/design/recovery-core.md`).
 
@@ -407,10 +412,12 @@ These are the figures of the model for the present release build on the overview
 
 | Scene | Mean block | Slowest block | Fewest pictures in a second |
 | --- | --- | --- | --- |
-| 1 | 72% | 82% | 20 |
-| 2 | 81% | 88% | 16 |
-| 3 | 72% | 80% | 21 |
-| 4 | 77% | 86% | 20 |
+| 1 | 73% | 84% | 21 |
+| 2 | 81% | 89% | 17 |
+| 3 | 74% | 85% | 22 |
+| 4 | 78% | 87% | 20 |
+
+The sampler plays the recorded breaks here. They run at 0.59 to 0.81 samples for each frame, and the computed ones ran at 0.50. With them and without the new list of functions for RAM, scene 2 took 83%, its slowest block 90%, and it had 16 pictures.
 
 The model was compared with the only measurement of this kind, the silent test build of commit `520f8086`, which had all of its code in the flash (Section 2.4 of `docs/research/hardware.md`):
 
@@ -440,6 +447,7 @@ What to try:
 - [ ] REC on the overview arms the selected track (OD-204). All keys then play only this track, also over a running song. REC again or HOME ends it.
 - [ ] ENV on the bass or the pads, then the knobs. Do you hear each change?
 - [ ] SEQ opens the steps of a clip. Tap steps in and out while the song plays. Hold a step and turn SELECT and the knobs 1 to 4 for its length, level, pan, pitch, and chance.
+- [ ] The sampler plays the recorded breaks. Do their kicks still ring?
 - [ ] EDIT on the track of the breaks opens the chop editor. Hold EDIT and tap OCT- to undo, or OCT+ to redo.
 - [ ] Is the picture smooth enough while each scene plays? Do the chords of the pads become thinner? A late block takes a voice from them until the next start, so this is a sign of too much load.
 - [ ] HOME leaves each screen, and a long press leads to the overview. This is the only way back where the black keys do nothing, as on the screens of the drums and the breaks.
@@ -450,7 +458,6 @@ What does nothing yet:
 - The screens for effects and macros are empty.
 - PRESETS loads no presets, and ALGORITHM finds only one engine.
 - Some knobs on the sound pages of the drums change only the picture, because the drums of `vave-demo` are simpler than the pictured model.
-- The breaks are computed stand-ins and not the recordings.
 
 What is lost when the unit is switched off, and also after a reset by the watchdog: everything. Each start begins with the demo song again, so write down what you want to keep.
 

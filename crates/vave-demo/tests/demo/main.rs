@@ -5,7 +5,7 @@
     reason = "a failed step should stop the test at its line"
 )]
 
-use vave_demo::{Frame, Memory, Sound};
+use vave_demo::{Breaks, ComputedBreaks, Frame, Memory, Sound};
 use vave_dsp::{decoder::Speed, three_bit::Decoder};
 use vave_engine::Recording;
 use vave_seq::{
@@ -19,6 +19,11 @@ use vave_ui::{
 
 const SECOND: usize = 344 * 128;
 
+fn sound() -> Sound {
+    let breaks = Box::leak(Box::new(ComputedBreaks::new()));
+    Sound::new(Box::leak(Box::new(Memory::new())), Breaks::Computed(breaks))
+}
+
 fn play(volume: f32, tracks: impl IntoIterator<Item = u8>) -> Vec<Frame> {
     play_with_fewer_voices(0, volume, tracks)
 }
@@ -28,7 +33,7 @@ fn play_with_fewer_voices(
     volume: f32,
     tracks: impl IntoIterator<Item = u8>,
 ) -> Vec<Frame> {
-    let mut sound = Sound::new(Box::leak(Box::new(Memory::new())));
+    let mut sound = sound();
     for _ in 0..dropped {
         sound.drop_voice();
     }
@@ -83,7 +88,7 @@ fn only_the_pads_lose_voices_and_they_keep_one() {
 
 #[test]
 fn a_note_without_a_hit_in_the_kit_is_silent() {
-    let mut sound = Sound::new(Box::leak(Box::new(Memory::new())));
+    let mut sound = sound();
     let mut session = Box::new(Session::new());
     let clip = ClipId::new(TrackIndex::new(0).unwrap(), ClipIndex::new(0).unwrap());
     for (step, number) in [(0, 8), (1, 16), (2, 127)] {
@@ -107,7 +112,7 @@ fn a_volume_of_zero_is_silent() {
 
 #[test]
 fn a_rest_that_is_smaller_than_a_block_stays_as_it_was() {
-    let mut sound = Sound::new(Box::leak(Box::new(Memory::new())));
+    let mut sound = sound();
     let mut frames = [[7; 2]; 130];
     sound.render(&mut Session::new(), &mut frames);
     assert_eq!(frames[127..], [[0; 2], [7; 2], [7; 2]]);
@@ -115,7 +120,7 @@ fn a_rest_that_is_smaller_than_a_block_stays_as_it_was() {
 
 #[test]
 fn the_computed_breaks_are_two_bars_that_differ_and_start_with_a_hit() {
-    let sound = Sound::new(Box::leak(Box::new(Memory::new())));
+    let sound = sound();
     let peaks = |recording: &Recording<'_>, samples: usize| {
         let mut output = vec![0.0; samples];
         let mut decoder = Decoder::new(Speed::new(1.0).unwrap());
@@ -144,7 +149,7 @@ fn loudest(samples: &[f32]) -> f32 {
 #[test]
 fn a_changed_chop_sounds_at_its_next_note() {
     let play = |start: u32| {
-        let mut sound = Sound::new(Box::leak(Box::new(Memory::new())));
+        let mut sound = sound();
         let mut session = Box::new(Session::new());
         session.set_breaks(sound.breaks());
         let mut interface = Interface::new();
@@ -202,7 +207,7 @@ fn turn_sends_down(session: &mut Session) {
 fn the_song_plays_on_without_the_memory_of_its_effects() {
     let track = TrackIndex::new(3).unwrap();
     let play = |has_sends: bool, has_memory: bool| {
-        let mut sound = Sound::new(Box::leak(Box::new(Memory::new())));
+        let mut sound = sound();
         let mut session = Box::new(Session::new());
         session.set_breaks(sound.breaks());
         fill_with_demo(&mut session).unwrap();
@@ -322,7 +327,7 @@ fn play_keys(
     gap: usize,
     change: impl FnOnce(&mut dyn FnMut(Event)),
 ) -> Vec<Frame> {
-    let mut sound = Sound::new(Box::leak(Box::new(Memory::new())));
+    let mut sound = sound();
     let mut session = Box::new(Session::new());
     let mut interface = Interface::new();
     let time = Time::from_millis(0);
@@ -462,7 +467,7 @@ fn a_choke_group_ends_its_other_hits() {
 
 #[test]
 fn the_preview_of_a_chop_falls_silent_without_a_key() {
-    let mut sound = Sound::new(Box::leak(Box::new(Memory::new())));
+    let mut sound = sound();
     let mut session = Box::new(Session::new());
     session.set_breaks(sound.breaks());
     let mut interface = Interface::new();
