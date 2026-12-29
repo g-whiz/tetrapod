@@ -734,18 +734,11 @@ The view of the 16 modulators (Section 3.12) replaces the screen of the sketch w
 
 Each square can show what the cards of the sketch showed: the shape, a dot at the present position, and the number of connections. ALGORITHM changes the kind of the selected modulator.
 
-The switch between unipolar and bipolar (OD-107) has no control yet. Section 5 of `docs/design/modulation.md` still fixes this property for each kind of modulator, so `vave-mod` and the stored format have to change.
+The switch between unipolar and bipolar (OD-107) is the knob `Polarity` on the second page of the LFO and of random (Section 3.7 of `docs/design/interface-code.md`). The envelope and the steps have none.
 
 Badges with the numbers 1 to 4 mark the modulators on every screen. They have no colour of their own, because the main colours stand for the tracks (OD-72). A badge is white, and yellow when its modulator is selected.
 
-Two pages are drawn. Those of the envelope and of random are not.
-
-| Modulator | Knob 1 | Knob 2 | Knob 3 | Knob 4 |
-| --- | --- | --- | --- | --- |
-| LFO | Shape | Length of a cycle | Skew | Fade-in |
-| Steps | Value of the selected step | Number of steps | Length of a step | Slew |
-
-The second page of the LFO has its rate, its phase, its restart, and the choice between one per track and one per voice. Which knob changes which value is open.
+Section 3.7 of `docs/design/interface-code.md` lists what each knob does on the pages that exist. The LFO has no fade-in (OD-205).
 
 On the page of the steps, the white keys select one of the 16 steps and do not play the instrument. The selected step is yellow, and the playing one is white. The content of the second page of the steps is open.
 
