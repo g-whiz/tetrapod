@@ -147,18 +147,6 @@ impl Session {
         }
     }
 
-    /// Takes back every connection to a module that goes.
-    pub(super) fn remove_assignments(
-        &mut self,
-        track: TrackIndex,
-        place: Place,
-    ) -> Result<(), HistoryError> {
-        while let Some(index) = self.modulation.track(track).first_on(place) {
-            self.change_modulation(track, Part::Assignment(index), [0; OTHER_BYTES])?;
-        }
-        Ok(())
-    }
-
     /// Turns the parameter of a modulator that has this name.
     pub(crate) fn turn_modulator(
         &mut self,
@@ -236,9 +224,14 @@ impl Session {
             self.modulation.exchange(place, old);
             return Err(error);
         }
+        self.count_modulation_change(track);
+        Ok(())
+    }
+
+    /// Counts a change of the modulators of a track.
+    pub(super) fn count_modulation_change(&mut self, track: TrackIndex) {
         if let Some(count) = self.modulation_changes.get_mut(usize::from(track.number())) {
             *count = count.wrapping_add(1);
         }
-        Ok(())
     }
 }
