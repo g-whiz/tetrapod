@@ -77,3 +77,27 @@ fn a_sum_that_is_no_number_gives_the_lowest_value() {
         }
     }
 }
+
+#[test]
+fn a_curve_gives_the_place_of_each_of_its_values() {
+    for (curve, first, last) in CURVES {
+        let is_choice = matches!(curve, Curve::Choices(_));
+        for steps in (0..=32_768).step_by(64) {
+            let place = Norm::new(steps).unwrap();
+            let value = curve.apply(Sum::from(place));
+            let back = curve.place_of(value);
+            if is_choice {
+                assert!((curve.apply(Sum::new(back)) - value).abs() < 1e-6);
+            } else {
+                assert!((back - place.to_f32()).abs() < 2e-4, "{curve:?} at {steps}");
+            }
+        }
+        if !is_choice {
+            assert!(curve.place_of(first - 1.0) < 1e-6, "{curve:?}");
+            assert!(curve.place_of(last + 1.0) > 1.0 - 1e-6, "{curve:?}");
+        }
+        assert!(curve.place_of(f32::NAN) < 1e-6);
+    }
+    let flat = Curve::Linear { min: 2.0, max: 2.0 };
+    assert!((0.0..=1.0).contains(&flat.place_of(2.0)));
+}
