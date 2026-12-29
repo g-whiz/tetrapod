@@ -333,14 +333,14 @@ The build of step 2 also refuses without a reading. It takes the last count and 
 
 The runner rejects every write of the other images to `0x40200`, because it is on its list of clock and power registers. In this image it allows the writes of code in RAM, and only those.
 
-`just check-device-recovery` runs `vave-firmware-store-read` through all recovery scenarios, with the chip, SPI0, the controller, and the window of the store from this section. It adds four scenarios: a look that finds everything right, seven faults of the chip and the controller at the look, a bus that fails after 0, 3, 40, and 700 bytes, and an exception while the window is off. After each fault, the build goes on, answers the host, and does not reset. In every scenario, the runner also fails if the build sends a command that can change the chip, or uses the driver after its looks.
+`just check-device-recovery` runs `vave-firmware-store-read` through all recovery scenarios, with the chip, SPI0, the controller, and the window of the store from this section. It adds five scenarios: a look that finds everything right, seven faults of the chip and the controller at the look, six faults of the address on the bus, a bus that fails after 0 to 2,300 bytes, and an exception while the window is off. The runner also fails if code in flash runs while a part of the application is not descrambled. After each fault, the build goes on, answers the host, and does not reset. In every scenario, the runner also fails if the build sends a command that can change the chip, or uses the driver after its looks.
 
 `just check-device-store-read` and `just check-device-store-sector` run every check of a test build on the two images, with these scenarios among them. For `vave-firmware-store-sector`, the runner allows changing commands only after the host has asked for the write and until the next reset, and only in `0xD5000..0xD6000`. After each scenario, the rest of the chip has to be unchanged. The scenarios are these:
 
 - Two writes, each with one erase and 16 pages in order, and a sector that holds the pattern afterwards.
 - A chip whose erase takes 400 ms. The build goes on and does not take the pause for a lost interrupt.
 - A start that was not told to write, and a command that comes before the count of starts is 0. Neither writes.
-- A battery count of 564, and a chip with another identifier. The build refuses and sends no erase.
+- A battery count of 564, a chip with another identifier, and a wrong address on the bus. The build refuses and sends no erase.
 - The linked routine, called with about 4,000 wrong pairs of a place and a number for the erase and as many for a page. It refuses each one before any command that writes. A test on the host tries every sector and page of the store.
 - A chip that stays busy, and an exception while the chip erases. The unit resets, and the next start does not write.
 
@@ -393,6 +393,16 @@ The images of steps 1 and 2 exist, and neither has run on the unit. Every step f
 
 The build writes the sector once for each command. It does not repeat the erase 20 times, as U7 of Section 7.2 proposes.
 
+**The address test.** A look at the store proves nothing about the address on the bus if the store is blank. After each look at the start, the routine therefore also reads 256 bytes at each of four addresses of the application, and compares them with what the window shows there: `0x04000`, `0x6A5C3`, `0x95A3C`, and the last 256 bytes of the application. The coordinating agent allowed these reads on 2026-12-29, because the owner had allowed a build that only reads.
+
+- The two middle addresses differ in each of the 20 bits that the chip uses. A bit that is lost or stuck, a shift, or bytes in another order therefore reads another place. The function `send_address` sends these addresses and those of an erase and a program.
+- A place counts only if no other of the four holds the same bytes.
+- The chip holds the application scrambled, so the plain range covers one or two sectors of it during the comparison. The routine runs from RAM with interrupts closed, and puts the range back on the store and discards the lines before any code in flash runs. If it cannot do that, it resets the cores.
+- The routine refuses an address below `0x04000` or one that reaches into the store. The answer to the host holds only which places match, not what they hold.
+- If one place does not match, the driver refuses every operation until the next start, with the refusal 19.
+
+The test finds a fault that is there at every read. It cannot exclude one that comes only now and then.
+
 **The sector of step 2.** M-Flasher has already written and restored the sector `0xD0000` on the unit (Section 4.6 of `docs/research/device-safety.md`). It is still the wrong choice for the first erase by this driver. The routine sends an address as three bytes, and the chip has 1 MiB, so it probably ignores the upper four bits of the first byte (inferred). The table shows where an erase of a sector would go (calculated):
 
 | Fault in the address bytes | With `0D 00 00` | With `0D 50 00` |
@@ -404,11 +414,11 @@ The build writes the sector once for each command. It does not repeat the erase 
 | First two bytes swapped | `0x00000`, the boot area | `0x00000`, the boot area |
 | First byte lost, and a 0 follows | `0x00000`, the boot area | `0x00000`, the boot area |
 
-REC can bring back a damaged application, but not the boot area. No sector of the store avoids the last two rows, because the lower four bits of the middle byte are 0 for each sector. The choice of the sector is therefore only one barrier. The others are a test of the address code with known content and the protection of Section 5.4. Neither exists.
+REC can bring back a damaged application, but not the boot area. No sector of the store avoids the last two rows, because the lower four bits of the middle byte are 0 for each sector. The choice of the sector is therefore only one barrier. The others are the address test and the protection of Section 5.4, which does not exist.
 
-**Before step 2.** These points are open, and the owner decides on them:
+**Before step 2.** The first point has to be met, and the owner decides on the other two:
 
-1. The address code should first read areas with known and different content: a sector at `0x04000`, one in the middle of the installed package, and one in the boot area. The computer compares their CRCs with the package and the backup. If the store is blank, a look at it proves nothing about the address, because every wrong place that is blank gives the same bytes. These areas lie outside the store, and step 1 does not read them.
+1. The address test has to show four matches on the unit in step 1.
 2. The protection of Section 5.4 (question 3).
 3. The recovery dongle (question 4).
 
@@ -451,7 +461,7 @@ U16 matters because the store begins at `0xC8000`, inside the block of 64 KiB at
 | `F0 7D 56 42 0B F7` | Tells the build to write its sector after a restart. It gives no answer. | `vave-firmware-store-sector` |
 | `F0 7D 56 42 0C F7` | Asks how far the write has come. The answer starts with `F0 7D 56 42 0D`. | `vave-firmware-store-sector` |
 
-Both answers have 44 bytes. In the first one, after the command come the version 1 and seven numbers of 32 bits, each in 5 bytes of 7 bits with the higher ones first: the refusal, the looks, the looks that differ, and the blank places, one byte each, then the identifier, both status registers, the bits of `0x40200` that were 1 in every look and those that were 1 in some look, the CRC-32 of the first pages of all places, and the ticks of the longest look. `vave-recovery` holds the type `FlashAnswer`, and `vave-unit flash-chip` prints it. The second one has the same form. Its numbers are the state, the code of a refusal, and the count of finished operations, one byte each, then the ticks of the erase, those of the longest page, and the CRC-32 of the sector, followed by three zeros. Its type is `SectorAnswer`. No message carries an address, a length, or data.
+Both answers have 44 bytes. In the first one, after the command come the version 1 and seven numbers of 32 bits, each in 5 bytes of 7 bits with the higher ones first: the refusal, the looks, the looks that differ, and the blank places, one byte each, then the identifier, both status registers with the four bits of the address test, the bits of `0x40200` that were 1 in every look and those that were 1 in some look, the CRC-32 of the first pages of all places, and the ticks of the longest look. `vave-recovery` holds the type `FlashAnswer`, and `vave-unit flash-chip` prints it. The second one has the same form. Its numbers are the state, the code of a refusal, and the count of finished operations, one byte each, then the ticks of the erase, those of the longest page, and the CRC-32 of the sector, followed by three zeros. Its type is `SectorAnswer`. No message carries an address, a length, or data.
 
 ## 8. Open Questions
 

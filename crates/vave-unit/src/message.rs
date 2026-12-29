@@ -203,6 +203,11 @@ impl Display for FlashChip {
         writeln!(formatter, "control_always = 0x{always:08x}")?;
         writeln!(formatter, "control_sometimes = 0x{sometimes:08x}")?;
         writeln!(formatter, "blank_places = 0b{:05b}", answer.blank_places)?;
+        writeln!(
+            formatter,
+            "address_matches = 0b{:04b}",
+            answer.address_matches
+        )?;
         writeln!(formatter, "pages_crc = 0x{:08x}", answer.pages_crc)?;
         writeln!(formatter, "longest_ticks = {}", answer.longest_ticks)
     }

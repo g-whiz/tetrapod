@@ -66,6 +66,8 @@ refusals! {
     Window = 17, "window shows other bytes";
     /// The routine in RAM differs from its original, or the image holds none.
     Routine = 18, "no intact routine in ram";
+    /// A read without the window gives other bytes than the window shows at the same address.
+    Addresses = 19, "wrong address on the flash bus";
 }
 
 impl core::error::Error for Refusal {}

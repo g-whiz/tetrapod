@@ -8,7 +8,7 @@ use crate::{
     Refusal,
     reports::Reports,
     routine::{self, DONE, Facts, Job, Look, MAY_WRITE, Request},
-    store_range::STORE,
+    store_range::{self, PROBES, STORE},
 };
 
 /// How long the driver waits for new reports before an operation, 100 ms.
@@ -88,6 +88,10 @@ pub struct Found {
     pub blank_places: u8,
     /// How long the look took, in ticks of the 24 MHz crystal.
     pub ticks: u32,
+    /// One bit for each of the four places of the application where a read without the window
+    /// has given what the window shows, and nothing that also stands at another of them. Only
+    /// [`StoreFlash::prove_addresses`] sets it.
+    pub address_matches: u8,
 }
 
 /// Returns the CRC-32 of ISO-HDLC, which many programs calculate.
@@ -150,6 +154,53 @@ impl<H: Hardware> StoreFlash<H> {
         {
             self.state = State::Off(refusal);
             self.refusal = Some(refusal);
+        }
+    }
+
+    /// Reads four places of the application without the window, and compares them with what
+    /// the window shows, under the conditions of [`new`](Self::new). The addresses differ so
+    /// that one that goes wrong on the bus gives other bytes. If one differs, the store cannot
+    /// be used.
+    pub fn prove_addresses(&mut self) {
+        if self.fault().is_none()
+            && let Err(refusal) = self.compare_addresses()
+        {
+            self.state = State::Off(refusal);
+            self.refusal = Some(refusal);
+        }
+    }
+
+    fn compare_addresses(&mut self) -> Result<(), Refusal> {
+        const ALL: u8 = (1 << PROBES) - 1;
+        let [_, size, ..] = self.hardware.application_header();
+        let mut look = self.empty_look();
+        look.probes = store_range::probes(size).ok_or(Refusal::Application)?;
+        into_result(self.hardware.look(&mut look))?;
+        let (pages, _) = look.pages.split_at(PROBES);
+        let is_unlike_others = |index: usize| {
+            pages
+                .get(index)
+                .is_some_and(|page| pages.iter().filter(|other| *other == page).count() == 1)
+        };
+        self.found.address_matches = (0..PROBES)
+            .filter(|index| look.matches >> index & 1 != 0 && is_unlike_others(*index))
+            .fold(0, |matches, index| matches | 1 << index);
+        if self.found.address_matches == ALL {
+            Ok(())
+        } else {
+            Err(Refusal::Addresses)
+        }
+    }
+
+    const fn empty_look(&self) -> Look {
+        Look {
+            facts: self.facts,
+            control: 0,
+            identifier: [0; 3],
+            status: [0; 2],
+            pages: [[0; PAGE_BYTES]; routine::PLACES],
+            probes: [0; PROBES],
+            matches: 0,
         }
     }
 
@@ -226,13 +277,7 @@ impl<H: Hardware> StoreFlash<H> {
         if !is_header || size <= HEADER_BYTES || size > STORE.start - APPLICATION_START {
             return Err(Refusal::Application);
         }
-        let mut look = Look {
-            facts: self.facts,
-            control: 0,
-            identifier: [0; 3],
-            status: [0; 2],
-            pages: [[0; PAGE_BYTES]; routine::PLACES],
-        };
+        let mut look = self.empty_look();
         let start = self.hardware.ticks();
         let code = self.hardware.look(&mut look);
         let ticks = self.hardware.ticks().wrapping_sub(start);
@@ -248,6 +293,7 @@ impl<H: Hardware> StoreFlash<H> {
                 .rev()
                 .fold(0, |blank, page| blank << 1 | u8::from(is_blank(page))),
             ticks,
+            address_matches: 0,
         };
         into_result(code)?;
         if look.identifier != self.facts.identifier {

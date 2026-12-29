@@ -78,6 +78,25 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         expect_no_operation(&mut unit)?;
         Ok(unit)
     }),
+    (
+        "write of one sector with a wrong address on the bus",
+        |images| {
+            let mut unit = images.connected(QUICK_TO_CLEAR)?;
+            unit.set_battery(FULL_BATTERY);
+            unit.exchange()?;
+            unit.reach_main_loop()?;
+            store(&mut unit)?.port.set_variant(Variant {
+                address_fault: Some(|address| address & 0x00_ffff),
+                ..Variant::new(1, 1)
+            });
+            tell(&mut unit)?;
+            begin(&mut unit)?;
+            unit.expect_no_reset(SOON)?;
+            expect_state(&mut unit, SectorState::Refused, Refusal::Addresses as u8)?;
+            expect_no_operation(&mut unit)?;
+            Ok(unit)
+        },
+    ),
     ("write of one sector to a chip that stays busy", |images| {
         let mut unit = told(images, FULL_BATTERY)?;
         begin(&mut unit)?;

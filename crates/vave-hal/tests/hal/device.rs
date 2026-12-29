@@ -1,4 +1,5 @@
 use core::sync::atomic::AtomicU32;
+use std::collections::BTreeSet;
 
 use vave_hal::{
     Facts, HEADER_WORDS, Hardware, Job, Look, RamWord, Refusal, Register, Registers, Reporter,
@@ -74,6 +75,8 @@ pub(crate) struct SimulatedDevice {
     pub(crate) memory: Vec<u8>,
     /// What the cache holds of the store.
     shown: Vec<u8>,
+    /// The lines of the application that the cache holds without the descrambling.
+    plain_lines: BTreeSet<u32>,
     time: u64,
     first_time: u32,
     opened: u64,
@@ -145,6 +148,7 @@ impl SimulatedDevice {
             port,
             memory,
             shown: Vec::new(),
+            plain_lines: BTreeSet::new(),
             time: 0,
             // The count comes round in the middle of a test.
             first_time: u32::MAX - 100 * MILLISECOND,
@@ -227,6 +231,14 @@ impl SimulatedDevice {
         let is_plain = self.descrambling & 2 != 0
             && (self.plain.0..=self.plain.1).contains(&window)
             && !self.settings.ignores_plain_range;
+        if flash < STORE.start {
+            if is_plain {
+                self.plain_lines.insert(flash);
+            } else {
+                self.plain_lines.remove(&flash);
+            }
+            return;
+        }
         let key = if is_plain { 0 } else { KEY };
         let start = usize::try_from(flash).unwrap();
         let place = usize::try_from(flash - STORE.start).unwrap();
@@ -260,14 +272,21 @@ impl SimulatedDevice {
             assert_eq!(self.gates, gates, "the gates stay closed");
             assert_eq!(self.owner, 1 << 5 | 0x8000);
             assert_eq!(self.settings.port_d, port_d);
+            assert!(
+                self.plain_lines.is_empty(),
+                "code in flash would be scrambled"
+            );
         }
         code
     }
 }
 
 fn pattern(address: usize) -> u8 {
-    let [low, middle, high, ..] = address.to_le_bytes();
-    low ^ middle.rotate_left(3) ^ high.wrapping_mul(0x35)
+    let [.., high] = u32::try_from(address)
+        .unwrap()
+        .wrapping_mul(0x9e37_79b1)
+        .to_le_bytes();
+    high
 }
 
 impl Registers for SimulatedDevice {
@@ -372,6 +391,13 @@ impl Registers for SimulatedDevice {
         self.settings.audio[index]
     }
 
+    fn read_window(&mut self, flash: u32) -> u8 {
+        assert_ne!(self.control, 0, "the window is off");
+        let is_plain = self.plain_lines.contains(&(flash & !31));
+        let key = if is_plain { 0 } else { KEY };
+        self.memory[usize::try_from(flash).unwrap()] ^ key
+    }
+
     fn sync(&mut self) {}
 
     fn close_gates(&mut self) -> u32 {
@@ -392,7 +418,7 @@ impl Registers for SimulatedDevice {
 
     fn discard(&mut self, line: u32) {
         assert_eq!(line % 32, 0);
-        self.load_line(line - window_address(STORE.start) + STORE.start);
+        self.load_line(line + STORE.start - window_address(STORE.start));
     }
 
     fn await_reset(&mut self) {

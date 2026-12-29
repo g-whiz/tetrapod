@@ -102,6 +102,9 @@ pub trait Registers {
     fn read_ram(&mut self, word: RamWord) -> u32;
     /// Waits until the writes before this call have arrived.
     fn sync(&mut self);
+    /// Reads a byte that the window shows, by its address in flash. The caller passes only
+    /// addresses of the application.
+    fn read_window(&mut self, flash: u32) -> u8;
     /// Closes both gates of the interrupts of this processor, and returns the setting before.
     fn close_gates(&mut self) -> u32;
     /// Brings back a setting that [`close_gates`](Self::close_gates) returned.

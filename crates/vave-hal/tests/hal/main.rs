@@ -1,6 +1,8 @@
 //! Integration tests of `vave-hal` with a simulated device.
 
 #[cfg(test)]
+mod addresses;
+#[cfg(test)]
 mod device;
 #[cfg(test)]
 mod faults;

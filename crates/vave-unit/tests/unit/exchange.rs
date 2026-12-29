@@ -353,6 +353,7 @@ fn flash_chip_prints_what_the_look_at_the_start_has_found() {
         controls: [0x0098_03b5, 0x8098_03b5],
         pages_crc: 0x94af_80bc,
         longest_ticks: 4321,
+        address_matches: 0b1011,
     };
     let fake = answering(vec![answer.to_message().to_vec()]);
     let (result, output) = fake.run(&["flash-chip"]);
@@ -367,6 +368,7 @@ status = 0x00 0x02
 control_always = 0x009803b5
 control_sometimes = 0x809803b5
 blank_places = 0b10110
+address_matches = 0b1011
 pages_crc = 0x94af80bc
 longest_ticks = 4321
 "

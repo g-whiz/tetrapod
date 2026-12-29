@@ -2,7 +2,7 @@
 
 extern crate alloc;
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use core::ops::Range;
 
 use crate::{cpu1::CPU1_CONTROL, machine::FLASH_WINDOW, unit::TIMER4_CONTROL};
@@ -29,6 +29,8 @@ const CACHE_IDLE: u32 = 1 << 14;
 pub(crate) const RAM: Range<u32> = 0x01c0_0000..0x01c7_c000;
 const WINDOW: Range<u32> = FLASH_WINDOW..FLASH_WINDOW + 0x0100_0000;
 const SHOWN: Range<u32> = window_address(STORE.start)..window_address(STORE.end);
+/// The part of the window with the application.
+const APPLICATION: Range<u32> = FLASH_WINDOW..SHOWN.start;
 const LINE: u32 = 32;
 pub(crate) const TIMER4_COUNT: u32 = TIMER4_CONTROL + 4;
 /// How many cycles pass at each read of the timer while the image waits for nothing, 40 us.
@@ -36,7 +38,7 @@ const HOPELESS_CYCLES: u64 = 9_600;
 /// Longer than the work between two looks at the chip, 5 ms at 240 MHz.
 const PAUSE_CYCLES: u64 = 1_200_000;
 /// The key of no unit.
-const KEY: u8 = 0x5a;
+pub(crate) const KEY: u8 = 0x5a;
 
 /// Makes the cache forget the line whose address is in the register of the lowest bits.
 const FLUSHINV: u16 = 0x0230;
@@ -110,6 +112,8 @@ pub(crate) struct StoreBoard {
     wrong_reads: u32,
     descrambling: u8,
     plain: Range<u32>,
+    /// The lines of the application that the cache holds without the descrambling.
+    plain_lines: BTreeSet<u32>,
     begun: u32,
     /// Whether the emulator may skip up to 20 us of a waiting loop at a time, which it must not
     /// do while the window is off.
@@ -151,6 +155,7 @@ impl StoreBoard {
             wrong_reads: 0,
             descrambling: 1,
             plain: 0..0,
+            plain_lines: BTreeSet::new(),
             begun: 0,
             skips_waits: true,
             is_in_ram: false,
@@ -174,6 +179,7 @@ impl StoreBoard {
         self.control = self.facts.control;
         self.descrambling = 1;
         self.plain = 0..0;
+        self.plain_lines.clear();
         self.may_write = self.use_of_chip == Use::Saves;
         self.is_watching = self.may_write;
         self.exception_is_set = false;
@@ -267,12 +273,20 @@ impl StoreBoard {
     /// Fetches a line of the store again.
     fn discard(&mut self, address: u32) {
         let line = address & !(LINE - 1);
+        let is_plain =
+            self.descrambling & 2 != 0 && self.plain.contains(&line) && !self.ignores_plain_range;
+        if APPLICATION.contains(&line) {
+            if is_plain {
+                self.plain_lines.insert(line);
+            } else {
+                self.plain_lines.remove(&line);
+            }
+            return;
+        }
         if !SHOWN.contains(&line) {
             self.report(format!("the image discards the line {line:#010x}"));
             return;
         }
-        let is_plain =
-            self.descrambling & 2 != 0 && self.plain.contains(&line) && !self.ignores_plain_range;
         let key = if is_plain { 0 } else { KEY };
         let place = index(line - SHOWN.start);
         let flash = index(STORE.start) + place;
@@ -308,6 +322,10 @@ impl StoreBoard {
             }
         }
         if self.control != 0 {
+            let has_plain_code = self.descrambling & 2 != 0 && self.plain.start < APPLICATION.end;
+            if !self.is_in_ram && (has_plain_code || !self.plain_lines.is_empty()) {
+                self.report("code in flash runs while a part of it is scrambled".to_owned());
+            }
             return;
         }
         if !self.is_in_ram {
@@ -336,6 +354,12 @@ impl StoreBoard {
             let place = index(address - SHOWN.start);
             let shown = self.shown.get(place..place + index(bytes))?;
             let word = shown.iter().rev();
+            return Some(word.fold(0, |word, byte| word << 8 | u32::from(*byte)));
+        }
+        if APPLICATION.contains(&address) && self.plain_lines.contains(&(address & !(LINE - 1))) {
+            let place = index(address - window_address(0));
+            let stored = self.memory.get(place..place + index(bytes))?;
+            let word = stored.iter().rev();
             return Some(word.fold(0, |word, byte| word << 8 | u32::from(*byte)));
         }
         if address == CPU1_CONTROL

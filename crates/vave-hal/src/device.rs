@@ -94,6 +94,14 @@ impl Registers for Direct {
     }
 
     #[inline(always)]
+    fn read_window(&mut self, flash: u32) -> u8 {
+        let address = with_exposed_provenance::<u8>(window_address(flash) as usize);
+        // SAFETY: The byte lies in the flash window, which is always readable while the
+        // controller is on, and the routine calls this only then.
+        unsafe { read_volatile(address) }
+    }
+
+    #[inline(always)]
     fn sync(&mut self) {
         // SAFETY: The instruction only orders memory accesses.
         unsafe { asm!("csync", options(nostack)) };

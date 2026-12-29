@@ -19,7 +19,7 @@ use crate::{
     machine::{ENTRY_OFFSET, FLASH_WINDOW},
     special,
     store::{VARIANT, chip, size_of_image},
-    store_board::{StoreBoard, Use},
+    store_board::{KEY, StoreBoard, Use},
     unit::TIMER4_COUNT,
 };
 
@@ -219,7 +219,7 @@ impl Board {
     pub(crate) fn power_on_with_store(image: &[u8], mhz: u32, mut store: StoreBoard) -> Self {
         let mut header = [ERASED; ENTRY_OFFSET as usize];
         for (byte, stored) in header.iter_mut().zip(&store.memory[APPLICATION_START..]) {
-            *byte = *stored;
+            *byte = *stored ^ KEY;
         }
         let mut board = Self::power_on_with_header(&header, image, mhz);
         store.set_up(&mut board.bus.soc);

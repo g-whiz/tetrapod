@@ -17,7 +17,7 @@ use crate::{
     cpu1::CPU1_CONTROL,
     machine::{ENTRY_OFFSET, FLASH_WINDOW, describe_log},
     store_board::{
-        CACHE, EXCEPTION_VECTOR, FLASH_BASE, FLASH_CONTROL, StoreBoard, Use, WrongControl,
+        CACHE, EXCEPTION_VECTOR, FLASH_BASE, FLASH_CONTROL, KEY, StoreBoard, Use, WrongControl,
     },
 };
 
@@ -100,6 +100,10 @@ pub(crate) fn chip(image: &[u8], size: u32) -> Vec<u8> {
     let application = &mut memory[APPLICATION_START..];
     application[..header.len()].copy_from_slice(&header);
     application[header.len()..][..image.len()].copy_from_slice(image);
+    let used = header.len() + image.len();
+    for byte in &mut application[..used] {
+        *byte ^= KEY;
+    }
     memory[store_places()].fill(0xff);
     memory
 }

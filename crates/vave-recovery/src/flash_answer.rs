@@ -54,6 +54,10 @@ pub struct FlashAnswer {
     pub pages_crc: u32,
     /// The ticks of the 24 MHz crystal that the longest look took.
     pub longest_ticks: u32,
+    /// One bit for each place of the application where a read without the window gave what the
+    /// window shows, in every comparison. All four bits are 1 if the address on the bus is
+    /// right.
+    pub address_matches: u8,
 }
 
 impl FlashAnswer {
@@ -87,7 +91,7 @@ impl FlashAnswer {
                 self.blank_places,
             ]),
             u32::from_le_bytes([first, second, third, 0]),
-            u32::from_le_bytes([status, second_status, 0, 0]),
+            u32::from_le_bytes([status, second_status, self.address_matches, 0]),
             always,
             sometimes,
             self.pages_crc,
@@ -116,7 +120,7 @@ impl FlashAnswer {
         ] = words;
         let [refusal, looks, differences, blank_places] = counts.to_le_bytes();
         let [first, second, third, _] = identifier.to_le_bytes();
-        let [status, second_status, ..] = status.to_le_bytes();
+        let [status, second_status, address_matches, _] = status.to_le_bytes();
         let answer = Self {
             refusal,
             looks,
@@ -127,6 +131,7 @@ impl FlashAnswer {
             controls: [always, sometimes],
             pages_crc,
             longest_ticks,
+            address_matches,
         };
         (answer.to_message() == message).then_some(answer)
     }

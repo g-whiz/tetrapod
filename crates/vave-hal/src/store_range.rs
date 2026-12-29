@@ -33,6 +33,32 @@ const SECTOR: u32 = 0x1000;
 const PAGE: u32 = 0x100;
 const PLACE_COUNT: u32 = 5;
 
+/// How many places of the application prove the address on the bus.
+pub(crate) const PROBES: usize = 4;
+
+/// Returns the places where a read without the window has to give what the window shows: the
+/// first and the last bytes of the application, and two addresses between them.
+///
+/// The two differ in each of the 20 bits that the chip uses, and the bytes of each one differ,
+/// so a bit or a byte that is lost, stuck, or in the wrong place leads elsewhere. Returns
+/// `None` when the application ends too early.
+pub(crate) const fn probes(application_bytes: u32) -> Option<[u32; PROBES]> {
+    const MIDDLE: [u32; 2] = [0x6_a5c3, 0x9_5a3c];
+    const _: () = assert!(MIDDLE[0] ^ MIDDLE[1] == 0xf_ffff);
+    let last = WINDOW_START + application_bytes - PAGE;
+    if last <= MIDDLE[1] || last > START - PAGE {
+        return None;
+    }
+    Some([APPLICATION.0, MIDDLE[0], MIDDLE[1], last])
+}
+
+/// Returns whether 256 bytes from an address on lie in front of the store and behind the boot
+/// area.
+#[inline(always)]
+pub(crate) const fn is_probe(address: u32) -> bool {
+    APPLICATION.0 <= address && address <= START - PAGE
+}
+
 const _: () = {
     assert!(START.is_multiple_of(SECTOR) && END.is_multiple_of(SECTOR));
     assert!(APPLICATION.0 <= START && START < END && END <= APPLICATION.1);

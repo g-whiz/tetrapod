@@ -75,6 +75,8 @@ pub struct Variant {
     pub is_worn: bool,
     /// From this erase or program on, counted from 1, every byte that is read is this one.
     pub stuck_answer: Option<(u32, u8)>,
+    /// What the bus makes of each address.
+    pub address_fault: Option<fn(u32) -> u32>,
 }
 
 impl Variant {
@@ -87,6 +89,7 @@ impl Variant {
             program_time: Some(program_time),
             is_worn: false,
             stuck_answer: None,
+            address_fault: None,
         }
     }
 }
@@ -463,6 +466,11 @@ impl FlashPort {
                 .map_or(0xff, |byte| *byte),
             0x02 | 0x03 | 0x20 if index < 4 => {
                 self.address = self.address << 8 | u32::from(sent);
+                if index == 3
+                    && let Some(fault) = self.variant.address_fault
+                {
+                    self.address = fault(self.address);
+                }
                 0xff
             }
             0x03 => {

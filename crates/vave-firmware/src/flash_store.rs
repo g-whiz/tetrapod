@@ -44,6 +44,7 @@ pub(crate) unsafe fn look(exception_entry: u32) -> StoreFlash<Device> {
         status: first.status,
         controls: [first.control; 2],
         pages_crc: first.pages_crc,
+        address_matches: u8::MAX,
         ..FlashAnswer::default()
     };
     loop {
@@ -63,6 +64,8 @@ pub(crate) unsafe fn look(exception_entry: u32) -> StoreFlash<Device> {
         let [always, sometimes] = answer.controls;
         answer.controls = [always & found.control, sometimes | found.control];
         answer.longest_ticks = answer.longest_ticks.max(found.ticks);
+        flash.prove_addresses();
+        answer.address_matches &= flash.found().address_matches;
         if let Some(refusal) = flash.fault() {
             answer.refusal = refusal as u8;
             break;

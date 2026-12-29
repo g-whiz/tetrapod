@@ -14,7 +14,7 @@ use vave_project::PAGE_BYTES;
 use crate::{
     Refusal,
     registers::{RamWord, Register, Registers, is_in_ram},
-    store_range::{self, STORE, TEST_SECTOR, Unit, window_address},
+    store_range::{self, PROBES, STORE, TEST_SECTOR, Unit, window_address},
 };
 
 /// The routine has done its work.
@@ -159,8 +159,12 @@ pub struct Look {
     pub(crate) control: u32,
     pub(crate) identifier: [u8; 3],
     pub(crate) status: [u8; 2],
-    /// The first page of each place.
+    /// The first page of each place, or what the chip holds at each address of `probes`.
     pub(crate) pages: [[u8; PAGE_BYTES]; PLACES],
+    /// The addresses to compare with the window, or zeros for a look at the store.
+    pub(crate) probes: [u32; PROBES],
+    /// One bit for each of them where the window shows the same bytes.
+    pub(crate) matches: u32,
 }
 
 /// Why an operation does not come to its end.
@@ -311,6 +315,9 @@ pub(crate) fn look(registers: &mut impl Registers, look: &mut Look) -> u32 {
             .and_then(
                 #[inline(always)]
                 |()| {
+                    if look.probes != [0; PROBES] {
+                        return compare(registers, &facts, look);
+                    }
                     with_chip(
                         registers,
                         &facts,
@@ -323,6 +330,63 @@ pub(crate) fn look(registers: &mut impl Registers, look: &mut Look) -> u32 {
         Err(Trouble::Refused(Refusal::Processor))
     };
     finish(registers, gates, result)
+}
+
+/// Reads each address of `probes` without the window, and compares the bytes with those that
+/// the window shows there.
+///
+/// The controller descrambles the application, and the chip holds the scrambled bytes, so the
+/// place is in the plain range of the window for the comparison. The range covers whole
+/// sectors, and the cache forgets all of them, because it may fetch more than was read. No code
+/// in flash can run in that time. A fault that leaves the range there therefore resets the
+/// cores.
+#[inline(always)]
+fn compare(registers: &mut impl Registers, facts: &Facts, look: &mut Look) -> Result<(), Trouble> {
+    let mut bit = 1;
+    for (address, page) in look.probes.iter().copied().zip(&mut look.pages) {
+        if !store_range::is_probe(address) {
+            return Err(Trouble::Refused(Refusal::Address));
+        }
+        let sector = Unit::Sector.bytes();
+        let start = address & !(sector - 1);
+        let end = (address + Unit::Page.bytes() + sector - 1) & !(sector - 1);
+        with_chip(
+            registers,
+            facts,
+            #[inline(always)]
+            |chip| {
+                chip.read_page(address, page)?;
+                chip.set_plain_range(start, end);
+                chip.discard(start, end - start);
+                Ok(())
+            },
+        )?;
+        let mut is_same = true;
+        for (flash, byte) in (address..).zip(&*page) {
+            is_same &= registers.read_window(flash) == *byte;
+        }
+        let result = with_chip(
+            registers,
+            facts,
+            #[inline(always)]
+            |chip| {
+                chip.set_plain_range(STORE.start, STORE.end);
+                chip.discard(start, end - start);
+                Ok(())
+            },
+        );
+        if let Err(trouble) = result {
+            if matches!(trouble, Trouble::Refused(_)) {
+                reset(registers);
+            }
+            return Err(Trouble::Unusable);
+        }
+        if is_same {
+            look.matches |= bit;
+        }
+        bit <<= 1;
+    }
+    Ok(())
 }
 
 #[inline(always)]
@@ -605,23 +669,35 @@ impl<R: Registers> Chip<'_, R> {
         for (place, page) in (0..).zip(&mut look.pages) {
             let address = store_range::address(place, Unit::Page, 0);
             let address = address.ok_or(Trouble::Refused(Refusal::Address))?;
-            self.select(true);
-            self.send(READ)?;
-            self.send_address(address)?;
-            for byte in page {
-                *byte = self.receive()?;
-            }
-            self.select(false);
+            self.read_page(address, page)?;
         }
+        self.set_plain_range(STORE.start, STORE.end);
+        self.discard(STORE.start, STORE.end - STORE.start);
+        Ok(())
+    }
+
+    #[inline(always)]
+    fn read_page(&mut self, address: u32, page: &mut [u8; PAGE_BYTES]) -> Result<(), Trouble> {
+        self.select(true);
+        self.send(READ)?;
+        self.send_address(address)?;
+        for byte in page {
+            *byte = self.receive()?;
+        }
+        self.select(false);
+        Ok(())
+    }
+
+    /// Lets the controller show this part of the flash as the chip holds it.
+    #[inline(always)]
+    fn set_plain_range(&mut self, start: u32, end: u32) {
         let setting = self.registers.descrambling() & !HAS_PLAIN_RANGE;
         self.registers.set_descrambling(setting);
-        let (first, end) = (window_address(STORE.start), window_address(STORE.end));
+        let (first, end) = (window_address(start), window_address(end));
         self.registers.write(Register::PLAIN_FIRST, first);
         self.registers.write(Register::PLAIN_LAST, end - 1);
         let setting = setting | HAS_PLAIN_RANGE | DESCRAMBLES;
         self.registers.set_descrambling(setting);
-        self.discard(STORE.start, STORE.end - STORE.start);
-        Ok(())
     }
 
     #[inline(always)]
