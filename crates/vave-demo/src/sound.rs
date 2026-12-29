@@ -227,8 +227,8 @@ pub struct Sound {
     sounds: Sounds,
     mixer: Mixer,
     performance: Performance,
-    /// Whether some values have not reached the patches yet.
-    is_behind: bool,
+    /// The tracks whose patches some values have not reached yet.
+    behind: [bool; TRACKS],
     pad_voices: u8,
     has_refused: bool,
     /// The refused changes that the tracks have counted.
@@ -298,7 +298,7 @@ impl Sound {
             sounds,
             mixer: mixer_of_session,
             performance: Performance::NONE,
-            is_behind: false,
+            behind: [false; TRACKS],
             pad_voices: PAD_VOICES,
             has_refused: has_refused || !is_set,
             refusals: 0,
@@ -333,29 +333,9 @@ impl Sound {
         session: &mut Session,
     ) -> (Self, Result<(), EditError>) {
         let sound = Self::new(memory, breaks);
-        let filled = sound.fill(session);
+        session.set_breaks(sound.breaks);
+        let filled = vave_ui::fill_with_demo(session);
         (sound, filled)
-    }
-
-    /// Does what [`with_demo`](Self::with_demo) does, with the breaks of the firmware as in
-    /// [`with_breaks`](Self::with_breaks).
-    ///
-    /// # Panics
-    ///
-    /// Panics if another value has already used `memory`.
-    pub fn with_breaks_and_demo(
-        memory: &'static Memory,
-        data: &'static [u8],
-        session: &mut Session,
-    ) -> Option<(Self, Result<(), EditError>)> {
-        let sound = Self::with_breaks(memory, data)?;
-        let filled = sound.fill(session);
-        Some((sound, filled))
-    }
-
-    fn fill(&self, session: &mut Session) -> Result<(), EditError> {
-        session.set_breaks(self.breaks);
-        vave_ui::fill_with_demo(session)
     }
 
     /// Returns the breaks for [`Session::set_breaks`](vave_ui::Session::set_breaks).
@@ -439,7 +419,9 @@ impl Sound {
     /// in time.
     pub fn drop_voice(&mut self) {
         self.pad_voices = self.pad_voices.saturating_sub(1).max(1);
-        self.is_behind = true;
+        if let Some(is_behind) = self.behind.get_mut(usize::from(PADS)) {
+            *is_behind = true;
+        }
     }
 
     /// Replaces `frames` with the next ones, and moves the song and its meters on.
@@ -478,32 +460,39 @@ impl Sound {
     fn follow(&mut self, session: &Session) {
         self.changes.iter_mut().for_each(Changes::clear);
         if self.mixer != *session.mixer() {
-            self.mixer = *session.mixer();
+            let old = mem::replace(&mut self.mixer, *session.mixer());
             self.performance = changes::performance(&self.mixer);
             for change in changes::mutes(&self.mixer) {
                 self.apply_to_mixer(change);
             }
-            self.is_behind = true;
+            for (track, is_behind) in TrackIndex::all().zip(&mut self.behind) {
+                *is_behind |= old.strip(track) != self.mixer.strip(track);
+            }
         }
         if self.sounds != *session.sounds() {
-            self.sounds.clone_from(session.sounds());
-            self.is_behind = true;
+            let new = session.sounds();
+            for (track, is_behind) in TrackIndex::all().zip(&mut self.behind) {
+                *is_behind |= !new.is_same_track(&self.sounds, track);
+            }
+            self.sounds.clone_from(new);
         }
-        if self.is_behind {
-            self.is_behind = false;
-            let patches = self.patches.iter_mut().zip(&mut *self.changes);
-            for (track, (patch, changes)) in TrackIndex::all().zip(patches) {
-                let voices = if track.number() == PADS {
-                    self.pad_voices
-                } else {
-                    PAD_VOICES
-                };
-                let wanted = (&self.sounds, &self.mixer);
-                match changes::follow(patch, changes, track, wanted, voices) {
-                    Progress::Done => {}
-                    Progress::Partial => self.is_behind = true,
-                    Progress::Refused => self.has_refused = true,
-                }
+        let patches = self.patches.iter_mut().zip(&mut *self.changes);
+        for ((track, is_behind), (patch, changes)) in
+            TrackIndex::all().zip(&mut self.behind).zip(patches)
+        {
+            if !mem::take(is_behind) {
+                continue;
+            }
+            let voices = if track.number() == PADS {
+                self.pad_voices
+            } else {
+                PAD_VOICES
+            };
+            let wanted = (&self.sounds, &self.mixer);
+            match changes::follow(patch, changes, track, wanted, voices) {
+                Progress::Done => {}
+                Progress::Partial => *is_behind = true,
+                Progress::Refused => self.has_refused = true,
             }
         }
     }

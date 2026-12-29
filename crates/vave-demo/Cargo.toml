@@ -1,6 +1,6 @@
 [package]
 name = "vave-demo"
-description = "The simple sounds with which the interface of vave-breaker is tried out."
+description = "The sounds of vave-breaker: the tracks and the mixer of vave-engine, which the interface drives."
 publish = false
 version.workspace = true
 authors.workspace = true

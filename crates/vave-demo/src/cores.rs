@@ -2,6 +2,7 @@ use vave_dsp::drums::metal::Loops;
 use vave_engine::{Recording, Track, TrackInput, Work, chops::Chops};
 use vave_mod::Patch;
 use vave_seq::{BlockOutput, TRACKS, TrackIndex};
+use vave_ui::{Session, TrackKind};
 
 use crate::changes::Changes;
 
@@ -10,6 +11,10 @@ pub(crate) const FIRST_TRACKS: usize = 2;
 
 /// The track with the sampler, which alone reads recordings.
 const SAMPLER_TRACK: usize = 1;
+const _: () = assert!(
+    matches!(Session::KINDS[SAMPLER_TRACK], TrackKind::Sampler),
+    "the recordings go to another track than the one with the sampler"
+);
 
 /// The part of a block that another processor can render, which is both synthesizers.
 ///
