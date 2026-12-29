@@ -8,12 +8,12 @@ mod timing;
 use core::{fmt, mem};
 
 use static_cell::StaticCell;
-use vave_demo::{Breaks, ComputedBreaks, Memory, Sound};
+use vave_demo::{Breaks, ComputedBreaks, Keeper, Memory, Sound};
 use vave_engine::Cores;
+use vave_project::ProjectFlash;
 use vave_recovery::LoadReport;
 use vave_ui::{
-    Control, Event, Interface, Picture, ProjectMemory, Region, Schedule, Session, Time, Turn,
-    canvas::Canvas,
+    Control, Event, Interface, Picture, Region, Schedule, Session, Time, Turn, canvas::Canvas,
 };
 
 use crate::{
@@ -276,16 +276,30 @@ impl App {
         self.interface.set_battery(count, is_host_connected);
     }
 
-    /// Saves the song as the first of the `projects`, which the interface offers from then on.
-    pub fn offer_projects(&mut self, projects: &mut ProjectMemory) {
-        projects.offer(self.interface, self.session);
+    /// Saves the song as the first of the `projects`, whose flash is erased. The interface
+    /// offers them from then on. Returns `false` if the song could not be saved.
+    pub fn offer_projects<F: ProjectFlash>(&mut self, projects: &mut Keeper<'_, F>) -> bool {
         self.interface.set_asks_to_save(true);
+        projects.offer_as_first(self.interface, self.session)
     }
 
-    /// Saves and opens the projects that the interface asks for. A caller that has offered
-    /// `projects` calls this after each input.
-    pub fn serve_projects(&mut self, projects: &mut ProjectMemory) {
-        projects.serve(self.interface, self.session);
+    /// Lets the user choose one of the saved `projects`, or starts with an empty one if there
+    /// is none. The demo song goes. A load of every project comes before the first picture.
+    pub fn choose_project<F: ProjectFlash>(&mut self, projects: &mut Keeper<'_, F>) {
+        self.session.open_empty();
+        projects.offer(self.interface);
+    }
+
+    /// Saves, opens, copies, and deletes the projects as the interface asks for it, with the
+    /// song stopped. A caller that has offered `projects` calls this after each input.
+    ///
+    /// `between` runs after each step of a write, for what cannot wait for its end.
+    pub fn serve_projects<F: ProjectFlash>(
+        &mut self,
+        projects: &mut Keeper<'_, F>,
+        between: impl FnMut(),
+    ) {
+        projects.serve(self.interface, self.session, between);
     }
 
     /// Starts a scene of the demo song, as its key on the first screen does.

@@ -340,6 +340,39 @@ fn level(share: f32) -> Norm {
     }
 }
 
+/// Returns the channel of a track from its patch and the mute of the mixer.
+pub(crate) fn strip(patch: &Patch, is_muted: bool) -> Strip {
+    let rows = [
+        (LEVEL, MixerRow::Level),
+        (PAN, MixerRow::Pan),
+        (DELAY, MixerRow::Delay),
+        (REVERB, MixerRow::Reverb),
+    ];
+    let muted = Strip::SILENT.with_mute(is_muted);
+    rows.into_iter().fold(muted, |strip, (number, row)| {
+        let parameter = patch.parameter(Place::Channel, number);
+        let value = parameter.map_or(Norm::ZERO, |parameter| patch.base(parameter));
+        strip.with_value(row, detents(number, row, value))
+    })
+}
+
+/// Returns the number of a row of the mixer whose value lies nearest to `value`. Of the lowest
+/// ones, which have the same value, it is the one that is silent.
+fn detents(number: u8, row: MixerRow, value: Norm) -> i16 {
+    let distance = |detents: &i16| {
+        let values = channel(&Strip::SILENT.with_value(row, *detents));
+        let own = values.iter().find(|(other, _)| *other == number);
+        own.map(|(_, own)| own.steps().abs_diff(value.steps()))
+    };
+    let lowest = if row == MixerRow::Pan { -128 } else { 0 };
+    (lowest..=128).min_by_key(distance).unwrap_or(0)
+}
+
+/// Returns the number of the parameter that mutes a track.
+pub(crate) const fn mute(track: TrackIndex) -> u8 {
+    FIRST_MUTE + track.number()
+}
+
 /// Returns the value for a number from 0 to 1. Others are limited to this range.
 #[expect(
     clippy::cast_possible_truncation,
@@ -356,16 +389,12 @@ pub(crate) fn sends(effects: &Effects) -> impl Iterator<Item = MixerChange> {
     values.map(|(number, value)| MixerChange::new(number, value))
 }
 
-/// Returns the changes that mute the tracks as the session does.
-pub(crate) fn mutes(mixer: &Mixer) -> [MixerChange; TRACKS] {
-    let mut numbers = FIRST_MUTE..;
-    let mut tracks = TrackIndex::all();
-    [(); TRACKS].map(|()| {
-        let is_muted = tracks
-            .next()
-            .is_some_and(|track| mixer.strip(track).is_muted());
-        let value = Norm::for_choice(is_muted.into(), 2);
-        MixerChange::new(numbers.next().unwrap_or(FIRST_MUTE), value)
+/// Returns the numbers and the values of the parameters of the mixer that mute the tracks as the
+/// session does.
+pub(crate) fn mutes(mixer: &Mixer) -> impl Iterator<Item = (u8, Norm)> {
+    TrackIndex::all().map(|track| {
+        let is_muted = mixer.strip(track).is_muted();
+        (mute(track), Norm::for_choice(is_muted.into(), 2))
     })
 }
 

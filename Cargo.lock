@@ -80,6 +80,7 @@ dependencies = [
  "vave-demo",
  "vave-engine",
  "vave-kernels",
+ "vave-project",
  "vave-recovery",
  "vave-ui",
 ]
@@ -96,6 +97,7 @@ dependencies = [
  "vave-dsp",
  "vave-engine",
  "vave-mod",
+ "vave-project",
  "vave-seq",
  "vave-ui",
 ]

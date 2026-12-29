@@ -66,3 +66,23 @@ pub trait ProjectFlash {
         bytes: &[u8; PAGE_BYTES],
     ) -> Result<(), FlashError>;
 }
+
+/// Lends a flash to a store, for example one in a static.
+impl<F: ProjectFlash> ProjectFlash for &mut F {
+    fn bytes(&self, place: FlashPlace) -> &[u8; PLACE_BYTES] {
+        F::bytes(self, place)
+    }
+
+    fn erase(&mut self, place: FlashPlace, sector: SectorIndex) -> Result<(), FlashError> {
+        F::erase(self, place, sector)
+    }
+
+    fn program(
+        &mut self,
+        place: FlashPlace,
+        page: PageIndex,
+        bytes: &[u8; PAGE_BYTES],
+    ) -> Result<(), FlashError> {
+        F::program(self, place, page, bytes)
+    }
+}

@@ -31,10 +31,13 @@ use fm1::{
     time::cycles,
 };
 use static_cell::ConstStaticCell;
-use vave_app::{App, BLOCK_FRAMES, Block, Input, OneCore, REGION_HEIGHT, Region, Storage, Time};
+use vave_app::{
+    App, BLOCK_FRAMES, Block, Input, Keeper, KeeperMemory, OneCore, REGION_HEIGHT, RamFlash,
+    Region, Storage, Time,
+};
 use vave_demo::ComputedBreaks;
 use vave_ui::{
-    Picture, ProjectMemory, Shown,
+    Picture, Shown,
     canvas::{Canvas, Colour, SMALL},
 };
 
@@ -56,7 +59,8 @@ const NOTICE: [&str; 6] = [
 static STORAGE: Storage = Storage::new();
 static BREAKS: ComputedBreaks = ComputedBreaks::new();
 static NOTICE_PICTURE: ConstStaticCell<Picture> = ConstStaticCell::new(Picture::new());
-static PROJECTS: ConstStaticCell<ProjectMemory> = ConstStaticCell::new(ProjectMemory::new());
+static FLASH: ConstStaticCell<RamFlash> = ConstStaticCell::new(RamFlash::new());
+static KEEPER: ConstStaticCell<KeeperMemory> = ConstStaticCell::new(KeeperMemory::new());
 static BLOCK: ConstStaticCell<Block> = ConstStaticCell::new([[0; 2]; BLOCK_FRAMES]);
 
 fn run(board: Board) -> ! {
@@ -69,8 +73,10 @@ fn set_up(board: Board) -> Device {
     vector::enable_exceptions();
     let mut app = App::with_computed_breaks(&STORAGE, &BREAKS, cycles);
     app.set_stereo(true);
-    let projects = PROJECTS.take();
-    app.offer_projects(projects);
+    let mut projects = Keeper::new(FLASH.take(), KEEPER.take());
+    if !app.offer_projects(&mut projects) {
+        emulator_log::write_line("vave-prototype: the demo song is not saved");
+    }
     if !app.has_whole_demo() {
         emulator_log::write_line("vave-prototype: the demo song does not fit");
     }
@@ -98,7 +104,7 @@ fn set_up(board: Board) -> Device {
 
 struct Device {
     app: App,
-    projects: &'static mut ProjectMemory,
+    projects: Keeper<'static, &'static mut RamFlash>,
     block: &'static mut Block,
     /// The display, unless it has failed. Its driver then refuses everything.
     display: Option<Display>,
@@ -165,7 +171,7 @@ impl Device {
     #[inline(never)]
     fn take_input(&mut self, input: Input, now: Time) {
         self.app.take(input, now);
-        self.app.serve_projects(self.projects);
+        self.app.serve_projects(&mut self.projects, || ());
     }
 
     /// Draws the next part of the notice or of the picture. Returns whether there was

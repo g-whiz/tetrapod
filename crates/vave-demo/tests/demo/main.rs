@@ -7,8 +7,12 @@
 
 #[cfg(test)]
 mod effects;
+#[cfg(test)]
+mod stored;
 
-use vave_demo::{Breaks, ComputedBreaks, Frame, Job, Memory, Sound};
+use vave_demo::{
+    Breaks, ComputedBreaks, Frame, Job, Keeper, KeeperMemory, Memory, RamFlash, Sound,
+};
 use vave_dsp::{decoder::Speed, three_bit::Decoder};
 use vave_engine::{Cores, OneCore, Recording};
 use vave_mod::{ModulatorCurve, ModulatorKind, ModulatorPosition, SlotIndex};
@@ -16,9 +20,7 @@ use vave_seq::{
     ClipId, ClipIndex, ClipStep, Command, Edit, Launch, Note, NoteLength, NoteNumber, Pitch,
     TrackIndex,
 };
-use vave_ui::{
-    Button, Control, Event, Interface, Key, Knob, ProjectMemory, Session, Time, fill_with_demo,
-};
+use vave_ui::{Button, Control, Event, Interface, Key, Knob, Session, Time, fill_with_demo};
 
 const SECOND: usize = 344 * 128;
 
@@ -226,7 +228,8 @@ fn each_project_has_its_own_chops() {
     let sound = Sound::with_breaks(Box::leak(Box::new(Memory::new())), data).unwrap();
     let mut session = Box::new(Session::new());
     let mut interface = Interface::new();
-    let mut projects = Box::new(ProjectMemory::new());
+    let (mut flash, mut memory) = (Box::new(RamFlash::new()), Box::new(KeeperMemory::new()));
+    let mut projects = Keeper::new(&mut *flash, &mut memory);
     let set_up = sound.set_up(&mut session, &mut interface, &mut projects);
     assert_eq!(set_up, Ok(()));
     let first = session.chops().clone();
@@ -236,7 +239,7 @@ fn each_project_has_its_own_chops() {
     let mut send = |events: &[Event]| {
         for event in events {
             interface.handle(*event, &mut session, Time::from_millis(0));
-            projects.serve(&mut interface, &mut session);
+            projects.serve(&mut interface, &mut session, || ());
         }
         session.chops().clone()
     };

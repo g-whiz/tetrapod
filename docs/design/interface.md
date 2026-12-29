@@ -417,7 +417,7 @@ A tap on HOME leads from each screen to the one above it (OD-110). What it does 
 
 After switch-on, the animation with the large breakwater plays first (OD-54). Section 5.15 proposes how it ends.
 
-With saved projects, the list of projects appears after switch-on (OD-60). The last project is already selected, and one press of SEL or of its white key opens it.
+With saved projects, the list of projects appears after switch-on (OD-60). The last project is already selected, and one press of SEL or of its white key opens it. At present the first one is selected, because nothing stores which project was the last.
 
 Without a saved project, the unit opens the empty project (Section 3.8) inside its first track. Every track of that project has an instrument, so the keys play at once, as the owner wished (Section 4.3). HOME leads to the overview, where the keys are silent as long as the clips are empty and no track is armed (Section 3.25).
 
@@ -456,7 +456,7 @@ This table gives the functions that change with the screen. A cell or a part of 
 | Connections of a modulator | Play the instrument | Section 5.6 | Chooses the connection | 1 changes the amount | - |
 | Pages of a note | - | - | - | Change the values of the page (Section 5.8) | - |
 | List of projects | The first four select a project, and a second press opens it (OD-171) | - | Chooses a project, and SEL opens it (OD-171) | - | - |
-| Project actions | - | - | Question 38 in Section 6 | - | - |
+| Project actions | - | - | Chooses a card, and SEL confirms it (proposal) | - | - |
 | Dressing Tetra | - | - | - | Turn through the four wardrobe slots of the page. OCT- and OCT+ turn its 2 pages (Section 5.12). | - |
 | Presets of an instrument, saving a preset, and the seed | - | - | Question 38 in Section 6 | - | - |
 | Sends | - | - | - | - | ALGORITHM changes the effect (Section 5.7). PRESETS: - |
@@ -860,7 +860,7 @@ The content and the controls of the list of projects are decided (Section 3.5), 
 | --- | --- |
 | Dressing | Tetra, and the four wardrobe slots of the present page. Knobs 1 to 4 each turn through the items of one of them, and OCT- and OCT+ turn the 2 pages. |
 | List of projects | The 4 projects as cards. Each shows the 16 clips in small, a row for each track, and the number of the project (OD-170). Section 7.8 of `docs/design/project-format.md` lists what an entry shows in each state. |
-| Project actions | Icons to copy the selected project into an empty place and to delete it. Deleting asks for a confirmation first. |
+| Project actions | Two cards, to copy the selected project into the first empty place and to delete it. SELECT chooses one and SEL confirms it. Deleting asks for a confirmation first. Section 3.3 of `docs/design/interface-code.md` describes what was built. |
 | Presets of an instrument | The factory presets with a grey, dressed Tetra (OD-152) and a grey ring, and the 4 user presets with a ring in the colour of the instrument and a white pointer |
 | Saving a preset | Tetra with a random look, and three icons: dice for another random look, a hanger to dress it, and a tick to save |
 | Break of a chop | The Tetra of the break above its waveform, while the user changes the break of a chop in the sampler (OD-69) |
@@ -1034,7 +1034,7 @@ The owner answers these questions, unless one names another way.
 35. Does the owner agree with the order of the 8 pages of the synthesizer and with the pages of the hits, apart from the parts that Sections 3.16 and 3.21 decide (Sections 5.11.1 and 5.11.4)?
 36. Does the user have to confirm a new `Sample` on the last page of a hit? Otherwise, each entry that the knob passes on the way sets the values of the hit to defaults (Section 4.3.2 of `docs/design/engine.md`), and the user loses the old settings.
 37. How does the user swing the notes of a clip (OD-120)? They choose a grid size and an amount, and all notes of the clip move at once (Section 3.2 of `docs/design/sequencer.md`). The form of the screen and its place are open, and the owner wants to think about them later. The settings of a clip (OD-157) are one possible place.
-38. Which controls choose an entry or an icon on the screens of Section 5.12, apart from the list of projects (OD-171)? That list and Section 4.1 use SELECT and SEL. In the settings that GLO opens, how does the user get from the values to the seed?
+38. Which controls choose an entry or an icon on the screens of Section 5.12, apart from the list of projects (OD-171)? That list and Section 4.1 use SELECT and SEL, and so do the project actions of the present version. In the settings that GLO opens, how does the user get from the values to the seed?
 39. How long does the screen with the break of a chop stay (Section 5.12)? By OD-69, the editor of a chop itself shows only the start, the end, and the waveform.
 40. Answered by OD-163, OD-164, and OD-169 (Section 5.13).
 41. Where does a tap on HOME lead from a screen that a button opens from several places, such as the settings of the project or the screen for saving a preset? It could lead back to the screen before, or to one fixed screen. Question 21 asks the same for the view of the 16 modulators.
@@ -1048,7 +1048,7 @@ The owner answers these questions, unless one names another way.
 49. Answered by OD-187 (Section 3.9).
 50. Answered by OD-178 (Section 3.21).
 51. Answered by OD-179 (Section 3.21). Question 21 in Section 16 of `docs/design/engine.md` asks about its details.
-52. Did the owner mean the way to the project actions with "edit/home" (OD-173)? Are copying and deleting the right actions (Section 5.12), and what does EDIT do on an empty place?
+52. Did the owner mean the way to the project actions with "edit/home" (OD-173)? Are copying and deleting the right actions (Section 5.12)? EDIT does nothing on an empty place in the present version.
 53. Answered by OD-171 (Section 3.5).
 54. How does the user save a preset, if not by holding SAVE (OD-193)? The owner wants to look at the list of presets first. The proposal is that SAVE saves the project on every screen but one. In the list of presets, it saves the sound into the chosen place. Its light would then be solid there without unsaved changes, which OD-158 excludes, so the owner would have to allow this exception.
 55. Do the black keys in the step editors of drums and chops also play the hit or the chop that they choose? Does their order from the left suit the owner (Section 5.6)?

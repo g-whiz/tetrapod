@@ -1,0 +1,270 @@
+use core::fmt;
+
+use vave_mod::Patch;
+use vave_project::{
+    CATALOGUE, FlashError, FlashPlace, PAGE_BYTES, PLACE_BYTES, PLACES, PageIndex, Progress,
+    Project, ProjectFlash, ProjectSlot, SECTOR_BYTES, SaveStart, SectorIndex, SlotContent, Store,
+};
+use vave_ui::{
+    Interface, Miniature, ProjectNumber, ProjectRequest, RequestOutcome, Session, StoredProject,
+};
+
+use crate::stored::{open_project, write_project};
+
+/// What a [`Keeper`] keeps outside of the stack.
+pub struct KeeperMemory {
+    project: Project,
+    scratch: Patch,
+}
+
+impl fmt::Debug for KeeperMemory {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("KeeperMemory")
+            .finish_non_exhaustive()
+    }
+}
+
+impl KeeperMemory {
+    /// Creates the memory. A constant or a static holds the result without a temporary copy on
+    /// the stack.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            project: Project::new(),
+            scratch: Patch::new(),
+        }
+    }
+}
+
+impl Default for KeeperMemory {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Keeps the projects of an [`Interface`] in a flash.
+///
+/// # Examples
+///
+/// ```
+/// use vave_demo::{Keeper, KeeperMemory, RamFlash};
+/// use vave_ui::{Interface, Screen, Session};
+///
+/// let (mut memory, mut flash) = (Box::new(KeeperMemory::new()), Box::new(RamFlash::new()));
+/// let mut keeper = Keeper::new(&mut *flash, &mut memory);
+/// let (mut interface, mut session) = (Interface::new(), Box::new(Session::new()));
+/// keeper.offer(&mut interface);
+/// assert_eq!(interface.screen(), Screen::Overview, "no project is saved");
+/// keeper.serve(&mut interface, &mut session, || ());
+/// ```
+#[derive(Debug)]
+pub struct Keeper<'a, F> {
+    store: Store<F>,
+    memory: &'a mut KeeperMemory,
+}
+
+impl<'a, F: ProjectFlash> Keeper<'a, F> {
+    /// Reads which projects `flash` holds, and writes nothing.
+    pub fn new(flash: F, memory: &'a mut KeeperMemory) -> Self {
+        Self {
+            store: Store::scan(flash),
+            memory,
+        }
+    }
+
+    /// Returns the flash.
+    #[must_use]
+    pub fn into_flash(self) -> F {
+        self.store.into_flash()
+    }
+
+    /// Lets the interface show the list of projects if there is one, and the empty project in
+    /// the first place otherwise. A project that cannot be opened counts as one.
+    ///
+    /// It loads every project, which takes far longer than a block.
+    pub fn offer(&mut self, interface: &mut Interface) {
+        let mut stored = [StoredProject::Empty; 4];
+        for (stored, number) in stored.iter_mut().zip(ProjectNumber::all()) {
+            *stored = self.look_at(number);
+        }
+        let is_new = stored.iter().all(|stored| *stored == StoredProject::Empty);
+        interface.offer_projects(&stored, is_new.then(ProjectNumber::default));
+    }
+
+    /// Saves the session as the first project of an erased flash, and offers it as the open one.
+    /// Returns `false` if it could not be saved, and offers it all the same.
+    pub fn offer_as_first(&mut self, interface: &mut Interface, session: &mut Session) -> bool {
+        let first = ProjectNumber::default();
+        let is_saved =
+            write_project(session, &mut self.memory.project) && self.save(first, &mut || ());
+        let mut stored = [StoredProject::Empty; 4];
+        if is_saved {
+            stored[0] = StoredProject::Ready(Miniature::of(session.song()));
+            session.set_saved();
+        }
+        interface.offer_projects(&stored, Some(first));
+        is_saved
+    }
+
+    #[inline(never)]
+    fn look_at(&mut self, number: ProjectNumber) -> StoredProject {
+        if self.is_empty(number) {
+            StoredProject::Empty
+        } else if self.load(number) {
+            StoredProject::Ready(Miniature::of(self.memory.project.song()))
+        } else {
+            StoredProject::Unreadable
+        }
+    }
+
+    /// Does what the interface asks for, while the song is stopped. The caller calls this after
+    /// each event.
+    ///
+    /// `between` runs after each step of a write. A step erases one sector or writes one page at
+    /// most, so the caller can do what cannot wait for the end.
+    pub fn serve(
+        &mut self,
+        interface: &mut Interface,
+        session: &mut Session,
+        mut between: impl FnMut(),
+    ) {
+        while let Some(request) = interface.project_request() {
+            let is_done = match request {
+                ProjectRequest::Save(number) => {
+                    write_project(session, &mut self.memory.project)
+                        && self.save(number, &mut between)
+                }
+                ProjectRequest::Open(number) => self.open(number, session),
+                ProjectRequest::Copy(from, to) => self.load(from) && self.save(to, &mut between),
+                ProjectRequest::Delete(number) => self.delete(number, &mut between),
+            };
+            let outcome = if is_done {
+                RequestOutcome::Done
+            } else {
+                RequestOutcome::Failed
+            };
+            interface.finish_project_request(session, outcome);
+        }
+    }
+
+    fn is_empty(&self, number: ProjectNumber) -> bool {
+        slot(number).is_some_and(|slot| self.store.slot(slot).content() == SlotContent::Empty)
+    }
+
+    fn load(&mut self, number: ProjectNumber) -> bool {
+        let KeeperMemory { project, scratch } = &mut *self.memory;
+        slot(number).is_some_and(|slot| {
+            let load = self.store.load(slot, &CATALOGUE, scratch, project);
+            load.is_ok()
+        })
+    }
+
+    fn open(&mut self, number: ProjectNumber, session: &mut Session) -> bool {
+        if self.is_empty(number) {
+            session.open_empty();
+            return true;
+        }
+        self.load(number) && open_project(&self.memory.project, session)
+    }
+
+    #[inline(never)]
+    fn save(&mut self, number: ProjectNumber, between: &mut impl FnMut()) -> bool {
+        let KeeperMemory { project, scratch } = &mut *self.memory;
+        let Some(slot) = slot(number) else {
+            return false;
+        };
+        match self.store.save(slot, None, project, &CATALOGUE, scratch) {
+            Ok(SaveStart::AlreadySaved) => true,
+            Ok(SaveStart::Writing(mut save)) => finish(|| save.step(), between),
+            Err(_) => false,
+        }
+    }
+
+    #[inline(never)]
+    fn delete(&mut self, number: ProjectNumber, between: &mut impl FnMut()) -> bool {
+        slot(number).is_some_and(|slot| match self.store.delete(slot, None) {
+            None => true,
+            Some(mut delete) => finish(|| delete.step(), between),
+        })
+    }
+}
+
+/// Goes through the steps of a write, and returns whether it succeeded.
+fn finish<E>(mut step: impl FnMut() -> Result<Progress, E>, between: &mut impl FnMut()) -> bool {
+    loop {
+        let progress = step();
+        between();
+        match progress {
+            Ok(Progress::Working) => {}
+            Ok(Progress::Done) => return true,
+            Err(_) => return false,
+        }
+    }
+}
+
+fn slot(number: ProjectNumber) -> Option<ProjectSlot> {
+    ProjectSlot::new(number.number()).ok()
+}
+
+/// A flash in RAM, whose projects are lost when the program ends.
+///
+/// It takes 80 KiB, so it lives in a static or on a heap.
+pub struct RamFlash([[u8; PLACE_BYTES]; PLACES]);
+
+impl fmt::Debug for RamFlash {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("RamFlash").finish_non_exhaustive()
+    }
+}
+
+impl RamFlash {
+    /// Creates an erased flash.
+    #[expect(
+        clippy::large_stack_arrays,
+        reason = "a constant or a static holds the result"
+    )]
+    #[must_use]
+    pub const fn new() -> Self {
+        Self([[0xff; PLACE_BYTES]; PLACES])
+    }
+
+    fn part(&mut self, place: FlashPlace, start: usize, length: usize) -> Option<&mut [u8]> {
+        let bytes = self.0.get_mut(usize::from(place.number()))?;
+        bytes.get_mut(start..start + length)
+    }
+}
+
+impl Default for RamFlash {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ProjectFlash for RamFlash {
+    fn bytes(&self, place: FlashPlace) -> &[u8; PLACE_BYTES] {
+        let [first, ..] = &self.0;
+        self.0.get(usize::from(place.number())).unwrap_or(first)
+    }
+
+    fn erase(&mut self, place: FlashPlace, sector: SectorIndex) -> Result<(), FlashError> {
+        let start = usize::from(sector.number()) * SECTOR_BYTES;
+        let bytes = self.part(place, start, SECTOR_BYTES);
+        bytes.ok_or(FlashError::Refused)?.fill(0xff);
+        Ok(())
+    }
+
+    fn program(
+        &mut self,
+        place: FlashPlace,
+        page: PageIndex,
+        bytes: &[u8; PAGE_BYTES],
+    ) -> Result<(), FlashError> {
+        let start = usize::from(page.number()) * PAGE_BYTES;
+        let stored = self.part(place, start, PAGE_BYTES);
+        for (stored, byte) in stored.ok_or(FlashError::Refused)?.iter_mut().zip(bytes) {
+            *stored &= byte;
+        }
+        Ok(())
+    }
+}

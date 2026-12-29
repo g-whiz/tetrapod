@@ -10,13 +10,15 @@ use vave_engine::{
     mixer::{DELAY_SAMPLES, Lines, MixerChange, Performance},
 };
 use vave_mod::{Patch, SLOTS};
+use vave_project::ProjectFlash;
 use vave_seq::{BLOCK_FRAMES, BlockOutput, EditError, TRACKS, TrackIndex};
-use vave_ui::{Effects, Interface, Mixer, Modulation, ProjectMemory, Session, Sounds};
+use vave_ui::{Effects, Interface, Mixer, Modulation, Session, Sounds};
 
 use crate::{
     breaks,
     changes::{self, Changes, Progress, Screens},
     cores::{FIRST_TRACKS, Job, Shared},
+    keeper::Keeper,
     recorded,
 };
 
@@ -24,7 +26,7 @@ use crate::{
 pub type Frame = [i32; 2];
 
 /// The voices of the pads, which [`Sound::drop_voice`] takes away one by one.
-const PAD_VOICES: u8 = 4;
+pub(crate) const PAD_VOICES: u8 = 4;
 const PADS: u8 = 3;
 const _: () = assert!(
     FIRST_TRACKS <= PADS as usize,
@@ -364,35 +366,38 @@ impl Sound {
     }
 
     /// Fills a new session with the demo as the first of four projects, whose changes are
-    /// not lost without a question.
+    /// not lost without a question. The flash of `projects` is erased.
     ///
     /// # Examples
     ///
     /// ```
-    /// use vave_demo::{Breaks, ComputedBreaks, Memory, Sound};
-    /// use vave_ui::{Interface, ProjectMemory, Session};
+    /// use vave_demo::{Breaks, ComputedBreaks, Keeper, KeeperMemory, Memory, RamFlash, Sound};
+    /// use vave_ui::{Interface, Session};
     ///
     /// static MEMORY: Memory = Memory::new();
     /// static BREAKS: ComputedBreaks = ComputedBreaks::new();
     /// let sound = Sound::new(&MEMORY, Breaks::Computed(&BREAKS));
     /// let mut session = Session::new();
-    /// let (mut interface, mut projects) = (Interface::new(), ProjectMemory::new());
-    /// sound.set_up(&mut session, &mut interface, &mut projects)?;
+    /// let mut interface = Interface::new();
+    /// let (mut flash, mut memory) = (Box::new(RamFlash::new()), Box::new(KeeperMemory::new()));
+    /// let mut keeper = Keeper::new(&mut *flash, &mut memory);
+    /// sound.set_up(&mut session, &mut interface, &mut keeper)?;
     /// # Ok::<(), Box<dyn core::error::Error>>(())
     /// ```
     ///
     /// # Errors
     ///
     /// Returns [`EditError`] if the demo does not fit into a song.
-    pub fn set_up(
+    pub fn set_up<F: ProjectFlash>(
         &self,
         session: &mut Session,
         interface: &mut Interface,
-        projects: &mut ProjectMemory,
+        projects: &mut Keeper<'_, F>,
     ) -> Result<(), EditError> {
         session.set_breaks(self.breaks);
         vave_ui::fill_with_demo(session)?;
-        projects.offer(interface, session);
+        let is_saved = projects.offer_as_first(interface, session);
+        debug_assert!(is_saved, "the demo fits into a project");
         interface.set_asks_to_save(true);
         Ok(())
     }
@@ -481,8 +486,8 @@ impl Sound {
         if self.mixer != *session.mixer() {
             let old = mem::replace(&mut self.mixer, *session.mixer());
             self.performance = changes::performance(&self.mixer);
-            for change in changes::mutes(&self.mixer) {
-                self.apply_to_mixer(change);
+            for (number, value) in changes::mutes(session.mixer()) {
+                self.apply_to_mixer(MixerChange::new(number, value));
             }
             for (track, is_behind) in TrackIndex::all().zip(&mut self.behind) {
                 *is_behind |= old.strip(track) != self.mixer.strip(track);

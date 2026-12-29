@@ -1,9 +1,9 @@
 use core::cell::Cell;
 
 use vave_app::{
-    App, BLOCK_FRAMES, Block, Cores, Input, OneCore, PacketKind, Region, Storage, Time,
+    App, BLOCK_FRAMES, Block, Cores, Input, Keeper, KeeperMemory, OneCore, PacketKind, RamFlash,
+    Region, Storage, Time,
 };
-use vave_ui::ProjectMemory;
 
 pub(crate) const PLAY: u8 = 39;
 /// The colour of a lost track, as the display gets it.
@@ -197,9 +197,10 @@ fn the_projects_are_offered_and_saved() {
     const SAVE: u8 = 36;
     const HOME: u8 = 35;
     let start = Time::from_millis(0);
-    let mut projects = Box::new(ProjectMemory::new());
+    let (mut flash, mut memory) = (Box::new(RamFlash::new()), Box::new(KeeperMemory::new()));
+    let mut projects = Keeper::new(&mut *flash, &mut memory);
     let [mut app, mut without_list] = [new_app(), new_app()];
-    app.offer_projects(&mut projects);
+    assert!(app.offer_projects(&mut projects));
     let is_same = picture(&mut app, start) == picture(&mut without_list, start);
     assert!(is_same);
     let can_save = |app: &App| app.lights(start).unwrap().on[1] & 1 << (SAVE - 32) != 0;
@@ -211,7 +212,7 @@ fn the_projects_are_offered_and_saved() {
     }
     assert_eq!([can_save(&app), can_save(&without_list)], [true, false]);
     tap(&mut app, SAVE, start);
-    app.serve_projects(&mut projects);
+    app.serve_projects(&mut projects, || ());
     assert!(!can_save(&app), "the change is not saved");
     let later = Time::from_millis(1_000);
     for app in [&mut app, &mut without_list] {
@@ -219,6 +220,27 @@ fn the_projects_are_offered_and_saved() {
     }
     let is_same = picture(&mut app, later) == picture(&mut without_list, later);
     assert!(!is_same, "HOME shows no list");
+}
+
+#[test]
+fn a_saved_project_can_be_chosen_at_the_next_start() {
+    const SEL: u8 = 30;
+    let start = Time::from_millis(0);
+    let (mut flash, mut memory) = (Box::new(RamFlash::new()), Box::new(KeeperMemory::new()));
+    let mut projects = Keeper::new(&mut *flash, &mut memory);
+    let [mut app, mut later, mut empty] = [new_app(), new_app(), new_app()];
+    let demo = picture(&mut app, start);
+    let mut nothing = Box::new(RamFlash::new());
+    let mut nothing_memory = Box::new(KeeperMemory::new());
+    empty.choose_project(&mut Keeper::new(&mut *nothing, &mut nothing_memory));
+    let is_same = picture(&mut empty, start) == demo;
+    assert!(!is_same, "the demo song is still there");
+    assert!(app.offer_projects(&mut projects));
+    later.choose_project(&mut projects);
+    tap(&mut later, SEL, start);
+    later.serve_projects(&mut projects, || ());
+    let is_same = picture(&mut later, start) == demo;
+    assert!(is_same, "the saved song is not open");
 }
 
 #[test]

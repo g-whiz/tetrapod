@@ -572,6 +572,14 @@ impl Project {
         self.name = ProjectName::EMPTY;
     }
 
+    /// Returns the song and the sound of each track, for a program that fills all of them.
+    ///
+    /// The project does not check what the program leaves there. A save refuses it if they do
+    /// not fit together.
+    pub const fn parts_mut(&mut self) -> (&mut Song, &mut [Patch; TRACKS]) {
+        (&mut self.song, &mut self.patches)
+    }
+
     pub(crate) const fn patch_mut(&mut self, track: u8) -> &mut Patch {
         of_track(&mut self.patches, track)
     }

@@ -731,8 +731,9 @@ The list always has 4 entries, in the order of the project slots. Before it appe
 | Damaged | Number and "damaged" | Offers to delete the project, or to leave it and try again after a restart |
 | Empty | Number and "new", and after an interrupted save also that it did not finish | Opens an empty project |
 
+- In the present version, a refused and a damaged project look alike, and nothing shows an older copy or an interruption. Section 3.3 of `docs/design/interface-code.md` describes it.
 - A refused or damaged project has no pictures, because its notes cannot be trusted (proposal). Only its number identifies it.
-- The firmware has to read the notes of each ready project to draw its pictures. The store has no function for this yet.
+- To draw the pictures, the keeper of the projects loads each project once at the start (Section 3.3 of `docs/design/interface-code.md`).
 - An empty project that is opened writes nothing until its first save, which the user asks for or which comes before another project opens.
 - If the list appears at power-on, the open project is empty and no notes play until the user has chosen.
 - The project slot of the chosen entry is the target of later saves. The user can also save to another project slot, which makes a copy.

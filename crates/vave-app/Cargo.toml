@@ -17,6 +17,7 @@ static_cell.workspace = true
 vave-demo.workspace = true
 vave-engine.workspace = true
 vave-kernels = { workspace = true, optional = true }
+vave-project.workspace = true
 vave-recovery.workspace = true
 vave-ui.workspace = true
 
