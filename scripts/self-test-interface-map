@@ -1,0 +1,175 @@
+#!/usr/bin/env -S python3 -I
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+USAGE = """usage: self-test-interface-map
+
+Runs scripts/interface-map on a small map without a violation and on changed
+copies of it. Fails unless each copy breaks exactly the rule that it is made
+for, and unless a map that is not valid is refused."""
+
+ROOT = Path(__file__).resolve().parent.parent
+MAP = """limit = 3
+
+[meanings]
+HOME = "up"
+EDIT = "down"
+
+[groups.top]
+others = { SEQ = "off" }
+controls = [
+    { control = "PLAY", does = "starts", light = "solid", what = "Starts", source = "a" },
+]
+
+[[context]]
+id = "overview"
+name = "Overview"
+level = 1
+parent = ""
+built = true
+looks = "Tracks"
+path = []
+use = ["top"]
+controls = [
+    { control = "EDIT", does = "opens", to = "track", light = "solid", what = "Opens", source = "a" },
+    { control = "SELECT", does = "selects", shows = "the frame", what = "Selects", source = "a" },
+]
+
+[[context]]
+id = "track"
+name = "Track"
+level = 2
+parent = "overview"
+built = true
+looks = "Hits"
+path = ["press EDIT"]
+use = ["top"]
+controls = [
+    { control = "HOME", does = "opens", to = "overview", light = "solid", what = "Up", source = "a" },
+    { control = "SEQ", gesture = "hold", does = "shows", light = "hold", sign = "a", what = "Shows", source = "a" },
+    { control = "WHITE 1-8", does = "plays", sign = "the frame", what = "Plays", source = "a" },
+    { control = "KNOB 1", holding = "WHITE 1-8", does = "changes", shows = "a", sign = "a", what = "Changes", source = "a" },
+]
+"""
+TRACK_HOME = '{ control = "HOME", does = "opens", to = "overview", light = "solid", what = "Up", source = "a" },'
+SELECT = '{ control = "SELECT", does = "selects", shows = "the frame", what = "Selects", source = "a" },'
+KNOWN = """
+[[known]]
+title = "a"
+decided = "a"
+reason = "a"
+solution = "a"
+covers = [{ rule = 9, control = "SELECT", count = %d }]
+"""
+LOSES = SELECT.replace("source", 'replaces = "a", safe = "none", source')
+
+
+def more(entry):
+    return lambda text: text.replace(TRACK_HOME, f"{TRACK_HOME}\n    {entry}")
+
+
+def swap(old, new):
+    def change(text):
+        assert old in text, old
+        return text.replace(old, new)
+
+    return change
+
+
+HELD = '{ control = "%s", holding = "SEQ", does = "changes", light = "solid", what = "%s", source = "a" },'
+SEQ_PRESS = '{ control = "SEQ", does = "changes", light = "%s", what = "a", source = "a" },'
+VIOLATIONS = [
+    ({1, 11}, more(f'{SEQ_PRESS % "hold"} {HELD % ("OCT+", "a")}')),
+    ({2, 3}, more('{ control = "SEL", does = "changes", what = "a", source = "a" },')),
+    ({2}, more('{ control = "SEL", does = "nothing", light = "solid", what = "a", source = "a" },')),
+    ({2}, lambda text: more(HELD % ("OCT+", "a"))(text).replace('SEQ = "off"', 'SEQ = "as before"')),
+    ({3}, swap('sign = "the frame", what = "Plays"', 'what = "Plays"')),
+    ({3}, swap('shows = "a", sign = "a"', 'shows = "a"')),
+    ({4, 2}, swap('light = "hold", ', "")),
+    ({5}, swap('to = "overview", light', 'to = "?", light')),
+    ({5}, swap("level = 2", "level = 3")),
+    ({6}, swap('what = "Up"', 'means = "a", what = "Up"')),
+    ({7}, swap('shows = "a", sign', "sign")),
+    ({8}, swap('looks = "Hits"', 'looks = "Tracks"')),
+    ({8}, swap('looks = "Hits"', 'looks = "Hits"\nempty = true')),
+    ({9}, swap(SELECT, LOSES)),
+    ({10}, swap("limit = 3", "limit = 2")),
+    ({11}, more('{ control = "WHITE 1-8", gesture = "hold", does = "shows", sign = "a", what = "a", source = "a" },')),
+    ({12}, swap('does = "plays"', 'does = "starts"')),
+]
+UNREACHABLE = """
+[[context]]
+id = "lost"
+name = "Lost"
+level = 2
+parent = "overview"
+built = false
+looks = "Nothing"
+controls = [{ control = "HOME", does = "opens", to = "overview", light = "solid", what = "Up", source = "a" }]
+"""
+INVALID = [
+    ("unknown control 'SHIFT'", swap('control = "EDIT"', 'control = "SHIFT"')),
+    ("unknown context 'nowhere'", swap('to = "track"', 'to = "nowhere"')),
+    ("no built control does 'press SEL'", swap('path = ["press EDIT"]', 'path = ["press SEL"]')),
+    ("its path leads to ['overview']", swap('path = ["press EDIT"]', "path = []")),
+    ("a key has two functions", more('{ control = "WHITE 8-9", does = "plays", sign = "a", what = "a", source = "a" },')),
+    ("does nothing but is held", swap('holding = "WHITE 1-8"', 'holding = "WHITE 9"')),
+    ("no such keys", swap('"WHITE 1-8", does', '"WHITE 1-18", does')),
+    ("safe is missing", swap(SELECT, SELECT.replace("source", 'replaces = "a", source'))),
+    ("cannot read", swap("limit = 3", "limit = ")),
+]
+
+
+def run(work, text, command="check", *arguments):
+    path = work / "map.toml"
+    path.write_text(text, encoding="utf-8")
+    command = [sys.executable, "-I", str(ROOT / "scripts/interface-map"), command, str(path), *arguments]
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    return result.returncode, result.stdout, result.stderr
+
+
+def main(argv):
+    if argv:
+        print(USAGE, file=sys.stdout if argv[0] in ("-h", "--help") else sys.stderr)
+        return 0 if argv[0] in ("-h", "--help") else 2
+    failures = []
+
+    def expect(name, condition, result):
+        if not condition:
+            failures.append(f"{name}: {result}")
+
+    with tempfile.TemporaryDirectory() as directory:
+        work = Path(directory)
+        result = run(work, MAP)
+        expect("the map without a violation", result[0] == 0 and "0 violations" in result[1], result)
+        cases = [*VIOLATIONS, ({8}, lambda text: text + UNREACHABLE)]
+        for number, (rules, change) in enumerate(cases):
+            result = run(work, change(MAP))
+            found = {int(line.split(": rule ")[1].split(":")[0]) for line in result[1].splitlines() if ": rule " in line}
+            expect(f"case {number} for {sorted(rules)}", result[0] == 1 and found == rules, result)
+        for message, change in INVALID:
+            result = run(work, change(MAP))
+            expect(message, result[0] == 2 and message in result[2], result)
+        loses = MAP.replace(SELECT, LOSES)
+        result = run(work, loses + KNOWN % 1)
+        expect("a known violation", result[0] == 0 and "1 violations" in result[1], result)
+        for text, name in [(loses + KNOWN % 2, "a wrong count"), (MAP + KNOWN % 1, "an entry that is no longer needed")]:
+            result = run(work, text)
+            expect(name, result[0] == 1 and "expects" in result[1], result)
+        result = run(work, MAP, "write", str(work / "output"))
+        contexts = json.loads((work / "output/map.json").read_text(encoding="utf-8"))["contexts"]
+        chart = (work / "output/map.mmd").read_text(encoding="utf-8")
+        named = [c["control"] for c in contexts[0]["controls"]]
+        expect("the output", len(named) == len(set(named)) == 48 and 'overview -->|"press EDIT"| track' in chart, result)
+    for failure in failures:
+        print(f"self-test-interface-map: {failure}", file=sys.stderr)
+    if not failures:
+        print(f"self-test-interface-map: {len(cases) + len(INVALID) + 5} cases passed")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
