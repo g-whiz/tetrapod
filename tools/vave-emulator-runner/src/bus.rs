@@ -373,6 +373,22 @@ impl BoardBus {
         Some(entry)
     }
 
+    /// Lets the image start the second processor. Time then passes evenly also while the first
+    /// one waits for it, which the emulator would otherwise shorten.
+    pub(crate) fn expect_second_core(&mut self) {
+        self.cpu1_rules = Rules::FIRMWARE;
+        self.soc.periph.skip_idle = false;
+    }
+
+    /// Returns whether the image has started the second processor since the last reset and held
+    /// it just now, as it does before download mode. An image that has held it earlier finds
+    /// nothing to hold then.
+    pub(crate) fn has_just_held_worker(&self) -> bool {
+        /// Longer than the way from the hold to the request.
+        const JUST_NOW_MS: u64 = 60;
+        self.cpu1_release == Release::Done && self.hold.has_begun_within(&self.soc, JUST_NOW_MS)
+    }
+
     /// Returns whether a write only opens or closes the gate for the start of the second
     /// processor, and the image may start it.
     fn is_start_gate(&mut self, address: u32, value: u32) -> bool {

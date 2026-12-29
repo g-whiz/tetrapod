@@ -2,7 +2,7 @@ use core::fmt;
 
 use crate::{
     chip_model::{ChipModel, ChipTime},
-    machine::power_on,
+    machine::power_on_firmware,
     prototype::Script,
     unit::Load,
 };
@@ -154,7 +154,9 @@ pub fn record_songs(
 
 /// Returns a board on which the image has started and plays the demonstration.
 fn start(image: &[u8]) -> Result<Script, String> {
-    let mut script = Script::new(power_on(image), b"");
+    let mut board = power_on_firmware(image);
+    board.bus().cpu1_rules.never_starts = true;
+    let mut script = Script::new(board, b"");
     script.board.bus().soc.usb_plug();
     wait(&mut script, START_MILLIS)?;
     play_demo(&mut script);

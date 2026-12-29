@@ -1,7 +1,7 @@
 use core::{error::Error, fmt, iter::zip, ops::RangeInclusive};
 
 use crate::{
-    machine::{NOMINAL_MHZ, power_on},
+    machine::{NOMINAL_MHZ, power_on_firmware},
     prototype::{
         CLIP_KEYS, EDIT, ENV, HOME, MIXER_KEY, OVERVIEW_KEY, PrototypeError, SCENE_KEY, Script,
         expect,
@@ -150,7 +150,7 @@ pub fn check_instrument(
     output: Output,
     log: &'static [u8],
 ) -> Result<InstrumentReport, InstrumentError> {
-    let mut script = Script::new(power_on(image), log);
+    let mut script = Script::new(power_on_firmware(image), log);
     let level = script.wait(1_500)?;
     expect(level == 0, "the start", level)?;
     script

@@ -34,6 +34,7 @@ extern crate alloc;
 
 mod block;
 mod board;
+mod both_cores;
 mod bridge;
 mod bus;
 mod cache;

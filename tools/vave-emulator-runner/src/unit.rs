@@ -205,6 +205,7 @@ impl Unit {
             silent_at: None,
             hold_flags: 0,
         };
+        unit.bus().expect_second_core();
         unit.bus().disable_matrix();
         unit.bus().set_expiry_keeps_running();
         unit
@@ -323,11 +324,6 @@ impl Unit {
                 "the second processor did not write over the boot record {words:08x?}"
             )),
         }
-    }
-
-    /// Expects that the hold before download mode finds a processor that runs.
-    pub(crate) const fn expect_running_cpu1(&mut self) {
-        self.hold_flags = FOUND_RUNNING;
     }
 
     /// Expects that the core holds the second processor at its start, so that the hold before
@@ -553,12 +549,17 @@ impl Unit {
         if interrupts_enabled {
             return Err("interrupts are not masked at the request for download mode".to_owned());
         }
+        let hold_flags = if self.bus().has_just_held_worker() {
+            self.hold_flags | FOUND_RUNNING
+        } else {
+            self.hold_flags
+        };
         if let Some(reason) = reason
-            && state.record != record_words(0, reason | self.hold_flags)
+            && state.record != record_words(0, reason | hold_flags)
         {
             return Err(format!(
                 "the boot record is {:08x?} in download mode, expected count 0 and reason {reason} with the flags {:#x}",
-                state.record, self.hold_flags
+                state.record, hold_flags
             ));
         }
         Ok(())

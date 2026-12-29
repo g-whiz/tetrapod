@@ -67,6 +67,22 @@ pub(crate) struct Rules {
     pub(crate) work_shares_ram: bool,
 }
 
+impl Rules {
+    /// The firmware starts the processor, which then renders a part of each block.
+    pub(crate) const FIRMWARE: Self = Self {
+        image_may_start: true,
+        runs_through_resets: false,
+        faults_reach_cpu0: false,
+        misses_faults: false,
+        never_starts: false,
+        ignores_hold: false,
+        stops_with_windows: false,
+        stops_after: None,
+        bootloader_holds: false,
+        work_shares_ram: true,
+    };
+}
+
 /// The place of the small program, which only raises a counter.
 const SMALL_PROGRAM: u32 = 0x01c7_f600;
 /// The counter with the time, the control register of TIMER4, and the words about a fault, which every program may write.
