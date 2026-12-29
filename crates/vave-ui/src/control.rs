@@ -270,15 +270,14 @@ impl Light {
         if works { Self::Solid } else { Self::Off }
     }
 
-    /// Returns whether the light is on now. `beat` holds the pulses since the last beat while
-    /// the song plays.
-    pub(crate) const fn is_on(self, beat: Option<u16>, now: Time) -> bool {
+    /// Returns whether the light is on now. `beat` holds the pulses since the last beat.
+    pub(crate) const fn is_on(self, beat: u16, now: Time) -> bool {
         const HALF_BEAT: u16 = PULSES_PER_QUARTER / 2;
-        match (self, beat) {
-            (Self::Off, _) => false,
-            (Self::Solid, _) | (Self::Beat, None) => true,
-            (Self::Pulse, _) => now.0 % Self::PULSE_MILLIS < Self::PULSE_ON_MILLIS,
-            (Self::Beat, Some(pulses)) => pulses < HALF_BEAT,
+        match self {
+            Self::Off => false,
+            Self::Solid => true,
+            Self::Pulse => now.0 % Self::PULSE_MILLIS < Self::PULSE_ON_MILLIS,
+            Self::Beat => beat < HALF_BEAT,
         }
     }
 }

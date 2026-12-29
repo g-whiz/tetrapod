@@ -565,6 +565,13 @@ fn no_note_stays_and_no_key_leaves_the_overview_under_random_events() {
             Stage::with_projects()
         };
         for event in 0..200 {
+            if event % 10 == 9 {
+                for name in [Button::Glo, Button::Seq, Button::Lfo] {
+                    if stage.held.contains(&button(name)) {
+                        stage.release(button(name));
+                    }
+                }
+            }
             let was_armed = rec_light(&stage) == BEAT;
             let sounded = !stage.sounding().is_empty();
             let mut is_rec = false;
@@ -607,5 +614,5 @@ fn no_note_stays_and_no_key_leaves_the_overview_under_random_events() {
         assert_eq!(stage.sounding(), [], "round {round}");
     }
     assert!(armed_presses > 100, "{armed_presses} presses");
-    assert!(ends > 5, "{ends} notes end early");
+    assert!(ends > 10, "{ends} notes end early");
 }

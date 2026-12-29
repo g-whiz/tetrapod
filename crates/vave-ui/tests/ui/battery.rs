@@ -411,3 +411,36 @@ fn the_list_of_projects_always_shows_the_battery() {
         last.clone_from(&stage.display);
     }
 }
+
+/// The editor shows the part of the recording around the chop. An undo on the settings moves the
+/// chop far away, and the editor has to follow as if it was open.
+#[test]
+fn the_editor_of_a_chop_follows_an_undo_from_the_settings() {
+    let mut pictures = Vec::new();
+    for is_on_settings in [false, true] {
+        let mut stage = Stage::with_demo();
+        stage.turn(Knob::Select, 1);
+        stage.tap(button(Button::Edit));
+        stage.tap(button(Button::Edit));
+        assert_eq!(stage.interface.screen(), Screen::Chop);
+        stage.turn(Knob::Presets, 3);
+        stage.wait(2_000);
+        stage.turn(Knob::Three, 9);
+        stage.turn(Knob::One, 40);
+        stage.wait(2_000);
+        if is_on_settings {
+            open_settings(&mut stage);
+        }
+        stage.chord(button(Button::Glo), button(Button::OctaveDown));
+        stage.chord(button(Button::Glo), button(Button::OctaveDown));
+        if is_on_settings {
+            stage.tap(button(Button::Home));
+        }
+        assert_eq!(stage.interface.screen(), Screen::Chop);
+        stage.read_waveforms();
+        stage.draw();
+        pictures.push(stage.display);
+    }
+    let is_same = pictures[0] == pictures[1];
+    assert!(is_same);
+}

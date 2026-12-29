@@ -1,6 +1,6 @@
 //! What each button does on each screen, and what its light says about it.
 
-use vave_seq::{ClipSettings, Edit, StepCount, StepLength};
+use vave_seq::{ClipSettings, Command, Edit, StepCount, StepLength, Tempo};
 use vave_ui::{Button, Control, Key, Knob, RequestOutcome, Screen};
 
 use crate::stage::{Stage, black, button, clip, white};
@@ -432,6 +432,13 @@ fn rec_flashes_with_the_beat_while_a_track_is_armed() {
     let (starts, on) = rhythm(&mut stage, rec, 4_000);
     assert!((10..=12).contains(&starts), "{starts} beats at 165 BPM");
     assert!((45..=55).contains(&on), "{on} %");
+    for (tempo, beats) in [(6_000, 3..=5), (30_000, 19..=21)] {
+        let mut stage = stage.fork();
+        let tempo = Tempo::new(tempo).unwrap();
+        stage.session.command(Command::Tempo(tempo));
+        let (starts, _) = rhythm(&mut stage, rec, 4_000);
+        assert!(beats.contains(&starts), "{starts} beats at {tempo:?}");
+    }
     stage.tap(button(Button::Play));
     stage.play(20);
     for _ in 0..200 {
@@ -561,5 +568,92 @@ fn env_opens_the_second_page_of_a_chop() {
         stage.tap(button(Button::OctaveUp));
         assert_eq!(stage.interface.screen(), Screen::Sound);
         assert!(stage.drawn_from(0) == by_env, "OCT+ leads to the same page");
+    }
+}
+
+/// Opens the page of a modulator with 16 steps on the track of the bass.
+fn open_step_modulator(stage: &mut Stage) {
+    stage.turn(Knob::Select, 2);
+    stage.chord(button(Button::Lfo), button(Button::Edit));
+    stage.turn(Knob::Algorithm, 2);
+    stage.tap(button(Button::Edit));
+    assert_eq!(stage.interface.screen(), Screen::Modulator);
+}
+
+#[test]
+fn a_key_that_plays_the_instrument_also_does_so_while_a_button_is_held() {
+    type Open = fn(&mut Stage);
+    let screens: [(Open, Control); 8] = [
+        (|stage| stage.open_track(), white(0)),
+        (|stage| stage.tap(button(Button::Env)), white(0)),
+        (|stage| stage.tap(button(Button::Fx)), white(0)),
+        (
+            |stage| {
+                stage.tap(button(Button::Fx));
+                stage.turn(Knob::Algorithm, 1);
+                stage.tap(button(Button::Edit));
+            },
+            white(0),
+        ),
+        (
+            |stage| stage.chord(button(Button::Lfo), button(Button::Edit)),
+            white(0),
+        ),
+        (
+            |stage| {
+                stage.turn(Knob::Select, 1);
+                stage.open_track();
+                stage.tap(button(Button::Edit));
+                assert_eq!(stage.interface.screen(), Screen::Chop);
+            },
+            white(0),
+        ),
+        (open_step_modulator, black(0)),
+        (open_step_modulator, black(10)),
+    ];
+    for (number, (open, key)) in screens.into_iter().enumerate() {
+        for held in [Button::Glo, Button::Seq, Button::Lfo] {
+            let mut stage = Stage::with_demo();
+            open(&mut stage);
+            if !stage.is_lit(button(held)) && rhythm(&mut stage.fork(), button(held), 4_000).1 == 0
+            {
+                continue;
+            }
+            stage.press(button(held));
+            stage.press(key);
+            stage.play(20);
+            assert_eq!(stage.sounding().len(), 1, "case {number} with {held:?}");
+            stage.release(key);
+            stage.play(3_000);
+            assert_eq!(stage.sounding(), [], "case {number} with {held:?}");
+        }
+    }
+}
+
+#[test]
+fn a_key_that_does_something_else_does_nothing_while_glo_is_held() {
+    type Open = fn(&mut Stage);
+    let screens: [(Screen, Open); 5] = [
+        (Screen::Steps, |stage| stage.open(0, 0)),
+        (Screen::Steps, |stage| stage.open(2, 0)),
+        (Screen::Mixer, |stage| stage.tap(black(1))),
+        (Screen::Projects, |stage| stage.tap(button(Button::Home))),
+        (Screen::Modulator, open_step_modulator),
+    ];
+    for (screen, open) in screens {
+        let mut stage = Stage::with_projects();
+        open(&mut stage);
+        assert_eq!(stage.interface.screen(), screen);
+        stage.draw();
+        let before = stage.display.clone();
+        for number in 0..16 {
+            stage.chord(button(Button::Glo), white(number));
+        }
+        stage.play(20);
+        stage.wait(1_000);
+        stage.draw();
+        assert_eq!(stage.interface.screen(), screen);
+        assert_eq!(stage.starts, [], "{screen:?}");
+        assert!(stage.display == before, "{screen:?}");
     }
 }

@@ -39,10 +39,7 @@ impl ModulationView {
     }
 
     pub(super) fn look_from_start(&mut self) {
-        *self = Self {
-            is_assigning: self.is_assigning,
-            ..Self::new()
-        };
+        *self = Self::new();
     }
 
     pub(super) const fn forget_limit(&mut self) {

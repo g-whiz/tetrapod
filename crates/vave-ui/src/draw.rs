@@ -474,7 +474,7 @@ pub(crate) fn line_rows(old: i16, new: i16) -> (i16, i16) {
     (first.max(0), end.min(height))
 }
 
-/// Marks the empty clip that SEQ opens.
+/// Marks the empty clip that is selected.
 fn selected_empty_clip(canvas: &mut Canvas<'_>, area: Area) {
     canvas.frame(area, CLIP_RADIUS, 2, theme::SELECTED);
     let (x, y) = (area.x + area.width / 2, area.y + area.height / 2);

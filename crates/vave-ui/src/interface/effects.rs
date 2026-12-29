@@ -58,8 +58,23 @@ impl Interface {
     pub(super) const fn effects_target(&self) -> Option<Screen> {
         match self.screen {
             Screen::Mixer => Some(Screen::Sends),
-            _ if self.shows_one_track() => Some(Screen::Inserts),
-            _ => None,
+            Screen::Overview | Screen::Track | Screen::Steps | Screen::Chop | Screen::Sound => {
+                Some(Screen::Inserts)
+            }
+            Screen::Effects
+            | Screen::Macros
+            | Screen::FirstFree
+            | Screen::SecondFree
+            | Screen::Note
+            | Screen::Engines
+            | Screen::Modulators
+            | Screen::Modulator
+            | Screen::Inserts
+            | Screen::Insert
+            | Screen::Sends
+            | Screen::Projects
+            | Screen::SaveQuestion
+            | Screen::Settings => None,
         }
     }
 
