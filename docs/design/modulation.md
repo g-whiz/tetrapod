@@ -131,14 +131,29 @@ The modulators have these parameters. Projects store the place of a value in its
 | Repeat length of random | Off, 1 to 16 | Off |
 | Slew of steps and random | 0 to 100% of a step | 0% |
 
-The LFO gets no fade-in (OD-205). The code of `vave-mod` still has one, as parameter 5 of the LFO, and has to drop it.
+The two tables above describe the present code, apart from the fade-in of the LFO. `vave-mod` still has one as parameter 5 and has to drop it (OD-205). After a review of the modulators of Bitwig Studio [BITWIG-MOD], the project proposes these parameters for the LFO and for random:
+
+| Modulator | Parameters | Change from the present code |
+| --- | --- | --- |
+| LFO | Shape, rate, phase, skew, restart, polarity | Polarity is new, and the fade-in goes |
+| Random | Rate, smoothness, range, step, restart, polarity, repeat length | Smoothness, range, step, and polarity are new. Smoothness takes the place of the slew. |
+
+The rate includes the note division, which is a parameter of its own. With it, random fills all 8 places of a slot, and the LFO takes 7. Polarity is the switch between unipolar and bipolar (OD-107).
 
 The owner wants two kinds of random modulator to choose from (OD-210). By the project's reading, they differ as follows:
 
 - Jumpy: Each random value is drawn anew.
 - Smooth: The value varies smoothly, because each random value is a change from the one before.
 
-Options limit how far and how fast the value moves. The present random modulator is of the jumpy kind, and its slew only smooths the way from one value to the next. It has a rate and no limit for the magnitude, so the choice, the smooth kind, and this limit are missing. Question 4 in Section 11 asks for the details.
+Options limit how far and how fast the value moves. The present random modulator is of the jumpy kind, and its slew only smooths the way from one value to the next. It has a rate and no limit for the magnitude.
+
+The proposed parameters cover both kinds without a separate choice:
+
+- Smoothness: How gradually the value moves to the next one. At 0, it jumps.
+- Range: The largest distance of a value from the centre, which limits the magnitude.
+- Step: The largest change from one random value to the next. A small step gives the smooth kind, and the full step draws each value anew.
+
+With a limited step, a value depends on the one before. The hash described below gives each value from its index alone, so how the modulator finds its value after a jump of the song position is open (question 4 in Section 11).
 
 A modulator can modulate another one, as in Bitwig Studio [BITWIG-UMS]. Slots run in ascending order, and a slot can drive or scale a connection to a parameter of another slot only if that slot has a higher number. No loop can exist then, and one pass per tick is enough. A connection against this rule returns an error.
 
@@ -358,7 +373,7 @@ Note effects run on CPU0, which knows their base values and lanes. CPU1 therefor
 1. Is a ramp of 32 frames free of clicks for a level (listening test), and how many active lanes does a clip need (design of `vave-seq`)?
 2. Does the per-note level suit every engine as a term of the sum, or does an engine apply it as a gain factor and leave it unmarked? Section 4.5 of `docs/design/engine.md` proposes that every instrument applies it as a gain factor and leaves it unmarked.
 3. Do the ranges, lists, and defaults of the modulators in Section 5 suit the owner? After the first release, ranges are fixed, and lists can only grow at the end. (Owner)
-4. Which parameters does the LFO get beside the present ones (OD-205), and which does the random modulator get for the choice of its kind and the limits of magnitude and rate (OD-210)? For the LFO, the owner asked for a review of the options in Bitwig Studio first. (Owner)
+4. Do the parameters that Section 5 proposes for the LFO (OD-205) and for random (OD-210) suit the owner, and is a separate choice between the jumpy and the smooth kind needed? (Owner) How does random find its value after a jump of the song position if its step is limited? (Design)
 
 ## 12. Security Considerations
 
@@ -376,5 +391,5 @@ The crate has no Cargo features and supports the host and the device. A refused 
 
 ## 14. References
 
-- [BITWIG-MOD] Bitwig Studio User Guide, "Modulators", read 2026-12-22, <https://www.bitwig.com/userguide/latest/modulator>.
+- [BITWIG-MOD] Bitwig Studio User Guide, "Modulators", read 2026-12-22 and 2026-12-29, <https://www.bitwig.com/userguide/latest/modulator>.
 - [BITWIG-UMS] Bitwig Studio User Guide, "The Unified Modulation System", read 2026-12-22, <https://www.bitwig.com/userguide/latest/the_unified_modulation_system>.

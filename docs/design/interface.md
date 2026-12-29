@@ -261,9 +261,9 @@ Three controls lead to the presets (OD-211). "The screens of an instrument" are 
 | --- | --- | --- |
 | Overview | Press SEL | The list of the presets for the selected track opens |
 | The screens of an instrument | Press SAVE | The list opens to save the sound. It jumps to the first free preset slot, or the user chooses a preset slot to overwrite and confirms this in a dialog. |
-| The overview, for the selected track, and the screens of an instrument | Turn PRESETS | The list shows for a short time, and each click loads another preset without a confirmation |
+| The overview, for the selected track, and the screens of an instrument | Turn PRESETS | The list shows, and each click loads another preset without a confirmation. The list disappears after one second. |
 
-If a turn of PRESETS replaces a sound that was changed and not saved, undo brings it back (OD-211).
+The second counts from the last click of the knob (the project's reading). If a turn of PRESETS replaces a sound that was changed and not saved, undo brings it back (OD-211).
 
 `docs/design/tetra.md` lists the wardrobe and proposes how looks and presets are stored. Section 5.12 proposes the screens.
 
@@ -322,14 +322,20 @@ The interface shows the state of the battery, and the settings that GLO opens ar
 
 A strip of tetrapods with waves lies at the lower edge of the overview. A large breakwater is part of an animation at the start of the unit (OD-54). The animation has this flow (OD-212):
 
-1. The breakwater shows as a darkened outline, as in the calm sketch.
-2. A storm comes, with rain.
-3. Thunder clouds follow, and flashes of lightning briefly light up the breakwater with Tetra.
+1. The breakwater shows as a darkened outline, as in the calm sketch. The clouds and the storm are on the screen from the start.
+2. It storms and rains.
+3. Flashes of lightning from the thunder clouds briefly light up the breakwater with Tetra.
 4. A large wave crashes onto the breakwater from left to right.
-5. The storm clears, the sky brightens, and the breakwater with Tetra fades to full light.
-6. The title "tetra pod" fades in over the scene, with its words on two lines. It is styled like the concrete of the tetrapods.
+5. The storm clears. The clouds blow off the screen to the sides and give way to a clear sky. The sky brightens, and the breakwater with Tetra fades to full light. The owner suggested a sun with a question mark.
+6. The title "tetra pod" fades in over the scene, with its words on two lines. It is styled like the concrete of the tetrapods, with bright top faces.
+
+Tetra blends in with the other tetrapods of the breakwater. In the sketch of this flow, the owner found that it sits unnaturally.
 
 Section 5.15 proposes the details.
+
+### 3.24. Switch of an Effect
+
+On the screen with the effects of a track, knobs 1 to 3 switch the inserts in slots 1 to 3 on and off. The page of an insert has no switch (OD-215).
 
 ## 4. Wishes and Ideas of the Owner
 
@@ -410,7 +416,7 @@ The levels are proposals. A way that cites an owner decision (OD) is decided.
 | 4 | The effects of a track | The track, with FX (OD-157) |
 | 4 | The note effects of a track | The track, with ARP (OD-157) |
 | 4 | The seed | The settings of the project (OD-157) |
-| 4 | The presets of an instrument | The overview, with SEL for the selected track. A turn of PRESETS on the overview or on the screens of an instrument shows them only for a short time (OD-211). |
+| 4 | The presets of an instrument | The overview, with SEL for the selected track. A turn of PRESETS on the overview or on the screens of an instrument shows them for one second (OD-211). |
 | 4 | The pages of a note | A step editor, with the note held and EDIT (OD-190) |
 | 4 | The curve of an automated value | The page that shows the value, with SEQ held and a turn of its knob (OD-191) |
 | 4 | The page of one modulator | The view of the four modulators, with SEL or EDIT (OD-106) |
@@ -456,8 +462,8 @@ This table gives the functions that change with the screen. A cell or a part of 
 | Step editor of a sampler clip | The 16 steps in view | 1 to 8 choose the chop, and 9 and 10 the set of 8 (OD-185, Section 5.8) | Chooses the chop. While a step is held, changes the length of its note (OD-188). | Change the values of the held note (OD-190) | PRESETS turns the pages of 16 steps (OD-202), or the pages of values while a step is held (Section 5.8). ALGORITHM has its general function. |
 | Step editor of a melody | Enter notes at the selected step (OD-76) | Enter notes, as the white keys do (OD-76) | Moves the selected step. OD-76 suggests a knob, and SELECT is the proposed one. | Change the values of the held note (OD-190) | PRESETS turns the pages of 16 steps (OD-201), or the pages of values while a note is held (Section 5.8). ALGORITHM scrolls the view up and down. |
 | Curve of an automated value | The steps. While one is held, the knob of the value sets it there (OD-191). | - | - | The knob of the value sets it at the held step (OD-191) | - |
-| Effects of a track | Play the instrument | Section 5.6 | Chooses the card, and EDIT opens it (OD-109) | - | General function |
-| Page of an insert | Play the instrument | Section 5.6 | - | Change the values of the insert (Section 5.10.1) | General function |
+| Effects of a track | Play the instrument | Section 5.6 | Chooses the card, and EDIT opens it (OD-109) | 1 to 3 switch the inserts in slots 1 to 3 on and off (OD-215). 4: - | General function |
+| Page of an insert | Play the instrument | Section 5.6 | Chooses the type of a distortion (Section 5.10.1). For the other inserts: - | Change the values of the insert (Section 5.10.1) | General function |
 | View of the four modulators of a track | Question 21 in Section 6 | - | Moves through the four modulators (OD-106, OD-206) | - | General function |
 | Page of a modulator | Play the instrument, or select one of the 16 steps on the page of the steps | Section 5.6 | - | Change the values of the modulator (Section 5.10.2) | General function |
 | Connections of a modulator | Play the instrument | Section 5.6 | Chooses the connection | 1 changes the amount | - |
@@ -469,7 +475,7 @@ This table gives the functions that change with the screen. A cell or a part of 
 | Sends | - | - | - | - | ALGORITHM changes the effect (Section 5.7). PRESETS: - |
 | Scenes, settings of a clip, and settings of the project and the device | - | - | - | - | - |
 
-The general function of PRESETS is to change the content: a preset, a break, or a sample. For a preset, it shows the presets of the instrument for a short time and loads another one with each click. This is decided on the overview and on the screens of an instrument (OD-211), and proposed on the other screens with this function. In the step editors, PRESETS turns the pages instead (OD-201, OD-202). The general function of ALGORITHM is to change the kind: the instrument of a track, the engine of a synthesizer, or the type of an effect. While LFO is held on a screen with parameters, ALGORITHM chooses the modulator instead (OD-108).
+The general function of PRESETS is to change the content: a preset, a break, or a sample. For a preset, it shows the presets of the instrument for one second and loads another one with each click. This is decided on the overview and on the screens of an instrument (OD-211), and proposed on the other screens with this function. In the step editors, PRESETS turns the pages instead (OD-201, OD-202). The general function of ALGORITHM is to change the kind: the instrument of a track, the engine of a synthesizer, or the type of an effect. While LFO is held on a screen with parameters, ALGORITHM chooses the modulator instead (OD-108).
 
 The name of a button says what it opens, on every screen (OD-157). What this is in detail depends on the screen for SEQ, ENV, FX, LFO, SEL, OCT-, and OCT+. Tapping a button opens its page or does its action, as the next table shows. Holding some of the buttons gives a second function.
 
@@ -705,7 +711,7 @@ The licence notices ship with the firmware: that of Tokyo Night (Apache-2.0), th
 
 ### 5.10. Effects and Modulators
 
-On 2026-12-24, the owner saw a first sketch of these screens and said: "I'm liking the sketches, and the sounds are good. I will review modulator assignment later". The direction of the screens is therefore welcome. Later that day, the owner decided how to reach and assign the modulators (Section 3.12), how to move between levels (Section 3.1), and how to turn pages (Section 3.13). On 2026-12-26, the owner decided that FX opens the effects (OD-157). On 2026-12-29, they said that "the sketches look like a decent start" (OD-214) and named what is off (OD-205 to OD-210). The other controls on these screens are proposals, and the tables in Section 5.4 list them all.
+On 2026-12-24, the owner saw a first sketch of these screens and said: "I'm liking the sketches, and the sounds are good. I will review modulator assignment later". The direction of the screens is therefore welcome. Later that day, the owner decided how to reach and assign the modulators (Section 3.12), how to move between levels (Section 3.1), and how to turn pages (Section 3.13). On 2026-12-26, the owner decided that FX opens the effects (OD-157). On 2026-12-29, they said that "the sketches look like a decent start" (OD-214) and named what is off (OD-205 to OD-210). They also moved the switch of an insert to the screen of the effects (OD-215). The other controls on these screens are proposals, and the tables in Section 5.4 list them all.
 
 On the screen of the effects, SELECT chooses a card, and EDIT opens it (OD-109).
 
@@ -718,18 +724,22 @@ The owner has been told of two more changes to the sketch, which are proposals:
 
 The screen has four cards in rows: one for each of the three insert slots (OD-6), and one for the two sends (OD-113). A line shows the way of the sound. It runs through a slot that is on, and past one that is off or empty.
 
-The page of an insert shows a curve and up to four values. Knob 4 always switches the insert on and off.
+Knobs 1 to 3 switch the inserts on and off (Section 3.24). The knob of an empty slot does nothing (proposal).
 
-| Insert | Curve | Knob 1 | Knob 2 | Knob 3 |
-| --- | --- | --- | --- | --- |
-| Filter | The frequencies that pass, with a dot at the cutoff | Type | Cutoff | Resonance |
-| Distortion | How the input is bent, and a wave before and after | Drive | Level | Free |
+A page of an insert shows a curve and up to four values, so an insert with more values has several pages (OD-112). The project proposes these pages, as the sketches show them:
 
-These pages will change:
+| Page | Curve | Knob 1 | Knob 2 | Knob 3 | Knob 4 |
+| --- | --- | --- | --- | --- | --- |
+| Filter | The frequencies that pass, with a dot at the cutoff | Type | Cutoff | Resonance | Slope |
+| Distortion, page 1 | How the input is bent, and a wave before and after | Drive | Bias | Tone | Mix |
+| Distortion, page 2 | Not drawn | Level | - | - | - |
+| EQ, page 1 | The gain at each frequency, with a numbered dot for each band | Gain of the low shelf | Gain of peak 1 | Gain of peak 2 | Gain of the high shelf |
+| EQ, page 2 | As on page 1 | Frequency of the low shelf | Frequency of peak 1 | Frequency of peak 2 | Frequency of the high shelf |
+| EQ, page 3 | As on page 1 | - | Width of peak 1 | Width of peak 2 | - |
 
-- Distortion: It gets more options, and which ones is open (OD-207).
-- Filter: It gets a choice of its slope if the computing power allows it (OD-208, and Section 8.1 of `docs/design/engine.md`). The page has no free knob for it.
-- EQ: The owner misses an equalizer (OD-209). The engine has one with a low shelf, two peaks, and a high shelf, and only its page is missing. Its four bands have 10 values beside the switch, so they do not fit on one page (question 65 in Section 6).
+- Filter: The slope comes only if the computing power allows it (OD-208, and Section 8.1 of `docs/design/engine.md`).
+- Distortion: The owner wants more options (OD-207), and the project proposes 8 types. A row at the top of the page shows them, and SELECT chooses one. Section 7.3 of `docs/design/engine.md` lists them and says what the engine lacks.
+- EQ: The owner misses an equalizer (OD-209). The engine has one with a low shelf, two peaks, and a high shelf, and only its pages are missing. Each knob stands for the same band on every page. The shelves have no width.
 
 If a modulator moves a value of the filter, the page shows it. ALGORITHM changes the kind of the effect. PRESETS loads another preset of the instrument, each of which includes all inserts of the track (OD-150), and a single insert has no presets. The effects of the sends open from the mixer (Section 5.7). What EDIT opens on the card of the sends here is question 23 in Section 6.
 
@@ -744,20 +754,21 @@ The view shows the four modulators of one track (OD-206), as the sketch with fou
 
 Each card shows the shape, a dot at the present position, and the number of connections. ALGORITHM changes the kind of the selected modulator.
 
-The switch between unipolar and bipolar (OD-107) has no control yet. Section 5 of `docs/design/modulation.md` still fixes this property for each kind of modulator, so `vave-mod` and the stored format have to change.
+The switch between unipolar and bipolar (OD-107) is on knob 2 of the second page of the LFO and of random (proposal). It has no control yet for the envelope and the steps. Section 5 of `docs/design/modulation.md` still fixes this property for each kind of modulator, so `vave-mod` and the stored format have to change.
 
 Badges with the numbers 1 to 4 mark the modulators on every screen. They have no colour of their own, because the main colours stand for the tracks (OD-72). A badge is white, and yellow when its modulator is selected.
 
-Two pages are drawn. Those of the envelope and of random are not.
+The LFO, random, and the steps are drawn, and the envelope is not. The project proposes these pages, as the sketches show them:
 
-| Modulator | Knob 1 | Knob 2 | Knob 3 | Knob 4 |
+| Page | Knob 1 | Knob 2 | Knob 3 | Knob 4 |
 | --- | --- | --- | --- | --- |
-| LFO | Shape | Length of a cycle | Skew | Free, because the fade-in of the sketch goes (OD-205) |
-| Steps | Value of the selected step | Number of steps | Length of a step | Slew |
+| LFO, page 1 | Shape | Rate | Phase | Skew |
+| LFO, page 2 | Restart | Polarity | - | - |
+| Random, page 1 | Rate | Smoothness | Range | Step |
+| Random, page 2 | Restart | Polarity | Repeat length | - |
+| Steps, page 1 | Value of the selected step | Number of steps | Length of a step | Slew |
 
-The page of random needs the choice between the jumpy and the smooth kind, and the limits for magnitude and rate (OD-210). Section 5 of `docs/design/modulation.md` describes both kinds.
-
-The second page of the LFO has its rate, its phase, its restart, and the choice between one per track and one per voice. Which knob changes which value is open.
+Section 5 of `docs/design/modulation.md` describes the values of the LFO and of random (OD-205, OD-210). The place of the choice between one per track and one per voice is open.
 
 On the page of the steps, the white keys select one of the 16 steps and do not play the instrument. The selected step is yellow, and the playing one is white. The content of the second page of the steps is open.
 
@@ -808,6 +819,7 @@ EDIT opens the first page of the selected card. OCT+ and OCT- then turn through 
 
 The present code changes `Mix`, `Release`, `Cutoff`, and `Detune` with knobs 1 to 4 on the first screen. A value that has no effect at present is dim, such as `Detune` while `Unison` is off. The value `Connected` of `Glide when` is too wide for its card in the small characters, so the card shows it in narrower ones.
 
+- The filter also gets a choice of its slope if the computing power allows it (OD-208). Page 5 has no free knob for it (question 66 in Section 6).
 - `Key track` and the four values of the sub oscillator do not exist yet. Their names and details are proposals in Section 4.4 of `docs/design/engine.md`.
 - While `Sub level` is 0, the other three values of page 3 have no effect and are dim (proposal).
 - `Glide when` has the entries `Always` and `Connected`. With `Connected`, only connected notes glide.
@@ -973,10 +985,11 @@ The strip on the overview:
 
 The animation at the start:
 
-- It lasts at most 3 s. This was proposed before the flow of OD-212, and whether its six parts fit into 3 s is open (question 61 in Section 6). A press of any key or button ends it and also does what it does on the screen that follows.
+- It lasts 6.7 s in the sketch of the flow of OD-212. The owner saw this sketch and neither objected to the length nor confirmed it (question 61 in Section 6). A press of any key or button ends it and also does what it does on the screen that follows.
 - The sound and the keys work from the beginning.
-- The earlier sketches show a calm and a lively variant. The flow of OD-212 replaces both and needs new sketches.
-- Tetra sits on the breakwater with its basic look (OD-196) and has the same size as the other tetrapods (OD-54). In the sketches, each of them is 64 pixels wide. The drawing of Tetra is 64 x 69 pixels, so the whole figure fits, which needs at least 48 pixels (Section 7 of `docs/design/tetra.md`).
+- The earlier sketches show a calm and a lively variant, and the flow of OD-212 replaces both. By the owner's comments, its sketch needs two corrections: the clouds and the storm start on the screen and clear to the sides, and Tetra blends in with the other tetrapods.
+- Whether a sun shows in the clear sky is open, because the owner only suggested it (question 61 in Section 6).
+- Tetra is part of the breakwater with its basic look (OD-196) and has the same size as the other tetrapods (OD-54). In the earlier sketches, each of them is 64 pixels wide. The drawing of Tetra is 64 x 69 pixels, so the whole figure fits, which needs at least 48 pixels (Section 7 of `docs/design/tetra.md`).
 
 If the time for drawing is short, the water stops first, because the sound and the rest of the screen matter more. Section 3.4 of `docs/design/interface-code.md` says how the strip keeps this order.
 
@@ -990,13 +1003,13 @@ These figures are calculated from the earlier sketches, for 25 pictures per seco
 
 A picture may take 40 ms at this rate, so the longest transfer of the lively start leaves about 5 ms. The figures leave out the time for drawing.
 
-A flash of lightning, the brightening sky, and the fade to full light can change most of the picture at once. A full frame takes about 77 ms to send (Section 1), so at most about 13 such pictures fit into a second (calculated). The new sketches have to respect this limit.
+A flash of lightning, the moving clouds, the brightening sky, and the fade to full light can change most of the picture at once. A full frame takes about 77 ms to send (Section 1), so at most about 13 such pictures fit into a second (calculated). The corrected sketch has to respect this limit.
 
 The display of a test build reached only 0 to 2 pictures per second there during playback (measured by this project on 2026-12-27, Section 2.4 of `docs/research/hardware.md`). As long as this is so, the water has few steps there and moves in jumps.
 
 The slowest step of drawing the overview with the strip stays below the proposed limit of 20% of a block on CPU0, also with the loudest hits. Section 3.2 of `docs/design/interface-code.md` gives the estimates.
 
-The animation at the start does not depend on playback. It waits for new sketches with the flow of OD-212 and for space in flash.
+The animation at the start does not depend on playback. It waits for the corrected sketch and for space in flash.
 
 The pictures of the start take 16,185 bytes of flash (calculated from the earlier sketches, without the storm, the large wave, and the title), and those of the strip 1,222, because the rows that the water always covers are left out. Together, this is 17.0 KiB. They count towards the 528 KiB for code and tables, because the rows of the flash plan already fill the whole area (Section 7.2 of `docs/design/architecture.md`). Whether they fit there is open until the size of the image is known (question 15 in Section 10 of the same document). If they do not, the strip alone needs only 1.2 KiB for its pictures. With its pictures, its code, and its measurement, the image `vave-drawing-cost` grew by 4,940 bytes.
 
@@ -1067,10 +1080,11 @@ The owner answers these questions, unless one names another way.
 58. What happens to the lanes of a clip that is copied to another track (OD-183)? The other track can have other inserts or another synthesizer engine, so a lane may have no parameter to move there. `vave-seq` has no edit that copies a clip.
 59. Does the owner agree with the details of the held GLO, the other places, and the form of the battery indicator in Section 5.14 (OD-194)? Does the overview always show it, or only when the battery is low, as it does now? Do the step editors and the other screens need it, too? Is a bolt useful that shows a connected computer and not the charging? Do the question to save and the limit under which no save starts suit the owner?
 60. Do the black keys play notes on the first screen, the pages, the effects, and the modulators of a synthesizer track, as Section 5.6 proposes? They then give up the screen keys, the scenes, and the fill there. OD-76 decides this only for the step editor of a melody.
-61. How long may the animation at the start last, now that OD-212 decides its flow, and do the other details of Section 5.15 suit the owner? OD-212 answers whether the start is calm or lively.
+61. May the animation at the start last 6.7 s, as in the sketch? Does a sun show in the clear sky? Do the other details of Section 5.15 suit the owner? OD-212 decides the flow and the title.
 62. Does an open hi-hat also end a closed one, or does only a closed one end an open one (Section 5.11.4)?
 64. Are the readings of OD-211 right (Sections 3.18 and 5.12)? They are that SAVE saves the preset on the first screen of a track and on the pages of its instrument, and that it asks for a preset slot to overwrite only if none is free. Is SAVE lit there without unsaved changes of the project? Does one undo take back all presets that PRESETS has passed?
-65. How do the four bands of the EQ share its pages (Section 5.10.1)?
+65. Do the proposed pages and knobs of the filter, the distortion, the EQ, the LFO, and random suit the owner (Sections 5.10.1 and 5.10.2)? Question 4 in Section 11 of `docs/design/modulation.md` asks about the values of the LFO and of random.
+66. Where does the user choose the slope of the filter in the synthesizer (OD-208), whose page has no free knob (Section 5.11.1)?
 
 ## 7. Security Considerations
 

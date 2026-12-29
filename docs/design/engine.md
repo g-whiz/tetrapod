@@ -1265,13 +1265,30 @@ The kinds are 1 for the filter, 2 for the distortion, 3 for the EQ, 4 for the co
 - The EQ uses 11 of the 12 places that `INSERT_PARAMETERS` allows.
 - Decibels that are no level have a `Linear` curve and no unit in their descriptor, as `Drive` does.
 
-The channel uses all 8 places that `CHANNEL_PARAMETERS` allows, so a further one needs a larger count. The distortion has no mix with the dry signal, because its antialiasing delays the sound by half a sample and the sum would lose treble.
+The channel uses all 8 places that `CHANNEL_PARAMETERS` allows, so a further one needs a larger count. The distortion has no mix with the dry signal today, because its antialiasing delays the sound by half a sample and the sum would lose treble.
 
 The owner named three wishes for the inserts:
 
-- More options for the distortion (OD-207). Which ones is open until the distortions of Bitwig Studio and other plug-ins have been reviewed.
+- More options for the distortion (OD-207). The project proposes them below.
 - A choice of the filter's slope, if the computing power allows it (OD-208). Section 8.1 proposes how and estimates the cost.
 - An equalizer with 3 or 4 fixed bands (OD-209). The EQ of the table has a low shelf, two peaks, and a high shelf, so only its screen is missing.
+
+After a review of the distortions of Bitwig Studio [BITWIG-DEST], the project proposes these parameters for the distortion. This document has no source for other plug-ins, which the owner also named.
+
+| Parameter | Content | In the engine |
+| --- | --- | --- |
+| Type | Soft, tube, hard, fold, sine fold, rectify, fewer bits, lower rate | Soft only, without a choice |
+| Drive | The gain ahead of the curve | Yes |
+| Bias | An offset ahead of the curve | No |
+| Tone | The balance of bass and treble | No |
+| Mix | The share of the distorted signal against the dry one | No |
+| Level | The level at the output | Yes |
+
+With `On`, these are 7 of the 12 places that `INSERT_PARAMETERS` allows. The ranges, the defaults, and the costs are open.
+
+- The antialiasing of the present kernel uses the integral of its curve, so each further curve needs an integral of its own.
+- A mix needs the dry signal delayed by the same half sample as the distorted one. The mean of each sample and the one before gives this delay. It also dampens the treble by 0.6 dB at 5 kHz and 2.4 dB at 10 kHz (calculated), as the kernel does for a small signal.
+- A type that does not use this antialiasing can have another delay, and the delay of the dry signal has to match it.
 
 ### 7.4. From a Tick to the Kernels
 
@@ -1331,7 +1348,7 @@ All these figures come from an earlier build. The kernels `insert-*` gave the em
 - Compressor and gate: a moving parameter costs nothing in the kernel, because both compute their settings in each tick in any case.
 - Quiet input: a distortion took 3,200 more than with loud noise, because it uses another path when the driven input changes by less than 0.01 from one frame to the next. The difference of the present code, which favours loud input, has not been estimated. A gate takes 180 more, and the others the same (both estimated in an earlier build).
 
-The project proposes these slopes for the filter of the inserts (OD-208). The owner spoke about the sketches of the effects, so whether the filter of the synthesizer gets the choice too is open.
+The filter of the inserts and that of the synthesizer get a choice of three slopes, if there is enough computing power (OD-208). The project proposes these ways:
 
 | Slope | Way |
 | --- | --- |
@@ -1339,7 +1356,7 @@ The project proposes these slopes for the filter of the inserts (OD-208). The ow
 | 12 dB per octave | The present filter, which is of the second order |
 | 24 dB per octave | A second stage after the present one |
 
-By the table above, a filter whose parameters stand still costs 9,476 cycles more in a block than empty slots, and a moving one 10,748. A second stage that costs as much as the first one would add about this again for each slot, which is about 1% of the 929,000 cycles that one core has in a block at 320 MHz. This is a rough calculation, and nobody has built or measured such a stage. The cost of a filter with one pole has not been estimated.
+By the table above, a filter whose parameters stand still costs 9,476 cycles more in a block than empty slots, and a moving one 10,748. A second stage that costs as much as the first one would add about this again for each slot, which is about 1% of the 929,000 cycles that one core has in a block at 320 MHz. This is a rough calculation, and nobody has built or measured such a stage. The cost of a filter with one pole has not been estimated. In the synthesizer, each voice has a filter of its own, so a second stage there runs up to 4 times for each track. Its cost has not been estimated either.
 
 The filter does not need the FFT unit that the owner asked about. A filter through the FFT has to collect a block of samples first, so it would add a delay of a block or more.
 
@@ -2430,6 +2447,7 @@ The crate has no Cargo features and supports the host and the device. Section 10
 
 - [AMIGO] Potenza DSP, product page of Amigo, read on 2026-12-25, <https://potenzadsp.com/plugins/amigo/>.
 - [AMIGO-CDM] CDM, article on Amigo, March 2024, read on 2026-12-25, <https://cdm.link/2024/03/amigo-sampler-amiga-plugin/>.
+- [BITWIG-DEST] Bitwig Studio User Guide, "Destruction", read on 2026-12-29, <https://www.bitwig.com/userguide/latest/destruction>.
 - [IMA] IMA, "Recommended Practices for Enhancing Digital Audio Compatibility in Multimedia Systems", 1992-10-21, <http://www.cs.columbia.edu/~hgs/audio/dvi/IMA_ADPCM.pdf>.
 - [LCG-WIKI] Wikipedia, "Linear congruential generator", read on 2026-12-23, <https://en.wikipedia.org/wiki/Linear_congruential_generator>. It gives the conditions after Hull and Dobell, "Random Number Generators", SIAM Review 4(3), 1962, whose text was not read.
 - [MURMUR] Appleby, `src/MurmurHash3.cpp` of SMHasher, function `fmix32`, read on 2026-12-23, <https://github.com/aappleby/smhasher>.
