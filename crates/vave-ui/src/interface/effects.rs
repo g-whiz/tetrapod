@@ -74,6 +74,7 @@ impl Interface {
             | Screen::Engines
             | Screen::Modulators
             | Screen::Modulator
+            | Screen::Connections
             | Screen::Insert => Some(Screen::Inserts),
         }
     }

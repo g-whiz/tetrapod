@@ -8,19 +8,23 @@ use vave_seq::{TRACKS, TrackIndex};
 use super::{
     CARD_RADIUS, CARD_SIZE, COLUMN, COLUMN_WIDTH, GAP, Label, PANEL_RADIUS, card, card_place,
     effects::insert_icon,
+    hit_icons,
     plot::{curve, root},
     sound::{
         Look, PANEL, Symbol, VALUES_HEIGHT, VALUES_TOP, colours, disc, dot, draw_symbol,
         empty_card, marks, point, value_area, value_card, value_of, value_text,
     },
-    text_around, text_before, value,
+    text_around, text_before, track_icon, value,
 };
 use crate::{
-    Interface, MixerRow, Screen, Session, TrackKind,
+    EffectKind, HitIndex, Interface, MixerRow, Screen, Session, TrackKind,
     canvas::{Area, Canvas, Colour, Icon},
-    modulators::{Destination, Field, ModulatorSettings, is_movable, pages, parameter},
+    chop::ChopValue,
+    modulators::{Connection, Destination, Field, ModulatorSettings, is_movable, pages, parameter},
     pages::MAIN_VALUES,
-    shapes, theme,
+    shapes,
+    sound::KIT_PITCH,
+    theme,
 };
 
 /// The curve in the panel of a page.
@@ -325,6 +329,16 @@ fn badge(canvas: &mut Canvas<'_>, (x, y): (i16, i16), slot: SlotIndex, back: Col
     text_around(canvas, number.as_str(), (x + 10, y + 9), theme::INK);
 }
 
+/// Draws the numbers of all four modulators in a row.
+fn badges(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, y: i16) {
+    for slot in SlotIndex::all() {
+        let x = 14 + 25 * i16::from(slot.number());
+        let is_full = interface.is_full(session, slot);
+        let back = badge_colour(slot == interface.modulator(), is_full);
+        badge(canvas, (x, y), slot, back);
+    }
+}
+
 /// Draws the panel with the selected modulator, and the numbers of all four.
 fn panel(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     if !canvas.shows(PANEL.y, PANEL.height) {
@@ -335,12 +349,7 @@ fn panel(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
         back: theme::PANEL,
     };
     canvas.rounded(PANEL, PANEL_RADIUS, look.back);
-    for slot in SlotIndex::all() {
-        let x = 14 + 25 * i16::from(slot.number());
-        let is_full = interface.is_full(session, slot);
-        let back = badge_colour(slot == interface.modulator(), is_full);
-        badge(canvas, (x, 12), slot, back);
-    }
+    badges(canvas, interface, session, 12);
     let mut plot = Plot::new(session, interface.track(), interface.modulator());
     if let Movement::Cycles { count, .. } = plot.movement
         && interface.selects_steps(session)
@@ -506,6 +515,180 @@ fn symbol_of(session: &Session, track: TrackIndex, place: Place, number: u8) -> 
             MixerRow::Reverb => &shapes::REVERB,
         })),
         Place::NoteEffects | Place::Slot(_) => None,
+    }
+}
+
+/// The first row of the list of connections, the height of a row, and the distance to the next one.
+const LIST_TOP: i16 = 36;
+const ROW_HEIGHT: i16 = 47;
+const ROW_DISTANCE: i16 = 50;
+/// The number of connections that the list shows at once.
+const ROWS_IN_VIEW: usize = 4;
+
+/// Draws what the selected modulator moves, a row for each connection. The selected one stays in
+/// view, and its place in the list stands above.
+pub(super) fn connections(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
+    let (selected, count) = interface.connection_row(session);
+    let selected = selected.min(count.saturating_sub(1));
+    if canvas.shows(8, 18) {
+        canvas.begin_part(0);
+        badges(canvas, interface, session, 8);
+        if count > 0 {
+            let place = Label::new(format_args!("{}/{count}", selected + 1));
+            text_before(canvas, place.as_str(), (226, 17), theme::QUIET_TEXT);
+        }
+    }
+    let area = |row| {
+        let y = LIST_TOP + row * ROW_DISTANCE;
+        Area::new(GAP, y, 240 - 2 * GAP, ROW_HEIGHT)
+    };
+    if count == 0 {
+        empty_card(canvas, area(0));
+        return;
+    }
+    let first = (selected + 2).min(count).saturating_sub(ROWS_IN_VIEW);
+    let first = first.min(selected);
+    let rows = interface.connections(session).enumerate();
+    for (row, (place, connection)) in (0..).zip(rows.skip(first).take(ROWS_IN_VIEW)) {
+        let area = area(row);
+        if !canvas.shows(area.y - 2, area.height + 4) || canvas.is_full() {
+            continue;
+        }
+        canvas.begin_part(0);
+        connection_card(
+            canvas,
+            (interface.track(), session),
+            connection,
+            area,
+            place == selected,
+        );
+    }
+}
+
+/// Draws the module, the parameter, and the amount of a connection. A removed one is dim.
+fn connection_card(
+    canvas: &mut Canvas<'_>,
+    (track, session): (TrackIndex, &Session),
+    connection: Connection,
+    area: Area,
+    is_selected: bool,
+) {
+    const BAR: i16 = 88;
+    let destination = connection.destination;
+    let is_removed = connection.amount == Amount::ZERO;
+    let (_, colour, text) = colours(theme::track(track).full, !is_removed, theme::PANEL);
+    let back = if is_selected {
+        theme::RAISED
+    } else {
+        theme::PANEL
+    };
+    card(canvas, area, CARD_RADIUS, is_selected, back);
+    module(
+        canvas,
+        (track, session),
+        destination,
+        (area.x, area.y),
+        colour,
+    );
+    let of_chop = destination
+        .setting_of_chop()
+        .filter(|_| destination.place == Place::Instrument)
+        .filter(|_| Session::kind(track) == TrackKind::Sampler)
+        .map(|setting| ChopValue { chop: 0, setting }.number());
+    let number = of_chop.unwrap_or(destination.number);
+    if let Some(Symbol::Icon(icon)) = symbol_of(session, track, destination.place, number) {
+        let is_small =
+            destination.place == Place::Channel && destination.number != MixerRow::Level.number();
+        let (x, y) = if is_small { (53, 16) } else { (50, 12) };
+        canvas.icon(icon, (area.x + x, area.y + y), colour);
+    }
+    if let Some(part) = part_of_module(session, track, destination) {
+        let number = Label::new(format_args!("{part}"));
+        text_around(
+            canvas,
+            number.as_str(),
+            (area.x + 78, area.y + 12),
+            theme::QUIET_TEXT,
+        );
+    }
+    let bar = Area::new(area.x + BAR, area.y + 21, 81, 5);
+    canvas.fill(bar, theme::OUTSIDE);
+    let [(middle, _), (end, _)] =
+        [0.5, 0.5 + 0.5 * connection.amount.to_f32()].map(|place| point(bar, place, 0.0));
+    let (from, width) = (middle.min(end), (middle - end).abs());
+    canvas.fill(Area::new(from, bar.y, width, bar.height), theme::SELECTED);
+    canvas.fill(Area::new(middle, bar.y - 3, 1, bar.height + 6), theme::TEXT);
+    let amount = Label::new(format_args!("{}%", percent(connection.amount).as_str()));
+    let middle = area.y + ROW_HEIGHT / 2;
+    text_before(canvas, amount.as_str(), (area.x + 224, middle), text);
+}
+
+/// Returns the number of the oscillator or of the band of an equalizer that a parameter belongs to,
+/// because the same icon stands for each of them.
+fn part_of_module(session: &Session, track: TrackIndex, destination: Destination) -> Option<u8> {
+    match destination.place {
+        Place::Instrument if Session::kind(track) == TrackKind::Synthesizer => {
+            match destination.number {
+                1 => Some(1),
+                3 => Some(2),
+                _ => None,
+            }
+        }
+        Place::Insert(slot) if session.effects().slot(track, slot).kind()? == EffectKind::Eq => {
+            match destination.number {
+                1 | 2 => Some(1),
+                3..=5 => Some(2),
+                6..=8 => Some(3),
+                _ => Some(4),
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Draws what the parameter of a connection belongs to: the instrument, the hit with its number, the
+/// slot of the effect among the three, or the channel among the four.
+fn module(
+    canvas: &mut Canvas<'_>,
+    (track, session): (TrackIndex, &Session),
+    destination: Destination,
+    (x, y): (i16, i16),
+    colour: Colour,
+) {
+    let other = theme::OUTSIDE;
+    match destination.place {
+        Place::Insert(slot) => {
+            for (number, row) in (0..).zip([13, 21, 29]) {
+                let is_slot = number == slot.number();
+                let colour = if is_slot { colour } else { other };
+                canvas.rounded(Area::new(x + 12, y + row, 22, 5), 2, colour);
+            }
+        }
+        Place::Channel => {
+            for (number, column) in (0..).zip([12, 18, 24, 30]) {
+                let is_channel = number == track.number();
+                let colour = if is_channel { colour } else { other };
+                canvas.rounded(Area::new(x + column, y + 12, 4, 23), 2, colour);
+            }
+        }
+        Place::Instrument | Place::NoteEffects | Place::Slot(_) => {
+            let kind = Session::kind(track);
+            let hit = HitIndex::of_value(destination.number)
+                .filter(|_| kind == TrackKind::Drums && destination.number != KIT_PITCH)
+                .map(|(hit, _)| hit);
+            let icon = hit.map_or(track_icon(kind), |hit| {
+                hit_icons(session.sounds().kit(), hit).0
+            });
+            canvas.icon(
+                icon,
+                (x + 10, y + if hit.is_some() { 12 } else { 14 }),
+                colour,
+            );
+            if let Some(hit) = hit {
+                let number = Label::new(format_args!("{}", hit.number() + 1));
+                text_around(canvas, number.as_str(), (x + 42, y + 12), theme::QUIET_TEXT);
+            }
+        }
     }
 }
 

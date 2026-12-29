@@ -910,7 +910,7 @@ mod tests {
                 .turn_assignment(
                     track,
                     of_modulator,
-                    Destination::of_instrument(value % 40),
+                    (Destination::of_instrument(value % 40), None),
                     detents,
                 )
                 .map(|_| ()),

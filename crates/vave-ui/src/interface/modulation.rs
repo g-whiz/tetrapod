@@ -1,13 +1,15 @@
 //! The screens of the modulators, and what LFO does while it is held.
 
-use vave_mod::{ModulatorKind, Place, SlotIndex};
+use vave_mod::{Amount, ModulatorKind, Place, SlotIndex};
 use vave_seq::{HistoryError, TrackIndex};
 
 use super::{Interface, Screen, moved};
 use crate::{
     Button, Knob, MixerRow, Session,
     control::Light,
-    modulators::{self, Destination, Field, Fields, Limit, Part, is_movable},
+    modulators::{
+        self, Connection, Destination, Field, Fields, Limit, Part, SelectedConnection, is_movable,
+    },
 };
 
 /// The selected modulator, and what its page shows.
@@ -16,6 +18,7 @@ pub(super) struct ModulationView {
     slot: SlotIndex,
     page: u8,
     step: u8,
+    connection: SelectedConnection,
     lfo: Lfo,
     /// The limit that the last turn has met.
     limit: Option<Limit>,
@@ -35,6 +38,7 @@ impl ModulationView {
             slot: Self::slot(0),
             page: 0,
             step: 0,
+            connection: SelectedConnection::default(),
             lfo: Lfo::Up,
             limit: None,
         }
@@ -131,6 +135,7 @@ impl Interface {
             | Screen::Engines
             | Screen::Modulators
             | Screen::Modulator
+            | Screen::Connections
             | Screen::Inserts
             | Screen::Sends
             | Screen::Projects
@@ -219,7 +224,7 @@ impl Interface {
         let parameter = session.parameter(self.track, destination);
         if parameter.is_some_and(|(descriptor, _)| is_movable(&descriptor)) {
             let slot = self.modulator();
-            let result = session.turn_assignment(self.track, slot, destination, detents);
+            let result = session.turn_assignment(self.track, slot, (destination, None), detents);
             self.note_limit(result);
         }
     }
@@ -241,6 +246,69 @@ impl Interface {
     pub(super) fn open_modulator(&mut self, session: &mut Session) {
         self.modulation.page = 0;
         self.show(Screen::Modulator, session);
+    }
+
+    /// Opens the list of what the selected modulator moves.
+    pub(super) fn open_connections(&mut self, session: &mut Session) {
+        self.modulation.connection = SelectedConnection::default();
+        self.show(Screen::Connections, session);
+    }
+
+    /// Returns the connections of the selected modulator in the order of their list.
+    pub(crate) fn connections(&self, session: &Session) -> impl Iterator<Item = Connection> {
+        let modulators = session.modulation().track(self.track);
+        modulators.connections(self.modulator(), self.modulation.connection)
+    }
+
+    /// Returns the row of the selected connection in the list, and the number of rows.
+    pub(crate) fn connection_row(&self, session: &Session) -> (usize, usize) {
+        let selected = self.modulation.connection.index;
+        self.connections(session)
+            .fold((0, 0), |(row, count), connection| {
+                let is_before = connection.index < selected;
+                (row + usize::from(is_before), count + 1)
+            })
+    }
+
+    /// Returns the selected connection, which is the last one if the selected place lies behind it.
+    fn selected_connection(&self, session: &Session) -> Option<Connection> {
+        let (row, count) = self.connection_row(session);
+        self.connections(session)
+            .nth(row.min(count.checked_sub(1)?))
+    }
+
+    /// Selects another connection. A removed one then leaves the list.
+    pub(super) fn turn_connection_row(&mut self, detents: i8, session: &Session) {
+        let (row, count) = self.connection_row(session);
+        let Some(last) = count.checked_sub(1) else {
+            return;
+        };
+        let row = row.min(last).saturating_add_signed(detents.into());
+        let connection = self.connections(session).nth(row.min(last));
+        if let Some(connection) = connection {
+            let removed = (connection.amount == Amount::ZERO).then_some(connection.destination);
+            self.modulation.connection = SelectedConnection {
+                index: connection.index,
+                removed,
+            };
+        }
+    }
+
+    /// Changes the amount of the selected connection. An amount of 0 removes it.
+    pub(super) fn turn_connection(&mut self, detents: i8, session: &mut Session) {
+        let Some(Connection {
+            index, destination, ..
+        }) = self.selected_connection(session)
+        else {
+            return;
+        };
+        self.modulation.connection = SelectedConnection {
+            index,
+            removed: Some(destination),
+        };
+        let slot = self.modulator();
+        let result = session.turn_assignment(self.track, slot, (destination, Some(index)), detents);
+        self.note_limit(result);
     }
 
     /// Returns the page of the modulator that an octave button leads to, if there is one.
@@ -267,12 +335,24 @@ impl Interface {
         self.note(result);
     }
 
-    /// Selects the modulator that an undo has changed, if a screen of modulators shows.
-    pub(super) const fn show_changed_modulator(&mut self, part: Part) {
-        if let Part::Item(slot, _) = part
-            && matches!(self.screen, Screen::Modulators | Screen::Modulator)
-        {
-            self.modulation.slot = slot;
+    /// Selects the modulator or the connection that an undo has changed, if a screen of modulators
+    /// shows it.
+    pub(super) fn show_changed_modulator(&mut self, part: Part, session: &Session) {
+        match (part, self.screen) {
+            (Part::Item(slot, _), Screen::Modulators | Screen::Modulator) => {
+                self.modulation.slot = slot;
+            }
+            (Part::Assignment(index), Screen::Connections) => {
+                let assignments = session.modulation().track(self.track).assignments();
+                if let Some(assignment) = assignments.get(usize::from(index)).copied().flatten() {
+                    self.modulation.slot = assignment.slot();
+                }
+                self.modulation.connection = SelectedConnection {
+                    index,
+                    removed: None,
+                };
+            }
+            _ => {}
         }
     }
 }

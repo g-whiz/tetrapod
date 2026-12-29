@@ -187,6 +187,9 @@ fn screens() -> Vec<Stage> {
         stages.push(stage.fork());
         stage.tap(button(Button::Edit));
         stages.push(stage.fork());
+        let mut connections = stage.fork();
+        connections.tap(button(Button::Edit));
+        stages.push(connections);
         stage.tap(button(Button::OctaveUp));
         stages.push(stage);
     }
@@ -246,7 +249,7 @@ fn a_button_is_lit_exactly_where_a_short_press_does_something() {
             seen.push(screen);
         }
     }
-    assert_eq!(seen.len(), 19, "{seen:?}");
+    assert_eq!(seen.len(), 20, "{seen:?}");
     for (name, way) in ways {
         for stage in &screens {
             let mut stage = stage.fork();

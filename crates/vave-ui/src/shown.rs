@@ -155,6 +155,7 @@ impl Shown {
             | Screen::Chop
             | Screen::Sound
             | Screen::Engines
+            | Screen::Connections
             | Screen::Inserts
             | Screen::Insert
             | Screen::Sends
@@ -174,6 +175,7 @@ impl Shown {
                     | Screen::Engines
                     | Screen::Modulators
                     | Screen::Modulator
+                    | Screen::Connections
                     | Screen::Inserts
                     | Screen::Insert
             )
@@ -194,6 +196,7 @@ impl Shown {
                 | Screen::Chop
                 | Screen::Engines
                 | Screen::Modulators
+                | Screen::Connections
                 | Screen::Inserts
                 | Screen::Projects
                 | Screen::SaveQuestion => None,

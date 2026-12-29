@@ -61,9 +61,9 @@ These controls lead from screen to screen:
 
 | Control | Function |
 | --- | --- |
-| HOME, tapped | Goes one level up: from the pages of a note to the step editor, from the editor of a chop, the pages of a sound, the choice of an engine, and the modulators to the first screen of the track, from the pages of a modulator to the four modulators, from the page of an insert effect to the slots of the track, from the slots to the first screen of the track, from the delay and the reverb to the mixer, from the question about unsaved changes to the list of projects, and from every other screen to the overview. On the overview, it ends the arming of a track, or else opens the list if the caller has offered one (Section 3.3). A tap does nothing on the list. |
+| HOME, tapped | Goes one level up: from the pages of a note to the step editor, from the editor of a chop, the pages of a sound, the choice of an engine, and the modulators to the first screen of the track, from the pages of a modulator to the four modulators, from the connections of a modulator to its pages, from the page of an insert effect to the slots of the track, from the slots to the first screen of the track, from the delay and the reverb to the mixer, from the question about unsaved changes to the list of projects, and from every other screen to the overview. On the overview, it ends the arming of a track, or else opens the list if the caller has offered one (Section 3.3). A tap does nothing on the list. |
 | HOME, held for 350 ms | Leads to the overview |
-| EDIT, when it goes up | Goes one level down, into the clip, chop, or note whose key was held, or else into the selected track, card, hit, chop, insert effect, or modulator. It does nothing on the other screens. On the list of projects, it is kept for the actions of a project, which do not exist yet. |
+| EDIT, when it goes up | Goes one level down, into the clip, chop, or note whose key was held, or else into the selected track, card, hit, chop, insert effect, or modulator. On the pages of a modulator, it opens the connections (OD-111). It does nothing on the other screens. On the list of projects, it is kept for the actions of a project, which do not exist yet. |
 | EDIT with OCT- or OCT+ | Undoes a step, or redoes it. EDIT then opens nothing. |
 | SEQ | Opens the step editor of the selected clip, also from the overview, because the screen for the scenes (OD-157) does not exist yet. In a step editor, it leads to the first screen of the track when it goes up. Any other press and any turn in the meantime uses it up, so its release then does nothing. The press that opened the editor does not leave it either. On the pages of a note, it leads back to the steps. |
 | SEQ with OCT- or OCT+ | In the step editor of a melody, changes the octave of the keys. In that of the sampler, shows the other 8 chops. OCT- and OCT+ do the same alone. |
@@ -189,7 +189,7 @@ When another screen opens, the drawing starts again at the top. The old screen s
 - The first screen of each track, and the choice of an engine with the frame on each of the four cards.
 - The 7 pages of the bass, and the pages of one hit of each kind: kick, snare, clap, open hi-hat, cymbal, cowbell, FM, and noise. Each page is drawn as a whole, and again after a turn of each knob.
 - The slots of a track with each kind of insert effect, and the pages of each kind and of the delay and the reverb.
-- The assignment of a modulator, the four modulators of a track with one of each kind, and the pages of each kind, while the points move.
+- The assignment of a modulator, the four modulators of a track with one of each kind, the list of four connections, and the pages of each kind, while the points move.
 - The overview with the loudest hits in the water, while nothing else moves, and one move of the water without drawing it.
 - The overview with a low battery, and the battery page with one bar and with three, all with a USB host.
 - The editor of a chop, also while it scrolls, the list of projects, and the question about unsaved changes.
@@ -402,9 +402,12 @@ Each track has four modulators, and `Modulation` in the session holds their kind
 - Only parameters that `vave-mod` lets a modulator move can be assigned, so choices cannot. `Interface::destinations` returns the parameters of a screen, and `Session::parameter` their values, so a further screen needs an entry in both.
 - `ModulatorCurve` of `vave-mod` draws each curve with the functions that the sound uses. After each block, the track reports the position of its modulators, and `Session::set_modulator_positions` takes them for the moving point. A point that moves redraws only its rows.
 - `Session::modulator_curve` gives a random modulator the seed of the project and the number of the track, as the patch gets them, so the curve shows the values that play.
+- `Screen::Connections` lists the connections of one modulator, four at a time, in the order of their places among the 32. A row shows the module, the parameter, and the amount. The module is the instrument, the hit with its number, the slot of the effect among the three, or the channel among the four tracks. A small number tells the oscillators and the bands of an equalizer apart, because they share their icons. Above the rows stand the number of the selected connection and the count.
+- In this list, SELECT chooses a connection, and knob 1 changes its amount. At 0, the connection is removed. Its row stays, dim and with 0%, until another one is selected, so that a turn that goes on changes no other connection. A turn back creates the connection again in its old place (proposal).
+- An undo or a redo in the list selects the connection that it changes, also that of another modulator of the track. The keys play the instrument there.
 - LFO with EDIT opens the modulators of the selected track. This is an assumption of the project, which the owner has not confirmed. LFO held alone only lights EDIT. The owner decided that no view shows all 16 modulators of a project, and that a button is on one screen either pressed or held.
 
-These parts are missing: the switch between one direction and both for the envelope and the steps, the screen with all connections of a modulator, an assignment to a single chop, on the delay and the reverb, and on the pages of the modulators, and the values in a stored project.
+These parts are missing: the switch between one direction and both for the envelope and the steps, an assignment to a single chop, on the delay and the reverb, and on the pages of the modulators, and the values in a stored project.
 
 ### 3.8. The Type and the Engine of a Hit
 

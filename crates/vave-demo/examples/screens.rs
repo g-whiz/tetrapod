@@ -348,6 +348,9 @@ fn show_modulators(device: &mut Device, sound: &Sound) -> Result<(), Box<dyn cor
         device.save(&format!("modulator-{name}"))?;
         device.tap(Control::Button(Button::OctaveUp));
         device.save(&format!("modulator-{name}-2"))?;
+        device.tap(edit);
+        device.save(&format!("connections-{name}"))?;
+        device.tap(Control::Button(Button::Home));
         device.tap(Control::Button(Button::Home));
     }
     show_moved_effects(device)
@@ -396,6 +399,19 @@ fn show_moved_effects(device: &mut Device) -> Result<(), Box<dyn core::error::Er
     }
     device.save("mixer-modulated")?;
     device.tap(home);
+    device.event(Event::Turn(Knob::Select, -1));
+    device.event(Event::Press(lfo));
+    device.tap(edit);
+    device.event(Event::Release(lfo));
+    device.tap(edit);
+    device.tap(edit);
+    device.save("connections")?;
+    device.event(Event::Turn(Knob::Select, 4));
+    device.event(Event::Turn(Knob::One, -100));
+    device.save("connection-removed")?;
+    for _ in 0..4 {
+        device.tap(home);
+    }
     Ok(())
 }
 

@@ -608,3 +608,157 @@ fn a_modulator_moves_the_pitch_the_level_and_the_pan_of_all_chops() {
     assign(&mut stage, &[(Knob::Two, -20)]);
     assert_eq!(targets(&stage, 1), all[1..], "it is the one of all chops");
 }
+
+/// Opens the connections of the modulator with this number, on the first screen of a track.
+fn open_connections(stage: &mut Stage, slot: i8) {
+    open_modulators(stage);
+    stage.turn(Knob::Select, slot);
+    stage.tap(button(Button::Edit));
+    assert!(stage.is_lit(button(Button::Edit)));
+    stage.tap(button(Button::Edit));
+    assert_eq!(stage.interface.screen(), Screen::Connections);
+}
+
+#[test]
+fn the_list_of_connections_changes_the_selected_amount_of_its_modulator_only() {
+    let mut stage = first_screen(2);
+    assign(&mut stage, &KNOBS.map(|knob| (knob, 20)));
+    assign(&mut stage, &[(Knob::Algorithm, 1), (Knob::Three, 7)]);
+    let numbers = [5, 13, 8, 22];
+    let with = |amounts: [i16; 4]| {
+        let of_first = numbers.into_iter().zip(amounts);
+        let of_first = of_first.map(|(number, amount)| (0, number, amount));
+        of_first.chain([(1, 8, 7)]).collect::<Vec<_>>()
+    };
+    assert_eq!(assignments(&stage, 2), with([20; 4]));
+    open_connections(&mut stage, -1);
+    stage.turn(Knob::One, 5);
+    stage.turn(Knob::Select, 2);
+    stage.turn(Knob::One, -30);
+    stage.turn(Knob::One, -10);
+    stage.turn(Knob::Select, 9);
+    stage.turn(Knob::One, 1);
+    let changed = with([25, 20, -10, 21]);
+    assert_eq!(assignments(&stage, 2), changed, "a turn stops at 0 once");
+    for knob in [Knob::Two, Knob::Three, Knob::Four, Knob::Algorithm] {
+        stage.turn(knob, 3);
+    }
+    assert_eq!(assignments(&stage, 2), changed);
+    stage.tap(button(Button::Home));
+    assert_eq!(stage.interface.screen(), Screen::Modulator);
+}
+
+#[test]
+fn a_removed_connection_stays_in_the_list_until_another_one_is_selected() {
+    let mut stage = first_screen(2);
+    assign(
+        &mut stage,
+        &[(Knob::One, 20), (Knob::Two, 30), (Knob::Three, 40)],
+    );
+    open_connections(&mut stage, 0);
+    stage.turn(Knob::Select, 1);
+    let before = stage.drawn_from(0);
+    stage.turn(Knob::One, -90);
+    let others = [(0, 5, 20), (0, 8, 40)];
+    assert_eq!(assignments(&stage, 2), others);
+    let removed = stage.drawn_from(0);
+    assert!(removed != before);
+    stage.now += 2_000;
+    stage.turn(Knob::One, -4);
+    let back = [(0, 5, 20), (0, 13, -4), (0, 8, 40)];
+    assert_eq!(assignments(&stage, 2), back, "it has its old place");
+    undo(&mut stage);
+    assert_eq!(assignments(&stage, 2), others);
+    let without = stage.drawn_from(0);
+    assert!(without != removed, "the undo leaves no removed row");
+    undo(&mut stage);
+    assert!(
+        before == stage.drawn_from(0),
+        "the undo selects what it brings back"
+    );
+    redo(&mut stage);
+    assert!(without == stage.drawn_from(0));
+    stage.turn(Knob::One, 1);
+    assert_eq!(assignments(&stage, 2), [(0, 5, 20), (0, 8, 41)]);
+}
+
+#[test]
+fn an_undo_in_the_list_shows_the_modulator_of_the_connection() {
+    let mut stage = first_screen(2);
+    assign(&mut stage, &[(Knob::One, 20)]);
+    assign(&mut stage, &[(Knob::Algorithm, 1), (Knob::One, 30)]);
+    stage.now += 2_000;
+    assign(&mut stage, &[(Knob::One, 5)]);
+    open_connections(&mut stage, -1);
+    undo(&mut stage);
+    assert_eq!(assignments(&stage, 2), [(0, 5, 20), (1, 5, 30)]);
+    stage.turn(Knob::One, 1);
+    assert_eq!(assignments(&stage, 2), [(0, 5, 20), (1, 5, 31)]);
+}
+
+#[test]
+fn a_modulator_without_connections_has_an_empty_list_that_does_nothing() {
+    let mut stage = first_screen(2);
+    let session = stage.session.modulation().clone();
+    open_connections(&mut stage, 3);
+    let empty = stage.drawn_from(0);
+    stage.turn(Knob::Select, 1);
+    stage.turn(Knob::Select, -1);
+    stage.turn(Knob::One, 9);
+    assert_eq!(*stage.session.modulation(), session);
+    assert!(empty == stage.drawn_from(0));
+    assert!(!stage.is_lit(button(Button::Edit)));
+    stage.press(white(0));
+    stage.play(20);
+    assert_eq!(stage.starts.len(), 1, "the keys play the instrument");
+}
+
+#[test]
+fn the_list_shows_every_connection_of_a_full_track_when_it_is_selected() {
+    let mut stage = first_screen(0);
+    for hit in 0..8 {
+        stage.tap(white(hit));
+        assign(&mut stage, &KNOBS.map(|knob| (knob, 3)));
+        stage.tap(button(Button::Edit));
+        assign(&mut stage, &KNOBS.map(|knob| (knob, 3)));
+        stage.tap(button(Button::Home));
+    }
+    let count = assignments(&stage, 0).len();
+    assert!(count > 16, "{count}");
+    open_connections(&mut stage, 0);
+    for row in 0..count {
+        let before = assignments(&stage, 0);
+        let shown = stage.drawn_from(0);
+        stage.turn(Knob::One, 30);
+        let after = assignments(&stage, 0);
+        let changed: Vec<_> = (0..count)
+            .filter(|row| before[*row] != after[*row])
+            .collect();
+        assert_eq!(changed, [row]);
+        assert!(shown != stage.drawn_from(0), "row {row} is out of view");
+        stage.turn(Knob::Select, 1);
+    }
+}
+
+#[test]
+fn the_list_tells_the_bands_of_an_equalizer_apart() {
+    let mut pictures = Vec::new();
+    for page in 0..3 {
+        for knob in KNOBS {
+            let mut stage = open_effect(2, 3);
+            for _ in 0..page {
+                stage.tap(button(Button::OctaveUp));
+            }
+            assign(&mut stage, &[(knob, 20)]);
+            if targets(&stage, 2).is_empty() {
+                continue;
+            }
+            open_connections(&mut stage, 0);
+            pictures.push(stage.drawn_from(0));
+        }
+    }
+    assert_eq!(pictures.len(), 10);
+    for (number, picture) in pictures.iter().enumerate() {
+        assert!(pictures[..number].iter().all(|other| other != picture));
+    }
+}

@@ -126,16 +126,17 @@ impl Session {
     }
 
     /// Turns the amount by which a modulator moves a parameter. An amount of 0 takes the
-    /// connection back. Returns the limit if no more connection fits.
+    /// connection back. A new one takes the place `wanted` if that is free. Returns the limit if no
+    /// more connection fits.
     pub(crate) fn turn_assignment(
         &mut self,
         track: TrackIndex,
         slot: SlotIndex,
-        destination: Destination,
+        (destination, wanted): (Destination, Option<u8>),
         detents: i8,
     ) -> Result<Option<Limit>, HistoryError> {
         let modulators = self.modulation.track(track);
-        match modulators.assigned(slot, destination, detents) {
+        match modulators.assigned(slot, destination, wanted, detents) {
             Err(limit) => Ok(Some(limit)),
             Ok(None) => Ok(None),
             Ok(Some((place, assignment))) => {

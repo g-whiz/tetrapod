@@ -364,6 +364,11 @@ impl Device {
         }
         self.measure("modulators");
         self.turn(Knob::Select, -3);
+        self.tap(edit);
+        self.tap(edit);
+        self.measure("connections");
+        self.tap(home);
+        self.tap(home);
         for kind in MODULATORS {
             self.tap(edit);
             self.measure(kind);
