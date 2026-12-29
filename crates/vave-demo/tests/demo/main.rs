@@ -11,6 +11,7 @@ mod effects;
 use vave_demo::{Breaks, ComputedBreaks, Frame, Job, Memory, Sound};
 use vave_dsp::{decoder::Speed, three_bit::Decoder};
 use vave_engine::{Cores, OneCore, Recording};
+use vave_mod::{ModulatorCurve, ModulatorKind, ModulatorPosition, SlotIndex};
 use vave_seq::{
     ClipId, ClipIndex, ClipStep, Command, Edit, Launch, Note, NoteLength, NoteNumber, Pitch,
     TrackIndex,
@@ -464,7 +465,15 @@ fn play_on(cores: &mut impl for<'a> Cores<Job<'a>>) -> (Vec<Frame>, bool) {
     let mut frames = vec![[0; 2]; 2 * SECOND];
     sound.render_on(cores, &mut session, &mut frames);
     assert!(!sound.take_refusal());
-    (frames, sound.is_alone())
+    let is_alone = sound.is_alone();
+    for track in TrackIndex::all() {
+        let runs = !is_alone || track.number() < 2;
+        for slot in SlotIndex::all() {
+            let position = session.modulator_position(track, slot);
+            assert_eq!(position.is_some(), runs, "{track:?} {slot:?}");
+        }
+    }
+    (frames, is_alone)
 }
 
 #[test]
@@ -545,6 +554,46 @@ fn an_lfo_on_the_cutoff_makes_the_bass_brighter_and_darker_once_a_second() {
     assert!((0.8..1.25).contains(&ratio), "the bass changes by {ratio}");
     let (_, taken_back) = brightness_of_bass(&[25, -25]);
     assert!(unmoved == taken_back, "an amount of 0 leaves a movement");
+}
+
+#[test]
+fn the_screens_draw_the_random_values_that_each_track_plays() {
+    let mut sound = sound();
+    let mut session = Box::new(Session::new());
+    let mut interface = Interface::new();
+    let [lfo, edit] = [Button::Lfo, Button::Edit].map(Control::Button);
+    let slot = SlotIndex::new(0).unwrap();
+    let mut all = Vec::new();
+    for track in 0..4 {
+        let mut send = |event| interface.handle(event, &mut session, Time::from_millis(0));
+        send(Event::Turn(Knob::Select, i8::from(track > 0)));
+        for event in [
+            Event::Press(lfo),
+            Event::Press(edit),
+            Event::Release(edit),
+            Event::Release(lfo),
+            Event::Turn(Knob::Algorithm, 3),
+        ] {
+            send(event);
+        }
+        tap(&mut send, Button::Home);
+        tap(&mut send, Button::Home);
+    }
+    sound.render(&mut session, &mut vec![[0; 2]; 1_024]);
+    for (track, patch) in TrackIndex::all().zip(sound.patches()) {
+        let settings = session.modulation().track(track).get(slot);
+        let kind = ModulatorKind::Random;
+        assert_eq!(settings.kind(), kind);
+        let values = settings.values();
+        let played = ModulatorCurve::new(kind, values, settings.steps(), slot, patch.seed());
+        let drawn = session.modulator_curve(track, slot);
+        let outputs = |curve: &ModulatorCurve| {
+            [0, 1, 2, 3].map(|cycle| curve.output(ModulatorPosition::new(kind, 1, cycle, 0.5)))
+        };
+        assert_eq!(outputs(&drawn), outputs(&played), "{track:?}");
+        assert!(!all.contains(&outputs(&drawn)), "two tracks play the same");
+        all.push(outputs(&drawn));
+    }
 }
 
 #[test]

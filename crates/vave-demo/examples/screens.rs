@@ -7,7 +7,7 @@ use std::{
 };
 
 use vave_demo::{Breaks, ComputedBreaks, Memory, Sound};
-use vave_mod::{ModulatorPosition, Patch};
+use vave_mod::{ModulatorKind, ModulatorPosition, Patch};
 use vave_seq::{
     Balance, BlockOutput, Chance, ClipId, ClipIndex, ClipStep, Edit, Level, Note, NoteLength,
     NoteNumber, Pitch, RepeatLevel, Repeats, TRACKS, TrackIndex,
@@ -258,8 +258,14 @@ fn show_modulators(device: &mut Device, sound: &Sound) -> Result<(), Box<dyn cor
     device.interface = Interface::new();
     let mut projects = ProjectMemory::new();
     sound.set_up(&mut device.session, &mut device.interface, &mut projects)?;
-    let positions = [(0, 0.3), (2, 0.4), (6, 0.5), (3, 0.6)];
-    let positions = positions.map(|(cycle, place)| Some(ModulatorPosition::new(1, cycle, place)));
+    let positions = [
+        (ModulatorKind::Lfo, 0, 0.3),
+        (ModulatorKind::Envelope, 2, 0.4),
+        (ModulatorKind::Steps, 6, 0.5),
+        (ModulatorKind::Random, 3, 0.6),
+    ];
+    let positions =
+        positions.map(|(kind, cycle, place)| Some(ModulatorPosition::new(kind, 1, cycle, place)));
     for track in TrackIndex::all() {
         device.session.set_modulator_positions(track, positions);
     }

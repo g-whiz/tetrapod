@@ -9,7 +9,7 @@ use vave_engine::{
     Cores, Fault, OneCore, Recording, StereoBlock, Track, TrackAudio,
     mixer::{DELAY_SAMPLES, Lines, MixerChange, Performance},
 };
-use vave_mod::Patch;
+use vave_mod::{Patch, SLOTS};
 use vave_seq::{BLOCK_FRAMES, BlockOutput, EditError, TRACKS, TrackIndex};
 use vave_ui::{Effects, Interface, Mixer, Modulation, ProjectMemory, Session, Sounds};
 
@@ -602,6 +602,9 @@ impl Sound {
         let tracks = self.parts.tracks.iter().take(self.playing);
         for (index, track) in TrackIndex::all().zip(tracks) {
             session.set_modulator_positions(index, *track.report().modulators());
+        }
+        for lost in TrackIndex::all().skip(self.playing) {
+            session.set_modulator_positions(lost, [None; SLOTS]);
         }
         for (index, patch) in TrackIndex::all().zip(&mut *self.patches) {
             for change in self.parts.events.patch_changes(index) {

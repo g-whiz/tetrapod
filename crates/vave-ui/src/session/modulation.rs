@@ -1,11 +1,13 @@
 //! The modulators in a session, with their undo.
 
-use vave_mod::{Descriptor, ModulatorPosition, Norm, Place, SLOTS, SlotIndex};
+use vave_mod::{
+    Descriptor, ModulatorCurve, ModulatorPosition, Norm, Place, SLOTS, SlotIndex, hash,
+};
 use vave_seq::{HistoryError, OTHER_BYTES, TRACKS, TrackIndex};
 
 use super::{Session, UndoKey, to_bytes};
 use crate::{
-    modulators::{Assignment, Destination, Item, Modulation, Part, moved_step, parameter},
+    modulators::{Assignment, Destination, Item, Limit, Modulation, Part, moved_step, parameter},
     sound,
 };
 
@@ -45,13 +47,29 @@ impl Session {
         }
     }
 
-    pub(crate) fn modulator_position(
+    /// Returns where a modulator is, or `None` if it does not run.
+    #[must_use]
+    pub fn modulator_position(
         &self,
         track: TrackIndex,
         slot: SlotIndex,
     ) -> Option<ModulatorPosition> {
         let of_track = self.modulator_positions.get(usize::from(track.number()))?;
         *of_track.get(usize::from(slot.number()))?
+    }
+
+    /// Returns the outputs of a modulator, with the random values that its track plays.
+    #[must_use]
+    pub fn modulator_curve(&self, track: TrackIndex, slot: SlotIndex) -> ModulatorCurve {
+        let settings = self.modulation.track(track).get(slot);
+        let seed = hash(self.song.seed(), &[track.number().into()]);
+        ModulatorCurve::new(
+            settings.kind(),
+            settings.values(),
+            settings.steps(),
+            slot,
+            seed,
+        )
     }
 
     /// Returns a parameter in the patch of a track that a screen shows, and its value.
@@ -67,20 +85,24 @@ impl Session {
     }
 
     /// Turns the amount by which a modulator moves a parameter. An amount of 0 takes the
-    /// connection back. Nothing happens if no more connection fits.
+    /// connection back. Returns the limit if no more connection fits.
     pub(crate) fn turn_assignment(
         &mut self,
         track: TrackIndex,
         slot: SlotIndex,
         destination: Destination,
         detents: i8,
-    ) -> Result<(), HistoryError> {
+    ) -> Result<Option<Limit>, HistoryError> {
         let modulators = self.modulation.track(track);
-        let Some((place, assignment)) = modulators.assigned(slot, destination, detents) else {
-            return Ok(());
-        };
-        let value = assignment.map_or([0; OTHER_BYTES], Assignment::to_bytes);
-        self.change_modulation(track, Part::Assignment(place), value)
+        match modulators.assigned(slot, destination, detents) {
+            Err(limit) => Ok(Some(limit)),
+            Ok(None) => Ok(None),
+            Ok(Some((place, assignment))) => {
+                let value = assignment.map_or([0; OTHER_BYTES], Assignment::to_bytes);
+                self.change_modulation(track, Part::Assignment(place), value)?;
+                Ok(None)
+            }
+        }
     }
 
     /// Turns the parameter of a modulator that has this name.
@@ -126,20 +148,23 @@ impl Session {
         self.change_modulation(track, Part::Item(slot, Item::Step(step)), value)
     }
 
-    /// Chooses another kind for a modulator, which keeps what it moves.
+    /// Chooses another kind for a modulator, which keeps what it moves. Returns the limit if
+    /// the turn has skipped a kind without room for that.
     pub(crate) fn turn_modulator_kind(
         &mut self,
         track: TrackIndex,
         slot: SlotIndex,
         detents: i8,
-    ) -> Result<(), HistoryError> {
+    ) -> Result<Option<Limit>, HistoryError> {
         let modulators = self.modulation.track(track);
-        let Some(kind) = modulators.turned_kind(slot, detents) else {
-            return Ok(());
-        };
+        let (kind, limit) = modulators.turned_kind(slot, detents);
+        if kind == modulators.get(slot).kind() {
+            return Ok(limit);
+        }
         let mut value = [0; OTHER_BYTES];
         value[0] = kind as u8;
-        self.change_modulation(track, Part::Item(slot, Item::Kind), value)
+        self.change_modulation(track, Part::Item(slot, Item::Kind), value)?;
+        Ok(limit)
     }
 
     /// Replaces a part, and forgets the change if the undo has no room for the old value.
@@ -153,16 +178,13 @@ impl Session {
         let Some(old) = self.modulation.exchange(place, value) else {
             return Ok(());
         };
-        let entry = UndoKey::Modulation(track, part).entry(old);
-        if let Err(error) = self.history.record(&self.song, entry) {
+        if let Err(error) = self.record(UndoKey::Modulation(track, part), old) {
             self.modulation.exchange(place, old);
             return Err(error);
         }
         if let Some(count) = self.modulation_changes.get_mut(usize::from(track.number())) {
             *count = count.wrapping_add(1);
         }
-        self.is_unsaved = true;
-        self.changes = self.changes.wrapping_add(1);
         Ok(())
     }
 }

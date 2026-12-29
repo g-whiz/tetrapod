@@ -643,6 +643,9 @@ impl Interface {
         self.events = self.events.wrapping_add(1);
         let played = self.played_track();
         self.begin_gesture(event, session, now);
+        if !matches!(event, Event::Release(_)) {
+            self.modulation.forget_limit();
+        }
         if self.seq == Seq::Down && !matches!(event, Event::Release(_)) {
             self.seq = Seq::Used;
         }
@@ -1534,6 +1537,7 @@ impl Interface {
         self.sounds = [0; TRACKS];
         self.octaves = OCTAVES;
         self.effects = effects::View::default();
+        self.modulation.look_from_start();
         self.peek = None;
         self.replay = None;
         self.tapped = None;

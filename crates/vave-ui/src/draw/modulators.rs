@@ -9,8 +9,8 @@ use super::{
     CARD_RADIUS, CARD_SIZE, COLUMN_WIDTH, GAP, Label, PANEL_RADIUS, card, card_place,
     plot::{curve, root},
     sound::{
-        Look, PANEL, QUIET_SHARE, VALUES_HEIGHT, VALUES_TOP, disc, dot, draw_symbol, empty_card,
-        marks, point, value_area, value_card, value_of, value_text,
+        Look, PANEL, VALUES_HEIGHT, VALUES_TOP, colours, disc, dot, draw_symbol, empty_card, marks,
+        point, value_area, value_card, value_of, value_text,
     },
     text_around, value,
 };
@@ -48,22 +48,24 @@ impl Plot {
     fn new(session: &Session, track: TrackIndex, slot: SlotIndex) -> Self {
         let settings = session.modulation().track(track).get(slot);
         let kind = settings.kind();
-        let position = session.modulator_position(track, slot);
-        let present = position.unwrap_or_default();
+        let position = session
+            .modulator_position(track, slot)
+            .filter(|position| position.kind() == kind);
+        let (note, cycle) = position.map_or((0, 0), |at| (at.note(), at.cycle()));
         let (cycles, window) = match kind {
             ModulatorKind::Lfo | ModulatorKind::Envelope => (1, (0, 0)),
             ModulatorKind::Steps => (settings.choice("Length") + 1, (0, 0)),
             ModulatorKind::Random => match settings.choice("Repeat") {
                 0 => {
-                    let first = present.cycle() - present.cycle() % u32::from(RANDOM_VALUES);
-                    (RANDOM_VALUES, (present.note(), first))
+                    let first = cycle - cycle % u32::from(RANDOM_VALUES);
+                    (RANDOM_VALUES, (note, first))
                 }
-                count => (count, (present.note(), 0)),
+                count => (count, (note, 0)),
             },
         };
         Self {
             kind,
-            curve: ModulatorCurve::new(kind, settings.values(), settings.steps(), slot, 0),
+            curve: session.modulator_curve(track, slot),
             window,
             cycles,
             ends: ends(settings),
@@ -76,11 +78,11 @@ impl Plot {
         let (note, first) = self.window;
         let position = if self.kind == ModulatorKind::Envelope {
             let mut start = 0.0;
-            let mut found = ModulatorPosition::new(0, 5, 0.0);
+            let mut found = ModulatorPosition::new(self.kind, 0, 5, 0.0);
             for (stage, end) in (0..).zip(self.ends) {
                 if place < end {
                     let part = (place - start) / (end - start);
-                    found = ModulatorPosition::new(0, stage, part);
+                    found = ModulatorPosition::new(self.kind, 0, stage, part);
                     break;
                 }
                 start = end;
@@ -89,9 +91,14 @@ impl Plot {
         } else {
             let (cycle, part) = split(place * f32::from(self.cycles));
             if cycle < u32::from(self.cycles) {
-                ModulatorPosition::new(note, first.wrapping_add(cycle), part)
+                ModulatorPosition::new(self.kind, note, first.wrapping_add(cycle), part)
             } else {
-                ModulatorPosition::new(note, first.wrapping_add(cycle).wrapping_sub(1), 1.0)
+                ModulatorPosition::new(
+                    self.kind,
+                    note,
+                    first.wrapping_add(cycle).wrapping_sub(1),
+                    1.0,
+                )
             }
         };
         self.height_at(position)
@@ -188,8 +195,11 @@ impl MovingPoint {
         (self.place.1 - DOT, self.place.1 + DOT)
     }
 
-    pub(crate) fn has_same_curve(self, other: Self) -> bool {
-        self.window == other.window
+    /// Returns whether both pictures show the same curve. One without a point starts at the
+    /// first value of the first note.
+    pub(crate) fn has_same_curve(new: Option<Self>, old: Option<Self>) -> bool {
+        let window = |point: Option<Self>| point.map_or((0, 0), |point| point.window);
+        window(new) == window(old)
     }
 }
 
@@ -241,10 +251,17 @@ pub(super) fn list(canvas: &mut Canvas<'_>, interface: &Interface, session: &Ses
         };
         canvas.begin_part(0);
         card(canvas, area, PANEL_RADIUS, is_selected, back);
-        badge(canvas, (x + 9, y + 9), slot, is_selected);
+        let is_full = interface.is_full(session, slot);
+        badge(
+            canvas,
+            (x + 9, y + 9),
+            slot,
+            badge_colour(is_selected, is_full),
+        );
+        let dots = if is_full { theme::FULL } else { theme::TEXT };
         let mut column = x + 100;
         for _ in 0..modulators.count(slot).min(MOST_DOTS) {
-            disc(canvas, (column, y + 18), 3, theme::TEXT);
+            disc(canvas, (column, y + 18), 3, dots);
             column -= 9;
         }
         let look = Look {
@@ -255,13 +272,19 @@ pub(super) fn list(canvas: &mut Canvas<'_>, interface: &Interface, session: &Ses
     }
 }
 
-/// Draws the number of a modulator.
-fn badge(canvas: &mut Canvas<'_>, (x, y): (i16, i16), slot: SlotIndex, is_selected: bool) {
-    let back = if is_selected {
+/// Returns the colour behind the number of a modulator.
+const fn badge_colour(is_selected: bool, is_full: bool) -> Colour {
+    if is_full {
+        theme::FULL
+    } else if is_selected {
         theme::SELECTED
     } else {
         theme::TEXT
-    };
+    }
+}
+
+/// Draws the number of a modulator.
+fn badge(canvas: &mut Canvas<'_>, (x, y): (i16, i16), slot: SlotIndex, back: Colour) {
     canvas.rounded(Area::new(x, y, 20, 18), 6, back);
     let number = Label::new(format_args!("{}", slot.number() + 1));
     text_around(canvas, number.as_str(), (x + 10, y + 9), theme::INK);
@@ -279,7 +302,9 @@ fn panel(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     canvas.rounded(PANEL, PANEL_RADIUS, look.back);
     for slot in SlotIndex::all() {
         let x = 14 + 25 * i16::from(slot.number());
-        badge(canvas, (x, 12), slot, slot == interface.modulator());
+        let is_full = interface.is_full(session, slot);
+        let back = badge_colour(slot == interface.modulator(), is_full);
+        badge(canvas, (x, 12), slot, back);
     }
     let plot = Plot::new(session, interface.track(), interface.modulator());
     if interface
@@ -339,16 +364,6 @@ pub(super) fn page(canvas: &mut Canvas<'_>, interface: &Interface, session: &Ses
     }
     let number = interface.modulator_page(session);
     marks(canvas, number, pages(kind).len());
-}
-
-/// Returns the colours of the card of a value, of its icon, and of its text.
-const fn colours(colour: Colour, has_effect: bool) -> (Colour, Colour, Colour) {
-    if has_effect {
-        (theme::PANEL, colour, theme::TEXT)
-    } else {
-        let back = theme::QUIET_PANEL;
-        (back, back.mixed(colour, QUIET_SHARE), theme::QUIET_TEXT)
-    }
 }
 
 fn icon(name: &str) -> Option<&'static Icon> {
