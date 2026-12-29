@@ -403,7 +403,7 @@ These details are proposals:
 - The hit plays once with each change, at most every 100 ms, as a chop does in its editor. If the song plays a clip that holds the hit, the clip plays the new sound at its next note instead.
 - A hit that sounds keeps its old sound until its next note, so a change makes no click. A test compares its samples with those of a hit without a change.
 - The card of a hit always shows the type as its icon and the engine as its text. The rows of the step editor have the same icons. No overlay is needed therefore.
-- An undo takes back a whole turn of a knob with all values, and selects the hit. `UndoKey::Hit` keeps the 12 values of a sound in two entries of the history.
+- An undo takes back a whole turn of a knob with all values, and selects the hit. `UndoKey::Hit` keeps the 12 values of a sound in two entries of the history, and a turn of one of these values uses the same entries. Each stored value has exactly one key, so the order of the entries in a step makes no difference. A test compares the session before and after steps with random changes.
 
 These parts are missing: the recordings of the 909 and of other machines, the congas, the ride, and the maracas, and a judgement by ear of the values for FM and noise (Section 7.2 of `docs/design/engine.md`).
 

@@ -231,3 +231,40 @@ fn the_page_in_view_exists_for_every_engine() {
         assert!(values(&stage, 1)[10] < level, "the last page has the level");
     }
 }
+
+#[test]
+fn an_undo_and_a_redo_bring_back_all_values_of_a_step_in_any_order() {
+    let change =
+        |stage: &mut Stage, knob: Knob| stage.turn(knob, if knob == Knob::Two { 9 } else { 1 });
+    let orders = [
+        &[Knob::Two, Knob::Algorithm][..],
+        &[Knob::Algorithm, Knob::Two],
+        &[Knob::Two, Knob::Algorithm, Knob::Two],
+        &[Knob::Algorithm, Knob::Two, Knob::Algorithm],
+    ];
+    for page in 0..2 {
+        for order in orders {
+            let mut stage = kit();
+            stage.tap(white(1));
+            stage.tap(button(Button::Edit));
+            for _ in 0..page {
+                stage.tap(button(Button::OctaveUp));
+            }
+            let old = values(&stage, 1);
+            stage.press(white(1));
+            for knob in order {
+                let before = values(&stage, 1);
+                change(&mut stage, *knob);
+                assert_ne!(values(&stage, 1), before, "{knob:?} of {order:?}");
+            }
+            stage.release(white(1));
+            let new = values(&stage, 1);
+            for _ in 0..2 {
+                stage.chord(button(Button::Edit), button(Button::OctaveDown));
+                assert_eq!(values(&stage, 1), old, "undo of {order:?}");
+                stage.chord(button(Button::Edit), button(Button::OctaveUp));
+                assert_eq!(values(&stage, 1), new, "redo of {order:?}");
+            }
+        }
+    }
+}

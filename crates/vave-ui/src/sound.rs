@@ -214,6 +214,26 @@ impl SoundPart {
             Self::Second => [6, 7, 8, 9, 12, 13],
         }
     }
+
+    /// Returns the hit and the part that a value of the kit belongs to, if it is in one.
+    pub(crate) fn of_value(number: u8) -> Option<(HitIndex, Self)> {
+        let (hit, number) = HitIndex::of_value(number)?;
+        let mut parts = Self::ALL.into_iter();
+        let part = parts.find(|part| part.numbers().contains(&number))?;
+        Some((hit, part))
+    }
+
+    /// Returns the number in the kit of the first value that differs.
+    pub(crate) fn first_change(
+        self,
+        hit: HitIndex,
+        old: [Norm; PART_VALUES],
+        new: [Norm; PART_VALUES],
+    ) -> Option<u8> {
+        let values = self.numbers().into_iter().zip(old).zip(new);
+        let mut changed = values.filter(|((_, old), new)| old != new);
+        changed.next().map(|((number, _), _)| place(hit, number))
+    }
 }
 
 /// Returns the entry of the type that lies `detents` further in the list. It keeps the engine if
