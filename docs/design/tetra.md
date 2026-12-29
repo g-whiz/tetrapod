@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-27 |
+| Date | 2026-12-29 |
 | Applies to | The mascot Tetra, its looks, which stand in place of names for presets, and the presets of the instruments |
 
 ## Abstract

@@ -2,7 +2,7 @@
 
 use vave_engine::chops::{Chop, ChopMode, ChopSettings, ChopSpeed};
 use vave_mod::Norm;
-use vave_seq::{ClipStep, Edit, Note, NoteLength, NoteNumber, Pitch};
+use vave_seq::{ClipStep, Command, Edit, Note, NoteLength, NoteNumber, Pitch, Tempo};
 use vave_ui::{Button, Knob, Screen};
 
 use crate::stage::{BREAK_SAMPLES, Stage, button, clip, white};
@@ -448,23 +448,68 @@ fn a_turn_plays_the_chop_only_while_the_song_is_stopped() {
     stage.tap(button(Button::Home));
     stage.play(100);
     assert_eq!(stage.sounding(), []);
+
+    let play_song = |detents| {
+        let mut stage = sound_page(5, 0);
+        stage.tap(button(Button::Play));
+        stage.play(300);
+        let before = settings(&stage, 5);
+        stage.turn(Knob::Two, detents);
+        assert_eq!(settings(&stage, 5) == before, detents == 0);
+        stage.starts_within(700)
+    };
+    assert_eq!(play_song(1), play_song(0));
 }
 
 #[test]
-fn the_speed_offers_three_lengths_of_the_time_stretch() {
-    let mut stage = sound_page(6, 0);
-    for speed in [
-        ChopSpeed::ShortStretch,
-        ChopSpeed::Stretch,
-        ChopSpeed::LongStretch,
-    ] {
-        stage.turn(Knob::One, 1);
-        assert_eq!(settings(&stage, 6).speed(), speed);
+fn the_pages_of_a_chop_that_is_not_set_change_nothing() {
+    let mut stage = Stage::without_breaks();
+    stage.turn(Knob::Select, 1);
+    stage.tap(button(Button::Edit));
+    stage.tap(white(2));
+    for _ in 0..2 {
+        stage.tap(button(Button::OctaveUp));
+        assert_eq!(stage.interface.screen(), Screen::Sound);
+        for knob in [Knob::One, Knob::Two, Knob::Three, Knob::Four] {
+            stage.turn(knob, 3);
+        }
+        stage.draw();
     }
-    for _ in 0..5 {
-        stage.turn(Knob::One, -1);
-    }
-    assert_eq!(settings(&stage, 6).speed(), ChopSpeed::Fixed);
+    assert_eq!(stage.session.chops().get(2), None);
+}
+
+/// Sets the pitch of the chop on the first page, and returns the picture of its waveform.
+fn waveform_at_pitch(stage: &mut Stage, pitch: u16) -> Vec<[u8; 2]> {
+    let pitch = Norm::saturating(pitch);
+    let mut detents = |step, is_done: fn(Norm, Norm) -> bool| {
+        while !is_done(settings(stage, 5).value(ChopSettings::PITCH), pitch) {
+            stage.turn(Knob::Two, step);
+        }
+    };
+    detents(-1, |value, pitch| value <= pitch);
+    detents(1, |value, pitch| value >= pitch);
+    stage.read_waveforms();
+    stage.drawn_from(0)[..120 * 240].to_vec()
+}
+
+#[test]
+fn the_waveform_of_an_envelope_follows_the_speed_up_to_its_limit() {
+    let mut stage = sound_page(5, 0);
+    stage.turn(Knob::One, -1);
+    assert_eq!(settings(&stage, 5).speed(), ChopSpeed::Fixed);
+    stage.tap(button(Button::OctaveUp));
+    stage.turn(Knob::One, 1);
+    stage.turn(Knob::Three, 60);
+    stage.tap(button(Button::OctaveDown));
+    let mut at = |pitch| waveform_at_pitch(&mut stage, pitch);
+    assert!(at(16_384) != at(22_000), "a faster chop has a wider attack");
+    assert!(at(30_000) != at(32_000), "the speed is below its limit");
+    stage.turn(Knob::One, 1);
+    stage.session.command(Command::Tempo(Tempo::MAX));
+    stage.play(10);
+    assert_eq!(stage.session.tempo(), Tempo::MAX);
+    let mut at = |pitch| waveform_at_pitch(&mut stage, pitch);
+    assert!(at(30_000) == at(32_000), "the engine plays both alike");
 }
 
 /// The length of its note ends a chop only with an envelope.
@@ -487,4 +532,21 @@ fn only_a_line_shows_the_length_of_a_single_chop_in_shot_mode() {
         second_steps.push(picture[row + 17] == picture[row + 5]);
     }
     assert_eq!(second_steps, [false, true]);
+}
+
+#[test]
+fn the_speed_offers_three_lengths_of_the_time_stretch() {
+    let mut stage = sound_page(6, 0);
+    for speed in [
+        ChopSpeed::ShortStretch,
+        ChopSpeed::Stretch,
+        ChopSpeed::LongStretch,
+    ] {
+        stage.turn(Knob::One, 1);
+        assert_eq!(settings(&stage, 6).speed(), speed);
+    }
+    for _ in 0..5 {
+        stage.turn(Knob::One, -1);
+    }
+    assert_eq!(settings(&stage, 6).speed(), ChopSpeed::Fixed);
 }

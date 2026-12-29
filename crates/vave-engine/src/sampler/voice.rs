@@ -1,5 +1,5 @@
 use vave_dsp::{
-    FadeOut, SAMPLE_RATE, StereoGain, TICK_FRAMES,
+    FadeOut, StereoGain, TICK_FRAMES,
     decoder::Speed,
     envelope::{Attack, Decay, Envelope, Release, Sustain},
     exp2,
@@ -13,22 +13,13 @@ use super::{
     stretch::{Pace, Span, Stretch, to_f32},
 };
 use crate::{
-    Recording, TickBuffer,
-    chops::{Chop, ChopMode, ChopSettings, ChopSpeed},
+    Recording, SAMPLER_LEVEL, SAMPLER_PAN, SAMPLER_PITCH, TickBuffer,
+    chops::{Chop, ChopMode, ChopSettings},
     note::pan_gains,
     voices::{NoteFrames, Reader, Tail},
 };
 
 const TICK: usize = TICK_FRAMES as usize;
-
-const QUARTER_NOTES_PER_BAR: f32 = 4.0;
-
-/// The numbers of the parameters.
-mod number {
-    pub(super) const LEVEL: u8 = 0;
-    pub(super) const PITCH: u8 = 1;
-    pub(super) const PAN: u8 = 2;
-}
 
 /// The parameters that all chops share, in a tick.
 #[derive(Clone, Copy, Debug)]
@@ -43,9 +34,9 @@ impl Values {
     pub(super) fn read(table: Table, modulation: &TrackModulation, voice: VoiceIndex) -> Self {
         let of_voice = |number| table.voice_value(modulation, number, voice);
         Self {
-            pitch: of_voice(number::PITCH),
-            level: of_voice(number::LEVEL),
-            pan: of_voice(number::PAN),
+            pitch: of_voice(SAMPLER_PITCH),
+            level: of_voice(SAMPLER_LEVEL),
+            pan: of_voice(SAMPLER_PAN),
         }
     }
 }
@@ -174,23 +165,15 @@ impl Voice {
         quarter_notes_per_frame: f32,
     ) -> Speeds {
         let speed = self.chop.settings().speed();
-        let original = if speed == ChopSpeed::Fixed {
-            recording.sample_rate() / SAMPLE_RATE
-        } else {
-            to_f32(recording.samples()) * quarter_notes_per_frame
-                / (QUARTER_NOTES_PER_BAR * f32::from(recording.bars()))
-        };
-        let pitch = exp2((self.sound.pitch + values.pitch) * (1.0 / 12.0));
+        let semitones = self.sound.pitch + values.pitch;
         let cycle = speed.cycle();
-        let original = if cycle.is_some() {
-            original
-        } else {
-            original * pitch
-        };
-        let place = original.clamp(Speed::MIN.value(), Speed::MAX.value());
         Speeds {
-            place: Speed::new(place).unwrap_or(Speed::MIN),
-            pitch,
+            place: speed.playback(recording, quarter_notes_per_frame, semitones),
+            pitch: if cycle.is_some() {
+                exp2(semitones * (1.0 / 12.0))
+            } else {
+                1.0
+            },
             cycle,
         }
     }

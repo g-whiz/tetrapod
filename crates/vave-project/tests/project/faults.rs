@@ -361,6 +361,11 @@ fn chops_outside_their_limits_are_refused() {
         chop[place] = byte;
         assert_eq!(chops(&chop), range(8));
     }
+    for loop_or_direction in [0x08, 0x10, 0x20, 0x71] {
+        let mut chop = chop.clone();
+        chop[8] = loop_or_direction;
+        assert_eq!(chops(&chop), Err((LoadFault::LaterFeature, 8)));
+    }
 }
 
 #[test]

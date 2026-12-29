@@ -7,10 +7,17 @@ use crate::SYNTHESIZER_VOICES;
 pub static SAMPLER: ModuleDescriptor =
     ModuleDescriptor::declare(ModuleKind::new(1), &SAMPLER_PARAMETERS);
 
+/// The number of the level in [`SAMPLER`].
+pub const SAMPLER_LEVEL: u8 = 0;
+/// The number of the pitch in [`SAMPLER`].
+pub const SAMPLER_PITCH: u8 = 1;
+/// The number of the pan in [`SAMPLER`].
+pub const SAMPLER_PAN: u8 = 2;
+
 static SAMPLER_PARAMETERS: [Descriptor; 3] = [
-    level(0, "Level", Norm::ONE).per_voice(),
-    pitch(1, "Pitch").with_note_value(NoteValue::Engine),
-    pan(2, "Pan").per_voice(),
+    level(SAMPLER_LEVEL, "Level", Norm::ONE).per_voice(),
+    pitch(SAMPLER_PITCH, "Pitch").with_note_value(NoteValue::Engine),
+    pan(SAMPLER_PAN, "Pan").per_voice(),
 ];
 
 /// The values of a chop, each at the place of its number. They belong to the chop and not to

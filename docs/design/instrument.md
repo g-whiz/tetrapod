@@ -480,7 +480,7 @@ The number of pictures does not show whether the display skips, because it leave
 - The page of the drum kit is complete 118 to 127 ms after ENV goes down, and up to 177 ms with three effects and modulators.
 
 - The blocks are those that CPU0 counts, with its waits. They have 256 frames. A job of CPU1 stands for 128 frames, and its share is that of these 128.
-- The breaks are the recorded ones, which the sampler reads from the flash. The interpolation from 8 points (Section 4.2.1 of `docs/design/engine.md`) raises the cost of a chop by about 7,000 cycles in each half of a block, by the costs with which `vave-engine` plans. The list for the code in RAM comes from the scenes with effects and modulators. With the list from the scenes without them, the mean of a scene was 38.3% to 42.4%, so this table shows more than the least that is possible.
+- The breaks are the recorded ones, which the sampler reads from the flash. The interpolation from 8 points (Section 4.2.1 of `docs/design/engine.md`) raises the cost of a chop by about 4,000 cycles in each half of a block, by the costs with which `vave-engine` plans. The list for the code in RAM comes from the scenes with effects and modulators. With the list from the scenes without them, the mean of a scene was 38.3% to 42.4%, so this table shows more than the least that is possible.
 - For the two columns with knobs, one of the four value knobs turns by one step every 20 ms, for about a second on each screen. The check also fails if a block is late then.
 - The slots for insert effects are empty, and the four LFOs of each track move nothing.
 

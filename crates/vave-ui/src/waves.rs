@@ -147,9 +147,9 @@ impl Waves {
         &self.view_gains.columns
     }
 
-    /// Follows the loudness of the chop that `view` shows, or else of the next chop in the grid
-    /// whose loudness changed. Returns whether there was one.
-    fn follow_loudness(&mut self, session: &Session, view: Option<View>) -> bool {
+    /// Follows the loudness of the chop that `view` shows, or else of the next chop whose
+    /// loudness changed, if the grid shows them. Returns whether there was one.
+    fn follow_loudness(&mut self, session: &Session, view: Option<View>, shows_grid: bool) -> bool {
         let loudness = |number: u8, part: Option<Part>| {
             let chop = session.chops().get(number)?;
             let recording = session.breaks().get(usize::from(chop.recording()))?;
@@ -159,6 +159,9 @@ impl Waves {
         if let Some(view) = view {
             let loudness = loudness(view.chop, Some(view.part));
             return loudness.is_some_and(|loudness| self.view_gains.follow(loudness));
+        }
+        if !shows_grid {
+            return false;
         }
         let mut cells = (0..).zip(&mut self.cell_gains);
         cells.any(|(number, gains)| {
@@ -206,8 +209,16 @@ impl Waves {
 
     /// Follows the loudness of a chop, or reads the next block of samples. Returns whether that
     /// finished a waveform, or `None` if there was nothing to do.
-    pub(crate) fn prepare(&mut self, session: &Session, view: Option<View>) -> Option<Progress> {
-        if self.follow_loudness(session, view) {
+    ///
+    /// The waveforms of the grid take shape on every screen, and their loudness only where the
+    /// grid shows them.
+    pub(crate) fn prepare(
+        &mut self,
+        session: &Session,
+        view: Option<View>,
+        shows_grid: bool,
+    ) -> Option<Progress> {
+        if self.follow_loudness(session, view, shows_grid) {
             return Some(Progress::Finished);
         }
         if self.draft.is_none() {

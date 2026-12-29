@@ -134,3 +134,69 @@ fn a_sounding_chop_follows_its_settings_and_keeps_its_part() {
     assert!(whole[4000..11_000].iter().any(|sample| *sample != 0.0));
     assert!(released[4000..].iter().all(|sample| *sample == 0.0));
 }
+
+#[test]
+fn a_released_chop_keeps_fading_when_it_becomes_a_shot() {
+    let slow = [
+        (ChopSettings::MODE, Norm::ONE),
+        (ChopSettings::RELEASE, Norm::ONE),
+    ];
+    let released = play_with_change(&slow, &[]);
+    assert!(released[3000..11_000].iter().any(|sample| *sample != 0.0));
+    let changed = play_with_change(&slow, &[(ChopSettings::MODE, Norm::ZERO)]);
+    assert_eq!(changed, released);
+}
+
+#[test]
+fn the_mode_at_the_end_of_the_note_decides_whether_the_chop_ends() {
+    let data = noise(48);
+    let recordings = [recording(&data, 24_000, 1)];
+    let sounds_later = |before: &[(u8, Norm)], after: &[(u8, Norm)]| {
+        let original = chop(0, 0, 12_000);
+        let mut stage = Stage::new(&recordings, &[original], before);
+        stage.press(&[down(0, 0), up(3000, 0)]);
+        stage.run(2048);
+        let changed = Some(with(with(original, before), after));
+        stage.sampler.chops_mut().set(0, changed).unwrap();
+        stage.run(8192);
+        stage.audio[0][5000..].iter().any(|sample| *sample != 0.0)
+    };
+    assert!(!sounds_later(&[], &PLAIN));
+    assert!(sounds_later(&PLAIN, &[(ChopSettings::MODE, Norm::ZERO)]));
+}
+
+#[test]
+fn a_chop_without_a_fade_out_has_its_whole_gain_behind_its_end() {
+    for rest in [-4.0, -0.1, 0.0, 0.5, 1.0] {
+        assert_eq!(ChopSettings::DEFAULT.gain_before_end(rest), 1.0, "{rest}");
+    }
+    let faded = ChopSettings::DEFAULT.with(FADE_OUT, Norm::saturating(1));
+    assert_eq!(faded.gain_before_end(-0.1), 1.0, "it rounds to no fade-out");
+}
+
+/// The recording can end before a chop that was cut from a longer one.
+#[test]
+fn a_chop_that_starts_at_the_end_of_its_recording_stays_finite_and_short() {
+    const SAMPLES: u32 = 24_000;
+    let data = noise(48);
+    let recordings = [recording(&data, SAMPLES, 1)];
+    for left in [1, 2, 20, 31, 32, 33, 100, 128, 200] {
+        for (pitch, speed) in [Norm::ZERO, Norm::HALF, Norm::ONE]
+            .into_iter()
+            .flat_map(|pitch| (0..5).map(move |speed| (pitch, Norm::for_choice(speed, 5))))
+        {
+            let start = SAMPLES - left;
+            let settings = [(PITCH, pitch), (ChopSettings::SPEED, speed)];
+            let chop = with(chop(0, start, start + 9000), &settings);
+            let mut stage = Stage::new(&recordings, &[chop], &[]);
+            stage.press(&[down(0, 0)]);
+            stage.run(16_384);
+            let mut samples = stage.audio.iter().flatten();
+            assert!(
+                samples.all(|sample| sample.is_finite() && sample.abs() <= 1.5),
+                "{left} samples left, {pitch:?}, {speed:?}"
+            );
+            assert!(stage.audio[0][16_000..].iter().all(|sample| *sample == 0.0));
+        }
+    }
+}
