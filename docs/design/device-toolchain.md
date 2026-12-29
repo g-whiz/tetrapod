@@ -380,16 +380,25 @@ The check does not see the recovery core, whose bytes lie in both images without
 
 `just check` stays limited to the host, so it needs no device toolchain. `just check-device` runs Clippy, rustdoc, `check-feature-docs`, `cargo-deny`, and the tests on the runner, builds the six images, runs the checks of Sections 6 and 7, of Section 11 of `docs/design/recovery-core.md`, of Section 5 of `docs/design/clock-and-status.md`, of the RAM reader (Section 5), of the timing program (Section 7 of `docs/design/ram-timing.md`), of the stacks (Section 5), of the interface (Section 4 of `docs/design/interface-code.md`), of the time to draw it (Section 5), and of Section 4 of `docs/design/flash-gate.md` with their self-tests, and reports the image sizes. `AGENTS.md` says when it is required.
 
-`just check-device` has three parts. `just check-device-tests` runs the checks and tests of the runner and the self-tests of the device checks, `just check-device-scenes` plays the scenes of the song in the time of the chip, and `just check-device-images` runs everything else. CI runs the parts in three jobs beside each other, `device-tests`, `device-scenes`, and `device`, because one job came close to its limit of 60 minutes on a slow machine. The limits of `device` and `device-tests` are 90 minutes. The model of the caches for both cores takes minutes for each scene, and a job reached 60 minutes on a slow machine after all of its checks had passed.
+`just check-device` has six parts, which CI runs beside each other, each as one job of the matrix `device` with a limit of 90 minutes:
 
-The CI job `device` does the following:
+| Recipe | Contents | Time in CI, about |
+| --- | --- | --- |
+| `just check-device-tests` | The checks and tests of the runner, and the self-tests for the programs of download mode and for the choice of the code in RAM | 25 minutes |
+| `just check-device-self-test` | The self-tests of the device checks | 55 minutes |
+| `just check-device-recovery` | The scenarios of the recovery core | 35 minutes |
+| `just check-device-package` | The checks on what the packages hold | 40 minutes |
+| `just check-device-scenes` | The scenes of the song in the time of the chip | 45 minutes |
+| `just check-device-images` | Everything else | 30 minutes |
+
+The first four times come from the steps of a run in which two jobs held all of this and one ran into its limit (measured in CI, 2026-12-29). The time of the scenes is an estimate, because their check has grown since.
+
+Each job does the following:
 
 1. Restore the downloaded archives from a cache whose key is derived from the pin file.
 2. Run `just toolchain-install`, which checks each archive against its committed hash before it unpacks it.
-3. Run `just check-device-images`.
-4. Write the size of each image to the job summary, because code size is a constraint (Section 7.2 of `docs/design/architecture.md`).
-
-The job `device-tests` has the first two steps too, and then runs `just check-device-tests`.
+3. Run its recipe.
+4. In the job of `check-device-images`, build the page of the emulator, and write the size of each image to the job summary, because code size is a constraint (Section 7.2 of `docs/design/architecture.md`).
 
 The cache holds only the archives. A cached copy of the unpacked toolchain would be used without a check against the hashes.
 
