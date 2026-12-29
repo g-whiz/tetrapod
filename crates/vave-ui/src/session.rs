@@ -116,6 +116,8 @@ pub struct Session {
     peaks: [u8; TRACKS],
     /// The same with a faster fall, which leaves room for the next hit.
     loudness: [u8; TRACKS],
+    /// The first value of a drum hit that the last undo or redo changed.
+    restored: Option<u8>,
     /// The number of changes of the song and of the mixer.
     changes: u32,
     /// Whether the project differs from what was saved or opened last.
@@ -158,6 +160,7 @@ impl Session {
             block_start: 0,
             peaks: [0; TRACKS],
             loudness: [0; TRACKS],
+            restored: None,
             changes: 0,
             is_unsaved: false,
         }
@@ -271,7 +274,15 @@ impl Session {
         if new == old {
             return Ok(());
         }
-        self.record(UndoKey::Sound(track, number), to_bytes(old))?;
+        let part = Some(track)
+            .filter(|track| Self::kind(*track) == TrackKind::Drums)
+            .and_then(|_| SoundPart::of_value(number));
+        if let Some((hit, part)) = part {
+            let old = part_to_bytes(self.sounds.kit().part((hit, part)));
+            self.record(UndoKey::Hit(track, hit, part), old)?;
+        } else {
+            self.record(UndoKey::Sound(track, number), to_bytes(old))?;
+        }
         if Self::kind(track) == TrackKind::Sampler {
             chop::replace(&mut self.chops, number, new);
         } else {
@@ -482,10 +493,12 @@ impl Session {
             sounds,
             effects,
             modulation,
+            restored,
             ..
         } = self;
+        *restored = None;
         let changed = history.undo(song, |other| {
-            exchange((chops, sounds, effects, modulation), other)
+            exchange((chops, sounds, effects, modulation), other, restored)
         });
         self.count_modulation_changes();
         self.is_unsaved |= changed.is_some();
@@ -502,14 +515,21 @@ impl Session {
             sounds,
             effects,
             modulation,
+            restored,
             ..
         } = self;
+        *restored = None;
         let changed = history.redo(song, |other| {
-            exchange((chops, sounds, effects, modulation), other)
+            exchange((chops, sounds, effects, modulation), other, restored)
         });
         self.count_modulation_changes();
         self.is_unsaved |= changed.is_some();
         changed
+    }
+
+    /// Returns the number of the first value of a drum hit that the last undo or redo changed.
+    pub(crate) const fn restored_value(&self) -> Option<u8> {
+        self.restored
     }
 
     /// Reports the loudest sample of a track in a block, of which 1.0 is full
@@ -682,10 +702,13 @@ impl Session {
 }
 
 /// What a key of the undo names beside the song.
+///
+/// No two keys name the same value, because the entries of a step come back in no particular
+/// order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum UndoKey {
     Chop(u8),
-    /// The value with this number in the sound of a track.
+    /// The value with this number in the sound of a track, if it is in no [`SoundPart`].
     Sound(TrackIndex, u8),
     /// A part of what the sound of a hit of a drum track sets.
     Hit(TrackIndex, HitIndex, SoundPart),
@@ -799,10 +822,12 @@ fn part_from_bytes(bytes: [u8; OTHER_BYTES]) -> [Norm; PART_VALUES] {
     })
 }
 
-/// Puts back what the undo kept, and returns what it replaces.
+/// Puts back what the undo kept, and returns what it replaces. `restored` keeps the first value
+/// of a drum hit that this changes.
 fn exchange(
     (chops, sounds, effects, modulation): (&mut Chops, &mut Sounds, &mut Effects, &mut Modulation),
     other: Other,
+    restored: &mut Option<u8>,
 ) -> [u8; OTHER_BYTES] {
     let old = match UndoKey::from_number(other.key()) {
         Some(UndoKey::Chop(number)) => {
@@ -825,9 +850,9 @@ fn exchange(
         }
         Some(UndoKey::Hit(_, hit, part)) => {
             let values = part_from_bytes(other.value());
-            Some(part_to_bytes(
-                sounds.kit_mut().replace_part((hit, part), values),
-            ))
+            let old = sounds.kit_mut().replace_part((hit, part), values);
+            *restored = restored.or_else(|| part.first_change(hit, old, values));
+            Some(part_to_bytes(old))
         }
         Some(UndoKey::Modulation(track, part)) => modulation.exchange((track, part), other.value()),
         Some(UndoKey::Effect(part)) => Some(effects.exchange(part, other.value())),
@@ -835,4 +860,91 @@ fn exchange(
     };
     debug_assert!(old.is_some(), "the undo keeps only what existed");
     old.unwrap_or(other.value())
+}
+
+#[cfg(test)]
+mod tests {
+    use vave_mod::{InsertIndex, SlotIndex};
+    use vave_seq::TrackIndex;
+
+    use super::{Chops, Effects, Modulation, Session, Sounds};
+    use crate::{
+        effects::{Effect, EffectKind},
+        modulators::Destination,
+        sound::{HitIndex, with_engine, with_type},
+    };
+
+    fn change(session: &mut Session, [what, number, value, detents]: [u8; 4]) {
+        let detents = detents.cast_signed() / 8;
+        let [track, slot] = [number % 4, number / 4 % 4];
+        let track = TrackIndex::new(track).unwrap();
+        let of_modulator = SlotIndex::new(slot).unwrap();
+        let slot = InsertIndex::new(slot % 3).unwrap();
+        let [drums, sampler, _, synthesizer] =
+            [0, 1, 2, 3].map(|track| TrackIndex::new(track).unwrap());
+        let hit = HitIndex::new(number % 2).unwrap();
+        match what % 10 {
+            0 | 1 => session.turn_sound(drums, value % 32, detents),
+            2 => session
+                .choose_sound(drums, hit, |present| with_engine(present, detents))
+                .map(|_| ()),
+            3 => session
+                .choose_sound(drums, hit, |present| with_type(present, detents))
+                .map(|_| ()),
+            4 => session.turn_sound(synthesizer, value, detents),
+            5 => {
+                let kind = EffectKind::ALL.get(usize::from(value % 8)).copied();
+                session.set_effect(track, slot, Effect::new(kind))
+            }
+            6 => session.turn_sound(sampler, value, detents),
+            7 => session.turn_send(value % 6, detents),
+            8 => session
+                .turn_modulator_kind(track, of_modulator, detents)
+                .map(|_| ()),
+            _ => session
+                .turn_assignment(
+                    track,
+                    of_modulator,
+                    Destination::of_instrument(value % 40),
+                    detents,
+                )
+                .map(|_| ()),
+        }
+        .unwrap();
+    }
+
+    fn state(session: &Session) -> (Sounds, Chops, Effects, Modulation) {
+        (
+            session.sounds.clone(),
+            session.chops.clone(),
+            session.effects,
+            session.modulation.clone(),
+        )
+    }
+
+    #[test]
+    fn a_step_comes_back_whole_whatever_it_holds() {
+        let mut random = 1_u32;
+        for _ in 0..300 {
+            let mut session = Session::new();
+            let mut states = [(); 4].map(|()| state(&session));
+            for next in states.iter_mut().skip(1) {
+                for _ in 0..12 {
+                    random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    let mixed = random ^ (random >> 16);
+                    change(&mut session, mixed.wrapping_mul(0x9E37_79B1).to_be_bytes());
+                }
+                session.end_step();
+                *next = state(&session);
+            }
+            for expected in states.iter().rev().skip(1) {
+                session.undo();
+                assert!(state(&session) == *expected, "undo");
+            }
+            for expected in states.iter().skip(1) {
+                session.redo();
+                assert!(state(&session) == *expected, "redo");
+            }
+        }
+    }
 }

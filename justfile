@@ -377,7 +377,7 @@ check-device-ram-code: (device-build "vave-firmware") (device-build "vave-firmwa
     @scripts/check-ram-code crates/vave-firmware/ram-code-release.txt target/device/vave-firmware.elf
     @scripts/check-ram-code crates/vave-firmware/ram-code.txt target/device/vave-firmware-test.elf
 
-# Check that no function of the release build or the test build multiplies or divides 64-bit numbers, apart from the measurements of the test build
+# Check that no function of the release build or the test build multiplies or divides 64-bit numbers, apart from the measurements of the test build and the recovery core, which the check does not see
 [group('device')]
 check-device-wide-math: (device-build "vave-firmware") (device-build "vave-firmware-test")
     @scripts/check-wide-math target/device/vave-firmware.elf target/device/vave-firmware-test.elf
