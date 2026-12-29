@@ -334,15 +334,20 @@ impl Device {
     }
 
     /// Assigns a modulator of a synthesizer, gives each of the four another kind, and turns the
-    /// knobs on their pages. The points on the curves move.
+    /// knobs on their pages. The points on the curves and the marks at the values move.
     #[inline(never)]
     fn show_modulators(&mut self) {
         let [home, lfo, edit] = [Button::Home, Button::Lfo, Button::Edit].map(Control::Button);
         self.open(8);
         self.tap(Control::Button(Button::Seq));
         self.press(Some(lfo));
-        self.turn(Knob::One, 20);
+        for knob in [Knob::One, Knob::Two, Knob::Three, Knob::Four] {
+            self.turn(knob, 20);
+        }
         self.measure("assignment");
+        self.release(Some(lfo));
+        self.measure("moving values");
+        self.press(Some(lfo));
         self.tap(edit);
         self.release(Some(lfo));
         for detents in [1, 2, 3] {

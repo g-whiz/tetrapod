@@ -548,6 +548,9 @@ pub(super) fn range(
     (x, y, width): (i16, i16, i16),
 ) {
     const HEIGHT: i16 = 3;
+    if !canvas.shows(y - 2, HEIGHT + 4) {
+        return;
+    }
     let reach = session.modulation().track(track).reach(destination);
     let parameter = session.parameter(track, destination);
     let (Some((low, high)), Some((_, stored))) = (reach, parameter) else {
@@ -564,7 +567,8 @@ pub(super) fn range(
     );
     let mark = Area::new(middle - 1, y - 1, GAP / 2, HEIGHT + 2);
     canvas.fill(mark, theme::TEXT);
-    if let Some(moved) = session.moved_value(track, destination) {
+    let output = |slot| session.modulator_output(track, slot);
+    if let Some(moved) = session.moved_value(track, destination, output) {
         let (x, _) = point(area, moved, 0.0);
         disc(canvas, (x, y + 1), MARK, theme::TEXT);
     }
@@ -574,8 +578,13 @@ pub(super) fn range(
 /// screen.
 pub(crate) fn moving_marks(interface: &Interface, session: &Session) -> [Option<(i16, i16)>; 4] {
     let track = interface.track();
-    let mark = |destination: Destination, (x, y, width): (i16, i16, i16)| {
-        let moved = session.moved_value(track, destination)?;
+    let mut outputs = [None; SLOTS];
+    let mut mark = |destination: Destination, (x, y, width): (i16, i16, i16)| {
+        let moved = session.moved_value(track, destination, |slot| {
+            let output = || session.modulator_output(track, slot);
+            let known = outputs.get_mut(usize::from(slot.number()));
+            known.map_or(0.0, |known| *known.get_or_insert_with(output))
+        })?;
         Some((point(Area::new(x, y, width, 1), moved, 0.0).0, y + 1))
     };
     let mut columns = 0..;

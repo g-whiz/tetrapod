@@ -91,8 +91,13 @@ impl Session {
     }
 
     /// Returns where the modulators have moved a parameter, from 0 to 1, or `None` if none of them
-    /// can move it. One that does not run moves nothing.
-    pub(crate) fn moved_value(&self, track: TrackIndex, destination: Destination) -> Option<f32> {
+    /// can move it. `output` returns the present output of a modulator.
+    pub(crate) fn moved_value(
+        &self,
+        track: TrackIndex,
+        destination: Destination,
+        mut output: impl FnMut(SlotIndex) -> f32,
+    ) -> Option<f32> {
         let assignments = self.modulation.track(track).assignments().iter().flatten();
         let target = (destination.place, destination.number);
         let mut assignments = assignments
@@ -101,16 +106,19 @@ impl Session {
         assignments.peek()?;
         let (_, stored) = self.parameter(track, destination)?;
         let sum = assignments.fold(stored.to_f32(), |sum, assignment| {
-            let slot = assignment.slot();
-            let position = self.modulator_position(track, slot);
-            let kind = self.modulation.track(track).get(slot).kind();
-            let position = position.filter(|position| position.kind() == kind);
-            let output = position.map_or(0.0, |position| {
-                self.modulator_curve(track, slot).output(position)
-            });
-            sum + assignment.amount().to_f32() * output
+            sum + assignment.amount().to_f32() * output(assignment.slot())
         });
         Some(sum.clamp(0.0, 1.0))
+    }
+
+    /// Returns the present output of a modulator, which is 0 for one that does not run.
+    pub(crate) fn modulator_output(&self, track: TrackIndex, slot: SlotIndex) -> f32 {
+        let kind = self.modulation.track(track).get(slot).kind();
+        let position = self.modulator_position(track, slot);
+        let position = position.filter(|position| position.kind() == kind);
+        position.map_or(0.0, |position| {
+            self.modulator_curve(track, slot).output(position)
+        })
     }
 
     /// Turns the amount by which a modulator moves a parameter. An amount of 0 takes the

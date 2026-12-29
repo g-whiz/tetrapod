@@ -219,7 +219,8 @@ For the screens of the sounds, this table also gives the most steps of a later p
 | Pages of a hit | 3.13 to 4.71 | 1.00 to 2.07 | 19 to 29 | 8.7 to 17.4% |
 | Slots of a track | 2.56 to 2.79 | not measured | not measured | 12.4% |
 | Pages of the insert effects, the delay, and the reverb | 2.53 to 3.61 | not measured | not measured | 8.1 to 10.8% |
-| Amounts of a modulator, while LFO is held | 4.00 | 0.22, while the point moves | 4 | 12.1% |
+| Amounts of a modulator, while LFO is held | 4.72 | 0.51, while the point and four marks move | 6 | 15.9% |
+| Page of a sound whose four values move | 4.76 | 0.32, while the marks move | 6 | 17.4% |
 | Modulators of a track | 4.08 | 1.76, while all four points move | 24 | 11.3% |
 | Pages of a modulator | 3.42 to 4.24 | not measured | not measured | 9.9 to 15.2% |
 
@@ -377,6 +378,7 @@ Each track has four modulators, and `Modulation` in the session holds their kind
 - An envelope needs one of the 16 connections of the voices for each value that it moves. A turn of ALGORITHM skips it if too few are left, and goes on to the next kind. After a skipped kind or a refused connection, the numbers and the dots of the modulators that use up the connections are red until the next turn or press (proposal).
 - A dot on the card of a modulator stands for each value that it moves. With more than 8 values, the card shows their number.
 - A yellow bar over each value that a modulator moves shows the range that the modulators can reach together. It follows the polarity and `Range` of each modulator.
+- A line on that bar marks the value that the user set, and a dot the present one. `Session::moved_value` adds the present outputs of the modulators, so an envelope of the voices shows the last note. A dot that moves redraws only its rows. The mixer shows no dot.
 - On the mixer and the overview, each knob belongs to another track. The modulator with the selected number of that track then moves the value, and the turn also selects the track, whose modulator the screen shows (proposal).
 - The mixer shows the reach of the modulators as a yellow line beside each slider. The overview shows none.
 - An envelope on an effect or a channel follows the last note, because both play all voices together. It needs no connection of the voices.

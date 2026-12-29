@@ -551,20 +551,24 @@ fn a_mark_that_moves_leaves_the_same_picture_as_a_new_one() {
         assign(&mut stage, &KNOBS.map(|knob| (knob, 40)));
         (stage, on.unsigned_abs())
     };
-    let mut on_effect = open_effect(1, 1);
-    assign(&mut on_effect, &[(Knob::Two, 40)]);
-    let mut held = first_screen(2);
-    held.press(button(LFO));
-    held.turn(Knob::Three, 40);
-    let stages = [
-        on(0, &[]),
-        on(0, &[Button::Edit]),
-        on(2, &[]),
-        on(2, &[Button::Edit]),
-        (on_effect, 1),
-        (held, 2),
-    ];
-    for (case, (mut stage, on)) in stages.into_iter().enumerate() {
+    for case in 0..6 {
+        let (mut stage, on) = match case {
+            0 => on(0, &[]),
+            1 => on(0, &[Button::Edit]),
+            2 => on(2, &[]),
+            3 => on(2, &[Button::Edit]),
+            4 => {
+                let mut stage = open_effect(1, 1);
+                assign(&mut stage, &[(Knob::Two, 40)]);
+                (stage, 1)
+            }
+            _ => {
+                let mut stage = first_screen(2);
+                stage.press(button(LFO));
+                stage.turn(Knob::Three, 40);
+                (stage, 2)
+            }
+        };
         stage.draw();
         let still = stage.display.clone();
         let mut has_moved = false;
