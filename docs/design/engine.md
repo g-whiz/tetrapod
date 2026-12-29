@@ -1397,7 +1397,9 @@ A new insert needs its table, its type, and a variant with its arms in `Kernel`.
 - A new value of a parameter moves over a tick and starts no crossfade, whether a knob, a lane, or a modulator causes it. The `Type` and the `Slope` of the filter and the `Type` of the distortion are the exceptions, because their kernels fade from the old one to the new one over 256 frames. A crossfade of the slot for `Type` was rejected. With the filter of the click test, it clicks 0 to 4 dB less, but it needs a second filter, and it adds 18,000 cycles in place of 10,400 for the length of the fade. Other filters turn this around: of 792 cases at a high resonance, 12 miss the limit of -48.5 dB with the fade in the kernel, and 159 with the crossfade of the slot (measured in a review).
 - A module of an unknown kind acts as none and counts one `UnknownModule` when it enters the slot.
 
-A slot takes 468 bytes on the device with both states, their mixes, and the crossfade (calculated from 452 bytes without the mixes), of the 512 that Section 11 allows. The EQ is the largest insert.
+The slots run from the flash, so the length of their code counts as much as its instructions (Section 2.5.10 of `docs/research/hardware.md`). `InsertSlot::play` therefore holds only what each tick needs. The start of an insert and the fade are functions of their own, and the loops of the mix are not unrolled. This took `play` from 4,982 to 2,610 bytes, and the mix takes 268 bytes. When the mix first came with the rare parts still inside, the mean block rose by 1.2% to 1.5% of its length with three effects on each track, although every mix rested at 1 (calculated by the model of the caches).
+
+A slot takes 476 bytes on the device with both states, their mixes, and the crossfade (calculated from 452 bytes without the mixes), of the 512 that Section 11 allows. The EQ is the largest insert.
 
 `just device-cost` estimates these costs of the slots in one block, by the calibrated value at `opt-level = 3`. One slot holds the insert, and the other two are empty. The input is noise, and for the distortion quiet noise, which costs it the most. "Still" means that no parameter moves, and "moving" that every parameter that a modulator can move changes in each tick:
 
@@ -2072,7 +2074,7 @@ These sizes hold for a target with addresses of 32 bits. They were measured with
 | `Track` | 11,800, of the 15,360 that the limits allow without the reserved rows |
 | `TrackModulation` | 6,080 |
 | `Kit`, `Synthesizer`, `Sampler` | 2,796, 2,620, and 1,068 |
-| `InsertSlot` | 468, calculated |
+| `InsertSlot` | 476, calculated |
 | `TrackAudio` | 1,056 |
 | `TrackReport`, `Channel` | 128 (calculated) and 104 |
 | `Mixer`, without the lines of the delay and the reverb | 5,900 |

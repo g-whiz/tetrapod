@@ -138,6 +138,9 @@ pub(crate) struct Insert {
     /// The share at the end of the last tick, and that at the end of the next one. Between them
     /// it moves in a straight line.
     mix: [f32; 2],
+    /// The number of the parameter with the share, unless the kernel has none or mixes by itself.
+    /// One read for all kinds keeps the code of a slot short.
+    number: Option<u8>,
 }
 
 /// The part of an effect that changes the whole signal, or for a distortion and a ring modulator
@@ -161,6 +164,7 @@ impl Insert {
     pub(crate) const EMPTY: Self = Self {
         kernel: Kernel::Empty,
         mix: [WET; 2],
+        number: None,
     };
 
     /// Returns whether the engine has an effect of this kind.
@@ -170,30 +174,31 @@ impl Insert {
 
     /// Creates the effect of a kind. An unknown kind gives no effect.
     pub(crate) fn new(kind: Option<ModuleKind>, values: &InsertValues) -> Self {
-        let (kernel, mix) = if kind == Some(FILTER.kind()) {
-            (
-                Kernel::Filter(FilterInsert::new(values)),
-                values.get(mix::FILTER),
-            )
+        let (kernel, number) = if kind == Some(FILTER.kind()) {
+            (Kernel::Filter(FilterInsert::new(values)), Some(mix::FILTER))
         } else if kind == Some(DISTORTION.kind()) {
-            (Kernel::Distortion(DistortionInsert::new(values)), WET)
+            (Kernel::Distortion(DistortionInsert::new(values)), None)
         } else if kind == Some(EQ.kind()) {
-            (Kernel::Eq(EqInsert::new(values)), values.get(mix::EQ))
+            (Kernel::Eq(EqInsert::new(values)), Some(mix::EQ))
         } else if kind == Some(COMPRESSOR.kind()) {
             (
                 Kernel::Compressor(CompressorInsert::new(values)),
-                values.get(mix::COMPRESSOR),
+                Some(mix::COMPRESSOR),
             )
         } else if kind == Some(GATE.kind()) {
-            (Kernel::Gate(GateInsert::new(values)), values.get(mix::GATE))
+            (Kernel::Gate(GateInsert::new(values)), Some(mix::GATE))
         } else if kind == Some(RING_MODULATOR.kind()) {
-            (Kernel::RingModulator(RingModulatorInsert::new(values)), WET)
+            (
+                Kernel::RingModulator(RingModulatorInsert::new(values)),
+                None,
+            )
         } else {
-            (Kernel::Empty, WET)
+            (Kernel::Empty, None)
         };
         Self {
             kernel,
-            mix: [mix; 2],
+            mix: [number.map_or(WET, |number| values.get(number)); 2],
+            number,
         }
     }
 
@@ -235,33 +240,18 @@ impl Insert {
     }
 
     pub(crate) fn set(&mut self, values: &InsertValues) {
-        self.mix[1] = match &mut self.kernel {
-            Kernel::Empty => WET,
-            Kernel::Filter(filter) => {
-                filter.set(values);
-                values.get(mix::FILTER)
-            }
-            Kernel::Distortion(distortion) => {
-                distortion.set(values);
-                WET
-            }
-            Kernel::Eq(eq) => {
-                eq.set(values);
-                values.get(mix::EQ)
-            }
-            Kernel::Compressor(compressor) => {
-                compressor.set(values);
-                values.get(mix::COMPRESSOR)
-            }
-            Kernel::Gate(gate) => {
-                gate.set(values);
-                values.get(mix::GATE)
-            }
-            Kernel::RingModulator(modulator) => {
-                modulator.set(values);
-                WET
-            }
-        };
+        if let Some(number) = self.number {
+            self.mix[1] = values.get(number);
+        }
+        match &mut self.kernel {
+            Kernel::Empty => {}
+            Kernel::Filter(filter) => filter.set(values),
+            Kernel::Distortion(distortion) => distortion.set(values),
+            Kernel::Eq(eq) => eq.set(values),
+            Kernel::Compressor(compressor) => compressor.set(values),
+            Kernel::Gate(gate) => gate.set(values),
+            Kernel::RingModulator(modulator) => modulator.set(values),
+        }
     }
 
     pub(crate) fn process(&mut self, left: &mut TickBuffer, right: &mut TickBuffer) {
@@ -279,20 +269,32 @@ impl Insert {
         const STEP: f32 = 1.0 / TICK_FRAMES as f32;
         let mut dry = [const { [[0.0; PASS]; TICK_FRAMES as usize / PASS] }; 2];
         for (dry, signal) in dry.iter_mut().zip([&*left, &*right]) {
-            for (dry, signal) in dry.iter_mut().zip(signal.as_chunks().0) {
-                *dry = *signal;
-            }
+            copy(dry, signal.as_chunks().0);
         }
         self.kernel.process(left, right);
         let [last, next] = self.mix;
         let step = (next - last) * STEP;
         for (dry, signal) in dry.iter().zip([left, right]) {
-            let mut mix = last;
-            for (dry, signal) in dry.iter().zip(signal.as_chunks_mut().0) {
-                *signal = mixed(dry, signal, &mut mix, step);
-            }
+            add_dry(dry, signal.as_chunks_mut().0, last, step);
         }
         self.mix[0] = next;
+    }
+}
+
+/// Copies a channel. As a slice, it is copied by a short loop and not by one long run of
+/// instructions, which would have to be read from the flash.
+#[inline(never)]
+fn copy(to: &mut [[f32; PASS]], from: &[[f32; PASS]]) {
+    for (to, from) in to.iter_mut().zip(from) {
+        *to = *from;
+    }
+}
+
+/// Mixes a channel with the dry one, with a share that rises by `step` in each frame.
+#[inline(never)]
+fn add_dry(dry: &[[f32; PASS]], wet: &mut [[f32; PASS]], mut mix: f32, step: f32) {
+    for (dry, wet) in dry.iter().zip(wet) {
+        *wet = mixed(dry, wet, &mut mix, step);
     }
 }
 
