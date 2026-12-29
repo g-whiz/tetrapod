@@ -1901,6 +1901,7 @@ impl Interface {
                 self.select_sound(moved(self.sound(), detents, HITS.into()));
             }
             (Screen::Inserts, _) => self.select_slot(detents),
+            (Screen::Insert, _) => self.turn_effect_type(detents, session),
             (Screen::Track, TrackKind::Sampler)
             | (
                 Screen::Effects
@@ -1911,7 +1912,6 @@ impl Interface {
                 | Screen::Sound
                 | Screen::Modulator
                 | Screen::Engines
-                | Screen::Insert
                 | Screen::Sends,
                 _,
             ) => {}

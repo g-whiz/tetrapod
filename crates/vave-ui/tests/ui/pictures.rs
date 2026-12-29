@@ -161,7 +161,7 @@ const VIEWS: [View; 49] = [
     ("page 7 of a synthesizer", |stage| open_page(stage, 7)),
     ("high-pass filter", |stage| {
         open_page(stage, 4);
-        stage.turn(Knob::One, 2);
+        stage.turn(Knob::One, 4);
     }),
     ("unison", |stage| {
         open_page(stage, 6);
@@ -324,11 +324,11 @@ const CHECKSUMS: [u32; 49] = [
     0x3221_789f,
     0xeb0a_88f0,
     0x8ffa_a5ef,
-    0xb643_94d4,
+    0xbbfb_e1dd,
     0x1961_8221,
     0x0b04_ce8b,
     0xddf4_4006,
-    0x128c_ac15,
+    0xabbc_2a7a,
     0xf2e2_aa61,
     0x3665_5ac2,
     0x471d_2da7,

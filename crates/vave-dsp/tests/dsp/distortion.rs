@@ -2,7 +2,7 @@ use core::f64::consts::TAU;
 
 use vave_dsp::{
     StereoGain,
-    distortion::{Bias, Distortion, Drive, Kind, Mix, Options, Tone},
+    distortion::{BentWave, Bias, Distortion, Drive, Kind, Mix, Options, Tone},
 };
 
 use crate::support::{
@@ -345,6 +345,33 @@ fn fewer_bits_round_the_level_to_even_steps() {
             assert!((output - input).abs() <= 0.501 / steps);
         }
     }
+}
+
+/// A signal that stands still goes through the plain curve.
+#[test]
+fn a_bent_wave_has_the_levels_that_the_sound_settles_at() {
+    let drive = Drive::new(14.0).unwrap();
+    for (kind, bias) in Kind::ALL
+        .into_iter()
+        .flat_map(|kind| [(kind, 0.0), (kind, 0.4)])
+    {
+        let wave = BentWave::new(kind, drive, Bias::new(bias).unwrap());
+        let rest = match kind {
+            Kind::Bits => 0.0,
+            _ => wave.output(0.0),
+        };
+        for sample in [-0.9, -0.31, -0.02, 0.17, 0.66] {
+            let sound = shaped(14.0, options(kind, [bias, 0.0, 1.0]), &[sample; 256])[255];
+            let drawn = wave.output(sample) - rest;
+            assert!(
+                (sound - drawn).abs() < 1e-5,
+                "{kind:?}, {bias}: {sound} {drawn}"
+            );
+        }
+    }
+    let wave = BentWave::new(Kind::Rate, Drive::new(12.041_2).unwrap(), Bias::MIN);
+    let frames = [0.0, 3.0, 5.0, 11.9].map(|frame| wave.sounding(frame).round());
+    assert_eq!(frames, [0.0, 0.0, 4.0, 8.0]);
 }
 
 #[test]

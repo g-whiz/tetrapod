@@ -22,7 +22,7 @@ static DISTORTION_PARAMETERS: [Descriptor; 7] = [
     choice(0, "On", ON_OFF, 0),
     choice(1, "Type", DISTORTION_TYPES, 0),
     decibels(2, "Drive", 0.0, 36.0, Norm::ZERO),
-    Descriptor::new(3, "Bias", Unit::None, BIAS, Norm::HALF),
+    Descriptor::new(3, "Bias", Unit::Percent, BIAS, Norm::HALF),
     decibels(4, "Tone", -12.0, 12.0, Norm::HALF),
     Descriptor::new(5, "Mix", Unit::Percent, SHARE, Norm::ONE),
     level(6, "Level", Norm::ONE),

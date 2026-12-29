@@ -191,7 +191,7 @@ fn every_knob_of_the_pages_changes_one_value_and_undo_brings_it_back() {
     let pages = [
         [
             [Some(0), Some(1), Some(3), Some(4)],
-            [Some(6), None, Some(2), None],
+            [Some(5), Some(6), Some(2), None],
         ],
         [
             [Some(0), Some(2), Some(3), Some(4)],
@@ -202,8 +202,8 @@ fn every_knob_of_the_pages_changes_one_value_and_undo_brings_it_back() {
             [Some(4), None, Some(2), None],
         ],
         [
-            [Some(0), Some(2), Some(3), None],
-            [Some(4), None, Some(1), None],
+            [Some(0), Some(2), Some(3), Some(4)],
+            [Some(5), Some(6), Some(1), Some(7)],
         ],
     ];
     let changed = |old: &ModulatorSettings, new: &ModulatorSettings| {

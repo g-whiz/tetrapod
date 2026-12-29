@@ -309,7 +309,7 @@ These are the sources of the count:
 
 ### 3.6. The Effects
 
-The modules named `effects` hold the insert effects, their screens, and what the controls do there. The parameters, their ranges, and their defaults come from the tables of `vave-engine` (Section 7.3 of `docs/design/engine.md`), and the page of a kind only names their numbers. A test fails if a parameter has no knob.
+The modules named `effects` hold the insert effects, their screens, and what the controls do there. The parameters, their ranges, and their defaults come from the tables of `vave-engine` (Section 7.3 of `docs/design/engine.md`), and the page of a kind only names their numbers. A test fails if a parameter has no control.
 
 FX opens the three slots of the selected track, one below the other. A line shows the way of the sound. It runs through an effect that is on, and past one that is off or an empty slot. The controls there are these:
 
@@ -323,8 +323,9 @@ FX opens the three slots of the selected track, one below the other. A line show
 
 | Page | Knobs 1 to 4 |
 | --- | --- |
-| Filter | `Type`, `Cutoff`, `Resonance`, free |
-| Distortion | `Drive`, `Level`, free, free |
+| Filter | `Type`, `Cutoff`, `Resonance`, `Slope` |
+| Distortion, page 1 | `Drive`, `Bias`, `Tone`, `Mix` |
+| Distortion, page 2 | `Level`, free, free, free |
 | EQ, page 1 | `Low gain`, `Mid 1 gain`, `Mid 2 gain`, `High gain` |
 | EQ, page 2 | `Low freq`, `Mid 1 freq`, `Mid 2 freq`, `High freq` |
 | EQ, page 3 | Free, `Mid 1 Q`, `Mid 2 Q`, free |
@@ -338,6 +339,8 @@ FX opens the three slots of the selected track, one below the other. A line show
 
 These points are proposals:
 
+- SELECT chooses the `Type` of a distortion on both of its pages. The panel shows the name and the place of the type among the 8 of them. SELECT does nothing on the pages of the other kinds.
+- `Resonance` is dim with a slope of 6 dB per octave, `Slope` is dim for the band, and `Bias` is dim for the type `Rate`, because these have no effect then. The page of a synthesizer dims `Resonance` in the same way.
 - ALGORITHM also changes the kind on the page of an effect, but only the slots offer none, because the page of an empty slot would have nothing to show.
 - A new kind starts with the defaults of the engine and forgets the values of the old one. The undo brings them back.
 - `Delay time` is dim unless `Delay note` is `Free`, because it has no effect then.
@@ -345,7 +348,7 @@ These points are proposals:
 - The screen of the slots has no card for the sends. They open from the mixer.
 - The keys do nothing on the screen of the delay and the reverb.
 
-The curve of the filter follows its values, as do the pictures of the delay and the reverb roughly. The pictures of the other kinds only stand for the kind. They are to follow the values later.
+The curve of the filter follows its values, with its slope, as do the pictures of the delay and the reverb roughly. The picture of a distortion shows two periods of a sine of 690 Hz with 0.7 of full scale behind the drive, the bias, the type, and the mix. `BentWave` of `vave-dsp` computes it with the curves of the sound. It leaves out the tone and the antialiasing, and shows the offset that the bias gives, which the sound does not have. The pictures of the other kinds only stand for the kind. They are to follow the values later.
 
 ### 3.7. The Modulators
 
@@ -355,21 +358,21 @@ Each track has four modulators, and `Modulation` in the session holds their kind
 
 | Kind | Page 1, knobs 1 to 4 | Page 2, knobs 1 to 4 |
 | --- | --- | --- |
-| LFO | `Shape`, `Rate`, `Phase`, `Skew` | `Restart`, free, `Division`, free |
-| Envelope | `Attack`, `Decay`, `Sustain`, `Release` | `Delay`, `Curve`, free, free |
-| Steps | The value of the selected step, `Length`, `Rate`, `Smooth` | `Restart`, free, `Division`, free |
-| Random | `Rate`, `Smooth`, `Loop`, free | `Restart`, free, `Division`, free |
+| LFO | `Shape`, `Rate`, `Phase`, `Skew` | `Restart`, `Polarity`, `Division`, free |
+| Envelope | `Attack`, `Decay`, `Sustain`, `Release` | `Hold`, `Bend`, free, free |
+| Steps | The value of the selected step, `Length`, `Rate`, `Slew` | `Restart`, free, `Division`, free |
+| Random | `Rate`, `Smoothness`, `Range`, `Step` | `Restart`, `Polarity`, `Division`, `Repeat` |
 
 - An envelope runs for each voice, and the other kinds run once for the track (proposal).
 - The white keys select a step on page 1 of the steps, and play the instrument on every other page.
 - LFO pressed alone draws nothing. After the first turn of a knob while it is held, the screen shows the curve of the selected modulator and the amounts in place of the values.
 - One detent changes an amount by 1%. An amount of 0 removes the connection. A connection that finds no free place is refused without a sign on the screen.
-- A yellow bar over each value that a modulator moves shows the range that the modulators can reach together.
+- A yellow bar over each value that a modulator moves shows the range that the modulators can reach together. It follows the polarity and `Range` of each modulator.
 - Only parameters that `vave-mod` lets a modulator move can be assigned, so choices cannot. `Interface::destinations` returns the parameters of a screen, and `Session::parameter` their values, so a further screen needs an entry in both.
 - `ModulatorCurve` of `vave-mod` draws each curve with the functions that the sound uses. After each block, the track reports the position of its modulators, and `Session::set_modulator_positions` takes them for the moving point. A point that moves redraws only its rows.
 - `vave-demo` never sets the seed, so the random values of a track are always those of the seed 0, as in the curve.
 
-These parts are missing: the switch between one direction and both, the screen with all connections of a modulator, an assignment on the screens of the effects, the mixer, and the chops, and the values in a stored project.
+These parts are missing: the switch between one direction and both for the envelope and the steps, the screen with all connections of a modulator, an assignment on the screens of the effects, the mixer, and the chops, and the values in a stored project.
 
 ## 4. The Image `vave-prototype`
 

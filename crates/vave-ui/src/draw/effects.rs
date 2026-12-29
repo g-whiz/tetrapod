@@ -1,20 +1,23 @@
 //! The chain of the insert effects of a track, and the pages of the effects.
 
-use vave_mod::{Descriptor, Norm};
+use vave_dsp::distortion::{BentWave, Bias, Drive, Kind};
+use vave_mod::{Curve, Descriptor, Norm};
 
 use super::{
     GAP, PANEL_RADIUS, card,
     plot::{LINE, curve, fall, sine_of},
     sound::{
-        PANEL, QUIET_SHARE, Response, VALUES_HEIGHT, VALUES_TOP, empty_card, marks, value_area,
-        value_card, value_text,
+        PANEL, Pass, QUIET_SHARE, Response, Slope, VALUES_HEIGHT, VALUES_TOP, empty_card, marks,
+        value_area, value_card, value_text,
     },
     value,
 };
 use crate::{
     Effect, EffectKind, Interface, Session,
     canvas::{Area, Canvas, Colour, Icon, Layer},
-    shapes, sound, theme,
+    effects::{distortion, filter},
+    shapes::{self, SMALL},
+    sound, theme,
 };
 
 /// The height of the card of a slot, and the distance to the next one.
@@ -26,6 +29,9 @@ const WAY_LEFT: i16 = 16;
 const WAY_WIDTH: i16 = 4;
 /// The rows of a card in which the line enters and leaves it.
 const WAY_ROWS: [i16; 2] = [16, 54];
+
+/// The height of the row with the type of a distortion.
+const TYPE_HEIGHT: i16 = 18;
 
 /// The part of a colour in the area under a curve, of 256.
 const AREA_SHARE: u16 = 92;
@@ -92,7 +98,15 @@ pub(super) fn insert_page(canvas: &mut Canvas<'_>, interface: &Interface, sessio
     let full = theme::track(interface.track()).full;
     if canvas.shows(PANEL.y, PANEL.height) {
         canvas.rounded(PANEL, PANEL_RADIUS, theme::PANEL);
-        insert_picture(canvas, &effect, PANEL.inset(14), (full, theme::PANEL));
+        let inside = PANEL.inset(14);
+        let area = if effect.kind() == Some(EffectKind::Distortion) {
+            distortion_type(canvas, &effect, inside);
+            let (y, height) = (inside.y + TYPE_HEIGHT, inside.height - TYPE_HEIGHT);
+            Area::new(inside.x, y, inside.width, height)
+        } else {
+            inside
+        };
+        insert_picture(canvas, &effect, area, (full, theme::PANEL));
     }
     page(canvas, interface, session, full, |number| {
         let (descriptor, stored) = effect.get(number)?;
@@ -100,9 +114,71 @@ pub(super) fn insert_page(canvas: &mut Canvas<'_>, interface: &Interface, sessio
             icon: insert_icon(effect.kind()?, number),
             descriptor,
             stored,
-            has_effect: true,
+            has_effect: has_effect(&effect, number),
         })
     });
+}
+
+/// Returns whether a turn of a value changes the sound at present.
+fn has_effect(effect: &Effect, number: u8) -> bool {
+    match (effect.kind(), number) {
+        (Some(EffectKind::Filter), filter::RESONANCE | filter::SLOPE) => {
+            let (pass, slope) = filter_type(effect);
+            match pass {
+                Pass::Band => number == filter::RESONANCE,
+                Pass::Low | Pass::High => number == filter::SLOPE || slope != Slope::Six,
+            }
+        }
+        (Some(EffectKind::Distortion), distortion::BIAS) => distortion_kind(effect) != Kind::Rate,
+        _ => true,
+    }
+}
+
+fn filter_type(effect: &Effect) -> (Pass, Slope) {
+    let pass = match effect.choice(filter::TYPE) {
+        0 => Pass::Low,
+        1 => Pass::Band,
+        _ => Pass::High,
+    };
+    let slope = match effect.choice(filter::SLOPE) {
+        0 => Slope::Six,
+        1 => Slope::Twelve,
+        _ => Slope::TwentyFour,
+    };
+    (pass, slope)
+}
+
+fn distortion_kind(effect: &Effect) -> Kind {
+    let kind = Kind::ALL.get(usize::from(effect.choice(distortion::TYPE)));
+    kind.copied().unwrap_or(Kind::Soft)
+}
+
+/// Writes the name of the type, which SELECT chooses, with a mark for its place among all of
+/// them.
+fn distortion_type(canvas: &mut Canvas<'_>, effect: &Effect, area: Area) {
+    const DISTANCE: i16 = 9;
+    let Some((parameter, _)) = effect.get(distortion::TYPE) else {
+        return;
+    };
+    let Curve::Choices(names) = parameter.curve() else {
+        return;
+    };
+    let chosen = usize::from(effect.choice(distortion::TYPE));
+    canvas.begin_part(0);
+    let y = area.y + 5;
+    let name = names.get(chosen).copied().unwrap_or_default();
+    canvas.text(&SMALL, name, (area.x, y), theme::TEXT);
+    for (number, x) in (0..names.len())
+        .rev()
+        .zip((1..).map(|place| place * DISTANCE))
+    {
+        let colour = if number == chosen {
+            theme::SELECTED
+        } else {
+            theme::OUTSIDE
+        };
+        canvas.rounded(Area::new(area.x + area.width - x, y - 3, 6, 6), 3, colour);
+    }
 }
 
 /// Draws the page of the delay or of the reverb.
@@ -191,10 +267,14 @@ fn page(
 /// Returns the icon of a value of an insert effect. The two peaks of an equalizer share theirs.
 const fn insert_icon(kind: EffectKind, number: u8) -> &'static Icon {
     match (kind, number) {
-        (EffectKind::Filter, 1) => &shapes::FILTER,
-        (EffectKind::Filter, 2) => &shapes::CUTOFF,
-        (EffectKind::Filter, _) => &shapes::RESONANCE,
-        (EffectKind::Distortion, 1) => &shapes::DRIVE,
+        (EffectKind::Filter, filter::TYPE) => &shapes::FILTER,
+        (EffectKind::Filter, filter::CUTOFF) => &shapes::CUTOFF,
+        (EffectKind::Filter, filter::RESONANCE) => &shapes::RESONANCE,
+        (EffectKind::Filter, _) => &shapes::SLOPE,
+        (EffectKind::Distortion, distortion::DRIVE) => &shapes::DRIVE,
+        (EffectKind::Distortion, distortion::BIAS) => &shapes::BIAS,
+        (EffectKind::Distortion, distortion::TONE) => &shapes::TONE,
+        (EffectKind::Distortion, distortion::MIX) => &shapes::MIX,
         (EffectKind::Distortion, _) => &shapes::SOUND_LEVEL,
         (EffectKind::Eq, 2) => &shapes::LOW_SHELF,
         (EffectKind::Eq, 4 | 7) => &shapes::PEAK,
@@ -220,8 +300,8 @@ fn filled(colour: Colour, back: Colour) -> [Layer; 2] {
     ]
 }
 
-/// Draws the picture of an insert effect, which is dim for one that is off. That of a filter
-/// follows its values, and the others stand for their kind.
+/// Draws the picture of an insert effect, which is dim for one that is off. Those of a filter
+/// and of a distortion follow their values, and the others stand for their kind.
 fn insert_picture(
     canvas: &mut Canvas<'_>,
     effect: &Effect,
@@ -240,15 +320,15 @@ fn insert_picture(
     let filled = filled(colour, back);
     match kind {
         EffectKind::Filter => {
-            let resonance = effect.get(3).map_or(1.0, |(parameter, stored)| {
-                sound::applied(parameter.curve(), stored)
-            });
-            let response = Response::new(effect.stored(1).choice(3), effect.stored(2), resonance);
+            let cutoff = effect.stored(filter::CUTOFF);
+            let resonance = effect.value(filter::RESONANCE);
+            let response = Response::new(filter_type(effect), cutoff, resonance);
             curve(canvas, area, 3, &filled, |place| response.at(place));
         }
-        EffectKind::Distortion => curve(canvas, area, 1, &line, |place| {
-            0.5 + 0.46 * (2.2 * sine_of(2.0 * place)).clamp(-1.0, 1.0)
-        }),
+        EffectKind::Distortion => {
+            let height = distorted(effect);
+            curve(canvas, area, 1, &line, height);
+        }
         EffectKind::Eq => curve(canvas, area, 2, &filled, |place| {
             let peak = |middle: f32| {
                 let distance = (place - middle) * 9.0;
@@ -271,6 +351,26 @@ fn insert_picture(
         EffectKind::RingModulator => curve(canvas, area, 1, &line, |place| {
             0.5 + 0.48 * sine_of(place) * sine_of(11.0 * place)
         }),
+    }
+}
+
+/// Returns the height of two periods of a sine behind a distortion. The tone changes nothing
+/// there.
+fn distorted(effect: &Effect) -> impl Fn(f32) -> f32 {
+    /// The frames that the picture shows of a sine of 690 Hz.
+    const FRAMES: f32 = 128.0;
+    const PERIODS: f32 = 2.0;
+    const INPUT: f32 = 0.7;
+    let drive = Drive::limited(effect.value(distortion::DRIVE));
+    let bias = Bias::limited(effect.value(distortion::BIAS));
+    let wave = BentWave::new(distortion_kind(effect), drive, bias);
+    let mix = effect.value(distortion::MIX);
+    move |place| {
+        let sine = |frame: f32| INPUT * sine_of(frame * (PERIODS / FRAMES));
+        let frame = place * FRAMES;
+        let input = sine(frame);
+        let output = wave.output(sine(wave.sounding(frame)));
+        0.5 + 0.46 * (input + mix * (output - input))
     }
 }
 

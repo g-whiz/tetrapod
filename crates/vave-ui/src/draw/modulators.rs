@@ -72,7 +72,7 @@ impl Plot {
     }
 
     /// Returns the height of the curve at a place, both from 0 to 1.
-    fn height(&self, place: f32) -> f32 {
+    fn height(&mut self, place: f32) -> f32 {
         let (note, first) = self.window;
         let position = if self.kind == ModulatorKind::Envelope {
             let mut start = 0.0;
@@ -97,7 +97,7 @@ impl Plot {
         self.height_at(position)
     }
 
-    fn height_at(&self, position: ModulatorPosition) -> f32 {
+    fn height_at(&mut self, position: ModulatorPosition) -> f32 {
         let output = self.curve.output(position);
         if self.kind == ModulatorKind::Envelope {
             output
@@ -107,7 +107,7 @@ impl Plot {
     }
 
     /// Returns the place and the height of the moving point.
-    fn point(&self) -> Option<(f32, f32)> {
+    fn point(&mut self) -> Option<(f32, f32)> {
         let position = self.position?;
         let place = if self.kind == ModulatorKind::Envelope {
             let stage = usize::try_from(position.cycle()).ok()?;
@@ -126,7 +126,7 @@ impl Plot {
         Some((place, self.height_at(position)))
     }
 
-    fn draw(&self, canvas: &mut Canvas<'_>, area: Area, look: &Look, has_point: bool) {
+    fn draw(&mut self, canvas: &mut Canvas<'_>, area: Area, look: &Look, has_point: bool) {
         if self.kind == ModulatorKind::Envelope {
             curve(canvas, area, 1, &look.filled(), |place| self.height(place));
         } else {
@@ -206,7 +206,7 @@ pub(crate) fn moving_points(
     for (moving, slot) in points.iter_mut().zip(SlotIndex::all()) {
         let area = if is_list { small(slot) } else { LARGE };
         if is_list || slot == interface.modulator() {
-            let plot = Plot::new(session, interface.track(), slot);
+            let mut plot = Plot::new(session, interface.track(), slot);
             *moving = plot.point().map(|(place, height)| MovingPoint {
                 place: point(area, place, height),
                 window: plot.window,
@@ -281,7 +281,7 @@ fn panel(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
         let x = 14 + 25 * i16::from(slot.number());
         badge(canvas, (x, 12), slot, slot == interface.modulator());
     }
-    let plot = Plot::new(session, interface.track(), interface.modulator());
+    let mut plot = Plot::new(session, interface.track(), interface.modulator());
     if interface
         .modulator_fields(session)
         .contains(&Some(Field::Step))
@@ -364,7 +364,10 @@ fn icon(name: &str) -> Option<&'static Icon> {
         "Sustain" => &shapes::SUSTAIN,
         "Release" => &shapes::RELEASE,
         "Bend" => &shapes::FALL,
-        "Slew" => &shapes::GLIDE,
+        "Slew" | "Smoothness" => &shapes::GLIDE,
+        "Polarity" => &shapes::POLARITY,
+        "Range" => &shapes::RANGE,
+        "Step" => &shapes::STEP,
         "Length" | "Repeat" => &shapes::INTERVAL,
         _ => return None,
     })

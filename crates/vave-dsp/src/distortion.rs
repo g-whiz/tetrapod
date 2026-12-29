@@ -3,6 +3,7 @@
 use core::hint::cold_path;
 
 mod curve;
+mod picture;
 mod tone;
 
 use crate::{
@@ -16,6 +17,8 @@ use crate::{
 };
 use curve::{Curve, Fold, Hard, Rectified, SineFold, Soft, Tube, nearest};
 use tone::Tilt;
+
+pub use picture::BentWave;
 
 parameter! {
     /// The gain ahead of the curve of a distortion, from 0 to 36 dB.

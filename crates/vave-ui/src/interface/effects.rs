@@ -6,7 +6,7 @@ use vave_seq::HistoryError;
 use super::{Interface, OctaveMove, moved};
 use crate::{
     Effect, EffectKind, Effects, Screen, Session,
-    effects::{ON, SEND_PAGES},
+    effects::{ON, SEND_PAGES, distortion},
     pages::Knobs,
     sound,
 };
@@ -113,6 +113,14 @@ impl Interface {
         if kind != old {
             self.effects.page = 0;
             let result = session.set_effect(self.track, self.slot(), Effect::new(kind));
+            self.note(result);
+        }
+    }
+
+    /// Chooses the type of a distortion on its page.
+    pub(super) fn turn_effect_type(&mut self, detents: i8, session: &mut Session) {
+        if self.effect(session).kind() == Some(EffectKind::Distortion) {
+            let result = self.turn_insert(distortion::TYPE, detents, session);
             self.note(result);
         }
     }

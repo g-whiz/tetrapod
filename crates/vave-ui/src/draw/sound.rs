@@ -11,7 +11,7 @@ use super::{
     text_around, text_before, value,
 };
 use crate::{
-    Interface, Session,
+    Interface, Session, TrackKind,
     canvas::{Area, Canvas, Colour, Icon, LARGE, Layer, NARROW, SMALL},
     modulators::Destination,
     pages::{CARDS, MAIN_VALUES, Picture, SynthesizerPicture},
@@ -34,6 +34,9 @@ const MARKS_TOP: i16 = 227;
 const AREA_SHARE: u16 = 92;
 /// The part of a colour that stays in the icon of a value without an effect, of 256.
 pub(super) const QUIET_SHARE: u16 = 102;
+
+/// The number of the resonance of a synthesizer.
+const RESONANCE: u8 = 9;
 
 /// Draws the four cards of a synthesizer, each with its main value.
 pub(super) fn synthesizer(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
@@ -232,11 +235,27 @@ fn mix(canvas: &mut Canvas<'_>, sound: &SynthesizerSound, area: Area, periods: f
     });
 }
 
+/// The frequencies that a filter lets through.
+#[derive(Clone, Copy)]
+pub(super) enum Pass {
+    Low,
+    Band,
+    High,
+}
+
+/// How fast a filter falls, in decibels per octave. That of a band is always 6.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Slope {
+    Six,
+    Twelve,
+    TwentyFour,
+}
+
 /// The loudness of a filter from 36 dB below that of the input to 18 dB above it, from 0 to
 /// 1, at a place from 20 to 20,000 Hz.
 pub(super) struct Response {
-    /// The type of the filter: low, band, or high.
-    kind: u8,
+    pass: Pass,
+    slope: Slope,
     cutoff: f32,
     /// Twice the logarithm of the resonance to the base 2.
     peak: f32,
@@ -247,11 +266,12 @@ pub(super) struct Response {
 impl Response {
     const OCTAVES: f32 = 9.965_784;
 
-    /// Takes the type as its place in the list, the cutoff, and the resonance in its unit.
-    pub(super) fn new(kind: u8, cutoff: Norm, resonance: f32) -> Self {
+    /// Takes the cutoff as it is stored, and the resonance in its unit.
+    pub(super) fn new((pass, slope): (Pass, Slope), cutoff: Norm, resonance: f32) -> Self {
         let peak = 2.0 * log2(resonance);
         Self {
-            kind,
+            pass,
+            slope,
             cutoff: cutoff.to_f32(),
             peak,
             damping: exp2(-peak),
@@ -263,19 +283,37 @@ impl Response {
         const DOUBLED: f32 = 3.010_3;
         let octaves = 2.0 * Self::OCTAVES * (place - self.cutoff);
         let square = exp2(octaves);
-        let below = (1.0 - square) * (1.0 - square) + square * self.damping;
-        let above = match self.kind {
-            0 => 0.0,
-            1 => octaves - self.peak,
-            _ => 2.0 * octaves,
+        let of_pair = |damping: f32| (1.0 - square) * (1.0 - square) + square * damping;
+        let (below, orders) = match (self.pass, self.slope) {
+            (Pass::Band, _) | (_, Slope::Twelve) => (of_pair(self.damping), 2.0),
+            (_, Slope::Six) => (1.0 + square, 1.0),
+            (_, Slope::TwentyFour) => (of_pair(self.damping) * of_pair(1.0), 4.0),
+        };
+        let above = match self.pass {
+            Pass::Low => 0.0,
+            Pass::Band => octaves - self.peak,
+            Pass::High => orders * octaves,
         };
         let decibels = DOUBLED * (above - log2(below.max(1e-9)));
         ((decibels + 36.0) / 54.0).clamp(0.0, 1.0)
     }
 }
 
+/// Returns what the entry of the list of filters stands for.
+fn filter_type(sound: &SynthesizerSound) -> (Pass, Slope) {
+    match sound.stored(7).choice(7) {
+        0 => (Pass::Low, Slope::Six),
+        1 => (Pass::Low, Slope::Twelve),
+        2 => (Pass::Low, Slope::TwentyFour),
+        3 => (Pass::Band, Slope::Six),
+        4 => (Pass::High, Slope::Six),
+        5 => (Pass::High, Slope::Twelve),
+        _ => (Pass::High, Slope::TwentyFour),
+    }
+}
+
 fn filter(canvas: &mut Canvas<'_>, sound: &SynthesizerSound, area: Area, look: &Look) {
-    let response = Response::new(sound.stored(7).choice(3), sound.stored(8), sound.value(9));
+    let response = Response::new(filter_type(sound), sound.stored(8), sound.value(RESONANCE));
     curve(canvas, area, 3, &look.filled(), |place| response.at(place));
     canvas.begin_part(0);
     let place = point(area, response.cutoff, response.at(response.cutoff));
@@ -524,6 +562,7 @@ pub(super) fn tile(
 fn has_effect(sound: &SynthesizerSound, number: u8) -> bool {
     match number {
         1 | 3 => sound.is_on(number - 1),
+        RESONANCE => !matches!(filter_type(sound), (Pass::Low | Pass::High, Slope::Six)),
         17 | 18 => sound.stored(16) > Norm::ZERO,
         22 | 23 => sound.is_on(21),
         _ => true,
@@ -566,7 +605,7 @@ fn symbol(number: u8) -> Option<Symbol> {
         6 => &shapes::PITCH,
         7 => &shapes::FILTER,
         8 => &shapes::CUTOFF,
-        9 => &shapes::RESONANCE,
+        RESONANCE => &shapes::RESONANCE,
         10 => &shapes::ATTACK,
         11 => &shapes::DECAY,
         12 => &shapes::SUSTAIN,
@@ -583,6 +622,17 @@ fn symbol(number: u8) -> Option<Symbol> {
         23 => &shapes::SPREAD,
         _ => return None,
     }))
+}
+
+/// Returns the colour of the card of a value without an effect.
+///
+/// The resonance of a synthesizer turns quiet together with a new curve of the filter. Its card
+/// keeps its colour, so that this picture needs no more time than the others.
+fn quiet_back(kind: TrackKind, number: u8) -> Colour {
+    match (kind, number) {
+        (TrackKind::Synthesizer, RESONANCE) => theme::PANEL,
+        _ => theme::QUIET_PANEL,
+    }
 }
 
 /// Draws the values of a page in the order of the knobs. One without an effect is dim.
@@ -607,7 +657,7 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
         let (back, front, text) = if has_effect {
             (theme::PANEL, colour, theme::TEXT)
         } else {
-            let back = theme::QUIET_PANEL;
+            let back = quiet_back(Session::kind(track), number);
             (back, back.mixed(colour, QUIET_SHARE), theme::QUIET_TEXT)
         };
         value_card(canvas, column, back);

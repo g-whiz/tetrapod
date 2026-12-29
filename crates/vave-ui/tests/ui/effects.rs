@@ -81,8 +81,8 @@ fn the_chain_puts_a_kind_into_each_slot_and_switches_it() {
 #[test]
 fn each_page_gives_each_knob_its_value() {
     let pages: [&[[u8; 4]]; 6] = [
-        &[[1, 2, 3, 0]],
-        &[[1, 2, 0, 0]],
+        &[[1, 2, 3, 4]],
+        &[[2, 3, 4, 5], [6, 0, 0, 0]],
         &[[2, 4, 7, 10], [1, 3, 6, 9], [0, 5, 8, 0]],
         &[[1, 2, 3, 6], [4, 5, 0, 0]],
         &[[1, 3, 4, 5], [2, 0, 0, 0]],
@@ -115,6 +115,35 @@ fn each_page_gives_each_knob_its_value() {
             stage.tap(button(Button::OctaveUp));
         }
     }
+}
+
+#[test]
+fn select_chooses_the_type_of_a_distortion_and_undo_brings_it_back() {
+    let mut stage = chain(1);
+    stage.turn(Knob::Algorithm, 2);
+    stage.tap(button(Button::Edit));
+    stage.tap(button(Button::OctaveUp));
+    let start = values(&stage, 1, 0);
+    let mut pictures = vec![stage.drawn_from(0)];
+    for _ in 0..7 {
+        stage.turn(Knob::Select, 1);
+        pictures.push(stage.drawn_from(0));
+        assert_eq!(values(&stage, 1, 0)[2..], start[2..]);
+    }
+    let last = values(&stage, 1, 0);
+    assert_eq!(last[1], (1, 30_720));
+    stage.turn(Knob::Select, 1);
+    assert_eq!(values(&stage, 1, 0), last);
+    pictures.sort_unstable();
+    pictures.dedup();
+    assert_eq!(pictures.len(), 8);
+    undo(&mut stage);
+    assert_ne!(values(&stage, 1, 0), last);
+
+    stage.turn(Knob::Algorithm, 1);
+    let eq = values(&stage, 1, 0);
+    stage.turn(Knob::Select, 3);
+    assert_eq!(values(&stage, 1, 0), eq, "only a distortion has a type");
 }
 
 #[test]

@@ -1,10 +1,12 @@
 //! The insert effects of the tracks, and the settings of the delay and the reverb.
 
 use vave_engine::{COMPRESSOR, DISTORTION, EQ, FILTER, GATE, MIXER, RING_MODULATOR};
-use vave_mod::{Descriptor, INSERT_PARAMETERS, INSERTS, InsertIndex, ModuleDescriptor, Norm};
+use vave_mod::{
+    Curve, Descriptor, INSERT_PARAMETERS, INSERTS, InsertIndex, ModuleDescriptor, Norm,
+};
 use vave_seq::{OTHER_BYTES, TRACKS, TrackIndex};
 
-use crate::pages::Knobs;
+use crate::{pages::Knobs, sound};
 
 /// The number of the parameter that switches an insert effect.
 pub(crate) const ON: u8 = 0;
@@ -75,8 +77,12 @@ impl EffectKind {
     /// Returns the pages, each with the numbers of the values for knobs 1 to 4.
     pub(crate) const fn pages(self) -> &'static [Knobs] {
         match self {
-            Self::Filter => &[[Some(1), Some(2), Some(3), None]],
-            Self::Distortion | Self::RingModulator => &[[Some(1), Some(2), None, None]],
+            Self::Filter => &[[Some(1), Some(2), Some(3), Some(4)]],
+            Self::Distortion => &[
+                [Some(2), Some(3), Some(4), Some(5)],
+                [Some(6), None, None, None],
+            ],
+            Self::RingModulator => &[[Some(1), Some(2), None, None]],
             Self::Eq => &[
                 [Some(2), Some(4), Some(7), Some(10)],
                 [Some(1), Some(3), Some(6), Some(9)],
@@ -92,6 +98,22 @@ impl EffectKind {
             ],
         }
     }
+}
+
+/// The numbers of the parameters of a filter and of a distortion.
+pub(crate) mod filter {
+    pub(crate) const TYPE: u8 = 1;
+    pub(crate) const CUTOFF: u8 = 2;
+    pub(crate) const RESONANCE: u8 = 3;
+    pub(crate) const SLOPE: u8 = 4;
+}
+
+pub(crate) mod distortion {
+    pub(crate) const TYPE: u8 = 1;
+    pub(crate) const DRIVE: u8 = 2;
+    pub(crate) const BIAS: u8 = 3;
+    pub(crate) const TONE: u8 = 4;
+    pub(crate) const MIX: u8 = 5;
 }
 
 /// The insert effect in a slot of a track, or none.
@@ -147,6 +169,26 @@ impl Effect {
     pub(crate) fn stored(&self, number: u8) -> Norm {
         let value = self.values.get(usize::from(number));
         value.copied().unwrap_or_default()
+    }
+
+    /// Returns the entry of a list that the parameter with this number selects, or 0.
+    pub(crate) fn choice(&self, number: u8) -> u8 {
+        match self.get(number) {
+            Some((parameter, stored)) => match parameter.curve() {
+                Curve::Choices(names) => {
+                    stored.choice(u8::try_from(names.len()).unwrap_or(u8::MAX))
+                }
+                _ => 0,
+            },
+            None => 0,
+        }
+    }
+
+    /// Returns a value in its unit, or 0 for one that the kind does not have.
+    pub(crate) fn value(&self, number: u8) -> f32 {
+        self.get(number).map_or(0.0, |(parameter, stored)| {
+            sound::applied(parameter.curve(), stored)
+        })
     }
 
     /// Returns the value with this number, and what describes it.
@@ -335,7 +377,7 @@ mod tests {
     use super::{Effect, EffectKind, EffectPart, Effects, ON, SEND_PAGES, SEND_VALUES};
 
     #[test]
-    fn every_value_but_the_switch_has_one_knob() {
+    fn every_value_but_the_switch_and_the_type_of_a_distortion_has_one_knob() {
         for kind in EffectKind::ALL {
             let knobs = kind.pages().as_flattened().iter().flatten();
             let mut numbers: [u8; 12] = [0; 12];
@@ -347,9 +389,11 @@ mod tests {
             numbers[..count].sort_unstable();
             let declared = kind.module().parameters().iter();
             let declared = declared.map(vave_mod::Descriptor::number);
+            let is_type =
+                |number| kind == EffectKind::Distortion && number == super::distortion::TYPE;
             assert!(
                 declared
-                    .filter(|number| *number != ON)
+                    .filter(|number| *number != ON && !is_type(*number))
                     .eq(numbers[..count].iter().copied()),
                 "{kind:?}"
             );

@@ -590,6 +590,33 @@ def draw_drive(paper):
     paper.line(*wave(height, 89, 0.25))
 
 
+def draw_bias(paper):
+    paper.quiet_line((1, 19), (23, 19))
+    paper.line(*wave(lambda number: 9 - 5 * math.sin(number / 44 * 4 * math.pi)))
+
+
+def draw_slope(paper):
+    paper.quiet_line((9, 5), (22, 12))
+    paper.quiet_line((9, 5), (18, 20))
+    paper.line((1, 5), (9, 5), (11.5, 21))
+
+
+def draw_polarity(paper):
+    paper.line((12, 3), (12, 13))
+    paper.line((7, 8), (17, 8))
+    paper.line((7, 20), (17, 20))
+
+
+def draw_range(paper):
+    paper.line((3, 3), (21, 3))
+    paper.line((3, 21), (21, 21))
+    paper.line((12, 8), (12, 16))
+
+
+def draw_step(paper):
+    paper.line((1, 19), (8, 19), (8, 12), (15, 12), (15, 5), (23, 5))
+
+
 def draw_low_shelf(paper):
     paper.line((1, 7), (7, 7), (13, 16), (23, 16))
 
@@ -739,6 +766,11 @@ ICONS = [
             ("FLOOR", draw_floor),
             ("NOTE", draw_note),
             ("FEEDBACK", draw_repeats),
+            ("BIAS", draw_bias),
+            ("SLOPE", draw_slope),
+            ("POLARITY", draw_polarity),
+            ("RANGE", draw_range),
+            ("STEP", draw_step),
         )
     ),
     ("LOUDNESS", draw_loudness, 27, 2.4),

@@ -88,6 +88,13 @@ impl ModulatorSettings {
         })
     }
 
+    /// Returns the lowest and the highest output.
+    fn outputs(&self) -> (f32, f32) {
+        let most = parameter(self.kind, "Range").map_or(1.0, |range| self.value(range).to_f32());
+        let is_unipolar = self.kind == ModulatorKind::Envelope || self.choice("Polarity") == 1;
+        (if is_unipolar { 0.0 } else { -most }, most)
+    }
+
     pub(crate) fn value(&self, parameter: &Descriptor) -> Norm {
         let value = self.values().get(usize::from(parameter.number()));
         value.copied().unwrap_or_default()
@@ -264,13 +271,9 @@ impl Modulators {
             .filter(|assignment| assignment.destination == destination)
             .fold(None, |reach, assignment| {
                 let (low, high) = reach.unwrap_or_default();
-                let amount = assignment.amount.to_f32();
-                Some(match self.get(assignment.slot).kind {
-                    ModulatorKind::Envelope => (low + amount.min(0.0), high + amount.max(0.0)),
-                    ModulatorKind::Lfo | ModulatorKind::Steps | ModulatorKind::Random => {
-                        (low - amount.abs(), high + amount.abs())
-                    }
-                })
+                let (least, most) = self.get(assignment.slot).outputs();
+                let ends = [least, most].map(|output| assignment.amount.to_f32() * output);
+                Some((low + ends[0].min(ends[1]), high + ends[0].max(ends[1])))
             })
     }
 
@@ -508,7 +511,7 @@ pub(crate) const fn pages(kind: ModulatorKind) -> &'static [Fields] {
         ],
         [
             Some(Field::Parameter("Restart")),
-            None,
+            Some(Field::Parameter("Polarity")),
             Some(Field::Parameter("Division")),
             None,
         ],
@@ -544,15 +547,15 @@ pub(crate) const fn pages(kind: ModulatorKind) -> &'static [Fields] {
     const RANDOM: &[Fields] = &[
         [
             Some(Field::Parameter("Rate")),
-            Some(Field::Parameter("Slew")),
-            Some(Field::Parameter("Repeat")),
-            None,
+            Some(Field::Parameter("Smoothness")),
+            Some(Field::Parameter("Range")),
+            Some(Field::Parameter("Step")),
         ],
         [
             Some(Field::Parameter("Restart")),
-            None,
+            Some(Field::Parameter("Polarity")),
             Some(Field::Parameter("Division")),
-            None,
+            Some(Field::Parameter("Repeat")),
         ],
     ];
     match kind {
@@ -571,12 +574,15 @@ pub(crate) fn parameter(kind: ModulatorKind, name: &str) -> Option<&'static Desc
 
 #[cfg(test)]
 mod tests {
-    use vave_mod::{Amount, ModulatorKind, SlotIndex};
+    use vave_mod::{Amount, ModulatorKind, Norm, SlotIndex};
 
-    use super::{Field, Item, Part, code, moved, pages, parameter, place_of};
+    use super::{
+        Assignment, Destination, Field, Item, ModulatorSettings, Modulators, Part, code, moved,
+        pages, parameter, place_of,
+    };
 
     #[test]
-    fn the_pages_show_every_parameter_except_the_fade_in() {
+    fn the_pages_show_every_parameter() {
         for kind in ModulatorKind::ALL {
             let fields = pages(kind).iter().flatten().flatten();
             let names = fields.filter_map(|field| match field {
@@ -586,9 +592,47 @@ mod tests {
             assert!(names.clone().all(|name| parameter(kind, name).is_some()));
             for descriptor in kind.descriptor().parameters() {
                 let is_shown = names.clone().any(|name| name == descriptor.name());
-                assert_eq!(is_shown, descriptor.name() != "Fade-in", "{descriptor:?}");
+                assert!(is_shown, "{descriptor:?}");
             }
         }
+    }
+
+    #[test]
+    fn the_reach_of_a_modulator_follows_its_kind_its_range_and_its_polarity() {
+        let mut modulators = Modulators::START;
+        let slot = SlotIndex::new(0).unwrap();
+        let destination = Destination::of_instrument(8);
+        let half = Amount::new(Amount::ONE.steps() / 2).unwrap();
+        let mut reach_of = |kind: ModulatorKind, changes: &[(&str, Norm)], amount| {
+            let settings = &mut modulators.settings[0];
+            *settings = ModulatorSettings::START;
+            settings.kind = kind;
+            for (name, value) in changes {
+                let number = parameter(kind, name).unwrap().number();
+                settings.values[kind as usize][usize::from(number)] = *value;
+            }
+            modulators.assignments[0] = Some(Assignment {
+                slot,
+                destination,
+                amount,
+            });
+            modulators.reach(destination).unwrap()
+        };
+        let up = ("Polarity", Norm::ONE);
+        assert_eq!(reach_of(ModulatorKind::Lfo, &[], half), (-0.5, 0.5));
+        assert_eq!(reach_of(ModulatorKind::Lfo, &[up], half), (0.0, 0.5));
+        assert_eq!(reach_of(ModulatorKind::Envelope, &[], half), (0.0, 0.5));
+        let changes = [("Range", Norm::HALF)];
+        assert_eq!(
+            reach_of(ModulatorKind::Random, &changes, half),
+            (-0.25, 0.25)
+        );
+        let down = Amount::new(-half.steps()).unwrap();
+        let changes = [("Range", Norm::HALF), up];
+        assert_eq!(
+            reach_of(ModulatorKind::Random, &changes, down),
+            (-0.25, 0.0)
+        );
     }
 
     #[test]

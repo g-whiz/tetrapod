@@ -334,7 +334,7 @@ fn show_effects(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> 
     device.save("inserts-empty")?;
     let kinds = [
         ("filter", 1),
-        ("distortion", 1),
+        ("distortion", 2),
         ("eq", 3),
         ("compressor", 2),
         ("gate", 2),
@@ -348,6 +348,7 @@ fn show_effects(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> 
             device.save(&format!("insert-{name}-{page}"))?;
             device.tap(next);
         }
+        show_options(device, name)?;
         device.tap(home);
     }
     for (slot, kind) in [(1, 3), (1, 1), (-2, -5)] {
@@ -370,6 +371,38 @@ fn show_effects(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> 
     device.tap(next);
     device.save("sends-reverb")?;
     device.tap(home);
+    Ok(())
+}
+
+/// Shows the slopes of the filter and the types of the distortion, which come with a bias at
+/// the end.
+fn show_options(device: &mut Device, kind: &str) -> io::Result<()> {
+    match kind {
+        "filter" => {
+            device.event(Event::Turn(Knob::Three, 30));
+            for pass in ["low", "band", "high"] {
+                for slope in [6, 12, 24] {
+                    let detents = if slope == 6 { -2 } else { 1 };
+                    device.event(Event::Turn(Knob::Four, detents));
+                    device.save(&format!("insert-filter-{pass}-{slope}"))?;
+                }
+                device.event(Event::Turn(Knob::One, 1));
+            }
+        }
+        "distortion" => {
+            device.tap(Control::Button(Button::OctaveDown));
+            device.event(Event::Turn(Knob::One, 24));
+            for number in 1..=8 {
+                device.save(&format!("insert-distortion-type-{number}"))?;
+                device.event(Event::Turn(Knob::Select, 1));
+            }
+            device.event(Event::Turn(Knob::Select, -5));
+            device.event(Event::Turn(Knob::Two, 15));
+            device.event(Event::Turn(Knob::Four, -20));
+            device.save("insert-distortion-mixed")?;
+        }
+        _ => {}
+    }
     Ok(())
 }
 
@@ -601,7 +634,7 @@ fn show_synthesizer(device: &mut Device) -> io::Result<()> {
         (7, Knob::One, 50),
         (7, Knob::Four, 1),
         (2, Knob::Two, 24),
-        (4, Knob::One, 2),
+        (4, Knob::One, 4),
         (5, Knob::Two, 12),
         (1, Knob::One, 1),
     ] {
@@ -613,6 +646,17 @@ fn show_synthesizer(device: &mut Device) -> io::Result<()> {
         }
         device.event(Event::Turn(knob, detents));
         device.save(&format!("sound-synth-{page}-turned"))?;
+    }
+    for _ in 0..3 {
+        device.tap(next);
+    }
+    device.event(Event::Turn(Knob::Three, 12));
+    device.event(Event::Turn(Knob::One, -6));
+    for name in [
+        "low-6", "low-12", "low-24", "band", "high-6", "high-12", "high-24",
+    ] {
+        device.save(&format!("sound-synth-filter-{name}"))?;
+        device.event(Event::Turn(Knob::One, 1));
     }
     device.tap(Control::Button(Button::Home));
     device.event(Event::Turn(Knob::Select, 1));

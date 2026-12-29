@@ -9,11 +9,9 @@ pub(super) fn text(parameter: &Descriptor, value: Norm) -> (Label, &'static str)
     match (parameter.unit(), parameter.curve()) {
         (_, Curve::Choices(names)) => {
             let count = u8::try_from(names.len()).unwrap_or(u8::MAX);
-            let name = names.get(usize::from(value.choice(count)));
-            (
-                Label::new(format_args!("{}", short(name.unwrap_or(&"")))),
-                "",
-            )
+            let name = names.get(usize::from(value.choice(count))).unwrap_or(&"");
+            let unit = if name.ends_with(" dB") { "dB" } else { "" };
+            (Label::new(format_args!("{}", short(name))), unit)
         }
         _ if sound::is_decibels(parameter) => {
             let label = match parameter.curve() {
