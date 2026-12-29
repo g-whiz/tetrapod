@@ -308,7 +308,7 @@ An Akai-style time-stretch plays a break in short pieces, called cycles (OD-141)
 | `Stretch` | `Stretch` | That of its bars at the tempo of the song, as with `Tempo` |
 | `Free` | `Free` | 25 to 800% of its own length, whatever the tempo |
 
-The owner wants the sampler to have a flexibility like that of the plug-in Amigo (OD-229), whose stretch has a length, a cycle, and a pitch [AMIGO-MANUAL]. The length of a cycle is therefore a value of each chop, from 3 to 96 ms. The start value is 35 ms, which the owner has not judged on the FM-1 yet. Both ranges are proposals and have 5 octaves, so a detent is a twelfth of an octave.
+The owner wants the sampler to have a flexibility like that of the plug-in Amigo (OD-229), whose stretch has a length, a cycle, and a pitch [AMIGO-MANUAL]. The length of a cycle is therefore a value of each chop, from 3 to 96 ms. It starts at 35 ms. The owner liked examples over most of this range (OD-229), which were rendered on the host and not played by the FM-1. Both ranges have 5 octaves, so a detent is a twelfth of an octave.
 
 A cycle is rounded to ticks of 32 frames and has at least 4 of them, which are 2.9 ms. Its rate is then heard as a tone of its own, at most 345 Hz (calculated). The cycle lasts no longer than the chop can read.
 
