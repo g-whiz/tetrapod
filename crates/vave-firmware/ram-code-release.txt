@@ -54,7 +54,6 @@
 7vave_ui7picture*7Picture11leave_strip
 7vave_ui7picture*7Picture18put_decoration_off
 7vave_ui7picture6top_of
-7vave_ui7session*7Session14change_effects
 7vave_ui7session*7Session3end
 7vave_ui7session*7Session4edit
 7vave_ui7session*7Session4kind
