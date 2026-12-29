@@ -138,7 +138,19 @@ static CORNERS: [u8; corner_start(MOST_RADIUS + 1)] = {
     corners
 };
 
-/// Returns the place of the first weight for a radius above 0.
+/// The place of the first weight for each radius. A division by 6 at run time would take a
+/// product of 64 bits, which can fail on the chip.
+static CORNER_STARTS: [usize; MOST_RADIUS.unsigned_abs() as usize + 1] = {
+    let mut starts = [0; MOST_RADIUS.unsigned_abs() as usize + 1];
+    let mut radius = 1;
+    while radius <= MOST_RADIUS {
+        starts[radius.unsigned_abs() as usize] = corner_start(radius);
+        radius += 1;
+    }
+    starts
+};
+
+/// Computes the place of the first weight for a radius above 0.
 const fn corner_start(radius: i16) -> usize {
     let radius = radius.unsigned_abs() as usize;
     (radius - 1) * radius * (2 * radius - 1) / 6
@@ -180,7 +192,8 @@ impl CornerRow {
             return Self(&[]);
         }
         let width = usize::from(radius.unsigned_abs());
-        let start = corner_start(radius) + usize::from((from_edge * radius).unsigned_abs());
+        let start = CORNER_STARTS.get(width).copied().unwrap_or_default()
+            + usize::from((from_edge * radius).unsigned_abs());
         Self(CORNERS.get(start..start + width).unwrap_or_default())
     }
 
@@ -690,13 +703,15 @@ impl<'pixels> Canvas<'pixels> {
     /// before its column, but at the end of the one before or later, and in the rectangle.
     ///
     /// This is one shape, so it takes less time than a [`fill`](Self::fill) for each stripe.
+    /// The number of stripes is limited before the multiplication, because a saturating one
+    /// would take a product of 64 bits, which can fail on the chip.
     pub fn stripes(&mut self, area: Area, stripes: &[(i16, Colour)]) {
         const STRIPE: u32 = 250;
         let count = u32::try_from(stripes.len()).unwrap_or(u32::MAX);
         if !self.takes(area, COPIED) {
             return;
         }
-        self.spend(count.saturating_mul(STRIPE));
+        self.spend(count.min(const { u32::MAX / STRIPE }) * STRIPE);
         let mut left = area.x;
         let rows = self.rows_of(area);
         let first = Area::new(area.x, rows.start, area.width, 1);
@@ -979,6 +994,9 @@ impl<'pixels> Canvas<'pixels> {
 
     /// Draws a picture whose upper left corner is at this place. `is_mirrored` turns its left
     /// side to the right.
+    ///
+    /// The rows above the strip are cut off and not skipped in the iterator, because that
+    /// would take a product of 64 bits, which can fail on the chip.
     pub fn sprite(&mut self, sprite: &'static Sprite, (x, y): (i16, i16), is_mirrored: bool) {
         let bytes = sprite.width.div_ceil(2);
         let coordinate = |pixels: usize| i16::try_from(pixels).unwrap_or(i16::MAX);
@@ -1002,8 +1020,9 @@ impl<'pixels> Canvas<'pixels> {
         };
         let numbers = sprite
             .numbers
-            .chunks_exact(bytes)
-            .skip(place(rows.start - y));
+            .get(place(rows.start - y) * bytes..)
+            .unwrap_or_default()
+            .chunks_exact(bytes);
         let first = place(rows.start - self.top);
         for (row, numbers) in pixels.iter_mut().skip(first).take(rows.len()).zip(numbers) {
             let row = row.get_mut(place(columns.start)..place(columns.end));

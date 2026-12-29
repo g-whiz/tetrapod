@@ -344,6 +344,21 @@ A test of the runner flips one bit in a result of each kernel in turn and passes
 
 The chip can get a multiply with a 64-bit result wrong (Section 9 of `docs/research/hardware.md`), and the emulator cannot show that. `check-device-dsp` therefore also rejects the image if a function multiplies or divides 64-bit numbers. The functions of the compiler and the kernel for 64-bit arithmetic are exceptions. The check sees only code that a kernel uses.
 
+`check-device-wide-math` reads the release build and the test build in the same way. Before 2026-12-29, no recipe did, and the release build of commit `7d7a40aad` ran on the unit with seven such multiplies. All were inlined, and none was in the code of the sound engine:
+
+| Function | Source of the multiply | Loads beside it |
+| --- | --- | --- |
+| `Canvas::border`, twice, and `Canvas::rounded` | A division by 6 | 32 bits, from the stack |
+| `Canvas::stripes` | `saturating_mul` | Two of 16 bits, right after it |
+| `Canvas::sprite`, twice in `content` | `skip` on `chunks_exact` | 32 bits, from the stack |
+| `create_app` | The parser of `core` for a `u32` | 8 bits, three instructions before it, once at each start |
+
+`stripes` had the form that crashed in the tests of felucca-bsp. The fault leaves a wrong bit in the register of a load, so a multiply with an unused result does harm too. No fault on the unit has been traced to these seven. New code has to avoid `checked_mul`, `saturating_mul`, a division by a constant that is no power of 2, and `skip` on `chunks_exact`, or limit the operands first.
+
+The check makes one more exception, for the loops `instructions::whole` and `mixed::wide_sum` of `vave_kernels::probe`. They time this multiply. Only the test build holds them, runs them on request, and uses none of their results. `vave-prototype` and `vave-drawing-cost` still hold such multiplies and are not checked, because they never leave the emulator.
+
+The check does not see the recovery core, whose bytes lie in both images without symbols. The core has two such multiplies, both in `tick` and from `saturating_mul(1000)` in `crates/vave-recovery/src/parameters.rs`. A load of 16 bits stands before the first one. A change to them changes the core hash, so the owner has to decide about it (Section 5.2 of `docs/design/device-access.md`).
+
 ## 8. Recipes and CI
 
 `just check` stays limited to the host, so it needs no device toolchain. `just check-device` runs Clippy, rustdoc, `check-feature-docs`, `cargo-deny`, and the tests on the runner, builds the six images, runs the checks of Sections 6 and 7, of Section 11 of `docs/design/recovery-core.md`, of Section 5 of `docs/design/clock-and-status.md`, of the RAM reader (Section 5), of the timing program (Section 7 of `docs/design/ram-timing.md`), of the stacks (Section 5), of the interface (Section 4 of `docs/design/interface-code.md`), of the time to draw it (Section 5), and of Section 4 of `docs/design/flash-gate.md` with their self-tests, and reports the image sizes. `AGENTS.md` says when it is required.
@@ -366,7 +381,7 @@ The other jobs do not depend on the device toolchain, so a fault in a community 
 ## 9. What the Checks Cannot Show
 
 - Arithmetic on the chip. The emulator computes `f32` with the floating-point unit of the host. A match shows that the compiler generated correct code, and does not show that the chip computes the same result.
-- The 64-bit multiply fault (Section 9 of `docs/research/hardware.md`). The compiler emits the instruction pattern, also at `opt-level = "s"` (Section 2.4 of `docs/research/rust-toolchain.md`), and no emulator reproduces the fault. `vave-firmware` contains no 64-bit multiply. Device code avoids 64-bit multiplies in audio paths until M4 has measured them. Audio code that needs one can put it in a function of its own that is never inlined. felucca-bsp reports that this form ran for 8 minutes at 360 MHz without a fault. The decoder that it tested then took 7.8 ms per frame instead of 5.1 ms, which is about 53% more time (calculated). The source calls this about 50% of the speed [BSP-CPU].
+- The 64-bit multiply fault (Section 9 of `docs/research/hardware.md`). The compiler emits the instruction pattern, also at `opt-level = "s"` (Section 2.4 of `docs/research/rust-toolchain.md`), and no emulator reproduces the fault. `vave-firmware` contains no 64-bit multiply, which `check-device-wide-math` checks (Section 6). Device code avoids 64-bit multiplies in audio paths until M4 has measured them. Audio code that needs one can put it in a function of its own that is never inlined. felucca-bsp reports that this form ran for 8 minutes at 360 MHz without a fault. The decoder that it tested then took 7.8 ms per frame instead of 5.1 ms, which is about 53% more time (calculated). The source calls this about 50% of the speed [BSP-CPU].
 - Stack use that no scenario reaches. The checks of Section 5 see only the paths that an image takes in the emulator, and only the interrupts that come there. Outside `just device-cost`, they can also miss a frame that no code writes to. `just check-device-stack-depth` closes both gaps for the release build and the test build, and not for `vave-dsp-check` or for code on CPU1.
 - A muted start on the unit. The evidence for it is the source of `fm1` and the recording from the emulator (Section 6).
 - Speed. `just device-cost` gives an estimate from the costs that other projects and this one measured for single instructions, and only the unit shows the true cost.
