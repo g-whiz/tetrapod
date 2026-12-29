@@ -356,14 +356,14 @@ fn chops_outside_their_limits_are_refused() {
     assert_eq!(chops(&chop.repeat(2)), Err((LoadFault::Order, 16)));
     assert_eq!(chops(&chop[..7]), Err((LoadFault::Truncated, 5)));
     assert_eq!(chops(&chop[..15]), Err((LoadFault::Truncated, 8)));
-    for (place, byte) in [(8, 0x80), (8, 0x82), (10, 0x81), (11, 241), (15, 255)] {
+    for (place, byte) in [(8, 2), (8, 0x80), (10, 0x81), (11, 241), (15, 255)] {
         let mut chop = chop.clone();
         chop[place] = byte;
         assert_eq!(chops(&chop), range(8));
     }
-    for speed_loop_or_direction in [0x02, 0x47, 0x08, 0x10, 0x60] {
+    for loop_or_direction in [0x08, 0x10, 0x20, 0x71] {
         let mut chop = chop.clone();
-        chop[8] = speed_loop_or_direction;
+        chop[8] = loop_or_direction;
         assert_eq!(chops(&chop), Err((LoadFault::LaterFeature, 8)));
     }
 }

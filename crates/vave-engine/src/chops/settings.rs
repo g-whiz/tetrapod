@@ -291,16 +291,15 @@ impl ChopSettings {
         })
     }
 
-    /// Returns whether settings in bytes hold a speed, a loop, or a direction that only a later
-    /// version of this crate knows.
+    /// Returns whether settings in bytes hold a loop or a direction, which only a later version
+    /// of this crate knows. Their bits are 3 to 5 of the first byte.
     #[must_use]
-    pub const fn are_of_later_version(bytes: [u8; Self::BYTES]) -> bool {
+    pub const fn have_later_feature(bytes: [u8; Self::BYTES]) -> bool {
         let [first, ..] = bytes;
-        first & Self::UNUSED_BIT == 0 && (first & !Self::SHOT_BIT) as usize >= Self::SPEEDS.len()
+        first & 0b0011_1000 != 0
     }
 
     const SHOT_BIT: u8 = 1 << 6;
-    const UNUSED_BIT: u8 = 1 << 7;
 }
 
 #[expect(

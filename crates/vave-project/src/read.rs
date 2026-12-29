@@ -746,7 +746,7 @@ impl Reader<'_> {
             let (start, end) = (input.three_bytes()?, input.three_bytes()?);
             let chop = input.in_range(Chop::new(recording, start, end).ok())?;
             let bytes = input.take()?;
-            if ChopSettings::are_of_later_version(bytes) {
+            if ChopSettings::have_later_feature(bytes) {
                 return Err(input.error(LoadFault::LaterFeature));
             }
             let settings = input.in_range(ChopSettings::from_bytes(bytes))?;
