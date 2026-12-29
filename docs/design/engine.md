@@ -352,7 +352,7 @@ The two tables below give the slowest block of the sampler track, and what is th
 - 287.0 is the busy song on CPU0 with the trial code. Without that code it takes 279.1 (both estimated), so part of the difference from the figure in Section 5.6 of `docs/design/benchmark.md` is the dearer reader of the trial.
 - 75.9 is the sampler track with Classic.
 
-All these figures come from a build whose decoders interpolated with a straight line. The filter of 8 points adds about 45 cycles for each frame of a read at 0.6 times the speed and up to 70 at 3.9 times, so 6 to 9 thousand cycles in a block for each read (calculated from Section 5.5 of `docs/design/benchmark.md`).
+All these figures come from a build whose decoders interpolated with a straight line. The filter of 8 points adds 35 to 55 cycles for each frame of a read, so 4 to 7 thousand cycles in a block for each read (calculated from Section 5.5 of `docs/design/benchmark.md`).
 
 The formula assumes that the slowest moments coincide, and that the sampler patch of the song costs about the same as the one of the trial.
 
