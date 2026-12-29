@@ -50,6 +50,8 @@ mod display_watch;
 mod download_mode;
 mod drawing;
 mod emulator_package;
+mod flash_look;
+mod flash_sector;
 mod hold;
 mod host_reads;
 mod instrument;

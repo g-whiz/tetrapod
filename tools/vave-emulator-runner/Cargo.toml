@@ -19,6 +19,7 @@ vave-panel = { path = "../../crates/vave-panel", version = "0.1.0" }
 vave-hal = { path = "../../crates/vave-hal", version = "0.1.0", features = [
     "simulated-chip",
 ] }
+vave-recovery = { path = "../../crates/vave-recovery", version = "0.1.0" }
 vave-kernels = { path = "../../crates/vave-kernels", version = "0.1.0" }
 vave-unit = { path = "../../crates/vave-unit", version = "0.1.0" }
 vave-ram-timing = { path = "../../crates/vave-ram-timing", version = "0.1.0" }

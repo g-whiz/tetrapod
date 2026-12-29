@@ -5,15 +5,14 @@ extern crate alloc;
 use alloc::collections::BTreeMap;
 use core::ops::Range;
 
+use crate::{cpu1::CPU1_CONTROL, machine::FLASH_WINDOW, unit::TIMER4_CONTROL};
 use fm1_core::{Bus as _, Cpu};
 use fm1_soc::Soc;
 use vave_hal::{
+    Facts,
     simulated::{CHIP_BYTES, Command, FlashPort, find_misuse},
-    store_range::{STORE, window_address},
+    store_range::{STORE, TEST_SECTOR, window_address},
 };
-use vave_store_check::FACTS;
-
-use crate::{cpu1::CPU1_CONTROL, machine::FLASH_WINDOW, unit::TIMER4_CONTROL};
 
 pub(crate) const FLASH_CONTROL: u32 = 0x4_0200;
 pub(crate) const FLASH_BASE: u32 = 0x4_020c;
@@ -25,16 +24,17 @@ const SPI: Range<u32> = 0x1_1c00..0x1_1c0c;
 pub(crate) const EXCEPTION_VECTOR: u32 = 0x01c7_fe04;
 pub(crate) const PORT_D_OUTPUT: u32 = 0x5_00c0;
 
-const HOLDS_CPU1: u32 = 1 << 1;
 const CACHE_IDLE: u32 = 1 << 14;
 
-const RAM: Range<u32> = 0x01c0_0000..0x01c7_c000;
+pub(crate) const RAM: Range<u32> = 0x01c0_0000..0x01c7_c000;
 const WINDOW: Range<u32> = FLASH_WINDOW..FLASH_WINDOW + 0x0100_0000;
 const SHOWN: Range<u32> = window_address(STORE.start)..window_address(STORE.end);
 const LINE: u32 = 32;
 pub(crate) const TIMER4_COUNT: u32 = TIMER4_CONTROL + 4;
 /// How many cycles pass at each read of the timer while the image waits for nothing, 40 us.
 const HOPELESS_CYCLES: u64 = 9_600;
+/// Longer than the work between two looks at the chip, 5 ms at 240 MHz.
+const PAUSE_CYCLES: u64 = 1_200_000;
 /// The key of no unit.
 const KEY: u8 = 0x5a;
 
@@ -50,6 +50,21 @@ pub(crate) struct WrongControl {
     pub(crate) reads: u32,
 }
 
+/// The commands that let the chip change something.
+const CHANGING_COMMANDS: [u8; 7] = [0x01, 0x02, 0x06, 0x11, 0x20, 0x31, 0x50];
+
+/// What an image may do with the flash chip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Use {
+    /// It writes whenever it wants to.
+    Saves,
+    /// It reads at its start, after it has set the entry of exceptions, and leaves the chip
+    /// alone from the first pause of [`PAUSE_CYCLES`] on.
+    ReadsAtStart,
+    /// The same, and it writes [`TEST_SECTOR`] once a scenario expects that.
+    WritesSector,
+}
+
 /// The flash chip with its bus, the controller of the window, and what the window shows of the
 /// store.
 ///
@@ -60,6 +75,18 @@ pub(crate) struct WrongControl {
     reason = "each one is a fault or a state of its own, and they are independent"
 )]
 pub(crate) struct StoreBoard {
+    facts: Facts,
+    use_of_chip: Use,
+    /// Whether the image can use the chip now, so that every instruction has to be looked at.
+    /// An image that looks at its start sets the entry of exceptions first, and once more later,
+    /// when it does not look any more.
+    is_watching: bool,
+    /// Whether the image may write now. A reset ends this.
+    may_write: bool,
+    /// When the image has last set the entry of exceptions or written a register of the driver.
+    last_use: u64,
+    /// What the chip held at first.
+    first: Vec<u8>,
     pub(crate) port: FlashPort,
     pub(crate) memory: Vec<u8>,
     pub(crate) log: Vec<Command>,
@@ -98,17 +125,19 @@ fn index(address: u32) -> usize {
 }
 
 impl StoreBoard {
-    pub(crate) fn new(port: FlashPort, memory: Vec<u8>) -> Self {
+    pub(crate) fn new(facts: Facts, use_of_chip: Use, port: FlashPort, memory: Vec<u8>) -> Self {
         assert_eq!(memory.len(), CHIP_BYTES);
         let mut board = Self {
+            facts,
+            use_of_chip,
+            is_watching: use_of_chip == Use::Saves,
+            may_write: use_of_chip == Use::Saves,
+            last_use: 0,
+            first: memory.clone(),
             port,
             memory,
             log: Vec::new(),
-            fixed: BTreeMap::from([
-                (FLASH_BASE, 0x4000),
-                (CACHE, CACHE_IDLE),
-                (CPU1_CONTROL, HOLDS_CPU1),
-            ]),
+            fixed: BTreeMap::from([(FLASH_BASE, 0x4000), (CACHE, CACHE_IDLE)]),
             wrong_control: None,
             ignores_plain_range: false,
             stopped_timer_reads: 0,
@@ -118,7 +147,7 @@ impl StoreBoard {
             has_bus_fault: false,
             held_looks: None,
             shown: vec![0; index(STORE.end - STORE.start)],
-            control: FACTS.control,
+            control: facts.control,
             wrong_reads: 0,
             descrambling: 1,
             plain: 0..0,
@@ -129,15 +158,75 @@ impl StoreBoard {
             exception_is_set: false,
             misuse: None,
         };
+        board.discard_all();
+        board
+    }
+
+    fn discard_all(&mut self) {
         SHOWN
             .step_by(index(LINE))
-            .for_each(|line| board.discard(line));
-        board
+            .for_each(|line| self.discard(line));
+    }
+
+    /// Resets the parts of the processor. The chip keeps its power and goes on.
+    pub(crate) fn reset(&mut self, soc: &mut Soc) {
+        self.port.reset_processor();
+        self.control = self.facts.control;
+        self.descrambling = 1;
+        self.plain = 0..0;
+        self.may_write = self.use_of_chip == Use::Saves;
+        self.is_watching = self.may_write;
+        self.exception_is_set = false;
+        self.discard_all();
+        Self::set_pins(soc);
+    }
+
+    /// Returns whether the emulator has to show each instruction, and must compile none.
+    pub(crate) const fn is_watching(&self) -> bool {
+        self.is_watching
+    }
+
+    /// Returns whether the chip holds something else than at first, apart from the sector that
+    /// the image may write.
+    pub(crate) fn has_changed(&self) -> bool {
+        let sector = [TEST_SECTOR.start, TEST_SECTOR.end].map(index);
+        if self.use_of_chip == Use::WritesSector {
+            self.memory[..sector[0]] != self.first[..sector[0]]
+                || self.memory[sector[1]..] != self.first[sector[1]..]
+        } else {
+            self.memory != self.first
+        }
+    }
+
+    /// Lets an image write its sector until the next reset.
+    pub(crate) fn allow_writes(&mut self) {
+        assert_eq!(self.use_of_chip, Use::WritesSector);
+        self.may_write = true;
+        self.is_watching = true;
+    }
+
+    /// Returns the sector that an image may write by itself.
+    pub(crate) fn test_sector(&self) -> &[u8] {
+        &self.memory[index(TEST_SECTOR.start)..index(TEST_SECTOR.end)]
+    }
+
+    /// Lets the time pass evenly also while the image waits.
+    pub(crate) const fn keep_time(&mut self) {
+        self.skips_waits = false;
+    }
+
+    /// Returns whether the image has turned the window off.
+    pub(crate) const fn is_window_off(&self) -> bool {
+        self.control == 0
     }
 
     /// Prepares the pins of the chip as the bootloader leaves them.
     pub(crate) fn set_up(&mut self, soc: &mut Soc) {
         self.skips_waits = soc.periph.skip_idle;
+        Self::set_pins(soc);
+    }
+
+    fn set_pins(soc: &mut Soc) {
         soc.write32(PORT_D_OUTPUT, 0b1101);
         soc.write32(PORT_D_OUTPUT + 8, 0);
     }
@@ -158,7 +247,7 @@ impl StoreBoard {
 
     /// Returns whether the window works again as before the first use of the driver.
     pub(crate) const fn has_window(&self) -> bool {
-        (self.control ^ FACTS.control) & FACTS.stable_control == 0
+        (self.control ^ self.facts.control) & self.facts.stable_control == 0
     }
 
     pub(crate) fn misuse(&self) -> Option<String> {
@@ -188,6 +277,17 @@ impl StoreBoard {
 
     /// Checks the next instruction, and carries it out if it discards a line.
     pub(crate) fn check_instruction(&mut self, soc: &mut Soc, cpu: &Cpu) {
+        if !self.is_watching {
+            return;
+        }
+        if !self.may_write
+            && self.exception_is_set
+            && self.control != 0
+            && soc.periph.cycles - self.last_use > PAUSE_CYCLES
+        {
+            self.is_watching = false;
+            return;
+        }
         self.is_in_ram = RAM.contains(&cpu.pc);
         if self.is_in_ram && cpu.pc != self.exception_entry {
             let end = cpu.pc + 2;
@@ -268,6 +368,19 @@ impl StoreBoard {
             }
             return true;
         }
+        let is_driver = matches!(
+            address,
+            FLASH_CONTROL | DESCRAMBLING | PLAIN_FIRST | PLAIN_LAST
+        ) || SPI.contains(&address);
+        if is_driver && !self.is_watching {
+            self.report(format!(
+                "the image writes the register {address:#07x} outside its look at the flash chip"
+            ));
+            return true;
+        }
+        if is_driver || address == EXCEPTION_VECTOR {
+            self.last_use = now;
+        }
         match address {
             FLASH_CONTROL => {
                 if !self.is_in_ram {
@@ -283,6 +396,7 @@ impl StoreBoard {
                 self.control = value;
             }
             EXCEPTION_VECTOR => {
+                self.is_watching |= !self.exception_is_set;
                 self.exception_is_set = true;
                 return false;
             }
@@ -296,6 +410,20 @@ impl StoreBoard {
                 }
                 let command = self.port.select(is_selected, now, &mut self.memory);
                 if let Some(command) = command {
+                    if !self.may_write && CHANGING_COMMANDS.contains(&command.code) {
+                        self.report(format!(
+                            "a build that only reads sends the command {:#04x} to the flash chip",
+                            command.code
+                        ));
+                    }
+                    if self.use_of_chip == Use::WritesSector
+                        && command.has_effect
+                        && !command
+                            .address
+                            .is_some_and(|address| TEST_SECTOR.contains(&address))
+                    {
+                        self.report(format!("the image writes outside its sector: {command:x?}"));
+                    }
                     self.log.push(command);
                     if command.has_effect {
                         self.begun += 1;

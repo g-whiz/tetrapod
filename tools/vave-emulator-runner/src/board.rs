@@ -8,14 +8,18 @@ use fm1_soc::{
     machine::{Machine, Options, cpu0_between},
 };
 
+use vave_hal::{Facts, simulated::FlashPort};
+
 use crate::{
+    block::names_feature,
     bus::{BoardBus, State, is_in_flash},
     chip_model::ChipTime,
     cost::Meter,
     cpu1::{Cpu1, Program},
     machine::{ENTRY_OFFSET, FLASH_WINDOW},
     special,
-    store_board::StoreBoard,
+    store::{VARIANT, chip, size_of_image},
+    store_board::{StoreBoard, Use},
     unit::TIMER4_COUNT,
 };
 
@@ -135,6 +139,15 @@ pub(crate) enum Stop {
     ResetDue,
 }
 
+/// The state of the processor at the first instruction of a routine.
+pub(crate) struct Call {
+    entry: u32,
+    /// The arguments come first.
+    pub(crate) registers: [u32; 16],
+    stack: u32,
+    back: u32,
+}
+
 /// An emulated FM-1 with one device image.
 pub(crate) struct Board {
     cpu: Cpu,
@@ -156,6 +169,18 @@ impl Board {
     /// Creates a board that has just been switched on, with `image` in its flash
     /// window and a processor clock of `mhz`.
     pub(crate) fn power_on(image: &[u8], mhz: u32) -> Self {
+        if names_feature(image, "store-read") {
+            let facts = Facts::fm1(0);
+            let port = FlashPort::new(VARIANT, facts.status);
+            let memory = chip(image, size_of_image(image));
+            let use_of_chip = if names_feature(image, "store-sector") {
+                Use::WritesSector
+            } else {
+                Use::ReadsAtStart
+            };
+            let store = StoreBoard::new(facts, use_of_chip, port, memory);
+            return Self::power_on_with_store(image, mhz, store);
+        }
         Self::power_on_with_header(&[ERASED; ENTRY_OFFSET as usize], image, mhz)
     }
 
@@ -221,7 +246,13 @@ impl Board {
 
     /// Returns whether the image has erased or programmed flash.
     pub(crate) fn flash_has_changed(&self) -> bool {
-        self.soc().flash.revision != 0 || self.soc().flash.mem != self.flash
+        self.soc().flash.revision != 0
+            || self.soc().flash.mem != self.flash
+            || self
+                .bus
+                .store
+                .as_ref()
+                .is_some_and(|store| store.has_changed())
     }
 
     /// Runs `instructions` instructions, or fewer when a reset comes due, and then
@@ -267,6 +298,7 @@ impl Board {
             }
             cpu0_between(cpu, &mut bus.soc);
             bus.clock.check_instruction(&mut bus.soc, cpu);
+            let is_watching = bus.is_watching();
             if let Some(store) = &mut bus.store {
                 store.check_instruction(&mut bus.soc, cpu);
             }
@@ -277,8 +309,7 @@ impl Board {
                     None => fault,
                 }
             };
-            let (mut ran, due) = if *steps_singly || bus.clock.is_switching() || bus.store.is_some()
-            {
+            let (mut ran, due) = if *steps_singly || bus.clock.is_switching() || is_watching {
                 (0, false)
             } else {
                 let turn = if cpu1.is_some() {
@@ -388,6 +419,36 @@ impl Board {
         }
     }
 
+    /// Returns the call of a routine whose first instruction comes next.
+    pub(crate) fn this_call(&self) -> Call {
+        Call {
+            entry: self.cpu.pc,
+            registers: self.cpu.regs,
+            stack: self.cpu.sp,
+            back: self.cpu.rets,
+        }
+    }
+
+    /// Runs a routine from its first instruction to its end, and returns its result.
+    pub(crate) fn call(&mut self, call: &Call) -> Result<u32, String> {
+        self.cpu.pc = call.entry;
+        self.cpu.regs = call.registers;
+        self.cpu.sp = call.stack;
+        self.cpu.rets = call.back;
+        while self.cpu.pc != call.back {
+            self.next_instruction()?;
+        }
+        Ok(self.cpu.regs[0])
+    }
+
+    /// Runs one instruction while the runner watches a store.
+    pub(crate) fn next_instruction(&mut self) -> Result<(), String> {
+        match self.run(1)? {
+            Stop::Budget => Ok(()),
+            stop => Err(format!("the routine ends with {stop:?}")),
+        }
+    }
+
     /// Runs one instruction like [`step`](Self::step), and lets the time pass that it takes
     /// by the model `time`.
     ///
@@ -466,6 +527,10 @@ impl Board {
         let count = self.bus.read32(TIMER4_COUNT);
         self.bus.soc.chip_reset(&mut self.cpu);
         self.bus.reset(count);
+        let BoardBus { soc, store, .. } = &mut self.bus;
+        if let Some(store) = store {
+            store.reset(soc);
+        }
         if runs_on {
             Cpu1::run_on(&mut self.bus.soc);
             let rules = self.bus.cpu1_rules;

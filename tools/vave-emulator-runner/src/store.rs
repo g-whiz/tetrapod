@@ -12,23 +12,26 @@ use vave_store_check::{
 };
 
 use crate::{
-    board::{APPLICATION_START, Board, Stop},
+    board::{APPLICATION_START, Board, Call, Stop},
     bus::DOWNLOAD_MODE,
     cpu1::CPU1_CONTROL,
     machine::{ENTRY_OFFSET, FLASH_WINDOW, describe_log},
-    store_board::{CACHE, EXCEPTION_VECTOR, FLASH_BASE, FLASH_CONTROL, StoreBoard, WrongControl},
+    store_board::{
+        CACHE, EXCEPTION_VECTOR, FLASH_BASE, FLASH_CONTROL, StoreBoard, Use, WrongControl,
+    },
 };
 
 const MHZ: u32 = 240;
 const CYCLES_PER_MS: u64 = 240_000;
 /// A chip that erases in 200 us and programs in 50 us, which is short, so that the check does
 /// not take long. The driver reads the end from the status.
-const VARIANT: Variant = Variant::new(CYCLES_PER_MS / 5, CYCLES_PER_MS / 20);
+pub(crate) const VARIANT: Variant = Variant::new(CYCLES_PER_MS / 5, CYCLES_PER_MS / 20);
 const INSTRUCTIONS_PER_STEP: u32 = 2_000;
 /// More instructions than any request takes.
 const MOST_INSTRUCTIONS: u32 = 60_000_000;
 
 const COPY_CONTROL: u32 = 0x4_1300;
+const HOLDS_CPU1: u32 = 1 << 1;
 const AUDIO_BUFFER: u32 = 0x1_2e1c;
 
 /// Why the image that saves projects fails its check.
@@ -88,7 +91,7 @@ fn store_places() -> Range<usize> {
 }
 
 /// Returns a chip with the application and an empty store. All else holds a pattern.
-fn chip(image: &[u8], size: u32) -> Vec<u8> {
+pub(crate) fn chip(image: &[u8], size: u32) -> Vec<u8> {
     let mut memory: Vec<u8> = (0..CHIP_BYTES).map(pattern).collect();
     let mut header = [0xff; ENTRY_OFFSET as usize];
     let words = [FLASH_WINDOW + u32::from(ENTRY_OFFSET), size, 0x83].map(u32::to_le_bytes);
@@ -125,7 +128,8 @@ impl Saver {
         change: impl FnOnce(&mut Board),
     ) -> Checked<(Self, End)> {
         let first = memory.clone();
-        let store = StoreBoard::new(port, memory);
+        let mut store = StoreBoard::new(FACTS, Use::Saves, port, memory);
+        store.fixed.insert(CPU1_CONTROL, HOLDS_CPU1);
         let board = Board::power_on_with_store(image, MHZ, store);
         let mut unit = Self {
             image: image.to_vec(),
@@ -279,7 +283,7 @@ impl Saver {
     }
 }
 
-fn size_of_image(image: &[u8]) -> u32 {
+pub(crate) fn size_of_image(image: &[u8]) -> u32 {
     u32::try_from(image.len()).unwrap_or(u32::MAX) + u32::from(ENTRY_OFFSET)
 }
 
@@ -467,14 +471,6 @@ fn refusals(image: &[u8]) -> Checked {
     })
 }
 
-/// The state of the processor at the first instruction of a routine.
-struct Call {
-    entry: u32,
-    registers: [u32; 16],
-    stack: u32,
-    back: u32,
-}
-
 impl Saver {
     /// Runs until the image calls a routine in RAM, and returns `None` if it answers before.
     fn next_call(&mut self) -> Checked<Option<Call>> {
@@ -484,14 +480,8 @@ impl Saver {
         }
         for _ in 0..MOST_INSTRUCTIONS {
             self.step()?;
-            let cpu = self.board.cpu();
-            if is_in_ram(cpu.pc) {
-                return Ok(Some(Call {
-                    entry: cpu.pc,
-                    registers: cpu.regs,
-                    stack: cpu.sp,
-                    back: cpu.rets,
-                }));
+            if is_in_ram(self.board.cpu().pc) {
+                return Ok(Some(self.board.this_call()));
             }
             if self.word(MAILBOX) == 0 {
                 return Ok(None);
@@ -501,24 +491,19 @@ impl Saver {
     }
 
     fn step(&mut self) -> Checked {
-        match self.board.run(1)? {
-            Stop::Budget => Ok(()),
-            stop => Err(format!("the routine ends with {stop:?}")),
-        }
+        self.board.next_instruction()
     }
+}
 
-    /// Runs the routine from its first instruction to its end, and returns its result.
-    fn call(&mut self, call: &Call) -> Checked<u32> {
-        let cpu = self.board.cpu();
-        cpu.pc = call.entry;
-        cpu.regs = call.registers;
-        cpu.sp = call.stack;
-        cpu.rets = call.back;
-        while self.board.cpu().pc != call.back {
-            self.step()?;
-        }
-        Ok(self.board.cpu().regs[0])
-    }
+/// Returns pairs of numbers for a routine: some places with every number of a byte, with single
+/// bits, and with others, and the other way round.
+pub(crate) fn pairs_of_numbers() -> Vec<(u32, u32)> {
+    let few = [0, 3, 4, 5, 63, 64, 255];
+    let bits = (0..32).map(|bit| 1 << bit).chain([u32::MAX, 0x0001_0100]);
+    let all: Vec<u32> = (0..=255).chain(bits).collect();
+    few.iter()
+        .flat_map(|few| all.iter().flat_map(move |all| [(*few, *all), (*all, *few)]))
+        .collect()
 }
 
 fn wrong_numbers(image: &[u8]) -> Checked {
@@ -540,19 +525,13 @@ fn wrong_numbers(image: &[u8]) -> Checked {
         }
         kinds.push(words[0]);
         unit.store()?.log.clear();
-        let few = [0, 3, 4, 5, 63, 64, 255];
-        let bits = (0..32).map(|bit| 1 << bit).chain([u32::MAX, 0x0001_0100]);
-        let all: Vec<u32> = (0..=255).chain(bits).collect();
-        let pairs = few
-            .iter()
-            .flat_map(|few| all.iter().flat_map(move |all| [(*few, *all), (*all, *few)]));
-        for (place, number) in pairs {
+        for (place, number) in pairs_of_numbers() {
             if address(place, kind, number).is_some() {
                 continue;
             }
             unit.set_word(job + 4, place);
             unit.set_word(job + 8, number);
-            let result = unit.call(&call)?;
+            let result = unit.board.call(&call)?;
             ensure(result == Refusal::Address as u32, || {
                 format!("the numbers {place} and {number} gave {result}")
             })?;
@@ -564,7 +543,7 @@ fn wrong_numbers(image: &[u8]) -> Checked {
         for (offset, word) in [(4, words[1]), (8, words[2])] {
             unit.set_word(job + offset, word);
         }
-        let result = unit.call(&call)?;
+        let result = unit.board.call(&call)?;
         ensure(result == 0, || format!("the right numbers gave {result}"))?;
     }
     let end = unit.await_answer()?;

@@ -18,12 +18,13 @@ use fm1_soc::p33::P33;
 use crate::{
     block::{
         CLOCK_TICKS, Parameters, RELEASE_PARAMETERS, TEST_PARAMETERS, clock_ticks, clock_ticks_at,
-        parameter_words, with_clock_ticks, with_parameters,
+        names_feature, parameter_words, with_clock_ticks, with_parameters,
     },
     both_cores,
     bus::{EXPIRY_KEEPS_RUNNING, RetainedRam, SYSTEM_POWER_ON, SYSTEM_RESET, WATCHDOG_MODE, Words},
     clock_and_status,
     cpu1::Program,
+    flash_look, flash_sector,
     instrument::LOUD,
     prototype::{FIRST_KEY, SCENE_KEY},
     second_core,
@@ -977,11 +978,23 @@ pub fn check_recovery(release: &[u8], test: &[u8]) -> Result<usize, RecoveryErro
         test,
         starts_second_core: true,
     };
+    let looks = if names_feature(test, "store-read") {
+        flash_look::SCENARIOS
+    } else {
+        &[]
+    };
+    let writes = if names_feature(test, "store-sector") {
+        flash_sector::SCENARIOS
+    } else {
+        &[]
+    };
     let scenarios: Vec<Scenario> = [
         SCENARIOS,
         clock_and_status::SCENARIOS,
         second_core::SCENARIOS,
         both_cores::SCENARIOS,
+        looks,
+        writes,
     ]
     .concat();
     let next = AtomicUsize::new(0);

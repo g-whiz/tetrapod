@@ -13,8 +13,11 @@ use crate::{
     bus::{BoardBus, DOWNLOAD_MODE, State, Words},
     clock::ClockRegisters,
     cpu1::{Cpu1, Program},
+    machine::FLASH_WINDOW,
     machine::NOMINAL_MHZ,
     prototype::{Heard, PLAY},
+    recovery::AFTER_MASKING,
+    store_board::{EXCEPTION_VECTOR, RAM},
 };
 
 /// The processor clock of the scenarios, at which the image renders its sound in time. The
@@ -869,6 +872,82 @@ impl Unit {
                 "the clock registers are {found:x?}, expected {expected:x?}"
             ))
         }
+    }
+
+    /// Expects that the image resets the cores by itself, and lets the watchdog do it, because
+    /// the board carries no reset of the cores out.
+    pub(crate) fn expect_driver_reset(&mut self, ms: u64) -> Result<(), String> {
+        let start = self.ms();
+        match self.run_until(start + ms)? {
+            Some(Event::CoreReset { state, .. }) if state.text != *DOWNLOAD_MODE => {
+                self.expect_watchdog_reset(0..=*AFTER_MASKING.end())
+            }
+            event => Err(format!("expected a reset by the driver, found {event:?}")),
+        }
+    }
+
+    /// Lets an exception come at the first instruction after the image has turned the flash
+    /// window off and the chip has begun as many operations.
+    pub(crate) fn crash_without_window(&mut self, operations: u32) -> Result<(), String> {
+        /// More instructions than an image needs before it looks at the flash chip.
+        const MOST_INSTRUCTIONS: u32 = 50_000_000;
+        for _ in 0..MOST_INSTRUCTIONS {
+            self.board.run(1)?;
+            let store = self.board.bus().store.as_deref();
+            if store
+                .is_some_and(|store| store.is_window_off() && store.port.operations() >= operations)
+            {
+                let entry = self.soc().read32(EXCEPTION_VECTOR);
+                self.board.cpu().pc = entry;
+                return Ok(());
+            }
+        }
+        Err("the flash window stays on".to_owned())
+    }
+
+    /// Runs until the image calls the routine that writes flash for the place and the number,
+    /// and calls it with other numbers first, each of which has to give `expected`.
+    ///
+    /// Returns what the routine does, as the image asks for it.
+    pub(crate) fn call_writer(
+        &mut self,
+        (place, number): (u32, u32),
+        others: impl Fn(u32) -> Vec<(u32, u32)>,
+        expected: u32,
+    ) -> Result<(), String> {
+        const MOST_INSTRUCTIONS: u32 = 50_000_000;
+        for _ in 0..MOST_INSTRUCTIONS {
+            let was_in_flash = self.board.cpu().pc >= FLASH_WINDOW;
+            self.board.next_instruction()?;
+            if !was_in_flash || self.board.cpu().pc >= FLASH_WINDOW {
+                continue;
+            }
+            let call = self.board.this_call();
+            let [job, ..] = call.registers;
+            if !RAM.contains(&job) || !RAM.contains(&(job + 8)) {
+                continue;
+            }
+            let [request, found_place, found_number] =
+                [0, 4, 8].map(|offset| self.soc().read32(job + offset));
+            if !matches!(request, 1 | 2) || (found_place, found_number) != (place, number) {
+                continue;
+            }
+            for (place, number) in others(request) {
+                self.soc().write32(job + 4, place);
+                self.soc().write32(job + 8, number);
+                let result = self.board.call(&call)?;
+                if result != expected {
+                    return Err(format!("the numbers {place} and {number} gave {result}"));
+                }
+            }
+            self.soc().write32(job + 4, place);
+            self.soc().write32(job + 8, number);
+            return match self.board.call(&call)? {
+                0 => Ok(()),
+                result => Err(format!("the right numbers gave {result}")),
+            };
+        }
+        Err("no call of the routine that writes".to_owned())
     }
 
     pub(crate) fn expect_unchanged_flash(&self) -> Result<(), String> {

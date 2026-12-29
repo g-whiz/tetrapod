@@ -312,6 +312,11 @@ impl BoardBus {
         words.map(|word| word.cast_signed().unsigned_abs()).max()
     }
 
+    /// Returns whether the image can use the flash chip now.
+    pub(crate) fn is_watching(&self) -> bool {
+        self.store.as_ref().is_some_and(|store| store.is_watching())
+    }
+
     fn read_store(&mut self, address: u32, bytes: u32) -> Option<u32> {
         let store = self.store.as_mut()?;
         store.pass_time(&mut self.soc, address);
@@ -409,6 +414,9 @@ impl BoardBus {
     pub(crate) fn expect_second_core(&mut self) {
         self.cpu1_rules = Rules::FIRMWARE;
         self.soc.periph.skip_idle = false;
+        if let Some(store) = &mut self.store {
+            store.keep_time();
+        }
     }
 
     /// Returns whether the image has started the second processor since the last reset and held
@@ -743,7 +751,7 @@ impl Bus for BoardBus {
     }
     fn jit_mem(&mut self) -> Option<JitMem> {
         if self.retained_ram == RetainedRam::Works
-            && self.store.is_none()
+            && !self.is_watching()
             && !self.clock.may_switch(&self.soc)
         {
             self.soc.jit_mem()
