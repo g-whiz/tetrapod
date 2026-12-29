@@ -417,7 +417,7 @@ slot, module 2, parameter 4 Restart: entry 0 Note
 slot, module 2, parameter 4 Restart: entry 1 Clip
 slot, module 2, parameter 4 Restart: entry 2 Never
 slot, module 3
-slot, module 3: first parameters 0-4
+slot, module 3: first parameters 0-7
 slot, module 3, parameter 0 Rate: Track Exponential { min: 0.01, octaves: 11.965784 }
 slot, module 3, parameter 0 Rate: takes a lane
 slot, module 3, parameter 0 Rate: takes a connection
@@ -436,32 +436,42 @@ slot, module 3, parameter 1 Division: entry 10 1/1
 slot, module 3, parameter 1 Division: entry 11 2/1
 slot, module 3, parameter 1 Division: entry 12 4/1
 slot, module 3, parameter 1 Division: takes a lane
-slot, module 3, parameter 2 Slew: Track Linear { min: 0.0, max: 1.0 }
-slot, module 3, parameter 2 Slew: takes a lane
-slot, module 3, parameter 2 Slew: takes a connection
-slot, module 3, parameter 3 Repeat: Track Choices
-slot, module 3, parameter 3 Repeat: entry 0 Off
-slot, module 3, parameter 3 Repeat: entry 1 1
-slot, module 3, parameter 3 Repeat: entry 2 2
-slot, module 3, parameter 3 Repeat: entry 3 3
-slot, module 3, parameter 3 Repeat: entry 4 4
-slot, module 3, parameter 3 Repeat: entry 5 5
-slot, module 3, parameter 3 Repeat: entry 6 6
-slot, module 3, parameter 3 Repeat: entry 7 7
-slot, module 3, parameter 3 Repeat: entry 8 8
-slot, module 3, parameter 3 Repeat: entry 9 9
-slot, module 3, parameter 3 Repeat: entry 10 10
-slot, module 3, parameter 3 Repeat: entry 11 11
-slot, module 3, parameter 3 Repeat: entry 12 12
-slot, module 3, parameter 3 Repeat: entry 13 13
-slot, module 3, parameter 3 Repeat: entry 14 14
-slot, module 3, parameter 3 Repeat: entry 15 15
-slot, module 3, parameter 3 Repeat: entry 16 16
-slot, module 3, parameter 3 Repeat: takes a lane
-slot, module 3, parameter 4 Restart: Track Choices
-slot, module 3, parameter 4 Restart: entry 0 Note
-slot, module 3, parameter 4 Restart: entry 1 Clip
-slot, module 3, parameter 4 Restart: entry 2 Never
+slot, module 3, parameter 2 Smoothness: Track Linear { min: 0.0, max: 1.0 }
+slot, module 3, parameter 2 Smoothness: takes a lane
+slot, module 3, parameter 2 Smoothness: takes a connection
+slot, module 3, parameter 3 Range: Track Linear { min: 0.0, max: 1.0 }
+slot, module 3, parameter 3 Range: takes a lane
+slot, module 3, parameter 3 Range: takes a connection
+slot, module 3, parameter 4 Step: Track Linear { min: 0.01, max: 1.0 }
+slot, module 3, parameter 4 Step: takes a lane
+slot, module 3, parameter 4 Step: takes a connection
+slot, module 3, parameter 5 Restart: Track Choices
+slot, module 3, parameter 5 Restart: entry 0 Note
+slot, module 3, parameter 5 Restart: entry 1 Clip
+slot, module 3, parameter 5 Restart: entry 2 Never
+slot, module 3, parameter 6 Polarity: Track Choices
+slot, module 3, parameter 6 Polarity: entry 0 Bipolar
+slot, module 3, parameter 6 Polarity: entry 1 Unipolar
+slot, module 3, parameter 6 Polarity: takes a lane
+slot, module 3, parameter 7 Repeat: Track Choices
+slot, module 3, parameter 7 Repeat: entry 0 Off
+slot, module 3, parameter 7 Repeat: entry 1 1
+slot, module 3, parameter 7 Repeat: entry 2 2
+slot, module 3, parameter 7 Repeat: entry 3 3
+slot, module 3, parameter 7 Repeat: entry 4 4
+slot, module 3, parameter 7 Repeat: entry 5 5
+slot, module 3, parameter 7 Repeat: entry 6 6
+slot, module 3, parameter 7 Repeat: entry 7 7
+slot, module 3, parameter 7 Repeat: entry 8 8
+slot, module 3, parameter 7 Repeat: entry 9 9
+slot, module 3, parameter 7 Repeat: entry 10 10
+slot, module 3, parameter 7 Repeat: entry 11 11
+slot, module 3, parameter 7 Repeat: entry 12 12
+slot, module 3, parameter 7 Repeat: entry 13 13
+slot, module 3, parameter 7 Repeat: entry 14 14
+slot, module 3, parameter 7 Repeat: entry 15 15
+slot, module 3, parameter 7 Repeat: entry 16 16
+slot, module 3, parameter 7 Repeat: takes a lane
 shared place 0, module 0
 shared place 0, module 0: first parameters 0-6, 8-11
 shared place 0, module 0, parameter 0 Delay note: Track Choices

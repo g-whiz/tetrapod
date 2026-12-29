@@ -154,9 +154,12 @@ fn projects_can_rely_on_the_numbers_of_the_modulators() {
                 vec![
                     (0, "Rate"),
                     (1, "Division"),
-                    (2, "Slew"),
-                    (3, "Repeat"),
-                    (4, "Restart"),
+                    (2, "Smoothness"),
+                    (3, "Range"),
+                    (4, "Step"),
+                    (5, "Restart"),
+                    (6, "Polarity"),
+                    (7, "Repeat"),
                 ]
             ),
         ]
@@ -192,8 +195,9 @@ fn the_choices_of_the_modulators_keep_their_order() {
         ],
         &[
             (1, "Division", divisions),
-            (3, "Repeat", repeats),
-            (4, "Restart", restarts),
+            (5, "Restart", restarts),
+            (6, "Polarity", polarities),
+            (7, "Repeat", repeats),
         ],
     ];
     for (kind, expected) in ModulatorKind::ALL.into_iter().zip(lists) {

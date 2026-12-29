@@ -35,9 +35,12 @@ pub(super) mod steps {
 pub(super) mod random {
     pub(in crate::modulator) const RATE: u8 = 0;
     pub(in crate::modulator) const DIVISION: u8 = 1;
-    pub(in crate::modulator) const SLEW: u8 = 2;
-    pub(in crate::modulator) const REPEAT: u8 = 3;
-    pub(in crate::modulator) const RESTART: u8 = 4;
+    pub(in crate::modulator) const SMOOTHNESS: u8 = 2;
+    pub(in crate::modulator) const RANGE: u8 = 3;
+    pub(in crate::modulator) const STEP: u8 = 4;
+    pub(in crate::modulator) const RESTART: u8 = 5;
+    pub(in crate::modulator) const POLARITY: u8 = 6;
+    pub(in crate::modulator) const REPEAT: u8 = 7;
 }
 
 /// The name of each entry of a list, and what it selects.
@@ -149,8 +152,8 @@ const fn division(number: u8) -> Descriptor {
     choice(number, "Division", DIVISION_NAMES, Norm::ZERO)
 }
 
-const fn slew(number: u8) -> Descriptor {
-    Descriptor::new(number, "Slew", Unit::Percent, SHARE, Norm::ZERO)
+const fn share(number: u8, name: &'static str, default: Norm) -> Descriptor {
+    Descriptor::new(number, name, Unit::Percent, SHARE, default)
 }
 
 const fn time(number: u8, name: &'static str, default: u16) -> Descriptor {
@@ -183,7 +186,7 @@ pub(super) const LFO: ModuleDescriptor = modulator(
         choice(lfo::SHAPE, "Shape", SHAPE_NAMES, Norm::ZERO),
         rate(lfo::RATE),
         division(lfo::DIVISION),
-        Descriptor::new(lfo::PHASE, "Phase", Unit::Percent, SHARE, Norm::ZERO),
+        share(lfo::PHASE, "Phase", Norm::ZERO),
         Descriptor::new(
             lfo::SKEW,
             "Skew",
@@ -232,7 +235,7 @@ pub(super) const STEP_SEQUENCE: ModuleDescriptor = modulator(
         choice(steps::LENGTH, "Length", LENGTHS, Norm::ONE),
         rate(steps::RATE),
         division(steps::DIVISION),
-        slew(steps::SLEW),
+        share(steps::SLEW, "Slew", Norm::ZERO),
         restart(steps::RESTART),
     ],
 );
@@ -242,8 +245,20 @@ pub(super) const RANDOM: ModuleDescriptor = modulator(
     &[
         rate(random::RATE),
         division(random::DIVISION),
-        slew(random::SLEW),
-        choice(random::REPEAT, "Repeat", REPEATS, Norm::ZERO),
+        share(random::SMOOTHNESS, "Smoothness", Norm::ZERO),
+        share(random::RANGE, "Range", Norm::ONE),
+        Descriptor::new(
+            random::STEP,
+            "Step",
+            Unit::Percent,
+            Curve::Linear {
+                min: 0.01,
+                max: 1.0,
+            },
+            Norm::ONE,
+        ),
         restart(random::RESTART),
+        polarity(random::POLARITY),
+        choice(random::REPEAT, "Repeat", REPEATS, Norm::ZERO),
     ],
 );

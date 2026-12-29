@@ -49,9 +49,22 @@ pub(crate) struct EnvelopeSettings {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct StepSettings {
     pub(crate) clock: ClockSettings,
-    /// The number of steps, or 0 for an endless sequence.
     pub(crate) count: u32,
     pub(crate) slew: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RandomSettings {
+    pub(crate) clock: ClockSettings,
+    /// The number of steps after which the values repeat, or 0 for never.
+    pub(crate) count: u32,
+    /// The part of a step in which the value moves to the new one.
+    pub(crate) smoothness: f32,
+    /// The largest difference between two steps in a row, of values from -1 to 1.
+    pub(crate) reach: f32,
+    /// The number of steps, a power of two, in which a value can cross its whole range.
+    pub(crate) span: u32,
+    pub(crate) output: OutputRange,
 }
 
 /// The parameters of a modulator after their curves.
@@ -60,7 +73,7 @@ pub(crate) enum Settings {
     Lfo(LfoSettings),
     Envelope(EnvelopeSettings),
     Steps(StepSettings),
-    Random(StepSettings),
+    Random(RandomSettings),
 }
 
 impl Settings {
@@ -97,11 +110,17 @@ impl Settings {
                 count: u32::from(entry(value(steps::LENGTH))) + 1,
                 slew: value(steps::SLEW),
             }),
-            ModulatorKind::Random => Self::Random(StepSettings {
-                clock: ClockSettings::new(value(random::RATE), value(random::DIVISION)),
-                count: entry(value(random::REPEAT)).into(),
-                slew: value(random::SLEW),
-            }),
+            ModulatorKind::Random => {
+                let step = value(random::STEP);
+                Self::Random(RandomSettings {
+                    clock: ClockSettings::new(value(random::RATE), value(random::DIVISION)),
+                    count: entry(value(random::REPEAT)).into(),
+                    smoothness: value(random::SMOOTHNESS),
+                    reach: 2.0 * step,
+                    span: span(step),
+                    output: OutputRange::new(value(random::POLARITY), value(random::RANGE)),
+                })
+            }
         }
     }
 }
@@ -119,6 +138,23 @@ impl ClockSettings {
         }
     }
 }
+
+/// Returns the smallest power of two that makes at least 1 with `step`, up to
+/// [`LONGEST_SPAN`].
+fn span(step: f32) -> u32 {
+    let (mut span, mut share) = (1, step);
+    while share < WHOLE && span < LONGEST_SPAN {
+        span *= 2;
+        share *= 2.0;
+    }
+    span
+}
+
+/// The part of the range that counts as all of it, because a curve rounds its end.
+const WHOLE: f32 = 0.999_999;
+
+/// The span of the smallest step, which is a hundredth of the range.
+const LONGEST_SPAN: u32 = 128;
 
 impl OutputRange {
     /// Creates a range that goes from `-limit` or from 0 up to `limit`.

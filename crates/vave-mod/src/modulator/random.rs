@@ -97,7 +97,7 @@ impl RandomSettings {
             let low = (first - ahead).max(last - behind).max(-1.0);
             let high = (first + ahead).min(last + behind).min(1.0);
             let middle = start.wrapping_add(half);
-            let value = 0.5 * (low + high) + 0.5 * (high - low) * stream.value(middle);
+            let value = low + 0.5 * (high - low) * (1.0 + stream.value(middle));
             if left < half {
                 last = value;
                 length = half;

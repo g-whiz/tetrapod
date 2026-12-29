@@ -95,7 +95,7 @@ A connection runs per voice if its source and its target both do. A voice source
 | LFO | Slot, bipolar or unipolar | Shape (sine, triangle, saw, square), rate or note division, phase, skew, restart, polarity |
 | Envelope | Slot, unipolar | Attack, hold, decay, sustain, release, bend |
 | Steps | Slot, bipolar | Up to 16 values, length, rate or note division, slew, restart |
-| Random | Slot, bipolar | Rate or note division, slew, repeat length, restart |
+| Random | Slot, bipolar or unipolar | Rate or note division, smoothness, range, step, restart, polarity, repeat length |
 | Macros 1 to 4 | Track, unipolar | Parameters of the channel |
 | Note level, or velocity | Voice, unipolar | The per-note level |
 | Key tracking | Voice, bipolar | (pitch - 60) / 60 in semitones after tuning, limited |
@@ -120,7 +120,7 @@ The modulators have these parameters. Projects store the place of a value in its
 | Rate | `Exponential`, 0.01 to 40 Hz | 1 Hz |
 | Division | Free, 1/32, 1/16T, 1/16, 1/8T, 1/8, 1/4T, 1/4, 1/2T, 1/2, 1/1, 2/1, 4/1. T is a triplet, and Free uses the rate. | Free |
 | Restart | Note, Clip, Never | Note |
-| Polarity of the LFO | Bipolar from -1 to 1, or Unipolar from 0 to 1 | Bipolar |
+| Polarity of the LFO and of random | Bipolar from -1 to 1, or Unipolar from 0 to 1 | Bipolar |
 | Shape of the LFO | Sine, Triangle, Saw, Square | Sine |
 | Phase of the LFO | 0 to 100% of a cycle | 0% |
 | Skew of the LFO | 1 to 99% of a cycle for the first half of the wave | 50% |
@@ -130,14 +130,16 @@ The modulators have these parameters. Projects store the place of a value in its
 | Bend | `Exponential`, k from 1/16 to 16 | 1 |
 | Length of the steps | 1 to 16 | 16 |
 | Repeat length of random | Off, 1 to 16 | Off |
-| Slew of steps and random | 0 to 100% of a step | 0% |
+| Slew of the steps, smoothness of random | 0 to 100% of a step | 0% |
+| Range of random | 0 to 100% of the way from the centre to the end | 100% |
+| Step of random | 1 to 100% of the range | 100% |
 
-The two tables above describe the present code. The LFO has no fade-in (OD-205). After a review of the modulators of Bitwig Studio [BITWIG-MOD], the project proposes these parameters for the LFO and for random:
+The two tables above describe the present code. The LFO has no fade-in (OD-205). After a review of the modulators of Bitwig Studio [BITWIG-MOD], the project proposed these parameters for the LFO and for random:
 
-| Modulator | Parameters | Change from the present code |
-| --- | --- | --- |
-| LFO | Shape, rate, phase, skew, restart, polarity | None |
-| Random | Rate, smoothness, range, step, restart, polarity, repeat length | Smoothness, range, step, and polarity are new. Smoothness takes the place of the slew. |
+| Modulator | Parameters |
+| --- | --- |
+| LFO | Shape, rate, phase, skew, restart, polarity |
+| Random | Rate, smoothness, range, step, restart, polarity, repeat length |
 
 The rate includes the note division, which is a parameter of its own. With it, random fills all 8 places of a slot, and the LFO takes 7. Polarity is the switch between unipolar and bipolar (OD-107).
 
@@ -146,15 +148,20 @@ The owner wants two kinds of random modulator to choose from (OD-210). By the pr
 - Jumpy: Each random value is drawn anew.
 - Smooth: The value varies smoothly, because each random value is a change from the one before.
 
-Options limit how far and how fast the value moves. The present random modulator is of the jumpy kind, and its slew only smooths the way from one value to the next. It has a rate and no limit for the magnitude.
+Three parameters cover both kinds without a separate choice:
 
-The proposed parameters cover both kinds without a separate choice:
+- Smoothness: The part of a step in which the value moves to the new one. At 0, it jumps.
+- Range: The largest distance of a value from the centre, which limits the magnitude. With a unipolar random modulator, it is the largest value.
+- Step: The largest change from one random value to the next, as a share of the whole range. A small step gives the smooth kind, and the full step draws each value anew.
 
-- Smoothness: How gradually the value moves to the next one. At 0, it jumps.
-- Range: The largest distance of a value from the centre, which limits the magnitude.
-- Step: The largest change from one random value to the next. A small step gives the smooth kind, and the full step draws each value anew.
+With a limited step, a value still depends on nothing but its index and the hash described below, so it is the same after a jump of the song position:
 
-With a limited step, a value depends on the one before. The hash described below gives each value from its index alone, so how the modulator finds its value after a jump of the song position is open (question 4 in Section 11).
+1. The span is the smallest power of two that makes at least 100% with the step, up to 128 for a step of 1%.
+2. Each index that is a multiple of the span has a random value of its own. With the full step, the span is 1, so this holds for every index.
+3. The index in the middle between two known ones gets a random value among those that are near enough to both. This is repeated for one half until the wanted index is reached, which takes at most 7 rounds.
+4. With a repeat length, the pattern starts and ends at the same random value, so its end also joins its start.
+
+The modulator keeps the values of its present step, so only the first tick of a step computes them. A new step size or repeat length therefore counts from the next random value on, and a new range at once.
 
 A modulator can modulate another one, as in Bitwig Studio [BITWIG-UMS]. Slots run in ascending order, and a slot can drive or scale a connection to a parameter of another slot only if that slot has a higher number. No loop can exist then, and one pass per tick is enough. A connection against this rule returns an error.
 
@@ -197,12 +204,12 @@ The sizes in this table are those that the pinned compiler gives for the device:
 | Values per voice | 19 x 4 x 4 | 304 |
 | Step values, slots, connections, lanes, segments | 4 x (32 + 2) + 32 x 8 + 8 x (4 + 16) | 552 |
 | Active targets with their curves, starts, and first connections, the sources of each, targets per voice, other connections, prepared lanes | 35 x 32 + 35 x 2 + 19 x 32 + 32 x 8 + 8 x 20 | 2,214 |
-| Modulator state per voice, prepared slots with the state of the track | 4 x 4 x 16 + 4 x 60 | 496 |
+| Modulator state per voice, prepared slots with the state of the track | 4 x 4 x 28 + 4 x 76 | 752 |
 | Source values of the track, source and note values of 4 voices | 16 x 4 + 19 x 4 x 4 | 368 |
 | Modules, starts of notes, lists of targets, places of the voices, times, the seed, and what has changed | 40 + 4 x 12 + 72 + 8 + 42 | 210 |
-| `TrackModulation` | 18% of the 32 KiB of a track | 5,824 |
+| `TrackModulation` | 19% of the 32 KiB of a track | 6,080 |
 | Ramps of the engine for the values per voice | 19 x 4 x 12 | 912 |
-| Total | 21% of the 32 KiB of a track | 6,736 |
+| Total | 21% of the 32 KiB of a track | 6,992 |
 
 The ramps belong to `vave-engine` and are not part of `TrackModulation`, but they use the same 32 KiB. The table leaves out the ramps for the parameters of the inserts and the channel, because their number is known only with those effects.
 
@@ -354,6 +361,7 @@ Note effects run on CPU0, which knows their base values and lanes. CPU1 therefor
 - After `load`, a track that has played gives the same bits as a new one with the same patch, position, and start of the clip, with and without a call of `prepare`.
 - A value is the limited sum of the base value and `modulation`.
 - Notes and clips that start at a jump, and voices that sound during one, have the phases that Section 5 states.
+- Random values with a limited step stay within it, also from the end of a pattern to its start, and are the same after a jump.
 - The same patch, seed, and events give the same bits in two runs and for any voice allocation in which each note takes an idle voice. `vave-dsp-check` compares the host with target code.
 
 ## 10. Modules of the Crate
@@ -374,7 +382,7 @@ Note effects run on CPU0, which knows their base values and lanes. CPU1 therefor
 1. Is a ramp of 32 frames free of clicks for a level (listening test), and how many active lanes does a clip need (design of `vave-seq`)?
 2. Does the per-note level suit every engine as a term of the sum, or does an engine apply it as a gain factor and leave it unmarked? Section 4.5 of `docs/design/engine.md` proposes that every instrument applies it as a gain factor and leaves it unmarked.
 3. Do the ranges, lists, and defaults of the modulators in Section 5 suit the owner? After the first release, ranges are fixed, and lists can only grow at the end. (Owner)
-4. Do the parameters that Section 5 proposes for the LFO (OD-205) and for random (OD-210) suit the owner, and is a separate choice between the jumpy and the smooth kind needed? (Owner) How does random find its value after a jump of the song position if its step is limited? (Design)
+4. Do the parameters that Section 5 proposes for the LFO (OD-205) and for random (OD-210) suit the owner, and is a separate choice between the jumpy and the smooth kind needed? (Owner)
 
 ## 12. Security Considerations
 

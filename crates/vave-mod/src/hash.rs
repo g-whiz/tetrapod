@@ -35,14 +35,26 @@ impl RandomStream {
         Self(mixed(seed, number as u32))
     }
 
-    /// Returns the value from -1 to 1 of a note at a place in the sequence.
+    /// Returns the values that belong to a note.
+    #[inline]
+    pub(crate) const fn of_note(self, note: u32) -> NoteStream {
+        NoteStream(mixed(self.0, note))
+    }
+}
+
+/// The random values of a slot for one note.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NoteStream(u32);
+
+impl NoteStream {
+    /// Returns the value from -1 to 1 at a place in the sequence.
     #[expect(
         clippy::cast_precision_loss,
         reason = "the shift leaves 24 bits, which an f32 holds exactly"
     )]
     #[inline]
-    pub(crate) fn value(self, note: u32, index: u32) -> f32 {
-        let hash = mixed(mixed(self.0, note), index);
+    pub(crate) fn value(self, index: u32) -> f32 {
+        let hash = mixed(self.0, index);
         (hash.cast_signed() >> 8) as f32 / 8_388_608.0
     }
 }

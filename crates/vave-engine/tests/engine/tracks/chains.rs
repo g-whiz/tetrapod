@@ -166,7 +166,7 @@ fn tempo(stage: &Stage<'_>) -> f32 {
 /// Lets an LFO and the steps restart with a clip, and the random values never.
 fn follow_the_clips(stage: &mut Stage<'_>) {
     for track in 0..TRACKS {
-        for (slot, number, restart) in [(0, 5, 1), (2, 4, 1), (3, 4, 2)] {
+        for (slot, number, restart) in [(0, 5, 1), (2, 4, 1), (3, 5, 2)] {
             let slot = Place::Slot(SlotIndex::new(slot).unwrap());
             stage.set(track, slot, number, Norm::for_choice(restart, 3));
         }

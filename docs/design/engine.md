@@ -1967,7 +1967,7 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 
 | Part | Limit in bytes | Basis |
 | --- | --- | --- |
-| `TrackModulation` | 6,144 | 5,808 with 4 voices (Section 6 of `docs/design/modulation.md`) |
+| `TrackModulation` | 6,144 | 6,080 with 4 voices (Section 6 of `docs/design/modulation.md`) |
 | Two instruments | 5,632 | 2 x 2,816. The kit is the largest one, as described below. |
 | Three insert slots, two states each | 1,536 | 6 x 256. The EQ, the largest kernel, has 204. |
 | Output block with the send levels | 1,088 | 2 x 128 x 4, and 2 levels per tick |
@@ -1983,7 +1983,7 @@ These sizes were measured with `size_of` on a target with addresses of 32 bits:
 | --- | --- |
 | `Engine` | 51,756 |
 | `Track` | 11,464, of the 15,360 that the limits allow without the reserved rows |
-| `TrackModulation` | 5,808 |
+| `TrackModulation` | 6,080 |
 | `Kit`, `Synthesizer`, `Sampler` | 2,796, 2,476, and 860 |
 | `InsertSlot` | 452 |
 | `TrackAudio` | 1,056 |
