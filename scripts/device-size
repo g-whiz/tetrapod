@@ -17,10 +17,10 @@ fi
 source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
 use_toolchain
 
-printf '%-24s %10s %12s\n' image flash "static RAM"
-for image in vave-firmware vave-firmware-test vave-firmware-emulator vave-dsp-check vave-prototype vave-drawing-cost vave-store-check; do
+printf '%-26s %10s %12s\n' image flash "static RAM"
+for image in vave-firmware vave-firmware-test vave-firmware-store-read vave-firmware-store-sector vave-firmware-emulator vave-dsp-check vave-prototype vave-drawing-cost vave-store-check; do
     base="${root}/target/device/${image}"
     flash="$(stat --format=%s "${base}.bin")"
     read -r _ data bss _ < <("${toolchain}/llvm/bin/llvm-size" "${base}.elf" | tail -n 1)
-    printf '%-24s %10s %12s\n' "${image}" "${flash}" "$((data + bss))"
+    printf '%-26s %10s %12s\n' "${image}" "${flash}" "$((data + bss))"
 done

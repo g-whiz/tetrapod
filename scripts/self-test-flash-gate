@@ -1831,6 +1831,9 @@ case_check_features_for_the_flash_chip() {
         unattended 1 flash-gate check vave-firmware
         contains output "refused: the features are not those of vave-firmware"
     done
+    fake features "features = store-read"
+    unattended 1 flash-gate check vave-firmware
+    contains output "refused: the features are not those of vave-firmware"
     for features in recovery-test store-read recovery-test,store-sector recovery-test,store-read,store-sector; do
         fake features "features = ${features}"
         unattended 1 flash-gate check vave-firmware-store-read
@@ -2022,7 +2025,10 @@ case_unit_command_leaves_an_incomplete_write_alone() {
     unattended 1 flash-gate unit test panic
     contains output "refused: a write is incomplete, so the unit gets no message that restarts it"
     unattended 1 flash-gate unit download-mode
+    unattended 1 flash-gate unit write-sector
+    contains output "refused: a write is incomplete, so the unit gets no message that restarts it"
     same "$(count 'vave-unit test')" 0
+    same "$(count 'vave-unit write-sector')" 0
 }
 
 case_unit_command_waits_for_no_session() {
@@ -4086,13 +4092,28 @@ case_messages_wait_for_the_lock_before_they_look_for_a_stop() {
     contains output "refused: another session uses the unit"
     unattended 1 flash-gate unit download-mode
     contains output "refused: another session uses the unit"
+    unattended 1 flash-gate unit write-sector
+    contains output "refused: another session uses the unit"
     unattended 1 flash-gate unit keep-alive
     contains output "refused: another program sends keep-alive messages already"
     exec 9>&- 8>&-
     unattended 1 flash-gate unit test play-demo
     contains output "refused: the session has stopped"
+    unattended 1 flash-gate unit write-sector
+    contains output "refused: the session has stopped"
     unattended 1 flash-gate unit keep-alive
     contains output "refused: the session has stopped"
+    same "$(count 'vave-unit write-sector')" 0
+}
+
+case_unit_commands_of_the_flash_reach_the_unit() {
+    build_unit_tool
+    unattended 0 flash-gate unit flash-chip
+    contains output "refusal = 0"
+    unattended 0 flash-gate unit sector
+    contains output "state = untold"
+    unattended 0 flash-gate unit write-sector
+    contains output "sent = write-sector"
 }
 
 case_refusal_without_the_connection_keeps_its_reason() {

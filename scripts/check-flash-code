@@ -13,14 +13,16 @@ are two of them. That of the board support crate has the symbol
 fm1_storage_ram_transfer and the section .fm1_storage_ram, and that of this
 project has the symbol vave_store_write and the section .vave_write. Also looks for
 direct constants that reach the registers of the flash with scripts/flash-constants,
-which is a further net and no proof. Exits 1 when a file holds one of the symbols or
+which is a further net and no proof. Without an option, the routine that only reads,
+with the symbol vave_store_look and the section .vave_look, is rejected too. Exits 1 when a file holds one of the symbols or
 such a constant, when one of the sections is not empty, or when a file has no symbols
 to look at.
 
 With --store-read, FILE.elf is a build that only reads the flash chip. It has to hold
 the reading routine vave_store_look exactly once, in the section .vave_look, which has
 to lie in RAM and must not call or jump to other code. Only this routine may hold the
-direct constants. Everything else is checked as above, so the routine that writes is
+direct constants, apart from the function of the test build that reads the settings of
+the controller. Everything else is checked as above, so the routine that writes is
 still rejected.
 
 With --store-sector, the same holds for a build that writes one sector, and it also has

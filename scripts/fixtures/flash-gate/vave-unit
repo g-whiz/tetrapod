@@ -109,5 +109,18 @@ case "$1" in
         refuse_other_builds
         printf 'sent = %s\n' "$2"
         ;;
+    write-sector)
+        [[ "${unit}" == running ]] || exit 3
+        refuse_other_builds
+        printf 'state = untold\nsent = write-sector\n'
+        ;;
+    sector)
+        [[ "${unit}" == running ]] || exit 3
+        printf 'state = untold\n'
+        ;;
+    flash-chip)
+        [[ "${unit}" == running ]] || exit 3
+        printf 'refusal = 0\n'
+        ;;
     *) exit 2 ;;
 esac

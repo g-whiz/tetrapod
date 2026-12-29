@@ -65,7 +65,7 @@ fm1 package /tmp/package/vave-firmware-test.elf --product-id FM-1_902
 
 M-Flasher installs a package only if the identity names the connected model before the underscore [MF-OPS]. The release build has the identity `FM-1_901`, the default of the packager, and the three test builds have `FM-1_902`. M-Flasher prints the identity in its plan, so the plan shows which build it would write. The SHA-256 of the package stays the check that decides (Section 8.2).
 
-With `--app-only`, the packager refuses an application that reaches beyond physical `0x93000` and a file with separate assets [CLI-RUN]. The script therefore leaves this option out for both builds, because each of them holds data in the section `.fm1_assets` behind the code (Section 5 of `docs/design/device-toolchain.md`). The code of both builds may therefore reach beyond `0x93000` too. Code and data together have to end before `0xC4000`, because the linker gives them no more room. The written range has to end at `0xDC000` at the latest, which `check-package` checks, and at `0xC8000`, which `flash-gate` checks, because the projects follow there.
+With `--app-only`, the packager refuses an application that reaches beyond physical `0x93000` and a file with separate assets [CLI-RUN]. The script therefore leaves this option out for every build, because each of them holds data in the section `.fm1_assets` behind the code (Section 5 of `docs/design/device-toolchain.md`). The code of each build may therefore reach beyond `0x93000` too. Code and data together have to end before `0xC4000`, because the linker gives them no more room. The written range has to end at `0xDC000` at the latest, which `check-package` checks, and at `0xC8000`, which `flash-gate` checks, because the projects follow there.
 
 ### 4.2. Content
 
@@ -89,7 +89,7 @@ The check prints the identity and the written range, and it extracts the applica
 
 The script extracts the linked file twice, with `0x00` and with `0xFF` in the gaps. It refuses an application of another length or with a byte that differs from both extracts. Each byte of a section must then be equal, and a byte in a gap is one of the two fill values. The checks that read the linked file therefore hold for the package too.
 
-`just device-package IMAGE` builds, packs, and checks one image. It leaves the package and its application in `target/device/package/` only if the check passes, and it removes an earlier package of either image first.
+`just device-package IMAGE` builds, packs, and checks one image. It leaves the package and its application in `target/device/package/` only if the check passes, and it removes an earlier package of any image first.
 
 Every emulator check then runs on the extracted application, with all recovery and clock scenarios. These need a release build and a test build. The one that is not packaged takes part as a raw image, so no second package exists that someone could flash by mistake.
 

@@ -453,33 +453,25 @@ check-device-store: (device-build "vave-store-check")
     @scripts/check-flash-code --store target/device/vave-store-check.elf
     @scripts/emulator-runner run -- store target/device/vave-store-check.bin
 
-# Check the test build that looks at the flash chip at its start, and which may write nothing, with every check of a test build, and with a chip and a controller that fail
+# Check the test build that looks at the flash chip at its start, and which may write nothing, with the checks of a test build, and with a chip and a controller that fail
 [group('device')]
-check-device-store-read: (device-build "vave-firmware") (device-build "vave-firmware-store-read")
-    @scripts/check-flash-code --store-read target/device/vave-firmware-store-read.elf
-    @scripts/check-build-record target/device/vave-firmware-store-read.record target/device/vave-firmware-store-read.bin
-    @scripts/check-crates target/device/vave-firmware-store-read.record
-    @scripts/check-ram-code crates/vave-firmware/ram-code.txt target/device/vave-firmware-store-read.elf
-    @scripts/check-clock-code target/device/vave-firmware-store-read.elf
-    @scripts/check-stack-depth target/device/vave-firmware-store-read.elf
-    @scripts/check-wide-math target/device/vave-firmware-store-read.elf
-    @scripts/emulator-runner run -- silence target/device/vave-firmware-store-read.bin
-    @scripts/emulator-runner run -- recovery-block target/device/vave-firmware.bin target/device/vave-firmware-store-read.bin target/device/vave-recovery-core.bin
-    @scripts/emulator-runner run -- recovery target/device/vave-firmware.bin target/device/vave-firmware-store-read.bin
+check-device-store-read: (check-device-store-build "store-read")
 
 # Check the test build that also writes one sector of the project area on request with the same checks, that it writes only this sector, and that it stops when the chip fails
 [group('device')]
-check-device-store-sector: (device-build "vave-firmware") (device-build "vave-firmware-store-sector")
-    @scripts/check-flash-code --store-sector target/device/vave-firmware-store-sector.elf
-    @scripts/check-build-record target/device/vave-firmware-store-sector.record target/device/vave-firmware-store-sector.bin
-    @scripts/check-crates target/device/vave-firmware-store-sector.record
-    @scripts/check-ram-code crates/vave-firmware/ram-code.txt target/device/vave-firmware-store-sector.elf
-    @scripts/check-clock-code target/device/vave-firmware-store-sector.elf
-    @scripts/check-stack-depth target/device/vave-firmware-store-sector.elf
-    @scripts/check-wide-math target/device/vave-firmware-store-sector.elf
-    @scripts/emulator-runner run -- silence target/device/vave-firmware-store-sector.bin
-    @scripts/emulator-runner run -- recovery-block target/device/vave-firmware.bin target/device/vave-firmware-store-sector.bin target/device/vave-recovery-core.bin
-    @scripts/emulator-runner run -- recovery target/device/vave-firmware.bin target/device/vave-firmware-store-sector.bin
+check-device-store-sector: (check-device-store-build "store-sector")
+
+# Check one of the two test builds that use the flash driver, store-read or store-sector
+[group('device')]
+check-device-store-build KIND: (device-build "vave-firmware") (device-build ("vave-firmware-" + KIND))
+    @scripts/check-flash-code "--$1" "target/device/vave-firmware-$1.elf"
+    @scripts/check-build-record "target/device/vave-firmware-$1.record" "target/device/vave-firmware-$1.bin"
+    @scripts/check-crates "target/device/vave-firmware-$1.record"
+    @scripts/check-ram-code crates/vave-firmware/ram-code.txt "target/device/vave-firmware-$1.elf"
+    @scripts/check-clock-code "target/device/vave-firmware-$1.elf"
+    @scripts/check-stack-depth "target/device/vave-firmware-$1.elf"
+    @scripts/check-wide-math "target/device/vave-firmware-$1.elf"
+    @scripts/check-device-package "vave-firmware-$1"
 
 # Build the interface for the emulator, and the page of the emulator from its pinned commit, into target/emulator-page, and check its files. The image is for the emulator only and is never flashed. The first run downloads the emulator, and the pinned Rust release with its WebAssembly target when that is missing
 [group('device')]
@@ -649,7 +641,7 @@ interface-page PORT="8643": interface-page-build
 
 # Report the size of each device image
 [group('device')]
-device-size: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype") (device-build "vave-drawing-cost") (device-build "vave-store-check")
+device-size: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-store-read") (device-build "vave-firmware-store-sector") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype") (device-build "vave-drawing-cost") (device-build "vave-store-check")
     @scripts/device-size
 
 # Run Clippy, rustdoc, the feature documentation check, and cargo-deny on the emulator runner, which is a workspace of its own

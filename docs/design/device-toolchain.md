@@ -105,17 +105,19 @@ The verifier itself crashes now and then while it builds `core` (Section 2.2 of 
 | --- | --- |
 | `vave-firmware` | The firmware with its default features, a release build |
 | `vave-firmware-test` | The firmware with `recovery-test`, a test build |
+| `vave-firmware-store-read` | The firmware with `recovery-test` and `store-read`, a test build that reads the flash chip at its start (Section 7.1 of `docs/design/flash-storage.md`) |
+| `vave-firmware-store-sector` | The same with `store-sector`, a test build that can write one sector |
 | `vave-firmware-emulator` | The firmware with `emulator-log` |
 | `vave-dsp-check` | The binary `vave-dsp-check` with `emulator-log` |
 | `vave-prototype` | The binary `vave-prototype` with `emulator-prototype`, for the emulator only (`docs/design/interface-code.md`) |
 | `vave-drawing-cost` | The binary `vave-drawing-cost` with `emulator-prototype`, which draws each screen of the interface for `just device-drawing-cost`, for the emulator only |
 | `vave-store-check` | The package `vave-store-check` with `emulator-log`, for the emulator only (`docs/design/flash-storage.md`) |
 
-For `vave-firmware` and `vave-firmware-test`, the recipe also writes `target/device/IMAGE.record`, which lists the crates, the features, and the files with unsafe code of the image. For that, the compiler checks the code a second time after the build (Section 5.1 of `docs/design/flash-gate.md`).
+For the first four images, the recipe also writes `target/device/IMAGE.record`, which lists the crates, the features, and the files with unsafe code of the image. For that, the compiler checks the code a second time after the build (Section 5.1 of `docs/design/flash-gate.md`).
 
 The recipe links the program `vave-recovery-core` first and writes it to `target/device/vave-recovery-core.bin`. The build of the firmware embeds these bytes.
 
-Builds in one worktree take a lock and run one at a time. The first three images come from the same binary name, so a second build could otherwise replace the binary before the first one has copied it.
+Builds in one worktree take a lock and run one at a time. The first five images come from the same binary name, so a second build could otherwise replace the binary before the first one has copied it.
 
 The image tool `fm1-cli` of fm1-rust was rejected for raw images, because its command `fm1 package --app-only` also writes a `.fwsc` package, and only `just device-package` may make one. The flash gate uses it as the packager for that reason (Section 4.1 of `docs/design/flash-gate.md`). The bytes from `llvm-objcopy` equalled those from `fm1-cli` for both images of the trial.
 

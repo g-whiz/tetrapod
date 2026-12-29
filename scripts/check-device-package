@@ -3,36 +3,48 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-usage: check-device-package
+usage: check-device-package [IMAGE]
 
 Packs the release build and the test build, checks both packages, and runs the
 checks of the sound, the silence, the recovery core, the clock switch, and the
 status message on the applications in them. Deletes both packages at the end, so
 that nobody can flash one of them by mistake. The images must be built.
+
+With IMAGE, a test build, packs only that one. It leaves out the check of the sound,
+and the raw release build takes the other place in the checks that need two builds.
 EOF
 }
 
-if [[ $# -gt 0 ]]; then
-    usage
-    [[ "$1" == "-h" || "$1" == "--help" ]] && exit 0
-    exit 2
-fi
+case "$#:${1:-}" in
+    0:) packed=(vave-firmware vave-firmware-test) ;;
+    1:-h | 1:--help)
+        usage
+        exit 0
+        ;;
+    1:vave-firmware-store-read | 1:vave-firmware-store-sector) packed=("$1") ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 images="${root}/target/device"
 work="$(mktemp -d "${images}/check-package.XXXXXX")"
 trap 'rm -rf -- "${work:?}"' EXIT
 
-for image in vave-firmware vave-firmware-test; do
+for image in "${packed[@]}"; do
     "${root}/scripts/device-package" "${image}" "${work}/${image}"
 done
 release="${work}/vave-firmware/vave-firmware.bin"
-test="${work}/vave-firmware-test/vave-firmware-test.bin"
+[[ -e "${release}" ]] || release="${images}/vave-firmware.bin"
+image="${packed[-1]}"
+test="${work}/${image}/${image}.bin"
 
 check() {
     "${root}/scripts/emulator-runner" run -- "$@"
 }
-check sound "${release}"
+[[ $# -gt 0 ]] || check sound "${release}"
 check silence "${test}"
 check recovery-block "${release}" "${test}" "${images}/vave-recovery-core.bin"
 check recovery "${release}" "${test}"

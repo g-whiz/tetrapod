@@ -405,7 +405,7 @@ The image runs the `App` of `vave-app`, as the firmware does (Section 3 of `docs
 The image is for the emulator only. It has no recovery core, starts no watchdog, and does not switch the clock. These things keep it away from the unit:
 
 - Its first screen says that it must never be flashed, and stays until a key or a knob is used.
-- `device-package`, `flash-check`, and `flash` accept only `vave-firmware` and `vave-firmware-test`.
+- `device-package`, `flash-check`, and `flash` accept only `vave-firmware`, `vave-firmware-test`, `vave-firmware-store-read`, and `vave-firmware-store-sector`.
 - The check of a package rejects an application that holds the address of the log register, whatever name the file and the package have (Section 4.3 of `docs/design/flash-gate.md`). This image writes its log there.
 - The pages offer no package of it. The page of the emulator holds the plain image, and the check of a package rejects that file because it does not name the FM-1. M-Flasher 0.13.0 does not accept it as a package, because its header has a wrong CRC, or as a full backup, because it is too short. It does not accept it as a bootloader either.
 

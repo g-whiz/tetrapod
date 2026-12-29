@@ -1049,7 +1049,7 @@ Two sequences have two interruptions and show the gap of Section 7.3. The third 
 1. `counts`, `number`, `code`, `crc`, `header`, and `project` with its catalogue.
 2. The encoder and the decoder, with the round trips, the damaged input, and the example files.
 3. The store with the simulated flash and the power cuts.
-4. The implementation of `ProjectFlash` in `vave-hal`. It exists and has run on the host and in the emulator only (`docs/design/flash-storage.md`). The firmware does not link it yet.
+4. The implementation of `ProjectFlash` in `vave-hal`. It exists and has run on the host and in the emulator only (`docs/design/flash-storage.md`). Two test builds link parts of it, and no build saves projects with it yet.
 
 The first playable version has the list with all 4 projects (proposal). The store supports them from the start, and the choice at power-on (OD-60) needs the list anyway.
 
