@@ -1108,7 +1108,7 @@ The crate has no Cargo features and supports the host and the device.
 | Refused project | The open project stays, and the screen shows the fault | A firmware that knows the content |
 | Failed save | The stored project is the old or the new one (Section 7.2), and the project stays open in RAM | Save again, which uses another free place if there is one |
 
-Projects survive the flashing of a new build only if its package stays below `0xC8000`. The gate allows a package up to `0xDC000` (Section 8.1 of `docs/design/device-access.md`), so a package that reaches into the store would overwrite projects without a warning. A check for this belongs in the gate before the first build that saves (proposal). If the presets are stored directly below the projects, as proposed, the limit for a package becomes `0xC4000` (Section 8.3 of `docs/design/tetra.md`).
+Projects survive the flashing of a new build only if its package stays below `0xC8000`. The gate refuses every other package (Section 5 of `docs/design/flash-gate.md`). If the presets are stored directly below the projects, as proposed, the limit for a package becomes `0xC4000` (Section 8.3 of `docs/design/tetra.md`).
 
 Before the first save, the store may hold data of an earlier firmware. Without a valid header, its places count as free.
 
