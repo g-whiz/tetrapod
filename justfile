@@ -623,10 +623,15 @@ test-emulator-runner:
 flash-check IMAGE:
     @scripts/flash-gate check "$1"
 
-# Check vave-firmware or vave-firmware-test and write it to the unit, through the recovery computer. A test build needs a complete attestation, and an audible build also needs the owner at a terminal
+# Check vave-firmware or vave-firmware-test and write it to the unit, through the recovery computer. The owner has to answer at a terminal, except for a test build that the attestation covers and whose unit has told a battery count in the last 10 minutes
 [group('unit')]
 flash IMAGE:
     @scripts/flash-gate flash "$1"
+
+# Check vave-firmware or vave-firmware-test and write it to the unit with nobody at a terminal, also an audible build or one that is not attested. Only the coordinating agent runs it, and only after the owner has approved the flash in the chat of the current session. PACKAGE_SHA256 is what flash-check printed for this commit in this worktree. The unit must have told a battery count of at least 565 in the last 10 minutes, and no answer replaces that
+[group('unit')]
+flash-approved IMAGE PACKAGE_SHA256:
+    @scripts/flash-gate approved "$1" "$2"
 
 # Check the test build and write it to the unit in a bootstrap session, which needs the owner at a terminal and proves the recovery core that the attestation does not name yet
 [group('unit')]
@@ -638,7 +643,7 @@ flash-bootstrap:
 flash-bootstrap-unattended PACKAGE_SHA256:
     @scripts/flash-gate bootstrap-unattended "$1"
 
-# Write the package of a failed or interrupted write once more, after reading why it failed. Needs the same permission or answers as the first write, and after a write without the owner their answers at a terminal, once they have lifted the stop
+# Write the package of a failed or interrupted write once more, after reading why it failed. Needs the same permission or answers as the first write, and after a write of flash-approved or flash-bootstrap-unattended their answers at a terminal. After the last one, the owner first lifts the stop
 [group('unit')]
 flash-repeat:
     @scripts/flash-gate repeat
