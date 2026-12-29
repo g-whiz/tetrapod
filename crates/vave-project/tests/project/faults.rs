@@ -324,6 +324,9 @@ fn modules_and_parameters_that_do_not_exist_are_refused() {
     );
 }
 
+/// The settings of a chop at its original pitch, with an envelope.
+const PLAIN_CHOP: [u8; 8] = [0, 0, 0x40, 240, 120, 0, 24, 42];
+
 /// The chops of a track with the sampler.
 fn chops(content: &[u8]) -> Result<(), (LoadFault, usize)> {
     let mut sections = with(0x11, &[0, 1, 0]);
@@ -338,7 +341,9 @@ fn chops(content: &[u8]) -> Result<(), (LoadFault, usize)> {
 
 #[test]
 fn chops_outside_their_limits_are_refused() {
-    assert_eq!(chops(&[15, 63, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xff]), Ok(()));
+    let with_settings = |part: [u8; 8]| [part, PLAIN_CHOP].concat();
+    let last = [15, 63, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xff];
+    assert_eq!(chops(&with_settings(last)), Ok(()));
     let range = |offset| Err((LoadFault::Range, offset));
     assert_eq!(chops(&[16, 0, 0, 0, 0, 0, 1, 0]), range(0));
     assert_eq!(chops(&[0, 64, 0, 0, 0, 0, 1, 0]), range(1));
@@ -347,14 +352,20 @@ fn chops_outside_their_limits_are_refused() {
         let record = [&[0, 0], &start[..3], &end[..3]].concat();
         assert_eq!(chops(&record), range(5));
     }
-    let chop = [3, 0, 0, 0, 0, 0, 1, 0];
-    assert_eq!(chops(&chop.repeat(2)), Err((LoadFault::Order, 8)));
+    let chop = with_settings([3, 0, 0, 0, 0, 0, 1, 0]);
+    assert_eq!(chops(&chop.repeat(2)), Err((LoadFault::Order, 16)));
     assert_eq!(chops(&chop[..7]), Err((LoadFault::Truncated, 5)));
+    assert_eq!(chops(&chop[..15]), Err((LoadFault::Truncated, 8)));
+    for (place, byte) in [(8, 2), (8, 0x80), (10, 0x81), (11, 241), (15, 255)] {
+        let mut chop = chop.clone();
+        chop[place] = byte;
+        assert_eq!(chops(&chop), range(8));
+    }
 }
 
 #[test]
 fn chops_on_a_track_without_a_sampler_are_refused() {
-    let chop = [0, 0, 0, 0, 0, 0, 1, 0];
+    let chop = [[0, 0, 0, 0, 0, 0, 1, 0], PLAIN_CHOP].concat();
     let without_modules = error(&with(0x15, &chop));
     let expected = (LoadFault::RefusedChops, Some((0x15, 14)));
     assert_eq!(
@@ -363,11 +374,11 @@ fn chops_on_a_track_without_a_sampler_are_refused() {
     );
     for module in [[0, 0, 0], [0, 7, 0], [1, 4, 0]] {
         let mut sections = with(0x11, &module);
-        sections.push((0x15, chop.to_vec()));
+        sections.push((0x15, chop.clone()));
         assert_eq!(error(&sections).fault(), LoadFault::RefusedChops);
     }
     let mut sections = with(0x11, &[0, 1, 0]);
-    sections.push((0x25, chop.to_vec()));
+    sections.push((0x25, chop.clone()));
     assert_eq!(error(&sections).fault(), LoadFault::RefusedChops);
 }
 

@@ -147,8 +147,8 @@ impl VoiceKind {
         match self {
             Self::Synthesizer => VoiceCost::thousands(30, 25),
             Self::PlainSynthesizer => VoiceCost::thousands(25, 20),
-            Self::Chop => VoiceCost::thousands(52, 43),
-            Self::ReplacingChop => VoiceCost::thousands(88, 43),
+            Self::Chop => VoiceCost::thousands(50, 40),
+            Self::ReplacingChop => VoiceCost::thousands(82, 40),
             Self::PlainChop => VoiceCost::thousands(62, 31),
             Self::Tone => VoiceCost::thousands(31, 30),
             Self::Recording => VoiceCost::thousands(45, 44),
@@ -176,7 +176,7 @@ pub const RING_DOWN_FURTHER: Cycles = Cycles::new(2200);
 /// The tail of a replaced chop in a block in which no chop starts, from the kernel
 /// `sampler-tail`. A [`ReplacingChop`](VoiceKind::ReplacingChop) includes it in its first
 /// block.
-pub const TAIL: Cycles = Cycles::thousands(36);
+pub const TAIL: Cycles = Cycles::thousands(32);
 
 /// The first block of the ring-down of a kit that takes the end of one hit. It covers a hit
 /// with a low part. The end of 4 others in one block takes 7 thousand cycles by the kernels
@@ -256,7 +256,7 @@ pub const PLAIN_SYNTHESIZER_MODULATION: Cycles = Cycles::thousands(20);
 
 /// The modulation of a break track in the block in which a chop starts, from the kernel
 /// `sampler`. The first block of a new patch takes about 19 thousand cycles more.
-pub const SAMPLER_MODULATION: Cycles = Cycles::thousands(32);
+pub const SAMPLER_MODULATION: Cycles = Cycles::thousands(30);
 
 /// The same with the patch of the kernel `sampler-plain`.
 pub const PLAIN_SAMPLER_MODULATION: Cycles = Cycles::thousands(21);

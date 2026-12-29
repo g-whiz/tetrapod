@@ -266,9 +266,10 @@ fn connect(project: &mut Project, on: u8) {
             PatchChange::Step(slot(2), index, random.amount()),
         );
     }
+    let [first, second] = if on == 0 { [0, 1] } else { [1, 4] };
     let targets = [
-        (Place::Instrument, 1),
-        (Place::Instrument, 4),
+        (Place::Instrument, first),
+        (Place::Instrument, second),
         (insert(0), 2),
         (insert(1), 2),
     ];

@@ -12,6 +12,13 @@ use crate::random::Random;
 
 const LAST: u8 = 80;
 
+/// The largest error of a sound with a recording. Both kits calculate its speed in their own
+/// way, so their places drift apart a little, and the decoder can then choose the next one of
+/// its 64 filters.
+const RECORDED: f32 = 0.01;
+/// The largest error of a sound without a recording.
+const MODELLED: f32 = 0.005;
+
 /// Both kits with the same settings and notes.
 struct Pair<'a> {
     stage: Stage<'a>,
@@ -59,11 +66,10 @@ impl<'a> Pair<'a> {
         }
     }
 
-    /// Both kits calculate the speed of a recording in their own way, so their places drift
-    /// apart a little, and the decoder can then choose the next one of its 64 filters.
-    fn check(&self) {
+    /// Checks that the error is at most a part of the loudest sample.
+    fn check(&self, tolerance: f32) {
         let largest = largest(&self.stage.audio[0]).max(largest(&self.stage.audio[1]));
-        assert!(largest > 0.0 && self.largest_error < 0.01 * largest);
+        assert!(largest > 0.0 && self.largest_error < tolerance * largest);
     }
 }
 
@@ -121,7 +127,7 @@ fn a_hit_follows_settings_that_change_in_each_tick() {
                 let notes = [Hit { frame, ..hit(0, 3) }];
                 pair.tick(if tick == 0 { &notes } else { &[] });
             }
-            pair.check();
+            pair.check(if entry < NOISE { RECORDED } else { MODELLED });
         }
     }
 }
@@ -184,7 +190,7 @@ fn compare_random_notes(seed: u32, rounds: u8, change: impl Fn(&mut Pair<'_>, &m
         }
         let dropped = pair.stage.report.count(Fault::DroppedNote);
         assert_eq!(dropped, pair.reference.dropped);
-        pair.check();
+        pair.check(RECORDED);
     }
 }
 

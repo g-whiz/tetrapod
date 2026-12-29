@@ -113,7 +113,7 @@ impl Interface {
             Screen::Mixer => channels(self.mixer_row()),
             Screen::Track | Screen::Sound => {
                 let numbers = self.sound_knobs(session).unwrap_or_default();
-                numbers.map(|number| number.map(Destination::of_instrument).map(of_track))
+                numbers.map(|number| Destination::of_value(self.track, number?).map(of_track))
             }
             Screen::Insert => {
                 let place = Place::Insert(self.slot());

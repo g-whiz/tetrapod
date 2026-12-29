@@ -34,6 +34,7 @@ const SEL: u8 = 3;
 pub(crate) const ENV: u8 = 4;
 pub(crate) const LFO: u8 = 5;
 const GLO: u8 = 7;
+pub(crate) const OCTAVE_UP: u8 = 10;
 const SEQ: u8 = 11;
 const REC: u8 = 13;
 /// The buttons that work on the overview of a song that is stopped and saved, without PLAY. The

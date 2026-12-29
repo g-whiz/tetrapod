@@ -73,7 +73,7 @@ fn compute(
 
 /// Returns how far a value that falls has still to go, from 1 to 0, after a part of its way
 /// from 0 to 1. It falls fast at first.
-pub(super) fn fall(part: f32) -> f32 {
+pub(crate) fn fall(part: f32) -> f32 {
     /// What an exponential fall leaves at the end.
     const REST: f32 = 0.018;
     const SCALE: f32 = 1.0 / (1.0 - REST);

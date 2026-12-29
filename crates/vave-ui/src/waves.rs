@@ -5,7 +5,10 @@ use vave_engine::{
     waveform::{Column, Waveform},
 };
 
-use crate::Session;
+use crate::{
+    Session, chop,
+    loudness::{Loudness, WHOLE},
+};
 
 /// The columns of a chop in the grid.
 pub(crate) const CELL_COLUMNS: usize = 45;
@@ -32,6 +35,15 @@ impl Part {
     }
 }
 
+/// What the large waveform of the present screen is to show.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct View {
+    pub(crate) chop: u8,
+    pub(crate) part: Part,
+    /// Whether the screen also shows the whole recording.
+    pub(crate) shows_whole: bool,
+}
+
 /// A finished waveform, and the part that it shows.
 #[derive(Clone, Copy, Debug)]
 struct Wave<const COLUMNS: usize> {
@@ -44,6 +56,30 @@ impl<const COLUMNS: usize> Wave<COLUMNS> {
         columns: [Column::EMPTY; COLUMNS],
         part: None,
     };
+}
+
+/// The gain of each column of a waveform, and the loudness that they stand for.
+#[derive(Clone, Copy, Debug)]
+struct Gains<const COLUMNS: usize> {
+    columns: [u8; COLUMNS],
+    loudness: Loudness,
+}
+
+impl<const COLUMNS: usize> Gains<COLUMNS> {
+    const WHOLE: Self = Self {
+        columns: [WHOLE; COLUMNS],
+        loudness: Loudness::Whole,
+    };
+
+    /// Follows the loudness and returns whether it changed.
+    fn follow(&mut self, loudness: Loudness) -> bool {
+        let is_new = loudness != self.loudness;
+        if is_new {
+            loudness.fill(&mut self.columns);
+            self.loudness = loudness;
+        }
+        is_new
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +102,8 @@ pub(crate) struct Waves {
     cells: [Wave<CELL_COLUMNS>; Chops::COUNT],
     view: Wave<VIEW_COLUMNS>,
     whole: Wave<VIEW_COLUMNS>,
+    cell_gains: [Gains<CELL_COLUMNS>; Chops::COUNT],
+    view_gains: Gains<VIEW_COLUMNS>,
     draft: Option<Draft>,
     columns: [Column; VIEW_COLUMNS],
 }
@@ -76,6 +114,8 @@ impl Waves {
             cells: [Wave::EMPTY; Chops::COUNT],
             view: Wave::EMPTY,
             whole: Wave::EMPTY,
+            cell_gains: [Gains::WHOLE; Chops::COUNT],
+            view_gains: Gains::WHOLE,
             draft: None,
             columns: [Column::EMPTY; VIEW_COLUMNS],
         }
@@ -96,35 +136,63 @@ impl Waves {
         (&self.view.columns, self.view.part)
     }
 
+    /// Returns how loud each column of a cell sounds.
+    pub(crate) fn cell_gains(&self, number: u8) -> &[u8] {
+        let gains = self.cell_gains.get(usize::from(number));
+        gains.map_or(&[], |gains| &gains.columns)
+    }
+
+    /// Returns how loud each column of the view sounds.
+    pub(crate) const fn view_gains(&self) -> &[u8] {
+        &self.view_gains.columns
+    }
+
+    /// Follows the loudness of the chop that `view` shows, or else of the next chop in the grid
+    /// whose loudness changed. Returns whether there was one.
+    fn follow_loudness(&mut self, session: &Session, view: Option<View>) -> bool {
+        let loudness = |number: u8, part: Option<Part>| {
+            let chop = session.chops().get(number)?;
+            let recording = session.breaks().get(usize::from(chop.recording()))?;
+            let part = part.unwrap_or(chop::part(chop));
+            Some(Loudness::new(chop, recording, session.tempo(), part))
+        };
+        if let Some(view) = view {
+            let loudness = loudness(view.chop, Some(view.part));
+            return loudness.is_some_and(|loudness| self.view_gains.follow(loudness));
+        }
+        let mut cells = (0..).zip(&mut self.cell_gains);
+        cells.any(|(number, gains)| {
+            loudness(number, None).is_some_and(|loudness| gains.follow(loudness))
+        })
+    }
+
     pub(crate) const fn whole(&self) -> (&[Column], Option<Part>) {
         (&self.whole.columns, self.whole.part)
     }
 
     /// Returns the first waveform of the present screen that is missing or out of date. The
     /// grid waits while the editor shows `view`, because each turn of a knob there changes a
-    /// chop.
-    fn next(&self, session: &Session, view: Option<Part>) -> Option<(Target, Part)> {
+    /// chop. The whole recording only shows beside a `view` that is a part of it.
+    fn next(&self, session: &Session, view: Option<View>) -> Option<(Target, Part)> {
         let is_editor = view.is_some();
-        let whole = view.and_then(|view| {
-            let recording = session.breaks().get(usize::from(view.recording))?;
-            Some(Part {
-                start: 0,
-                end: recording.samples(),
-                ..view
-            })
-        });
+        let whole = view
+            .filter(|view| view.shows_whole)
+            .and_then(|View { part: view, .. }| {
+                let recording = session.breaks().get(usize::from(view.recording))?;
+                Some(Part {
+                    start: 0,
+                    end: recording.samples(),
+                    ..view
+                })
+            });
         let editor = [
             (Target::Whole, whole, self.whole.part),
-            (Target::View, view, self.view.part),
+            (Target::View, view.map(|view| view.part), self.view.part),
         ];
         let cells = self.cells.iter().filter(|_| !is_editor);
         let cells = (0..).zip(cells).map(|(number, cell)| {
             let chop = session.chops().get(number);
-            let part = chop.map(|chop| Part {
-                recording: chop.recording(),
-                start: chop.start(),
-                end: chop.end(),
-            });
+            let part = chop.map(chop::part);
             (Target::Cell(number), part, cell.part)
         });
         editor
@@ -136,9 +204,12 @@ impl Waves {
             })
     }
 
-    /// Reads the next block of samples. Returns the waveform that it finished, or `None`
-    /// if there was nothing to do.
-    pub(crate) fn prepare(&mut self, session: &Session, view: Option<Part>) -> Option<Progress> {
+    /// Follows the loudness of a chop, or reads the next block of samples. Returns whether that
+    /// finished a waveform, or `None` if there was nothing to do.
+    pub(crate) fn prepare(&mut self, session: &Session, view: Option<View>) -> Option<Progress> {
+        if self.follow_loudness(session, view) {
+            return Some(Progress::Finished);
+        }
         if self.draft.is_none() {
             let (target, part) = self.next(session, view)?;
             let columns = draft_columns(&mut self.columns, target);

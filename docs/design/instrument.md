@@ -459,10 +459,10 @@ In this model, each core takes the time of its own instructions and of its own m
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 41.7% | 51.7% | 52.4% | 56.0% | 3.2% | 14.2% | 22.2% | At least 25 | 41 ms |
-| 2 | 46.2% | 58.4% | 61.2% | 65.4% | 0.1% | 14.3% | 21.7% | At least 25 | 42 ms |
-| 3 | 42.7% | 55.6% | 57.4% | 57.0% | 1.7% | 14.2% | 20.2% | At least 25 | 41 ms |
-| 4 | 43.6% | 58.1% | 60.1% | 60.5% | 0.3% | 14.4% | 21.4% | At least 25 | 41 ms |
+| 1 | 41.7% | 51.5% | 52.1% | 55.7% | 3.3% | 14.1% | 21.4% | At least 25 | 41 ms |
+| 2 | 46.1% | 58.7% | 62.3% | 64.7% | 0.1% | 14.2% | 22.7% | At least 25 | 42 ms |
+| 3 | 42.6% | 55.9% | 57.4% | 57.5% | 1.7% | 14.1% | 19.8% | At least 25 | 41 ms |
+| 4 | 43.5% | 57.2% | 60.2% | 61.0% | 0.3% | 14.3% | 21.9% | At least 25 | 41 ms |
 
 The number of pictures does not show whether the display skips, because it leaves out the water. The check therefore also notes each region that reaches the display, and measures the time between two moves of the water. A transfer to the display takes its real time at 12 MHz in this check. These were the longest gaps and the number of gaps above 60 ms (calculated by the model, on 2026-12-29):
 
@@ -477,7 +477,7 @@ The number of pictures does not show whether the display skips, because it leave
 - The water had a clock of its own of 40 ms, and a picture followed the last one after about 42 ms. The two drifted, so a move was left out from time to time and the next one came after about 80 ms. In the first build, pictures also cut moves in two.
 - Now each round of 40 ms draws one whole move of the water and then the picture (Section 3.4 of `docs/design/interface-code.md`). Behind the picture, a move came later in a round in which the lines of several clips changed.
 - The check fails if a gap is longer than 60 ms. This is one and a half rounds. A move that is left out makes a gap of 80 ms, and a move that only waits for a block or for many clips stays below 60 ms. The limit is a proposal.
-- The page of the drum kit is complete 116 to 126 ms after ENV goes down, and up to 177 ms with three effects and modulators.
+- The page of the drum kit is complete 118 to 127 ms after ENV goes down, and up to 177 ms with three effects and modulators.
 
 - The blocks are those that CPU0 counts, with its waits. They have 256 frames. A job of CPU1 stands for 128 frames, and its share is that of these 128.
 - The breaks are the recorded ones, which the sampler reads from the flash. The interpolation from 8 points (Section 4.2.1 of `docs/design/engine.md`) raises the cost of a chop by about 7,000 cycles in each half of a block, by the costs with which `vave-engine` plans. The list for the code in RAM comes from the scenes with effects and modulators. With the list from the scenes without them, the mean of a scene was 38.3% to 42.4%, so this table shows more than the least that is possible.
@@ -493,7 +493,7 @@ The recipe then plays the scenes again with a filter, a distortion, and an equal
 | 3 | 54.9% | 68.1% | 70.3% | 74.2% | 1.5% | 26.0% | 33.1% | At least 25 | 41 ms |
 | 4 | 56.2% | 70.6% | 72.0% | 79.6% | 0.3% | 26.3% | 35.2% | At least 25 | 41 ms |
 
-The modulators give these shares, with one of each kind on the drums and on both synthesizers. Each one moves another value by 25%, and the insert slots are empty (calculated by the same model). The sampler has no value that a modulator can move:
+The modulators give these shares, with one of each kind on the drums and on both synthesizers. Each one moves another value by 25%, and the insert slots are empty (calculated by the same model). The sampler has none there, although a modulator can move the pitch, level, and pan of all its chops:
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

@@ -11,7 +11,7 @@ use vave_seq::NoteStart;
 use super::Table;
 use crate::{
     Recording, TickBuffer,
-    chops::Chop,
+    chops::{Chop, ChopMode, ChopSettings, ChopSpeed},
     note::pan_gains,
     voices::{NoteFrames, Tail},
 };
@@ -22,69 +22,72 @@ const QUARTER_NOTES_PER_BAR: f32 = 4.0;
 
 /// The numbers of the parameters.
 mod number {
-    pub(super) const SPEED: u8 = 0;
+    pub(super) const LEVEL: u8 = 0;
     pub(super) const PITCH: u8 = 1;
-    pub(super) const ATTACK: u8 = 2;
-    pub(super) const RELEASE: u8 = 3;
-    pub(super) const LEVEL: u8 = 4;
-    pub(super) const PAN: u8 = 5;
+    pub(super) const PAN: u8 = 2;
 }
 
-/// The parameters of a chop in a tick.
+/// The parameters that all chops share, in a tick.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Values {
-    follows_tempo: bool,
-    /// The factor that `Pitch` gives to the speed.
-    pitch_factor: f32,
-    attack: Attack,
-    release: Release,
+    /// The pitch in semitones.
+    pitch: f32,
     level: f32,
     pan: f32,
 }
 
 impl Values {
-    pub(super) fn read(table: &Table, modulation: &TrackModulation, voice: VoiceIndex) -> Self {
-        let of_track = |number| table.track_value(modulation, number);
+    pub(super) fn read(table: Table, modulation: &TrackModulation, voice: VoiceIndex) -> Self {
         let of_voice = |number| table.voice_value(modulation, number, voice);
-        let attack = of_track(number::ATTACK);
-        let release = of_track(number::RELEASE);
         Self {
-            follows_tempo: of_track(number::SPEED) > 0.5,
-            pitch_factor: exp2(of_voice(number::PITCH) * (1.0 / 12.0)),
-            attack: Attack::new(attack.clamp(Attack::MIN.seconds(), Attack::MAX.seconds()))
-                .unwrap_or(Attack::MIN),
-            release: Release::new(release.clamp(Release::MIN.seconds(), Release::MAX.seconds()))
-                .unwrap_or(Release::MIN),
+            pitch: of_voice(number::PITCH),
             level: of_voice(number::LEVEL),
             pan: of_voice(number::PAN),
         }
     }
+}
 
-    fn envelope(&self) -> (Attack, Decay, Sustain, Release) {
-        (self.attack, Decay::MIN, Sustain::MAX, self.release)
-    }
+/// The settings of a chop in their units.
+#[derive(Clone, Copy, Debug)]
+struct Sound {
+    /// The pitch in semitones.
+    pitch: f32,
+    level: f32,
+    pan: f32,
+    attack: Attack,
+    release: Release,
+}
 
-    fn gains(&self, note_gain: f32, note_pan: Amount) -> [f32; 2] {
-        pan_gains(self.pan, note_pan).map(|gain| gain * note_gain * self.level)
-    }
-
-    pub(super) fn speed(&self, recording: &Recording<'_>, quarter_notes_per_frame: f32) -> Speed {
-        let original = if self.follows_tempo {
-            to_f32(recording.samples()) * quarter_notes_per_frame
-                / (QUARTER_NOTES_PER_BAR * f32::from(recording.bars()))
-        } else {
-            recording.sample_rate() / SAMPLE_RATE
+impl Sound {
+    fn new(settings: ChopSettings) -> Self {
+        let attack = match settings.mode() {
+            ChopMode::Shot => 0.0,
+            ChopMode::Envelope => settings.applied(ChopSettings::ATTACK),
         };
-        let speed = original * self.pitch_factor;
-        Speed::new(speed.clamp(Speed::MIN.value(), Speed::MAX.value())).unwrap_or(Speed::MIN)
+        let release = settings.applied(ChopSettings::RELEASE);
+        Self {
+            pitch: settings.applied(ChopSettings::PITCH),
+            level: settings.applied(ChopSettings::LEVEL),
+            pan: settings.applied(ChopSettings::PAN),
+            attack: Attack::new(attack.clamp(Attack::MIN.seconds(), Attack::MAX.seconds()))
+                .unwrap_or(Attack::MIN),
+            release: Release::new(release.clamp(Release::MIN.seconds(), Release::MAX.seconds()))
+                .unwrap_or(Release::MIN),
+        }
+    }
+
+    fn gains(&self, values: &Values, note_gain: f32, note_pan: Amount) -> [f32; 2] {
+        let level = note_gain * self.level * values.level;
+        pan_gains(self.pan + values.pan, note_pan).map(|gain| gain * level)
     }
 }
 
 /// The sounding chop.
 #[derive(Clone, Debug)]
 pub(super) struct Voice {
-    /// The chop as it was when its note started.
+    /// The part of the recording as it was when the note started, with the present settings.
     chop: Chop,
+    sound: Sound,
     decoder: Decoder,
     /// The speed of the last tick, or `None` before the first one.
     speed: Option<Speed>,
@@ -96,6 +99,7 @@ pub(super) struct Voice {
     /// The gain that the level of the note gives.
     note_gain: f32,
     note_pan: Amount,
+    is_released: bool,
     has_ended: bool,
 }
 
@@ -103,14 +107,15 @@ impl Voice {
     pub(super) fn new(note: NoteStart, chop: Chop, values: &Values) -> Self {
         let level = Norm::from(note.level()).to_f32();
         let (note_gain, note_pan) = (level * level, note.pan().into());
-        let [left, right] = values.gains(note_gain, note_pan);
-        let (attack, decay, sustain, release) = values.envelope();
-        let mut envelope = Envelope::new(attack, decay, sustain, release);
+        let sound = Sound::new(chop.settings());
+        let [left, right] = sound.gains(values, note_gain, note_pan);
+        let mut envelope = Envelope::new(sound.attack, Decay::MIN, Sustain::MAX, sound.release);
         envelope.start();
         let mut decoder = Decoder::new(Speed::MIN);
         decoder.start_at(chop.start());
         Self {
             chop,
+            sound,
             decoder,
             speed: None,
             envelope,
@@ -118,6 +123,7 @@ impl Voice {
             fade: None,
             note_gain,
             note_pan,
+            is_released: false,
             has_ended: false,
         }
     }
@@ -126,12 +132,53 @@ impl Voice {
         self.chop
     }
 
-    /// Moves to the parameters of a tick. The gains of a new chop are already there.
-    pub(super) fn set(&mut self, values: &Values) {
-        let (attack, decay, sustain, release) = values.envelope();
-        self.envelope.set(attack, decay, sustain, release);
-        let [left, right] = values.gains(self.note_gain, self.note_pan);
-        self.gain.set(left, right);
+    /// Takes over new settings of the chop. If its note has ended, the end of the shot mode
+    /// starts the release.
+    pub(super) fn follow(&mut self, settings: ChopSettings) {
+        if settings == self.chop.settings() {
+            return;
+        }
+        self.chop = self.chop.with_settings(settings);
+        self.sound = Sound::new(settings);
+        let Sound {
+            attack, release, ..
+        } = self.sound;
+        self.envelope.set(attack, Decay::MIN, Sustain::MAX, release);
+        if self.is_released && settings.mode() == ChopMode::Envelope {
+            self.envelope.release();
+        }
+    }
+
+    /// Returns the speed that the settings and the parameters ask for.
+    pub(super) fn wanted_speed(
+        &self,
+        values: &Values,
+        recording: &Recording<'_>,
+        quarter_notes_per_frame: f32,
+    ) -> Speed {
+        let original = match self.chop.settings().speed() {
+            ChopSpeed::Fixed => recording.sample_rate() / SAMPLE_RATE,
+            ChopSpeed::Tempo => {
+                to_f32(recording.samples()) * quarter_notes_per_frame
+                    / (QUARTER_NOTES_PER_BAR * f32::from(recording.bars()))
+            }
+        };
+        let speed = original * exp2((self.sound.pitch + values.pitch) * (1.0 / 12.0));
+        Speed::new(speed.clamp(Speed::MIN.value(), Speed::MAX.value())).unwrap_or(Speed::MIN)
+    }
+
+    /// Moves to the gains of a tick, after [`set_speed`](Self::set_speed). Those of a new chop
+    /// are already there, apart from the fade-out.
+    pub(super) fn set_gains(&mut self, values: &Values, recording: &Recording<'_>) {
+        let [left, right] = self.sound.gains(values, self.note_gain, self.note_pan);
+        let end = recording.samples().min(self.chop.end());
+        let samples = end.saturating_sub(self.chop.start());
+        let passed = self
+            .speed
+            .map_or(0.0, |speed| speed.value() * f32::from(TICK_FRAMES));
+        let rest = (recording.samples_left(&self.decoder) - passed) / to_f32(samples.max(1));
+        let fade = self.chop.settings().gain_before_end(rest);
+        self.gain.set(left * fade, right * fade);
     }
 
     /// Moves to the speed of a tick, and returns the number of frames up to the last sample
@@ -189,7 +236,10 @@ impl Voice {
             let held = usize::from(end).saturating_sub(start).min(sounding.len());
             let (held, released) = sounding.split_at_mut(held);
             self.envelope.process(held);
-            self.envelope.release();
+            self.is_released = true;
+            if self.chop.settings().mode() == ChopMode::Envelope {
+                self.envelope.release();
+            }
             self.envelope.process(released);
         } else {
             self.envelope.process(sounding);

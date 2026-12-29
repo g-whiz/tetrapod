@@ -551,7 +551,7 @@ fn a_mark_that_moves_leaves_the_same_picture_as_a_new_one() {
         assign(&mut stage, &KNOBS.map(|knob| (knob, 40)));
         (stage, on.unsigned_abs())
     };
-    for case in 0..6 {
+    for case in 0..8 {
         let (mut stage, on) = match case {
             0 => on(0, &[]),
             1 => on(0, &[Button::Edit]),
@@ -561,6 +561,14 @@ fn a_mark_that_moves_leaves_the_same_picture_as_a_new_one() {
                 let mut stage = open_effect(1, 1);
                 assign(&mut stage, &[(Knob::Two, 40)]);
                 (stage, 1)
+            }
+            5 => on(1, &[Button::OctaveUp]),
+            6 => {
+                let mut stage = Stage::with_demo();
+                stage.tap(black(1));
+                stage.press(button(LFO));
+                stage.turn(Knob::Four, 40);
+                (stage, 3)
             }
             _ => {
                 let mut stage = first_screen(2);
@@ -586,4 +594,17 @@ fn a_mark_that_moves_leaves_the_same_picture_as_a_new_one() {
         }
         assert!(has_moved, "no mark has moved in case {case}");
     }
+}
+
+#[test]
+fn a_modulator_moves_the_pitch_the_level_and_the_pan_of_all_chops() {
+    let mut stage = first_screen(1);
+    stage.tap(button(Button::OctaveUp));
+    assign(&mut stage, &KNOBS.map(|knob| (knob, 20)));
+    let place = Place::Instrument;
+    let all = [1, 0, 2].map(|number| (0, place, number, 20));
+    assert_eq!(targets(&stage, 1), all);
+    stage.tap(white(4));
+    assign(&mut stage, &[(Knob::Two, -20)]);
+    assert_eq!(targets(&stage, 1), all[1..], "it is the one of all chops");
 }

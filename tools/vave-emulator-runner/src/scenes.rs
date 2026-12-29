@@ -10,7 +10,8 @@ use crate::{
     display_watch::DisplayWatch,
     machine::power_on_firmware,
     prototype::{
-        ALGORITHM, EDIT, ENV, FIRST_KEY, FX, HOME, Heard, LFO, PrototypeError, SELECT, Script,
+        ALGORITHM, EDIT, ENV, FIRST_KEY, FX, HOME, Heard, LFO, OCTAVE_UP, PrototypeError, SELECT,
+        Script,
     },
     unit::Load,
 };
@@ -100,14 +101,16 @@ fn add_effects(script: &mut Script) -> Result<(), PrototypeError> {
     script.turn(SELECT, 1 - TRACKS)
 }
 
-/// Lets each modulator of three tracks move the value of another knob, chooses a kind for each,
-/// and selects the first track again.
+/// Lets each modulator of every track move the value of another knob, chooses a kind for each,
+/// and selects the first track again. The first knob of the sampler has no value that moves.
 fn assign_modulators(script: &mut Script) -> Result<(), PrototypeError> {
-    for (distance, opens_page) in [(0, true), (2, false), (1, false)] {
-        script.turn(SELECT, distance)?;
+    for (track, page) in (0..TRACKS).zip([Some(EDIT), Some(OCTAVE_UP), None, None]) {
+        if track > 0 {
+            script.turn(SELECT, 1)?;
+        }
         script.tap(EDIT)?;
-        if opens_page {
-            script.tap(EDIT)?;
+        if let Some(button) = page {
+            script.tap(button)?;
         }
         script.expect_new_screen("EDIT on a track")?;
         script.key(LFO, true)?;

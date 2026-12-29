@@ -1,11 +1,12 @@
 //! The modulators in a session, with their undo.
 
+use vave_engine::SAMPLER;
 use vave_mod::{
     Descriptor, ModulatorCurve, ModulatorPosition, Norm, Place, SLOTS, SlotIndex, hash,
 };
 use vave_seq::{HistoryError, OTHER_BYTES, TRACKS, TrackIndex};
 
-use super::{Session, UndoKey, to_bytes};
+use super::{Session, TrackKind, UndoKey, to_bytes};
 use crate::{
     MixerRow,
     modulators::{Assignment, Destination, Item, Limit, Modulation, Part, moved_step, parameter},
@@ -80,6 +81,10 @@ impl Session {
         destination: Destination,
     ) -> Option<(Descriptor, Norm)> {
         match destination.place {
+            Place::Instrument if Self::kind(track) == TrackKind::Sampler => {
+                let parameter = SAMPLER.parameters().get(usize::from(destination.number));
+                parameter.map(|parameter| (*parameter, parameter.default_value()))
+            }
             Place::Instrument => self.sounds.get(track, destination.number),
             Place::Insert(slot) => self.effects.slot(track, slot).get(destination.number),
             Place::Channel => {
@@ -90,12 +95,12 @@ impl Session {
         }
     }
 
-    /// Returns where the modulators have moved a parameter, from 0 to 1, or `None` if none of them
-    /// can move it. `output` returns the present output of a modulator.
+    /// Returns where the modulators have moved a parameter from this value, from 0 to 1, or `None`
+    /// if none of them can move it. `output` returns the present output of a modulator.
     pub(crate) fn moved_value(
         &self,
         track: TrackIndex,
-        destination: Destination,
+        (destination, stored): (Destination, Norm),
         mut output: impl FnMut(SlotIndex) -> f32,
     ) -> Option<f32> {
         let assignments = self.modulation.track(track).assignments().iter().flatten();
@@ -104,7 +109,6 @@ impl Session {
             .filter(|assignment| assignment.target() == target)
             .peekable();
         assignments.peek()?;
-        let (_, stored) = self.parameter(track, destination)?;
         let sum = assignments.fold(stored.to_f32(), |sum, assignment| {
             sum + assignment.amount().to_f32() * output(assignment.slot())
         });

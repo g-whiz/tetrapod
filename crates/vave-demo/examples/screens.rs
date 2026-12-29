@@ -246,10 +246,34 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     device.open(white(2)?);
     device.event(Event::Turn(Knob::Three, 11));
     device.save("chop-close")?;
+    show_chop_pages(&mut device)?;
     show_modulators(&mut device, &sound)?;
     show_projects(&mut device, &mut projects)?;
     show_notes(&mut device)?;
     show_battery(&mut device)
+}
+
+/// Shows the pages with the settings of a chop, and the grid with that chop in it.
+fn show_chop_pages(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
+    let chop = Key::white(5).ok_or("a white key is missing")?;
+    device.tap(Control::Button(Button::Home));
+    device.tap(Control::Key(chop));
+    device.tap(Control::Button(Button::OctaveUp));
+    device.event(Event::Turn(Knob::Two, -3));
+    device.event(Event::Turn(Knob::Three, -20));
+    device.save("chop-sound")?;
+    device.tap(Control::Button(Button::OctaveUp));
+    device.event(Event::Turn(Knob::Two, 60));
+    device.save("chop-shot")?;
+    device.tap(Control::Button(Button::Home));
+    device.save("sampler-fades")?;
+    device.tap(Control::Button(Button::OctaveUp));
+    device.tap(Control::Button(Button::OctaveUp));
+    device.event(Event::Turn(Knob::One, 1));
+    device.event(Event::Turn(Knob::Three, 60));
+    device.event(Event::Turn(Knob::Four, 40));
+    device.save("chop-envelope")?;
+    Ok(())
 }
 
 /// Shows the assignment of modulators to a synthesizer and to a hit, and the modulators.
@@ -346,6 +370,18 @@ fn show_moved_effects(device: &mut Device) -> Result<(), Box<dyn core::error::Er
     for _ in 0..3 {
         device.tap(home);
     }
+    device.event(Event::Turn(Knob::Select, -1));
+    device.tap(edit);
+    device.tap(Control::Button(Button::OctaveUp));
+    device.event(Event::Press(lfo));
+    for (knob, detents) in [(Knob::Two, 10), (Knob::Three, -20), (Knob::Four, 30)] {
+        device.event(Event::Turn(knob, detents));
+    }
+    device.save("assign-chop")?;
+    device.event(Event::Release(lfo));
+    device.save("chop-modulated")?;
+    device.tap(home);
+    device.tap(home);
     device.tap(Key::black(1).map(Control::Key).ok_or("no such key")?);
     for (row, detents) in [(0, -30), (1, 40), (1, 30), (1, 50)] {
         device.event(Event::Turn(Knob::Select, row));

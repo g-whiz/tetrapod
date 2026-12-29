@@ -64,7 +64,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
         endings::run,
         (162, 0x59be_26f8_6357_a471),
     ),
-    Kernel::from_state("sampler", sampler::run, (80, 0x41ee_2afe_7949_0813)),
+    Kernel::from_state("sampler", sampler::run, (80, 0x8634_962e_3a0e_200f)),
     Kernel::from_state(
         "sampler-plain",
         sampler::run_plain,
@@ -73,12 +73,12 @@ pub(crate) const KERNELS: &[Kernel] = &[
     Kernel::from_state(
         "sampler-tail",
         sampler::run_tail,
-        (80, 0xd1c3_d563_4ac2_bb17),
+        (80, 0xa9f1_df01_cba8_ef61),
     ),
     Kernel::from_state(
         "sampler-ending",
         sampler::run_ending,
-        (121, 0x624c_e55d_af04_bf3a),
+        (121, 0x90a4_e55d_cc50_ffcf),
     ),
     Kernel::from_state("inserts", inserts::run, (240, 0x8947_1262_ca1a_cfd6)),
     Kernel::from_state(

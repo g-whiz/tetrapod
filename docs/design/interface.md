@@ -883,7 +883,7 @@ OD-163, OD-164, and OD-169 decide which values these pages hold, and that the va
 - OCT- leads from the sound page back to the grid (proposal).
 - The envelope page shows the waveform of the chop, shaped by the values in use (proposal). In shot mode, attack and release are dim. With an envelope, the fade-out is dim (OD-169).
 
-At present, all six parameters of the sampler belong to the whole track (Section 7.2 of `docs/design/engine.md`). The two pages therefore need the larger record of a chop first (Section 5.4 of `docs/design/project-format.md`).
+Section 3.1 of `docs/design/interface-code.md` describes the code, and Section 4.2.9 of `docs/design/engine.md` the values.
 
 ### 5.14. Battery Indicator
 

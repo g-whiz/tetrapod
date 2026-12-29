@@ -521,6 +521,26 @@ def draw_time(paper):
     paper.line((12, 6), (12, 12), (16.5, 14.5))
 
 
+def draw_speed(paper):
+    for x in (3, 12):
+        paper.line((x, 4), (x + 8, 12), (x, 20))
+
+
+def draw_shot(paper):
+    paper.line((2, 12), (21, 12))
+    paper.line((14, 5), (21, 12), (14, 19))
+
+
+def draw_envelope(paper):
+    paper.line((1, 21), (6, 4), (10, 10), (16, 10), (23, 21))
+
+
+def draw_fade_out(paper):
+    for number, half in enumerate((10, 8, 6, 4, 2)):
+        x = 2.5 + 4.75 * number
+        paper.line((x, 12 - half), (x, 12 + half))
+
+
 def draw_glide(paper):
     paper.line((1, 20), (7, 20), (17, 4), (23, 4))
 
@@ -719,6 +739,8 @@ ICONS = [
     ("EVEN", draw_even, 14, 1.6),
     ("RISING", draw_rising, 14, 1.6),
     ("SMALL_CHOKE", draw_choke, 14, 1.6),
+    ("SMALL_SHOT", draw_shot, 14, 1.6),
+    ("SMALL_ENVELOPE", draw_envelope, 14, 1.6),
     ("SAW", draw_saw, 34, 3),
     ("PULSE", draw_pulse, 34, 3),
     *(
@@ -743,6 +765,10 @@ ICONS = [
             ("DETUNE", draw_detune),
             ("SPREAD", draw_spread),
             ("TIME", draw_time),
+            ("SPEED", draw_speed),
+            ("SHOT", draw_shot),
+            ("ENVELOPE", draw_envelope),
+            ("FADE_OUT", draw_fade_out),
             ("GLIDE", draw_glide),
             ("GLIDE_WHEN", draw_glide_when),
             ("CHOKE", draw_choke),

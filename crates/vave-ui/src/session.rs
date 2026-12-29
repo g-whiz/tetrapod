@@ -4,7 +4,7 @@ use vave_engine::{
     Recording,
     chops::{Chop, ChopLength, Chops},
 };
-use vave_mod::{InsertIndex, ModulatorPosition, Norm, Patch, Place, SLOTS};
+use vave_mod::{Descriptor, InsertIndex, ModulatorPosition, Norm, Patch, Place, SLOTS};
 use vave_seq::{
     BLOCK_FRAMES, BlockOutput, Changed, ClipId, ClipIndex, ClipPosition, ClipView, Command, Edit,
     EditError, Frames, History, HistoryError, Launch, LaunchQuantization, Level, LiveNote,
@@ -245,6 +245,16 @@ impl Session {
         Ok(())
     }
 
+    /// Returns the value with this number in the sound of a track, and what describes it. The
+    /// values of a sampler are those of its chops.
+    pub(crate) fn value(&self, track: TrackIndex, number: u8) -> Option<(Descriptor, Norm)> {
+        if Self::kind(track) == TrackKind::Sampler {
+            chop::value(&self.chops, number)
+        } else {
+            self.sounds.get(track, number)
+        }
+    }
+
     /// Turns a value of the sound of a track by a number of detents.
     pub(crate) fn turn_sound(
         &mut self,
@@ -252,7 +262,7 @@ impl Session {
         number: u8,
         detents: i8,
     ) -> Result<(), HistoryError> {
-        let Some((parameter, old)) = self.sounds.get(track, number) else {
+        let Some((parameter, old)) = self.value(track, number) else {
             return Ok(());
         };
         let new = sound::turned(&parameter, old, detents);
@@ -260,7 +270,11 @@ impl Session {
             return Ok(());
         }
         self.record(UndoKey::Sound(track, number), to_bytes(old))?;
-        self.sounds.replace(track, number, new);
+        if Self::kind(track) == TrackKind::Sampler {
+            chop::replace(&mut self.chops, number, new);
+        } else {
+            self.sounds.replace(track, number, new);
+        }
         Ok(())
     }
 
@@ -280,6 +294,11 @@ impl Session {
         if let Some(first) = self.breaks.first() {
             let divided = self.chops.divide(0, first, ChopLength::Eighth);
             debug_assert!(divided.is_ok(), "a break has eighths that are long enough");
+            for number in (0..=u8::MAX).take(Chops::COUNT) {
+                let chop = self.chops.get(number).map(chop::in_time);
+                let set = self.chops.set(number, chop);
+                debug_assert!(set.is_ok(), "the number is that of a chop");
+            }
         }
     }
 
@@ -304,7 +323,7 @@ impl Session {
         let parts = parts.map(|(start, end)| part(0, first.samples(), (start, end, quarters)));
         let mut chops = Chops::new();
         for (number, chop) in (0..).zip(bars.chain(parts)) {
-            let set = chop.and_then(|chop| chops.set(number, Some(chop)));
+            let set = chop.and_then(|chop| chops.set(number, Some(chop::in_time(chop))));
             debug_assert!(set.is_ok(), "a quarter of a bar is long enough");
         }
         self.chops = chops;
@@ -709,14 +728,22 @@ fn exchange(
 ) -> [u8; OTHER_BYTES] {
     let old = match UndoKey::from_number(other.key()) {
         Some(UndoKey::Chop(number)) => {
-            let present = chops.get(number).map(chop::to_bytes);
-            let set = chops.set(number, chop::from_bytes(other.value()));
-            present.filter(|_| set.is_ok())
+            let present = chops.get(number);
+            let old = chop::from_bytes(other.value());
+            let old = old.zip(present);
+            let old = old.map(|(old, present)| old.with_settings(present.settings()));
+            let set = chops.set(number, old);
+            present.map(chop::to_bytes).filter(|_| set.is_ok())
         }
         Some(UndoKey::Sound(track, number)) => {
             let [low, high, ..] = other.value();
             let value = Norm::saturating(u16::from_le_bytes([low, high]));
-            sounds.replace(track, number, value).map(to_bytes)
+            let old = if Session::kind(track) == TrackKind::Sampler {
+                chop::replace(chops, number, value)
+            } else {
+                sounds.replace(track, number, value)
+            };
+            old.map(to_bytes)
         }
         Some(UndoKey::Modulation(track, part)) => modulation.exchange((track, part), other.value()),
         Some(UndoKey::Effect(part)) => Some(effects.exchange(part, other.value())),

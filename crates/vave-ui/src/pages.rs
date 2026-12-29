@@ -1,5 +1,7 @@
 //! The pages of the sounds: which values each one shows, in the order of knobs 1 to 4.
 
+use vave_engine::chops::ChopSettings;
+
 use crate::{
     HitKind,
     sound::{KIT_PITCH, LEGATO},
@@ -61,6 +63,8 @@ pub(crate) enum HitPicture {
 pub(crate) enum Picture {
     Synthesizer(SynthesizerPicture),
     Hit(HitPicture),
+    /// The waveform of a chop as loud as the chop plays it.
+    Chop,
 }
 
 /// A page of a sound.
@@ -105,6 +109,28 @@ pub(crate) static SYNTHESIZER: [Page; CARD_OF_PAGE.len()] = [
     page(
         Picture::Synthesizer(SynthesizerPicture::Glide),
         [Some(16), Some(17), Some(18), Some(LEGATO)],
+    ),
+];
+
+/// The sound of a chop, and how it begins and ends.
+pub(crate) static CHOP: [Page; 2] = [
+    page(
+        Picture::Chop,
+        [
+            Some(ChopSettings::SPEED),
+            Some(ChopSettings::PITCH),
+            Some(ChopSettings::LEVEL),
+            Some(ChopSettings::PAN),
+        ],
+    ),
+    page(
+        Picture::Chop,
+        [
+            Some(ChopSettings::MODE),
+            Some(ChopSettings::FADE_OUT),
+            Some(ChopSettings::ATTACK),
+            Some(ChopSettings::RELEASE),
+        ],
     ),
 ];
 

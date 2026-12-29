@@ -199,17 +199,38 @@ fn a_tone_keeps_its_level_and_its_shape_between_the_samples() {
         for format in FORMATS {
             let data = format.encode(&sine(tone, 3000), 0);
             let samples = format.play(&data, 0, 1.0, 3000);
-            for speed in [0.3, 0.59, 0.811, 1.1] {
-                let output = format.play(&data, 0, speed, 2400);
-                let expected: Vec<f64> = places(speed, 2400).map(|p| ideal(&samples, p)).collect();
+            for (speed, frames) in [
+                (0.3, 2400),
+                (0.59, 2400),
+                (0.811, 2400),
+                (1.1, 2400),
+                (1.5, 1900),
+                (2.7, 1050),
+                (3.9, 750),
+            ] {
+                let output = format.play(&data, 0, speed, frames.into());
+                let expected = places(speed, frames).map(|p| ideal(&samples, p));
+                let expected: Vec<f64> = expected.collect();
                 let output: Vec<f64> = output.into_iter().map(f64::from).collect();
                 let found = error(&output[100..], &expected[100..]);
                 assert!(found < limit, "{format:?} {tone} at {speed}: {found}");
-                let lines: Vec<f64> = places(speed, 2400).map(|p| line(&samples, p)).collect();
+                let lines: Vec<f64> = places(speed, frames).map(|p| line(&samples, p)).collect();
                 let line = error(&lines[100..], &expected[100..]);
                 assert!(line > limit + 8.0, "{format:?} {tone} at {speed}: {line}");
             }
         }
+    }
+}
+
+#[test]
+fn a_constant_level_stays_exactly_as_it_is_between_the_samples() {
+    for format in FORMATS {
+        let data = format.encode(&[0.25; 505], 0);
+        let place = Place::new(8_192, 0).unwrap();
+        let mut level = format.header(place);
+        level.resize(data.len(), 0);
+        let output = format.play(&level, 8, 1.0 / 64.0, 480 * 64);
+        assert_eq!(output, vec![0.25; output.len()], "{format:?}");
     }
 }
 
