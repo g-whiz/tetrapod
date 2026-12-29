@@ -274,12 +274,12 @@ A break at 22.05 kHz with its original pitch has a speed of 0.5, so its shortest
 
 | Stage | Kernel `sampler`, first block | Kernel `sampler-tail`, block with a replaced chop | `load-track-breaks`, slowest block without its inserts |
 | --- | --- | --- | --- |
-| Modulation | 45,157 | 30,863 | 31,501 |
-| Sampler | 50,278 | 85,087 | 70,240 |
+| Modulation | 39,380 | 28,876 | 31,931 |
+| Sampler | 48,114 | 79,496 | 64,375 |
 
-The first tick of a new patch costs more modulation than any later one, but the block with a replaced chop is the slowest one. There, a chop replaces another one at the largest speed, whose tail lasts for the whole block, and its first sample lies 504 samples into a block of the format, which the decoder has to pass first. In the kernel `sampler`, the replaced chop ends within that block, so its sampler takes only 67,919. In a later block, the tail costs 34,218 beside the new chop. All 32 connections are used, and all parameters that a modulator can move change in each tick. The sampler of the hand-made track takes about 15,000 cycles less than the replaced chop of the kernel, and the figures of the full load do not include this difference. The fastest block of the kernel `sampler` takes 68,923 cycles for both parts.
+The first tick of a new patch costs more modulation than any later one, but the block with a replaced chop is the slowest one. There, a chop replaces another one at the largest speed, whose tail lasts for the whole block, and its first sample lies 504 samples into a block of the format, which the decoder has to pass first. In the kernel `sampler`, the replaced chop ends within that block, so its sampler takes only 63,920. In a later block, the tail costs 31,092 beside the new chop. All 32 connections are used, and all parameters that a modulator can move change in each tick. The sampler of the hand-made track takes about 15,000 cycles less than the replaced chop of the kernel, and the figures of the full load do not include this difference. The fastest block of the kernel `sampler` takes 63,679 cycles for both parts.
 
-By the call graph of the image, the kernels use at most 1,828 bytes of stack, through the tail of a replaced chop. The function that renders a block has a frame of 944 bytes.
+By the call graph of the image, a block of these kernels uses at most 2,028 bytes of stack, through the tail of a replaced chop. The function that renders a block has a frame of 1,012 bytes.
 
 #### 4.2.5. Waveforms
 
@@ -1963,8 +1963,8 @@ The table takes a block of each planned load with division A and pressure 0 in w
 | Load | Left on CPU0 | Fewer voices | Left on CPU1 | Fewer voices |
 | --- | --- | --- | --- | --- |
 | `song-busy` with a usual patch | 4 | 0 of 5 | 22 | 0 of 8 |
-| `song-busy` with every parameter moving | -44 | 3 of 5 | -58 | 2 of 8 |
-| `song-breaks` | -70 | 3 of 5 | -126 | 3 of 8 |
+| `song-busy` with every parameter moving | -42 | 2 of 5 | -58 | 2 of 8 |
+| `song-breaks` | -62 | 3 of 5 | -126 | 3 of 8 |
 | `song-slowest` | -108 | 5 of 8 | -126 | 3 of 8 |
 | `song-synthesizers` | -108 | 5 of 8 | 9 | 0 of 8 |
 

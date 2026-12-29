@@ -107,14 +107,15 @@ const GROUP: usize = 8;
 const GROUPS: u8 = 63;
 const _: () = assert!(1 + GROUP * GROUPS as usize == BLOCK_SAMPLES as usize);
 
-/// The length of a buffer that serves a whole tick up to a speed of 1.
-const LENGTH: usize = 56;
+/// The length of a buffer that serves a whole tick up to a speed of 2. A shorter one is filled
+/// more often at high speeds, and a filling costs more than the longer buffer.
+const LENGTH: usize = 88;
 type Buffer = [i32; LENGTH];
 /// The most frames that are calculated from one filling of the buffer.
 const FRAMES: usize = TICK_FRAMES as usize;
 /// How far these frames together may move ahead. The first one lies less than 9 samples after
 /// the start of the buffer, a filter reads 8 samples, and the last group can bring 7 more.
-#[expect(clippy::cast_possible_truncation, reason = "the length is 56")]
+#[expect(clippy::cast_possible_truncation, reason = "the length is 88")]
 const REACH: u32 = (LENGTH as u32 - 24) << FRACTION_BITS;
 /// The samples that are kept for the next frames are fewer than these.
 const KEPT: usize = 16;
