@@ -494,7 +494,7 @@ A take goes through the undo:
 
 No note is lost without a count. `store_recorded` returns the reason if the step, the clip, or the pool is full, and `lost_notes` counts the note. The sequencer holds up to 32 notes that are down or not stored yet, and it also counts those beyond. One call of `store_recorded` for each block is enough for ten fingers.
 
-The button REC needs these parts of the interface (proposal):
+The button REC needs these parts of the interface (proposal). They hold on every screen but the overview, where REC arms a track and records nothing (OD-204, Section 3.24 of `docs/design/interface.md`):
 
 | Control | Meaning |
 | --- | --- |

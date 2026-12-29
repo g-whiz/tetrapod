@@ -1,6 +1,8 @@
 //! Integration tests of `vave-ui` through its public interface.
 
 #[cfg(test)]
+mod arming;
+#[cfg(test)]
 mod battery;
 #[cfg(test)]
 mod breakwater;

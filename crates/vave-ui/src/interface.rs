@@ -248,6 +248,8 @@ pub struct Interface {
     screen: Screen,
     peek: Option<Peek>,
     track: TrackIndex,
+    /// The track that the keys play on the overview, in place of launching clips.
+    armed: Option<TrackIndex>,
     /// The clip of each track that was launched or opened last.
     clips: [ClipIndex; TRACKS],
     mixer_row: MixerRow,
@@ -378,6 +380,7 @@ impl Interface {
             screen: Screen::Overview,
             peek: None,
             track: TrackIndex::new(0).expect("a song has a first track"),
+            armed: None,
             clips: [clip; TRACKS],
             mixer_row: MixerRow::Level,
             sounds: [0; TRACKS],
@@ -536,6 +539,7 @@ impl Interface {
         if self.project_request().is_some() {
             return;
         }
+        let played = self.played_track();
         let is_over = |tapped: &mut TappedNote| now.millis_since(tapped.since) >= DOUBLE_TAP_MILLIS;
         if self.tapped.as_mut().is_some_and(is_over) {
             self.finish_tap(session);
@@ -560,6 +564,7 @@ impl Interface {
         {
             self.replay_chop(session, now);
         }
+        self.end_sounds_of_others(played, session);
     }
 
     /// Reads the next 505 samples for the waveforms on the screens. Returns whether there
@@ -590,6 +595,7 @@ impl Interface {
             return;
         }
         self.events = self.events.wrapping_add(1);
+        let played = self.played_track();
         self.begin_gesture(event, session, now);
         if self.seq == Seq::Down && !matches!(event, Event::Release(_)) {
             self.seq = Seq::Used;
@@ -625,6 +631,7 @@ impl Interface {
         if self.screen != Screen::Chop {
             self.end_replay(session);
         }
+        self.end_sounds_of_others(played, session);
     }
 
     /// Draws the part of the present screen that lies on the canvas.
@@ -681,6 +688,15 @@ impl Interface {
 
     pub(crate) const fn track(&self) -> TrackIndex {
         self.track
+    }
+
+    pub(crate) const fn armed(&self) -> Option<TrackIndex> {
+        self.armed
+    }
+
+    /// Returns the armed track while the keys play it, which they do only on the overview.
+    fn played_track(&self) -> Option<TrackIndex> {
+        self.armed.filter(|_| self.screen == Screen::Overview)
     }
 
     pub(crate) fn clip(&self) -> ClipId {
@@ -796,7 +812,7 @@ impl Interface {
 
     /// Returns the numbers of the lowest and the highest note that the keys play.
     pub(crate) fn key_range(&self) -> (u8, u8) {
-        let lowest = self.lowest_note();
+        let lowest = self.lowest_note(self.track);
         (lowest, lowest + Key::COUNT - 1)
     }
 
@@ -834,7 +850,7 @@ impl Interface {
         match button {
             Button::Play if session.is_running() => Light::Beat,
             Button::Home => Light::solid_if(match self.screen {
-                Screen::Overview => self.projects.is_some(),
+                Screen::Overview => self.armed.is_some() || self.projects.is_some(),
                 Screen::Projects => false,
                 Screen::Mixer
                 | Screen::Effects
@@ -890,6 +906,10 @@ impl Interface {
                     self.can_go_back(is_up, session)
                 })
             }
+            Button::Rec if self.screen == Screen::Overview => match self.armed {
+                None => Light::Solid,
+                Some(_) => Light::Pulse,
+            },
             Button::Fx | Button::Lfo | Button::Glo | Button::Arp | Button::Rec => Light::Off,
         }
     }
@@ -907,7 +927,7 @@ impl Interface {
         let clip = self.clip();
         if Session::kind(self.track) == TrackKind::Synthesizer {
             let sounding = session.clip(clip).sounding(self.step);
-            let from_lowest = sounding.iter().skip(self.lowest_note().into());
+            let from_lowest = sounding.iter().skip(self.lowest_note(self.track).into());
             for (mark, sounds) in marks.iter_mut().zip(from_lowest) {
                 *mark = *sounds;
             }
@@ -950,6 +970,9 @@ impl Interface {
             self.hold(key)
                 .is_some_and(|hold| matches!(hold.action, Action::Sound(_)))
         };
+        if self.played_track().is_some() {
+            return plays();
+        }
         match (key.place(), self.screen) {
             (Place::Black(number), screen) if screen.is_for_performing() => {
                 let screen_of_key = Screen::PERFORMING.get(usize::from(number));
@@ -1057,6 +1080,11 @@ impl Interface {
     }
 
     fn press_key(&mut self, key: Key, session: &mut Session, now: Time) {
+        if let Some(track) = self.played_track() {
+            let action = self.press_instrument_key(track, key, session);
+            self.hold_key(key, action, now);
+            return;
+        }
         let place = key.place();
         if let Place::Black(number) = place
             && self.screen.is_for_performing()
@@ -1078,7 +1106,9 @@ impl Interface {
                 self.press_project_key(number, session);
                 Action::Nothing
             }
-            (_, Screen::Track | Screen::Sound) => self.press_instrument_key(key, session),
+            (_, Screen::Track | Screen::Sound) => {
+                self.press_instrument_key(self.track, key, session)
+            }
             (_, Screen::Chop) => self.press_chop_key(key, session),
             (_, Screen::Steps) => match (Session::kind(self.track), place) {
                 (TrackKind::Synthesizer, _) => self.press_melody_key(key, session),
@@ -1256,13 +1286,8 @@ impl Interface {
                 self.leave_project(true, session);
             }
             Button::Save => self.save(session),
-            Button::Home
-            | Button::Edit
-            | Button::Fx
-            | Button::Lfo
-            | Button::Glo
-            | Button::Arp
-            | Button::Rec => {}
+            Button::Rec => self.armed = (self.armed != Some(self.track)).then_some(self.track),
+            Button::Home | Button::Edit | Button::Fx | Button::Lfo | Button::Glo | Button::Arp => {}
         }
     }
 
@@ -1292,7 +1317,12 @@ impl Interface {
             return Some(Target::Note(place));
         }
         let mut holds = self.present_holds();
-        let is_free = holds.all(|hold| matches!(hold.action, Action::Nothing | Action::Fill));
+        let is_free = holds.all(|hold| {
+            matches!(
+                hold.action,
+                Action::Nothing | Action::Fill | Action::Sound(_)
+            )
+        });
         let is_overview = self.screen == Screen::Overview;
         (self.shows_sound() || is_free && (is_overview || self.shows_chops()))
             .then_some(Target::Selection)
@@ -1379,6 +1409,7 @@ impl Interface {
         let track = TrackIndex::new(0).unwrap_or(self.track);
         self.screen = Screen::Overview;
         self.track = track;
+        self.armed = None;
         self.clips = ClipIndex::new(0).map_or(self.clips, |clip| [clip; TRACKS]);
         self.mixer_row = MixerRow::Level;
         self.sounds = [0; TRACKS];
@@ -1393,6 +1424,9 @@ impl Interface {
     fn go_up(&mut self, session: &mut Session) {
         let above = self.screen.above();
         if self.screen == Screen::Overview {
+            if self.armed.take().is_some() {
+                return;
+            }
             let Some(projects) = &mut self.projects else {
                 return;
             };
@@ -1477,9 +1511,11 @@ impl Interface {
 
     /// Returns where an octave button leads, or `None` if it does nothing here.
     fn octave_move(&self, direction: i8, session: &Session) -> Option<OctaveMove> {
-        match (self.screen, Session::kind(self.track)) {
-            (Screen::Steps | Screen::Track, TrackKind::Synthesizer) => {
-                let octave = self.octave() + direction;
+        let track = self.played_track().unwrap_or(self.track);
+        match (self.screen, Session::kind(track)) {
+            (Screen::Overview, TrackKind::Synthesizer) if self.armed.is_none() => None,
+            (Screen::Steps | Screen::Track | Screen::Overview, TrackKind::Synthesizer) => {
+                let octave = self.octave(track) + direction;
                 (octave.abs() <= FURTHEST_OCTAVE).then_some(OctaveMove::Octave)
             }
             (Screen::Steps, kind) => {
@@ -1553,8 +1589,8 @@ impl Interface {
     }
 
     fn change_octave(&mut self, octaves: i8) {
-        let track = usize::from(self.track.number());
-        if let Some(octave) = self.octaves.get_mut(track) {
+        let track = self.played_track().unwrap_or(self.track);
+        if let Some(octave) = self.octaves.get_mut(usize::from(track.number())) {
             let old = *octave;
             *octave = old
                 .saturating_add(octaves)
@@ -1654,6 +1690,23 @@ impl Interface {
             }
         }
         self.note(result);
+    }
+
+    /// Ends the notes of the keys that are down if these keys now play another track than
+    /// `before`, or play in place of launching clips, or no longer do.
+    fn end_sounds_of_others(&mut self, before: Option<TrackIndex>, session: &mut Session) {
+        if self.played_track() == before {
+            return;
+        }
+        self.let_go_of_notes(session);
+        for (key, hold) in Key::all().zip(self.holds.iter_mut()) {
+            if let Some(hold) = hold
+                && let Action::Sound(track) = hold.action
+            {
+                session.end(track, key);
+                hold.action = Action::Nothing;
+            }
+        }
     }
 
     /// Returns whether the key of a note is down.
@@ -1847,14 +1900,20 @@ impl Interface {
         session.command(Command::Start);
     }
 
-    fn press_instrument_key(&mut self, key: Key, session: &mut Session) -> Action {
-        let kind = Session::kind(self.track);
+    /// Plays a track with a key, and selects the hit or the chop of the key there.
+    fn press_instrument_key(
+        &mut self,
+        track: TrackIndex,
+        key: Key,
+        session: &mut Session,
+    ) -> Action {
+        let kind = Session::kind(track);
         let number = match (kind, key.place()) {
-            (TrackKind::Synthesizer, _) => self.number_of(key),
+            (TrackKind::Synthesizer, _) => self.number_of(track, key),
             (TrackKind::Drums | TrackKind::Sampler, Place::White(sound))
                 if sound < kind.sounds() =>
             {
-                self.select_sound(sound);
+                self.select_sound_of(track, sound);
                 NoteNumber::new(sound).ok()
             }
             (TrackKind::Drums | TrackKind::Sampler, _) => None,
@@ -1862,15 +1921,15 @@ impl Interface {
         let Some(number) = number else {
             return Action::Nothing;
         };
-        session.play(self.track, key, number);
-        Action::Sound(self.track)
+        session.play(track, key, number);
+        Action::Sound(track)
     }
 
     /// Plays a chop and shows it in the editor.
     fn press_chop_key(&mut self, key: Key, session: &mut Session) -> Action {
         self.end_replay(session);
         let before = self.sound();
-        let action = self.press_instrument_key(key, session);
+        let action = self.press_instrument_key(self.track, key, session);
         if self.sound() != before {
             self.open_chop(session);
         }
@@ -2030,7 +2089,7 @@ impl Interface {
 
     /// Enters a note at the selected step, or takes hold of the one that sounds there.
     fn press_melody_key(&mut self, key: Key, session: &mut Session) -> Action {
-        let Some(number) = self.number_of(key) else {
+        let Some(number) = self.number_of(self.track, key) else {
             return Action::Nothing;
         };
         let here = self.place(self.step, number);
@@ -2088,7 +2147,7 @@ impl Interface {
         self.value_page = ValuePage::Sound;
         let numbers = session.clip(clip).notes().filter_map(notes::number);
         let highest = numbers.map(NoteNumber::number).max();
-        let highest = highest.unwrap_or_else(|| self.lowest_note() + 12);
+        let highest = highest.unwrap_or_else(|| self.lowest_note(self.track) + 12);
         self.top = (highest + 2).clamp(MELODY_ROWS, 127);
     }
 
@@ -2220,7 +2279,11 @@ impl Interface {
     }
 
     fn select_sound(&mut self, sound: u8) {
-        if let Some(entry) = self.sounds.get_mut(usize::from(self.track.number())) {
+        self.select_sound_of(self.track, sound);
+    }
+
+    fn select_sound_of(&mut self, track: TrackIndex, sound: u8) {
+        if let Some(entry) = self.sounds.get_mut(usize::from(track.number())) {
             *entry = sound;
         }
     }
@@ -2231,17 +2294,17 @@ impl Interface {
     }
 
     /// Returns the number of the note that a key plays on a synthesizer.
-    fn number_of(&self, key: Key) -> Option<NoteNumber> {
-        NoteNumber::new(self.lowest_note() + key.number()).ok()
+    fn number_of(&self, track: TrackIndex, key: Key) -> Option<NoteNumber> {
+        NoteNumber::new(self.lowest_note(track) + key.number()).ok()
     }
 
-    fn octave(&self) -> i8 {
-        let octave = self.octaves.get(usize::from(self.track.number()));
+    fn octave(&self, track: TrackIndex) -> i8 {
+        let octave = self.octaves.get(usize::from(track.number()));
         octave.copied().unwrap_or_default()
     }
 
-    fn lowest_note(&self) -> u8 {
-        Key::FIRST_NOTE.saturating_add_signed(12 * self.octave())
+    fn lowest_note(&self, track: TrackIndex) -> u8 {
+        Key::FIRST_NOTE.saturating_add_signed(12 * self.octave(track))
     }
 
     fn hold(&self, key: Key) -> Option<&Hold> {

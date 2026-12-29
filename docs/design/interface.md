@@ -311,6 +311,17 @@ The interface shows the state of the battery, and the settings that GLO opens ar
 
 A strip of tetrapods with waves lies at the lower edge of the overview. A large breakwater is part of an animation at the start of the unit (OD-54). Section 5.15 proposes the details.
 
+### 3.24. Armed Track
+
+The user can arm one track on the overview, to try sounds and to play live. It does not record a clip (OD-204):
+
+- REC arms the highlighted track.
+- While a track is armed, the keys only play the notes, chops, or hits of that track.
+- REC with the armed track highlighted ends this. With another track highlighted, REC arms that one instead.
+- HOME on the overview ends it too.
+
+Section 5.16 proposes the rest.
+
 ## 4. Wishes and Ideas of the Owner
 
 The owner named the content of Sections 4.1 and 4.2 on 2026-12-24, called it "some ideas", and asked for suggestions. The parts of Section 4.1 that cite OD-172 were decided on 2026-12-27.
@@ -406,7 +417,7 @@ After switch-on, the animation with the large breakwater plays first (OD-54). Se
 
 With saved projects, the list of projects appears after switch-on (OD-60). The last project is already selected, and one press of SEL or of its white key opens it.
 
-Without a saved project, the unit opens the empty project (Section 3.8) inside its first track. Every track of that project has an instrument, so the keys play at once, as the owner wished (Section 4.3). HOME leads to the overview, where the keys are silent as long as the clips are empty.
+Without a saved project, the unit opens the empty project (Section 3.8) inside its first track. Every track of that project has an instrument, so the keys play at once, as the owner wished (Section 4.3). HOME leads to the overview, where the keys are silent as long as the clips are empty and no track is armed (Section 3.24).
 
 Once the demo project replaces the empty one, the unit starts on the overview instead, where every clip key starts music.
 
@@ -420,7 +431,7 @@ This table gives the functions that change with the screen. A cell or a part of 
 
 | Screen | White keys | Black keys | SELECT | Knobs 1 to 4 | PRESETS and ALGORITHM |
 | --- | --- | --- | --- | --- | --- |
-| Overview | Launch the 16 clips or stop a playing one (OD-131), take a launch back (OD-180, OD-181), and select an empty slot (OD-182), four keys for each track. The lights show the state of each clip (OD-130, OD-132, OD-180). | Section 5.6 | Selects the track (OD-73) | Set the mixer levels of tracks 1 to 4 | ALGORITHM chooses the instrument of the selected track (OD-157). PRESETS has its general function. |
+| Overview | Launch the 16 clips or stop a playing one (OD-131), take a launch back (OD-180, OD-181), and select an empty slot (OD-182), four keys for each track. The lights show the state of each clip (OD-130, OD-132, OD-180). While a track is armed, they play it instead (OD-204, Section 5.16). | Section 5.6 | Selects the track (OD-73) | Set the mixer levels of tracks 1 to 4 | ALGORITHM chooses the instrument of the selected track (OD-157). PRESETS has its general function. |
 | Mixer | Four keys for each track (Section 5.7) | Section 5.6 | Chooses the row | Change the value of the row for tracks 1 to 4 | General function |
 | First screen of a synthesizer track | Play the instrument | Play notes (Section 5.6) | Chooses the card, and EDIT opens it (OD-109) | Change the main values of the four cards (Section 5.11.1) | ALGORITHM opens the picker (OD-140). PRESETS has its general function. |
 | Pages of a synthesizer | Play the instrument | Play notes (Section 5.6) | - | Change the values of the page (Section 5.11.1) | General function of PRESETS. ALGORITHM: - |
@@ -455,7 +466,7 @@ The name of a button says what it opens, on every screen (OD-157). What this is 
 
 | Button | Function |
 | --- | --- |
-| HOME | A tap goes up one level, and in the overview it opens the list of projects. Holding it leads to the overview (OD-110). In the picker (OD-140) and in the question about unsaved changes (OD-172), it cancels. |
+| HOME | A tap goes up one level, and in the overview it opens the list of projects, or only ends the arming of a track (OD-204). Holding it leads to the overview (OD-110). In the picker (OD-140) and in the question about unsaved changes (OD-172), it cancels. |
 | EDIT | When released, opens whatever is selected (OD-109) or held (OD-66). In the list of projects, it opens the project actions and not the project (the project's reading of OD-173). Held with OCT- or OCT+, it undoes or redoes one step (OD-116). |
 | SEQ | Opens the steps of the clip. On the overview, it opens the scenes. Held while a knob turns, it opens the curve of the knob's value on every page of the sound (OD-157, OD-191). Held with OCT- or OCT+, it changes the octave in the step editor of a melody (OD-186), as these buttons do there without SEQ (OD-201), and the set of 8 chops in that of a sampler clip (OD-185, OD-202). |
 | ENV | Opens how a sound changes over time (OD-157): the envelope of the synthesizer, the decay of a drum hit, or the shot mode, the fade-out, the attack, and the release of a chop (OD-164) |
@@ -466,7 +477,8 @@ The name of a button says what it opens, on every screen (OD-157). What this is 
 | SAVE | Saves the project (OD-157). The owner objected to a second function that only a hold reaches (OD-193), and question 54 in Section 6 asks how a preset is saved instead. |
 | SEL | Confirms, also in the picker (OD-140). In the list of projects, it opens the selected one (OD-171). In the view of the 16 modulators, it opens the selected one (OD-106). |
 | OCT-, OCT+ | Turn the pages on every screen that has pages (OD-112), except in the step editors. In that of a melody, they change the octave (OD-201). In that of a sampler clip, they change the set of 8 chops, and in that of a drum clip they do nothing (OD-202). In the grid of the sampler, OCT+ opens the sound page (OD-163). On the other screens, they change the octave. While EDIT is held, they undo and redo (OD-116). |
-| PLAY/STOP, REC | Section 6.4 of `docs/design/sequencer.md` proposes what REC does, and what PLAY/STOP does during a count-in. There is no other proposal yet. |
+| REC | On the overview, arms the highlighted track or ends this (OD-204). Section 6.4 of `docs/design/sequencer.md` proposes what it does on the other screens. |
+| PLAY/STOP | Starts and stops the song. Section 6.4 of `docs/design/sequencer.md` proposes what it does during a count-in. |
 
 On the other screens where OCT- and OCT+ turn the pages and the keys play the instrument, holding SEQ and pressing one of them also changes the octave (proposal, question 1 in Section 6). The step editor of a melody has this control too (OD-186).
 
@@ -492,13 +504,13 @@ These proposals complete the lights of Section 3.20:
 - If several meanings apply at the same time, the one furthest down in the table of Section 3.20 wins.
 - The light of a button also pulses on the screens below its own, such as that of FX on the page of an insert.
 - The function that can be "on" is so far only that of ARP, whose light pulses while a note effect of the track is on.
-- PLAY/STOP is solid while the song is stopped and flashes with the beat while it plays. Section 6.4 of `docs/design/sequencer.md` gives the light of REC.
+- PLAY/STOP is solid while the song is stopped and flashes with the beat while it plays. Section 5.16 gives the light of REC on the overview, and Section 6.4 of `docs/design/sequencer.md` that on the other screens.
 - OCT- and OCT+ are solid where they change the octave or the set of chops, and dark at the end of the range. While EDIT is held, they are solid if there is a step to undo or to redo.
 - SEL is solid where it confirms a choice.
 - In the question about unsaved changes, SAVE and HOME are solid (OD-172), and so is SEL.
 - A fast flash is twice as fast as the beat, for the buttons as for the keys of the clips.
 
-On the overview, the light and the key of a clip depend on its state. The parts without an OD number are proposals:
+On the overview, the light and the key of a clip depend on its state, as long as no track is armed. The parts without an OD number are proposals:
 
 | State of the clip | Light of its key | A press of its key |
 | --- | --- | --- |
@@ -570,6 +582,7 @@ The unit has 11 black keys. This table lists what they do on every screen. A cel
 | Screen | Black keys |
 | --- | --- |
 | Overview, mixer, and the other screens for performing | The general functions below |
+| Overview while a track is armed | Play notes of an armed synthesizer. For drums and the sampler, they do nothing, because all keys belong to the armed track (OD-204, Section 5.16). |
 | First screen of a drum track, and the pages of a hit | The general functions |
 | Grid, sound page, and envelope page of the sampler | The general functions (question 4 in Section 6) |
 | First screen and pages of a synthesizer track | Play notes (question 60 in Section 6) |
@@ -964,6 +977,24 @@ The animation at the start does not depend on playback. It waits for the choice 
 
 The pictures of the start take 16,185 bytes of flash (calculated from the sketches), and those of the strip 1,222, because the rows that the water always covers are left out. Together, this is 17.0 KiB. They count towards the 528 KiB for code and tables, because the rows of the flash plan already fill the whole area (Section 7.2 of `docs/design/architecture.md`). Whether they fit there is open until the size of the image is known (question 15 in Section 10 of the same document). If they do not, the strip alone needs only 1.2 KiB for its pictures. With its pictures, its code, and its measurement, the image `vave-drawing-cost` grew by 4,940 bytes.
 
+### 5.16. Armed Track
+
+Section 3.24 gives what the owner decided. The rest is proposed:
+
+- All 27 keys play the armed track as on the first screen of its instrument. The first 8 white keys play the hits of the drum kit, the 16 white keys play the chops, and all keys play notes of a synthesizer. No key launches a clip or a scene, plays a fill, or opens a screen.
+- A key also selects its hit or its chop on the armed track, as on the first screen.
+- OCT- and OCT+ change the octave of an armed synthesizer. For drums and the sampler, they are dark.
+- Clips that play go on, and PLAY/STOP works, so the user can play over a running song.
+- SELECT moves only the highlight. The knobs 1 to 4 and the other buttons work as without an armed track, and EDIT, SEQ, and ENV open the highlighted track. EDIT opens it also while a key is held, because a held note has no function for EDIT.
+- A tap on HOME only ends the arming and opens nothing. The next one opens the list of projects. Holding HOME leaves the track armed.
+- The track stays armed while another screen is open, but its keys have their usual functions there. The screen keys do not work on the overview while a track is armed, so the way to the mixer is to end the arming first.
+- A held note ends at once when the user arms a track, ends this, or opens another screen from the overview. A note that was held on another screen ends when the overview with an armed track opens.
+- The project does not store the armed track, and the undo does not know it. No track is armed in a project that has just opened.
+
+The icon of the armed track is dark on a white square with round corners, as the letters of an active mute or solo are on the mixer. The highlighted track has the yellow frame. The two marks differ in shape and place and in how bright they are, so they do not depend on seeing colours. The white square lies beside the level and covers no clip.
+
+The light of REC is solid on the overview while no track is armed, and pulses slowly while one is. HOME is solid while a track is armed. The lights of the keys show the keys that sound, as on the first screen of an instrument, and not the clips.
+
 ## 6. Open Questions
 
 The owner answers these questions, unless one names another way.
@@ -1033,6 +1064,7 @@ The owner answers these questions, unless one names another way.
 60. Do the black keys play notes on the first screen, the pages, the effects, and the modulators of a synthesizer track, as Section 5.6 proposes? They then give up the screen keys, the scenes, and the fill there. OD-76 decides this only for the step editor of a melody.
 61. Does the animation at the start use the calm or the lively variant (OD-54), and do the details of Section 5.15 suit the owner?
 62. Does an open hi-hat also end a closed one, or does only a closed one end an open one (Section 5.11.4)?
+66. Do the details of the armed track suit the owner (Section 5.16)? Should the keys that play something be lit while nobody presses them? Should the user reach the mixer without ending the arming?
 
 ## 7. Security Considerations
 
