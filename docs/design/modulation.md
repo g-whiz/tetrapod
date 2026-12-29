@@ -197,12 +197,12 @@ The sizes in this table are those that the pinned compiler gives for the device:
 | Values per voice | 19 x 4 x 4 | 304 |
 | Step values, slots, connections, lanes, segments | 4 x (32 + 2) + 32 x 8 + 8 x (4 + 16) | 552 |
 | Active targets with their curves, starts, and first connections, the sources of each, targets per voice, other connections, prepared lanes | 35 x 32 + 35 x 2 + 19 x 32 + 32 x 8 + 8 x 20 | 2,214 |
-| Modulator state per voice, prepared slots with the state of the track | 4 x 4 x 16 + 4 x 56 | 480 |
+| Modulator state per voice, prepared slots with the state of the track | 4 x 4 x 16 + 4 x 60 | 496 |
 | Source values of the track, source and note values of 4 voices | 16 x 4 + 19 x 4 x 4 | 368 |
 | Modules, starts of notes, lists of targets, places of the voices, times, the seed, and what has changed | 40 + 4 x 12 + 72 + 8 + 42 | 210 |
-| `TrackModulation` | 18% of the 32 KiB of a track | 5,808 |
+| `TrackModulation` | 18% of the 32 KiB of a track | 5,824 |
 | Ramps of the engine for the values per voice | 19 x 4 x 12 | 912 |
-| Total | 21% of the 32 KiB of a track | 6,720 |
+| Total | 21% of the 32 KiB of a track | 6,736 |
 
 The ramps belong to `vave-engine` and are not part of `TrackModulation`, but they use the same 32 KiB. The table leaves out the ramps for the parameters of the inserts and the channel, because their number is known only with those effects.
 

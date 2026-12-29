@@ -17,7 +17,7 @@ use crate::{
 const NOTE_STREAM: u8 = u8::MAX;
 
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(size_of::<TrackModulation>() == 5808);
+const _: () = assert!(size_of::<TrackModulation>() == 5824);
 
 /// Evaluates the parameters of a track, its modulators, and its lanes at each
 /// control tick.
