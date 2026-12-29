@@ -6,12 +6,12 @@ use std::{
     path::Path,
 };
 
-use vave_recovery::{DOWNLOAD_MESSAGE, StatusReport, TestCommand};
+use vave_recovery::{DOWNLOAD_MESSAGE, StatusReport, TestCommand, WRITE_SECTOR_MESSAGE};
 
 use crate::{
     Computer, Error,
     connection::{Connection, Firmware},
-    message::{KeepAlive, Status, test_command, test_command_name},
+    message::{FlashChip, KeepAlive, Sector, Status, test_command, test_command_name},
     prove::{Proof, prove},
     records::{DUMP_BYTES, Records},
     step::{self, Task},
@@ -64,6 +64,13 @@ Talks to the FM-1 that is connected to this computer over USB MIDI.
                  Step 8 takes some minutes and prints its times as answers to
                  status requests. Step 9 waits until a person has switched the
                  unit off for at least 10 s and on again
+  flash-chip     ask a build that has looked at the flash chip at its start what
+                 it has found, and print the answer. The refusal is 0 when
+                 every look has passed, or the number of a refusal of vave-hal
+  write-sector   tell a build that may write one sector of the flash to do so.
+                 The unit restarts first, and it writes once the count of starts
+                 is 0, which takes 30 s and a keep-alive message
+  sector         ask such a build how far it has come, and print the answer
   download-mode  send the message that asks for download mode
   records FILE   decode the 332 bytes of RAM from 0x01C7F000 in FILE
 
@@ -164,6 +171,18 @@ pub fn run<C: Computer>(
                 .and_then(Task::from_name)
                 .ok_or(Error::Usage)?;
             step::carry_out(task, computer, output)?;
+        }
+        ("flash-chip", []) => {
+            let answer: FlashChip = Connection::open(computer, Firmware::Own)?.ask()?;
+            print(output, answer)?;
+        }
+        ("write-sector", []) => {
+            Connection::open_test_build(computer)?.send(WRITE_SECTOR_MESSAGE)?;
+            print(output, "sent = write-sector\n")?;
+        }
+        ("sector", []) => {
+            let answer: Sector = Connection::open(computer, Firmware::Own)?.ask()?;
+            print(output, answer)?;
         }
         ("download-mode", []) => {
             Connection::open(computer, Firmware::Any)?.send(DOWNLOAD_MESSAGE)?;
