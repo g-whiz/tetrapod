@@ -11,7 +11,7 @@ use vave_engine::{
 };
 use vave_mod::Patch;
 use vave_seq::{BLOCK_FRAMES, BlockOutput, EditError, TRACKS, TrackIndex};
-use vave_ui::{Interface, Mixer, ProjectMemory, Session, Sounds};
+use vave_ui::{Interface, Mixer, Modulation, ProjectMemory, Session, Sounds};
 
 use crate::{
     breaks,
@@ -227,6 +227,8 @@ pub struct Sound {
     sounds: Sounds,
     mixer: Mixer,
     performance: Performance,
+    /// The number of the last change of the modulators that the patches follow.
+    modulation_changes: u32,
     /// Whether some values have not reached the patches yet.
     is_behind: bool,
     pad_voices: u8,
@@ -277,10 +279,11 @@ impl Sound {
         has_refused: bool,
     ) -> Self {
         let (sounds, mixer_of_session) = (Sounds::new(), Mixer::default());
+        let wanted = (&sounds, &mixer_of_session, const { &Modulation::new() });
         let patches = patches(&memory.patches);
         let mut is_set = true;
         for (index, patch) in TrackIndex::all().zip(&mut *patches) {
-            is_set &= changes::set_up(patch, index, &sounds, &mixer_of_session, PAD_VOICES);
+            is_set &= changes::set_up(patch, index, wanted, PAD_VOICES);
         }
         let mut sound = Self {
             parts: Parts {
@@ -298,6 +301,7 @@ impl Sound {
             sounds,
             mixer: mixer_of_session,
             performance: Performance::NONE,
+            modulation_changes: 0,
             is_behind: false,
             pad_voices: PAD_VOICES,
             has_refused: has_refused || !is_set,
@@ -489,6 +493,10 @@ impl Sound {
             self.sounds.clone_from(session.sounds());
             self.is_behind = true;
         }
+        if self.modulation_changes != session.modulation_changes() {
+            self.modulation_changes = session.modulation_changes();
+            self.is_behind = true;
+        }
         if self.is_behind {
             self.is_behind = false;
             let patches = self.patches.iter_mut().zip(&mut *self.changes);
@@ -498,7 +506,7 @@ impl Sound {
                 } else {
                     PAD_VOICES
                 };
-                let wanted = (&self.sounds, &self.mixer);
+                let wanted = (&self.sounds, &self.mixer, session.modulation());
                 match changes::follow(patch, changes, track, wanted, voices) {
                     Progress::Done => {}
                     Progress::Partial => self.is_behind = true,
@@ -571,6 +579,10 @@ impl Sound {
 
     /// Does what a finished block leads to.
     fn finish(&mut self, session: &mut Session) {
+        let tracks = self.parts.tracks.iter().take(self.playing);
+        for (index, track) in TrackIndex::all().zip(tracks) {
+            session.set_modulator_positions(index, *track.report().modulators());
+        }
         for (index, patch) in TrackIndex::all().zip(&mut *self.patches) {
             for change in self.parts.events.patch_changes(index) {
                 self.has_refused |= patch.apply(&change).is_err();

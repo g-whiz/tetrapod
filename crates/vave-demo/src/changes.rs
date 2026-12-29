@@ -7,7 +7,9 @@ use vave_engine::{
 };
 use vave_mod::{Curve, ModuleDescriptor, Norm, Patch, PatchChange, Place};
 use vave_seq::{MELODIC_EFFECTS, TRACKS, TrackIndex};
-use vave_ui::{Mixer, MixerRow, Send, Session, Sounds, Strip, TrackKind};
+use vave_ui::{Mixer, MixerRow, Modulation, Send, Session, Sounds, Strip, TrackKind};
+
+use crate::modulators;
 
 /// The most changes that a track gets in a block. The rest follows in the next ones.
 const CHANGES: usize = 16;
@@ -76,8 +78,7 @@ pub(crate) enum Progress {
 pub(crate) fn set_up(
     patch: &mut Patch,
     track: TrackIndex,
-    sounds: &Sounds,
-    mixer: &Mixer,
+    (sounds, mixer, modulation): (&Sounds, &Mixer, &Modulation),
     voices: u8,
 ) -> bool {
     /// Stretches the bars of a break to the tempo of the song by their speed.
@@ -112,7 +113,11 @@ pub(crate) fn set_up(
             is_accepted &= patch.apply(&change).is_ok();
         }
     }
-    is_accepted
+    let is_whole = modulators::follow(patch, modulation.track(track), |patch, change| {
+        is_accepted &= patch.apply(&change).is_ok();
+        true
+    });
+    is_accepted && is_whole
 }
 
 /// Moves a patch towards the values of the session, and collects the same changes for its
@@ -122,7 +127,7 @@ pub(crate) fn follow(
     patch: &mut Patch,
     changes: &mut Changes,
     track: TrackIndex,
-    (sounds, mixer): (&Sounds, &Mixer),
+    (sounds, mixer, modulation): (&Sounds, &Mixer, &Modulation),
     voices: u8,
 ) -> Progress {
     let mut progress = Progress::Done;
@@ -141,7 +146,20 @@ pub(crate) fn follow(
             progress = Progress::Refused;
         }
     }
-    progress
+    let is_whole = modulators::follow(patch, modulation.track(track), |patch, change| {
+        if !changes.add(change) {
+            return false;
+        }
+        if patch.apply(&change).is_err() {
+            progress = Progress::Refused;
+        }
+        true
+    });
+    if is_whole {
+        progress
+    } else {
+        Progress::Partial
+    }
 }
 
 /// Returns every value that the screens can change, with its place and its number in the patch

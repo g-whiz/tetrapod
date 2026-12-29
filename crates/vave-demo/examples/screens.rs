@@ -7,7 +7,7 @@ use std::{
 };
 
 use vave_demo::{Breaks, ComputedBreaks, Memory, Sound};
-use vave_mod::Patch;
+use vave_mod::{ModulatorPosition, Patch};
 use vave_seq::{
     Balance, BlockOutput, Chance, ClipId, ClipIndex, ClipStep, Edit, Level, Note, NoteLength,
     NoteNumber, Pitch, RepeatLevel, Repeats, TRACKS, TrackIndex,
@@ -243,9 +243,81 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     device.open(white(2)?);
     device.event(Event::Turn(Knob::Three, 11));
     device.save("chop-close")?;
+    show_modulators(&mut device, &sound)?;
     show_projects(&mut device, &mut projects)?;
     show_notes(&mut device)?;
     show_battery(&mut device)
+}
+
+/// Shows the assignment of modulators to a synthesizer and to a hit, and the modulators.
+fn show_modulators(device: &mut Device, sound: &Sound) -> Result<(), Box<dyn core::error::Error>> {
+    let [edit, lfo] = [Button::Edit, Button::Lfo].map(Control::Button);
+    device.session = Session::new();
+    device.interface = Interface::new();
+    let mut projects = ProjectMemory::new();
+    sound.set_up(&mut device.session, &mut device.interface, &mut projects)?;
+    let positions = [(0, 0.3), (2, 0.4), (6, 0.5), (3, 0.6)];
+    let positions = positions.map(|(cycle, place)| Some(ModulatorPosition::new(1, cycle, place)));
+    for track in TrackIndex::all() {
+        device.session.set_modulator_positions(track, positions);
+    }
+    device.tap(edit);
+    device.event(Event::Press(lfo));
+    device.event(Event::Turn(Knob::Two, 25));
+    device.save("assign-drums")?;
+    device.event(Event::Release(lfo));
+    device.save("track-drums-modulated")?;
+    device.event(Event::Press(Control::Button(Button::Home)));
+    device.now += 400;
+    let now = Time::from_millis(device.now);
+    device.interface.advance(&mut device.session, now);
+    device.event(Event::Release(Control::Button(Button::Home)));
+    device.event(Event::Turn(Knob::Select, 2));
+    device.tap(edit);
+    device.event(Event::Turn(Knob::Select, 2));
+    device.event(Event::Press(lfo));
+    device.event(Event::Turn(Knob::Three, 20));
+    device.event(Event::Turn(Knob::Algorithm, 1));
+    device.event(Event::Turn(Knob::One, -40));
+    device.event(Event::Release(lfo));
+    device.save("track-synth-modulated")?;
+    device.tap(edit);
+    device.event(Event::Press(lfo));
+    device.event(Event::Turn(Knob::Two, 30));
+    device.save("assign-synth")?;
+    device.event(Event::Release(lfo));
+    device.save("filter-modulated")?;
+    device.event(Event::Press(lfo));
+    device.tap(edit);
+    device.event(Event::Release(lfo));
+    for detents in [1, 1, 1] {
+        device.event(Event::Turn(Knob::Algorithm, detents));
+        device.event(Event::Turn(Knob::Select, 1));
+    }
+    device.event(Event::Turn(Knob::Algorithm, 3));
+    device.event(Event::Turn(Knob::Select, -1));
+    device.event(Event::Turn(Knob::Algorithm, 1));
+    device.save("modulators")?;
+    for (name, detents) in [("envelope", -1), ("steps", 1), ("random", 1), ("lfo", -3)] {
+        device.event(Event::Turn(Knob::Select, detents));
+        device.tap(edit);
+        if name == "steps" {
+            for step in 0..16 {
+                device.tap(Key::white(step).map(Control::Key).ok_or("no such key")?);
+                let value = i8::try_from(step * 5 % 16)? * 2 - 15;
+                device.event(Event::Turn(Knob::One, value));
+            }
+        }
+        if name == "lfo" {
+            device.event(Event::Turn(Knob::One, 1));
+            device.event(Event::Turn(Knob::Four, -12));
+        }
+        device.save(&format!("modulator-{name}"))?;
+        device.tap(Control::Button(Button::OctaveUp));
+        device.save(&format!("modulator-{name}-2"))?;
+        device.tap(Control::Button(Button::Home));
+    }
+    Ok(())
 }
 
 /// Shows an armed drum kit, an armed synthesizer, and an armed track beside the highlighted

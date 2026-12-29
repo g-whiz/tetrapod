@@ -485,3 +485,99 @@ fn a_lost_processor_leaves_the_drums_and_the_sampler() {
     assert!(peak(rest) > 1 << 16, "the first processor plays on");
     assert!(whole[before..] != *rest, "the synthesizers are silent");
 }
+
+/// Opens the first screen of a track, with the controls of the device.
+fn open_track(interface: &mut Interface, session: &mut Session, track: i8) {
+    let edit = Control::Button(Button::Edit);
+    for event in [
+        Event::Turn(Knob::Select, track),
+        Event::Press(edit),
+        Event::Release(edit),
+    ] {
+        interface.handle(event, session, Time::from_millis(0));
+    }
+}
+
+/// Returns how bright each sixteenth of a second of a held bass note is, after LFO was held and
+/// the knob of the cutoff turned by some detents.
+fn brightness_of_bass(detents: &[i8]) -> (Vec<f32>, Vec<Frame>) {
+    let mut sound = sound();
+    let mut session = Box::new(Session::new());
+    let mut interface = Interface::new();
+    open_track(&mut interface, &mut session, 2);
+    let lfo = Control::Button(Button::Lfo);
+    let mut send = |event| interface.handle(event, &mut session, Time::from_millis(0));
+    send(Event::Press(lfo));
+    for detents in detents {
+        send(Event::Turn(Knob::Three, *detents));
+    }
+    send(Event::Release(lfo));
+    let mut start = vec![[0; 2]; 1_024];
+    sound.render(&mut session, &mut start);
+    let key = Control::Key(Key::white(0).unwrap());
+    interface.handle(Event::Press(key), &mut session, Time::from_millis(0));
+    let mut frames = vec![[0; 2]; 2 * SECOND];
+    sound.render(&mut session, &mut frames);
+    assert!(!sound.take_refusal());
+    let brightness = frames.chunks(SECOND / 16).map(|frames| {
+        let square = |number: f32| number * number;
+        #[expect(clippy::cast_precision_loss, reason = "the samples have 24 bits")]
+        let samples = frames.iter().map(|[left, _]| *left as f32);
+        let whole: f32 = samples.clone().map(square).sum();
+        let steps = samples.clone().skip(1).zip(samples);
+        steps.map(|(new, old)| square(new - old)).sum::<f32>() / whole
+    });
+    (brightness.collect(), frames)
+}
+
+#[test]
+fn an_lfo_on_the_cutoff_makes_the_bass_brighter_and_darker_once_a_second() {
+    let (still, unmoved) = brightness_of_bass(&[]);
+    let (moved, _) = brightness_of_bass(&[25]);
+    // The LFO starts with the note, so it is highest after a quarter of each second.
+    let [bright, dark, bright_again, dark_again] = [4, 12, 20, 28].map(|part| moved[part]);
+    assert!(bright > 3.0 * dark, "{bright} is not far above {dark}");
+    assert!(bright_again > 3.0 * dark_again);
+    let ratio = still[4] / still[12];
+    assert!((0.8..1.25).contains(&ratio), "the bass changes by {ratio}");
+    let (_, taken_back) = brightness_of_bass(&[25, -25]);
+    assert!(unmoved == taken_back, "an amount of 0 leaves a movement");
+}
+
+#[test]
+fn the_patches_accept_every_connection_that_the_screens_offer() {
+    let mut count = 0;
+    for track in [0, 2] {
+        for hit in 0..8 {
+            let mut sound = sound();
+            let mut session = Box::new(Session::new());
+            let mut interface = Interface::new();
+            open_track(&mut interface, &mut session, track);
+            let [edit, lfo, next] =
+                [Button::Edit, Button::Lfo, Button::OctaveUp].map(Control::Button);
+            let mut send = |event| interface.handle(event, &mut session, Time::from_millis(0));
+            send(Event::Turn(Knob::Select, hit));
+            for control in [edit, next, next, next, next, next, next] {
+                send(Event::Press(control));
+                send(Event::Release(control));
+                send(Event::Press(lfo));
+                for knob in [Knob::One, Knob::Two, Knob::Three, Knob::Four] {
+                    send(Event::Turn(knob, 5));
+                }
+                send(Event::Release(lfo));
+            }
+            let mut frames = vec![[0; 2]; 128 * 8];
+            sound.render(&mut session, &mut frames);
+            assert!(!sound.take_refusal());
+            let index = TrackIndex::new(track.unsigned_abs()).unwrap();
+            let wanted = session.modulation().track(index).assignments();
+            let patch = &sound.patches()[usize::from(track.unsigned_abs())];
+            for (place, wanted) in vave_mod::ConnectionIndex::all().zip(wanted) {
+                let connection = patch.connection(place);
+                assert_eq!(connection.is_some(), wanted.is_some());
+                count += usize::from(connection.is_some());
+            }
+        }
+    }
+    assert!(count > 100, "only {count} connections");
+}
