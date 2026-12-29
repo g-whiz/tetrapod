@@ -47,7 +47,7 @@ The sounds are the four tracks and the mixer of `vave-engine`, which `vave-demo`
 
 The crate exists so that most changes stay out of the dependency hash. The hash covers `main.rs`, but no safe crate of the workspace except `vave-recovery`, `vave-panel`, and the files `lib.rs`, `lights.rs`, and `limit.rs` of `vave-app`. The service interrupt uses `lights.rs` (Section 5.1). `lib.rs` is covered because it decides which functions the firmware calls. The interface can let a light pulse without a new bootstrap session, because `App::lights` is not covered. Of the crates with sounds and screens, `main.rs` names only `vave-app`, so other sounds and screens need no new bootstrap session, as long as `lib.rs` stays the same. The list of the functions that run from RAM is not covered either (OD-198). Section 3.5 of `docs/design/device-toolchain.md` gives its limits.
 
-`App::new` gives the sampler the seven recordings in `assets/breaks/breaks.bin`. The file is a part of the image of the release build, and the sampler reads it from the flash without a copy in RAM. Two images have no room for its 180,096 bytes, and compute the breaks of Section 4.1 of `docs/design/interface-code.md` into RAM instead:
+`App::new` gives the sampler the seven recordings in `assets/breaks/breaks.bin`. The release build holds the file behind its code (Section 5 of `docs/design/device-toolchain.md`), and the sampler reads it from the flash without a copy in RAM. Two images do without its 180,096 bytes, and compute the breaks of Section 4.1 of `docs/design/interface-code.md` into RAM instead:
 
 - The test build, because of the feature `measurement`. It plays no sound that anybody hears.
 - `vave-prototype`, which calls `App::with_computed_breaks`.

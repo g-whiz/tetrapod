@@ -35,9 +35,11 @@ pub const REGION_HEIGHT: u16 = Canvas::HEIGHT.unsigned_abs();
 /// A block of audio, with samples of 24 bits for the left and the right channel.
 pub type Block = [[i32; 2]; BLOCK_FRAMES];
 
-/// The recordings of the sampler, which stay in the flash.
+/// The recordings of the sampler, which stay in the flash. The firmware puts this static into
+/// a segment of its own by its name.
 #[cfg(not(feature = "measurement"))]
-static BREAKS: &[u8] = include_bytes!("../../../assets/breaks/breaks.bin");
+static BREAKS: [u8; include_bytes!("../../../assets/breaks/breaks.bin").len()] =
+    *include_bytes!("../../../assets/breaks/breaks.bin");
 
 /// The number of the key that starts the scene.
 const DEMO_SCENE_KEY: u8 = 15;
@@ -171,7 +173,7 @@ impl App {
         #[cfg(feature = "measurement")]
         let breaks = Breaks::Computed(&storage.breaks);
         #[cfg(not(feature = "measurement"))]
-        let breaks = Breaks::Recorded(BREAKS);
+        let breaks = Breaks::Recorded(&BREAKS);
         Self::with(storage, breaks, cycles)
     }
 

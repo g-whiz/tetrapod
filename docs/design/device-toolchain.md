@@ -214,7 +214,17 @@ The time limit does not apply to the sound check, the silence check, the check o
 
 The images have one stack for the main code and one for the interrupts directly below it (Section 7.1 of `docs/design/architecture.md`). They replace the two stacks of 8 KiB that the linker script of `fm1` sets [BSP-LD]. If the main code needs more than its stack, the next interrupt overwrites the variables of the function that runs. This gives wrong results without a fault, and only if an interrupt comes at the wrong moment, so an unrelated change to the code can hide or show it. A comparison of results is therefore no reliable test for it.
 
-The linker script of `fm1` gives an image at most 585,440 bytes, or 884,448 bytes of the application area if the image sets the symbol `__fm1_assets_xip_end` [BSP-LD]. Only `vave-dsp-check` sets it. It holds every kernel, needs more than the first limit since the sound engine is built at `opt-level = 3`, and never leaves the emulator. Its file has 744,636 bytes with the kernels of the whole engine. The release build and the test build keep the first limit, which is also the largest application that the packager accepts (Section 4.1 of `docs/design/flash-gate.md`).
+The linker script of `fm1` gives an image at most 585,440 bytes, or 884,448 bytes of the application area if the image sets the symbol `__fm1_assets_xip_end` [BSP-LD]. Only `vave-dsp-check` sets it. It holds every kernel, needs more than the first limit since the sound engine is built at `opt-level = 3`, and never leaves the emulator. Its file has 744,636 bytes with the kernels of the whole engine. The code of the release build and of the test build keeps the first limit. The packager has the same limit for an application without separate data [CLI-RUN].
+
+The recorded breaks do not count toward it. `breaks.ld` of `vave-firmware` puts them into the section `.fm1_assets`, which is the documented way of fm1-rust for data in flash [BSP-ASSETS]. These are its properties:
+
+- The section is a read-only segment of its own. It starts at the first sector of 4 KiB behind the last byte that the image loads from flash, which includes the code for RAM. The packager requires this place.
+- The script finds the static with the breaks by its name, so no code needs an attribute with `unsafe`. The link fails if the section does not have the size of `assets/breaks/breaks.bin`, or if it reaches `0x020C0000`, which is `0xC4000` in the flash. The presets and the projects follow there (Section 7.2 of `docs/design/architecture.md`). Code and breaks together may therefore take 786,144 bytes.
+- Nothing changes on the chip. The flash controller shows the flash from `0x4000` on at `0x02000000`, without a gap and for all of the application area. The symbol `__fm1_assets_xip_end` changes only the length of a region in the linker script, and the release build does not set it. Code and breaks are read through the same caches as before. The register for the start of the window, `0x4020C`, has to hold `0x4000`, which the driver of `fm1` for the flash checks and never writes (`fm1/src/storage/chip/ram.rs`). The images of this project do not touch it.
+- The package gets a second record, `assets.bin`, beside `app.bin` in the same `flash.bin`. `device-package` leaves out `--app-only` for the release build only. M-Flasher writes `flash.bin` from `0x4000` to its end and checks the CRC of both records before that. It refuses a package only if it reaches the factory data of the unit from `0xFF000` on, and has no limit for the application at `0x93000` ([FLASHER-32], `src/ops.rs` and `src/formats.rs` at 428481d, code).
+- `check-package` accepts this second record only directly behind the application, with the right CRC and with erased bytes around it. It still accounts for every byte of the file and still refuses a package that ends beyond `0xDC000`.
+
+No image that ends beyond `0x93000` has run on the unit yet. The application of stock V16 ends at `0xA9000` (Section 4 of `docs/research/hardware.md`), so the bootloader of the chip starts such images (inferred).
 
 The runner accepts an image that keeps the stack pointers it found at power-on, or one whose stacks lie where `crates/vave-firmware/stacks.ld` puts them. It rejects every other place, because it cannot tell which bytes to check there. It checks the stacks in two ways:
 
@@ -403,12 +413,15 @@ The Cargo features are `emulator-log`, `emulator-prototype`, and `recovery-test`
 
 All pages were read on 2026-12-22.
 
+- [BSP-ASSETS] fm1-rust, `fm1-assets/README.md` and `fm1-assets/fm1-assets.ld`, at d498a7d, read on 2026-12-29, <https://github.com/fm1-rust/fm1-rust>.
 - [BSP-AUDIO] fm1-rust, `fm1/src/audio.rs`, at d498a7d, <https://github.com/fm1-rust/fm1-rust>.
 - [BSP-COPY] fm1-rust, `fm1/src/usb_midi/copied.rs`, at d498a7d, <https://github.com/fm1-rust/fm1-rust>.
 - [BSP-CPU] felucca-bsp, `docs/CPU.md`, main, <https://github.com/hugelton/felucca-bsp>.
 - [BSP-IRQ] felucca-bsp, `chip/fm1_irq.h`, main, <https://github.com/hugelton/felucca-bsp>.
 - [BSP-LD] fm1-rust, `fm1/runtime/fm1.ld`, at d498a7d, <https://github.com/fm1-rust/fm1-rust>.
+- [CLI-RUN] fm1-rust, `fm1-cli/src/package.rs`, at d498a7d, read on 2026-12-29, <https://github.com/fm1-rust/fm1-rust>.
 - [EMU-SOC] fm1-emu, `crates/fm1-soc/src/lib.rs`, at c782d1e, <https://github.com/joakimeriksson/fm1-emu>.
+- [FLASHER-32] M-Flasher 0.13.0 with the 32-bit fixes, at 428481d, read on 2026-12-29, <https://github.com/g-whiz/m-flasher>.
 - [MBOOT-SPEC] M-Bootloader, `docs/SPEC.md`, main, <https://github.com/jvitkauskas/m-bootloader>.
 - [MF-USB] M-Flasher 0.13.0 with the 32-bit fixes, `src/usb.rs` and `src/jl.rs`, <https://github.com/g-whiz/m-flasher>.
 

@@ -33,7 +33,9 @@ pub(crate) const RECORD_BYTES: usize = 0x20;
 pub(crate) const AREA_NAME: &[u8] = b"app_area_head";
 const AREA_ATTRIBUTE: u8 = 0x83;
 pub(crate) const APPLICATION_NAME: &[u8] = b"app.bin";
-const APPLICATION_ATTRIBUTE: u8 = 0x82;
+/// The record of the read-only data that a build may keep in sectors of its own.
+const RECORDINGS_NAME: &[u8] = b"assets.bin";
+const FILE_ATTRIBUTE: u8 = 0x82;
 /// The place of the application after the boot area.
 pub(crate) const APPLICATION_OFFSET: usize = 0x120;
 const ENTRY_ADDRESS: u32 = 0x0200_0120;
@@ -64,7 +66,8 @@ impl Error for PackageError {}
 /// A package that writes one application to the application area and nothing
 /// else.
 ///
-/// [`Package::parse`] accounts for every byte of the file. A byte belongs to the
+/// The application may include recordings, which start at the first sector behind its
+/// code. [`Package::parse`] accounts for every byte of the file. A byte belongs to the
 /// application, or it has the one value that the format allows there. A package
 /// that passes therefore holds no code but the application.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,7 +102,7 @@ impl Package {
             "flash.bin ends inside a sector",
         )?;
         ensure(is_erased(boot), "the boot area of flash.bin is not empty")?;
-        let application = application_of(&unscramble_area(area))?;
+        let application = application_of(area)?;
         ensure(
             !holds_log_register(&application),
             "the application holds the address of the log register, so it is for the emulator",
@@ -119,7 +122,8 @@ impl Package {
         self.identity
     }
 
-    /// Returns the application as the flash window of the chip shows it.
+    /// Returns the application as the flash window of the chip shows it, with the
+    /// recordings that belong to it. The unused bytes in front of the recordings are `FF`.
     #[must_use]
     pub fn application(&self) -> &[u8] {
         &self.application
@@ -236,13 +240,14 @@ fn flash_of(image: &[u8]) -> Result<&[u8], PackageError> {
     Ok(flash)
 }
 
-/// Checks the records in front of the application, and returns the application.
-/// `area` is the readable content of all sectors after the boot area.
-fn application_of(area: &[u8]) -> Result<Vec<u8>, PackageError> {
+/// Checks the records in front of the application, and returns the application with
+/// its recordings. `stored` is the scrambled content of all sectors after the boot area.
+fn application_of(stored: &[u8]) -> Result<Vec<u8>, PackageError> {
+    let area = unscramble_area(stored);
     let (records, content) = area
         .split_at_checked(APPLICATION_OFFSET)
         .ok_or_else(|| PackageError::new("flash.bin ends before the application"))?;
-    let ([head, file, ..], _) = records.as_chunks::<RECORD_BYTES>() else {
+    let ([head, file, recordings, further @ ..], _) = records.as_chunks::<RECORD_BYTES>() else {
         return Err(PackageError::new("flash.bin ends before the application"));
     };
     let area_bytes = length(head, "app_area_head")?;
@@ -251,8 +256,9 @@ fn application_of(area: &[u8]) -> Result<Vec<u8>, PackageError> {
         .get(..application_bytes)
         .filter(|application| !application.is_empty())
         .ok_or_else(|| PackageError::new("app.bin does not fit into flash.bin"))?;
+    let has_recordings = recordings[16..].starts_with(RECORDINGS_NAME);
     ensure(
-        area_bytes == APPLICATION_OFFSET + application_bytes,
+        has_recordings || area_bytes == APPLICATION_OFFSET + application_bytes,
         "app_area_head and app.bin end at different addresses",
     )?;
     ensure(
@@ -272,20 +278,63 @@ fn application_of(area: &[u8]) -> Result<Vec<u8>, PackageError> {
         *head == expected,
         "the record app_area_head has an unexpected field",
     )?;
-    let expected = record(APPLICATION_NAME, 0x120, APPLICATION_ATTRIBUTE, file);
+    let expected = record(APPLICATION_NAME, 0x120, FILE_ATTRIBUTE, file);
     ensure(
         *file == expected,
         "the record app.bin has an unexpected field",
     )?;
     ensure(
-        is_erased(&records[2 * RECORD_BYTES..]),
+        (has_recordings || is_erased(recordings)) && is_erased(further.as_flattened()),
         "flash.bin holds a further record",
     )?;
+    if has_recordings {
+        return with_recordings(application, recordings, stored, &area[..area_bytes]);
+    }
     ensure(
         is_erased(&content[application_bytes..]),
         "flash.bin holds data after the application",
     )?;
     Ok(application.to_vec())
+}
+
+/// Checks the recordings that `found` describes, and returns `application` with them.
+/// `area` is the readable content of `stored` up to the last recording.
+///
+/// The packager leaves the unused bytes of a package with recordings erased in the flash.
+/// It scrambles them in one without.
+fn with_recordings(
+    application: &[u8],
+    found: &[u8; RECORD_BYTES],
+    stored: &[u8],
+    area: &[u8],
+) -> Result<Vec<u8>, PackageError> {
+    let bytes = length(found, "assets.bin")?;
+    let end = APPLICATION_OFFSET + application.len();
+    let start = end.next_multiple_of(SECTOR_BYTES);
+    let recordings = area
+        .get(start..)
+        .filter(|recordings| !recordings.is_empty() && recordings.len() == bytes)
+        .ok_or_else(|| {
+            PackageError::new("app_area_head and assets.bin end at different addresses")
+        })?;
+    ensure(
+        word(found, 2) == crc16(recordings),
+        "the recordings have a wrong CRC",
+    )?;
+    let address = u32::try_from(start)
+        .map_err(|error| PackageError::new(format!("the application is too long: {error}")))?;
+    ensure(
+        *found == record(RECORDINGS_NAME, address, FILE_ATTRIBUTE, found),
+        "the record assets.bin has an unexpected field",
+    )?;
+    ensure(
+        is_erased(&stored[end..start]) && is_erased(&stored[area.len()..]),
+        "flash.bin holds data beside the recordings",
+    )?;
+    let mut whole = application.to_vec();
+    whole.resize(start - APPLICATION_OFFSET, ERASED);
+    whole.extend_from_slice(recordings);
+    Ok(whole)
 }
 
 /// Checks the CRC of a record, and returns the length that it gives.

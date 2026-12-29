@@ -121,7 +121,6 @@
 8vave_dsp5drums4kick*4Kick6render
 8vave_dsp5drums5metal*5Metal6render
 8vave_dsp5drums5snare*5Snare6render
-8vave_dsp5noise*5Noise3new
 8vave_dsp5noise*5Noise6render
 8vave_dsp6filter*6Filter12process_mono
 8vave_dsp6filter5fixed*11FixedFilter*10for_groups*7process*
@@ -130,7 +129,6 @@
 8vave_dsp6reverb*4Tank5cross*4Rest*
 8vave_dsp6reverb*6Reverb3run
 8vave_dsp7decoder*3End15silence_surplus
-8vave_dsp7decoder*5Place6follow
 8vave_dsp7limiter*7Limiter7process
 8vave_dsp8envelope*8Envelope3set
 8vave_dsp8envelope*8Envelope5scale
