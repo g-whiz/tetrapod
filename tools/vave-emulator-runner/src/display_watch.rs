@@ -24,7 +24,8 @@ pub(crate) struct DisplayWatch {
     changes: Vec<Change>,
 }
 
-/// The time between the starts of two moves of the water that follow each other.
+/// The time between the starts of two moves of the water that follow each other, or between one
+/// and an edge of the measurement.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Gap {
     pub(crate) millis: u64,
@@ -64,34 +65,38 @@ impl DisplayWatch {
         self.changes.clear();
     }
 
-    /// Returns the gaps between the moves of the water.
-    pub(crate) fn gaps(&self) -> Vec<Gap> {
+    /// Returns the gaps between the moves of the water from `start` to `end`, with those before
+    /// the first move and after the last one.
+    pub(crate) fn gaps(&self, mut start: u64, end: u64) -> Vec<Gap> {
         let mut gaps = Vec::new();
-        let mut start = None;
-        let mut last = 0;
+        let mut last = None;
         let mut others = 0;
         for (time, strips) in &self.changes {
             if strips & WATER == 0 {
                 others |= strips;
                 continue;
             }
-            if start.is_none() || time - last > REST_MILLIS {
-                if let Some(start) = start.replace(*time) {
-                    gaps.push(Gap {
-                        millis: time - start,
-                        others: (others.trailing_zeros(), others.count_ones()),
-                    });
-                }
+            if last.is_none_or(|last| time - last > REST_MILLIS) {
+                gaps.push(Gap {
+                    millis: time - start,
+                    others: (others.trailing_zeros(), others.count_ones()),
+                });
+                start = *time;
                 others = 0;
             }
-            last = *time;
+            last = Some(*time);
         }
+        gaps.push(Gap {
+            millis: end - start,
+            others: (others.trailing_zeros(), others.count_ones()),
+        });
         gaps
     }
 
     /// Returns the time from `start` until a new page is complete, in milliseconds. This is
-    /// the end of the picture after which most strips of the display have changed.
-    pub(crate) fn page_after(&self, start: u64) -> u64 {
+    /// the end of the picture after which most strips of the display have changed. Returns
+    /// `None` if there is no such picture before `now`.
+    pub(crate) fn page_after(&self, start: u64, now: u64) -> Option<u64> {
         let mut changed = 0_u32;
         let mut end: Option<Change> = None;
         for (time, strips) in self.changes.iter().filter(|(time, _)| *time >= start) {
@@ -100,11 +105,13 @@ impl DisplayWatch {
                 && (strips.trailing_zeros() < before.trailing_zeros()
                     || time - last > PICTURE_REST_MILLIS)
             {
-                break;
+                return Some(last - start);
             }
             changed |= strips;
             end = Some((*time, *strips));
         }
-        end.map_or(0, |(end, _)| end - start)
+        let (last, _) = end?;
+        (changed.count_ones() >= MOST_STRIPS && now - last > PICTURE_REST_MILLIS)
+            .then(|| last - start)
     }
 }

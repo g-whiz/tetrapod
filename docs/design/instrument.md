@@ -476,8 +476,9 @@ The number of pictures does not show whether the display skips, because it leave
 - The owner saw a few skips on the unit with the build of commit `0bf7ce70d` (observed on 2026-12-29). Nobody has judged the last column on the unit.
 - The water had a clock of its own of 40 ms, and a picture followed the last one after about 42 ms. The two drifted, so a move was left out from time to time and the next one came after about 80 ms. In the first build, pictures also cut moves in two.
 - Now each round of 40 ms draws the picture and then one whole move of the water (Section 3.4 of `docs/design/interface-code.md`). The longest gaps are left where the lines of several clips change in the same picture.
+- A gap at an edge of the measurement counts too, from its start to the first move and from the last move to its end. Water that stands still from some time on therefore fails the check.
 - The check fails if a gap is longer than 60 ms. This is one and a half rounds. A move that is left out makes a gap of 80 ms, and a move that only waits for a block or for many clips stays below 60 ms. The limit is a proposal.
-- The page of the drum kit is complete 110 to 117 ms after ENV goes down.
+- The page of the drum kit is complete 110 to 117 ms after ENV goes down. The check fails if it is not complete after 400 ms.
 
 - The blocks are those that CPU0 counts, with its waits. They have 256 frames. A job of CPU1 stands for 128 frames, and its share is that of these 128.
 - The breaks are the recorded ones, which the sampler reads from the flash.
@@ -486,7 +487,7 @@ The number of pictures does not show whether the display skips, because it leave
 - Scene 2 is the slowest one. CPU0 is the core that decides, because it plays the drums and the breaks and mixes the tracks.
 - The demo song uses two simple synthesizer sounds. The songs of the benchmark load CPU1 much more (Section 5.6 of `docs/design/benchmark.md`).
 
-The recipe then plays the scenes again with a filter, a distortion, and an equalizer on each track, all with their defaults. These are the most expensive kinds, and the controls of the front panel put them there. The check fails for the same reasons, but allows a gap of 70 ms between two moves of the water (calculated by the same model):
+The recipe then plays the scenes again with a filter, a distortion, and an equalizer on each track, all with their defaults. These are the most expensive kinds, and the controls of the front panel put them there. The check fails for the same reasons, but allows a gap of 70 ms between two moves of the water, as it does in the runs with modulators (calculated by the same model):
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -497,7 +498,7 @@ The recipe then plays the scenes again with a filter, a distortion, and an equal
 
 With these effects, single moves of the water come late, but none is left out, which would make a gap of 80 ms. The limit of 70 ms is a proposal.
 
-The modulators give these shares, with one of each kind on the drums and on both synthesizers. Each one moves another value by 25%, and the insert slots are empty (calculated by the same model). The sampler has no value that a modulator can move:
+The modulators give these shares, with one of each kind on the drums and on both synthesizers. Each one moves another value by 25%, and the insert slots are empty (calculated by the same model). The sampler has no value that a modulator can move. The limit for the gaps of the water is 70 ms here too:
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
