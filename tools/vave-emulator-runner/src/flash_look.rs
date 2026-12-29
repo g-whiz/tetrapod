@@ -22,10 +22,9 @@ type Fault = fn(u32) -> u32;
 const FACTS: Facts = Facts::fm1(0);
 /// A bit of the control word that the driver lets change.
 const UNSTABLE_CONTROL: u32 = 1 << 16;
-/// The commands that read the identifier, the status, and the five places.
-const COMMANDS_FOR_THE_STORE: usize = 8;
-/// Those and the four that read the application.
-const COMMANDS_PER_LOOK: usize = COMMANDS_FOR_THE_STORE + 4;
+/// The commands that read the identifier, the status, the five places, and the four addresses
+/// of the application.
+const COMMANDS_PER_LOOK: usize = 12;
 
 /// A fault of the chip, and the reason with which the build then stops its looks.
 type Case = (Refusal, fn(&mut StoreBoard));
@@ -117,7 +116,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
             (Refusal::Window, |address| address.swap_bytes() >> 8),
             (Refusal::Window, |address| address << 1),
             (Refusal::Window, |address| address & 0x00_ffff),
-            (Refusal::Window, |address| address ^ 1),
+            (Refusal::Addresses, |address| address ^ 1),
             (Refusal::Addresses, |address| address & !(1 << 12)),
             (Refusal::Addresses, |address| address | 1 << 19),
         ];
@@ -165,7 +164,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         last.ok_or_else(|| "no case".to_owned())
     }),
     ("flash chip that changes after the first look", |images| {
-        let mut unit = start_second_look(images)?;
+        let mut unit = end_first_look(images)?;
         let board = store(&mut unit)?;
         board.change_byte(STORE.start, 0x7f);
         board.set_control(FACTS.control | UNSTABLE_CONTROL);
@@ -174,7 +173,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         let found = ask(&mut unit)?;
         let expected = FlashAnswer {
             looks: LOOKS,
-            differences: LOOKS - 2,
+            differences: LOOKS - 1,
             controls: [FACTS.control, FACTS.control | UNSTABLE_CONTROL],
             blank_places: 0b1_1111,
             identifier: FACTS.identifier,
@@ -187,7 +186,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         expect(found, expected)?;
 
         let other = [0x85, 0x60, 0x14];
-        let mut unit = start_second_look(images)?;
+        let mut unit = end_first_look(images)?;
         store(&mut unit)?.port.set_variant(Variant {
             identifier: other,
             ..Variant::new(1, 1)
@@ -195,7 +194,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         let mut unit = starts_normally(unit)?;
         unit.reach_main_loop()?;
         let found = ask(&mut unit)?;
-        let (refusal, looks) = (Refusal::Chip as u8, 2);
+        let (refusal, looks) = (Refusal::Chip as u8, 1);
         if (found.refusal, found.looks, found.identifier) == (refusal, looks, other) {
             Ok(unit)
         } else {
@@ -231,12 +230,10 @@ fn ask(unit: &mut Unit) -> Result<FlashAnswer, String> {
         .ok_or_else(|| format!("{message:02x?} is no answer about the flash chip"))
 }
 
-/// Runs a start up to the comparison of the addresses in its second look.
-fn start_second_look(images: &Images<'_>) -> Result<Unit, String> {
+/// Runs a start until its first look has read everything and the window is on again.
+fn end_first_look(images: &Images<'_>) -> Result<Unit, String> {
     let mut unit = images.test(PATIENT);
-    unit.run_until_store(|store| {
-        store.is_window_off() && store.log.len() >= COMMANDS_PER_LOOK + COMMANDS_FOR_THE_STORE
-    })?;
+    unit.run_until_store(|store| !store.is_window_off() && store.log.len() >= COMMANDS_PER_LOOK)?;
     Ok(unit)
 }
 
