@@ -1320,22 +1320,37 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, note: Note, y: i16, co
     }
     let shades = theme::track(interface.track());
     let page = interface.value_page();
-    for ((number, x), icon) in (0..4).zip(columns).zip(value_icons(note, page)) {
+    let kind = Session::kind(interface.track());
+    for ((number, x), icon) in (0..4).zip(columns).zip(value_icons(note, page, kind)) {
         let has_effect = page != ValuePage::Rhythm || number != 3 || note.repeats().count() > 1;
         let colour = if has_effect { shades.full } else { shades.rest };
         canvas.icon(icon, (x, y - 7), colour);
         let label = value(note, page, number);
+        let label = if is_pitch(kind, page, number) {
+            Label::new(format_args!("{}st", label.as_str()))
+        } else {
+            label
+        };
         canvas.text(&SMALL, label.as_str(), (x + 18, y), theme::TEXT);
     }
 }
 
+/// Returns whether a value of a note moves its pitch in semitones, which only a chop has.
+fn is_pitch(kind: TrackKind, page: ValuePage, number: u8) -> bool {
+    (kind, page, number) == (TrackKind::Sampler, ValuePage::Sound, 2)
+}
+
 /// Returns the icons of the four values of a note on a page.
-fn value_icons(note: Note, page: ValuePage) -> [&'static Icon; 4] {
+fn value_icons(note: Note, page: ValuePage, kind: TrackKind) -> [&'static Icon; 4] {
     match page {
         ValuePage::Sound => [
             &shapes::LEVEL,
             &shapes::NOTE_PAN,
-            &shapes::ENGINE_VALUE,
+            if is_pitch(kind, page, 2) {
+                &shapes::NOTE_PITCH
+            } else {
+                &shapes::ENGINE_VALUE
+            },
             &shapes::CHANCE,
         ],
         ValuePage::Rhythm => [

@@ -3,6 +3,7 @@ pub(crate) mod clicks;
 mod ends;
 mod extremes;
 mod notes;
+mod pitches;
 mod plans;
 mod settings;
 mod speeds;

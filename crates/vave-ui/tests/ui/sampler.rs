@@ -310,7 +310,12 @@ fn octaves_lead_from_the_grid_through_the_pages_and_back() {
     stage.tap(up);
     let second = stage.drawn_from(0);
     assert!(first != second, "the pages differ");
+    stage.tap(up);
+    let third = stage.drawn_from(0);
+    assert!(second != third, "the pages differ");
     assert!(!stage.is_lit(up));
+    stage.tap(down);
+    assert!(stage.drawn_from(0) == second, "OCT- leads back");
     stage.tap(down);
     assert!(stage.drawn_from(0) == first, "OCT- leads back");
     assert!(stage.is_lit(down));
@@ -331,6 +336,12 @@ fn each_knob_changes_its_value_of_one_chop_and_can_be_undone() {
             ChopSettings::PAN,
         ],
         [
+            ChopSettings::SPEED,
+            ChopSettings::PITCH,
+            ChopSettings::CYCLE,
+            ChopSettings::LENGTH,
+        ],
+        [
             ChopSettings::MODE,
             ChopSettings::FADE_OUT,
             ChopSettings::ATTACK,
@@ -343,7 +354,7 @@ fn each_knob_changes_its_value_of_one_chop_and_can_be_undone() {
             let mut stage = sound_page(6, page);
             let before = stage.session.chops().clone();
             let old = settings(&stage, 6);
-            let is_highest = number == ChopSettings::SPEED || old.value(number) == Norm::ONE;
+            let is_highest = old.value(number) == Norm::ONE;
             let detents = if is_highest { -1 } else { 1 };
             stage.turn(knob, detents);
             stage.turn(knob, -detents);
@@ -355,7 +366,8 @@ fn each_knob_changes_its_value_of_one_chop_and_can_be_undone() {
                 assert_eq!(stage.session.chops().get(other), before.get(other));
             }
             stage.tap(white(9));
-            let other_page = [Button::OctaveUp, Button::OctaveDown][usize::from(page)];
+            let other_page =
+                [Button::OctaveUp, Button::OctaveUp, Button::OctaveDown][usize::from(page)];
             stage.tap(button(other_page));
             for _ in 0..3 {
                 if settings(&stage, 6) != old {
@@ -399,7 +411,7 @@ fn a_moved_edge_and_another_break_keep_the_settings() {
 
 #[test]
 fn a_fade_out_changes_only_the_end_of_the_waveform() {
-    let mut stage = sound_page(5, 1);
+    let mut stage = sound_page(5, 2);
     stage.turn(Knob::Two, 1);
     stage.read_waveforms();
     let before = stage.drawn_from(0);
@@ -420,7 +432,7 @@ fn a_fade_out_changes_only_the_end_of_the_waveform() {
 
 #[test]
 fn a_sign_in_the_grid_tells_the_mode_of_a_chop() {
-    let mut stage = sound_page(5, 1);
+    let mut stage = sound_page(5, 2);
     stage.tap(button(Button::Home));
     stage.read_waveforms();
     let before = stage.drawn_from(0);
@@ -498,8 +510,10 @@ fn the_waveform_of_an_envelope_follows_the_speed_up_to_its_limit() {
     stage.turn(Knob::One, -1);
     assert_eq!(settings(&stage, 5).speed(), ChopSpeed::Fixed);
     stage.tap(button(Button::OctaveUp));
+    stage.tap(button(Button::OctaveUp));
     stage.turn(Knob::One, 1);
     stage.turn(Knob::Three, 60);
+    stage.tap(button(Button::OctaveDown));
     stage.tap(button(Button::OctaveDown));
     let mut at = |pitch| waveform_at_pitch(&mut stage, pitch);
     assert!(at(16_384) != at(22_000), "a faster chop has a wider attack");
@@ -517,7 +531,7 @@ fn the_waveform_of_an_envelope_follows_the_speed_up_to_its_limit() {
 fn only_a_line_shows_the_length_of_a_single_chop_in_shot_mode() {
     let mut second_steps = Vec::new();
     for turns in [0, 1] {
-        let mut stage = sound_page(0, 1);
+        let mut stage = sound_page(0, 2);
         stage.turn(Knob::One, turns);
         stage.tap(button(Button::Home));
         stage.tap(button(Button::Home));
@@ -535,13 +549,9 @@ fn only_a_line_shows_the_length_of_a_single_chop_in_shot_mode() {
 }
 
 #[test]
-fn the_speed_offers_three_lengths_of_the_time_stretch() {
+fn the_speed_offers_a_stretch_to_the_tempo_and_a_free_one() {
     let mut stage = sound_page(6, 0);
-    for speed in [
-        ChopSpeed::ShortStretch,
-        ChopSpeed::Stretch,
-        ChopSpeed::LongStretch,
-    ] {
+    for speed in [ChopSpeed::Stretch, ChopSpeed::Free, ChopSpeed::Free] {
         stage.turn(Knob::One, 1);
         assert_eq!(settings(&stage, 6).speed(), speed);
     }
@@ -549,4 +559,36 @@ fn the_speed_offers_three_lengths_of_the_time_stretch() {
         stage.turn(Knob::One, -1);
     }
     assert_eq!(settings(&stage, 6).speed(), ChopSpeed::Fixed);
+}
+
+#[test]
+fn an_octave_of_the_free_length_has_twelve_detents() {
+    let mut stage = sound_page(6, 1);
+    for _ in 0..12 {
+        stage.turn(Knob::Four, 1);
+    }
+    let length = settings(&stage, 6).applied(ChopSettings::LENGTH);
+    assert!((length - 2.0).abs() < 1e-3, "{length}");
+}
+
+#[test]
+fn a_detent_moves_the_pitch_of_a_note_by_a_semitone_up_to_the_limit_of_the_engine() {
+    let mut stage = Stage::new();
+    stage.open(1, 0);
+    stage.press(white(2));
+    let pitch = |stage: &Stage| {
+        let [note] = stage.raw_notes(1, 0)[..] else {
+            panic!("one note");
+        };
+        note.engine_value().number()
+    };
+    for (detents, expected) in [(7, 7), (-9, -2), (100, 32), (-1, 31), (-100, -32)] {
+        stage.turn(Knob::Three, detents);
+        assert_eq!(pitch(&stage), expected);
+    }
+    stage.tap(button(Button::Edit));
+    let low = stage.drawn_from(0);
+    stage.turn(Knob::Three, 32);
+    assert_eq!(pitch(&stage), 0);
+    assert!(stage.drawn_from(0) != low, "the page shows the pitch");
 }

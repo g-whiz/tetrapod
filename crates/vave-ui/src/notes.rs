@@ -434,8 +434,16 @@ pub(crate) fn remove_covered(
     Ok(())
 }
 
-/// Returns a note after a turn of the knob with this number, counted from 0.
-pub(crate) fn turned(note: Note, page: ValuePage, knob: u8, detents: i8) -> Note {
+/// The furthest that a note moves the pitch of a chop, in semitones. The engine goes no further.
+pub(crate) const FURTHEST_PITCH: i16 = 32;
+
+/// Returns a note on a kind of track after a turn of the knob with this number, counted from 0.
+pub(crate) fn turned(
+    note: Note,
+    (kind, page): (TrackKind, ValuePage),
+    knob: u8,
+    detents: i8,
+) -> Note {
     let detents = i16::from(detents);
     match (page, knob) {
         (ValuePage::Sound, 0) => {
@@ -445,6 +453,14 @@ pub(crate) fn turned(note: Note, page: ValuePage, knob: u8, detents: i8) -> Note
             level.map_or(note, |level| note.with_level(level.unwrap_or(note.level())))
         }
         (ValuePage::Sound, 1) => note.with_pan(balance(note.pan(), detents)),
+        (ValuePage::Sound, 2) if kind == TrackKind::Sampler => {
+            let pitch = i16::from(note.engine_value().number()) + detents;
+            let pitch = pitch.clamp(-FURTHEST_PITCH, FURTHEST_PITCH);
+            let pitch = i8::try_from(pitch).map(Balance::new);
+            pitch.map_or(note, |pitch| {
+                note.with_engine_value(pitch.unwrap_or(note.engine_value()))
+            })
+        }
         (ValuePage::Sound, 2) => note.with_engine_value(balance(note.engine_value(), detents)),
         (ValuePage::Sound, _) => {
             let chance = i16::from(note.chance().number()) + CHANCE_DETENT * detents;
