@@ -259,7 +259,7 @@ On 2026-12-29, the release build of commit `7d7a40aad` ran on the unit. It is th
 - The display had 24 pictures per second. This count leaves out the water (Section 8.2 of `docs/design/instrument.md`).
 - No fault was set, so CPU1 had started and rendered. The bits for a plug and for a stereo output were 0.
 
-No value was read while the song played.
+No value was read while the song played. One unit ran the build. Neither its revision nor the clock from the status message was recorded.
 
 ### 2.5. The Sound Engine Compared With the Estimate and With a Model of the Cache
 
