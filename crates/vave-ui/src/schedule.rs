@@ -2,6 +2,8 @@ use crate::{Picture, Region, Shown, Time, canvas::Canvas};
 
 /// The time from the start of a picture to that of the next one.
 const ROUND_MILLIS: u32 = 40;
+/// The least time that a picture gets before the decoration interrupts it.
+const PICTURE_MILLIS: u32 = 20;
 /// A picture that starts later than this does not make the next one earlier.
 const LATE_MILLIS: u32 = 48;
 
@@ -19,9 +21,10 @@ pub enum Turn {
 
 /// Decides when a [`Picture`] draws what changed, and when its decoration.
 ///
-/// A round starts every 40 ms with the decoration. A picture follows, and the next round waits
-/// until it is complete. Decoration that moves once in each round therefore shows every move, and
-/// never two at once. It comes first because it takes about the same time in each round. After a
+/// A round starts every 40 ms with the decoration. A picture follows. If it is not complete when
+/// the next round is due, it stops for the decoration of that round and then goes on, but it gets
+/// at least 20 ms in each round. Decoration that moves once in each round therefore shows every
+/// move, and never two at once. It comes first because it takes about the same time in each round. After a
 /// picture, it would come later in a round in which much changes, and the move would look uneven.
 #[derive(Clone, Copy, Debug)]
 pub struct Schedule {
@@ -29,6 +32,8 @@ pub struct Schedule {
     turn: Turn,
     /// The start of the round, or nothing before the first one.
     start: Option<Time>,
+    /// The time of the last step of the decoration.
+    decorated: Time,
 }
 
 impl Default for Schedule {
@@ -44,6 +49,7 @@ impl Schedule {
         Self {
             turn: Turn::Nothing,
             start: None,
+            decorated: Time::from_millis(0),
         }
     }
 
@@ -53,7 +59,21 @@ impl Schedule {
         match (self.turn, self.start) {
             (Turn::Nothing, Some(start)) if now.millis_since(start) < ROUND_MILLIS => Turn::Nothing,
             (Turn::Nothing, _) => Turn::Decoration,
+            _ if self.is_late(now) => Turn::Decoration,
             (turn, _) => turn,
+        }
+    }
+
+    /// Returns whether the next step at the time `now` interrupts a picture that takes longer
+    /// than its round. Decoration moves to the time of [`round`](Self::round) before that step.
+    #[must_use]
+    pub const fn is_late(self, now: Time) -> bool {
+        match (self.turn, self.start) {
+            (Turn::Picture, Some(start)) => {
+                now.millis_since(start) >= ROUND_MILLIS
+                    && now.millis_since(self.decorated) >= PICTURE_MILLIS
+            }
+            _ => false,
         }
     }
 
@@ -77,6 +97,9 @@ impl Schedule {
     ) -> bool {
         let turn = self.turn(now);
         if turn != self.turn {
+            if self.turn == Turn::Picture {
+                picture.pause();
+            }
             let on_time = self
                 .start
                 .filter(|start| now.millis_since(*start) < LATE_MILLIS)
@@ -86,6 +109,7 @@ impl Schedule {
         }
         match turn {
             Turn::Decoration => {
+                self.decorated = now;
                 if picture.decorate_next(shown, draw, show) {
                     self.turn = Turn::Picture;
                 }
