@@ -1,3 +1,4 @@
+mod output;
 #[cfg(not(feature = "measurement"))]
 #[path = "app/no_timing.rs"]
 mod timing;
@@ -19,6 +20,7 @@ use crate::{
     clock::Clock,
     load::{Fault, LoadMeter},
 };
+use output::Output;
 use timing::SongTimer;
 #[cfg(feature = "measurement")]
 use timing::SplitTimer;
@@ -112,6 +114,7 @@ pub struct App {
     picture: &'static mut Picture,
     interface: &'static mut Interface,
     sound: Sound,
+    output: Output,
     schedule: Schedule,
     /// Whether the last step prepared a waveform.
     has_prepared: bool,
@@ -166,6 +169,7 @@ impl App {
             picture: picture(&storage.picture),
             interface: interface(&storage.interface),
             sound,
+            output: Output::Mono,
             schedule: Schedule::new(),
             has_prepared: false,
             load,
@@ -285,7 +289,19 @@ impl App {
                 self.has_refused = true;
                 self.load.add_fault(Fault::Setting);
             }
+            self.output.apply(block);
         }
+    }
+
+    /// Chooses what [`App::render`] writes: the left and the right channel, or half their sum
+    /// in both, which is the choice at the start. The built-in speaker plays only the left
+    /// channel, so without headphones it needs the sum.
+    pub const fn set_stereo(&mut self, is_stereo: bool) {
+        self.output = if is_stereo {
+            Output::Stereo
+        } else {
+            Output::Mono
+        };
     }
 
     /// Notes how long a block took to render, in ticks of the 24 MHz crystal.

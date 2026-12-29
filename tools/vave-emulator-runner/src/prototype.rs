@@ -68,6 +68,10 @@ pub enum PrototypeError {
     MissingAudio(&'static str, usize),
     /// The audio output was silent for as long as a block in the middle of the song.
     Gap(&'static str),
+    /// The two channels differ by up to this, although both should play their sum.
+    Different(&'static str, u16),
+    /// The two channels never differ, although each should play its own sound.
+    Same(&'static str),
 }
 
 impl fmt::Display for PrototypeError {
@@ -82,6 +86,10 @@ impl fmt::Display for PrototypeError {
                 write!(f, "the audio output gave only {frames} frames in: {step}")
             }
             Self::Gap(step) => write!(f, "a block without sound in: {step}"),
+            Self::Different(step, difference) => {
+                write!(f, "the channels differ by up to {difference} in: {step}")
+            }
+            Self::Same(step) => write!(f, "both channels play the same in: {step}"),
         }
     }
 }
@@ -96,6 +104,8 @@ pub(crate) struct Heard {
     channels: [u16; 2],
     /// The most frames in a row in which both channels were zero.
     gap: usize,
+    /// The largest difference between the two channels of a frame.
+    difference: u16,
 }
 
 impl Heard {
@@ -111,6 +121,7 @@ impl Heard {
             for (loudest, sample) in heard.channels.iter_mut().zip(frame) {
                 *loudest = sample.unsigned_abs().max(*loudest);
             }
+            heard.difference = frame[0].abs_diff(frame[1]).max(heard.difference);
             zeros = if *frame == [0; 2] { zeros + 1 } else { 0 };
             heard.gap = heard.gap.max(zeros);
         }
@@ -120,6 +131,24 @@ impl Heard {
     /// Returns the loudest sample of both channels.
     pub(crate) fn loudest(self) -> u16 {
         self.channels[0].max(self.channels[1])
+    }
+
+    /// Checks that both channels play the same.
+    pub(crate) fn expect_mono(self, step: &'static str) -> Result<(), PrototypeError> {
+        if self.difference == 0 {
+            Ok(())
+        } else {
+            Err(PrototypeError::Different(step, self.difference))
+        }
+    }
+
+    /// Checks that the channels differ.
+    fn expect_stereo(self, step: &'static str) -> Result<(), PrototypeError> {
+        if self.difference == 0 {
+            Err(PrototypeError::Same(step))
+        } else {
+            Ok(())
+        }
     }
 
     /// Checks that each channel plays with at least `least`, and without a gap.
@@ -321,9 +350,10 @@ pub fn check_prototype(image: &[u8]) -> Result<(), PrototypeError> {
         script.turn(SELECT, 2)?;
         script.key(clip_key, false)?;
         script.turn(PRESETS, 1)?;
-        script
-            .listen(3_000, "the whole song")?
-            .expect_song(LOUD, "the whole song")?;
+        let step = "the whole song";
+        let heard = script.listen(3_000, step)?;
+        heard.expect_song(LOUD, step)?;
+        heard.expect_stereo(step)?;
         script.tap(HOME)?;
         script.expect_new_screen("HOME")?;
     }
@@ -382,6 +412,22 @@ mod tests {
             let result = Heard::of(&samples).expect_song(900, "a song");
             assert_eq!(result, Err(PrototypeError::Level("a song", 0)));
         }
+    }
+
+    #[test]
+    fn mono_and_stereo_are_told_apart() {
+        let stereo = Heard::of(&song());
+        assert_eq!(
+            stereo.expect_mono("a song"),
+            Err(PrototypeError::Different("a song", 1_900))
+        );
+        assert_eq!(stereo.expect_stereo("a song"), Ok(()));
+        let mono = Heard::of(&[900, 900, -7, -7]);
+        assert_eq!(mono.expect_mono("a song"), Ok(()));
+        assert_eq!(
+            mono.expect_stereo("a song"),
+            Err(PrototypeError::Same("a song"))
+        );
     }
 
     #[test]

@@ -62,6 +62,7 @@ fn run(board: Board) -> ! {
 fn set_up(board: Board) -> Device {
     vector::enable_exceptions();
     let mut app = App::new(&STORAGE, cycles);
+    app.set_stereo(true);
     let projects = PROJECTS.take();
     app.offer_projects(projects);
     if !app.has_whole_demo() {

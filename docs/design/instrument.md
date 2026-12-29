@@ -32,6 +32,7 @@ The sounds are those of `vave-demo` (Section 4 of `docs/design/interface-code.md
 | Call | What it does |
 | --- | --- |
 | `render` | Fills the next block of 256 frames |
+| `set_stereo` | Chooses between the left and the right channel, and half their sum in both, which is the choice at the start (Section 6). Only `vave-prototype` calls it. |
 | `give_way` | Takes a voice away and counts a late block |
 | `take_refusal`, `has_whole_demo` | Tell whether an instrument has refused a setting, and whether the demo song fits and has all of its sounds and breaks. The builds that write to the log of the emulator ask for it. The load report tells it for every build (Section 3.1). |
 | `set_battery` | Takes the battery count and whether a USB host has a connection, once a millisecond before `advance`. The interface shows them (Section 3.5 of `docs/design/interface-code.md`). |
@@ -337,6 +338,8 @@ A look at the lights goes through the notes of the clip on the screen once for a
 
 The output holds two blocks of 256 frames, about 5.8 ms each.
 
+`App::render` ends with the choice of the output, after the limiter of the mix and MASTER. The firmware plays half the sum of the left and the right channel in both outputs, because the built-in speaker plays only the left one (Section 5 of `docs/research/hardware.md`). Half the sum is never louder than the louder channel. A sound in the middle keeps its level, and one that is panned hard to a side loses 6 dB in its own channel. Headphones get the same mono sound, because the firmware does not read the switch of the jack yet.
+
 The last stage of a block depends on the build:
 
 | Build | Last stage |
@@ -360,7 +363,7 @@ The test build enters download mode after 300 s without a keep-alive message, so
 
 ## 8. Checks
 
-Host tests cover `vave-app`, with every value of the measurement for a clock that they set, and with samples above full scale for its limit and every brightness of a pulse, and `vave-panel`. One of them compares the start-up with a second copy of the published list.
+Host tests cover `vave-app`, with every value of the measurement for a clock that they set, and with samples above full scale for its limit, with a signal in one channel and the largest samples for the mono output, and every brightness of a pulse, and `vave-panel`. One of them compares the start-up with a second copy of the published list.
 
 `just check-device-sound` and `just check-device-silence` run a script on an image in the emulator. They check this:
 
@@ -372,7 +375,7 @@ Host tests cover `vave-app`, with every value of the measurement for a clock tha
 - The keys start the song and open screens.
 - No sample is louder than a quarter of full scale, also with MASTER and the levels of all tracks at their ends. After the turn of each of the knobs 1 to 4, the overview has to show the level of its track at its end, and those of the later tracks not yet. The loudest one must then be above an eighth, so that a missing division shows. In the test build every sample is 0.
 - The song goes on when the cable is put in or pulled, and when the battery is empty.
-- Both channels play, and the song has no gap as long as a block.
+- Both channels play, they are the same in the release build, and the song has no gap as long as a block.
 - No block is late in the time of the emulator, which knows no caches, and the status message shows pictures.
 - In the release build, each of the four scenes plays on the overview without a late block and with at least 15 pictures in every second, in the time that the chip needs by the model of its caches (Section 8.2).
 
@@ -404,9 +407,9 @@ These are the figures of the model for the present release build on the overview
 
 | Scene | Mean block | Slowest block | Fewest pictures in a second |
 | --- | --- | --- | --- |
-| 1 | 72% | 82% | 21 |
-| 2 | 80% | 89% | 17 |
-| 3 | 72% | 79% | 21 |
+| 1 | 72% | 82% | 20 |
+| 2 | 81% | 88% | 16 |
+| 3 | 72% | 80% | 21 |
 | 4 | 77% | 86% | 20 |
 
 The model was compared with the only measurement of this kind, the silent test build of commit `520f8086`, which had all of its code in the flash (Section 2.4 of `docs/research/hardware.md`):
@@ -418,7 +421,7 @@ The model was compared with the only measurement of this kind, the silent test b
 | Scene 2, key 17 | 188% | Up to 105% | At least 1.79 |
 
 - For that build the model is far too high while the song plays. Its cache drops all lines of a loop that is a little too large for it, and the cache of the chip seems to keep some of them (inferred).
-- For code in RAM the error is small and has the other sign. The model was 1% to 5% too low on CPU0 for the songs of the real engine (Section 5.6 of `docs/design/benchmark.md`). With 5% more time, scene 2 would leave 16% of a block for the picture instead of 20%, which is about 14 pictures a second (estimated).
+- For code in RAM the error is small and has the other sign. The model was 1% to 5% too low on CPU0 for the songs of the real engine (Section 5.6 of `docs/design/benchmark.md`). With 5% more time, scene 2 would leave 15% of a block for the picture instead of 19%, which is about 13 pictures a second (estimated).
 - Every other screen, and playing on the keys while the song runs, was left out.
 
 ### 8.3. First Try With Sound
@@ -431,6 +434,7 @@ What to try:
 - [ ] The black keys 7 to 10, counted from the left, start the four scenes at the next bar. Black key 11 plays a fill while it is held.
 - [ ] Each group of four white keys starts the clips of one track: the drums, the breaks, the bass, and the pads. A second press takes back a start that waits.
 - [ ] The knobs 1 to 4 set the levels of the tracks. MASTER sets the volume.
+- [ ] Sounds that are panned hard to the right are as loud from the speaker as those panned hard to the left.
 - [ ] Black key 2 opens the mixer. SELECT picks the row for the knobs. The four white keys of a track are mute, solo, and the throws into the delay and the reverb.
 - [ ] SELECT chooses a track on the overview, and a tap on EDIT opens it. Play it on the keys, while the song is stopped and while it runs. Does the sound come at once? OCT- and OCT+ shift the keys of the bass and the pads.
 - [ ] REC on the overview arms the selected track (OD-204). All keys then play only this track, also over a running song. REC again or HOME ends it.

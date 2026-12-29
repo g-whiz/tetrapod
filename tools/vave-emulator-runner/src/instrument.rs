@@ -267,6 +267,7 @@ fn expect_song(
     match output {
         Output::Audible => {
             expect(level <= HIGHEST, step, level)?;
+            heard.expect_mono(step)?;
             Ok(heard.expect_song(LOUD, step)?)
         }
         Output::Silent => expect_silence(level),
