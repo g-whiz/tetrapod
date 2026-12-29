@@ -8,7 +8,7 @@
 
 ## Abstract
 
-The interface is a hierarchy of screens. EDIT opens whatever is selected or held, HOME goes back up one level, and holding HOME leads to the overview. The owner has decided on these rules, on screens without help text or names under icons, on the colour palette and rounded shapes, on black keys that switch the screen except in the step editors, and on the main content of five screens: the overview that launches and stops clips, the step editors of a drum clip and of a melody, the grid of the sampler, and the editor of one chop. The owner has also decided how the user reaches the modulators and assigns them to parameters, what the first page of a hi-hat shows, that a roll looks and works the same in every step editor, and that the speed, pitch, level, and pan of the sampler share one page. The list of projects shows small pictures of the clips of each project. The mascot Tetra has a prominent role, and its looks stand in place of names for presets. As a principle for all screens, the user sees what they hear. The names of the buttons say what they open, and each state of a light has one meaning on every screen. On one screen, a button is either pressed or held with another control, and its light tells which. A key may be both. How the user chooses a synthesizer engine is decided provisionally. Most other controls are proposals or open questions, and one table lists what each control does on each screen.
+The interface is a hierarchy of screens. EDIT opens whatever is selected or held, HOME goes back up one level, and GLO with HOME leads to the overview. The owner has decided on these rules, on screens without help text or names under icons, on the colour palette and rounded shapes, on black keys that switch the screen except in the step editors, and on the main content of five screens: the overview that launches and stops clips, the step editors of a drum clip and of a melody, the grid of the sampler, and the editor of one chop. The owner has also decided how the user reaches the modulators and assigns them to parameters, what the first page of a hi-hat shows, that a roll looks and works the same in every step editor, and that the speed, pitch, level, and pan of the sampler share one page. The list of projects shows small pictures of the clips of each project. The mascot Tetra has a prominent role, and its looks stand in place of names for presets. As a principle for all screens, the user sees what they hear. The names of the buttons say what they open, and each state of a light has one meaning on every screen. On one screen, a button is either pressed or held with another control, and its light tells which. A key may be both. How the user chooses a synthesizer engine is decided provisionally. Most other controls are proposals or open questions, and one table lists what each control does on each screen.
 
 ## 1. Introduction
 
@@ -50,7 +50,7 @@ EDIT goes down one level, and HOME goes up:
 - Holding a thing and pressing EDIT opens the editor of exactly that thing, on the whole device (OD-66).
 - Holding a thing and pressing another button opens the function of that button for that thing (OD-157). For example, a clip and GLO open the settings of the clip, and a drum hit and ENV open its decay. OD-217 allows this for keys. GLO is only held (OD-218), so Section 5.17 proposes another order for the settings of a clip: first GLO, then the key.
 - A tap on HOME goes up one level. In the overview, it opens the list of projects (OD-110), unless a track is armed (Section 3.25).
-- Holding HOME leads straight to the overview (OD-110).
+- Holding HOME led straight to the overview by OD-110. By OD-217, HOME cannot have both functions, so GLO with HOME does this instead (proposal, Section 5.17).
 
 EDIT opens something and is only pressed. Until the undo moves to GLO (OD-218), the interface lets EDIT act when it is released.
 
@@ -63,7 +63,7 @@ The owner said about OD-109: "I need to think more about the details". The detai
 | Editor of a chop | Tap HOME | Grid of the sampler |
 | Grid of the sampler | Tap HOME | Overview |
 | Overview without an armed track | Tap HOME | List of projects |
-| Any screen below the overview | Hold HOME | Overview |
+| Any screen below the overview | Hold GLO and press HOME (proposal) | Overview |
 
 ### 3.2. Text on the Screen
 
@@ -151,13 +151,13 @@ The step editor of a sampler clip has a row for each of the 16 chops, in two set
 
 - Two of the black keys jump to the first and the second set (OD-185).
 - OCT- and OCT+ move between the sets (OD-202).
-- Holding SEQ and pressing OCT- or OCT+ does the same (OD-185).
+- Holding SEQ and pressing OCT- or OCT+ did the same by OD-185. The interface does not have this any more, because the two buttons do it alone (proposal, Section 5.17).
 
 Eight other black keys choose a chop of the set in view, and the last one does nothing (the project's reading of OD-185).
 
 In the step editors of drums and chops, a step can lie under a longer note of the selected row. One press of its key then ends the longer note there and enters a new note (OD-187). Turning SELECT while a step is held changes the length of its note (OD-188).
 
-In the step editor of a melody, all 27 keys are piano keys. Pressing keys enters notes at the selected step. A key that is held while the step advances makes its note last through these steps. The owner suggested a knob for advancing the step (OD-76). OCT- and OCT+ move the keys by an octave (OD-201), also while SEQ is held (OD-186).
+In the step editor of a melody, all 27 keys are piano keys. Pressing keys enters notes at the selected step. A key that is held while the step advances makes its note last through these steps. The owner suggested a knob for advancing the step (OD-76). OCT- and OCT+ move the keys by an octave (OD-201). By OD-186 they also did this while SEQ was held, which the interface does not have any more (proposal, Section 5.17).
 
 Values such as the level and the pan belong to each note and not to the step. To change them, the user holds the note, which can be new or already at the selected step, and turns a knob (OD-78). In every step editor, knobs 1 to 4 change the level, the pan, the instrument value, and the chance. Holding the note and pressing EDIT opens full pages for it (OD-190).
 
@@ -217,7 +217,7 @@ On its own screen, a modulator can be switched between two ways of moving a para
 
 A modulator is assigned on the screen that shows the parameter. The user holds LFO and turns the knob of the parameter, which is one of knobs 1 to 4. While LFO is held, ALGORITHM chooses which of the four modulators of the track is assigned (OD-108).
 
-By OD-217, LFO cannot have both the tap and the hold on one screen, and a hold alone shows nothing. Section 5.17 proposes that LFO is only held, and that EDIT opens the view then.
+By OD-217, LFO cannot have both the tap and the hold on one screen, and a hold alone shows nothing. The project assumes that LFO is only held, and that EDIT opens the view then (Section 5.17). The interface works this way, so the table above no longer describes it.
 
 ### 3.13. Pages
 
@@ -229,7 +229,7 @@ The two effects that all tracks share are called sends. Each send gets one free 
 
 ### 3.15. Undo
 
-On every screen, holding GLO and pressing OCT- undoes one step, and holding GLO and pressing OCT+ redoes it (OD-218). The interface still uses EDIT in place of GLO, as OD-116 had it. If OCT- or OCT+ was pressed while EDIT was held, releasing EDIT opens nothing.
+On every screen, holding GLO and pressing OCT- undoes one step, and holding GLO and pressing OCT+ redoes it (OD-218).
 
 ### 3.16. First Page of a Hi-Hat
 
@@ -293,7 +293,7 @@ The light of each of the 14 buttons has one of five states, and each state has t
 | Flashes with the beat | Something plays or records, or a track is armed (OD-219) |
 | Flashes fast | The unit waits for the user or for the next bar |
 
-The first three states are the owner's words of 2026-12-29 (OD-217). The last two date from OD-158. The owner did not mention them on that day, and the project keeps them for buttons with a press. The owner confirmed the flash with the beat for REC while a track is armed (OD-219). Before OD-217, the slow pulse meant that the screen of a button was open or its function was on. The interface still shows this older meaning, and Section 5.17 proposes what replaces it.
+The first three states are the owner's words of 2026-12-29 (OD-217). The last two date from OD-158. The owner did not mention them on that day, and the project keeps them for buttons with a press. The owner confirmed the flash with the beat for REC while a track is armed (OD-219). Before OD-217, the slow pulse meant that the screen of a button was open or its function was on. Section 5.17 says what replaces it.
 
 - SAVE is lit only while the project has unsaved changes. The screens of an instrument are an exception, because SAVE saves the preset there (the project's reading of OD-211).
 - OCT- and OCT+ are dark where there is no further page, octave, or set of chops, and in the step editor of a drum clip (OD-202).
@@ -413,13 +413,13 @@ The levels are proposals. A way that cites an owner decision (OD) is decided.
 | --- | --- | --- |
 | 1 | List of projects | The overview, with a tap on HOME (OD-110) |
 | 2 | The project actions | The list of projects, with EDIT for the selected project (the project's reading of OD-173) |
-| 2 | Overview of one project | The list of projects, any level below, with HOME held (OD-110), or, once the demo project exists, switch-on without a saved project (Section 5.2) |
+| 2 | Overview of one project | The list of projects, any level below, with GLO held and HOME (proposal), or, once the demo project exists, switch-on without a saved project (Section 5.2) |
 | 2 | The other screens for performing, such as the mixer | Their screen keys (OD-77) |
 | 3 | A track | The overview, with EDIT alone, which opens the selected track, or switch-on with the empty project (Section 5.2) |
 | 3 | The step editor of a clip | The overview, with the key of the clip held and EDIT |
-| 3 | The view of the four modulators of a track (OD-206) | The overview or a track, with a tap on LFO (OD-106 and Section 5.10.2). While LFO is held on the overview, the view is only a preview (OD-104). |
-| 3 | The settings of a clip | The overview, with the key of the clip held and GLO (OD-157) |
-| 3 | The scenes | The overview, with SEQ (OD-157) |
+| 3 | The view of the four modulators of a track (OD-206) | The overview or a track, with LFO held and EDIT (assumption, Section 5.17) |
+| 3 | The settings of a clip | The overview, with GLO held and the key of the clip (proposal, Section 5.17) |
+| 3 | The scenes | The overview, with SEQ held and EDIT (assumption, Section 5.17) |
 | 3 | The choice of the instrument of a track | The overview, with a turn of ALGORITHM (OD-157) |
 | 3 | The two sends | The mixer, with FX (OD-157) |
 | 3 | The settings of the project with the battery, then those of the device | Any screen, with GLO held and EDIT (OD-218) |
@@ -494,15 +494,15 @@ This table gives the functions that change with the screen. A cell or a part of 
 
 The general function of PRESETS is to change the content: a preset, a break, a sample, or the type of a drum hit (OD-220). For a preset, it shows the presets of the instrument for one second and loads another one with each click. This is decided on the overview and on the screens of an instrument other than the drum kit (OD-211, OD-220), and proposed on the other screens with this function. In the step editors, PRESETS turns the pages instead (OD-201, OD-202). The general function of ALGORITHM is to change the kind: the instrument of a track, the engine of a synthesizer or of a drum hit (OD-220), or the type of an effect. While LFO is held on a screen with parameters, ALGORITHM chooses the modulator instead (OD-108).
 
-The name of a button says what it opens, on every screen (OD-157). What this is in detail depends on the screen for SEQ, ENV, FX, LFO, SEL, OCT-, and OCT+. Tapping a button opens its page or does its action, as the next table shows. Holding some of the buttons gives a second function.
+The name of a button says what it opens, on every screen (OD-157). What this is in detail depends on the screen for SEQ, ENV, FX, LFO, SEL, OCT-, and OCT+. Each button is either pressed or held with another control, as the next table shows (OD-217).
 
 | Button | Function |
 | --- | --- |
-| HOME | A tap goes up one level, and in the overview it opens the list of projects, or only ends the arming of a track (OD-204). Holding it leads to the overview (OD-110). In the picker (OD-140) and in the question about unsaved changes (OD-172), it cancels. |
+| HOME | A tap goes up one level, and in the overview it opens the list of projects, or only ends the arming of a track (OD-204). With GLO held, it leads to the overview (proposal). In the picker (OD-140) and in the question about unsaved changes (OD-172), it cancels. |
 | EDIT | Opens whatever is selected (OD-109) or held (OD-66). While GLO is held, it opens the global values (OD-218). In the list of projects, it opens the project actions and not the project (the project's reading of OD-173). |
-| SEQ | Opens the steps of the clip. On the overview, it opens the scenes. Held while a knob turns, it opens the curve of the knob's value on every page of the sound (OD-157, OD-191). Held with OCT- or OCT+, it changes the octave in the step editor of a melody (OD-186), as these buttons do there without SEQ (OD-201), and the set of 8 chops in that of a sampler clip (OD-185, OD-202). |
+| SEQ | Is only held (assumption, Section 5.17). With EDIT, it opens the steps of the clip, and on the overview the scenes. While a knob turns, it opens the curve of the knob's value on every page of the sound (OD-157, OD-191). |
 | ENV | Opens how a sound changes over time (OD-157): the envelope of the synthesizer, the decay of a drum hit, or the shot mode, the fade-out, the attack, and the release of a chop (OD-164) |
-| LFO | Leads to the modulators (OD-157). Tapping it opens the view of the four modulators of a track (OD-206), from the overview (OD-106) or from inside a track (Section 5.10.2). Holding it shows this view on the overview (OD-104), and assigns a modulator on a screen with parameters (OD-108). |
+| LFO | Is only held (assumption, Section 5.17). With EDIT, it opens the view of the four modulators of a track (OD-157, OD-206), from the overview or from inside a track (Section 5.10.2). On a screen with parameters, it assigns a modulator with a knob (OD-108). |
 | FX | Opens the effects of the track (Section 5.10.1). In the mixer, it opens the two sends (OD-157). |
 | ARP | Opens the note effects of the track (OD-157) |
 | GLO | Is only held, on every screen, and does nothing alone. With OCT- it undoes, with OCT+ it redoes, and with EDIT it opens the global values: the tempo, the key, the seed, and the battery, then the settings of the device (OD-218). |
@@ -512,17 +512,17 @@ The name of a button says what it opens, on every screen (OD-157). What this is 
 | REC | On the overview, arms the highlighted track or ends this (OD-204). Section 6.4 of `docs/design/sequencer.md` proposes what it does on the other screens. |
 | PLAY/STOP | Starts and stops the song. Section 6.4 of `docs/design/sequencer.md` proposes what it does during a count-in. |
 
-This table gives SEQ, LFO, and HOME what the owner chose before OD-217, which rules out some of it. Section 5.17 proposes how to resolve that.
+Before OD-217, SEQ, LFO, and HOME had a function for a press and others for a hold (OD-104, OD-106, OD-110, OD-157). Section 5.17 says how the project resolves that.
 
-On the other screens where OCT- and OCT+ turn the pages and the keys play the instrument, holding SEQ and pressing one of them also changes the octave (proposal, question 1 in Section 6). The step editor of a melody has this control too (OD-186).
+On the other screens where OCT- and OCT+ turn the pages and the keys play the instrument, holding SEQ and pressing one of them also changes the octave (proposal, question 1 in Section 6, not built).
 
-Until the interface follows OD-217 and OD-218, a button that was held and used for something else does nothing when it is released. This holds for EDIT and for LFO (OD-104 and Section 5.10.3). For SEQ it is a proposal: after a knob was turned, or another key or button was pressed, the release opens nothing.
+A button that opens a screen together with a held one ends the hold. The lights then show what the new screen offers, also if the held button goes up later (proposal).
 
 These proposals complete the functions of OD-157:
 
 - A press of SAVE saves the project or, on the screens of an instrument, the preset (OD-211). Holding it does nothing more.
 - GLO opens the settings of a clip together with its key: first GLO, then the key.
-- In the present interface, a press of a screen key, HOME, or GLO counts as held after 350 ms.
+- A press of a screen key counts as held after 350 ms in the present interface.
 - If the held thing has no function for a button, the button acts as if nothing were held. This matters on screens where the keys play notes.
 - On the overview and the mixer, holding SEQ automates nothing, because no lane reaches the values of the mixer (OD-14).
 - On the overview, ENV, FX, and ARP act on the selected track.
@@ -530,7 +530,6 @@ These proposals complete the functions of OD-157:
 
 These proposals complete the lights of Section 3.20:
 
-- The present interface lights a button only for a press. The light of GLO, which is only held, is therefore still off (OD-217 asks for the slow pulse).
 - SAVE is also dark while the song plays, because a press does nothing then. This applies as long as the unit can save only while playback is stopped (OD-18).
 - SAVE is also dark while the battery is too low for a save (Section 5.14), because a press does nothing then. This includes the question about unsaved changes, where SAVE is otherwise solid (OD-172).
 - A button whose screen is not built yet is dark, because it does nothing yet.
@@ -638,7 +637,7 @@ The general functions are the same on every screen that has them:
 
 A launch or a stop that comes from a scene and still waits makes the light of its clip flash fast on the overview, as in Section 5.4. A scene stops a track by the launch quantization, because OD-131 covers only the key of a clip.
 
-Inside a synthesizer track, including the step editor of its clips, the black keys play notes. In the step editors of drums and chops, they choose the row (Section 5.8). They start no scene and play no fill there. To switch the screen from any of these screens, the user holds HOME, which leads to the overview (OD-110), and then presses a screen key.
+Inside a synthesizer track, including the step editor of its clips, the black keys play notes. In the step editors of drums and chops, they choose the row (Section 5.8). They start no scene and play no fill there. To switch the screen from any of these screens, the user holds GLO and presses HOME, which leads to the overview, and then presses a screen key.
 
 ### 5.7. Mixer
 
@@ -786,7 +785,7 @@ Section 3.12 describes the decided way: hold LFO, choose the modulator with ALGO
 
 - Turning the knob sets the amount. Turning the amount back to 0 removes the connection.
 - Turning the knob of a parameter that cannot be modulated does nothing. Such parameters are choices, on and off, and the macros (Section 3 of `docs/design/modulation.md`).
-- Inside a track, LFO opens the view of the four modulators only when it is released, because holding it assigns. If the user has assigned or chosen something in the meantime, the release opens nothing.
+- LFO with EDIT opens the view of the four modulators (assumption, Section 5.17).
 
 On the overview and the mixer, knobs 1 to 4 belong to different tracks. Each knob assigns a modulator of its own track there, as OD-108 names no exception. The selected number stands for the modulator with this number in each track (proposal).
 
@@ -1023,7 +1022,7 @@ The global values show the battery, and holding GLO and pressing EDIT opens them
 
 The global values show the indicator in small. It is large on the battery page, which belongs to the settings of the device, and OCT+ leads there from the global values.
 
-The interface does not have this way yet. It shows the battery page while GLO is held alone, which OD-217 and OD-218 end. While the page shows, the other buttons, the knobs, and the lights of the buttons are off. The keys work until the page appears and do nothing while it shows. A key that was already down keeps its note until it goes up.
+So far, the screen that GLO with EDIT opens shows only the large battery, and HOME leads back to the screen before. The other values of the project and the settings of the device are missing there.
 
 The list of projects also always shows the battery indicator, in small where the four cards meet. The overview shows it in the same place between the tracks, but only when the battery is low. Whether it always shows there is open (question 59 in Section 6). The other screens do not show it, because their shapes leave no free place that is common to all.
 
@@ -1153,15 +1152,15 @@ Section 3.25 gives what the owner decided. The rest is proposed:
 - A key also selects its hit or its chop on the armed track, as on the first screen.
 - OCT- and OCT+ change the octave of an armed synthesizer. For drums and the sampler, they are dark.
 - Clips that play go on, and PLAY/STOP works, so the user can play over a running song.
-- SELECT moves only the highlight. The knobs 1 to 4 and the other buttons work as without an armed track, and EDIT, SEQ, and ENV open the highlighted track. EDIT opens it also while a key is held, because a held note has no function for EDIT.
-- A tap on HOME only ends the arming and opens nothing. The next one opens the list of projects. Holding HOME leaves the track armed.
+- SELECT moves only the highlight. The knobs 1 to 4 and the other buttons work as without an armed track, and EDIT, SEQ with EDIT, and ENV open the highlighted track. EDIT opens it also while a key is held, because a held note has no function for EDIT.
+- A tap on HOME only ends the arming and opens nothing. The next one opens the list of projects. GLO with HOME does nothing there, because the overview shows already.
 - The track stays armed while another screen is open, but its keys have their usual functions there. The screen keys do not work on the overview while a track is armed, so the way to the mixer is to end the arming first. There is one exception: if the user holds the screen key of the overview on the mixer and arms a track meanwhile, letting go of the key leads back to the mixer.
 - A held note ends at once when the user arms a track, ends this, or opens another screen from the overview. A note that was held on another screen ends when the overview with an armed track opens.
 - The project does not store the armed track, and the undo does not know it. No track is armed in a project that has just opened.
 
 The icon of the armed track is dark on a white square with round corners, as the letters of an active mute or solo are on the mixer. The highlighted track has the yellow frame. The two marks differ in shape and place and in how bright they are, so they do not depend on seeing colours. The white square lies beside the level and covers no clip.
 
-The light of REC is solid on the overview while no track is armed, and pulses slowly while one is. HOME is solid while a track is armed. The lights of the keys show the keys that sound, as on the first screen of an instrument, and not the clips.
+The light of REC is solid on the overview while no track is armed, and flashes with the beat while one is (OD-219). While the song is stopped, the beat comes from its tempo. HOME is solid while a track is armed. The lights of the keys show the keys that sound, as on the first screen of an instrument, and not the clips.
 
 ### 5.17. Rules and Map of the Controls
 
@@ -1201,31 +1200,36 @@ These keys are dual:
 A light cannot tell that a key can also be held, because it shows what is there. The proposed sign appears when the key goes down: the buttons that work with it are solid. Whether that is enough depends on the keys:
 
 - Steps: It is enough for EDIT, which is dark before. The knobs have no lights, so the strip with the values of the note has to show SELECT with the length and PRESETS with its pages too. The double tap has no sign, so SEL on the pages of a note splits it as well.
-- Clips: It is not enough by itself, because EDIT is solid before too. While the key of a clip is held, all other buttons therefore go off and do nothing.
+- Clips: It is not enough by itself, because EDIT is solid before too. While the key of a clip is held, all other buttons therefore go off and do nothing (proposal, built).
 - Hits and chops: It needs no further sign, because the press selects the hit or the chop, and EDIT and ENV open the selected one without the hold too.
 
 In the same way, the screen has to mark the values whose knobs work while a button is held.
 
-What the owner decided earlier collides with these rules in several places. The entries `known` of the map list each collision with the decisions that it touches and one proposed solution. The check passes with them, and it fails for a new violation and for an entry that no longer fits. The entries `exception` hold deviations from the proposed rules 5 and 6 that the project wants to keep, and none from a decided rule. With all solutions, only these exceptions remain.
+What the owner decided earlier collides with these rules in several places. The entries `known` of the map list each collision with the decisions that it touches and one proposed solution. The check passes with them, and it fails for a new violation and for an entry that no longer fits. The entries `exception` hold deviations from the proposed rules 5 and 6 that the project wants to keep, and none from a decided rule. With all solutions, only these exceptions remain. The solutions for SEQ, LFO, GLO with a clip, and HOME are in the map as its entries, and no longer known problems.
 
-The solutions follow one pattern: GLO, SEQ, and LFO are held on every screen where they do something, and all other buttons are pressed.
+The solutions follow one pattern, which the interface has: GLO, SEQ, and LFO are held on every screen where they do something, and all other buttons are pressed. The table also names partners that are not built yet.
 
 | Held | Partners |
 | --- | --- |
 | GLO | OCT- and OCT+ undo and redo, and EDIT opens the global values (OD-218). HOME leads straight to the overview, REC opens the settings of the recording, and on the overview the key of a clip opens the settings of the clip without a launch (proposals). |
-| SEQ | EDIT opens the steps, or the scenes on the overview (assumption). Knobs 1 to 4 open the curve of a value (OD-191). OCT- and OCT+ move the keys on screens with pages (proposal). |
+| SEQ | EDIT opens the steps (assumption). On the overview, it is to open the scenes, and it opens the steps of the last clip until that screen exists. Knobs 1 to 4 are to open the curve of a value (OD-191), and OCT- and OCT+ to move the keys on screens with pages (proposal). |
 | LFO | Knobs 1 to 4 assign, and ALGORITHM chooses the modulator (OD-108). EDIT opens the four modulators (assumption). |
 
-Two points are assumptions of the project. The owner was asked about them on 2026-12-29 and did not answer:
+These points are assumptions of the project. The owner was asked about them on 2026-12-29 and did not answer:
 
-- SEQ and LFO are only held, and EDIT opens their screens.
+- SEQ and LFO are only held, and EDIT opens their screens. LFO with EDIT opens the modulators.
 - The keys of empty steps and empty slots stay dark, although a press does something there.
 
-The button of the open screen is off, because HOME leaves it.
+These rules complete the pattern (proposals, built):
+
+- The button of the open screen is off, because HOME leaves it. In the step editors, SEQ is therefore off, and HOME and then EDIT lead from the steps to the track.
+- The held button keeps its slow pulse.
+- While a button is held, the keys that do not work with it are dark. They still play the instrument on a screen where they play it, and do nothing else.
+- FX, ENV, and LFO work on the overview, on the screens of an instrument, and in the step editors. LFO also works on the mixer and with the insert effects.
 
 `just interface-map-violations` prints each violation. `just interface-map DIRECTORY` writes the map as a Mermaid flowchart and as JSON.
 
-The entries of the built screens come from reading `vave-ui`. What the interface still does until OD-218 is built is marked `interim`. No test compares the map with the code yet, so either can change alone.
+`just check-interface-controls` compares the map with the code. A program follows the way to each built screen, and the check compares its answers with the map: the lights of the 14 buttons at rest and while a control is held, where each control leads, and that a control without a function changes nothing, which it sees from the picture and the lights. The check does not see the sound, the lights of the keys, or whether a knob changes what the map says. A function with a condition may be on or off, but its light has to agree. What the interface does until a planned function exists is marked `interim`.
 
 ## 6. Open Questions
 

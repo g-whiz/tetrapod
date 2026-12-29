@@ -61,20 +61,17 @@ These controls lead from screen to screen:
 
 | Control | Function |
 | --- | --- |
-| HOME, tapped | Goes one level up: from the pages of a note to the step editor, from the editor of a chop, the pages of a sound, the choice of an engine, and the modulators to the first screen of the track, from the pages of a modulator to the four modulators, from the page of an insert effect to the slots of the track, from the slots to the first screen of the track, from the delay and the reverb to the mixer, from the question about unsaved changes to the list of projects, and from every other screen to the overview. On the overview, it ends the arming of a track, or else opens the list if the caller has offered one (Section 3.3). A tap does nothing on the list. |
-| HOME, held for 350 ms | Leads to the overview |
-| EDIT, when it goes up | Goes one level down, into the clip, chop, or note whose key was held, or else into the selected track, card, hit, chop, insert effect, or modulator. It does nothing on the other screens. On the list of projects, it is kept for the actions of a project, which do not exist yet. |
-| EDIT with OCT- or OCT+ | Undoes a step, or redoes it. EDIT then opens nothing. |
-| SEQ | Opens the step editor of the selected clip, also from the overview, because the screen for the scenes (OD-157) does not exist yet. In a step editor, it leads to the first screen of the track when it goes up. Any other press and any turn in the meantime uses it up, so its release then does nothing. The press that opened the editor does not leave it either. On the pages of a note, it leads back to the steps. |
-| SEQ with OCT- or OCT+ | In the step editor of a melody, changes the octave of the keys. In that of the sampler, shows the other 8 chops. OCT- and OCT+ do the same alone. |
-| ENV | Opens the page of the selected sound with the decay of its loudness: page 3 of a synthesizer, the first page of a hit, which for noise shows the decay of the noise, and the second page of a chop, with its mode (OD-157). It works on the same screens as SEQ. On its own page, it leads to the first screen of the track. |
-| FX | Opens the insert slots of the selected track, and in the mixer the delay and the reverb (OD-157, Section 3.6). On these screens, it leads back as HOME does. It does nothing on the list of projects and on the question about unsaved changes. |
+| HOME | Goes one level up: from the pages of a note to the step editor, from the editor of a chop, the pages of a sound, the choice of an engine, and the modulators to the first screen of the track, from the pages of a modulator to the four modulators, from the page of an insert effect to the slots of the track, from the slots to the first screen of the track, from the delay and the reverb to the mixer, from the question about unsaved changes to the list of projects, and from every other screen to the overview. On the overview, it ends the arming of a track, or else opens the list if the caller has offered one (Section 3.3). From the battery page, it leads back to the screen before. It does nothing on the list. |
+| EDIT | Goes one level down, into the clip, chop, or note whose key was held, or else into the selected track, card, hit, chop, insert effect, or modulator. It does nothing on the other screens. On the list of projects, it is kept for the actions of a project, which do not exist yet. |
+| SEQ, held | Does nothing alone. With EDIT, it opens the step editor of the selected clip, also from the overview, because the screen for the scenes (OD-157) does not exist yet. It works on the overview, on the screens of an instrument, and with the insert effects and the pages of a modulator. In a step editor, it is off, and HOME and then EDIT lead to the first screen of the track. |
+| ENV | Opens the page of the selected sound with the decay of its loudness: page 3 of a synthesizer, the first page of a hit, which for noise shows the decay of the noise, and the second page of a chop, with its mode (OD-157). It works on the overview, on the screens of an instrument, and in the step editors, and is dark on its own page. |
+| FX | Opens the insert slots of the selected track, and in the mixer the delay and the reverb (OD-157, Section 3.6). It works on the same screens as ENV, and in the mixer. |
 | OCT- and OCT+ | Turn the pages of a note, of a sound, of an insert effect, and of the delay and the reverb. Change the octave of a synthesizer on its first screen and in the step editor of a melody. On the overview, change the octave of an armed synthesizer. In the step editor of the sampler, show the first and the second 8 chops (OD-202). In that of the drums, both are dark. On the grid of the sampler, OCT+ opens the first page of the selected chop, and OCT- leads back from there (OD-163). |
 | REC | On the overview, arms the highlighted track in place of any other one, or ends this if it is armed. It does nothing on the other screens. |
 | PRESETS | In a step editor, turns the pages of 16 steps (OD-201, OD-202). While a note is held there, turns between the two pages of its values. In the editor of a chop, takes another break. On the first screen of the drums, changes the type of the selected hit (Section 3.8). |
-| LFO, held | Does nothing alone. With EDIT, it opens the four modulators of the track (proposal). With knobs 1 to 4, it assigns the selected modulator to what the knob changes without it: on the first screen or a page of a synthesizer or of a hit, on the first page of a chop, on the page of an insert effect, on the mixer, and on the overview, where the knobs change the levels. With ALGORITHM, it selects a modulator (Section 3.7). |
+| LFO, held | Does nothing alone. With EDIT, it opens the four modulators of the track (assumption of the project). With knobs 1 to 4, it assigns the selected modulator to what the knob changes without it: on the first screen or a page of a synthesizer or of a hit, on the first page of a chop, on the page of an insert effect, on the mixer, and on the overview, where the knobs change the levels. With ALGORITHM, it selects a modulator (Section 3.7). |
 | ALGORITHM | Opens the choice of an engine from the first screen of a synthesizer, and moves the frame there. On the slots and on the page of an insert effect, changes the kind of the effect, and on both screens of the modulators that of the selected one. On the first screen of the drums and on the pages of a hit, changes the engine of the hit (Section 3.8). In a melody, it scrolls. |
-| GLO, held for 350 ms | Shows the battery page over the present screen until it goes up (Section 3.5). A tap does nothing yet. |
+| GLO, held | Does nothing alone. With OCT- it undoes a step, and with OCT+ it redoes one (OD-218). With HOME it leads to the overview (proposal), and with EDIT it opens the battery page (Section 3.5). It works on every screen, but the question about unsaved changes knows no undo. |
 | SEL | Takes the engine in the frame if it exists, and leads back to the first screen. Opens the selected modulator. Section 3.3 gives its functions for the projects. It does nothing on the other screens. |
 
 Section 5.11 of `docs/design/interface.md` describes the first screens of the drum kit and of a synthesizer, the pages of their sounds, and the choice of an engine. In this code, a synthesizer has 7 pages, by OD-176 and OD-178. The cards on the first screen follow the order of the pages: the waves, the loudness, the filter, and the voices. Knobs 1 to 4 change `Mix`, `Release`, `Cutoff`, and `Detune` there. The place of the output and of the pages after it is a proposal:
@@ -93,23 +90,23 @@ Section 5.11 of `docs/design/interface.md` describes the first screens of the dr
 - Legato is the opposite of the parameter `Retrigger` (OD-178). It is on when `Retrigger` is off, and the loudness then carries on from one connected note to the next. A turn to the right switches it on. The engine and stored values keep the meaning of `Retrigger`.
 - The sounds of `vave-demo` have no filter envelope. A user can make one of a modulator (Section 3.7), and presets are to bring theirs with them.
 
-The function `Interface::light` decides for each of the 14 buttons whether a short press does anything and what its light shows. `press_button` asks it first, so the light and the function cannot disagree. A test compares both on every screen and after random events. The owner decided what the buttons open (OD-157) and what the lights mean (OD-158, Section 3.20 of `docs/design/interface.md`). Section 5.4 of that document proposes the details that OD-158 leaves open, and this table gives those of the code:
+The function `Interface::light` decides for each of the 14 buttons whether it does anything and what its light shows. `press_button` asks it first, so the light and the function cannot disagree. A test compares both on every screen and after random events. The owner decided what the buttons open (OD-157) and what the lights mean (OD-158, Section 3.20 of `docs/design/interface.md`). A button is either pressed or held on a screen, never both (OD-217). `just check-interface-controls` compares the lights and the ways with the map of Section 5.17 there. Section 5.4 there proposes the details that OD-158 leaves open, and this table gives those of the code:
 
 | Light | Time | Buttons |
 | --- | --- | --- |
 | Solid | - | Each button that works here, and PLAY/STOP while the song is stopped |
-| Slow pulse | On for 1.6 s of every 2 s | SEQ in a step editor and on the pages of a note, ENV on the page that it opens, and REC on the overview while a track is armed. LFO pulses on the overview and on the screens where it assigns, because it works there only while it is held. On the list of projects, the white key of the selected one pulses in the same way (Section 3.3), and so do the black keys of the selected row and set in the step editors of drums and chops. |
-| Flash with the beat | On for the first half of each beat | PLAY/STOP while the song plays |
+| Slow pulse | On for 1.6 s of every 2 s | GLO, SEQ, and LFO, wherever they work and while they are held. On the list of projects, the white key of the selected one pulses in the same way (Section 3.3), and so do the black keys of the selected row and set in the step editors of drums and chops. |
+| Flash with the beat | On for the first half of each beat | PLAY/STOP while the song plays, and REC on the overview while a track is armed. While the song is stopped, the beat of REC comes from the tempo and the time. |
 
 The times are proposals. No button flashes fast yet, because SAVE and HOME are solid on the question about unsaved changes (OD-172). These rules complete the table:
 
-- A function that needs a hold does not light the button. HOME is therefore dark on the list, although holding it leads to the overview, and EDIT is dark in the editors while no note is held, although it gives the undo.
-- While EDIT is held, OCT- is lit if there is a step to undo, and OCT+ if there is one to redo. HOME is dark then, and so is EDIT while HOME is held. While LFO is held, only LFO and EDIT are lit, and both are solid.
-- A press of any other button uses up a held HOME, EDIT, or SEQ, also if the pressed button is dark. The held button then does nothing when it goes up, and HOME no longer leads to the overview. A light stands only for what a short press of its own button does, so it does not show this. OCT- and OCT+ still undo and redo while EDIT stays down.
-- A press of a dark button still counts as another control for a held note, which then stays. While GLO is held, the other buttons and the knobs do not count, but the press of GLO itself has kept the notes that were held before it.
-- FX is solid wherever it works, also on the screens that it closes, because a slow pulse stands for a function that needs a held button.
-- ARP is dark, because its screens and functions do not exist. REC is dark on every screen but the overview, because no screen records yet. GLO is dark, because only holding it does anything.
-- All 14 are dark while a request for a project waits, and while GLO is held.
+- While GLO, SEQ, or LFO is held, exactly the buttons that work with it are solid, and it pulses itself. OCT- is lit with GLO if there is a step to undo, and OCT+ if there is one to redo. The lights of the keys are off.
+- While the key of a clip is held, only EDIT is lit, and the other buttons do nothing.
+- Only one button can be held at a time. A second one of GLO, SEQ, and LFO is dark while the first is down. A button that opens a screen with a held one ends the hold.
+- A press of a dark button still counts as another control for a held note, which then stays. While GLO or SEQ is held, the knobs do nothing.
+- The button of an open screen is dark: FX with the effects, ENV on the page that it opens, and LFO with the modulators.
+- ARP is dark, because its screens and functions do not exist. REC is dark on every screen but the overview, because no screen records yet.
+- All 14 are dark while a request for a project waits.
 - PLAY/STOP is green when its light is on, and shows its warm LED when it is off (Section 5 of `docs/design/instrument.md`). The emulator shows only the warm LED, so there the button is lit when its light should be off. `just check-device-prototype` checks which of the other buttons are lit on the overview.
 
 The undo covers notes, the lengths of clips, chops, the values of the sounds, the effects with their kinds, their switches, and the settings of the delay and the reverb, and the modulators with what they move. It covers neither the other values of the mixer nor launches (proposal). A step of the undo lasts while any key is down. With every key up, it lasts while one knob turns without a pause of 1 s. A note that a single tap removes after the wait for a second one is a step of its own.
@@ -279,7 +276,7 @@ If the open project has unsaved changes, the interface asks for a save before th
 These points are proposals:
 
 - SELECT moves only between the two buttons, and the green one is selected first. The third choice, to cancel, has no icon, because HOME is enough for the owner. HOME leads to the list.
-- On the question, SEL, SAVE, HOME, and PLAY/STOP work, and holding GLO shows the battery page (Section 3.5). The other buttons and the keys do nothing.
+- On the question, SEL, SAVE, HOME, and PLAY/STOP work, and so does GLO with HOME or EDIT. The other buttons and the keys do nothing.
 - SAVE saves the open project on every other screen, but only if it has unsaved changes and the song is stopped (OD-18). Otherwise SAVE is dark and does nothing.
 - The green and the red are `green9` and `red9` of the palette of Radix [RADIX]. The owner agreed to both, although the red is close to the colour of track 1.
 - A change of a note, a chop, a value of a sound, an effect, a modulator, what a modulator moves, or a value of the mixer, including mute and solo, makes a project unsaved. So does an undo, even one that leads back to what was saved. A launch and a throw do not.
@@ -323,7 +320,7 @@ The module `battery` turns the counts of the battery into the bars of Section 5.
 
 The first bars wait for three readings, and use their median without smoothing and without the hysteresis. While a count is missing, the bars stay as they are.
 
-The battery page is not a `Screen`. It covers the present one, whose keys can still go up, and `Interface::shows_battery` says whether it shows.
+The battery page is the screen `Screen::Settings`, which GLO with EDIT opens from every other one. HOME leads back to the screen before. The other values of the project are to join it.
 
 These are the sources of the count:
 
@@ -395,7 +392,7 @@ Each track has four modulators, and `Modulation` in the session holds their kind
 
 - An envelope runs for each voice, and the other kinds run once for the track (proposal).
 - The white keys select a step on page 1 of the steps, and play the instrument on every other page.
-- LFO pressed alone draws nothing. After the first turn of a knob while it is held, the screen shows the curve of the selected modulator and the amounts in place of the values.
+- LFO held alone only lights EDIT. After the first turn of a knob while it is held, the screen shows the curve of the selected modulator and the amounts in place of the values.
 - One detent changes an amount by 1%. An amount of 0 removes the connection. A connection that finds no free place is refused.
 - An envelope needs one of the 16 connections of the voices for each value that it moves. A turn of ALGORITHM skips it if too few are left, and goes on to the next kind. After a skipped kind or a refused connection, the numbers and the dots of the modulators that use up the connections are red until the next turn or press (proposal).
 - A dot on the card of a modulator stands for each value that it moves. With more than 8 values, the card shows their number.
@@ -408,7 +405,7 @@ Each track has four modulators, and `Modulation` in the session holds their kind
 - Only parameters that `vave-mod` lets a modulator move can be assigned, so choices cannot. `Interface::destinations` returns the parameters of a screen, and `Session::parameter` their values, so a further screen needs an entry in both.
 - `ModulatorCurve` of `vave-mod` draws each curve with the functions that the sound uses. After each block, the track reports the position of its modulators, and `Session::set_modulator_positions` takes them for the moving point. A point that moves redraws only its rows.
 - `Session::modulator_curve` gives a random modulator the seed of the project and the number of the track, as the patch gets them, so the curve shows the values that play.
-- LFO with EDIT opens the modulators of the selected track. This is an assumption of the project, which the owner has not confirmed. LFO held alone only lights EDIT. The owner decided that no view shows all 16 modulators of a project, and that a button is on one screen either pressed or held.
+- LFO with EDIT opens the modulators of the selected track. This is an assumption of the project, which the owner has not confirmed. The owner decided that no view shows all 16 modulators of a project, and that a button is on one screen either pressed or held.
 
 These parts are missing: the switch between one direction and both for the envelope and the steps, the screen with all connections of a modulator, an assignment to a single chop, on the delay and the reverb, and on the pages of the modulators, and the values in a stored project.
 

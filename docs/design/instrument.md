@@ -215,7 +215,7 @@ A pulse uses only the 15 fractions from 1/4 to 1 whose denominator is at most 7,
 
 The alternative was a pattern of 4 sweeps with 1 to 4 lit ones, and a mixture of neighbouring patterns for the levels between them. It has finer steps, but the mixture adds slow changes. At a level of 21/64 it changes the brightness by 41% of its mean, up and down, at 36 Hz, and at 19/64 by 30% at 21 Hz (calculated). The eye sees changes at these rates.
 
-While the panel shows lights, the test build adds some for a comparison on five buttons. The interface leaves GLO dark on every screen. Where it switches SEL on, for example in the choice of an engine, SEL is solid and does not blink. ENV, FX, and LFO have the look of the comparison also where the interface switches them on:
+While the panel shows lights, the test build adds some for a comparison on five buttons. GLO, which the interface lets pulse on every screen, has the look of the comparison too. Where it switches SEL on, for example in the choice of an engine, SEL is solid and does not blink. ENV, FX, and LFO have the look of the comparison also where the interface switches them on:
 
 | Button | Light |
 | --- | --- |
@@ -422,7 +422,7 @@ Host tests cover `vave-app`, with every value of the measurement for a clock tha
 - The display gets the six commands of the driver, the whole start-up with its waits, and then a picture. Nothing else comes between them.
 - No command `FA`, `FC`, or `FE` ever goes out. The runner checks this in every scenario.
 - The light of a clip is on, and the light of ARP is off, because ARP has no function yet.
-- In the test build, the light of FX pulses twice in 4.1 s, that of SEL blinks, and those of ENV, LFO, and GLO have their steady brightness. In the release build, ENV and FX are fully lit, because they work on the overview, LFO is on for 1.6 s of every 2 s, and the other two are dark.
+- In the test build, the light of FX pulses twice in 4.1 s, that of SEL blinks, and those of ENV, LFO, and GLO have their steady brightness. In the release build, ENV and FX are fully lit, because they work on the overview, LFO and GLO are on for 1.6 s of every 2 s, and SEL is dark.
 - While the test build measures (`just check-device-song-times`), and when it may not run code from RAM (`just check-device-recovery`), the whole panel is dark.
 - The keys start the song and open screens.
 - No sample is louder than a quarter of full scale, also with MASTER and the levels of all tracks at their ends. After the turn of each of the knobs 1 to 4, the overview has to show the level of its track at its end, and those of the later tracks not yet. The loudest one must then be above an eighth, so that a missing division shows. In the test build every sample is 0.
@@ -442,8 +442,8 @@ These checks belong to the bootstrap session of the test of CPU1 (Section 5.9 of
 | Check | What the owner does | What is right | What we do if it is wrong |
 | --- | --- | --- | --- |
 | U1: keys, before any song | On the overview, turn SELECT to the last track and tap EDIT. Hold each of the 27 keys for a second. | The light of the held key comes on, and no other light changes, apart from the test lights (Section 5.1). | Write down which key lit what. A whole column that is wrong means that an edge is too short. Stop, and correct it in a new build with a new session. |
-| U1: buttons | Tap OCT+, OCT-, SEQ, SEQ, and HOME. Then hold FX, and tap HOME twice after it. Hold SEL, LFO, GLO, SAVE, ARP, REC, and ENV one after another. For each, the agent runs `status` before and while the button is held. HOME and PLAY come last. | The first five change the screen or their light. FX opens the insert slots of the selected track, GLO shows the battery while it is held, and ENV opens the page with the envelope. REC arms the last track, whose icon the overview then shows on a white square, and its light pulses. The other four change nothing. For all eight, the first number of `values` is 0 before and above 0 while the button is held. PLAY starts the song. | As for the keys. |
-| U1: knobs | On the overview, turn SELECT and the knobs 1 to 4 by five clicks to the right and back. On the last track, tap EDIT and SEQ, turn PRESETS by three clicks to the right and back, and turn ALGORITHM. Turn MASTER while the agent runs `status`. | SELECT moves by one track for each click, and the knobs 1 to 4 return to their old level. PRESETS moves the view by 16 steps for each click, and ALGORITHM moves the notes by one row. MASTER gives a first number above 0. | Count the clicks that were lost or doubled. This does not stop the session. |
+| U1: buttons | Tap OCT+, OCT-, SEQ with EDIT, and HOME. Then hold FX, and tap HOME twice after it. Hold SEL, LFO, GLO, SAVE, ARP, REC, and ENV one after another. For each, the agent runs `status` before and while the button is held. HOME and PLAY come last. | These change the screen or their light. FX opens the insert slots of the selected track, GLO and LFO light the buttons that work with them, and ENV opens the page with the envelope. REC arms the last track, whose icon the overview then shows on a white square, and its light flashes with the beat. The other three change nothing. For all eight, the first number of `values` is 0 before and above 0 while the button is held. PLAY starts the song. | As for the keys. |
+| U1: knobs | On the overview, turn SELECT and the knobs 1 to 4 by five clicks to the right and back. On the last track, tap SEQ with EDIT, turn PRESETS by three clicks to the right and back, and turn ALGORITHM. Turn MASTER while the agent runs `status`. | SELECT moves by one track for each click, and the knobs 1 to 4 return to their old level. PRESETS moves the view by 16 steps for each click, and ALGORITHM moves the notes by one row. MASTER gives a first number above 0. | Count the clicks that were lost or doubled. This does not stop the session. |
 | U2: first run from RAM | Watch the unit. The agent runs `status`, then `test play-demo` twice, and collects for 4 minutes. | `ram_code_refused = no`. After the second command every light goes dark, also PLAY and the test lights, and the agent gets reports whose numbers go on. | If the status says `yes`, the windows are closed, and the panel and the display stay dark from the start: keep the four `values`, and go on with the proofs. If the unit restarts or does not answer, do not repeat it. The agent reads the records in download mode, and the engine goes back into the flash. |
 | U2: restart without a power cycle | Leave the power switch alone. The agent runs `test stop-masked`, waits for the restart, and repeats the row above. | The same, and the keep-alive answer names the watchdog | As above. A failure only here points to old code in a cache (Section 3.5 of `docs/design/device-toolchain.md`). |
 | U3: lights after a hang | Start the song with PLAY, and look at the lights while the agent runs `test stop-masked`, and after the restart `test panic`. | All lights go dark at once and stay dark for about 8 s, until the unit starts again. | One to three bright lights do no known harm in 8 s. Do not repeat the test, and correct it before the next build. |
@@ -545,21 +545,21 @@ What to try:
 - [ ] SELECT chooses a track on the overview, and a tap on EDIT opens it. Play it on the keys, while the song is stopped and while it runs. Does the sound come at once? OCT- and OCT+ shift the keys of the bass and the pads.
 - [ ] REC on the overview arms the selected track (OD-204). All keys then play only this track, also over a running song. REC again or HOME ends it.
 - [ ] ENV on the bass or the pads, then the knobs. Do you hear each change?
-- [ ] On the first screen of the drums, choose a hit with a key or SELECT. Turn PRESETS for its type and ALGORITHM for its engine. Does each sound come at once, and does it fit its type? Judge the sounds of FM and Noise above all, because nobody has heard them yet. Hold EDIT and tap OCT- to bring the old sound back.
+- [ ] On the first screen of the drums, choose a hit with a key or SELECT. Turn PRESETS for its type and ALGORITHM for its engine. Does each sound come at once, and does it fit its type? Judge the sounds of FM and Noise above all, because nobody has heard them yet. Hold GLO and tap OCT- to bring the old sound back.
 - [ ] On a page of the bass, hold LFO and turn a knob. Does the sound move, and does the picture show it? A turn back to 0 ends it. LFO with EDIT opens the four modulators.
 - [ ] FX with a track selected opens its three effects. SELECT chooses the slot, and ALGORITHM its kind. Knobs 1 to 3 switch the slots on and off. EDIT opens the pages with the values, and OCT- and OCT+ turn them.
 - [ ] On the page of a distortion, SELECT chooses one of 8 types. Does a change of the type, or of `Tone` from 0 dB, click?
 - [ ] On the page of a filter, knob 4 sets the slope to 6, 12, or 24 dB. On page 4 of the bass or the pads, knob 1 chooses one of seven filters. Does the curve fit what you hear?
 - [ ] LFO with EDIT, then ALGORITHM, chooses the kind of a modulator. The LFO has a polarity and no fade-in, and random has a range, a largest step, and a repeat length.
-- [ ] SEQ opens the steps of a clip. Tap steps in and out while the song plays. Hold a step and turn SELECT and the knobs 1 to 4 for its length, level, pan, pitch, and chance.
+- [ ] Hold SEQ and tap EDIT to open the steps of a clip. Tap steps in and out while the song plays. Hold a step and turn SELECT and the knobs 1 to 4 for its length, level, pan, pitch, and chance.
 - [ ] The sampler plays the recorded breaks. Do their kicks still ring?
-- [ ] EDIT on the track of the breaks opens the chop editor. Hold EDIT and tap OCT- to undo, or OCT+ to redo.
+- [ ] EDIT on the track of the breaks opens the chop editor. Hold GLO and tap OCT- to undo, or OCT+ to redo.
 - [ ] Is the picture smooth enough while each scene plays? Does the icon of the bass and the pads turn red? CPU1 has then failed, and both stay silent until the next start (Section 6.1). Do the chords of the pads become thinner? A late block takes a voice from them until the next start, so this is a sign of too much load.
-- [ ] HOME leaves each screen, and a long press leads to the overview. This is the only way back where the black keys do nothing, as on the screens of the drums and the breaks.
+- [ ] HOME leaves each screen, and GLO with HOME leads to the overview. GLO with EDIT shows the battery. A solid light marks a button to press, and one that pulses a button to hold. While you hold it, only the buttons that work with it are lit. Is that clear without this list? GLO with HOME is the only way back where the black keys do nothing, as on the screens of the drums and the breaks.
 
 What does nothing yet:
 
-- SAVE, ARP, and a tap on GLO, which only shows the battery while it is held. The tempo and the key of the song cannot be changed.
+- SAVE and ARP. The tempo and the key of the song cannot be changed.
 - The screens for performance effects and macros are empty.
 - PRESETS loads no presets, and ALGORITHM finds only one engine for a synthesizer. For a drum hit, both work.
 
