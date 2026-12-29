@@ -6,8 +6,9 @@ usage() {
 usage: check-wide-math FILE.elf ...
 
 Checks that no function multiplies or divides 64-bit numbers, because on the
-chip, a load beside a multiply with a result of 64 bits can leave a wrong bit in
-any register. Exits 1 when a function holds such a multiply or calls the division
+chip, a load beside a multiply with a result of 64 bits can leave a register one
+bit off. The recovery core has no symbols in an image, so its code is not checked.
+Exits 1 when a function holds such a multiply or calls the division
 or multiplication for it. Three kinds of functions are exceptions:
 
   - The functions of the toolchain, whose names start with two underscores. No

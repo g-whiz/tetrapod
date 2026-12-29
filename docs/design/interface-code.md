@@ -424,10 +424,10 @@ These details are proposals:
 - Both knobs stop at the ends of their lists. ALGORITHM passes over an engine that has no sound for the type, such as the 909 for a hi-hat, so no choice is silent. A test plays all 29 of them.
 - A new type keeps the engine if this has a sound for it. Otherwise, it gets the first engine that has one.
 - A new sound starts with its own values. `Level`, `Pan`, and `Choke` stay.
-- The hit plays once with each change, at most every 100 ms, as a chop does in its editor. If the song plays a clip that holds the hit, the clip plays the new sound at its next note instead.
+- The hit plays once with each change, at most every 100 ms, as a chop does in its editor. A press or another choice of the hit takes back a sound that still waits. If the song plays a clip that holds the hit, the clip plays the new sound at its next note instead.
 - A hit that sounds keeps its old sound until its next note, so a change makes no click. A test compares its samples with those of a hit without a change.
 - The card of a hit always shows the type as its icon and the engine as its text. The rows of the step editor have the same icons. No overlay is needed therefore.
-- An undo takes back a whole turn of a knob with all values, and selects the hit. `UndoKey::Hit` keeps the 12 values of a sound in two entries of the history.
+- An undo takes back a whole turn of a knob with all values, and selects the hit. `UndoKey::Hit` keeps the 12 values of a sound in two entries of the history, and a turn of one of these values uses the same entries. Each stored value has exactly one key, so the order of the entries in a step makes no difference. A test compares the session before and after steps with random changes.
 
 These parts are missing: the recordings of the 909 and of other machines, the congas, the ride, and the maracas, and a judgement by ear of the values for FM and noise (Section 7.2 of `docs/design/engine.md`).
 

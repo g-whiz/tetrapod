@@ -26,7 +26,7 @@ use crate::{
     pages::{self, CARDS, Knobs, Page},
     projects::{PROJECTS, RequestOutcome},
     session::{NO_SOUND, UndoKey},
-    sound::{HITS, HitIndex, KIT_PITCH, Sounds, place, with_engine, with_type},
+    sound::{HIT_NUMBERS, HITS, HitIndex, KIT_PITCH, Sounds, place, with_engine, with_type},
     waves::{self, Part, Progress, Waves},
 };
 
@@ -1970,6 +1970,7 @@ impl Interface {
                 self.select_sound(moved(self.sound(), detents, CARDS.into()));
             }
             (Screen::Track, TrackKind::Drums) => {
+                self.end_replay(session);
                 self.select_sound(moved(self.sound(), detents, HITS.into()));
             }
             (Screen::Inserts, _) => self.select_slot(detents),
@@ -2476,7 +2477,12 @@ impl Interface {
                 if let Some(UndoKey::Hit(track, hit, _)) = UndoKey::from_number(key)
                     && track == self.track
                 {
-                    self.select_sound(hit.number());
+                    match session.restored_value() {
+                        Some(number) if !number.is_multiple_of(HIT_NUMBERS) => {
+                            self.show_value(number, session);
+                        }
+                        _ => self.select_sound(hit.number()),
+                    }
                 }
             }
             (
