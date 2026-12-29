@@ -493,25 +493,25 @@ The recipe then plays the scenes again with a filter, a distortion, and an equal
 | 3 | 54.9% | 68.1% | 70.3% | 74.2% | 1.5% | 26.0% | 33.1% | At least 25 | 41 ms |
 | 4 | 56.2% | 70.6% | 72.0% | 79.6% | 0.3% | 26.3% | 35.2% | At least 25 | 41 ms |
 
-The modulators give these shares, with one of each kind on the drums and on both synthesizers. Each one moves another value by 25%, and the insert slots are empty (calculated by the same model). The sampler has none there, although a modulator can move the pitch, level, and pan of all its chops:
+The modulators give these shares, with one of each kind on each track. Each one moves another value by 25%, and the insert slots are empty. On the sampler, three of them move the pitch, the level, and the pan of all chops (calculated by the same model):
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 42.9% | 54.5% | 54.9% | 60.2% | 3.6% | 15.6% | 24.5% | At least 25 | 41 ms |
-| 2 | 45.4% | 59.7% | 61.1% | 63.5% | 0.4% | 15.9% | 25.0% | At least 25 | 42 ms |
-| 3 | 43.2% | 56.4% | 57.6% | 61.8% | 1.8% | 15.6% | 23.5% | At least 25 | 41 ms |
-| 4 | 44.1% | 58.4% | 58.4% | 64.7% | 0.5% | 15.8% | 24.5% | At least 25 | 42 ms |
+| 1 | 43.1% | 55.9% | 61.6% | 60.7% | 3.7% | 15.6% | 24.7% | At least 25 | 41 ms |
+| 2 | 45.6% | 61.7% | 64.1% | 65.5% | 0.5% | 15.9% | 24.6% | At least 25 | 41 ms |
+| 3 | 43.4% | 56.1% | 57.7% | 61.1% | 1.8% | 15.6% | 23.1% | At least 25 | 41 ms |
+| 4 | 44.4% | 56.9% | 59.3% | 61.9% | 0.6% | 15.9% | 24.7% | At least 25 | 41 ms |
 
 The third run has both. In addition, the four modulators of each track, the sampler included, move four values of its equalizer. An equalizer whose bands move is the most expensive one, so this is close to the largest load that the controls can make (calculated by the same model):
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 60.5% | 73.8% | 73.8% | 79.8% | 3.7% | 31.9% | 47.4% | At least 24 | 41 ms |
-| 2 | 63.3% | 79.0% | 83.4% | 83.5% | 0.8% | 32.8% | 46.6% | At least 25 | 43 ms |
-| 3 | 60.7% | 77.5% | 74.6% | 82.0% | 2.0% | 32.0% | 43.8% | At least 25 | 41 ms |
-| 4 | 62.2% | 76.5% | 79.4% | 85.7% | 1.1% | 32.7% | 45.7% | At least 24 | 41 ms |
+| 1 | 60.9% | 73.4% | 74.2% | 78.6% | 3.7% | 32.0% | 46.2% | At least 25 | 41 ms |
+| 2 | 63.7% | 78.2% | 82.5% | 82.8% | 1.1% | 33.0% | 46.7% | At least 25 | 54 ms |
+| 3 | 61.4% | 77.4% | 75.6% | 80.9% | 2.1% | 32.1% | 43.1% | At least 24 | 46 ms |
+| 4 | 62.4% | 77.7% | 79.9% | 83.2% | 1.3% | 32.7% | 44.4% | At least 25 | 42 ms |
 
-While the equalizers stood still, the same run had a mean of 55.2% to 57.9% and a slowest block of 79.9%. An equalizer whose bands move needs 42,100 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
+Before the modulators could move the equalizers and the sampler, the same run had a mean of 55.7% to 58.2% and a slowest block of 80.1%. An equalizer whose bands move needs 42,100 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
 
 - Scene 2 has the highest mean in every run. CPU0 is the core that decides, because it plays the drums and the breaks and mixes the tracks.
 - The demo song uses two simple synthesizer sounds. The songs of the benchmark load CPU1 much more (Section 5.6 of `docs/design/benchmark.md`).

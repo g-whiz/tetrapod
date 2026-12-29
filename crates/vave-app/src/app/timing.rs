@@ -74,7 +74,7 @@ static MEMORY: Memory = Memory {
 
 #[inline(never)]
 fn state(cell: &'static StaticCell<SongState>) -> &'static mut SongState {
-    cell.init_with(SongState::new)
+    cell.init_with(|| const { SongState::new() })
 }
 
 /// Sets up the player of the songs, which takes the engine from `sound`. Returns nothing when

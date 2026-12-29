@@ -548,17 +548,21 @@ pub fn check_scenes(
 /// that the chip needs by a model.
 ///
 /// The words are those of [`record_songs`](crate::record_songs), except that a word of all ones
-/// stands before each scene and at the end. All scenes come twice, and the first time is short.
+/// stands before each scene and at the end. The scenes play with both setups that have modulators
+/// and effects, one after the other. All of this comes twice, and the first time is short.
 ///
 /// # Errors
 ///
 /// Returns a description of an instruction whose cost no source gives, or of a fault.
 pub fn record_scenes(image: &[u8], model: ChipModel) -> Result<Vec<u32>, String> {
-    let scenes = for_each_scene(|_, key| {
-        let mut script = ChipScript::playing(image, model, key, SceneSetup::Costliest)?;
-        let [first, second] = RECORDED_MILLIS;
-        Ok([script.record(first)?, script.record(second)?])
-    })?;
+    let mut scenes = Vec::new();
+    for setup in [SceneSetup::Everything, SceneSetup::Costliest] {
+        scenes.extend(for_each_scene(|_, key| {
+            let mut script = ChipScript::playing(image, model, key, setup)?;
+            let [first, second] = RECORDED_MILLIS;
+            Ok([script.record(first)?, script.record(second)?])
+        })?);
+    }
     let rounds = [0, 1].map(|round| scenes.iter().flat_map(move |scene| &scene[round]));
     let words = rounds.into_iter().flatten().copied();
     Ok(words.chain([u32::MAX]).collect())
