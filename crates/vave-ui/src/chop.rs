@@ -1,6 +1,6 @@
 //! The view of the chop editor, how its controls move a chop, and the values of the chops.
 
-use vave_engine::chops::{CHOP, Chop, ChopSettings, ChopSpeed, Chops};
+use vave_engine::chops::{CHOP, Chop, ChopSpeed, Chops};
 use vave_mod::{Descriptor, Norm};
 use vave_seq::OTHER_BYTES;
 
@@ -229,8 +229,7 @@ pub(crate) fn replace(chops: &mut Chops, number: u8, value: Norm) -> Option<Norm
 
 /// Returns a chop whose bars last as long as those of the song.
 pub(crate) fn in_time(chop: Chop) -> Chop {
-    let speed = Norm::for_choice(ChopSpeed::Tempo as u8, 2);
-    chop.with_settings(chop.settings().with(ChopSettings::SPEED, speed))
+    chop.with_settings(chop.settings().with_speed(ChopSpeed::Tempo))
 }
 
 /// Returns the part of its recording that a chop plays.

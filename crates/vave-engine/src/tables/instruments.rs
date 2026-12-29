@@ -19,7 +19,12 @@ static SAMPLER_PARAMETERS: [Descriptor; 3] = [
 /// The pitch in semitones, the level in decibels, and the pan add to those of [`SAMPLER`], which
 /// belong to all chops together.
 pub static CHOP: [Descriptor; 8] = [
-    choice(0, "Speed", &["Fixed", "Tempo"], 0),
+    choice(
+        0,
+        "Speed",
+        &["Fixed", "Tempo", "Str 15", "Str 35", "Str 80"],
+        0,
+    ),
     pitch(1, "Pitch"),
     level(2, "Level", Norm::ONE),
     pan(3, "Pan"),

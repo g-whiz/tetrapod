@@ -1,5 +1,6 @@
-use vave_dsp::{FadeOut, TICK_FRAMES, three_bit::Decoder};
+use vave_dsp::{FadeOut, TICK_FRAMES};
 
+use super::Reader;
 use crate::{Recording, TickBuffer, chops::Chop};
 
 /// The end of a chop after another one has taken its voice.
@@ -33,7 +34,7 @@ pub struct Tail(Option<Sounding>);
 #[derive(Clone, Debug)]
 struct Sounding {
     chop: Chop,
-    decoder: Decoder,
+    reader: Reader,
     level: f32,
     fade: FadeOut,
 }
@@ -52,14 +53,15 @@ impl Tail {
     /// starts. A tail that begins a tick later can still sound when the next chop needs
     /// it, and is then cut off.
     ///
-    /// `chop` names the recording among those that `add` gets, and its end. `level` is the
+    /// `chop` names the recording among those that `add` gets, and its end. `reader`
+    /// stands where the chop goes on, and moves to no other place any more. `level` is the
     /// present level of the envelope, which stays as it is, and `fade` starts from the
     /// present gains. All of them have to be finite. The function is safe to call in the
     /// audio path.
-    pub fn start(&mut self, chop: Chop, decoder: Decoder, level: f32, fade: FadeOut) {
+    pub fn start(&mut self, chop: Chop, reader: impl Into<Reader>, level: f32, fade: FadeOut) {
         self.0 = Some(Sounding {
             chop,
-            decoder,
+            reader: reader.into(),
             level,
             fade,
         });
@@ -85,7 +87,7 @@ impl Tail {
         };
         let mut samples: TickBuffer = [0.0; TICK_FRAMES as usize];
         let recording = recording.up_to(sounding.chop.end());
-        let result = recording.render_three_bit(&mut sounding.decoder, &mut samples);
+        let result = sounding.reader.render(&recording, &mut samples);
         for sample in &mut samples {
             *sample *= sounding.level;
         }

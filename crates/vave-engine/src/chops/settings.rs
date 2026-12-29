@@ -11,6 +11,34 @@ pub enum ChopSpeed {
     /// The bars of the recording last as long as those of the song, which changes the pitch,
     /// too.
     Tempo,
+    /// As `Tempo`, but the pitch stays that of the recording, as in early samplers. The chop
+    /// plays in cycles, short pieces of 15 ms, which repeat or skip parts of the recording.
+    ShortStretch,
+    /// The same with cycles of 35 ms.
+    Stretch,
+    /// The same with cycles of 80 ms.
+    LongStretch,
+}
+
+impl ChopSpeed {
+    const ALL: [Self; 5] = [
+        Self::Fixed,
+        Self::Tempo,
+        Self::ShortStretch,
+        Self::Stretch,
+        Self::LongStretch,
+    ];
+
+    /// Returns the length of a cycle in frames, or `None` if the chop plays in one piece.
+    #[must_use]
+    pub const fn cycle(self) -> Option<u16> {
+        match self {
+            Self::Fixed | Self::Tempo => None,
+            Self::ShortStretch => Some(672),
+            Self::Stretch => Some(1536),
+            Self::LongStretch => Some(3520),
+        }
+    }
 }
 
 /// What ends a chop, beside its last sample and the next chop.
@@ -134,14 +162,15 @@ impl ChopSettings {
     /// The bytes of [`to_bytes`](Self::to_bytes).
     pub const BYTES: usize = 8;
 
-    const SPEEDS: [ChopSpeed; 2] = [ChopSpeed::Fixed, ChopSpeed::Tempo];
+    #[expect(clippy::cast_possible_truncation, reason = "the list is short")]
+    const SPEEDS: u8 = ChopSpeed::ALL.len() as u8;
     const MODES: [ChopMode; 2] = [ChopMode::Shot, ChopMode::Envelope];
 
     /// Returns the value with this number, or 0 if there is none.
     #[must_use]
     pub fn value(self, number: u8) -> Norm {
         match number {
-            Self::SPEED => Norm::for_choice(self.speed as u8, 2),
+            Self::SPEED => Norm::for_choice(self.speed as u8, Self::SPEEDS),
             Self::PITCH => self.pitch,
             Self::LEVEL => self.level.norm(),
             Self::PAN => self.pan.norm(),
@@ -156,18 +185,28 @@ impl ChopSettings {
     /// Returns the same settings with another value. An unknown number changes nothing.
     #[must_use]
     pub fn with(mut self, number: u8, value: Norm) -> Self {
-        let place = usize::from(value.choice(2));
+        let place = |count| usize::from(value.choice(count));
         match number {
-            Self::SPEED => self.speed = *Self::SPEEDS.get(place).unwrap_or(&self.speed),
+            Self::SPEED => {
+                let speed = ChopSpeed::ALL.get(place(Self::SPEEDS));
+                self.speed = *speed.unwrap_or(&self.speed);
+            }
             Self::PITCH => self.pitch = value,
             Self::LEVEL => self.level = Share::new(value),
             Self::PAN => self.pan = Share::new(value),
-            Self::MODE => self.mode = *Self::MODES.get(place).unwrap_or(&self.mode),
+            Self::MODE => self.mode = *Self::MODES.get(place(2)).unwrap_or(&self.mode),
             Self::FADE_OUT => self.fade_out = Share::new(value),
             Self::ATTACK => self.attack = Share::new(value),
             Self::RELEASE => self.release = Share::new(value),
             _ => {}
         }
+        self
+    }
+
+    /// Returns the same settings with another speed.
+    #[must_use]
+    pub const fn with_speed(mut self, speed: ChopSpeed) -> Self {
+        self.speed = speed;
         self
     }
 
@@ -245,7 +284,7 @@ impl ChopSettings {
         let [first, low, high, level, pan, fade_out, attack, release] = bytes;
         let speed = usize::from(first & !Self::SHOT_BIT);
         Some(Self {
-            speed: *Self::SPEEDS.get(speed)?,
+            speed: *ChopSpeed::ALL.get(speed)?,
             mode: if first & Self::SHOT_BIT == 0 {
                 ChopMode::Envelope
             } else {

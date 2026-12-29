@@ -7,4 +7,5 @@ mod plans;
 mod settings;
 mod speeds;
 mod stage;
+mod stretches;
 mod values;

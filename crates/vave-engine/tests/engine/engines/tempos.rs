@@ -1,7 +1,7 @@
 use vave_dsp::SAMPLE_RATE;
 use vave_engine::{
     Recording, SAMPLER, SYNTHESIZER, SampleFormat, Track, TrackInput,
-    chops::{Chop, ChopSettings},
+    chops::{Chop, ChopSpeed},
 };
 use vave_mod::{
     Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange, Place, Scope,
@@ -23,7 +23,7 @@ fn data() -> Vec<u8> {
 
 /// Returns a chop that follows the tempo.
 fn in_time(chop: Chop) -> Chop {
-    chop.with_settings(chop.settings().with(ChopSettings::SPEED, Norm::ONE))
+    chop.with_settings(chop.settings().with_speed(ChopSpeed::Tempo))
 }
 
 /// Returns a stage whose sampler plays a bar of a constant in time with the song.

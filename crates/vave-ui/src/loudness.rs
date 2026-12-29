@@ -64,14 +64,18 @@ impl Loudness {
                 }
             };
         }
-        let original = match settings.speed() {
-            ChopSpeed::Tempo => {
-                let beats = 4.0 * f32::from(recording.bars());
-                recording.samples() as f32 * f32::from(tempo.hundredths()) / (SECONDS * beats)
-            }
-            _ => recording.sample_rate(),
+        let original = if settings.speed() == ChopSpeed::Fixed {
+            recording.sample_rate()
+        } else {
+            let beats = 4.0 * f32::from(recording.bars());
+            recording.samples() as f32 * f32::from(tempo.hundredths()) / (SECONDS * beats)
         };
-        let share = original * exp2(settings.applied(ChopSettings::PITCH) / 12.0) / length;
+        let pitch = if settings.speed().cycle().is_some() {
+            0.0
+        } else {
+            settings.applied(ChopSettings::PITCH)
+        };
+        let share = original * exp2(pitch / 12.0) / length;
         Self::Envelope {
             attack: settings.applied(ChopSettings::ATTACK) * share,
             release: settings.applied(ChopSettings::RELEASE) * share,

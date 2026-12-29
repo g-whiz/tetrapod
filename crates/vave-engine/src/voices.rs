@@ -3,9 +3,10 @@
 //! An instrument passes the notes of a control tick to its [`Voices`] before it computes
 //! the tick. It gets the voice for each note and, afterwards, the frames at which the
 //! notes of a voice start and end. A [`Tail`] is a chop of a sampler that fades out after
-//! another one has taken its voice.
+//! another one has taken its voice. A [`Reader`] gives the samples of both.
 
 mod last_ticks;
+mod reader;
 mod tail;
 mod tick_sum;
 
@@ -16,6 +17,7 @@ use vave_seq::{Frame, NoteEnd, NoteId, NoteNumber, NoteStart};
 use crate::overload::{Cycles, TrackPlan, VoiceLoad, VoiceState};
 
 pub(crate) use last_ticks::LastTicks;
+pub use reader::Reader;
 pub use tail::Tail;
 pub(crate) use tick_sum::TickSum;
 

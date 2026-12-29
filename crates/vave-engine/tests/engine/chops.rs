@@ -153,8 +153,9 @@ fn a_setting_comes_back_as_it_was_set() {
             _ => 240,
         };
         for step in 0..=steps {
-            let value = if steps == 1 {
-                Norm::for_choice(u8::try_from(step).unwrap(), 2)
+            let value = if let Curve::Choices(names) = parameter.curve() {
+                let count = u8::try_from(names.len()).unwrap();
+                Norm::for_choice(u8::try_from(step).unwrap(), count)
             } else {
                 let value = u32::from(step) * 32_768 / u32::from(steps);
                 Norm::new(u16::try_from(value).unwrap()).unwrap()
@@ -179,7 +180,7 @@ fn bytes_that_no_settings_give_are_refused() {
     let bytes = ChopSettings::DEFAULT.to_bytes();
     assert_eq!(bytes, [0x40, 0, 0x40, 240, 120, 0, 24, 42]);
     for (place, byte) in [
-        (0, 0x42),
+        (0, 0x45),
         (0, 0x48),
         (0, 0x60),
         (0, 0xc0),
