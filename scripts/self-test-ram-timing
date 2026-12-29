@@ -219,6 +219,13 @@ reject "it holds the instruction 'cli'" follow_table '0x1201, 0x01c3, 4, 4' $'.4
 reject "it holds the instruction 'cli'" \
     follow_table $'0x1201, 0x01c3\n.4byte 1f\n.org table + 0x10\n1:\ncli\nrts\n.org table + 0xc0' ''
 
+# A condition shortly before a jump does not lead a path into the table of addresses behind it.
+jump_table=$'.4byte 1f\n1:\nif (r1 > r0) {\nr0 = 0\n}\nnop\nr2 = 2f\nr4 = [r2+r3<<2]\ngoto r4\n.balign 4\n2:\n.4byte 3f, 3f\n3:\n'
+follow_table '0x1201, 0x01c3, 4, 4' "${jump_table}rts" \
+    || die "a path runs into a table of addresses"
+reject "it holds the instruction 'cli'" \
+    follow_table '0x1201, 0x01c3, 4, 4' "${jump_table}"$'cli\nrts'
+
 report() {
     "${scripts}/emulator-runner" run -- ram-timing-report "${program}.bin" "${work}/$1"
 }
