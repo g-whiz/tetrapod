@@ -263,7 +263,7 @@ Three controls lead to the presets (OD-211). "The screens of an instrument" are 
 | --- | --- | --- |
 | Overview | Press SEL | The list of the presets for the selected track opens |
 | The screens of an instrument | Press SAVE | The list opens to save the sound. It jumps to the first free preset slot, or the user chooses a preset slot to overwrite and confirms this in a dialog. |
-| The overview, for the selected track, and the screens of an instrument | Turn PRESETS | The list shows, and each click loads another preset without a confirmation. The list disappears after one second. |
+| The overview, for the selected track, and the screens of an instrument, except those of a drum track (OD-220) | Turn PRESETS | The list shows, and each click loads another preset without a confirmation. The list disappears after one second. |
 
 The second counts from the last click of the knob (the project's reading). If a turn of PRESETS replaces a sound that was changed and not saved, undo brings it back (OD-211).
 
@@ -456,8 +456,8 @@ This table gives the functions that change with the screen. A cell or a part of 
 | Pages of a synthesizer | Play the instrument | Play notes (Section 5.6) | - | Change the values of the page (Section 5.11.1) | General function of PRESETS. ALGORITHM: - |
 | Picker | - | - | - | - | ALGORITHM moves through the four engines. SEL confirms, and HOME cancels (OD-140). |
 | Choice of the instrument of a track | - | - | - | - | ALGORITHM moves through the instruments. SEL confirms, and HOME cancels, as in the picker (OD-157). |
-| First screen of a drum track | The first 8 play the 8 hits (Section 5.11.3). The others do nothing (OD-192). | Section 5.6 | Chooses the hit, and EDIT opens it (OD-109) | Change the pitch of the kit, and the pan, the choke, and the level of the selected hit (OD-192) | General function of PRESETS. ALGORITHM: - |
-| Pages of a hit | Play the 8 hits, as on the first screen | Section 5.6 | - | Change the values of the page (Section 5.11.4). Those of the first page of a hi-hat are decided (OD-139). | General function of PRESETS. ALGORITHM: - |
+| First screen of a drum track | The first 8 play and select the 8 hits (OD-220, Section 5.11.3). The others do nothing (OD-192). | Section 5.6 | Chooses the hit (OD-220), and EDIT opens it (OD-109) | Change the pitch of the kit, and the pan, the choke, and the level of the selected hit (OD-192) | PRESETS chooses the type of the selected hit, and ALGORITHM its engine (OD-220, Section 5.11.5). |
+| Pages of a hit | Play the 8 hits, as on the first screen | Section 5.6 | - | Change the values of the page (Section 5.11.4). Those of the first page of a hi-hat are decided (OD-139). | ALGORITHM chooses the engine of the hit (OD-220). PRESETS: - |
 | Grid of the sampler | Highlight and play the 16 chops (OD-68) | Section 5.6 | - | - | General function |
 | Sound page of the sampler | Highlight and play the 16 chops | Section 5.6 | - | Change the speed, the pitch, the level, and the pan (Section 5.13). That they share the page is decided (OD-163). | General function |
 | Envelope page of a chop | Highlight and play the 16 chops | Section 5.6 | - | Change the values of the page (Section 5.13) | General function |
@@ -479,7 +479,7 @@ This table gives the functions that change with the screen. A cell or a part of 
 | Sends | - | - | - | - | ALGORITHM changes the effect (Section 5.7). PRESETS: - |
 | Scenes, settings of a clip, and settings of the project and the device | - | - | - | - | - |
 
-The general function of PRESETS is to change the content: a preset, a break, or a sample. For a preset, it shows the presets of the instrument for one second and loads another one with each click. This is decided on the overview and on the screens of an instrument (OD-211), and proposed on the other screens with this function. In the step editors, PRESETS turns the pages instead (OD-201, OD-202). The general function of ALGORITHM is to change the kind: the instrument of a track, the engine of a synthesizer, or the type of an effect. While LFO is held on a screen with parameters, ALGORITHM chooses the modulator instead (OD-108).
+The general function of PRESETS is to change the content: a preset, a break, a sample, or the type of a drum hit (OD-220). For a preset, it shows the presets of the instrument for one second and loads another one with each click. This is decided on the overview and on the screens of an instrument other than the drum kit (OD-211, OD-220), and proposed on the other screens with this function. In the step editors, PRESETS turns the pages instead (OD-201, OD-202). The general function of ALGORITHM is to change the kind: the instrument of a track, the engine of a synthesizer or of a drum hit (OD-220), or the type of an effect. While LFO is held on a screen with parameters, ALGORITHM chooses the modulator instead (OD-108).
 
 The name of a button says what it opens, on every screen (OD-157). What this is in detail depends on the screen for SEQ, ENV, FX, LFO, SEL, OCT-, and OCT+. Tapping a button opens its page or does its action, as the next table shows. Holding some of the buttons gives a second function.
 
@@ -846,7 +846,7 @@ Two parts of OD-140 do not work with the present design, and a third is only pro
 
 #### 5.11.3. First Screen of the Drum Kit
 
-The screen shows the 8 hits. Hits 1 to 8 are on the first 8 white keys (proposal). The other 8 white keys do nothing and are dark (OD-192). By the project's reading, this also holds on the pages of a hit.
+The screen shows the 8 hits. Hits 1 to 8 are on the first 8 white keys (proposal). A press of the key or a turn of SELECT selects the hit, PRESETS chooses its type, and ALGORITHM its engine (OD-220, Section 5.11.5). The other 8 white keys do nothing and are dark (OD-192). By the project's reading, this also holds on the pages of a hit.
 
 Knob 1 changes `Pitch`, which all hits share. Knobs 2 to 4 change `Pan`, `Choke`, and `Level` of the selected hit (OD-192), as on its last page (Section 5.11.4).
 
@@ -870,10 +870,11 @@ The pages depend on the `Sample` of the hit, which is a drum model, a recording,
 | FM tone | 1 | `Tone freq` | `Decay` | `FM index` | `Tone level` |
 | FM tone | 2 | `Sweep` | `Sweep time` | `FM ratio` | `Feedback` |
 | Recording or noise | 1 | `Smp pitch`, which is the brightness of noise | `Smp decay` | Free | `Smp level` |
-| Every kind | Last | `Sample`, the sound of the hit | `Pan` | `Choke` | `Level` |
+| Every kind | Last | Free | `Pan` | `Choke` | `Level` |
 
 - "Kick" and "Snare" stand for all entries of these two kernels. The toms, the rim shots, and the claves therefore have these pages too.
 - A hit with a recording or noise also has an FM tone, so the two pages of the tone follow its first page.
+- `Sample` is on no page, because ALGORITHM chooses the engine on every page and PRESETS the type on the first screen (OD-220). Knob 1 of the last page is therefore free and does nothing (proposal). In the present interface, it shows the sound of the hit and does not change it.
 - With `Sample` at `Off`, a hit has only the pages of the tone and the last page.
 - Playing another hit on a page keeps the number of the page. If the other hit has fewer pages, its last page shows. A hit with enough pages then shows the kept number again.
 - Choking works in both directions, as Section 4.3 of `docs/design/engine.md` specifies. A closed hi-hat ends an open one, and an open one ends a closed one (question 62 in Section 6).
@@ -885,6 +886,76 @@ The hi-hats have no page for `Main level`. They have no tail, so it changes thei
 - If a connection or a lane moves `Main level`, `Level`, or `Sample` of the hit, `Main level` stays as it is, because taking it over could change the sound.
 
 As long as the value is not taken over, no page shows it.
+
+#### 5.11.5. Type and Engine of a Hit
+
+The owner decided on the controls (OD-220):
+
+| Screen | Control | Result |
+| --- | --- | --- |
+| First screen of a drum track | A key or SELECT | Selects the hit |
+| First screen of a drum track | PRESETS | Chooses the type of the hit, such as kick, snare, or clap |
+| First screen of a drum track | ALGORITHM | Chooses the engine of the hit, such as 808, 909, or FM |
+| Pages of a hit | ALGORITHM | Chooses the engine of the hit |
+| Pages of a hit | PRESETS | Nothing |
+
+These details are proposals:
+
+- If the type changes, the engine stays if it has a sound for the new type. Otherwise the hit gets the first engine in the table below that has one.
+- ALGORITHM stops only at engines that have a sound for the type. If there is only one, it does nothing.
+- The new sound starts with its default values. `Level`, `Pan`, and `Choke` stay.
+- While the song is stopped, the hit plays once with each change. While it plays, the clip lets the user hear the change.
+- A short overlay shows the type and the engine. It disappears one second after the last click, as the list of presets does.
+- Undo takes back a whole turn in one step, with all values that the change replaced. A turn ends one second after its last click, or when the user uses another control.
+
+The next table shows which engine has a sound for which type. The names of the types and their order are proposals:
+
+- "Yes" means that the engine plays the sound today, and the number counts the fitted presets in `vave_dsp::drums::presets`. The 27 presets are those of the 808 (17) and of the 909 (10).
+- "Recording" means that the plan for the flash holds a recording (Section 7.2 of `docs/design/architecture.md`). No recording of a hit exists in the firmware yet.
+- "Values" means that the engine has the FM tone or the noise, but nobody has chosen values for this type.
+- A dash means that nothing exists or is planned.
+
+| Type | 808 | 909 | LinnDrum | FM | Noise |
+| --- | --- | --- | --- | --- | --- |
+| Kick | Yes, 2 | Yes, 3 | Recording | Values | - |
+| Snare | Yes, 2 | Yes, 3 | Recording | Values | Values |
+| Clap | Yes, 1 | Yes, 1 | Recording | - | Values |
+| Closed hi-hat | Yes, 1 | Recording | Recording | Values | Values |
+| Open hi-hat | Yes, 1 | Recording | Recording | Values | Values |
+| Tom | Yes, 3 | Yes, 2 | Recording | Values | - |
+| Conga | Fitted, 3, without an entry | - | - | Values | - |
+| Rim shot | Yes, 1 | Yes, 1 | Recording | Values | - |
+| Claves | Yes, 1 | - | - | Values | - |
+| Cowbell | Yes, 1 | - | Recording | Values | - |
+| Cymbal | Yes, 1 | Recording | Recording | Values | Values |
+| Ride | - | Recording | Recording | Values | - |
+| Maracas | Recording | - | - | - | Values |
+
+The plan names only the crash and the ride among the 12 sounds of the LinnDrum. The other entries of that column are the project's guess from the recordings that it has for comparison. Which types FM and noise suit is a guess too.
+
+These are the gaps:
+
+- Without recordings, only kick, snare, clap, tom, and rim shot have a choice between two engines. The two hi-hats, the claves, the cowbell, and the cymbal have the 808 alone, and the ride and the maracas have no sound.
+- The congas are fitted and need an entry of their own in `Sample`. They use the model of the 808 toms.
+- FM and noise have no values for any type. `Sample` has only one entry for noise and none for FM, which is what a hit plays at `Off`. The type of such a hit can therefore not be told from its values.
+- The other fitted presets are variants, such as the short kick, the bright snare, and the high tom. The knobs reach them, and no control chooses them.
+
+A type and an engine together are one entry of `Sample` (proposal). FM and noise then get an entry for each type, with default values of its own, at the end of the list. The list has 81 entries of the 128 that it can hold, so 47 are free. The conga takes 1 of them, and the table takes 11 for FM and 6 for noise. The recordings have the numbers 1 to 64 already.
+
+What the code needs before this can be built:
+
+| Part | Exists | Missing |
+| --- | --- | --- |
+| `vave-engine`, sounds | The kit plays all 15 model entries, noise, and the FM tone. A new entry applies from the next note, and a sounding hit keeps the old one. | Entries for the conga and for the types of FM and noise |
+| `vave-engine`, tables | `model_descriptor` gives the names, curves, and default values of a model | A table with the type and the engine of each entry |
+| Recordings | The kit decodes them, with places for 64 | The recordings of the 909, the LinnDrum, and the maracas in the flash |
+| `vave-ui`, controls | SELECT and the keys select the hit | PRESETS and ALGORITHM on both screens. `Sounds::can_turn` blocks each change of `Sample` so far. |
+| `vave-ui`, values | One value can be changed, with undo | A change of `Sample` with the default values, which are up to 12 values in one step. The history can hold them, because a step may have many entries. |
+| `vave-ui`, screens | The pictures and pages follow the entry for the models | The overlay, the removal of the sound from the last page, and pictures for FM, noise, and recordings, which show as a kick now |
+| Sound on a change | The keys play a hit | A hit that a knob starts |
+| Playing it | The first build with sound uses the simple drums of `vave-demo` | The kit of `vave-engine` in the firmware. The simple drums do not follow the engine of a hit. |
+
+The project builds this together with the real sound engine.
 
 ### 5.12. Tetra, Projects, and Presets
 
@@ -1122,10 +1193,10 @@ The owner answers these questions, unless one names another way.
 30. Does the first screen of a synthesizer show four cards or one picture of the whole sound (Section 5.11.1)? With the cards, which value of each card do knobs 1 to 4 change, and does the loudness come before the filter there too?
 31. Answered by OD-175 (Section 3.21).
 32. How does the choice of an engine work in detail (OD-140)? Open are the basic sound of each engine, and what happens to connections and lanes. OD-174 answers what the picker shows for the engines that do not exist yet.
-33. Does pressing one of the first 8 white keys on the drum kit also select its hit, as in the grid of the sampler (Section 5.11.3)? OD-192 answers what the other 8 keys do.
+33. Answered by OD-220: pressing the key of a hit also selects it.
 34. Answered by OD-192 (Section 5.11.3).
 35. Does the owner agree with the order of the 8 pages of the synthesizer and with the pages of the hits, apart from the parts that Sections 3.16 and 3.21 decide (Sections 5.11.1 and 5.11.4)?
-36. Does the user have to confirm a new `Sample` on the last page of a hit? Otherwise, each entry that the knob passes on the way sets the values of the hit to defaults (Section 4.3.2 of `docs/design/engine.md`), and the user loses the old settings.
+36. Does the user have to confirm a new type or engine of a hit? By the proposal of Section 5.11.5, the change applies at once and sets the values of the hit to defaults, and undo brings the old ones back.
 37. How does the user swing the notes of a clip (OD-120)? They choose a grid size and an amount, and all notes of the clip move at once (Section 3.2 of `docs/design/sequencer.md`). The form of the screen and its place are open, and the owner wants to think about them later. The settings of a clip (OD-157) are one possible place.
 38. Which controls choose an entry or an icon on the screens of Section 5.12, apart from the list of projects (OD-171)? That list and Section 4.1 use SELECT and SEL. In the global values, how does the user get from the values to the seed?
 39. How long does the screen with the break of a chop stay (Section 5.12)? By OD-69, the editor of a chop itself shows only the start, the end, and the waveform.
@@ -1156,6 +1227,7 @@ The owner answers these questions, unless one names another way.
 65. Do the proposed pages and knobs of the filter, the distortion, the EQ, the LFO, and random suit the owner (Sections 5.10.1 and 5.10.2)? Question 4 in Section 11 of `docs/design/modulation.md` asks about the values of the LFO and of random.
 66. Answered by OD-208 (Section 5.11.1).
 68. Are SEQ and LFO only held, with EDIT to open their screens, and do the keys of empty steps and slots stay dark? The project assumes both (Section 5.17). Does the owner accept the other solutions in `docs/design/interface-map.toml` and the proposed rules of Section 5.17? The solutions would change OD-104, OD-106, OD-110, OD-157, OD-185, and OD-186.
+69. Do the types of a drum hit, their order, and the other proposals of Section 5.11.5 suit the owner? What does knob 1 on the last page of a hit do, now that it is free?
 
 ## 7. Security Considerations
 

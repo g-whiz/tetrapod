@@ -42,7 +42,7 @@ Section 2 of `docs/design/architecture.md` defines track, insert, send, and modu
 - The seed of a project has a Tetra of its own (OD-148).
 - Samples have looks too (OD-149). Those of the seven breaks stay as they are (OD-197).
 - Presets are saved separately from projects and shared between them. There are 4 preset slots each for drum kits, samplers, and synthesizers, and a preset includes the modulators and the effects of the track (OD-150).
-- SEL on the overview, SAVE on the screens of an instrument, and a turn of PRESETS on both lead to the presets. Undo takes back a loaded preset (OD-211).
+- SEL on the overview, SAVE on the screens of an instrument, and a turn of PRESETS on both lead to the presets. On the screens of a drum track, PRESETS does not (OD-220). Undo takes back a loaded preset (OD-211).
 - The wardrobe has ties and no shirts, jackets, or trousers. Tetra holds the drumsticks in its two outer legs, and a djembe stands for the Apache break (OD-151).
 - The firmware has factory presets, and each shows a grey, dressed Tetra. The owner may change this after the first release (OD-152).
 

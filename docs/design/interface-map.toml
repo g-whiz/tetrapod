@@ -438,6 +438,19 @@ controls = [
 ]
 
 [[context]]
+id = "hit-sound-brief"
+name = "Type and engine of a hit, for one second"
+level = 4
+parent = "track-drums"
+built = false
+temporary = true
+looks = "The type and the engine of the hit"
+controls = [
+    { control = "PRESETS", does = "changes", shows = "the type and the engine", what = "Chooses the type of the hit", replaces = "the values of the hit", safe = "undo", source = "OD-220" },
+    { control = "ALGORITHM", does = "changes", shows = "the type and the engine", what = "Chooses the engine of the hit", replaces = "the values of the hit", safe = "undo", source = "OD-220" },
+]
+
+[[context]]
 id = "record-settings"
 name = "Settings of the recording while REC is held"
 level = 4
@@ -540,15 +553,17 @@ path = ["press EDIT"]
 use = ["top", "undo", "track", "sound", "instrument"]
 dual = { "WHITE 1-8" = "A press plays, and a hold names the hit to open (OD-66, OD-157)." }
 controls = [
+    { control = "PRESETS", does = "changes", to = "hit-sound-brief", feature = "type of a hit", shows = "the type and the engine", what = "Chooses the type of the hit", replaces = "the values of the hit", safe = "undo", source = "OD-220", built = false },
+    { control = "ALGORITHM", does = "changes", to = "hit-sound-brief", feature = "engine of a hit", shows = "the type and the engine", what = "Chooses the engine of the hit", replaces = "the values of the hit", safe = "undo", source = "OD-220", built = false },
     { control = "HOME", does = "opens", to = "overview", light = "solid", what = "Leads to the overview", source = "OD-110" },
     { control = "EDIT", does = "opens", to = "hit-pages", light = "solid", what = "Opens the pages of the selected hit", source = "OD-109" },
     { control = "ENV", does = "opens", to = "hit-pages", light = "solid", what = "Opens the page with the decay of the selected hit", source = "OD-157" },
-    { control = "SELECT", does = "selects", shows = "the yellow frame", what = "Selects a hit", source = "proposal" },
+    { control = "SELECT", does = "selects", shows = "the yellow frame", what = "Selects a hit", source = "OD-220" },
     { control = "KNOB 1", does = "changes", shows = "the pitch", what = "Changes the pitch of the kit", source = "OD-192" },
     { control = "KNOB 2", does = "changes", shows = "the pan", what = "Changes the pan of the hit", source = "OD-192" },
     { control = "KNOB 3", does = "changes", shows = "the choke group", what = "Changes the choke group of the hit", source = "OD-192" },
     { control = "KNOB 4", does = "changes", shows = "the level", what = "Changes the level of the hit", source = "OD-192" },
-    { control = "WHITE 1-8", does = "plays", sign = "The played hit gets the yellow frame", what = "Play a hit and select it", source = "proposal" },
+    { control = "WHITE 1-8", does = "plays", sign = "The played hit gets the yellow frame", what = "Play a hit and select it", source = "OD-220" },
     { control = "EDIT", holding = "WHITE 1-8", does = "opens", to = "hit-pages", light = "solid", what = "Opens the held hit", source = "OD-66" },
     { control = "ENV", holding = "WHITE 1-8", does = "opens", to = "hit-pages", light = "solid", what = "Opens the envelope or the decay of the held hit", source = "OD-157" },
 ]
@@ -603,6 +618,8 @@ looks = "A picture of the hit and four values"
 path = ["press EDIT", "press EDIT"]
 use = ["top", "undo", "track", "sound", "instrument", "sound-knobs", "pages"]
 controls = [
+    { control = "PRESETS", does = "nothing", what = "Nothing, because only the engine changes here", source = "OD-220" },
+    { control = "ALGORITHM", does = "changes", to = "hit-sound-brief", feature = "engine of a hit", shows = "the type and the engine", what = "Chooses the engine of the hit", replaces = "the values of the hit", safe = "undo", source = "OD-220", built = false },
     { control = "HOME", does = "opens", to = "track-drums", light = "solid", what = "Leads to the drum kit", source = "OD-110" },
     { control = "ENV", does = "shows", light = "solid", active = "pulse", what = "Shows the page with the decay", source = "OD-157" },
     { control = "WHITE 1-8", does = "plays", sign = "The picture changes to the played hit", what = "Play a hit and show its pages", source = "proposal" },

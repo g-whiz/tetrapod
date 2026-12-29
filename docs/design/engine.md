@@ -540,10 +540,12 @@ When the models were new, the 808 clap, closed hi-hat, and cymbal lay furthest f
 
 A model is an entry of `Sample`, after `Noise`. A hit with a model plays the model alone. Its FM tone, recording, and noise are silent, and to layer them the user plays two hits. A separate parameter for the type of a hit was rejected, because no hit has a free number (Section 7.2), and because `Sample` already excludes noise and recordings from each other.
 
+The interface splits an entry into the type of the hit, such as a kick, and its engine, such as the 808 (OD-220). PRESETS chooses the type and ALGORITHM the engine. The engine knows only the entry. Section 5.11.5 of `docs/design/interface.md` says which types exist for which engine, and proposes entries for the types of FM and noise.
+
 The hit reads `Sample` in the first tick of its note, as before, so a lane can give each step another model.
 
 - Values: the settings of a model use the numbers of the hit that the tone and the recording would use. Section 7.2 gives their names and curves for each model. A number stores a value from 0 to 1, which every curve accepts, so each value stays valid for each model.
-- Choice by hand: when the user selects a model entry, or goes from one to another kind of entry, the firmware also sets the numbers of the hit to the defaults of the new entry. A step from one recording to another changes only `Sample`. These are at most 12 changes, and a block takes 32 (Section 9). Without this, a decay or a level of the old sound would set some other property of the new one.
+- Choice by hand: when the user chooses another type or engine (OD-220), the firmware also sets the numbers of the hit to the defaults of the new entry. `Level`, `Pan`, and `Choke` stay. These are at most 12 changes, and a block takes 32 (Section 9). Without this, a decay or a level of the old sound would set some other property of the new one.
 - Choice by a lane or a stored value: nothing else changes. A lane that switches between entries therefore suits entries with the same table, such as the bass drums of both machines.
 - Modulation: a connection stays on its number and moves the value from 0 to 1, whatever the number means. After a change of the model, it can move another property. The interface shows the present name, and it does not remove the connection.
 - Lanes: a lane also stays on its number and keeps its values.
@@ -1135,7 +1137,7 @@ OD-63 decides that the parameters 12 to 14 exist. Their names, curves, ranges, l
 - `Feedback` covers the range of the type `Feedback` in `vave_dsp::fm`. The name `FM feedback` with the number of the hit would exceed the 12 characters of a name.
 - `Choke` has 4 groups, because 8 hits form at most 4 groups of two or more.
 
-`Noise` has the index 65 in `Sample`, after the recordings, so the index of each recording stays equal to its number. The model entries follow it. The 81 entries fit in the 128 that `Curve::Choices` allows, and a project stores the index (Section 5.6 of `docs/design/project-format.md`). The `Sample` of the sampler has no such entry.
+`Noise` has the index 65 in `Sample`, after the recordings, so the index of each recording stays equal to its number. New entries for the types of FM and noise and for the conga come at the end (proposal, Section 5.11.5 of `docs/design/interface.md`). The model entries follow it. The 81 entries fit in the 128 that `Curve::Choices` allows, and a project stores the index (Section 5.6 of `docs/design/project-format.md`). The `Sample` of the sampler has no such entry.
 
 With a model entry, the numbers 1 to 9, 12, and 13 have the names, curves, and defaults of the model (proposal, Section 4.3.2). `Level`, `Pan`, and `Choke` stay as they are. The defaults are the values of a preset of `vave_dsp::drums::presets`:
 
