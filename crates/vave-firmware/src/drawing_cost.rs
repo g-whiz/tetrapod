@@ -117,14 +117,16 @@ const EFFECTS: [&str; 6] = [
 ];
 /// The kinds of modulators, in the order in which ALGORITHM finds them.
 const MODULATORS: [&str; 4] = ["LFO", "envelope", "steps", "random"];
-/// The white key of a hit of each kind.
-const HITS: [(u8, &str); 6] = [
-    (0, "kick"),
-    (1, "snare"),
-    (2, "clap"),
-    (4, "hi-hat"),
-    (5, "cymbal"),
-    (7, "cowbell"),
+/// The white key of a hit of each kind, and the clicks of ALGORITHM that lead to it.
+const HITS: [(u8, i8, &str); 8] = [
+    (0, 0, "kick"),
+    (1, 0, "snare"),
+    (2, 0, "clap"),
+    (4, 0, "hi-hat"),
+    (5, 0, "cymbal"),
+    (7, 0, "cowbell"),
+    (6, 2, "FM"),
+    (3, 2, "noise"),
 ];
 /// The knobs with their turns on every page of a sound.
 const TURNS: [(Knob, i8); 4] = [
@@ -207,11 +209,11 @@ impl Device {
             self.measure(name);
         }
         name(PART, "bass");
-        self.show_pages(8, 0);
+        self.show_pages(8, (0, 0));
         self.show_engines();
-        for (hit, sound) in HITS {
+        for (hit, clicks, sound) in HITS {
             name(PART, sound);
-            self.show_pages(0, hit);
+            self.show_pages(0, (hit, clicks));
         }
         name(PART, "effects");
         self.show_effects();
@@ -279,11 +281,15 @@ impl Device {
     }
 
     /// Turns each knob on every page of a sound. `key` is a white key of its track on the
-    /// overview, and `sound` one on the first screen of the track.
-    fn show_pages(&mut self, key: u8, sound: u8) {
+    /// overview, and `sound` one on the first screen of the track. ALGORITHM turns by `clicks`
+    /// there.
+    fn show_pages(&mut self, key: u8, (sound, clicks): (u8, i8)) {
         self.open(key);
         self.tap(Control::Button(Button::Seq));
         self.tap(white(sound));
+        if clicks != 0 {
+            self.turn(Knob::Algorithm, clicks);
+        }
         self.tap(Control::Button(Button::Edit));
         self.turn_pages(|page| name(SCREEN, page));
         self.tap(Control::Button(Button::Home));

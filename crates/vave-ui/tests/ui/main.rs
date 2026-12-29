@@ -9,6 +9,7 @@ mod breakwater;
 #[cfg(test)]
 mod buttons;
 #[cfg(test)]
+mod choices;
 mod controls;
 #[cfg(test)]
 mod effects;

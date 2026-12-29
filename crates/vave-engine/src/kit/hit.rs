@@ -161,7 +161,7 @@ impl Hit {
         let entry = parameters.choice(number::SAMPLE);
         let pitch = parameters.pitch() + note.offset;
         let sound = match Model::of(entry) {
-            None => Sound::Parts(Parts::new(
+            None | Some(Model::Parts) => Sound::Parts(Parts::new(
                 entry,
                 seed,
                 &parameters.parts(pitch),

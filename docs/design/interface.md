@@ -439,8 +439,8 @@ This table gives the functions that change with the screen. A cell or a part of 
 | Pages of a synthesizer | Play the instrument | Play notes (Section 5.6) | - | Change the values of the page (Section 5.11.1) | General function of PRESETS. ALGORITHM: - |
 | Picker | - | - | - | - | ALGORITHM moves through the four engines. SEL confirms, and HOME cancels (OD-140). |
 | Choice of the instrument of a track | - | - | - | - | ALGORITHM moves through the instruments. SEL confirms, and HOME cancels, as in the picker (OD-157). |
-| First screen of a drum track | The first 8 play the 8 hits (Section 5.11.3). The others do nothing (OD-192). | Section 5.6 | Chooses the hit, and EDIT opens it (OD-109) | Change the pitch of the kit, and the pan, the choke, and the level of the selected hit (OD-192) | General function of PRESETS. ALGORITHM: - |
-| Pages of a hit | Play the 8 hits, as on the first screen | Section 5.6 | - | Change the values of the page (Section 5.11.4). Those of the first page of a hi-hat are decided (OD-139). | General function of PRESETS. ALGORITHM: - |
+| First screen of a drum track | The first 8 play the 8 hits (Section 5.11.3). The others do nothing (OD-192). | Section 5.6 | Chooses the hit, and EDIT opens it (OD-109) | Change the pitch of the kit, and the pan, the choke, and the level of the selected hit (OD-192) | PRESETS chooses the type of the selected hit, and ALGORITHM its engine (Section 5.11.4). |
+| Pages of a hit | Play the 8 hits, as on the first screen | Section 5.6 | - | Change the values of the page (Section 5.11.4). Those of the first page of a hi-hat are decided (OD-139). | ALGORITHM chooses the engine of the hit. PRESETS: - |
 | Grid of the sampler | Highlight and play the 16 chops (OD-68) | Section 5.6 | - | - | General function |
 | Sound page of the sampler | Highlight and play the 16 chops | Section 5.6 | - | Change the speed, the pitch, the level, and the pan (Section 5.13). That they share the page is decided (OD-163). | General function |
 | Envelope page of a chop | Highlight and play the 16 chops | Section 5.6 | - | Change the values of the page (Section 5.13) | General function |
@@ -818,7 +818,7 @@ Knob 1 changes `Pitch`, which all hits share. Knobs 2 to 4 change `Pan`, `Choke`
 
 #### 5.11.4. Pages of a Hit
 
-The pages depend on the `Sample` of the hit, which is a drum model, a recording, noise, or `Off`.
+PRESETS on the first screen chooses the type of a hit, and ALGORITHM there and on the pages its engine. Together they are one entry of `Sample`. The pages depend on it. It can also be a recording, plain noise, or `Off`, which no control chooses yet.
 
 | Kind of hit | Page | Knob 1 | Knob 2 | Knob 3 | Knob 4 |
 | --- | --- | --- | --- | --- | --- |
@@ -833,14 +833,17 @@ The pages depend on the `Sample` of the hit, which is a drum model, a recording,
 | Cymbal and cowbell | 2 | Free | `Tail decay` | `Main level` | `Tail level` |
 | Clap | 1 | `Spacing` | `Bst decay` | `Tone` | `Low cut` |
 | Clap | 2 | Free | `Tail decay` | `Bst level` | `Tail level` |
-| FM tone | 1 | `Tone freq` | `Decay` | `FM index` | `Tone level` |
-| FM tone | 2 | `Sweep` | `Sweep time` | `FM ratio` | `Feedback` |
-| Recording or noise | 1 | `Smp pitch`, which is the brightness of noise | `Smp decay` | Free | `Smp level` |
-| Every kind | Last | `Sample`, the sound of the hit | `Pan` | `Choke` | `Level` |
+| FM | 1 | `Tone freq` | `Decay` | `Feedback` | `Tone level` |
+| FM | 2 | `Sweep` | `Sweep time` | `FM ratio` | `FM index` |
+| FM | 3 | `Nse tone` | `Nse decay` | Free | `Nse level` |
+| Noise | 1 | `Nse tone` | `Nse decay` | Free | `Nse level` |
+| Recording | 1 | `Smp pitch`, which is the brightness of noise | `Smp decay` | Free | `Smp level` |
+| Every kind | Last | None. The card shows the type and the engine. | `Pan` | `Choke` | `Level` |
 
 - "Kick" and "Snare" stand for all entries of these two kernels. The toms, the rim shots, and the claves therefore have these pages too.
-- A hit with a recording or noise also has an FM tone, so the two pages of the tone follow its first page.
-- With `Sample` at `Off`, a hit has only the pages of the tone and the last page.
+- A hit with a recording also has an FM tone, so the first two pages of FM follow its first page.
+- With `Sample` at `Off`, a hit has only the first two pages of FM and the last page.
+- The tone of the engine Noise is at 0, and no page shows it.
 - Playing another hit on a page keeps the number of the page. If the other hit has fewer pages, its last page shows. A hit with enough pages then shows the kept number again.
 - Choking works in both directions, as Section 4.3 of `docs/design/engine.md` specifies. A closed hi-hat ends an open one, and an open one ends a closed one (question 62 in Section 6).
 
@@ -1032,7 +1035,7 @@ The owner answers these questions, unless one names another way.
 33. Does pressing one of the first 8 white keys on the drum kit also select its hit, as in the grid of the sampler (Section 5.11.3)? OD-192 answers what the other 8 keys do.
 34. Answered by OD-192 (Section 5.11.3).
 35. Does the owner agree with the order of the 8 pages of the synthesizer and with the pages of the hits, apart from the parts that Sections 3.16 and 3.21 decide (Sections 5.11.1 and 5.11.4)?
-36. Does the user have to confirm a new `Sample` on the last page of a hit? Otherwise, each entry that the knob passes on the way sets the values of the hit to defaults (Section 4.3.2 of `docs/design/engine.md`), and the user loses the old settings.
+36. Answered: a new type or engine takes effect at once, and the undo brings the old settings back (Section 3.8 of `docs/design/interface-code.md`).
 37. How does the user swing the notes of a clip (OD-120)? They choose a grid size and an amount, and all notes of the clip move at once (Section 3.2 of `docs/design/sequencer.md`). The form of the screen and its place are open, and the owner wants to think about them later. The settings of a clip (OD-157) are one possible place.
 38. Which controls choose an entry or an icon on the screens of Section 5.12, apart from the list of projects (OD-171)? That list and Section 4.1 use SELECT and SEL. In the settings that GLO opens, how does the user get from the values to the seed?
 39. How long does the screen with the break of a chop stay (Section 5.12)? By OD-69, the editor of a chop itself shows only the start, the end, and the waveform.

@@ -35,7 +35,7 @@ pub(super) const SNARE: u8 = 71;
 pub(super) const CYMBAL: u8 = 77;
 
 /// The number of entries of `Sample`.
-pub(super) const SOUNDS: u8 = 81;
+pub(super) const SOUNDS: u8 = 95;
 
 /// The distance between the numbers of the same parameter of two hits.
 const PER_HIT: u8 = 16;

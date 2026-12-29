@@ -7,6 +7,8 @@
 
 #[cfg(test)]
 mod effects;
+#[cfg(test)]
+mod hits;
 
 use vave_demo::{Breaks, ComputedBreaks, Frame, Job, Memory, Sound};
 use vave_dsp::{decoder::Speed, three_bit::Decoder};

@@ -299,6 +299,23 @@ def draw_large_bell(paper):
     paper.bars(((23.2, 2), (12.6, 11.4), (4, 1.9), 1.5))
 
 
+def draw_rim(paper, width=1.6):
+    """Draws a drum with one stick that lies across it and hits the rim."""
+    draw_shell(paper, 11.4, 10, 5, 17.6)
+    paper.bars(((1.6, 13.4), (23, 5.2), (2 * width, width), 0.9))
+
+
+def draw_large_rim(paper):
+    draw_rim(paper, width=2.1)
+
+
+def draw_claves(paper):
+    paper.stroke([(2.8, 16.4), (19, 21)], 4 * paper.scale)
+    paper.bars(((4.6, 3), (17.6, 15.6), (4 * paper.scale, 4 * paper.scale), 1.2))
+    paper.line((19.6, 9), (21.6, 6.4))
+    paper.line((21, 12.6), (23.4, 12))
+
+
 def draw_sampler(paper):
     for number, height in enumerate((3, 8, 18, 12, 20, 9, 4)):
         x = 3 + 3 * number
@@ -712,6 +729,8 @@ HITS = [
     ("CYMBAL", draw_cymbal, draw_cymbal),
     ("TOM", draw_tom, draw_large_tom),
     ("BELL", draw_bell, draw_large_bell),
+    ("RIM", draw_rim, draw_large_rim),
+    ("CLAVES", draw_claves, draw_claves),
 ]
 
 # The name, the drawing, the size in pixels, and the width of the lines.

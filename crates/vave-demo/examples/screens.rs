@@ -694,6 +694,42 @@ fn show_kit(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
         }
         device.tap(home);
     }
+    show_choices(device)
+}
+
+/// Shows hits of every type and engine, and the pages of the engines without a machine. The kit
+/// is as before afterwards.
+fn show_choices(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
+    let [edit, home, next, back] = [
+        Button::Edit,
+        Button::Home,
+        Button::OctaveUp,
+        Button::OctaveDown,
+    ]
+    .map(Control::Button);
+    let choices = [(0, 0, 2), (1, 6, 2), (2, 6, 2), (3, 0, 1), (4, 0, 2)];
+    for (hit, kind, engine) in choices {
+        let key = Key::white(hit).map(Control::Key).ok_or("no such key")?;
+        device.tap(key);
+        device.event(Event::Turn(Knob::Presets, kind));
+        device.event(Event::Turn(Knob::Algorithm, engine));
+    }
+    device.save("track-drums-choices")?;
+    for (name, hit, pages) in [("fm", 0, 4), ("noise", 4, 2)] {
+        let key = Key::white(hit).map(Control::Key).ok_or("no such key")?;
+        device.tap(key);
+        device.tap(edit);
+        for page in 1..=pages {
+            device.save(&format!("sound-{name}-{page}"))?;
+            device.tap(next);
+        }
+        device.tap(home);
+    }
+    device.event(Event::Press(edit));
+    for _ in 0..2 * choices.len() {
+        device.tap(back);
+    }
+    device.event(Event::Release(edit));
     Ok(())
 }
 

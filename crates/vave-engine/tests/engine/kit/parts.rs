@@ -2,7 +2,7 @@ use vave_engine::{Recording, SampleFormat};
 use vave_mod::Norm;
 
 use super::stage::{
-    Hit, NOISE, PITCH, Stage, constant, decay, hit, largest, memory, number, render, sound,
+    ENTRIES, Hit, NOISE, PITCH, Stage, constant, decay, hit, largest, memory, number, render, sound,
 };
 
 const FORMATS: [SampleFormat; 2] = [SampleFormat::ThreeBit, SampleFormat::FourBit];
@@ -165,7 +165,7 @@ fn the_pitch_of_the_kit_moves_every_part_of_a_hit() {
         };
         render(set_up, &[note], 3200)
     };
-    for entry in [0].into_iter().chain(NOISE..81) {
+    for entry in [0].into_iter().chain(NOISE..ENTRIES) {
         let parameter = play(16_384 + 5 * 512, 0, entry);
         assert_eq!(parameter, play(16_384, 5, entry), "{entry}");
         assert_ne!(parameter, play(16_384, 0, entry), "{entry}");

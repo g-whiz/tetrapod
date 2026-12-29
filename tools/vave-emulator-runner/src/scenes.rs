@@ -319,7 +319,7 @@ impl ChipScript {
         Ok(())
     }
 
-    fn measure(&mut self, scene: usize) -> Result<SceneLoad, String> {
+    fn measure(&mut self, scene: usize, longest_gap: u64) -> Result<SceneLoad, String> {
         self.load()?;
         let first = self.script.board.soc().periph.audio.len();
         let mut result = SceneLoad {
@@ -437,7 +437,10 @@ pub fn check_scenes(
     model: ChipModel,
     setup: SceneSetup,
 ) -> Result<Vec<SceneLoad>, String> {
-    for_each_scene(|scene, key| ChipScript::playing(image, model, key, setup)?.measure(scene))
+    let longest_gap = setup.longest_gap_millis();
+    for_each_scene(|scene, key| {
+        ChipScript::playing(image, model, key, setup)?.measure(scene, longest_gap)
+    })
 }
 
 /// Returns the lines of code that an image runs while each scene of its song plays, in the time

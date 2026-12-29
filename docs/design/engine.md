@@ -559,7 +559,7 @@ The interface splits an entry into the type of the hit, such as a kick, and its 
 The hit reads `Sample` in the first tick of its note, as before, so a lane can give each step another model.
 
 - Values: the settings of a model use the numbers of the hit that the tone and the recording would use. Section 7.2 gives their names and curves for each model. A number stores a value from 0 to 1, which every curve accepts, so each value stays valid for each model.
-- Choice by hand: when the user chooses another type or engine (OD-220), the firmware also sets the numbers of the hit to the defaults of the new entry. `Level`, `Pan`, and `Choke` stay. These are at most 12 changes, and a block takes 32 (Section 9). Without this, a decay or a level of the old sound would set some other property of the new one.
+- Choice by hand: when the user selects a model entry, or goes from one to another kind of entry, the interface also sets the numbers of the hit to the defaults of the new entry (Section 3.8 of `docs/design/interface-code.md`). A step from one recording to another changes only `Sample`. `Level`, `Pan`, and `Choke` stay. These are at most 12 changes, and a block takes 32 (Section 9). Without this, a decay or a level of the old sound would set some other property of the new one.
 - Choice by a lane or a stored value: nothing else changes. A lane that switches between entries therefore suits entries with the same table, such as the bass drums of both machines.
 - Modulation: a connection stays on its number and moves the value from 0 to 1, whatever the number means. After a change of the model, it can move another property. The interface shows the present name, and it does not remove the connection.
 - Lanes: a lane also stays on its number and keeps its values.
@@ -1129,7 +1129,7 @@ The drum kit has 15 parameters for each hit h from 0 to 7, with the number 16 h 
 
 | n | Name | Curve and range | Default |
 | --- | --- | --- | --- |
-| 0 | `Sample` | Choice of `Off`, `1` to `64`, `Noise`, and the 15 model entries below, read in the first tick of a note | `Off` |
+| 0 | `Sample` | Choice of `Off`, `1` to `64`, `Noise`, the 15 model entries below, and 14 entries for FM and noise, read in the first tick of a note | `Off` |
 | 1 | `Smp level` | `Decibels`, -60 to 0 dB | 0 dB |
 | 2 | `Smp pitch` | `Linear`, -32 to 32 semitones | 0 |
 | 3 | `Tone level` | `Decibels`, -60 to 0 dB | 0 dB |
@@ -1151,7 +1151,7 @@ OD-63 decides that the parameters 12 to 14 exist. Their names, curves, ranges, l
 - `Feedback` covers the range of the type `Feedback` in `vave_dsp::fm`. The name `FM feedback` with the number of the hit would exceed the 12 characters of a name.
 - `Choke` has 4 groups, because 8 hits form at most 4 groups of two or more.
 
-`Noise` has the index 65 in `Sample`, after the recordings, so the index of each recording stays equal to its number. New entries for the types of FM and noise and for the conga come at the end (proposal, Section 5.11.5 of `docs/design/interface.md`). The model entries follow it. The 81 entries fit in the 128 that `Curve::Choices` allows, and a project stores the index (Section 5.6 of `docs/design/project-format.md`). The `Sample` of the sampler has no such entry.
+`Noise` has the index 65 in `Sample`, after the recordings, so the index of each recording stays equal to its number. The model entries follow it, and those for FM and noise come last. The 95 entries fit in the 128 that `Curve::Choices` allows, and a project stores the index (Section 5.6 of `docs/design/project-format.md`). The `Sample` of the sampler has no such entry.
 
 With a model entry, the numbers 1 to 9, 12, and 13 have the names, curves, and defaults of the model (proposal, Section 4.3.2). `Level`, `Pan`, and `Choke` stay as they are. The defaults are the values of a preset of `vave_dsp::drums::presets`:
 
@@ -1173,7 +1173,18 @@ With a model entry, the numbers 1 to 9, 12, and 13 have the names, curves, and d
 | 79 | `808 clap` | `Clap`, `Clap808` | `CLAP_808` |
 | 80 | `909 clap` | `Clap`, `Clap909` | `CLAP_909` |
 
-The next table gives the name of each number, and the one after it the curves. A dash marks a number that the model does not read, and the interface hides it:
+The entries 81 to 94 play the tone and the noise of Section 4.3 and no model of a machine. Each has values for one type of drum (proposal):
+
+| Index | Engine | Types in this order |
+| --- | --- | --- |
+| 81 to 89 | FM, a tone with noise | Kick, snare, closed hi-hat, open hi-hat, cymbal, tom, rim shot, claves, cowbell |
+| 90 to 94 | Noise, with the tone at 0 | Snare, clap, closed hi-hat, open hi-hat, cymbal |
+
+- The values were chosen by calculation, and nobody has judged them by ear yet. A test compares each sound with that of the 808 for the same type. Its peak and its length lie between 0.4 and 2.5 times those of the 808.
+- `model_descriptor` describes their numbers too. The curves are those of the first table, and `Smp level`, `Smp pitch`, and `Smp decay` are called `Nse level`, `Nse tone`, and `Nse decay`.
+- `choice_of` returns the type and the engine of an entry from 66 on, and `entry_of` the entry for both.
+
+The next table gives the name of each number of a model, and the one after it the curves. A dash marks a number that the model does not read, and the interface hides it:
 
 | n | `Kick` | `Snare` | `Metal` | `Clap` |
 | --- | --- | --- | --- | --- |
@@ -1206,7 +1217,7 @@ The next table gives the name of each number, and the one after it the curves. A
 - Times of a model are the times of a fall by 60 dB. `Clk noise` is the share of noise in the click, `Balance` the share of the second sine, and `Bite` the strength of the uneven amplifier. `Attack` is how much louder a hit starts, up to twice its level, and `Swell` the share of the tail that is missing at first.
 - The hi-hats have no tail, so `Tail level`, `Tail decay`, `Swell`, and `Swell time` have no effect on them, and the kit does not read them for a hi-hat.
 - `Sample` and `Choke` are choices for each model, and no other number is one. This has to stay so, because a project stores a choice by its index and all other values as steps (Section 5.6 of `docs/design/project-format.md`). The descriptors that `vave-mod` and `vave-project` read therefore need no knowledge of the models. For the interface, `model_descriptor` returns the descriptor of a number for an entry of `Sample`. The kit converts the value that the curve of the hit gives back to the stored one, and applies the curve of the model.
-- Two machines share one table for each kernel, so a new kind of an existing kernel is only a new entry at the end of the list. The LinnDrum, which comes next for the owner (OD-93), needs none, because it plays recordings.
+- Two machines share one table for each kernel, so a new kind of an existing kernel is only a new entry at the end of the list. A machine that plays recordings needs none.
 
 Number 15 is `Pitch`, `Linear` from -32 to 32 semitones, per voice, with `NoteValue::Engine`. For the hit that the voice plays, it shifts the tone and either the recording or the brightness of the noise, or a model as Section 4.3.2 states. The parameters of the hits exist once per track, because an entry per voice for 8 hits would multiply the targets (Section 4 of `docs/design/modulation.md`).
 
@@ -2330,6 +2341,8 @@ impl Kit {
     pub const fn is_ringing_down(&self) -> bool;
 }
 pub fn model_descriptor(sample: u8, number: u8) -> Option<Descriptor>;
+pub fn choice_of(sample: u8) -> Option<(HitType, HitEngine)>;
+pub fn entry_of(hit: HitType, engine: HitEngine) -> Option<u8>;
 impl Sampler {
     pub fn new(patch: &Patch) -> Self;
     pub const fn chops_mut(&mut self) -> &mut Chops;

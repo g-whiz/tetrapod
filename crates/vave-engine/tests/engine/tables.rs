@@ -288,6 +288,20 @@ fn the_index_of_a_recording_is_its_number() {
         "808 cowbell",
         "808 clap",
         "909 clap",
+        "FM kick",
+        "FM snare",
+        "FM hat cl",
+        "FM hat op",
+        "FM cymbal",
+        "FM tom",
+        "FM rim",
+        "FM claves",
+        "FM cowbell",
+        "Nse snare",
+        "Nse clap",
+        "Nse hat cl",
+        "Nse hat op",
+        "Nse cymbal",
     ];
     assert_eq!(choices(&KIT, 0)[65..], sounds);
 }

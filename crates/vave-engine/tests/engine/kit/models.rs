@@ -5,12 +5,15 @@ use vave_dsp::drums::{
     presets::{self, Preset, Sound},
     snare::Snare,
 };
-use vave_engine::kit::model_descriptor;
-use vave_mod::{Norm, Sum, hash};
+use vave_engine::{
+    KIT,
+    kit::{HitEngine, HitType, choice_of, entry_of, model_descriptor},
+};
+use vave_mod::{Curve, Norm, Sum, hash};
 
 use super::stage::{
-    CLOSED_HAT, COWBELL, CYMBAL, KICK_808, NOISE, OPEN_HAT, RIM_808, SNARE_808, Stage, hit,
-    largest, memory, number, render, sound,
+    CLOSED_HAT, COWBELL, CYMBAL, ENTRIES, FM_KICK, KICK_808, NOISE, OPEN_HAT, RIM_808, SNARE_808,
+    Stage, hit, largest, memory, number, render, sound,
 };
 
 const FIRST: u8 = 66;
@@ -112,7 +115,7 @@ fn the_defaults_of_a_model_are_those_of_its_preset() {
             assert_eq!(model_descriptor(entry, number).is_some(), is_read);
         }
     }
-    for entry in (0..FIRST).chain(FIRST + 15..=u8::MAX) {
+    for entry in (0..FIRST).chain(ENTRIES..=u8::MAX) {
         assert!((0..16).all(|number| model_descriptor(entry, number).is_none()));
     }
 }
@@ -474,4 +477,71 @@ fn a_soft_cymbal_waits_for_the_band_that_swells_in() {
         assert!(largest(&audio[..64]) < 0.000_1, "level {level}");
         assert!(largest(&audio[10_000..]) > 0.000_2, "level {level}");
     }
+}
+
+#[test]
+fn a_type_and_an_engine_name_one_entry_of_the_list() {
+    let Curve::Choices(names) = KIT.parameters()[0].curve() else {
+        panic!("a hit chooses its sound from a list");
+    };
+    assert_eq!(names.len(), usize::from(ENTRIES));
+    let mut entries = Vec::new();
+    for hit in HitType::ALL {
+        for engine in HitEngine::ALL {
+            let Some(entry) = entry_of(hit, engine) else {
+                continue;
+            };
+            assert_eq!(choice_of(entry), Some((hit, engine)));
+            let start = match engine {
+                HitEngine::Tr808 => "808",
+                HitEngine::Tr909 => "909",
+                HitEngine::Fm => "FM",
+                HitEngine::Noise => "Nse",
+            };
+            let end = match hit {
+                HitType::Kick => "kick",
+                HitType::Snare => "snare",
+                HitType::Clap => "clap",
+                HitType::ClosedHat => "hat cl",
+                HitType::OpenHat => "hat op",
+                HitType::Cymbal => "cymbal",
+                HitType::Tom => "tom",
+                HitType::Rim => "rim",
+                HitType::Claves => "claves",
+                HitType::Cowbell => "cowbell",
+            };
+            assert_eq!(names[usize::from(entry)], format!("{start} {end}"));
+            entries.push(entry);
+        }
+        assert!(entry_of(hit, HitEngine::Tr808).is_some());
+    }
+    entries.sort_unstable();
+    assert!(entries.into_iter().eq(FIRST..ENTRIES));
+    assert!((0..FIRST).all(|entry| choice_of(entry).is_none()));
+}
+
+/// Returns the largest sample of a sound with its default values, and the time after which it
+/// stays 40 dB below it, in seconds.
+fn peak_and_length(entry: u8) -> (f32, f32) {
+    let [left, _] = render(|stage| stage.select(0, entry), &[hit(0, 0)], 4 * 44_100);
+    let peak = largest(&left);
+    let last = left.iter().rposition(|sample| sample.abs() > 0.01 * peak);
+    #[expect(clippy::cast_precision_loss, reason = "the sound has few frames")]
+    let length = last.unwrap() as f32 / 44_100.0;
+    (peak, length)
+}
+
+#[test]
+fn a_sound_without_a_machine_is_about_as_loud_and_as_long_as_that_of_the_808() {
+    let mut misfits = Vec::new();
+    for entry in FM_KICK..ENTRIES {
+        let (hit, engine) = choice_of(entry).unwrap();
+        let (peak, length) = peak_and_length(entry);
+        let (other_peak, other_length) = peak_and_length(entry_of(hit, HitEngine::Tr808).unwrap());
+        let is_near = |share: f32| (0.4..2.5).contains(&share);
+        if !is_near(peak / other_peak) || !is_near(length / other_length) {
+            misfits.push((hit, engine, [peak, other_peak], [length, other_length]));
+        }
+    }
+    assert!(misfits.is_empty(), "{misfits:#?}");
 }

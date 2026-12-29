@@ -43,10 +43,13 @@ pub(super) const CLOSED_HAT: u8 = 75;
 pub(super) const OPEN_HAT: u8 = 76;
 pub(super) const CYMBAL: u8 = 77;
 pub(super) const COWBELL: u8 = 78;
+/// The first entry that plays a tone and noise for a type of drum.
+pub(super) const FM_KICK: u8 = 81;
+pub(super) const ENTRIES: u8 = 95;
 
 /// Returns the setting that selects an entry of `Sample`.
 pub(super) fn sound(entry: u8) -> Norm {
-    Norm::for_choice(entry, 81)
+    Norm::for_choice(entry, ENTRIES)
 }
 
 pub(super) fn choke(group: u8) -> Norm {
