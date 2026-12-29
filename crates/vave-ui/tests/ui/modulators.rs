@@ -35,12 +35,12 @@ fn assignments(stage: &Stage, on: u8) -> Vec<(u8, u8, i16)> {
         .map(|assignment: &Assignment| {
             let (place, number) = assignment.target();
             assert_eq!(place, Place::Instrument);
-            (assignment.slot().number(), number, percent(assignment))
+            (assignment.slot().number(), number, percent(*assignment))
         })
         .collect()
 }
 
-fn percent(assignment: &Assignment) -> i16 {
+fn percent(assignment: Assignment) -> i16 {
     let percent = f32::from(assignment.amount().steps()) / 163.84;
     #[expect(clippy::cast_possible_truncation, reason = "a percentage is small")]
     let percent = percent.round() as i16;
@@ -442,7 +442,7 @@ fn targets(stage: &Stage, on: u8) -> Vec<(u8, Place, u8, i16)> {
                 assignment.slot().number(),
                 place,
                 number,
-                percent(assignment),
+                percent(*assignment),
             )
         })
         .collect()
