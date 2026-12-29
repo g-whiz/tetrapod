@@ -488,26 +488,34 @@ The number of pictures does not show whether the display skips, because it leave
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 53.3% | 63.1% | 67.5% | 69.3% | 3.7% | 25.0% | 37.2% | At least 25 | 46 ms |
-| 2 | 56.5% | 68.0% | 73.9% | 74.9% | 0.4% | 25.6% | 38.3% | At least 24 | 62 ms |
-| 3 | 53.7% | 66.2% | 64.6% | 70.6% | 2.3% | 25.2% | 35.7% | At least 24 | 64 ms |
-| 4 | 55.0% | 67.1% | 66.7% | 75.6% | 1.0% | 25.7% | 37.1% | At least 24 | 58 ms |
+| 1 | 53.9% | 64.1% | 64.8% | 70.2% | 3.1% | 25.9% | 35.3% | At least 25 | 50 ms |
+| 2 | 58.5% | 71.3% | 76.6% | 79.3% | 0.1% | 26.2% | 36.9% | At least 25 | 64 ms |
+| 3 | 54.8% | 68.0% | 69.9% | 74.1% | 1.6% | 25.9% | 33.3% | At least 25 | 60 ms |
+| 4 | 56.1% | 70.6% | 72.4% | 80.2% | 0.3% | 26.3% | 35.2% | At least 25 | 59 ms |
 
-With these effects, single moves of the water come late, but none is left out, which would make a gap of 80 ms. The limit of 70 ms is a proposal.
+With these effects, one move of the water comes late in scene 2, and none is left out, which would make a gap of 80 ms. The limit of 70 ms is a proposal.
 
 The modulators give these shares, with one of each kind on the drums and on both synthesizers. Each one moves another value by 25%, and the insert slots are empty (measured in the same model). The sampler has no value that a modulator can move:
 
-| Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 42.9% | 53.2% | 53.8% | 58.2% | 4.4% | 15.8% | 25.7% | At least 23 |
-| 2 | 44.8% | 58.3% | 59.2% | 60.6% | 0.8% | 16.1% | 26.0% | At least 23 |
-| 3 | 43.1% | 54.5% | 55.3% | 61.4% | 2.3% | 15.8% | 24.4% | At least 23 |
-| 4 | 43.7% | 56.8% | 56.5% | 62.1% | 1.0% | 16.0% | 25.2% | At least 23 |
+| Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 42.8% | 53.4% | 53.3% | 62.0% | 3.6% | 15.5% | 24.9% | At least 25 | 47 ms |
+| 2 | 45.3% | 58.7% | 58.6% | 64.3% | 0.4% | 15.8% | 24.7% | At least 25 | 59 ms |
+| 3 | 43.0% | 56.1% | 57.6% | 64.9% | 1.8% | 15.5% | 23.4% | At least 25 | 54 ms |
+| 4 | 43.9% | 58.4% | 58.7% | 65.6% | 0.5% | 15.7% | 24.7% | At least 25 | 53 ms |
 
-No run has both effects and modulators.
+The third run has both. The modulators then also move values of the instruments while all three slots of each track play. This is the largest load that the controls of this build can make (calculated by the same model):
 
-The runs with effects are older than the modulators and do not move the values of the effects. An equalizer whose bands move needs 42,100 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
-- Scene 2 is the slowest one. CPU0 is the core that decides, because it plays the drums and the breaks and mixes the tracks.
+| Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 55.2% | 66.2% | 66.6% | 74.3% | 3.5% | 27.3% | 38.3% | At least 25 | 47 ms |
+| 2 | 57.8% | 71.9% | 77.5% | 77.4% | 0.4% | 27.7% | 39.3% | At least 25 | 65 ms |
+| 3 | 55.4% | 69.2% | 70.3% | 76.7% | 1.7% | 27.3% | 36.8% | At least 25 | 64 ms |
+| 4 | 56.5% | 70.4% | 74.1% | 81.5% | 0.5% | 27.6% | 38.2% | At least 25 | 62 ms |
+
+The modulators cannot move the values of the effects yet. An equalizer whose bands move needs 42,100 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
+
+- Scene 2 has the slowest block in every run. CPU0 is the core that decides, because it plays the drums and the breaks and mixes the tracks.
 - The demo song uses two simple synthesizer sounds. The songs of the benchmark load CPU1 much more (Section 5.6 of `docs/design/benchmark.md`).
 
 The model was compared with the only measurement of this kind, the silent test build of commit `520f8086`, which had all of its code in the flash (Section 2.4 of `docs/research/hardware.md`):
@@ -540,6 +548,10 @@ What to try:
 - [ ] REC on the overview arms the selected track (OD-204). All keys then play only this track, also over a running song. REC again or HOME ends it.
 - [ ] ENV on the bass or the pads, then the knobs. Do you hear each change?
 - [ ] On a page of the bass, hold LFO and turn a knob. Does the sound move, and does the picture show it? A turn back to 0 ends it. LFO with EDIT opens the four modulators.
+- [ ] FX with a track selected opens its three effects. SELECT chooses the slot, and ALGORITHM its kind. Knobs 1 to 3 switch the slots on and off. EDIT opens the pages with the values, and OCT- and OCT+ turn them.
+- [ ] On the page of a distortion, SELECT chooses one of 8 types. Does a change of the type, or of `Tone` from 0 dB, click?
+- [ ] On the page of a filter, knob 4 sets the slope to 6, 12, or 24 dB. On page 4 of the bass or the pads, knob 1 chooses one of seven filters. Does the curve fit what you hear?
+- [ ] LFO with EDIT, then ALGORITHM, chooses the kind of a modulator. The LFO has a polarity and no fade-in, and random has a range, a largest step, and a repeat length.
 - [ ] SEQ opens the steps of a clip. Tap steps in and out while the song plays. Hold a step and turn SELECT and the knobs 1 to 4 for its length, level, pan, pitch, and chance.
 - [ ] The sampler plays the recorded breaks. Do their kicks still ring?
 - [ ] EDIT on the track of the breaks opens the chop editor. Hold EDIT and tap OCT- to undo, or OCT+ to redo.

@@ -21,7 +21,6 @@
 11vave_engine3kit8settings*13HitParameters4kick
 11vave_engine4note11note_values
 11vave_engine4slot*10InsertSlot4play
-11vave_engine5chops*5Chops3new
 11vave_engine5mixer3sum*3Sum3run
 11vave_engine5mixer3sum3mix
 11vave_engine5mixer5level*5Level7process
@@ -148,7 +147,7 @@
 8vave_seq6output*11TrackOutput12push_segment
 8vave_seq6output*11TrackOutput6starts
 8vave_seq6player*9Sequencer11position_on
-8vave_seq6player*9Sequencer6status*8vave_mod5patch5Patch*4_ECsf*2RM*1Y*7vave_ui
+8vave_seq6player*9Sequencer6status*
 8vave_seq6player*9Sequencer7waiting
 8vave_seq6status*6Status5track
 8vave_seq7effects*5Scale3new
