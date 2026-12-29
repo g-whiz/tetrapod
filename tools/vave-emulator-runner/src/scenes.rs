@@ -70,10 +70,9 @@ pub enum SceneSetup {
     Plain,
     /// They put three effects on each track.
     Effects,
-    /// They assign one modulator of each kind on the drums and on both synthesizers. The sampler
-    /// has no value for them.
+    /// They assign one modulator of each kind on every track.
     Modulators,
-    /// They do both.
+    /// They do both, and let the modulators also move an equalizer on each track.
     Everything,
 }
 
@@ -101,6 +100,20 @@ fn add_effects(script: &mut Script) -> Result<(), PrototypeError> {
     script.turn(SELECT, 1 - TRACKS)
 }
 
+/// Holds LFO and lets each modulator of the track on the screen move the value of another knob. LFO
+/// stays held.
+fn assign_each_knob(script: &mut Script) -> Result<(), PrototypeError> {
+    script.key(LFO, true)?;
+    script.turn(ALGORITHM, -LAST_MODULATOR)?;
+    for (number, knob) in VALUE_KNOBS.into_iter().enumerate() {
+        if number > 0 {
+            script.turn(ALGORITHM, 1)?;
+        }
+        script.turn(knob, 25)?;
+    }
+    Ok(())
+}
+
 /// Lets each modulator of every track move the value of another knob, chooses a kind for each,
 /// and selects the first track again. The first knob of the sampler has no value that moves.
 fn assign_modulators(script: &mut Script) -> Result<(), PrototypeError> {
@@ -113,14 +126,7 @@ fn assign_modulators(script: &mut Script) -> Result<(), PrototypeError> {
             script.tap(button)?;
         }
         script.expect_new_screen("EDIT on a track")?;
-        script.key(LFO, true)?;
-        script.turn(ALGORITHM, -LAST_MODULATOR)?;
-        for (number, knob) in VALUE_KNOBS.into_iter().enumerate() {
-            if number > 0 {
-                script.turn(ALGORITHM, 1)?;
-            }
-            script.turn(knob, 25)?;
-        }
+        assign_each_knob(script)?;
         script.expect_new_screen("LFO and the knobs")?;
         script.tap(EDIT)?;
         script.key(LFO, false)?;
@@ -148,14 +154,7 @@ fn move_effects(script: &mut Script) -> Result<(), PrototypeError> {
         script.turn(SELECT, LAST_SLOT)?;
         script.tap(EDIT)?;
         script.expect_new_screen("EDIT on an effect")?;
-        script.key(LFO, true)?;
-        script.turn(ALGORITHM, -LAST_MODULATOR)?;
-        for (number, knob) in VALUE_KNOBS.into_iter().enumerate() {
-            if number > 0 {
-                script.turn(ALGORITHM, 1)?;
-            }
-            script.turn(knob, 25)?;
-        }
+        assign_each_knob(script)?;
         script.expect_new_screen("LFO and the knobs on an effect")?;
         script.key(LFO, false)?;
         for _ in 0..3 {
