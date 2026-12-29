@@ -705,7 +705,7 @@ expect_package_failure "does not name the FM-1" prototype.bin "${images}/vave-pr
 expect_rejection recovery-block "${images}/vave-prototype.bin" "${test}" "${core}" "the recovery core in the release build differs"
 expect_rejection prototype "${images}/vave-dsp-check.bin" "expected only the line of the start"
 expect_rejection prototype "${work}/blind.bin" "the screen stays the same after: a key on the first screen"
-expect_rejection prototype "${work}/deaf.bin" "the screen stays the same after: a held GLO"
+expect_rejection prototype "${work}/deaf.bin" "the screen stays the same after: GLO and EDIT"
 expect_rejection prototype "${work}/mute.bin" "the loudest sample is 0 in: a clip of drums"
 expect_rejection prototype "${work}/reset.bin" "the processor faulted: the image reset the chip"
 expect_rejection prototype "${work}/fault.bin" "the processor faulted: "
