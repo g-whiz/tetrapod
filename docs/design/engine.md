@@ -109,7 +109,7 @@ A voice computes one channel, and its level and pan then place it in the stereo 
 
 The owner named this instrument (OD-90). It plays the breaks, and a recording is still called a break where it is one.
 
-The number of a note selects one of 16 chops. A chop is a part of a recording with a start and an end of its own (OD-91, OD-92). The sounding chop also stops when another note starts a chop and, with an envelope, when its note ends (Section 4.2.8). A repeat of its own number always ends it, and then starts a chop if Section 5.2 allows it.
+The number of a note selects one of 16 chops. A chop is a part of a recording with a start and an end of its own (OD-91, OD-92). The sounding chop also stops when another note starts a chop and, with an envelope, when its note ends (Section 4.2.8). A repeat of its own number starts a chop if Section 5.2 allows it. If it starts none, it still ends a chop with an envelope, and a shot goes on.
 
 - One chop sounds at a time, and the one that it replaces fades out as a tail. These are the 2 voices of OD-10. `vave-mod` sees one voice, because a tail reads no parameters.
 - With the speed `Fixed`, the speed of the decoder is the sample rate of the recording divided by `SAMPLE_RATE`. With `Tempo`, it is length x q / (4 x bars), where q is the number of quarter notes per frame, so the whole recording would last as many bars as it states (OD-11). A chop therefore takes the tempo from the bars of its recording and not from its own length.
@@ -213,7 +213,7 @@ With equal parts, the attack of an early hit therefore belongs to the part befor
 | The recording is missing, has 4 bits, or ends before the start of the chop | The same |
 | The recording ends before the end of the chop | The chop ends with its recording |
 
-If the note repeats the number of the sounding chop, that chop gets its release in every one of these cases, because the sequencer ends the old note first (Section 4.1).
+If the note repeats the number of the sounding chop and that chop has an envelope, the chop gets its release in every one of these cases, because the sequencer ends the old note first (Section 4.1). A shot goes on (Section 4.2.8).
 
 The rejected alternative was to find a missing recording in `render`, when the sounding chop has already given way and its note end is forgotten.
 
@@ -415,7 +415,7 @@ These rules are proposals:
 - `release_all` and the end of a note do not end a shot. A repeat that starts nothing does not end it either.
 - A shot begins with the shortest attack of 1 ms (Section 6), which prevents a click.
 - The end of the note still releases the modulation envelopes.
-- If the user changes the mode to `Envelope` after the note of a sounding chop has ended, the release begins at once.
+- If the user changes the mode to `Envelope` after the note of a sounding chop has ended, the release begins at once. If the user changes it to `Shot` during the release, the release goes on.
 - A loop, which is planned, has no effect in shot mode, because the chop would never end.
 
 The fade-out is a share f of the length of the chop. If the speed, the start, or the end changes, the same share still fits, while a time would have to be set again. While a share r of the chop is left, and r is less than f, the gain is (r / f)^2. The square lets the loudness fall fast at first, as the sound of a drum does. At 0%, only the fade of 256 frames against clicks is heard (Section 4.2.3), which also runs at the end of a longer fade-out. At 100%, the chop fades out from its start. `ChopSettings::gain_before_end` computes the gain for the sound and for the screen, so the picture matches the sound (OD-154).
@@ -2142,7 +2142,7 @@ The tests of whole tracks drive the engine with a real `Sequencer`, because only
 - Ends of hits: each entry frees its voice when it has died away, below the levels that Section 4.3 names, and leaves no step. A recording ends its hit. A connection or a lane on a level keeps a silent hit, and one on another parameter does not.
 - Choke: a hit ends every other sounding hit of its group and none outside it or on another track. A choked hit leaves the same bits as a replaced one, also if it has just started. At `Off`, nothing is choked.
 - Glide: both curves start and end at the exact pitches, a changed time causes no jump, and a takeover during a glide goes on from the present pitch. For the stairs of a glide of 2 octaves in 20 ms, a listening test decides (question 3 in Section 16).
-- Sampler: each chop starts at its exact sample, plays nothing from its end on at any speed and with any movement of the pitch, and falls silent at most one tick and the rounding of the fade before its end. A changed chop changes no other and no sounding one. Samples after the end change no bit of the output, and a chop gives the same bits as a recording that ends at the same sample. With `Follow tempo`, a recording lasts its bars to within 0.1% at 60, 120, and 180 BPM.
+- Sampler: each chop starts at its exact sample, plays nothing from its end on at any speed and with any movement of the pitch, and falls silent at most one tick and the rounding of the fade before its end. A changed start, end, or recording changes no other and no sounding chop, and changed settings change the sounding one. Samples after the end change no bit of the output, and a chop gives the same bits as a recording that ends at the same sample. With `Tempo`, a recording lasts its bars to within 0.1% at 60, 120, and 180 BPM.
 - Waveforms: each column holds the lowest and the highest of its samples, as the decoder plays them, from a whole break down to one sample for each column.
 - Mixer: every combination of mute and solo gives the tracks that Section 8.2.1 names, on the master and in both sends. A turned level of the mix does not click, and the levels of both effects and the decay act after the first block. A send that is not finite is gone after the next tick. A throw raises only its own send, and both effects ring on after a mute and a solo. The delay repeats at each note length at 20, 120, 173, and 300 beats per minute, to within 2 frames, and a steady tempo leaves its time at rest.
 - Inserts: each one gives the bits of its kernel while all its parameters jump, and the tests of `vave-dsp` compare the kernels with models of 64 bits. Silence stays exactly silent at any setting. No step of a knob clicks, apart from the opening of the gate, and no change from one insert to another does (Section 8.1).
