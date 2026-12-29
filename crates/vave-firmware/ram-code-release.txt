@@ -142,7 +142,7 @@
 8vave_seq6output*11TrackOutput12push_segment
 8vave_seq6output*11TrackOutput6starts
 8vave_seq6player*9Sequencer11position_on
-8vave_seq6player*9Sequencer6status*8vave_mod5patch5Patch*4_ECsj*6Rs_7va*
+8vave_seq6player*9Sequencer6status*
 8vave_seq6player*9Sequencer7waiting
 8vave_seq6status*6Status5track
 8vave_seq7effects*11StepEffects4read
