@@ -1929,6 +1929,7 @@ impl Interface {
                 self.select_sound(moved(self.sound(), detents, CARDS.into()));
             }
             (Screen::Track, TrackKind::Drums) => {
+                self.end_replay(session);
                 self.select_sound(moved(self.sound(), detents, HITS.into()));
             }
             (Screen::Inserts, _) => self.select_slot(detents),

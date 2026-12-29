@@ -268,3 +268,52 @@ fn an_undo_and_a_redo_bring_back_all_values_of_a_step_in_any_order() {
         }
     }
 }
+
+#[test]
+fn a_waiting_preview_ends_with_a_press_and_with_another_hit() {
+    let heard = |stage: &mut Stage| {
+        stage.play(150);
+        stage.play(150);
+        stage.starts.clone()
+    };
+    let mut waiting = kit();
+    waiting.tap(white(5));
+    waiting.play(500);
+    waiting.turn(Knob::Presets, 1);
+    waiting.play(10);
+    waiting.turn(Knob::Presets, 1);
+    waiting.starts.clear();
+    assert_eq!(heard(&mut waiting.fork()), [(0, 5)]);
+    let mut stage = waiting.fork();
+    stage.turn(Knob::Select, 1);
+    assert_eq!(heard(&mut stage), [], "SELECT");
+    for name in [Button::Home, Button::Edit] {
+        let mut stage = waiting.fork();
+        stage.tap(button(name));
+        assert_eq!(heard(&mut stage), [], "{name:?}");
+    }
+    let mut stage = waiting.fork();
+    stage.press(white(2));
+    assert_eq!(heard(&mut stage), [(0, 2)]);
+}
+
+#[test]
+fn env_opens_the_decay_of_every_engine() {
+    let mut stage = kit();
+    stage.tap(white(1));
+    for (expected, decay) in [(HitKind::Fm, 9), (HitKind::Noise, 12)] {
+        stage.turn(Knob::Algorithm, 1);
+        let hit = HitIndex::new(1).unwrap();
+        assert_eq!(stage.session.sounds().kit().kind(hit), expected);
+        assert!(stage.is_lit(button(Button::Env)));
+        stage.tap(button(Button::Env));
+        assert_eq!(stage.interface.screen(), Screen::Sound);
+        let old = values(&stage, 1)[decay];
+        for knob in [Knob::One, Knob::Two, Knob::Three, Knob::Four] {
+            stage.turn(knob, 1);
+            stage.turn(knob, -2);
+        }
+        assert_ne!(values(&stage, 1)[decay], old, "{expected:?}");
+        stage.tap(button(Button::Home));
+    }
+}
