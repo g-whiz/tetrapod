@@ -477,7 +477,7 @@ The number of pictures does not show whether the display skips, because it leave
 - The water had a clock of its own of 40 ms, and a picture followed the last one after about 42 ms. The two drifted, so a move was left out from time to time and the next one came after about 80 ms. In the first build, pictures also cut moves in two.
 - Now each round of 40 ms draws the picture and then one whole move of the water (Section 3.4 of `docs/design/interface-code.md`). The longest gaps are left where the lines of several clips change in the same picture.
 - The check fails if a gap is longer than 60 ms. This is one and a half rounds. A move that is left out makes a gap of 80 ms, and a move that only waits for a block or for many clips stays below 60 ms. The limit is a proposal.
-- The page of the drum kit is complete 110 to 119 ms after ENV goes down.
+- The page of the drum kit is complete 110 to 117 ms after ENV goes down.
 
 - The blocks are those that CPU0 counts, with its waits. They have 256 frames. A job of CPU1 stands for 128 frames, and its share is that of these 128.
 - The breaks are the recorded ones, which the sampler reads from the flash.
