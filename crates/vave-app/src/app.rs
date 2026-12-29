@@ -9,6 +9,7 @@ use core::{fmt, mem};
 
 use static_cell::StaticCell;
 use vave_demo::{Breaks, ComputedBreaks, Memory, Sound};
+use vave_engine::Cores;
 use vave_recovery::LoadReport;
 use vave_ui::{
     Control, Event, Interface, Picture, ProjectMemory, Region, Schedule, Session, Time, Turn,
@@ -18,7 +19,7 @@ use vave_ui::{
 use crate::{
     Input, PanelLights,
     clock::Clock,
-    cores::{Cores, Inner},
+    cores::{Inner, Job},
     load::{Fault, LoadMeter},
 };
 use output::Output;
@@ -250,7 +251,7 @@ impl App {
     /// Once it returns [`BothCores::Ended`], the caller holds the second processor, and
     /// further calls time the first one alone.
     #[cfg(feature = "measurement")]
-    pub fn step_split(&mut self, cores: &mut impl Cores) -> BothCores {
+    pub fn step_split(&mut self, cores: &mut impl for<'a, 'b> Cores<Job<'a, 'b>>) -> BothCores {
         self.split.as_mut().map_or(BothCores::Off, |split| {
             split.step(self.session, &mut Inner(cores))
         })
@@ -319,7 +320,7 @@ impl App {
     /// each later [`LoadReport`] tells it.
     ///
     /// It is safe to call in the audio path.
-    pub fn render(&mut self, block: &mut Block, cores: &mut impl Cores) {
+    pub fn render(&mut self, block: &mut Block, cores: &mut impl for<'a, 'b> Cores<Job<'a, 'b>>) {
         let Some(sound) = &mut self.sound else {
             *block = [[0; 2]; BLOCK_FRAMES];
             return;

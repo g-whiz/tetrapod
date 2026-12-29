@@ -153,7 +153,7 @@ impl Player {
     }
 }
 
-impl Cores for Player {
+impl Cores<Job<'_, '_>> for Player {
     fn join(&mut self, here: impl FnOnce(), there: &mut Job<'_, '_>) -> bool {
         let Some(worker) = &mut self.0 else {
             here();

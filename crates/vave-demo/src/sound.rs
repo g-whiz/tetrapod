@@ -6,7 +6,7 @@ use vave_dsp::{
     reverb::Reverb,
 };
 use vave_engine::{
-    Fault, Recording, StereoBlock, Track, TrackAudio,
+    Cores, Fault, OneCore, Recording, StereoBlock, Track, TrackAudio,
     mixer::{DELAY_SAMPLES, Lines, MixerChange, Performance},
 };
 use vave_mod::Patch;
@@ -16,7 +16,7 @@ use vave_ui::{Interface, Mixer, ProjectMemory, Session, Sounds};
 use crate::{
     breaks,
     changes::{self, Changes, Progress},
-    cores::{Cores, FIRST_TRACKS, Job, OneCore, Shared},
+    cores::{FIRST_TRACKS, Job, Shared},
     recorded,
 };
 
@@ -457,7 +457,7 @@ impl Sound {
     /// `cores` is not asked again.
     pub fn render_on(
         &mut self,
-        cores: &mut impl Cores,
+        cores: &mut impl for<'job> Cores<Job<'job>>,
         session: &mut Session,
         frames: &mut [Frame],
     ) {
@@ -508,7 +508,7 @@ impl Sound {
         }
     }
 
-    fn render_tracks(&mut self, cores: &mut impl Cores, session: &Session) {
+    fn render_tracks(&mut self, cores: &mut impl for<'job> Cores<Job<'job>>, session: &Session) {
         let shared = Shared {
             events: self.parts.events,
             patches: self.patches,

@@ -21,7 +21,9 @@ use ram::{Access, Ram};
 use sound::{Part, Parts, Signal};
 use table::Reads;
 
-use crate::two_cores::{self, Cores, Job};
+use vave_engine::Cores;
+
+use crate::two_cores::{self, Job};
 
 /// What a case does before and while the clock runs.
 #[derive(Clone, Copy)]
@@ -430,7 +432,7 @@ impl Probes {
         &mut self,
         number: usize,
         beside: Beside,
-        cores: &mut impl Cores,
+        cores: &mut impl for<'job> Cores<Job<'job>>,
         now: &mut impl FnMut() -> u32,
     ) -> Option<[u32; 2]> {
         let work = *SHARED.get(number)?;

@@ -5,8 +5,8 @@ use vave_dsp::{
     drums::metal::{LOOP_SAMPLES, Loops},
 };
 use vave_engine::{
-    CHANNEL, DISTORTION, Engine, FILTER, Fault, KIT, Recording, SAMPLER, SYNTHESIZER, SampleFormat,
-    StereoBlock, Track, TrackInput,
+    CHANNEL, Cores, DISTORTION, Engine, FILTER, Fault, KIT, Recording, SAMPLER, SYNTHESIZER,
+    SampleFormat, StereoBlock, Track, TrackInput,
     chops::{Chop, Chops},
     kit::model_descriptor,
     mixer::{DELAY_SAMPLES, Mixer, MixerChange, Performance},
@@ -25,7 +25,7 @@ use super::{
     kit::{CYMBAL, SNARE, SOUNDS},
 };
 use crate::{
-    Cores, Digest, Event, Job, LINE_SAMPLES, Memory, bits, dsp::THREE_BIT_SAMPLES, load::Stage,
+    Digest, Event, Job, LINE_SAMPLES, Memory, bits, dsp::THREE_BIT_SAMPLES, load::Stage,
     memory::Lent, two_cores::Work,
 };
 
@@ -812,7 +812,7 @@ impl<'a> SongPlayer<'a> {
         song: PlayedSong,
         sequencer: SongSequencer<'_>,
         number: u32,
-        cores: &mut impl Cores,
+        cores: &mut impl for<'job> Cores<Job<'job>>,
         now: &mut impl FnMut() -> u32,
     ) -> Option<SplitTimes> {
         let loads = self.prepare(song.song(), sequencer, number);

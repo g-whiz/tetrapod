@@ -1,3 +1,6 @@
+use vave_demo::Job as SoundJob;
+use vave_engine::{Cores, Work};
+
 /// A piece of work for the second processor.
 ///
 /// It borrows everything that it changes, so no other code can use this meanwhile. It holds no
@@ -9,7 +12,7 @@
 )]
 pub enum Job<'a, 'b> {
     /// The tracks of a block that the second processor renders.
-    Sound(&'a mut vave_demo::Job<'b>),
+    Sound(&'a mut SoundJob<'b>),
     /// A part of a measurement.
     #[cfg(feature = "measurement")]
     Measured(&'a mut vave_kernels::Job<'b>),
@@ -31,40 +34,24 @@ impl Job<'_, '_> {
     }
 }
 
-/// Two processors that work at the same time.
-pub trait Cores {
-    /// Runs `here` on this processor in any case, and `there` on the other one.
-    ///
-    /// Returns when nothing uses what `there` borrows any more. The result is `false` when the
-    /// other processor has not finished `there` and never will.
-    fn join(&mut self, here: impl FnOnce(), there: &mut Job<'_, '_>) -> bool;
-}
-
-/// One processor, which does all the work.
-#[derive(Clone, Copy, Debug)]
-#[expect(clippy::exhaustive_structs, reason = "it never holds anything")]
-pub struct OneCore;
-
-impl Cores for OneCore {
-    fn join(&mut self, here: impl FnOnce(), there: &mut Job<'_, '_>) -> bool {
-        here();
-        there.run(|| 0);
-        true
+impl Work for Job<'_, '_> {
+    fn run_here(&mut self) {
+        self.run(|| 0);
     }
 }
 
 /// Passes the work of the sounds and of the measurement on.
 pub(crate) struct Inner<'a, C>(pub(crate) &'a mut C);
 
-impl<C: Cores> vave_demo::Cores for Inner<'_, C> {
-    fn join(&mut self, here: impl FnOnce(), there: &mut vave_demo::Job<'_>) -> bool {
+impl<'b, C: for<'a> Cores<Job<'a, 'b>>> Cores<SoundJob<'b>> for Inner<'_, C> {
+    fn join(&mut self, here: impl FnOnce(), there: &mut SoundJob<'b>) -> bool {
         self.0.join(here, &mut Job::Sound(there))
     }
 }
 
 #[cfg(feature = "measurement")]
-impl<C: Cores> vave_kernels::Cores for Inner<'_, C> {
-    fn join(&mut self, here: impl FnOnce(), there: &mut vave_kernels::Job<'_>) -> bool {
+impl<'b, C: for<'a> Cores<Job<'a, 'b>>> Cores<vave_kernels::Job<'b>> for Inner<'_, C> {
+    fn join(&mut self, here: impl FnOnce(), there: &mut vave_kernels::Job<'b>) -> bool {
         self.0.join(here, &mut Job::Measured(there))
     }
 }

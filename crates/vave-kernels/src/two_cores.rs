@@ -46,10 +46,3 @@ impl<'a> Job<'a> {
         self.ticks
     }
 }
-
-/// Two processors that work at the same time.
-pub trait Cores {
-    /// Runs `here` on this processor and `there` on the other one, and returns when both have
-    /// ended. Returns `false` when the other one has not finished and never will.
-    fn join(&mut self, here: impl FnOnce(), there: &mut Job<'_>) -> bool;
-}

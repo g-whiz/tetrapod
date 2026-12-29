@@ -5,9 +5,9 @@
     reason = "a failed step should stop the test at its line"
 )]
 
-use vave_demo::{Breaks, ComputedBreaks, Cores, Frame, Job, Memory, OneCore, Sound};
+use vave_demo::{Breaks, ComputedBreaks, Frame, Job, Memory, Sound};
 use vave_dsp::{decoder::Speed, three_bit::Decoder};
-use vave_engine::Recording;
+use vave_engine::{Cores, OneCore, Recording};
 use vave_seq::{
     ClipId, ClipIndex, ClipStep, Command, Edit, Launch, Note, NoteLength, NoteNumber, Pitch,
     TrackIndex,
@@ -433,7 +433,7 @@ struct Swapped {
     calls_before_loss: usize,
 }
 
-impl Cores for Swapped {
+impl Cores<Job<'_>> for Swapped {
     fn join(&mut self, here: impl FnOnce(), there: &mut Job<'_>) -> bool {
         let is_lost = self.calls_before_loss == 0;
         if !is_lost {
@@ -447,7 +447,7 @@ impl Cores for Swapped {
 
 /// Plays the demo song for two seconds, and returns its frames and whether the second
 /// processor was lost.
-fn play_on(cores: &mut impl Cores) -> (Vec<Frame>, bool) {
+fn play_on(cores: &mut impl for<'a> Cores<Job<'a>>) -> (Vec<Frame>, bool) {
     let mut session = Box::new(Session::new());
     let memory = Box::leak(Box::new(Memory::new()));
     let breaks = Breaks::Computed(Box::leak(Box::new(ComputedBreaks::new())));

@@ -78,6 +78,7 @@ version = "0.1.0"
 dependencies = [
  "static_cell",
  "vave-demo",
+ "vave-engine",
  "vave-kernels",
  "vave-recovery",
  "vave-ui",
