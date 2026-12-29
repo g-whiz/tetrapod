@@ -68,6 +68,7 @@ impl Stretch {
     /// The tempo reaches the end of the chop after `frames_left` frames. A cycle starts so
     /// early that its reader does not reach the end before that, even if the next chop replaces
     /// this one in the last frame of the cycle.
+    #[inline(never)]
     pub(super) fn follow(
         &mut self,
         reader: &mut Reader,
@@ -102,6 +103,7 @@ impl Stretch {
     }
 
     /// Moves on by some frames at the speed of the tempo.
+    #[inline(never)]
     pub(super) fn advance(&mut self, speed: Speed, frames: usize) {
         let frames = u16::try_from(frames).unwrap_or(u16::MAX);
         let rest = self.rest + speed.value() * f32::from(frames);

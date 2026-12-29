@@ -33,7 +33,6 @@
 11vave_engine5chops8settings*12ChopSettings5value
 11vave_engine5chops8settings*12ChopSettings7applied
 11vave_engine7sampler*7Sampler6render
-11vave_engine9recording*9Recording3new
 7vave_ui4chop6scaled
 7vave_ui4draw11small_notes
 7vave_ui4draw4card
