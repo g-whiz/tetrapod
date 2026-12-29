@@ -27,28 +27,27 @@ pub struct ScreenCost {
 }
 
 /// Runs `image`, which draws the screens of the interface and marks each step in its
-/// log, one instruction at a time, and returns what the steps cost.
+/// log, one instruction at a time, and returns what the steps cost. It empties the log after
+/// each line, because the emulator keeps only the first MiB of it.
 ///
 /// # Errors
 ///
 /// Returns a [`RecordError`] when the image faults or does not end in time, and one with
-/// its log when that holds an unknown line.
+/// the line when the log holds an unknown one.
 pub fn measure_drawing(image: &[u8], limit_ms: u64) -> Result<Vec<ScreenCost>, RecordError> {
     let mut board = power_on(image);
     let mut meter = Meter::default();
-    let mut read = 0;
     let mut screens: Vec<ScreenCost> = Vec::new();
     let mut part = String::new();
     let mut names = None;
     loop {
         metered_step(&mut board, &mut meter, limit_ms)?;
         let log = &board.soc().console;
-        let new = log.get(read..).unwrap_or_default();
-        let Some(length) = new.iter().position(|byte| *byte == b'\n') else {
+        let Some(length) = log.iter().position(|byte| *byte == b'\n') else {
             continue;
         };
-        let line = String::from_utf8_lossy(&new[..length]).into_owned();
-        read = log.len();
+        let line = String::from_utf8_lossy(&log[..length]).into_owned();
+        board.bus().soc.console.clear();
         let cost = meter.take();
         match names.take() {
             Some(PART) => {
@@ -83,8 +82,10 @@ pub fn measure_drawing(image: &[u8], limit_ms: u64) -> Result<Vec<ScreenCost>, R
             }
             _ => {
                 let reason = format!("the log holds an unknown line: {line:?}");
-                let log = log.clone();
-                return Err(RecordError::Fault { reason, log });
+                return Err(RecordError::Fault {
+                    reason,
+                    log: line.into_bytes(),
+                });
             }
         }
     }
