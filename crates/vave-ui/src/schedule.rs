@@ -9,19 +9,20 @@ const LATE_MILLIS: u32 = 48;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Turn {
-    /// A picture is due or not complete.
-    Picture,
-    /// What moves by itself is drawn, after a picture.
+    /// What moves by itself is due or not complete.
     Decoration,
+    /// A picture is drawn, after the decoration.
+    Picture,
     /// The rest of the round, in which nothing is left to draw.
     Nothing,
 }
 
 /// Decides when a [`Picture`] draws what changed, and when its decoration.
 ///
-/// A round starts every 40 ms with a picture. Its decoration follows, and the next round waits
+/// A round starts every 40 ms with the decoration. A picture follows, and the next round waits
 /// until it is complete. Decoration that moves once in each round therefore shows every move, and
-/// never two at once.
+/// never two at once. It comes first because it takes about the same time in each round. After a
+/// picture, it would come later in a round in which much changes, and the move would look uneven.
 #[derive(Clone, Copy, Debug)]
 pub struct Schedule {
     /// What the last step was for, or what follows if it completed that.
@@ -37,7 +38,7 @@ impl Default for Schedule {
 }
 
 impl Schedule {
-    /// Creates a schedule that begins with a picture.
+    /// Creates a schedule that begins with a round.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -51,13 +52,14 @@ impl Schedule {
     pub const fn turn(self, now: Time) -> Turn {
         match (self.turn, self.start) {
             (Turn::Nothing, Some(start)) if now.millis_since(start) < ROUND_MILLIS => Turn::Nothing,
-            (Turn::Nothing, _) => Turn::Picture,
+            (Turn::Nothing, _) => Turn::Decoration,
             (turn, _) => turn,
         }
     }
 
     /// Returns the time of the round, which is 40 ms after the last one unless the display was
-    /// too slow. After a complete picture, decoration moves to this time.
+    /// too slow. After a complete picture, decoration moves to this time, and the next round
+    /// shows it.
     #[must_use]
     pub fn round(self) -> Time {
         self.start.unwrap_or(Time::from_millis(0))
@@ -83,18 +85,18 @@ impl Schedule {
             self.turn = turn;
         }
         match turn {
+            Turn::Decoration => {
+                if picture.decorate_next(shown, draw, show) {
+                    self.turn = Turn::Picture;
+                }
+                false
+            }
             Turn::Picture => {
                 let is_complete = picture.draw_next(shown, draw, show);
                 if is_complete {
-                    self.turn = Turn::Decoration;
-                }
-                is_complete
-            }
-            Turn::Decoration => {
-                if picture.decorate_next(shown, draw, show) {
                     self.turn = Turn::Nothing;
                 }
-                false
+                is_complete
             }
             Turn::Nothing => false,
         }

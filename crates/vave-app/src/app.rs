@@ -418,8 +418,8 @@ impl App {
     /// any work.
     ///
     /// While there is something to draw, both take turns, so that waveforms that change all the
-    /// time cannot keep the display from changing. After a picture, decoration that moves by itself
-    /// is drawn.
+    /// time cannot keep the display from changing. Decoration that moves by itself is drawn before
+    /// each picture.
     ///
     /// While the instrument measures, it only draws when a case needs a transfer, and runs
     /// this case after the first region of the picture.
