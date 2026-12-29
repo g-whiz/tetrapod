@@ -90,7 +90,7 @@ What does not exist:
 - A tested recovery dongle. Only a damaged boot area needs one.
 - Any run of an audible build, such as the release build `vave-firmware`, on the unit. The full sound engine has run there only as timed songs in a silent test build, which does not use its sound (Section 3.2 of `docs/design/instrument.md`).
 - Anything of `docs/design/tetra.md`: the mascot Tetra, its drawings and looks, the screens for them, and the presets. `vave-project` still stores a name of up to 12 characters for each project. Projects are to have no look (OD-170) and, by the project's reading of that decision, no name, so this field is to go.
-- Any run of the overview with its strip of tetrapods on the unit.
+- The owner's judgement of the strip of tetrapods on the unit. The builds of commits `5882dd4d` and `b549b84f`, which have run there, draw it on the overview.
 - The large breakwater at the start (OD-54). Only sketches exist (Section 5.15 of `docs/design/interface.md`).
 
 An agent MUST NOT assume that a planned crate, recipe, or tool exists. The change that alters what exists updates this section and its date.
