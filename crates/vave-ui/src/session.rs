@@ -14,7 +14,7 @@ use vave_seq::{
 
 use crate::{
     Effects, Key, Mixer, Modulation, Sounds, Strip, chop,
-    effects::{Effect, EffectPart},
+    effects::{Effect, EffectPart, Half},
     mixer::FULL,
     modulators::Part,
     sound,
@@ -650,7 +650,7 @@ impl UndoKey {
             }
             Self::Effect(EffectPart::Values(track, slot, half)) => [
                 INSERT_KEYS + track.number(),
-                slot.number() * SLOT_KEYS + 1 + half,
+                slot.number() * SLOT_KEYS + 1 + half as u8,
             ],
             Self::Effect(EffectPart::Sends) => [SEND_KEYS, 0],
             Self::Modulation(track, part) => {
@@ -674,9 +674,11 @@ impl UndoKey {
             INSERT_KEYS..SEND_KEYS => {
                 let track = TrackIndex::new(group - INSERT_KEYS).ok()?;
                 let slot = InsertIndex::new(number / SLOT_KEYS).ok()?;
-                Self::Effect(match (number % SLOT_KEYS).checked_sub(1) {
-                    None => EffectPart::Kind(track, slot),
-                    Some(half) => EffectPart::Values(track, slot, half),
+                Self::Effect(match number % SLOT_KEYS {
+                    0 => EffectPart::Kind(track, slot),
+                    1 => EffectPart::Values(track, slot, Half::First),
+                    2 => EffectPart::Values(track, slot, Half::Second),
+                    _ => return None,
                 })
             }
             SEND_KEYS => Self::Effect(EffectPart::Sends),

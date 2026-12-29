@@ -212,6 +212,20 @@ impl Shown {
         self.view != old.view
     }
 
+    /// Returns whether the curves of both pictures are the same. A point that moves on one
+    /// changes no curve.
+    #[inline(never)]
+    pub(crate) fn has_same_curves(&self, old: &Self) -> bool {
+        let moving = match (self.moving, old.moving) {
+            (Moving::Modulators(new), Moving::Modulators(old)) => {
+                let mut points = new.into_iter().zip(old);
+                points.all(|(new, old)| MovingPoint::has_same_curve(new, old))
+            }
+            (new, old) => new == old,
+        };
+        moving && (self.changes, self.view, self.water) == (old.changes, old.view, old.water)
+    }
+
     /// Returns the strips in which decoration has moved since `old`.
     pub(crate) fn decoration_since(&self, old: &Self) -> Strips {
         if self.water == old.water {

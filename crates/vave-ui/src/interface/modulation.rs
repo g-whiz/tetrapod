@@ -1,6 +1,6 @@
 //! The screens of the modulators, and what LFO does while it is held.
 
-use vave_mod::{ModulatorKind, STEPS, SlotIndex};
+use vave_mod::{ModulatorKind, SlotIndex};
 use vave_seq::HistoryError;
 
 use super::{Interface, Screen, moved};
@@ -40,14 +40,9 @@ impl ModulationView {
         }
     }
 
-    #[expect(
-        clippy::expect_used,
-        reason = "a track has a first modulator, and the number is limited"
-    )]
+    #[expect(clippy::expect_used, reason = "the number is limited")]
     fn slot(number: u8) -> SlotIndex {
-        let last = SlotIndex::all().last();
-        let slot = SlotIndex::new(number).ok().or(last);
-        slot.expect("a track has modulators")
+        SlotIndex::new(number).expect("a track has the modulator")
     }
 
     /// Selects the first modulator. LFO stays held if it is.
@@ -112,7 +107,7 @@ impl Interface {
             return [None; 4];
         }
         let numbers = self.sound_knobs(session).unwrap_or_default();
-        numbers.map(|number| number.map(Destination::of_instrument))
+        numbers.map(|number| number.map(Destination))
     }
 
     fn modulator_kind(&self, session: &Session) -> ModulatorKind {
@@ -134,7 +129,7 @@ impl Interface {
     }
 
     /// Returns whether the white keys select a step.
-    pub(super) fn selects_steps(&self, session: &Session) -> bool {
+    pub(crate) fn selects_steps(&self, session: &Session) -> bool {
         self.screen == Screen::Modulator
             && self.modulator_fields(session).contains(&Some(Field::Step))
     }
@@ -149,10 +144,8 @@ impl Interface {
         }
     }
 
-    pub(super) fn select_modulator_step(&mut self, number: u8) {
-        if usize::from(number) < STEPS {
-            self.modulation.step = number;
-        }
+    pub(super) const fn select_modulator_step(&mut self, number: u8) {
+        self.modulation.step = number;
     }
 
     /// Returns the light of a button while LFO is held.

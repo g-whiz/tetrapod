@@ -115,6 +115,8 @@ const EFFECTS: [&str; 6] = [
     "gate",
     "ring modulator",
 ];
+/// The kinds of modulators, in the order in which ALGORITHM finds them.
+const MODULATORS: [&str; 4] = ["LFO", "envelope", "steps", "random"];
 /// The white key of a hit of each kind.
 const HITS: [(u8, &str); 6] = [
     (0, "kick"),
@@ -213,6 +215,7 @@ impl Device {
         }
         name(PART, "effects");
         self.show_effects();
+        self.show_modulators();
         name(PART, "demo");
         self.show_chop();
         self.tap(home);
@@ -328,6 +331,35 @@ impl Device {
             }
             self.tap(Control::Button(Button::OctaveUp));
         }
+    }
+
+    /// Assigns a modulator of a synthesizer, gives each of the four another kind, and turns the
+    /// knobs on their pages. The points on the curves move.
+    #[inline(never)]
+    fn show_modulators(&mut self) {
+        let [home, lfo, edit] = [Button::Home, Button::Lfo, Button::Edit].map(Control::Button);
+        self.open(8);
+        self.tap(Control::Button(Button::Seq));
+        self.press(Some(lfo));
+        self.turn(Knob::One, 20);
+        self.measure("assignment");
+        self.tap(edit);
+        self.release(Some(lfo));
+        for detents in [1, 2, 3] {
+            self.turn(Knob::Select, 1);
+            self.turn(Knob::Algorithm, detents);
+        }
+        self.measure("modulators");
+        self.turn(Knob::Select, -3);
+        for kind in MODULATORS {
+            self.tap(edit);
+            self.measure(kind);
+            self.turn_pages(|_| ());
+            self.tap(home);
+            self.turn(Knob::Select, 1);
+        }
+        self.tap(home);
+        self.tap(home);
     }
 
     fn show_chop(&mut self) {

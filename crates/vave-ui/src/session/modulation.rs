@@ -1,8 +1,6 @@
 //! The modulators in a session, with their undo.
 
-use vave_mod::{
-    Descriptor, ModulatorCurve, ModulatorPosition, Norm, Place, SLOTS, SlotIndex, hash,
-};
+use vave_mod::{Descriptor, ModulatorCurve, ModulatorPosition, Norm, SLOTS, SlotIndex, hash};
 use vave_seq::{HistoryError, OTHER_BYTES, TRACKS, TrackIndex};
 
 use super::{Session, UndoKey, to_bytes};
@@ -78,10 +76,7 @@ impl Session {
         track: TrackIndex,
         destination: Destination,
     ) -> Option<(Descriptor, Norm)> {
-        match destination.place {
-            Place::Instrument => self.sounds.get(track, destination.number),
-            Place::Insert(_) | Place::NoteEffects | Place::Channel | Place::Slot(_) => None,
-        }
+        self.sounds.get(track, destination.0)
     }
 
     /// Turns the amount by which a modulator moves a parameter. An amount of 0 takes the
