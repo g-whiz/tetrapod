@@ -41,7 +41,7 @@ const SET_UP: SetUp = SetUp {
     module: &SAMPLER,
     modulators: &EVERY_MODULATOR,
     connections: CONNECTIONS,
-    voice_parameters: &[0, 1, 2],
+    voice_parameters: &[1, 0, 2],
     track_parameters: &[],
     settings: &[],
 };
@@ -54,7 +54,7 @@ const PLAIN: SetUp = SetUp {
         (ModulatorKind::Envelope, Scope::Voice),
     ],
     connections: 2,
-    voice_parameters: &[2, 1],
+    voice_parameters: &[2, 0],
     track_parameters: &[],
     settings: &[],
 };

@@ -135,7 +135,7 @@ impl Destination {
             return Some(Self::of_instrument(number));
         }
         let (_, number) = chop::of_value(number);
-        let number = [ChopSettings::PITCH, ChopSettings::LEVEL, ChopSettings::PAN]
+        let number = [ChopSettings::LEVEL, ChopSettings::PITCH, ChopSettings::PAN]
             .iter()
             .position(|other| *other == number)?;
         u8::try_from(number).ok().map(Self::of_instrument)

@@ -22,8 +22,8 @@ const QUARTER_NOTES_PER_BAR: f32 = 4.0;
 
 /// The numbers of the parameters.
 mod number {
-    pub(super) const PITCH: u8 = 0;
-    pub(super) const LEVEL: u8 = 1;
+    pub(super) const LEVEL: u8 = 0;
+    pub(super) const PITCH: u8 = 1;
     pub(super) const PAN: u8 = 2;
 }
 

@@ -1119,11 +1119,11 @@ Sampler:
 
 | Number | Name | Curve and range | Default | Kind |
 | --- | --- | --- | --- | --- |
-| 0 | `Pitch` | `Linear`, -32 to 32 semitones | 0 | Voice, `NoteValue::Engine` |
-| 1 | `Level` | `Decibels`, -60 to 0 dB | 0 dB | Voice |
+| 0 | `Level` | `Decibels`, -60 to 0 dB | 0 dB | Voice |
+| 1 | `Pitch` | `Linear`, -32 to 32 semitones | 0 | Voice, `NoteValue::Engine` |
 | 2 | `Pan` | `Linear`, -1 to 1 | 0 | Voice |
 
-All three apply to every chop of the track, in addition to the values of the chop itself (Section 4.2.9). The chops are not parameters (Section 4.2.2). Earlier versions had other parameters under these numbers. No project has been saved yet, so the numbers are used again.
+All three apply to every chop of the track, in addition to the values of the chop itself (Section 4.2.9). The chops are not parameters (Section 4.2.2). Earlier versions had other parameters under these numbers. No project has been saved yet, so the numbers are used again. With `Pitch` as number 0, the bytes of its entry would be those of a register address of the flash controller, which `just check-device-flash-code` refuses.
 
 The drum kit has 15 parameters for each hit h from 0 to 7, with the number 16 h + n, and one for all hits. The names start with the number of the hit, such as `1 Decay`:
 

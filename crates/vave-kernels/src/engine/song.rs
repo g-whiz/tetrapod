@@ -168,7 +168,7 @@ const PLAIN_SAMPLER: Sound = Sound {
         (ModulatorKind::Envelope, Scope::Voice),
     ],
     settings: &[],
-    moved: &[(Part::Instrument, 0), (Part::Instrument, 1)],
+    moved: &[(Part::Instrument, 1), (Part::Instrument, 0)],
     has_inserts: true,
     plays: true,
 };

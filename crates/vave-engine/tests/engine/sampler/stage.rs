@@ -23,8 +23,8 @@ pub(super) const MIDDLE: f32 = core::f32::consts::FRAC_1_SQRT_2;
 
 /// The numbers of the parameters that all chops share.
 pub(super) mod number {
-    pub(in super::super) const PITCH: u8 = 0;
-    pub(in super::super) const LEVEL: u8 = 1;
+    pub(in super::super) const LEVEL: u8 = 0;
+    pub(in super::super) const PITCH: u8 = 1;
     pub(in super::super) const PAN: u8 = 2;
 }
 

@@ -8,8 +8,8 @@ pub static SAMPLER: ModuleDescriptor =
     ModuleDescriptor::declare(ModuleKind::new(1), &SAMPLER_PARAMETERS);
 
 static SAMPLER_PARAMETERS: [Descriptor; 3] = [
-    pitch(0, "Pitch").with_note_value(NoteValue::Engine),
-    level(1, "Level", Norm::ONE).per_voice(),
+    level(0, "Level", Norm::ONE).per_voice(),
+    pitch(1, "Pitch").with_note_value(NoteValue::Engine),
     pan(2, "Pan").per_voice(),
 ];
 
