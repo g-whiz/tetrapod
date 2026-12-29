@@ -207,7 +207,7 @@ impl ChopSettings {
     #[must_use]
     pub fn gain_before_end(self, rest: f32) -> f32 {
         let fade_out = self.fade_out.to_f32();
-        if self.mode == ChopMode::Envelope || rest >= fade_out {
+        if self.mode == ChopMode::Envelope || self.fade_out.0 == 0 || rest >= fade_out {
             return 1.0;
         }
         let left = rest.max(0.0) / fade_out;
