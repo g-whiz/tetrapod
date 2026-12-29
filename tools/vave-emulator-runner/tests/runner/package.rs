@@ -110,7 +110,6 @@ fn flash(recipe: &Recipe) -> Vec<u8> {
     };
     let mut flash = vec![0xff; BOOT + end.next_multiple_of(SECTOR)];
     if has_recordings {
-        // Scrambled twice, the unused bytes are erased.
         scramble_area(&mut flash[BOOT..]);
         flash[BOOT..BOOT + APPLICATION].fill(0xff);
         put(&mut flash, BOOT + start, &recipe.recordings);
