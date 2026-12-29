@@ -65,6 +65,8 @@ const STEEP: i32 = 1;
 /// The turns of SELECT from the first type of a distortion to the sine fold, which needs the most
 /// cycles.
 const SINE_FOLD: i32 = 4;
+/// The turns from a whole mix to one of a half, which needs the unchanged signal too.
+const HALF_MIX: i32 = -25;
 /// The page of a synthesizer with its filter, and the turns of its first knob that lead to the
 /// first of its types and from there to the low-pass with 24 dB per octave.
 const FILTER_PAGE: usize = 3;
@@ -84,8 +86,8 @@ pub enum SceneSetup {
     Modulators,
     /// They do both.
     Everything,
-    /// They do both, make each filter steep, and choose the distortion that needs the most time,
-    /// with a bias, a tone, and a mix.
+    /// They do both, make each filter steep, choose the distortion that needs the most time, with
+    /// a bias and a tone, and mix each effect with the unchanged signal.
     Costliest,
 }
 
@@ -207,7 +209,13 @@ fn choose_costliest(script: &mut Script) -> Result<(), PrototypeError> {
             script.turn(knob, clicks)?;
         }
         script.expect_new_value("the options of a distortion")?;
-        for _ in 0..3 {
+        script.tap(HOME)?;
+        script.expect_new_screen("HOME from a distortion to the slots")?;
+        for knob in [first, tone] {
+            script.turn(knob, HALF_MIX)?;
+        }
+        script.expect_new_value("the mixes of a filter and an equalizer")?;
+        for _ in 0..2 {
             script.tap(HOME)?;
         }
         script.expect_new_screen("HOME from a distortion")?;
