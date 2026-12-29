@@ -249,6 +249,8 @@ The table compares the unit with two figures from a profile of the same build in
 - The display fell from 25 pictures per second while the song was stopped to between 0 and 2 while it played. The main loop draws only when no block is due, so nearly no time was left for drawing.
 - Blocks came late in the intervals whose mean was above 100%.
 
+The model of Section 2.5.9 gives 0.95 times the measured mean while the song is stopped, and 1.8 to 1.9 times while it plays (Section 8.2 of `docs/design/instrument.md`).
+
 One build ran on one unit. The clock was not recorded with these figures. Section 2.5 holds the measurement of the full sound engine.
 
 ### 2.5. The Sound Engine Compared With the Estimate and With a Model of the Cache
@@ -856,7 +858,7 @@ With nothing plugged into the jack, the unit plays through the built-in speaker.
 
 Firmware can silence the speaker by sending zeros, which silences the jack too. No source shows a pin that mutes the speaker or its amplifier. PC6, which one source calls a codec reset, is the I2S data line ([WIKI-AUDIO], code, High).
 
-The chip reads MASTER through an ADC on pin PB6, so its position changes the volume only when the firmware applies it ([WIKI-CTRL], code, High). When the firmware hangs, the DMA repeats the last block and nothing silences it ([BSP] `boards/fm1/fm1_audio.h`, code, High).
+The chip reads MASTER through an ADC on pin PB6, so its position changes the volume only when the firmware applies it ([WIKI-CTRL], code, High). When the firmware hangs, the DMA repeats the last block unless something clears the run bit of the output ([BSP] `boards/fm1/fm1_audio.h`, code, High).
 
 ## 6. Controls and Display
 

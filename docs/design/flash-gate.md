@@ -111,7 +111,7 @@ The rows are those of Section 8.1 of `docs/design/device-access.md`, in the same
 | Only the store is written | Dev, runner: `recovery` compares the flash after each scenario | `the image wrote to flash` |
 | Flash routine | Dev, `check-flash-code` | `the image holds flash code` |
 | 320 MHz | Dev, runner: `recovery` and `recovery-block`, and `check-clock-code` | `the clock check failed` |
-| Code in RAM of the test build | Dev, `check-ram-code` with the list of the exported commit, in every mode that builds the firmware, also for a release build | `the check of the code in RAM failed` |
+| Code in RAM of both builds | Dev, `check-ram-code` with the lists of the exported commit, in every mode that builds the firmware | `the check of the code in RAM failed` |
 | Silent test build | Dev, runner: `silence` | `the analogue output is not silent` |
 | Audible build | Dev, runner: `sound`, then `flash-confirm` | `an audible build needs the owner at a terminal` |
 | Battery | Pi, `vave-unit status`, or the owner's answer from `flash-confirm` | `the battery count is below 565` or `no battery count from the last 10 minutes`, each with the last count and its age |
@@ -152,7 +152,7 @@ Safe Rust cannot reach a register, except through the safe functions of the crat
 | Build scripts and procedural macros of the workspace | A build script is on the dependency list, and there is no procedural macro. | `check-build-record` |
 | Features | The image names those of `vave-firmware` that Cargo turned on, and the attestation names each one. No other crate of the workspace has a feature turned on, except `measurement` of `vave-app`, which a build has exactly when it has `recovery-test`. | `check-build-record` and `flash-gate` |
 | Recovery core | The core hash covers its bytes. | `recovery-hashes` |
-| Code that runs from RAM | Only functions of the four crates of the sound engine. The list of them is on no hash (OD-198 in Section 3 of `docs/design/architecture.md`), and the files that limit it are on the dependency list. | `build.rs`, and `check-ram-code`, which `device-build` runs before a test build replaces the one of before (Section 3.5 of `docs/design/device-toolchain.md`) |
+| Code that runs from RAM | Only functions of the crates of the sound and of the screen. The two lists of them are on no hash (OD-198 in Section 3 of `docs/design/architecture.md`), and the files that limit it are on the dependency list. | `build.rs`, and `check-ram-code`, which `device-build` runs before a build replaces the one of before (Section 3.5 of `docs/design/device-toolchain.md`) |
 
 For the two builds of the firmware that the gate checks, `device-build` writes `target/device/IMAGE.record` from the JSON messages of Cargo. After the build of the image, it lets the compiler check the same code once more with `--force-warn=unsafe_code` and `--force-warn=unstable_features`. The lint `unsafe_code` then reports each place, also below an `#[expect]`, and it covers `global_asm!`, `no_mangle`, and `link_section`. The image itself is built without this option, because the option turns the error for unexpected unsafe code into a warning. The rejected alternative was a search of the source text, which macros and other spellings escape.
 
@@ -166,7 +166,7 @@ The build script of `vave-firmware` writes the names of the features into the im
 
 These gaps remain:
 
-- A list of functions for RAM can leave the test build slow, or make its main loop depend on code in RAM that a stray write can damage. The recovery functions do not depend on that code (Section 14 of `docs/design/recovery-core.md`).
+- A list of functions for RAM can leave a build slow, or make its main loop depend on code in RAM that a stray write can damage. The recovery functions do not depend on that code (Section 14 of `docs/design/recovery-core.md`).
 - `check-ram-code` trusts the names of the functions in the linked file. It accepts no default method of a trait, because such a name does not start with the crate that defines the trait.
 - A listed file can offer a safe function that does something unsafe, or turn on a nightly feature for its whole crate. Its text is in the hash, so the owner's session covers it, but a new use of it in another file changes no hash. A review has to look at this.
 - A fault in the compiler, or a fault of listed unsafe code that safe code triggers, can write anywhere.
