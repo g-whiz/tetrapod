@@ -180,14 +180,12 @@ fn main() -> io::Result<ExitCode> {
             | "song-times-with-caches"
             | "record-songs"
             | "record-scenes"
-            | "sound-in-time"
-            | "modulation-in-time"
-            | "effects-in-time"
             | "ram-timing-estimate"
             | "ram-timing-executed"
             | "ram-timing-arguments",
             _,
         ) => return usage(),
+        _ if IN_TIME.contains(&check.as_str()) => return usage(),
         _ => {}
     }
     let mut images = Vec::new();
