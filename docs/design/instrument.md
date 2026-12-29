@@ -512,7 +512,7 @@ The third run has both. In addition, the four modulators of each track, the samp
 | 3 | 60.6% | 77.6% | 80.7% | 84.7% | 80.8% | 1.9% | 31.7% | 43.1% | At least 23 | 42 ms |
 | 4 | 61.3% | 76.6% | 81.3% | 84.5% | 81.8% | 0.9% | 32.2% | 44.4% | At least 24 | 42 ms |
 
-Before the modulators could move the equalizers and the sampler, the same run had a mean of 55.7% to 58.2% and a slowest block of 80.1%. An equalizer whose bands move needs 43,000 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
+Before the modulators could move the equalizers and the sampler, the same run had a mean of 55.7% to 58.2% and a slowest block of 80.1%. An equalizer whose bands move needs 42,200 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
 
 The last run also chooses the most expensive settings that the controls reach. The filters of the first slot and of both synthesizers have 24 dB per octave, and the distortion is a sine fold with a bias, a tone, and a mix (calculated by the same model):
 

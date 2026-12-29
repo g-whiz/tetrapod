@@ -711,7 +711,7 @@ The owner has been told of two more changes to the sketch, which are proposals:
 
 #### 5.10.1. Effects of a Track
 
-On 2026-12-29, the owner tried the effects on the unit and wished for two changes to the screen of the slots: a knob for the mix of dry and wet for each active slot, and an icon that shows which kind of effect is loaded in each slot. Both exist. The screen shows the three insert slots (OD-6) side by side, each above its knob. A line shows the way of the sound. It runs through a slot that is on, and past one that is off or empty. At a mix below 100%, it splits, and each part is as bright as its share.
+On 2026-12-29, the owner tried the effects on the unit and wished for two changes to the screen of the slots: a knob for the mix of dry and wet for each active slot, and an icon that shows which kind of effect is loaded in each slot. Both exist. On the same day, the owner saw pictures of the new screen and said that they look good. The screen shows the three insert slots (OD-6) side by side, each above its knob. A line shows the way of the sound. It runs through a slot that is on, and past one that is off or empty. At a mix below 100%, it splits, and each part is as bright as its share.
 
 - Each of the six kinds has one icon without a name. It stands in its slot, on the page of the effect, and at the mix of the slot while LFO is held. The icons differ in their shapes, so nobody needs the colour to tell them apart. An effect that is off keeps its icon, but dim.
 - An empty slot has only an outline and a plus, as an empty track has on the overview (OD-182).
