@@ -1,4 +1,5 @@
 mod output;
+mod silence;
 #[cfg(not(feature = "measurement"))]
 #[path = "app/no_timing.rs"]
 mod timing;
@@ -23,6 +24,7 @@ use crate::{
     load::{Fault, LoadMeter},
 };
 use output::Output;
+use silence::Silence;
 use timing::SongTimer;
 #[cfg(feature = "measurement")]
 use timing::SplitTimer;
@@ -126,6 +128,7 @@ pub struct App {
     /// Nothing once a measurement has taken the engine.
     sound: Option<Sound>,
     output: Output,
+    silence: Silence,
     schedule: Schedule,
     /// Whether the last step prepared a waveform.
     has_prepared: bool,
@@ -207,6 +210,7 @@ impl App {
             interface: interface(&storage.interface),
             sound: Some(sound),
             output: Output::new(),
+            silence: Silence::new(),
             schedule: Schedule::new(),
             has_prepared: false,
             load,
@@ -291,15 +295,24 @@ impl App {
     }
 
     /// Saves, opens, copies, and deletes the projects as the interface asks for it, with the
-    /// song stopped. A caller that has offered `projects` calls this after each input.
+    /// song stopped. A caller that has offered `projects` calls this between two blocks.
+    /// Returns whether it did anything, which takes longer than a block.
+    ///
+    /// The output fades out first, so nothing happens until [`App::render`] has given some
+    /// silent blocks. The caller has passed on all but the last of them by then, so an output
+    /// that repeats its two buffers is silent.
     ///
     /// `between` runs after each step of a write, for what cannot wait for its end.
     pub fn serve_projects<F: ProjectFlash>(
         &mut self,
         projects: &mut Keeper<'_, F>,
         between: impl FnMut(),
-    ) {
+    ) -> bool {
+        if self.interface.project_request().is_none() || !self.silence.is_reached() {
+            return false;
+        }
         projects.serve(self.interface, self.session, between);
+        true
     }
 
     /// Starts a scene of the demo song, as its key on the first screen does.
@@ -351,6 +364,8 @@ impl App {
             }
         }
         self.output.apply(block);
+        let is_waiting = self.interface.project_request().is_some();
+        self.silence.apply(block, is_waiting);
     }
 
     /// Chooses what [`App::render`] writes: the left and the right channel, or half their sum

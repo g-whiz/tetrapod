@@ -44,6 +44,21 @@ pub(crate) fn loudest(app: &mut App, blocks: usize) -> u32 {
     loudest
 }
 
+/// Renders until the output is silent, and then carries out the request for a project.
+fn serve(app: &mut App, projects: &mut Keeper<'_, &mut RamFlash>) {
+    let mut blocks = 0;
+    while !app.serve_projects(projects, || ()) {
+        loudest(app, 1);
+        blocks += 1;
+        assert!(blocks < 10, "the request is never carried out");
+    }
+    assert!(blocks > 1, "the output may still play");
+    assert!(
+        !app.serve_projects(projects, || ()),
+        "nothing is left to do"
+    );
+}
+
 /// Draws until the picture is complete, and returns the number of its regions.
 pub(crate) fn draw(app: &mut App, now: Time) -> usize {
     let mut regions = 0;
@@ -212,7 +227,7 @@ fn the_projects_are_offered_and_saved() {
     }
     assert_eq!([can_save(&app), can_save(&without_list)], [true, false]);
     tap(&mut app, SAVE, start);
-    app.serve_projects(&mut projects, || ());
+    serve(&mut app, &mut projects);
     assert!(!can_save(&app), "the change is not saved");
     let later = Time::from_millis(1_000);
     for app in [&mut app, &mut without_list] {
@@ -238,7 +253,7 @@ fn a_saved_project_can_be_chosen_at_the_next_start() {
     assert!(app.offer_projects(&mut projects));
     later.choose_project(&mut projects);
     tap(&mut later, SEL, start);
-    later.serve_projects(&mut projects, || ());
+    serve(&mut later, &mut projects);
     let is_same = picture(&mut later, start) == demo;
     assert!(is_same, "the saved song is not open");
 }

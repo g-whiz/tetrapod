@@ -99,6 +99,7 @@ fn set_up(board: Board) -> Device {
         notice: Some(NOTICE_PICTURE.take()),
         last_advance: now(),
         last_lights: now(),
+        has_paused: false,
     }
 }
 
@@ -113,6 +114,8 @@ struct Device {
     notice: Option<&'static mut Picture>,
     last_advance: Time,
     last_lights: Time,
+    /// Whether a request for a project has kept the silent output waiting.
+    has_paused: bool,
 }
 
 impl Device {
@@ -128,12 +131,14 @@ impl Device {
             });
             if refill == Refill::WouldBlock {
                 self.take_inputs();
+                self.has_paused |= self.app.serve_projects(&mut self.projects, || ());
                 if !self.draw() {
                     sleep();
                 }
                 continue;
             }
-            if is_late || refill == Refill::Late {
+            let has_paused = core::mem::take(&mut self.has_paused);
+            if (is_late || refill == Refill::Late) && !has_paused {
                 emulator_log::write_line("vave-prototype: late audio");
                 self.app.give_way();
             }
@@ -171,7 +176,6 @@ impl Device {
     #[inline(never)]
     fn take_input(&mut self, input: Input, now: Time) {
         self.app.take(input, now);
-        self.app.serve_projects(&mut self.projects, || ());
     }
 
     /// Draws the next part of the notice or of the picture. Returns whether there was
