@@ -502,18 +502,18 @@ The modulators give these shares, with one of each kind on the drums and on both
 | 3 | 43.2% | 56.4% | 57.6% | 61.8% | 1.8% | 15.6% | 23.5% | At least 25 | 41 ms |
 | 4 | 44.1% | 58.4% | 58.4% | 64.7% | 0.5% | 15.8% | 24.5% | At least 25 | 42 ms |
 
-The third run has both. The modulators then also move values of the instruments while all three slots of each track play. This is the largest load that the controls of this build can make (calculated by the same model):
+The third run has both. In addition, the four modulators of each track, the sampler included, move four values of its equalizer. An equalizer whose bands move is the most expensive one, so this is close to the largest load that the controls can make (calculated by the same model):
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 55.2% | 65.9% | 67.4% | 74.2% | 3.5% | 27.4% | 38.1% | At least 25 | 41 ms |
-| 2 | 57.9% | 72.5% | 77.3% | 77.7% | 0.4% | 27.8% | 39.3% | At least 25 | 41 ms |
-| 3 | 55.5% | 69.1% | 70.3% | 77.5% | 1.7% | 27.3% | 36.6% | At least 25 | 41 ms |
-| 4 | 56.5% | 71.4% | 74.3% | 79.9% | 0.5% | 27.6% | 38.7% | At least 25 | 41 ms |
+| 1 | 60.5% | 73.8% | 73.8% | 79.8% | 3.7% | 31.9% | 47.4% | At least 24 | 41 ms |
+| 2 | 63.3% | 79.0% | 83.4% | 83.5% | 0.8% | 32.8% | 46.6% | At least 25 | 43 ms |
+| 3 | 60.7% | 77.5% | 74.6% | 82.0% | 2.0% | 32.0% | 43.8% | At least 25 | 41 ms |
+| 4 | 62.2% | 76.5% | 79.4% | 85.7% | 1.1% | 32.7% | 45.7% | At least 24 | 41 ms |
 
-The modulators cannot move the values of the effects yet. An equalizer whose bands move needs 42,100 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
+While the equalizers stood still, the same run had a mean of 55.2% to 57.9% and a slowest block of 79.9%. An equalizer whose bands move needs 42,100 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
 
-- Scene 2 has the slowest block in every run. CPU0 is the core that decides, because it plays the drums and the breaks and mixes the tracks.
+- Scene 2 has the highest mean in every run. CPU0 is the core that decides, because it plays the drums and the breaks and mixes the tracks.
 - The demo song uses two simple synthesizer sounds. The songs of the benchmark load CPU1 much more (Section 5.6 of `docs/design/benchmark.md`).
 
 The model was compared with the only measurement of this kind, the silent test build of commit `520f8086`, which had all of its code in the flash (Section 2.4 of `docs/research/hardware.md`):
