@@ -32,11 +32,11 @@ const LEVEL_RANGE: f32 = decibels(&CHANNEL, LEVEL);
 
 const _: () = {
     assert!(
-        matches!(curve(&SYNTHESIZER, VOICES), Curve::Choices(counts) if counts.len() == VOICE_COUNTS as usize),
+        matches!(curve(&SYNTHESIZER, VOICES), Some(Curve::Choices(counts)) if counts.len() == VOICE_COUNTS as usize),
         "another parameter has the number of the voices"
     );
     assert!(
-        matches!(curve(&CHANNEL, PAN), Curve::Linear { .. }),
+        matches!(curve(&CHANNEL, PAN), Some(Curve::Linear { .. })),
         "another parameter has the number of the position"
     );
     assert!(
@@ -45,10 +45,10 @@ const _: () = {
             && decibels(&MIXER, MASTER_LEVEL) == LEVEL_RANGE,
         "the levels have different ranges"
     );
-    let mut track = 0;
-    while track < TRACKS as u8 {
+    let mut track = 0_u8;
+    while (track as usize) < TRACKS {
         assert!(
-            matches!(curve(&MIXER, FIRST_MUTE + track), Curve::Choices(states) if states.len() == 2),
+            matches!(curve(&MIXER, FIRST_MUTE + track), Some(Curve::Choices(states)) if states.len() == 2),
             "another parameter has the number of a mute"
         );
         track += 1;
@@ -56,21 +56,22 @@ const _: () = {
 };
 
 /// Returns the curve of the parameter with this number.
-const fn curve(module: &ModuleDescriptor, number: u8) -> Curve {
+const fn curve(module: &ModuleDescriptor, number: u8) -> Option<Curve> {
     let mut rest = module.parameters();
     while let [parameter, after @ ..] = rest {
         if parameter.number() == number {
-            return parameter.curve();
+            return Some(parameter.curve());
         }
         rest = after;
     }
-    panic!("the module has no parameter with this number")
+    None
 }
 
+/// Returns the range of a level, or no number for another parameter, which equals nothing.
 const fn decibels(module: &ModuleDescriptor, number: u8) -> f32 {
     match curve(module, number) {
-        Curve::Decibels { min, max } => max - min,
-        _ => panic!("a level is even in decibels"),
+        Some(Curve::Decibels { min, max }) => max - min,
+        _ => f32::NAN,
     }
 }
 
