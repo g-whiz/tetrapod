@@ -426,6 +426,20 @@ impl Unit {
             .ok_or_else(|| "the audio output never started".to_owned())
     }
 
+    /// Expects that the audio output plays in the next 100 ms, or that it stands still.
+    pub(crate) fn expect_running_audio(&mut self, runs: bool) -> Result<(), String> {
+        let before = self.soc().periph.audio.len();
+        self.expect_no_reset(100)?;
+        let samples = self.soc().periph.audio.len() - before;
+        if (samples > 0) == runs {
+            Ok(())
+        } else {
+            Err(format!(
+                "the audio output played {samples} samples in 100 ms"
+            ))
+        }
+    }
+
     fn step(&mut self) -> Result<Option<Event>, String> {
         let stop = self.board.run(INSTRUCTIONS_PER_STEP)?;
         self.check_silence()?;

@@ -238,6 +238,27 @@ const SCENARIOS: &[Scenario] = &[
         unit.raise_exception();
         fails(unit, AFTER_MASKING)
     }),
+    ("audio output after a panic", |images| {
+        stops_audio(images.running()?, |unit| unit.send_command(PANIC))
+    }),
+    ("audio output after masked interrupts", |images| {
+        stops_audio(images.running()?, |unit| unit.send_command(MASK_AND_STOP))
+    }),
+    ("audio output after a processor exception", |images| {
+        stops_audio(images.running()?, Unit::raise_exception)
+    }),
+    (
+        "audio output of a release build after a processor exception",
+        |images| {
+            let mut unit = images.release(PATIENT);
+            unit.connect()?;
+            unit.reach_main_loop()?;
+            unit.tap(SCENE_KEY)?;
+            unit.expect_no_reset(3_000)?;
+            unit.expect_sound(LOUD)?;
+            stops_audio(unit, Unit::raise_exception)
+        },
+    ),
     ("exception causes left by the bootloader", |images| {
         let mut unit = images.test(PATIENT);
         unit.leave_exception_causes();
@@ -727,6 +748,19 @@ fn fails(mut unit: Unit, after: RangeInclusive<u64>) -> Result<Unit, String> {
     unit.expect_watchdog_reset(after)?;
     unit.connect()?;
     unit.expect_answer(answer(WATCHDOG_RESET, 2, NO_REASON))?;
+    Ok(unit)
+}
+
+/// Stops a unit whose audio output runs, and expects that the output stops with it and stays off
+/// until the watchdog resets the unit.
+fn stops_audio(mut unit: Unit, stop: impl FnOnce(&mut Unit)) -> Result<Unit, String> {
+    unit.expect_running_audio(true)?;
+    stop(&mut unit);
+    unit.expect_no_reset(20)?;
+    unit.expect_running_audio(false)?;
+    unit.expect_no_reset(7_000)?;
+    unit.expect_running_audio(false)?;
+    unit.expect_watchdog_reset(1..=1_000)?;
     Ok(unit)
 }
 

@@ -1,3 +1,7 @@
+/// The control register of the audio output, and the bit that lets it run.
+pub(crate) const AUDIO_CONTROL_ADDRESS: usize = 0x1_2e00;
+pub(crate) const AUDIO_RUN: u32 = 1 << 11;
+
 /// Stops the caller. Interrupts stay as they are.
 pub(crate) fn halt() -> ! {
     loop {
@@ -5,9 +9,9 @@ pub(crate) fn halt() -> ! {
     }
 }
 
-/// Masks interrupts, switches the lights off, and stops, so that nothing feeds the watchdog
-/// any more. A light that the last scan left on would otherwise get its full current until
-/// the reset.
+/// Masks interrupts, switches the lights and the audio output off, and stops, so that nothing
+/// feeds the watchdog any more. Until the reset, a light that the last scan left on would
+/// otherwise get its full current, and the output would repeat its last two blocks.
 pub(crate) fn halt_masked() -> ! {
     mask_and_blank();
     halt()
@@ -25,6 +29,20 @@ fn mask_and_blank() {
         core::arch::asm!("cli", "csync");
     }
     crate::panel_lines::blank();
+    stop_audio();
+}
+
+#[expect(
+    unsafe_code,
+    reason = "the output belongs to a stream that nothing can reach here"
+)]
+fn stop_audio() {
+    let control = core::ptr::with_exposed_provenance_mut::<u32>(AUDIO_CONTROL_ADDRESS);
+    // SAFETY: The address is an aligned register, and reading it changes nothing.
+    let settings = unsafe { control.read_volatile() };
+    // SAFETY: Clearing the run bit only ends the reads of the output, and with interrupts
+    // masked nothing else on this processor changes the register.
+    unsafe { control.write_volatile(settings & !AUDIO_RUN) };
 }
 
 #[cfg(all(target_os = "none", feature = "recovery-test"))]
