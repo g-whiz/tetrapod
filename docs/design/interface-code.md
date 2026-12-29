@@ -69,7 +69,7 @@ These controls lead from screen to screen:
 | OCT- and OCT+ | Turn the pages of a note and of a sound. Change the octave of a synthesizer on its first screen and in the step editor of a melody. In the step editor of the sampler, show the first and the second 8 chops (OD-202). In that of the drums, both are dark. |
 | PRESETS | In a step editor, turns the pages of 16 steps (OD-201, OD-202). While a note is held there, turns between the two pages of its values. In the editor of a chop, takes another break. |
 | ALGORITHM | Opens the choice of an engine from the first screen of a synthesizer, and moves the frame there. In a melody, it scrolls. |
-| GLO, held for 350 ms | Shows the battery page over the present screen until it goes up (Section 3.5). A tap does nothing yet. |
+| GLO, held for 350 ms | Shows the battery page over the present screen until it goes up (Section 3.5). A tap does nothing yet. OD-218 replaces this, and the code does not follow it yet. |
 | SEL | Takes the engine in the frame if it exists, and leads back to the first screen. Section 3.3 gives its functions for the projects. It does nothing on the other screens. |
 
 Section 5.11 of `docs/design/interface.md` describes the first screens of the drum kit and of a synthesizer, the pages of their sounds, and the choice of an engine. In this code, a synthesizer has 7 pages, by OD-176 and OD-178. The cards on the first screen follow the order of the pages: the waves, the loudness, the filter, and the voices. Knobs 1 to 4 change `Mix`, `Release`, `Cutoff`, and `Detune` there. The place of the output and of the pages after it is a proposal:
