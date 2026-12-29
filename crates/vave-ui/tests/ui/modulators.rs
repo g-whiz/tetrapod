@@ -665,7 +665,7 @@ fn a_value_that_is_faster_than_the_pictures_shows_its_whole_way_and_stands_still
             }
         }
         let last = pictures.pop().unwrap();
-        assert!(pictures[0] != last);
+        assert!(pictures[0] != last, "it moves at first");
         assert!(pictures[10..].iter().all(|picture| *picture == last));
     }
 }
