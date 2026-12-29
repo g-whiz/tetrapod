@@ -311,7 +311,7 @@ The alternatives are protection from the start until the power goes off, and non
 
 Section 7.3 of `docs/design/project-format.md` asks for a battery count below which the firmware does not save, and no measurement gives it. Until then, the limit is 565, the value that the gate uses for a flash (Section 8.1 of `docs/design/device-access.md`). It is checked once, before a save or a deletion starts, and it applies from step 2 on. The voltage of a battery falls slowly, so it does not change much during a save, which takes less than a second (inferred).
 
-The builds of the steps in Section 7.1 also refuse without a reading from the last 10 s. This is stricter than Section 7.3 of `docs/design/project-format.md`, which lets a finished firmware save without a reading.
+The build of step 2 also refuses without a reading. It takes the last count and does not know its age. The interrupt that reads the count also polls USB, and the driver refuses when that poll has stopped (Section 5.3). Refusing without a reading is stricter than Section 7.3 of `docs/design/project-format.md`, which lets a finished firmware save without a reading.
 
 ## 6. Tests
 
