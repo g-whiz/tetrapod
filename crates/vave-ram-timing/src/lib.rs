@@ -25,11 +25,9 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-mod drum;
 mod results;
 mod stages;
 
-pub use drum::DrumHit;
 pub use results::{CASE_WORDS, HEADER_WORDS, Header, LOADS, Measurement, Results, Spread};
 pub use stages::{STAGE_WORDS, StageRecorder, StageTimes};
 
@@ -91,8 +89,6 @@ pub enum Work {
     Calibration,
     /// The kernel of the same name, for a block of 128 frames.
     Block,
-    /// A [`DrumHit`] for a block of 128 frames.
-    DrumHit,
     /// The kernel of the same name, which reports its blocks itself. A block is 4
     /// control ticks.
     Ticks,
@@ -127,7 +123,7 @@ impl Case {
     pub const fn commands(&self) -> u32 {
         match self.work {
             Work::Load(_) => 1 + RENDERING_COMMANDS,
-            Work::Calibration | Work::Block | Work::DrumHit | Work::Ticks => 1,
+            Work::Calibration | Work::Block | Work::Ticks => 1,
         }
     }
 
@@ -148,7 +144,7 @@ impl Case {
 
 /// Every case in the order of its command. The calibrations come first, and the
 /// first of them holds only what each sample costs without its work.
-pub const CASES: [Case; 32] = [
+pub const CASES: [Case; 31] = [
     Case {
         name: "empty",
         work: Work::Calibration,
@@ -182,10 +178,9 @@ pub const CASES: [Case; 32] = [
         unit: "cycle",
         published: None,
     },
-    block("oscillator", Work::Block),
-    block("filter", Work::Block),
-    block("eq", Work::Block),
-    block("drum-hit", Work::DrumHit),
+    block("oscillator"),
+    block("filter"),
+    block("eq"),
     Case {
         name: "mod-two-tracks",
         work: Work::Ticks,
@@ -221,10 +216,10 @@ const fn calibration(name: &'static str, unit: &'static str, published: Option<[
     }
 }
 
-const fn block(name: &'static str, work: Work) -> Case {
+const fn block(name: &'static str) -> Case {
     Case {
         name,
-        work,
+        work: Work::Block,
         units: 128,
         unit: "frame",
         published: None,
