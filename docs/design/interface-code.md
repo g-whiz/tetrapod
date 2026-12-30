@@ -209,7 +209,7 @@ Each screen without another rule in this list is drawn four times, 46 ms apart, 
 
 CPU0 has about 928,800 cycles in a block of 128 frames (calculated for 320 MHz). A step may need 20% of them, which is a proposal, because the audio needs most of a block. The recipe fails if any step needs more, and `just check-device` runs it.
 
-The table holds estimates with the firmware profile, each for the dearest scene of the demo. A later picture is the dearest of the three after the first one. The last three columns are the slowest step with full clips, long notes, and full rolls. Since this table was made, the pages for effects, modulators, and chops have come, and the values of the older screens have moved a little. In the build that joins them, the slowest step of all screens needs 18.8% of a block, on the page of an EQ whose values move (estimated on 2026-12-30):
+The table holds estimates with the firmware profile, each for the dearest scene of the demo. A later picture is the dearest of the three after the first one. The last three columns are the slowest step with full clips, long notes, and full rolls. Since this table was made, the pages for effects, modulators, and chops have come, and the values of the older screens have moved a little. In the build that joins them, the slowest step of all screens needs 18.2% of a block, on a page of a snare whose values move (estimated on 2026-12-30). Higher shares in these tables come from earlier builds:
 
 | Screen | Whole picture, million cycles | Later picture, million cycles | Most tiles of a later picture | Slowest step, part of a block | Full clips | Long notes | Full rolls |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -246,12 +246,12 @@ For the screens of the sounds, this table also gives the most steps of a later p
 | Pages of a hit | 4.05 to 6.72 | 1.09 to 3.03 | 16 to 38 | 11.4 to 17.9% |
 | Pages of a hit while an LFO moves four values | 4.18 to 6.84 | 0.46 to 4.28 | 5 to 41 | 12.7 to 18.4% |
 | The same pages while the LFO is too fast for the display | 4.52 to 9.19 | 0.03 to 1.24 | 2 to 15 | 13.1 to 18.2% |
-| Pages of a chop | 5.45 to 6.99 | 3.60 to 3.81 | 41 to 42 | 16.5 to 16.6% |
-| Pages of a chop while an LFO moves its values, slow or fast | 5.10 to 6.03 | 0.02 to 1.56 | 2 to 20 | 10.6 to 12.6% |
+| Pages of a chop | 5.46 to 7.47 | 2.27 to 3.80 | 22 to 41 | 16.2 to 16.6% |
+| Pages of a chop while an LFO moves its values, slow or fast | 5.12 to 10.59 | 0.02 to 3.77 | 2 to 38 | 10.6 to 17.0% |
 | Slots of a track, with one to three effects | 3.26 to 4.74 | 1.18, after a turn of a mix | 16 | 9.8 to 14.2% |
 | Slots of a track while an LFO moves every mix | 4.84 | 0.97 | 12 | 15.1% |
 | Pages of the insert effects, the delay, and the reverb | 2.81 to 4.56 | 1.57 to 4.44 | 23 to 63 | 11.9 to 18.1% |
-| Page of an insert effect while an LFO moves four values | 3.90 to 4.67 | 1.20 to 2.35 | 15 to 30 | 14.5 to 18.8% |
+| Page of an insert effect while an LFO moves four values | 3.90 to 4.67 | 0.89 to 2.29 | 13 to 27 | 14.0 to 17.1% |
 | The same page while the LFO is too fast for the display | 5.69 to 6.47 | 0.03 | 2 | 15.0 to 16.5% |
 | Mixer while all 16 values move | 4.74 | 1.34 | 16 | 14.6% |
 | Amounts of a modulator, while LFO is held | 4.67 | 0.60, while the point and four marks move | 7 | 14.9% |
