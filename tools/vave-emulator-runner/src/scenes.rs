@@ -79,6 +79,8 @@ const CHOP_KEYS: [u8; 16] = [0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 2
 /// chop reads at most 2 samples for each frame, which a break at 22 kHz reaches 2 octaves up.
 const STRETCHED: i32 = 1;
 const HIGHEST_PITCH: i32 = 32;
+/// The turns to the shortest cycle, with which a crossfade starts in every block.
+const SHORTEST_CYCLE: i32 = -60;
 /// The turns that let a modulator move the cycle over a quarter of the range of its parameter.
 const HALF_CYCLES: i32 = 25;
 
@@ -195,8 +197,8 @@ fn move_effects(script: &mut Script) -> Result<(), PrototypeError> {
     script.turn(SELECT, 1 - TRACKS)
 }
 
-/// Stretches every chop of the sampler at the pitch that needs the most samples, lets the first
-/// modulator move their cycles, and selects the first track again.
+/// Stretches every chop of the sampler with the shortest cycle, at the pitch that needs the most
+/// samples, lets the first modulator move their cycles, and selects the first track again.
 fn stretch_chops(script: &mut Script) -> Result<(), PrototypeError> {
     let [speed, pitch, cycle, _] = VALUE_KNOBS;
     script.turn(SELECT, 1)?;
@@ -210,6 +212,8 @@ fn stretch_chops(script: &mut Script) -> Result<(), PrototypeError> {
         script.expect_new_value("the speed of a chop")?;
         script.turn(pitch, HIGHEST_PITCH)?;
         script.expect_new_value("the pitch of a chop")?;
+        script.turn(cycle, SHORTEST_CYCLE)?;
+        script.expect_new_value("the cycle of a chop")?;
     }
     script.key(LFO, true)?;
     script.turn(ALGORITHM, -LAST_MODULATOR)?;
