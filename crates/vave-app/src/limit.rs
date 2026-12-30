@@ -16,13 +16,15 @@ use crate::Block;
 /// ```
 pub fn limit(block: &mut Block) {
     const FULL_SCALE: i32 = 1 << 23;
-    for frame in block {
-        *frame = frame.map(|sample| quarter(sample.clamp(-FULL_SCALE, FULL_SCALE)));
+    for [left, right] in block {
+        *left = quarter((*left).clamp(-FULL_SCALE, FULL_SCALE));
+        *right = quarter((*right).clamp(-FULL_SCALE, FULL_SCALE));
     }
 }
 
 /// Divides `sample` by 4 and rounds toward 0. The compiler would choose the instruction for a
 /// division, which takes as long as many shifts.
+#[inline]
 const fn quarter(sample: i32) -> i32 {
     (sample + (sample >> 31 & 3)) >> 2
 }

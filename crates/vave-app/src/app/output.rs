@@ -76,6 +76,7 @@ impl Output {
 
 /// Returns half the sum and rounds toward 0, as [`i32::midpoint`] does. On the device, that
 /// function divides 64 bits, which takes several times as long.
+#[inline]
 const fn middle_of(left: i32, right: i32) -> i32 {
     let differing = left ^ right;
     let below = (left & right) + (differing >> 1);
