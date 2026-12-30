@@ -17,11 +17,10 @@ use super::{
 use crate::{
     HitIndex, HitKind, Interface, KitSound, Session,
     canvas::{Area, Canvas, Colour, Icon, Layer, SMALL},
-    live::stored,
     modulators::Destination,
     pages::HitPicture,
     shapes,
-    sound::{KIT_PITCH, applied, place},
+    sound::{KIT_PITCH, norm, place},
     theme,
 };
 
@@ -203,7 +202,7 @@ impl Movable for Hit<'_> {
         let of_hit = HitIndex::of_value(number).filter(|(hit, _)| *hit == self.number);
         let value = of_hit.and_then(|(_, number)| self.values.get_mut(usize::from(number)));
         if let Some(value) = value {
-            *value = stored(place);
+            *value = norm(place);
         }
         self
     }
@@ -234,10 +233,8 @@ impl<'a> Hit<'a> {
     }
 
     fn value(&self, number: u8) -> f32 {
-        let descriptor = self.kit.descriptor(place(self.number, number));
-        descriptor.map_or(0.0, |descriptor| {
-            applied(descriptor.curve(), self.stored(number))
-        })
+        let of_kit = place(self.number, number);
+        self.kit.in_unit(of_kit, self.stored(number))
     }
 
     /// Returns the height that stands for a level, from 0 to 1.
@@ -256,7 +253,7 @@ impl<'a> Hit<'a> {
 struct Numbers([u8; Numbers::MOST]);
 
 impl Numbers {
-    const MOST: usize = 6;
+    const MOST: usize = 8;
 
     /// Fills the free places with the first number, which changes nothing.
     fn new(hit: HitIndex, numbers: &[u8]) -> Self {
@@ -326,7 +323,7 @@ fn drum(canvas: &mut Canvas<'_>, live: &LiveHit<'_>, look: &Look) {
     let wave = |hit: &Hit<'_>| {
         let height = loudness(hit);
         let sweep = hit.value(5) / 17.0;
-        let sweep_time = hit.share(6).max(0.01);
+        let sweep_time = sweep_time(hit);
         let speed = 0.08 * root(hit.value(4) / 52.0);
         let is_fm = hit.kit.kind(hit.number) == HitKind::Fm;
         let modulator = is_fm.then(|| Modulator::new(hit));
@@ -343,7 +340,7 @@ fn drum(canvas: &mut Canvas<'_>, live: &LiveHit<'_>, look: &Look) {
             0.5 + 0.5 * driven * height(along)
         }
     };
-    let colour = wave_colour(live, &[4, 5, 6, 7, 8, 13], look);
+    let colour = wave_colour(live, &[3, 4, 5, 6, 7, 8, 9, 13], look);
     let layers = [Layer::Line(LINE, colour)];
     hit_curve(canvas, live, (WHOLE, 2, &layers, None), &[], wave);
 }
@@ -447,6 +444,11 @@ fn two_tones(canvas: &mut Canvas<'_>, live: &LiveHit<'_>, look: &Look) {
     }
 }
 
+/// Returns the length of a click or a noise, as a part of the picture.
+fn click_length(hit: &Hit<'_>) -> f32 {
+    root(hit.share(12)).max(0.03)
+}
+
 /// Draws the click of a kick or the noise of a snare as bars, which are denser when it is
 /// brighter and rougher when it holds more noise. A click with fast values has only its
 /// outline.
@@ -455,7 +457,7 @@ fn click(canvas: &mut Canvas<'_>, live: &LiveHit<'_>, look: &Look) {
     middle(canvas, WHOLE, look);
     let outline = |hit: &Hit<'_>| {
         let level = hit.height(1);
-        let long = root(hit.share(12)).max(0.03);
+        let long = click_length(hit);
         move |along: f32| level * fall(along / long)
     };
     let layers = [Layer::BothSides(look.shades.full)];
@@ -466,7 +468,7 @@ fn click(canvas: &mut Canvas<'_>, live: &LiveHit<'_>, look: &Look) {
     }
     hit_curve(canvas, live, place, &NUMBERS, |hit| {
         let outline = outline(hit);
-        let long = root(hit.share(12)).max(0.03);
+        let long = click_length(hit);
         let distance = 5.3 * exp2(hit.value(2) * (-1.0 / 24.0));
         let noise = if hit.kit.kind(hit.number) == HitKind::Kick {
             hit.share(8)

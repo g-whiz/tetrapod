@@ -5,13 +5,23 @@
 
 use vave_dsp::SAMPLE_RATE;
 use vave_engine::SHOWN_PARAMETERS;
-use vave_mod::{Curve, Norm, Place};
+use vave_mod::{Curve, Place};
 use vave_seq::{BLOCK_FRAMES, TRACKS, TrackIndex};
 
 use crate::modulators::Destination;
 
-/// The parameters of each track that a screen shows and that a modulator moves.
-pub(crate) type Wanted = [[Option<(Destination, Curve)>; SHOWN_PARAMETERS]; TRACKS];
+/// A parameter that a screen shows and that a modulator moves.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Want {
+    pub(crate) destination: Destination,
+    /// The curve in which the engine reports the value.
+    pub(crate) curve: Curve,
+    /// Whether the picture changes with the value. Otherwise only its mark moves.
+    pub(crate) is_drawn: bool,
+}
+
+/// These parameters of each track.
+pub(crate) type Wanted = [[Option<Want>; SHOWN_PARAMETERS]; TRACKS];
 
 /// Where the modulators have moved a value.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -92,8 +102,7 @@ impl Movement {
 
 #[derive(Clone, Copy, Debug)]
 struct Value {
-    destination: Destination,
-    curve: Curve,
+    want: Want,
     /// Nothing before the engine has reported the value.
     movement: Option<Movement>,
     sampled: Option<Moved>,
@@ -119,11 +128,10 @@ impl Live {
     pub(crate) fn want(&mut self, wanted: &Wanted) {
         let places = self.values.as_flattened_mut().iter_mut();
         for (present, wanted) in places.zip(wanted.as_flattened()) {
-            let is_same = |present: Value| *wanted == Some((present.destination, present.curve));
+            let is_same = |present: Value| *wanted == Some(present.want);
             if !present.is_some_and(is_same) {
-                *present = wanted.map(|(destination, curve)| Value {
-                    destination,
-                    curve,
+                *present = wanted.map(|want| Value {
+                    want,
                     movement: None,
                     sampled: None,
                 });
@@ -138,7 +146,7 @@ impl Live {
 
     pub(crate) fn parameters(&self, track: TrackIndex) -> impl Iterator<Item = (Place, u8)> {
         self.track(track)
-            .map(|value| (value.destination.place, value.destination.number))
+            .map(|value| (value.want.destination.place, value.want.destination.number))
     }
 
     /// Moves the time of the reports on by a block.
@@ -157,7 +165,7 @@ impl Live {
         let reported = reported.into_iter().chain(core::iter::repeat(None));
         for (value, reported) in values.zip(reported) {
             value.movement = reported.map(|reported| {
-                let place = value.curve.place_of(reported);
+                let place = value.want.curve.place_of(reported);
                 let mut movement = value.movement.unwrap_or(Movement::new(place));
                 movement.follow(place, now);
                 movement
@@ -183,18 +191,18 @@ impl Live {
     pub(crate) fn moved(&self, track: TrackIndex, destination: Destination) -> Option<Moved> {
         let mut values = self.track(track);
         values
-            .find(|value| value.destination == destination)?
+            .find(|value| value.want.destination == destination)?
             .sampled
     }
 
     /// Returns the last samples of the values of a track.
     pub(crate) fn moves(&self, track: TrackIndex) -> impl Iterator<Item = (Destination, Moved)> {
         self.track(track)
-            .filter_map(|value| Some((value.destination, value.sampled?)))
+            .filter_map(|value| Some((value.want.destination, value.sampled?)))
     }
 
-    /// Returns all samples of a track, in a form that compares fast. Places that look the same
-    /// are equal.
+    /// Returns the samples of a track that change the picture, in a form that compares fast. Places
+    /// that look the same are equal.
     pub(crate) fn key(&self, track: TrackIndex) -> [i16; SHOWN_PARAMETERS] {
         #[expect(
             clippy::cast_possible_truncation,
@@ -206,22 +214,14 @@ impl Live {
             Some(Moved::At(place)) => (place * 1024.0) as i16,
         };
         let mut keys = [-2; SHOWN_PARAMETERS];
-        for (place, value) in keys.iter_mut().zip(self.track(track)) {
+        for (place, value) in keys
+            .iter_mut()
+            .zip(self.track(track).filter(|value| value.want.is_drawn))
+        {
             *place = key(value);
         }
         keys
     }
-}
-
-/// Returns a place from 0 to 1 as a patch stores it.
-pub(crate) fn stored(place: f32) -> Norm {
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "the limited place gives a number that fits"
-    )]
-    let steps = (place.clamp(0.0, 1.0) * f32::from(Norm::ONE.steps())) as u16;
-    Norm::saturating(steps)
 }
 
 #[cfg(test)]

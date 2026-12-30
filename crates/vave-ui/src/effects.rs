@@ -77,12 +77,46 @@ impl EffectKind {
     /// Returns the number of the share of the changed sound in the output.
     pub(crate) const fn mix(self) -> u8 {
         match self {
-            Self::RingModulator => 2,
-            Self::Filter => 5,
+            Self::RingModulator => ring_modulator::MIX,
+            Self::Filter => filter::MIX,
             Self::Distortion => distortion::MIX,
-            Self::Gate => 6,
-            Self::Compressor => 7,
-            Self::Eq => 11,
+            Self::Gate => gate::MIX,
+            Self::Compressor => compressor::MIX,
+            Self::Eq => eq::MIX,
+        }
+    }
+
+    /// Returns the numbers of the values that change the picture of the effect.
+    pub(crate) const fn drawn(self) -> &'static [u8] {
+        match self {
+            Self::Filter => &[filter::CUTOFF, filter::RESONANCE],
+            Self::Distortion => &[distortion::DRIVE, distortion::BIAS, distortion::MIX],
+            Self::Eq => &[
+                eq::LOW_FREQUENCY,
+                eq::LOW_GAIN,
+                eq::FIRST_FREQUENCY,
+                eq::FIRST_GAIN,
+                eq::FIRST_WIDTH,
+                eq::SECOND_FREQUENCY,
+                eq::SECOND_GAIN,
+                eq::SECOND_WIDTH,
+                eq::HIGH_FREQUENCY,
+                eq::HIGH_GAIN,
+            ],
+            Self::Compressor => &[
+                compressor::THRESHOLD,
+                compressor::RATIO,
+                compressor::KNEE,
+                compressor::MAKEUP,
+            ],
+            Self::Gate => &[
+                gate::THRESHOLD,
+                gate::FLOOR,
+                gate::ATTACK,
+                gate::HOLD,
+                gate::RELEASE,
+            ],
+            Self::RingModulator => &[ring_modulator::FREQUENCY, ring_modulator::MIX],
         }
     }
 
@@ -115,12 +149,13 @@ impl EffectKind {
     }
 }
 
-/// The numbers of the parameters of a filter and of a distortion.
+/// The numbers of the parameters of the effects, each kind in a module of its own.
 pub(crate) mod filter {
     pub(crate) const TYPE: u8 = 1;
     pub(crate) const CUTOFF: u8 = 2;
     pub(crate) const RESONANCE: u8 = 3;
     pub(crate) const SLOPE: u8 = 4;
+    pub(crate) const MIX: u8 = 5;
 }
 
 pub(crate) mod distortion {
@@ -130,6 +165,45 @@ pub(crate) mod distortion {
     pub(crate) const TONE: u8 = 4;
     pub(crate) const MIX: u8 = 5;
     pub(crate) const LEVEL: u8 = 6;
+}
+
+/// The two shelves have a frequency and a gain, and the two peaks between them a width too.
+pub(crate) mod eq {
+    pub(crate) const LOW_FREQUENCY: u8 = 1;
+    pub(crate) const LOW_GAIN: u8 = 2;
+    pub(crate) const FIRST_FREQUENCY: u8 = 3;
+    pub(crate) const FIRST_GAIN: u8 = 4;
+    pub(crate) const FIRST_WIDTH: u8 = 5;
+    pub(crate) const SECOND_FREQUENCY: u8 = 6;
+    pub(crate) const SECOND_GAIN: u8 = 7;
+    pub(crate) const SECOND_WIDTH: u8 = 8;
+    pub(crate) const HIGH_FREQUENCY: u8 = 9;
+    pub(crate) const HIGH_GAIN: u8 = 10;
+    pub(crate) const MIX: u8 = 11;
+}
+
+pub(crate) mod compressor {
+    pub(crate) const THRESHOLD: u8 = 1;
+    pub(crate) const RATIO: u8 = 2;
+    pub(crate) const KNEE: u8 = 3;
+    pub(crate) const ATTACK: u8 = 4;
+    pub(crate) const RELEASE: u8 = 5;
+    pub(crate) const MAKEUP: u8 = 6;
+    pub(crate) const MIX: u8 = 7;
+}
+
+pub(crate) mod gate {
+    pub(crate) const THRESHOLD: u8 = 1;
+    pub(crate) const FLOOR: u8 = 2;
+    pub(crate) const ATTACK: u8 = 3;
+    pub(crate) const HOLD: u8 = 4;
+    pub(crate) const RELEASE: u8 = 5;
+    pub(crate) const MIX: u8 = 6;
+}
+
+pub(crate) mod ring_modulator {
+    pub(crate) const FREQUENCY: u8 = 1;
+    pub(crate) const MIX: u8 = 2;
 }
 
 /// The insert effect in a slot of a track, or none.

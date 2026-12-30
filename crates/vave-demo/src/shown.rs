@@ -49,3 +49,35 @@ impl ShownParameters {
             .map(move |is_known| if *is_known { reported.next() } else { None })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    extern crate alloc;
+
+    use alloc::vec::Vec;
+
+    use vave_engine::CHANNEL;
+    use vave_mod::{Patch, PatchChange, Place};
+
+    use super::ShownParameters;
+
+    #[test]
+    fn a_parameter_that_the_patch_lacks_takes_no_value_of_another_one() {
+        let mut patch = Patch::new();
+        let channel = PatchChange::Module(Place::Channel, Some(&CHANNEL));
+        assert_eq!(patch.apply(&channel), Ok(()));
+        let wanted = [
+            (Place::Channel, 4),
+            (Place::Instrument, 4),
+            (Place::Channel, 5),
+        ];
+        let shown = ShownParameters::of(&patch, wanted.into_iter());
+        let known: Vec<_> = [4, 5]
+            .into_iter()
+            .filter_map(|number| patch.parameter(Place::Channel, number))
+            .collect();
+        assert_eq!(shown.list(), known);
+        let values: Vec<_> = shown.values(&[1.0, 2.0]).take(3).collect();
+        assert_eq!(values, [Some(1.0), None, Some(2.0)]);
+    }
+}

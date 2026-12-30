@@ -368,6 +368,26 @@ pub(super) fn between(peaks: &[(f32, f32); CURVES], place: f32) -> Option<f32> {
     })
 }
 
+/// Draws the response of a filter that follows its values, or what it crosses while one of them
+/// is fast.
+pub(super) fn live_response<T: Movable>(
+    canvas: &mut Canvas<'_>,
+    live: &Live<T>,
+    plot: &Plot<'_>,
+    response: impl Fn(&T) -> Response,
+) {
+    if live.is_fast(plot.numbers) {
+        swept(canvas, plot, || {
+            Response::range(live.along().map(|values| response(&values)))
+        });
+        return;
+    }
+    live_curve(canvas, live, plot, |values| {
+        let response = response(values);
+        move |place| response.at(place)
+    });
+}
+
 /// Returns what the entry of the list of filters stands for.
 fn filter_type(sound: &SynthesizerSound) -> (Pass, Slope) {
     match sound.stored(7).choice(7) {
@@ -397,18 +417,10 @@ fn filter(canvas: &mut Canvas<'_>, live: &Live<SynthesizerSound>, area: Area, lo
         ground: Some(look.back),
         numbers: &NUMBERS,
     };
+    live_response(canvas, live, &plot, response);
     if live.is_fast(&NUMBERS) {
-        let mut range = None;
-        swept(canvas, &plot, |place| {
-            let begin = || Response::range(live.along().map(|sound| response(&sound)));
-            range.get_or_insert_with(begin)(place)
-        });
         return;
     }
-    live_curve(canvas, live, &plot, |sound| {
-        let response = response(sound);
-        move |place| response.at(place)
-    });
     canvas.begin_part(0);
     let response = response(&live.middle());
     let place = point(area, response.cutoff, response.at(response.cutoff));
@@ -544,11 +556,13 @@ fn voices(canvas: &mut Canvas<'_>, live: &Live<SynthesizerSound>, area: Area, lo
             ground: Some(look.back),
             numbers: &[DETUNE],
         };
-        let most = live.along().map(|sound| detune(&sound));
-        let most = most.into_iter().fold(0.0, f32::max);
-        swept(canvas, &plot, |along| {
-            let drift = most * along * root(along);
-            (0.5 - drift, 0.5 + drift)
+        swept(canvas, &plot, || {
+            let most = live.along().map(|sound| detune(&sound));
+            let most = most.into_iter().fold(0.0, f32::max);
+            move |along| {
+                let drift = most * along * root(along);
+                (0.5 - drift, 0.5 + drift)
+            }
         });
         return;
     }

@@ -177,6 +177,7 @@ fn the_page_of_an_effect_shows_what_the_engine_reports() {
     for number in 1..=10 {
         let time = Time::from_millis(100 * number);
         interface.advance(&mut session, time);
+        session.sample_values();
         assert_eq!(session.shown_parameters(track).count(), 1);
         pictures.insert(picture(&interface, &session, time));
         sound.render(&mut session, &mut vec![[0; 2]; SECOND / 10]);

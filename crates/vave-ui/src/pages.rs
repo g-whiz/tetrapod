@@ -38,6 +38,25 @@ pub(crate) enum SynthesizerPicture {
     Glide,
 }
 
+/// The numbers of the values that change the pictures on the four cards of a synthesizer. The card
+/// of the voices leaves out their width.
+pub(crate) const DRAWN_ON_CARDS: [u8; 16] = [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 21, 22];
+
+impl SynthesizerPicture {
+    /// Returns the numbers of the values that change the picture.
+    pub(crate) const fn drawn(self) -> &'static [u8] {
+        match self {
+            Self::Waves => &[0, 1, 2, 3],
+            Self::Mix => &[0, 1, 2, 3, 4, 5],
+            Self::Filter => &[7, 8, 9],
+            Self::Envelope => &[10, 11, 12, 13],
+            Self::Output => &[19, 20],
+            Self::Unison => &[14, 21, 22, 23],
+            Self::Glide => &[10, 11, 12, 13, 16, 17, 18, LEGATO],
+        }
+    }
+}
+
 /// What a page of a hit shows above its values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HitPicture {
@@ -57,6 +76,24 @@ pub(crate) enum HitPicture {
     Tail,
     /// The place of a hit among the others.
     Hits,
+}
+
+impl HitPicture {
+    /// Returns the numbers in the hit of the values that change the picture of a hit of a kind.
+    pub(crate) const fn drawn(self, kind: HitKind) -> &'static [u8] {
+        match self {
+            Self::Drum if matches!(kind, HitKind::Fm) => &[3, 4, 5, 6, 7, 8, 9, 13],
+            Self::Drum => &[3, 4, 5, 6, 9, 13],
+            Self::Sweep => &[5, 6, 7, 9],
+            Self::TwoTones => &[5, 6, 7, 8, 9],
+            Self::Click if matches!(kind, HitKind::Kick) => &[1, 2, 8, 12],
+            Self::Click => &[1, 2, 12],
+            Self::Metal => &[2, 4, 7, 9],
+            Self::Bursts => &[2, 4, 5, 9],
+            Self::Tail => &[1, 3, 9, 12],
+            Self::Hits => &[10, 11],
+        }
+    }
 }
 
 /// What a page shows above its values.

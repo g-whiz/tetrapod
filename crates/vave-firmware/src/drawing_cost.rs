@@ -587,6 +587,7 @@ impl Device {
         }
         self.blocks += blocks;
         self.interface.advance(self.session, self.now());
+        self.session.sample_values();
     }
 
     /// Holds LFO and assigns each modulator to the values of all four knobs.
@@ -854,6 +855,7 @@ impl Device {
         self.sound.render(self.session, self.block);
         self.blocks += blocks;
         self.interface.advance(self.session, self.now());
+        self.session.sample_values();
         self.interface.move_water(self.session, self.now());
     }
 

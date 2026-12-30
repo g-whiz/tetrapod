@@ -655,7 +655,8 @@ fn part_of_module(session: &Session, track: TrackIndex, destination: Destination
                 1 | 2 => Some(1),
                 3..=5 => Some(2),
                 6..=8 => Some(3),
-                _ => Some(4),
+                9 | 10 => Some(4),
+                _ => None,
             }
         }
         _ => None,
@@ -749,16 +750,15 @@ pub(super) fn channel_range(
         return;
     }
     let destination = Destination::of_channel(row);
-    let Some((low, high)) = session.modulation().track(track).reach(destination) else {
+    let Some((low, high)) = session.way(track, destination) else {
         return;
     };
-    let base = session.mixer().strip(track).stored(row).to_f32();
     #[expect(
         clippy::cast_possible_truncation,
         reason = "a slider is shorter than the display"
     )]
-    let [low, high] = [base + low, base + high].map(|stored| {
-        let place = row.place(stored.clamp(0.0, 1.0));
+    let [low, high] = [low, high].map(|stored| {
+        let place = row.place(stored);
         let between = |from: i16, to: i16| from + (f32::from(to - from) * place) as i16;
         (between(start.0, end.0), between(start.1, end.1))
     });
@@ -819,17 +819,12 @@ pub(super) fn range_around(
     if !canvas.touches(around) {
         return;
     }
-    let modulators = session.modulation().track(track);
-    let Some((low, high)) = modulators.reach(destination) else {
+    let Some((low, high)) = session.way(track, destination) else {
         return;
     };
     let area = Area::new(x, y, width, HEIGHT);
     let target = (destination, stored);
-    let end = |way: f32| {
-        let (_, base) = session.parameter(track, destination).unzip();
-        let place = (base.unwrap_or(stored).to_f32() + way).clamp(0.0, 1.0);
-        point(area, session.place_on_card(track, target, place), 0.0).0
-    };
+    let end = |place: f32| point(area, session.place_on_card(track, target, place), 0.0).0;
     let (start, end) = (end(low), end(high));
     let (middle, _) = point(area, stored.to_f32(), 0.0);
     canvas.fill(area, theme::OUTSIDE);

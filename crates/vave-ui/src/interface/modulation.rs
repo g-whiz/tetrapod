@@ -1,6 +1,6 @@
 //! The screens of the modulators, and what LFO does while it is held.
 
-use vave_engine::SHOWN_PARAMETERS;
+use vave_engine::{SAMPLER_LEVEL, SHOWN_PARAMETERS};
 use vave_mod::{Amount, ModulatorKind, Place, SlotIndex};
 use vave_seq::{HistoryError, TRACKS, TrackIndex};
 
@@ -8,10 +8,11 @@ use super::{Interface, Screen, moved};
 use crate::{
     Button, HitIndex, Knob, MixerRow, Session, TrackKind,
     control::Light,
-    live::Wanted,
+    live::{Want, Wanted},
     modulators::{
         self, Connection, Destination, Field, Fields, Limit, Part, SelectedConnection, is_movable,
     },
+    pages::{DRAWN_ON_CARDS, Picture},
 };
 
 /// The selected modulator, and what its page shows.
@@ -174,14 +175,18 @@ impl Interface {
         let mut want = |track: TrackIndex, destination: Destination| {
             let modulators = session.modulation().track(track);
             let of_track = wanted.get_mut(usize::from(track.number()));
-            let (Some(of_track), Some((descriptor, _)), Some(_)) = (
+            let (Some(of_track), Some(curve), Some(_)) = (
                 of_track,
-                session.parameter(track, destination),
+                session.reported_curve(track, destination),
                 modulators.reach(destination),
             ) else {
                 return;
             };
-            let value = Some((destination, descriptor.curve()));
+            let value = Some(Want {
+                destination,
+                curve,
+                is_drawn: self.draws(session, destination),
+            });
             let mut places = of_track.iter_mut();
             if let Some(place) = places.find(|place| place.is_none() || **place == value) {
                 *place = value;
@@ -202,21 +207,41 @@ impl Interface {
             }
             _ => return wanted,
         };
-        let is_kit = Session::kind(self.track) == TrackKind::Drums;
-        let is_shown = |track: TrackIndex, number: u8| {
-            let is_of_hit = HitIndex::of_value(number).is_some_and(|(hit, _)| hit == self.hit());
-            let is_drawn = !is_kit || place != Place::Instrument || is_of_hit;
-            shows_channels || track == self.track && is_drawn
-        };
         for track in TrackIndex::all() {
             for (_, assignment) in session.modulation().track(track).on(place) {
                 let (place, number) = assignment.target();
-                if is_shown(track, number) {
-                    want(track, Destination { place, number });
+                let destination = Destination { place, number };
+                if shows_channels || track == self.track && self.draws(session, destination) {
+                    want(track, destination);
                 }
             }
         }
         wanted
+    }
+
+    /// Returns whether the picture of the present screen changes with a value of the selected
+    /// track.
+    fn draws(&self, session: &Session, Destination { place, number }: Destination) -> bool {
+        if place != Place::Instrument {
+            let kind = self.effect(session).kind();
+            return self.screen != Screen::Insert
+                || kind.is_some_and(|kind| kind.drawn().contains(&number));
+        }
+        if self.screen != Screen::Sound {
+            return DRAWN_ON_CARDS.contains(&number);
+        }
+        let page = usize::from(self.sound_page(session));
+        match self.sound_pages(session).get(page).map(|page| page.picture) {
+            Some(Picture::Synthesizer(picture)) => picture.drawn().contains(&number),
+            Some(Picture::Hit(picture)) => {
+                HitIndex::of_value(number).is_some_and(|(hit, number)| {
+                    let kind = session.sounds().kit().kind(hit);
+                    hit == self.hit() && picture.drawn(kind).contains(&number)
+                })
+            }
+            Some(Picture::Chop) => number == SAMPLER_LEVEL,
+            None => false,
+        }
     }
 
     fn modulator_kind(&self, session: &Session) -> ModulatorKind {
@@ -437,4 +462,243 @@ impl Interface {
 fn channels(row: MixerRow) -> [Option<(TrackIndex, Destination)>; 4] {
     let mut tracks = TrackIndex::all();
     [(); 4].map(|()| Some((tracks.next()?, Destination::of_channel(row))))
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate alloc;
+    extern crate std;
+
+    use alloc::{
+        boxed::Box,
+        collections::{BTreeMap, BTreeSet},
+        format,
+        string::String,
+        vec,
+        vec::Vec,
+    };
+    use std::collections::HashSet;
+
+    use vave_engine::SAMPLER_LEVEL;
+    use vave_mod::{Norm, Place};
+
+    use crate::{
+        Button, Control, Event, Interface, Key, Knob, Picture, Screen, Session, Time, TrackKind,
+        fill_with_demo,
+        modulators::{Destination, is_movable},
+        pages,
+        sound::place,
+    };
+
+    /// The bytes of the rows above the values, and those of the whole display.
+    const PANEL: usize = 142 * 240 * 2;
+    const DISPLAY: usize = 240 * 240 * 2;
+
+    struct Device {
+        interface: Interface,
+        session: Box<Session>,
+        picture: Box<Picture>,
+        display: Vec<u8>,
+    }
+
+    impl Device {
+        fn new(events: &[Event]) -> Self {
+            let mut session = Box::new(Session::new());
+            fill_with_demo(&mut session).unwrap();
+            let mut device = Self {
+                interface: Interface::new(),
+                session,
+                picture: Box::new(Picture::new()),
+                display: vec![0; DISPLAY],
+            };
+            for event in events {
+                device.handle(*event);
+            }
+            device
+        }
+
+        fn handle(&mut self, event: Event) {
+            let now = Time::from_millis(0);
+            self.interface.handle(event, &mut self.session, now);
+        }
+
+        fn tap(&mut self, button: Button) {
+            for event in tapped(button) {
+                self.handle(event);
+            }
+        }
+
+        /// Returns what the display shows of the picture. The cards of a synthesizer fill all of
+        /// it.
+        fn drawn(&mut self) -> Vec<u8> {
+            let now = Time::from_millis(0);
+            let mut is_complete = false;
+            while !is_complete {
+                is_complete = self.picture.draw_next(
+                    self.interface.shown(&self.session, now),
+                    |canvas| self.interface.draw(canvas, &self.session, now),
+                    |region| {
+                        let width = usize::from(region.width()) * 2;
+                        let rows = (usize::from(region.y())..).zip(region.bytes().chunks(width));
+                        for (row, bytes) in rows {
+                            let start = (row * 240 + usize::from(region.x())) * 2;
+                            self.display[start..start + width].copy_from_slice(bytes);
+                        }
+                    },
+                );
+            }
+            let is_whole = self.interface.screen() == Screen::Track;
+            self.display[..if is_whole { DISPLAY } else { PANEL }].to_vec()
+        }
+
+        fn turn(&mut self, Destination { place, number }: Destination, detents: i8) {
+            let track = self.interface.track();
+            match place {
+                Place::Insert(slot) => {
+                    let effect = self.session.effects().slot(track, slot);
+                    let place = effect.stored(number).to_f32() + f32::from(detents) / 128.0;
+                    let effect = effect.with(number, crate::sound::norm(place));
+                    self.session.set_effect(track, slot, effect).unwrap();
+                }
+                _ => self.session.turn_sound(track, number, detents).unwrap(),
+            }
+        }
+    }
+
+    fn tapped(button: Button) -> [Event; 2] {
+        let control = Control::Button(button);
+        [Event::Press(control), Event::Release(control)]
+    }
+
+    /// Returns each page with moving values, with its name. The pages of similar hits have the same
+    /// name.
+    fn pages() -> Vec<(String, Device)> {
+        let mut pages = Vec::new();
+        let on_track = |track: i8, taps: &[Button]| {
+            let mut events = vec![Event::Turn(Knob::Select, track)];
+            events.extend(taps.iter().flat_map(|button| tapped(*button)));
+            Device::new(&events)
+        };
+        for page in 0..=pages::SYNTHESIZER.len() {
+            let mut device = on_track(2, &[Button::Edit]);
+            if page > 0 {
+                device.tap(Button::Edit);
+            }
+            for _ in 1..page {
+                device.tap(Button::OctaveUp);
+            }
+            for (number, detents) in [(0, 1), (2, 1), (14, 3), (21, 1)] {
+                device.turn(Destination::of_instrument(number), detents);
+            }
+            pages.push((format!("synthesizer, page {page}"), device));
+        }
+        let mut entries = HashSet::new();
+        for hit in 0..8 {
+            for engine in 0..4 {
+                for page in 0..4 {
+                    let mut device = on_track(0, &[Button::Edit]);
+                    let key = Control::Key(Key::white(hit).unwrap());
+                    device.handle(Event::Press(key));
+                    device.handle(Event::Release(key));
+                    device.handle(Event::Turn(Knob::Algorithm, -9));
+                    device.handle(Event::Turn(Knob::Algorithm, engine));
+                    device.tap(Button::Edit);
+                    for _ in 0..page {
+                        device.tap(Button::OctaveUp);
+                    }
+                    let page = device.interface.sound_page(&device.session);
+                    let kit = device.session.sounds().kit();
+                    let (hit, kind) = (device.interface.hit(), kit.kind(device.interface.hit()));
+                    if entries.insert((kit.stored(place(hit, 0)), page)) {
+                        pages.push((format!("{kind:?}, page {page}"), device));
+                    }
+                }
+            }
+        }
+        for kind in 1..=6 {
+            let mut device = on_track(2, &[Button::Fx]);
+            device.handle(Event::Turn(Knob::Algorithm, kind));
+            device.tap(Button::Edit);
+            let place = Place::Insert(device.interface.slot());
+            let turns: &[(u8, i8)] = match kind {
+                3 => &[(2, 30), (4, 30), (7, 30), (10, 30)],
+                4 => &[(1, -64)],
+                _ => &[],
+            };
+            for (number, detents) in turns {
+                let number = *number;
+                device.turn(Destination { place, number }, *detents);
+            }
+            pages.push((format!("effect {kind}"), device));
+        }
+        pages
+    }
+
+    #[test]
+    fn a_picture_changes_with_just_the_values_that_its_page_names() {
+        let mut found: BTreeMap<_, [BTreeSet<_>; 2]> = BTreeMap::new();
+        for (name, mut device) in pages() {
+            let track = device.interface.track();
+            let of_kit = Session::kind(track) == TrackKind::Drums;
+            let place = if device.interface.screen() == Screen::Insert {
+                Place::Insert(device.interface.slot())
+            } else {
+                Place::Instrument
+            };
+            let first = if of_kit {
+                device.interface.hit().number() * 16
+            } else {
+                0
+            };
+            let numbers = (0..24).filter(|number| !of_kit || *number < 16);
+            let values = numbers.map(|number| Destination {
+                place,
+                number: first + number,
+            });
+            let values: Vec<_> = values
+                .filter(|value| {
+                    let parameter = device.session.parameter(track, *value);
+                    parameter.is_some_and(|(parameter, _)| is_movable(&parameter))
+                })
+                .collect();
+            for value in &values {
+                let parameter = device.session.parameter(track, *value).unwrap();
+                if parameter.1 < Norm::saturating(4_000) {
+                    device.turn(*value, 25);
+                }
+            }
+            let [drawn, named] = found.entry(name.clone()).or_default();
+            for value in values {
+                let before = device.drawn();
+                let (_, old) = device.session.parameter(track, value).unwrap();
+                let detents = if old > Norm::HALF { -20 } else { 20 };
+                device.turn(value, detents);
+                let is_named = device.interface.draws(&device.session, value);
+                if device.drawn() != before {
+                    assert!(is_named, "{name}: {}", value.number);
+                    drawn.insert(value.number - first);
+                }
+                if is_named {
+                    named.insert(value.number - first);
+                }
+                device.turn(value, -detents);
+            }
+        }
+        for (name, [drawn, named]) in found {
+            assert_eq!(drawn, named, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_picture_of_a_chop_changes_with_the_level_only() {
+        let mut device = Device::new(&[Event::Turn(Knob::Select, 1)]);
+        device.tap(Button::Edit);
+        device.tap(Button::OctaveUp);
+        assert_eq!(device.interface.screen(), Screen::Sound);
+        for number in 0..8 {
+            let value = Destination::of_instrument(number);
+            let draws = device.interface.draws(&device.session, value);
+            assert_eq!(draws, number == SAMPLER_LEVEL, "{number}");
+        }
+    }
 }

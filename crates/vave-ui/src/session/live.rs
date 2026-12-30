@@ -4,12 +4,12 @@ use vave_engine::{
     SAMPLER_LEVEL,
     chops::{CHOP, ChopSettings},
 };
-use vave_mod::{Norm, Place, Sum};
+use vave_mod::{Curve, Norm, Place, Sum};
 use vave_seq::TrackIndex;
 
 use super::Session;
 use crate::{
-    TrackKind,
+    KitSound, TrackKind,
     live::{Moved, Wanted},
     modulators::Destination,
 };
@@ -43,8 +43,11 @@ impl Session {
         self.live.report(track, values);
     }
 
-    /// Takes the reported values for the next picture.
-    pub(crate) fn sample_values(&mut self) {
+    /// Takes the reported values for the next picture. The screen shows them until the next call.
+    ///
+    /// The caller does this when a round of the [`Schedule`](crate::Schedule) begins. In the middle
+    /// of a picture, the upper and the lower part of it would show different values.
+    pub fn sample_values(&mut self) {
         self.live.sample();
     }
 
@@ -69,15 +72,42 @@ impl Session {
         let (Some(moved), Some((level, base))) = (moved, self.parameter(track, destination)) else {
             return (1.0, 1.0);
         };
-        let gain = |place: f32| level.curve().apply(Sum::new(place.clamp(0.0, 1.0)));
-        match moved {
-            Moved::At(place) => (gain(place), gain(place)),
-            Moved::Blurred => {
-                let reach = self.modulation().track(track).reach(destination);
-                let (low, high) = reach.unwrap_or_default();
-                (gain(base.to_f32() + low), gain(base.to_f32() + high))
-            }
-        }
+        let (gain, base) = (
+            |place: f32| level.curve().apply(Sum::new(place)),
+            base.to_f32(),
+        );
+        let (low, high) = match moved {
+            Moved::At(place) => (place, place),
+            Moved::Blurred => self.way(track, destination).unwrap_or((base, base)),
+        };
+        (gain(low), gain(high))
+    }
+
+    /// Returns the lowest and the highest place to which the modulators of a track can move a
+    /// value, or `None` if nothing moves it.
+    pub(crate) fn way(&self, track: TrackIndex, destination: Destination) -> Option<(f32, f32)> {
+        let (low, high) = self.modulation().track(track).reach(destination)?;
+        let (_, base) = self.parameter(track, destination)?;
+        let end = |way: f32| (base.to_f32() + way).clamp(0.0, 1.0);
+        Some((end(low), end(high)))
+    }
+
+    /// Returns the curve in which the engine reports a value. The screen shows a value of a hit in
+    /// the curve of its drum model, which the engine applies later.
+    pub(crate) fn reported_curve(
+        &self,
+        track: TrackIndex,
+        destination: Destination,
+    ) -> Option<Curve> {
+        let is_kit =
+            Self::kind(track) == TrackKind::Drums && destination.place == Place::Instrument;
+        let descriptor = if is_kit {
+            KitSound::parameter(destination.number)
+        } else {
+            self.parameter(track, destination)
+                .map(|(descriptor, _)| descriptor)
+        };
+        descriptor.map(|descriptor| descriptor.curve())
     }
 
     /// Returns the place on a card for a place of the parameter behind it.
@@ -122,7 +152,7 @@ mod tests {
     use vave_mod::Sum;
     use vave_seq::TrackIndex;
 
-    use crate::{Session, live::stored, modulators::Destination};
+    use crate::{Session, modulators::Destination, sound::norm};
 
     /// Returns the value that a card of a chop shows for a set place and one of the sampler.
     fn on_card(setting: u8, number: u8, own: f32, all: f32) -> f32 {
@@ -130,7 +160,7 @@ mod tests {
         let track = TrackIndex::new(1).unwrap();
         let destination = Destination::of_instrument(number);
         let curve = CHOP[usize::from(setting)].curve();
-        let own = stored(curve.place_of(own));
+        let own = norm(curve.place_of(own));
         let (sampler, _) = session.parameter(track, destination).unwrap();
         let all = sampler.curve().place_of(all);
         curve.apply(Sum::new(session.place_on_card(

@@ -735,6 +735,7 @@ fn every_picture_follows_the_values_and_returns_when_the_engine_reports_none() {
 
 #[test]
 fn a_value_that_is_faster_than_the_pictures_shows_its_whole_way_and_stands_still() {
+    let mut unchanged = Vec::new();
     for (name, mut stage, on) in moving_pages() {
         let still = stage.display.clone();
         let mut pictures = Vec::new();
@@ -753,11 +754,64 @@ fn a_value_that_is_faster_than_the_pictures_shows_its_whole_way_and_stands_still
         }
         let last = pictures.pop().unwrap();
         assert!(last != still, "{name}");
+        if last[PICTURE] == still[PICTURE] {
+            unchanged.push(name.clone());
+        }
         let settled = &pictures[12..];
         assert!(settled.iter().all(|picture| *picture == last), "{name}");
         stage.forget_picture();
         stage.draw();
         assert!(last == stage.display, "{name}");
+    }
+    assert_eq!(unchanged, Vec::<String>::new());
+}
+
+/// Returns the first row of each column in the picture of an effect that differs from the panel.
+/// The rows from 124 on hold the line of a response without any level.
+fn upper_edge(display: &[[u8; 2]]) -> Vec<usize> {
+    const FIRST: usize = 40;
+    const END: usize = 124;
+    let panel = display[FIRST * 240 + 230];
+    let edge = |x: usize| (FIRST..END).find(|y| display[y * 240 + x] != panel);
+    (20..220).map(|x| edge(x).unwrap_or(END)).collect()
+}
+
+#[test]
+fn the_area_of_a_fast_filter_reaches_from_its_lowest_to_its_highest_response() {
+    /// The most rows that the line of a slow curve covers above its middle.
+    const LINE: usize = 3;
+    /// The columns on each side that the line of a steep curve covers too.
+    const BESIDE: usize = 2;
+    let drawn = |cutoffs: [f32; 2]| {
+        let mut stage = open_effect(2, 1);
+        stage.turn(Knob::Two, -127);
+        assign(&mut stage, &[(Knob::Two, 60)]);
+        for block in 0..280_usize {
+            stage.play_without_advance(1);
+            let value = 20.0 * 1_000.0_f32.powf(cutoffs[block / 5 % 2]);
+            stage.session.set_shown_values(track(2), [Some(value)]);
+        }
+        stage.wait(40);
+        stage.draw();
+        upper_edge(&stage.display)
+    };
+    let highest = 60.0 * 327.0 / 32_768.0;
+    let [low, high, fast] = [[0.0; 2], [highest; 2], [0.0, highest]].map(drawn);
+    assert!(low != high && fast != low);
+    let ends: Vec<_> = low
+        .iter()
+        .zip(&high)
+        .map(|(low, high)| *low.min(high))
+        .collect();
+    for (x, around) in ends.windows(1 + 2 * BESIDE).enumerate() {
+        let (first, last) = (around.iter().min().unwrap(), around.iter().max().unwrap());
+        let edge = fast[x + BESIDE];
+        assert!(edge <= last + LINE, "column {x}: {edge} is below {last}");
+        let is_behind_the_peaks = *first > 80;
+        assert!(
+            !is_behind_the_peaks || edge + LINE >= *first,
+            "column {x}: {edge} is above {first}"
+        );
     }
 }
 
@@ -845,6 +899,23 @@ fn a_removed_connection_stays_in_the_list_until_another_one_is_selected() {
     assert!(without == stage.drawn_from(0), "the redo removes it");
     stage.turn(Knob::One, 1);
     assert_eq!(assignments(&stage, 2), [(0, 5, 20), (0, 8, 41)]);
+}
+
+#[test]
+fn an_undo_that_shortens_the_list_leaves_its_last_connection_selected() {
+    let mut stage = first_screen(2);
+    assign(&mut stage, &[(Knob::One, 20)]);
+    stage.now += 2_000;
+    assign(&mut stage, &[(Knob::Two, 30)]);
+    open_connections(&mut stage, 0);
+    stage.turn(Knob::Select, 1);
+    undo(&mut stage);
+    assert_eq!(assignments(&stage, 2), [(0, 5, 20)]);
+    stage.turn(Knob::One, 1);
+    assert_eq!(assignments(&stage, 2), [(0, 5, 21)]);
+    stage.turn(Knob::Select, -1);
+    stage.turn(Knob::One, 1);
+    assert_eq!(assignments(&stage, 2), [(0, 5, 22)]);
 }
 
 #[test]

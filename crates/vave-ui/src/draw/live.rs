@@ -13,7 +13,8 @@ use super::plot::{Drawing, Pass, THIN_LINE};
 use crate::{
     Effect, Session, SynthesizerSound,
     canvas::{Area, Canvas, Colour, Layer},
-    live::{Moved, stored},
+    live::Moved,
+    sound::norm,
 };
 
 /// The values of a picture, each of which a modulator can move.
@@ -24,13 +25,13 @@ pub(super) trait Movable: Clone {
 
 impl Movable for Effect {
     fn moved(self, number: u8, place: f32) -> Self {
-        self.with(number, stored(place))
+        self.with(number, norm(place))
     }
 }
 
 impl Movable for SynthesizerSound {
     fn moved(self, number: u8, place: f32) -> Self {
-        self.with(number, stored(place))
+        self.with(number, norm(place))
     }
 }
 
@@ -54,7 +55,6 @@ impl<T: Movable> Live<T> {
             values,
             ways: [None; SHOWN_PARAMETERS],
         };
-        let modulators = session.modulation().track(track);
         for (way, (destination, moved)) in live.ways.iter_mut().zip(session.live.moves(track)) {
             if destination.place != place {
                 continue;
@@ -64,11 +64,8 @@ impl<T: Movable> Live<T> {
                     live.values = live.values.clone().moved(destination.number, place);
                 }
                 Moved::Blurred => {
-                    let parameter = session.parameter(track, destination);
-                    let base = parameter.map_or(0.0, |(_, stored)| stored.to_f32());
-                    let (low, high) = modulators.reach(destination).unwrap_or_default();
-                    let [low, high] = [low, high].map(|end| (base + end).clamp(0.0, 1.0));
-                    *way = Some((destination.number, low, high));
+                    let ends = session.way(track, destination);
+                    *way = ends.map(|(low, high)| (destination.number, low, high));
                 }
             }
         }
@@ -115,6 +112,7 @@ impl<T: Movable> Live<T> {
 const FAST_STEP: usize = 4;
 
 /// Where and how a curve is drawn.
+#[derive(Clone, Copy)]
 pub(super) struct Plot<'a> {
     pub(super) area: Area,
     /// The columns from one computed place to the next.
@@ -192,15 +190,17 @@ pub(super) fn widened((low, high): (f32, f32), height: f32) -> (f32, f32) {
     (height.min(low), height.max(high))
 }
 
-/// Draws what a fast curve crosses. `range` returns the lowest and the highest place of the
-/// curve. It is only called when a curve is computed, and more than once for each place.
-pub(super) fn swept(
+/// Draws what a fast curve crosses. `begin` returns the function that gives the lowest and the
+/// highest place of the curve. It is only called when a curve is computed.
+pub(super) fn swept<R: Fn(f32) -> (f32, f32)>(
     canvas: &mut Canvas<'_>,
     plot: &Plot<'_>,
-    mut range: impl FnMut(f32) -> (f32, f32),
+    begin: impl Fn() -> R,
 ) {
     let mut drawing = Drawing::new(plot.area, FAST_STEP, passes(plot, true)).fast();
+    let mut range = None;
     while drawing.next_pass(canvas) {
+        let range = range.get_or_insert_with(&begin);
         while let Some(place) = drawing.place() {
             drawing.set(range(place));
         }
@@ -209,14 +209,15 @@ pub(super) fn swept(
 
 /// Returns what is drawn of a curve, from the back to the front.
 ///
-/// Without a filled layer, the line of a fast curve stays only where the values do not move
-/// the curve.
+/// Each edge of what a fast curve crosses is computed once for all layers that follow it. The fill
+/// up to the lower edge covers nothing of the line at the upper one that the line at the lower
+/// one does not draw again.
 #[inline(never)]
-fn passes(plot: &Plot<'_>, is_fast: bool) -> [Option<Pass>; 3] {
+fn passes(plot: &Plot<'_>, is_fast: bool) -> [Option<Pass>; 2] {
     let upper = |layers: &[Layer]| Pass::new(layers, true);
     let lower = |layers: &[Layer]| Pass::new(layers, false);
     if !is_fast {
-        return [lower(plot.layers), None, None];
+        return [lower(plot.layers), None];
     }
     let (mut area, mut line, mut has_reflection) = (None, None, false);
     for layer in plot.layers {
@@ -232,18 +233,18 @@ fn passes(plot: &Plot<'_>, is_fast: bool) -> [Option<Pass>; 3] {
     }
     let Some((ground, colour)) = plot.ground.zip(line.or(area)) else {
         let front = plot.layers.last().map_or(&[][..], slice::from_ref);
-        return [upper(front), lower(front), None];
+        return [upper(front), lower(front)];
     };
     let way = crossed(colour, ground);
     if has_reflection {
         let edges = [way, colour].map(Layer::BothSides);
-        return [upper(&edges[..1]), lower(&edges[1..]), None];
+        return [upper(&edges[..1]), lower(&edges[1..])];
     }
-    let way = upper(&[Layer::Below(way)]);
+    let way = Layer::Below(way);
     let ground = Layer::Below(ground);
     let edge = Layer::Line(THIN_LINE, colour);
     match area {
-        Some(area) => [way, lower(&[ground, Layer::Below(area)]), None],
-        None => [way, lower(&[ground, edge]), upper(&[edge])],
+        Some(area) => [upper(&[way]), lower(&[ground, Layer::Below(area)])],
+        None => [upper(&[way, edge]), lower(&[ground, edge])],
     }
 }

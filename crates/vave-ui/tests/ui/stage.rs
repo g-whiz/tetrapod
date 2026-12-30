@@ -171,6 +171,7 @@ impl Stage {
         self.now += millis;
         let now = self.time();
         self.interface.advance(&mut self.session, now);
+        self.session.sample_values();
         self.interface.move_water(&self.session, now);
     }
 

@@ -323,8 +323,6 @@ pub struct Interface {
     events: u32,
     /// The numbers of changes for which the session knows the values that the screen needs.
     wanted_for: Option<[u32; 2]>,
-    /// The time of the last sample of these values.
-    sampled: Option<Time>,
     breakwater: Breakwater,
     battery: Battery,
     /// The tracks that stay silent, because the processor that rendered them is lost.
@@ -453,7 +451,6 @@ impl Interface {
             asks_to_save: false,
             events: 0,
             wanted_for: None,
-            sampled: None,
             breakwater: Breakwater::new(),
             battery: Battery::default(),
             lost: [false; TRACKS],
@@ -583,7 +580,7 @@ impl Interface {
     /// Nothing does while a request for a project waits. Also takes the sign of a failed
     /// request away after a second, even during such a request.
     pub fn advance(&mut self, session: &mut Session, now: Time) {
-        self.follow_values(session, now);
+        self.follow_values(session);
         if self.battery.advance(now) {
             self.events = self.events.wrapping_add(1);
         }
@@ -737,19 +734,12 @@ impl Interface {
         Shown::new(self, session, now, [self.events, session.changes()])
     }
 
-    /// Tells the session which values the screen needs, and takes those of the next picture.
-    fn follow_values(&mut self, session: &mut Session, now: Time) {
-        /// The time from one picture to the next.
-        const PICTURE_MILLIS: u32 = 40;
+    /// Tells the session which values the screen needs.
+    fn follow_values(&mut self, session: &mut Session) {
         let changes = [self.events, session.changes()];
         if self.wanted_for != Some(changes) {
             self.wanted_for = Some(changes);
             self.want_values(session);
-        }
-        let is_due = |sampled: Time| now.millis_since(sampled) >= PICTURE_MILLIS;
-        if self.sampled.is_none_or(is_due) {
-            self.sampled = Some(now);
-            session.sample_values();
         }
     }
 

@@ -23,7 +23,7 @@ pub(super) fn curve(
     layers: &[Layer],
     height: impl FnMut(f32) -> f32,
 ) {
-    let passes = [Pass::new(layers, false), None, None];
+    let passes = [Pass::new(layers, false), None];
     let mut drawing = Drawing::new(area, step, passes);
     let mut height = height;
     while drawing.next_pass(canvas) {
@@ -64,7 +64,7 @@ impl Pass {
 /// have in common is here, so that the flash holds it once.
 pub(super) struct Drawing {
     area: Area,
-    passes: [Option<Pass>; 3],
+    passes: [Option<Pass>; 2],
     pass: usize,
     /// The estimated cycles of a place, and those that a drawn pass takes beside
     /// its layers.
@@ -83,7 +83,7 @@ impl Drawing {
     /// Begins to draw one curve in some passes. Its places are `step` columns apart.
     #[expect(clippy::cast_precision_loss, reason = "a plot has few columns")]
     #[inline(never)]
-    pub(super) fn new(area: Area, step: usize, passes: [Option<Pass>; 3]) -> Self {
+    pub(super) fn new(area: Area, step: usize, passes: [Option<Pass>; 2]) -> Self {
         let columns = usize::from(area.width.unsigned_abs()).min(POINTS - 2);
         Self {
             area,
@@ -245,12 +245,14 @@ pub(super) fn sine_of(turns: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    extern crate alloc;
     extern crate std;
 
     use core::cell::Cell;
 
     use crate::{
         Button, Control, Event, Interface, Knob, Picture, Screen, Session, Time, fill_with_demo,
+        live::Moved,
     };
 
     std::thread_local! {
@@ -292,5 +294,40 @@ mod tests {
         assert_eq!(interface.screen(), Screen::Engines);
         let engines = 1 + 1 + 4 + 3;
         assert_eq!(computed(&interface, &session), engines, "the engines");
+    }
+
+    #[test]
+    fn a_whole_picture_with_fast_values_computes_each_edge_once() {
+        let mut session = Session::new();
+        fill_with_demo(&mut session).unwrap();
+        let mut interface = Interface::new();
+        let edit = Control::Button(Button::Edit);
+        let lfo = Control::Button(Button::Lfo);
+        let mut events = alloc::vec![
+            Event::Turn(Knob::Select, 3),
+            Event::Press(edit),
+            Event::Release(edit),
+            Event::Press(lfo),
+        ];
+        let knobs = [Knob::One, Knob::Two, Knob::Three, Knob::Four];
+        events.extend(knobs.map(|knob| Event::Turn(knob, 30)));
+        events.push(Event::Release(lfo));
+        for event in events {
+            interface.handle(event, &mut session, Time::from_millis(0));
+        }
+        interface.advance(&mut session, Time::from_millis(0));
+        let track = interface.track();
+        for block in 0..200_u16 {
+            session.live.next_block();
+            let value = if block / 10 % 2 == 0 { 0.02 } else { 2_000.0 };
+            session.set_shown_values(track, [Some(value); 4]);
+        }
+        session.sample_values();
+        let moves: alloc::vec::Vec<_> = session.live.moves(track).collect();
+        assert_eq!(moves.len(), 4);
+        assert!(moves.iter().all(|(_, moved)| *moved == Moved::Blurred));
+        let voices = 4;
+        let edges = 2 + 2 + 2 + voices;
+        assert_eq!(computed(&interface, &session), edges);
     }
 }

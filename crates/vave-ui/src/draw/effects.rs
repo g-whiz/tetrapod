@@ -4,9 +4,9 @@ use vave_dsp::{
     compressor::{self, Knee, Makeup, Ratio, Threshold},
     distortion::{BentWave, Bias, Drive, Kind},
     eq::{self, BandFrequency, Gain, Peak, Quality, Shelf},
-    exp2, log2,
+    exp2,
 };
-use vave_mod::{Curve, Descriptor, Norm, Place};
+use vave_mod::{Curve, Descriptor, Norm, Place, Sum};
 
 use super::{
     CARD_RADIUS, COLUMN, COLUMN_WIDTH, GAP, PANEL_RADIUS, card,
@@ -15,14 +15,14 @@ use super::{
     plot::{LINE, curve, fall, root, sine_of},
     sound::{
         PANEL, Pass, QUIET_SHARE, Response, Slope, VALUES_HEIGHT, VALUES_TOP, between, colours,
-        empty_card, filled, marks, point, value_area, value_card, value_text,
+        empty_card, filled, live_response, marks, point, value_area, value_card, value_text,
     },
     value,
 };
 use crate::{
     Effect, EffectKind, Interface, Session,
     canvas::{Area, Canvas, Colour, Icon, Layer},
-    effects::{ON, distortion, filter},
+    effects::{ON, compressor as dynamics, distortion, eq as band, filter, gate, ring_modulator},
     modulators::Destination,
     shapes::{self, SMALL},
     sound, theme,
@@ -399,29 +399,45 @@ pub(super) const fn insert_icon(kind: EffectKind, number: u8) -> &'static Icon {
         (EffectKind::Distortion, distortion::BIAS) => &shapes::BIAS,
         (EffectKind::Distortion, distortion::TONE) => &shapes::TONE,
         (EffectKind::Distortion, distortion::LEVEL) => &shapes::SOUND_LEVEL,
-        (EffectKind::Eq, 2) => &shapes::LOW_SHELF,
-        (EffectKind::Eq, 4 | 7) => &shapes::PEAK,
-        (EffectKind::Eq, 10) => &shapes::HIGH_SHELF,
-        (EffectKind::Eq, 5 | 8) => &shapes::WIDTH,
-        (EffectKind::Eq, 1 | 3 | 6 | 9) | (EffectKind::RingModulator, 1) => &shapes::FREQUENCY,
-        (EffectKind::Compressor | EffectKind::Gate, 1) => &shapes::THRESHOLD,
-        (EffectKind::Compressor, 2) => &shapes::RATIO,
-        (EffectKind::Compressor, 3) => &shapes::KNEE,
-        (EffectKind::Compressor, 4) | (EffectKind::Gate, 3) => &shapes::ATTACK,
-        (EffectKind::Compressor | EffectKind::Gate, 5) => &shapes::RELEASE,
-        (EffectKind::Compressor, 6) => &shapes::MAKEUP,
-        (EffectKind::Gate, 4) => &shapes::HOLD,
-        (EffectKind::Gate, 2) => &shapes::FLOOR,
+        (EffectKind::Eq, band::LOW_GAIN) => &shapes::LOW_SHELF,
+        (EffectKind::Eq, band::FIRST_GAIN | band::SECOND_GAIN) => &shapes::PEAK,
+        (EffectKind::Eq, band::HIGH_GAIN) => &shapes::HIGH_SHELF,
+        (EffectKind::Eq, band::FIRST_WIDTH | band::SECOND_WIDTH) => &shapes::WIDTH,
+        (
+            EffectKind::Eq,
+            band::LOW_FREQUENCY
+            | band::FIRST_FREQUENCY
+            | band::SECOND_FREQUENCY
+            | band::HIGH_FREQUENCY,
+        )
+        | (EffectKind::RingModulator, ring_modulator::FREQUENCY) => &shapes::FREQUENCY,
+        (EffectKind::Compressor, dynamics::THRESHOLD) | (EffectKind::Gate, gate::THRESHOLD) => {
+            &shapes::THRESHOLD
+        }
+        (EffectKind::Compressor, dynamics::RATIO) => &shapes::RATIO,
+        (EffectKind::Compressor, dynamics::KNEE) => &shapes::KNEE,
+        (EffectKind::Compressor, dynamics::ATTACK) | (EffectKind::Gate, gate::ATTACK) => {
+            &shapes::ATTACK
+        }
+        (EffectKind::Compressor, dynamics::RELEASE) | (EffectKind::Gate, gate::RELEASE) => {
+            &shapes::RELEASE
+        }
+        (EffectKind::Compressor, dynamics::MAKEUP) => &shapes::MAKEUP,
+        (EffectKind::Gate, gate::HOLD) => &shapes::HOLD,
+        (EffectKind::Gate, gate::FLOOR) => &shapes::FLOOR,
         _ => &shapes::MIX,
     }
 }
 
-/// The frequency at the left edge of the pictures of filters.
-const LOWEST_HERTZ: f32 = 20.0;
+/// The frequencies from the left to the right edge of the pictures of filters.
+const FREQUENCIES: Curve = Curve::Exponential {
+    min: 20.0,
+    octaves: Response::OCTAVES,
+};
 
 /// Returns the frequency at a place of the picture of an equalizer.
 fn hertz(place: f32) -> f32 {
-    LOWEST_HERTZ * exp2(Response::OCTAVES * place)
+    FREQUENCIES.apply(Sum::new(place))
 }
 
 /// Returns the height of a level in the picture of an equalizer.
@@ -431,30 +447,37 @@ fn level_height(decibels: f32) -> f32 {
     0.5 + decibels / (2.0 * RANGE)
 }
 
-/// The numbers of the frequencies of both peaks of an equalizer.
-const PEAKS: [u8; 2] = [3, 6];
-
 /// Returns what an equalizer does to each frequency.
 fn equalizer(effect: &Effect) -> eq::Response {
     let frequency = |number| BandFrequency::limited(effect.value(number));
     let gain = |number| Gain::limited(effect.value(number));
-    let shelf = |first| Shelf::new(frequency(first), gain(first + 1));
-    let peak = |first| {
-        let quality = Quality::limited(effect.value(first + 2));
-        Peak::new(frequency(first), gain(first + 1), quality)
+    let shelf =
+        |[of_frequency, of_gain]: [u8; 2]| Shelf::new(frequency(of_frequency), gain(of_gain));
+    let peak = |[of_frequency, of_gain, of_width]: [u8; 3]| {
+        let quality = Quality::limited(effect.value(of_width));
+        Peak::new(frequency(of_frequency), gain(of_gain), quality)
     };
-    eq::Response::new(shelf(1), peak(PEAKS[0]), peak(PEAKS[1]), shelf(9))
+    eq::Response::new(
+        shelf([band::LOW_FREQUENCY, band::LOW_GAIN]),
+        peak([band::FIRST_FREQUENCY, band::FIRST_GAIN, band::FIRST_WIDTH]),
+        peak([
+            band::SECOND_FREQUENCY,
+            band::SECOND_GAIN,
+            band::SECOND_WIDTH,
+        ]),
+        shelf([band::HIGH_FREQUENCY, band::HIGH_GAIN]),
+    )
 }
 
 /// Returns the function that gives the lowest and the highest place of some equalizers. It joins
 /// their peaks, which can be narrower than the way from one to the next.
 fn equalizer_range(effects: &[Effect; CURVES]) -> impl Fn(f32) -> (f32, f32) + use<> {
     let responses = effects.each_ref().map(equalizer);
-    let peaks = PEAKS.map(|number| {
+    let peaks = [band::FIRST_FREQUENCY, band::SECOND_FREQUENCY].map(|number| {
         let mut peaks = [(0.0, 0.0); CURVES];
         for ((peak, effect), response) in peaks.iter_mut().zip(effects).zip(&responses) {
             let hertz = effect.value(number);
-            let place = log2(hertz / LOWEST_HERTZ) / Response::OCTAVES;
+            let place = FREQUENCIES.place_of(hertz);
             *peak = (place, level_height(response.decibels(hertz)));
         }
         peaks
@@ -480,76 +503,63 @@ fn insert_picture(
     let colour = kind_colour(&effect, full, back);
     let wave = [Layer::Line(LINE, colour)];
     let filled = filled(colour, back);
-    let plot = |step, numbers| Plot {
+    let (step, layers) = match kind {
+        EffectKind::Filter | EffectKind::Eq => (3, &filled[..]),
+        EffectKind::Compressor => (2, &filled[..]),
+        EffectKind::Gate => (1, &filled[..]),
+        EffectKind::Distortion | EffectKind::RingModulator => (1, &wave[..]),
+    };
+    let plot = Plot {
         area,
         step,
-        layers: if matches!(kind, EffectKind::Distortion | EffectKind::RingModulator) {
-            &wave
-        } else {
-            &filled
-        },
+        layers,
         ground: Some(back),
-        numbers,
+        numbers: kind.drawn(),
     };
     match kind {
-        EffectKind::Filter => {
-            let plot = plot(3, &[filter::CUTOFF, filter::RESONANCE]);
-            let response = |effect: &Effect| {
-                let cutoff = effect.stored(filter::CUTOFF);
-                let resonance = effect.value(filter::RESONANCE);
-                Response::new(filter_type(effect), cutoff, resonance)
-            };
-            if live.is_fast(plot.numbers) {
-                let mut range = None;
-                swept(canvas, &plot, |place| {
-                    let begin = || Response::range(live.along().map(|effect| response(&effect)));
-                    range.get_or_insert_with(begin)(place)
-                });
-                return;
-            }
-            live_curve(canvas, live, &plot, |effect| {
-                let response = response(effect);
-                move |place| response.at(place)
-            });
-        }
-        EffectKind::Distortion => {
-            let numbers = [distortion::DRIVE, distortion::BIAS, distortion::MIX];
-            live_curve(canvas, live, &plot(1, &numbers), |effect| {
-                let bent = Bent::new(effect);
-                move |place| bent.at(place)
-            });
-        }
-        EffectKind::Eq => {
-            let plot = plot(3, &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-            if live.is_fast(plot.numbers) {
-                let mut range = None;
-                swept(canvas, &plot, |place| {
-                    range.get_or_insert_with(|| equalizer_range(&live.along()))(place)
-                });
-                return;
-            }
-            live_curve(canvas, live, &plot, |effect| {
-                let response = equalizer(effect);
-                move |place| level_height(response.decibels(hertz(place)))
-            });
-        }
-        EffectKind::Compressor => compressor(canvas, live, &plot(2, &[1, 2, 3, 6])),
-        EffectKind::Gate => gate(canvas, live, &plot(1, &[2, 3, 4, 5])),
-        EffectKind::RingModulator => {
-            live_curve(canvas, live, &plot(1, &[1, 2]), |effect| {
-                /// The periods of the slowest carrier in the picture, and the octaves to the
-                /// fastest. The octaves of the sound would not fit.
-                const PERIODS: f32 = 2.0;
-                const OCTAVES: f32 = 3.6;
-                let periods = PERIODS * exp2(OCTAVES * effect.stored(1).to_f32());
-                let mix = effect.value(2);
-                move |place| {
-                    let carrier = 1.0 - mix + mix * sine_of(periods * place);
-                    0.5 + 0.48 * sine_of(place) * carrier
-                }
-            });
-        }
+        EffectKind::Filter => live_response(canvas, live, &plot, |effect| {
+            let cutoff = effect.stored(filter::CUTOFF);
+            let resonance = effect.value(filter::RESONANCE);
+            Response::new(filter_type(effect), cutoff, resonance)
+        }),
+        EffectKind::Distortion => live_curve(canvas, live, &plot, |effect| {
+            let bent = Bent::new(effect);
+            move |place| bent.at(place)
+        }),
+        EffectKind::Eq => levels(canvas, live, &plot),
+        EffectKind::Compressor => compressor(canvas, live, &plot),
+        EffectKind::Gate => gate(canvas, live, &plot),
+        EffectKind::RingModulator => carrier(canvas, live, &plot),
     }
+}
+
+/// Draws the level of each frequency behind an equalizer.
+fn levels(canvas: &mut Canvas<'_>, live: &Live<Effect>, plot: &Plot<'_>) {
+    if live.is_fast(plot.numbers) {
+        swept(canvas, plot, || equalizer_range(&live.along()));
+        return;
+    }
+    live_curve(canvas, live, plot, |effect| {
+        let response = equalizer(effect);
+        move |place| level_height(response.decibels(hertz(place)))
+    });
+}
+
+/// Draws a slow sine behind a ring modulator.
+fn carrier(canvas: &mut Canvas<'_>, live: &Live<Effect>, plot: &Plot<'_>) {
+    /// The periods of the slowest carrier in the picture, and the octaves to the fastest. The
+    /// octaves of the sound would not fit.
+    const PERIODS: f32 = 2.0;
+    const OCTAVES: f32 = 3.6;
+    live_curve(canvas, live, plot, |effect| {
+        let frequency = effect.stored(ring_modulator::FREQUENCY);
+        let periods = PERIODS * exp2(OCTAVES * frequency.to_f32());
+        let mix = effect.value(ring_modulator::MIX);
+        move |place| {
+            let carrier = 1.0 - mix + mix * sine_of(periods * place);
+            0.5 + 0.48 * sine_of(place) * carrier
+        }
+    });
 }
 
 /// Draws the level behind a compressor for each level of a constant sound, both from -60 to
@@ -558,10 +568,10 @@ fn compressor(canvas: &mut Canvas<'_>, live: &Live<Effect>, plot: &Plot<'_>) {
     const LOWEST: f32 = -60.0;
     live_curve(canvas, live, plot, |effect| {
         let response = compressor::Response::new(
-            Threshold::limited(effect.value(1)),
-            Ratio::limited(effect.value(2)),
-            Knee::limited(effect.value(3)),
-            Makeup::limited(effect.value(6)),
+            Threshold::limited(effect.value(dynamics::THRESHOLD)),
+            Ratio::limited(effect.value(dynamics::RATIO)),
+            Knee::limited(effect.value(dynamics::KNEE)),
+            Makeup::limited(effect.value(dynamics::MAKEUP)),
         );
         move |place| 1.0 - response.output(LOWEST * (1.0 - place)) / LOWEST
     });
@@ -574,11 +584,16 @@ fn gate(canvas: &mut Canvas<'_>, live: &Live<Effect>, plot: &Plot<'_>) {
     const START: f32 = 0.1;
     const STAGE: f32 = 0.27;
     const OPEN: f32 = 0.94;
-    const THRESHOLD: u8 = 1;
-    live_curve(canvas, live, plot, |effect| {
-        let floor = root(effect.value(2));
+    const STAGES: [u8; 3] = [gate::ATTACK, gate::HOLD, gate::RELEASE];
+    let [attack, hold, release] = STAGES;
+    let plot = Plot {
+        numbers: &[gate::FLOOR, attack, hold, release],
+        ..*plot
+    };
+    live_curve(canvas, live, &plot, |effect| {
+        let floor = root(effect.value(gate::FLOOR));
         let [attack, hold, release] =
-            [3, 4, 5].map(|number| STAGE * root(effect.stored(number).to_f32()).max(0.01));
+            STAGES.map(|number| STAGE * root(effect.stored(number).to_f32()).max(0.01));
         move |place| {
             let since = place - START;
             let open = if since < 0.0 {
@@ -593,10 +608,10 @@ fn gate(canvas: &mut Canvas<'_>, live: &Live<Effect>, plot: &Plot<'_>) {
     });
     canvas.begin_part(0);
     let row = |effect: &Effect| {
-        let height = OPEN * effect.stored(THRESHOLD).to_f32();
+        let height = OPEN * effect.stored(gate::THRESHOLD).to_f32();
         point(plot.area, 0.0, height).1
     };
-    let (rows, share) = if live.is_fast(&[THRESHOLD]) {
+    let (rows, share) = if live.is_fast(&[gate::THRESHOLD]) {
         ([row(&live.lowest()), row(&live.highest())], 80)
     } else {
         ([row(&live.middle()); 2], 160)
