@@ -539,6 +539,7 @@ These are the highest shares of all scenes in this run after each change (calcul
 | The equalizer moves only the bands that change | 74.2% | 89.2% | 96.8% |
 | The distortion computes areas only for long steps, one loop mixes both channels of an effect, and shifts divide the output samples | 72.5% | 88.9% | 94.9% |
 | The interface compares only the changed part of a patch, and the code in RAM is chosen anew | 69.9% | 87.0% | 92.8% |
+| The time-stretch and the new list of the connections joined, and the code in RAM chosen anew (commit `a1612d8ee`, image of the CI) | 69.7% | 86.4% | 92.1% |
 
 The third row comes from an image whose list for the code in RAM left out two functions of the distortion, because they no longer fitted.
 
