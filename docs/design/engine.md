@@ -1372,7 +1372,7 @@ The kernels of the distortion and of the ring modulator apply their own `Mix`. F
 - The share moves in a straight line over each tick, so neither a knob nor a modulator makes it click. The tests of Section 8.1.1 cover it as they do every other value.
 - While the share rests at 1, `Insert` calls the kernel alone and copies nothing. The only cost is one comparison in each tick.
 - At any other share, also at 0, the kernel runs too. Its filters and its levels therefore follow the signal, and a share that rises again brings back no old sound. An effect at 0 costs as much as one at 0.5. The switch `On` is there to save the time.
-- Any share below 1 adds about 5,600 cycles to a block, which is 0.6% of what a core has (estimated with `just device-cost`). The first version needed 7,900, because it copied the input with `memcpy` and took one frame in a pass. One with its loops written out needed 5,100, but its code was 1,330 bytes long. `costs::INSERT_MIX` holds this cost, and the kernel `insert-filter-mixed` measures it. The other kernels `insert-*` leave these four mixes at 1, and their results have not changed by a bit.
+- Any share below 1 adds about 4,800 cycles to a block, which is 0.5% of what a core has (estimated with `just device-cost`). One loop mixes both channels, so the share moves only once for each frame. The version with a loop for each channel needed 5,600. The first version needed 7,900, because it copied the input with `memcpy` and took one frame in a pass. `costs::INSERT_MIX` holds this cost, and the kernel `insert-filter-mixed` measures it. The other kernels `insert-*` leave these four mixes at 1, and their results have not changed by a bit.
 
 The input and the changed signal have different phases behind a filter, so a mix of both can cancel a part of the sound. The table gives the deepest place of a mix against the quieter one of both signals there, for a low-pass at 1 kHz (measured in the host tests). The high-pass gives the same depths on the other side of the cutoff:
 
@@ -1413,28 +1413,28 @@ A slot takes 476 bytes on the device with both states, their mixes, and the cros
 | Gate | 8,452 | 8,452 | 18,564 | 20,986 |
 | Ring modulator | 9,936 | 11,234 | 20,048 | 22,376 |
 
-All these figures come from an earlier build. The kernels `insert-*` gave the empty slots, the moving cases, and the EQ at rest, and trial kernels the other cases at rest. In the present image, these kernels take 1,707 for the slots without an insert and 30,477 for the EQ at rest. A moving distortion takes 24,718, which is 3,496 more than the table says. Its code is made for sounds in which the driven input changes by at least 0.01 from one frame to the next, and a quiet input takes longer. The options of the distortion have a table of their own below. The slots of each other moving case take between 977 less and 360 more than the table. The code around the kernels shifts the figures by a few hundred cycles. The costs add up: distortion, compressor, and EQ need 55,778 still and 71,868 moving, and three EQs 88,328 and 127,652 (calculated). Section 5.6 of `docs/design/benchmark.md` says which mixes fit into a song.
+All these figures come from an earlier build. The kernels `insert-*` gave the empty slots, the moving cases, and the EQ at rest, and trial kernels the other cases at rest. In a later image, these kernels took 1,707 for the slots without an insert and 30,477 for the EQ at rest. A moving distortion took 24,718, which is 3,496 more than the table says. Since then, an EQ whose bands all move has become cheaper by 2,500, and a plain distortion by 2,700 with the quiet noise of that time. The options of the distortion have a table of their own below. The slots of each other moving case take between 977 less and 360 more than the table. The code around the kernels shifts the figures by a few hundred cycles. The costs add up: distortion, compressor, and EQ need 55,778 still and 71,868 moving, and three EQs 88,328 and 127,652 (calculated). Section 5.6 of `docs/design/benchmark.md` says which mixes fit into a song.
 
-- EQ: a moving parameter of any band makes the kernel compute all four bands again, twice in each tick, and once more at its start. A filter that follows an envelope is therefore cheaper as a `Filter` than as a band of the EQ.
+- EQ: a moving parameter makes the kernel compute its band again, twice in each tick and once more at its start. The other bands stay at the cost of rest. A filter that follows an envelope is still cheaper as a `Filter` than as a band of the EQ.
 - Compressor and gate: a moving parameter costs nothing in the kernel, because both compute their settings in each tick in any case.
-- Quiet input: a distortion took 3,200 more than with loud noise, because it uses another path when the driven input changes by less than 0.01 from one frame to the next. The difference of the present code, which favours loud input, has not been estimated. A gate takes 180 more, and the others the same (both estimated in an earlier build).
+- Quiet input: a distortion uses another path for a group of frames in which the driven input changes by less than 0.01 from one frame to the next, and it computes the areas of its curve only for the other groups. The input that costs the most therefore has both kinds of groups. This is noise with a level of 0.003, and it costs a plain distortion 1,900 more than noise with a level of 0.001. A gate takes 180 more, and the others the same (both estimated in an earlier build).
 
-These are the costs of the types and options of the distortion in one block, without the 1,707 of the empty slots. `Drive` and `Level` move in each tick, and the input is quiet noise (estimated with `just device-cost`):
+These are the costs of the types and options of the distortion in one block, without the 1,707 of the empty slots. `Drive` and `Level` move in each tick, and the input is noise with a level of 0.003 (estimated with `just device-cost`):
 
 | Distortion | Cycles | Beside the plain one |
 | --- | --- | --- |
-| `Soft`, without an option | 22,807 | - |
-| `Tube` | 31,275 | +8,468 |
-| `Hard` | 21,994 | -813 |
-| `Fold` | 30,512 | +7,705 |
-| `Sine fold` | 35,617 | +12,810 |
-| `Rectify` | 22,554 | -253 |
-| `Bits` | 10,032 | -12,775 |
-| `Rate` | 7,530 | -15,277 |
-| `Soft` with a resting `Bias` | 32,788 | +9,981 |
-| `Soft` with a resting `Tone` | 34,006 | +11,199 |
-| `Soft` with a resting `Mix` below 1 | 37,858 | +15,051 |
-| `Sine fold` with every parameter moving | 79,031 | +56,224 |
+| `Soft`, without an option | 22,059 | - |
+| `Tube` | 27,279 | +5,220 |
+| `Hard` | 20,787 | -1,272 |
+| `Fold` | 25,819 | +3,760 |
+| `Sine fold` | 31,037 | +8,978 |
+| `Rectify` | 21,342 | -717 |
+| `Bits` | 10,134 | -11,925 |
+| `Rate` | 7,636 | -14,423 |
+| `Soft` with a resting `Bias` | 30,147 | +8,088 |
+| `Soft` with a resting `Tone` | 31,335 | +9,276 |
+| `Soft` with a resting `Mix` below 1 | 33,327 | +11,268 |
+| `Sine fold` with every parameter moving | 69,107 | +47,048 |
 
 An option costs nothing while it is at its default. The four kernels `song-*` that play the real engine take less than 0.1% more than before the options, although each track has two distortions. The plain curve therefore has loops of its own. For all other cases, one pass applies the drive and the bias, and each curve has a single loop after it. A loop for each combination of curve, bias, and movement was rejected. It saved 2,300 to 5,000 cycles for each of these cases, but its code took about 33 KB in place of 11.5 KB. The release build of that time did not link with it, because the code in RAM lay too low to reach the functions for copying memory at the end of the flash.
 
