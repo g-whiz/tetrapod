@@ -2127,7 +2127,8 @@ impl Interface {
         let mut result = Ok(());
         for place in self.opened_note().into_iter().chain(self.held_notes()) {
             if let Some(note) = notes::get(session, place) {
-                let note = notes::turned(note, page, knob, detents);
+                let kind = Session::kind(place.clip.track());
+                let note = notes::turned(note, (kind, page), knob, detents);
                 result = result.and(notes::put(session, place.clip, note));
             }
         }

@@ -16,9 +16,6 @@
 11vave_engine3kit8settings*13HitParameters3hat
 11vave_engine3kit8settings*13HitParameters4kick
 11vave_engine4note11note_values
-11vave_engine5chops*5Chops3new
-11vave_engine5chops8settings*12ChopSettings5value
-11vave_engine5chops8settings*12ChopSettings7applied
 11vave_engine5mixer3sum*3Sum3run
 11vave_engine5mixer3sum3mix
 11vave_engine5mixer5level*5Level7process
@@ -29,7 +26,6 @@
 11vave_engine6voices*6Voices8quietest*6oldest*8Sounding15may_be_replaced*
 11vave_engine7sampler*7Sampler6render
 11vave_engine7sampler5voice*5Sound3new
-11vave_engine9recording*9Recording3new
 7vave_ui4draw10modulators*11MovingPoint14has_same_curve
 7vave_ui4draw11small_notes
 7vave_ui4draw4card
@@ -43,7 +39,6 @@
 7vave_ui5shown*5Shown15has_same_curves
 7vave_ui5shown*6Strips7of_rows
 7vave_ui5waves*5Waves15follow_loudness*
-7vave_ui7battery10draw_small
 7vave_ui7control*5Light5is_on
 7vave_ui7control*7Control11from_number
 7vave_ui7picture*7Picture10strip_from
@@ -53,7 +48,6 @@
 7vave_ui7session*7Session4edit
 7vave_ui7session*7Session4kind
 7vave_ui7session*7Session9has_notes
-7vave_ui8loudness*8Loudness4fill
 7vave_ui8schedule*8Schedule4turn
 7vave_ui9interface*9Interface10end_replay
 7vave_ui9interface*9Interface10sound_page

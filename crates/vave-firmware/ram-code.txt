@@ -35,8 +35,6 @@
 11vave_engine6voices*6Voices8quietest*6oldest*8Sounding15may_be_replaced*
 11vave_engine6voices4tail*4Tail3add
 11vave_engine7sampler*7Sampler6render
-11vave_engine7sampler*7Sampler7note_on
-11vave_engine7sampler5voice*5Sound3new
 7vave_ui7picture6top_of
 8vave_dsp10distortion*10Distortion13process_plain
 8vave_dsp10distortion*7Channel11run_at_rest

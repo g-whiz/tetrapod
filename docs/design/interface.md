@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-29 |
+| Date | 2026-12-30 |
 | Applies to | The screens of the firmware, and what the keys, buttons, and knobs do on them |
 
 ## Abstract
@@ -430,6 +430,7 @@ The levels are proposals. A way that cites an owner decision (OD) is decided.
 | 4 | The picker | The first screen of a synthesizer track, with a turn of ALGORITHM (OD-140) |
 | 4 | The pages of a hit | The first screen of a drum track, with EDIT alone for the selected hit (OD-109), or with the key of a hit held and EDIT (OD-66). ENV opens the page with the decay (OD-157). |
 | 4 | The sound page of the sampler | The grid of the sampler, with OCT+ (OD-163) |
+| 4 | The page with the time-stretch of a chop | The sound page of the sampler, with OCT+ (proposal) |
 | 4 | The shot mode, the fade-out, the attack, and the release of a chop | The sampler, with ENV (OD-157, OD-164) |
 | 4 | The effects of a track | The track, with FX (OD-157) |
 | 4 | The note effects of a track | The track, with ARP (OD-157) |
@@ -474,6 +475,7 @@ This table gives the functions that change with the screen. A cell or a part of 
 | Pages of a hit | Play the 8 hits, as on the first screen | Section 5.6 | - | Change the values of the page (Section 5.11.4). Those of the first page of a hi-hat are decided (OD-139). | ALGORITHM chooses the engine of the hit (OD-220). PRESETS: - |
 | Grid of the sampler | Highlight and play the 16 chops (OD-68) | Section 5.6 | - | - | General function |
 | Sound page of the sampler | Highlight and play the 16 chops | Section 5.6 | - | Change the speed, the pitch, the level, and the pan (Section 5.13). That they share the page is decided (OD-163). | General function |
+| Stretch page of a chop | Highlight and play the 16 chops | Section 5.6 | - | Change the speed, the pitch, the cycle, and the length (Section 5.13) | General function |
 | Envelope page of a chop | Highlight and play the 16 chops | Section 5.6 | - | Change the values of the page (Section 5.13) | General function |
 | Editor of a chop | - | - | Chooses the start or the end | 1 moves it in coarse steps, and 2 in fine steps. 3 zooms the waveform. 4 scrolls it, and changes neither the zoom nor the start or the end (OD-69). | PRESETS changes the break (OD-69) |
 | Step editor of a drum clip | The 16 steps in view (OD-74) | 1 to 8 choose the hit (OD-184, Section 5.8) | Chooses the hit (OD-74). While a step is held, changes the length of its note (OD-188). | Change the values of the held note (OD-190) | PRESETS turns the pages of 16 steps (OD-202), or the pages of values while a step is held (Section 5.8). ALGORITHM has its general function. |
@@ -660,6 +662,7 @@ Holding the note and pressing EDIT opens its full pages (OD-190). The owner appr
 | 2 | Earlier or later | Number of repeats | Condition (proposal) | Level of the repeats: falls, rises, or stays |
 
 - OCT- and OCT+ turn these pages (OD-112), and HOME leads back to the step editor (OD-110).
+- The instrument value of a note on a chop or a drum hit is its pitch in semitones (OD-229 for chops, a proposal for drum hits). A detent moves it by a semitone, up to 32 to each side, and the page shows it with its sign, and with lines at the octaves (proposal).
 - Each knob has the same value on these pages as in the step editor while the key is held (proposal). The sketch had the level of the repeats on knob 3 of page 2, and knob 4 was free, because the spacing stays even (OD-190).
 - The sketches have no place for the condition and the fine offset of a note, which Section 4 of `docs/design/sequencer.md` lists. The condition has the free place, and no control changes the fine offset (question 57 in Section 6).
 
@@ -994,11 +997,13 @@ OD-163, OD-164, and OD-169 decide which values these pages hold, and that the va
 | Page | Reached with | Knob 1 | Knob 2 | Knob 3 | Knob 4 |
 | --- | --- | --- | --- | --- | --- |
 | Sound | OCT+ from the grid (OD-163) | Speed | Pitch | Level | Pan |
+| Stretch | OCT+ from the sound page (proposal) | Speed | Pitch | Cycle | Length |
 | Envelope | ENV (OD-157) | Shot mode or envelope | Fade-out | Attack | Release |
 
-- Both pages act on the highlighted chop. A white key highlights and plays another one (proposal).
+- All pages act on the highlighted chop. A white key highlights and plays another one (proposal).
 - OCT- leads from the sound page back to the grid (proposal).
 - The envelope page shows the waveform of the chop, shaped by the values in use (proposal). In shot mode, attack and release are dim. With an envelope, the fade-out is dim (OD-169).
+- The stretch page has the values of the time-stretch (OD-229). The cycle and the length are dim if the speed does not use them.
 
 Section 3.1 of `docs/design/interface-code.md` describes the code, and Section 4.2.9 of `docs/design/engine.md` the values.
 
@@ -1224,7 +1229,7 @@ The owner answers these questions, unless one names another way.
 1. Does holding SEQ and pressing OCT- or OCT+ also change the octave on the other screens with pages where the keys play the instrument, as Section 5.4 proposes? OD-186 and OD-201 answer this for the step editor of a melody.
 2. Answered by OD-54 (Section 3.23). Question 61 asks about the animation at the start.
 3. Which screens do the screen keys open besides the overview and the mixer? Section 5.6 proposes two more and leaves two free.
-4. Do the black keys have their general functions in the grid of the sampler and on its two pages, as Section 5.6 proposes? OD-184 and OD-185 answer this for the step editors.
+4. Do the black keys have their general functions in the grid of the sampler and on its three pages, as Section 5.6 proposes? OD-184 and OD-185 answer this for the step editors.
 5. How many changes does the undo take back (OD-218)? Today `vave-seq` holds up to 256 entries in 4 KiB of RAM (Section 6.3 of `docs/design/sequencer.md`), and the oldest ones make room for new ones.
 6. Which controls edit a scene? SEQ on the overview opens the scenes (OD-157), and Section 5.6 proposes how to start one.
 7. Which modes of OD-34 remain once the levels are fixed, which performance effects are there, and do they get one of the six screens of Section 5.6? The first two parts are question 14 in Section 10 of `docs/design/architecture.md`. The owner has put off the performance effects.

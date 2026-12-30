@@ -1,7 +1,7 @@
-use vave_dsp::{SAMPLE_RATE, decoder::Speed, exp2};
+use vave_dsp::{decoder::Speed, exp2};
 use vave_mod::{Norm, Sum};
 
-use crate::{Recording, tables::CHOP};
+use crate::{Recording, recording::to_f32, tables::CHOP};
 
 const QUARTER_NOTES_PER_BAR: f32 = 4.0;
 
@@ -14,28 +14,20 @@ pub enum ChopSpeed {
     /// The bars of the recording last as long as those of the song, which changes the pitch,
     /// too.
     Tempo,
+    /// As `Tempo`, but the pitch stays that of the recording, as in early samplers. The chop
+    /// plays in cycles, short pieces that repeat or skip parts of the recording.
+    Stretch,
+    /// The same, but the chop lasts a part or a multiple of its own time, whatever the tempo.
+    Free,
 }
 
 impl ChopSpeed {
-    /// Returns the speed at which a chop of `recording` plays at a tempo, with a change of the
-    /// pitch in semitones. A speed outside the range of [`Speed`] becomes the nearest one in
-    /// it. The function is safe to call in the audio path.
+    const ALL: [Self; 4] = [Self::Fixed, Self::Tempo, Self::Stretch, Self::Free];
+
+    /// Returns whether a chop plays in cycles, so that its pitch and its length are independent.
     #[must_use]
-    pub fn playback(
-        self,
-        recording: &Recording<'_>,
-        quarter_notes_per_frame: f32,
-        semitones: f32,
-    ) -> Speed {
-        let original = match self {
-            Self::Fixed => recording.sample_rate() / SAMPLE_RATE,
-            Self::Tempo => {
-                to_f32(recording.samples()) * quarter_notes_per_frame
-                    / (QUARTER_NOTES_PER_BAR * f32::from(recording.bars()))
-            }
-        };
-        let speed = original * exp2(semitones * (1.0 / 12.0));
-        Speed::new(speed.clamp(Speed::MIN.value(), Speed::MAX.value())).unwrap_or(Speed::MIN)
+    pub const fn is_stretched(self) -> bool {
+        matches!(self, Self::Stretch | Self::Free)
     }
 }
 
@@ -125,6 +117,8 @@ pub struct ChopSettings {
     fade_out: Share,
     attack: Share,
     release: Share,
+    cycle: Share,
+    length: Share,
 }
 
 impl ChopSettings {
@@ -144,6 +138,10 @@ impl ChopSettings {
     pub const ATTACK: u8 = 6;
     /// The number of the release.
     pub const RELEASE: u8 = 7;
+    /// The number of the length of a cycle, which a time-stretch uses.
+    pub const CYCLE: u8 = 8;
+    /// The number of the length of the chop with [`ChopSpeed::Free`], compared with its own.
+    pub const LENGTH: u8 = 9;
 
     /// The settings of a new chop. It plays once at its own speed and does not fade out.
     pub const DEFAULT: Self = Self {
@@ -155,19 +153,20 @@ impl ChopSettings {
         fade_out: Share(0),
         attack: Share(24),
         release: Share(42),
+        cycle: Share(170),
+        length: Share(96),
     };
 
     /// The bytes of [`to_bytes`](Self::to_bytes).
-    pub const BYTES: usize = 8;
+    pub const BYTES: usize = 12;
 
-    const SPEEDS: [ChopSpeed; 2] = [ChopSpeed::Fixed, ChopSpeed::Tempo];
     const MODES: [ChopMode; 2] = [ChopMode::Shot, ChopMode::Envelope];
 
     /// Returns the value with this number, or 0 if there is none.
     #[must_use]
     pub fn value(self, number: u8) -> Norm {
         match number {
-            Self::SPEED => Norm::for_choice(self.speed as u8, count(&Self::SPEEDS)),
+            Self::SPEED => Norm::for_choice(self.speed as u8, count(&ChopSpeed::ALL)),
             Self::PITCH => self.pitch,
             Self::LEVEL => self.level.norm(),
             Self::PAN => self.pan.norm(),
@@ -175,6 +174,8 @@ impl ChopSettings {
             Self::FADE_OUT => self.fade_out.norm(),
             Self::ATTACK => self.attack.norm(),
             Self::RELEASE => self.release.norm(),
+            Self::CYCLE => self.cycle.norm(),
+            Self::LENGTH => self.length.norm(),
             _ => Norm::ZERO,
         }
     }
@@ -183,7 +184,7 @@ impl ChopSettings {
     #[must_use]
     pub fn with(mut self, number: u8, value: Norm) -> Self {
         match number {
-            Self::SPEED => self.speed = chosen(&Self::SPEEDS, value).unwrap_or(self.speed),
+            Self::SPEED => self.speed = chosen(&ChopSpeed::ALL, value).unwrap_or(self.speed),
             Self::PITCH => self.pitch = value,
             Self::LEVEL => self.level = Share::new(value),
             Self::PAN => self.pan = Share::new(value),
@@ -191,6 +192,8 @@ impl ChopSettings {
             Self::FADE_OUT => self.fade_out = Share::new(value),
             Self::ATTACK => self.attack = Share::new(value),
             Self::RELEASE => self.release = Share::new(value),
+            Self::CYCLE => self.cycle = Share::new(value),
+            Self::LENGTH => self.length = Share::new(value),
             _ => {}
         }
         self
@@ -224,10 +227,38 @@ impl ChopSettings {
             Self::PAN => self.pan.to_f32(),
             Self::ATTACK => self.attack.to_f32(),
             Self::RELEASE => self.release.to_f32(),
+            Self::CYCLE => self.cycle.to_f32(),
+            Self::LENGTH => self.length.to_f32(),
             _ => self.value(number).to_f32(),
         };
         let parameter = CHOP.get(usize::from(number));
         parameter.map_or(0.0, |parameter| parameter.curve().apply(Sum::new(value)))
+    }
+
+    /// Returns the speed at which the chop passes through `recording` at a tempo.
+    ///
+    /// `semitones` is its pitch, which changes nothing with a time-stretch, and `length` its
+    /// length, which only [`ChopSpeed::Free`] uses. A speed outside the range of [`Speed`] becomes
+    /// the nearest one in it. The function is safe to call in the audio path.
+    #[must_use]
+    pub fn playback(
+        self,
+        recording: &Recording<'_>,
+        quarter_notes_per_frame: f32,
+        semitones: f32,
+        length: f32,
+    ) -> Speed {
+        let of_song = || {
+            to_f32(recording.samples()) * quarter_notes_per_frame
+                / (QUARTER_NOTES_PER_BAR * f32::from(recording.bars()))
+        };
+        let speed = match self.speed {
+            ChopSpeed::Fixed => recording.speed_with(pitch_factor(semitones)),
+            ChopSpeed::Tempo => of_song() * pitch_factor(semitones),
+            ChopSpeed::Stretch => of_song(),
+            ChopSpeed::Free => recording.speed_with(1.0) / length,
+        };
+        Speed::new(speed.clamp(Speed::MIN.value(), Speed::MAX.value())).unwrap_or(Speed::MIN)
     }
 
     /// Returns the gain of the fade-out where `rest` of the length of the chop is still to
@@ -249,7 +280,8 @@ impl ChopSettings {
     ///
     /// The first byte holds the speed in its bits 0 to 2 and the shot mode in bit 6. The pitch
     /// follows in two bytes, the low one first, and then a byte each for the level, the
-    /// position, the fade-out, the attack, and the release.
+    /// position, the fade-out, the attack, the release, the cycle, and the length. The last two
+    /// bytes are 0 and wait for later features.
     #[must_use]
     pub const fn to_bytes(self) -> [u8; Self::BYTES] {
         let shot = match self.mode {
@@ -266,6 +298,10 @@ impl ChopSettings {
             self.fade_out.0,
             self.attack.0,
             self.release.0,
+            self.cycle.0,
+            self.length.0,
+            0,
+            0,
         ]
     }
 
@@ -273,10 +309,26 @@ impl ChopSettings {
     /// bytes that it never gives.
     #[must_use]
     pub fn from_bytes(bytes: [u8; Self::BYTES]) -> Option<Self> {
-        let [first, low, high, level, pan, fade_out, attack, release] = bytes;
+        let [
+            first,
+            low,
+            high,
+            level,
+            pan,
+            fade_out,
+            attack,
+            release,
+            cycle,
+            length,
+            0,
+            0,
+        ] = bytes
+        else {
+            return None;
+        };
         let speed = usize::from(first & !Self::SHOT_BIT);
         Some(Self {
-            speed: *Self::SPEEDS.get(speed)?,
+            speed: *ChopSpeed::ALL.get(speed)?,
             mode: if first & Self::SHOT_BIT == 0 {
                 ChopMode::Envelope
             } else {
@@ -288,15 +340,18 @@ impl ChopSettings {
             fade_out: Share::from_byte(fade_out)?,
             attack: Share::from_byte(attack)?,
             release: Share::from_byte(release)?,
+            cycle: Share::from_byte(cycle)?,
+            length: Share::from_byte(length)?,
         })
     }
 
-    /// Returns whether settings in bytes hold a loop or a direction, which only a later version
-    /// of this crate knows. Their bits are 3 to 5 of the first byte.
+    /// Returns whether settings in bytes hold a loop, a direction, or another feature that only a
+    /// later version of this crate knows. They have the bits 3 to 5 of the first byte and the
+    /// last two bytes.
     #[must_use]
     pub const fn have_later_feature(bytes: [u8; Self::BYTES]) -> bool {
-        let [first, ..] = bytes;
-        first & 0b0011_1000 != 0
+        let [first, .., before_last, last] = bytes;
+        first & 0b0011_1000 != 0 || before_last != 0 || last != 0
     }
 
     const SHOT_BIT: u8 = 1 << 6;
@@ -316,10 +371,7 @@ fn chosen<T: Copy, const COUNT: usize>(choices: &[T; COUNT], value: Norm) -> Opt
         .copied()
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "a relative error of 2 to the power of -24 changes no pitch that can be heard"
-)]
-const fn to_f32(samples: u32) -> f32 {
-    samples as f32
+/// Returns the factor by which a pitch in semitones changes the speed.
+pub(crate) fn pitch_factor(semitones: f32) -> f32 {
+    exp2(semitones * (1.0 / 12.0))
 }

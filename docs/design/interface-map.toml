@@ -724,10 +724,38 @@ use = [
     "sound-knobs",
 ]
 controls = [
-    { control = "OCT+", does = "opens", to = "chop-envelope", light = "solid", what = "Shows the envelope", source = "code" },
+    { control = "OCT+", does = "opens", to = "chop-stretch", light = "solid", what = "Shows the values of the time-stretch", source = "proposal" },
     { control = "HOME", does = "opens", to = "track-sampler", light = "solid", what = "Leads to the grid", source = "OD-110" },
     { control = "ENV", does = "opens", to = "chop-envelope", light = "solid", what = "Opens the envelope of the chop", source = "OD-157" },
     { control = "OCT-", does = "opens", to = "track-sampler", light = "solid", what = "Leads back to the grid", source = "proposal" },
+    { control = "WHITE 1-16", does = "plays", sign = "The waveform changes to the played chop", what = "Play a chop and show it", source = "proposal" },
+    { control = "KNOB 1", holding = "LFO", does = "nothing", what = "Nothing, because a modulator moves no speed", source = "code" },
+]
+
+[[context]]
+id = "chop-stretch"
+name = "Stretch page of a chop"
+level = 4
+parent = "track-sampler"
+built = true
+looks = "The number and the waveform, and four values with the signs of the cycle and the length"
+try = "SELECT 1, EDIT, OCT+, OCT+"
+screen = "Sound"
+use = [
+    "top",
+    "undo",
+    "of-track",
+    "track",
+    "assign",
+    "sound",
+    "instrument",
+    "sound-knobs",
+]
+controls = [
+    { control = "OCT+", does = "opens", to = "chop-envelope", light = "solid", what = "Shows the envelope", source = "code" },
+    { control = "HOME", does = "opens", to = "track-sampler", light = "solid", what = "Leads to the grid", source = "OD-110" },
+    { control = "ENV", does = "opens", to = "chop-envelope", light = "solid", what = "Opens the envelope of the chop", source = "OD-157" },
+    { control = "OCT-", does = "opens", to = "chop-sound", light = "solid", what = "Shows the sound page", source = "code" },
     { control = "WHITE 1-16", does = "plays", sign = "The waveform changes to the played chop", what = "Play a chop and show it", source = "proposal" },
     { control = "KNOB 1", holding = "LFO", does = "nothing", what = "Nothing, because a modulator moves no speed", source = "code" },
 ]
@@ -752,7 +780,7 @@ use = [
     "sound-knobs",
 ]
 controls = [
-    { control = "OCT-", does = "opens", to = "chop-sound", light = "solid", what = "Shows the sound page", source = "code" },
+    { control = "OCT-", does = "opens", to = "chop-stretch", light = "solid", what = "Shows the values of the time-stretch", source = "code" },
     { control = "HOME", does = "opens", to = "track-sampler", light = "solid", what = "Leads to the grid", source = "OD-110" },
     { control = "WHITE 1-16", does = "plays", sign = "The waveform changes to the played chop", what = "Play a chop and show it", source = "proposal" },
     { control = "KNOB 1", holding = "LFO", does = "nothing", what = "Nothing, because a modulator moves no value of the envelope", source = "code" },
@@ -860,6 +888,7 @@ parents = [
     "hit-pages",
     "synth-pages",
     "chop-sound",
+    "chop-stretch",
     "chop-envelope",
     "filter",
     "distortion",
@@ -879,6 +908,7 @@ controls = [
         "hit-pages",
         "synth-pages",
         "chop-sound",
+        "chop-stretch",
         "chop-envelope",
         "filter",
         "distortion",
@@ -1553,7 +1583,7 @@ reason = "The owner decided it. HOME leaves what is on before it leaves the scre
 rule = 6
 control = "SAVE"
 detail = "saves the sound"
-count = 7
+count = 8
 reason = "The owner decided it. SAVE saves what the screen shows."
 
 [[exception]]

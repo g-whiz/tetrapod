@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-29 |
+| Date | 2026-12-30 |
 | Applies to | The firmware as a whole: its features, crates, data flow, and resource budgets |
 
 ## Abstract
@@ -42,7 +42,7 @@ The facts behind this design are in `docs/research/hardware.md` and `docs/resear
 
 ## 3. Owner Decisions
 
-The owner made these decisions on 2026-12-22, unless this paragraph gives another date. OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-32, and OD-43 date from 2026-12-23. OD-66 to OD-83, OD-90 to OD-99, OD-104 to OD-119, OD-121 to OD-123, and the present forms of OD-6, OD-18, OD-48, OD-59, and OD-60 date from 2026-12-24. OD-130 to OD-144 and the present forms of OD-11 and OD-120 date from 2026-12-25. OD-145 to OD-158 and the present form of OD-69 date from 2026-12-26. OD-159 to OD-199 and the present forms of OD-54, OD-61, OD-146, OD-148, and OD-157 date from 2026-12-27. OD-200 to OD-202 and OD-213 date from 2026-12-28. OD-204 to OD-212, OD-214 to OD-227 date from 2026-12-29.
+The owner made these decisions on 2026-12-22, unless this paragraph gives another date. OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-32, and OD-43 date from 2026-12-23. OD-66 to OD-83, OD-90 to OD-99, OD-104 to OD-119, OD-121 to OD-123, and the present forms of OD-6, OD-18, OD-48, OD-59, and OD-60 date from 2026-12-24. OD-130 to OD-144 and the present forms of OD-11 and OD-120 date from 2026-12-25. OD-145 to OD-158 and the present form of OD-69 date from 2026-12-26. OD-159 to OD-199 and the present forms of OD-54, OD-61, OD-146, OD-148, and OD-157 date from 2026-12-27. OD-200 to OD-202 and OD-213 date from 2026-12-28. OD-204 to OD-212, OD-214 to OD-227, OD-229 date from 2026-12-29.
 
 | Decision | Subject | Content |
 | --- | --- | --- |
@@ -56,7 +56,7 @@ The owner made these decisions on 2026-12-22, unless this paragraph gives anothe
 | OD-8 | Filters | Clean multimode first, then acid or dirty, then comb, formant, and phaser. A ladder filter was not chosen. |
 | OD-9 | Mixing | A mixer, and a master chain with EQ, compressor, and limiter. A sidechain for the compressor and the gate is nice to have. |
 | OD-10 | Sampler | Streams compressed breaks from flash, with 2 voices that crossfade |
-| OD-11 | Tempo of breaks | Chops that keep their pitch, or a record-style speed change. An Akai-style time-stretch is planned as a third way (OD-141). A time-stretch with the FFT unit stays a later experiment (PROP-11). |
+| OD-11 | Tempo of breaks | Chops that keep their pitch, or a record-style speed change. An Akai-style time-stretch is a third way (OD-141). A time-stretch with the FFT unit stays a later experiment (PROP-11). |
 | OD-12 | Drum kit | 8 configurable hits, with sampled transients and synthesized tones. OD-63 adds noise. |
 | OD-13 | Synthesizer | Virtual analogue first, then FM, then wavetable. OD-224 replaces the part after the virtual analogue engine. |
 | OD-14 | Modulation | A fixed number of modulator slots per track. Each slot can drive any parameter of that track. |
@@ -170,7 +170,7 @@ The owner made these decisions on 2026-12-22, unless this paragraph gives anothe
 | OD-138 | Screens of the synthesizer and the drum kit | The owner welcomed the direction of the sketches, with one exception: "The screens look pretty good, except for high hat body. It is not clear what the screen is showing". This decides no detail of the other screens. |
 | OD-139 | First page of a hi-hat | Two pictures side by side. The left one is the wave that dies away, above knob 1 for the bite and knob 2 for the decay. The right one is a filter curve, above knob 3 for the tone, which moves the peak, and knob 4 for the low cut, which moves the edge. What the low cut removes turns grey. The owner chose this from two new versions: "B looks good". |
 | OD-140 | Choosing a synthesizer engine | Provisional. The owner said about the way described here: "That way of choosing sounds like a decent start. I will come back to it later". Turning ALGORITHM on the first screen of a synthesizer track opens a picker with one picture for each engine. These were the four of OD-57 and are now the two of OD-224. SEL confirms, and HOME cancels. The settings that the engines share stay, such as the envelope of the loudness and the glide. The settings of the new engine start with a good basic sound. Undo should bring the old engine back. A preset brings its engine with it. |
-| OD-141 | Akai-style time-stretch | "Definitely add akai style stretching to the plan". The owner answered an agent's offer: the sampler cuts a break into short pieces and repeats or skips them, so the tempo changes and the pitch stays. The offer described the sound as metallic and grainy, as known from jungle, and made the stretch a third choice of the sampler's parameter `Speed`. Section 4.2.6 of `docs/design/engine.md` proposes details and lists what its design still has to settle. |
+| OD-141 | Akai-style time-stretch | "Definitely add akai style stretching to the plan". The owner answered an agent's offer: the sampler cuts a break into short pieces and repeats or skips them, so the tempo changes and the pitch stays. The offer described the sound as metallic and grainy, as known from jungle, and made the stretch a third choice of the sampler's parameter `Speed`. Section 4.2.6 of `docs/design/engine.md` describes it. |
 | OD-142 | Android app | The owner asked: "could we feasibly make an android companion app with similar function to the web app. And with the ability to record live sessions to phone storage?" An agent proposed to build the web tool first, then to make the app from it, and to add the recording once the firmware has stereo USB audio. Asked whether to add it to the plan that way, the owner answered: "Sure". Section 6 of `docs/design/roadmap.md` describes the app. |
 | OD-143 | Sound of the time-stretch | The owner heard examples of the stretch of OD-141 on the Amen break and said: "The time stretching sounds good". This decides none of its details. |
 | OD-144 | Engines and features of the sampler | Wanted on the condition that they fit. The owner asked to "consider what other sampler features / engines we might want to include". An agent proposed four sampler engines, which are ways of playing a chop, and a list of features. The owner answered: "Yeah, if that all fits, it sounds great" (spelling corrected). Section 4.2.7 of `docs/design/engine.md` describes them and estimates what fits. |
@@ -256,6 +256,7 @@ The owner made these decisions on 2026-12-22, unless this paragraph gives anothe
 | OD-225 | Warps | A warp is rendered into a new wavetable and not calculated while a note plays: "warp could be a non-real-time feature that is only used to resample a wavetable". The amount of the warp rises from the first wave of the new table to the last, so the position in the table then moves the warp. Warps can be stacked, and undo brings the old table back. A cheap warp that is calculated live may follow if the measurement of OD-224 shows room. The owner has not confirmed a list of warps. Section 4.6.1 of `docs/design/engine.md` proposes one. |
 | OD-226 | Space for the wavetables | The LinnDrum is dropped, and its planned space in flash goes to the wavetables. The owner also offered breaks: "potentially give up a break or two if needed. and if there is space still reserved for the linn drum samples, we could drop that also". The breaks of OD-65 stay unless the space is needed. Section 7.2 gives the figures. |
 | OD-227 | Wavetables of the user | The unit has some user slots for wavetables, and the user can resample the sound of the synthesizer into a table: "ideally, some number of user preset wavetable slots could exist in storage. then the synth could also resample a wavetable". The number and the size of the slots are open. |
+| OD-229 | Flexibility of the sampler | The owner gave the manual of the plug-in Amigo and wrote: "I want tetrapod's sampler to have similar flexibility". Tetrapod is the later name of this project. About a planned issue with slices at the transients, a chop that plays on past its end, and a keys mode with glide and chords, the owner wrote: "16 chops is plenty. nothing in 62 really fits this project. you can get rid of that. ideally pitching a sample should be possible per-note (a note parameter)." This removes the keys mode from the features of OD-144. On the same day, the owner heard examples with cycles of 3 to 90 ms, a free length of 200%, an LFO on the cycle, and a melody of note pitches, and said: "Stretch sounds are good." The owner also approved the pictures of the pages. The coordinating agent passed all of this on. Sections 4.2.6 to 4.2.9 and 4.5 of `docs/design/engine.md` describe the time-stretch and the pitch of a note. |
 
 The owner was also offered four as the number of connections, inserts, and drum hits, and did not choose it. The 32 connections (OD-43), 3 inserts (OD-6), and 8 configurable hits (OD-12) therefore stay. On 2026-12-24, the owner asked to consider a fourth insert if computing power is left (Section 6 of `docs/design/roadmap.md`).
 
@@ -461,9 +462,9 @@ The linker script gives static data, code in RAM, and both stacks 496 KiB. This 
 | Loops of the metal oscillators for both drum kits (Section 4.3.3 of `docs/design/engine.md`) | 15 |
 | Reserve | 9 |
 
-Of the 56 KiB for both projects, the open one uses 34,672 bytes so far, with 4,160 bytes for the history of the undo (Section 4 of `docs/design/sequencer.md`). The second project takes 15,700 bytes (Section 7.9 of `docs/design/project-format.md`).
+Of the 56 KiB for both projects, the open one uses 34,672 bytes so far, with 4,160 bytes for the history of the undo (Section 4 of `docs/design/sequencer.md`). The second project takes 15,956 bytes (Section 7.9 of `docs/design/project-format.md`).
 
-Together they take 50,372 bytes, or 49.2 KiB, so 6.8 KiB of the row stay free (calculated). The name, the settings, and the chops of the open project and the state of the screen also need room there, and Section 7.9 of `docs/design/project-format.md` counts what is left for the screen.
+Together they take 50,628 bytes, or 49.4 KiB, so 6.6 KiB of the row stay free (calculated). The name, the settings, and the chops of the open project and the state of the screen also need room there, and Section 7.9 of `docs/design/project-format.md` counts what is left for the screen.
 
 The main code has a stack of 16 KiB, and the interrupts have one of 4 KiB directly below it. `crates/vave-firmware/stacks.ld` sets both sizes and fails the build if the static data reaches the stacks. The kernels already fill three quarters of a stack of 8 KiB, and rendering on CPU0 (PROP-4) comes on top of the main loop. The interrupts use little, because none of them renders (Section 6.1). `just check-device-stack-depth` reports the use of both stacks (Section 5 of `docs/design/device-toolchain.md`). CPU1 needs a stack of its own, which has to fit into the other 12 KiB of the row.
 

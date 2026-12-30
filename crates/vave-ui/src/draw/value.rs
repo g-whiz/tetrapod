@@ -31,6 +31,7 @@ pub(super) fn text(parameter: &Descriptor, value: Norm) -> (Label, &'static str)
             (tenths(min + (max - min) * value.to_f32()), "dB")
         }
         (Unit::Seconds, _) if number >= 0.9995 => (tenths(number), "s"),
+        (Unit::Seconds, _) if number < 0.00995 => (tenths(number * 1_000.0), "ms"),
         (Unit::Seconds, _) => (whole(number * 1_000.0), "ms"),
         (Unit::Semitones, Curve::Square { .. }) => (tenths(number * 100.0), "ct"),
         (Unit::Semitones, curve) => (signed(number, curve), "st"),
@@ -140,6 +141,26 @@ mod tests {
         for (number, value, expected) in cases {
             let parameter = SYNTHESIZER.parameters()[number];
             assert_text(&parameter, Norm::saturating(value), expected);
+        }
+    }
+
+    #[test]
+    fn a_short_time_has_a_decimal() {
+        let time = Curve::Linear {
+            min: 0.0,
+            max: 0.032_768,
+        };
+        let time = Descriptor::new(0, "Time", Unit::Seconds, time, Norm::ZERO);
+        for (microseconds, expected) in [
+            (1_500, "1.5"),
+            (3_000, "3"),
+            (3_540, "3.5"),
+            (9_940, "9.9"),
+            (9_960, "10"),
+            (10_400, "10"),
+            (20_600, "21"),
+        ] {
+            assert_text(&time, Norm::saturating(microseconds), (expected, "ms"));
         }
     }
 

@@ -269,12 +269,20 @@ fn show_chop_pages(device: &mut Device) -> Result<(), Box<dyn core::error::Error
     device.event(Event::Turn(Knob::Three, -20));
     device.save("chop-sound")?;
     device.tap(Control::Button(Button::OctaveUp));
+    device.event(Event::Turn(Knob::One, 1));
+    device.event(Event::Turn(Knob::Three, -20));
+    device.save("chop-stretch")?;
+    device.event(Event::Turn(Knob::One, 1));
+    device.event(Event::Turn(Knob::Four, 12));
+    device.save("chop-free")?;
+    device.tap(Control::Button(Button::OctaveUp));
     device.event(Event::Turn(Knob::Two, 60));
     device.save("chop-shot")?;
     device.tap(Control::Button(Button::Home));
     device.save("sampler-fades")?;
-    device.tap(Control::Button(Button::OctaveUp));
-    device.tap(Control::Button(Button::OctaveUp));
+    for _ in 0..3 {
+        device.tap(Control::Button(Button::OctaveUp));
+    }
     device.event(Event::Turn(Knob::One, 1));
     device.event(Event::Turn(Knob::Three, 60));
     device.event(Event::Turn(Knob::Four, 40));
@@ -386,6 +394,15 @@ fn show_moved_effects(device: &mut Device) -> Result<(), Box<dyn core::error::Er
     device.save("assign-chop")?;
     device.event(Event::Release(lfo));
     device.save("chop-modulated")?;
+    device.tap(Control::Button(Button::OctaveUp));
+    device.event(Event::Turn(Knob::One, 2));
+    device.event(Event::Press(lfo));
+    for (knob, detents) in [(Knob::Three, 20), (Knob::Four, -10)] {
+        device.event(Event::Turn(knob, detents));
+    }
+    device.save("assign-stretch")?;
+    device.event(Event::Release(lfo));
+    device.save("stretch-modulated")?;
     device.tap(home);
     device.tap(home);
     device.tap(Key::black(1).map(Control::Key).ok_or("no such key")?);
@@ -614,6 +631,9 @@ fn show_notes(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
         }
         let key = Key::white(key).map(Control::Key).ok_or("no such key")?;
         device.event(Event::Press(key));
+        device.event(Event::Turn(Knob::Three, -12));
+        device.save(&format!("{name}-held-sound"))?;
+        device.event(Event::Turn(Knob::Three, 12));
         for (knob, detents) in [(Knob::Presets, 1), (Knob::One, 12), (Knob::Four, -2)] {
             device.event(Event::Turn(knob, detents));
         }

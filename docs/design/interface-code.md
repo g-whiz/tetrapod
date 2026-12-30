@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-29 |
+| Date | 2026-12-30 |
 | Applies to | The crates `vave-canvas`, `vave-ui`, `vave-demo`, and `vave-web`, the image `vave-prototype`, and the two pages |
 
 ## Abstract
@@ -69,7 +69,7 @@ These controls lead from screen to screen:
 | OCT- and OCT+ | Turn the pages of a note, of a sound, of an insert effect, and of the delay and the reverb. Change the octave of a synthesizer on its first screen and in the step editor of a melody. On the overview, change the octave of an armed synthesizer. In the step editor of the sampler, show the first and the second 8 chops (OD-202). In that of the drums, both are dark. On the grid of the sampler, OCT+ opens the first page of the selected chop, and OCT- leads back from there (OD-163). |
 | REC | On the overview, arms the highlighted track in place of any other one, or ends this if it is armed. It does nothing on the other screens. |
 | PRESETS | In a step editor, turns the pages of 16 steps (OD-201, OD-202). While a note is held there, turns between the two pages of its values. In the editor of a chop, takes another break. On the first screen of the drums, changes the type of the selected hit (Section 3.8). |
-| LFO, held | Does nothing alone. With EDIT, it opens the four modulators of the track (assumption of the project). With knobs 1 to 4, it assigns the selected modulator to what the knob changes without it: on the first screen or a page of a synthesizer or of a hit, on the first page of a chop, where knob 1 has no value that moves, on the slots of a track, on the page of an insert effect, on the mixer, and on the overview, where the knobs change the levels. With ALGORITHM, it selects a modulator (Section 3.7). |
+| LFO, held | Does nothing alone. With EDIT, it opens the four modulators of the track (assumption of the project). With knobs 1 to 4, it assigns the selected modulator to what the knob changes without it: on the first screen or a page of a synthesizer or of a hit, on the first two pages of a chop, where knob 1 has no value that moves, on the slots of a track, on the page of an insert effect, on the mixer, and on the overview, where the knobs change the levels. With ALGORITHM, it selects a modulator (Section 3.7). |
 | ALGORITHM | Opens the choice of an engine from the first screen of a synthesizer, and moves the frame there. On the slots and on the page of an insert effect, changes the kind of the effect, and on both screens of the modulators that of the selected one. On the first screen of the drums and on the pages of a hit, changes the engine of the hit (Section 3.8). In a melody, it scrolls. |
 | GLO, held | Does nothing alone. With OCT- it undoes a step, and with OCT+ it redoes one (OD-218). With HOME it leads to the overview (proposal), and with EDIT it opens the battery page (Section 3.5). It works on every screen, but the question about unsaved changes knows no undo. |
 | SEL | Takes the engine in the frame if it exists, and leads back to the first screen. Opens the selected modulator. Section 3.3 gives its functions for the projects. It does nothing on the other screens. |
@@ -145,20 +145,23 @@ The steps of knobs 1 and 2 depend on the zoom. A detent of knob 2 moves the edge
 
 While an edge moves, the interface plays the chop again, at most every 100 ms and once after the last change.
 
-Two pages hold the settings of the selected chop. Both show its number and its waveform above the values:
+Three pages hold the settings of the selected chop. All show its number and its waveform above the values:
 
 | Page | Reached with | Knobs 1 to 4 |
 | --- | --- | --- |
 | 1 | OCT+ from the grid (OD-163) | Speed, pitch, level, pan |
-| 2 | ENV, or OCT+ from page 1 | Mode, fade-out, attack, release (OD-169) |
+| 2 | OCT+ from page 1 | Speed, pitch, cycle, length |
+| 3 | ENV, or OCT+ from page 2 | Mode, fade-out, attack, release (OD-169) |
 
-- The values that the mode does not use are dim and still turn (OD-169).
+- The values that the mode does not use are dim and still turn (OD-169). So are the cycle and the length if the speed does not use them.
+- Page 2 holds what belongs to the time-stretch. The speed and the pitch keep their knobs there (proposal).
+- The speed has the entries `Fixed`, `Tempo`, `Stretch`, and `Free`. The last two stretch the chop in cycles, so the pitch and the length are independent (Section 4.2.6 of `docs/design/engine.md`). With them, the pitch does not change the length of an attack or a release in the picture.
 - A chop that sounds follows each turn. While the song is stopped, a turn plays the chop again, as a moving edge does (proposal).
 - Each value has an undo of its own. An undo of the start or the end of a chop leaves its settings alone.
 - A new chop that the program cuts from a break has the speed `Tempo`, so that a break keeps the time of the song.
-- A modulator that is assigned to the pitch, the level, or the pan of a chop moves the parameter of the track with that name, and with it all chops (proposal). The other values of a chop take no modulator.
+- A modulator that is assigned to the pitch, the level, or the pan of a chop moves the parameter of the track with that name, and with it all chops (proposal). The same applies to the cycle and the length. The other values of a chop take no modulator.
 
-Every waveform of a chop is as high as the chop is loud there, by its level, its fade-out, or its attack and release (OD-154). With an envelope, the picture takes a note that ends so early that the release is over at the end of the chop (proposal). In the editor and on both pages, the waveform of the recording stays behind it and is very dim. The grid has no room for that. `Interface::prepare` computes the gains of the columns once for each change of the settings or the tempo, because their exponential function would take too long in every strip of a picture. The gains of the 16 cells follow only while the grid shows, so they never slow another screen down.
+Every waveform of a chop is as high as the chop is loud there, by its level, its fade-out, or its attack and release (OD-154). With an envelope, the picture takes a note that ends so early that the release is over at the end of the chop (proposal). In the editor and on the three pages, the waveform of the recording stays behind it and is very dim. The grid has no room for that. `Interface::prepare` computes the gains of the columns once for each change of the settings or the tempo, because their exponential function would take too long in every strip of a picture. The gains of the 16 cells follow only while the grid shows, so they never slow another screen down.
 
 `Interface::prepare` reads the waveforms, 505 samples in each call. The caller calls it in the time that is left until it returns `false`. The editor shows the last finished waveform until the next one is ready. The markers belong to the same view as the waveform, so both move together. A block of samples costs at most 23,315 cycles with the calibrated costs, which is 2.5% of a block of 128 frames.
 
@@ -400,7 +403,7 @@ Each track has four modulators, and `Modulation` in the session holds their kind
 - One detent changes an amount by 1%. An amount of 0 removes the connection. A connection that finds no free place is refused.
 - An envelope needs one of the 16 connections of the voices for each value that it moves. A turn of ALGORITHM skips it if too few are left, and goes on to the next kind. After a skipped kind or a refused connection, the numbers and the dots of the modulators that use up the connections are red until the next turn or press (proposal).
 - A dot on the card of a modulator stands for each value that it moves. With more than 8 values, the card shows their number.
-- A yellow bar over each value that a modulator moves shows the range that the modulators can reach together. It follows the polarity and `Range` of each modulator.
+- A yellow bar over each value that a modulator moves shows the range that the modulators can reach together. It follows the polarity and `Range` of each modulator. On the cycle and the length of a chop, it shows twice the amount, because the parameter that shifts all chops has twice the range of the value.
 - A line on that bar marks the value that the user set, and a dot the present one. `Session::moved_value` adds the present outputs of the modulators, so an envelope of the voices shows the last note. A dot that moves redraws only its rows. The mixer shows no dot.
 - On the mixer and the overview, each knob belongs to another track. The modulator with the selected number of that track then moves the value, and the turn also selects the track, whose modulator the screen shows (proposal).
 - The mixer shows the reach of the modulators as a yellow line beside each slider. The overview shows none.

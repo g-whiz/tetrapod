@@ -76,6 +76,8 @@ pub enum VoiceKind {
     /// A chop near its original speed that replaces another one, in whose patch only the level
     /// and the pan move.
     PlainChop,
+    /// A chop with a time-stretch, whose start includes the tail of the chop that it replaces.
+    StretchedChop,
     /// A drum hit with a tone alone.
     Tone,
     /// A drum hit with a recording of 3 bits and a tone.
@@ -104,7 +106,7 @@ pub enum VoiceKind {
 
 impl VoiceKind {
     /// Every kind.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Synthesizer,
         Self::PlainSynthesizer,
         Self::Chop,
@@ -122,6 +124,7 @@ impl VoiceKind {
         Self::Clap,
         Self::PlainSnare,
         Self::PlainCymbal,
+        Self::StretchedChop,
     ];
 
     /// Returns what a voice of this kind costs.
@@ -130,6 +133,7 @@ impl VoiceKind {
     /// | --- | --- |
     /// | Synthesizers | A quarter of the kernels `synthesizer` and `synthesizer-plain`, with a quarter of what 4 new notes add to the modulation |
     /// | Chops | The kernel `sampler`, whose chops play at the largest speed and start inside a block of the format, the same with whole tails in the kernel `sampler-tail`, and the kernel `sampler-plain` |
+    /// | Stretched chops | The kernels `sampler-stretch` and `sampler-stretch-alone`, with the start of a cycle, of which a block has at most one |
     /// | Hits with a recording | A quarter of the kernels `kit-recordings` and `kit-recordings-4-bit`, less [`KIT`] |
     /// | Other hits without a metal model | A quarter of a trial of 4 equal hits, each with 8 settings that move |
     /// | Snares after their first block | The kernel `hit-snare-moving` with what a snare takes in a kit beside its model |
@@ -150,6 +154,7 @@ impl VoiceKind {
             Self::Chop => VoiceCost::thousands(50, 40),
             Self::ReplacingChop => VoiceCost::thousands(82, 40),
             Self::PlainChop => VoiceCost::thousands(62, 31),
+            Self::StretchedChop => VoiceCost::thousands(79, 50),
             Self::Tone => VoiceCost::thousands(31, 30),
             Self::Recording => VoiceCost::thousands(45, 44),
             Self::LargeRecording => VoiceCost::thousands(44, 43),

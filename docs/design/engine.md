@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-29 |
+| Date | 2026-12-30 |
 | Applies to | The portable crate `vave-engine`, of which every step in Section 15 exists except a part of 15 and a part of 17: tracks, instruments, voices, inserts, sends, mixer, and safety limiter |
 
 ## Abstract
@@ -113,7 +113,7 @@ The number of a note selects one of 16 chops. A chop is a part of a recording wi
 
 - One chop sounds at a time, and the one that it replaces fades out as a tail. These are the 2 voices of OD-10. `vave-mod` sees one voice, because a tail reads no parameters.
 - With the speed `Fixed`, the speed of the decoder is the sample rate of the recording divided by `SAMPLE_RATE`. With `Tempo`, it is length x q / (4 x bars), where q is the number of quarter notes per frame, so the whole recording would last as many bars as it states (OD-11). A chop therefore takes the tempo from the bars of its recording and not from its own length.
-- The sum p of the pitch of the chop, the parameter `Pitch`, and the pitch of the note multiplies both speeds by 2^(p / 12), and the limits of the speed apply last.
+- The sum p of the pitch of the chop, the parameter `Pitch`, and the pitch of the note multiplies both speeds by 2^(p / 12), and the limits of the speed apply last. With a time-stretch, p changes the pitch alone and not how fast the place in the chop moves (Section 4.2.6).
 
 #### 4.2.1. Format of the Recordings
 
@@ -199,7 +199,7 @@ A chop names a recording, its first sample, and the sample after its last one. S
 With equal parts, the attack of an early hit therefore belongs to the part before it. The design of the chops is a proposal in these points:
 
 - The 16 chops belong to the instrument of the track, beside its `Patch`, and all clips of the track share them. The rejected alternative was a parameter for each value. A `Norm` has 32,768 steps, too few for a recording of 113,500 samples, and 48 more parameters would take places that modulators can use. The chops are therefore not automated in the first version.
-- `Chops` takes 320 bytes, because each chop also holds its settings (Section 4.2.9).
+- `Chops` takes 384 bytes, because each chop also holds its settings (Section 4.2.9).
 - `Chop::new` refuses a chop with fewer than 256 samples, with its end before its start, or with an end above 2^24 - 1. Chops may overlap, and a change of one changes no other.
 - The recordings that a chop can name are the breaks of the firmware, counted from 0, at most 64.
 - The number of a recording is fixed and is never used again for another one, because projects store it. This rule covers the numbers of chops and those of the parameter `Sample` in the drum kit (Section 7.2). A new recording comes at the end. A removed one leaves a placeholder under its number: a recording with one block of silence in the format of its instrument, because `Recording::new` refuses one without samples (proposal). It takes 192 bytes for a break and 256 for a drum hit.
@@ -274,12 +274,22 @@ A break at 22.05 kHz with its original pitch has a speed of 0.5, so its shortest
 
 | Stage | Kernel `sampler`, first block | Kernel `sampler-tail`, block with a replaced chop | `load-track-breaks`, slowest block without its inserts |
 | --- | --- | --- | --- |
-| Modulation | 39,380 | 28,876 | 31,931 |
-| Sampler | 48,114 | 79,496 | 64,375 |
+| Modulation | 41,308 | 29,967 | 32,071 |
+| Sampler | 49,192 | 80,831 | 64,375 |
 
-The first tick of a new patch costs more modulation than any later one, but the block with a replaced chop is the slowest one. There, a chop replaces another one at the largest speed, whose tail lasts for the whole block, and its first sample lies 504 samples into a block of the format, which the decoder has to pass first. In the kernel `sampler`, the replaced chop ends within that block, so its sampler takes only 63,920. In a later block, the tail costs 31,092 beside the new chop. All 32 connections are used, and all parameters that a modulator can move change in each tick. The sampler of the hand-made track takes about 15,000 cycles less than the replaced chop of the kernel, and the figures of the full load do not include this difference. The fastest block of the kernel `sampler` takes 63,679 cycles for both parts.
+The first tick of a new patch costs more modulation than any later one, but the block with a replaced chop is the slowest one. There, a chop replaces another one at the largest speed, whose tail lasts for the whole block, and its first sample lies 504 samples into a block of the format, which the decoder has to pass first. In the kernel `sampler`, the replaced chop ends within that block, so its sampler takes only 65,433. In a later block, the tail costs 31,164 beside the new chop. All 32 connections are used, and all parameters that a modulator can move change in each tick. The sampler of the hand-made track takes about 17,000 cycles less than the replaced chop of the kernel, and the figures of the full load do not include this difference. The fastest block of the kernel `sampler` takes 65,703 cycles for both parts.
 
-By the call graph of the image, a block of these kernels uses at most 2,028 bytes of stack, through the tail of a replaced chop. The function that renders a block has a frame of 1,012 bytes.
+A chop with a time-stretch (Section 4.2.6) takes these cycles in its slowest block, which holds a crossfade between two cycles (estimated in the same way):
+
+| Kernel | What sounds | Sampler |
+| --- | --- | --- |
+| `sampler-stretch` | A stretched chop that replaces another one, whose tail lasts for the whole block | 79,503 |
+| `sampler-stretch-plain` | The same with a plain patch | 73,110 |
+| `sampler-stretch-alone` | A stretched chop without a tail | 50,467 |
+
+A stretched chop reads its cycles at up to 2 samples for each frame, and an unstretched one up to 4, so the slowest blocks of both cost about the same. The plan for overload counts a stretched chop at 79,000 cycles with a tail and at 50,000 without one.
+
+By the call graph of the image, the function that renders a tick uses at most 1,208 bytes of stack, through the tail of a replaced chop. Its own frame has 284 bytes.
 
 #### 4.2.5. Waveforms
 
@@ -299,26 +309,35 @@ Nothing is stored with the recordings. The kernel `waveform` estimates at most 3
 
 The last row is the worst case for a grid of all chops, and real chops are far shorter. A picture of 56 columns takes 112 bytes, so 16 of them take 1,792 bytes. `add_block` uses about 1.1 KiB of the stack. The rejected alternative was an overview that is stored in flash, which would take space from the samples and would not serve the close views.
 
-#### 4.2.6. Planned Time-Stretch
+#### 4.2.6. Time-Stretch
 
-The speed of a chop is to get a third choice, an Akai-style time-stretch (OD-141). Its design is incomplete. Section 6 of `docs/design/roadmap.md` proposes its place in the order.
+An Akai-style time-stretch plays a break in short pieces, called cycles (OD-141). The owner heard examples of it and liked the sound (OD-143). The speed of a chop has two entries for it. With both, the pitch and the length of the chop are independent:
 
-The stretch plays a break in short pieces, called cycles. The owner heard examples of it and liked the sound (OD-143). An agent then told the owner that the project would use the details below, and the owner has not objected. They are proposals:
+| Entry | `ChopSpeed` | Length of the chop |
+| --- | --- | --- |
+| `Stretch` | `Stretch` | That of its bars at the tempo of the song, as with `Tempo` |
+| `Free` | `Free` | 25 to 800% of its own length, whatever the tempo |
 
-- A cycle lasts 35 ms by default. The user sets this length from 15 to 80 ms, and modulators can move it. The sampler reads the value at the start of each cycle.
-- One cycle fades into the next with a linear crossfade of 128 frames, which has no control of its own.
-- Each chop starts a new cycle.
+The owner wants the sampler to have a flexibility like that of the plug-in Amigo (OD-229), whose stretch has a length, a cycle, and a pitch [AMIGO-MANUAL]. The length of a cycle is therefore a value of each chop, from 3 to 96 ms. It starts at 35 ms. The owner liked examples over most of this range (OD-229), which were rendered on the host and not played by the FM-1. Both ranges have 5 octaves, so a detent is a twelfth of an octave.
 
-The examples had cycles of 672, 1,536, and 3,520 frames, which are about 15, 35, and 80 ms at 44.1 kHz (calculated). They computed the start of each cycle from the output time, so rounding errors did not add up. Their cycles ran through the whole loop without a restart at the chops, so the owner has not heard the third proposal.
+A cycle is rounded to ticks of 32 frames and has at least 4 of them, which are 2.9 ms. Its rate is then heard as a tone of its own, at most 345 Hz (calculated). The cycle lasts no longer than the chop can read.
 
-During a crossfade, the stretch reads the break in two places, and a decoder passes up to 507 samples to reach its place (Section 4.2.1). Section 4.2.7 gives the estimated cost and the limits on the speed and the number of reads.
+The parameters `Cycle` and `Length` of the track shift both values for all chops by -5 to 5 octaves, so a modulator or a lane can move either from any place of its range to any other one. The shift of the length applies only to `Free`. The rejected alternative was a target for each chop, which would take 32 parameters. A sounding chop takes over a new cycle when its present one ends, and a new length at the next tick.
 
-The design still has to settle these points:
+These rules are proposals:
 
-- How a stretched chop ends, because nothing from its end on may be heard (Section 4.2.3).
-- What the smallest and the largest stretch are.
-- Whether `Pitch` stays independent of the tempo.
-- What the stretch costs on the unit.
+- The type `Stretch` keeps the place that the chop has reached. With `Stretch`, the place moves as with `Tempo`, so a chop stays in time while the tempo changes.
+- A cycle starts at that place, at a control tick, and reads the recording at its original speed times the pitch. The pitch therefore depends neither on the tempo nor on the length, and a note, a knob, or a modulator moves it alone.
+- One cycle fades into the next with a linear crossfade, which has no control. It lasts 128 frames, or half of the new cycle if that is shorter, in whole ticks. A cycle that would start within a sample of the place that is read already goes on without a crossfade. At the tempo of the recording, a stretched chop therefore gives the same bits as one with `Fixed`.
+- Each chop starts a new cycle, without a crossfade, so its first 128 frames are the same as with `Fixed`.
+- A block holds the start of at most one cycle, because a start is the most expensive part. If the pitch rises so fast that the reader would run out of samples before the next start, the pitch stays lower until then, for less than 3 ms.
+- A cycle reads at most 2 samples for each frame, because two places sound during a crossfade. In a very short chop, the limit is lower.
+- The pitches of the chop, of the track with its modulators, and of the note add up. The sum of the track and the note stays within 32 semitones. If the total asks for more than the limit, the pitch stays there: 2 octaves above the original for a break at 22.05 kHz with a stretch, and 3 octaves with `Fixed` (calculated). The length of a stretched chop does not change.
+- The amount of the stretch has no limit of its own. The place moves by 1/64 to 4 samples for each frame, as in any chop.
+- Nothing from the end of the chop on is heard. A cycle starts so early that it does not reach the end before the place does, so the last piece repeats. Section 4.2.3 describes the fade at the end, which stays the same.
+- A replaced chop fades out with a crossfade that has begun, and starts no new cycle. At most three places therefore sound at once.
+
+A `Reader` holds the decoder of a chop and, during a crossfade, that of the place it leaves. Section 4.2.4 gives what it costs.
 
 #### 4.2.7. Planned Sampler Engines
 
@@ -334,12 +353,15 @@ The owner wants four sampler engines and the features below, on the condition th
 These features come with them:
 
 - Reverse, for each chop.
-- Loop, for each chop: off, forwards, or back and forth.
-- Crunch, which lowers the sample rate without smoothing.
+- Loop, for each chop: off, forwards, or back and forth, from a loop point on that the user sets.
+- Crunch, which lowers the sample rate without smoothing, and a switch that turns the interpolation off.
 - A start that modulators and automation can move. The first version does not automate the chops (Section 4.2.2).
-- A keys mode, which plays one chop across the keyboard, with one voice at first.
 
-A trial on 2026-12-25 ran code for the four engines and the six features in the emulator. That code is not merged. The rules that follow from it are proposals:
+The owner rejected a keys mode with glide and chords, slices at the transients, and a chop that plays on past its end (OD-229). The pitch of a note takes the place of the keys mode (Section 4.5).
+
+The loop point and the switch for the interpolation are not in the estimates below.
+
+A trial on 2026-12-25 ran code for the four engines and six features in the emulator, of which the keys mode is dropped now. That code is not merged, and the time-stretch as built is new code. The rules that follow from it are proposals:
 
 - A chop reads at most 2 samples for each output frame if it plays with Stretch or Freeze, in reverse, or in a loop. For the breaks at about 21.8 kHz, this is still about two octaves above the original pitch (calculated). A chop with Classic and neither reverse nor a loop keeps the limit of 4. Cycle has no limit of 2.
 - A sounding chop has at most two reads, and two only during a crossfade. A replaced chop fades out and starts no new cycle, jump, or turn. A new chop starts with one read, and its first cycle lasts at least 640 frames. There are therefore never more than three reads at once.
@@ -367,9 +389,8 @@ The first table is for a usual patch. The movable start and the values for each 
 | Reverse | 83.4 | 54 |
 | Loop | 75.7 | 61 |
 | Crunch | 78.0 | 59 |
-| Keys mode | 77.4 | 60 |
 
-The dearest combinations show why the limit of 2 is needed:
+The dearest combinations show why the limit of 2 is needed. The first two still contain the keys mode, so they are slightly too high:
 
 | Combination | Samples for each frame | Sampler track | Left on CPU0 |
 | --- | --- | --- | --- |
@@ -393,10 +414,7 @@ The trial also gave these sizes:
 
 In the trial, one sampler engine applies to the whole track, because the parameters belong to the track. Direction and loop belong to each chop. The stored chop has bits for both, which have to be 0 at present (Section 5.4 of `docs/design/project-format.md`).
 
-These points are open:
-
-- How the keys mode works with melodic note effects, which the sampler does not support (OD-33), and with note numbers above 15, which it drops at present (Section 4.2.2). The trial took note 60 as the original pitch.
-- Whether the owner likes the sounds of Freeze, Cycle, Crunch, reverse, and loop, which they have not judged yet.
+It is open whether the owner likes the sounds of Freeze, Cycle, Crunch, reverse, and loop, which they have not judged yet.
 
 The owner named the sampler plugin Amigo as a reference. It has reverse, loops, slice modes, chromatic modes, an adjustable sample rate, and an Akai-style stretch [AMIGO] [AMIGO-CDM].
 
@@ -424,11 +442,11 @@ What shot mode means for Freeze and Cycle, which hold or repeat one place of the
 
 #### 4.2.9. Settings of Each Chop
 
-Each chop has a speed, a pitch, a level, and a pan of its own (OD-163), beside its mode with the fade-out, the attack, and the release. `ChopSettings` holds them, and the table `CHOP` describes them for the screen, with the numbers of `ChopSettings`. They are no parameters of the patch, so modulators and lanes do not reach them. All ranges and defaults are proposals:
+Each chop has a speed, a pitch, a level, and a pan of its own (OD-163), beside the cycle and the length of its time-stretch, and its mode with the fade-out, the attack, and the release. `ChopSettings` holds them, and the table `CHOP` describes them for the screen, with the numbers of `ChopSettings`. They are no parameters of the patch, so modulators and lanes do not reach them. All ranges and defaults are proposals:
 
 | Number | Name | Curve and range | Default |
 | --- | --- | --- | --- |
-| 0 | `Speed` | `Fixed`, `Tempo` | `Fixed` |
+| 0 | `Speed` | `Fixed`, `Tempo`, `Stretch`, `Free` | `Fixed` |
 | 1 | `Pitch` | `Linear`, -32 to 32 semitones | 0 |
 | 2 | `Level` | `Decibels`, -60 to 0 dB | 0 dB |
 | 3 | `Pan` | `Linear`, -1 to 1 | 0 |
@@ -436,12 +454,14 @@ Each chop has a speed, a pitch, a level, and a pan of its own (OD-163), beside i
 | 5 | `Fade-out` | `Linear`, 0 to 1 | 0 |
 | 6 | `Attack` | `Square`, 0 to 0.1 s | 1 ms |
 | 7 | `Release` | `Square`, 0 to 1 s | 31 ms |
+| 8 | `Cycle` | `Exponential`, 3 to 96 ms | 35 ms |
+| 9 | `Length` | `Exponential`, 25 to 800% | 100% |
 
-- The parameters `Pitch`, `Level`, and `Pan` of the track stay as targets of modulators, lanes, and the engine value of a note, which moves the pitch. They have no knob. Their values add to those of the chop, in dB for the level. The rejected alternative was to remove them, because a note could then no longer change the pitch of a chop.
+- The parameters `Pitch`, `Level`, `Pan`, `Cycle`, and `Length` of the track are targets of modulators and lanes, and the engine value of a note moves the pitch. They have no knob. Their values add to those of the chop, in dB for the level and in octaves for the cycle and the length. The rejected alternative was to remove them, because a note could then no longer change the pitch of a chop.
 - The parameters `Speed`, `Attack`, and `Release` of the track do not exist any more. A lane can therefore not switch or move them.
-- The pitch has the steps of a `Norm`. The other five values with a range have 240 steps, which one byte holds.
+- The pitch has the steps of a `Norm`. The other seven values with a range have 240 steps, which one byte holds. For the cycle and the length, a step is a quarter of a detent.
 - The tail of a replaced chop keeps its last speed and gain and reads no settings, so the two chops may differ in all of them.
-- One list for each chop is to hold `Fixed`, `Tempo`, Stretch, Freeze, and Cycle. The choice then stays the same while a note sounds.
+- The list of the speed is to get entries for Freeze and Cycle too. A change of the speed reaches a chop that sounds already, as every setting does.
 
 The trial of Section 4.2.7 timed one sampler engine for the whole track. The cost of a tail beside a chop with another engine is therefore unknown.
 
@@ -836,7 +856,7 @@ The level is not a term of the sum in `vave-mod`. As a term, a note at 40% on an
 
 The pan is left out of that sum too, because `vave-mod` adds it to the normalized value from 0 to 1. On a range from -1 to 1, a note pan of 0.5 would already reach the right end.
 
-`Pitch` runs from -32 to 32 semitones. One step of the engine value, which has 64 on each side, is then exactly one semitone.
+`Pitch` runs from -32 to 32 semitones. One step of the engine value, which has 64 on each side, is then exactly one semitone. Beyond 32 steps, a note moves the pitch no further. The fine offset of a note, which reaches the drum kit and the sampler too, adds to the sum.
 
 ### 4.6. Wavetable Engine
 
@@ -1154,8 +1174,10 @@ Sampler:
 | 0 | `Level` | `Decibels`, -60 to 0 dB | 0 dB | Voice |
 | 1 | `Pitch` | `Linear`, -32 to 32 semitones | 0 | Voice, `NoteValue::Engine` |
 | 2 | `Pan` | `Linear`, -1 to 1 | 0 | Voice |
+| 3 | `Cycle` | `Linear`, -5 to 5 octaves | 0 | Voice |
+| 4 | `Length` | `Linear`, -5 to 5 octaves | 0 | Voice |
 
-All three apply to every chop of the track, in addition to the values of the chop itself (Section 4.2.9). The chops are not parameters (Section 4.2.2). Earlier versions had other parameters under these numbers. No project has been saved yet, so the numbers are used again. With `Pitch` as number 0, the bytes of its entry would be those of a register address of the flash controller, which `just check-device-flash-code` refuses.
+All five apply to every chop of the track, in addition to the values of the chop itself (Section 4.2.9). `Cycle` changes only chops with a time-stretch, and `Length` only those with `Free` (Section 4.2.6). The chops are not parameters (Section 4.2.2). Earlier versions had other parameters under these numbers. No project has been saved yet, so the numbers are used again. With `Pitch` as number 0, the bytes of its entry would be those of a register address of the flash controller, which `just check-device-flash-code` refuses.
 
 The drum kit has 15 parameters for each hit h from 0 to 7, with the number 16 h + n, and one for all hits. The names start with the number of the hit, such as `1 Decay`:
 
@@ -2102,11 +2124,11 @@ These sizes hold for a target with addresses of 32 bits. They were measured with
 
 | Type | Bytes |
 | --- | --- |
-| `Engine` | 53,100 |
-| `Track` | 11,800, of the 15,360 that the limits allow without the reserved rows |
+| `Engine` | 53,388 |
+| `Track` | 11,872, of the 15,360 that the limits allow without the reserved rows |
 | `TrackModulation` | 6,080 |
-| `Kit`, `Synthesizer`, `Sampler` | 2,796, 2,620, and 1,068 |
-| `InsertSlot` | 476, calculated |
+| `Kit`, `Synthesizer`, `Sampler` | 2,796, 2,620, and 1,304 |
+| `InsertSlot` | 476 |
 | `TrackAudio` | 1,056 |
 | `TrackReport`, `Channel` | 128 (calculated) and 104 |
 | `Mixer`, without the lines of the delay and the reverb | 5,900 |
@@ -2581,6 +2603,7 @@ The crate has no Cargo features and supports the host and the device. Section 10
 ## 19. References
 
 - [AMIGO] Potenza DSP, product page of Amigo, read on 2026-12-25, <https://potenzadsp.com/plugins/amigo/>.
+- [AMIGO-MANUAL] Potenza DSP, manual of Amigo, October 2024, pages 5 to 7, read on 2026-12-29, <https://potenzadsp.com/wp-content/uploads/2024/10/Amigo-Manual.pdf>.
 - [AMIGO-CDM] CDM, article on Amigo, March 2024, read on 2026-12-25, <https://cdm.link/2024/03/amigo-sampler-amiga-plugin/>.
 - [BITWIG-DEST] Bitwig Studio User Guide, "Destruction", read on 2026-12-29, <https://www.bitwig.com/userguide/latest/destruction>.
 - [IMA] IMA, "Recommended Practices for Enhancing Digital Audio Compatibility in Multimedia Systems", 1992-10-21, <http://www.cs.columbia.edu/~hgs/audio/dvi/IMA_ADPCM.pdf>.
