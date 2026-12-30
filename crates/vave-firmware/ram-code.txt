@@ -59,7 +59,6 @@
 8vave_dsp6reverb*4Line4pass*7Lattice*5Glide*
 8vave_dsp6reverb*4Line5write
 8vave_dsp6reverb*4Tank5cross*4Rest*
-8vave_dsp6reverb5gains
 8vave_dsp7limiter*7Limiter7process
 8vave_dsp8envelope*8Envelope3set
 8vave_dsp8envelope*8Envelope5scale
