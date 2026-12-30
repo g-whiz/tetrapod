@@ -525,7 +525,7 @@ The last run also chooses the most expensive settings that the controls reach. T
 
 - No block is late in this run, and a block with turning knobs needs up to 92.8%. The place where the linker puts each function changes this figure. Two images of almost the same earlier code, from two computers, needed 96.9% and 99.1% (inferred).
 - The table after this list shows what made the run cheaper since the effects got their mixes.
-- With the mixes of the filter and the equalizer at 100%, the image before these gains had a mean of up to 71.5%, and up to 94.9% in a block with turning knobs. The build before these two could be mixed had 71.6% and 95.1%, so a mix at 100% costs nothing that this run can show. The tables above come from a build with the new functions of the buttons and without these two mixes, so they do not contain the gains. No chop was stretched in any of these runs.
+- With the mixes of the filter and the equalizer at 100%, the image before these gains had a mean of up to 71.5%, and up to 94.9% in a block with turning knobs. The build before these two could be mixed had 71.6% and 95.1%, so a mix at 100% costs nothing that this run can show. The first four tables come from a build with the new functions of the buttons and without these two mixes, so they do not contain the gains. The table of this run comes from the build with all of them. No chop was stretched in any of these runs.
 - The mixes added about 3% of a block to the highest mean and to the slowest block without a turning knob, and 2% to the highest value with one.
 - The model was 1% to 5% too low on CPU0. With 5% on top, the slowest block would need 97.7% of its length (calculated).
 - The loop of the filters with 6 and 24 dB per octave now runs from RAM. The figures for this were made before the effects had a mix, when scene 2 with the loop in RAM had a mean of 71.6% and a slowest block of 86.9%. With the list before that, the scene had a mean of 75.0% and a slowest block of 96.4%, and the water stood still for up to 76 ms. With the same new list without this loop, they were 73.4%, 93.9%, and 75 ms.
@@ -539,10 +539,11 @@ These are the highest shares of all scenes in this run after each change (calcul
 | The equalizer moves only the bands that change | 74.2% | 89.2% | 96.8% |
 | The distortion computes areas only for long steps, one loop mixes both channels of an effect, and shifts divide the output samples | 72.5% | 88.9% | 94.9% |
 | The interface compares only the changed part of a patch, and the code in RAM is chosen anew | 69.9% | 87.0% | 92.8% |
+| The time-stretch and the new list of the connections joined, and the code in RAM chosen anew (commit `a1612d8ee`, image of the CI) | 69.7% | 86.4% | 92.1% |
 
 The third row comes from an image whose list for the code in RAM left out two functions of the distortion, because they no longer fitted.
 
-- The figures in these five tables come from one local build with the button rules and the modulation targets. In all of its runs, the check presses OCT+ for the second page of a sound, so the modulators move the sampler, and the last run makes the filters of the synthesizers steep.
+- The figures in the first four tables come from one local build with the button rules and the modulation targets, and those of the last run from the later build of the gains. In all of these runs, the check presses OCT+ for the second page of a sound, so the modulators move the sampler, and the last run makes the filters of the synthesizers steep.
 - Scene 2 has the highest mean in every run. CPU0 is the core that decides, because it plays the drums and the breaks and mixes the tracks.
 - The demo song uses two simple synthesizer sounds. The songs of the benchmark load CPU1 much more (Section 5.6 of `docs/design/benchmark.md`).
 

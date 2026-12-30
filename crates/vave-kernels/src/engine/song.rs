@@ -213,12 +213,12 @@ const BARE_KITS: [Sound; 2] = {
 const ALL_HITS: &[u8] = &[0, 1, 2, 3];
 
 /// The largest load of a song: two kits and two synthesizers whose voices are all taken over
-/// at once, while everything moves. The notes are quiet, which a distortion needs about 3% less
-/// time for than for loud ones.
+/// at once, while everything moves. The notes are loud, because the distortions then compute the
+/// most areas under their curves. Of 14 levels, this one costs the most.
 pub(super) const SLOWEST: Song = Song {
     tracks: [&FULL_SYNTHESIZER, &FULL_SYNTHESIZER, &FULL_KIT, &FULL_KIT],
     drums: [ALL_HITS; 2],
-    level: 4,
+    level: 128,
     moves_mixer: true,
     loaded: None,
 };
@@ -245,7 +245,7 @@ pub(super) const LOAD: Song = Song {
 };
 
 /// Two synthesizers and two kits with usual patches, whose voices are all taken over at once.
-/// The notes are quiet, as in the largest load.
+/// Of 14 levels, this one costs the most.
 pub(super) const DRUMS: Song = Song {
     tracks: [
         &PLAIN_SYNTHESIZER,
@@ -254,7 +254,7 @@ pub(super) const DRUMS: Song = Song {
         &PLAIN_KIT,
     ],
     drums: [ALL_HITS; 2],
-    level: 4,
+    level: 64,
     moves_mixer: false,
     loaded: None,
 };

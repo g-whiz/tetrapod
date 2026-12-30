@@ -197,17 +197,6 @@ impl Modules {
     };
 }
 
-/// How far the changes of a track have come.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Progress {
-    /// The patch has every value.
-    Done,
-    /// Values are left for the next block.
-    Partial,
-    /// The patch refuses a value.
-    Refused,
-}
-
 /// Gives a new track its modules and the values of the session. Returns whether the patch
 /// accepts all of them.
 #[inline(never)]
@@ -248,7 +237,8 @@ pub(crate) fn set_up(
 /// same changes for its track.
 ///
 /// Afterwards, `behind` names what the next block has to do. A new module brings the modulators
-/// up too, because the connections to the old one go with it.
+/// up too, because the connections to the old one go with it. Returns whether the patch accepts all
+/// of these changes.
 #[inline(never)]
 pub(crate) fn follow(
     patch: &mut Patch,
@@ -257,36 +247,30 @@ pub(crate) fn follow(
     screens: Screens<'_>,
     voices: u8,
     behind: &mut Behind,
-) -> Progress {
-    let mut progress = Progress::Done;
+) -> bool {
+    let mut is_accepted = true;
     for setting in wanted(patch, track, screens, voices, behind.modules) {
         let Some(change) = setting.missing_in(patch) else {
             continue;
         };
         if changes.room() < setting.changes() || !changes.add(change) {
-            return Progress::Partial;
+            return is_accepted;
         }
         behind.modulators |= matches!(change, PatchChange::Module(..));
-        if patch.apply(&change).is_err() {
-            progress = Progress::Refused;
-        }
+        is_accepted &= patch.apply(&change).is_ok();
     }
     let is_whole = !behind.modulators
         || modulators::follow(patch, screens.modulation.track(track), |patch, change| {
             if !changes.add(change) {
                 return false;
             }
-            if patch.apply(&change).is_err() {
-                progress = Progress::Refused;
-            }
+            is_accepted &= patch.apply(&change).is_ok();
             true
         });
     if is_whole {
         *behind = Behind::NOTHING;
-        progress
-    } else {
-        Progress::Partial
     }
+    is_accepted
 }
 
 /// Returns everything that the screens can change in these modules of a track. One pass through

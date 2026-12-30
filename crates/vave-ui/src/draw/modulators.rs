@@ -564,7 +564,6 @@ pub(super) fn connections(canvas: &mut Canvas<'_>, interface: &Interface, sessio
         return;
     }
     let first = (selected + 2).min(count).saturating_sub(ROWS_IN_VIEW);
-    let first = first.min(selected);
     let rows = interface.connections(session).enumerate();
     for (row, (place, connection)) in (0..).zip(rows.skip(first).take(ROWS_IN_VIEW)) {
         let area = area(row);

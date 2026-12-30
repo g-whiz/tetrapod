@@ -15,7 +15,7 @@ use vave_ui::{Effects, Interface, Mixer, Modulation, ProjectMemory, Session, Sou
 
 use crate::{
     breaks,
-    changes::{self, Behind, Changes, Progress, Screens},
+    changes::{self, Behind, Changes, Screens},
     cores::{FIRST_TRACKS, Job, Shared},
     recorded,
     shown::ShownParameters,
@@ -532,10 +532,7 @@ impl Sound {
                 effects: self.effects,
                 modulation: session.modulation(),
             };
-            match changes::follow(patch, changes, track, wanted, voices, behind) {
-                Progress::Done | Progress::Partial => {}
-                Progress::Refused => self.has_refused = true,
-            }
+            self.has_refused |= !changes::follow(patch, changes, track, wanted, voices, behind);
         }
     }
 

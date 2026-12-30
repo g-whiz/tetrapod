@@ -481,8 +481,7 @@ impl Distortion {
 /// Returns the sum of each sample and the one before it, for up to a tick. `before` is the
 /// sample before the first one, and then the last one.
 ///
-/// The groups are made in their place, because an array of zeros would first cost as much as
-/// the sums.
+/// The groups are made in their place, so that nothing fills the array with zeros first.
 #[inline]
 fn sums_of_pairs(samples: &[f32], before: &mut f32) -> [[f32; GROUP]; TICK / GROUP] {
     let padded;

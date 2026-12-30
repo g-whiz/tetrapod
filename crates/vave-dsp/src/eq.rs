@@ -145,7 +145,9 @@ pub struct Eq {
 /// The first number of a band is its frequency, as the tangent of half the angle that it turns
 /// in one sample. A shelf then has the square root of its gain, and a peak has its widths in
 /// the numerator and in the denominator.
-type Shape = [f32; 10];
+type Shape = [f32; NUMBERS];
+
+const NUMBERS: usize = 10;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct State {
@@ -195,17 +197,18 @@ impl Eq {
             return;
         }
         let mut shape = self.shape.target();
+        let [low_band, first_band, second_band, high_band] = &BANDS;
         if low != last.0 {
-            shape[..2].copy_from_slice(&below(low));
+            low_band.put(&mut shape, below(low));
         }
         if first != last.1 {
-            shape[2..5].copy_from_slice(&around(first));
+            first_band.put(&mut shape, around(first));
         }
         if second != last.2 {
-            shape[5..8].copy_from_slice(&around(second));
+            second_band.put(&mut shape, around(second));
         }
         if high != last.3 {
-            shape[8..].copy_from_slice(&above(high));
+            high_band.put(&mut shape, above(high));
         }
         self.shape.set_target(shape);
     }
@@ -271,6 +274,16 @@ enum Kind {
     HighShelf,
 }
 
+impl Kind {
+    /// The numbers of a band in a [`Shape`].
+    const fn numbers(self) -> usize {
+        match self {
+            Self::LowShelf | Self::HighShelf => 2,
+            Self::Peak => 3,
+        }
+    }
+}
+
 /// A band of the equalizer.
 struct Band {
     kind: Kind,
@@ -297,7 +310,25 @@ const BANDS: [Band; 4] = [
     },
 ];
 
+const _: () = {
+    let mut end = 0;
+    let mut place = 0;
+    while place < BANDS.len() {
+        assert!(BANDS[place].start == end, "the bands follow one another");
+        end += BANDS[place].kind.numbers();
+        place += 1;
+    }
+    assert!(end == NUMBERS, "the bands fill a shape");
+};
+
 impl Band {
+    /// Writes the numbers of this band into `shape`.
+    #[inline]
+    fn put<const N: usize>(&self, shape: &mut Shape, numbers: [f32; N]) {
+        debug_assert_eq!(N, self.kind.numbers());
+        shape[self.start..][..N].copy_from_slice(&numbers);
+    }
+
     /// Returns the numbers of this band. A shelf has only two, so its last one is 0.
     #[inline]
     fn numbers(&self, shape: &Shape) -> [f32; 3] {
@@ -594,11 +625,12 @@ impl BandRun<'_> {
 }
 
 fn shape(low: Shelf, first: Peak, second: Peak, high: Shelf) -> Shape {
-    let mut shape = [0.0; 10];
-    shape[..2].copy_from_slice(&below(low));
-    shape[2..5].copy_from_slice(&around(first));
-    shape[5..8].copy_from_slice(&around(second));
-    shape[8..].copy_from_slice(&above(high));
+    let [low_band, first_band, second_band, high_band] = &BANDS;
+    let mut shape = [0.0; NUMBERS];
+    low_band.put(&mut shape, below(low));
+    first_band.put(&mut shape, around(first));
+    second_band.put(&mut shape, around(second));
+    high_band.put(&mut shape, above(high));
     shape
 }
 

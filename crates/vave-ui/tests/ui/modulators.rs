@@ -964,6 +964,69 @@ fn a_removed_connection_stays_in_the_list_until_another_one_is_selected() {
     assert_eq!(assignments(&stage, 2), [(0, 5, 20), (0, 8, 41)]);
 }
 
+/// Opens the list of three connections with a selected one, and removes it.
+fn without_connection(row: i8) -> Stage {
+    let mut stage = first_screen(2);
+    assign(
+        &mut stage,
+        &[(Knob::One, 20), (Knob::Two, 30), (Knob::Three, 40)],
+    );
+    open_connections(&mut stage, 0);
+    stage.turn(Knob::Select, row);
+    stage.now += 2_000;
+    stage.turn(Knob::One, -90);
+    assert_eq!(assignments(&stage, 2).len(), 2);
+    stage
+}
+
+#[test]
+fn a_removed_connection_leaves_the_list_when_another_one_is_selected() {
+    for (turn, changed, back) in [
+        (1, [(0, 5, 20), (0, 8, 41)], -1),
+        (-1, [(0, 5, 21), (0, 8, 40)], 1),
+    ] {
+        let mut stage = without_connection(1);
+        let with_removed = stage.drawn_from(0);
+        stage.turn(Knob::Select, turn);
+        stage.turn(Knob::One, 1);
+        assert_eq!(assignments(&stage, 2), changed, "a turn by {turn}");
+        let without = stage.drawn_from(0);
+        assert!(without != with_removed, "the removed row stays");
+        stage.turn(Knob::Select, back);
+        stage.turn(Knob::One, 1);
+        let both = [(0, 5, 21), (0, 8, 41)];
+        assert_eq!(assignments(&stage, 2), both, "one step back from {turn}");
+    }
+}
+
+#[test]
+fn a_removed_connection_at_the_end_stays_when_nothing_else_can_be_selected() {
+    let mut stage = without_connection(2);
+    stage.turn(Knob::Select, 1);
+    stage.turn(Knob::One, 7);
+    let back = [(0, 5, 20), (0, 13, 30), (0, 8, 7)];
+    assert_eq!(assignments(&stage, 2), back);
+}
+
+#[test]
+fn the_last_connection_is_selected_after_the_one_behind_it_is_gone() {
+    for (turn, changed) in [
+        (None, [(0, 5, 20), (0, 13, 31)]),
+        (Some(-1), [(0, 5, 21), (0, 13, 30)]),
+    ] {
+        let mut stage = without_connection(2);
+        stage.now += 2_000;
+        undo(&mut stage);
+        assert_eq!(assignments(&stage, 2).len(), 3);
+        redo(&mut stage);
+        if let Some(detents) = turn {
+            stage.turn(Knob::Select, detents);
+        }
+        stage.turn(Knob::One, 1);
+        assert_eq!(assignments(&stage, 2), changed, "a turn by {turn:?}");
+    }
+}
+
 #[test]
 fn an_undo_that_shortens_the_list_leaves_its_last_connection_selected() {
     let mut stage = first_screen(2);
@@ -1059,6 +1122,23 @@ fn the_list_tells_the_bands_of_an_equalizer_apart() {
     assert_eq!(pictures.len(), 11);
     for (number, picture) in pictures.iter().enumerate() {
         assert!(pictures[..number].iter().all(|other| other != picture));
+    }
+}
+
+#[test]
+fn the_list_gives_the_mix_of_an_equalizer_no_number_of_a_band() {
+    for (page, has_number) in [(0, true), (2, false)] {
+        let mut stage = open_effect(2, 3);
+        for _ in 0..page {
+            stage.tap(button(Button::OctaveUp));
+        }
+        assign(&mut stage, &[(Knob::Four, 20)]);
+        assert_eq!(targets(&stage, 2).len(), 1);
+        open_connections(&mut stage, 0);
+        let picture = stage.drawn_from(0);
+        let number = (40..56).flat_map(|row| &picture[row * 240 + 80..row * 240 + 92]);
+        let mut others = number.filter(|pixel| **pixel != picture[40 * 240 + 80]);
+        assert_eq!(others.next().is_some(), has_number, "page {page}");
     }
 }
 
