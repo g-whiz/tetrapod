@@ -292,7 +292,7 @@ fn end_of_write(unit: &mut Unit) -> Result<SectorAnswer, String> {
 }
 
 /// Returns a byte that the build writes, calculated apart from it.
-fn written_byte(offset: usize) -> u8 {
+pub(crate) fn written_byte(offset: usize) -> u8 {
     let mixed = (offset * 7) ^ ((offset >> 8) * 0x35) ^ 0xa5;
     mixed.to_le_bytes()[0]
 }

@@ -49,14 +49,14 @@ The flash chip cannot be read while it erases or programs. The controller is the
 
 ### 3.2. Times
 
-The unit has the chip UC25HQ80 (Section 4.2 of `docs/research/hardware.md`). The measured erase times that were found come from units with the other chip, the P25Q80. No measurement was found that names the chip of this unit.
+The unit has the chip UC25HQ80 (Section 4.2 of `docs/research/hardware.md`). The erase times that were found elsewhere come from units with the other chip, the P25Q80. Step 2 measured this unit (Section 7.1), with one erase and 16 pages.
 
-| Operation | Measured on other units | Data sheet of the UC25HQ80, typical and maximum |
-| --- | --- | --- |
-| Erase a sector of 4 KiB | 17 to 18 ms, with the P25Q80 [WIKI-FLASH] | 7 and 10 ms |
-| Program a page of 256 bytes | 1.70 ms, with no chip named [WIKI-FLASH] | 1.5 and 3 ms |
+| Operation | Measured on this unit | Measured on other units | Data sheet of the UC25HQ80, typical and maximum |
+| --- | --- | --- | --- |
+| Erase a sector of 4 KiB | 14.5 ms | 17 to 18 ms, with the P25Q80 [WIKI-FLASH] | 7 and 10 ms |
+| Program a page of 256 bytes | At most 2.15 ms | 1.70 ms, with no chip named [WIKI-FLASH] | 1.5 and 3 ms |
 
-The measured erase of the P25Q80 took twice its typical value, so the data sheet of the UC25HQ80 is no safe basis for this unit either. Until the unit has been measured, the design counts with 20 ms for an erase and 3 ms for a page. These are the maximum values of the data sheet of the P25Q80H, and larger than or equal to those of the UC25HQ80 (Section 7.7 of `docs/design/project-format.md` lists both).
+The times of this unit cover the whole call of the driver, with its checks and the transfer, so the chip itself needs less. The erase still took longer than the maximum of the data sheet. One erase of a blank sector says little about later ones, so the design counts with 20 ms for an erase and 3 ms for a page. These are the maximum values of the data sheet of the P25Q80H, and larger than or equal to those of the UC25HQ80 (Section 7.7 of `docs/design/project-format.md` lists both).
 
 ### 3.3. Reading What Was Written
 
@@ -139,7 +139,7 @@ What an error leads to depends on whether the chip can have started an operation
 
 The limits are 2 s for an erase and 50 ms for a page, as in felucca-bsp [BSP-WAIT]. The 20 ms after `99` are also its choice. It gives up to 12 ms as the recovery time of common flash chips after an interrupted erase, and states that the P25Q80 has both commands [BSP-FLASH]. The data sheet of the UC25HQ80 describes `66` and `99` and gives 40 us (Section 9.37 and page 53).
 
-Interrupts are masked for about 20 ms in a normal erase and for about 3 ms in a page. The transfer of a page adds about 0.2 ms at 13.3 MHz (calculated). The longest masked time is about 4 s: SPI0 fails just before the limit of 2 s, and the routine waits 2 s more. The waits before step 7 add at most 10 ms. The watchdog expires after 8 s, and Section 5.3 allows an operation only if the last feed is at most 0.5 s old. It therefore does not cut a wait short (calculated from Section 5 of `docs/design/recovery-core.md`).
+The design counts with masked interrupts for about 20 ms in a normal erase and for about 3 ms in a page. On the unit, the erase took 14.5 ms and the longest page 2.15 ms (Section 3.2). The transfer of a page adds about 0.2 ms at 13.3 MHz (calculated). The longest masked time is about 4 s: SPI0 fails just before the limit of 2 s, and the routine waits 2 s more. The waits before step 7 add at most 10 ms. The watchdog expires after 8 s, and Section 5.3 allows an operation only if the last feed is at most 0.5 s old. It therefore does not cut a wait short (calculated from Section 5 of `docs/design/recovery-core.md`).
 
 After a reset of the cores, the store finds an interrupted save at the next start, which Section 7.3 of `docs/design/project-format.md` covers. The count of failed starts is 0 once the firmware has run for 30 s, so one such reset does not lead to download mode.
 
@@ -191,7 +191,7 @@ The start that writes in step 2 holds CPU1. `vave-firmware-store` first tests at
 
 Between two operations, `flash_projects.rs` waits until 350 ms have passed since the end of the last one. The driver asks for a feed of the watchdog after each operation, and learns of it up to 300 ms late (Section 5.3). Meanwhile the main loop fills the output with zeros, polls the controls, and draws. The interface obeys no press. The service interrupt also runs there and feeds the watchdog.
 
-A small project took 19 operations and 6.6 s in the emulator, whose chip erases in a shorter time than the one of the unit may need. The largest project so far, with 13,339 bytes, needs about 60 operations and 21 s (calculated). A rule that asks only for a feed that is at most 0.5 s old would allow several operations for each feed, and a save would take about 1 s (calculated). That rule would be weaker, so it is left to a decision (question 11). The longest pause is one step that erases sector 0, with 23 ms by the times of Section 3.2 (calculated).
+A small project took 19 operations and 6.6 s in the emulator. Nearly all of this is the pause of 350 ms, so the times of the chip change it little. The largest project so far, with 13,339 bytes, needs about 60 operations and 21 s (calculated). A rule that asks only for a feed that is at most 0.5 s old would allow several operations for each feed, and a save would take about 1 s (calculated). That rule would be weaker, so it is left to a decision (question 11). The longest pause is one step that erases sector 0, with 23 ms by the times of Section 3.2 (calculated).
 
 Loading and scanning only read the window. They need no standstill.
 
@@ -403,7 +403,7 @@ The owner allowed writes to the store on 2026-12-29 in three steps, each flashed
 | 2 | `vave-firmware-store-sector`, a silent test build whose store is the single sector `0xD5000..0xD6000` | One sector |
 | 3 | An audible build with the whole driver and the project store. As the last test, the owner switches the unit off once during a save. | The store |
 
-The images of all three steps exist, and only the one of step 1 has run on the unit. Every step follows the rules of `docs/design/device-access.md`: the gate, nothing connected except the USB host, and a charged battery. After steps 1 and 2, M-Flasher reads the whole flash, and everything outside the installed package and the sector of step 2 has to equal the backup.
+The images of all three steps exist, and those of steps 1 and 2 have run on the unit. Every step follows the rules of `docs/design/device-access.md`: the gate, nothing connected except the USB host, and a charged battery. After steps 1 and 2, M-Flasher reads the whole flash, and everything outside the installed package and the sector of step 2 has to equal the backup.
 
 **Step 1.** At the start, before the second processor and the audio output run, the build makes the checks of Section 5.2 and reads the chip 16 times. The host asks for the result with `just unit flash-chip` (Section 7.3). A refusal turns the looks off, and the build goes on as the normal test build. The number of looks is a choice of this project, so that a start stays short. A restart gives 16 more.
 
@@ -425,7 +425,7 @@ No block of sound came late after the start. The whole flash was compared afterw
 
 1. `just unit write-sector` sends the message for the first time. The build obeys it only while the count of failed starts is 0. It leaves two words in RAM that a reset keeps, and lets the watchdog reset the chip.
 2. The next start clears the words directly after the recovery core has started, and holds CPU1. It is now prepared, but has no order to write. `just unit sector` prints `prepared`.
-3. `just unit write-sector` sends the message again, which orders the write. The host also sends a keep-alive message, and after 30 s the count of failed starts is 0. Before that, the build does not write, so that a fault in the write counts as a first failed start.
+3. `just unit write-sector` sends the message again, which orders the write. The command sends no keep-alive message. The background sender of the flash gate does, at the latest 60 s after the restart, and the count of failed starts is 0 once the build has run for 30 s and has received one. Before that, `just unit sector` prints `waiting`, which can last for more than a minute, and the build does not write, so that a fault in the write counts as a first failed start.
 4. The build needs a battery count of at least 565. It then erases the sector and programs its 16 pages with a pattern, one operation at a time and at least 350 ms apart, so that the recovery core can feed the watchdog in between.
 5. It compares the sector with the pattern through the window. `just unit sector` prints how far it has come, the times, and the CRC.
 
@@ -436,6 +436,24 @@ During the write, the words hold how many operations have ended. If the unit res
 `vave-unit` asks for the state before it sends the message. It refuses with exit status 8 if the build does not know the sector, and with 18 if the count of failed starts is not 0 and the start is not prepared.
 
 The build writes the sector once for each pair of commands. It does not repeat the erase 20 times, as U7 of Section 7.2 proposes.
+
+The build of commit `d4f163fd6` wrote the sector on the unit on 2026-12-30 (measured, as the coordinating agent reported it). The order went out at 09:13:48 UTC, and the end was seen at 09:14:25:
+
+| Value | Result |
+| --- | --- |
+| Looks before the write | As in step 1, with a longest look of 41,690 ticks |
+| State, refusal, operations | `done`, 0, 17 |
+| CRC-32 of the sector through the window | `0xAFCAEEC3`, which is that of the pattern |
+| Erase | 346,871 ticks of the 24 MHz crystal, which are 14.5 ms (calculated) |
+| Longest page | 51,692 ticks, which are 2.15 ms (calculated) |
+| Late blocks | 1, during the write |
+| Battery count | 621 before and 620 after |
+
+The cause of the late block was not looked for. An operation masks interrupts for longer than a block lasts, so it probably comes from the write (inferred).
+
+The backups of the whole flash from 09:11 UTC, before the write, and from 09:46 UTC, after it, differ only in `0x04000..0xB0000`, the range of the package, and in `0xD5000..0xD6000`. That sector was blank before, and its CRC-32 in the second backup is `0xAFCAEEC3`. Step 2 therefore changed nothing but its package and its sector.
+
+The pattern stays in the sector. It is the second sector of the place `0xD4000..0xD8000`, and the store finds a project only by its header in the first page of a place. A test on the host and the check of the full build in the emulator start with the pattern: the place is empty, and it takes projects.
 
 **The address test.** A look at the store proves nothing about the address on the bus if the store is blank. After each look at the start, the routine therefore also reads 256 bytes at each of four addresses of the application, and compares them with what the window shows there: `0x04000`, `0x5E5C3`, `0xA1A3C`, and the last 256 bytes of the application. The coordinating agent allowed these reads on 2026-12-29, because the owner had allowed a build that only reads.
 
@@ -498,10 +516,10 @@ The identifier, the status registers, and the control word that step 1 reads hav
 | U4 | Are protection bits set? | Read both status registers | 1. Answered: no, `00` and `02`. |
 | U5 | Does the plain range work? | Set it, and compare the first page of each place through the window with raw transfers | 1. Answered: yes. The blank pages show as `FF`, and the four places of the application show the bytes of the chip. |
 | U6 | How long does a raw read of 256 bytes stop both cores? | TIMER4 before and after a look, which reads 5 pages | 1. Answered: at most 1.74 ms for 5 pages with the identifier and the status, so about 0.35 ms for each page (calculated). |
-| U7 | How long does an erase take on this chip, and how long are interrupts masked at most? | 20 erases of the sector with TIMER4, both when blank and when programmed, and the time from closing to opening the gates. The chip is rated for 100,000 erases. | 2, with one erase for each command |
-| U8 | How long does a page take? | 16 pages with TIMER4, and then zeros over the same pages, which the store relies on | 2, without the zeros |
-| U9 | Is `flushinv` needed, and does it work? | Read the sector through the window before a write, after it without `flushinv`, and after `flushinv`. Compare each with a raw read. | 2, only after `flushinv`. Step 1 does not answer it. The application went on after its lines had been shown plain and discarded again, which agrees with a `flushinv` that works, but the cache may also have dropped these lines by itself. |
-| U10 | Do the audio output and USB survive the pause? | Count missed blocks, and exchange a keep-alive message after each erase | 2, only USB |
+| U7 | How long does an erase take on this chip, and how long are interrupts masked at most? | 20 erases of the sector with TIMER4, both when blank and when programmed, and the time from closing to opening the gates. The chip is rated for 100,000 erases. | 2, with one erase for each command. One erase of a blank sector took 14.5 ms, as the whole call of the driver. The erase of a programmed sector and the repeats are open. |
+| U8 | How long does a page take? | 16 pages with TIMER4, and then zeros over the same pages, which the store relies on | 2, without the zeros. Answered: the longest of 16 took 2.15 ms, as the whole call of the driver. |
+| U9 | Is `flushinv` needed, and does it work? | Read the sector through the window before a write, after it without `flushinv`, and after `flushinv`. Compare each with a raw read. | 2, only after `flushinv`. The window showed the new bytes. The build had not read this sector through the window before, so this does not show that `flushinv` removes an old line. The store reads back every page that it writes, so a save in step 3 fails if it does not. Step 1 does not answer it either. The application went on after its lines had been shown plain and discarded again, which agrees with a `flushinv` that works, but the cache may also have dropped these lines by itself. |
+| U10 | Do the audio output and USB survive the pause? | Count missed blocks, and exchange a keep-alive message after each erase | 2, only USB. USB answered during and after the write. One block of the silent output came late. |
 | U11 | Does CPU1 stop and go on? | 1,000 raw reads with a running CPU1 that checks its own work. This needs an image that starts CPU1. `vave-firmware-store-read` and `vave-firmware-store` make 32 at each start (Section 4.6). | 3, before the first write |
 | U12 | How long does a whole save take, and its longest step? | Save the usual and the largest project | 3 |
 | U13 | Does a project survive a restart and a watchdog reset between two steps? | Stop the main loop after each step of a save in turn, so that the watchdog resets the cores, and load | 3 |

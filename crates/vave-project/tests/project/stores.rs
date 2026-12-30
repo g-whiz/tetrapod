@@ -6,8 +6,8 @@ use vave_mod::{
 };
 use vave_project::{
     DeleteError, FlashError, FlashPlace, LoadFault, PAGE_BYTES, PLACE_BYTES, PLACES, PageIndex,
-    Progress, Project, ProjectFlash, SaveError, SaveStart, SectorIndex, SharedModule, SlotContent,
-    Store, write_copy,
+    Progress, Project, ProjectFlash, SECTOR_BYTES, SaveError, SaveStart, SectorIndex, SharedModule,
+    SlotContent, Store, write_copy,
 };
 
 use vave_seq::{Edit, LaneSettings, PhantomStep};
@@ -49,6 +49,36 @@ fn ready(name: &str) -> Shown {
 fn ready_project(project: &Project) -> Shown {
     let checksum = crc(&Image::of(project).body);
     (SlotContent::Ready, Some(checksum))
+}
+
+/// A silent build has filled the second sector of the fourth place with this pattern.
+fn pattern(offset: usize) -> u8 {
+    let mixed = (offset * 7) ^ ((offset >> 8) * 0x35) ^ 0xa5;
+    mixed.to_le_bytes()[0]
+}
+
+#[test]
+fn a_place_with_only_the_pattern_of_a_test_is_empty_and_takes_projects() {
+    let mut unit = Unit::new(1);
+    let mut place = Box::new([0xff; PLACE_BYTES]);
+    for (offset, byte) in place[SECTOR_BYTES..2 * SECTOR_BYTES].iter_mut().enumerate() {
+        *byte = pattern(offset);
+    }
+    unit.set_place(3, place);
+    unit.start();
+    for number in 0..4 {
+        assert_eq!(state(&unit, number), (EMPTY, false, false));
+    }
+    for build in [largest, typical] {
+        let project = build();
+        for number in 0..4 {
+            unit.save(number, &project).unwrap();
+            unit.start();
+            assert_eq!(state(&unit, number).0, ready_project(&project));
+            assert_same(&unit.load(number).unwrap(), &project);
+        }
+    }
+    assert!(unit.erased().contains(&3));
 }
 
 #[test]

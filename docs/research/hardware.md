@@ -824,11 +824,11 @@ No source shows this unit doing audio processing on the FM-1. fm1-tona drives it
 | Chip identifiers | `0x856014` (Puya P25Q80) or `0xB36014` (UC25HQ80, on newer units) | [BSP] `chip/fm1_flash.h` | Code | High |
 | Execution | Code runs in place from a window at `0x02000000`, through the cache | [WIKI-MEM] [OPEN] | Web | High |
 | Cache miss | 473 to 746 cycles at 320 MHz on this unit, or 1.5 to 2.3 us (Section 2.5.9). Other projects: about 1.29 us for a 64-byte line, or roughly 50 MB/s (derived). Another project cites about 480 cycles for 64 bytes of sequential code, which is 1.33 us at 360 MHz (calculated). | [EMU] [MATRYOSHKA-EMU] | Code | Medium |
-| Sector erase | 4 KiB in 17 to 18 ms with interrupts off | [WIKI-FLASH] | Web | High |
+| Sector erase | 4 KiB in 17 to 18 ms with interrupts off. On this unit, one erase took 14.5 ms (Section 7.1 of `docs/design/flash-storage.md`). | [WIKI-FLASH], and measured by this project | Web | High |
 | Page program | 1.70 ms with interrupts off | [WIKI-FLASH] | Web | Medium |
 | Sliced erase | 21 to 25 ms per sector, with interrupts off for at most about 1 ms at a time | [WIKI-FLASH] | Web | Medium |
 
-The flash controller has its registers from `0x40200` on. The driver of the project store writes some of them (`docs/design/flash-storage.md`). Its half that reads ran on the unit on 2026-12-30, in the test build `vave-firmware-store-read` of commit `1a2ecd60a`. It turned the controller off, read the chip through SPI0, and turned the controller on again, many times in 16 looks. The test build reads `SFC_CON` and `SFC_BAUD` in the test of CPU1 (Section 5.9 of `docs/design/benchmark.md`). On this unit, `SFC_CON` read `0x809803B5` and `SFC_BAUD` read 1 on 2026-12-28 (measured by this project). That is quad output, a pause field of 9, and the smallest divider.
+The flash controller has its registers from `0x40200` on. The driver of the project store writes some of them (`docs/design/flash-storage.md`). Its half that reads ran on the unit on 2026-12-30, in the test build `vave-firmware-store-read` of commit `1a2ecd60a`. It turned the controller off, read the chip through SPI0, and turned the controller on again, many times in 16 looks. Its half that writes erased and programmed one sector on the same day, in the test build `vave-firmware-store-sector` of commit `d4f163fd6`. The test build reads `SFC_CON` and `SFC_BAUD` in the test of CPU1 (Section 5.9 of `docs/design/benchmark.md`). On this unit, `SFC_CON` read `0x809803B5` and `SFC_BAUD` read 1 on 2026-12-28 (measured by this project). That is quad output, a pause field of 9, and the smallest divider.
 
 The looks of 2026-12-30 showed this (measured by this project):
 

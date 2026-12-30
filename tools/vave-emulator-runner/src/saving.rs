@@ -1,6 +1,6 @@
 //! Saves projects with the firmware, as a user does at the panel.
 
-use core::iter;
+use core::{iter, ops::Range};
 
 use vave_hal::{
     Facts,
@@ -17,10 +17,11 @@ use vave_mod::Patch;
 use crate::{
     block::{clock_ticks_at, with_clock_ticks},
     board::{Board, Stop},
+    flash_sector::written_byte,
     instrument::LOUD,
     machine::NOMINAL_MHZ,
     prototype::{CLIP_KEYS, EDIT, FIRST_KEY, HOME, PLAY, SCENE_KEY, Script},
-    store_board::{StoreBoard, Use, VARIANT, chip, size_of_image},
+    store_board::{CYCLES_PER_MS, StoreBoard, Use, chip, size_of_image},
     unit::BATTERY_CHANNEL,
 };
 
@@ -39,6 +40,10 @@ const START_MILLIS: u64 = 3_000;
 /// Longer than a small project takes, with the pause before each operation.
 const LONGEST_SAVE_MILLIS: u64 = 12_000;
 const STEP_MILLIS: u64 = 20;
+/// A chip that needs 14.5 ms for an erase and 2.2 ms for a page, as the one of the unit does.
+const VARIANT: Variant = Variant::new(CYCLES_PER_MS * 29 / 2, CYCLES_PER_MS * 11 / 5);
+/// The sector that a silent build has filled with a pattern.
+const PATTERN: Range<usize> = 0xd_5000..0xd_6000;
 const INSTRUCTIONS_PER_STEP: u32 = 20_000;
 
 fn ensure(is_right: bool, reason: impl FnOnce() -> String) -> Checked {
@@ -91,8 +96,12 @@ struct Unit<'a> {
 }
 
 impl<'a> Unit<'a> {
+    /// Switches a unit on whose store holds no project, but the pattern of a silent build.
     fn new(image: &'a [u8]) -> Checked<Self> {
-        let memory = chip(image, size_of_image(image));
+        let mut memory = chip(image, size_of_image(image));
+        for (offset, byte) in memory[PATTERN].iter_mut().enumerate() {
+            *byte = written_byte(offset);
+        }
         Self::start(image, FlashPort::new(VARIANT, Facts::fm1(0).status), memory)
     }
 
