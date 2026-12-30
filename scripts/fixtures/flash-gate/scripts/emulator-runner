@@ -8,6 +8,14 @@ if [[ "$3" == ram-timing-arguments ]]; then
     exit
 fi
 record "check $3 $(cat -- "${@:4}" | tr '\n' ',')"
+if [[ -e "${FAKE}/set/waits" ]]; then
+    printf 'emulator-queue: %s waits\n' "$3" >&2
+    for _ in {1..100}; do
+        ! grep --quiet "^emulator-queue: $3 waits\$" "${FAKE%/*}/output" || break
+        read -r -t 0.1 <> <(:) || true
+    done
+    grep --quiet "^emulator-queue: $3 waits\$" "${FAKE%/*}/output"
+fi
 # check-ram-reader and check-ram-timing are the names of other fakes.
 check="${3/%ram-reader/ram-reader-run}"
 failure="$(value "check-${check/%ram-timing/ram-timing-run}" "")"

@@ -3538,6 +3538,16 @@ case_approved_with_a_half_written_stamp() {
     approved_runs_everything "the stamp holds no time"
 }
 
+# A run that waits in the queue says so once, and a person has to see it then.
+case_check_shows_a_wait_at_once() {
+    local name
+    fake waits yes
+    unattended 0 flash-gate check vave-firmware
+    for name in silence sound recovery-block recovery ram-reader; do
+        same "$(grep --count "^emulator-queue: ${name} waits\$" output)" 1
+    done
+}
+
 case_check_that_fails_leaves_no_stamp() {
     local name
     for name in check-silence check-recovery; do

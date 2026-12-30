@@ -140,11 +140,20 @@ step() {
     printf 'flash-gate: %s\n' "$*"
 }
 
-# Runs one check, shows what it prints, and keeps that in output.
+# Prints each line of the input at once, also on descriptor 8.
+show_lines() {
+    local line
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+        printf '%s\n' "${line}" >&8
+        printf '%s\n' "${line}"
+    done
+}
+
+# Runs one check, shows what it prints while it runs, and keeps that in output. A check
+# in the emulator can wait for a long time and says so.
 run_check() {
     local status=0
-    output="$("$@" 2>&1)" || status=$?
-    [[ -z "${output}" ]] || printf '%s\n' "${output}"
+    { output="$("$@" 2>&1 8>&- | show_lines)" || status=$?; } 8>&1
     return "${status}"
 }
 
