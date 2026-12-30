@@ -4,7 +4,7 @@ use vave_mod::Patch;
 
 use crate::{
     Catalogue, DamagedCopy, FORMAT_VERSION, FlashPlace, LoadError, LoadFault, Project,
-    ProjectFlash, ProjectName, ProjectSlot, StoredCopy, counts::PLACES, header::Header, write,
+    ProjectFlash, ProjectSlot, StoredCopy, counts::PLACES, header::Header, write,
 };
 
 /// What the store knows of a flash place with a valid header.
@@ -24,11 +24,10 @@ struct Copy {
 pub enum SlotContent {
     /// No project, or a deleted one.
     Empty,
-    /// A project whose bytes are sound, with its name, or `None` when the name
-    /// breaks the rules. A load can still refuse the project.
-    Ready(Option<ProjectName>),
-    /// A project of which no copy is sound, with the name of the newest one.
-    Damaged(Option<ProjectName>),
+    /// A project whose bytes are sound. A load can still refuse it.
+    Ready,
+    /// A project of which no copy is sound.
+    Damaged,
 }
 
 /// The state of a project slot.
@@ -37,6 +36,7 @@ pub struct SlotState {
     content: SlotContent,
     is_older_copy: bool,
     is_interrupted: bool,
+    checksum: Option<u32>,
 }
 
 impl SlotState {
@@ -50,6 +50,13 @@ impl SlotState {
     #[must_use]
     pub const fn is_older_copy(self) -> bool {
         self.is_older_copy
+    }
+
+    /// Returns the checksum of the bytes that a load reads, which differs between versions of
+    /// a project, or `None` for an empty slot.
+    #[must_use]
+    pub const fn checksum(self) -> Option<u32> {
+        self.checksum
     }
 
     /// Returns whether a save or a deletion was seen to end early.
@@ -76,9 +83,10 @@ impl SlotState {
 /// use vave_mod::Patch;
 /// use vave_project::{
 ///     Catalogue, FlashError, FlashPlace, ModuleLists, PAGE_BYTES, PLACE_BYTES, PLACES, PageIndex,
-///     Progress, Project, ProjectFlash, ProjectName, ProjectSlot, SECTOR_BYTES, SectorIndex,
+///     Progress, Project, ProjectFlash, ProjectSlot, SECTOR_BYTES, SectorIndex,
 ///     SaveStart, SlotContent, Store,
 /// };
+/// use vave_seq::Edit;
 ///
 /// struct Ram(Vec<[u8; PLACE_BYTES]>);
 ///
@@ -110,17 +118,16 @@ impl SlotState {
 /// let mut store = Store::scan(Ram(vec![[0xff; PLACE_BYTES]; PLACES]));
 ///
 /// let slot = ProjectSlot::new(2)?;
-/// let name = ProjectName::new("Harbour")?;
 /// let mut project = Project::new();
-/// project.set_name(name);
+/// project.edit_song(&Edit::Seed(7))?;
 /// if let SaveStart::Writing(mut save) = store.save(slot, None, &project, &catalogue, &mut scratch)? {
 ///     while save.step()? == Progress::Working {}
 /// }
-/// assert_eq!(store.slot(slot).content(), SlotContent::Ready(Some(name)));
+/// assert_eq!(store.slot(slot).content(), SlotContent::Ready);
 ///
 /// let mut loaded = Project::new();
 /// store.load(slot, &catalogue, &mut scratch, &mut loaded)?;
-/// assert_eq!(loaded.name(), &name);
+/// assert_eq!(loaded.song().seed(), 7);
 /// # Ok::<(), Box<dyn core::error::Error>>(())
 /// ```
 ///
@@ -215,18 +222,20 @@ impl<F: ProjectFlash> Store<F> {
                 content: SlotContent::Empty,
                 is_older_copy: false,
                 is_interrupted: false,
+                checksum: None,
             };
         };
-        let name = ProjectName::from_bytes(&copy.header.name);
         let is_newer = |other: &(FlashPlace, Copy)| age(*other) > age((place, copy));
+        let content = if !copy.is_intact {
+            SlotContent::Damaged
+        } else if copy.header.length == 0 {
+            SlotContent::Empty
+        } else {
+            SlotContent::Ready
+        };
         SlotState {
-            content: if !copy.is_intact {
-                SlotContent::Damaged(name)
-            } else if copy.header.length == 0 {
-                SlotContent::Empty
-            } else {
-                SlotContent::Ready(name)
-            },
+            content,
+            checksum: (content != SlotContent::Empty).then_some(copy.header.body_crc),
             is_older_copy: self.kept(slot).is_some(),
             is_interrupted: copy.is_intact
                 && (!copy.is_confirmed
@@ -305,8 +314,7 @@ impl<F: ProjectFlash> Store<F> {
         }
         project.map_or(copy.header.length == 0, |project| {
             let stored = StoredCopy::read(self.flash.bytes(place));
-            copy.header.name == *project.name().bytes()
-                && stored.is_some_and(|stored| write::is_body(project, stored.body()))
+            stored.is_some_and(|stored| write::is_body(project, stored.body()))
         })
     }
 

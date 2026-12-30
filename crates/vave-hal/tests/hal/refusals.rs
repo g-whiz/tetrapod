@@ -2,7 +2,7 @@ use vave_hal::{Refusal, Reporter, simulated, store_range::STORE};
 use vave_project::SaveError;
 
 use crate::{
-    device::{CONTROL, MILLISECOND, SimulatedDevice, USUAL_STATUS, VARIANT},
+    device::{CONTROL, HeldFault, MILLISECOND, SimulatedDevice, USUAL_STATUS, VARIANT},
     unit::{Unit, can_change, project},
 };
 
@@ -313,7 +313,7 @@ fn the_routine_refuses_numbers_outside_the_store() {
 /// A fault changes the address after its first check, before one of its bytes.
 #[test]
 fn an_address_that_changes_before_a_byte_reaches_no_chip() {
-    let faults: [fn(u32, u32) -> (u32, u32); 8] = [
+    let faults: [HeldFault; 8] = [
         |address, inverse| (address ^ 1 << 12, inverse),
         |address, inverse| (address, inverse ^ 1 << 18),
         |address, inverse| (address ^ 1 << 31, inverse),

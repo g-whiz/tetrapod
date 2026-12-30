@@ -48,9 +48,9 @@ fn a_look_tells_what_the_chip_holds() {
 fn projects_are_saved_deleted_and_loaded() {
     let mut unit = Unit::new();
     for (number, notes) in (0..).zip([0, 40, 512, 300]) {
-        unit.save(number, &project("First", notes)).unwrap();
+        unit.save(number, &project("One", notes)).unwrap();
     }
-    for round in ["Second", "Third", "Fourth"] {
+    for round in ["2nd", "3rd", "4th"] {
         for (number, notes) in (0..).zip([512, 0, 100, 511]) {
             unit.save(number, &project(round, notes)).unwrap();
             assert_eq!(unit.load(number).as_deref(), Some(round));
@@ -65,7 +65,7 @@ fn projects_are_saved_deleted_and_loaded() {
         unit.restart(start);
         assert_eq!(unit.flash().fault(), None);
         for number in 0..4 {
-            let name = (number != 1).then_some("Fourth");
+            let name = (number != 1).then_some("4th");
             assert_eq!(unit.load(number).as_deref(), name);
         }
     }

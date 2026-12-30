@@ -107,8 +107,7 @@ fn a_body_with_another_checksum_is_damaged() {
 fn a_newer_version_is_named_before_any_other_fault() {
     let mut image = Image::of(&typical());
     image.version = 2;
-    image.reserved = [1; 5];
-    image.name = [0xff; 12];
+    image.reserved = [1; 17];
     let mut bytes = image.bytes();
     bytes[BODY] ^= 1;
     let error = load(&bytes).unwrap_err();
@@ -120,7 +119,7 @@ fn a_newer_version_is_named_before_any_other_fault() {
 
 #[test]
 fn every_reserved_byte_has_to_be_0() {
-    for place in 0..5 {
+    for place in 0..17 {
         let mut image = Image::of(&Project::new());
         image.reserved[place] = 1;
         assert_eq!(load(&image.bytes()).unwrap_err().fault(), LoadFault::Header);
@@ -315,7 +314,7 @@ fn modules_and_parameters_that_do_not_exist_are_refused() {
     assert_fault(0x11, &[1, 4, 1, 0, 0], LoadFault::UnknownParameter, 3);
     assert_fault(0x11, &[0, 1, 2, 0, 0, 0, 0], LoadFault::UnknownParameter, 5);
     assert_fault(0x12, &[0, 4, 0, 0], LoadFault::UnknownModule, 1);
-    let connection = [0, 1, 0, 1, 12, 0, 0];
+    let connection = [0, 1, 0, 1, 16, 0, 0];
     assert_eq!(after_filter(0x13, &connection), LoadFault::UnknownParameter);
     let empty_place = clip(&[], &[lane(0, 2, 0)]);
     assert_eq!(

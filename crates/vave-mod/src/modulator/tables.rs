@@ -132,9 +132,9 @@ const fn choice(
     number: u8,
     name: &'static str,
     names: &'static [&'static str],
-    default: u8,
+    default: usize,
 ) -> Descriptor {
-    let default = Norm::for_choice(default, names.len() as u8);
+    let default = Norm::for_choice(default as u8, names.len() as u8);
     Descriptor::new(number, name, Unit::None, Curve::Choices(names), default)
         .with_access(Access::AutomatedOnly)
 }
@@ -240,7 +240,7 @@ pub(super) const ENVELOPE: ModuleDescriptor = modulator(
 pub(super) const STEP_SEQUENCE: ModuleDescriptor = modulator(
     2,
     &[
-        choice(steps::LENGTH, "Length", LENGTHS, STEPS as u8 - 1),
+        choice(steps::LENGTH, "Length", LENGTHS, STEPS - 1),
         rate(steps::RATE),
         division(steps::DIVISION),
         share(steps::SLEW, "Slew", Norm::ZERO),

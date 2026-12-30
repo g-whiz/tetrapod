@@ -17,9 +17,9 @@ pub(crate) const SEND_VALUES: usize = 6;
 
 /// The values that a step of the undo keeps together.
 const PART: usize = OTHER_BYTES / 2;
-pub(crate) const PARTS: u8 = 2;
+pub(crate) const PARTS: u8 = 3;
 const _: () = assert!(
-    PART * PARTS as usize == INSERT_PARAMETERS && PART == SEND_VALUES,
+    PART * PARTS as usize >= INSERT_PARAMETERS && PART == SEND_VALUES,
     "the undo keeps every value of an effect"
 );
 
@@ -212,16 +212,17 @@ impl Effect {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EffectPart {
     Kind(TrackIndex, InsertIndex),
-    Values(TrackIndex, InsertIndex, Half),
+    Values(TrackIndex, InsertIndex, Third),
     /// The values of the delay and the reverb.
     Sends,
 }
 
-/// The two halves of the values of an insert effect.
+/// The three parts of the values of an insert effect. The last one is not full.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Half {
+pub(crate) enum Third {
     First,
     Second,
+    Last,
 }
 
 impl EffectPart {
@@ -229,8 +230,9 @@ impl EffectPart {
     pub(crate) fn of_slot(track: TrackIndex, slot: InsertIndex) -> [Self; 1 + PARTS as usize] {
         [
             Self::Kind(track, slot),
-            Self::Values(track, slot, Half::First),
-            Self::Values(track, slot, Half::Second),
+            Self::Values(track, slot, Third::First),
+            Self::Values(track, slot, Third::Second),
+            Self::Values(track, slot, Third::Last),
         ]
     }
 }
@@ -362,19 +364,20 @@ impl Effects {
     /// Returns a part as the undo keeps it.
     pub(crate) fn part(&self, part: EffectPart) -> [u8; OTHER_BYTES] {
         let mut bytes = [0; OTHER_BYTES];
+        let effect;
         let values = match part {
             EffectPart::Kind(track, slot) => {
                 let kind = self.slot(track, slot).kind;
                 bytes[0] = kind.map_or(0, |kind| kind as u8 + 1);
                 return bytes;
             }
-            EffectPart::Values(track, slot, half) => {
-                let values = self.slot(track, slot).values;
-                let halves = values.as_chunks::<PART>().0;
-                halves.get(half as usize).copied().unwrap_or_default()
+            EffectPart::Values(track, slot, third) => {
+                effect = self.slot(track, slot);
+                effect.values.chunks(PART).nth(third as usize)
             }
-            EffectPart::Sends => self.sends,
+            EffectPart::Sends => Some(&self.sends[..]),
         };
+        let values = values.into_iter().flatten();
         for (pair, value) in bytes.as_chunks_mut::<2>().0.iter_mut().zip(values) {
             *pair = value.steps().to_le_bytes();
         }
@@ -396,13 +399,10 @@ impl Effects {
                 }
                 return old;
             }
-            EffectPart::Values(track, slot, half) => {
-                self.slot_mut(track, slot).and_then(|effect| {
-                    let halves = effect.values.as_chunks_mut::<PART>().0;
-                    halves.get_mut(half as usize)
-                })
-            }
-            EffectPart::Sends => Some(&mut self.sends),
+            EffectPart::Values(track, slot, third) => self
+                .slot_mut(track, slot)
+                .and_then(|effect| effect.values.chunks_mut(PART).nth(third as usize)),
+            EffectPart::Sends => Some(&mut self.sends[..]),
         };
         for (value, pair) in values.into_iter().flatten().zip(bytes.as_chunks::<2>().0) {
             *value = Norm::saturating(u16::from_le_bytes(*pair));
@@ -422,7 +422,7 @@ mod tests {
     fn every_value_but_the_switch_and_the_type_of_a_distortion_has_one_knob() {
         for kind in EffectKind::ALL {
             let knobs = kind.pages().as_flattened().iter().flatten();
-            let mut numbers: [u8; 12] = [0; 12];
+            let mut numbers = [0; super::INSERT_PARAMETERS];
             let mut count = 0;
             for number in knobs {
                 numbers[count] = *number;
@@ -448,7 +448,9 @@ mod tests {
     fn the_parts_of_a_slot_bring_all_of_it_back() {
         let (track, slot) = (TrackIndex::new(2).unwrap(), InsertIndex::new(1).unwrap());
         let mut effects = Effects::START;
+        let last = u8::try_from(super::INSERT_PARAMETERS).unwrap() - 1;
         let eq = Effect::new(Some(EffectKind::Eq)).with(10, Norm::ONE);
+        let eq = eq.with(last, Norm::HALF);
         effects.set_slot(track, slot, eq);
         effects.set_send(5, Norm::HALF);
         let before = effects;

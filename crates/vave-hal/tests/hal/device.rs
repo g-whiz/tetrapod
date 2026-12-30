@@ -67,6 +67,9 @@ pub(crate) struct Settings {
     pub(crate) port_d: (u32, u32),
 }
 
+/// What a fault makes of an address and its inverse.
+pub(crate) type HeldFault = fn(u32, u32) -> (u32, u32);
+
 /// A device with a simulated chip, whose time is the count of the crystal.
 #[derive(Clone, Debug)]
 pub(crate) struct SimulatedDevice {
@@ -108,7 +111,7 @@ pub(crate) struct SimulatedDevice {
     pub(crate) holds: u32,
     /// The number of the time when a fault changes the address, counted from 1, and what it
     /// makes of both copies.
-    pub(crate) held_fault: Option<(u32, fn(u32, u32) -> (u32, u32))>,
+    pub(crate) held_fault: Option<(u32, HeldFault)>,
     /// The erases and programs that the chip has begun.
     begun: u32,
     reports: &'static Reports,

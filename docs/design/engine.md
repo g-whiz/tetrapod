@@ -1294,7 +1294,7 @@ The kinds are 1 for the filter, 2 for the distortion, 3 for the EQ, 4 for the co
 - A new insert leaves a sound almost as it is, so it changes the sound only when a knob turns. The compressor already turns peaks above -3 dBFS down a little, because of its knee, and the gate closes below -80 dBFS.
 - `Floor` is the gain of the closed gate. The gate opens at the threshold and closes 6 dB below it, once the hold time has passed. This distance is fixed. A hold of half a period keeps the gate open for a low tone, which is 13 ms for 40 Hz.
 - The time constants are those of the gain. After this time, 63% of the change has taken effect.
-- The EQ uses 11 of the 12 places that `INSERT_PARAMETERS` allows.
+- The EQ uses 11 of the 16 places that `INSERT_PARAMETERS` allows.
 - Decibels that are no level have a `Linear` curve and no unit in their descriptor, as `Drive` does.
 
 The channel uses all 8 places that `CHANNEL_PARAMETERS` allows, so a further one needs a larger count.
@@ -2028,14 +2028,14 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 
 | Part | Limit in bytes | Basis |
 | --- | --- | --- |
-| `TrackModulation` | 6,144 | 6,080 with 4 voices (Section 6 of `docs/design/modulation.md`) |
+| `TrackModulation` | 6,208 | 6,164 with 4 voices (Section 6 of `docs/design/modulation.md`) |
 | Two instruments | 5,632 | 2 x 2,816. The kit is the largest one, as described below. |
 | Three insert slots, two states each | 1,536 | 6 x 256. The EQ, the largest kernel, has 204. |
 | Output block with the send levels | 1,088 | 2 x 128 x 4, and 2 levels per tick |
 | Channel with its parameter indices, and report | 512 | 2 bytes for each number, up to the largest one of the module. An instrument holds its own indices, and an insert finds its parameters by the first one. |
 | Reserved for the delay lines of inserts | 9,216 | 768 stereo frames of 16 bits, or 17 ms, in each of 3 slots |
 | Reserved for the delay lines of physical modelling | 8,192 | 1,024 samples of 16 bits for each of 4 voices (Section 4.6) |
-| Reserve | 448 | |
+| Reserve | 384 | |
 | Total | 32,768 | |
 
 These sizes hold for a target with addresses of 32 bits. They were measured with `size_of`, except the calculated ones:
@@ -2044,7 +2044,7 @@ These sizes hold for a target with addresses of 32 bits. They were measured with
 | --- | --- |
 | `Engine` | 53,100 |
 | `Track` | 11,800, of the 15,360 that the limits allow without the reserved rows |
-| `TrackModulation` | 6,080 |
+| `TrackModulation` | 6,164 |
 | `Kit`, `Synthesizer`, `Sampler` | 2,796, 2,620, and 1,068 |
 | `InsertSlot` | 452 |
 | `TrackAudio` | 1,056 |

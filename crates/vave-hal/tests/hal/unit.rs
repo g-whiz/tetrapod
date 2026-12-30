@@ -4,8 +4,8 @@ use vave_hal::{
 };
 use vave_mod::Patch;
 use vave_project::{
-    CATALOGUE, DeleteError, Progress, Project, ProjectName, ProjectSlot, SaveError, SaveStart,
-    SlotContent, Store,
+    CATALOGUE, DeleteError, Progress, Project, ProjectSlot, SaveError, SaveStart, SlotContent,
+    Store,
 };
 use vave_seq::{
     ClipId, ClipIndex, ClipStep, Edit, Note, NoteLength, NoteNumber, Pitch, TrackIndex,
@@ -13,10 +13,13 @@ use vave_seq::{
 
 use crate::device::{FACTS, SimulatedDevice};
 
-/// Returns a project with a name and as many notes, of which 512 need two sectors.
+/// Returns a project with a label of up to 4 characters and as many notes, of which 512 need two sectors.
 pub(crate) fn project(name: &str, notes: u16) -> Project {
     let mut project = Project::new();
-    project.set_name(ProjectName::new(name).unwrap());
+    let mut seed = [0; 4];
+    seed[..name.len()].copy_from_slice(name.as_bytes());
+    let seed = u32::from_le_bytes(seed);
+    project.edit_song(&Edit::Seed(seed)).unwrap();
     for number in 0..notes {
         let [clip, step] = [number / 32, number % 32].map(|number| u8::try_from(number).unwrap());
         let track = TrackIndex::new(clip % 4).unwrap();
@@ -108,7 +111,7 @@ impl Unit {
         result.map(|_| ())
     }
 
-    /// Returns the name of the project in a slot, after a load with every check.
+    /// Returns the label of the project in a slot, after a load with every check.
     pub(crate) fn load(&mut self, number: u8) -> Option<String> {
         if self.store().slot(slot(number)).content() == SlotContent::Empty {
             return None;
@@ -118,7 +121,9 @@ impl Unit {
         store
             .load(slot(number), &CATALOGUE, &mut Patch::new(), &mut project)
             .unwrap();
-        Some(project.name().as_str().to_owned())
+        let bytes = project.song().seed().to_le_bytes();
+        let label = bytes.into_iter().take_while(|byte| *byte != 0);
+        Some(label.map(char::from).collect())
     }
 
     pub(crate) fn last_refusal(&mut self) -> Option<Refusal> {

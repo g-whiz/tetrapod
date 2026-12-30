@@ -21,7 +21,7 @@ use vave_mod::Patch;
 use vave_project::{PLACES, PROJECTS, SlotContent, Store};
 
 use self::{
-    copies::name,
+    copies::checksum,
     follow::expand,
     memory::{Current, memory_of, store_with, use_blank, use_contents},
     seen::{Report, Seen},
@@ -163,14 +163,14 @@ fn fault(
     if search.has_damage && state.damaged == Some(number) {
         return None;
     }
-    match store.slot(slot(number)).content() {
-        SlotContent::Ready(Some(shown)) => {
-            let is_kept = shown == name(Label::Kept);
+    let shown = store.slot(slot(number));
+    match shown.content() {
+        SlotContent::Ready => {
+            let is_kept = shown.checksum() == Some(checksum(Label::Kept));
             (!is_kept).then_some("an older version or a deleted project comes back")
         }
-        SlotContent::Ready(None) => Some("a name is wrong"),
         SlotContent::Empty => (!can_be_empty).then_some("a project is lost"),
-        SlotContent::Damaged(_) => (!can_be_empty).then_some("a project is damaged"),
+        SlotContent::Damaged => (!can_be_empty).then_some("a project is damaged"),
     }
 }
 

@@ -4,8 +4,8 @@ use static_cell::ConstStaticCell;
 use vave_hal::{Hardware, Reporter, StoreFlash};
 use vave_mod::Patch;
 use vave_project::{
-    CATALOGUE, DeleteError, Progress, Project, ProjectName, ProjectSlot, SaveError, SaveStart,
-    SlotContent, Store,
+    CATALOGUE, DeleteError, Progress, Project, ProjectSlot, SaveError, SaveStart, SlotContent,
+    Store,
 };
 use vave_seq::{
     ClipId, ClipIndex, ClipStep, Edit, Note, NoteLength, NoteNumber, Pitch, TrackIndex,
@@ -93,8 +93,8 @@ impl<H: Hardware> Projects<H> {
         } else {
             &mut *self.small
         };
-        let name = [letter, if is_large { b'L' } else { b'S' }];
-        project.set_name(ProjectName::new(core::str::from_utf8(&name).ok()?).ok()?);
+        let label = u32::from_le_bytes([letter, u8::from(is_large), 0, 0]);
+        project.edit_song(&Edit::Seed(label)).ok()?;
         if let Err(refusal) = self.store.flash_mut().open() {
             return Some((Answer::Refused, refusal as u32));
         }
@@ -154,16 +154,14 @@ impl<H: Hardware> Projects<H> {
         let slot = ProjectSlot::new(slot).ok()?;
         match self.store.slot(slot).content() {
             SlotContent::Empty => return Some((Answer::Empty, 0)),
-            SlotContent::Ready(_) => {}
-            SlotContent::Damaged(_) => return None,
+            SlotContent::Ready => {}
+            SlotContent::Damaged => return None,
         }
         self.store
             .load(slot, &CATALOGUE, self.scratch, self.loaded)
             .ok()?;
-        let [letter, size] = *self.loaded.name().as_str().as_bytes() else {
-            return None;
-        };
-        let large = if size == b'L' { LARGE << 8 } else { 0 };
+        let [letter, size, ..] = self.loaded.song().seed().to_le_bytes();
+        let large = if size == 0 { 0 } else { LARGE << 8 };
         Some((Answer::Done, u32::from(letter) | large))
     }
 }

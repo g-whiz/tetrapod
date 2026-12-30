@@ -36,9 +36,6 @@ pub const SHARED_PLACES: usize = 8;
 /// The largest number of parameters of a shared module.
 pub(crate) const SHARED_PARAMETERS: usize = 12;
 
-/// The largest number of characters of a name.
-pub(crate) const NAME_BYTES: usize = 12;
-
 /// The first byte of the confirmation.
 pub(crate) const CONFIRMATION_START: usize = PAGE_BYTES;
 
@@ -97,7 +94,7 @@ const _: () = {
     let slots = FORMAT_SLOTS * (SLOT_RECORD + SLOT_PARAMETERS * VALUE + STEP_VALUES);
     let shared = SHARED_PLACES * module_record(SHARED_PARAMETERS);
     let largest = FULL_LISTS + TRACKS * (modules + slots) + shared + CHOPS;
-    assert!(largest == 14_366, "the largest body has another size");
+    assert!(largest == 14_462, "the largest body has another size");
     assert!(largest <= BODY_BYTES, "the largest body does not fit");
     assert!(
         TRACKS == 4 && CLIPS == 4 && SCENES == 4,

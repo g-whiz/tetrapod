@@ -5,98 +5,7 @@ use vave_seq::{
     OTHER_BYTES, Other, Sequencer, Song, TRACKS, Tempo, TrackIndex,
 };
 
-use crate::counts::{NAME_BYTES, SHARED_PARAMETERS, SHARED_PLACES};
-
-/// The reason why a text is not a name.
-#[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NameError {
-    /// The text has more than 12 characters.
-    TooLong,
-    /// A character is not one of ASCII from the space to the tilde.
-    Character,
-    /// The text starts or ends with a space, which the screen would not show.
-    OuterSpace,
-}
-
-impl core::fmt::Display for NameError {
-    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        formatter.write_str(match self {
-            Self::TooLong => "name too long",
-            Self::Character => "character not allowed",
-            Self::OuterSpace => "space at an end of the name",
-        })
-    }
-}
-
-impl core::error::Error for NameError {}
-
-/// The name of a project, with 0 to 12 characters.
-///
-/// # Examples
-///
-/// ```
-/// use vave_project::ProjectName;
-///
-/// let name = ProjectName::new("Night bus 7")?;
-/// assert_eq!(name.as_str(), "Night bus 7");
-/// assert!(ProjectName::new("far too long a name").is_err());
-/// # Ok::<(), vave_project::NameError>(())
-/// ```
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct ProjectName([u8; NAME_BYTES]);
-
-impl ProjectName {
-    /// The name of a project that shows its number.
-    pub const EMPTY: Self = Self([0; NAME_BYTES]);
-
-    /// Checks a name.
-    ///
-    /// # Errors
-    ///
-    /// Returns what is wrong with the text.
-    pub const fn new(name: &str) -> Result<Self, NameError> {
-        let mut bytes = [0; NAME_BYTES];
-        let mut places: &mut [u8] = &mut bytes;
-        let mut rest = name.as_bytes();
-        if matches!(rest, [b' ', ..] | [.., b' ']) {
-            return Err(NameError::OuterSpace);
-        }
-        while let [first, others @ ..] = rest {
-            if !matches!(*first, b' '..=b'~') {
-                return Err(NameError::Character);
-            }
-            let [place, free @ ..] = places else {
-                return Err(NameError::TooLong);
-            };
-            *place = *first;
-            (places, rest) = (free, others);
-        }
-        Ok(Self(bytes))
-    }
-
-    /// Reads a stored name, which bytes of 0 fill up.
-    pub(crate) fn from_bytes(bytes: &[u8; NAME_BYTES]) -> Option<Self> {
-        let length = bytes.iter().position(|byte| *byte == 0);
-        let (text, padding) = bytes.split_at_checked(length.unwrap_or(NAME_BYTES))?;
-        if padding.iter().any(|byte| *byte != 0) {
-            return None;
-        }
-        Self::new(core::str::from_utf8(text).ok()?).ok()
-    }
-
-    pub(crate) const fn bytes(&self) -> &[u8; NAME_BYTES] {
-        &self.0
-    }
-
-    /// Returns the name as text, which is empty for a project without a name.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        let text = self.0.split(|byte| *byte == 0).next();
-        text.and_then(|text| core::str::from_utf8(text).ok())
-            .unwrap_or_default()
-    }
-}
+use crate::counts::{SHARED_PARAMETERS, SHARED_PLACES};
 
 /// The settings that a project gives to the sequencer as commands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -323,11 +232,10 @@ impl SharedModule {
 /// # Examples
 ///
 /// ```
-/// use vave_project::{Project, ProjectName};
+/// use vave_project::Project;
 /// use vave_seq::{Edit, Tempo};
 ///
 /// let mut project = Project::new();
-/// project.set_name(ProjectName::new("Harbour")?);
 /// project.edit_song(&Edit::Seed(7))?;
 /// let settings = project.settings_mut();
 /// *settings = settings.with_tempo(Tempo::new(9_050)?);
@@ -341,7 +249,6 @@ pub struct Project {
     chops: [Chops; TRACKS],
     shared: [SharedModule; SHARED_PLACES],
     settings: Settings,
-    name: ProjectName,
 }
 
 impl Default for Project {
@@ -351,7 +258,7 @@ impl Default for Project {
 }
 
 impl Project {
-    /// Creates an empty project without a name.
+    /// Creates an empty project.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -360,19 +267,7 @@ impl Project {
             chops: [const { Chops::new() }; TRACKS],
             shared: [SharedModule::EMPTY; SHARED_PLACES],
             settings: Settings::new(),
-            name: ProjectName::EMPTY,
         }
-    }
-
-    /// Returns the name.
-    #[must_use]
-    pub const fn name(&self) -> &ProjectName {
-        &self.name
-    }
-
-    /// Sets the name.
-    pub const fn set_name(&mut self, name: ProjectName) {
-        self.name = name;
     }
 
     /// Returns the clips, scenes, and tunings, and the seed.
@@ -569,7 +464,6 @@ impl Project {
         self.chops = [const { Chops::new() }; TRACKS];
         self.shared = [SharedModule::EMPTY; SHARED_PLACES];
         self.settings = Settings::new();
-        self.name = ProjectName::EMPTY;
     }
 
     /// Returns the song and the sound of each track, for a program that fills all of them.

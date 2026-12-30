@@ -3,7 +3,7 @@ use core::num::NonZeroU32;
 use vave_mod::Patch;
 
 use crate::{
-    Catalogue, FORMAT_VERSION, LoadError, LoadFault, Project, ProjectName, ProjectSlot,
+    Catalogue, FORMAT_VERSION, LoadError, LoadFault, Project, ProjectSlot,
     counts::{BODY_START, CONFIRMATION_START, PLACE_BYTES},
     crc::Crc,
     header::Header,
@@ -52,13 +52,6 @@ impl<'a> StoredCopy<'a> {
     #[must_use]
     pub const fn sequence(&self) -> u32 {
         self.header.sequence
-    }
-
-    /// Returns the name of the project, or `None` when it breaks the rules of a
-    /// name.
-    #[must_use]
-    pub fn name(&self) -> Option<ProjectName> {
-        ProjectName::from_bytes(&self.header.name)
     }
 
     /// Returns whether the copy was written to its end.
@@ -114,11 +107,9 @@ impl<'a> StoredCopy<'a> {
         project: &mut Project,
     ) -> Result<(), LoadError> {
         project.clear();
-        let name = self.check_header();
-        let result = name.and_then(|name| {
-            project.set_name(name);
-            read::read(self.body, catalogue, &mut Transfer::new(project))
-        });
+        let result = self
+            .check_header()
+            .and_then(|()| read::read(self.body, catalogue, &mut Transfer::new(project)));
         if result.is_ok() {
             project.set_patch_seeds();
             Ok(())
@@ -128,16 +119,15 @@ impl<'a> StoredCopy<'a> {
         }
     }
 
-    fn check_header(&self) -> Result<ProjectName, LoadError> {
+    fn check_header(&self) -> Result<(), LoadError> {
         if self.header.version > FORMAT_VERSION {
             return Err(LoadError::new(LoadFault::NewerVersion));
         }
-        if self.header.reserved != [0; 5] {
+        if !self.header.is_reserved_zero {
             return Err(LoadError::new(LoadFault::Header));
         }
-        let name = self.name().ok_or(LoadError::new(LoadFault::Name))?;
         if self.is_intact() {
-            Ok(name)
+            Ok(())
         } else {
             Err(LoadError::new(LoadFault::Damaged))
         }
@@ -159,14 +149,14 @@ impl<'a> StoredCopy<'a> {
 /// use core::num::NonZeroU32;
 ///
 /// use vave_mod::Patch;
+/// use vave_seq::Edit;
 /// use vave_project::{
-///     Catalogue, ModuleLists, PLACE_BYTES, Project, ProjectName, ProjectSlot, StoredCopy,
-///     write_copy,
+///     Catalogue, ModuleLists, PLACE_BYTES, Project, ProjectSlot, StoredCopy, write_copy,
 /// };
 ///
 /// let catalogue = Catalogue::new(ModuleLists::new())?;
 /// let mut project = Project::new();
-/// project.set_name(ProjectName::new("Harbour")?);
+/// project.edit_song(&Edit::Seed(7))?;
 ///
 /// let mut place = [0xff; PLACE_BYTES];
 /// assert!(write_copy(&project, ProjectSlot::new(0)?, NonZeroU32::MIN, &mut place));
@@ -174,7 +164,7 @@ impl<'a> StoredCopy<'a> {
 /// let copy = StoredCopy::read(&place).ok_or("no copy")?;
 /// let mut loaded = Project::new();
 /// copy.load(&catalogue, &mut Patch::new(), &mut loaded)?;
-/// assert_eq!(loaded.name().as_str(), "Harbour");
+/// assert_eq!(loaded.song().seed(), 7);
 /// # Ok::<(), Box<dyn core::error::Error>>(())
 /// ```
 #[must_use]
@@ -191,12 +181,7 @@ pub fn write_copy(
     let body = place.get_mut(BODY_START..BODY_START + usize::from(length));
     let body = body.unwrap_or_default();
     write::write_part(project, &mut { Cursor::START }, 0, body);
-    let header = Header::new(
-        slot,
-        sequence.get(),
-        (length, Crc::of(body)),
-        project.name(),
-    );
+    let header = Header::new(slot, sequence.get(), (length, Crc::of(body)));
     let (pages, _) = place.as_chunks_mut();
     if let [first, second, ..] = pages {
         (*first, *second) = (header.page(), header.confirmation());

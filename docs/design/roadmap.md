@@ -100,7 +100,7 @@ The owner chose a thin slice of everything:
 - Saving when stopped, on request and by default when the user opens another project (OD-59).
 - Several projects (OD-58) and the choice of one at power-on, or an empty project if none is saved (OD-60). The owner decided on both features, and having them already in this version is a proposal.
 - Tetra with its wardrobe, the screen for dressing it, and the looks of seeds and breaks (OD-145 to OD-149). Having them already in this version is a proposal. Dressing Tetra serves presets only, because projects have no look (OD-170), so its screen could also wait for the presets (Section 6).
-- The list of projects with small pictures of their clips (OD-170). The name should leave the stored project before version 1 of the format is fixed (Section 5.2 of `docs/design/project-format.md`).
+- The list of projects with small pictures of their clips (OD-170).
 - Key tracking of the filter of the synthesizer (OD-177), and the name legato for `Retrigger` (OD-178). Having them already in this version is a proposal.
 - The sub oscillator of the synthesizer (OD-179), if a measurement on the unit shows that it fits. Otherwise it comes later (proposal).
 - A battery indicator (OD-194). Having it already in this version is a proposal. It uses the thresholds of other custom firmware and waits for no measurement (Section 5.14 of `docs/design/interface.md`).

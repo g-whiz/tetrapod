@@ -19,7 +19,7 @@ use vave_seq::{
 use crate::{
     Effects, Key, Mixer, Modulation, Sounds, Strip,
     chop::{self, ChopValue},
-    effects::{Effect, EffectPart, Half},
+    effects::{Effect, EffectPart, Third},
     mixer::FULL,
     modulators::Part,
     notes,
@@ -738,7 +738,7 @@ const MODULATION_KEYS: u8 = 128;
 const FIRST_HIT: u8 = 128;
 const HIT_KEYS: u8 = 2;
 
-/// The keys of an insert slot: one for its kind, and one for each half of its values.
+/// The keys of an insert slot: one for its kind, and one for each third of its values.
 const SLOT_KEYS: u8 = 4;
 
 impl UndoKey {
@@ -756,9 +756,9 @@ impl UndoKey {
             Self::Effect(EffectPart::Kind(track, slot)) => {
                 [INSERT_KEYS + track.number(), slot.number() * SLOT_KEYS]
             }
-            Self::Effect(EffectPart::Values(track, slot, half)) => [
+            Self::Effect(EffectPart::Values(track, slot, third)) => [
                 INSERT_KEYS + track.number(),
-                slot.number() * SLOT_KEYS + 1 + half as u8,
+                slot.number() * SLOT_KEYS + 1 + third as u8,
             ],
             Self::Effect(EffectPart::Sends) => [SEND_KEYS, 0],
             Self::Modulation(track, part) => {
@@ -791,9 +791,9 @@ impl UndoKey {
                 let slot = InsertIndex::new(number / SLOT_KEYS).ok()?;
                 Self::Effect(match number % SLOT_KEYS {
                     0 => EffectPart::Kind(track, slot),
-                    1 => EffectPart::Values(track, slot, Half::First),
-                    2 => EffectPart::Values(track, slot, Half::Second),
-                    _ => return None,
+                    1 => EffectPart::Values(track, slot, Third::First),
+                    2 => EffectPart::Values(track, slot, Third::Second),
+                    _ => EffectPart::Values(track, slot, Third::Last),
                 })
             }
             SEND_KEYS => Self::Effect(EffectPart::Sends),

@@ -100,7 +100,7 @@ What does not exist:
 - Any measurement of a known scene of the real engine on the unit while the release build plays it. The status of commits `7d7a40aad` and `d65a4c5c6` was read there while nothing played, and that of commit `82b225696` only 26 s after its start. The later values of commit `d65a4c5c6` belong to a song that the owner had set up, and nobody noted what played at that moment (Section 2.4 of `docs/research/hardware.md`).
 - The owner's judgement of the sound of the build of commit `82b225696`. None about the sound of commits `7d7a40aad` and `d65a4c5c6` is recorded either. The checklist for a first try is in Section 8.3 of `docs/design/instrument.md`.
 - Any reading of the switch in the headphone jack on the unit. The firmware chooses between mono and stereo by it (Section 6 of `docs/design/instrument.md`), and the status message tells its raw state.
-- Anything of `docs/design/tetra.md`: the mascot Tetra, its drawings and looks, the screens for them, and the presets. `vave-project` still stores a name of up to 12 characters for each project. Projects are to have no look (OD-170) and, by the project's reading of that decision, no name, so this field is to go.
+- Anything of `docs/design/tetra.md`: the mascot Tetra, its drawings and looks, the screens for them, and the presets. Projects have no look (OD-170) and, by the project's reading of that decision, no name.
 - The owner's judgement of the strip of tetrapods on the unit. The builds of commits `5882dd4d` and `b549b84f`, which have run there, draw it on the overview.
 - The large breakwater at the start (OD-54). Only sketches exist (Section 5.15 of `docs/design/interface.md`).
 

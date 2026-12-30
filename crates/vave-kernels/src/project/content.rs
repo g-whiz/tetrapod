@@ -6,7 +6,7 @@ use vave_mod::{
     Connection, ConnectionIndex, InsertIndex, Interpolation, LaneIndex, Modulator, ModulatorKind,
     ModuleDescriptor, ParameterIndex, PatchChange, Place, Scope, SlotIndex, Source, StepIndex,
 };
-use vave_project::{Project, ProjectName, SharedModule};
+use vave_project::{Project, SharedModule};
 use vave_seq::{
     ClipId, ClipIndex, ClipStep, Edit, Key, LaneSettings, Launch, MELODIC_EFFECTS, Mode, Note,
     OCTAVE, PhantomStep, SceneIndex, TrackIndex, Tuning, TuningOffset, UserTuningIndex,
@@ -18,7 +18,6 @@ use crate::{modulation::amount, random::Random};
 /// have drum kits, and the others have synthesizers.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Content {
-    name: &'static str,
     inserts: &'static [&'static ModuleDescriptor],
     kits: u8,
     /// Whether the sampler and the kits have note effects, as the synthesizers do.
@@ -35,7 +34,6 @@ pub(crate) struct Content {
 
 /// Every list is full, and every slot and insert holds the module with the most bytes.
 pub(crate) const LARGEST: Content = Content {
-    name: "Largest",
     inserts: &[&EQ, &EQ, &EQ],
     kits: 2,
     has_all_note_effects: true,
@@ -50,7 +48,6 @@ pub(crate) const LARGEST: Content = Content {
 
 /// What a user may make in an evening.
 pub(crate) const USUAL: Content = Content {
-    name: "Usual",
     inserts: &[&FILTER, &DISTORTION],
     kits: 1,
     has_all_note_effects: false,
@@ -78,7 +75,6 @@ struct Filling<'a> {
 /// Fills an empty project and returns how many items it refused, which is none.
 #[inline(never)]
 pub(crate) fn fill(project: &mut Project, content: &Content, random: &mut Random) -> u32 {
-    project.set_name(ProjectName::new(content.name).unwrap_or(ProjectName::EMPTY));
     let mut filling = Filling {
         project,
         random,

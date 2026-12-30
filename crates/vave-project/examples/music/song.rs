@@ -5,7 +5,7 @@ use vave_engine::{CHANNEL, DISTORTION, FILTER, KIT, MIXER, SYNTHESIZER};
 use vave_mod::{
     InsertIndex, Interpolation, LaneIndex, ModulatorKind, Place, Scope, SlotIndex, Source,
 };
-use vave_project::{Project, ProjectName, SharedModule};
+use vave_project::{Project, SharedModule};
 use vave_seq::{
     Balance, Chance, ClipId, ClipIndex, ClipSettings, ClipStep, Command, Condition, Edit, Key,
     LaneSettings, Launch, Level, Mode, Note, NoteLength, NoteNumber, PhantomStep, Pitch,
@@ -121,7 +121,6 @@ pub(crate) fn script(project: &Project) -> Result<Vec<(u32, Command)>> {
 
 pub(crate) fn project() -> Result<Project> {
     let mut project = Project::new();
-    project.set_name(ProjectName::new("First music")?);
     project.edit_song(&Edit::Seed(9))?;
     let settings = project.settings_mut();
     *settings = settings

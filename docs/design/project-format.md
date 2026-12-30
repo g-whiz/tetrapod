@@ -8,7 +8,7 @@
 
 ## Abstract
 
-A project is stored as a header of fixed layout and a body of tagged sections, each with its length. The body of the largest project takes 14,366 bytes, so 4 projects and one free place fit in 80 KiB. The firmware saves when the user asks for it and, by default, before another project opens. A save writes to a free place, then programs the header, and then confirms it on a page of its own, so a power cut leaves the old project or the new one. A load checks every byte before it changes the open project, and refuses a project as a whole.
+A project is stored as a header of fixed layout and a body of tagged sections, each with its length. The body of the largest project takes 14,462 bytes, so 4 projects and one free place fit in 80 KiB. The firmware saves when the user asks for it and, by default, before another project opens. A save writes to a free place, then programs the header, and then confirms it on a page of its own, so a power cut leaves the old project or the new one. A load checks every byte before it changes the open project, and refuses a project as a whole.
 
 ## 1. Introduction
 
@@ -45,7 +45,6 @@ The type `Project` holds everything that a save writes and a load fills:
 
 | Part | Type | Content |
 | --- | --- | --- |
-| Name | `ProjectName`, new | At most 12 characters. It is to go without a replacement (Section 5.2). |
 | Clips, scenes, user tunings, seed | `Song` of `vave-seq` | 16 clips with their notes and lanes, 4 scenes, 4 user tunings, and the seed |
 | Sound of each track | 4 x `Patch` of `vave-mod` | The modules in their places (instrument, 3 inserts, note effects, and channel) with the base value of each parameter, 4 slots, and 32 connections. The channel holds the mixer settings, the send levels, and the 4 macros. The note effects hold the tuning, the key, and the mode of the track. |
 | Chops of each track | 4 x `Chops` of `vave-engine` | 16 chops, each with a recording, a start, an end, and its settings, or not set |
@@ -91,7 +90,7 @@ A project whose recording is missing still loads (proposal). This crate does not
 | FM, wavetable, and physical modelling (OD-13, OD-57), other inserts and filters (OD-7, OD-8) | New kinds in the catalogue |
 | Envelope follower (OD-44) and other modulators | A new `ModulatorKind` with its number |
 | More clips or scenes (OD-37) | Their numbers have room in the records. The size has to be calculated again. |
-| Wavetables, and other data of an instrument | The reserved section of each track, `0x16` to `0x46`. The largest body leaves 1,506 bytes for all four tracks (Section 4), so a table itself has no room in a project. A project would name a table by its number and keep a checksum of it, so that another table under the same number is noticed (proposal). User tables need flash of their own. |
+| Wavetables, and other data of an instrument | The reserved section of each track, `0x16` to `0x46`. The largest body leaves 1,410 bytes for all four tracks (Section 4), so a table itself has no room in a project. A project would name a table by its number and keep a checksum of it, so that another table under the same number is noticed (proposal). User tables need flash of their own. |
 | More chops, or more than 64 recordings | Their numbers have room in the record of a chop. The size has to be calculated again. |
 | Interface modes, performance effects (OD-34) | A new section |
 
@@ -137,7 +136,7 @@ The largest body follows from the counts in `vave-seq` and `vave-mod`, with 4 sl
 | Shared modules | 8 x (3 + 12 x 2) | 216 | 27 |
 | User tunings | 4 x (1 + 12 x 2) | 100 | 0 |
 | Scenes | 4 x 7 | 28 | 28 |
-| Modules of the tracks | 4 x ((3 + 128 x 2) + 3 x (3 + 12 x 2) + (3 + 36 x 2) + (3 + 8 x 2)) | 1,736 | 592 |
+| Modules of the tracks | 4 x ((3 + 128 x 2) + 3 x (3 + 16 x 2) + (3 + 36 x 2) + (3 + 8 x 2)) | 1,832 | 592 |
 | Slots | 4 x 4 x (4 + 8 x 2 + 1 + 16 x 2) | 848 | 272 |
 | Connections | 4 x 32 x 7 | 896 | 224 |
 | Clip records | 16 x 5 | 80 | 40 |
@@ -146,10 +145,10 @@ The largest body follows from the counts in `vave-seq` and `vave-mod`, with 4 sl
 | Lane values | 64 x 16 x 2 | 2,048 | 256 |
 | Chops | 16 x 16 | 256 | 256 |
 | Section headers | 21 x 4 | 84 | 80 |
-| Body | | 14,366 | 3,555 |
-| Flash place, with 512 bytes for the pages of the header and the confirmation | | 14,878 | 4,067 |
+| Body | | 14,462 | 3,555 |
+| Flash place, with 512 bytes for the pages of the header and the confirmation | | 14,974 | 4,067 |
 
-`Catalogue::new` calculates the largest body for the modules of a catalogue. That of `CATALOGUE` is 13,339 bytes. The slots above count the 8 parameters that a slot may have. The step modulator has the largest record of all kinds and only 5 parameters, so with otherwise full places the calculation gives 14,270 bytes. Only one track can have a sampler (OD-49), so the chops count once. With chops on all 4 tracks, the body would take 15,146 bytes and still fit.
+`Catalogue::new` calculates the largest body for the modules of a catalogue. That of `CATALOGUE` is 13,339 bytes. The slots above count the 8 parameters that a slot may have. The step modulator has the largest record of all kinds and only 5 parameters, so with otherwise full places the calculation gives 14,366 bytes. Only one track can have a sampler (OD-49), so the chops count once. With chops on all 4 tracks, the body would take 15,242 bytes and still fit.
 
 The typical project is an assumption, because no project exists yet. Its modules are those of `docs/design/engine.md`:
 
@@ -160,7 +159,7 @@ The typical project is an assumption, because no project exists yet. Its modules
 
 The drum kit is the largest module of the first version. Its numbers go up to 126 and have 6 gaps, so its record takes 3 + 127 x 2 = 257 bytes for 121 parameters.
 
-A flash place has 4 sectors, which is 16,384 bytes, so its body can take 15,872. The largest body leaves 1,506 bytes. The name is in the header page and takes none of them. A flash place of 3 sectors would be too small, because its body could take only 11,776 bytes.
+A flash place has 4 sectors, which is 16,384 bytes, so its body can take 15,872. The largest body leaves 1,410 bytes. A flash place of 3 sectors would be too small, because its body could take only 11,776 bytes.
 
 The store has 5 flash places, for 4 projects (OD-58) and 1 free place. That is 20 sectors, or 80 KiB. A typical project fits in one sector. Section 7.2 of `docs/design/architecture.md` proposes a use for the other 16 KiB of the 96 KiB that were planned before.
 
@@ -171,9 +170,9 @@ If later counts exceed 15,872 bytes, these are the options, in the order in whic
 3. A larger store at the cost of samples or code. Five flash places of 5 sectors take 100 KiB. This changes the allow-list in Section 9.2 of `docs/design/device-access.md`, so the owner decides.
 4. Fewer projects. Four flash places of 5 sectors take 80 KiB and hold 3 projects.
 
-In RAM, `Project` takes about 15.3 KiB on the device: 10,384 bytes for `Song`, 4 x 944 for the `Patch` and 4 x 320 for the chops of each track, and about 260 for the rest. Saving and loading also need one `Patch` for checks. The buffers on the stack are in Section 9.
+In RAM, `Project` takes about 15.4 KiB on the device: 10,384 bytes for `Song`, 4 x 968 for the `Patch` and 4 x 320 for the chops of each track, and about 250 for the rest. Saving and loading also need one `Patch` for checks. The buffers on the stack are in Section 9.
 
-No buffer holds a whole project. Of the room that Section 4 of `docs/design/sequencer.md` leaves free in the 56 KiB for both projects, saving and loading therefore take only the 944 bytes of that `Patch`.
+No buffer holds a whole project. Of the room that Section 4 of `docs/design/sequencer.md` leaves free in the 56 KiB for both projects, saving and loading therefore take only the 968 bytes of that `Patch`.
 
 ## 5. Byte Format
 
@@ -205,8 +204,7 @@ All numbers in the header and the body are little-endian integers. Signed number
 | 8 | 4 | Sequence number, from 1 |
 | 12 | 4 | Length of the body in bytes, 1 to 15,872, or 0 for a deletion mark |
 | 16 | 4 | CRC-32 of the body |
-| 20 | 12 | Name of the project, padded with 0 |
-| 32 | 4 | Reserved, 0 |
+| 20 | 16 | Reserved, 0 |
 | 36 | 4 | CRC-32 of the bytes 0 to 35 |
 
 The confirmation starts at byte 256 of the flash place:
@@ -217,29 +215,17 @@ The confirmation starts at byte 256 of the flash place:
 | 260 | 4 | The CRC-32 of the header, copied from offset 36 |
 | 264 | 4 | CRC-32 of the bytes 256 to 263 |
 
-The rest of these two pages and of the last page of the body is `0xFF`. A deletion mark has the name and the body CRC of an empty project name and an empty body, which are all 0.
+The rest of these two pages and of the last page of the body is `0xFF`. A deletion mark has the body CRC of an empty body, which is 0.
 
-The layout of the header and the confirmation never changes, so that every firmware can tell which project a copy belongs to and show its name, even when it cannot read the body. The name is therefore in the header and not in a section.
+The layout of the header and the confirmation never changes, so that every firmware can tell which project slot a copy belongs to, even when it cannot read the body.
 
-A name has 0 to 12 characters. Allowed are the ASCII characters from `0x20`, the space, to `0x7E`, the tilde, as in the names of parameters. The first and the last character are not spaces, and only bytes of 0 follow the last character.
-
-A project has neither a look nor a typed name (OD-170, of which the second part is the project's reading). The name should therefore leave the header before version 1 is fixed (proposal). This is not built yet, and it can happen together with the rename of the project. Until then, the interface saves every project with an empty name, whose 12 bytes are 0 like those of the reserved field, so the change will not make these projects unreadable. Apart from the list in Section 7.8, the rest of this document describes the name that the crate stores until then. One field then follows the CRC of the body:
-
-| Offset | Bytes | Field |
-| --- | --- | --- |
-| 20 | 16 | Reserved, 0 |
-
-- These are the 12 bytes of the name and the 4 bytes that are reserved already. The other fields stay where they are, so the header keeps its 40 bytes.
-- A load refuses reserved bytes other than 0, as it does now. A later version can therefore use them, for example for a name.
-- `ProjectName` and the fault `Name` go away without a replacement.
-- The number of the project slot and the pictures of the clips tell projects apart. The pictures come from the notes in the body, so they need no field.
-- The seed needs no field for its look, because the look follows from the seed.
+A project has neither a look nor a typed name (OD-170, of which the second part is the project's reading). The number of the project slot and the pictures of the clips tell projects apart. The pictures come from the notes in the body, so they need no field. The seed needs no field for its look, because the look follows from the seed.
 
 Both magic numbers contain the initials of the old project name. The rename (OD-53) may replace them, as long as version 1 is not fixed (Section 8).
 
 The CRC-32 uses the reflected polynomial `0xEDB88320`, the start value `0xFFFFFFFF`, and a final inversion. The nine ASCII characters `123456789` give `0xCBF43926`. The crate computes it 4 bits at a time with a table of 64 bytes, without a new dependency.
 
-A header is valid if its magic number and its CRC match, its version and its sequence number are not 0, its project slot is below 4, and its length lies in the range. Reserved bytes other than 0 and a name that breaks the rules leave the header valid, but a load refuses them.
+A header is valid if its magic number and its CRC match, its version and its sequence number are not 0, its project slot is below 4, and its length lies in the range. Reserved bytes other than 0 leave the header valid, but a load refuses them. A later version can therefore use them.
 
 A copy is confirmed if its header is valid, the magic number and the CRC of its confirmation match, and the confirmation holds the CRC of the header.
 
@@ -311,11 +297,11 @@ Shot mode uses the fade-out, and a chop with an envelope uses the attack and the
 
 | Record | Bytes | Largest body, of 15,872 allowed |
 | --- | --- | --- |
-| Level and pan with 1 byte each (as built) | 16 | 15,146 |
-| Level and pan with 2 bytes, attack and release with 1 | 18 | 15,274 |
-| All four with 2 bytes | 20 | 15,402 |
+| Level and pan with 1 byte each (as built) | 16 | 15,242 |
+| Level and pan with 2 bytes, attack and release with 1 | 18 | 15,370 |
+| All four with 2 bytes | 20 | 15,498 |
 
-The two larger records fit into a project. In a preset, they can exceed the 896 bytes that a sector with a header and a confirmation leaves (Section 8.2 of `docs/design/tetra.md`): its largest sampler takes 888 bytes with a record of 16 bytes, 920 with 18, and 952 with 20. Each new parameter of the sampler takes 2 more bytes.
+The two larger records fit into a project. In a preset, every record can exceed the 896 bytes that a sector with a header and a confirmation leaves (Section 8.2 of `docs/design/tetra.md`): its largest sampler takes 912 bytes with a record of 16 bytes, 944 with 18, and 976 with 20. Each new parameter of the sampler takes 2 more bytes.
 
 A fourth insert and a time signature, which Section 6 of `docs/design/roadmap.md` lists as possible later features, are not in these figures.
 
@@ -341,6 +327,8 @@ The crate writes each code with an explicit `match`, not with a cast. A new vari
 ### 5.6. Parameter Values
 
 A parameter value, a value of a lane, and the own value of a phantom step take 2 bytes. If the curve of the parameter is `Choices`, they hold the index of the entry. Otherwise they hold the steps of the `Norm`, from 0 to 32,768. An `Amount` is stored as its steps, from -16,384 to 16,384.
+
+Every parameter whose curve is `Choices` has one of these values as its default. A project that uses the default therefore loads with the same bits, and the session sends no change for it.
 
 The index makes it possible to add entries at the end of a list. A stored `Norm` would select another entry as soon as the list has a different length, because the entry is floor(x n) for n names. The reader turns the index into a value with `Norm::for_choice`, and the writer uses `Norm::choice`. The value in RAM can change in the process, but it still selects the same entry.
 
@@ -384,7 +372,6 @@ A parameter that the project does not name takes its default. Every loop is boun
 | `Damaged` | The header is valid, and no copy of the project has a body with the right CRC |
 | `NewerVersion` | A newer firmware wrote the project |
 | `Header` | A reserved byte is not 0 |
-| `Name` | The name has a character that is not allowed, a space at its start or end, or a byte other than 0 after its end |
 | `Truncated` | A section or a record ends too early |
 | `TrailingBytes` | A section is longer than its records |
 | `UnknownSection`, `MissingSection` | An identifier that this version does not have, or no settings |
@@ -501,7 +488,7 @@ To limit wear, `Store::save` returns `SaveStart::AlreadySaved` and writes nothin
 
 - The last save or deletion that has written anything ended with `Done`, and its copy is the current one of this project slot. The store remembers only that one place.
 - The copy is confirmed and intact when `Store::save` reads it again, and the slot has neither of the two flags of Section 7.4.
-- The name and the bytes of the copy equal what the encoder produces now. The store compares them with flash and with no remembered value.
+- The bytes of the copy equal what the encoder produces now. The store compares them with flash and with no remembered value.
 
 After a start, the first save therefore always writes, because nothing shows that a confirmation from before the start has no weak bits. A save of another project in between also leads to one more write, which costs little and keeps the rule simple.
 
@@ -588,7 +575,7 @@ The rejected alternative was to load an unconfirmed copy and also keep the old o
 
 `Store::rescan` does the same and keeps what the store has remembered since the start: failed places, the headers that it has read or written in each place and that no erase has removed, whether the cleaning has run, and the place that the last write completed. `Store::save` and `Store::delete` call it, and the firmware calls it before it shows the list again.
 
-`Store::slot` reports each project slot as empty, ready, or damaged, and for the last two also the name. Two flags add what the store can know from the headers:
+`Store::slot` reports each project slot as empty, ready, or damaged, and for the last two also the checksum of the body, by which the tests tell the versions of a project apart. Two flags add what the store can know from the headers:
 
 - Older copy: A confirmed copy that is newer than the current one is damaged.
 - Interrupted: The current copy is not confirmed, or an intact unconfirmed copy is newer than the current one. A save or a deletion then ended in one of the steps 5 to 8.
@@ -740,11 +727,11 @@ The firmware holds a second `Project` in RAM. It loads the next project there be
 | Memory | Bytes |
 | --- | --- |
 | Room for both projects, 56 KiB | 57,344 |
-| Song, patches, and state of `vave-seq`, with 4,160 bytes for the history of the undo | 34,672 |
-| Name, settings, chops, and shared modules of the open project | 1,540 |
-| Scratch `Patch` of a check | 944 |
-| Second `Project` | 15,700 |
-| Free, for the state of the screen | 4,488 |
+| Song, patches, and state of `vave-seq`, with 4,160 bytes for the history of the undo | 34,768 |
+| Settings, chops, and shared modules of the open project | 1,528 |
+| Scratch `Patch` of a check | 968 |
+| Second `Project` | 15,784 |
+| Free, for the state of the screen | 4,296 |
 
 The sizes are calculated for the device. Section 7.1 of `docs/design/architecture.md` proposes the 56 KiB as one row for both projects. The history belongs to the open project and is emptied by a switch, so it needs no second one.
 
@@ -787,8 +774,6 @@ No function allocates or panics, and the crate forbids unsafe code. These are th
 ```rust
 impl Project {
     pub const fn new() -> Self;
-    pub const fn name(&self) -> &ProjectName;
-    pub const fn set_name(&mut self, name: ProjectName);
     pub const fn song(&self) -> &Song;
     pub const fn patches(&self) -> &[Patch; TRACKS];
     pub const fn chops(&self) -> &[Chops; TRACKS];
@@ -805,10 +790,6 @@ impl Project {
 }
 impl Settings {
     pub const fn commands(self) -> [Command; 3];
-}
-impl ProjectName {
-    pub const fn new(name: &str) -> Result<Self, NameError>;
-    pub fn as_str(&self) -> &str;
 }
 impl Catalogue {
     pub const fn new(modules: ModuleLists) -> Result<Self, CatalogueError>;
@@ -906,7 +887,7 @@ Once the firmware saves projects, `just check-device-stack-depth` also covers th
 | Module | Content |
 | --- | --- |
 | `counts`, `number` | The sizes of Section 4, `ProjectSlot`, `FlashPlace`, and the other indices |
-| `project`, `catalogue`, `modules` | `Project`, `ProjectName`, `Settings`, `SharedModule`, the module lists, and `CATALOGUE` |
+| `project`, `catalogue`, `modules` | `Project`, `Settings`, `SharedModule`, the module lists, and `CATALOGUE` |
 | `code`, `value` | The codes of Section 5.5 and the parameter values of Section 5.6, each in both directions |
 | `crc`, `header` | The CRC-32 and the header |
 | `write`, `read` | The encoder, which can write any part of the body, and the decoder, which can go on in another call |
@@ -939,7 +920,6 @@ Most tests use a catalogue of their own with small and full modules, and a simul
 - Changed bits: after each step from the last page of the body on, one bit of the new copy changes, and the save goes on. It ends with `Verify`, with `NoGoodPlace` if no other place is free, or with `Done` and a copy that loads after a start.
 - Flash rules: the simulated flash fails the test if a page is programmed twice after an erase, apart from the zeros of Section 7.2, if sector 0 is erased without zeros in its header page just before, or if a save erases a sector of a current copy or, without `replace`, of a kept copy of another slot.
 - Failing flash: an error at each step, a bit that does not program, and a body that is damaged after the save leave a project that loads. The last case loads the older copy and reports it. After each error, and after a `Save` or a `Delete` that is dropped between any two steps, the project slot is in a state that Section 7.2 allows for that step, and the next `Store::save` writes a complete copy with a higher sequence number. A `Save` that is dropped before its first step changes nothing.
-- Names: 0 and 12 characters and each allowed character survive a save. A name with 13 characters, a character outside `0x20` to `0x7E`, a space at an end, or a byte after its end is refused, also in a header with a correct CRC.
 - List: each state of Section 7.8 comes from a named content of the flash. For random content, `check` and `load` give the same result.
 - Work of the encoder: a part of the body is encoded from the piece in which the last part starts, or from its own when the parts do not overlap, and never from an earlier one.
 - Ended writes: after each kind of end, more calls of `step` return the same result and leave the flash as it is.
@@ -1066,7 +1046,7 @@ Technical questions:
 
 Later questions for the owner:
 
-11. Does the design of Section 7.9 for switching projects during playback (OD-118) suit the owner? The second project takes 15,700 bytes of RAM. Also, an old project with changes blocks the next switch until playback stops. The alternative is a short pause for each load.
+11. Does the design of Section 7.9 for switching projects during playback (OD-118) suit the owner? The second project takes 15,784 bytes of RAM. Also, an old project with changes blocks the next switch until playback stops. The alternative is a short pause for each load.
 12. Do modulators and automation need a target for the speed, the attack, and the release of a sampler? These belong to each chop, and nothing but the user moves them (Section 4.2.9 of `docs/design/engine.md`).
 13. Does the sequencer hold back the notes of the new song until each track has its new patch (Section 7.9)? Otherwise the notes that come before the turn of a track are lost, which can be up to 9 blocks, or 26 ms, for the last of four tracks that sound (calculated). Held notes would start late instead.
 

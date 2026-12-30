@@ -2,7 +2,7 @@ use vave_mod::Patch;
 
 use crate::{
     Catalogue, DamagedCopy, DeleteError, FlashError, FlashPlace, LoadError, PageIndex, Project,
-    ProjectFlash, ProjectName, ProjectSlot, SaveError, SectorIndex, Store,
+    ProjectFlash, ProjectSlot, SaveError, SectorIndex, Store,
     counts::{BODY_START, PAGE_BYTES, PLACES, SECTOR_BYTES},
     crc::Crc,
     header::Header,
@@ -30,7 +30,7 @@ pub enum Progress {
 /// ```compile_fail,E0502
 /// use vave_mod::Patch;
 /// use vave_project::{
-///     Catalogue, Project, ProjectFlash, ProjectName, ProjectSlot, SaveError, Store,
+///     Catalogue, Project, ProjectFlash, ProjectSlot, SaveError, Store,
 /// };
 ///
 /// fn save(
@@ -40,7 +40,7 @@ pub enum Progress {
 ///     project: &mut Project,
 /// ) -> Result<(), SaveError> {
 ///     let save = store.save(slot, None, project, catalogue, scratch)?;
-///     project.set_name(ProjectName::EMPTY);
+///     project.settings_mut();
 ///     drop(save);
 ///     Ok(())
 /// }
@@ -110,7 +110,7 @@ impl<F: ProjectFlash> Store<F> {
             writer: Writer {
                 store: self,
                 replace,
-                header: Header::new(slot, 0, (length, 0), project.name()),
+                header: Header::new(slot, 0, (length, 0)),
                 project: Some(project),
                 stage: Stage::Check,
                 encoding: Encoding::START,
@@ -140,7 +140,7 @@ impl<F: ProjectFlash> Store<F> {
         Some(Delete(Writer {
             store: self,
             replace,
-            header: Header::new(slot, 0, (0, 0), &ProjectName::EMPTY),
+            header: Header::new(slot, 0, (0, 0)),
             project: None,
             stage: Stage::Clean(Cleaning::START),
             encoding: Encoding::START,

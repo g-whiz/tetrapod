@@ -29,13 +29,13 @@ mod identifiers;
 #[cfg(test)]
 mod interruptions;
 #[cfg(test)]
+mod labels;
+#[cfg(test)]
 mod later_parameters;
 #[cfg(test)]
 mod limits;
 #[cfg(test)]
 mod modules;
-#[cfg(test)]
-mod names;
 #[cfg(test)]
 mod playback;
 #[cfg(test)]

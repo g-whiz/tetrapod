@@ -212,7 +212,7 @@ const TRACK_BYTES: usize = 15_360;
 
 const _: () = {
     assert!(
-        size_of::<TrackModulation>() <= 6144,
+        size_of::<TrackModulation>() <= 6208,
         "the modulation keeps to its share of the memory of a track"
     );
     assert!(

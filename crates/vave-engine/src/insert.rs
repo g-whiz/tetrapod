@@ -63,10 +63,11 @@ pub(crate) struct InsertValues {
     first: [f32; GROUP],
     second: Option<[f32; GROUP]>,
     third: Option<[f32; GROUP]>,
+    fourth: Option<[f32; GROUP]>,
 }
 
 /// The number of values in a group, which the compiler copies without a call.
-const GROUP: usize = INSERT_PARAMETERS / 3;
+const GROUP: usize = INSERT_PARAMETERS / 4;
 
 impl InsertValues {
     /// The values without an effect.
@@ -74,17 +75,19 @@ impl InsertValues {
         first: [0.0; GROUP],
         second: None,
         third: None,
+        fourth: None,
     };
 
     /// Takes the values of a module with this number of parameters.
     #[inline]
     pub(crate) fn read(&mut self, values: &[f32; INSERT_PARAMETERS], count: usize) {
-        let ([first, second, third], []) = values.as_chunks() else {
+        let ([first, second, third, fourth], []) = values.as_chunks() else {
             return;
         };
         self.first = *first;
         self.second = (count > GROUP).then_some(*second);
         self.third = (count > 2 * GROUP).then_some(*third);
+        self.fourth = (count > 3 * GROUP).then_some(*fourth);
     }
 
     /// Returns the values of the first parameters, in the order of their numbers.
@@ -101,6 +104,7 @@ impl InsertValues {
             0 => Some(&self.first),
             1 => self.second.as_ref(),
             2 => self.third.as_ref(),
+            3 => self.fourth.as_ref(),
             _ => None,
         };
         let value = group.and_then(|group| group.get(place % GROUP));

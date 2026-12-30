@@ -12,8 +12,6 @@ pub enum LoadFault {
     NewerVersion,
     /// A reserved byte is not 0.
     Header,
-    /// The name breaks the rules of a [`ProjectName`](crate::ProjectName).
-    Name,
     /// A section or a record ends too early.
     Truncated,
     /// A section is longer than its records.
@@ -57,7 +55,6 @@ impl core::fmt::Display for LoadFault {
             Self::Damaged => "damaged project",
             Self::NewerVersion => "project of a newer firmware",
             Self::Header => "reserved byte in use",
-            Self::Name => "invalid name",
             Self::Truncated => "content ends too early",
             Self::TrailingBytes => "content after the last record",
             Self::UnknownSection => "unknown section",

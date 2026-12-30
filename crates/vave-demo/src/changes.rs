@@ -17,7 +17,7 @@ use vave_ui::{
 use crate::modulators;
 
 /// The most changes that a track gets in a block. The rest follows in the next ones.
-const CHANGES: usize = 16;
+const CHANGES: usize = 20;
 const _: () = assert!(
     CHANGES > INSERT_PARAMETERS,
     "an insert effect arrives with all of its values"

@@ -165,8 +165,8 @@ The clips share a pool of 64 note chunks (8 notes) and a pool of 64 lane pages (
 | 512 notes with 2 bits each for the swings (Section 4.1), and 16 lanes of 64 steps | 64 x (8 x 12 + 2) + 64 x 16 x 2 | 8,320 |
 | 16 clip headers, each with 8 lane headers of 12 bytes, of which the phantom step takes 3 | 16 x (8 x 12 + 16 + 4) | 1,856 |
 | 4 scenes (a clip per track, key, and mode), 4 user tunings, maps of free chunks and pages, the seed and whether it is frozen | 4 x (4 + 2) + 4 x 28 + 2 x 8 + 8 | 160 |
-| `Patch` of each track | 4 x 944 | 3,776 |
-| Content of a project, in RAM | | 14,112 |
+| `Patch` of each track | 4 x 968 | 3,872 |
+| Content of a project, in RAM | | 14,208 |
 | Held, sounding, and waiting notes, effect state, pitches for glide, returned modulation | 4 x (16 x 12 + 16 x 12 + 48 x 24 + 128 + 2 x 4 x 4 + 36 x 4) | 7,360 |
 | The notes of the step that each track reads, and the repeats of sounding notes (Section 4.1) | 4 x (172 + 16 x 24 + 4) | 2,280 |
 | The note effects at two steps, which the notes of a block share | 4 x 2 x 24 | 192 |
@@ -175,9 +175,9 @@ The clips share a pool of 64 note chunks (8 notes) and a pool of 64 lane pages (
 | Output of a block | Section 3.5 | 3,728 |
 | Recorded notes that the clip does not have yet (Section 6.4) | 32 x 48 + 16 | 1,552 |
 | History for the undo (Section 6.3) | 256 x 16 + 64 | 4,160 |
-| Total in RAM, 33.9 KiB | | 34,672 |
+| Total in RAM, 34.0 KiB | | 34,768 |
 
-The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. The open project shares 56 KiB with a second project of 15,700 bytes (Section 7.1 of `docs/design/architecture.md`), so 6.8 KiB stay free. The chops of a sampler, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
+The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. The open project shares 56 KiB with a second project of 15,784 bytes (Section 7.1 of `docs/design/architecture.md`), so 6.6 KiB stay free. The chops of a sampler, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
 
 These are sizes in RAM and not in flash, where a project is stored in another form. `docs/design/project-format.md` specifies that form, its size, and how a save survives a power cut.
 
