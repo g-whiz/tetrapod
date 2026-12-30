@@ -234,7 +234,7 @@ For the screens of the sounds, this table also gives the most steps of a later p
 | First screen of the drum kit | 4.25 | 0.005 | 2 | 11.0% |
 | Pages of a hit | 3.11 to 5.08 | 0.80 to 2.35 | 16 to 29 | 9.9 to 17.6% |
 | Pages of a chop | 4.65 to 6.26 | 3.28 to 3.36 | 41 to 42 | 15.4 to 15.7% |
-| Slots of a track, with one to three effects | 2.35 to 3.78 | 0.79, after a turn of a mix | 16 | 8.5 to 11.9% |
+| Slots of a track, with one to three effects | 2.48 to 3.91 | 0.85, after a turn of a mix | 16 | 8.6 to 12.2% |
 | Page of a filter, a distortion, or an EQ, with all its pages and turns | 4.28 to 4.55 | not measured | not measured | 12.4 to 18.0% |
 | The same page while an LFO moves four values | 4.31 to 4.58 | 1.03 to 2.11 | 13 to 28 | 12.6 to 16.2% |
 | The same page while the LFO is too fast for the display | 5.94 to 6.11 | 0.03 | 2 | 17.6 to 18.3% |
