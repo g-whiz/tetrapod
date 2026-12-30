@@ -530,7 +530,7 @@ const SCENARIOS: &[Scenario] = &[
         Ok(unit)
     }),
     ("release build without a host", |images| {
-        let mut unit = images.unchanged_release(MHZ);
+        let mut unit = images.release(RELEASE_PARAMETERS);
         unit.expect_no_reset(29_000)?;
         unit.expect_record(1, NO_REASON)?;
         unit.expect_no_reset(6_000)?;
