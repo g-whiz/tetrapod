@@ -38,6 +38,12 @@ impl Device {
         self.event(Event::Release(control));
     }
 
+    /// Opens the instrument of the track whose step editor shows.
+    fn open_track(&mut self) {
+        self.tap(Control::Button(Button::Home));
+        self.tap(Control::Button(Button::Edit));
+    }
+
     fn open(&mut self, clip: Control) {
         self.event(Event::Press(clip));
         self.tap(Control::Button(Button::Edit));
@@ -191,7 +197,7 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     device.event(Event::Turn(Knob::Presets, 1));
     device.save("steps-drums-held-2")?;
     device.event(Event::Release(white(7)?));
-    device.tap(Control::Button(Button::Seq));
+    device.open_track();
     device.save("track-drums")?;
     show_kit(&mut device)?;
 
@@ -208,7 +214,7 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     device.event(Event::Turn(Knob::Two, 9));
     device.save("steps-melody-held")?;
     device.event(Event::Release(black(1)?));
-    device.tap(Control::Button(Button::Seq));
+    device.open_track();
     device.save("track-synth")?;
     device.event(Event::Turn(Knob::Algorithm, 1));
     device.save("engines")?;
@@ -263,12 +269,20 @@ fn show_chop_pages(device: &mut Device) -> Result<(), Box<dyn core::error::Error
     device.event(Event::Turn(Knob::Three, -20));
     device.save("chop-sound")?;
     device.tap(Control::Button(Button::OctaveUp));
+    device.event(Event::Turn(Knob::One, 1));
+    device.event(Event::Turn(Knob::Three, -20));
+    device.save("chop-stretch")?;
+    device.event(Event::Turn(Knob::One, 1));
+    device.event(Event::Turn(Knob::Four, 12));
+    device.save("chop-free")?;
+    device.tap(Control::Button(Button::OctaveUp));
     device.event(Event::Turn(Knob::Two, 60));
     device.save("chop-shot")?;
     device.tap(Control::Button(Button::Home));
     device.save("sampler-fades")?;
-    device.tap(Control::Button(Button::OctaveUp));
-    device.tap(Control::Button(Button::OctaveUp));
+    for _ in 0..3 {
+        device.tap(Control::Button(Button::OctaveUp));
+    }
     device.event(Event::Turn(Knob::One, 1));
     device.event(Event::Turn(Knob::Three, 60));
     device.event(Event::Turn(Knob::Four, 40));
@@ -348,6 +362,9 @@ fn show_modulators(device: &mut Device, sound: &Sound) -> Result<(), Box<dyn cor
         device.save(&format!("modulator-{name}"))?;
         device.tap(Control::Button(Button::OctaveUp));
         device.save(&format!("modulator-{name}-2"))?;
+        device.tap(edit);
+        device.save(&format!("connections-{name}"))?;
+        device.tap(Control::Button(Button::Home));
         device.tap(Control::Button(Button::Home));
     }
     show_moved_effects(device)
@@ -380,6 +397,15 @@ fn show_moved_effects(device: &mut Device) -> Result<(), Box<dyn core::error::Er
     device.save("assign-chop")?;
     device.event(Event::Release(lfo));
     device.save("chop-modulated")?;
+    device.tap(Control::Button(Button::OctaveUp));
+    device.event(Event::Turn(Knob::One, 2));
+    device.event(Event::Press(lfo));
+    for (knob, detents) in [(Knob::Three, 20), (Knob::Four, -10)] {
+        device.event(Event::Turn(knob, detents));
+    }
+    device.save("assign-stretch")?;
+    device.event(Event::Release(lfo));
+    device.save("stretch-modulated")?;
     device.tap(home);
     device.tap(home);
     device.tap(Key::black(1).map(Control::Key).ok_or("no such key")?);
@@ -396,6 +422,19 @@ fn show_moved_effects(device: &mut Device) -> Result<(), Box<dyn core::error::Er
     }
     device.save("mixer-modulated")?;
     device.tap(home);
+    device.event(Event::Turn(Knob::Select, -1));
+    device.event(Event::Press(lfo));
+    device.tap(edit);
+    device.event(Event::Release(lfo));
+    device.tap(edit);
+    device.tap(edit);
+    device.save("connections")?;
+    device.event(Event::Turn(Knob::Select, 4));
+    device.event(Event::Turn(Knob::One, -100));
+    device.save("connection-removed")?;
+    for _ in 0..4 {
+        device.tap(home);
+    }
     Ok(())
 }
 
@@ -409,7 +448,7 @@ fn show_effects(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> 
     device.tap(fx);
     device.save("inserts-empty")?;
     let kinds = [
-        ("filter", 1),
+        ("filter", 2),
         ("distortion", 2),
         ("eq", 3),
         ("compressor", 2),
@@ -427,12 +466,36 @@ fn show_effects(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> 
         show_options(device, name)?;
         device.tap(home);
     }
-    for (slot, kind) in [(1, 3), (1, 1), (-2, -5)] {
+    for (slot, kind) in [(1, 2), (1, 3), (-2, -5)] {
         device.event(Event::Turn(Knob::Select, slot));
         device.event(Event::Turn(Knob::Algorithm, kind));
     }
-    device.event(Event::Turn(Knob::Two, -1));
     device.save("inserts")?;
+    device.event(Event::Turn(Knob::One, -40));
+    device.event(Event::Turn(Knob::Two, -25));
+    device.event(Event::Turn(Knob::Three, -90));
+    device.save("inserts-mixed")?;
+    device.event(Event::Turn(Knob::Select, 1));
+    device.event(Event::Turn(Knob::Four, -1));
+    device.save("inserts-off")?;
+    let lfo = Control::Button(Button::Lfo);
+    device.event(Event::Press(lfo));
+    device.event(Event::Turn(Knob::One, 25));
+    device.event(Event::Turn(Knob::Three, -30));
+    device.save("assign-mix")?;
+    device.event(Event::Release(lfo));
+    device.save("inserts-modulated")?;
+    device.event(Event::Turn(Knob::Four, 1));
+    for (slot, kind) in [(-1, 3), (1, 3), (1, 3)] {
+        device.event(Event::Turn(Knob::Select, slot));
+        device.event(Event::Turn(Knob::Algorithm, kind));
+    }
+    device.event(Event::Turn(Knob::Three, 60));
+    device.save("inserts-others")?;
+    device.event(Event::Turn(Knob::Select, -1));
+    device.event(Event::Turn(Knob::Algorithm, -6));
+    device.save("inserts-one-empty")?;
+    device.event(Event::Turn(Knob::Select, -1));
     for slot in [0, 1, 1] {
         device.event(Event::Turn(Knob::Select, slot));
         device.event(Event::Turn(Knob::Algorithm, -6));
@@ -455,6 +518,7 @@ fn show_effects(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> 
 fn show_options(device: &mut Device, kind: &str) -> io::Result<()> {
     match kind {
         "filter" => {
+            device.tap(Control::Button(Button::OctaveDown));
             device.event(Event::Turn(Knob::Three, 30));
             for pass in ["low", "band", "high"] {
                 for slope in [6, 12, 24] {
@@ -584,6 +648,9 @@ fn show_notes(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
         }
         let key = Key::white(key).map(Control::Key).ok_or("no such key")?;
         device.event(Event::Press(key));
+        device.event(Event::Turn(Knob::Three, -12));
+        device.save(&format!("{name}-held-sound"))?;
+        device.event(Event::Turn(Knob::Three, 12));
         for (knob, detents) in [(Knob::Presets, 1), (Knob::One, 12), (Knob::Four, -2)] {
             device.event(Event::Turn(knob, detents));
         }
@@ -643,11 +710,10 @@ fn show_battery(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> 
         }
         device.save(&format!("battery-overview-{name}"))?;
         device.event(Event::Press(Control::Button(Button::Glo)));
-        device.now += 400;
-        let now = Time::from_millis(device.now);
-        device.interface.advance(&mut device.session, now);
-        device.save(&format!("battery-page-{name}"))?;
+        device.tap(Control::Button(Button::Edit));
         device.event(Event::Release(Control::Button(Button::Glo)));
+        device.save(&format!("battery-page-{name}"))?;
+        device.tap(Control::Button(Button::Home));
         device.tap(Control::Button(Button::Home));
         device.save(&format!("battery-projects-{name}"))?;
     }
@@ -663,7 +729,7 @@ fn show_chop_steps(device: &mut Device) -> Result<(), Box<dyn core::error::Error
     device.tap(black(9)?);
     device.save("steps-sampler-second")?;
     device.tap(black(8)?);
-    device.tap(Control::Button(Button::Seq));
+    device.open_track();
     device.save("track-sampler")?;
     Ok(())
 }

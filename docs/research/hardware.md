@@ -281,7 +281,14 @@ At about 20:45 UTC on the same day, the release build of commit `82b225696` was 
 - The mean block took 30.9% of its length and the slowest one 33.2%.
 - No block was late.
 
-The write covered 173 sectors, `0x04000..0xB1000`. That of commit `d65a4c5c6` covered 168 sectors, `0x04000..0xAC000`. The owner has not judged the sound of commit `82b225696` yet.
+The write covered 173 sectors, `0x04000..0xB1000`. That of commit `d65a4c5c6` covered 168 sectors, `0x04000..0xAC000`.
+
+The owner played this build on the same day and noticed no dropouts of the sound. The owner has not yet judged the breaks, the headphones, and the new drum sounds. At 1,717 s after its start, the status message gave these values (measured):
+
+- The mean block took 39.3% of its length and the slowest one 43.1%.
+- No block had been late.
+
+Nobody recorded whether a song played at that moment, so these values cannot be compared with the model for a scene either.
 
 ### 2.5. The Sound Engine Compared With the Estimate and With a Model of the Cache
 

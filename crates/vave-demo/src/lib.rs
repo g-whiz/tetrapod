@@ -25,6 +25,7 @@ mod drums;
 mod keeper;
 mod modulators;
 mod recorded;
+mod shown;
 mod sound;
 mod stored;
 

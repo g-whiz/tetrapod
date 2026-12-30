@@ -4,7 +4,7 @@ use vave_mod::Patch;
 use vave_seq::{BlockOutput, TRACKS, TrackIndex};
 use vave_ui::{Session, TrackKind};
 
-use crate::changes::Changes;
+use crate::{changes::Changes, shown::ShownParameters};
 
 /// The number of tracks that the first processor renders, which are the drums and the sampler.
 pub(crate) const FIRST_TRACKS: usize = 2;
@@ -51,14 +51,18 @@ pub(crate) struct Shared<'a> {
     pub(crate) chops: &'a Chops,
     pub(crate) recordings: &'a [Recording<'static>],
     pub(crate) loops: Loops<'a>,
+    pub(crate) shown: &'a [ShownParameters; TRACKS],
 }
 
 impl Shared<'_> {
     pub(crate) fn render(&self, number: usize, track: &mut Track) {
         let index = TrackIndex::all().nth(number);
-        let (Some(index), Some(patch), Some(changes)) =
-            (index, self.patches.get(number), self.changes.get(number))
-        else {
+        let (Some(index), Some(patch), Some(changes), Some(shown)) = (
+            index,
+            self.patches.get(number),
+            self.changes.get(number),
+            self.shown.get(number),
+        ) else {
             return;
         };
         let recordings = if number == SAMPLER_TRACK {
@@ -69,7 +73,8 @@ impl Shared<'_> {
         let input = TrackInput::new(index, self.events, patch, recordings)
             .with_chops(self.chops)
             .with_loops(self.loops)
-            .with_changes(changes.list());
+            .with_changes(changes.list())
+            .with_shown(shown.list());
         track.render(&input);
     }
 }

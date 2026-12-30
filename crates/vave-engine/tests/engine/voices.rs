@@ -310,13 +310,13 @@ fn count_tails(is_late: bool) -> (u32, u32) {
             cut += u32::from(tail.is_sounding());
         }
         if is_replaced && !is_late {
-            tail.start(chop, decoder.clone(), 1.0, gain.fade_out());
+            tail.start(chop, decoder.clone().into(), 1.0, gain.fade_out());
         }
         let mut buffers = [[0.0; TICK_FRAMES as usize]; 2];
         let [left, right] = &mut buffers;
         tail.add(&recordings, left, right);
         if is_replaced && is_late {
-            tail.start(chop, decoder.clone(), 1.0, gain.fade_out());
+            tail.start(chop, decoder.clone().into(), 1.0, gain.fade_out());
         }
         if random.below(20) == 0 {
             voices.end_voice(voice(0));

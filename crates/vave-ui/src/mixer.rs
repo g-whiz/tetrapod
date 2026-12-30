@@ -3,6 +3,8 @@ use vave_engine::CHANNEL;
 use vave_mod::{Curve, Descriptor, Norm, Patch, Place};
 use vave_seq::{TRACKS, TrackIndex};
 
+use crate::sound::norm;
+
 /// The value of a level, a send, or a side that is turned up fully.
 pub(crate) const FULL: i16 = 128;
 
@@ -100,16 +102,6 @@ pub fn stored_level(share: f32) -> Norm {
     } else {
         Norm::ZERO
     }
-}
-
-/// Returns the value for a number from 0 to 1. Others are limited to this range.
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "the product lies between 0 and the largest value"
-)]
-fn norm(share: f32) -> Norm {
-    Norm::saturating((share.clamp(0.0, 1.0) * f32::from(Norm::ONE.steps()) + 0.5) as u16)
 }
 
 /// An effect that tracks send to.

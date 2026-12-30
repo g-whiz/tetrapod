@@ -60,7 +60,7 @@ fn a_tail_falls_along_half_a_cosine_and_then_stays_silent() {
     let mut tail = Tail::new();
     tail.start(
         chop(0),
-        decoder(),
+        decoder().into(),
         0.5,
         StereoGain::new(1.0, 0.25).fade_out(),
     );
@@ -87,7 +87,7 @@ fn a_tail_goes_on_from_the_place_of_its_chop_in_its_own_recording() {
 
     let gain = StereoGain::new(0.5, 2.0);
     let mut tail = Tail::new();
-    tail.start(chop(1), replaced.clone(), 0.75, gain.fade_out());
+    tail.start(chop(1), replaced.clone().into(), 0.75, gain.fade_out());
     let [left, right] = play(&mut tail, &recordings);
 
     let mut fade = gain.fade_out();
@@ -107,7 +107,7 @@ fn a_tail_adds_to_what_the_buffers_hold() {
     let recordings = [recording(&data)];
     let gain = StereoGain::new(1.0, 1.0);
     let mut tail = Tail::new();
-    tail.start(chop(0), decoder(), 1.0, gain.fade_out());
+    tail.start(chop(0), decoder().into(), 1.0, gain.fade_out());
     let mut other = tail.clone();
     let (mut left, mut right) = (SILENCE.map(|_| 2.0), SILENCE);
     tail.add(&recordings, &mut left, &mut right);
@@ -122,7 +122,7 @@ fn a_tail_adds_to_what_the_buffers_hold() {
 fn a_tail_without_its_recording_falls_silent() {
     let mut tail = Tail::new();
     let gain = StereoGain::new(1.0, 1.0);
-    tail.start(chop(3), decoder(), 1.0, gain.fade_out());
+    tail.start(chop(3), decoder().into(), 1.0, gain.fade_out());
     let (mut left, mut right) = (SILENCE, SILENCE);
     tail.add(&[], &mut left, &mut right);
     assert!(!tail.is_sounding());
@@ -136,7 +136,7 @@ fn a_tail_stops_at_the_end_of_its_recording() {
     let mut tail = Tail::new();
     tail.start(
         chop(0),
-        decoder(),
+        decoder().into(),
         1.0,
         StereoGain::new(1.0, 1.0).fade_out(),
     );
@@ -154,7 +154,7 @@ fn a_tail_stops_at_the_end_of_its_chop() {
     let mut fast = Decoder::new(Speed::new(2.0).unwrap());
     fast.start_at(56);
     let fade = StereoGain::new(1.0, 1.0).fade_out();
-    tail.start(chop, fast, 1.0, fade);
+    tail.start(chop, fast.into(), 1.0, fade);
     let [left, _] = play(&mut tail, &recordings);
     assert!(left[..100].iter().all(|sample| *sample > 0.2));
     assert!(left[100..].iter().all(|sample| *sample == 0.0));

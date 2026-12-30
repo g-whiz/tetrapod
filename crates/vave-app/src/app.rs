@@ -513,6 +513,9 @@ impl App {
             if turn == Turn::Nothing {
                 return false;
             }
+            if self.schedule.begins_round(now) {
+                self.session.sample_values();
+            }
             let parts = (&mut *self.picture, &mut self.schedule);
             if draw_step(self.interface, self.session, parts, now, show) {
                 self.load.add_picture();

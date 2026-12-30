@@ -118,7 +118,7 @@ fn charge(stage: &mut Stage, count: u16, is_host_connected: bool) {
     }
 }
 
-const VIEWS: [View; 57] = [
+const VIEWS: [View; 59] = [
     ("overview with a low battery and a host", |stage| {
         charge(stage, 540, true);
         stage.turn(Knob::Select, 1);
@@ -132,12 +132,10 @@ const VIEWS: [View; 57] = [
     }),
     ("battery with a host", |stage| {
         charge(stage, 620, true);
-        stage.press(button(Button::Glo));
-        stage.wait(350);
+        stage.chord(button(Button::Glo), button(Button::Edit));
     }),
     ("battery before a reading", |stage| {
-        stage.press(button(Button::Glo));
-        stage.wait(350);
+        stage.chord(button(Button::Glo), button(Button::Edit));
     }),
     ("overview with a loud hit", |stage| {
         for _ in 0..20 {
@@ -338,7 +336,7 @@ const VIEWS: [View; 57] = [
         stage.tap(button(Button::Sel));
     }),
     ("grid of the chops", |stage| {
-        open_chop_page(stage, 2);
+        open_chop_page(stage, 3);
         stage.turn(Knob::One, 1);
         stage.tap(button(Button::Home));
         stage.read_waveforms();
@@ -348,13 +346,26 @@ const VIEWS: [View; 57] = [
         stage.turn(Knob::Three, -12);
         stage.read_waveforms();
     }),
-    ("shot", |stage| {
+    ("stretch of a chop", |stage| {
         open_chop_page(stage, 2);
+        stage.turn(Knob::One, 2);
+        stage.turn(Knob::Three, -20);
+        stage.turn(Knob::Four, 12);
+        stage.read_waveforms();
+    }),
+    ("pitch of a chop", |stage| {
+        stage.open(1, 0);
+        stage.press(white(0));
+        stage.turn(Knob::Three, -12);
+        stage.tap(button(Button::Edit));
+    }),
+    ("shot", |stage| {
+        open_chop_page(stage, 3);
         stage.turn(Knob::Two, 30);
         stage.read_waveforms();
     }),
     ("envelope of a chop", |stage| {
-        open_chop_page(stage, 2);
+        open_chop_page(stage, 3);
         stage.turn(Knob::One, 1);
         stage.turn(Knob::Three, 60);
         stage.turn(Knob::Four, 40);
@@ -365,7 +376,7 @@ const VIEWS: [View; 57] = [
 /// The checksums of the pictures in the next test, in the order of [`VIEWS`]. A change
 /// of what a screen shows changes them. Look at the new picture before a new checksum
 /// goes in here.
-const CHECKSUMS: [u32; 57] = [
+const CHECKSUMS: [u32; VIEWS.len()] = [
     0x4e6d_ad81,
     0x59b3_e5f4,
     0xc54d_47bc,
@@ -400,7 +411,7 @@ const CHECKSUMS: [u32; 57] = [
     0x16ee_2b2c,
     0xb3b7_ac9f,
     0x274b_08de,
-    0x8116_ac05,
+    0x0b3f_23e5,
     0x7576_4b80,
     0x27ac_1a20,
     0xc5b6_2a29,
@@ -420,9 +431,11 @@ const CHECKSUMS: [u32; 57] = [
     0xf2dc_05c2,
     0xbb51_2b9d,
     0xd779_642a,
-    0x28e0_a813,
-    0x0755_e369,
-    0xb143_3dcc,
+    0x0ca7_dcc0,
+    0x9c13_ef80,
+    0xb050_2e7e,
+    0xbfc6_5a56,
+    0xe5ba_f7bb,
 ];
 
 fn checksum(picture: &[[u8; 2]]) -> u32 {
@@ -469,7 +482,7 @@ fn a_turn_on_a_page_of_a_sound_takes_few_steps() {
         1 + core::iter::from_fn(|| (!stage.draw_step().0).then_some(())).count()
     };
     let synthesizer = (1..8).map(|page| ("synthesizer", None, page));
-    let chop = (1..3).map(|page| ("chop", None, page));
+    let chop = (1..4).map(|page| ("chop", None, page));
     let hits = (0..8).flat_map(|hit| (1..5).map(move |page| ("hit", Some(hit), page)));
     let mut slow = Vec::new();
     for (name, hit, page) in synthesizer.chain(chop).chain(hits) {
@@ -491,7 +504,7 @@ fn a_turn_on_a_page_of_a_sound_takes_few_steps() {
             steps(&mut stage)
         });
         let most = [
-            if (name, page) == ("chop", 2) {
+            if (name, page) == ("chop", 3) {
                 MODE
             } else {
                 MOST
@@ -773,7 +786,7 @@ fn no_strip_with_a_change_is_left_out() {
         (Screen::Steps, true, |stage| stage.turn(Knob::Select, 16)),
         (Screen::Steps, true, |stage| stage.press(white(3))),
         (Screen::Track, false, |stage| {
-            stage.tap(button(Button::Seq));
+            stage.open_track();
         }),
         (Screen::Track, false, |stage| {
             stage.tap(button(Button::Play));

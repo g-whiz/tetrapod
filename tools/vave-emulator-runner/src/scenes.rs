@@ -65,12 +65,22 @@ const STEEP: i32 = 1;
 /// The turns of SELECT from the first type of a distortion to the sine fold, which needs the most
 /// cycles.
 const SINE_FOLD: i32 = 4;
+/// The turns from a whole mix to one of a half, which needs the unchanged signal too.
+const HALF_MIX: i32 = -25;
 /// The page of a synthesizer with its filter, and the turns of its first knob that lead to the
 /// first of its types and from there to the low-pass with 24 dB per octave.
 const FILTER_PAGE: usize = 3;
 const FIRST_TYPE: i32 = -6;
 const LOW_24: i32 = 2;
 const TRACKS: i32 = 4;
+/// The white keys that select the 16 chops, in semitones from the first one.
+const CHOP_KEYS: [u8; 16] = [0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26];
+/// The turns from a chop at the tempo to a stretched one, and to the highest pitch. A stretched
+/// chop reads at most 2 samples for each frame, which a break at 22 kHz reaches 2 octaves up.
+const STRETCHED: i32 = 1;
+const HIGHEST_PITCH: i32 = 32;
+/// The turns that let a modulator move the cycle over a quarter of the range of its parameter.
+const HALF_CYCLES: i32 = 25;
 
 /// What the controls of the front panel do before a scene plays.
 #[expect(clippy::exhaustive_enums, reason = "a check measures only these cases")]
@@ -84,8 +94,9 @@ pub enum SceneSetup {
     Modulators,
     /// They do both, and let the modulators also move an equalizer on each track.
     Everything,
-    /// They do both, make each filter steep, and choose the distortion that needs the most time,
-    /// with a bias, a tone, and a mix.
+    /// They do both, stretch each chop and move the cycles, make each filter steep, choose the
+    /// distortion that needs the most time, with a bias and a tone, and mix each effect with the
+    /// unchanged signal.
     Costliest,
 }
 
@@ -184,6 +195,33 @@ fn move_effects(script: &mut Script) -> Result<(), PrototypeError> {
     script.turn(SELECT, 1 - TRACKS)
 }
 
+/// Stretches every chop of the sampler at the pitch that needs the most samples, lets the first
+/// modulator move their cycles, and selects the first track again.
+fn stretch_chops(script: &mut Script) -> Result<(), PrototypeError> {
+    let [speed, pitch, cycle, _] = VALUE_KNOBS;
+    script.turn(SELECT, 1)?;
+    script.tap(EDIT)?;
+    script.tap(OCTAVE_UP)?;
+    script.tap(OCTAVE_UP)?;
+    script.expect_new_screen("the stretch of a chop")?;
+    for key in CHOP_KEYS {
+        script.tap(FIRST_KEY + key)?;
+        script.turn(speed, STRETCHED)?;
+        script.expect_new_value("the speed of a chop")?;
+        script.turn(pitch, HIGHEST_PITCH)?;
+        script.expect_new_value("the pitch of a chop")?;
+    }
+    script.key(LFO, true)?;
+    script.turn(ALGORITHM, -LAST_MODULATOR)?;
+    script.turn(cycle, HALF_CYCLES)?;
+    script.expect_new_screen("LFO and the cycle")?;
+    script.key(LFO, false)?;
+    script.tap(HOME)?;
+    script.tap(HOME)?;
+    script.expect_new_screen("HOME from the stretch")?;
+    script.turn(SELECT, -1)
+}
+
 /// Makes the filters in the first slot and in the synthesizers steep, and gives the distortion in
 /// the second slot its slowest type and all of its options. Selects the first track again.
 fn choose_costliest(script: &mut Script) -> Result<(), PrototypeError> {
@@ -207,7 +245,13 @@ fn choose_costliest(script: &mut Script) -> Result<(), PrototypeError> {
             script.turn(knob, clicks)?;
         }
         script.expect_new_value("the options of a distortion")?;
-        for _ in 0..3 {
+        script.tap(HOME)?;
+        script.expect_new_screen("HOME from a distortion to the slots")?;
+        for knob in [first, tone] {
+            script.turn(knob, HALF_MIX)?;
+        }
+        script.expect_new_value("the mixes of a filter and an equalizer")?;
+        for _ in 0..2 {
             script.tap(HOME)?;
         }
         script.expect_new_screen("HOME from a distortion")?;
@@ -319,6 +363,7 @@ impl ChipScript {
             SceneSetup::Costliest => {
                 add_effects(&mut script)?;
                 assign_modulators(&mut script)?;
+                stretch_chops(&mut script)?;
                 choose_costliest(&mut script)?;
                 move_effects(&mut script)
             }

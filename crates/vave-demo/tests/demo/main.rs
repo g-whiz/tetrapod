@@ -10,6 +10,8 @@ mod effects;
 #[cfg(test)]
 mod hits;
 #[cfg(test)]
+mod moved_hits;
+#[cfg(test)]
 mod stored;
 
 use vave_demo::{
@@ -410,7 +412,7 @@ fn the_preview_of_a_chop_falls_silent_without_a_key() {
     let mut interface = Interface::new();
     let last = Control::Key(Key::white(15).unwrap());
     let place = Control::Key(Key::white(6).unwrap());
-    let [edit, seq] = [Button::Edit, Button::Seq].map(Control::Button);
+    let [edit, home] = [Button::Edit, Button::Home].map(Control::Button);
     let mut send = |event| interface.handle(event, &mut session, Time::from_millis(0));
     for (control, is_down) in [
         (place, true),
@@ -419,8 +421,10 @@ fn the_preview_of_a_chop_falls_silent_without_a_key() {
         (place, false),
         (last, true),
         (last, false),
-        (seq, true),
-        (seq, false),
+        (home, true),
+        (home, false),
+        (edit, true),
+        (edit, false),
         (last, true),
         (edit, true),
         (edit, false),

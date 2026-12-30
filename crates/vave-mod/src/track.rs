@@ -583,6 +583,19 @@ impl TrackModulation {
         own().unwrap_or_else(|| self.track_value(parameter))
     }
 
+    /// Returns the value of a parameter after its curve in the voice that started last, or the
+    /// [`track_value`](Self::track_value) if that voice has ended.
+    ///
+    /// A screen shows it for a parameter that differs between voices.
+    #[must_use]
+    pub fn newest_value(&self, parameter: ParameterIndex) -> f32 {
+        let latest = self.latest;
+        match latest.filter(|voice| self.voices.sounding(*voice).is_some()) {
+            Some(voice) => self.voice_value(parameter, voice),
+            None => self.track_value(parameter),
+        }
+    }
+
     /// Returns what [`voice_value`](Self::voice_value) gives for each voice, in the order of
     /// their numbers.
     ///

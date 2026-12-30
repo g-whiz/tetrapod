@@ -1,3 +1,4 @@
+mod live;
 mod modulation;
 mod parts;
 
@@ -20,6 +21,7 @@ use crate::{
     Effects, Key, Mixer, Modulation, Sounds, Strip,
     chop::{self, ChopValue},
     effects::{Effect, EffectPart, Third},
+    live::Live,
     mixer::FULL,
     modulators::Part,
     notes,
@@ -114,6 +116,8 @@ pub struct Session {
     modulation: Modulation,
     modulation_changes: [u32; TRACKS],
     modulator_positions: [[Option<ModulatorPosition>; SLOTS]; TRACKS],
+    /// Where the modulators have moved the values on the screen.
+    pub(crate) live: Live,
     effects: Effects,
     block_start: u32,
     /// The loudest sample of each track in its last blocks, from 0 to 128.
@@ -160,6 +164,7 @@ impl Session {
             modulation: Modulation::new(),
             modulation_changes: [0; TRACKS],
             modulator_positions: [[None; SLOTS]; TRACKS],
+            live: Live::new(),
             effects: Effects::START,
             block_start: 0,
             peaks: [0; TRACKS],
@@ -175,6 +180,7 @@ impl Session {
     pub fn next_block(&mut self, patches: &[Patch; TRACKS], output: &mut BlockOutput) {
         self.sequencer.next_block(&self.song, patches, output);
         self.block_start = self.block_start.wrapping_add(BLOCK_FRAMES.into());
+        self.live.next_block();
     }
 
     /// Returns the mixer.
@@ -733,8 +739,8 @@ const INSERT_KEYS: u8 = 5;
 const SEND_KEYS: u8 = 9;
 const MODULATION_KEYS: u8 = 128;
 
-/// The first key of the hits among those of the sound of a track, which has fewer values, and
-/// the number of keys of each hit.
+/// The first key of the hits among those of a drum kit, whose sound has fewer values, and the
+/// number of keys of each hit. The values of the chops of a sampler use these keys too.
 const FIRST_HIT: u8 = 128;
 const HIT_KEYS: u8 = 2;
 
@@ -778,7 +784,8 @@ impl UndoKey {
             CHOP_KEYS => Self::Chop(number),
             SOUND_KEYS..INSERT_KEYS => {
                 let track = TrackIndex::new(group - SOUND_KEYS).ok()?;
-                match number.checked_sub(FIRST_HIT) {
+                let is_kit = Session::kind(track) == TrackKind::Drums;
+                match number.checked_sub(FIRST_HIT).filter(|_| is_kit) {
                     None => Self::Sound(track, number),
                     Some(number) => {
                         let part = SoundPart::ALL.get(usize::from(number % HIT_KEYS))?;
@@ -921,7 +928,7 @@ mod tests {
                 .turn_assignment(
                     track,
                     of_modulator,
-                    Destination::of_instrument(value % 40),
+                    (Destination::of_instrument(value % 40), None),
                     detents,
                 )
                 .map(|_| ()),

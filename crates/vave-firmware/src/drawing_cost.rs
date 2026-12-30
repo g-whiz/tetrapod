@@ -42,6 +42,8 @@ const FRAMES: usize = 256;
 const LATER_PICTURES: u32 = 3;
 /// The blocks between two pictures, which last 46 ms.
 const BLOCKS_BETWEEN: u32 = 8;
+/// The blocks that show how fast a value moves.
+const FAST_BLOCKS: u32 = 90;
 /// The blocks of two bars at 165 BPM, after which a launched scene plays.
 const BLOCKS_OF_LAUNCH: u32 = 502;
 
@@ -203,8 +205,7 @@ impl Device {
             self.show_editors(key - 6);
         }
         for (key, name) in INSTRUMENTS {
-            self.open(key);
-            self.tap(Control::Button(Button::Seq));
+            self.open_track(key);
             self.read_waveforms();
             self.measure(name);
         }
@@ -218,6 +219,9 @@ impl Device {
         name(PART, "effects");
         self.show_effects();
         self.show_modulators();
+        self.show_live_values();
+        self.show_live_sounds("moving", None);
+        self.show_live_sounds("blurred", Some(60));
         name(PART, "demo");
         self.show_chop();
         self.show_chop_pages();
@@ -270,8 +274,7 @@ impl Device {
 
     /// Moves the frame over the engines of a synthesizer.
     fn show_engines(&mut self) {
-        self.open(8);
-        self.tap(Control::Button(Button::Seq));
+        self.open_track(8);
         name(SCREEN, "engines");
         for _ in 0..4 {
             self.turn(Knob::Algorithm, 1);
@@ -284,8 +287,7 @@ impl Device {
     /// overview, and `sound` one on the first screen of the track. ALGORITHM turns by `clicks`
     /// there.
     fn show_pages(&mut self, key: u8, (sound, clicks): (u8, i8)) {
-        self.open(key);
-        self.tap(Control::Button(Button::Seq));
+        self.open_track(key);
         self.tap(white(sound));
         if clicks != 0 {
             self.turn(Knob::Algorithm, clicks);
@@ -311,7 +313,16 @@ impl Device {
             self.turn_pages(|_| ());
             self.tap(home);
         }
-        self.turn(Knob::Algorithm, -6);
+        for _ in 0..2 {
+            self.turn(Knob::Select, 1);
+            self.turn(Knob::Algorithm, 1);
+        }
+        name(SCREEN, "three slots");
+        self.turn_pages(|_| ());
+        for _ in 0..3 {
+            self.turn(Knob::Algorithm, -6);
+            self.turn(Knob::Select, -1);
+        }
         self.tap(home);
         self.tap(home);
         self.tap(black(1));
@@ -346,8 +357,7 @@ impl Device {
     #[inline(never)]
     fn show_modulators(&mut self) {
         let [home, lfo, edit] = [Button::Home, Button::Lfo, Button::Edit].map(Control::Button);
-        self.open(8);
-        self.tap(Control::Button(Button::Seq));
+        self.open_track(8);
         self.press(Some(lfo));
         for knob in [Knob::One, Knob::Two, Knob::Three, Knob::Four] {
             self.turn(knob, 20);
@@ -364,6 +374,11 @@ impl Device {
         }
         self.measure("modulators");
         self.turn(Knob::Select, -3);
+        self.tap(edit);
+        self.tap(edit);
+        self.measure("connections");
+        self.tap(home);
+        self.tap(home);
         for kind in MODULATORS {
             self.tap(edit);
             self.measure(kind);
@@ -395,6 +410,180 @@ impl Device {
         self.tap(home);
     }
 
+    /// Lets an LFO move the values behind the pictures of effects and every value of the mixer,
+    /// slowly and then too fast for the display.
+    #[inline(never)]
+    fn show_live_values(&mut self) {
+        const KNOBS: [Knob; 4] = [Knob::One, Knob::Two, Knob::Three, Knob::Four];
+        let [home, lfo, edit] = [Button::Home, Button::Lfo, Button::Edit].map(Control::Button);
+        self.open(12);
+        self.tap(Control::Button(Button::Fx));
+        let assign = |device: &mut Self, amount| {
+            device.press(Some(lfo));
+            for knob in KNOBS {
+                device.turn(knob, amount);
+            }
+            device.release(Some(lfo));
+        };
+        let turn_effects = |device: &mut Self, clicks| {
+            for next in [1, 1, -2] {
+                device.turn(Knob::Algorithm, clicks);
+                device.turn(Knob::Select, next);
+            }
+        };
+        turn_effects(self, 1);
+        assign(self, 40);
+        self.measure("slots, every mix moves");
+        assign(self, -40);
+        turn_effects(self, -1);
+        for (clicks, slow, fast) in [
+            (1, "filter, moving", "filter, blurred"),
+            (1, "distortion, moving", "distortion, blurred"),
+            (1, "EQ, moving", "EQ, blurred"),
+            (1, "compressor, moving", "compressor, blurred"),
+            (1, "gate, moving", "gate, blurred"),
+            (1, "ring modulator, moving", "ring modulator, blurred"),
+        ] {
+            self.turn(Knob::Algorithm, clicks);
+            self.tap(edit);
+            assign(self, 40);
+            self.measure(slow);
+            for (rate, screen) in [(60, Some(fast)), (-60, None)] {
+                self.press(Some(lfo));
+                self.tap(edit);
+                self.release(Some(lfo));
+                self.tap(edit);
+                self.turn(Knob::Two, rate);
+                self.tap(home);
+                self.tap(home);
+                self.tap(Control::Button(Button::Fx));
+                self.tap(edit);
+                if let Some(screen) = screen {
+                    self.measure_fast(screen);
+                }
+            }
+            self.tap(home);
+        }
+        self.turn(Knob::Algorithm, -6);
+        self.tap(home);
+        self.tap(home);
+        self.tap(black(1));
+        for (amount, screen) in [(40, Some("mixer, every value moves")), (-40, None)] {
+            for next in [1, 1, 1, -3] {
+                assign(self, amount);
+                self.turn(Knob::Select, next);
+            }
+            if let Some(screen) = screen {
+                self.measure(screen);
+            }
+        }
+        self.tap(home);
+    }
+
+    /// Lets an LFO move the four values of each page of a synthesizer, of some hits, and of a
+    /// chop. `rate` is the turn of its rate that makes it too fast for the display.
+    #[inline(never)]
+    fn show_live_sounds(&mut self, part: &str, rate: Option<i8>) {
+        const SOUNDS: [(u8, u8, i8, &str); 7] = [
+            (8, 0, 0, "synthesizer"),
+            (4, 0, 0, "chop"),
+            (0, 0, 0, "kick"),
+            (0, 1, 0, "snare"),
+            (0, 2, 0, "clap"),
+            (0, 4, 0, "hi-hat"),
+            (0, 6, 2, "FM"),
+        ];
+        /// The place of the page of the voices among those of a synthesizer.
+        const VOICES: usize = 5;
+        let [home, lfo, edit] = [Button::Home, Button::Lfo, Button::Edit].map(Control::Button);
+        name(PART, part);
+        let mut last = None;
+        for (track, key, clicks, sound) in SOUNDS {
+            self.open_track(track);
+            if let Some(rate) = rate.filter(|_| last != Some(track)) {
+                self.press(Some(lfo));
+                self.tap(edit);
+                self.release(Some(lfo));
+                self.tap(edit);
+                self.turn(Knob::Two, rate);
+                self.tap(home);
+                self.tap(home);
+                self.open_track(track);
+            }
+            last = Some(track);
+            self.tap(white(key));
+            if clicks != 0 {
+                self.turn(Knob::Algorithm, clicks);
+            }
+            if track == 4 {
+                self.tap(Control::Button(Button::OctaveUp));
+                self.read_waveforms();
+            } else {
+                self.show_live_page(sound, rate.is_some());
+                self.tap(edit);
+            }
+            while self.is_lit(Button::OctaveDown) {
+                self.tap(Control::Button(Button::OctaveDown));
+            }
+            for page in 0..PAGES.len() {
+                if (track, page) == (8, VOICES) {
+                    self.turn(Knob::One, 7);
+                    self.turn(Knob::Two, 1);
+                }
+                self.show_live_page(sound, rate.is_some());
+                if !self.is_lit(Button::OctaveUp) {
+                    break;
+                }
+                self.tap(Control::Button(Button::OctaveUp));
+            }
+            self.tap(home);
+        }
+    }
+
+    /// Measures a page while the first modulator moves its values, and removes the connections.
+    fn show_live_page(&mut self, screen: &str, is_fast: bool) {
+        const KNOBS: [Knob; 4] = [Knob::One, Knob::Two, Knob::Three, Knob::Four];
+        let lfo = Some(Control::Button(Button::Lfo));
+        for amount in [40, -40] {
+            self.press(lfo);
+            for knob in KNOBS {
+                self.turn(knob, amount);
+            }
+            self.release(lfo);
+            if amount < 0 {
+                return;
+            }
+            self.read_waveforms();
+            if is_fast {
+                self.measure_fast(screen);
+            } else {
+                self.measure(screen);
+            }
+        }
+    }
+
+    /// Measures a screen as [`measure`](Self::measure) does, but plays every block, so that the
+    /// screen sees how fast its values move.
+    fn measure_fast(&mut self, screen: &str) {
+        self.play_whole(FAST_BLOCKS);
+        name(SCREEN, screen);
+        self.picture.forget();
+        for _ in 0..=LATER_PICTURES {
+            self.measure_picture();
+            self.play_whole(BLOCKS_BETWEEN);
+        }
+    }
+
+    fn play_whole(&mut self, blocks: u32) {
+        self.interface.advance(self.session, self.now());
+        for _ in 0..blocks {
+            self.sound.render(self.session, self.block);
+        }
+        self.blocks += blocks;
+        self.interface.advance(self.session, self.now());
+        self.session.sample_values();
+    }
+
     /// Holds LFO and assigns each modulator to the values of all four knobs.
     fn assign_all(&mut self) {
         self.press(Some(Control::Button(Button::Lfo)));
@@ -408,8 +597,7 @@ impl Device {
     }
 
     fn show_chop(&mut self) {
-        self.open(4);
-        self.tap(Control::Button(Button::Seq));
+        self.open_track(4);
         self.press(white(2));
         self.tap(Control::Button(Button::Edit));
         self.release(white(2));
@@ -443,18 +631,16 @@ impl Device {
 
     /// Shows the low battery on the overview, the battery page, and then the page with three bars.
     fn show_battery(&mut self) {
-        const BLOCKS_OF_HOLD: u32 = 70;
         self.set_battery(540);
         self.measure("overview, low battery");
         let glo = Some(Control::Button(Button::Glo));
         self.press(glo);
-        self.blocks += BLOCKS_OF_HOLD;
-        self.interface.advance(self.session, self.now());
-        self.interface.move_water(self.session, self.now());
+        self.tap(Control::Button(Button::Edit));
+        self.release(glo);
         self.measure("battery, one bar");
         self.set_battery(640);
         self.measure("battery, three bars");
-        self.release(glo);
+        self.tap(Control::Button(Button::Home));
     }
 
     /// Waits until the bars show a count, with a USB host.
@@ -577,6 +763,13 @@ impl Device {
         self.release(white(key));
     }
 
+    /// Opens the instrument of the track that a white key of the overview belongs to.
+    fn open_track(&mut self, key: u8) {
+        self.open(key);
+        self.tap(Control::Button(Button::Home));
+        self.tap(Control::Button(Button::Edit));
+    }
+
     /// Replaces the song by one with full first clips. All notes start on the first page,
     /// last `steps` steps, and are in rows that the editors show together.
     fn fill_clips(&mut self, steps: u8, change: fn(Note) -> Option<Note>) -> Option<()> {
@@ -660,6 +853,7 @@ impl Device {
         self.sound.render(self.session, self.block);
         self.blocks += blocks;
         self.interface.advance(self.session, self.now());
+        self.session.sample_values();
         self.interface.move_water(self.session, self.now());
     }
 

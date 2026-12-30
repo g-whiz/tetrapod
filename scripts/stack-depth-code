@@ -99,6 +99,7 @@ HELD_CALLS = {
     "<vave_project::read::Input>::take::<2>": (SOURCE, 4),
     "<vave_project::read::Input>::take::<4>": (SOURCE, 4),
     "<vave_project::read::Input>::take::<8>": (SOURCE, 4),
+    "<vave_project::read::Input>::take::<12>": (SOURCE, 4),
     "<vave_project::writer::Writer<vave_firmware::flash_projects::DarkFlash>>::step": (CHECK, 2),
 }
 # The entry for exceptions. It never returns, so its instructions do not show that an

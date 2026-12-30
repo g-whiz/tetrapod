@@ -161,15 +161,40 @@ pub(crate) struct Screens<'a> {
     pub(crate) modulation: &'a Modulation,
 }
 
-/// How far the changes of a track have come.
+/// The parts of the patch of a track that some values of the screens have not reached yet.
+///
+/// A turned knob belongs to one part, so that the other ones need no comparison.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Progress {
-    /// The patch has every value.
-    Done,
-    /// Values are left for the next block.
-    Partial,
-    /// The patch refuses a value.
-    Refused,
+pub(crate) struct Behind {
+    pub(crate) modules: Modules,
+    pub(crate) modulators: bool,
+}
+
+impl Behind {
+    pub(crate) const NOTHING: Self = Self {
+        modules: Modules {
+            instrument: false,
+            channel: false,
+            inserts: false,
+        },
+        modulators: false,
+    };
+}
+
+/// A choice of the modules of a track.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Modules {
+    pub(crate) instrument: bool,
+    pub(crate) channel: bool,
+    pub(crate) inserts: bool,
+}
+
+impl Modules {
+    const ALL: Self = Self {
+        instrument: true,
+        channel: true,
+        inserts: true,
+    };
 }
 
 /// Gives a new track its modules and the values of the session. Returns whether the patch
@@ -196,7 +221,7 @@ pub(crate) fn set_up(
         let change = PatchChange::Module(*place, Some(module));
         is_accepted &= patch.apply(&change).is_ok();
     }
-    for setting in wanted(patch, track, screens, voices) {
+    for setting in wanted(patch, track, screens, voices, Modules::ALL) {
         if let Some(change) = setting.missing_in(patch) {
             is_accepted &= patch.apply(&change).is_ok();
         }
@@ -208,8 +233,12 @@ pub(crate) fn set_up(
     is_accepted && is_whole
 }
 
-/// Moves a patch towards the values of the session, and collects the same changes for its
-/// track.
+/// Moves the parts of a patch that are behind towards the values of the session, and collects the
+/// same changes for its track.
+///
+/// Afterwards, `behind` names what the next block has to do. A new module brings the modulators
+/// up too, because the connections to the old one go with it. Returns whether the patch accepts all
+/// of these changes.
 #[inline(never)]
 pub(crate) fn follow(
     patch: &mut Patch,
@@ -217,42 +246,41 @@ pub(crate) fn follow(
     track: TrackIndex,
     screens: Screens<'_>,
     voices: u8,
-) -> Progress {
-    let mut progress = Progress::Done;
-    for setting in wanted(patch, track, screens, voices) {
+    behind: &mut Behind,
+) -> bool {
+    let mut is_accepted = true;
+    for setting in wanted(patch, track, screens, voices, behind.modules) {
         let Some(change) = setting.missing_in(patch) else {
             continue;
         };
         if changes.room() < setting.changes() || !changes.add(change) {
-            return Progress::Partial;
+            return is_accepted;
         }
-        if patch.apply(&change).is_err() {
-            progress = Progress::Refused;
-        }
+        behind.modulators |= matches!(change, PatchChange::Module(..));
+        is_accepted &= patch.apply(&change).is_ok();
     }
-    let is_whole = modulators::follow(patch, screens.modulation.track(track), |patch, change| {
-        if !changes.add(change) {
-            return false;
-        }
-        if patch.apply(&change).is_err() {
-            progress = Progress::Refused;
-        }
-        true
-    });
+    let is_whole = !behind.modulators
+        || modulators::follow(patch, screens.modulation.track(track), |patch, change| {
+            if !changes.add(change) {
+                return false;
+            }
+            is_accepted &= patch.apply(&change).is_ok();
+            true
+        });
     if is_whole {
-        progress
-    } else {
-        Progress::Partial
+        *behind = Behind::NOTHING;
     }
+    is_accepted
 }
 
-/// Returns everything that the screens can change in the patch of a track. One pass through the
-/// tables of the modules finds all of it.
+/// Returns everything that the screens can change in these modules of a track. One pass through
+/// their tables finds all of it.
 fn wanted<'a>(
     patch: &Patch,
     track: TrackIndex,
     screens: Screens<'a>,
     voices: u8,
+    modules: Modules,
 ) -> impl Iterator<Item = Setting> + use<'a> {
     let Screens {
         sounds,
@@ -264,7 +292,7 @@ fn wanted<'a>(
     let kit = (kind == Some(&TrackKind::Drums)).then(|| sounds.kit());
     let synthesizer = sounds.synthesizer(track);
     let most = Norm::for_choice(voices.saturating_sub(1), VOICE_COUNTS);
-    let of_instrument =
+    let of_instrument = modules.instrument.then(|| {
         patch
             .parameters(Place::Instrument)
             .filter_map(move |(descriptor, parameter)| {
@@ -276,22 +304,30 @@ fn wanted<'a>(
                     (None, None) => return None,
                 };
                 Some(Setting::Value(parameter, value))
-            });
-    let channel = mixer.strip(track).parameters();
-    let of_channel = patch
-        .parameters(Place::Channel)
-        .filter_map(move |(descriptor, parameter)| {
-            let has_number = |(number, _): &&(u8, Norm)| *number == descriptor.number();
-            let (_, value) = channel.iter().find(has_number)?;
-            Some(Setting::Value(parameter, *value))
-        });
-    let of_inserts = effects.slots(track).flat_map(|(slot, effect)| {
-        let place = Place::Insert(slot);
-        let module = Setting::Module(place, effect.kind().map(EffectKind::module));
-        let values = effect.parameters();
-        iter::once(module)
-            .chain(values.map(move |(number, value)| Setting::NewValue(place, number, value)))
+            })
     });
+    let channel = mixer.strip(track).parameters();
+    let of_channel = modules.channel.then(|| {
+        patch
+            .parameters(Place::Channel)
+            .filter_map(move |(descriptor, parameter)| {
+                let has_number = |(number, _): &&(u8, Norm)| *number == descriptor.number();
+                let (_, value) = channel.iter().find(has_number)?;
+                Some(Setting::Value(parameter, *value))
+            })
+    });
+    let of_inserts = modules.inserts.then(|| {
+        effects.slots(track).flat_map(|(slot, effect)| {
+            let place = Place::Insert(slot);
+            let module = Setting::Module(place, effect.kind().map(EffectKind::module));
+            let values = effect.parameters();
+            iter::once(module)
+                .chain(values.map(move |(number, value)| Setting::NewValue(place, number, value)))
+        })
+    });
+    let of_instrument = of_instrument.into_iter().flatten();
+    let of_channel = of_channel.into_iter().flatten();
+    let of_inserts = of_inserts.into_iter().flatten();
     of_instrument.chain(of_channel).chain(of_inserts)
 }
 

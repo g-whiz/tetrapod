@@ -38,6 +38,7 @@ mod demo;
 mod draw;
 mod effects;
 mod interface;
+mod live;
 mod loudness;
 mod mixer;
 mod modulators;

@@ -12,7 +12,7 @@ Tetra is the mascot of the firmware. The user dresses it by turning through eigh
 
 ## 1. Introduction
 
-The owner decided on the mascot, on looks in place of names, and on presets on 2026-12-26 (OD-145 to OD-152 in Section 3 of `docs/design/architecture.md`). On 2026-12-27, they decided that a project has no look (OD-170), what the basic Tetra looks like (OD-196), and that the breaks keep their looks (OD-197). Section 3 repeats what these decisions fix. Everything else here is a proposal, unless it cites a decision.
+The owner decided on the mascot, on looks in place of names, and on presets on 2026-12-26 (OD-145 to OD-152 in Section 3 of `docs/design/architecture.md`). On 2026-12-27, they decided that a project has no look (OD-170), what the basic Tetra looks like (OD-196), and that the breaks keep their looks (OD-197). On 2026-12-29, they decided how the user reaches the presets (OD-211). Section 3 repeats what these decisions fix. Everything else here is a proposal, unless it cites a decision.
 
 A look is chosen with knobs and takes 32 bits, so the unit needs no screen for typing and no room for typed text.
 
@@ -42,6 +42,7 @@ Section 2 of `docs/design/architecture.md` defines track, insert, send, and modu
 - The seed of a project has a Tetra of its own (OD-148).
 - Samples have looks too (OD-149). Those of the seven breaks stay as they are (OD-197).
 - Presets are saved separately from projects and shared between them. There are 4 preset slots each for drum kits, samplers, and synthesizers, and a preset includes the modulators and the effects of the track (OD-150).
+- SEL on the overview, SAVE on the screens of an instrument, and a turn of PRESETS on both lead to the presets. On the screens of a drum track, PRESETS does not (OD-220). Undo takes back a loaded preset (OD-211).
 - The wardrobe has ties and no shirts, jackets, or trousers. Tetra holds the drumsticks in its two outer legs, and a djembe stands for the Apache break (OD-151).
 - The firmware has factory presets, and each shows a grey, dressed Tetra. The owner may change this after the first release (OD-152).
 
@@ -174,7 +175,7 @@ The four main colours stand only for the tracks (OD-72), so the colour of an ins
 
 ## 8. Presets
 
-OD-150 fixes the number of the preset slots and that a preset includes the modulators and the effects of its track. The rest of this section is a proposal.
+OD-150 fixes the number of the preset slots and that a preset includes the modulators and the effects of its track. OD-211 fixes how the user reaches, loads, and saves a preset. The rest of this section is a proposal.
 
 ### 8.1. Content
 
@@ -184,6 +185,7 @@ OD-150 fixes the number of the preset slots and that a preset includes the modul
 | The 4 modulators and the 32 connections | Yes |
 | The 3 inserts | Yes |
 | Chops of a sampler | Yes. A chop names its break, and the preset holds no recording. |
+| Wavetables of a synthesizer (OD-224) | Only which tables it plays, because a table of 8 KiB does not fit. What happens to a rendered table that is in no user slot is open (Section 4.6 of `docs/design/engine.md`). |
 | Look of the preset | Yes |
 | Macros | Yes, because connections can read them |
 | Volume, pan, and send levels | No, they stay with the project |
@@ -193,32 +195,32 @@ A preset belongs to one instrument, and the user sees only the presets of the in
 
 ### 8.2. Size
 
-This calculation uses the records of Section 5.4 of `docs/design/project-format.md`. It fills every place: 4 modulators with the largest record, 32 connections, 3 inserts with 16 values each, and 16 chops of 16 bytes. The instruments have the values of the present tables (Section 7.2 of `docs/design/engine.md`).
+This calculation uses the records of Section 5.4 of `docs/design/project-format.md`. It fills every place: 4 modulators with the largest record, 32 connections, 3 inserts with 16 values each, and 16 chops of 20 bytes. The instruments have the values of the present tables (Section 7.2 of `docs/design/engine.md`).
 
 | Part | Arithmetic | Drum kit | Sampler | Synthesizer |
 | --- | --- | --- | --- | --- |
-| Instrument | 3 + 2 x 127, 3 + 2 x 3, 3 + 2 x 24 | 257 | 9 | 51 |
+| Instrument | 3 + 2 x 127, 3 + 2 x 5, 3 + 2 x 24 | 257 | 13 | 51 |
 | Inserts | 3 x (3 + 16 x 2) | 105 | 105 | 105 |
 | Modulators | 4 x (4 + 8 x 2 + 1 + 16 x 2) | 212 | 212 | 212 |
 | Connections | 32 x 7 | 224 | 224 | 224 |
-| Chops | 16 x 16 | 0 | 256 | 0 |
+| Chops | 16 x 20 | 0 | 320 | 0 |
 | Section headers | 3 x 4, or 4 x 4 with chops | 12 | 16 | 12 |
-| Sum in bytes | | 810 | 822 | 604 |
-| With the look (4) and the 4 macros (3 + 4 x 2) | | 825 | 837 | 619 |
-| Also with note effects of the largest size (3 + 36 x 2) | | 900 | 912 | 694 |
+| Sum in bytes | | 810 | 890 | 604 |
+| With the look (4) and the 4 macros (3 + 4 x 2) | | 825 | 905 | 619 |
+| Also with note effects of the largest size (3 + 36 x 2) | | 900 | 980 | 694 |
 
-The largest preset of each instrument therefore fits in 1 KiB. The present inserts have at most 11 values, those of the EQ, and the present step modulator, which has the largest record, has 5 beside its steps. Real presets are therefore smaller.
+The largest preset of each instrument therefore fits in 1 KiB. The present inserts have at most 12 values, those of the EQ, and the present step modulator, which has the largest record, has 5 beside its steps. Real presets are therefore smaller.
 
 Two limits apply:
 
-- A sector of 4 KiB holds 4 presets of 1 KiB only if nothing else is in it. If each sector gets a header and a confirmation on pages of their own, as in the project store, they take 512 bytes. Each preset then has 896 bytes. The drum kit and the sampler with note effects of the largest size exceed this by 4 and 16 bytes. With the 4 note effects that exist, they take 836 and 848 bytes and fit (calculated). The preset format therefore has to allow fewer note effects or use the 512 bytes of the header and the confirmation in another way (open).
-- A new parameter of an instrument adds 2 bytes. The key tracking of the filter (OD-177) and the 4 proposed parameters of the sub oscillator (OD-179) therefore take the largest synthesizer preset from 694 to 704 bytes (calculated). The planned engines of the sampler (OD-144) add some. A sampler with all 128 values that the project format allows would take 1,072 bytes without look and macros, and would not fit in 1 KiB.
+- A sector of 4 KiB holds 4 presets of 1 KiB only if nothing else is in it. If each sector gets a header and a confirmation on pages of their own, as in the project store, they take 512 bytes. Each preset then has 896 bytes. The drum kit with note effects of the largest size exceeds this by 4 bytes, and the sampler by 84. With the 4 note effects that exist, the kit takes 836 bytes and fits. The sampler takes 916 and does not fit, and even without note effects it takes 905 (calculated). The chops therefore need a tighter form in a preset, or the header and the confirmation less room (open).
+- A new parameter of an instrument adds 2 bytes. The key tracking of the filter (OD-177) and the 4 proposed parameters of the sub oscillator (OD-179) therefore take the largest synthesizer preset from 694 to 704 bytes (calculated). The planned engines of the sampler (OD-144) add some. The parameters of the wavetable engine (OD-224) are not designed, so the size of its presets is unknown. A sampler with all 128 values that the project format allows would take 1,136 bytes without look and macros, and would not fit in 1 KiB.
 
 The build should check the largest preset of the catalogue, as `Catalogue::new` does for projects.
 
 ### 8.3. Place in Flash
 
-The proposed place is the free 16 KiB below the projects, `0xC4000..0xC8000`. They are 4 sectors: 3 with 4 presets each, and an empty one. The proposed samples counted on the same 16 KiB, so this decision waits until the size of the image is known. Section 7.2 of `docs/design/architecture.md` names the options (question 15 in Section 10 there).
+The proposed place is the free 16 KiB below the projects, `0xC4000..0xC8000`. They are 4 sectors: 3 with 4 presets each, and an empty one. The proposed samples and wavetables count on the same 16 KiB, so this decision waits until the size of the image is known. Section 7.2 of `docs/design/architecture.md` names the options (question 15 in Section 10 there).
 
 A save writes the 4 presets of one sector into the empty sector, with the new or changed one among them. The old sector counts as empty only after the new one is complete, so a save that fails or loses power loses nothing. This is the method of the project store (Section 7 of `docs/design/project-format.md`), whose rules for confirmations and weak bits apply here too.
 
@@ -230,6 +232,8 @@ The flash allow-list covers only the projects (Section 9.2 of `docs/design/devic
 
 - Loading a preset copies its sound into the project. Changing or deleting the preset later changes no project.
 - Saving a preset writes flash, so it works only while playback is stopped, as for projects (OD-18).
+- On the screens of an instrument, SAVE saves its preset. It jumps to the first free preset slot, or the user chooses a preset slot to overwrite and confirms this (OD-211).
+- A turn of PRESETS on the overview or on the screens of an instrument loads another preset without a confirmation, and undo brings back the sound from before (OD-211). Section 5.12 of `docs/design/interface.md` describes both.
 - A preset that names a missing recording loads, and the chop is silent, as in a project (Section 3.2 of `docs/design/project-format.md`).
 
 ## 9. Drawings
@@ -250,7 +254,7 @@ Questions 1 to 4, 10, and 11 are for the owner.
 4. Should the comparison for a random look also ignore the face (Section 5.2)? Faces are hard to tell apart below 96 pixels, so two presets that differ only in the face look alike in a list.
 5. What happens to the lanes in the clips of a track when it gets a preset? A new module removes the lanes of the old one (Section 4 of `docs/design/sequencer.md`), so loading a preset would delete automation.
 6. Can a preset load while the song plays?
-7. How does the undo take back a loaded preset? The present undo covers no change of a module (Section 5.11.2 of `docs/design/interface.md`).
+7. How does the undo take back a loaded preset? That it does is decided (OD-211), but the present undo covers no change of a module. Section 5.12 of `docs/design/interface.md` proposes a way.
 8. Which function mixes the bits of a seed, and how does its result select the items (Section 5.3)?
 9. How long does the unit take to draw Tetra at each size? A measurement on the unit answers this.
 10. How does a user preset differ from a factory preset, now that the basic Tetra is grey too (Section 7)? The proposal is the ring: grey for a factory preset, and the colour of the instrument with a white pointer for a user preset.

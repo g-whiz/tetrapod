@@ -24,7 +24,6 @@ use core::cell::UnsafeCell;
 
 use partial::Progress;
 use sampler::Sampler;
-use vave_dsp as _;
 use vave_kernels::{
     BLOCK_FRAMES, BlockKernel, Digest, EngineMemory, Event, Kernel, LINE_SAMPLES,
     load::{DELAY_SAMPLES, FullLoad, Stage},
@@ -32,8 +31,8 @@ use vave_kernels::{
     timing::Signal,
 };
 use vave_ram_timing::{
-    CASE_WORDS, CASES, Case, DrumHit, FIRST_COMMAND, HEADER_WORDS, Measurement, READ_RAM,
-    RESULT_WORDS, RESULTS_START, STAGE_WORDS, Work,
+    CASE_WORDS, CASES, Case, FIRST_COMMAND, HEADER_WORDS, Measurement, READ_RAM, RESULT_WORDS,
+    RESULTS_START, STAGE_WORDS, Work,
 };
 
 #[cfg(not(target_os = "none"))]
@@ -238,11 +237,6 @@ fn measure(
                         process(left, right);
                     });
                 });
-            }
-        }
-        Work::DrumHit => {
-            if let Ok(mut hit) = DrumHit::new() {
-                time_blocks(&mut sampler, &mut digest, &mut |left, _| hit.render(left));
             }
         }
         Work::Load(_) => {}

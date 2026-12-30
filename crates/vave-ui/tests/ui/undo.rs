@@ -8,11 +8,11 @@ use crate::stage::{Stage, black, button, clip, white};
 const LOWEST: u8 = 29;
 
 fn undo(stage: &mut Stage) {
-    stage.chord(button(Button::Edit), button(Button::OctaveDown));
+    stage.chord(button(Button::Glo), button(Button::OctaveDown));
 }
 
 fn redo(stage: &mut Stage) {
-    stage.chord(button(Button::Edit), button(Button::OctaveUp));
+    stage.chord(button(Button::Glo), button(Button::OctaveUp));
 }
 
 #[test]
@@ -210,7 +210,7 @@ fn a_cut_that_the_undo_refuses_leaves_the_longer_note_alone() {
     stage.turn(Knob::Select, 3);
     stage.release(white(2));
     stage.wait(1_000);
-    stage.tap(button(Button::Seq));
+    stage.chord(button(Button::Seq), button(Button::Edit));
     stage.press(black(4));
     for (clip, count) in [(0, 128), (1, 124), (2, 3)] {
         stage.open(0, clip);

@@ -84,6 +84,29 @@ struct Leaving {
     fade: Crossfade,
 }
 
+impl Leaving {
+    /// Fades from this insert to the present one, and returns whether the fade is over.
+    #[inline(never)]
+    fn fade_to(
+        &mut self,
+        present: &mut Insert,
+        left: &mut TickBuffer,
+        right: &mut TickBuffer,
+    ) -> bool {
+        let mut old = [*left, *right];
+        let [old_left, old_right] = &mut old;
+        self.insert.process(old_left, old_right);
+        present.process(left, right);
+        if self.waiting > 0 {
+            self.waiting -= 1;
+            [*left, *right] = old;
+            return false;
+        }
+        self.fade.process(&old, left, right);
+        self.fade.is_over()
+    }
+}
+
 /// What a slot reads of the patch and of the modulation in a tick.
 #[derive(Clone, Copy, Debug)]
 struct SlotTick {
@@ -114,7 +137,7 @@ impl InsertSlot {
     pub const fn new(index: InsertIndex) -> Self {
         Self {
             index,
-            present: Insert::Empty,
+            present: Insert::EMPTY,
             leaving: None,
             unknown: None,
             module: Module::First,
@@ -223,41 +246,33 @@ impl InsertSlot {
             self.module = Module::Known;
             self.present.set(values);
         } else if self.leaving.is_none() {
-            let mut next = Insert::new(*wanted, values);
-            next.start_from(left, right);
-            let warm_up = next.warm_up_ticks();
-            let last = mem::replace(&mut self.present, next);
-            if self.module != Module::First {
-                self.leaving = Some(Leaving {
-                    insert: last,
-                    waiting: warm_up,
-                    fade: Crossfade::new(),
-                });
+            self.change(tick, left, right);
+        }
+        if let Some(leaving) = &mut self.leaving {
+            if leaving.fade_to(&mut self.present, left, right) {
+                self.leaving = None;
             }
-            self.module = Module::Known;
-        }
-        let Some(Leaving {
-            insert,
-            waiting,
-            fade,
-        }) = &mut self.leaving
-        else {
+        } else {
             self.present.process(left, right);
-            return;
-        };
-        let mut old = [*left, *right];
-        let [old_left, old_right] = &mut old;
-        insert.process(old_left, old_right);
-        self.present.process(left, right);
-        if *waiting > 0 {
-            *waiting -= 1;
-            [*left, *right] = old;
-            return;
         }
-        fade.process(&old, left, right);
-        if fade.is_over() {
-            self.leaving = None;
+    }
+
+    /// Starts the insert that a tick asks for. This is rare, so the code stays out of that of
+    /// each tick.
+    #[inline(never)]
+    fn change(&mut self, tick: &SlotTick, left: &TickBuffer, right: &TickBuffer) {
+        let mut next = Insert::new(tick.wanted, &tick.values);
+        next.start_from(left, right);
+        let warm_up = next.warm_up_ticks();
+        let last = mem::replace(&mut self.present, next);
+        if self.module != Module::First {
+            self.leaving = Some(Leaving {
+                insert: last,
+                waiting: warm_up,
+                fade: Crossfade::new(),
+            });
         }
+        self.module = Module::Known;
     }
 
     /// Finds the module of the slot in the patch, and counts one that the engine does not know.

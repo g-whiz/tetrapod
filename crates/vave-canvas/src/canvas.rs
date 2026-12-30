@@ -1,7 +1,7 @@
 use core::ops::Range;
 
 use crate::{
-    curves::{self, Curves, Layer, POINTS, Rows},
+    curves::{Curves, Layer, Name, POINTS, Rows},
     keys::{self, Keys, Shape},
 };
 
@@ -353,6 +353,8 @@ struct Limit {
     has_progress: bool,
     /// Whether a shape found no cycles left. All later ones are left out too.
     is_full: bool,
+    /// Whether another canvas goes on with the shapes that this one leaves out.
+    is_set: bool,
 }
 
 impl Limit {
@@ -362,6 +364,7 @@ impl Limit {
         cycles: u32::MAX,
         has_progress: false,
         is_full: false,
+        is_set: false,
     };
     /// The distance between the places of two parts.
     const PART: u32 = 1 << 16;
@@ -393,7 +396,7 @@ pub struct Canvas<'pixels> {
     limit: Limit,
     curves: Option<&'pixels mut Curves>,
     /// The last curve that the content asked for.
-    curve: Option<curves::Name>,
+    curve: Option<Name>,
 }
 
 impl<'pixels> Canvas<'pixels> {
@@ -446,6 +449,7 @@ impl<'pixels> Canvas<'pixels> {
             cycles,
             has_progress: false,
             is_full: false,
+            is_set: true,
         };
         self
     }
@@ -470,6 +474,48 @@ impl<'pixels> Canvas<'pixels> {
         cycles: u32,
         compute: impl FnOnce(&mut Rows),
     ) {
+        if self.begin_curve(area, layers, cycles) {
+            let mut rows = [0; POINTS];
+            compute(&mut rows);
+            self.end_curve(area, &rows, layers, cycles);
+        }
+    }
+
+    /// Does the first half of [`curve`](Self::curve). Returns whether the caller has to compute
+    /// the rows and to give them to [`end_curve`](Self::end_curve) before it draws anything
+    /// else. The two halves save space where many pictures compute curves.
+    #[inline(never)]
+    pub fn begin_curve(&mut self, area: Area, layers: &[Layer], cycles: u32) -> bool {
+        let Some((name, is_known)) = self.find_curve(area, layers, cycles) else {
+            return false;
+        };
+        let mut curves = self.curves.take();
+        if let Some(rows) = curves.as_mut().filter(|_| is_known) {
+            self.layers(area, rows.place(name), layers);
+        }
+        self.curves = curves;
+        !is_known
+    }
+
+    /// Keeps the rows of a curve that [`begin_curve`](Self::begin_curve) asked for, and draws
+    /// it with the same layers. After a long one, the step ends, and the next one draws it.
+    #[inline(never)]
+    pub fn end_curve(&mut self, area: Area, rows: &Rows, layers: &[Layer], cycles: u32) {
+        /// The estimated cycles from which a curve is long.
+        const LONG: u32 = 50_000;
+        if let (Some(curves), Some(name)) = (&mut self.curves, self.curve) {
+            *curves.place(name) = *rows;
+            if cycles >= LONG && self.limit.is_set {
+                self.limit.is_full = true;
+                return;
+            }
+        }
+        self.layers(area, rows, layers);
+    }
+
+    /// Counts a curve and gives it a part. Returns its name and whether its rows are known, or
+    /// `None` if this canvas does not draw the curve.
+    fn find_curve(&mut self, area: Area, layers: &[Layer], cycles: u32) -> Option<(Name, bool)> {
         /// The estimated cycles to take a curve that is known.
         const KNOWN: u32 = 1_000;
         let number = match self.curve {
@@ -479,33 +525,19 @@ impl<'pixels> Canvas<'pixels> {
         let name = (area, number);
         self.curve = Some(name);
         let whole = (area.y * 16, (area.y + area.height) * 16);
-        if !layers
-            .iter()
-            .any(|layer| self.touches(layer.reach(area, whole)))
-        {
-            return;
+        let mut reaches = layers.iter().map(|layer| layer.reach(area, whole));
+        if !reaches.any(|reach| self.touches(reach)) {
+            return None;
         }
-        let known = self
-            .curves
-            .as_ref()
-            .and_then(|curves| curves.get(name).copied());
-        if !self.begin_part(if known.is_some() { KNOWN } else { cycles }) {
-            return;
-        }
-        let rows = known.unwrap_or_else(|| {
-            let mut rows = [0; POINTS];
-            compute(&mut rows);
-            if let Some(curves) = &mut self.curves {
-                curves.keep(name, &rows);
-            }
-            rows
-        });
-        self.layers(area, &rows, layers);
+        let is_known = self.curves.as_ref().is_some_and(|curves| curves.has(name));
+        self.begin_part(if is_known { KNOWN } else { cycles })
+            .then_some((name, is_known))
     }
 
+    #[inline(never)]
     fn layers(&mut self, area: Area, rows: &Rows, layers: &[Layer]) {
         /// The estimated cycles of a column that is only counted, and of one that is drawn.
-        const COLUMN: (u32, u32) = (30, 120);
+        const COLUMN: (u32, u32) = (40, 120);
         /// The estimated cycles of a layer for a row, and for each of its pixels.
         const FILLED: Effort = (100, 8);
         const LINE: Effort = (100, 2);
@@ -536,10 +568,38 @@ impl<'pixels> Canvas<'pixels> {
                 continue;
             }
             let bottom = (area.y + area.height) * 16;
-            let top = self.top;
+            let (x, top, colour) = (columns.start, self.top, layer.colour());
             let lines = near.array_windows();
-            let lines = lines.map(|near| in_strip(layer.ends(*near, bottom), top));
-            self.draw_lines(columns.start, lines, layer.colour());
+            match *layer {
+                Layer::Below(_) | Layer::BothSides(_) => {
+                    let mirrored = i16::from(matches!(layer, Layer::BothSides(_)));
+                    let lines = lines.map(|[_, row, _]| {
+                        in_strip((*row, bottom + mirrored * (bottom - row)), top)
+                    });
+                    self.draw_lines(x, lines, colour);
+                }
+                Layer::Line(half, _) => {
+                    let (above, below) = (top * 16 - half, (top + Self::HEIGHT) * 16 + half);
+                    let first = near.first().copied().unwrap_or_default();
+                    let mut pairs = near.array_windows().map(|[left, right]| {
+                        if left < right {
+                            (*left, *right)
+                        } else {
+                            (*right, *left)
+                        }
+                    });
+                    let (mut upper, mut lower) = pairs.next().unwrap_or((first, first));
+                    let lines = pairs.map(|(next_upper, next_lower)| {
+                        let ends = (upper.min(next_upper), lower.max(next_lower));
+                        (upper, lower) = (next_upper, next_lower);
+                        if ends.0 >= below || ends.1 <= above {
+                            return (0, 0);
+                        }
+                        in_strip((ends.0 - half, ends.1 + half), top)
+                    });
+                    self.draw_lines(x, lines, colour);
+                }
+            }
             let cycles = match self.target {
                 Target::Keys(_) => COLUMN.0,
                 Target::Pixels(_) => COLUMN.1,

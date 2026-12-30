@@ -191,6 +191,49 @@ impl Compressor {
     }
 }
 
+/// The level that a [`Compressor`] gives to constant sounds, for a picture.
+///
+/// It follows from the settings with which the compressor works.
+///
+/// # Examples
+///
+/// ```
+/// use vave_dsp::compressor::{Knee, Makeup, Ratio, Response, Threshold};
+///
+/// let response = Response::new(
+///     Threshold::new(-40.0)?,
+///     Ratio::new(4.0)?,
+///     Knee::new(0.0)?,
+///     Makeup::new(6.0)?,
+/// );
+/// assert!((response.output(-50.0) + 44.0).abs() < 0.001);
+/// assert!((response.output(0.0) + 24.0).abs() < 0.001);
+/// # Ok::<(), vave_dsp::RangeError>(())
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct Response {
+    settings: Settings,
+    makeup: f32,
+}
+
+impl Response {
+    /// Creates the response for the settings of [`Compressor::new`] that do not concern the time.
+    #[must_use]
+    pub fn new(threshold: Threshold, ratio: Ratio, knee: Knee, makeup: Makeup) -> Self {
+        let (attack, release) = (Attack::limited(0.0), Release::limited(0.0));
+        Self {
+            settings: Settings::new(threshold, ratio, knee, attack, release),
+            makeup: makeup.decibels(),
+        }
+    }
+
+    /// Returns the level behind the compressor for a level before it, both in decibels.
+    #[must_use]
+    pub fn output(&self, level: f32) -> f32 {
+        level - self.settings.reduction(level) + self.makeup
+    }
+}
+
 impl Settings {
     fn new(
         threshold: Threshold,

@@ -9,6 +9,8 @@ struct Slow {
     schedule: Schedule,
     display: Vec<u8>,
     now: u32,
+    /// Whether the last picture is complete.
+    is_complete: bool,
 }
 
 impl Slow {
@@ -24,6 +26,7 @@ impl Slow {
             schedule: Schedule::new(),
             display: vec![0; 240 * 240 * 2],
             now: 0,
+            is_complete: true,
         }
     }
 
@@ -33,6 +36,11 @@ impl Slow {
         let now = Time::from_millis(self.now);
         self.now += millis;
         let round = self.schedule.round();
+        let begins = self.schedule.begins_round(now);
+        assert!(
+            !begins || self.is_complete,
+            "a new round has new values before the picture of the last one is complete"
+        );
         if self.schedule.is_late(now) {
             self.interface.move_water(&self.session, round);
         }
@@ -46,7 +54,10 @@ impl Slow {
             self.interface
                 .move_water(&self.session, self.schedule.round());
         }
-        (is_complete, self.schedule.round() != round)
+        let is_round = self.schedule.round() != round;
+        assert!(begins || !is_round || !self.is_complete);
+        self.is_complete = is_complete || self.is_complete && !begins;
+        (is_complete, is_round)
     }
 }
 

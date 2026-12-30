@@ -2,7 +2,7 @@
 
 use vave_engine::SAMPLER;
 use vave_mod::{
-    Descriptor, ModulatorCurve, ModulatorPosition, Norm, Place, SLOTS, SlotIndex, Sum, hash,
+    Descriptor, ModulatorCurve, ModulatorPosition, Norm, Place, SLOTS, SlotIndex, hash,
 };
 use vave_seq::{HistoryError, OTHER_BYTES, TRACKS, TrackIndex};
 
@@ -95,48 +95,18 @@ impl Session {
         }
     }
 
-    /// Returns where the modulators have moved a parameter from this value, from 0 to 1, or `None`
-    /// if none of them can move it. `output` returns the present output of a modulator.
-    pub(crate) fn moved_value(
-        &self,
-        track: TrackIndex,
-        (destination, stored): (Destination, Norm),
-        mut output: impl FnMut(SlotIndex) -> f32,
-    ) -> Option<f32> {
-        let assignments = self.modulation.track(track).assignments().iter().flatten();
-        let target = (destination.place, destination.number);
-        let mut assignments = assignments
-            .filter(|assignment| assignment.target() == target)
-            .peekable();
-        assignments.peek()?;
-        let sum = assignments.fold(Sum::from(stored), |sum, assignment| {
-            let output = output(assignment.slot());
-            sum.connection(assignment.amount().to_f32(), output, None)
-        });
-        Some(sum.limited())
-    }
-
-    /// Returns the present output of a modulator, which is 0 for one that does not run.
-    pub(crate) fn modulator_output(&self, track: TrackIndex, slot: SlotIndex) -> f32 {
-        let kind = self.modulation.track(track).get(slot).kind();
-        let position = self.modulator_position(track, slot);
-        let position = position.filter(|position| position.kind() == kind);
-        position.map_or(0.0, |position| {
-            self.modulator_curve(track, slot).output(position)
-        })
-    }
-
     /// Turns the amount by which a modulator moves a parameter. An amount of 0 takes the
-    /// connection back. Returns the limit if no more connection fits.
+    /// connection back. A new one takes the place `wanted` if that is free. Returns the limit if no
+    /// more connection fits.
     pub(crate) fn turn_assignment(
         &mut self,
         track: TrackIndex,
         slot: SlotIndex,
-        destination: Destination,
+        (destination, wanted): (Destination, Option<u8>),
         detents: i8,
     ) -> Result<Option<Limit>, HistoryError> {
         let modulators = self.modulation.track(track);
-        match modulators.assigned(slot, destination, detents) {
+        match modulators.assigned(slot, destination, wanted, detents) {
             Err(limit) => Ok(Some(limit)),
             Ok(None) => Ok(None),
             Ok(Some((place, assignment))) => {

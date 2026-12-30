@@ -177,7 +177,7 @@ The clips share a pool of 64 note chunks (8 notes) and a pool of 64 lane pages (
 | History for the undo (Section 6.3) | 256 x 16 + 64 | 4,160 |
 | Total in RAM, 34.0 KiB | | 34,768 |
 
-The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. The open project shares 56 KiB with a second project of 15,784 bytes (Section 7.1 of `docs/design/architecture.md`), so 6.6 KiB stay free. The chops of a sampler, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
+The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. The open project shares 56 KiB with a second project of 16,028 bytes (Section 7.1 of `docs/design/architecture.md`), so 6.4 KiB stay free. The chops of a sampler, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
 
 These are sizes in RAM and not in flash, where a project is stored in another form. `docs/design/project-format.md` specifies that form, its size, and how a save survives a power cut.
 
@@ -343,7 +343,7 @@ A larger ring was compared. The largest gesture that is realistic clears a track
 | More than now | 7.6 KiB | 4.5 KiB, if both forms share one buffer |
 | Effect on the rest | A position no longer fits into a byte | A second kind of entry of variable length, for which undo and redo have to swap a clip with its stored form |
 
-The ring keeps 256 entries. They cover four clips of 63 notes with settings of their own and no lanes, or four of 40 notes with two lanes of 16 steps each. A denser form would take about 65% of the 6.8 KiB that are free, for a gesture that is rare and is now refused instead of half undone.
+The ring keeps 256 entries. They cover four clips of 63 notes with settings of their own and no lanes, or four of 40 notes with two lanes of 16 steps each. A denser form would take about 67% of the 6.6 KiB that are free, for a gesture that is rare and is now refused instead of half undone.
 
 These are the slowest calls, measured as in Section 12. The stack is that of the deepest path from the call, and `next_block` needs 1,256 bytes on its own. The path of `apply` is that of a swing, whichever edit it gets:
 
@@ -486,7 +486,7 @@ A take goes through the undo:
 
 - One undo takes back the whole recording (OD-96), which is every note since `Record`, in all passes and in all clips that the track played in between. A redo brings all of them back.
 - An entry of the step is a place for a note in a clip. A place takes one entry however often the take changes it, and a clip has 128 places, so the 256 entries always hold two full clips.
-- Only a take that changes more than 256 places can exceed them. It has to fill parts of three or four clips. No note is lost then, and recording goes on. The step forgets its oldest entries instead, so the undo takes back the last 256 places, and the oldest notes of the take stay in their clips. A ring for the largest take needs 512 entries and 4 KiB more. That is 59% of the 6.8 KiB that are free (Section 4), for a case that is rare, so this design does not propose it.
+- Only a take that changes more than 256 places can exceed them. It has to fill parts of three or four clips. No note is lost then, and recording goes on. The step forgets its oldest entries instead, so the undo takes back the last 256 places, and the oldest notes of the take stay in their clips. A ring for the largest take needs 512 entries and 4 KiB more. That is 61% of the 6.6 KiB that are free (Section 4), for a case that is rare, so this design does not propose it.
 - An undo during the take leaves nothing that was played before it. `History::undo_recorded` also drops all notes that the song does not have yet, such as one whose key is still down or one of the take before, and the redo does not bring these back. Recording goes on, and what the user plays from then on is another step.
 - Another change during a take, such as an edited step, is a step of its own, and so are the notes after it. An edit that is refused or changes nothing does not divide the take. Undo goes back in the order of time, so it takes back these notes, then the edit, and then the notes before it. The interface has to do nothing for this, and its calls of `end_step` do not divide a take. Before the history also covers the knobs of the sound (Section 12), this rule has to be reconsidered, because people turn knobs while they record, and each turn would divide the take.
 
@@ -499,7 +499,7 @@ The button REC needs these parts of the interface (proposal). They hold on every
 | Press REC while the song plays | Begins a take on the shown track, or ends it. If the track plays no clip, the shown clip is launched as well. |
 | Press REC while the song is stopped | Waits for the start, or stops waiting. PLAY then starts the count-in, the song, and the take. |
 | Press REC or PLAY during the count-in | Cancels it. |
-| Hold REC | Shows the record quantization, the count-in, and the metronome on three of the four knobs. The release then neither begins nor ends a take. |
+| Hold GLO and press REC | Opens a page with the record quantization, the count-in, and the metronome on three of the four knobs. REC itself is only pressed (OD-217). |
 | Undo | Calls `undo_recorded` in place of `undo`, also when nothing is recorded. |
 | Light of REC | Solid for `RecordStatus::Off` where a take can begin, and otherwise dark. It flashes fast for `Waiting` and `CountIn`, and with the beat for `Recording`. `Status::recording` gives the value and the track. |
 | Screen | The notes appear as they are stored. If `lost_notes` rises, a message gives the reason of the refusal. |
@@ -697,7 +697,7 @@ The owner answers the other questions. Questions 2 and 3 concern the undo of Sec
 
 2. Is it acceptable that the first undo covers clips, scenes, tunings, the seed, chops, and the values of the instruments, or does it have to include the mixer from the start?
 3. Is one gesture one step, as Section 6.3 describes it, with a pause of 1 s between two turns of the same knob?
-4. Answered by OD-116, which also gives the controls for undo and redo.
+4. Answered by OD-116. OD-218 now gives the controls for undo and redo.
 5. If a chord has more notes than a synthesizer track with several voices can play, which notes are lost? The crate loses the higher ones (Section 3.5), and Section 3 of `docs/design/architecture.md` proposes the rule of OD-117 instead. For a sound with one voice, OD-117 has decided this. The crate plays the lowest note there, so it has to change, and for the last note played it needs the order in which the notes were added, which no project stores. A drum kit loses the hits with the lower numbers. Is that right?
 
 The owner decides the next one by ear. The simulation plays micro-timing and repeats, and Section 4.1 describes what the crate does until then:

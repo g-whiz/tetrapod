@@ -1,6 +1,6 @@
 //! A distortion, which adds overtones to a signal in one of eight ways, and its parameters.
 
-use core::hint::cold_path;
+use core::{array, hint::cold_path, mem};
 
 mod curve;
 mod picture;
@@ -122,6 +122,10 @@ const SMALLEST_STEP: f32 = 0.01;
 const LEVELS: f32 = 128.0;
 
 const TICK: usize = TICK_FRAMES as usize;
+
+/// The frames that a pass of a loop takes, because a jump takes as long as three
+/// multiplications.
+const GROUP: usize = 4;
 
 /// The largest number of frames in a straight part of a fade.
 const POINT: usize = POINT_FRAMES as usize;
@@ -389,14 +393,11 @@ impl Distortion {
 
     /// Mixes the distorted signal with its input, for up to a tick.
     fn process_with_input(&mut self, gains: [f32; 2], left: &mut [f32], right: &mut [f32]) {
-        let mut sums = [[0.0; TICK]; 2];
-        let channels = sums.iter_mut().zip([&*left, &*right]);
-        for ((sums, samples), before) in channels.zip(&mut self.inputs) {
-            unrolled::each_with(sums, samples, |sum, sample| {
-                *sum = sample + *before;
-                *before = sample;
-            });
-        }
+        let [left_input, right_input] = &mut self.inputs;
+        let sums = [
+            sums_of_pairs(left, left_input),
+            sums_of_pairs(right, right_input),
+        ];
         let [mix] = self.mix.target();
         let is_moving = self.mix.moving_frames(1) > 0;
         let share = if is_moving { 1.0 } else { mix };
@@ -407,7 +408,7 @@ impl Distortion {
         for ((samples, sums), gain) in [left, right].into_iter().zip(&sums).zip(gains) {
             let half = 0.5 * gain;
             let (samples, rest) = samples.split_at_mut(moving);
-            let (sums, rest_sums) = sums[..frames].split_at(moving);
+            let (sums, rest_sums) = sums.as_flattened()[..frames].split_at(moving);
             let mut line = self.mix.line();
             unrolled::each_with(samples, sums, |sample, sum| {
                 let [mix] = line.advance();
@@ -477,6 +478,32 @@ impl Distortion {
     }
 }
 
+/// Returns the sum of each sample and the one before it, for up to a tick. `before` is the
+/// sample before the first one, and then the last one.
+///
+/// The groups are made in their place, so that nothing fills the array with zeros first.
+#[inline]
+fn sums_of_pairs(samples: &[f32], before: &mut f32) -> [[f32; GROUP]; TICK / GROUP] {
+    let padded;
+    let tick: &[f32; TICK] = if let Ok(tick) = samples.try_into() {
+        tick
+    } else {
+        cold_path();
+        let mut copy = [0.0; TICK];
+        copy[..samples.len()].copy_from_slice(samples);
+        padded = copy;
+        &padded
+    };
+    let mut last = mem::replace(before, samples.last().copied().unwrap_or(*before));
+    let mut groups = tick.as_chunks().0.iter();
+    array::from_fn(|_| {
+        let [first, second, third, fourth] = groups.next().copied().unwrap_or_default();
+        let sums = [first + last, second + first, third + second, fourth + third];
+        last = fourth;
+        sums
+    })
+}
+
 /// A kind with its state in both channels. Only [`Kind::Rate`] uses the last part.
 type Voice<'a> = (Kind, &'a mut Channels, &'a mut Hold);
 
@@ -498,16 +525,17 @@ impl Input<'_> {
             Kind::Rate => return self.reduce_rate(hold, left, right),
             _ => {}
         }
-        let mut silence = [0.0; TICK];
-        let silence = &mut silence[..left.len().min(TICK)];
+        let mut silence;
+        let mut moving = None;
         let mut level = [0.0];
-        let mut is_moving = false;
         if let Some(bias) = self.bias {
             let [target] = bias.target();
-            is_moving = !channels.silent.rests_at(target) || bias.moving_frames(1) > 0;
-            if is_moving {
+            if !channels.silent.rests_at(target) || bias.moving_frames(1) > 0 {
+                silence = [0.0; TICK];
+                let silence = &mut silence[..left.len().min(TICK)];
                 self.drive(silence);
                 channels.silent.bend(kind, silence, Finish::NONE);
+                moving = Some(&*silence);
             } else {
                 level = [target];
                 channels.silent.bend(kind, &mut level, Finish::NONE);
@@ -517,7 +545,7 @@ impl Input<'_> {
         let channels = [left, right].into_iter().zip(&mut channels.stereo);
         for ((samples, channel), gain) in channels.zip(self.gains) {
             self.drive(samples);
-            if is_moving {
+            if let Some(silence) = moving {
                 channel.bend(kind, samples, Finish::NONE);
                 unrolled::each_with(samples, silence, |sample, silence| {
                     *sample = (*sample - silence) * gain;
@@ -614,6 +642,9 @@ impl Finish {
 impl Channel {
     /// Sends `samples` through `drive`, the curve, and `finish`. Each of the two functions
     /// gets one frame after another.
+    ///
+    /// Only a long step needs the areas at both of its ends. A quiet signal has none, so the
+    /// loop computes each area when a long step asks for it.
     #[inline]
     fn run<C: Curve>(
         &mut self,
@@ -622,30 +653,41 @@ impl Channel {
         mut finish: impl FnMut(f32) -> f32,
     ) {
         let mut before = *self;
+        let mut is_area_known = true;
         let (pairs, last) = samples.as_chunks_mut::<2>();
         for [first, second] in pairs {
-            let middle = Self::at::<C>(drive(*first));
-            let after = Self::at::<C>(drive(*second));
-            let steps = [middle.input - before.input, after.input - middle.input];
-            let sizes = steps.map(f32::abs);
-            let means = if sizes[0].min(sizes[1]) < SMALLEST_STEP {
-                if sizes[0].max(sizes[1]) < SMALLEST_STEP {
-                    [
-                        C::at(before.input + 0.5 * steps[0]),
-                        C::at(middle.input + 0.5 * steps[1]),
-                    ]
-                } else {
-                    cold_path();
-                    [before.mean::<C>(middle), middle.mean::<C>(after)]
-                }
+            let inputs = [drive(*first), drive(*second)];
+            let steps = [inputs[0] - before.input, inputs[1] - inputs[0]];
+            let are_small = steps.map(|step| step.abs() < SMALLEST_STEP);
+            if !are_small[0] && !is_area_known {
+                before = Self::at::<C>(before.input);
+            }
+            let middles = [before.input + 0.5 * steps[0], inputs[0] + 0.5 * steps[1]];
+            let means = if are_small == [true; 2] {
+                middles.map(C::at)
             } else {
-                [
-                    (middle.area - before.area) / steps[0],
-                    (after.area - middle.area) / steps[1],
-                ]
+                let middle = Self::at::<C>(inputs[0]);
+                let mean = if are_small[0] {
+                    cold_path();
+                    C::at(middles[0])
+                } else {
+                    (middle.area - before.area) / steps[0]
+                };
+                before = middle;
+                if are_small[1] {
+                    cold_path();
+                    [mean, C::at(middles[1])]
+                } else {
+                    before = Self::at::<C>(inputs[1]);
+                    [mean, (before.area - middle.area) / steps[1]]
+                }
             };
+            is_area_known = !are_small[1];
+            before.input = inputs[1];
             [*first, *second] = means.map(&mut finish);
-            before = after;
+        }
+        if !is_area_known {
+            before = Self::at::<C>(before.input);
         }
         for sample in last {
             let after = Self::at::<C>(drive(*sample));

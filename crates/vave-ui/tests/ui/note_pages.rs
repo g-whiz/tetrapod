@@ -50,7 +50,8 @@ fn edit_with_a_held_note_opens_its_pages_in_every_step_editor() {
         assert_eq!(after.length(), before.length());
         assert_eq!(after.level().number(), before.level().number() - 40);
         assert_eq!(after.pan().number(), 20);
-        assert_eq!(after.engine_value().number(), 12);
+        let engine_value = if on < 2 { 3 } else { 12 };
+        assert_eq!(after.engine_value().number(), engine_value);
         assert_eq!(after.chance().number(), 90);
         assert_eq!(after.micro_timing(), 12);
         assert_eq!(after.repeats().count(), 3);
@@ -74,18 +75,16 @@ fn the_page_of_the_held_note_that_was_in_view_opens() {
 }
 
 #[test]
-fn home_and_seq_lead_back_to_the_same_page_of_steps() {
-    for way in [Button::Home, Button::Seq] {
-        for on in [0, 2] {
-            let mut stage = opened(on);
-            stage.tap(button(way));
-            assert_eq!(stage.interface.screen(), Screen::Steps);
-            let key = if on == 0 { 6 } else { 7 };
-            stage.tap(white(key));
-            let steps: Vec<u8> = stage.notes(on, 0).iter().map(|note| note.0).collect();
-            let expected = if on == 0 { [21, 22] } else { [16, 16] };
-            assert_eq!(steps, expected, "{way:?} on {on}");
-        }
+fn home_leads_back_to_the_same_page_of_steps() {
+    for on in [0, 2] {
+        let mut stage = opened(on);
+        stage.tap(button(Button::Home));
+        assert_eq!(stage.interface.screen(), Screen::Steps);
+        let key = if on == 0 { 6 } else { 7 };
+        stage.tap(white(key));
+        let steps: Vec<u8> = stage.notes(on, 0).iter().map(|note| note.0).collect();
+        let expected = if on == 0 { [21, 22] } else { [16, 16] };
+        assert_eq!(steps, expected, "track {on}");
     }
 }
 
@@ -93,7 +92,7 @@ fn home_and_seq_lead_back_to_the_same_page_of_steps() {
 fn the_pages_close_when_an_undo_takes_the_note_away() {
     let mut stage = opened(0);
     stage.turn(Knob::One, -3);
-    let undo = |stage: &mut Stage| stage.chord(button(Button::Edit), button(Button::OctaveDown));
+    let undo = |stage: &mut Stage| stage.chord(button(Button::Glo), button(Button::OctaveDown));
     undo(&mut stage);
     assert_eq!(stage.interface.screen(), Screen::Note);
     assert_eq!(stage.notes(0, 0), [(21, 16, 0, 100)]);

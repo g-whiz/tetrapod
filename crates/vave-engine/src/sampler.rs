@@ -1,5 +1,6 @@
 //! The sampler, which plays chops of recordings.
 
+mod stretch;
 mod voice;
 
 use vave_dsp::RingDown;
@@ -14,7 +15,7 @@ use crate::{
     overload::{Cycles, TrackPlan, VoiceLoad},
     voices::{LastTicks, Placement, Previous, Tail, Voices, is_silent},
 };
-use voice::{Values, Voice};
+use voice::{Shifts, Values, Voice};
 
 type Table = ParameterTable<{ table_size(&SAMPLER) }>;
 
@@ -225,9 +226,13 @@ impl Sampler {
         let chop = voice.chop();
         let recording = recordings.get(usize::from(chop.recording()));
         let is_sounding = recording.is_some_and(|recording| {
-            let speed = voice.wanted_speed(&values, recording, context.quarter_notes_per_frame());
+            let is_stretched = chop.settings().speed().is_stretched();
+            let shifts =
+                is_stretched.then(|| Shifts::read(self.table, context.modulation(), index));
+            let quarter_notes = context.quarter_notes_per_frame();
+            let speeds = voice.wanted_speeds(&values, shifts, recording, quarter_notes);
             let recording = recording.up_to(chop.end());
-            let frames_left = voice.set_speed(speed, &recording);
+            let frames_left = voice.set_speeds(speeds, &recording);
             voice.set_gains(&values, &recording);
             let frames = self.voices.frames(index);
             let [_, samples] = self.last_ticks.parts_mut(self.older);

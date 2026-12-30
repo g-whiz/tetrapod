@@ -1,11 +1,11 @@
 //! The waveforms of the chops, which are as loud as the chops play them.
 
 use vave_engine::{
-    chops::{ChopMode, ChopSettings},
+    chops::{ChopMode, ChopSettings, ChopSpeed},
     waveform::Column,
 };
 
-use super::{Label, sound::PANEL, text_before};
+use super::{Label, live::crossed, sound::PANEL, text_before};
 use crate::{
     Interface, Session,
     canvas::{Area, Canvas, Colour, Icon},
@@ -16,6 +16,9 @@ use crate::{
 
 /// The part of the colour of a chop in what its settings take away from the waveform, of 256.
 const LOST_SHARE: u16 = 48;
+/// The estimated cycles by which the lines of a waveform on a page exceed what the canvas counts
+/// for them. Three waveforms above each other would take too long for one step.
+const LINES_CYCLES: u32 = 30_000;
 
 /// Draws the lines of a waveform, whose loudest sample is `height` pixels away from the row
 /// `middle`.
@@ -60,6 +63,41 @@ pub(super) fn chop_waveform(
     let reach = i16::try_from(reach).unwrap_or(height).min(height);
     let gains = gains.iter().copied();
     lines(canvas, x, columns, (middle, height, reach), colour, gains);
+}
+
+/// Draws the waveform of a chop on a page with the levels that the modulators give to it. The
+/// colour is weaker between the lowest and the highest one.
+fn moved_waveform(
+    canvas: &mut Canvas<'_>,
+    x: i16,
+    (columns, gains): (&[Column], &[u8]),
+    (middle, height): (i16, i16),
+    (colour, (low, high)): (Colour, (f32, f32)),
+) {
+    if !canvas.shows(middle - height - 1, 2 * height + 2) {
+        return;
+    }
+    let back = theme::PANEL;
+    let lost = back.mixed(colour, LOST_SHARE);
+    waveform(canvas, x, columns, (middle, height), lost);
+    let is_blurred = high > low;
+    let between = is_blurred.then_some((high, crossed(colour, back)));
+    for (level, colour) in between.into_iter().chain([(low, colour)]) {
+        if is_blurred && !canvas.begin_part(LINES_CYCLES) {
+            continue;
+        }
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "the level lies between 0 and 1"
+        )]
+        let share = (level * 256.0) as u16;
+        let gains = gains.iter().map(|gain| {
+            let gain = u32::from(*gain) * u32::from(share) / 256;
+            u8::try_from(gain).unwrap_or(WHOLE)
+        });
+        lines(canvas, x, columns, (middle, height, height), colour, gains);
+    }
 }
 
 /// Returns a part of a height. A pixel is 256 of its units. The gain [`WHOLE`] counts as 256,
@@ -117,8 +155,13 @@ pub(super) fn page(canvas: &mut Canvas<'_>, interface: &Interface, session: &Ses
         let gains = interface.waves().view_gains();
         let colour = theme::recording(theme::track(interface.track()), chop.recording());
         let place = (PANEL.y + PANEL.height / 2, HEIGHT);
-        let colours = (colour, Some(theme::PANEL));
-        chop_waveform(canvas, LEFT, (columns, gains), place, colours);
+        let levels = session.moved_level_of_chops(interface.track());
+        if levels == (1.0, 1.0) {
+            let colours = (colour, Some(theme::PANEL));
+            chop_waveform(canvas, LEFT, (columns, gains), place, colours);
+        } else {
+            moved_waveform(canvas, LEFT, (columns, gains), place, (colour, levels));
+        }
     }
     let label = Label::new(format_args!("{}", number + 1));
     text_before(
@@ -151,11 +194,15 @@ pub(super) fn symbol(settings: ChopSettings, number: u8) -> (Option<&'static Ico
         ChopSettings::FADE_OUT => &shapes::FADE_OUT,
         ChopSettings::ATTACK => &shapes::ATTACK,
         ChopSettings::RELEASE => &shapes::RELEASE,
+        ChopSettings::CYCLE => &shapes::CYCLE,
+        ChopSettings::LENGTH => &shapes::LENGTH,
         _ => return (None, false),
     };
     let has_effect = match number {
         ChopSettings::FADE_OUT => is_shot,
         ChopSettings::ATTACK | ChopSettings::RELEASE => !is_shot,
+        ChopSettings::CYCLE => settings.speed().is_stretched(),
+        ChopSettings::LENGTH => settings.speed() == ChopSpeed::Free,
         _ => true,
     };
     (Some(icon), has_effect)

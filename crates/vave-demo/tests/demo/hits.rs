@@ -67,11 +67,11 @@ fn the_undo_of_a_sound_brings_the_old_one_back() {
             for knob in [Knob::Presets, Knob::Algorithm].into_iter().take(changes) {
                 send(Event::Turn(knob, -3));
             }
-            send(Event::Press(Control::Button(Button::Edit)));
+            send(Event::Press(Control::Button(Button::Glo)));
             for _ in 0..changes {
                 tap(send, Button::OctaveDown);
             }
-            send(Event::Release(Control::Button(Button::Edit)));
+            send(Event::Release(Control::Button(Button::Glo)));
         })
     };
     let expected = play(0);
@@ -123,7 +123,8 @@ fn play_change(hit: u8, change: impl FnOnce(&mut dyn FnMut(Event))) -> Vec<Frame
     send(Event::Turn(Knob::Select, hit.cast_signed()));
     send(Event::Press(key(0)));
     send(Event::Release(key(0)));
-    tap(&mut send, Button::Seq);
+    tap(&mut send, Button::Home);
+    tap(&mut send, Button::Edit);
     sound.render(&mut session, &mut vec![[0; 2]; SECOND / 2]);
     let mut send = |event| interface.handle(event, &mut session, time);
     tap(&mut send, Button::Play);

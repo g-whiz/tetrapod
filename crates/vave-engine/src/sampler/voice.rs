@@ -1,18 +1,24 @@
 use vave_dsp::{
-    FadeOut, StereoGain, TICK_FRAMES,
+    FadeOut, SAMPLE_RATE, StereoGain, TICK_FRAMES,
     decoder::Speed,
     envelope::{Attack, Decay, Envelope, Release, Sustain},
+    exp2,
     three_bit::Decoder,
 };
 use vave_mod::{Amount, Norm, TrackModulation, VoiceIndex};
 use vave_seq::NoteStart;
 
-use super::Table;
+use super::{
+    Table,
+    stretch::{Cycles, Span, Stretch},
+};
 use crate::{
-    Recording, SAMPLER_LEVEL, SAMPLER_PAN, SAMPLER_PITCH, TickBuffer,
-    chops::{Chop, ChopMode, ChopSettings},
+    Recording, SAMPLER_CYCLE, SAMPLER_LENGTH, SAMPLER_LEVEL, SAMPLER_PAN, SAMPLER_PITCH,
+    TickBuffer,
+    chops::{Chop, ChopMode, ChopSettings, ChopSpeed, pitch_factor},
     note::pan_gains,
-    voices::{NoteFrames, Tail},
+    recording::to_f32,
+    voices::{NoteFrames, Reader, Tail},
 };
 
 const TICK: usize = TICK_FRAMES as usize;
@@ -24,6 +30,23 @@ pub(super) struct Values {
     pitch: f32,
     level: f32,
     pan: f32,
+}
+
+/// The shifts of the cycles and of the free length in octaves, which only stretched chops use.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Shifts {
+    cycle: f32,
+    length: f32,
+}
+
+impl Shifts {
+    pub(super) fn read(table: Table, modulation: &TrackModulation, voice: VoiceIndex) -> Self {
+        let of_voice = |number| table.voice_value(modulation, number, voice);
+        Self {
+            cycle: of_voice(SAMPLER_CYCLE),
+            length: of_voice(SAMPLER_LENGTH),
+        }
+    }
 }
 
 impl Values {
@@ -46,6 +69,10 @@ struct Sound {
     pan: f32,
     attack: Attack,
     release: Release,
+    /// The length of a cycle in frames, or 0 without a time-stretch.
+    cycle: f32,
+    /// The length of the chop, compared with the own one, or 1 if it is not free.
+    length: f32,
 }
 
 impl Sound {
@@ -55,6 +82,17 @@ impl Sound {
             ChopMode::Envelope => settings.applied(ChopSettings::ATTACK),
         };
         let release = settings.applied(ChopSettings::RELEASE);
+        let speed = settings.speed();
+        let cycle = if speed.is_stretched() {
+            settings.applied(ChopSettings::CYCLE) * SAMPLE_RATE
+        } else {
+            0.0
+        };
+        let length = if speed == ChopSpeed::Free {
+            settings.applied(ChopSettings::LENGTH)
+        } else {
+            1.0
+        };
         Self {
             pitch: settings.applied(ChopSettings::PITCH),
             level: settings.applied(ChopSettings::LEVEL),
@@ -63,6 +101,8 @@ impl Sound {
                 .unwrap_or(Attack::MIN),
             release: Release::new(release.clamp(Release::MIN.seconds(), Release::MAX.seconds()))
                 .unwrap_or(Release::MIN),
+            cycle,
+            length,
         }
     }
 
@@ -72,14 +112,25 @@ impl Sound {
     }
 }
 
+/// How fast a chop goes on.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Speeds {
+    /// How many samples of the recording pass in each frame.
+    place: Speed,
+    /// The cycles, if the chop is stretched.
+    cycles: Option<Cycles>,
+}
+
 /// The sounding chop.
 #[derive(Clone, Debug)]
 pub(super) struct Voice {
     /// The part of the recording as it was when the note started, with the present settings.
     chop: Chop,
     sound: Sound,
-    decoder: Decoder,
-    /// The speed of the last tick, or `None` before the first one.
+    reader: Reader,
+    /// What moves the reader if the chop is stretched.
+    stretch: Option<Stretch>,
+    /// How fast the chop went on in the last tick, or `None` before the first one.
     speed: Option<Speed>,
     envelope: Envelope,
     /// The gains of the level, the pan, and the level of the note.
@@ -88,6 +139,8 @@ pub(super) struct Voice {
     fade: Option<FadeOut>,
     /// The gain that the level of the note gives.
     note_gain: f32,
+    /// The fine offset of the note in semitones.
+    note_offset: f32,
     note_pan: Amount,
     is_released: bool,
     has_ended: bool,
@@ -106,12 +159,14 @@ impl Voice {
         Self {
             chop,
             sound,
-            decoder,
+            reader: decoder.into(),
+            stretch: None,
             speed: None,
             envelope,
             gain: StereoGain::new(left, right),
             fade: None,
             note_gain,
+            note_offset: note.pitch().semitones() - f32::from(note.number().number()),
             note_pan,
             is_released: false,
             has_ended: false,
@@ -139,33 +194,58 @@ impl Voice {
         }
     }
 
-    /// Returns the speed that the settings and the parameters ask for.
-    pub(super) fn wanted_speed(
+    /// Returns the speeds that the settings and the parameters ask for. A stretched chop has
+    /// `shifts`, and no other one.
+    pub(super) fn wanted_speeds(
         &self,
         values: &Values,
+        shifts: Option<Shifts>,
         recording: &Recording<'_>,
         quarter_notes_per_frame: f32,
-    ) -> Speed {
-        let speed = self.chop.settings().speed();
-        let pitch = self.sound.pitch + values.pitch;
-        speed.playback(recording, quarter_notes_per_frame, pitch)
+    ) -> Speeds {
+        let settings = self.chop.settings();
+        let semitones = self.sound.pitch + values.pitch + self.note_offset;
+        let length = match shifts {
+            Some(shifts) if settings.speed() == ChopSpeed::Free => {
+                self.sound.length * exp2(shifts.length)
+            }
+            _ => self.sound.length,
+        };
+        Speeds {
+            place: settings.playback(recording, quarter_notes_per_frame, semitones, length),
+            cycles: shifts.map(|shifts| Cycles {
+                speed: recording.speed_with(pitch_factor(semitones)),
+                length: self.sound.cycle * exp2(shifts.cycle),
+            }),
+        }
     }
 
-    /// Moves to the gains of a tick, after [`set_speed`](Self::set_speed). Those of a new chop
+    /// Returns the samples from the present place in the chop to the last one of `recording`.
+    fn samples_left(&self, recording: &Recording<'_>) -> f32 {
+        match &self.stretch {
+            Some(stretch) => stretch.samples_left(self.end(recording)) - 1.0,
+            None => recording.samples_left(self.reader.decoder()),
+        }
+    }
+
+    fn end(&self, recording: &Recording<'_>) -> u32 {
+        recording.samples().min(self.chop.end())
+    }
+
+    /// Moves to the gains of a tick, after [`set_speeds`](Self::set_speeds). Those of a new chop
     /// are already there, apart from the fade-out.
     pub(super) fn set_gains(&mut self, values: &Values, recording: &Recording<'_>) {
         let [left, right] = self.sound.gains(values, self.note_gain, self.note_pan);
-        let end = recording.samples().min(self.chop.end());
-        let samples = end.saturating_sub(self.chop.start());
+        let samples = self.end(recording).saturating_sub(self.chop.start());
         let passed = self
             .speed
             .map_or(0.0, |speed| speed.value() * f32::from(TICK_FRAMES));
-        let rest = (recording.samples_left(&self.decoder) - passed) / to_f32(samples.max(1));
+        let rest = (self.samples_left(recording) - passed) / to_f32(samples.max(1));
         let fade = self.chop.settings().gain_before_end(rest);
         self.gain.set(left * fade, right * fade);
     }
 
-    /// Moves to the speed of a tick, and returns the number of frames up to the last sample
+    /// Moves to the speeds of a tick, and returns the number of frames up to the last sample
     /// of `recording`, which ends with the chop.
     ///
     /// A rising speed stops before the chop would end within its fade. Without this limit, a
@@ -176,20 +256,36 @@ impl Voice {
         clippy::cast_sign_loss,
         reason = "a fade has few frames, and a cast of a negative or a large number stops at the end of the range"
     )]
-    pub(super) fn set_speed(&mut self, wanted: Speed, recording: &Recording<'_>) -> usize {
-        let left = recording.samples_left(&self.decoder);
+    pub(super) fn set_speeds(&mut self, wanted: Speeds, recording: &Recording<'_>) -> usize {
+        let end = self.end(recording);
+        if wanted.cycles.is_none() {
+            self.stretch = None;
+        } else if self.stretch.is_none() {
+            let unread = recording.samples_left(self.reader.decoder());
+            self.stretch = Some(Stretch::new(end.saturating_sub(unread as u32 + 1)));
+        }
+        let left = self.samples_left(recording);
         let fade = self.fade.as_ref();
         let fade_frames = fade.map_or(FadeOut::FRAMES, FadeOut::frames_left);
         let speed = match self.speed {
             Some(last) => {
                 let largest = (left / fade_frames as f32).max(last.value());
-                Speed::new(wanted.value().min(largest)).unwrap_or(last)
+                Speed::new(wanted.place.value().min(largest)).unwrap_or(last)
             }
-            None => wanted,
+            None => wanted.place,
         };
         self.speed = Some(speed);
-        self.decoder.set(speed);
-        (left / speed.value() + 1.0) as usize
+        let frames_left = left / speed.value() + 1.0;
+        if let (Some(stretch), Some(cycles)) = (&mut self.stretch, wanted.cycles) {
+            let span = Span {
+                start: self.chop.start(),
+                end,
+            };
+            stretch.follow(&mut self.reader, recording, span, cycles, frames_left);
+        } else {
+            self.reader.decoder_mut().set(speed);
+        }
+        frames_left as usize
     }
 
     /// Adds the next tick to both channels, or the part of it from the start of the note on.
@@ -209,13 +305,17 @@ impl Voice {
         let frames_left = start.saturating_add(frames_left);
         let (before, sounding) = samples.split_at_mut(start);
         before.fill(0.0);
-        if recording
-            .render_three_bit(&mut self.decoder, sounding)
-            .is_err()
-        {
+        if self.reader.render(recording, sounding).is_err() {
             return false;
         }
-        self.has_ended = recording.has_played(&self.decoder);
+        let end = self.end(recording);
+        self.has_ended = match (&mut self.stretch, self.speed) {
+            (Some(stretch), Some(speed)) => {
+                stretch.advance(speed, sounding.len());
+                stretch.has_reached(end)
+            }
+            _ => recording.has_played(self.reader.decoder()),
+        };
         if let Some(end) = frames.end() {
             let held = usize::from(end).saturating_sub(start).min(sounding.len());
             let (held, released) = sounding.split_at_mut(held);
@@ -249,7 +349,7 @@ impl Voice {
     /// Goes on in `tail`, in place of the chop that it held.
     pub(super) fn fade_out(self, tail: &mut Tail) {
         let fade = self.fade.unwrap_or_else(|| self.gain.fade_out());
-        tail.start(self.chop, self.decoder, self.envelope.level(), fade);
+        tail.start(self.chop, self.reader, self.envelope.level(), fade);
     }
 
     /// Returns whether the chop stays silent.
@@ -258,12 +358,4 @@ impl Voice {
             || self.envelope.is_finished()
             || self.fade.as_ref().is_some_and(FadeOut::is_over)
     }
-}
-
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "a relative error of 2 to the power of -24 changes no pitch that can be heard"
-)]
-const fn to_f32(samples: u32) -> f32 {
-    samples as f32
 }

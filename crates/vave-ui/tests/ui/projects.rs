@@ -57,9 +57,7 @@ fn a_tap_on_home_shows_the_list_while_the_music_goes_on() {
     assert!(stage.session.is_running());
     stage.tap(home());
     assert_eq!(stage.interface.screen(), Screen::Projects);
-    stage.press(home());
-    stage.wait(400);
-    stage.release(home());
+    stage.chord(button(Button::Glo), home());
     assert_eq!(stage.interface.screen(), Screen::Overview);
     assert!(stage.session.is_running());
 }
@@ -163,7 +161,7 @@ fn an_empty_place_opens_an_empty_project_and_the_first_one_comes_back() {
     let fx = button(Button::Fx);
     stage.tap(fx);
     stage.turn(Knob::Algorithm, 2);
-    stage.tap(fx);
+    stage.tap(home());
     stage.press(button(Button::Lfo));
     stage.turn(Knob::Two, 9);
     stage.tap(button(Button::Edit));
@@ -318,9 +316,7 @@ fn home_leaves_the_question_and_saves_nothing() {
         Screen::SaveQuestion,
         "it is still not saved"
     );
-    stage.press(home());
-    stage.wait(400);
-    stage.release(home());
+    stage.chord(button(Button::Glo), home());
     assert_eq!(stage.interface.screen(), Screen::Overview);
     assert!(stage.session.is_running());
 }
@@ -394,7 +390,7 @@ fn the_undo_does_not_reach_the_project_before() {
     add_note(&mut stage);
     stage.tap(home());
     choose(&mut stage, 1);
-    stage.chord(button(Button::Edit), button(Button::OctaveDown));
+    stage.chord(button(Button::Glo), button(Button::OctaveDown));
     assert!(!has_notes(&stage));
 }
 
@@ -408,7 +404,7 @@ fn a_slow_store_gets_one_request_after_the_other_and_nothing_changes_meanwhile()
     let save = Some(ProjectRequest::Save(place(0)));
     assert_eq!(stage.interface.project_request(), save);
     stage.event(Event::Turn(Knob::Select, -1));
-    stage.tap(button(Button::Seq));
+    stage.chord(button(Button::Seq), button(Button::Edit));
     stage.tap(button(Button::Play));
     assert_eq!(stage.interface.project_request(), save);
     assert_eq!(stage.interface.screen(), Screen::Projects);
@@ -658,8 +654,8 @@ fn a_button_that_goes_up_during_a_request_opens_nothing() {
 #[test]
 fn an_undo_a_redo_and_the_editor_of_a_chop_leave_the_project_unsaved() {
     let changes: [fn(&mut Stage); 4] = [
-        |stage| stage.chord(button(Button::Edit), button(Button::OctaveDown)),
-        |stage| stage.chord(button(Button::Edit), button(Button::OctaveUp)),
+        |stage| stage.chord(button(Button::Glo), button(Button::OctaveDown)),
+        |stage| stage.chord(button(Button::Glo), button(Button::OctaveUp)),
         |stage| {
             stage.tap(home());
             stage.turn(Knob::Select, 1);
@@ -674,7 +670,7 @@ fn an_undo_a_redo_and_the_editor_of_a_chop_leave_the_project_unsaved() {
             stage.tap(button(Button::Edit));
             stage.turn(Knob::Two, 3);
             stage.tap(button(Button::Save));
-            stage.chord(button(Button::Edit), button(Button::OctaveDown));
+            stage.chord(button(Button::Glo), button(Button::OctaveDown));
         },
     ];
     for (number, change) in changes.into_iter().enumerate() {
@@ -683,7 +679,7 @@ fn an_undo_a_redo_and_the_editor_of_a_chop_leave_the_project_unsaved() {
         stage.open(0, 0);
         stage.tap(white(1));
         if number == 1 {
-            stage.chord(button(Button::Edit), button(Button::OctaveDown));
+            stage.chord(button(Button::Glo), button(Button::OctaveDown));
         }
         stage.tap(button(Button::Save));
         change(&mut stage);
@@ -720,9 +716,7 @@ fn a_project_that_cannot_be_opened_leaves_the_present_one() {
         assert_eq!(stage.interface.project_request(), None);
         assert_eq!(stage.interface.screen(), Screen::Projects);
         assert_eq!(stage.notes(0, 0), notes);
-        stage.press(home());
-        stage.wait(400);
-        stage.release(home());
+        stage.chord(button(Button::Glo), home());
         stage.turn(Knob::One, -1);
         stage.tap(button(Button::Save));
         let save = ProjectRequest::Save(place(1));
