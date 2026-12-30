@@ -788,7 +788,11 @@ fn a_value_that_is_faster_than_the_pictures_shows_its_whole_way_and_stands_still
         assert!(last == stage.display, "{name}");
         assert!(last == stage.drawn_from(0), "{name} in one step");
     }
-    assert_eq!(unchanged, Vec::<String>::new());
+    assert_eq!(
+        unchanged,
+        ["stretch of a chop"],
+        "its waveform shows neither the cycle nor the length"
+    );
 }
 
 /// Returns the first row of each column in the picture of an effect that differs from the panel.
