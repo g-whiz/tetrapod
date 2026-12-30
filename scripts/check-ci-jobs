@@ -3,9 +3,19 @@ import json
 import re
 import subprocess
 import sys
+from dataclasses import dataclass, field
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+try:
+    from workflow_lines import logical_lines, unquote
+except ImportError as error:
+    print(f"check-ci-jobs: cannot load a module in scripts/: {error}", file=sys.stderr)
+    sys.exit(2)
 
 USAGE = """usage: check-ci-jobs
 
@@ -14,38 +24,64 @@ reports:
 - a recipe with commands that just check or just check-device runs, with its
   arguments, and that no job runs
 - a part that scripts/self-test-device-checks names and that no job runs
+- an image that scripts/device-package packs for the unit and that no job runs
+  through the recovery scenarios
 - a job that the last job, result, does not wait for
 - a job that may be skipped for another reason than the decision of the job scope, or
   that does not hide the documents although it may be skipped
-The workflow is read line by line. A job runs the recipes in its lines
-"run: just RECIPE" and in the list recipe of its matrix, one in each line. Other
-forms and steps with a condition are not seen, so their recipes are reported as missing. Prints one line for
-each finding. Exits 1 if there are findings, and 2 if a file cannot be read."""
+- a job scope or result without the exact lines that decide and that report
+The workflow is read line by line, as check-workflow-pins does. A job runs the recipes
+in its lines "run: just RECIPE" and in the list recipe of its matrix, one in each
+line. Other forms and steps with a condition are not seen, so their recipes are
+reported as missing. Prints one line for each finding. Exits 1 if there are findings,
+and 2 if a file, or a line that could hide something, cannot be read."""
 
 WORKFLOW = Path(".github/workflows/ci.yml")
 COMPLETE_CHECKS = ("check", "check-device")
 PARTS_SCRIPT = "scripts/self-test-device-checks"
 PARTS_RECIPE = "check-device-self-test-images"
+REST_RECIPE = "check-device-self-test-rest"
+REST_PART = "others"
+PACKAGE_SCRIPT = Path("scripts/device-package")
+PACKAGE_RECIPE = "check-device-package-image"
+PACKED_IMAGES = re.compile(r"^    (vave-[a-z-]+(?: \| vave-[a-z-]+)*)\)", re.MULTILINE)
 RESULT_JOB = "result"
 CONDITION = "${{ !cancelled() && needs.scope.outputs.code != 'skip' }}"
-HIDING_STEPS = ("- *hide-documents", "- &hide-documents")
+HIDING_STEPS = ("*hide-documents", "&hide-documents")
+DECISION = "${{ steps.decide.outputs.code }}"
+# The lines of the step after its name. A condition or another command in it could let a
+# run pass that did not do every check.
+DECIDING_LINES = {
+    "scope": ("id: decide", "env:", "GH_TOKEN: ${{ github.token }}", "run: just ci-scope decide"),
+    RESULT_JOB: ("env:", "NEEDS: ${{ toJSON(needs) }}", "run: just ci-scope report"),
+}
 MATRIX_RUN = 'just "${recipe[@]}"'
 WORD = r"[A-Za-z0-9_-]+"
-JOB = re.compile(rf"^  ({WORD}):$")
-KEY = re.compile(rf"^    ({WORD}): *(.*)$")
-RECIPE_LIST = re.compile(r"^        recipe:$")
-RECIPE_ITEM = re.compile(rf"^          - ({WORD}(?: {WORD})*)$")
-STEP = re.compile(r"^      - ")
-RUN = re.compile(rf"^ +(?:- )?run: just ({WORD}(?: {WORD})*)$")
-STEP_CONDITION = re.compile(r"^ +(?:- )?if:")
+RUN = re.compile(rf"^just ({WORD}(?: {WORD})*)$")
 
 
 class SetupError(Exception):
     pass
 
 
+@dataclass
+class Step:
+    """A step with what stands behind its dash, its keys, and its lines as they are."""
+
+    head: str
+    keys: dict[str, str] = field(default_factory=dict)
+    lines: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Job:
+    keys: dict[str, str] = field(default_factory=dict)
+    outputs: dict[str, str] = field(default_factory=dict)
+    recipes: list[tuple[str, ...]] = field(default_factory=list)
+    steps: list[Step] = field(default_factory=list)
+
+
 def load_scope():
-    sys.dont_write_bytecode = True
     loader = SourceFileLoader("ci_scope", str(Path(__file__).resolve().parent / "ci-scope"))
     module = module_from_spec(spec_from_loader("ci_scope", loader))
     loader.exec_module(module)
@@ -72,7 +108,9 @@ def runs_of(recipes, call):
             found.add((name, *arguments))
         values = dict(zip((parameter["name"] for parameter in recipe["parameters"]), arguments))
         for dependency in recipe["dependencies"]:
-            words = [values.get(word[1]) if isinstance(word, list) else word for word in dependency["arguments"]]
+            words = [
+                values.get(word[1]) if isinstance(word, list) and word[0] == "variable" else word for word in dependency["arguments"]
+            ]
             if not all(isinstance(word, str) for word in words):
                 raise SetupError(f"cannot read an argument of {dependency['recipe']} in {name}")
             left.append((dependency["recipe"], *words))
@@ -80,89 +118,106 @@ def runs_of(recipes, call):
 
 
 def jobs_of(text):
+    unreadable = []
+    lines = list(logical_lines(text, unreadable))
+    if unreadable:
+        raise SetupError("; ".join(f"{WORKFLOW}:{number}: {reason}" for number, reason in unreadable))
+    raw = text.split("\n")
+    ends = [number for number, *_ in lines[1:]] + [len(raw) + 1]
     jobs = {}
-    lines = None
-    is_job = False
-    for line in text.split("\n"):
-        if line and not line.startswith(" "):
-            is_job = line == "jobs:"
-        match = JOB.match(line)
-        if is_job and match:
-            lines = jobs.setdefault(match.group(1), [])
-        elif is_job and lines is not None:
-            lines.append(line)
+    parents = []
+    for (number, column, key, value), end in zip(lines, ends):
+        while parents and (parents[-1][0] > column or (key is not None and parents[-1][0] == column)):
+            parents.pop()
+        if key is not None:
+            parents.append((column, key))
+        path = [name for _, name in parents]
+        if len(path) < 2 or path[0] != "jobs":
+            continue
+        job = jobs.setdefault(path[1], Job())
+        if len(path) == 3 and key is not None:
+            job.keys[key] = value
+        elif len(path) == 4 and path[2] == "outputs" and key is not None:
+            job.outputs[key] = value
+        elif path[2:] == ["strategy", "matrix", "recipe"] and key is None:
+            words = unquote(value).split()
+            if not words:
+                raise SetupError(f"{WORKFLOW}:{number}: an item of the list recipe is empty")
+            job.recipes.append(tuple(words))
+        if path[2:3] == ["steps"] and len(path) + (key is None) >= 4:
+            is_new = raw[number - 1].lstrip().startswith("-") and len(path) + (key is None) == 4
+            if is_new:
+                job.steps.append(Step(value if key is None else ""))
+            if not job.steps:
+                raise SetupError(f"{WORKFLOW}:{number}: the line belongs to no step")
+            if key is not None and len(path) == 4:
+                job.steps[-1].keys[key] = value
+            job.steps[-1].lines += raw[number - 1 : end - 1]
     return jobs
 
 
-def steps_of(lines):
-    steps = []
-    for line in lines:
-        if STEP.match(line):
-            steps.append([])
-        if steps:
-            steps[-1].append(line)
-    return steps
-
-
-def matrix_of(lines):
+def calls_of(job):
     calls = []
-    is_list = False
-    for line in lines:
-        item = RECIPE_ITEM.match(line)
-        if RECIPE_LIST.match(line):
-            is_list = True
-        elif is_list and item:
-            calls.append(tuple(item.group(1).split()))
-        elif not line.strip().startswith("#"):
-            is_list = False
-    return calls
-
-
-def calls_of(lines):
-    calls = []
-    for step in steps_of(lines):
-        if any(STEP_CONDITION.match(line) for line in step):
+    for step in job.steps:
+        if "if" in step.keys:
             continue
-        calls += [tuple(match.group(1).split()) for match in map(RUN.match, step) if match]
-        if any(line.strip() == MATRIX_RUN for line in step):
-            calls += matrix_of(lines)
+        run = RUN.match(unquote(step.keys.get("run", "")))
+        if run:
+            calls.append(tuple(run.group(1).split()))
+        if any(line.strip() == MATRIX_RUN for line in step.lines):
+            calls += job.recipes
     return calls
 
 
-def check_job(job, lines, scope):
-    keys = dict(match.groups() for match in map(KEY.match, lines) if match)
-    condition = keys.get("if")
-    if job in scope.ALWAYS:
-        return [f"the job {job} has a condition, and it has to run for every commit"] if condition else []
+def check_job(name, job, scope):
+    condition = job.keys.get("if")
+    if name in scope.ALWAYS:
+        return [f"the job {name} has a condition, and it has to run for every commit"] if condition else []
     findings = []
-    if condition != CONDITION or keys.get("needs") != scope.SCOPE_JOB:
-        findings.append(f"the job {job} needs 'needs: {scope.SCOPE_JOB}' and 'if: {CONDITION}'")
-    if not any(line.strip() in HIDING_STEPS for line in lines):
-        findings.append(f"the job {job} may be skipped after a change to documents, and does not hide them")
+    if condition != CONDITION or job.keys.get("needs") != scope.SCOPE_JOB:
+        findings.append(f"the job {name} needs 'needs: {scope.SCOPE_JOB}' and 'if: {CONDITION}'")
+    if not any(step.head in HIDING_STEPS for step in job.steps):
+        findings.append(f"the job {name} may be skipped after a change to documents, and does not hide them")
+    return findings
+
+
+def check_deciding_steps(jobs):
+    findings = []
+    for name, expected in DECIDING_LINES.items():
+        found = [tuple(line.strip() for line in step.lines if line.strip())[1:] for step in jobs.get(name, Job()).steps]
+        if expected not in found:
+            findings.append(f"the job {name} needs a step with a name and then exactly: {' | '.join(expected)}")
+    if jobs.get("scope", Job()).outputs.get("code") != DECISION:
+        findings.append(f"the job scope needs the output 'code: {DECISION}'")
     return findings
 
 
 def check(recipes, text, scope):
     jobs = jobs_of(text)
-    findings = []
+    findings = check_deciding_steps(jobs)
     result = jobs.pop(RESULT_JOB, None)
     if result is None:
         raise SetupError(f"{WORKFLOW} has no job {RESULT_JOB}")
-    keys = dict(match.groups() for match in map(KEY.match, result) if match)
-    needs = {name.strip() for name in keys.get("needs", "").strip("[]").split(",")}
+    needs = {name.strip() for name in result.keys.get("needs", "").strip("[]").split(",")}
     findings += [f"the job {RESULT_JOB} does not wait for the job {job}" for job in jobs if job not in needs]
-    if keys.get("if") != "${{ !cancelled() }}":
+    if result.keys.get("if") != "${{ !cancelled() }}":
         findings.append(f"the job {RESULT_JOB} needs 'if: ${{{{ !cancelled() }}}}'")
-    if f"'{scope.COMPLETE}'" not in keys.get("name", ""):
+    if f"'{scope.COMPLETE}'" not in result.keys.get("name", ""):
         findings.append(f"the name of the job {RESULT_JOB} lacks '{scope.COMPLETE}', which marks a complete run")
     covered = set()
-    for job, lines in jobs.items():
-        findings += check_job(job, lines, scope)
-        for call in calls_of(lines):
+    for name, job in jobs.items():
+        findings += check_job(name, job, scope)
+        for call in calls_of(job):
             covered |= runs_of(recipes, call)
     required = {run for name in COMPLETE_CHECKS for run in runs_of(recipes, (name,))}
     for part in output_of("bash", PARTS_SCRIPT, "--parts").split():
-        required.add((PARTS_RECIPE, part))
+        required.add((REST_RECIPE if part == REST_PART else PARTS_RECIPE, part))
+    # On one computer, all parts run in one call.
+    required.discard((REST_RECIPE, "all"))
+    images = [image for label in PACKED_IMAGES.findall(PACKAGE_SCRIPT.read_text(encoding="utf-8")) for image in label.split(" | ")]
+    if not images:
+        raise SetupError(f"{PACKAGE_SCRIPT} names no image")
+    required |= {(PACKAGE_RECIPE, image) for image in images}
     findings += [f"no job runs: just {' '.join(run)}" for run in sorted(required - covered)]
     return findings
 

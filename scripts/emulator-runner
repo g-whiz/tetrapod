@@ -11,11 +11,9 @@ the crates that toolchain-install fetched:
                        build the runner and run one of its checks on the files
   clippy, doc, nextest run
                        the same as in any other workspace
-  deny                 check the dependencies against the deny.toml of the
-                       runner, which needs network access for the advisory
-                       database
 Except in CI, the checks and the tests of all worktrees share a limit and wait in
-one queue, and those of a flash go first. emulator-queue describes it.
+one queue, and those of a flash go first. emulator-queue describes it. A check then
+runs on the images as they were when it began to wait.
 EOF
 }
 
@@ -25,7 +23,7 @@ case "${command}" in
         usage
         exit 0
         ;;
-    run | clippy | doc | nextest | deny) shift ;;
+    run | clippy | doc | nextest) shift ;;
     *)
         usage >&2
         exit 2
@@ -36,9 +34,14 @@ esac
 source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
 use_toolchain
 
+# The emulator reads them, and they change what it emulates.
+while IFS= read -r name; do
+    [[ "${name}" != FM1_* ]] || unset "${name}"
+done < <(compgen -e)
+
 manifest="${runner}/Cargo.toml"
 export CARGO_TARGET_DIR="${root}/target/emulator-runner"
-# Runs a program once the queue has places for the check $1. A flash works on its own copy
+# Runs a program once the queue has places for its check. A flash works on its own copy
 # of the commit, and only it uses this path.
 wait_and_run() {
     local options=()
@@ -48,11 +51,12 @@ wait_and_run() {
 
 case "${command}" in
     run)
-        [[ -z "${CI:-}" ]] || exec cargo run --quiet --release --locked --manifest-path "${manifest}" "$@"
         [[ "${1:-}" != -- ]] || shift
+        program="${CARGO_TARGET_DIR}/release/vave-emulator-runner"
         # A build holds no place of the queue.
         cargo build --quiet --release --locked --manifest-path "${manifest}"
-        wait_and_run "${1:-}" "${CARGO_TARGET_DIR}/release/vave-emulator-runner" "$@"
+        [[ -z "${CI:-}" ]] || exec "${program}" "$@"
+        wait_and_run --pin "${CARGO_TARGET_DIR}/pinned" "${1:-}" "${program}" "$@"
         ;;
     clippy | doc) exec cargo "${command}" --locked --manifest-path "${manifest}" "$@" ;;
     nextest)
@@ -60,5 +64,4 @@ case "${command}" in
         cargo nextest run --no-run --locked --manifest-path "${manifest}"
         wait_and_run tests cargo nextest "$@" --locked --manifest-path "${manifest}"
         ;;
-    deny) exec cargo deny --locked --manifest-path "${manifest}" --config "${runner}/deny.toml" check "$@" ;;
 esac

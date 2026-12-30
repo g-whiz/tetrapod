@@ -1,5 +1,8 @@
 #!/usr/bin/env -S python3 -I
+import contextlib
+import hashlib
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -11,15 +14,18 @@ USAGE = """usage: self-test-emulator-queue
 
 Runs emulator-queue with small programs in place of the emulator, in a directory of
 its own and on 4 processors, of which 3 are places and 1 is for builds. Checks the
-order, the limit, killed runs, and that a flash goes first. Exits 1 on a failure."""
+order, the limit, killed runs, that a flash goes first, that a run keeps the files that
+it waited with, and how emulator-runner calls the queue. Exits 1 on a failure. With
+fewer than 4 processors, it only says so, except in CI, where it exits 2."""
 
-QUEUE = Path(__file__).resolve().parent / "emulator-queue"
+SCRIPTS = Path(__file__).resolve().parent
+QUEUE = SCRIPTS / "emulator-queue"
 PROGRAM = """nproc >"$1.processors"
 echo "$1" >>starts
 until [[ -e "$1.end" ]]; do sleep 0.05; done"""
 LIMIT_S = 30
 # Long enough for a run that may start to look for its place several times.
-SETTLE_S = 1.6
+SETTLE_S = 3.2 * float(re.search(r"^POLL_S = ([\d.]+)$", QUEUE.read_text(), re.MULTILINE).group(1))
 
 
 class Failure(Exception):
@@ -100,8 +106,9 @@ class Case:
 
 def starts_in_order(case):
     case.run("first", "sound-in-time")
+    # Each run needs so many places that only one of two neighbours can run at a time.
     names = ["one", "all", "other", "last"]
-    for name, check in zip(names, ["sound", "sound-in-time", "silence", "results"]):
+    for name, check in zip(names, ["sound", "sound-in-time", "silence", "effects-in-time"]):
         case.wait_in_queue(name, check)
     case.end("first")
     case.expect_start("one")
@@ -111,6 +118,9 @@ def starts_in_order(case):
     case.expect_start("all")
     case.expect_no_start("other", "last")
     case.end("all")
+    case.expect_start("other")
+    case.expect_no_start("last")
+    case.end("other")
     case.expect_start("last")
     expect(case.starts() == ["first", *names], f"the order was {case.starts()}")
 
@@ -185,7 +195,7 @@ def flash_goes_first(case):
     case.wait_in_queue("waiter", "sound-in-time")
     case.wait_in_queue("later")
     case.wait_in_queue("flash", "recovery", "--first")
-    expect("at place 1 of the queue" in case.log("flash"), case.log("flash"))
+    expect("at position 1 of the queue" in case.log("flash"), case.log("flash"))
     case.end("one")
     case.expect_no_start("waiter", "later", "flash")
     case.end("two")
@@ -211,6 +221,230 @@ def tells_the_wait_once(case):
     expect("silence starts with 1 threads after it waited" in case.log("waiter"), case.log("waiter"))
 
 
+def collected_places_are_not_running(case):
+    for name in ("one", "two"):
+        case.run(name)
+    # This one collects the third place.
+    case.wait_in_queue("collects", "sound-in-time")
+    case.expect_no_start("collects")
+    case.wait_in_queue("later", "silence")
+    shown = case.show()
+    expect("2 threads run" in shown and shown.count("sound-in-time") == 1, f"show counts a run that waits: {shown}")
+    expect("sound-in-time" not in case.log("later"), f"a run that waits is told as running: {case.log('later')}")
+
+
+def blocked_output_stops_nobody(case):
+    case.run("holder")
+    case.run("second")
+    reader, writer = os.pipe()
+    os.set_blocking(writer, False)
+    with contextlib.suppress(BlockingIOError):
+        while True:
+            os.write(writer, b"x" * 4096)
+    os.set_blocking(writer, True)
+    # It needs one place more than are free, and nobody reads what it says.
+    case.processes["blocked"] = subprocess.Popen(
+        [QUEUE, "run", "sound-in-time", "bash", "-c", PROGRAM, "bash", "blocked"],
+        cwd=case.directory,
+        env=case.environment,
+        stderr=writer,
+        start_new_session=True,
+    )
+    until(lambda: "sound-in-time" in case.show(), "the ticket of the run with the blocked output")
+    case.wait_in_queue("later", "silence")
+    case.end("holder")
+    case.end("second")
+    case.expect_start("blocked")
+    case.expect_no_start("later")
+    (case.directory / "blocked.log").touch()
+    case.end("blocked")
+    case.expect_start("later")
+    os.close(reader)
+    os.close(writer)
+
+
+def start_pinned(case, name, check, *files, store="pinned", options=()):
+    runner = case.directory / "runner"
+    command = [QUEUE, "run", *options, "--pin", case.directory / store, check, runner, check, *files]
+    with open(case.directory / f"{name}.log", "w") as log:
+        case.processes[name] = subprocess.Popen(
+            command, cwd=case.directory, env=case.environment, stdout=log, stderr=log, start_new_session=True
+        )
+
+
+def write_runner(case, text):
+    # Cargo and device-build replace a file and do not write into it.
+    new = case.directory / "runner.new"
+    new.write_text(f'#!/bin/sh\necho {text} "$@"\ncat "$2"\n[ -z "$3" ] || echo result >"$3"\n')
+    new.chmod(0o755)
+    new.rename(case.directory / "runner")
+
+
+def keeps_the_files_that_it_waited_with(case):
+    write_runner(case, "old runner")
+    image, output = case.directory / "image.bin", case.directory / "output"
+    image.write_text("old image\n")
+    output.write_text("earlier\n")
+    case.run("holder", "sound-in-time")
+    start_pinned(case, "check", "sound", "image.bin")
+    start_pinned(case, "writing", "song-times", image, output)
+    for name in ("check", "writing"):
+        until(lambda: "waits for" in case.log(name), f"the wait of {name}")
+    write_runner(case, "new runner")
+    image.write_text("new image\n")
+    # This run deletes what no other one keeps.
+    start_pinned(case, "newer", "silence", image)
+    until(lambda: "waits for" in case.log("newer"), "the wait of newer")
+    entries = {path.name for path in (case.directory / "pinned").iterdir() if path.is_dir()}
+    expect(hashlib.sha256(b"old image\n").hexdigest() in entries and len(entries) == 4, f"the copies are {entries}")
+    case.end("holder")
+    for name, age in (("check", "old"), ("writing", "old"), ("newer", "new")):
+        expect(case.processes[name].wait(LIMIT_S) == 0, f"{name} failed: {case.log(name)}")
+        lines = case.log(name).splitlines()
+        expect(any(line.startswith(f"{age} runner") for line in lines) and f"{age} image" in lines, f"{name} ran other files: {lines}")
+    expect(output.read_text() == "result\n", "the result went to a copy")
+    start_pinned(case, "last", "sound", image)
+    expect(case.processes["last"].wait(LIMIT_S) == 0, case.log("last"))
+    left = [path for path in (case.directory / "pinned").iterdir() if path.is_dir()]
+    expect(len(left) == 2, f"unused copies stay: {left}")
+
+
+def replaces_a_changed_copy(case):
+    write_runner(case, "runner")
+    image = case.directory / "image.bin"
+    image.write_text("image\n")
+    case.run("holder", "sound-in-time")
+    # This run keeps the copy, so the next one does not delete it first.
+    start_pinned(case, "keeper", "sound", image)
+    until(lambda: "waits for" in case.log("keeper"), "the wait of keeper")
+    copy = case.directory / "pinned" / hashlib.sha256(b"image\n").hexdigest() / "image.bin"
+    copy.chmod(0o600)
+    copy.write_text("changed\n")
+    start_pinned(case, "check", "sound", image)
+    until(lambda: "waits for" in case.log("check"), "the wait of check")
+    case.end("holder")
+    expect(case.processes["check"].wait(LIMIT_S) == 0, case.log("check"))
+    lines = case.log("check").splitlines()
+    expect("image" in lines and "changed" not in lines, f"check ran a changed copy: {lines}")
+
+
+def contents_of(directory):
+    return {path: path.read_bytes() if path.is_file() else None for path in directory.rglob("*")}
+
+
+def deletes_nothing_but_unused_copies(case):
+    write_runner(case, "runner")
+    image = case.directory / "image.bin"
+    image.write_text("image\n")
+    checkout = case.directory / "checkout"
+    subprocess.run(["git", "init", "--quiet", checkout], check=True)
+    for path in ("crates/vave-dsp/lib.rs", "docs/one.md", "target/device/image.bin", f"{'a' * 64}/image.bin"):
+        (checkout / path).parent.mkdir(parents=True, exist_ok=True)
+        (checkout / path).write_text(path)
+    before = contents_of(checkout)
+    start_pinned(case, "mistake", "sound", image, store="checkout")
+    expect(case.processes["mistake"].wait(LIMIT_S) == 2, "a checkout was taken for a store")
+    expect("is no store of copies" in case.log("mistake"), case.log("mistake"))
+    expect(contents_of(checkout) == before, "a checkout given by mistake has changed")
+    # A directory with a file of this name passes for a store, and stays whole too.
+    (checkout / "guard").touch()
+    unused = checkout / ("a" * 64)
+    (checkout / ("b" * 64)).symlink_to("crates")
+    before = {path: text for path, text in contents_of(checkout).items() if path != unused and unused not in path.parents}
+    start_pinned(case, "store", "sound", image, store="checkout")
+    expect(case.processes["store"].wait(LIMIT_S) == 0, case.log("store"))
+    after = contents_of(checkout)
+    expect(not unused.exists(), "an unused copy stays")
+    expect(all(path in after and after[path] == text for path, text in before.items()), "a store lost something else than a copy")
+
+
+def refuses_a_missing_file(case):
+    write_runner(case, "runner")
+    image = case.directory / "image.bin"
+    image.write_text("image\n")
+    for number, files in enumerate((["missing.bin"], [image, "missing.bin"])):
+        start_pinned(case, f"missing-{number}", "silence", *files)
+        expect(case.processes[f"missing-{number}"].wait(LIMIT_S) == 2, "a missing file was accepted")
+        expect("missing.bin is no file" in case.log(f"missing-{number}"), case.log(f"missing-{number}"))
+    start_pinned(case, "parameters", "sound-in-time", image, "output", "32:8:64:lru:746/484")
+    expect(case.processes["parameters"].wait(LIMIT_S) == 0, case.log("parameters"))
+
+
+def a_flash_keeps_its_files_too(case):
+    write_runner(case, "runner")
+    image = case.directory / "image.bin"
+    image.write_text("old image\n")
+    # Of the 4 processors, a flash may use every one, and this leaves none.
+    case.run("holder", "sound-in-time")
+    case.run("build", "sound", "--first")
+    case.wait_in_queue("usual", "silence")
+    start_pinned(case, "flash", "sound", image, options=("--first",))
+    until(lambda: "waits for" in case.log("flash"), "the wait of flash")
+    expect("at position 1 of the queue" in case.log("flash"), case.log("flash"))
+    image.write_text("new image\n")
+    case.end("build")
+    expect(case.processes["flash"].wait(LIMIT_S) == 0, case.log("flash"))
+    expect("old image" in case.log("flash"), case.log("flash"))
+
+
+def knows_every_check_that_reads_one_file(case):
+    source = (SCRIPTS.parent / "tools/vave-emulator-runner/src/main.rs").read_text()
+    lines = re.findall(r"^ +vave-emulator-runner ([a-z0-9-]+) [A-Z]+ [A-Z]+", source, re.MULTILINE)
+    names = re.search(r"^ONE_FILE = \((.*?)^\)", QUEUE.read_text(), re.MULTILINE | re.DOTALL).group(1)
+    known = set(re.findall(r'"([^"]+)"', names)) | {"package", "emulator-package"}
+    expect(set(lines) == known, f"the runner reads one file for {sorted(lines)}, and the queue knows {sorted(known)}")
+
+
+def runner_calls(case, root, *arguments, **environment):
+    """Runs a copy of emulator-runner in root, and returns what it called."""
+    scripts = root / "scripts"
+    scripts.mkdir(parents=True, exist_ok=True)
+    (scripts / "emulator-runner").write_bytes((SCRIPTS / "emulator-runner").read_bytes())
+    (scripts / "device-toolchain.bash").write_text(
+        f"root='{root}' scripts='{scripts}' runner='{root}/tools/vave-emulator-runner'\nuse_toolchain() {{ :; }}\n"
+    )
+    calls = case.directory / "calls"
+    calls.unlink(missing_ok=True)
+    programs = case.directory / "bin"
+    programs.mkdir(exist_ok=True)
+    runner = root / "target/emulator-runner/release/vave-emulator-runner"
+    runner.parent.mkdir(parents=True, exist_ok=True)
+    for path, name in ((programs / "cargo", "cargo"), (scripts / "emulator-queue", "queue"), (runner, "runner")):
+        path.write_text(f'#!/bin/sh\necho {name}${{FM1_FLASH_CUT:+ with FM1_FLASH_CUT}} "$@" >>"{calls}"\n')
+        path.chmod(0o755)
+    kept = {key: value for key, value in case.environment.items() if key != "CI"}
+    subprocess.run(
+        ["bash", scripts / "emulator-runner", *arguments],
+        cwd=SCRIPTS,
+        env={**kept, **environment, "PATH": f"{programs}:{os.environ['PATH']}"},
+        check=True,
+    )
+    return [line.replace(f"{root}/", "") for line in calls.read_text().splitlines()]
+
+
+def is_called_by_the_runner(case):
+    manifest = "--locked --manifest-path tools/vave-emulator-runner/Cargo.toml"
+    build = f"cargo build --quiet --release {manifest}"
+    program = "target/emulator-runner/release/vave-emulator-runner"
+    pinned = "--pin target/emulator-runner/pinned"
+    usual, flash = case.directory / "usual", case.directory / "usual/target/flash/run/source"
+    expected = [
+        (usual, ["run", "--", "sound", "a.bin"], {}, [build, f"queue run {pinned} sound {program} sound a.bin"]),
+        (flash, ["run", "--", "sound", "a.bin"], {}, [build, f"queue run --first {pinned} sound {program} sound a.bin"]),
+        (usual, ["run", "--", "sound", "a.bin"], {"CI": "true"}, [build, "runner sound a.bin"]),
+        (usual, ["nextest", "run"], {}, [f"cargo nextest run --no-run {manifest}", f"queue run tests cargo nextest run {manifest}"]),
+        (usual, ["nextest", "run"], {"CI": "true"}, [f"cargo nextest run {manifest}"]),
+        (usual, ["clippy"], {}, [f"cargo clippy {manifest}"]),
+    ]
+    for root, arguments, environment, calls in expected:
+        found = runner_calls(case, root, *arguments, **environment, FM1_FLASH_CUT="0")
+        expect(found == calls, f"{arguments} with {environment} called {found}")
+    # The flash gate has to work in the directory by which emulator-runner knows it.
+    gate = (SCRIPTS / "flash-gate").read_text()
+    for text in ('work="${root}/target/flash/run"', 'export_commit "${work}/source"'):
+        expect(text in gate, f"flash-gate lacks {text}")
+
+
 def runs_without_emulator_do_not_wait(case):
     case.run("holder", "sound-in-time")
     case.run("package", "package")
@@ -223,7 +457,7 @@ def passes_the_status_on(case):
         expect(found == status, f"'{program}' gave {found}")
     result = subprocess.run([QUEUE, "run", "sound", "/no/such/program"], env=case.environment, capture_output=True, text=True, check=False)
     expect(result.returncode == 2 and "cannot run /no/such/program" in result.stderr, result.stderr)
-    for arguments in ([], ["run"], ["run", "sound"], ["show", "more"]):
+    for arguments in ([], ["run"], ["run", "sound"], ["show", "more"], ["run", "--pin"], ["run", "--pin", "a", "sound"]):
         result = subprocess.run([QUEUE, *arguments], env=case.environment, capture_output=True, text=True, check=False)
         expect(result.returncode == 2 and result.stderr.startswith("usage:"), f"{arguments} gave no usage")
 
@@ -235,6 +469,11 @@ def refuses_an_open_directory(case):
     case.start("run")
     expect(case.processes["run"].wait(LIMIT_S) == 2, "an open directory was used")
     expect("only this user can enter" in case.log("run"), case.log("run"))
+    shared.rmdir()
+    (case.directory / "elsewhere").mkdir(mode=0o700)
+    shared.symlink_to("elsewhere")
+    case.start("link")
+    expect(case.processes["link"].wait(LIMIT_S) == 2, "a link was followed")
 
 
 CASES = [
@@ -248,6 +487,15 @@ CASES = [
     flash_uses_places_for_builds,
     flash_goes_first,
     tells_the_wait_once,
+    collected_places_are_not_running,
+    blocked_output_stops_nobody,
+    keeps_the_files_that_it_waited_with,
+    replaces_a_changed_copy,
+    deletes_nothing_but_unused_copies,
+    refuses_a_missing_file,
+    a_flash_keeps_its_files_too,
+    knows_every_check_that_reads_one_file,
+    is_called_by_the_runner,
     runs_without_emulator_do_not_wait,
     passes_the_status_on,
     refuses_an_open_directory,
@@ -260,8 +508,8 @@ def main(argv):
         return 0 if argv in (["-h"], ["--help"]) else 2
     processors = sorted(os.sched_getaffinity(0))[:4]
     if len(processors) < 4:
-        print("self-test-emulator-queue: needs 4 processors", file=sys.stderr)
-        return 2
+        print("self-test-emulator-queue: nothing was tested, because the cases need 4 processors", file=sys.stderr)
+        return 2 if os.environ.get("CI") else 0
     os.sched_setaffinity(0, processors)
     failed = 0
     for test in CASES:
