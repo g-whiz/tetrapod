@@ -1,5 +1,8 @@
 use alloc::rc::Rc;
-use core::{cell::RefCell, time::Duration};
+use core::{
+    cell::{Cell, RefCell},
+    time::Duration,
+};
 use std::{
     ffi::OsString,
     io::{self, ErrorKind, Read, Write},
@@ -66,12 +69,8 @@ impl Host {
     /// Starts the image. Time then passes evenly also while the first processor waits for the
     /// second one, which the emulator would otherwise shorten.
     fn new(image: &[u8]) -> Result<Self, String> {
-        let images = Images {
-            release: image,
-            test: image,
-            starts_second_core: true,
-        };
-        let mut unit = images.connected(QUICK_TO_CLEAR)?;
+        let boots = Cell::default();
+        let mut unit = Images::new(image, image, &boots).connected(QUICK_TO_CLEAR)?;
         unit.reach_main_loop()?;
         Ok(Self(Rc::new(RefCell::new(State {
             unit,

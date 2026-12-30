@@ -130,6 +130,7 @@ setup() {
     export XDG_CONFIG_HOME="${PWD}/config" XDG_STATE_HOME="${PWD}/state" HOME="${PWD}"
     config="${PWD}/config/vave-breaker/device.conf"
     marker="${FAKE_DIRECTORY}/write-marker"
+    stamp=repository/target/flash/passed-vave-firmware
     : >fake/commands
     printf 'running\n' >fake/unit
     printf 'on\n' >fake/power
@@ -3495,8 +3496,271 @@ case_approved_refuses_a_worktree_with_changes() {
     nothing_written
 }
 
+# The checks that a write leaves out after a stamp that stands.
+scenarios_run() {
+    same "$(grep --count --extended-regexp '^check (silence|sound|recovery-block|recovery) ' fake/commands || true)" "$1"
+}
+
+# After a stamp with the change that the caller made, everything runs, for the reason $1.
+approved_runs_everything() {
+    : >fake/commands
+    rm -f fake/restarted
+    unattended 0 flash-gate approved vave-firmware "${approved}"
+    contains output "every emulator check runs, because $1"
+    lacks output "do not run again"
+    scenarios_run 4
+    same "$(count --yes)" 1
+}
+
+set_in_stamp() {
+    sed -i "s/^$1 = .*/$1 = $2/" "${stamp}"
+}
+
+case_approved_leaves_out_the_scenarios_that_passed() {
+    approve vave-firmware
+    scenarios_run 4
+    same "$(find repository/target/flash -mindepth 1)" "${stamp}"
+    same "$(wc -l <"${stamp}")" 11
+    contains "${stamp}" "commit = $(git -C repository rev-parse HEAD)"
+    contains "${stamp}" "package_sha256 = ${approved}"
+    contains "${stamp}" "runner_sha256 = $(printf 'the runner\n' | sha256sum | cut -d ' ' -f 1)"
+    contains "${stamp}" "toolchain_sha256 = $(hash_of repository/scripts/device-pins.bash)"
+    contains "${stamp}" "checks = silence sound recovery-block recovery"
+    : >fake/commands
+    unattended 0 flash-gate approved vave-firmware "${approved}"
+    contains output "the emulator checks silence sound recovery-block recovery do not run again"
+    contains output "done: the package is written and the unit answers"
+    scenarios_run 0
+    # Everything else is built and checked again.
+    in_order "device-build vave-firmware from the commit" "device-build vave-firmware-test from the commit" check-crates \
+        check-build-record "check-package package of vave-firmware linked vave-firmware" "check-flash-code linked vave-firmware" \
+        check-clock-code "check-ram-code linked vave-firmware" "check-ram-code linked vave-firmware-test" \
+        "check ram-reader" "uhubctl off" "m-flasher firmware"
+    # The write has used it up.
+    approved_runs_everything "there is no stamp of flash-gate check"
+}
+
+case_approved_without_a_stamp() {
+    approve vave-firmware
+    rm "${stamp}"
+    approved_runs_everything "there is no stamp of flash-gate check"
+}
+
+case_approved_with_a_stamp_of_the_other_image() {
+    approve vave-firmware-test
+    mv "${stamp}-test" test-stamp
+    approve vave-firmware
+    rm "${stamp}"
+    cp test-stamp "${stamp}-test"
+    approved_runs_everything "there is no stamp of flash-gate check"
+    mv test-stamp "${stamp}"
+    approved_runs_everything "the stamp has another value image"
+}
+
+case_approved_with_an_old_stamp() {
+    local now=1800000000
+    printf '%s\n' "${now}" >fake/set/now
+    fake battery 700
+    approve vave-firmware
+    contains "${stamp}" "checked_at = ${now}"
+    cp -- "${stamp}" whole
+    printf '%s\n' "$((now + 86400))" >fake/set/now
+    : >fake/commands
+    unattended 0 flash-gate approved vave-firmware "${approved}"
+    scenarios_run 0
+    mv -- whole "${stamp}"
+    printf '%s\n' "$((now + 86401))" >fake/set/now
+    approved_runs_everything "the stamp is older than 24 hours"
+}
+
+case_approved_with_a_stamp_from_the_future() {
+    approve vave-firmware
+    set_in_stamp checked_at "$(($(date +%s) + 3600))"
+    approved_runs_everything "the stamp is from the future"
+}
+
+case_approved_with_a_stamp_of_another_commit() {
+    approve vave-firmware
+    git -C repository commit --quiet --allow-empty --message Later
+    approved_runs_everything "the stamp has another value commit"
+}
+
+case_approved_with_a_stamp_of_another_package() {
+    approve vave-firmware
+    set_in_stamp package_sha256 "$(hash_of unit/first.bin)"
+    approved_runs_everything "the stamp has another value package_sha256"
+}
+
+case_approved_with_a_stamp_of_another_runner() {
+    approve vave-firmware
+    fake runner "another runner"
+    approved_runs_everything "the stamp has another value runner_sha256"
+}
+
+# The values of the stamp have to come from the files that the scenarios use.
+case_approved_after_another_build_of_the_commit() {
+    local file field
+    approve vave-firmware
+    contains "${stamp}" "release_sha256 = $(printf 'application of vave-firmware\n' | hash_of /dev/stdin)"
+    contains "${stamp}" "test_sha256 = $(printf 'raw vave-firmware-test\n' | hash_of /dev/stdin)"
+    contains "${stamp}" "core_sha256 = $(printf 'core\n' | hash_of /dev/stdin)"
+    for file in application image-vave-firmware-test; do
+        [[ -e "${stamp}" ]] || approve vave-firmware
+        field=release_sha256
+        [[ "${file}" == application ]] || field=test_sha256
+        fake "${file}" "another build"
+        approved_runs_everything "the stamp has another value ${field}"
+        rm fake/set/"${file}"
+    done
+    rm -rf source
+    mkdir source
+    git -C repository archive HEAD | tar -x -C source
+    approve vave-firmware
+    contains "${stamp}" "source_sha256 = $(cd source && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d ' ' -f 1)"
+}
+
+case_approved_with_a_stamp_of_other_inputs() {
+    local name
+    for name in release_sha256 test_sha256 core_sha256 source_sha256 toolchain_sha256 checks; do
+        approve vave-firmware
+        set_in_stamp "${name}" "$(hash_of unit/first.bin)"
+        approved_runs_everything "the stamp has another value ${name}"
+    done
+}
+
+case_approved_with_a_half_written_stamp() {
+    local lines
+    approve vave-firmware
+    cp -- "${stamp}" whole
+    for lines in 0 5 10; do
+        head --lines="${lines}" whole >"${stamp}"
+        approved_runs_everything "the stamp lacks the value"
+    done
+    # A cut in the last value leaves an earlier time.
+    head --bytes=-4 whole >"${stamp}"
+    approved_runs_everything "the stamp is older than 24 hours"
+    head --bytes=100 whole >"${stamp}"
+    approved_runs_everything "the stamp"
+    printf 'broken\n' >"${stamp}"
+    approved_runs_everything "line 1 of the stamp does not have the form name = value"
+    cp -- whole "${stamp}"
+    set_in_stamp checked_at yesterday
+    approved_runs_everything "the stamp holds no time"
+}
+
+# A run that waits in the queue says so once, and a person has to see it then.
+case_check_shows_a_wait_at_once() {
+    local name
+    fake waits yes
+    unattended 0 flash-gate check vave-firmware
+    for name in silence sound recovery-block recovery ram-reader; do
+        same "$(grep --count "^emulator-queue: ${name} waits\$" output)" 1
+    done
+}
+
+case_approved_with_a_stamp_that_is_no_file() {
+    approve vave-firmware
+    rm "${stamp}"
+    ln -s nowhere "${stamp}"
+    approved_runs_everything "there is no stamp of flash-gate check"
+    mkdir "${stamp}" "${stamp}.new"
+    approved_runs_everything "the stamp cannot be read"
+    mkdir "${stamp}.new"
+    approve vave-firmware
+    chmod 000 "${stamp}"
+    approved_runs_everything "the stamp cannot be read"
+}
+
+no_stamp_stays() {
+    same "$(find repository/target/flash -name 'passed-*')" ""
+}
+
+case_run_that_fails_leaves_no_stamp() {
+    local name command
+    # The first one fails before the emulator starts, and the last one after it.
+    for name in check-flash-code check-silence check-recovery check-ram-reader-run; do
+        for command in "check vave-firmware" "check vave-firmware-test" "flash vave-firmware-test" "approved vave-firmware"; do
+            # flash-approved leaves these two out after a valid stamp.
+            [[ "${command}" != approved* || "${name}" == check-flash-code || "${name}" == check-ram-reader-run ]] || continue
+            approve vave-firmware
+            [[ "${command}" != approved* ]] || command+=" ${approved}"
+            fake "${name}" "it went wrong"
+            # The words are the arguments.
+            # shellcheck disable=SC2086
+            unattended 1 flash-gate ${command}
+            contains output "refused: "
+            no_stamp_stays
+            rm fake/set/"${name}"
+        done
+    done
+    nothing_written
+}
+
+case_killed_check_leaves_no_stamp() {
+    local signal
+    for signal in TERM KILL; do
+        rm -f fake/set/kill-gate
+        approve vave-firmware
+        fake kill-gate "${signal}"
+        setsid --wait repository/scripts/flash-gate check vave-firmware </dev/null >output 2>&1 || true
+        lacks output "every check of this computer passed"
+        no_stamp_stays
+    done
+}
+
+case_no_variable_changes_the_emulator() {
+    export FM1_FLASH_CUT=0 CI=true CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=true
+    approve vave-firmware
+    rm "${stamp}"
+    unattended 0 flash-gate approved vave-firmware "${approved}"
+    rm -f fake/restarted
+    unattended 0 flash-gate flash vave-firmware-test
+    [[ "$(count "check recovery ")" -eq 3 ]] || fail "the scenarios did not run three times"
+    same "$(cat fake/environment)" ""
+}
+
+case_silent_success_of_a_check_is_a_failure() {
+    local name
+    for name in silence sound recovery-block recovery ram-reader; do
+        fake "text-${name}" ""
+        unattended 1 flash-gate check vave-firmware
+        contains output "refused: the emulator check ${name} did not say that it passed"
+        no_stamp_stays
+        rm fake/set/"text-${name}"
+    done
+}
+
+case_success_texts_are_those_of_the_runner() {
+    local text texts
+    texts="$(sed -n '/^declare -A success_texts=/,/^)/s/^ .*="\(.*\)"$/\1/p' "${scripts}/flash-gate")"
+    same "$(wc -l <<<"${texts}")" 6
+    while IFS= read -r text; do
+        grep --quiet --fixed-strings -- "${text}" "${scripts}"/../tools/vave-emulator-runner/src/{main,instrument}.rs \
+            || fail "the runner does not print '${text}'"
+    done <<<"${texts}"
+}
+
+case_stamp_serves_no_other_command() {
+    local command
+    approve vave-firmware-test
+    for command in "flash vave-firmware-test" "bootstrap-unattended ${approved}"; do
+        approve vave-firmware-test
+        : >fake/commands
+        # shellcheck disable=SC2086
+        unattended 0 flash-gate ${command}
+        scenarios_run 4
+        lacks output "do not run again"
+    done
+}
+
+case_check_without_the_runner() {
+    fake runner-file gone
+    refuses_before_contact "the inputs of the emulator checks cannot be read"
+}
+
 case_approved_refuses_a_failed_check() {
     approve vave-firmware
+    rm "${stamp}"
     fake check-sound "the wrong level"
     unattended 1 flash-gate approved vave-firmware "${approved}"
     contains output "refused: the emulator check sound failed"

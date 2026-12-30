@@ -1,15 +1,19 @@
 #!/usr/bin/env -S python3 -I
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
+import re
+import shutil
 import signal
 import stat
 import sys
+import threading
 import time
 from pathlib import Path
 
-USAGE = """usage: emulator-queue run [--first] CHECK COMMAND [ARGUMENT ...]
+USAGE = """usage: emulator-queue run [--first] [--pin DIRECTORY] CHECK COMMAND [ARGUMENT ...]
        emulator-queue show
 
 Limits the emulator runs of all worktrees of this user together. Each processor of
@@ -21,6 +25,11 @@ once that process and the test processes that it started have ended, however the
 CHECK is a check of the emulator runner, or tests for its tests. The runs start in the
 order in which they came. With --first, a run goes before all others that wait and may
 also use the places for builds, as a flash does. A run that has to wait says so once.
+With --pin, COMMAND is the runner with CHECK and its files, and run copies the runner
+and the files that it reads into DIRECTORY before it waits, under the SHA-256 of their
+contents. It is an error if one of them is missing. The copies run, so nothing that is
+built in the meantime takes part. It then deletes the copies that no run uses, and
+nothing else. DIRECTORY has to be empty or missing, or to be such a store already.
 show prints what runs and what waits.
 The places and the tickets of the waiting runs are files that their process locks with
 flock. They lie in one directory for each user, in XDG_RUNTIME_DIR, /run/user, or
@@ -41,12 +50,32 @@ THREADS = {
     "ram-timing-executed": (5, 5),
     "ram-timing-report": (5, 5),
     "recovery": (4, 8),
+    "recovery-release": (4, 8),
+    "recovery-test": (4, 8),
     "store": (4, 8),
     "tests": (4, 8),
 }
 # These start no emulator.
 WITHOUT_EMULATOR = ("package", "emulator-package", "ram-timing-arguments", "recovery-block")
+# These read only their first file. What follows is a file that they write, or a parameter.
+ONE_FILE = (
+    "song-times",
+    "step-8",
+    "time-instructions",
+    "song-times-with-caches",
+    "record-songs",
+    "record-scenes",
+    "ram-timing-estimate",
+    "ram-timing-executed",
+    "sound-in-time",
+    "effects-in-time",
+    "modulation-in-time",
+    "everything-in-time",
+    "costliest-in-time",
+)
 POLL_S = 0.5
+MESSAGE_LIMIT_S = 1
+ENTRY = re.compile(r"[0-9a-f]{64}")
 
 
 class QueueError(Exception):
@@ -135,8 +164,63 @@ def usual_places(processors):
     return processors[: len(processors) - len(processors) // 4]
 
 
+def pin_file(store, source, held):
+    """Copies the file into the directory of its contents, and returns the copy. The
+    descriptor that it adds to held keeps other runs from deleting that directory."""
+    contents = source.read_bytes()
+    entry = store / hashlib.sha256(contents).hexdigest()
+    entry.mkdir(exist_ok=True)
+    descriptor = os.open(entry, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    fcntl.flock(descriptor, fcntl.LOCK_SH)
+    held.append(descriptor)
+    copy = entry / source.name
+    if not copy.exists() or copy.read_bytes() != contents:
+        new = entry / f"{source.name}.new"
+        new.write_bytes(contents)
+        new.chmod(0o500 if os.access(source, os.X_OK) else 0o400)
+        new.rename(copy)
+    return copy
+
+
+def delete_unused(store):
+    for entry in store.iterdir():
+        if not ENTRY.fullmatch(entry.name) or entry.is_symlink() or not entry.is_dir():
+            continue
+        descriptor = os.open(entry, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        with contextlib.suppress(BlockingIOError):
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            shutil.rmtree(entry)
+        os.close(descriptor)
+
+
+def pin(directory, check, command):
+    """Returns the command with the copies of its files, and what keeps them."""
+    store = Path(directory).resolve()
+    store.mkdir(parents=True, exist_ok=True)
+    # The names first: another run can create the guard and an entry in the meantime.
+    names = os.listdir(store)
+    if names and not (store / "guard").is_file():
+        raise QueueError(f"{store} is no store of copies, because it is not empty and has no file guard")
+    held = []
+    with open(store / "guard", "a") as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        delete_unused(store)
+        pinned = list(command)
+        for index in [0, *range(2, len(command))[: 1 if check in ONE_FILE else None]]:
+            if not os.path.isfile(command[index]):
+                raise QueueError(f"{command[index]} is no file, and {check} would read it after the wait")
+            pinned[index] = str(pin_file(store, Path(command[index]), held))
+    return pinned, held
+
+
 def minutes(record):
     return f"{(time.time() - record['since']) / 60:.0f} min"
+
+
+def started(places, waiting):
+    """Leaves out the places that a run collects while it waits for more of them."""
+    processes = {record["pid"] for record in waiting}
+    return [record for record in places if record["pid"] not in processes]
 
 
 def running(records):
@@ -160,7 +244,7 @@ def wait_for_places(check, is_first):
     with queue.guard():
         ticket = queue.draw(record)
     held = {}
-    has_told = False
+    message = None
     while True:
         with queue.guard():
             waiting = queue.waiting()
@@ -176,28 +260,33 @@ def wait_for_places(check, is_first):
                     if descriptor is not None:
                         held[processor] = descriptor
                         write(descriptor, {**record, "since": time.time()})
-            if held and len(held) >= least:
+            if len(held) >= least:
                 os.close(ticket)
                 break
-            if not has_told:
-                others = [run for run in queue.held("place-*") if run["pid"] != os.getpid()]
-                now = "; ".join(running(others)) or "nothing"
-                say(
-                    f"{check} waits for {least} threads at place {len(ahead) + 1} of the queue, and does not hang. "
+            if not message:
+                now = "; ".join(running(started(queue.held("place-*"), waiting))) or "nothing"
+                text = (
+                    f"{check} waits for {least} threads at position {len(ahead) + 1} of the queue, and does not hang. "
                     f"Now runs: {now}. just emulator-queue shows the queue"
                 )
-        has_told = True
+        if not message:
+            message = say_aside(text)
         time.sleep(POLL_S)
-    if has_told:
-        say(f"{check} starts with {len(held)} threads after it waited {minutes(record)}")
+    if message:
+        message.join(MESSAGE_LIMIT_S)
+        if not message.is_alive():
+            say_aside(f"{check} starts with {len(held)} threads after it waited {minutes(record)}").join(MESSAGE_LIMIT_S)
     return held
 
 
-def run(check, is_first, command):
+def run(check, is_first, directory, command):
     if check not in WITHOUT_EMULATOR:
+        kept = []
+        if directory:
+            command, kept = pin(directory, check, command)
         held = wait_for_places(check, is_first)
         # Without this, the exec would close the descriptors and free the places.
-        for descriptor in held.values():
+        for descriptor in (*held.values(), *kept):
             os.set_inheritable(descriptor, True)
         # The recovery scenarios and the tests start as many threads as they have processors.
         os.sched_setaffinity(0, held)
@@ -212,19 +301,29 @@ def run(check, is_first, command):
 def show():
     queue = Queue()
     with queue.guard():
-        held = queue.held("place-*")
         waiting = queue.waiting()
+        held = started(queue.held("place-*"), waiting)
     print(f"{len(held)} threads run, and {len(usual_places(sorted(os.sched_getaffinity(0))))} may, apart from a flash")
     for line in running(held):
         print(f"  {line}")
     print(f"{len(waiting)} runs wait")
-    for place, record in enumerate(waiting, start=1):
+    for position, record in enumerate(waiting, start=1):
         flash = ", a flash" if record["first"] else ""
-        print(f"  {place}. {record['check']}{flash} for {minutes(record)}, process {record['pid']}, in {record['directory']}")
+        print(f"  {position}. {record['check']}{flash} for {minutes(record)}, process {record['pid']}, in {record['directory']}")
 
 
 def say(text):
-    print(f"emulator-queue: {text}", file=sys.stderr, flush=True)
+    # Without the buffer of sys.stderr, whose lock a blocked thread would keep.
+    os.write(2, f"emulator-queue: {text}\n".encode())
+
+
+def say_aside(text):
+    """Says it in a thread, because the output can block, for example in a terminal that is
+    paused. The run has to look for its places and to start COMMAND all the same, because
+    others wait behind it. The exec ends a thread that is still blocked."""
+    thread = threading.Thread(target=say, args=(text,), daemon=True)
+    thread.start()
+    return thread
 
 
 def main(argv):
@@ -240,10 +339,15 @@ def main(argv):
             show()
             return 0
         if argv[:1] == ["run"]:
-            is_first = argv[1:2] == ["--first"]
-            check, *command = argv[1 + is_first :] or [""]
-            if command:
-                run(check, is_first, command)
+            words = argv[1:]
+            is_first = words[:1] == ["--first"]
+            words = words[is_first:]
+            directory = None
+            if words[:1] == ["--pin"]:
+                directory, words = "".join(words[1:2]), words[2:]
+            check, *command = words or [""]
+            if command and directory != "":
+                run(check, is_first, directory, command)
     except (OSError, QueueError) as error:
         say(error)
         return 2

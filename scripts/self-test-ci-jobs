@@ -6,16 +6,25 @@ from pathlib import Path
 
 USAGE = """usage: self-test-ci-jobs
 
-Runs check-ci-jobs on changed copies of the workflow, the justfile, and the script
-with parts, and fails unless it reports exactly what each change breaks."""
+Runs check-ci-jobs on changed copies of the workflow, the justfile, and the scripts
+that it reads, and fails unless it reports exactly what each change breaks."""
 
 SCRIPTS = Path(__file__).resolve().parent
 WORKFLOW = ".github/workflows/ci.yml"
 JUSTFILE = "justfile"
 PARTS = "scripts/self-test-device-checks"
+PACKAGE = "scripts/device-package"
 SCOPE_CONDITION = "if: ${{ !cancelled() && needs.scope.outputs.code != 'skip' }}"
 
-# A name, the file, the old and the new text of its first place, and what to report.
+# A name, the file, the old and the new text of its first place, and what to report, or the
+# message if the checker cannot read the file.
+DECIDE_STEP = (
+    "the job scope needs a step with a name and then exactly: "
+    "id: decide | env: | GH_TOKEN: ${{ github.token }} | run: just ci-scope decide"
+)
+REPORT_STEP = (
+    "the job result needs a step with a name and then exactly: env: | NEEDS: ${{ toJSON(needs) }} | run: just ci-scope report"
+)
 CASES = [
     ("a scene in no job", WORKFLOW, "          - check-device-scene effects\n", "", ["no job runs: just check-device-scene effects"]),
     (
@@ -28,9 +37,23 @@ CASES = [
     (
         "a job outside the list of recipes",
         WORKFLOW,
-        "          - check-device-recovery\n",
-        "          # - check-device-recovery\n",
-        ["no job runs: just check-device-recovery"],
+        "          - check-device-scene sound\n",
+        "          # - check-device-scene sound\n",
+        ["no job runs: just check-device-scene sound"],
+    ),
+    (
+        "an image whose recovery scenarios are in no job",
+        WORKFLOW,
+        "          - check-device-package-image vave-firmware-test\n",
+        "",
+        ["no job runs: just check-device-package-image vave-firmware-test"],
+    ),
+    (
+        "a new image for the unit without recovery scenarios",
+        PACKAGE,
+        "    vave-firmware | vave-firmware-store) image=",
+        "    vave-firmware | vave-firmware-store | vave-firmware-new) image=",
+        ["no job runs: just check-device-package-image vave-firmware-new"],
     ),
     (
         "a new scene in no job",
@@ -42,8 +65,8 @@ CASES = [
     (
         "a new check in no job",
         JUSTFILE,
-        "check: check-documents check-code",
-        "check: check-documents check-code samples",
+        "check: check-documents check-advisories check-code",
+        "check: check-documents check-advisories check-code samples",
         ["no job runs: just samples"],
     ),
     (
@@ -59,6 +82,28 @@ CASES = [
         "        run: just check-documents\n",
         "        if: github.ref == 'refs/heads/main'\n        run: just check-documents\n",
         None,
+    ),
+    ("a report whose failure is ignored", WORKFLOW, "just ci-scope report", "just ci-scope report || true", [REPORT_STEP]),
+    (
+        "a report with a condition",
+        WORKFLOW,
+        "        run: just ci-scope report\n",
+        "        if: github.ref == 'refs/heads/main'\n        run: just ci-scope report\n",
+        [REPORT_STEP],
+    ),
+    (
+        "a decision by something else",
+        WORKFLOW,
+        "run: just ci-scope decide",
+        'run: echo code=skip >>"$GITHUB_OUTPUT"',
+        [DECIDE_STEP],
+    ),
+    (
+        "an output that is no decision",
+        WORKFLOW,
+        "code: ${{ steps.decide.outputs.code }}",
+        "code: skip",
+        ["the job scope needs the output 'code: ${{ steps.decide.outputs.code }}'"],
     ),
     (
         "a job that the last one does not wait for",
@@ -89,6 +134,44 @@ CASES = [
         ["the job ci-only may be skipped after a change to documents, and does not hide them"],
     ),
     (
+        "a job with a comment that the last job does not wait for",
+        WORKFLOW,
+        "\n  documents:\n",
+        "\n  extra: # a note\n    needs: scope\n    runs-on: ubuntu-latest\n\n  documents:\n",
+        [
+            "the job result does not wait for the job extra",
+            f"the job extra needs 'needs: scope' and '{SCOPE_CONDITION}'",
+            "the job extra may be skipped after a change to documents, and does not hide them",
+        ],
+    ),
+    (
+        "a job with a quoted name that the last job does not wait for",
+        WORKFLOW,
+        "\n  documents:\n",
+        '\n  "extra":\n    runs-on: ubuntu-latest\n\n  documents:\n',
+        [
+            "the job result does not wait for the job extra",
+            f"the job extra needs 'needs: scope' and '{SCOPE_CONDITION}'",
+            "the job extra may be skipped after a change to documents, and does not hide them",
+        ],
+    ),
+    ("a line that no checker can read", WORKFLOW, "\n  documents:\n", "\n  ? extra\n  documents:\n", "cannot read the line"),
+    (
+        "an empty item in the list of recipes",
+        WORKFLOW,
+        "          - check-host-features\n",
+        "          - ''\n",
+        "an item of the list recipe is empty",
+    ),
+    ("a first step without its dash", WORKFLOW, "    steps:\n", "    steps:\n      name: x\n", "the line belongs to no step"),
+    (
+        "an argument that just puts together",
+        JUSTFILE,
+        'check-device-scenes: (check-device-scene "sound")',
+        'check-device-scenes: (check-device-scene justfile() + "und")',
+        "cannot read an argument of check-device-scene in check-device-scenes",
+    ),
+    (
         "another condition of the last job",
         WORKFLOW,
         "if: ${{ !cancelled() }}",
@@ -114,7 +197,7 @@ def check(directory):
 
 def run_case(file, old, new, expected):
     with tempfile.TemporaryDirectory(prefix="ci-jobs-") as work:
-        for name in (WORKFLOW, JUSTFILE, PARTS):
+        for name in (WORKFLOW, JUSTFILE, PARTS, PACKAGE):
             text = (SCRIPTS.parent / name).read_text(encoding="utf-8")
             if name == file:
                 if old not in text:
@@ -124,7 +207,9 @@ def run_case(file, old, new, expected):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text, encoding="utf-8")
         status, findings, errors = check(work)
-    if expected is None:
+    if isinstance(expected, str):
+        is_right = status == 2 and expected in errors and "Traceback" not in errors
+    elif expected is None:
         # Each check of the documents is then in no job.
         is_right = status == 1 and f"{WORKFLOW}: no job runs: just check-prose" in findings
     else:

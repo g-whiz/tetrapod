@@ -8,5 +8,10 @@ record "check-package $(<"$1") $(<"$2")"
     printf '%s: rejected, its application differs from %s\n' "$1" "$2" >&2
     exit 1
 }
-printf 'application of %s\n' "$(basename "$1" .fwsc)" >"$3"
+value application "application of $(basename "$1" .fwsc)" >"$3"
 printf '%s: %s, writes %s of the flash, with an application of 19000 bytes\n' "$1" "$(value package-product "$([[ "$1" =~ -(test|store-read|store-sector)\.fwsc$ ]] && echo FM-1_902 || echo FM-1_901)")" "$(value package-range 0x04000..0x10000)"
+# The real script leaves the runner that it has built.
+runner="$(dirname "$0")/../target/emulator-runner/release/vave-emulator-runner"
+mkdir -p "$(dirname "${runner}")"
+value runner "the runner" >"${runner}"
+[[ "$(value runner-file good)" == good ]] || rm -- "${runner}"

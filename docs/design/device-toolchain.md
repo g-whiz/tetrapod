@@ -76,7 +76,7 @@ The other device recipes stop unless both the toolchain and the ready file exist
 
 Nothing outside `.toolchain/` changes. The recipes pass the paths of the compiler and the linker to each command. The alternative, `rustup toolchain link`, was rejected because it changes the global Rust installation.
 
-The other device recipes run Cargo offline. There are two exceptions to working offline. `check-emulator-runner` runs `cargo-deny`, which fetches the advisory database. `emulator-page-build` and `unit-build` use the pinned Rust release of the host. They fetch it and missing crates, and `emulator-page-build` also fetches the emulator.
+The other device recipes run Cargo offline. `emulator-page-build` and `unit-build` are the exceptions. They use the pinned Rust release of the host, fetch it and missing crates, and `emulator-page-build` also fetches the emulator.
 
 ### 3.3. Compiler Settings
 
@@ -386,33 +386,43 @@ The fix is to limit the seconds before a plain multiplication (proposal): `if se
 
 ## 8. Recipes and CI
 
-`just check` stays limited to the host, so it needs no device toolchain. `just check-device` runs Clippy, rustdoc, `check-feature-docs`, `cargo-deny`, and the tests on the runner, builds the nine images, runs the checks of Sections 6 and 7, of Section 11 of `docs/design/recovery-core.md`, of Section 5 of `docs/design/clock-and-status.md`, of the RAM reader (Section 5), of the timing program (Section 7 of `docs/design/ram-timing.md`), of the stacks (Section 5), of the interface (Section 4 of `docs/design/interface-code.md`), of the time to draw it (Section 5), and of Section 4 of `docs/design/flash-gate.md` with their self-tests, and reports the image sizes. `AGENTS.md` says when it is required.
+`just check` stays limited to the host, so it needs no device toolchain. `just check-device` runs Clippy, rustdoc, `check-feature-docs`, and the tests on the runner, builds the ten images, runs the checks of Sections 6 and 7, of Section 11 of `docs/design/recovery-core.md`, of Section 5 of `docs/design/clock-and-status.md`, of the RAM reader (Section 5), of the timing program (Section 7 of `docs/design/ram-timing.md`), of the stacks (Section 5), of the interface (Section 4 of `docs/design/interface-code.md`), of the time to draw it (Section 5), and of Section 4 of `docs/design/flash-gate.md` with their self-tests, and reports the image sizes. `AGENTS.md` says when it is required.
 
 CI runs `just check-device` in parts beside each other, each as one job of the matrix `device` with a limit of 90 minutes:
 
 | Recipe | Contents | Time in CI, about |
 | --- | --- | --- |
-| `just check-device-tests` | The checks and tests of the runner, and the self-tests for the programs of download mode and for the choice of the code in RAM | 23 minutes |
-| `just check-device-self-test-images download-mode`, and the same with `reset-stack` | One image each that the check `recovery` must reject after a run of every scenario | 15 to 18 minutes |
-| `just check-device-self-test-others` | The other self-tests of the device checks | 17 minutes |
-| `just check-device-recovery` | The scenarios of the recovery core | 27 minutes |
-| `just check-device-package` | The checks on what the packages hold | 21 minutes |
-| `just check-device-scene` with `sound`, `effects`, `modulation`, `everything`, or `costliest` | The scenes of the song in the time of the chip, with one setup of the controls | 9 to 16 minutes |
-| `just check-device-store-read` | The checks and scenarios of the build that reads the flash chip (Section 6.2 of `docs/design/flash-storage.md`) | 20 minutes |
-| `just check-device-store-sector` | The same for the build that writes one sector | 26 minutes |
-| `just check-device-store-projects` | The checks of a release build on the build that saves projects, and the scenarios of saving (Section 6.2 of `docs/design/flash-storage.md`) | Not measured |
-| `just check-device-images` | Everything else | 19 minutes |
+| `just check-device-tests` | The checks and tests of the runner, and the self-tests for the programs of download mode and for the choice of the code in RAM | 7 to 8 minutes |
+| `just check-device-self-test-images download-mode`, and the same with `reset-stack` | One image each that the check `recovery` must reject after a run of every scenario | 13 to 25 minutes |
+| `just check-device-self-test-others` | The other self-tests of the device checks | 9 to 11 minutes |
+| `just check-device-package-image` with `vave-firmware`, `vave-firmware-test`, `vave-firmware-store`, `vave-firmware-store-read`, or `vave-firmware-store-sector` | The package, and on what it holds the check of the audio output and every recovery scenario that boots the image | 12 to 17 minutes for the first two, not measured for the others |
+| `just check-device-scene` with `sound`, `effects`, `modulation`, `everything`, or `costliest` | The scenes of the song in the time of the chip, with one setup of the controls | 5 to 19 minutes |
+| `just check-device-store-read` and `just check-device-store-sector` | The static checks of the test builds that read the flash chip and that write one sector (Section 6.2 of `docs/design/flash-storage.md`) | Not measured |
+| `just check-device-store-projects` | The static checks of the build that saves projects, and the scenarios of saving (Section 6.2 there) | Not measured |
+| `just check-device-images` | Everything else | 17 to 18 minutes |
 
-The times are those of one run on 2026-12-30, except those of the store, which come from runs of 2026-12-29 before the parts were split. The run of 2026-12-30 had no checks of the store. It took 28 minutes in all, because GitHub started the last job only after 9 minutes (measured in CI). `just check-device-scenes` runs all five setups, and `just check-device-self-test` runs all self-tests.
+The times are those of two runs on 2026-12-30 (measured in CI). Jobs also wait until GitHub has a free computer. The complete one of the two took 39 minutes in all, because it started some jobs only after 15 minutes, while runs of other branches used the computers. `just check-device-scenes` runs all five setups, `just check-device-package` does all five packages, and `just check-device-self-test` runs all self-tests.
 
-`just check-ci-jobs`, which is part of `just check`, expands `just check` and `just check-device` to the recipes that they run, with their arguments, and fails if one of them is in no job of the workflow. It also fails if a part that `scripts/self-test-device-checks` names is in no job, or if the last job does not wait for a job.
+Each recovery scenario runs once for each distinct image that it boots, on the application in the package, because these bytes reach the unit. The raw image differs from them only in the gaps between sections, which `scripts/check-package` proves for each package (Section 4.3 of `docs/design/flash-gate.md`), so no scenario has to run on it. Two cases still boot a raw image. The scenario that boots both builds runs in both package checks, each time with the other build as a raw image. The self-tests with a changed test build run every scenario, also those of the release build. `just check-device-recovery` runs all of them on both raw images, as a shortcut without a package while someone changes the recovery core.
+
+The runner knows for each scenario whether it boots the release build, the test build, or both, and the scenario fails if it boots anything else. The check `recovery-release` runs those that boot the release build, and `recovery-test` those that boot the test build, so together they leave none out. A test of the runner counts them. The owner decided on 2026-12-30 that the run on the raw image goes (OD-231).
+
+That test runs every scenario on an image that does nothing, and each one has to fail for a reason that the test names. Two thirds of them fail because the host finds no USB device. For this test only, the host looks for 500 ms of the emulated time and not for 1,000 ms (OD-231). The slowest of the two builds connects after 371 ms in the slowest scenario (measured in the emulator on 2026-12-30), so the limit is 1.35 times as long (calculated). It is emulated time, so a busy computer cannot change the result. The checks of real builds keep the limit of 1,000 ms.
+
+`just check-ci-jobs`, which is part of `just check`, expands `just check` and `just check-device` to the recipes that they run, with their arguments, and fails if one of them is in no job of the workflow. It also fails if a part that `scripts/self-test-device-checks` names is in no job, or if an image that `scripts/device-package` packs has no job with `check-device-package-image`. It also enforces what Section 8.1 relies on:
+
+- A job that can be skipped has the condition on the decision of `scope`, and it hides the documents.
+- `scope` and `documents` have no condition.
+- The last job waits for every other one, runs in every case, and has the name that marks a complete run.
+- The steps of `scope` and of the last job that decide and that report have exactly the expected lines, and the output of `scope` is that decision.
 
 Each job does the following:
 
-1. Restore the downloaded archives from a cache whose key is derived from the pin file.
-2. Run `just toolchain-install`, which checks each archive against its committed hash before it unpacks it.
-3. Run its recipe.
-4. In the job of `check-device-images`, build the page of the emulator, and write the size of each image to the job summary, because code size is a constraint (Section 7.2 of `docs/design/architecture.md`).
+1. Install `just`, and remove the documents from the working tree with `just ci-scope hide-documents` (Section 8.1).
+2. Restore the downloaded archives from a cache whose key is derived from the pin file.
+3. Run `just toolchain-install`, which checks each archive against its committed hash before it unpacks it.
+4. Run its recipe.
+5. In the job of `check-device-images`, build the page of the emulator, and write the size of each image to the job summary, because code size is a constraint (Section 7.2 of `docs/design/architecture.md`).
 
 The cache holds only the archives. A cached copy of the unpacked toolchain would be used without a check against the hashes.
 
@@ -427,6 +437,8 @@ A run counts when all of these conditions hold:
 - A push to this repository started it, and it is less than 7 days old. Some check tools and the stable Rust release are not pinned, so an older result says less.
 - Every job of it succeeded, and none was skipped. Its last job has the name `Every check ran for this commit`.
 - Its commit has the same git tree as the new one, or a tree that differs only in documents.
+
+The search reads the newest 100 successful runs, those of the same branch first. It ends after the files of 10 complete runs, or after 5 minutes, and then every check runs. A request that does not end within 60 s counts as no answer.
 
 Documents are `AGENTS.md`, `CLAUDE.md`, and the Markdown files under `docs/`. Any other Markdown file, a link, or an executable file is no document. `docs/design/interface-map.toml` is none either, because `just check-interface-map` and `just check-interface-controls` read it.
 
@@ -444,13 +456,15 @@ The name of the job `result` says whether every check ran, or from which commit 
 
 A check in the emulator starts up to one thread for each processor, and several worktrees can run checks at the same time. Outside CI, `scripts/emulator-runner` therefore starts each check, and the tests of the runner, through `scripts/emulator-queue`. In CI, where the variable `CI` is set, a job has the computer for itself, and there is no queue.
 
-Each processor is one place, except the last quarter, which stays free for builds. A run takes one place for each of its threads: 4 for the scenes, 5 for the timing program, 4 to 8 for the recovery scenarios, for the check `store`, and for the tests of the runner, and 1 for any other check. It may use only the processors of its places. This also limits the threads of the recovery scenarios and of the tests, and the 13 scenarios of `store` share these processors.
+Each processor is one place, except the last quarter, which stays free for builds. A run takes one place for each of its threads. The table `THREADS` in `scripts/emulator-queue` holds the numbers, and the checks that start no emulator do not wait. A run may use only the processors of its places, which also limits the threads of the recovery scenarios and of the tests.
 
 - The runs start in the order in which they came. Nobody overtakes a run that waits for several places, so places can stay empty for a while.
 - The runs of a flash check and of a flash go before all others that wait, and they may also use the processors for builds. The script recognizes them by the path of the copy that the flash gate works on. They do not stop a run that has started.
 - Only a steady row of flashes could keep another run waiting forever.
-- A run that has to wait says so once, with its place in the queue and what runs now. The checks measure time in the emulator, so waiting does not count towards their limits. The flash gate shows the output of a check only after its end, so there the message comes late.
+- A run that has to wait says so once, with its position in the queue and what runs now. The checks measure time in the emulator, so waiting does not count towards their limits.
 - A build of the runner takes no place.
+- A check runs on the files as they were when it began to wait. Before that, `scripts/emulator-queue` copies the runner and the images into `target/emulator-runner/pinned/`, into a directory with the SHA-256 of their contents as its name. The output of the check shows this path. A later run deletes the copies that no run uses, and nothing else. It writes a copy again if its contents have changed. The script refuses a directory that is not empty and holds no file `guard`, because it is no such store.
+- The tests of the runner are not copied. Cargo builds them again at their start if the source has changed, so their result holds for the source at that time.
 
 Each place is a file that a process locks with `flock`, and so is the ticket of each waiting run. The kernel releases both when the process ends, also after `kill -9`. The run keeps the locks of its places across `exec`, so the emulator holds them itself. The test processes of the runner inherit them, because they are the emulator runs, so a place stays taken until the last one of them has ended.
 

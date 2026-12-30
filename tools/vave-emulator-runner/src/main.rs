@@ -10,13 +10,13 @@ use std::{
 };
 
 use vave_emulator_runner::{
-    BlockCost, CacheShape, ChipModel, Cost, CostFigure, ImageCost, InterruptModel, MissCycles,
-    Output, Package, RamTimingCheck, SceneLoad, SceneSetup, ScreenCost, SongReport, Step, StopAt,
-    check_block, check_instrument, check_prototype, check_ram_reader, check_ram_timing,
-    check_recovery, check_results, check_saving, check_scenes, check_store, compare_cost_table,
-    emulator_package, holds_log_register, largest_stages, measure_cost, measure_drawing,
-    measure_songs, measure_songs_in_time, record, record_scenes, record_songs, report_ram_timing,
-    step_8, time_instructions,
+    BlockCost, Build, CacheShape, ChipModel, Cost, CostFigure, ImageCost, InterruptModel,
+    MissCycles, Output, Package, RamTimingCheck, SceneLoad, SceneSetup, ScreenCost, SongReport,
+    Step, StopAt, check_block, check_instrument, check_prototype, check_ram_reader,
+    check_ram_timing, check_recovery, check_results, check_saving, check_scenes, check_store,
+    compare_cost_table, emulator_package, holds_log_register, largest_stages, measure_cost,
+    measure_drawing, measure_songs, measure_songs_in_time, record, record_scenes, record_songs,
+    report_ram_timing, step_8, time_instructions,
 };
 use vave_kernels::{BLOCK_FRAMES, RESULTS_END, load::Stage};
 use vave_ram_timing::{CASES, FIRST_COMMAND, IMAGE_START, RESULT_WORDS, RESULTS_START, Results};
@@ -70,6 +70,9 @@ FM-1 emulator and checks what they do. CHECK is one of:
                   the recovery core of a release build and of a test build
                   resets a build that hangs, asks for download mode when it
                   must, and does neither while the firmware runs
+  recovery-release RELEASE TEST, recovery-test RELEASE TEST
+                  the scenarios of recovery that boot the release build, or
+                  those that boot the test build
   recovery-block RELEASE TEST CORE
                   both builds hold the linked recovery core CORE, and the
                   parameters of their kind
@@ -125,6 +128,8 @@ Exits 1 when a file fails the check, and 2 when one cannot be read or written.
 const START_LOG: &[u8] = b"vave-firmware: started\n";
 const LIMIT_MS: u64 = 10_000;
 const DRAWING_LIMIT_MS: u64 = 60_000;
+/// The checks that run recovery scenarios: all, or those that boot one build.
+const RECOVERY: [&str; 3] = ["recovery", "recovery-release", "recovery-test"];
 const IN_TIME: [&str; 5] = [
     "sound-in-time",
     "effects-in-time",
@@ -224,7 +229,7 @@ fn main() -> io::Result<ExitCode> {
         ("prototype", [image]) => prototype(image),
         ("store", [image]) => store(image),
         ("saving", [image]) => saving(image),
-        ("recovery", [release, test]) => recovery(release, test),
+        (name, [release, test]) if RECOVERY.contains(&name) => recovery(name, release, test),
         ("recovery-block", [release, test, core]) => recovery_block(release, test, core),
         ("ram-reader", [program]) => ram_reader(program),
         ("ram-timing", [program]) => check_ram_timing(program)
@@ -419,8 +424,13 @@ fn lowest_estimate(program: &[u8]) -> Result<Vec<u8>, String> {
     Ok(low.to_bytes().to_vec())
 }
 
-fn recovery(release: &[u8], test: &[u8]) -> Result<String, String> {
-    let scenarios = check_recovery(release, test).map_err(|error| error.to_string())?;
+fn recovery(check: &str, release: &[u8], test: &[u8]) -> Result<String, String> {
+    let only = match check {
+        "recovery-release" => Some(Build::Release),
+        "recovery-test" => Some(Build::Test),
+        _ => None,
+    };
+    let scenarios = check_recovery(release, test, only).map_err(|error| error.to_string())?;
     Ok(format!("{scenarios} recovery scenarios went as expected"))
 }
 
