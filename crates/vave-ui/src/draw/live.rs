@@ -142,11 +142,10 @@ pub(super) fn live_curve<T: Movable, H: FnMut(f32) -> f32>(
 ) {
     let is_fast = live.is_fast(plot.numbers);
     let mut drawing = begin(plot, is_fast);
-    while let Some(part) = drawing.next_part(canvas) {
-        let part = if is_fast { PARTS.get(part) } else { None };
-        let mut height = begun(&height, &live.at(*part.unwrap_or(&0.5)));
+    while drawing.next_pass(canvas) {
+        let mut heights = begun(&height, live, is_fast);
         while let Some(place) = drawing.place() {
-            drawing.set(height_at(&mut height, place));
+            drawing.set(range_at(&mut heights, place));
         }
     }
 }
@@ -162,19 +161,30 @@ fn begin(plot: &Plot<'_>, is_fast: bool) -> Drawing {
     } else {
         FAST_STEP + 2
     };
-    Drawing::new(plot.area, step, passes).fast(CURVES)
+    Drawing::new(plot.area, step, passes).fast()
 }
 
-/// Begins the curve for some values. The code of each picture is large, and this function and
-/// the next one keep it to a single copy.
+/// Begins the curves along the way of the values, or one in the middle of it. The code of each
+/// picture is large, and this function and the next one keep it to a single copy.
 #[inline(never)]
-fn begun<T, H>(height: &impl Fn(&T) -> H, values: &T) -> H {
-    height(values)
+fn begun<T: Movable, H>(
+    height: &impl Fn(&T) -> H,
+    live: &Live<T>,
+    is_fast: bool,
+) -> [Option<H>; CURVES] {
+    let parts = if is_fast {
+        PARTS.map(Some)
+    } else {
+        [Some(0.5), None, None, None, None]
+    };
+    parts.map(|part| part.map(|part| height(&live.at(part))))
 }
 
+/// Returns the lowest and the highest height at a place.
 #[inline(never)]
-fn height_at(height: &mut impl FnMut(f32) -> f32, place: f32) -> f32 {
-    height(place)
+fn range_at(heights: &mut [Option<impl FnMut(f32) -> f32>], place: f32) -> (f32, f32) {
+    let heights = heights.iter_mut().flatten().map(|height| height(place));
+    heights.fold((1.0, 0.0), widened)
 }
 
 /// Returns a range that also holds a height.
@@ -189,10 +199,10 @@ pub(super) fn swept(
     plot: &Plot<'_>,
     mut range: impl FnMut(f32) -> (f32, f32),
 ) {
-    let mut drawing = Drawing::new(plot.area, FAST_STEP, passes(plot, true)).fast(1);
-    while drawing.next_part(canvas).is_some() {
+    let mut drawing = Drawing::new(plot.area, FAST_STEP, passes(plot, true)).fast();
+    while drawing.next_pass(canvas) {
         while let Some(place) = drawing.place() {
-            drawing.set_range(range(place));
+            drawing.set(range(place));
         }
     }
 }

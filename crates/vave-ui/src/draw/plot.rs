@@ -26,9 +26,10 @@ pub(super) fn curve(
     let passes = [Pass::new(layers, false), None, None];
     let mut drawing = Drawing::new(area, step, passes);
     let mut height = height;
-    while drawing.next_part(canvas).is_some() {
+    while drawing.next_pass(canvas) {
         while let Some(place) = drawing.place() {
-            drawing.set(height(place));
+            let height = height(place);
+            drawing.set((height, height));
         }
     }
 }
@@ -51,6 +52,10 @@ impl Pass {
             is_upper,
         })
     }
+
+    fn layers(&self) -> &[Layer] {
+        self.layers.get(..self.count).unwrap_or(&self.layers)
+    }
 }
 
 /// The work on the curves of a picture, one after the other.
@@ -61,10 +66,7 @@ pub(super) struct Drawing {
     area: Area,
     passes: [Option<Pass>; 3],
     pass: usize,
-    /// The number of curves whose edge a pass draws, and the one that is computed.
-    parts: usize,
-    part: usize,
-    /// The estimated cycles of a place for all parts, and those that a drawn pass takes beside
+    /// The estimated cycles of a place, and those that a drawn pass takes beside
     /// its layers.
     place_cycles: u32,
     extra: u32,
@@ -87,8 +89,6 @@ impl Drawing {
             area,
             passes,
             pass: 0,
-            parts: 1,
-            part: 0,
             place_cycles: PLACE_CYCLES,
             extra: 0,
             columns,
@@ -99,53 +99,48 @@ impl Drawing {
         }
     }
 
-    /// Lets each pass draw the edge of what a fast curve crosses, which `parts` curves cover.
-    /// The edge is steep in many layers, which take longer than the canvas estimates.
-    pub(super) const fn fast(mut self, parts: usize) -> Self {
-        self.parts = parts;
+    /// Lets each pass draw the edge of what a fast curve crosses, whose places take longer. The
+    /// edge is steep in many layers, which take longer than the canvas estimates.
+    pub(super) const fn fast(mut self) -> Self {
         self.place_cycles = 5 * PLACE_CYCLES;
         self.extra = 10_000;
         self
     }
 
-    /// Ends the curve that was computed, and returns the number of the next one whose places
-    /// are to be computed, or `None` at the end.
+    /// Ends the pass that was computed, and returns whether the places of another one are to be
+    /// computed.
     #[inline(never)]
-    pub(super) fn next_part(&mut self, canvas: &mut Canvas<'_>) -> Option<usize> {
+    pub(super) fn next_pass(&mut self, canvas: &mut Canvas<'_>) -> bool {
         let places = u32::try_from(self.columns / self.step).unwrap_or_default();
         let cycles = JOIN_CYCLES + self.place_cycles * places;
         self.column = Some(0);
-        if let Some(mut rows) = self.rows.take() {
-            self.part += 1;
-            if self.part < self.parts {
-                self.rows = Some(rows);
-                return Some(self.part);
-            }
+        let new = self.rows.take().map(|mut rows| {
             join(&mut rows, (self.columns, self.step));
-            if let Some(pass) = self.passes.get(self.pass)?.as_ref() {
-                let layers = pass.layers.get(..pass.count)?;
-                canvas.end_curve(self.area, &rows, layers, cycles);
-                canvas.spend(self.extra);
-            }
+            rows
+        });
+        if let Some((rows, pass)) = new.as_ref().zip(self.pass()) {
+            canvas.end_curve(self.area, rows, pass.layers(), cycles);
+            canvas.spend(self.extra);
             self.pass += 1;
         }
-        while let Some(pass) = self.passes.get(self.pass)?.as_ref() {
-            let layers = pass.layers.get(..pass.count)?;
+        while let Some(pass) = self.pass() {
             let left = canvas.cycles_left();
-            if canvas.begin_curve(self.area, layers, cycles) {
+            if canvas.begin_curve(self.area, pass.layers(), cycles) {
                 #[cfg(test)]
                 tests::COMPUTED.set(tests::COMPUTED.get() + 1);
-                let outermost = if pass.is_upper { i16::MAX } else { i16::MIN };
-                self.rows = Some([outermost; POINTS]);
-                self.part = 0;
-                return Some(0);
+                self.rows = Some([0; POINTS]);
+                return true;
             }
             if canvas.cycles_left() < left {
                 canvas.spend(self.extra);
             }
             self.pass += 1;
         }
-        None
+        false
+    }
+
+    fn pass(&self) -> Option<&Pass> {
+        self.passes.get(self.pass)?.as_ref()
     }
 
     /// Returns the place whose height comes next, from 0 to 1.
@@ -155,13 +150,8 @@ impl Drawing {
         self.column.map(|column| column as f32 * self.share)
     }
 
-    /// Takes the height at the [`place`](Self::place) and goes on to the next one.
-    #[inline(never)]
-    pub(super) fn set(&mut self, height: f32) {
-        self.set_range((height, height));
-    }
-
-    /// Takes the lowest and the highest place of several curves together.
+    /// Takes the lowest and the highest height at the [`place`](Self::place), and goes on to
+    /// the next one.
     ///
     /// The first entry of the rows belongs to the column before the area.
     #[expect(
@@ -169,22 +159,18 @@ impl Drawing {
         reason = "a height is limited to that of the display"
     )]
     #[inline(never)]
-    pub(super) fn set_range(&mut self, (low, high): (f32, f32)) {
+    pub(super) fn set(&mut self, (low, high): (f32, f32)) {
         let Some(column) = self.column else {
             return;
         };
         self.column = (column < self.columns).then(|| (column + self.step).min(self.columns));
         let bottom = f32::from(self.area.y + self.area.height) * 16.0;
         let full = f32::from(self.area.height) * 16.0;
-        let row_of = |height: f32| (bottom - height.clamp(0.0, 1.0) * full) as i16;
-        let pass = self.passes.get(self.pass).and_then(Option::as_ref);
+        let is_upper = self.pass().is_some_and(|pass| pass.is_upper);
+        let height = if is_upper { high } else { low };
         let row = self.rows.as_mut().and_then(|rows| rows.get_mut(column + 1));
-        if let Some((pass, row)) = pass.zip(row) {
-            *row = if pass.is_upper {
-                row_of(high).min(*row)
-            } else {
-                row_of(low).max(*row)
-            };
+        if let Some(row) = row {
+            *row = (bottom - height.clamp(0.0, 1.0) * full) as i16;
         }
     }
 }
