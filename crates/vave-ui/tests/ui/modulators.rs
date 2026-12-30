@@ -783,7 +783,8 @@ fn a_removed_connection_leaves_the_list_when_another_one_is_selected() {
         stage.turn(Knob::Select, turn);
         stage.turn(Knob::One, 1);
         assert_eq!(assignments(&stage, 2), changed, "a turn by {turn}");
-        assert!(with_removed != stage.drawn_from(0));
+        let without = stage.drawn_from(0);
+        assert!(without != with_removed, "the removed row stays");
         stage.turn(Knob::Select, back);
         stage.turn(Knob::One, 1);
         let both = [(0, 5, 21), (0, 8, 41)];
