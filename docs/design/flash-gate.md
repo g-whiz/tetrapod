@@ -176,7 +176,7 @@ These gaps remain:
 These programs of the gate are on no hash, so a change to one of them needs no new attestation, and a review has to look at it:
 
 - `flash-gate` with `flash-common.bash`, which decides which checks run.
-- `check-flash-code` and `flash-constants`.
+- `check-flash-code`, `flash-constants`, and `held-address`.
 - The emulator runner in `tools/vave-emulator-runner/` with the script `emulator-runner`.
 - `check-clock-code`, `device-package`, and `check-package`.
 - What runs on the Raspberry Pi 2, and `flash-confirm`, `flash-attest`, and `flash-forget-failure`.

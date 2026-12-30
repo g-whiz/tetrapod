@@ -104,6 +104,11 @@ pub(crate) struct SimulatedDevice {
     pub(crate) stops_timer_in: Option<u8>,
     /// When the counter of the crystal stopped.
     pub(crate) stopped_at: Option<u64>,
+    /// How often a routine has taken an address for its next byte.
+    pub(crate) holds: u32,
+    /// The number of the time when a fault changes the address, counted from 1, and what it
+    /// makes of both copies.
+    pub(crate) held_fault: Option<(u32, fn(u32, u32) -> (u32, u32))>,
     /// The erases and programs that the chip has begun.
     begun: u32,
     reports: &'static Reports,
@@ -169,6 +174,8 @@ impl SimulatedDevice {
             wrong_after_write: None,
             stops_timer_in: None,
             stopped_at: None,
+            holds: 0,
+            held_fault: None,
             begun: 0,
             reports: Box::leak(Box::default()),
         };
@@ -399,6 +406,18 @@ impl Registers for SimulatedDevice {
     }
 
     fn sync(&mut self) {}
+
+    fn hold(&mut self, address: u32, inverse: u32) -> (u32, u32) {
+        self.holds += 1;
+        match self.held_fault {
+            Some((hold, fault)) if hold == self.holds => fault(address, inverse),
+            _ => (address, inverse),
+        }
+    }
+
+    fn send_held(&mut self, byte: u32) {
+        Registers::write(self, Register::SPI_DATA, byte);
+    }
 
     fn close_gates(&mut self) -> u32 {
         if self.settings.plays_before_gates {

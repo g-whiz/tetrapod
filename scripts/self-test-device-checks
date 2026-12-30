@@ -282,15 +282,31 @@ link_at() {
 assemble_switch "${work}/good.elf" 16 48 </dev/null
 "${root}/scripts/check-clock-code" "${work}/good.elf" >/dev/null
 
+# Prints code that checks an address in a register and sends three bytes of it. $1 is an
+# instruction between a check and a byte, and $2 stands in the place of the check.
+address_bytes() {
+    local byte
+    for byte in 16 8 0; do
+        printf '    r1 = [sp+4]\n1:\n    .pushsection .vave_address_marks,"",@progbits\n    .long 1b, 0\n    .popsection\n'
+        printf '    %s\n    r3 = r1 >> %s\n    %s\n    [r5+8] = r3\n' "${2:-if (r1 != r2) goto 9f}" "${byte}" "${1:-csync}"
+        printf '1:\n    .pushsection .vave_address_marks,"",@progbits\n    .long 1b, 1\n    .popsection\n'
+    done
+    printf '9:\n'
+}
 # Links a file with the reading routine of the store at the address $2 and the
-# writing one at $3. The second holds the instructions from the standard input.
+# writing one at $3. The second holds the instructions from the standard input, and then
+# those of address_bytes with the further arguments. A single "none" leaves them out.
 assemble_store() {
+    local bytes=""
+    [[ "${4:-}" == none ]] || bytes="$(address_bytes "${@:4}")"
     {
         printf '    .globl other\n    .section .other,"ax",@progbits\nother:\n    rts\n'
-        printf '    .globl vave_store_look\n    .section .vave_look,"ax",@progbits\nvave_store_look:\n    rts\n'
+        printf '    .globl vave_store_look\n    .section .vave_look,"ax",@progbits\nvave_store_look:\n'
+        address_bytes
+        printf '    rts\n    .size vave_store_look, . - vave_store_look\n'
         printf '    .globl vave_store_write\n    .section .vave_write,"ax",@progbits\nvave_store_write:\n'
         cat
-        printf '    rts\n'
+        printf '%s\n    rts\n    .size vave_store_write, . - vave_store_write\n' "${bytes}"
     } | assemble "$1.o"
     "${toolchain}/llvm/bin/ld.lld" --image-base=0 --section-start=.other=0x01c50ff0 \
         --section-start=.vave_look="$2" --section-start=.vave_write="$3" --entry=0 \
@@ -303,6 +319,11 @@ assemble_store "${work}/store-jump.elf" 0x01c50000 0x01c51000 <<<"    if (r0 != 
 assemble_store "${work}/store-indirect.elf" 0x01c50000 0x01c51000 <<<"    goto r4"
 assemble_store "${work}/store-flash.elf" 0x01c50000 0x02005000 </dev/null
 "${root}/scripts/check-flash-code" --store-sector "${work}/store.elf" >/dev/null
+assemble_store "${work}/address-stack.elf" 0x01c50000 0x01c51000 "r3 = [sp+4]" </dev/null
+assemble_store "${work}/address-pop.elf" 0x01c50000 0x01c51000 "{r3-r1} = [sp++]" </dev/null
+assemble_store "${work}/address-unchecked.elf" 0x01c50000 0x01c51000 csync csync </dev/null
+assemble_store "${work}/address-around.elf" 0x01c50000 0x01c51000 $'if (r4 == 0) goto 8f\n    r3 = [sp+4]\n8:' </dev/null
+assemble_store "${work}/address-none.elf" 0x01c50000 0x01c51000 none </dev/null
 # The routine that reads may hold a register, and other code may not.
 for place in other vave_look; do
     {
@@ -310,7 +331,8 @@ for place in other vave_look; do
         [[ "${place}" != other ]] || printf '    r0 = 0x40200\n'
         printf '    rts\n    .globl vave_store_look\n    .section .vave_look,"ax",@progbits\nvave_store_look:\n'
         [[ "${place}" != vave_look ]] || printf '    r0 = 0x40200\n'
-        printf '    rts\n'
+        address_bytes
+        printf '    rts\n    .size vave_store_look, . - vave_store_look\n'
     } | assemble "${work}/reads-${place}.elf.o"
     "${toolchain}/llvm/bin/ld.lld" --image-base=0 --section-start=.other=0x02000120 \
         --section-start=.vave_look=0x01c50000 --entry=0 -o "${work}/reads-${place}.elf" "${work}/reads-${place}.elf.o"
@@ -815,6 +837,12 @@ expect_store_failure "calls another function" "${work}/store-call.elf"
 expect_store_failure "jumps out of its function" "${work}/store-jump.elf"
 expect_store_failure "jumps out of its function" "${work}/store-indirect.elf"
 expect_store_failure "is not in RAM" "${work}/store-flash.elf"
+for change in stack pop unchecked around; do
+    expect_store_failure "of an address that it has not checked after the last load" "${work}/address-${change}.elf"
+    expect_failure "of an address that it has not checked after the last load" \
+        "${root}/scripts/check-flash-code" --store-sector "${work}/address-${change}.elf"
+done
+expect_store_failure "vave_store_write marks fewer than three bytes" "${work}/address-none.elf"
 # Each build of the driver passes only the check of its own step.
 reads="${images}/vave-firmware-store-read.elf"
 writes="${images}/vave-firmware-store-sector.elf"

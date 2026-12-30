@@ -15,7 +15,7 @@ pub const TEST_SECTOR: core::ops::Range<u32> = 0xd_5000..0xd_6000;
 const START: u32 = 0xc_8000;
 const END: u32 = 0xd_c000;
 /// What a flash write to the application may cover.
-const APPLICATION: (u32, u32) = (0x0_4000, 0xd_c000);
+pub(crate) const APPLICATION: (u32, u32) = (0x0_4000, 0xd_c000);
 /// The boot area, the two ranges of the unit data, and the end of the flash.
 const FORBIDDEN: [(u32, u32); 4] = [
     (0x0_0000, 0x0_4000),

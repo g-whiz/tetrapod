@@ -5,6 +5,7 @@
 //! simulated registers.
 
 use core::{
+    hint::black_box,
     ops::Range,
     sync::atomic::{AtomicU32, Ordering},
 };
@@ -92,6 +93,14 @@ const WRITABLE: Range<u32> = if cfg!(all(feature = "flash-sector", not(feature =
 } else {
     STORE
 };
+
+const SECTOR_STEP: u32 = Unit::Sector.bytes();
+const PAGE_STEP: u32 = Unit::Page.bytes();
+const LAST_SECTOR: u32 = WRITABLE.end - SECTOR_STEP;
+const LAST_PAGE: u32 = WRITABLE.end - PAGE_STEP;
+/// The routines read the application and the store.
+const FIRST_READ: u32 = store_range::APPLICATION.0;
+const LAST_READ: u32 = STORE.end - PAGE_STEP;
 
 /// What is known about the flash of one device.
 #[expect(
@@ -537,13 +546,25 @@ impl<R: Registers> Chip<'_, R> {
     /// Exchanges a byte. Before anything has begun, all waits together are limited too.
     #[inline(always)]
     fn exchange(&mut self, value: u8, receives: bool) -> Result<u8, Trouble> {
+        self.prepare(receives);
+        self.registers.write(Register::SPI_DATA, value.into());
+        self.finish_byte(receives)
+    }
+
+    /// Sets SPI0 up for one byte.
+    #[inline(always)]
+    fn prepare(&mut self, receives: bool) {
         let control = self.registers.read(Register::SPI_CONTROL);
         let direction = if receives { SPI_RECEIVES } else { 0 };
         self.registers.write(
             Register::SPI_CONTROL,
             (control & !SPI_RECEIVES) | SPI_ENABLE | direction,
         );
-        self.registers.write(Register::SPI_DATA, value.into());
+    }
+
+    /// Waits for the end of a byte, and returns the answer to it.
+    #[inline(always)]
+    fn finish_byte(&mut self, receives: bool) -> Result<u8, Trouble> {
         self.registers.sync();
         let mut wait = Wait::new(self.registers, SHORT_WAIT, SHORT_LOOKS);
         while self.registers.read(Register::SPI_CONTROL) & SPI_FINISHED == 0 {
@@ -587,12 +608,52 @@ impl<R: Registers> Chip<'_, R> {
         Ok(())
     }
 
+    /// Sends the three bytes of an address between `FIRST` and `LAST` that is a multiple of
+    /// `STEP`.
+    ///
+    /// The compiler may keep the address on the stack while the bus works, where a fault can
+    /// change it. The inverse shows a change to another address in the limits. Each byte is therefore taken from an address that was checked after its last
+    /// load. Otherwise the command ends before the chip has a whole address, so the chip
+    /// ignores it.
     #[inline(always)]
-    fn send_address(&mut self, address: u32) -> Result<(), Trouble> {
-        let [low, middle, high, _] = address.to_le_bytes();
-        self.send(high)?;
-        self.send(middle)?;
-        self.send(low)
+    fn send_address<const FIRST: u32, const LAST: u32, const STEP: u32>(
+        &mut self,
+        address: u32,
+        inverse: u32,
+    ) -> Result<(), Trouble> {
+        self.send_part::<FIRST, LAST, STEP, 16>(address, inverse)?;
+        self.send_part::<FIRST, LAST, STEP, 8>(address, inverse)?;
+        self.send_part::<FIRST, LAST, STEP, 0>(address, inverse)
+    }
+
+    #[inline(always)]
+    fn send_part<const FIRST: u32, const LAST: u32, const STEP: u32, const SHIFT: u32>(
+        &mut self,
+        address: u32,
+        inverse: u32,
+    ) -> Result<(), Trouble> {
+        self.prepare(false);
+        let (address, inverse) = self.registers.hold(address, inverse);
+        if address != !inverse || address < FIRST || address > LAST || address % STEP != 0 {
+            self.select(false);
+            return Err(Trouble::Refused(Refusal::Address));
+        }
+        self.registers.send_held(address >> SHIFT & 0xff);
+        self.finish_byte(false).map(|_| ())
+    }
+
+    /// Sends the address of an erase or a program. After a refusal, the chip takes no write.
+    #[inline(always)]
+    fn send_write_address<const LAST: u32, const STEP: u32>(
+        &mut self,
+        address: u32,
+        inverse: u32,
+    ) -> Result<(), Trouble> {
+        let result = self.send_address::<{ WRITABLE.start }, LAST, STEP>(address, inverse);
+        if let Err(Trouble::Refused(_)) = result {
+            self.command(FORBID_WRITE)?;
+        }
+        result
     }
 
     #[inline(always)]
@@ -679,7 +740,7 @@ impl<R: Registers> Chip<'_, R> {
     fn read_page(&mut self, address: u32, page: &mut [u8; PAGE_BYTES]) -> Result<(), Trouble> {
         self.select(true);
         self.send(READ)?;
-        self.send_address(address)?;
+        self.send_address::<FIRST_READ, LAST_READ, 1>(address, black_box(!address))?;
         for byte in page {
             *byte = self.receive()?;
         }
@@ -731,6 +792,7 @@ impl<R: Registers> Chip<'_, R> {
         else {
             return Err(Trouble::Refused(Refusal::Address));
         };
+        let inverse = black_box(!address);
         if self.read_identifier()? != job.facts.identifier {
             return Err(Trouble::Refused(Refusal::Chip));
         }
@@ -749,13 +811,13 @@ impl<R: Registers> Chip<'_, R> {
         match unit {
             Unit::Sector => {
                 self.send(ERASE_SECTOR)?;
-                self.send_address(address)?;
+                self.send_write_address::<LAST_SECTOR, SECTOR_STEP>(address, inverse)?;
                 self.select(false);
                 self.await_ready(ERASE_WAIT, ERASE_LOOKS)?;
             }
             Unit::Page => {
                 self.send(PROGRAM_PAGE)?;
-                self.send_address(address)?;
+                self.send_write_address::<LAST_PAGE, PAGE_STEP>(address, inverse)?;
                 for byte in &job.page {
                     self.send(*byte)?;
                 }

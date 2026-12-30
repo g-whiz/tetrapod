@@ -310,6 +310,50 @@ fn the_routine_refuses_numbers_outside_the_store() {
     assert!(unit.device().is_untouched_outside());
 }
 
+/// A fault changes the address after its first check, before one of its bytes.
+#[test]
+fn an_address_that_changes_before_a_byte_reaches_no_chip() {
+    let faults: [fn(u32, u32) -> (u32, u32); 8] = [
+        |address, inverse| (address ^ 1 << 12, inverse),
+        |address, inverse| (address, inverse ^ 1 << 18),
+        |address, inverse| (address ^ 1 << 31, inverse),
+        |_, _| (0, 0),
+        |_, _| (0, !0),
+        |_, _| (0xe_0000, !0xe_0000),
+        |_, _| (0xd_c000, !0xd_c000),
+        |address, _| (address + 1, !(address + 1)),
+    ];
+    let mut clean = Unit::new();
+    let first = clean.device().holds;
+    clean.save(0, &project("A", 0)).unwrap();
+    let bytes = clean.device().holds - first;
+    let mut codes = Vec::new();
+    for fault in faults {
+        for hold in 1..=bytes {
+            let mut unit = Unit::new();
+            let before = unit.device().holds;
+            unit.device().held_fault = Some((before + hold, fault));
+            let result = unit.save(0, &project("A", 0));
+            assert_eq!(result, Err(SaveError::FlashRefused), "{hold}");
+            assert_eq!(unit.last_refusal(), Some(Refusal::Address), "{hold}");
+            let device = unit.device();
+            assert_eq!(device.holds, before + hold);
+            assert_eq!(device.port.status(), USUAL_STATUS);
+            assert!(device.has_window() && !device.has_reset);
+            assert!(device.is_untouched_outside());
+            let log = unit.take_log();
+            let [.., cut, end] = &log[..] else {
+                panic!("the log holds {log:?}");
+            };
+            assert_eq!((cut.address, cut.has_effect), (None, false));
+            assert_eq!(usize::try_from((hold - 1) % 3).unwrap() + 1, cut.bytes);
+            assert_eq!(end.code, 0x04);
+            codes.push(cut.code);
+        }
+    }
+    assert!(codes.contains(&0x20) && codes.contains(&0x02));
+}
+
 /// Some bits may change by themselves, and one that must not can read wrong for a moment.
 #[test]
 fn a_control_word_that_reads_wrong_is_written_again() {

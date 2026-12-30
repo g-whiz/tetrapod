@@ -139,6 +139,41 @@ impl Registers for Direct {
     }
 
     #[inline(always)]
+    fn hold(&mut self, address: u32, inverse: u32) -> (u32, u32) {
+        let (mut held, mut held_inverse) = (address, inverse);
+        // SAFETY: The assembly holds no instruction. It only notes its address in a section that
+        // is not loaded.
+        unsafe {
+            asm!(
+                "/* {held} {held_inverse} */",
+                "1:",
+                ".pushsection .vave_address_marks, \"\", @progbits",
+                ".long 1b, 0",
+                ".popsection",
+                held = inout(reg) held,
+                held_inverse = inout(reg) held_inverse,
+                options(nostack),
+            );
+        };
+        (held, held_inverse)
+    }
+
+    #[inline(always)]
+    fn send_held(&mut self, byte: u32) {
+        self.write(Register::SPI_DATA, byte);
+        // SAFETY: As in `hold`.
+        unsafe {
+            asm!(
+                "1:",
+                ".pushsection .vave_address_marks, \"\", @progbits",
+                ".long 1b, 1",
+                ".popsection",
+                options(nostack),
+            );
+        };
+    }
+
+    #[inline(always)]
     fn await_reset(&mut self) {
         loop {
             core::hint::spin_loop();

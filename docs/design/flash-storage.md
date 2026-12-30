@@ -221,6 +221,7 @@ A wrong address must never reach the boot area, the firmware, or the unit data. 
 | `check-flash-code` refuses the routines of this driver, also the one that reads, and that of `fm1`. With `--store-read` it asks for the reading routine, exactly once, and still refuses the writing one. With `--store`, for the image `vave-store-check`, it asks for both, exactly once each. | A second way to the flash |
 | With `--store-read`, the reading routine is also the only function that may hold the address of a register of the flash controller or of SPI0. The one exception is `read_flash_setting` of the test build, which reads two registers of the controller for the test of CPU1. | A build that reaches the flash beside the routine |
 | `check-flash-code --store` reads both linked routines and refuses a call, a jump to other code, or an instruction outside RAM. `store.ld` lets the linker refuse any use of code, constants, or initial values of the rest of the image. | Code that the compiler moved to flash |
+| `held-address`, which `check-flash-code` runs for each routine of the driver, follows every path through the linked routine. It refuses a load or a missing comparison between the place where the address is in registers and the place where SPI0 has its byte. | A compiler that keeps the checked address on the stack and loads it again |
 | A build that only reads the flash leaves the writing commands out by conditional compilation. The log of commands in the emulator shows that it sends none (Section 6.2). | A step 1 that could write |
 | With the feature `flash-sector` and without `flash-store`, the constants of the writing routine cover only `0xD5000..0xD6000` | A step 2 that writes outside its sector |
 | `check-flash-code --store-sector` asks for both routines under the rules of `--store-read`, and only the image of step 2 is checked with it | A step 2 with another way to the flash |
@@ -254,6 +255,7 @@ The raw transfers of checks 1, 4, and 6 stop both cores for a short time, so the
 | The memory-copy unit is idle | In the RAM routine |
 | Vector 1 points to the entry in RAM | In the RAM routine |
 | The address, calculated in the routine from place and sector or page, lies in the store. An erase begins on a sector, and a program covers one whole page. | In the RAM routine, before `06` |
+| Before each of the three bytes of the address, the address equals the inverse of its inverse, lies in the limits, and begins a sector or a page. Both are first loaded into registers, and the byte goes to SPI0 from there without another load. Otherwise the command ends before the chip has a whole address, and the routine sends `04`. | In the RAM routine, after `06` |
 | The control word of the controller is the expected one | In the RAM routine, before the controller goes off |
 | The identifier and both status registers are the expected ones, and after `06` the first one shows the permission to write and an idle chip | In the RAM routine, before the erase or program |
 
@@ -304,7 +306,7 @@ The alternatives are protection from the start until the power goes off, and non
 
 - **Other code.** A fault can still write to the registers of SPI0, or jump into the RAM routine behind its check during a save. The debug unit could help, because felucca-bsp uses it to set ranges that CPU0 cannot write [BSP-GUARD]. This project does not plan to use it. Whether a range can cover the registers of SPI0 is unknown, and a test needs a record of the cause of an exception, which the recovery core does not keep.
 - **Resets during an operation.** The checks of Section 5.3 keep the watchdog away for a normal operation. A cut of the power, a voltage drop, or a watchdog whose real period is much shorter than 8 s can still hit one. The period on this unit has not been measured.
-- **The address after its check.** The compiler keeps the checked address on the stack and loads it again before it sends the bytes, so the check does not cover the value that goes to the chip (read in the linked code of commit `5835501e4`). In step 2, constants that the compiler merged into the instructions still hold the address in `0xD0000..0xD6000`. With the limits of the whole store this is no longer so. Before step 3, the routine therefore gets a second check. It takes the address from the stack into a register, checks there that it lies in the limits, and sends the three bytes from this register without another load. `check-flash-code` reads the linked routine and refuses a load from the stack between this check and the last byte of the address. If the second check fails, the routine ends the command before the chip has a whole address, sends `04`, and refuses.
+- **The address after its last check.** The routine checks the address before each of its three bytes (Section 5.3). A fault that changes a register of the processor between the comparison and the write to SPI0 stays unseen. So does one that changes the address and its inverse to match each other while the address stays in the limits.
 - **A fault on the bus.** A wrong bit in the address after the comparison goes to the chip unseen. Only the protection of Section 5.4, which is not built, would keep such a command away from the boot area.
 - **The boot area.** The backups, M-Bootloader, and REC at power-on remain the answer to a damaged application. REC does not help if the boot area itself is damaged, and nothing that this project has tried repairs that. The recovery dongle has not been built (question 4).
 
@@ -319,7 +321,7 @@ The build of step 2 also refuses without a reading. It takes the last count and 
 ### 6.1. On the Host
 
 - Every place with every sector and every page gives an address in the store, each address occurs once, and together they cover the store.
-- The driver runs with a simulated chip that knows the commands. The chip refuses a command without `06`, wraps inside a page, and stays busy for a time. The tests save, delete, and load projects with it, make each check fail in turn, let SPI0 fail at bytes from the start of a save on, and cut the power in each erase and each program, before, in the middle of, and after its effect.
+- The driver runs with a simulated chip that knows the commands. The chip refuses a command without `06`, wraps inside a page, and stays busy for a time. The tests save, delete, and load projects with it, make each check fail in turn, change the address before each of its bytes, let SPI0 fail at bytes from the start of a save on, and cut the power in each erase and each program, before, in the middle of, and after its effect.
 
 ### 6.2. In the Emulator
 

@@ -1,0 +1,114 @@
+#!/usr/bin/env -S python3 -I
+import re
+import struct
+import sys
+import tempfile
+from pathlib import Path
+from runpy import run_path
+
+# Another file in this folder, or a compiled copy, could stand in for a module.
+shared = run_path(str(Path(__file__).resolve().parent / "pi32v2_code.py"))
+Rejection, disassemble, tool = (
+    shared[name] for name in "Rejection disassemble tool".split()
+)
+
+USAGE = """usage: held-address TOOLS FILE.elf ROUTINE ...
+
+Checks that each routine sends the flash chip only bytes of an address that it has checked
+in the registers of the processor. A build notes two places in the section
+.vave_address_marks: where the routine has taken the address into registers, and where it
+has given SPI0 a byte of it. On every path to a place of the second kind, the last place of
+the first kind has to be followed by a comparison and by no load. TOOLS is the directory
+with the programs of LLVM. Prints the first other path and exits 1 when there is one, when
+a routine has fewer than three bytes, or when a mark lies outside the routines."""
+
+SECTION = ".vave_address_marks"
+TAKEN, SENT = 0, 1
+JUMP = re.compile(r"(if \(.*\) )?goto (-?\d+)\b.*")
+# Instructions that change registers or memory without a load into a register.
+HARMLESS = re.compile(r"csync|r\d+(\.\w+)? (<|[-+|&^]?)= [^\[\]{}]*|\[[^\[\]]*\] [|&]?= [^\[\]]*")
+
+
+def read_marks(tools, elf):
+    if not re.search(rf"^{re.escape(SECTION)}\s", tool(tools, "llvm-size", "--format=sysv", elf), re.MULTILINE):
+        raise Rejection(f"it has no section {SECTION}")
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work, "marks")
+        path.touch()
+        tool(tools, "llvm-objcopy", f"--dump-section={SECTION}={path}", elf, "/dev/null")
+        found = path.read_bytes()
+    if len(found) % 8:
+        raise Rejection(f"its section {SECTION} has {len(found)} bytes")
+    marks = {}
+    for place, kind in struct.iter_unpack("<II", found):
+        if kind not in (TAKEN, SENT) or marks.setdefault(place, kind) != kind:
+            raise Rejection(f"the mark at {place:#x} has no clear kind")
+    return marks
+
+
+def find_routine(tools, elf, name):
+    for line in tool(tools, "llvm-nm", "--print-size", elf).splitlines():
+        match line.split():
+            case [start, size, _, symbol] if symbol == name:
+                return int(start, 16), int(start, 16) + int(size, 16)
+    raise Rejection(f"it holds no {name} with a size")
+
+
+def check(name, code, start, marks):
+    """Follows every path from the start of a routine, with what is known of the address."""
+    if sum(kind == SENT for place, kind in marks.items() if place in code) < 3:
+        raise Rejection(f"{name} marks fewer than three bytes of an address")
+    waiting, seen = [(start, "loose")], set()
+    while waiting:
+        place, state = waiting.pop()
+        if place not in code:
+            raise Rejection(f"{name} goes on at {place:#x}, where no instruction begins")
+        kind = marks.get(place)
+        if kind == SENT:
+            if state != "checked":
+                raise Rejection(f"{name} sends a byte before {place:#x} of an address that it has not checked after the last load")
+            state = "loose"
+        elif kind == TAKEN:
+            state = "taken"
+        if (place, state) in seen:
+            continue
+        seen.add((place, state))
+        instruction, after = code[place]
+        if instruction == "rts":
+            continue
+        if jump := JUMP.fullmatch(instruction):
+            if jump[1] and state == "taken":
+                state = "checked"
+            waiting.append((after + int(jump[2]), state))
+            if not jump[1]:
+                continue
+        elif not HARMLESS.fullmatch(instruction):
+            state = "loose"
+        waiting.append((after, state))
+
+
+def main():
+    if len(sys.argv) < 4:
+        print(USAGE, file=sys.stderr)
+        return 2
+    tools, elf, *names = sys.argv[1:]
+    try:
+        marks = read_marks(tools, elf)
+        outside = set(marks)
+        for name in names:
+            start, end = find_routine(tools, elf, name)
+            code = {
+                place: (instruction, after)
+                for place, instruction, after in disassemble(tools, elf, start, end, "--disassemble")
+            }
+            check(name, code, start, marks)
+            outside -= set(code)
+        if outside:
+            raise Rejection(f"it marks {min(outside):#x}, where none of the routines has an instruction")
+    except Rejection as rejection:
+        print(rejection)
+        return 1
+    return 0
+
+
+sys.exit(main())

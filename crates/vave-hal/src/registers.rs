@@ -113,6 +113,12 @@ pub trait Registers {
     fn processor(&mut self) -> u32;
     /// Discards the 32 bytes at an address of the window from the cache.
     fn discard(&mut self, line: u32);
+    /// Takes both copies of an address into registers of the processor. The code between this
+    /// call and [`send_held`](Self::send_held) checks them and reads no memory, which a check
+    /// of the linked code confirms.
+    fn hold(&mut self, address: u32, inverse: u32) -> (u32, u32);
+    /// Gives SPI0 a byte of an address that [`hold`](Self::hold) has returned.
+    fn send_held(&mut self, byte: u32);
     /// Waits for the reset of the cores. On the device, the function does not return.
     fn await_reset(&mut self);
 }

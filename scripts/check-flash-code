@@ -25,6 +25,9 @@ direct constants, apart from the function of the test build that reads the setti
 the controller. Everything else is checked as above, so the routine that writes is
 still rejected.
 
+In each routine that a build holds, scripts/held-address has to find that every byte of an
+address goes to the chip straight from a comparison in the registers of the processor.
+
 With --store-sector, the same holds for a build that writes one sector, and it also has
 to hold vave_store_write, under the same rules.
 
@@ -82,7 +85,7 @@ check_routine() {
     local code count line address other
     count="$(grep --count --line-regexp "$1" <<<"${symbols}" || true)"
     [[ "${count}" -eq 1 ]] || die "${file}: rejected, it holds $1 ${count} times"
-    code="$("${toolchain}/llvm/bin/llvm-objdump" --disassemble-all --section="$2" "${file}")"
+    code="$("${toolchain}/llvm/bin/llvm-objdump" --disassemble-all --section="$2" "${work}/plain.elf")"
     other="$(sed -n 's/^[0-9a-f]* <\(.*\)>:$/\1/p' <<<"${code}" | grep --invert-match --line-regexp -e "$1" -e '__vave_[a-z_]*' || true)"
     [[ -z "${other}" ]] || die "${file}: rejected, $2 also holds ${other//$'\n'/, }"
     if grep --quiet --word-regexp call <<<"${code}"; then
@@ -102,14 +105,24 @@ check_routine() {
     [[ "${count}" -gt 0 ]] || die "${file}: rejected, $1 holds no code"
 }
 
+# Checks that the routines $@ send only addresses that they have just checked.
+check_addresses() {
+    local found
+    found="$("${scripts}/held-address" "${tools}" "${file}" "$@")" ||
+        die "${file}: rejected, ${found:-the search for addresses failed}"
+}
+
 for file in "$@"; do
     symbols="$("${tools}/llvm-nm" --format=just-symbols "${file}")"
     [[ -n "${symbols}" ]] || die "${file}: rejected, it has no symbols"
     sections="$("${tools}/llvm-size" --format=sysv "${file}")"
+    # The labels of the assembler inside a routine would pass for further functions.
+    "${tools}/llvm-objcopy" --discard-locals "${file}" "${work}/plain.elf"
     reject_routine fm1_storage_ram_transfer .fm1_storage_ram
     if [[ "${mode}" == store ]]; then
         check_routine vave_store_write .vave_write
         check_routine vave_store_look .vave_look
+        check_addresses vave_store_write vave_store_look
         printf '%s: only the store writes flash, from RAM\n' "${file}"
         continue
     fi
@@ -126,6 +139,10 @@ for file in "$@"; do
         check_routine vave_store_look .vave_look
         routines+=(--routine vave_store_look)
     fi
+    case "${mode}" in
+        store-sector) check_addresses vave_store_write vave_store_look ;;
+        store-read) check_addresses vave_store_look ;;
+    esac
     "${tools}/llvm-objdump" -d "${file}" >"${work}/disassembly"
     "${tools}/llvm-objdump" -h "${file}" >"${work}/sections"
     "${tools}/llvm-objcopy" --output-target=binary "${file}" "${work}/image.bin"

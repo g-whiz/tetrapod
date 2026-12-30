@@ -136,7 +136,8 @@ pub struct Command {
 /// The driver sends only commands that it needs. Each erase and program lies in the store, begins
 /// at a sector or a page, and follows a permission and a look at the status. No command may
 /// write a status register.
-/// With a failing bus, a command may end too early.
+/// With a failing bus, a command may end too early. The driver itself may end a write before
+/// its whole address was sent, and then takes the permission back at once.
 #[must_use]
 pub fn find_misuse(log: &[Command], has_bus_fault: bool) -> Option<(usize, &'static str)> {
     let misuse = |index: usize, command: &Command| {
@@ -160,9 +161,12 @@ pub fn find_misuse(log: &[Command], has_bus_fault: bool) -> Option<(usize, &'sta
                         || !usize::try_from(address).is_ok_and(|address| address % unit == 0)
                 });
                 let after = log.iter().skip(index + 1).find(|after| after.code != 0x05);
+                let is_cut_off = command.bytes < 4
+                    && !command.has_effect
+                    && log.get(index + 1).is_some_and(|next| next.code == 0x04);
                 if is_outside {
                     Some("a write reaches outside the store")
-                } else if !has_length(bytes) {
+                } else if !has_length(bytes) && !is_cut_off {
                     Some("a write has the wrong length")
                 } else if [before(2), before(1)] != [Some(0x06), Some(0x05)] {
                     Some("a write does not follow a permission and a look at the status")
