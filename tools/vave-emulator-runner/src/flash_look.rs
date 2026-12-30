@@ -74,7 +74,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
                     ..Variant::new(1, 1)
                 });
             }),
-            (Refusal::Bus, |store| {
+            (Refusal::Chip, |store| {
                 store.port.set_variant(Variant {
                     stuck_answer: Some((0, 0xff)),
                     ..Variant::new(1, 1)

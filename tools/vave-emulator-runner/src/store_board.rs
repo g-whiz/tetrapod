@@ -515,6 +515,7 @@ impl StoreBoard {
                     }
                     if let Some(address) = command.address
                         && command.code == READ
+                        && !self.port.has_address_fault()
                         && !is_readable(address, command.bytes)
                     {
                         self.report(format!(

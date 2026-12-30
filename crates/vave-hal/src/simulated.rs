@@ -249,6 +249,13 @@ impl FlashPort {
         self.good_bytes = bytes;
     }
 
+    /// Returns whether the bus changes addresses, so that the chip takes another one than the
+    /// driver has sent.
+    #[must_use]
+    pub const fn has_address_fault(&self) -> bool {
+        self.variant.address_fault.is_some()
+    }
+
     /// Returns whether the bus finishes no further byte.
     #[must_use]
     pub const fn has_failed(&self) -> bool {
