@@ -23,7 +23,8 @@ computer, which the unit is connected to. IMAGE is vave-firmware or
 vave-firmware-test.
 
   check      build, package, and check IMAGE here, and contact no other
-             computer. Reads neither the settings nor the attestation.
+             computer. Reads neither the settings nor the attestation. Leaves a
+             stamp in target/flash that names what passed.
   flash      check IMAGE, compare its recovery core and its features with the
              attestation, and write it. The owner has to answer at a terminal for an
              audible build and for one that differs from the attestation.
@@ -31,7 +32,9 @@ vave-firmware-test.
              the chat of the current session. Nothing here can check that approval.
              The package must have the SHA-256 that check has printed for this
              commit in this worktree, and the unit must have told its battery count
-             in the last 10 minutes. No answer replaces either.
+             in the last 10 minutes. No answer replaces either. Leaves out the
+             scenarios in the emulator that check has passed in this worktree within
+             24 hours, with the same commit, package, images, and programs.
   bootstrap  the same for the test build, without comparing it with the
              attestation. Always needs the owner at a terminal.
   bootstrap-unattended
@@ -126,6 +129,10 @@ else
     kind=audible
 fi
 declare -A product_ids=([audible]=FM-1_901 [test]=FM-1_902)
+scenario_checks="silence sound recovery-block recovery"
+stamp_names=(commit image package_sha256 release_sha256 test_sha256 core_sha256 source_sha256 runner_sha256
+    toolchain_sha256 checks checked_at)
+stamp_limit_s=86400
 # Far longer than a write with its checks and the restart takes.
 result_limit_s=1200
 
@@ -172,6 +179,8 @@ prepare_export() {
     trap 'rm -rf -- "${work:?}"' EXIT
     export_commit "${work}/source"
     built="${work}/source/target/device"
+    # Outside the directory of the run, which is deleted, and one for each image.
+    stamp_file="${root}/target/flash/passed-${image}"
 }
 
 build_images() {
@@ -243,6 +252,98 @@ compare_with_attestation() {
     unattested="${unattested%, }"
 }
 
+# Prints the hashes of the three images, the runner, the toolchain pins, and all files of
+# the commit with their names, among them every script. The runner is built by now,
+# because the check of the package has used it.
+hash_inputs() {
+    local file sums
+    for file in "${built}"/{vave-firmware,vave-firmware-test,vave-recovery-core}.bin \
+        "${work}/source/target/emulator-runner/release/vave-emulator-runner" "${scripts}/device-pins.bash"; do
+        sums="$(sha256sum <"${file}")" || return 1
+        printf '%s\n' "${sums%% *}"
+    done
+    sums="$(cd -- "${work}/source" \
+        && find . -path ./target -prune -o -path ./.git -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)" \
+        || return 1
+    sums="$(sha256sum <<<"${sums}")"
+    printf '%s\n' "${sums%% *}"
+}
+
+# Fills the array tested with what the result of the scenarios depends on.
+describe_scenarios() {
+    local hashes
+    local -a hash
+    hashes="$(hash_inputs)" || refuse "the inputs of the emulator checks cannot be read"
+    mapfile -t hash <<<"${hashes}"
+    declare -gA tested=([commit]="${commit}" [image]="${image}" [package_sha256]="${package_sha256}"
+        [release_sha256]="${hash[0]}" [test_sha256]="${hash[1]}" [core_sha256]="${hash[2]}"
+        [runner_sha256]="${hash[3]}" [toolchain_sha256]="${hash[4]}" [source_sha256]="${hash[5]}"
+        [checks]="${scenario_checks}")
+}
+
+# Prints why the stamp does not stand for this run, or nothing if it does.
+stamp_objection() {
+    local name age problem
+    local -A stamp
+    if [[ ! -e "${stamp_file}" ]]; then
+        printf 'there is no stamp of flash-gate check\n'
+        return
+    fi
+    if ! problem="$(read_fields "${stamp_file}" "the stamp" "the value" stamp "${stamp_names[@]}" 2>&1)"; then
+        printf '%s\n' "${problem#refused: }"
+        return
+    fi
+    read_fields "${stamp_file}" "the stamp" "the value" stamp "${stamp_names[@]}"
+    for name in "${stamp_names[@]}"; do
+        if [[ -z "${stamp[${name}]:-}" ]]; then
+            printf 'the stamp lacks the value %s\n' "${name}"
+            return
+        fi
+        if [[ "${name}" != checked_at && "${stamp[${name}]}" != "${tested[${name}]}" ]]; then
+            printf 'the stamp has another value %s\n' "${name}"
+            return
+        fi
+    done
+    if [[ ! "${stamp[checked_at]}" =~ ^[1-9][0-9]{0,11}$ ]]; then
+        printf 'the stamp holds no time\n'
+        return
+    fi
+    age=$(($(date +%s) - stamp[checked_at]))
+    if ((age < 0)); then
+        printf 'the stamp is from the future\n'
+    elif ((age > stamp_limit_s)); then
+        printf 'the stamp is older than %s hours\n' "$((stamp_limit_s / 3600))"
+    fi
+}
+
+write_stamp() {
+    local name new="${stamp_file}.new"
+    tested[checked_at]="$(date +%s)"
+    for name in "${stamp_names[@]}"; do
+        printf '%s = %s\n' "${name}" "${tested[${name}]}"
+    done >"${new}"
+    mv -- "${new}" "${stamp_file}"
+}
+
+run_scenarios() {
+    local objection
+    describe_scenarios
+    if [[ "${action}" == approved ]]; then
+        objection="$(stamp_objection)"
+        if [[ -z "${objection}" ]]; then
+            step "the emulator checks ${scenario_checks} do not run again, because flash-gate check has passed them for this package with the same images and programs"
+            return
+        fi
+        step "every emulator check runs, because ${objection}"
+    fi
+    # A run that fails leaves no stamp of an earlier one.
+    rm -f -- "${stamp_file:?}"
+    emulate silence "${built}/vave-firmware-test.bin"
+    emulate sound "${built}/vave-firmware.bin"
+    emulate recovery-block "${built}/vave-firmware.bin" "${built}/vave-firmware-test.bin" "${built}/vave-recovery-core.bin"
+    emulate recovery "${built}/vave-firmware.bin" "${built}/vave-firmware-test.bin"
+}
+
 check_image() {
     run_check "${scripts}/check-flash-code" "${built}/${image}.elf" || refuse "the image holds flash code"
     run_check "${scripts}/check-clock-code" "${built}/${image}.elf" || refuse "the clock check failed"
@@ -251,10 +352,7 @@ check_image() {
         || refuse "the check of the code in RAM failed"
     run_check "${scripts}/check-ram-code" "${work}/source/crates/vave-firmware/ram-code.txt" "${built}/vave-firmware-test.elf" \
         || refuse "the check of the code in RAM failed"
-    emulate silence "${built}/vave-firmware-test.bin"
-    emulate sound "${built}/vave-firmware.bin"
-    emulate recovery-block "${built}/vave-firmware.bin" "${built}/vave-firmware-test.bin" "${built}/vave-recovery-core.bin"
-    emulate recovery "${built}/vave-firmware.bin" "${built}/vave-firmware-test.bin"
+    run_scenarios
 }
 
 unit_tool="${root}/${unit_program}"
@@ -604,6 +702,7 @@ case "${action}" in
         check_image
         collect_programs
         check_commit
+        write_stamp
         step "every check of this computer passed for the $([[ "${kind}" == test ]] && printf 'silent test' || printf 'audible') build"
         print_build
         step "the attestation, the owner, and the recovery computer were not asked"
