@@ -818,7 +818,7 @@ fn the_list_tells_the_bands_of_an_equalizer_apart() {
             pictures.push(stage.drawn_from(0));
         }
     }
-    assert_eq!(pictures.len(), 10);
+    assert_eq!(pictures.len(), 11);
     for (number, picture) in pictures.iter().enumerate() {
         assert!(pictures[..number].iter().all(|other| other != picture));
     }
