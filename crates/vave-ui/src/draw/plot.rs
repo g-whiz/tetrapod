@@ -4,8 +4,9 @@ use crate::canvas::{Area, Canvas, Layer, POINTS, Rows};
 
 /// The estimated cycles to join the places of a curve.
 const JOIN_CYCLES: u32 = 8_000;
-/// The estimated cycles to compute the height of a place.
-pub(super) const PLACE_CYCLES: u32 = 300;
+/// The estimated cycles to compute the height of a place. A curve that falls takes up to 750,
+/// so two curves with many places do not share a step.
+pub(super) const PLACE_CYCLES: u32 = 450;
 
 /// Half of the width of a line, in sixteenths of a pixel.
 pub(super) const LINE: i16 = 20;
@@ -39,45 +40,78 @@ pub(super) fn dear_curve(
     canvas.curve(area, layers, cycles, |rows| {
         #[cfg(test)]
         tests::COMPUTED.set(tests::COMPUTED.get() + 1);
-        compute(rows, area, (columns, step), height);
+        let mut places = Places {
+            area,
+            columns,
+            step,
+            next: Some(0),
+        };
+        let mut height = height;
+        while let Some((column, place)) = places.next() {
+            places.set(rows, column, height(place));
+        }
+        join(rows, (columns, step));
     });
 }
 
+/// The places at which a curve is computed.
+///
+/// The flash holds this code and that of [`join`] once for all pictures.
+struct Places {
+    area: Area,
+    columns: usize,
+    step: usize,
+    next: Option<usize>,
+}
+
+impl Places {
+    /// Returns the next column, and its place from 0 to 1.
+    #[expect(clippy::cast_precision_loss, reason = "a plot has few columns")]
+    #[inline(never)]
+    fn next(&mut self) -> Option<(usize, f32)> {
+        let column = self.next?;
+        self.next = (column < self.columns).then(|| (column + self.step).min(self.columns));
+        Some((column, column as f32 / self.columns as f32))
+    }
+
+    /// Sets the row in a column from its height. The first entry belongs to the column before
+    /// the area.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a height is limited to that of the display"
+    )]
+    #[inline(never)]
+    fn set(&self, rows: &mut Rows, column: usize, height: f32) {
+        let bottom = f32::from(self.area.y + self.area.height) * 16.0;
+        let full = f32::from(self.area.height) * 16.0;
+        if let Some(row) = rows.get_mut(column + 1) {
+            *row = (bottom - height.clamp(0.0, 1.0) * full) as i16;
+        }
+    }
+}
+
+/// Joins the computed places with straight lines.
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
-    clippy::cast_precision_loss,
-    reason = "a height is limited to that of the display, and a plot has few columns"
+    reason = "a plot has few columns, and a row between two others fits"
 )]
-fn compute(
-    rows: &mut Rows,
-    area: Area,
-    (columns, step): (usize, usize),
-    mut height: impl FnMut(f32) -> f32,
-) {
-    let share = 1.0 / columns as f32;
-    let bottom = f32::from(area.y + area.height) * 16.0;
-    let full = f32::from(area.height) * 16.0;
-    let mut row = |column: usize| {
-        let height = height(column as f32 * share).clamp(0.0, 1.0);
-        (bottom - height * full) as i16
-    };
-    let mut last = row(0);
+#[inline(never)]
+fn join(rows: &mut Rows, (columns, step): (usize, usize)) {
     let mut column = 0;
     while column < columns {
-        let end_column = (column + step).min(columns);
-        let end = row(end_column);
-        let count = end_column - column;
-        let slope = i32::from(end - last) * 0x1_0000 / count as i32;
+        let count = step.min(columns - column);
+        let ends = rows.get(column + 1).zip(rows.get(column + count + 1));
+        let Some((&first, &end)) = ends else {
+            break;
+        };
+        let slope = i32::from(end - first) * 0x1_0000 / count as i32;
         let mut way = 0;
         for row in rows.iter_mut().skip(column + 1).take(count) {
-            *row = last + (way >> 16) as i16;
+            *row = first + (way >> 16) as i16;
             way += slope;
         }
-        (column, last) = (end_column, end);
-    }
-    if let Some(row) = rows.get_mut(column + 1) {
-        *row = last;
+        column += count;
     }
     rows[0] = rows[1];
 }

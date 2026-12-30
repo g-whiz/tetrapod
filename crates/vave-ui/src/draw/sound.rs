@@ -398,8 +398,10 @@ fn filter(canvas: &mut Canvas<'_>, live: &Live<SynthesizerSound>, area: Area, lo
         numbers: &NUMBERS,
     };
     if live.is_fast(&NUMBERS) {
-        swept(canvas, &plot, || {
-            Response::range(live.along().map(|sound| response(&sound)))
+        let mut range = None;
+        swept(canvas, &plot, |place| {
+            let begin = || Response::range(live.along().map(|sound| response(&sound)));
+            range.get_or_insert_with(begin)(place)
         });
         return;
     }
@@ -542,13 +544,11 @@ fn voices(canvas: &mut Canvas<'_>, live: &Live<SynthesizerSound>, area: Area, lo
             ground: Some(look.back),
             numbers: &[DETUNE],
         };
-        swept(canvas, &plot, || {
-            let most = live.along().map(|sound| detune(&sound));
-            let most = most.into_iter().fold(0.0, f32::max);
-            move |along| {
-                let drift = most * along * root(along);
-                (0.5 - drift, 0.5 + drift)
-            }
+        let most = live.along().map(|sound| detune(&sound));
+        let most = most.into_iter().fold(0.0, f32::max);
+        swept(canvas, &plot, |along| {
+            let drift = most * along * root(along);
+            (0.5 - drift, 0.5 + drift)
         });
         return;
     }

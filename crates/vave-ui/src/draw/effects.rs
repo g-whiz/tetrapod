@@ -500,8 +500,10 @@ fn insert_picture(
                 Response::new(filter_type(effect), cutoff, resonance)
             };
             if live.is_fast(plot.numbers) {
-                swept(canvas, &plot, || {
-                    Response::range(live.along().map(|effect| response(&effect)))
+                let mut range = None;
+                swept(canvas, &plot, |place| {
+                    let begin = || Response::range(live.along().map(|effect| response(&effect)));
+                    range.get_or_insert_with(begin)(place)
                 });
                 return;
             }
@@ -520,7 +522,10 @@ fn insert_picture(
         EffectKind::Eq => {
             let plot = plot(3, &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
             if live.is_fast(plot.numbers) {
-                swept(canvas, &plot, || equalizer_range(&live.along()));
+                let mut range = None;
+                swept(canvas, &plot, |place| {
+                    range.get_or_insert_with(|| equalizer_range(&live.along()))(place)
+                });
                 return;
             }
             live_curve(canvas, live, &plot, |effect| {

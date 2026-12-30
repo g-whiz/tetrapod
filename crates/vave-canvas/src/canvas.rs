@@ -470,6 +470,28 @@ impl<'pixels> Canvas<'pixels> {
         cycles: u32,
         compute: impl FnOnce(&mut Rows),
     ) {
+        let mut rows = [0; POINTS];
+        let Some(is_known) = self.find_curve(area, layers, cycles, &mut rows) else {
+            return;
+        };
+        if !is_known {
+            compute(&mut rows);
+        }
+        self.finish_curve(area, &rows, layers, is_known);
+    }
+
+    /// Counts a curve and gives it a part. Copies its rows and returns `true` if they are
+    /// known, and returns `None` if this canvas does not draw the curve.
+    ///
+    /// The flash holds this code once, unlike that of [`curve`](Self::curve).
+    #[inline(never)]
+    fn find_curve(
+        &mut self,
+        area: Area,
+        layers: &[Layer],
+        cycles: u32,
+        rows: &mut Rows,
+    ) -> Option<bool> {
         /// The estimated cycles to take a curve that is known.
         const KNOWN: u32 = 1_000;
         let number = match self.curve {
@@ -479,28 +501,26 @@ impl<'pixels> Canvas<'pixels> {
         let name = (area, number);
         self.curve = Some(name);
         let whole = (area.y * 16, (area.y + area.height) * 16);
-        if !layers
-            .iter()
-            .any(|layer| self.touches(layer.reach(area, whole)))
-        {
-            return;
+        let mut reaches = layers.iter().map(|layer| layer.reach(area, whole));
+        if !reaches.any(|reach| self.touches(reach)) {
+            return None;
         }
-        let known = self
-            .curves
-            .as_ref()
-            .and_then(|curves| curves.get(name).copied());
-        if !self.begin_part(if known.is_some() { KNOWN } else { cycles }) {
-            return;
+        let known = self.curves.as_ref().and_then(|curves| curves.get(name));
+        let is_known = known.is_some();
+        if let Some(known) = known {
+            *rows = *known;
         }
-        let rows = known.unwrap_or_else(|| {
-            let mut rows = [0; POINTS];
-            compute(&mut rows);
-            if let Some(curves) = &mut self.curves {
-                curves.keep(name, &rows);
-            }
-            rows
-        });
-        self.layers(area, &rows, layers);
+        self.begin_part(if is_known { KNOWN } else { cycles })
+            .then_some(is_known)
+    }
+
+    /// Keeps the rows of a new curve, and draws its layers.
+    #[inline(never)]
+    fn finish_curve(&mut self, area: Area, rows: &Rows, layers: &[Layer], is_known: bool) {
+        if let (Some(curves), Some(name), false) = (&mut self.curves, self.curve, is_known) {
+            curves.keep(name, rows);
+        }
+        self.layers(area, rows, layers);
     }
 
     fn layers(&mut self, area: Area, rows: &Rows, layers: &[Layer]) {

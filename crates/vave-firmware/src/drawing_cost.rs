@@ -43,7 +43,7 @@ const LATER_PICTURES: u32 = 3;
 /// The blocks between two pictures, which last 46 ms.
 const BLOCKS_BETWEEN: u32 = 8;
 /// The blocks that show how fast a value moves.
-const FAST_BLOCKS: u32 = 60;
+const FAST_BLOCKS: u32 = 90;
 /// The blocks of two bars at 165 BPM, after which a launched scene plays.
 const BLOCKS_OF_LAUNCH: u32 = 502;
 
@@ -487,6 +487,8 @@ impl Device {
             (0, 4, 0, "hi-hat"),
             (0, 6, 2, "FM"),
         ];
+        /// The place of the page of the voices among those of a synthesizer.
+        const VOICES: usize = 5;
         let [home, lfo, edit, seq] =
             [Button::Home, Button::Lfo, Button::Edit, Button::Seq].map(Control::Button);
         name(PART, part);
@@ -516,7 +518,14 @@ impl Device {
                 self.show_live_page(sound, rate.is_some());
                 self.tap(edit);
             }
-            for _ in PAGES {
+            while self.is_lit(Button::OctaveDown) {
+                self.tap(Control::Button(Button::OctaveDown));
+            }
+            for page in 0..PAGES.len() {
+                if (track, page) == (8, VOICES) {
+                    self.turn(Knob::One, 7);
+                    self.turn(Knob::Two, 1);
+                }
                 self.show_live_page(sound, rate.is_some());
                 if !self.is_lit(Button::OctaveUp) {
                     break;

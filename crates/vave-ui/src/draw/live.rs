@@ -108,6 +108,10 @@ impl<T: Movable> Live<T> {
     }
 }
 
+/// The columns between the computed places of what a detailed curve crosses. Smooth curves
+/// have them further apart, because five of them take too long for one step of a picture.
+const FAST_STEP: usize = 4;
+
 /// Where and how a curve is drawn.
 pub(super) struct Plot<'a> {
     pub(super) area: Area,
@@ -134,20 +138,38 @@ pub(super) fn live_curve<T: Movable, H: FnMut(f32) -> f32>(
     plot: &Plot<'_>,
     height: impl Fn(&T) -> H,
 ) {
-    if live.is_fast(plot.numbers) {
-        swept(canvas, plot, || {
-            let mut heights = live.along().map(|values| height(&values));
-            move |place| {
-                let heights = heights.iter_mut().map(|height| height(place));
-                heights.fold((1.0, 0.0), widened)
-            }
-        });
-        return;
-    }
-    let mut known = None;
-    let height = |place| known.get_or_insert_with(|| height(&live.middle()))(place);
-    let effort = (plot.step, PLACE_CYCLES);
-    dear_curve(canvas, plot.area, effort, plot.layers, height);
+    let is_fast = live.is_fast(plot.numbers);
+    let mut heights = None;
+    let step = match (is_fast, plot.step) {
+        (false, step) => step,
+        (true, 1) => FAST_STEP,
+        (true, _) => FAST_STEP + 2,
+    };
+    draw(canvas, plot, (is_fast, step), |place| {
+        let begin = || {
+            let parts = if is_fast {
+                PARTS.map(Some)
+            } else {
+                [Some(0.5), None, None, None, None]
+            };
+            parts.map(|part| part.map(|part| begun(&height, &live.at(part))))
+        };
+        let heights = heights.get_or_insert_with(begin).iter_mut().flatten();
+        let heights = heights.map(|height| height_at(height, place));
+        heights.fold((1.0, 0.0), widened)
+    });
+}
+
+/// Begins the curve for some values. The code of each picture is large, and this function and
+/// the next one keep it to a single copy.
+#[inline(never)]
+fn begun<T, H>(height: &impl Fn(&T) -> H, values: &T) -> H {
+    height(values)
+}
+
+#[inline(never)]
+fn height_at(height: &mut impl FnMut(f32) -> f32, place: f32) -> f32 {
+    height(place)
 }
 
 /// Returns a range that also holds a height.
@@ -155,53 +177,93 @@ pub(super) fn widened((low, high): (f32, f32), height: f32) -> (f32, f32) {
     (height.min(low), height.max(high))
 }
 
-/// Draws what a fast curve crosses. `begin` returns the function that gives the lowest and the
-/// highest place of the curve. It is only called when a curve is computed.
-pub(super) fn swept<R: FnMut(f32) -> (f32, f32)>(
+/// Draws what a fast curve crosses. `range` returns the lowest and the highest place of the
+/// curve. It is only called when a curve is computed, and more than once for each place.
+pub(super) fn swept(
     canvas: &mut Canvas<'_>,
     plot: &Plot<'_>,
-    begin: impl Fn() -> R,
+    range: impl FnMut(f32) -> (f32, f32),
 ) {
-    let effort = (plot.step.max(4), 5 * PLACE_CYCLES);
-    let mut draw = |layers: &[Layer], is_upper: bool| {
-        let mut range = None;
-        dear_curve(canvas, plot.area, effort, layers, |place| {
-            let (low, high) = range.get_or_insert_with(&begin)(place);
-            if is_upper { high } else { low }
-        });
+    draw(canvas, plot, (true, FAST_STEP), range);
+}
+
+fn draw(
+    canvas: &mut Canvas<'_>,
+    plot: &Plot<'_>,
+    (is_fast, step): (bool, usize),
+    mut range: impl FnMut(f32) -> (f32, f32),
+) {
+    let cycles = if is_fast {
+        5 * PLACE_CYCLES
+    } else {
+        PLACE_CYCLES
     };
-    let line = plot.layers.iter().find_map(|layer| match *layer {
-        Layer::Line(_, colour) => Some(colour),
-        _ => None,
-    });
-    let area = plot.layers.iter().find_map(|layer| match *layer {
-        Layer::Below(colour) | Layer::BothSides(colour) => Some(colour),
-        _ => None,
-    });
-    let has_reflection = plot
-        .layers
-        .iter()
-        .any(|layer| matches!(layer, Layer::BothSides(_)));
+    for pass in passes(plot, is_fast).iter().flatten() {
+        dear_curve(canvas, plot.area, (step, cycles), pass.layers(), |place| {
+            let (low, high) = range(place);
+            if pass.is_upper { high } else { low }
+        });
+    }
+}
+
+/// The layers of one edge of the area that a curve crosses.
+struct Pass {
+    layers: [Layer; 2],
+    count: usize,
+    is_upper: bool,
+}
+
+impl Pass {
+    /// Takes one or two layers, or returns `None` for none.
+    fn new(layers: &[Layer], is_upper: bool) -> Option<Self> {
+        let first = *layers.first()?;
+        let second = layers.get(1).copied().unwrap_or(first);
+        Some(Self {
+            layers: [first, second],
+            count: layers.len().min(2),
+            is_upper,
+        })
+    }
+
+    fn layers(&self) -> &[Layer] {
+        self.layers.get(..self.count).unwrap_or(&self.layers)
+    }
+}
+
+/// Returns what is drawn of a curve, from the back to the front.
+#[inline(never)]
+fn passes(plot: &Plot<'_>, is_fast: bool) -> [Option<Pass>; 3] {
+    let upper = |layers: &[Layer]| Pass::new(layers, true);
+    let lower = |layers: &[Layer]| Pass::new(layers, false);
+    if !is_fast {
+        return [lower(plot.layers), None, None];
+    }
+    let (mut area, mut line, mut has_reflection) = (None, None, false);
+    for layer in plot.layers {
+        match *layer {
+            Layer::Line(_, colour) => line = Some(colour),
+            Layer::Below(colour) => area = Some(colour),
+            Layer::BothSides(colour) => {
+                area = Some(colour);
+                has_reflection = true;
+            }
+            _ => (),
+        }
+    }
     let Some((ground, colour)) = plot.ground.zip(line.or(area)) else {
-        draw(plot.layers, true);
-        draw(plot.layers, false);
-        return;
+        return [upper(plot.layers), lower(plot.layers), None];
     };
     let way = crossed(colour, ground);
     if has_reflection {
-        draw(&[Layer::BothSides(way)], true);
-        draw(&[Layer::BothSides(colour)], false);
-        return;
+        let edges = [way, colour].map(Layer::BothSides);
+        return [upper(&edges[..1]), lower(&edges[1..]), None];
     }
-    draw(&[Layer::Below(way)], true);
-    match (area, line) {
-        (Some(area), _) => draw(&[Layer::Below(ground), Layer::Below(area)], false),
-        // The line stays where the values do not move the curve.
-        (None, Some(colour)) => {
-            let edge = Layer::Line(THIN_LINE, colour);
-            draw(&[Layer::Below(ground), edge], false);
-            draw(&[edge], true);
-        }
-        (None, None) => draw(&[Layer::Below(ground)], false),
+    let way = upper(&[Layer::Below(way)]);
+    let ground = Layer::Below(ground);
+    // The line stays where the values do not move the curve.
+    let edge = Layer::Line(THIN_LINE, colour);
+    match area {
+        Some(area) => [way, lower(&[ground, Layer::Below(area)]), None],
+        None => [way, lower(&[ground, edge]), upper(&[edge])],
     }
 }
