@@ -16,7 +16,25 @@ use crate::Block;
 /// ```
 pub fn limit(block: &mut Block) {
     const FULL_SCALE: i32 = 1 << 23;
-    for sample in block.iter_mut().flatten() {
-        *sample = (*sample).clamp(-FULL_SCALE, FULL_SCALE) / 4;
+    for frame in block {
+        *frame = frame.map(|sample| quarter(sample.clamp(-FULL_SCALE, FULL_SCALE)));
+    }
+}
+
+/// Divides `sample` by 4 and rounds toward 0. The compiler would choose the instruction for a
+/// division, which takes as long as many shifts.
+const fn quarter(sample: i32) -> i32 {
+    (sample + (sample >> 31 & 3)) >> 2
+}
+
+#[cfg(test)]
+mod tests {
+    use super::quarter;
+
+    #[test]
+    fn a_quarter_is_the_result_of_the_division() {
+        for sample in (-20..=20).chain([-(1 << 23), 1 - (1 << 23), (1 << 23) - 1, 1 << 23]) {
+            assert_eq!(quarter(sample), sample / 4, "{sample}");
+        }
     }
 }

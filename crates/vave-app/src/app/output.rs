@@ -54,7 +54,7 @@ impl Output {
         if self.width == target {
             if !self.is_stereo {
                 for [left, right] in block {
-                    let middle = left.midpoint(*right);
+                    let middle = middle_of(*left, *right);
                     (*left, *right) = (middle, middle);
                 }
             }
@@ -65,7 +65,7 @@ impl Output {
                 self.width += step;
             }
             let [left, right] = *frame;
-            let middle = left.midpoint(right);
+            let middle = middle_of(left, right);
             *frame = [left, right].map(|sample| {
                 let side = sample.saturating_sub(middle) >> FADE_BITS;
                 middle.saturating_add(side * self.width)
@@ -74,11 +74,19 @@ impl Output {
     }
 }
 
+/// Returns half the sum and rounds toward 0, as [`i32::midpoint`] does. On the device, that
+/// function divides 64 bits, which takes several times as long.
+const fn middle_of(left: i32, right: i32) -> i32 {
+    let differing = left ^ right;
+    let below = (left & right) + (differing >> 1);
+    below + (below >> 31 & differing & 1)
+}
+
 #[cfg(test)]
 mod tests {
     use vave_ui::Time;
 
-    use super::{Output, SETTLED_MILLIS};
+    use super::{Output, SETTLED_MILLIS, middle_of};
     use crate::{BLOCK_FRAMES, Block};
 
     const FULL_SCALE: i32 = 1 << 23;
@@ -94,6 +102,26 @@ mod tests {
         output.set_stereo(true);
         played(&mut output, [0; 2]);
         output
+    }
+
+    #[test]
+    fn the_middle_is_the_midpoint() {
+        let edges = [
+            i32::MIN,
+            i32::MIN + 1,
+            -FULL_SCALE,
+            FULL_SCALE,
+            i32::MAX - 1,
+            i32::MAX,
+        ];
+        let samples = || (-5..=5).chain(edges);
+        for (left, right) in samples().flat_map(|left| samples().map(move |right| (left, right))) {
+            assert_eq!(
+                middle_of(left, right),
+                left.midpoint(right),
+                "{left}, {right}"
+            );
+        }
     }
 
     #[test]
