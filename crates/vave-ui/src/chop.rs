@@ -1,6 +1,7 @@
-//! The view of the chop editor, and how its controls move a chop.
+//! The view of the chop editor, how its controls move a chop, and the values of the chops.
 
-use vave_engine::chops::Chop;
+use vave_engine::chops::{CHOP, Chop, ChopSpeed, Chops};
+use vave_mod::{Descriptor, Norm};
 use vave_seq::OTHER_BYTES;
 
 use crate::waves::Part;
@@ -141,7 +142,8 @@ pub(crate) fn with_edge(chop: Chop, edge: Edge, sample: u32, samples: u32) -> Ch
             ),
         ),
     };
-    Chop::new(chop.recording(), start, end).unwrap_or(chop)
+    let moved = Chop::new(chop.recording(), start, end);
+    moved.map_or(chop, |moved| moved.with_settings(chop.settings()))
 }
 
 /// Returns the chop at the same place of another recording. The place is a share of the
@@ -149,7 +151,8 @@ pub(crate) fn with_edge(chop: Chop, edge: Edge, sample: u32, samples: u32) -> Ch
 pub(crate) fn from_recording(chop: Chop, recording: u8, (old, new): (u32, u32)) -> Option<Chop> {
     let end = scaled(chop.end(), new, old).min(new);
     let start = scaled(chop.start(), new, old).min(end.saturating_sub(Chop::MIN_SAMPLES));
-    Chop::new(recording, start, end).ok()
+    let moved = Chop::new(recording, start, end).ok()?;
+    Some(moved.with_settings(chop.settings()))
 }
 
 /// Returns `value` x `new` / `old`. A recording has fewer than 2^24 samples, which a
@@ -177,7 +180,7 @@ fn moved(sample: u32, detents: i8, step: u32) -> u32 {
 }
 
 /// Returns a chop in the form that the undo keeps: the start, the end, and the
-/// recording.
+/// recording. The undo keeps each setting by itself.
 pub(crate) fn to_bytes(chop: Chop) -> [u8; OTHER_BYTES] {
     let words = [chop.start(), chop.end(), chop.recording().into()].map(u32::to_le_bytes);
     let mut bytes = [0; OTHER_BYTES];
@@ -187,9 +190,66 @@ pub(crate) fn to_bytes(chop: Chop) -> [u8; OTHER_BYTES] {
     bytes
 }
 
-/// Returns the chop that [`to_bytes`] turned into bytes.
+/// Returns the chop that [`to_bytes`] turned into bytes, with the settings of a new one.
 pub(crate) fn from_bytes(bytes: [u8; OTHER_BYTES]) -> Option<Chop> {
     let mut words = bytes.as_chunks().0.iter().copied().map(u32::from_le_bytes);
     let (start, end, recording) = (words.next()?, words.next()?, words.next()?);
     Chop::new(u8::try_from(recording).ok()?, start, end).ok()
+}
+
+/// A value of one of the chops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ChopValue {
+    pub(crate) chop: u8,
+    /// The number of the value in the settings of the chop.
+    pub(crate) setting: u8,
+}
+
+impl ChopValue {
+    /// The distance between the numbers of the values of two chops.
+    const CHOP_NUMBERS: u8 = 16;
+
+    /// Returns the number of the value among those of all chops.
+    pub(crate) const fn number(self) -> u8 {
+        self.chop * Self::CHOP_NUMBERS + self.setting
+    }
+
+    /// Returns the value that has a number among those of all chops.
+    pub(crate) const fn from_number(number: u8) -> Self {
+        Self {
+            chop: number / Self::CHOP_NUMBERS,
+            setting: number % Self::CHOP_NUMBERS,
+        }
+    }
+}
+
+/// Returns a value of the chops, and what describes it.
+pub(crate) fn value(chops: &Chops, place: ChopValue) -> Option<(Descriptor, Norm)> {
+    let ChopValue { chop, setting } = place;
+    let settings = chops.get(chop)?.settings();
+    Some((*CHOP.get(usize::from(setting))?, settings.value(setting)))
+}
+
+/// Replaces a value of the chops and returns the old one.
+pub(crate) fn replace(chops: &mut Chops, place: ChopValue, value: Norm) -> Option<Norm> {
+    let ChopValue { chop, setting } = place;
+    let old = chops.get(chop)?;
+    let settings = old.settings();
+    let changed = old.with_settings(settings.with(setting, value));
+    chops.set(chop, Some(changed)).ok()?;
+    Some(settings.value(setting))
+}
+
+/// Returns a chop whose bars last as long as those of the song.
+pub(crate) fn in_time(chop: Chop) -> Chop {
+    chop.with_settings(chop.settings().with_speed(ChopSpeed::Tempo))
+}
+
+/// Returns the part of its recording that a chop plays.
+pub(crate) const fn part(chop: Chop) -> Part {
+    Part {
+        recording: chop.recording(),
+        start: chop.start(),
+        end: chop.end(),
+    }
 }

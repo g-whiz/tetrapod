@@ -67,13 +67,13 @@ These controls lead from screen to screen:
 | EDIT with OCT- or OCT+ | Undoes a step, or redoes it. EDIT then opens nothing. |
 | SEQ | Opens the step editor of the selected clip, also from the overview, because the screen for the scenes (OD-157) does not exist yet. In a step editor, it leads to the first screen of the track when it goes up. Any other press and any turn in the meantime uses it up, so its release then does nothing. The press that opened the editor does not leave it either. On the pages of a note, it leads back to the steps. |
 | SEQ with OCT- or OCT+ | In the step editor of a melody, changes the octave of the keys. In that of the sampler, shows the other 8 chops. OCT- and OCT+ do the same alone. |
-| ENV | Opens the page of the selected sound with the decay of its loudness: page 3 of a synthesizer, and the first page of a hit (OD-157). It works on the same screens as SEQ. It does nothing for a chop yet, because the page with the shot mode and the fade-out does not exist. On its own page, it leads to the first screen of the track. |
+| ENV | Opens the page of the selected sound with the decay of its loudness: page 3 of a synthesizer, the first page of a hit, which for noise shows the decay of the noise, and the second page of a chop, with its mode (OD-157). It works on the same screens as SEQ. On its own page, it leads to the first screen of the track. |
 | FX | Opens the insert slots of the selected track, and in the mixer the delay and the reverb (OD-157, Section 3.6). On these screens, it leads back as HOME does. It does nothing on the list of projects, on the actions of a project, and on both questions. |
-| OCT- and OCT+ | Turn the pages of a note, of a sound, of an insert effect, and of the delay and the reverb. Change the octave of a synthesizer on its first screen and in the step editor of a melody. On the overview, change the octave of an armed synthesizer. In the step editor of the sampler, show the first and the second 8 chops (OD-202). In that of the drums, both are dark. |
+| OCT- and OCT+ | Turn the pages of a note, of a sound, of an insert effect, and of the delay and the reverb. Change the octave of a synthesizer on its first screen and in the step editor of a melody. On the overview, change the octave of an armed synthesizer. In the step editor of the sampler, show the first and the second 8 chops (OD-202). In that of the drums, both are dark. On the grid of the sampler, OCT+ opens the first page of the selected chop, and OCT- leads back from there (OD-163). |
 | REC | On the overview, arms the highlighted track in place of any other one, or ends this if it is armed. It does nothing on the other screens. |
-| PRESETS | In a step editor, turns the pages of 16 steps (OD-201, OD-202). While a note is held there, turns between the two pages of its values. In the editor of a chop, takes another break. |
-| LFO, held | Does nothing alone. With EDIT, it opens the four modulators of the track (proposal). With knobs 1 to 4 on the first screen or a page of a synthesizer or of a hit, it assigns the selected modulator, and with ALGORITHM, it selects one (Section 3.7). |
-| ALGORITHM | Opens the choice of an engine from the first screen of a synthesizer, and moves the frame there. On the slots and on the page of an insert effect, changes the kind of the effect, and on both screens of the modulators that of the selected one. In a melody, it scrolls. |
+| PRESETS | In a step editor, turns the pages of 16 steps (OD-201, OD-202). While a note is held there, turns between the two pages of its values. In the editor of a chop, takes another break. On the first screen of the drums, changes the type of the selected hit (Section 3.8). |
+| LFO, held | Does nothing alone. With EDIT, it opens the four modulators of the track (proposal). With knobs 1 to 4, it assigns the selected modulator to what the knob changes without it: on the first screen or a page of a synthesizer or of a hit, on the first page of a chop, where knob 1 has no value that moves, on the page of an insert effect, on the mixer, and on the overview, where the knobs change the levels. With ALGORITHM, it selects a modulator (Section 3.7). |
+| ALGORITHM | Opens the choice of an engine from the first screen of a synthesizer, and moves the frame there. On the slots and on the page of an insert effect, changes the kind of the effect, and on both screens of the modulators that of the selected one. On the first screen of the drums and on the pages of a hit, changes the engine of the hit (Section 3.8). In a melody, it scrolls. |
 | GLO, held for 350 ms | Shows the battery page over the present screen until it goes up (Section 3.5). A tap does nothing yet. |
 | SEL | Takes the engine in the frame if it exists, and leads back to the first screen. Opens the selected modulator. Section 3.3 gives its functions for the projects. It does nothing on the other screens. |
 
@@ -130,7 +130,7 @@ The palette takes its dark tones, its track colours, and the ends of its pan sca
 
 ### 3.1. The Sampler
 
-The grid shows the 16 chops, each with its number and its waveform. A white key plays its chop and selects it. EDIT opens the editor of the selected chop, or of the one whose key is held.
+The grid shows the 16 chops, each with its number, the sign of its mode (OD-165), and its waveform. A white key plays its chop and selects it. EDIT opens the editor of the selected chop, or of the one whose key is held.
 
 The editor shows the waveform with its start and its end, and above it the whole break with a frame around the visible part. The values are milliseconds from the start of the break, with up to two decimals in a close view. These controls work there:
 
@@ -147,6 +147,21 @@ The editor shows the waveform with its start and its end, and above it the whole
 The steps of knobs 1 and 2 depend on the zoom. A detent of knob 2 moves the edge by at least one column, and by a little more if a column holds no whole number of samples. In the closest view, a column is one sample. This and the milliseconds are proposals. A chop keeps at least 256 samples, the smallest length of `vave-engine`.
 
 While an edge moves, the interface plays the chop again, at most every 100 ms and once after the last change.
+
+Two pages hold the settings of the selected chop. Both show its number and its waveform above the values:
+
+| Page | Reached with | Knobs 1 to 4 |
+| --- | --- | --- |
+| 1 | OCT+ from the grid (OD-163) | Speed, pitch, level, pan |
+| 2 | ENV, or OCT+ from page 1 | Mode, fade-out, attack, release (OD-169) |
+
+- The values that the mode does not use are dim and still turn (OD-169).
+- A chop that sounds follows each turn. While the song is stopped, a turn plays the chop again, as a moving edge does (proposal).
+- Each value has an undo of its own. An undo of the start or the end of a chop leaves its settings alone.
+- A new chop that the program cuts from a break has the speed `Tempo`, so that a break keeps the time of the song.
+- A modulator that is assigned to the pitch, the level, or the pan of a chop moves the parameter of the track with that name, and with it all chops (proposal). The other values of a chop take no modulator.
+
+Every waveform of a chop is as high as the chop is loud there, by its level, its fade-out, or its attack and release (OD-154). With an envelope, the picture takes a note that ends so early that the release is over at the end of the chop (proposal). In the editor and on both pages, the waveform of the recording stays behind it and is very dim. The grid has no room for that. `Interface::prepare` computes the gains of the columns once for each change of the settings or the tempo, because their exponential function would take too long in every strip of a picture. The gains of the 16 cells follow only while the grid shows, so they never slow another screen down.
 
 `Interface::prepare` reads the waveforms, 505 samples in each call. The caller calls it in the time that is left until it returns `false`. The editor shows the last finished waveform until the next one is ready. The markers belong to the same view as the waveform, so both move together. A block of samples costs at most 23,315 cycles with the calibrated costs, which is 2.5% of a block of 128 frames.
 
@@ -172,7 +187,9 @@ When another screen opens, the drawing starts again at the top. The old screen s
 
 - The overview, the mixer, and the step editors for each of the four scenes, also with the large view of a held step and the two pages of a note. It draws them again for full clips, which are clips with 128 notes on one page. For long notes, which are 128 notes that last four pages and lie over each other, it leaves out the mixer. For full rolls, which are full clips whose notes have 8 repeats that fall in level, an early or late start, and a chance of 50%, it draws only the step editors.
 - The first screen of each track, and the choice of an engine with the frame on each of the four cards.
-- The 7 pages of the bass, and the pages of one hit of each kind: kick, snare, clap, open hi-hat, cymbal, and cowbell. Each page is drawn as a whole, and again after a turn of each knob.
+- The 7 pages of the bass, and the pages of one hit of each kind: kick, snare, clap, open hi-hat, cymbal, cowbell, FM, and noise. Each page is drawn as a whole, and again after a turn of each knob.
+- The slots of a track with each kind of insert effect, and the pages of each kind and of the delay and the reverb.
+- The assignment of a modulator, the four modulators of a track with one of each kind, and the pages of each kind, while the points move.
 - The overview with the loudest hits in the water, while nothing else moves, and one move of the water without drawing it.
 - The overview with a low battery, and the battery page with one bar and with three, all with a USB host.
 - The editor of a chop, also while it scrolls, the list of projects, the actions of a project, and both questions.
@@ -182,7 +199,7 @@ Each screen without another rule in this list is drawn four times, 46 ms apart, 
 
 CPU0 has about 928,800 cycles in a block of 128 frames (calculated for 320 MHz). A step may need 20% of them, which is a proposal, because the audio needs most of a block. The recipe fails if any step needs more, and `just check-device` runs it.
 
-The table holds estimates with the firmware profile, each for the dearest scene of the demo. A later picture is the dearest of the three after the first one. The last three columns are the slowest step with full clips, long notes, and full rolls:
+The table holds estimates with the firmware profile, each for the dearest scene of the demo. A later picture is the dearest of the three after the first one. The last three columns are the slowest step with full clips, long notes, and full rolls. Since this table was made, the pages for effects, modulators, and chops have come, and the values of the older screens have moved a little. In the build that joins them, the slowest step of all screens needs 18.9% of a block (estimated on 2026-12-29):
 
 | Screen | Whole picture, million cycles | Later picture, million cycles | Most tiles of a later picture | Slowest step, part of a block | Full clips | Long notes | Full rolls |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -200,8 +217,8 @@ The table holds estimates with the firmware profile, each for the dearest scene 
 | Large view of a note of the pads | 4.42 | 2.04 | 28 | 12.5% | 13.5% | 14.3% | 17.0% |
 | First page of a note | 3.57 | 0.005 | 0 | 9.9% | 9.7% | 10.2% | 9.1% |
 | Second page of a note | 3.05 | 0.005 | 0 | 8.4% | 8.8% | 9.3% | 10.0% |
-| Grid of the sampler | 4.85 | 0.005 | 0 | 15.3% | not measured | not measured | not measured |
-| Editor of a chop | 5.11 | 4.16, while it scrolls | 156 | 16.0%, while it scrolls | not measured | not measured | not measured |
+| Grid of the sampler | 5.64 | 0.006 | 2 | 10.1% | not measured | not measured | not measured |
+| Editor of a chop | 6.23 | 5.13, while it scrolls | 156 | 12.2% | not measured | not measured | not measured |
 | Projects, with four full demos | 7.84 | 0.005 | 0 | 14.6% | not measured | not measured | not measured |
 | Battery page | 1.71 | 0.005 | 0 | 5.6% | not measured | not measured | not measured |
 | Question about unsaved changes | 2.51 | 0.005 | 0 | 10.2% | not measured | not measured | not measured |
@@ -214,11 +231,16 @@ For the screens of the sounds, this table also gives the most steps of a later p
 | Pages of a synthesizer | 2.49 to 3.68 | 0.72 to 2.26 | 19 to 36 | 7.4 to 15.9% |
 | Choice of an engine | 3.67 | 2.55 | 45 | 12.1% |
 | First screen of the drum kit | 4.25 | 0.005 | 2 | 11.0% |
-| Pages of a hit | 3.13 to 4.71 | 1.00 to 2.07 | 19 to 29 | 8.7 to 17.4% |
+| Pages of a hit | 3.11 to 5.08 | 0.80 to 2.35 | 16 to 29 | 9.9 to 17.6% |
+| Pages of a chop | 4.65 to 6.26 | 3.28 to 3.36 | 41 to 42 | 15.4 to 15.7% |
 | Slots of a track | 2.56 to 2.79 | not measured | not measured | 12.4% |
 | Pages of the insert effects, the delay, and the reverb | 2.53 to 3.61 | not measured | not measured | 8.1 to 10.8% |
+| Amounts of a modulator, while LFO is held | 4.72 | 0.51, while the point and four marks move | 6 | 15.9% |
+| Page of a sound whose four values move | 4.76 | 0.32, while the marks move | 6 | 17.4% |
+| Modulators of a track | 4.08 | 1.76, while all four points move | 24 | 11.3% |
+| Pages of a modulator | 3.42 to 4.24 | not measured | not measured | 9.9 to 15.2% |
 
-With one step in each block, a turn of a knob on a page shows within 0.10 s, and a turn in the choice of an engine within 0.13 s (calculated). The slowest turn is the one that switches the unison of a synthesizer, because it changes the whole page. A test limits the steps of a turn on the pages to 38.
+With one step in each block, a turn of a knob on a page shows within 0.10 s, on a page of a chop within 0.13 s, and a turn in the choice of an engine within 0.13 s (calculated). The slowest turn of the synthesizers is the one that switches the unison, because it changes the whole page. A test limits the steps of a turn on the pages to 38. The mode of a chop changes all four values and the waveform with one turn, so there the limit is 48 steps, or 0.14 s (proposal).
 
 With full rolls, a picture costs up to 21 million cycles, so it appears late, and the audio does not wait for it.
 
@@ -260,7 +282,7 @@ These points are proposals:
 - On the question, SEL, SAVE, HOME, and PLAY/STOP work, and holding GLO shows the battery page (Section 3.5). The other buttons and the keys do nothing.
 - SAVE saves the open project on every other screen, but only if it has unsaved changes and the song is stopped (OD-18). Otherwise SAVE is dark and does nothing.
 - The green and the red are `green9` and `red9` of the palette of Radix [RADIX]. The owner agreed to both, although the red is close to the colour of track 1.
-- A change of a note, a chop, a value of a sound, an effect, or a value of the mixer, including mute and solo, makes a project unsaved. So does an undo, even one that leads back to what was saved. A launch and a throw do not.
+- A change of a note, a chop, a value of a sound, an effect, a modulator, what a modulator moves, or a value of the mixer, including mute and solo, makes a project unsaved. So does an undo, even one that leads back to what was saved. A launch and a throw do not.
 
 The interface does not store anything itself. `Interface::project_request` returns what the keeper of the projects is to do, which is to save the session in a place, to open, copy, or delete the project of a place. The keeper takes as many steps as it needs and then calls `Interface::finish_project_request` with a `RequestOutcome`, which is `Done` or `Failed`. After a failed save, the project stays unsaved and no other one opens. After each failed request, a red crossed-out disk covers the middle of any screen for 1 s, or until a later request succeeds (proposal). Until the call, the interface takes no presses and no turns. The song is stopped before each request (OD-118).
 
@@ -299,7 +321,7 @@ The loudness needs no lock. The sound calls `Session::set_peak` for each track a
 The water has the lowest priority of all drawing:
 
 - `Picture::draw_next` leaves out strips in which only the water moved. A picture therefore takes as many steps as without the water, which a test checks.
-- `Schedule` starts a round every 40 ms. A round draws the water to its end with `Picture::decorate_next`, a step at a time, and then the picture. After that, it moves the water once for the next round. The water comes first because its time hardly changes from round to round. Behind a picture, it came later in each round in which many clips changed, and stood still for up to 65 ms with effects and modulators on each track (calculated by the model of Section 8.2 of `docs/design/instrument.md`). A round that takes longer than 40 ms delays the next one, so no move is left out and none is cut in two. A change of the screen waits for at most one move of the water.
+- `Schedule` starts a round every 40 ms. A round draws the water to its end with `Picture::decorate_next`, a step at a time, and then the picture. After that, it moves the water once for the next round. The water comes first because its time hardly changes from round to round. Behind a picture, it came later in each round in which many clips changed, and stood still for up to 65 ms with effects and modulators on each track (calculated by the model of Section 8.2 of `docs/design/instrument.md`). If the picture is not complete when the next round is due, it stops for one move of the water and then goes on at the same strip. It gets at least 20 ms in each round, so it always ends. No move is left out and none is cut in two. A change of the screen waits for at most one move of the water.
 - Before 2026-12-29, the water had a clock of its own, and a picture that was due interrupted it. Two clocks of about 40 ms drift against each other, so some moves were never drawn, and the owner saw the display skip. Section 8.2 of `docs/design/instrument.md` has the figures.
 - `Picture::decorate_next` still lets a picture interrupt it, for a caller without `Schedule`. The water then goes on at the tile where it stopped, and what has changed before that tile waits until the other strips had their turn. A single step in each break therefore reaches all the water, which a test checks.
 - The selected track has a frame that reaches into the first strip of the breakwater. A change of the frame counts as a part of the picture and not as water.
@@ -390,13 +412,44 @@ Each track has four modulators, and `Modulation` in the session holds their kind
 - LFO pressed alone draws nothing. After the first turn of a knob while it is held, the screen shows the curve of the selected modulator and the amounts in place of the values.
 - One detent changes an amount by 1%. An amount of 0 removes the connection. A connection that finds no free place is refused.
 - An envelope needs one of the 16 connections of the voices for each value that it moves. A turn of ALGORITHM skips it if too few are left, and goes on to the next kind. After a skipped kind or a refused connection, the numbers and the dots of the modulators that use up the connections are red until the next turn or press (proposal).
+- A dot on the card of a modulator stands for each value that it moves. With more than 8 values, the card shows their number.
 - A yellow bar over each value that a modulator moves shows the range that the modulators can reach together. It follows the polarity and `Range` of each modulator.
+- A line on that bar marks the value that the user set, and a dot the present one. `Session::moved_value` adds the present outputs of the modulators, so an envelope of the voices shows the last note. A dot that moves redraws only its rows. The mixer shows no dot.
+- On the mixer and the overview, each knob belongs to another track. The modulator with the selected number of that track then moves the value, and the turn also selects the track, whose modulator the screen shows (proposal).
+- The mixer shows the reach of the modulators as a yellow line beside each slider. The overview shows none.
+- An envelope on an effect or a channel follows the last note, because both play all voices together. It needs no connection of the voices.
+- Another kind of effect in a slot, or none, takes back the connections to that slot. One undo brings the effect and its connections back. An effect that is off keeps them.
 - Only parameters that `vave-mod` lets a modulator move can be assigned, so choices cannot. `Interface::destinations` returns the parameters of a screen, and `Session::parameter` their values, so a further screen needs an entry in both.
 - `ModulatorCurve` of `vave-mod` draws each curve with the functions that the sound uses. After each block, the track reports the position of its modulators, and `Session::set_modulator_positions` takes them for the moving point. A point that moves redraws only its rows.
 - `Session::modulator_curve` gives a random modulator the seed of the project and the number of the track, as the patch gets them, so the curve shows the values that play.
 - LFO with EDIT opens the modulators of the selected track. This is an assumption of the project, which the owner has not confirmed. LFO held alone only lights EDIT. The owner decided that no view shows all 16 modulators of a project, and that a button is on one screen either pressed or held.
 
-These parts are missing: the switch between one direction and both for the envelope and the steps, the screen with all connections of a modulator, an assignment on the screens of the effects, the mixer, and the chops, and the values in a stored project.
+These parts are missing: the switch between one direction and both for the envelope and the steps, the screen with all connections of a modulator, an assignment to a single chop, on the delay and the reverb, and on the pages of the modulators, and the values in a stored project.
+
+### 3.8. The Type and the Engine of a Hit
+
+On the first screen of the drums, a key or SELECT selects a hit, PRESETS changes its type, and ALGORITHM its engine. On the pages of a hit, ALGORITHM changes the engine, and PRESETS does nothing. The types and engines are those of `HitType` and `HitEngine` in `vave_engine::kit`:
+
+| Type, in the order of PRESETS | Engines, in the order of ALGORITHM |
+| --- | --- |
+| Kick | 808, 909, FM |
+| Snare | 808, 909, FM, Noise |
+| Clap | 808, 909, Noise |
+| Closed hi-hat, open hi-hat, cymbal | 808, FM, Noise |
+| Tom, rim shot | 808, 909, FM |
+| Claves, cowbell | 808, FM |
+
+These details are proposals:
+
+- Both knobs stop at the ends of their lists. ALGORITHM passes over an engine that has no sound for the type, such as the 909 for a hi-hat, so no choice is silent. A test plays all 29 of them.
+- A new type keeps the engine if this has a sound for it. Otherwise, it gets the first engine that has one.
+- A new sound starts with its own values. `Level`, `Pan`, and `Choke` stay.
+- The hit plays once with each change, at most every 100 ms, as a chop does in its editor. A press or another choice of the hit takes back a sound that still waits. If the song plays a clip that holds the hit, the clip plays the new sound at its next note instead.
+- A hit that sounds keeps its old sound until its next note, so a change makes no click. A test compares its samples with those of a hit without a change.
+- The card of a hit always shows the type as its icon and the engine as its text. The rows of the step editor have the same icons. No overlay is needed therefore.
+- An undo takes back a whole turn of a knob with all values, and selects the hit. `UndoKey::Hit` keeps the 12 values of a sound in two entries of the history, and a turn of one of these values uses the same entries. Each stored value has exactly one key, so the order of the entries in a step makes no difference. A test compares the session before and after steps with random changes.
+
+These parts are missing: the recordings of the 909 and of other machines, the congas, the ride, and the maracas, and a judgement by ear of the values for FM and noise (Section 7.2 of `docs/design/engine.md`).
 
 ## 4. The Image `vave-prototype`
 
@@ -422,7 +475,7 @@ Every value that a screen can change changes the sound, and a test turns each kn
 | Part | State in this version |
 | --- | --- |
 | Macros and note effects | None in the patches |
-| What a hit of the kit plays, and the levels, envelopes, and modes of the sampler | Fixed |
+| Recordings as hits of the kit | None on the screens |
 | Plan under overload | Not used. After a late block, the pads lose a voice. |
 
 The value `Breaks` chooses between the recordings of `assets/breaks/`, which the caller lends, and two breaks of 2 bars that are computed at the start. The release build and the page of Section 5.2 play the recordings. The computed ones are made from simple drums, with an echo for the room, and coded with 3 bits for each sample. They take 53 KB of RAM in a `ComputedBreaks`, which only a program that uses them holds.
@@ -537,7 +590,7 @@ These conditions hold for every page that is published:
 ## 6. Open Questions
 
 1. How much of one core the interface needs on the unit is not known. The emulator counts one cycle for each instruction, and the chip needs more. In a first test on the unit, the simple sounds that `vave-demo` had until 2026-12-28 took 2.1 to 2.4 times this plain count. They left nearly no time for drawing while a song played (Section 2.4 of `docs/research/hardware.md`).
-2. The names of projects, deleting them, a list of what a hit of the drum kit can play, and three of the four engines of a synthesizer are planned and not built. The sampler has no levels, envelopes, or modes on the screen yet.
+2. The names of projects, deleting them, recordings for the hits of the drum kit, and three of the four engines of a synthesizer are planned and not built.
 3. The speed of the simulation on a real phone is not measured.
 
 ## 7. Changes for the Real Firmware

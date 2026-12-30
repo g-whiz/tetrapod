@@ -1,5 +1,5 @@
-use vave_engine::chops::{Chop, Chops};
-use vave_mod::{PatchChange, PatchError, Place};
+use vave_engine::chops::{Chop, ChopSettings, Chops};
+use vave_mod::{Norm, PatchChange, PatchError, Place};
 use vave_project::{LoadFault, Project, SaveError};
 use vave_seq::TrackIndex;
 
@@ -21,15 +21,34 @@ fn with_sampler() -> Project {
 fn chops_have_their_bytes() {
     let mut project = with_sampler();
     let whole = section(&project, 0x21);
+    let settings = [
+        (ChopSettings::SPEED, 32_768),
+        (ChopSettings::PITCH, 0x2001),
+        (ChopSettings::LEVEL, 0),
+        (ChopSettings::PAN, 32_768),
+        (ChopSettings::MODE, 32_768),
+        (ChopSettings::FADE_OUT, 16_384),
+        (ChopSettings::RELEASE, 10_923),
+    ];
+    let settings = settings
+        .into_iter()
+        .fold(ChopSettings::DEFAULT, |settings, (number, value)| {
+            settings.with(number, Norm::new(value).unwrap())
+        });
     set_chop(
         &mut project,
         1,
         2,
-        Chop::new(5, 0x01_0203, 0x04_0506).unwrap(),
+        Chop::new(5, 0x01_0203, 0x04_0506)
+            .unwrap()
+            .with_settings(settings),
     );
     set_chop(&mut project, 1, 15, Chop::new(63, 0, 256).unwrap());
-    let chops = [[2, 5, 3, 2, 1, 6, 5, 4], [15, 63, 0, 0, 0, 0, 1, 0]];
-    let expected = chops.map(|chop| [chop, [0; 8]].concat()).concat();
+    let expected = [
+        [2, 5, 3, 2, 1, 6, 5, 4, 0x01, 1, 0x20, 0, 240, 120, 24, 80],
+        [15, 63, 0, 0, 0, 0, 1, 0, 0x40, 0, 0x40, 240, 120, 0, 24, 42],
+    ]
+    .concat();
     assert_eq!(section(&project, 0x25), expected);
     assert_eq!(section(&project, 0x21), whole);
 }

@@ -1,5 +1,7 @@
 //! The pages of the sounds: which values each one shows, in the order of knobs 1 to 4.
 
+use vave_engine::chops::ChopSettings;
+
 use crate::{
     HitKind,
     sound::{KIT_PITCH, LEGATO},
@@ -13,7 +15,8 @@ const CARD_OF_PAGE: [u8; 7] = [0, 0, 1, 2, 1, 3, 3];
 
 /// The number of the decay of the loudness in a synthesizer, and in a hit.
 pub(crate) const DECAY: u8 = 11;
-pub(crate) const HIT_DECAY: u8 = 9;
+const HIT_DECAY: u8 = 9;
+const NOISE_DECAY: u8 = 12;
 
 /// The number of a value for each of knobs 1 to 4, counted from the hit for a drum, or `None` for a knob without a function.
 pub(crate) type Knobs = [Option<u8>; 4];
@@ -61,6 +64,8 @@ pub(crate) enum HitPicture {
 pub(crate) enum Picture {
     Synthesizer(SynthesizerPicture),
     Hit(HitPicture),
+    /// The waveform of a chop as loud as the chop plays it.
+    Chop,
 }
 
 /// A page of a sound.
@@ -105,6 +110,28 @@ pub(crate) static SYNTHESIZER: [Page; CARD_OF_PAGE.len()] = [
     page(
         Picture::Synthesizer(SynthesizerPicture::Glide),
         [Some(16), Some(17), Some(18), Some(LEGATO)],
+    ),
+];
+
+/// The sound of a chop, and how it begins and ends.
+pub(crate) static CHOP: [Page; 2] = [
+    page(
+        Picture::Chop,
+        [
+            Some(ChopSettings::SPEED),
+            Some(ChopSettings::PITCH),
+            Some(ChopSettings::LEVEL),
+            Some(ChopSettings::PAN),
+        ],
+    ),
+    page(
+        Picture::Chop,
+        [
+            Some(ChopSettings::MODE),
+            Some(ChopSettings::FADE_OUT),
+            Some(ChopSettings::ATTACK),
+            Some(ChopSettings::RELEASE),
+        ],
     ),
 ];
 
@@ -178,6 +205,43 @@ const CLAP: [Page; 3] = [
     HITS,
 ];
 
+const FM: [Page; 4] = [
+    page(
+        Picture::Hit(HitPicture::Drum),
+        [Some(4), Some(9), Some(13), Some(3)],
+    ),
+    page(
+        Picture::Hit(HitPicture::Drum),
+        [Some(5), Some(6), Some(7), Some(8)],
+    ),
+    page(
+        Picture::Hit(HitPicture::Click),
+        [Some(2), Some(12), None, Some(1)],
+    ),
+    HITS,
+];
+const NOISE: [Page; 2] = [
+    page(
+        Picture::Hit(HitPicture::Click),
+        [Some(2), Some(12), None, Some(1)],
+    ),
+    HITS,
+];
+
+/// Returns the number of the decay of the loudness in a hit of a kind.
+pub(crate) const fn decay_of_hit(kind: HitKind) -> u8 {
+    match kind {
+        HitKind::Noise => NOISE_DECAY,
+        HitKind::Kick
+        | HitKind::Snare
+        | HitKind::HiHat
+        | HitKind::Cymbal
+        | HitKind::Cowbell
+        | HitKind::Clap
+        | HitKind::Fm => HIT_DECAY,
+    }
+}
+
 /// Returns the pages of a hit of a kind. Their numbers are those of the first hit.
 pub(crate) const fn of_hit(kind: HitKind) -> &'static [Page] {
     match kind {
@@ -186,5 +250,7 @@ pub(crate) const fn of_hit(kind: HitKind) -> &'static [Page] {
         HitKind::HiHat => &[METAL, HITS],
         HitKind::Cymbal | HitKind::Cowbell => &[METAL, TAIL, HITS],
         HitKind::Clap => &CLAP,
+        HitKind::Fm => &FM,
+        HitKind::Noise => &NOISE,
     }
 }

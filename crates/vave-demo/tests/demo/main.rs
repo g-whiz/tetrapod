@@ -8,6 +8,8 @@
 #[cfg(test)]
 mod effects;
 #[cfg(test)]
+mod hits;
+#[cfg(test)]
 mod stored;
 
 use vave_demo::{
@@ -15,12 +17,17 @@ use vave_demo::{
 };
 use vave_dsp::{decoder::Speed, three_bit::Decoder};
 use vave_engine::{Cores, OneCore, Recording};
-use vave_mod::{ModulatorCurve, ModulatorKind, ModulatorPosition, SlotIndex};
+use vave_mod::{
+    Connection, Modulator, ModulatorCurve, ModulatorKind, ModulatorPosition, Patch, Place,
+    SlotIndex, Source,
+};
 use vave_seq::{
     ClipId, ClipIndex, ClipStep, Command, Edit, Launch, Note, NoteLength, NoteNumber, Pitch,
     TrackIndex,
 };
-use vave_ui::{Button, Control, Event, Interface, Key, Knob, Session, Time, fill_with_demo};
+use vave_ui::{
+    Assignment, Button, Control, Event, Interface, Key, Knob, Session, Time, fill_with_demo,
+};
 
 const SECOND: usize = 344 * 128;
 
@@ -615,6 +622,85 @@ fn the_screens_draw_the_random_values_that_each_track_plays() {
     }
 }
 
+/// Returns the connection in a patch that an assignment stands for.
+fn connection_of(patch: &Patch, assignment: Option<Assignment>) -> Option<Connection> {
+    let assignment = assignment?;
+    let (place, number) = assignment.target();
+    let target = patch.parameter(place, number).unwrap();
+    let source = Source::Slot(assignment.slot());
+    Some(Connection::new(source, target, assignment.amount()))
+}
+
+#[test]
+fn the_patch_follows_the_kind_the_values_and_the_steps_of_a_modulator() {
+    let mut sound = sound();
+    let mut session = Box::new(Session::new());
+    let mut interface = Interface::new();
+    let [lfo, edit] = [Button::Lfo, Button::Edit].map(Control::Button);
+    let drums = TrackIndex::new(0).unwrap();
+    let mut follow = |session: &mut Session, events: &[Event]| {
+        for event in events {
+            interface.handle(*event, session, Time::from_millis(0));
+        }
+        sound.render(session, &mut vec![[0; 2]; 1_024]);
+        assert!(!sound.take_refusal(), "{events:?}");
+        let patch = &sound.patches()[0];
+        let modulators = session.modulation().track(drums);
+        for slot in SlotIndex::all() {
+            let settings = modulators.get(slot);
+            let modulator = Modulator::new(settings.kind(), settings.scope());
+            assert_eq!(patch.slot(slot), Some(modulator), "{events:?}");
+            for parameter in settings.kind().descriptor().parameters() {
+                let number = parameter.number();
+                let index = patch.parameter(Place::Slot(slot), number).unwrap();
+                let wanted = settings.values()[usize::from(number)];
+                assert_eq!(patch.base(index), wanted, "{events:?}");
+            }
+            if settings.kind() == ModulatorKind::Steps {
+                assert_eq!(patch.steps(slot), settings.steps());
+            }
+        }
+        for (place, wanted) in vave_mod::ConnectionIndex::all().zip(modulators.assignments()) {
+            assert_eq!(patch.connection(place), connection_of(patch, *wanted));
+        }
+    };
+    let press = |control| [Event::Press(control), Event::Release(control)];
+    let assign =
+        |detents| [Knob::Two, Knob::Three, Knob::Four].map(|knob| Event::Turn(knob, detents));
+    follow(&mut session, &press(edit));
+    for hit in 0..8 {
+        follow(&mut session, &press(Control::Key(Key::white(hit).unwrap())));
+        follow(&mut session, &[Event::Press(lfo)]);
+        follow(&mut session, &assign(4));
+        follow(&mut session, &[Event::Turn(Knob::Algorithm, 1)]);
+        follow(&mut session, &assign(-6));
+        let back = Event::Turn(Knob::Algorithm, -1);
+        follow(&mut session, &[back, Event::Release(lfo)]);
+    }
+    let count = |session: &Session, slot| {
+        let assignments = session.modulation().track(drums).assignments();
+        let slot = SlotIndex::new(slot).unwrap();
+        let assignments = assignments.iter().flatten();
+        assignments.filter(|other| other.slot() == slot).count()
+    };
+    assert_eq!([count(&session, 0), count(&session, 1)], [16, 16]);
+    follow(&mut session, &[Event::Press(lfo)]);
+    follow(&mut session, &press(edit));
+    let kind = |detents| Event::Turn(Knob::Algorithm, detents);
+    let select = |detents| Event::Turn(Knob::Select, detents);
+    follow(&mut session, &[Event::Release(lfo), kind(1)]);
+    follow(&mut session, &[kind(-1), select(1), kind(1)]);
+    follow(&mut session, &[kind(-1), select(-1), kind(1)]);
+    follow(&mut session, &press(edit));
+    for detents in [0, 1, 1] {
+        let knobs = [Knob::One, Knob::Two, Knob::Three, Knob::Four];
+        let turns = knobs.map(|knob| Event::Turn(knob, -3));
+        follow(&mut session, &[kind(detents)]);
+        follow(&mut session, &turns);
+    }
+    follow(&mut session, &[kind(-3)]);
+}
+
 #[test]
 fn the_patches_accept_every_connection_that_the_screens_offer() {
     let mut count = 0;
@@ -632,8 +718,13 @@ fn the_patches_accept_every_connection_that_the_screens_offer() {
                 send(Event::Press(control));
                 send(Event::Release(control));
                 send(Event::Press(lfo));
-                for knob in [Knob::One, Knob::Two, Knob::Three, Knob::Four] {
-                    send(Event::Turn(knob, 5));
+                for (knob, detents) in [
+                    (Knob::One, 3),
+                    (Knob::Two, -5),
+                    (Knob::Three, 7),
+                    (Knob::Four, -9),
+                ] {
+                    send(Event::Turn(knob, detents));
                 }
                 send(Event::Release(lfo));
             }
@@ -644,9 +735,8 @@ fn the_patches_accept_every_connection_that_the_screens_offer() {
             let wanted = session.modulation().track(index).assignments();
             let patch = &sound.patches()[usize::from(track.unsigned_abs())];
             for (place, wanted) in vave_mod::ConnectionIndex::all().zip(wanted) {
-                let connection = patch.connection(place);
-                assert_eq!(connection.is_some(), wanted.is_some());
-                count += usize::from(connection.is_some());
+                assert_eq!(patch.connection(place), connection_of(patch, *wanted));
+                count += usize::from(wanted.is_some());
             }
         }
     }
@@ -753,6 +843,95 @@ fn the_position_moves_its_track_to_the_side_of_the_turn() {
     assert!(left > 4 * right, "{left}, {right}");
     let [left, right] = side(120);
     assert!(right > 4 * left, "{left}, {right}");
+}
+
+/// Turns knobs while LFO is held.
+fn assign(send: &mut dyn FnMut(Event), turns: &[(Knob, i8)]) {
+    send(Event::Press(Control::Button(Button::Lfo)));
+    for (knob, detents) in turns {
+        send(Event::Turn(*knob, *detents));
+    }
+    send(Event::Release(Control::Button(Button::Lfo)));
+}
+
+#[test]
+fn a_modulator_moves_each_value_of_its_own_channel() {
+    for track in 0..4 {
+        let plain = play_mixed(track, |_| {});
+        for row in 0..4 {
+            for changed in 0..4 {
+                let moved = play_mixed(track, |send| {
+                    send(Event::Turn(Knob::Select, row));
+                    assign(send, &[(KNOBS[usize::from(changed)], 50)]);
+                });
+                assert_eq!(moved != plain, changed == track, "{track} {row} {changed}");
+            }
+        }
+    }
+}
+
+/// The LFO starts with a chord of the pads, so it is on the right after a quarter of a second.
+#[test]
+fn an_lfo_on_the_pan_moves_a_track_from_side_to_side() {
+    let frames = play_mixed(3, |send| {
+        send(Event::Turn(Knob::Select, 1));
+        assign(send, &[(Knob::Four, 100)]);
+    });
+    let is_left = |frames: &[Frame]| {
+        let [left, right] =
+            [0, 1].map(|side| frames.iter().map(|frame| frame[side].abs()).max().unwrap());
+        assert!(left.max(right) > 2 * left.min(right), "{left}, {right}");
+        left > right
+    };
+    let part = |number: usize| &frames[number * SECOND / 8..(number + 1) * SECOND / 8];
+    assert_eq!([2, 6].map(|number| is_left(part(number))), [false, true]);
+}
+
+/// The first modulator is an envelope in half of the cases, which follows the last note there.
+#[test]
+fn a_modulator_moves_each_value_of_an_effect_that_is_no_choice() {
+    let mut count = 0;
+    for (track, kind) in (1..=6).flat_map(|kind| [(0, kind), (1, kind), (2, kind)]) {
+        for is_envelope in [false, true] {
+            let mut sound = sound();
+            let mut session = Box::new(Session::new());
+            session.set_breaks(sound.breaks());
+            fill_with_demo(&mut session).unwrap();
+            let mut interface = Interface::new();
+            open_track(&mut interface, &mut session, track);
+            let mut send = |event| interface.handle(event, &mut session, Time::from_millis(0));
+            if is_envelope {
+                send(Event::Press(Control::Button(Button::Lfo)));
+                tap(&mut send, Button::Edit);
+                send(Event::Release(Control::Button(Button::Lfo)));
+                send(Event::Turn(Knob::Algorithm, 1));
+                tap(&mut send, Button::Home);
+            }
+            tap(&mut send, Button::Fx);
+            send(Event::Turn(Knob::Algorithm, kind));
+            tap(&mut send, Button::Edit);
+            for _ in 0..3 {
+                assign(&mut send, &KNOBS.map(|knob| (knob, 20)));
+                tap(&mut send, Button::OctaveUp);
+            }
+            let index = TrackIndex::new(track.unsigned_abs()).unwrap();
+            session.command(Command::Launch(
+                index,
+                Launch::Start(ClipIndex::new(0).unwrap()),
+            ));
+            session.command(Command::Start);
+            let mut frames = vec![[0; 2]; SECOND];
+            sound.render(&mut session, &mut frames);
+            assert!(!sound.take_refusal(), "{track} {kind}");
+            let wanted = session.modulation().track(index).assignments();
+            let patch = &sound.patches()[usize::from(track.unsigned_abs())];
+            for (place, wanted) in vave_mod::ConnectionIndex::all().zip(wanted) {
+                assert_eq!(patch.connection(place), connection_of(patch, *wanted));
+                count += usize::from(wanted.is_some());
+            }
+        }
+    }
+    assert!(count > 100, "only {count} connections");
 }
 
 /// A block takes at most 16 changes of a track, so these need two.

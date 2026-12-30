@@ -186,8 +186,7 @@ impl Decoder {
     /// ```
     #[must_use]
     pub fn has_played(&self, samples: &Samples<'_>) -> bool {
-        let whole = self.whole_samples_behind(samples);
-        whole > 0 || whole == 0 && self.playback.fraction() > 0
+        self.playback.is_behind(samples.blocks(), samples.last)
     }
 
     fn whole_samples_behind(&self, samples: &Samples<'_>) -> i32 {

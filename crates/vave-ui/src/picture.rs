@@ -81,6 +81,8 @@ pub struct Picture {
     /// The strip and the tile of the decoration at which a picture has interrupted it, so that
     /// short breaks reach all tiles in turn.
     interrupted: (usize, usize),
+    /// The strip at which a picture goes on that has stopped for the decoration.
+    paused: Option<usize>,
     /// The strip and the tile at which the next step goes on.
     next: (usize, usize),
     /// The new keys of this strip, if a change was found and is not drawn yet.
@@ -112,6 +114,7 @@ impl Picture {
             decorated: Strips::NONE,
             is_decoration: false,
             interrupted: (0, 0),
+            paused: None,
             next: (0, 0),
             found: None,
             searched: [0; TILES],
@@ -154,6 +157,9 @@ impl Picture {
     ) -> bool {
         self.take(shown);
         self.put_decoration_off();
+        if let Some(strip) = self.paused.take() {
+            self.next = (strip, 0);
+        }
         self.go_on(draw, show)
     }
 
@@ -187,12 +193,24 @@ impl Picture {
         is_complete
     }
 
+    /// Stops in the middle of a picture, so that [`decorate_next`](Self::decorate_next) can
+    /// draw the decoration. The next call of [`draw_next`](Self::draw_next) goes on with the
+    /// same strip, and looks for its changes again.
+    pub(crate) const fn pause(&mut self) {
+        if !self.is_decoration && self.paused.is_none() {
+            self.waiting.add(Strips::only(self.next.0));
+            self.paused = Some(self.next.0);
+            self.begin_at_the_top();
+        }
+    }
+
     /// Notes what the display is to show, and finds the strips that can differ from it.
     fn take(&mut self, shown: Shown) {
         let old = self.shown.replace(shown);
         if old.is_some_and(|old| shown.is_other_view(&old)) {
             self.decorated = Strips::NONE;
             self.is_decoration = false;
+            self.paused = None;
             self.begin_at_the_top();
         }
         let (changed, decorated) = old.map_or((Strips::ALL, Strips::NONE), |old| {
@@ -200,7 +218,7 @@ impl Picture {
         });
         self.waiting.add(changed);
         self.decorated.add(decorated);
-        if old != Some(shown) {
+        if !old.is_some_and(|old| shown.has_same_curves(&old)) {
             self.curves.forget();
         }
         if changed.contains(self.next.0) || decorated.contains(self.next.0) {

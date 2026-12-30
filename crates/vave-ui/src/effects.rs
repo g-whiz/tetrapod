@@ -212,10 +212,16 @@ impl Effect {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EffectPart {
     Kind(TrackIndex, InsertIndex),
-    /// Half of the values of an insert effect, from 0.
-    Values(TrackIndex, InsertIndex, u8),
+    Values(TrackIndex, InsertIndex, Half),
     /// The values of the delay and the reverb.
     Sends,
+}
+
+/// The two halves of the values of an insert effect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Half {
+    First,
+    Second,
 }
 
 impl EffectPart {
@@ -223,8 +229,8 @@ impl EffectPart {
     pub(crate) fn of_slot(track: TrackIndex, slot: InsertIndex) -> [Self; 1 + PARTS as usize] {
         [
             Self::Kind(track, slot),
-            Self::Values(track, slot, 0),
-            Self::Values(track, slot, 1),
+            Self::Values(track, slot, Half::First),
+            Self::Values(track, slot, Half::Second),
         ]
     }
 }
@@ -365,7 +371,7 @@ impl Effects {
             EffectPart::Values(track, slot, half) => {
                 let values = self.slot(track, slot).values;
                 let halves = values.as_chunks::<PART>().0;
-                halves.get(usize::from(half)).copied().unwrap_or_default()
+                halves.get(half as usize).copied().unwrap_or_default()
             }
             EffectPart::Sends => self.sends,
         };
@@ -393,7 +399,7 @@ impl Effects {
             EffectPart::Values(track, slot, half) => {
                 self.slot_mut(track, slot).and_then(|effect| {
                     let halves = effect.values.as_chunks_mut::<PART>().0;
-                    halves.get_mut(usize::from(half))
+                    halves.get_mut(half as usize)
                 })
             }
             EffectPart::Sends => Some(&mut self.sends),

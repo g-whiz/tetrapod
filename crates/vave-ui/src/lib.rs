@@ -38,6 +38,7 @@ mod demo;
 mod draw;
 mod effects;
 mod interface;
+mod loudness;
 mod mixer;
 mod modulators;
 mod notes;
@@ -57,7 +58,7 @@ pub use control::{Button, Control, Event, Key, Knob, Lights, Time};
 pub use demo::fill_with_demo;
 pub use effects::{Effect, EffectKind, Effects};
 pub use interface::{Interface, Screen};
-pub use mixer::{Mixer, MixerRow, Send, Strip};
+pub use mixer::{Mixer, MixerRow, Send, Strip, stored_level};
 pub use modulators::{Assignment, Modulation, ModulatorSettings, Modulators};
 pub use picture::{Picture, Region, SIZE};
 pub use projects::{

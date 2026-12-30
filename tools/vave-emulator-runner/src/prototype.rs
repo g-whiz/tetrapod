@@ -34,6 +34,7 @@ const SEL: u8 = 3;
 pub(crate) const ENV: u8 = 4;
 pub(crate) const LFO: u8 = 5;
 const GLO: u8 = 7;
+pub(crate) const OCTAVE_UP: u8 = 10;
 const SEQ: u8 = 11;
 const REC: u8 = 13;
 /// The buttons that work on the overview of a song that is stopped and saved, without PLAY. The
@@ -277,11 +278,20 @@ impl Script {
 
     /// Checks that `step` has changed at least a tenth of the display.
     pub(crate) fn expect_new_screen(&mut self, step: &'static str) -> Result<(), PrototypeError> {
+        self.expect_changed(PIXELS / 10, step)
+    }
+
+    /// Checks that `step` has changed something on the display.
+    pub(crate) fn expect_new_value(&mut self, step: &'static str) -> Result<(), PrototypeError> {
+        self.expect_changed(0, step)
+    }
+
+    fn expect_changed(&mut self, least: usize, step: &'static str) -> Result<(), PrototypeError> {
         self.wait(200)?;
         let shown = self.board.soc().lcd.fb.iter().copied();
         let new: Vec<u16> = shown.collect();
         let changed = new.iter().zip(&self.screen).filter(|(new, old)| new != old);
-        let is_new = self.screen.len() != new.len() || changed.count() > PIXELS / 10;
+        let is_new = self.screen.len() != new.len() || changed.count() > least;
         self.screen = new;
         if is_new {
             Ok(())

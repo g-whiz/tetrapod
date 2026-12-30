@@ -1,18 +1,20 @@
 //! The first screen of a synthesizer, and the pages of the sounds.
 
 use vave_dsp::{exp2, log2};
+use vave_engine::chops::{Chop, ChopSettings};
 use vave_mod::Norm;
 use vave_seq::TrackIndex;
 
 use super::{
-    CARD_RADIUS, CARD_SIZE, COLUMN, COLUMN_WIDTH, GAP, PANEL_RADIUS, card, card_place, drums,
-    modulators,
+    CARD_RADIUS, CARD_SIZE, COLUMN, COLUMN_WIDTH, GAP, PANEL_RADIUS, card, card_place, chops,
+    drums, modulators,
     plot::{LINE, curve, fall, fraction, root},
     text_around, text_before, value,
 };
 use crate::{
     Interface, Session, TrackKind,
     canvas::{Area, Canvas, Colour, Icon, LARGE, Layer, NARROW, SMALL},
+    chop::ChopValue,
     modulators::Destination,
     pages::{CARDS, MAIN_VALUES, Picture, SynthesizerPicture},
     shapes,
@@ -45,6 +47,7 @@ pub(super) fn synthesizer(canvas: &mut Canvas<'_>, interface: &Interface, sessio
         return;
     };
     let shades = theme::track(track);
+    let mut outputs = modulators::Outputs::new(session);
     for (number, value_number) in (0..CARDS).zip(MAIN_VALUES) {
         let (x, y) = card_place(number);
         let area = Area::new(x, y, CARD_SIZE, CARD_SIZE);
@@ -78,8 +81,8 @@ pub(super) fn synthesizer(canvas: &mut Canvas<'_>, interface: &Interface, sessio
                 text_before(canvas, label.as_str(), end, text);
             }
             let destination = Destination::of_instrument(value_number);
-            let place = (x + 11, y + 33, 92);
-            modulators::range(canvas, session, track, destination, place);
+            let place = modulators::on_card(number);
+            modulators::range(canvas, &mut outputs, track, destination, place);
         }
         let inside = Area::new(x + 11, y + 40, 92, 62);
         let look = Look { shades, back };
@@ -113,6 +116,7 @@ pub(super) fn page(canvas: &mut Canvas<'_>, interface: &Interface, session: &Ses
             Picture::Hit(picture) => {
                 drums::picture(canvas, session, interface.hit(), picture, &look);
             }
+            Picture::Chop => chops::page(canvas, interface, session),
         }
     }
     values(canvas, interface, session);
@@ -594,6 +598,11 @@ pub(super) fn draw_symbol(canvas: &mut Canvas<'_>, symbol: &Symbol, area: Area, 
 pub(super) fn value_of(session: &Session, track: TrackIndex, number: u8) -> (Option<Symbol>, bool) {
     if let Some(sound) = session.sounds().synthesizer(track) {
         (symbol(number), has_effect(sound, number))
+    } else if Session::kind(track) == TrackKind::Sampler {
+        let ChopValue { chop, setting } = ChopValue::from_number(number);
+        let settings = session.chops().get(chop).map(Chop::settings);
+        let (icon, has_effect) = chops::symbol(settings.unwrap_or(ChopSettings::DEFAULT), setting);
+        (icon.map(Symbol::Icon), has_effect)
     } else {
         let icon = drums::icon(session.sounds().kit(), number);
         (icon.map(Symbol::Icon), Sounds::can_turn(track, number))
@@ -648,10 +657,11 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     canvas.begin_part(0);
     let track = interface.track();
     let colour = theme::track(track).full;
+    let mut outputs = modulators::Outputs::new(session);
     for (column, number) in (0..).zip(interface.sound_knobs(session).unwrap_or_default()) {
         let area = value_area(column);
         let parameter = number.and_then(|number| {
-            let (descriptor, stored) = session.sounds().get(track, number)?;
+            let (descriptor, stored) = session.value(track, number)?;
             Some((number, descriptor, stored))
         });
         let Some((number, descriptor, stored)) = parameter else {
@@ -662,9 +672,10 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
         let quiet = quiet_back(Session::kind(track), number);
         let (back, front, text) = colours(colour, has_effect, quiet);
         value_card(canvas, column, back);
-        let destination = Destination::of_instrument(number);
-        let place = modulators::above(area);
-        modulators::range(canvas, session, track, destination, place);
+        if let Some(destination) = Destination::of_value(track, number) {
+            let place = modulators::above(area);
+            modulators::range_around(canvas, &mut outputs, track, (destination, stored), place);
+        }
         match symbol {
             Some(Symbol::Wave) => {
                 let shape = if stored.choice(2) == 1 {

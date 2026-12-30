@@ -3,7 +3,8 @@
 use core::{cell::Cell, num::NonZeroU32};
 
 use vave_demo::{Frame, Keeper, KeeperMemory, RamFlash, write_project};
-use vave_mod::{ModulatorKind, SlotIndex};
+use vave_engine::chops::Chop;
+use vave_mod::{ModulatorKind, Place, SlotIndex};
 use vave_project::{
     FlashError, FlashPlace, PAGE_BYTES, PLACE_BYTES, PageIndex, Project, ProjectFlash, ProjectSlot,
     SectorIndex, write_copy,
@@ -164,6 +165,7 @@ fn change_much(device: &mut Device) {
             }
             3 => device.turn(Knob::Select, detents.signum()),
             4 => device.turn(Knob::Algorithm, detents.signum()),
+            5 if detents == 0 => device.turn(Knob::Presets, 1),
             5 => {
                 let lfo = Control::Button(Button::Lfo);
                 device.send(Event::Press(lfo));
@@ -184,6 +186,26 @@ fn change_much(device: &mut Device) {
             device.tap(Button::Play);
         }
     }
+}
+
+/// Assigns a modulator to a value of the first insert effect of the first track.
+fn move_an_effect(device: &mut Device) {
+    while device.interface.screen() != Screen::Overview {
+        device.tap(Button::Home);
+    }
+    device.select(0);
+    device.tap(Button::Fx);
+    device.turn(Knob::Select, -2);
+    device.turn(Knob::Algorithm, -9);
+    device.turn(Knob::Algorithm, 1);
+    device.tap(Button::Edit);
+    assert_eq!(device.interface.screen(), Screen::Insert);
+    let lfo = Control::Button(Button::Lfo);
+    device.send(Event::Press(lfo));
+    for knob in [Knob::One, Knob::Two, Knob::Three, Knob::Four] {
+        device.turn(knob, 9);
+    }
+    device.send(Event::Release(lfo));
 }
 
 /// Returns what a second of the first clips sounds like, after a time in which the values of the
@@ -227,6 +249,16 @@ fn a_saved_project_comes_back_after_the_device_was_off() {
     };
     let used = used(&device);
     assert!(used.iter().all(|count| *count > 3), "{used:?}");
+    let mut plain = Box::new(Session::new());
+    fill_with_demo(&mut plain).unwrap();
+    let settings = |session: &Session| {
+        let chops = (0..16).map(|number| session.chops().get(number).map(Chop::settings));
+        chops.collect::<Vec<_>>()
+    };
+    assert_ne!(settings(&device.session), settings(&plain));
+    let hits =
+        |session: &Session| [0, 16, 32, 48].map(|sample| session.sounds().kit().stored(sample));
+    assert_ne!(hits(&device.session), hits(&plain));
     assert!(device.can_save());
     device.tap(Button::Save);
     assert!(!device.can_save(), "the save failed");
@@ -240,6 +272,34 @@ fn a_saved_project_comes_back_after_the_device_was_off() {
     let is_same = stored(&later.session) == stored(&device.session);
     assert!(is_same);
     let is_same = play(&device.session) == play(&later.session);
+    assert!(is_same);
+}
+
+#[test]
+fn modulators_that_move_the_mixer_and_an_effect_come_back() {
+    let mut device = Device::new(Box::new(RamFlash::new()));
+    change_much(&mut device);
+    move_an_effect(&mut device);
+    let assigned = |session: &Session| {
+        let tracks =
+            TrackIndex::all().map(|track| *session.modulation().track(track).assignments());
+        tracks.collect::<Vec<_>>()
+    };
+    let expected = assigned(&device.session);
+    let is_moved = |is_place: fn(Place) -> bool| {
+        let mut assignments = expected.iter().flatten().flatten();
+        assignments.any(|assignment| is_place(assignment.target().0))
+    };
+    assert!(is_moved(|place| place == Place::Channel));
+    assert!(is_moved(|place| matches!(place, Place::Insert(_))));
+    device.tap(Button::Save);
+    assert!(!device.can_save(), "the save failed");
+
+    let mut later = Device::new(device.keeper.into_flash().flash);
+    later.tap(Button::Sel);
+    assert_eq!(later.interface.screen(), Screen::Overview);
+    assert_eq!(assigned(&later.session), expected);
+    let is_same = stored(&later.session) == stored(&device.session);
     assert!(is_same);
 }
 

@@ -259,7 +259,29 @@ On 2026-12-29, the release build of commit `7d7a40aad` ran on the unit. It is th
 - The display had 24 pictures per second. This count leaves out the water (Section 8.2 of `docs/design/instrument.md`).
 - No fault was set, so CPU1 had started and rendered. The bits for a plug and for a stereo output were 0.
 
-No value was read while the song played.
+No value was read while the song played. One unit ran the build. Neither its revision nor the clock from the status message was recorded.
+
+On the same day, the release build of commit `d65a4c5c6` ran on the unit. It adds the insert effects with their options, the modulators, the 8-point interpolation of the breaks, and a list for the code in RAM from the scenes with all of this. In the first 34 s after its start, with no song playing, the status message gave these values (measured):
+
+- The mean block took 30.3% to 30.4% of its length and the slowest one 32.8%. No block was late.
+- The display had 25 pictures per second.
+- The clock was 320.1 MHz, and no fault was set.
+
+This is about 3 points more than the build before it needed at rest. No measurement says which of the changes causes it.
+
+The same start of this build then ran for more than 5 hours. After 19,388 s, with a song that the owner had set up, the status message gave these values (measured):
+
+- The mean block took 39.2% of its length and the slowest one since the answer before 43.1%.
+- No block had been late since the start.
+
+Nobody recorded the settings of that song, or whether it played at that moment. These values therefore cannot be compared with the model for a scene (Section 8.2 of `docs/design/instrument.md`).
+
+At about 20:45 UTC on the same day, the release build of commit `82b225696` was written, and its write was verified. It adds a sound for each chop, FM and noise for the drum kit, and the modulators for the effects, the mixer, and the sampler. At 26 s after its start, the status message gave these values (measured):
+
+- The mean block took 30.9% of its length and the slowest one 33.2%.
+- No block was late.
+
+The write covered 173 sectors, `0x04000..0xB1000`. That of commit `d65a4c5c6` covered 168 sectors, `0x04000..0xAC000`. The owner has not judged the sound of commit `82b225696` yet.
 
 ### 2.5. The Sound Engine Compared With the Estimate and With a Model of the Cache
 

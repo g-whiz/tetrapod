@@ -80,7 +80,7 @@ pub fn open_project(project: &Project, session: &mut Session) -> bool {
             .next()
             .map_or(vave_ui::Strip::SILENT, |(track, patch)| {
                 let muted = mixer.value(changes::mute(track));
-                changes::strip(patch, muted.is_some_and(|muted| muted > Norm::HALF))
+                vave_ui::Strip::from_patch(patch, muted.is_some_and(|muted| muted > Norm::HALF))
             })
     });
     let sends = Effects::default();

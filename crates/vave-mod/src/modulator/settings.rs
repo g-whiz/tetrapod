@@ -143,15 +143,12 @@ impl ClockSettings {
 /// [`LONGEST_SPAN`].
 fn span(step: f32) -> u32 {
     let (mut span, mut share) = (1, step);
-    while share < WHOLE && span < LONGEST_SPAN {
+    while share < 1.0 && span < LONGEST_SPAN {
         span *= 2;
         share *= 2.0;
     }
     span
 }
-
-/// The part of the range that counts as all of it, because a curve rounds its end.
-const WHOLE: f32 = 0.999_999;
 
 /// The span of the smallest step, which is a hundredth of the range.
 const LONGEST_SPAN: u32 = 128;

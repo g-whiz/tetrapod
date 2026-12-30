@@ -109,11 +109,11 @@ A voice computes one channel, and its level and pan then place it in the stereo 
 
 The owner named this instrument (OD-90). It plays the breaks, and a recording is still called a break where it is one.
 
-The number of a note selects one of 16 chops. A chop is a part of a recording with a start and an end of its own (OD-91, OD-92). The sounding chop also stops when its note ends, or when another note starts a chop. A repeat of its own number always ends it, and then starts a chop if Section 5.2 allows it.
+The number of a note selects one of 16 chops. A chop is a part of a recording with a start and an end of its own (OD-91, OD-92). The sounding chop also stops when another note starts a chop and, with an envelope, when its note ends (Section 4.2.8). A repeat of its own number starts a chop if Section 5.2 allows it. If it starts none, it still ends a chop with an envelope, and a shot goes on.
 
 - One chop sounds at a time, and the one that it replaces fades out as a tail. These are the 2 voices of OD-10. `vave-mod` sees one voice, because a tail reads no parameters.
-- With `Keep pitch`, the speed of the decoder is the sample rate of the recording divided by `SAMPLE_RATE`. With `Follow tempo`, it is length x q / (4 x bars), where q is the number of quarter notes per frame, so the whole recording would last as many bars as it states (OD-11). A chop therefore takes the tempo from the bars of its recording and not from its own length.
-- The parameter `Pitch` multiplies both speeds by 2^(p / 12), and the limits of `Speed` apply last.
+- With the speed `Fixed`, the speed of the decoder is the sample rate of the recording divided by `SAMPLE_RATE`. With `Tempo`, it is length x q / (4 x bars), where q is the number of quarter notes per frame, so the whole recording would last as many bars as it states (OD-11). A chop therefore takes the tempo from the bars of its recording and not from its own length.
+- The sum p of the pitch of the chop, the parameter `Pitch`, and the pitch of the note multiplies both speeds by 2^(p / 12), and the limits of the speed apply last.
 
 #### 4.2.1. Format of the Recordings
 
@@ -160,7 +160,7 @@ Breaks are made with noise shaping of 0.5 and without added treble (`--shaping 0
 
 Between two samples, both decoders interpolate with a filter that reads 4 samples on each side. It has 64 phases, whose factors have 14 bits after the point. The factors have the least squared error for sounds with the mean spectrum of the seven breaks, and a gain of 1 at 0 Hz. At a phase of 0, the filter passes the sample on as it is, so a sound at its original speed does not change.
 
-The table compares the ways that were tried, as the mean of the seven breaks at 165 BPM with `Follow tempo` (calculated on the host against a long windowed sinc). Images are what the filter leaves above half the rate of the recording. The gains show what it does to the band below that. Both kinds of error together are the last column, below the ideal signal:
+The table compares the ways that were tried, as the mean of the seven breaks at 165 BPM with the speed `Tempo` (calculated on the host against a long windowed sinc). Images are what the filter leaves above half the rate of the recording. The gains show what it does to the band below that. Both kinds of error together are the last column, below the ideal signal:
 
 | Interpolation | Images | Worst images | Gain up to 5 kHz, 8 kHz, 11 kHz | Whole error |
 | --- | --- | --- | --- | --- |
@@ -199,7 +199,7 @@ A chop names a recording, its first sample, and the sample after its last one. S
 With equal parts, the attack of an early hit therefore belongs to the part before it. The design of the chops is a proposal in these points:
 
 - The 16 chops belong to the instrument of the track, beside its `Patch`, and all clips of the track share them. The rejected alternative was a parameter for each value. A `Norm` has 32,768 steps, too few for a recording of 113,500 samples, and 48 more parameters would take places that modulators can use. The chops are therefore not automated in the first version.
-- `Chops` takes 192 bytes.
+- `Chops` takes 320 bytes, because each chop also holds its settings (Section 4.2.9).
 - `Chop::new` refuses a chop with fewer than 256 samples, with its end before its start, or with an end above 2^24 - 1. Chops may overlap, and a change of one changes no other.
 - The recordings that a chop can name are the breaks of the firmware, counted from 0, at most 64.
 - The number of a recording is fixed and is never used again for another one, because projects store it. This rule covers the numbers of chops and those of the parameter `Sample` in the drum kit (Section 7.2). A new recording comes at the end. A removed one leaves a placeholder under its number: a recording with one block of silence in the format of its instrument, because `Recording::new` refuses one without samples (proposal). It takes 192 bytes for a break and 256 for a drum hit.
@@ -213,11 +213,11 @@ With equal parts, the attack of an early hit therefore belongs to the part befor
 | The recording is missing, has 4 bits, or ends before the start of the chop | The same |
 | The recording ends before the end of the chop | The chop ends with its recording |
 
-If the note repeats the number of the sounding chop, that chop gets its release in every one of these cases, because the sequencer ends the old note first (Section 4.1).
+If the note repeats the number of the sounding chop and that chop has an envelope, the chop gets its release in every one of these cases, because the sequencer ends the old note first (Section 4.1). A shot goes on (Section 4.2.8).
 
 The rejected alternative was to find a missing recording in `render`, when the sounding chop has already given way and its note end is forgotten.
 
-A sounding chop keeps the recording, the start, and the end that it had when its note started. An editor that moves them therefore plays the chop again to let the user hear the change. The proposal for the firmware has these rules:
+A sounding chop keeps the recording, the start, and the end that it had when its note started. An editor that moves them therefore plays the chop again to let the user hear the change. The sounding chop follows its settings from tick to tick. The proposal for the firmware has these rules:
 
 - CPU0 holds the project and sends each changed chop with the job of the next block. CPU1 calls `Chops::set` before the notes of that block. A loaded project sends all 16.
 - A pressed key is a live note, also while playback is stopped. It replaces the chop of the clip, and the next note of the clip replaces it. The clip goes on while the editor is open.
@@ -274,12 +274,12 @@ A break at 22.05 kHz with its original pitch has a speed of 0.5, so its shortest
 
 | Stage | Kernel `sampler`, first block | Kernel `sampler-tail`, block with a replaced chop | `load-track-breaks`, slowest block without its inserts |
 | --- | --- | --- | --- |
-| Modulation | 45,157 | 30,863 | 31,501 |
-| Sampler | 50,278 | 85,087 | 70,240 |
+| Modulation | 39,380 | 28,876 | 31,931 |
+| Sampler | 48,114 | 79,496 | 64,375 |
 
-The first tick of a new patch costs more modulation than any later one, but the block with a replaced chop is the slowest one. There, a chop replaces another one at the largest speed, whose tail lasts for the whole block, and its first sample lies 504 samples into a block of the format, which the decoder has to pass first. In the kernel `sampler`, the replaced chop ends within that block, so its sampler takes only 67,919. In a later block, the tail costs 34,218 beside the new chop. All 32 connections are used, and all parameters that a modulator can move change in each tick. The sampler of the hand-made track takes about 15,000 cycles less than the replaced chop of the kernel, and the figures of the full load do not include this difference. The fastest block of the kernel `sampler` takes 68,923 cycles for both parts.
+The first tick of a new patch costs more modulation than any later one, but the block with a replaced chop is the slowest one. There, a chop replaces another one at the largest speed, whose tail lasts for the whole block, and its first sample lies 504 samples into a block of the format, which the decoder has to pass first. In the kernel `sampler`, the replaced chop ends within that block, so its sampler takes only 63,920. In a later block, the tail costs 31,092 beside the new chop. All 32 connections are used, and all parameters that a modulator can move change in each tick. The sampler of the hand-made track takes about 15,000 cycles less than the replaced chop of the kernel, and the figures of the full load do not include this difference. The fastest block of the kernel `sampler` takes 63,679 cycles for both parts.
 
-By the call graph of the image, the kernels use at most 1,828 bytes of stack, through the tail of a replaced chop. The function that renders a block has a frame of 944 bytes.
+By the call graph of the image, a block of these kernels uses at most 2,028 bytes of stack, through the tail of a replaced chop. The function that renders a block has a frame of 1,012 bytes.
 
 #### 4.2.5. Waveforms
 
@@ -301,7 +301,7 @@ The last row is the worst case for a grid of all chops, and real chops are far s
 
 #### 4.2.6. Planned Time-Stretch
 
-The parameter `Speed` is to get a third choice, an Akai-style time-stretch (OD-141). Its design is incomplete. Section 6 of `docs/design/roadmap.md` proposes its place in the order.
+The speed of a chop is to get a third choice, an Akai-style time-stretch (OD-141). Its design is incomplete. Section 6 of `docs/design/roadmap.md` proposes its place in the order.
 
 The stretch plays a break in short pieces, called cycles. The owner heard examples of it and liked the sound (OD-143). An agent then told the owner that the project would use the details below, and the owner has not objected. They are proposals:
 
@@ -326,7 +326,7 @@ The owner wants four sampler engines and the features below, on the condition th
 
 | Sampler engine | What it does |
 | --- | --- |
-| Classic | Plays a chop as the sampler does now, with the choices `Keep pitch` and `Follow tempo` of `Speed` |
+| Classic | Plays a chop as the sampler does now, with the speeds `Fixed` and `Tempo` |
 | Stretch | Plays a chop with the time-stretch of Section 4.2.6 |
 | Freeze | Holds one place of the break as a grainy, sustained sound. A knob or a modulator moves the place. |
 | Cycle | Repeats a tiny piece of the break so fast that it becomes a tone that can be played |
@@ -337,7 +337,6 @@ These features come with them:
 - Loop, for each chop: off, forwards, or back and forth.
 - Crunch, which lowers the sample rate without smoothing.
 - A start that modulators and automation can move. The first version does not automate the chops (Section 4.2.2).
-- Pitch, level, and pan for each chop.
 - A keys mode, which plays one chop across the keyboard, with one voice at first.
 
 A trial on 2026-12-25 ran code for the four engines and the six features in the emulator. That code is not merged. The rules that follow from it are proposals:
@@ -353,7 +352,7 @@ The two tables below give the slowest block of the sampler track, and what is th
 - 287.0 is the busy song on CPU0 with the trial code. Without that code it takes 279.1 (both estimated), so part of the difference from the figure in Section 5.6 of `docs/design/benchmark.md` is the dearer reader of the trial.
 - 75.9 is the sampler track with Classic.
 
-All these figures come from a build whose decoders interpolated with a straight line. The filter of 8 points adds about 45 cycles for each frame of a read at 0.6 times the speed and up to 70 at 3.9 times, so 6 to 9 thousand cycles in a block for each read (calculated from Section 5.5 of `docs/design/benchmark.md`).
+All these figures come from a build whose decoders interpolated with a straight line. The filter of 8 points adds 35 to 55 cycles for each frame of a read, so 4 to 7 thousand cycles in a block for each read (calculated from Section 5.5 of `docs/design/benchmark.md`).
 
 The formula assumes that the slowest moments coincide, and that the sampler patch of the song costs about the same as the one of the trial.
 
@@ -392,66 +391,59 @@ The trial also gave these sizes:
 - The code grows by 6.3 KiB.
 - The sampler has 13 parameters in place of 6.
 
-In the trial, one sampler engine applies to the whole track, because the parameters belong to the track. Direction, loop, pitch, level, and pan belong to each chop and need new fields in the stored chop (Section 5.4 of `docs/design/project-format.md`).
+In the trial, one sampler engine applies to the whole track, because the parameters belong to the track. Direction and loop belong to each chop. The stored chop has bits for both, which have to be 0 at present (Section 5.4 of `docs/design/project-format.md`).
 
 These points are open:
 
-- Whether each chop can have a sampler engine of its own. An agent told the owner that it would prefer this if it fits, and Section 4.2.9 proposes it.
-- Whether the sampler engines are choices of `Speed` or a setting of their own. OD-141 makes the stretch a third choice of `Speed`, while OD-144 lists it as a sampler engine. Section 4.2.9 proposes one list.
 - How the keys mode works with melodic note effects, which the sampler does not support (OD-33), and with note numbers above 15, which it drops at present (Section 4.2.2). The trial took note 60 as the original pitch.
 - Whether the owner likes the sounds of Freeze, Cycle, Crunch, reverse, and loop, which they have not judged yet.
 
 The owner named the sampler plugin Amigo as a reference. It has reverse, loops, slice modes, chromatic modes, an adjustable sample rate, and an Akai-style stretch [AMIGO] [AMIGO-CDM].
 
-#### 4.2.8. Planned Shot Mode
+#### 4.2.8. Shot Mode
 
-The owner wants a shot mode for each chop, in place of an envelope, and if possible a setting for how much of the tail fades out (OD-153). Nothing of it is built, and its cycles are not measured.
+The owner wants a shot mode for each chop, in place of an envelope, with a setting for how much of the tail fades out (OD-153). `ChopMode` has both modes:
 
-At present, a chop gets its release when its note ends, with 30 ms as the default. In shot mode, it plays to its end, whatever the length of the note. This is the project's reading of OD-153. The other rules are proposals:
-
-- The attack and the release have no effect on a chop in shot mode. They apply to the chops with an envelope, and each of these has its own values (OD-164). At present, `Attack` and `Release` are parameters of the track and apply to all its chops (Section 7.2).
-- A new chop still replaces the sounding one, which fades out as a tail (Section 5.2).
-- A loop has no effect in shot mode, because the chop would never end.
-- Shot mode is the default for new chops.
-
-The fade-out is a share of the length of the chop (proposal). If the speed, the start, or the end changes, the same share still fits, while a time would have to be set again.
-
-| Fade-out | Effect |
-| --- | --- |
-| 0% | Only the fade of 256 frames against clicks (Section 4.2.3) |
-| 50% | The second half of the chop fades out |
-| 100% | The chop fades out from its start |
-
-The waveform on the screen shrinks with the fade-out (OD-154). Its heights follow the same curve as the sound, so that the picture matches the sound (proposal).
-
-Section 5.4 of `docs/design/project-format.md` proposes how a project stores these settings. ENV opens them (OD-157), and Section 5.13 of `docs/design/interface.md` describes their page.
-
-These points are open:
-
-- Which curve the fade-out has, and how it joins the fade of 256 frames.
-- How modulators and lanes reach the attack and the release if the parameters `Attack` and `Release` go away (proposal, Section 5.4 of `docs/design/project-format.md`). The values of a chop are no parameters (Section 4.2.2), so modulators and lanes need another target.
-- Whether a chop in shot mode needs a short fade at its start against clicks, because the attack has no effect.
-- What a repeat of the sounding chop does if it starts nothing. At present, the sounding chop still gets its release (Section 4.2.2).
-- Whether a chop in shot mode goes on when playback stops, and how `release_all` ends it.
-- Whether the end of the note still releases the modulation envelopes, as it does for a drum hit (Section 4.3).
-- What shot mode means for Freeze and Cycle, which hold or repeat one place of the break (Section 4.2.7).
-
-#### 4.2.9. Planned Sound of Each Chop
-
-Speed, pitch, level, and pan are to belong to one chop (OD-163). By the code of the sampler, two chops with different choices of `Speed` can play in one track. Nothing of this is built or timed:
-
-- Only one chop sounds at a time, beside the tail of the one that it replaced. The tail reads no parameters and keeps its last speed, so the two need not have the same choice.
-- A sounding chop reads `Speed` in each control tick. Reading the choice from the chop takes the place of this, so it should add no work per sample and none worth counting per tick (inferred).
-- The pitch of the chop adds about one multiplication per tick. Its level and pan can join those of the note at the start of the note.
-- In RAM, a chop with all planned values grows from 12 to 20 bytes, and `Chops` from 192 to 320 (calculated).
-
-The trial of Section 4.2.7 timed one sampler engine for the whole track. The cost of a tail beside a chop with another engine is therefore unknown.
+| Mode | What ends a chop | Values that it uses |
+| --- | --- | --- |
+| `Shot`, the default | Its last sample, whatever the length of its note. This is the project's reading of OD-153. | Fade-out |
+| `Envelope` | Its last sample, or the release that begins when its note ends | Attack and release (OD-164) |
 
 These rules are proposals:
 
-- One list for each chop holds `Keep pitch`, `Follow tempo`, Stretch, Freeze, and Cycle. The first two are Classic. The choice stays the same while a note sounds.
-- The parameter `Speed` goes away. A lane can then no longer switch it.
-- The parameters `Pitch`, `Level`, and `Pan` stay as targets of modulators, lanes, and the engine value of a note, which moves the pitch. They have no knob, and their values add to those of the chop, in dB for the level. The rejected alternative was to remove them as well, because a note could then no longer change the pitch of a chop.
+- A new chop replaces the sounding one in both modes, which fades out as a tail (Section 5.2).
+- `release_all` and the end of a note do not end a shot. A repeat that starts nothing does not end it either.
+- A shot begins with the shortest attack of 1 ms (Section 6), which prevents a click.
+- The end of the note still releases the modulation envelopes.
+- If the user changes the mode to `Envelope` after the note of a sounding chop has ended, the release begins at once. If the user changes it to `Shot` during the release, the release goes on.
+- A loop, which is planned, has no effect in shot mode, because the chop would never end.
+
+The fade-out is a share f of the length of the chop. If the speed, the start, or the end changes, the same share still fits, while a time would have to be set again. While a share r of the chop is left, and r is less than f, the gain is (r / f)^2. The square lets the loudness fall fast at first, as the sound of a drum does. At 0%, only the fade of 256 frames against clicks is heard (Section 4.2.3), which also runs at the end of a longer fade-out. At 100%, the chop fades out from its start. `ChopSettings::gain_before_end` computes the gain for the sound and for the screen, so the picture matches the sound (OD-154).
+
+What shot mode means for Freeze and Cycle, which hold or repeat one place of the break (Section 4.2.7), is open.
+
+#### 4.2.9. Settings of Each Chop
+
+Each chop has a speed, a pitch, a level, and a pan of its own (OD-163), beside its mode with the fade-out, the attack, and the release. `ChopSettings` holds them, and the table `CHOP` describes them for the screen, with the numbers of `ChopSettings`. They are no parameters of the patch, so modulators and lanes do not reach them. All ranges and defaults are proposals:
+
+| Number | Name | Curve and range | Default |
+| --- | --- | --- | --- |
+| 0 | `Speed` | `Fixed`, `Tempo` | `Fixed` |
+| 1 | `Pitch` | `Linear`, -32 to 32 semitones | 0 |
+| 2 | `Level` | `Decibels`, -60 to 0 dB | 0 dB |
+| 3 | `Pan` | `Linear`, -1 to 1 | 0 |
+| 4 | `Mode` | `Shot`, `Env` | `Shot` |
+| 5 | `Fade-out` | `Linear`, 0 to 1 | 0 |
+| 6 | `Attack` | `Square`, 0 to 0.1 s | 1 ms |
+| 7 | `Release` | `Square`, 0 to 1 s | 31 ms |
+
+- The parameters `Pitch`, `Level`, and `Pan` of the track stay as targets of modulators, lanes, and the engine value of a note, which moves the pitch. They have no knob. Their values add to those of the chop, in dB for the level. The rejected alternative was to remove them, because a note could then no longer change the pitch of a chop.
+- The parameters `Speed`, `Attack`, and `Release` of the track do not exist any more. A lane can therefore not switch or move them.
+- The pitch has the steps of a `Norm`. The other five values with a range have 240 steps, which one byte holds.
+- The tail of a replaced chop keeps its last speed and gain and reads no settings, so the two chops may differ in all of them.
+- One list for each chop is to hold `Fixed`, `Tempo`, Stretch, Freeze, and Cycle. The choice then stays the same while a note sounds.
+
+The trial of Section 4.2.7 timed one sampler engine for the whole track. The cost of a tail beside a chop with another engine is therefore unknown.
 
 ### 4.3. Drum Kit
 
@@ -567,7 +559,7 @@ The interface splits an entry into the type of the hit, such as a kick, and its 
 The hit reads `Sample` in the first tick of its note, as before, so a lane can give each step another model.
 
 - Values: the settings of a model use the numbers of the hit that the tone and the recording would use. Section 7.2 gives their names and curves for each model. A number stores a value from 0 to 1, which every curve accepts, so each value stays valid for each model.
-- Choice by hand: when the user chooses another type or engine (OD-220), the firmware also sets the numbers of the hit to the defaults of the new entry. `Level`, `Pan`, and `Choke` stay. These are at most 12 changes, and a block takes 32 (Section 9). Without this, a decay or a level of the old sound would set some other property of the new one.
+- Choice by hand: when the user selects a model entry, or goes from one to another kind of entry, the interface also sets the numbers of the hit to the defaults of the new entry (Section 3.8 of `docs/design/interface-code.md`). A step from one recording to another changes only `Sample`. `Level`, `Pan`, and `Choke` stay. These are at most 12 changes, and a block takes 32 (Section 9). Without this, a decay or a level of the old sound would set some other property of the new one.
 - Choice by a lane or a stored value: nothing else changes. A lane that switches between entries therefore suits entries with the same table, such as the bass drums of both machines.
 - Modulation: a connection stays on its number and moves the value from 0 to 1, whatever the number means. After a change of the model, it can move another property. The interface shows the present name, and it does not remove the connection.
 - Lanes: a lane also stays on its number and keeps its values.
@@ -1127,20 +1119,17 @@ Sampler:
 
 | Number | Name | Curve and range | Default | Kind |
 | --- | --- | --- | --- | --- |
-| 0 | `Speed` | `Keep pitch`, `Follow tempo` | `Keep pitch` | Choice |
+| 0 | `Level` | `Decibels`, -60 to 0 dB | 0 dB | Voice |
 | 1 | `Pitch` | `Linear`, -32 to 32 semitones | 0 | Voice, `NoteValue::Engine` |
-| 2 | `Attack` | `Square`, 0 to 0.1 s | 1 ms | Track |
-| 3 | `Release` | `Square`, 0 to 1 s | 30 ms | Track |
-| 4 | `Level` | `Decibels`, -60 to 0 dB | 0 dB | Voice |
-| 5 | `Pan` | `Linear`, -1 to 1 | 0 | Voice |
+| 2 | `Pan` | `Linear`, -1 to 1 | 0 | Voice |
 
-A third choice of `Speed` is planned (Section 4.2.6). All six parameters apply to every chop of the track. The chops themselves are not parameters (Section 4.2.2). An earlier version had the choices `Sample` and `Slices` as numbers 0 and 1. No project has been saved yet, so their numbers are used again.
+All three apply to every chop of the track, in addition to the values of the chop itself (Section 4.2.9). The chops are not parameters (Section 4.2.2). Earlier versions had other parameters under these numbers. No project has been saved yet, so the numbers are used again. With `Pitch` as number 0, the bytes of its entry would be those of a register address of the flash controller, which `just check-device-flash-code` refuses.
 
 The drum kit has 15 parameters for each hit h from 0 to 7, with the number 16 h + n, and one for all hits. The names start with the number of the hit, such as `1 Decay`:
 
 | n | Name | Curve and range | Default |
 | --- | --- | --- | --- |
-| 0 | `Sample` | Choice of `Off`, `1` to `64`, `Noise`, and the 15 model entries below, read in the first tick of a note | `Off` |
+| 0 | `Sample` | Choice of `Off`, `1` to `64`, `Noise`, the 15 model entries below, and 14 entries for FM and noise, read in the first tick of a note | `Off` |
 | 1 | `Smp level` | `Decibels`, -60 to 0 dB | 0 dB |
 | 2 | `Smp pitch` | `Linear`, -32 to 32 semitones | 0 |
 | 3 | `Tone level` | `Decibels`, -60 to 0 dB | 0 dB |
@@ -1162,7 +1151,7 @@ OD-63 decides that the parameters 12 to 14 exist. Their names, curves, ranges, l
 - `Feedback` covers the range of the type `Feedback` in `vave_dsp::fm`. The name `FM feedback` with the number of the hit would exceed the 12 characters of a name.
 - `Choke` has 4 groups, because 8 hits form at most 4 groups of two or more.
 
-`Noise` has the index 65 in `Sample`, after the recordings, so the index of each recording stays equal to its number. New entries for the types of FM and noise and for the conga come at the end (proposal, Section 5.11.5 of `docs/design/interface.md`). The model entries follow it. The 81 entries fit in the 128 that `Curve::Choices` allows, and a project stores the index (Section 5.6 of `docs/design/project-format.md`). The `Sample` of the sampler has no such entry.
+`Noise` has the index 65 in `Sample`, after the recordings, so the index of each recording stays equal to its number. The model entries follow it, and those for FM and noise come last. The 95 entries fit in the 128 that `Curve::Choices` allows, and a project stores the index (Section 5.6 of `docs/design/project-format.md`). The `Sample` of the sampler has no such entry.
 
 With a model entry, the numbers 1 to 9, 12, and 13 have the names, curves, and defaults of the model (proposal, Section 4.3.2). `Level`, `Pan`, and `Choke` stay as they are. The defaults are the values of a preset of `vave_dsp::drums::presets`:
 
@@ -1184,7 +1173,18 @@ With a model entry, the numbers 1 to 9, 12, and 13 have the names, curves, and d
 | 79 | `808 clap` | `Clap`, `Clap808` | `CLAP_808` |
 | 80 | `909 clap` | `Clap`, `Clap909` | `CLAP_909` |
 
-The next table gives the name of each number, and the one after it the curves. A dash marks a number that the model does not read, and the interface hides it:
+The entries 81 to 94 play the tone and the noise of Section 4.3 and no model of a machine. Each has values for one type of drum (proposal):
+
+| Index | Engine | Types in this order |
+| --- | --- | --- |
+| 81 to 89 | FM, a tone with noise | Kick, snare, closed hi-hat, open hi-hat, cymbal, tom, rim shot, claves, cowbell |
+| 90 to 94 | Noise, with the tone at 0 | Snare, clap, closed hi-hat, open hi-hat, cymbal |
+
+- The values were chosen by calculation, and nobody has judged them by ear yet. A test compares each sound with that of the 808 for the same type. Its peak and its length lie between 0.4 and 2.5 times those of the 808.
+- `model_descriptor` describes their numbers too. The curves are those of the first table, and `Smp level`, `Smp pitch`, and `Smp decay` are called `Nse level`, `Nse tone`, and `Nse decay`.
+- `choice_of` returns the type and the engine of an entry from 66 on, and `entry_of` the entry for both.
+
+The next table gives the name of each number of a model, and the one after it the curves. A dash marks a number that the model does not read, and the interface hides it:
 
 | n | `Kick` | `Snare` | `Metal` | `Clap` |
 | --- | --- | --- | --- | --- |
@@ -1217,7 +1217,7 @@ The next table gives the name of each number, and the one after it the curves. A
 - Times of a model are the times of a fall by 60 dB. `Clk noise` is the share of noise in the click, `Balance` the share of the second sine, and `Bite` the strength of the uneven amplifier. `Attack` is how much louder a hit starts, up to twice its level, and `Swell` the share of the tail that is missing at first.
 - The hi-hats have no tail, so `Tail level`, `Tail decay`, `Swell`, and `Swell time` have no effect on them, and the kit does not read them for a hi-hat.
 - `Sample` and `Choke` are choices for each model, and no other number is one. This has to stay so, because a project stores a choice by its index and all other values as steps (Section 5.6 of `docs/design/project-format.md`). The descriptors that `vave-mod` and `vave-project` read therefore need no knowledge of the models. For the interface, `model_descriptor` returns the descriptor of a number for an entry of `Sample`. The kit converts the value that the curve of the hit gives back to the stored one, and applies the curve of the model.
-- Two machines share one table for each kernel, so a new kind of an existing kernel is only a new entry at the end of the list. The LinnDrum, which comes next for the owner (OD-93), needs none, because it plays recordings.
+- Two machines share one table for each kernel, so a new kind of an existing kernel is only a new entry at the end of the list. A machine that plays recordings needs none.
 
 Number 15 is `Pitch`, `Linear` from -32 to 32 semitones, per voice, with `NoteValue::Engine`. For the hit that the voice plays, it shifts the tone and either the recording or the brightness of the noise, or a model as Section 4.3.2 states. The parameters of the hits exist once per track, because an entry per voice for 8 hits would multiply the targets (Section 4 of `docs/design/modulation.md`).
 
@@ -1974,8 +1974,8 @@ The table takes a block of each planned load with division A and pressure 0 in w
 | Load | Left on CPU0 | Fewer voices | Left on CPU1 | Fewer voices |
 | --- | --- | --- | --- | --- |
 | `song-busy` with a usual patch | 4 | 0 of 5 | 22 | 0 of 8 |
-| `song-busy` with every parameter moving | -44 | 3 of 5 | -58 | 2 of 8 |
-| `song-breaks` | -70 | 3 of 5 | -126 | 3 of 8 |
+| `song-busy` with every parameter moving | -42 | 2 of 5 | -58 | 2 of 8 |
+| `song-breaks` | -62 | 3 of 5 | -126 | 3 of 8 |
 | `song-slowest` | -108 | 5 of 8 | -126 | 3 of 8 |
 | `song-synthesizers` | -108 | 5 of 8 | 9 | 0 of 8 |
 
@@ -2038,20 +2038,18 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 | Reserve | 448 | |
 | Total | 32,768 | |
 
-These sizes were measured with `size_of` on a target with addresses of 32 bits:
+These sizes hold for a target with addresses of 32 bits. They were measured with `size_of`, except the calculated ones:
 
 | Type | Bytes |
 | --- | --- |
-| `Engine` | 51,756 |
-| `Track` | 11,464, of the 15,360 that the limits allow without the reserved rows |
+| `Engine` | 53,100 |
+| `Track` | 11,800, of the 15,360 that the limits allow without the reserved rows |
 | `TrackModulation` | 6,080 |
-| `Kit`, `Synthesizer`, `Sampler` | 2,796, 2,620, and 860 |
+| `Kit`, `Synthesizer`, `Sampler` | 2,796, 2,620, and 1,068 |
 | `InsertSlot` | 452 |
 | `TrackAudio` | 1,056 |
-| `TrackReport`, `Channel` | 64 and 104 |
+| `TrackReport`, `Channel` | 128 (calculated) and 104 |
 | `Mixer`, without the lines of the delay and the reverb | 5,900 |
-
-The table is older than the positions of the modulators in the report. With them, `TrackReport` takes 128 bytes, `Track` 11,528, and `Engine` 52,012 (calculated).
 
 A track has one instrument, because the old one fades out before the new one starts (Section 9). The second instrument of the table is therefore free. The fade and what waits for its end take 272 bytes of the track (calculated).
 
@@ -2078,7 +2076,7 @@ These limits are proposals. They hold for each core on which the engine runs:
 - Large values are built in place, in the static that holds them. A function that returns a large value, or takes one by value, can put a copy into the frame of each function on the way.
 - A function that builds a large value does not call the code that renders, because its frame would stay below all of it.
 
-On CPU0 the engine shares the main stack with the main loop. Of its 16 KiB (Section 7.1 of `docs/design/architecture.md`), 1 KiB stays unused. In the release build, the deepest path of the main stack takes 11,680 bytes with the engine (calculated from the linked image, Section 5 of `docs/design/device-toolchain.md`). `Save::step`, the deepest function of the project store, takes 3,848 bytes (Section 9 of `docs/design/project-format.md`), so it must not be called from the code that renders. On CPU1, a stack of 8 KiB would hold the 6 KiB, the 1 KiB that stays unused, and 1 KiB for the worker.
+On CPU0 the engine shares the main stack with the main loop. Of its 16 KiB (Section 7.1 of `docs/design/architecture.md`), 1 KiB stays unused. Section 5 of `docs/design/device-toolchain.md` gives the deepest path of the main stack with the engine in the release build. `Save::step`, the deepest function of the project store, takes 3,848 bytes (Section 9 of `docs/design/project-format.md`), so it must not be called from the code that renders. On CPU1, a stack of 8 KiB would hold the 6 KiB, the 1 KiB that stays unused, and 1 KiB for the worker.
 
 The limits leave room for what exists. These depths include every function below the named one (calculated from linked device images with the firmware profile):
 
@@ -2153,7 +2151,7 @@ The tests of whole tracks drive the engine with a real `Sequencer`, because only
 - Ends of hits: each entry frees its voice when it has died away, below the levels that Section 4.3 names, and leaves no step. A recording ends its hit. A connection or a lane on a level keeps a silent hit, and one on another parameter does not.
 - Choke: a hit ends every other sounding hit of its group and none outside it or on another track. A choked hit leaves the same bits as a replaced one, also if it has just started. At `Off`, nothing is choked.
 - Glide: both curves start and end at the exact pitches, a changed time causes no jump, and a takeover during a glide goes on from the present pitch. For the stairs of a glide of 2 octaves in 20 ms, a listening test decides (question 3 in Section 16).
-- Sampler: each chop starts at its exact sample, plays nothing from its end on at any speed and with any movement of the pitch, and falls silent at most one tick and the rounding of the fade before its end. A changed chop changes no other and no sounding one. Samples after the end change no bit of the output, and a chop gives the same bits as a recording that ends at the same sample. With `Follow tempo`, a recording lasts its bars to within 0.1% at 60, 120, and 180 BPM.
+- Sampler: each chop starts at its exact sample, plays nothing from its end on at any speed and with any movement of the pitch, and falls silent at most one tick and the rounding of the fade before its end. A changed start, end, or recording changes no other and no sounding chop, and changed settings change the sounding one. Samples after the end change no bit of the output, and a chop gives the same bits as a recording that ends at the same sample. With `Tempo`, a recording lasts its bars to within 0.1% at 60, 120, and 180 BPM.
 - Waveforms: each column holds the lowest and the highest of its samples, as the decoder plays them, from a whole break down to one sample for each column.
 - Mixer: every combination of mute and solo gives the tracks that Section 8.2.1 names, on the master and in both sends. A turned level of the mix does not click, and the levels of both effects and the decay act after the first block. A send that is not finite is gone after the next tick. A throw raises only its own send, and both effects ring on after a mute and a solo. The delay repeats at each note length at 20, 120, 173, and 300 beats per minute, to within 2 frames, and a steady tempo leaves its time at rest.
 - Inserts: each one gives the bits of its kernel while all its parameters jump, and the tests of `vave-dsp` compare the kernels with models of 64 bits. Silence stays exactly silent at any setting. No step of a knob clicks, apart from the opening of the gate, and no change from one insert to another does (Section 8.1).
@@ -2343,6 +2341,8 @@ impl Kit {
     pub const fn is_ringing_down(&self) -> bool;
 }
 pub fn model_descriptor(sample: u8, number: u8) -> Option<Descriptor>;
+pub fn choice_of(sample: u8) -> Option<(HitType, HitEngine)>;
+pub fn entry_of(hit: HitType, engine: HitEngine) -> Option<u8>;
 impl Sampler {
     pub fn new(patch: &Patch) -> Self;
     pub const fn chops_mut(&mut self) -> &mut Chops;

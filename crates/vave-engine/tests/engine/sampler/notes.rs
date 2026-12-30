@@ -1,10 +1,12 @@
 use vave_dsp::{FadeOut, SAMPLE_RATE, StereoGain, TICK_FRAMES};
-use vave_engine::{Recording, SampleFormat, chops::Chop};
+use vave_engine::{
+    Recording, SampleFormat,
+    chops::{Chop, ChopSettings},
+};
 use vave_mod::Norm;
 
 use super::stage::{
-    MIDDLE, PLAIN, Press, Stage, TICK, assert_plays, chop, down, noise, number, recording,
-    reference, up,
+    MIDDLE, PLAIN, Press, Stage, TICK, assert_plays, chop, down, noise, recording, reference, up,
 };
 
 const FADE: u32 = 256;
@@ -209,7 +211,7 @@ fn the_level_and_the_pan_of_a_chop_set_its_gains() {
     assert!(silent.iter().all(|sample| *sample == 0.0));
 
     let mut settings = PLAIN.to_vec();
-    settings.push((number::PAN, Norm::ZERO));
+    settings.push((ChopSettings::PAN, Norm::ZERO));
     let mut stage = Stage::new(&recordings, &whole(), &settings);
     stage.press(&[press(128)]);
     stage.run(500);

@@ -195,6 +195,37 @@ fn every_identifier_is_recorded() {
     }
 }
 
+/// Returns the numbers that `recorded` has among the first parameters of a module, although the
+/// module has no such parameter.
+fn unknown_first_parameters(place: &str, module: &ModuleDescriptor, recorded: &str) -> Vec<String> {
+    let name = format!("{place}, module {}", module.kind().number());
+    let title = format!("{name}: first parameters ");
+    let first = recorded.lines().find_map(|line| line.strip_prefix(&title));
+    let is_present = |number: &u8| {
+        let mut parameters = module.parameters().iter();
+        parameters.any(|parameter| parameter.number() == *number)
+    };
+    (0..=u8::MAX)
+        .filter(|number| first.is_some_and(|first| has_number(first, *number)))
+        .filter(|number| !is_present(number))
+        .map(|number| format!("{name}, parameter {number}"))
+        .collect()
+}
+
+#[test]
+fn every_first_parameter_exists() {
+    let unknown = every_module()
+        .iter()
+        .flat_map(|(place, module)| unknown_first_parameters(place, module, RECORDED))
+        .collect::<Vec<_>>();
+    assert_eq!(unknown, [""; 0]);
+    let first = "insert, module 1: first parameters 0-3";
+    assert_eq!(
+        unknown_first_parameters("insert", &MODULE, first),
+        ["insert, module 1, parameter 3"]
+    );
+}
+
 /// Returns the parameters whose mark does not say whether they joined their module later.
 fn wrong_marks(place: &str, module: &ModuleDescriptor, recorded: &str) -> Vec<String> {
     let name = format!("{place}, module {}", module.kind().number());

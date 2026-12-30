@@ -3,7 +3,11 @@
 mod effects;
 mod modulation;
 
-use vave_engine::{Recording, chops::Chop};
+use vave_engine::{
+    Recording,
+    chops::{Chop, ChopSettings},
+    kit::{HitEngine, HitType},
+};
 use vave_seq::{
     CLIP_STEPS, CLIPS, Changed, ClipId, ClipIndex, ClipStep, Command, Edit, HistoryError, Launch,
     NoteNumber, PULSES_PER_QUARTER, Pitch, SceneIndex, Status, TRACKS, TrackIndex, TrackStatus,
@@ -15,15 +19,15 @@ use crate::{
     battery::{Battery, Charge},
     breakwater::Breakwater,
     canvas::Canvas,
-    chop::{self, Edge, View},
+    chop::{self, ChopValue, Edge, View},
     control::{Light, Place},
     draw,
     notes::{self, NotePlace, PAGE_STEPS, PAGES, ValuePage},
     pages::{self, CARDS, Knobs, Page},
     projects::{PROJECTS, RequestOutcome, StoredProject},
     session::{NO_SOUND, UndoKey},
-    sound::{HITS, HitIndex, KIT_PITCH, Sounds, place},
-    waves::{Part, Progress, Waves},
+    sound::{HIT_NUMBERS, HITS, HitIndex, KIT_PITCH, Sounds, place, with_engine, with_type},
+    waves::{self, Part, Progress, Waves},
 };
 
 use self::modulation::ModulationView;
@@ -254,12 +258,12 @@ struct TappedNote {
     since: Time,
 }
 
-/// The note with which the editor lets the user hear a changed chop.
+/// The note with which a screen lets the user hear a changed chop or hit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Replay {
     key: Key,
     since: Time,
-    /// Whether an edge moved after that note began.
+    /// Whether the sound changed after that note began.
     is_due: bool,
 }
 
@@ -422,6 +426,8 @@ enum OctaveMove {
     Chop(u8),
     /// Shows this page of a sound.
     SoundPage(u8),
+    /// Goes back to the grid of the chops.
+    Grid,
     /// Shows this page of an insert effect or of the sends.
     EffectPage(u8),
     /// Shows this page of a note.
@@ -668,7 +674,7 @@ impl Interface {
             .replay
             .is_some_and(|replay| replay.is_due && now.millis_since(replay.since) >= REPLAY_MILLIS)
         {
-            self.replay_chop(session, now);
+            self.replay_sound(session, now);
         }
         self.end_sounds_of_others(played, session);
     }
@@ -687,13 +693,25 @@ impl Interface {
     /// The caller calls this between other work until it returns `false`, and again after
     /// each event. It is not for the audio path. [`Session::set_breaks`] comes first.
     pub fn prepare(&mut self, session: &Session) -> bool {
-        let part = self
-            .shown_chop(session)
-            .map(|chop| self.chop_view.part(chop.recording()));
-        let progress = self.waves.prepare(session, part);
-        if progress == Some(Progress::Finished)
-            && (self.shows_chops() || self.screen == Screen::Chop)
-        {
+        let number = self.sound();
+        let view = session.chops().get(number).and_then(|chop| {
+            let is_editor = self.screen == Screen::Chop;
+            let part = if is_editor {
+                self.chop_view.part(chop.recording())
+            } else if self.shows_chop_pages() {
+                chop::part(chop)
+            } else {
+                return None;
+            };
+            Some(waves::View {
+                chop: number,
+                part,
+                shows_whole: is_editor,
+            })
+        });
+        let shows_grid = self.shows_chops();
+        let progress = self.waves.prepare(session, view, shows_grid);
+        if progress == Some(Progress::Finished) && (shows_grid || view.is_some()) {
             self.events = self.events.wrapping_add(1);
         }
         progress.is_some()
@@ -713,6 +731,9 @@ impl Interface {
         self.events = self.events.wrapping_add(1);
         let played = self.played_track();
         self.begin_gesture(event, session, now);
+        if matches!(event, Event::Press(_)) && Session::kind(self.track) == TrackKind::Drums {
+            self.end_replay(session);
+        }
         if !matches!(event, Event::Release(_)) {
             self.modulation.forget_limit();
         }
@@ -748,7 +769,13 @@ impl Interface {
             Event::Release(Control::Button(_)) => {}
             Event::Turn(knob, detents) => self.turn(knob, detents, session, now),
         }
-        if self.screen != Screen::Chop {
+        let is_heard = match Session::kind(self.track) {
+            TrackKind::Drums => matches!(self.screen, Screen::Track | Screen::Sound),
+            TrackKind::Sampler | TrackKind::Synthesizer => {
+                self.screen == Screen::Chop || self.shows_chop_pages()
+            }
+        };
+        if !is_heard {
             self.end_replay(session);
         }
         self.end_sounds_of_others(played, session);
@@ -767,7 +794,9 @@ impl Interface {
 
     /// Returns the breakwater if the present screen shows it.
     pub(crate) fn shown_breakwater(&self) -> Option<&Breakwater> {
-        (self.screen == Screen::Overview && !self.shows_battery()).then_some(&self.breakwater)
+        let is_shown =
+            self.screen == Screen::Overview && !self.shows_battery() && !self.is_assigning();
+        is_shown.then_some(&self.breakwater)
     }
 
     pub(crate) const fn charge(&self) -> Charge {
@@ -866,7 +895,7 @@ impl Interface {
         match Session::kind(self.track) {
             TrackKind::Synthesizer => &pages::SYNTHESIZER,
             TrackKind::Drums => pages::of_hit(session.sounds().kit().kind(self.hit())),
-            TrackKind::Sampler => &[],
+            TrackKind::Sampler => &pages::CHOP,
         }
     }
 
@@ -884,10 +913,14 @@ impl Interface {
             (false, TrackKind::Drums) => pages::KIT_VALUES,
             (false, TrackKind::Sampler) => return None,
         };
-        if kind == TrackKind::Drums {
-            return Some(knobs.map(|number| Some(place(self.hit(), number?))));
-        }
-        Some(knobs)
+        Some(match kind {
+            TrackKind::Drums => knobs.map(|number| Some(place(self.hit(), number?))),
+            TrackKind::Sampler => knobs.map(|number| {
+                let (chop, setting) = (self.sound(), number?);
+                Some(ChopValue { chop, setting }.number())
+            }),
+            TrackKind::Synthesizer => knobs,
+        })
     }
 
     pub(crate) const fn step(&self) -> ClipStep {
@@ -1054,14 +1087,7 @@ impl Interface {
                 None => Light::Solid,
                 Some(_) => Light::Pulse,
             },
-            Button::Lfo
-                if matches!(
-                    self.screen,
-                    Screen::Overview | Screen::Track | Screen::Sound
-                ) =>
-            {
-                Light::Pulse
-            }
+            Button::Lfo if self.shows_parameters() => Light::Pulse,
             Button::Fx => Light::solid_if(self.effects_target().is_some()),
             Button::Lfo | Button::Glo | Button::Arp | Button::Rec => Light::Off,
         }
@@ -1313,7 +1339,10 @@ impl Interface {
                 | Screen::Insert
                 | Screen::Modulators
                 | Screen::Modulator,
-            ) => self.press_instrument_key(self.track, key, session),
+            ) => {
+                self.end_replay(session);
+                self.press_instrument_key(self.track, key, session)
+            }
             (_, Screen::Chop) => self.press_chop_key(key, session),
             (_, Screen::Steps) => match (Session::kind(self.track), place) {
                 (TrackKind::Synthesizer, _) => self.press_melody_key(key, session),
@@ -1591,13 +1620,13 @@ impl Interface {
         session.can_go_back(is_redo)
     }
 
-    /// Returns the page that shows how the loudness of the selected sound falls, if it has
-    /// one.
+    /// Returns the page that shows how the loudness of the selected sound falls, or how a chop
+    /// begins and ends, if it has one.
     fn envelope_page(&self, session: &Session) -> Option<u8> {
         let decay = match Session::kind(self.track) {
             TrackKind::Synthesizer => pages::DECAY,
-            TrackKind::Drums => pages::HIT_DECAY,
-            TrackKind::Sampler => return None,
+            TrackKind::Drums => pages::decay_of_hit(session.sounds().kit().kind(self.hit())),
+            TrackKind::Sampler => ChopSettings::MODE,
         };
         self.page_of(decay, session)
     }
@@ -1775,6 +1804,11 @@ impl Interface {
         }
     }
 
+    /// Returns whether the pages with the settings of a chop show.
+    fn shows_chop_pages(&self) -> bool {
+        self.screen == Screen::Sound && Session::kind(self.track) == TrackKind::Sampler
+    }
+
     fn shows_chops(&self) -> bool {
         self.screen == Screen::Track && Session::kind(self.track) == TrackKind::Sampler
     }
@@ -1799,6 +1833,12 @@ impl Interface {
                 sound
                     .filter(|sound| *sound < kind.sounds())
                     .map(OctaveMove::Chop)
+            }
+            (Screen::Track, TrackKind::Sampler) if direction > 0 => Some(OctaveMove::SoundPage(0)),
+            (Screen::Sound, TrackKind::Sampler)
+                if direction < 0 && self.sound_page(session) == 0 =>
+            {
+                Some(OctaveMove::Grid)
             }
             (Screen::Sound, _) => {
                 let count = self.sound_pages(session).len();
@@ -1846,7 +1886,11 @@ impl Interface {
                 self.change_octave(direction);
             }
             Some(OctaveMove::Chop(number)) => self.show_sound(number, session),
-            Some(OctaveMove::SoundPage(page)) => self.show_page(page),
+            Some(OctaveMove::SoundPage(page)) => {
+                self.show_page(page);
+                self.show(Screen::Sound, session);
+            }
+            Some(OctaveMove::Grid) => self.show(Screen::Track, session),
             Some(OctaveMove::EffectPage(page)) => self.show_effect_page(page),
             Some(OctaveMove::NotePage(page)) => self.value_page = page,
             Some(OctaveMove::ModulatorPage(page)) => self.show_modulator_page(page),
@@ -1862,14 +1906,22 @@ impl Interface {
     }
 
     /// Changes the value of the sound that a knob has on the present screen.
-    fn turn_sound(&mut self, knob: usize, detents: i8, session: &mut Session) {
+    /// A stopped song lets the user hear a changed chop. A chop that plays changes at once.
+    fn turn_sound(&mut self, knob: usize, detents: i8, session: &mut Session, now: Time) {
         let knobs = self.sound_knobs(session);
         let Some(Some(number)) = knobs.and_then(|knobs| knobs.get(knob).copied()) else {
             return;
         };
         if Sounds::can_turn(self.track, number) {
+            let before = session.value(self.track, number);
             let result = session.turn_sound(self.track, number, detents);
             self.note(result);
+            if self.shows_chop_pages()
+                && !session.is_running()
+                && session.value(self.track, number) != before
+            {
+                self.let_hear(session, now);
+            }
         }
     }
 
@@ -1904,26 +1956,12 @@ impl Interface {
                     self.turn_page(detents, session);
                 } else if self.screen == Screen::Chop {
                     self.change_break(detents, session, now);
+                } else if self.screen == Screen::Track {
+                    self.choose_hit(|present| with_type(present, detents), session, now);
                 }
                 return;
             }
-            Knob::Algorithm => {
-                if self.shows_melody() {
-                    self.scroll(detents);
-                } else if self.screen == Screen::Engines {
-                    self.engine = moved(self.engine, detents, ENGINES.into());
-                } else if matches!(self.screen, Screen::Modulators | Screen::Modulator) {
-                    self.turn_modulator_kind(detents, session);
-                } else if matches!(self.screen, Screen::Inserts | Screen::Insert) {
-                    self.change_effect(detents, session);
-                } else if self.screen == Screen::Track
-                    && Session::kind(self.track) == TrackKind::Synthesizer
-                {
-                    self.engine = ENGINE_IN_USE;
-                    self.show(Screen::Engines, session);
-                }
-                return;
-            }
+            Knob::Algorithm => return self.turn_algorithm(detents, session, now),
             Knob::One => 0,
             Knob::Two => 1,
             Knob::Three => 2,
@@ -1934,7 +1972,7 @@ impl Interface {
             Screen::Mixer => change_strip(number, self.mixer_row, detents, session),
             Screen::Steps | Screen::Note => self.change_notes(number, detents, session),
             Screen::Chop => self.turn_chop(number, detents, session, now),
-            Screen::Track | Screen::Sound => self.turn_sound(number.into(), detents, session),
+            Screen::Track | Screen::Sound => self.turn_sound(number.into(), detents, session, now),
             Screen::Modulator => self.turn_field(number.into(), detents, session),
             Screen::Inserts | Screen::Insert | Screen::Sends => {
                 self.turn_effect(number, detents, session);
@@ -1945,6 +1983,38 @@ impl Interface {
             | Screen::SecondFree
             | Screen::Engines
             | Screen::Modulators
+            | Screen::Projects
+            | Screen::ProjectActions
+            | Screen::DeleteQuestion
+            | Screen::SaveQuestion => {}
+        }
+    }
+
+    fn turn_algorithm(&mut self, detents: i8, session: &mut Session, now: Time) {
+        if self.shows_melody() {
+            return self.scroll(detents);
+        }
+        match self.screen {
+            Screen::Engines => self.engine = moved(self.engine, detents, ENGINES.into()),
+            Screen::Modulators | Screen::Modulator => self.turn_modulator_kind(detents, session),
+            Screen::Inserts | Screen::Insert => self.change_effect(detents, session),
+            Screen::Track if Session::kind(self.track) == TrackKind::Synthesizer => {
+                self.engine = ENGINE_IN_USE;
+                self.show(Screen::Engines, session);
+            }
+            Screen::Track | Screen::Sound => {
+                self.choose_hit(|present| with_engine(present, detents), session, now);
+            }
+            Screen::Overview
+            | Screen::Mixer
+            | Screen::Effects
+            | Screen::Macros
+            | Screen::FirstFree
+            | Screen::SecondFree
+            | Screen::Steps
+            | Screen::Note
+            | Screen::Chop
+            | Screen::Sends
             | Screen::Projects
             | Screen::ProjectActions
             | Screen::DeleteQuestion
@@ -2053,6 +2123,7 @@ impl Interface {
                 self.select_sound(moved(self.sound(), detents, CARDS.into()));
             }
             (Screen::Track, TrackKind::Drums) => {
+                self.end_replay(session);
                 self.select_sound(moved(self.sound(), detents, HITS.into()));
             }
             (Screen::Inserts, _) => self.select_slot(detents),
@@ -2333,17 +2404,40 @@ impl Interface {
         }
         let result = session.set_chop(self.sound(), chop);
         self.note(result);
-        if result.is_err() {
-            return;
-        }
-        match &mut self.replay {
-            Some(replay) if now.millis_since(replay.since) < REPLAY_MILLIS => replay.is_due = true,
-            _ => self.replay_chop(session, now),
+        if result.is_ok() {
+            self.let_hear(session, now);
         }
     }
 
-    /// Plays the chop in the editor from its start.
-    fn replay_chop(&mut self, session: &mut Session, now: Time) {
+    /// Gives the selected hit of a drum track the sound that `choose` returns for its type and
+    /// its engine. The user hears it, unless the song plays the hit anyway.
+    fn choose_hit(
+        &mut self,
+        choose: impl FnOnce((HitType, HitEngine)) -> Option<u8>,
+        session: &mut Session,
+        now: Time,
+    ) {
+        if Session::kind(self.track) != TrackKind::Drums {
+            return;
+        }
+        let hit = self.hit();
+        let result = session.choose_sound(self.track, hit, choose);
+        self.note(result.map(|_| ()));
+        if result == Ok(true) && !session.plays(self.track, hit.number()) {
+            self.let_hear(session, now);
+        }
+    }
+
+    /// Plays the selected sound, at most every 100 ms while a knob turns.
+    fn let_hear(&mut self, session: &mut Session, now: Time) {
+        match &mut self.replay {
+            Some(replay) if now.millis_since(replay.since) < REPLAY_MILLIS => replay.is_due = true,
+            _ => self.replay_sound(session, now),
+        }
+    }
+
+    /// Plays the selected hit or chop from its start.
+    fn replay_sound(&mut self, session: &mut Session, now: Time) {
         self.end_replay(session);
         let key = Key::white(self.sound());
         if let (Some(key), Ok(number)) = (key, NoteNumber::new(self.sound())) {
@@ -2534,6 +2628,16 @@ impl Interface {
                 {
                     self.show_value(number, session);
                 }
+                if let Some(UndoKey::Hit(track, hit, _)) = UndoKey::from_number(key)
+                    && track == self.track
+                {
+                    match session.restored_value() {
+                        Some(number) if !number.is_multiple_of(HIT_NUMBERS) => {
+                            self.show_value(number, session);
+                        }
+                        _ => self.select_sound(hit.number()),
+                    }
+                }
             }
             (
                 _,
@@ -2570,19 +2674,24 @@ impl Interface {
 
     /// Shows a value of the sound of the present track.
     fn show_value(&mut self, number: u8, session: &Session) {
-        let of_hit = (Session::kind(self.track) == TrackKind::Drums && number != KIT_PITCH)
-            .then(|| HitIndex::of_value(number))
-            .flatten();
-        if let Some((hit, _)) = of_hit {
-            self.select_sound(hit.number());
+        let (sound, on_page) = match Session::kind(self.track) {
+            TrackKind::Sampler => {
+                let ChopValue { chop, setting } = ChopValue::from_number(number);
+                (Some(chop), setting)
+            }
+            TrackKind::Drums if number != KIT_PITCH => HitIndex::of_value(number)
+                .map_or((None, number), |(hit, of_hit)| (Some(hit.number()), of_hit)),
+            TrackKind::Drums | TrackKind::Synthesizer => (None, number),
+        };
+        if let Some(sound) = sound {
+            self.select_sound(sound);
         }
         let knobs = self.sound_knobs(session);
         if self.screen != Screen::Sound || knobs.is_some_and(|knobs| knobs.contains(&Some(number)))
         {
             return;
         }
-        let number = of_hit.map_or(number, |(_, number)| number);
-        if let Some(page) = self.page_of(number, session) {
+        if let Some(page) = self.page_of(on_page, session) {
             self.show_page(page);
         }
     }

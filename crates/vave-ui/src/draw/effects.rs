@@ -1,10 +1,10 @@
 //! The chain of the insert effects of a track, and the pages of the effects.
 
 use vave_dsp::distortion::{BentWave, Bias, Drive, Kind};
-use vave_mod::{Curve, Descriptor, Norm};
+use vave_mod::{Curve, Descriptor, Norm, Place};
 
 use super::{
-    GAP, PANEL_RADIUS, card,
+    GAP, PANEL_RADIUS, card, modulators,
     plot::{LINE, curve, fall, sine_of},
     sound::{
         PANEL, Pass, QUIET_SHARE, Response, Slope, VALUES_HEIGHT, VALUES_TOP, colours, empty_card,
@@ -16,6 +16,7 @@ use crate::{
     Effect, EffectKind, Interface, Session,
     canvas::{Area, Canvas, Colour, Icon, Layer},
     effects::{distortion, filter},
+    modulators::Destination,
     shapes::{self, SMALL},
     sound, theme,
 };
@@ -105,6 +106,7 @@ pub(super) fn insert_page(canvas: &mut Canvas<'_>, interface: &Interface, sessio
         };
         insert_picture(canvas, &effect, area, (full, theme::PANEL));
     }
+    let place = Place::Insert(interface.slot());
     page(canvas, interface, session, full, |number| {
         let (descriptor, stored) = effect.get(number)?;
         Some(Value {
@@ -112,6 +114,7 @@ pub(super) fn insert_page(canvas: &mut Canvas<'_>, interface: &Interface, sessio
             descriptor,
             stored,
             has_effect: has_effect(&effect, number),
+            destination: Some(Destination { place, number }),
         })
     });
 }
@@ -218,6 +221,7 @@ pub(super) fn send_page(canvas: &mut Canvas<'_>, interface: &Interface, session:
             descriptor,
             stored: stored_value,
             has_effect: number != DELAY_TIME || is_free,
+            destination: None,
         })
     });
 }
@@ -228,6 +232,8 @@ struct Value {
     descriptor: Descriptor,
     stored: Norm,
     has_effect: bool,
+    /// What a modulator moves here, if it can.
+    destination: Option<Destination>,
 }
 
 /// Draws the values of the page in view in the order of the knobs, and the marks of the pages.
@@ -240,6 +246,7 @@ fn page(
 ) {
     if canvas.shows(VALUES_TOP, VALUES_HEIGHT) {
         canvas.begin_part(0);
+        let mut outputs = modulators::Outputs::new(session);
         for (column, number) in (0..).zip(interface.effect_knobs(session)) {
             let Some(value) = number.and_then(&value_of) else {
                 empty_card(canvas, value_area(column));
@@ -250,6 +257,10 @@ fn page(
             canvas.icon(value.icon, (area.x + 16, area.y + 7), front);
             let (label, unit) = value::text(&value.descriptor, value.stored);
             value_text(canvas, area, (label.as_str(), unit), text);
+            if let Some(destination) = value.destination {
+                let place = modulators::above(area);
+                modulators::range(canvas, &mut outputs, interface.track(), destination, place);
+            }
         }
     }
     let (pages, number) = interface.effect_pages(session);
@@ -257,7 +268,7 @@ fn page(
 }
 
 /// Returns the icon of a value of an insert effect. The two peaks of an equalizer share theirs.
-const fn insert_icon(kind: EffectKind, number: u8) -> &'static Icon {
+pub(super) const fn insert_icon(kind: EffectKind, number: u8) -> &'static Icon {
     match (kind, number) {
         (EffectKind::Filter, filter::TYPE) => &shapes::FILTER,
         (EffectKind::Filter, filter::CUTOFF) => &shapes::CUTOFF,

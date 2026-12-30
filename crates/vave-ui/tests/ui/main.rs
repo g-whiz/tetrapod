@@ -9,6 +9,7 @@ mod breakwater;
 #[cfg(test)]
 mod buttons;
 #[cfg(test)]
+mod choices;
 mod controls;
 #[cfg(test)]
 mod effects;
@@ -39,6 +40,8 @@ mod projects;
 mod random;
 #[cfg(test)]
 mod sampler;
+#[cfg(test)]
+mod schedule;
 #[cfg(test)]
 mod shapes;
 #[cfg(test)]

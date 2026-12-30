@@ -58,9 +58,9 @@ def recording(places, program, rounds=3, runs=3, marks=0):
 
 
 def scene_recording(places, program, rounds=2, runs=3):
-    """Runs every function a few times in each of 4 scenes, and ends with a mark."""
+    """Runs every function a few times in each of the 8 parts of a round, and ends with a mark."""
     code = [places[name] + line for name in program for line in range(program[name])]
-    words = ([BLOCK_STARTS] + code * runs) * 4 * rounds + [BLOCK_STARTS]
+    words = ([BLOCK_STARTS] + code * runs) * 8 * rounds + [BLOCK_STARTS]
     return b"".join(word.to_bytes(4, "little") for word in words)
 
 

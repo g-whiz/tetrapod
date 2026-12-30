@@ -1,5 +1,6 @@
 //! What each screen shows.
 
+mod chops;
 mod drums;
 mod effects;
 mod engines;
@@ -14,22 +15,30 @@ mod value;
 
 use core::fmt::{self, Write as _};
 
-use vave_engine::{chops::Chop, waveform::Column};
+use vave_engine::{
+    chops::{Chop, ChopMode},
+    kit::HitType,
+    waveform::Column,
+};
 use vave_mod::Norm;
 use vave_seq::{
     ClipId, ClipIndex, ClipPosition, Condition, Launch, Level, Note, NoteNumber, RepeatLevel,
     TrackIndex, TrackStatus,
 };
 
-pub(crate) use self::modulators::{MovingPoint, moving_points};
 use self::{
+    chops::{chop_waveform, waveform},
     large::{Look, Panel},
     note::{MARK_HEIGHT, Place},
     rows::{Editor, Row},
 };
+pub(crate) use self::{
+    modulators::{MovingPoint, mark_rows, moving_marks, moving_points},
+    plot::fall,
+};
 use crate::{
-    Interface, Miniature, MixerRow, ProjectNumber, Screen, Send, Session, StoredProject, Time,
-    TrackKind, battery, breakwater,
+    HitIndex, Interface, KitSound, Miniature, MixerRow, ProjectNumber, Screen, Send, Session,
+    StoredProject, Time, TrackKind, battery, breakwater,
     canvas::{Area, Canvas, Colour, Icon, SMALL},
     chop::Edge,
     interface::{MELODY_ROWS, SOUNDS_IN_VIEW, is_wait_on},
@@ -41,16 +50,22 @@ use crate::{
     waves::{COLUMNS, Part},
 };
 
-const KIT_ICONS: [(&Icon, &Icon); 8] = [
-    (&shapes::KICK, &shapes::LARGE_KICK),
-    (&shapes::SNARE, &shapes::LARGE_SNARE),
-    (&shapes::CLAP, &shapes::LARGE_CLAP),
-    (&shapes::CLOSED, &shapes::LARGE_CLOSED),
-    (&shapes::OPEN, &shapes::LARGE_OPEN),
-    (&shapes::CYMBAL, &shapes::LARGE_CYMBAL),
-    (&shapes::TOM, &shapes::LARGE_TOM),
-    (&shapes::BELL, &shapes::LARGE_BELL),
-];
+/// Returns the small and the large icon of what a hit of the kit plays.
+fn hit_icons(kit: &KitSound, hit: HitIndex) -> (&'static Icon, &'static Icon) {
+    let (hit, _) = kit.choice(hit);
+    match hit {
+        HitType::Kick => (&shapes::KICK, &shapes::LARGE_KICK),
+        HitType::Snare => (&shapes::SNARE, &shapes::LARGE_SNARE),
+        HitType::Clap => (&shapes::CLAP, &shapes::LARGE_CLAP),
+        HitType::ClosedHat => (&shapes::CLOSED, &shapes::LARGE_CLOSED),
+        HitType::OpenHat => (&shapes::OPEN, &shapes::LARGE_OPEN),
+        HitType::Cymbal => (&shapes::CYMBAL, &shapes::LARGE_CYMBAL),
+        HitType::Tom => (&shapes::TOM, &shapes::LARGE_TOM),
+        HitType::Rim => (&shapes::RIM, &shapes::LARGE_RIM),
+        HitType::Claves => (&shapes::CLAVES, &shapes::LARGE_CLAVES),
+        HitType::Cowbell => (&shapes::BELL, &shapes::LARGE_BELL),
+    }
+}
 
 /// The distance between the edges of the display and the shapes, and between shapes.
 const GAP: i16 = 4;
@@ -708,6 +723,9 @@ fn channel(canvas: &mut Canvas<'_>, session: &Session, track: TrackIndex, select
         theme::BACKGROUND.mixed(handle, 90),
     );
 
+    let ends = ((x + 34, BOTTOM - 4), (x + 34, BOTTOM - 4 - HEIGHT + 8));
+    modulators::channel_range(canvas, session, (track, MixerRow::Level), ends);
+
     let lit = lit_rows(session, track);
     canvas.rounded(Area::new(x + 39, TOP, 6, HEIGHT), 3, back);
     if lit > 0 {
@@ -719,6 +737,8 @@ fn channel(canvas: &mut Canvas<'_>, session: &Session, track: TrackIndex, select
     canvas.rounded(Area::new(x + 25, 154, 24, 4), 2, back);
     let dot = x + 33 + strip.value(MixerRow::Pan) * 8 / FULL;
     canvas.rounded(Area::new(dot, 152, 8, 8), 4, pan_colour);
+    let ends = ((x + 29, 162), (x + 45, 162));
+    modulators::channel_range(canvas, session, (track, MixerRow::Pan), ends);
     for (icon, send, row, y) in [
         (&shapes::DELAY, Send::Delay, MixerRow::Delay, 168),
         (&shapes::REVERB, Send::Reverb, MixerRow::Reverb, 186),
@@ -726,6 +746,8 @@ fn channel(canvas: &mut Canvas<'_>, session: &Session, track: TrackIndex, select
         let colour = colour_of(row);
         canvas.icon(icon, (x + 7, y), colour);
         slider(canvas, (x + 25, y + 4, 24), strip.send(send), back, colour);
+        let ends = ((x + 25, y + 12), (x + 49, y + 12));
+        modulators::channel_range(canvas, session, (track, row), ends);
     }
 
     for (letter, is_on, x) in [("M", strip.is_muted, x + 6), ("S", strip.is_solo, x + 29)] {
@@ -765,35 +787,12 @@ fn track(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
         let number = Label::new(format_args!("{}", sound + 1));
         let number = number.as_str();
         text_before(canvas, number, (x + 49, y + 11), text);
+        if let Some(chop) = session.chops().get(sound) {
+            let sign = chops::sign(chop.settings().mode());
+            canvas.icon(sign, (x + 6, y + 4), text);
+        }
         chop_cell(canvas, interface, session, sound, (x + 5, y + 35));
     }
-}
-
-/// Returns the upper and the lower end of the lines of a waveform, in sixteenths of a
-/// pixel. The loudest sample is `height` pixels away from the row `middle`. Each line
-/// reaches the one before it, so that a close view has no gaps.
-fn waveform(
-    canvas: &mut Canvas<'_>,
-    x: i16,
-    columns: &[Column],
-    (middle, height): (i16, i16),
-    colour: Colour,
-) {
-    let mut before = None;
-    let lines = columns.iter().map(move |column| {
-        let Some((lowest, highest)) = column.range() else {
-            return (0, 0);
-        };
-        let (last_lowest, last_highest) = before
-            .replace((lowest, highest))
-            .unwrap_or((lowest, highest));
-        let place = |sample: i8| middle * 16 - i16::from(sample) * height / 8;
-        let (highest, lowest) = (highest.max(last_lowest), lowest.min(last_highest));
-        (place(highest) - 8, place(lowest) + 8)
-    });
-    let width = i16::try_from(columns.len()).unwrap_or(240);
-    let area = Area::new(x, middle - height - 1, width, 2 * height + 2);
-    canvas.lines(area, lines, colour);
 }
 
 fn chop_cell(
@@ -810,7 +809,14 @@ fn chop_cell(
     if canvas.shows(middle - HEIGHT - 1, 2 * HEIGHT + 2) {
         let colour = theme::recording(theme::track(interface.track()), chop.recording());
         let columns = interface.waves().cell(number);
-        waveform(canvas, x, columns, (middle, HEIGHT), colour);
+        let gains = interface.waves().cell_gains(number);
+        chop_waveform(
+            canvas,
+            x,
+            (columns, gains),
+            (middle, HEIGHT),
+            (colour, None),
+        );
     }
 }
 
@@ -922,17 +928,20 @@ fn part_in_view(
         }
         canvas.fill(area(filled), shades.clip);
     }
-    for (range, colour) in [
-        (0..start, theme::OUTSIDE),
-        (start..end, colour),
-        (end..COLUMNS, theme::OUTSIDE),
-    ] {
-        let first = x(range.start);
-        let range = usize::from(range.start)..usize::from(range.end);
-        let columns = columns.get(range).unwrap_or_default();
-        let middle = PANEL.y + PANEL.height / 2;
-        waveform(canvas, first, columns, (middle, 76), colour);
+    let place = (PANEL.y + PANEL.height / 2, 76);
+    let of = |range: core::ops::Range<u16>| {
+        let columns = columns.get(usize::from(range.start)..usize::from(range.end));
+        (x(range.start), columns.unwrap_or_default())
+    };
+    for outside in [0..start, end..COLUMNS] {
+        let (first, columns) = of(outside);
+        waveform(canvas, first, columns, place, theme::OUTSIDE);
     }
+    let (first, columns) = of(start..end);
+    let gains = interface.waves().view_gains();
+    let gains = gains.get(usize::from(start)..usize::from(end));
+    let inside = (columns, gains.unwrap_or_default());
+    chop_waveform(canvas, first, inside, place, (colour, Some(shades.clip)));
     for is_drawn_selected in [false, true] {
         for edge in Edge::BOTH {
             let (sample, is_selected) = (edge.of(chop), edge == interface.edge());
@@ -1092,6 +1101,7 @@ fn hits(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, kind:
     }
     let editor = Hits {
         interface,
+        session,
         kind,
         colour: theme::track(clip.track()).full,
     };
@@ -1106,6 +1116,7 @@ fn hits(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, kind:
 /// The step editor of drums or chops. The row of the selected sound is higher.
 #[derive(Clone, Copy, Debug)]
 struct Hits<'interface> {
+    session: &'interface Session,
     interface: &'interface Interface,
     kind: TrackKind,
     colour: Colour,
@@ -1150,7 +1161,8 @@ impl Editor for Hits<'_> {
             self.colour
         };
         if self.kind == TrackKind::Drums {
-            if let Some((icon, _)) = KIT_ICONS.get(usize::from(sound)) {
+            if let Some(hit) = HitIndex::new(sound) {
+                let (icon, _) = hit_icons(self.session.sounds().kit(), hit);
                 canvas.icon(icon, (6, y + (height - 19) / 2), front);
             }
         } else {
@@ -1172,15 +1184,22 @@ impl Editor for Hits<'_> {
         }
     }
 
-    /// Draws a note. A single drum hit ends after a step on the display, because the length
-    /// of its note does not end its sound.
+    /// Draws a note. A single drum hit and a single chop in shot mode end after a step on the
+    /// display, because the length of the note does not end the sound.
     fn note(&self, canvas: &mut Canvas<'_>, row: &Row, bar: Bar, played: Option<u8>) {
         let &Row { lane, y, height } = row;
         let (top, rows) = (y + 1, height - MARK_HEIGHT - 2);
         let is_held = bar.is_held;
         let bar = Place::new(bar, self.interface.page(), 1);
-        let is_single_hit = self.kind == TrackKind::Drums && bar.note.repeats().count() == 1;
-        let shown = if is_single_hit {
+        let ends_by_itself = match self.kind {
+            TrackKind::Drums => true,
+            TrackKind::Sampler => {
+                let chop = self.session.chops().get(lane.number());
+                chop.is_some_and(|chop| chop.settings().mode() == ChopMode::Shot)
+            }
+            TrackKind::Synthesizer => false,
+        };
+        let shown = if ends_by_itself && bar.note.repeats().count() == 1 {
             bar.of_one_step()
         } else {
             bar

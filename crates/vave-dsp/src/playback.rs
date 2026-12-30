@@ -29,8 +29,7 @@ const FULL_SCALE: f32 = 536_870_912.0;
 /// The filters for the first half of the phases. Each of them has the sum 16,384.
 ///
 /// Each one has the smallest squared error for sounds with the mean spectrum of the breaks,
-/// and the first one passes a
-/// sample on as it is.
+/// and the first one passes a sample on as it is.
 #[rustfmt::skip]
 const HALF: [[i16; TAPS]; PHASES / 2 + 1] = [
     [0, 0, 0, 16384, 0, 0, 0, 0],
@@ -90,19 +89,33 @@ static FILTERS: [[i32; TAPS]; PHASES] = {
     filters
 };
 
+const _: () = {
+    let mut phase = 0;
+    while phase < HALF.len() {
+        let (mut sum, mut tap) = (0, 0);
+        while tap < TAPS {
+            sum += HALF[phase][tap] as i32;
+            tap += 1;
+        }
+        assert!(sum == 16_384, "each filter keeps a constant level");
+        phase += 1;
+    }
+};
+
 /// A block holds one sample in its header, and then 63 groups of 8 samples.
 const GROUP: usize = 8;
 const GROUPS: u8 = 63;
 const _: () = assert!(1 + GROUP * GROUPS as usize == BLOCK_SAMPLES as usize);
 
-/// The length of a buffer that serves a whole tick up to a speed of 1.
-const LENGTH: usize = 56;
+/// The length of a buffer that serves a whole tick up to a speed of 2. A shorter one is filled
+/// more often at high speeds, and a filling costs more than the longer buffer.
+const LENGTH: usize = 88;
 type Buffer = [i32; LENGTH];
 /// The most frames that are calculated from one filling of the buffer.
 const FRAMES: usize = TICK_FRAMES as usize;
 /// How far these frames together may move ahead. The first one lies less than 9 samples after
 /// the start of the buffer, a filter reads 8 samples, and the last group can bring 7 more.
-#[expect(clippy::cast_possible_truncation, reason = "the length is 56")]
+#[expect(clippy::cast_possible_truncation, reason = "the length is 88")]
 const REACH: u32 = (LENGTH as u32 - 24) << FRACTION_BITS;
 /// The samples that are kept for the next frames are fewer than these.
 const KEPT: usize = 16;
@@ -379,6 +392,13 @@ impl<const BYTES: usize, const BITS: usize> Playback<BYTES, BITS> {
         let decoded = 1 + GROUP as i32 * i32::from(self.groups);
         let ahead = i32::from(BEFORE) + i32::from(self.skipped) - i32::from(self.kept);
         blocks + decoded + ahead - i32::from(last)
+    }
+
+    /// Returns whether the next frame lies behind the last sample. The arguments are those of
+    /// [`whole_samples_behind`](Self::whole_samples_behind).
+    pub(crate) fn is_behind(&self, blocks: usize, last: u16) -> bool {
+        let whole = self.whole_samples_behind(blocks, last);
+        whole > 0 || whole == 0 && self.fraction > 0
     }
 
     /// Returns how far the next frame lies after a sample, as a position.

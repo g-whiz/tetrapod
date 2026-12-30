@@ -489,6 +489,33 @@ fn a_small_step_keeps_each_random_value_near_the_one_before() {
 }
 
 #[test]
+fn a_new_step_or_repeat_length_counts_from_the_next_random_value_on() {
+    let create = || {
+        let (mut track, place, probe) = modulator(ModulatorKind::Random, Scope::Track);
+        track.set(place, 1, division(7));
+        track.set(place, 5, NEVER);
+        (track, place, probe)
+    };
+    let change = |track: &mut Track, place| {
+        track.set(place, 4, random_step(0.1));
+        track.set(place, 7, Norm::for_choice(5, 17));
+    };
+    let (mut kept, place, probe) = create();
+    let first = random_steps(&mut kept, probe, 8);
+    let (mut track, _, _) = create();
+    let before = random_steps(&mut track, probe, 7);
+    change(&mut track, place);
+    track.modulation.tick(SongPosition::new(6, 3 << 30));
+    assert_eq!(track.track_probe(probe), before[6]);
+    let (mut other, _, _) = create();
+    change(&mut other, place);
+    let expected = random_steps(&mut other, probe, 12);
+    track.modulation.tick(SongPosition::new(7, 1 << 31));
+    assert_eq!(track.track_probe(probe), expected[7]);
+    assert_ne!(expected[7], first[7]);
+}
+
+#[test]
 fn random_values_that_keep_near_each_other_are_the_same_after_a_jump() {
     let create = || {
         let (mut track, place, probe) = modulator(ModulatorKind::Random, Scope::Track);

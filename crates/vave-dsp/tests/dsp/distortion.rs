@@ -344,6 +344,15 @@ fn fewer_bits_round_the_level_to_even_steps() {
             assert!((level - level.round()).abs() < 1e-3, "{output} is no step");
             assert!((output - input).abs() <= 0.501 / steps);
         }
+        for bias in [-1.0, 0.5, 1.0_f32] {
+            let output = shaped(drive, options(Kind::Bits, [bias, 0.0, 1.0]), &input);
+            for (output, input) in output.iter().zip(&input) {
+                let level = output * steps;
+                assert!((level - level.round()).abs() < 1e-3, "{output} is no step");
+                let wanted = input + 0.5 * bias / steps;
+                assert!((output - wanted).abs() <= 0.501 / steps, "a bias of {bias}");
+            }
+        }
     }
 }
 
@@ -474,6 +483,78 @@ fn a_mix_adds_the_input_without_a_loss_beside_a_small_distorted_signal() {
     }
 }
 
+/// The input that a mix adds is the mean of two samples, as at the output of the curve.
+#[test]
+fn a_mix_is_the_sum_of_both_signals_by_their_shares() {
+    let input = sine(440.0, 0.8);
+    for kind in [Kind::Soft, Kind::Hard, Kind::SineFold] {
+        for bias in [0.0, 0.4] {
+            let whole = shaped(20.0, options(kind, [bias, 0.0, 1.0]), &input);
+            for mix in [0.0, 0.3, 0.7] {
+                let mixed = shaped(20.0, options(kind, [bias, 0.0, mix]), &input);
+                let signals = mixed[1..].iter().zip(&whole[1..]).zip(input.windows(2));
+                for ((mixed, whole), pair) in signals {
+                    let dry = pair[0].midpoint(pair[1]);
+                    let expected = mix * whole + (1.0 - mix) * dry;
+                    assert!((mixed - expected).abs() < 1e-5, "{kind:?} {bias} {mix}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_level_after_each_kind_and_option_gives_the_sound_of_a_second_pass() {
+    let input = sine(440.0, 0.8);
+    for kind in Kind::ALL {
+        for settings in [[0.0, 0.0, 1.0], [0.4, 0.0, 1.0], [0.4, 5.0, 0.6]] {
+            let run = |is_common: bool| {
+                let mut kernel = Distortion::with_options(
+                    Drive::new(12.0).unwrap(),
+                    options(kind, [0.0, 0.0, 1.0]),
+                );
+                let mut level = StereoGain::new(0.5, 0.25);
+                let (mut left, mut right) = (input.clone(), input.clone());
+                for (left, right) in left.chunks_mut(TICK).zip(right.chunks_mut(TICK)) {
+                    kernel.set_options(options(kind, settings));
+                    if is_common {
+                        kernel.process_with_level(&mut level, left, right);
+                    } else {
+                        kernel.process(left, right);
+                        level.process(left, right);
+                    }
+                }
+                [left, right]
+            };
+            for (common, expected) in run(true).iter().zip(&run(false)) {
+                for (common, expected) in common.iter().zip(expected) {
+                    assert!((common - expected).abs() < 1e-5, "{kind:?} {settings:?}");
+                }
+            }
+        }
+    }
+}
+
+/// A fade ends with the sound of the new kind, whose state then depends on its input alone.
+#[test]
+fn a_rate_that_comes_back_holds_the_present_sample_first() {
+    let kind = |kind| options(kind, [0.0, 0.0, 1.0]);
+    let mut kernel = Distortion::with_options(Drive::new(36.0).unwrap(), kind(Kind::Rate));
+    let mut play = |settings, level| {
+        kernel.set_options(settings);
+        let (mut left, mut right) = ([level; 1024], [level; 1024]);
+        kernel.process(&mut left, &mut right);
+        left
+    };
+    assert_eq!(play(kind(Kind::Rate), 0.1), [0.1; 1024]);
+    play(kind(Kind::Hard), 0.1);
+    let hard = play(kind(Kind::Hard), 0.005)[1023];
+    let back = play(kind(Kind::Rate), 0.005);
+    let (low, high) = (0.005_f32.min(hard) - 1e-6, 0.005_f32.max(hard) + 1e-6);
+    assert!(back.iter().all(|sample| (low..high).contains(sample)));
+    assert_eq!(back[1023], 0.005);
+}
+
 #[test]
 fn silence_stays_silent_with_every_setting() {
     for kind in Kind::ALL {
@@ -482,20 +563,11 @@ fn silence_stays_silent_with_every_setting() {
             let mut kernel = Distortion::with_options(Drive::new(30.0).unwrap(), options);
             let (mut left, mut right) = ([0.0; 3 * TICK], [0.0; 3 * TICK]);
             kernel.process(&mut left, &mut right);
-            let (_, rest) = left.split_at(TICK);
-            let peak = rest.iter().fold(0.0, |peak: f32, x| peak.max(x.abs()));
-            assert!(
-                peak < 1.0,
-                "{kind:?} with a bias of {bias} starts at {peak}"
-            );
-            for _ in 0..200 {
-                (left, right) = ([0.0; 3 * TICK], [0.0; 3 * TICK]);
-                kernel.process(&mut left, &mut right);
-            }
-            assert!(
-                left.iter().chain(&right).all(|x| x.abs() < 1e-6),
-                "{kind:?}"
-            );
+            let peak = left
+                .iter()
+                .chain(&right)
+                .fold(0.0_f32, |peak, x| peak.max(x.abs()));
+            assert!(peak < 1e-6, "{kind:?} with a bias of {bias} plays {peak}");
         }
     }
 }

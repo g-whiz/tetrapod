@@ -1,11 +1,11 @@
 //! The screens of the modulators, and what LFO does while it is held.
 
-use vave_mod::{ModulatorKind, STEPS, SlotIndex};
-use vave_seq::HistoryError;
+use vave_mod::{ModulatorKind, Place, SlotIndex};
+use vave_seq::{HistoryError, TrackIndex};
 
 use super::{Interface, Screen, moved};
 use crate::{
-    Button, Knob, Session,
+    Button, Knob, MixerRow, Session,
     control::Light,
     modulators::{self, Destination, Field, Fields, Limit, Part, is_movable},
 };
@@ -40,14 +40,9 @@ impl ModulationView {
         }
     }
 
-    #[expect(
-        clippy::expect_used,
-        reason = "a track has a first modulator, and the number is limited"
-    )]
+    #[expect(clippy::expect_used, reason = "the number is limited")]
     fn slot(number: u8) -> SlotIndex {
-        let last = SlotIndex::all().last();
-        let slot = SlotIndex::new(number).ok().or(last);
-        slot.expect("a track has modulators")
+        SlotIndex::new(number).expect("a track has the modulator")
     }
 
     /// Selects the first modulator. LFO stays held if it is.
@@ -101,18 +96,48 @@ impl Interface {
         self.modulation.lfo == Lfo::Assigning && self.shows_parameters()
     }
 
-    fn shows_parameters(&self) -> bool {
-        matches!(self.screen, Screen::Track | Screen::Sound)
+    /// Returns whether knobs 1 to 4 change something that a modulator can move.
+    pub(super) fn shows_parameters(&self) -> bool {
+        matches!(
+            self.screen,
+            Screen::Overview | Screen::Mixer | Screen::Track | Screen::Sound | Screen::Insert
+        )
     }
 
-    /// Returns the parameters that knobs 1 to 4 change on the present screen. A modulator can
-    /// be assigned to each of them that it can move.
-    pub(crate) fn destinations(&self, session: &Session) -> [Option<Destination>; 4] {
-        if !self.shows_parameters() {
-            return [None; 4];
+    /// Returns the parameters that knobs 1 to 4 change on the present screen, each with its
+    /// track. A modulator can be assigned to each of them that it can move.
+    pub(crate) fn destinations(&self, session: &Session) -> [Option<(TrackIndex, Destination)>; 4] {
+        let of_track = |destination| (self.track, destination);
+        match self.screen {
+            Screen::Overview => channels(MixerRow::Level),
+            Screen::Mixer => channels(self.mixer_row()),
+            Screen::Track | Screen::Sound => {
+                let numbers = self.sound_knobs(session).unwrap_or_default();
+                numbers.map(|number| Destination::of_value(self.track, number?).map(of_track))
+            }
+            Screen::Insert => {
+                let place = Place::Insert(self.slot());
+                let destination = |number| Destination { place, number };
+                self.effect_knobs(session)
+                    .map(|number| number.map(destination).map(of_track))
+            }
+            Screen::Effects
+            | Screen::Macros
+            | Screen::FirstFree
+            | Screen::SecondFree
+            | Screen::Steps
+            | Screen::Note
+            | Screen::Chop
+            | Screen::Engines
+            | Screen::Modulators
+            | Screen::Modulator
+            | Screen::Inserts
+            | Screen::Sends
+            | Screen::Projects
+            | Screen::ProjectActions
+            | Screen::DeleteQuestion
+            | Screen::SaveQuestion => [None; 4],
         }
-        let numbers = self.sound_knobs(session).unwrap_or_default();
-        numbers.map(|number| number.map(Destination::of_instrument))
     }
 
     fn modulator_kind(&self, session: &Session) -> ModulatorKind {
@@ -134,7 +159,7 @@ impl Interface {
     }
 
     /// Returns whether the white keys select a step.
-    pub(super) fn selects_steps(&self, session: &Session) -> bool {
+    pub(crate) fn selects_steps(&self, session: &Session) -> bool {
         self.screen == Screen::Modulator
             && self.modulator_fields(session).contains(&Some(Field::Step))
     }
@@ -149,10 +174,8 @@ impl Interface {
         }
     }
 
-    pub(super) fn select_modulator_step(&mut self, number: u8) {
-        if usize::from(number) < STEPS {
-            self.modulation.step = number;
-        }
+    pub(super) const fn select_modulator_step(&mut self, number: u8) {
+        self.modulation.step = number;
     }
 
     /// Returns the light of a button while LFO is held.
@@ -172,7 +195,8 @@ impl Interface {
         }
     }
 
-    /// Does what a knob does while LFO is held.
+    /// Does what a knob does while LFO is held. A knob of another track also selects that track,
+    /// whose modulator the screen then shows.
     pub(super) fn turn_with_lfo(&mut self, knob: Knob, detents: i8, session: &mut Session) {
         if !self.shows_parameters() {
             return;
@@ -190,9 +214,10 @@ impl Interface {
         };
         self.modulation.lfo = Lfo::Assigning;
         let destinations = self.destinations(session);
-        let Some(destination) = destinations.get(number).copied().flatten() else {
+        let Some((track, destination)) = destinations.get(number).copied().flatten() else {
             return;
         };
+        self.track = track;
         let parameter = session.parameter(self.track, destination);
         if parameter.is_some_and(|(descriptor, _)| is_movable(&descriptor)) {
             let slot = self.modulator();
@@ -252,4 +277,10 @@ impl Interface {
             self.modulation.slot = slot;
         }
     }
+}
+
+/// Returns a value of the channel of each track.
+fn channels(row: MixerRow) -> [Option<(TrackIndex, Destination)>; 4] {
+    let mut tracks = TrackIndex::all();
+    [(); 4].map(|()| Some((tracks.next()?, Destination::of_channel(row))))
 }

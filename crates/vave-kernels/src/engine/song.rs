@@ -168,7 +168,7 @@ const PLAIN_SAMPLER: Sound = Sound {
         (ModulatorKind::Envelope, Scope::Voice),
     ],
     settings: &[],
-    moved: &[(Part::Instrument, 1), (Part::Instrument, 4)],
+    moved: &[(Part::Instrument, 1), (Part::Instrument, 0)],
     has_inserts: true,
     plays: true,
 };
@@ -353,7 +353,7 @@ impl SongState {
     pub const fn new() -> Self {
         Self {
             patches: [const { Patch::new() }; TRACKS],
-            chops: Chops::new(),
+            chops: const { Chops::new() },
             output: StereoBlock::SILENT,
         }
     }
@@ -675,7 +675,7 @@ impl<'a> SongPlayer<'a> {
         *self.mixer = Mixer::new();
         self.state.patches.fill(const { Patch::new() });
         *self.events = BlockOutput::new();
-        self.state.chops = Chops::new();
+        self.state.chops = const { Chops::new() };
         self.state.output = StereoBlock::SILENT;
     }
 

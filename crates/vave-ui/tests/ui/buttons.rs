@@ -1,7 +1,7 @@
 //! What a short press of each button does on each screen, and what its light says about it.
 
 use vave_seq::{ClipSettings, Edit, StepCount, StepLength};
-use vave_ui::{Button, Control, Event, Key, Knob, RequestOutcome, Screen};
+use vave_ui::{Button, Control, Key, Knob, RequestOutcome, Screen};
 
 use crate::stage::{Stage, black, button, clip, white};
 
@@ -527,12 +527,24 @@ fn env_opens_the_page_of_a_held_hit() {
 }
 
 #[test]
-fn env_is_dark_for_a_chop() {
-    let mut stage = on_track(1);
-    assert!(!stage.is_lit(button(Button::Env)));
-    stage.tap(button(Button::Edit));
-    assert_eq!(stage.interface.screen(), Screen::Chop);
-    assert!(!stage.is_lit(button(Button::Env)));
-    stage.event(Event::Press(button(Button::Env)));
-    assert_eq!(stage.interface.screen(), Screen::Chop);
+fn env_opens_the_second_page_of_a_chop() {
+    for from_editor in [false, true] {
+        let mut stage = on_track(1);
+        stage.press(white(4));
+        stage.release(white(4));
+        if from_editor {
+            stage.tap(button(Button::Edit));
+            assert_eq!(stage.interface.screen(), Screen::Chop);
+        }
+        assert!(stage.is_lit(button(Button::Env)));
+        stage.tap(button(Button::Env));
+        let by_env = stage.drawn_from(0);
+        let mut stage = on_track(1);
+        stage.press(white(4));
+        stage.release(white(4));
+        stage.tap(button(Button::OctaveUp));
+        stage.tap(button(Button::OctaveUp));
+        assert_eq!(stage.interface.screen(), Screen::Sound);
+        assert!(stage.drawn_from(0) == by_env, "OCT+ leads to the same page");
+    }
 }

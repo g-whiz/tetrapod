@@ -1,4 +1,4 @@
-use vave_engine::chops::Chops;
+use vave_engine::chops::{ChopSettings, Chops};
 use vave_mod::{
     CHANNEL_PARAMETERS, CONNECTIONS, INSERT_PARAMETERS, INSERTS, INSTRUMENT_PARAMETERS, LANES,
     NOTE_EFFECT_PARAMETERS, SLOT_PARAMETERS, STEPS,
@@ -67,9 +67,7 @@ pub(crate) const STEP_VALUES: usize = 1 + STEPS * VALUE;
 const CONNECTION_RECORD: usize = 7;
 pub(crate) const CLIP_RECORD: usize = 5;
 pub(crate) const LANE_RECORD: usize = 15;
-/// The bytes at the end of the record of a chop that are 0 until chops have more settings.
-pub(crate) const CHOP_RESERVED: usize = 8;
-const CHOP_RECORD: usize = 8 + CHOP_RESERVED;
+const CHOP_RECORD: usize = 8 + ChopSettings::BYTES;
 
 /// The bytes of the section with every chop of a track.
 pub(crate) const CHOPS: usize = SECTION_HEADER + Chops::COUNT * CHOP_RECORD;

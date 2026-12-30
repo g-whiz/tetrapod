@@ -324,6 +324,9 @@ fn modules_and_parameters_that_do_not_exist_are_refused() {
     );
 }
 
+/// The settings of a chop at its original pitch, with an envelope.
+const PLAIN_CHOP: [u8; 8] = [0, 0, 0x40, 240, 120, 0, 24, 42];
+
 /// The chops of a track with the sampler.
 fn chops(records: &[[u8; 8]]) -> Result<(), (LoadFault, usize)> {
     let records: Vec<u8> = records.iter().copied().flat_map(whole_chop).collect();
@@ -332,7 +335,7 @@ fn chops(records: &[[u8; 8]]) -> Result<(), (LoadFault, usize)> {
 
 /// Returns the record of a chop that begins with these bytes.
 fn whole_chop(start: [u8; 8]) -> Vec<u8> {
-    [start, [0; 8]].concat()
+    [start, PLAIN_CHOP].concat()
 }
 
 fn refuse_chops(content: &[u8]) -> Result<(), (LoadFault, usize)> {
@@ -361,13 +364,18 @@ fn chops_outside_their_limits_are_refused() {
     }
     let chop = [3, 0, 0, 0, 0, 0, 1, 0];
     assert_eq!(chops(&[chop; 2]), Err((LoadFault::Order, 16)));
-    let mut whole = whole_chop(chop);
+    let whole = whole_chop(chop);
     assert_eq!(refuse_chops(&whole[..7]), Err((LoadFault::Truncated, 5)));
     assert_eq!(refuse_chops(&whole[..15]), Err((LoadFault::Truncated, 8)));
-    for place in 8..16 {
-        whole[place] = 1;
+    for (place, byte) in [(8, 2), (8, 0x80), (10, 0x81), (11, 241), (15, 255)] {
+        let mut whole = whole.clone();
+        whole[place] = byte;
+        assert_eq!(refuse_chops(&whole), range(8));
+    }
+    for loop_or_direction in [0x08, 0x10, 0x20, 0x71] {
+        let mut whole = whole.clone();
+        whole[8] = loop_or_direction;
         assert_eq!(refuse_chops(&whole), Err((LoadFault::LaterFeature, 8)));
-        whole[place] = 0;
     }
 }
 

@@ -138,7 +138,6 @@ fn the_screen_shows_each_parameter_in_its_unit() {
         synthesizer.map(|unit| in_unit(&SYNTHESIZER, unit)),
         expected
     );
-    assert_eq!(in_unit(&SAMPLER, Unit::Seconds), [2, 3]);
     assert_eq!(in_unit(&SAMPLER, Unit::Semitones), [1]);
     for hit in 0..8 {
         for (offset, unit) in [
@@ -191,7 +190,7 @@ fn modulators_move_everything_but_choices_and_macros() {
 #[test]
 fn only_some_parameters_have_a_value_for_each_voice() {
     let expected: [&[u8]; 11] = [
-        &[1, 4, 5],
+        &[0, 1, 2],
         &[15],
         &[1, 3, 4, 5, 6, 8, 9, 19, 20],
         &[],
@@ -250,21 +249,11 @@ fn a_step_of_the_engine_value_is_a_semitone() {
 
 #[test]
 fn the_sampler_has_its_parameters() {
-    let expected = [
-        (0, "Speed"),
-        (1, "Pitch"),
-        (2, "Attack"),
-        (3, "Release"),
-        (4, "Level"),
-        (5, "Pan"),
-    ];
+    let expected = [(0, "Level"), (1, "Pitch"), (2, "Pan")];
     assert_eq!(names(&SAMPLER), expected);
+    assert_curve(&SAMPLER, 0, LEVEL);
     assert_curve(&SAMPLER, 1, PITCH);
-    assert_curve(&SAMPLER, 2, [0.0, 0.1, 0.001]);
-    assert_curve(&SAMPLER, 3, [0.0, 1.0, 0.03]);
-    assert_curve(&SAMPLER, 4, LEVEL);
-    assert_curve(&SAMPLER, 5, PAN);
-    assert_choice(&SAMPLER, 0, "Keep pitch");
+    assert_curve(&SAMPLER, 2, PAN);
 }
 
 fn assert_choice(module: &ModuleDescriptor, number: u8, default: &str) {
@@ -299,6 +288,20 @@ fn the_index_of_a_recording_is_its_number() {
         "808 cowbell",
         "808 clap",
         "909 clap",
+        "FM kick",
+        "FM snare",
+        "FM hat cl",
+        "FM hat op",
+        "FM cymbal",
+        "FM tom",
+        "FM rim",
+        "FM claves",
+        "FM cowbell",
+        "Nse snare",
+        "Nse clap",
+        "Nse hat cl",
+        "Nse hat op",
+        "Nse cymbal",
     ];
     assert_eq!(choices(&KIT, 0)[65..], sounds);
 }
@@ -588,7 +591,7 @@ fn the_mixer_has_its_parameters_and_a_mute_for_each_track() {
 
 #[test]
 fn a_level_just_above_silence_is_60_decibels_down() {
-    for (module, number) in [(&SAMPLER, 4), (&KIT, 10), (&SYNTHESIZER, 19), (&MIXER, 6)] {
+    for (module, number) in [(&SAMPLER, 0), (&KIT, 10), (&SYNTHESIZER, 19), (&MIXER, 6)] {
         let lowest = value(parameter(module, number), Norm::new(1).unwrap());
         assert!((lowest / factor(-60.0) - 1.0).abs() < 0.001, "{lowest}");
     }
@@ -774,4 +777,22 @@ fn the_gate_and_the_ring_modulator_reach_the_limits_of_their_kernels() {
         ),
         (&RING_MODULATOR, 2, Mix::MIN.value(), Mix::MAX.value()),
     ]);
+}
+
+/// The names in a table and what the engine plays for them stand in two lists.
+#[test]
+fn each_name_of_a_choice_belongs_to_what_the_engine_plays() {
+    let names = |module: &ModuleDescriptor, number: usize| {
+        match module.parameters()[number].curve() {
+            Curve::Choices(names) => names
+                .iter()
+                .map(|name| name.replace(' ', "").to_lowercase()),
+            curve => panic!("{curve:?}"),
+        }
+        .collect::<Vec<_>>()
+    };
+    let kinds = distortion::Kind::ALL.map(|kind| format!("{kind:?}").to_lowercase());
+    assert_eq!(names(&DISTORTION, 1), kinds);
+    let responses = filter::Response::ALL.map(|response| format!("{response:?}").to_lowercase());
+    assert_eq!(names(&SYNTHESIZER, 7), responses);
 }

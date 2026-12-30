@@ -1,4 +1,4 @@
-use vave_engine::chops::{Chop, Chops};
+use vave_engine::chops::{Chop, ChopSettings, Chops};
 use vave_mod::{
     Access, Connection, ConnectionIndex, InsertIndex, Interpolation, LaneIndex, MacroIndex,
     Modulator, ModulatorKind, ModuleDescriptor, Norm, PatchChange, Place, Scope, SlotIndex, Source,
@@ -109,7 +109,11 @@ pub(crate) fn fill_chops(project: &mut Project, on: u8) {
 fn random_chop(random: &mut Random) -> Chop {
     let start = random.below(1 << 23);
     let end = start + Chop::MIN_SAMPLES + random.below(1 << 23);
-    Chop::new(random.byte_below(64), start, end.min(Chop::MAX_END)).unwrap()
+    let chop = Chop::new(random.byte_below(64), start, end.min(Chop::MAX_END)).unwrap();
+    let settings = (0..8).fold(ChopSettings::DEFAULT, |settings, number| {
+        settings.with(number, random.norm())
+    });
+    chop.with_settings(settings)
 }
 
 fn set_steps(project: &mut Project, on: u8, number: u8, random: &mut Random) {
@@ -142,7 +146,7 @@ pub(crate) fn largest() -> Project {
         edit(&mut project, Edit::SceneMode(scene, mode));
     }
     for on in 0..4 {
-        let instrument = if on == 1 { &SAMPLER } else { &SYNTHESIZER };
+        let instrument = if on == 0 { &SAMPLER } else { &SYNTHESIZER };
         add_module(&mut project, on, Place::Instrument, instrument);
         for number in 0..3 {
             add_module(&mut project, on, insert(number), &FILTER);
@@ -163,7 +167,7 @@ pub(crate) fn largest() -> Project {
             fill_clip(&mut project, clip(on, place), random);
         }
     }
-    fill_chops(&mut project, 1);
+    fill_chops(&mut project, 0);
     set_values(&mut project, random);
     project
 }
@@ -176,10 +180,13 @@ fn fill_connections(project: &mut Project, on: u8, random: &mut Random) {
         } else {
             Source::Macro(MacroIndex::new(index.number() % 4).unwrap())
         };
-        let count = patch.parameters(Place::Instrument).count().min(120);
-        let number = 8 * usize::from(index.number()) % 128 % count;
-        let (_, target) = patch.parameters(Place::Instrument).nth(number).unwrap();
-        let connection = Connection::new(source, target, random.amount())
+        let target = if on == 0 {
+            24 * (index.number() % 2)
+        } else {
+            8 * index.number() % 128 % 120
+        };
+        let target = patch.parameter(Place::Instrument, target);
+        let connection = Connection::new(source, target.unwrap(), random.amount())
             .scaled_by(Source::Macro(MacroIndex::new(0).unwrap()));
         let connection = PatchChange::Connection(index, Some(connection));
         change(project, on, connection);

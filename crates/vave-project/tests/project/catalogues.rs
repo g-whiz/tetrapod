@@ -36,7 +36,7 @@ fn the_largest_body_counts_every_list_at_its_limit() {
 
 #[test]
 fn the_real_modules_leave_room_in_a_flash_place() {
-    assert_eq!(vave_project::CATALOGUE.largest_body(), 13_345);
+    assert_eq!(vave_project::CATALOGUE.largest_body(), 13_339);
 }
 
 #[test]
@@ -55,7 +55,7 @@ fn an_instrument_counts_only_on_the_tracks_that_may_use_it() {
         Instrument::new(&SAMPLER, 2).with_chops(),
         Instrument::new(&KIT, 3),
     ];
-    assert_eq!(size(&two), 2 * (kit + sampler + 4 + 16 * 16));
+    assert_eq!(size(&two), 2 * kit + 2 * (sampler + 4 + 16 * 16));
     assert_eq!(size(&[Instrument::new(&KIT, 9)]), 4 * kit);
     assert_eq!(
         size(&[Instrument::new(&KIT, 2), Instrument::new(&SAMPLER, 1)]),

@@ -352,16 +352,38 @@ impl History {
     /// Returns [`HistoryError::StepTooLarge`] if the step has no room for the value.
     /// The caller therefore records before it makes the change.
     pub fn record(&mut self, song: &Song, previous: Other) -> Result<(), HistoryError> {
+        self.record_all(song, core::iter::once(previous))
+    }
+
+    /// Adds several changes outside the song to the present step, as [`record`](Self::record) does
+    /// with one. Each has another key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HistoryError::StepTooLarge`] if the step has no room for all of them, and then
+    /// keeps none.
+    pub fn record_all(
+        &mut self,
+        song: &Song,
+        previous: impl Iterator<Item = Other> + Clone,
+    ) -> Result<(), HistoryError> {
         self.follow(song);
         if self.recorded.is_some() {
             self.close_step(song);
         }
-        let entry = Entry::Other(previous);
-        if self.holds([Some(entry.location())]) == [false] {
-            if self.open == ENTRIES {
-                return Err(HistoryError::StepTooLarge);
+        let entries = previous.map(Entry::Other);
+        let is_new = |history: &Self, entry: &Entry| {
+            let [is_held] = history.holds([Some(entry.location())]);
+            !is_held
+        };
+        let count = entries.clone().filter(|entry| is_new(self, entry)).count();
+        if count > usize::from(ENTRIES - self.open) {
+            return Err(HistoryError::StepTooLarge);
+        }
+        for entry in entries {
+            if is_new(self, &entry) {
+                self.push(entry);
             }
-            self.push(entry);
         }
         Ok(())
     }

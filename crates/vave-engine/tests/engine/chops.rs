@@ -1,8 +1,9 @@
 use vave_dsp::SAMPLE_RATE;
 use vave_engine::{
     Recording, SampleFormat,
-    chops::{Chop, ChopError, ChopLength, Chops},
+    chops::{CHOP, Chop, ChopError, ChopLength, ChopSettings, Chops},
 };
+use vave_mod::{Curve, Norm};
 
 fn recording(data: &[u8], samples: u32, bars: u8) -> Recording<'_> {
     Recording::new(SampleFormat::ThreeBit, data, SAMPLE_RATE, samples, bars).unwrap()
@@ -122,4 +123,85 @@ fn a_recording_that_cannot_be_divided_changes_nothing() {
     let data = vec![0; 192 * 33_300];
     let source = recording(&data, 505 * 33_300, 1);
     assert_eq!(divide(0, &source), Err(ChopError::End));
+}
+
+#[test]
+fn a_new_chop_has_the_defaults_of_the_table() {
+    let settings = Chop::new(0, 0, 256).unwrap().settings();
+    assert_eq!(settings, ChopSettings::DEFAULT);
+    for (number, parameter) in (0..).zip(CHOP) {
+        assert_eq!(parameter.number(), number);
+        assert_eq!(
+            settings.value(number),
+            parameter.default_value(),
+            "{number}"
+        );
+    }
+    assert_eq!(settings.value(8), Norm::ZERO);
+    assert_eq!(settings.with(8, Norm::ONE), settings);
+    assert_eq!(settings.applied(ChopSettings::LEVEL), 1.0);
+    assert_eq!(settings.applied(ChopSettings::PAN), 0.0);
+    assert!((settings.applied(ChopSettings::ATTACK) - 0.001).abs() < 1e-6);
+}
+
+#[test]
+fn a_setting_comes_back_as_it_was_set() {
+    for (number, parameter) in (0..).zip(CHOP) {
+        let steps = match parameter.curve() {
+            Curve::Choices(names) => u16::try_from(names.len() - 1).unwrap(),
+            _ if number == ChopSettings::PITCH => 32_768,
+            _ => 240,
+        };
+        for step in 0..=steps {
+            let value = if steps == 1 {
+                Norm::for_choice(u8::try_from(step).unwrap(), 2)
+            } else {
+                let value = u32::from(step) * 32_768 / u32::from(steps);
+                Norm::new(u16::try_from(value).unwrap()).unwrap()
+            };
+            let settings = ChopSettings::DEFAULT.with(number, value);
+            let read = settings.value(number);
+            assert!(read.steps().abs_diff(value.steps()) <= 1, "{number} {step}");
+            assert_eq!(settings.with(number, read), settings);
+            assert_eq!(
+                ChopSettings::from_bytes(settings.to_bytes()),
+                Some(settings)
+            );
+            for other in (0..8).filter(|other| *other != number) {
+                assert_eq!(settings.value(other), ChopSettings::DEFAULT.value(other));
+            }
+        }
+    }
+}
+
+#[test]
+fn bytes_that_no_settings_give_are_refused() {
+    let bytes = ChopSettings::DEFAULT.to_bytes();
+    assert_eq!(bytes, [0x40, 0, 0x40, 240, 120, 0, 24, 42]);
+    for (place, byte) in [
+        (0, 0x42),
+        (0, 0x48),
+        (0, 0x60),
+        (0, 0xc0),
+        (2, 0x81),
+        (3, 241),
+        (4, 241),
+        (5, 255),
+        (6, 241),
+        (7, 241),
+    ] {
+        let mut wrong = bytes;
+        wrong[place] = byte;
+        assert_eq!(ChopSettings::from_bytes(wrong), None, "{place} {byte}");
+    }
+}
+
+#[test]
+fn a_fade_out_falls_from_its_start_to_the_end_of_the_chop() {
+    let whole = ChopSettings::DEFAULT.with(ChopSettings::FADE_OUT, Norm::ONE);
+    let gains = [1.0, 0.5, 0.0, -0.1].map(|rest| whole.gain_before_end(rest));
+    assert_eq!(gains, [1.0, 0.25, 0.0, 0.0]);
+    let envelope = whole.with(ChopSettings::MODE, Norm::ONE);
+    assert_eq!(envelope.gain_before_end(0.0), 1.0);
+    assert_eq!(ChopSettings::DEFAULT.gain_before_end(0.0), 1.0);
 }

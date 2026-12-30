@@ -89,6 +89,17 @@ fn open_page(stage: &mut Stage, page: u8) {
     }
 }
 
+/// Opens one of the pages of a chop.
+fn open_chop_page(stage: &mut Stage, page: u8) {
+    stage.turn(Knob::Select, 1);
+    stage.tap(button(Button::Edit));
+    stage.tap(white(2));
+    for _ in 0..page {
+        stage.tap(button(Button::OctaveUp));
+    }
+    stage.read_waveforms();
+}
+
 /// Selects a hit of the drum kit, and opens one of its pages.
 fn open_hit(stage: &mut Stage, hit: i8, page: u8) {
     stage.tap(button(Button::Edit));
@@ -107,7 +118,7 @@ fn charge(stage: &mut Stage, count: u16, is_host_connected: bool) {
     }
 }
 
-const VIEWS: [View; 53] = [
+const VIEWS: [View; 57] = [
     ("overview with a low battery and a host", |stage| {
         charge(stage, 540, true);
         stage.turn(Knob::Select, 1);
@@ -326,12 +337,35 @@ const VIEWS: [View; 53] = [
         stage.turn(Knob::Select, 1);
         stage.tap(button(Button::Sel));
     }),
+    ("grid of the chops", |stage| {
+        open_chop_page(stage, 2);
+        stage.turn(Knob::One, 1);
+        stage.tap(button(Button::Home));
+        stage.read_waveforms();
+    }),
+    ("sound of a chop", |stage| {
+        open_chop_page(stage, 1);
+        stage.turn(Knob::Three, -12);
+        stage.read_waveforms();
+    }),
+    ("shot", |stage| {
+        open_chop_page(stage, 2);
+        stage.turn(Knob::Two, 30);
+        stage.read_waveforms();
+    }),
+    ("envelope of a chop", |stage| {
+        open_chop_page(stage, 2);
+        stage.turn(Knob::One, 1);
+        stage.turn(Knob::Three, 60);
+        stage.turn(Knob::Four, 40);
+        stage.read_waveforms();
+    }),
 ];
 
 /// The checksums of the pictures in the next test, in the order of [`VIEWS`]. A change
 /// of what a screen shows changes them. Look at the new picture before a new checksum
 /// goes in here.
-const CHECKSUMS: [u32; 53] = [
+const CHECKSUMS: [u32; 57] = [
     0x4e6d_ad81,
     0x59b3_e5f4,
     0xc54d_47bc,
@@ -370,7 +404,7 @@ const CHECKSUMS: [u32; 53] = [
     0x7576_4b80,
     0x27ac_1a20,
     0xc5b6_2a29,
-    0xa24f_fecc,
+    0xa5d3_38aa,
     0xa137_96af,
     0x2a81_6ade,
     0xab3d_341c,
@@ -385,6 +419,10 @@ const CHECKSUMS: [u32; 53] = [
     0x6207_fbff,
     0xf2dc_05c2,
     0xbb51_2b9d,
+    0xd779_642a,
+    0x28e0_a813,
+    0x0755_e369,
+    0xb143_3dcc,
 ];
 
 fn checksum(picture: &[[u8; 2]]) -> u32 {
@@ -419,21 +457,26 @@ fn no_screen_depends_on_where_its_strips_start() {
     assert!(checksums == CHECKSUMS, "{checksums:#010x?}");
 }
 
-/// A firmware with one step in each block of 128 frames has 38 of them in 0.11 s.
+/// A firmware with one step in each block of 128 frames has 38 of them in 0.11 s. The mode of a
+/// chop changes all four values and the waveform at once, and a turn of its knob changes it only
+/// once, so that picture may take 0.14 s.
 #[test]
 fn a_turn_on_a_page_of_a_sound_takes_few_steps() {
     const MOST: usize = 38;
+    const MODE: usize = 48;
     let steps = |stage: &mut Stage| {
         stage.read_waveforms();
         1 + core::iter::from_fn(|| (!stage.draw_step().0).then_some(())).count()
     };
-    let synthesizer = (1..8).map(|page| (None, page));
-    let hits = (0..8).flat_map(|hit| (1..5).map(move |page| (Some(hit), page)));
+    let synthesizer = (1..8).map(|page| ("synthesizer", None, page));
+    let chop = (1..3).map(|page| ("chop", None, page));
+    let hits = (0..8).flat_map(|hit| (1..5).map(move |page| ("hit", Some(hit), page)));
     let mut slow = Vec::new();
-    for (hit, page) in synthesizer.chain(hits) {
+    for (name, hit, page) in synthesizer.chain(chop).chain(hits) {
         let mut stage = Stage::with_demo();
         match hit {
             Some(hit) => open_hit(&mut stage, hit, page),
+            None if name == "chop" => open_chop_page(&mut stage, page),
             None => open_page(&mut stage, page),
         }
         let opened = steps(&mut stage);
@@ -447,8 +490,18 @@ fn a_turn_on_a_page_of_a_sound_takes_few_steps() {
             stage.turn(knob, detents);
             steps(&mut stage)
         });
-        if turns.into_iter().any(|steps| steps > MOST) {
-            slow.push((hit, page, opened, turns));
+        let most = [
+            if (name, page) == ("chop", 2) {
+                MODE
+            } else {
+                MOST
+            },
+            MOST,
+            MOST,
+            MOST,
+        ];
+        if turns.iter().zip(most).any(|(steps, most)| *steps > most) {
+            slow.push((name, hit, page, opened, turns));
         }
     }
     assert!(slow.is_empty(), "{slow:?}");

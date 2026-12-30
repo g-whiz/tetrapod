@@ -2,8 +2,8 @@
 //! them.
 
 use vave_ui::{
-    Button, Control, Event, Knob, Miniature, ProjectMemory, ProjectNumber, ProjectRequest,
-    RequestOutcome, Screen, StoredProject,
+    Button, Control, Event, Knob, Miniature, Modulation, ProjectMemory, ProjectNumber,
+    ProjectRequest, RequestOutcome, Screen, Session, StoredProject,
 };
 
 use crate::stage::{Seen, Stage, black, button, track, white};
@@ -160,8 +160,38 @@ fn an_empty_place_opens_an_empty_project_and_the_first_one_comes_back() {
     stage.turn(Knob::One, -10);
     let level = |stage: &Stage| *stage.session.mixer().strip(track(0));
     let quiet = level(&stage);
+    let fx = button(Button::Fx);
+    stage.tap(fx);
+    stage.turn(Knob::Algorithm, 2);
+    stage.tap(fx);
+    stage.press(button(Button::Lfo));
+    stage.turn(Knob::Two, 9);
+    stage.tap(button(Button::Edit));
+    stage.release(button(Button::Lfo));
+    stage.turn(Knob::Algorithm, 2);
+    stage.tap(home());
+    stage.tap(home());
+    stage.tap(black(1));
+    stage.tap(fx);
+    stage.turn(Knob::Three, 9);
+    stage.tap(home());
+    stage.tap(home());
+    let effects = *stage.session.effects();
+    let modulation = stage.session.modulation().clone();
+    let changes = *stage.session.modulation_changes();
+    let has_changed = |stage: &Stage, old: [u32; 4]| {
+        let new = *stage.session.modulation_changes();
+        new.iter().zip(old).all(|(new, old)| *new != old)
+    };
     stage.tap(home());
     choose(&mut stage, 2);
+    assert_eq!(
+        *stage.session.effects(),
+        Session::new().effects().to_owned()
+    );
+    assert_eq!(*stage.session.modulation(), Modulation::new());
+    assert!(has_changed(&stage, changes));
+    let changes = *stage.session.modulation_changes();
     assert_eq!(stage.interface.screen(), Screen::Overview);
     assert!(!has_notes(&stage));
     assert_ne!(level(&stage), quiet);
@@ -176,6 +206,10 @@ fn an_empty_place_opens_an_empty_project_and_the_first_one_comes_back() {
     );
     assert_eq!(stage.session.status(&stage.patches).tempo(), tempo);
     assert_eq!(*stage.session.chops(), chops);
+    assert_eq!(*stage.session.effects(), effects);
+    assert_eq!(*stage.session.modulation(), modulation);
+    assert!(has_changed(&stage, changes));
+    assert!(effects != *Session::new().effects() && modulation != Modulation::new());
 }
 
 #[test]

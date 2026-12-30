@@ -178,6 +178,10 @@ impl Device {
         if self.schedule.turn(now) == Turn::Nothing {
             return true;
         }
+        if self.schedule.is_late(now) {
+            self.interface
+                .move_water(&self.session, self.schedule.round());
+        }
         let draw = |canvas: &mut Canvas<'_>| self.interface.draw(canvas, &self.session, now);
         let shown = self.interface.shown(&self.session, now);
         let show = |region: Region<'_>| {

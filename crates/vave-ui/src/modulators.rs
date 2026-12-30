@@ -1,11 +1,14 @@
 //! The modulators of the tracks and what they move, and the pages that show them.
 
+use vave_engine::{SAMPLER_LEVEL, SAMPLER_PAN, SAMPLER_PITCH, chops::ChopSettings};
 use vave_mod::{
     Access, Amount, CONNECTIONS, Connection, ConnectionIndex, Curve, Descriptor, InsertIndex,
     ModulatorKind, Norm, Patch, Place, SLOT_PARAMETERS, SLOTS, STEPS, Scope, SlotIndex, Source,
     VOICE_CONNECTIONS,
 };
 use vave_seq::{OTHER_BYTES, TRACKS, TrackIndex};
+
+use crate::{MixerRow, Session, TrackKind, chop::ChopValue};
 
 const KINDS: usize = ModulatorKind::ALL.len();
 
@@ -123,6 +126,36 @@ impl Destination {
             place: Place::Instrument,
             number,
         }
+    }
+
+    pub(crate) const fn of_channel(row: MixerRow) -> Self {
+        Self {
+            place: Place::Channel,
+            number: row.number(),
+        }
+    }
+
+    /// Returns whether an envelope moves the parameter for each voice. An effect and the channel
+    /// play all voices together, and there it follows the last note.
+    fn is_per_voice(self) -> bool {
+        self.place == Place::Instrument
+    }
+
+    /// Returns the parameter that a modulator moves on the card of a value in the sound of a
+    /// track. For the pitch, the level, and the pan of a chop, it is the one of the sampler, which
+    /// moves all chops. The other values of a chop have none.
+    pub(crate) fn of_value(track: TrackIndex, number: u8) -> Option<Self> {
+        if Session::kind(track) != TrackKind::Sampler {
+            return Some(Self::of_instrument(number));
+        }
+        Some(Self::of_instrument(
+            match ChopValue::from_number(number).setting {
+                ChopSettings::LEVEL => SAMPLER_LEVEL,
+                ChopSettings::PITCH => SAMPLER_PITCH,
+                ChopSettings::PAN => SAMPLER_PAN,
+                _ => return None,
+            },
+        ))
     }
 }
 
@@ -304,6 +337,22 @@ impl Modulators {
             })
     }
 
+    /// Returns how many parameters of voices a modulator moves.
+    fn voice_count(&self, slot: SlotIndex) -> usize {
+        let assignments = self.assignments.iter().flatten();
+        assignments
+            .filter(|assignment| assignment.slot == slot && assignment.destination.is_per_voice())
+            .count()
+    }
+
+    /// Returns the assignments to a module, each with its place.
+    pub(crate) fn on(&self, place: Place) -> impl Iterator<Item = (u8, Assignment)> + Clone {
+        (0..)
+            .zip(&self.assignments)
+            .filter_map(|(index, assignment)| Some((index, (*assignment)?)))
+            .filter(move |(_, assignment)| assignment.destination.place == place)
+    }
+
     /// Returns how many assignments run for each voice if the modulator in `slot` has this kind.
     fn voice_assignments(&self, slot: SlotIndex, kind: ModulatorKind) -> usize {
         SlotIndex::all()
@@ -315,18 +364,20 @@ impl Modulators {
                 };
                 scope(kind) == Scope::Voice
             })
-            .map(|other| self.count(other))
+            .map(|other| self.voice_count(other))
             .sum()
     }
 
     /// Returns whether a modulator uses up connections of this limit. The one in `turned` asked
     /// for more of them.
     pub(crate) fn fills(&self, slot: SlotIndex, limit: Limit, turned: SlotIndex) -> bool {
-        let counts = match limit {
-            Limit::OfVoices => slot == turned || self.get(slot).scope() == Scope::Voice,
-            Limit::OfTrack => true,
-        };
-        counts && self.count(slot) > 0
+        match limit {
+            Limit::OfVoices => {
+                let runs = slot == turned || self.get(slot).scope() == Scope::Voice;
+                runs && self.voice_count(slot) > 0
+            }
+            Limit::OfTrack => self.count(slot) > 0,
+        }
     }
 
     /// Returns the place of an assignment and what it holds after a turn, or `None` if nothing
@@ -347,7 +398,8 @@ impl Modulators {
             index
         } else {
             let kind = self.get(slot).kind;
-            if scope(kind) == Scope::Voice
+            if destination.is_per_voice()
+                && scope(kind) == Scope::Voice
                 && self.voice_assignments(slot, kind) >= VOICE_CONNECTIONS
             {
                 return Err(Limit::OfVoices);
@@ -478,6 +530,16 @@ impl Modulation {
         for (index, entry) in ConnectionIndex::all().zip(&mut modulators.assignments) {
             let connection = patch.connection(index);
             *entry = connection.and_then(|connection| Assignment::read(connection, patch));
+        }
+    }
+
+    /// Removes every assignment to a module of a track.
+    pub(crate) fn remove(&mut self, track: TrackIndex, place: Place) {
+        if let Some(track) = self.0.get_mut(usize::from(track.number())) {
+            let is_there = |assignment: &mut Assignment| assignment.destination.place == place;
+            for assignment in &mut track.assignments {
+                assignment.take_if(is_there);
+            }
         }
     }
 

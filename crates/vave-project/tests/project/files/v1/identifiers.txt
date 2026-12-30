@@ -1,25 +1,15 @@
 instrument, module 1
-instrument, module 1: first parameters 0-5
-instrument, module 1, parameter 0 Speed: Track Choices
-instrument, module 1, parameter 0 Speed: entry 0 Keep pitch
-instrument, module 1, parameter 0 Speed: entry 1 Follow tempo
-instrument, module 1, parameter 0 Speed: takes a lane
+instrument, module 1: first parameters 0-2
+instrument, module 1, parameter 0 Level: Voice Decibels { min: -60.0, max: 0.0 }
+instrument, module 1, parameter 0 Level: takes a lane
+instrument, module 1, parameter 0 Level: takes a connection
 instrument, module 1, parameter 1 Pitch: Voice Linear { min: -32.0, max: 32.0 }
 instrument, module 1, parameter 1 Pitch: adds the Engine of a note
 instrument, module 1, parameter 1 Pitch: takes a lane
 instrument, module 1, parameter 1 Pitch: takes a connection
-instrument, module 1, parameter 2 Attack: Track Square { max: 0.1 }
-instrument, module 1, parameter 2 Attack: takes a lane
-instrument, module 1, parameter 2 Attack: takes a connection
-instrument, module 1, parameter 3 Release: Track Square { max: 1.0 }
-instrument, module 1, parameter 3 Release: takes a lane
-instrument, module 1, parameter 3 Release: takes a connection
-instrument, module 1, parameter 4 Level: Voice Decibels { min: -60.0, max: 0.0 }
-instrument, module 1, parameter 4 Level: takes a lane
-instrument, module 1, parameter 4 Level: takes a connection
-instrument, module 1, parameter 5 Pan: Voice Linear { min: -1.0, max: 1.0 }
-instrument, module 1, parameter 5 Pan: takes a lane
-instrument, module 1, parameter 5 Pan: takes a connection
+instrument, module 1, parameter 2 Pan: Voice Linear { min: -1.0, max: 1.0 }
+instrument, module 1, parameter 2 Pan: takes a lane
+instrument, module 1, parameter 2 Pan: takes a connection
 instrument, module 1 on 1 of 4 tracks
 instrument, module 1 with chops
 instrument, module 3
@@ -200,6 +190,20 @@ instrument, module 2, parameter 0 1 Sample: entry 77 808 cymbal
 instrument, module 2, parameter 0 1 Sample: entry 78 808 cowbell
 instrument, module 2, parameter 0 1 Sample: entry 79 808 clap
 instrument, module 2, parameter 0 1 Sample: entry 80 909 clap
+instrument, module 2, parameter 0 1 Sample: entry 81 FM kick
+instrument, module 2, parameter 0 1 Sample: entry 82 FM snare
+instrument, module 2, parameter 0 1 Sample: entry 83 FM hat cl
+instrument, module 2, parameter 0 1 Sample: entry 84 FM hat op
+instrument, module 2, parameter 0 1 Sample: entry 85 FM cymbal
+instrument, module 2, parameter 0 1 Sample: entry 86 FM tom
+instrument, module 2, parameter 0 1 Sample: entry 87 FM rim
+instrument, module 2, parameter 0 1 Sample: entry 88 FM claves
+instrument, module 2, parameter 0 1 Sample: entry 89 FM cowbell
+instrument, module 2, parameter 0 1 Sample: entry 90 Nse snare
+instrument, module 2, parameter 0 1 Sample: entry 91 Nse clap
+instrument, module 2, parameter 0 1 Sample: entry 92 Nse hat cl
+instrument, module 2, parameter 0 1 Sample: entry 93 Nse hat op
+instrument, module 2, parameter 0 1 Sample: entry 94 Nse cymbal
 instrument, module 2, parameter 0 1 Sample: takes a lane
 instrument, module 2, parameter 1 1 Smp level: Track Decibels { min: -60.0, max: 0.0 }
 instrument, module 2, parameter 1 1 Smp level: takes a lane
@@ -329,6 +333,20 @@ instrument, module 2, parameter 16 2 Sample: entry 77 808 cymbal
 instrument, module 2, parameter 16 2 Sample: entry 78 808 cowbell
 instrument, module 2, parameter 16 2 Sample: entry 79 808 clap
 instrument, module 2, parameter 16 2 Sample: entry 80 909 clap
+instrument, module 2, parameter 16 2 Sample: entry 81 FM kick
+instrument, module 2, parameter 16 2 Sample: entry 82 FM snare
+instrument, module 2, parameter 16 2 Sample: entry 83 FM hat cl
+instrument, module 2, parameter 16 2 Sample: entry 84 FM hat op
+instrument, module 2, parameter 16 2 Sample: entry 85 FM cymbal
+instrument, module 2, parameter 16 2 Sample: entry 86 FM tom
+instrument, module 2, parameter 16 2 Sample: entry 87 FM rim
+instrument, module 2, parameter 16 2 Sample: entry 88 FM claves
+instrument, module 2, parameter 16 2 Sample: entry 89 FM cowbell
+instrument, module 2, parameter 16 2 Sample: entry 90 Nse snare
+instrument, module 2, parameter 16 2 Sample: entry 91 Nse clap
+instrument, module 2, parameter 16 2 Sample: entry 92 Nse hat cl
+instrument, module 2, parameter 16 2 Sample: entry 93 Nse hat op
+instrument, module 2, parameter 16 2 Sample: entry 94 Nse cymbal
 instrument, module 2, parameter 16 2 Sample: takes a lane
 instrument, module 2, parameter 17 2 Smp level: Track Decibels { min: -60.0, max: 0.0 }
 instrument, module 2, parameter 17 2 Smp level: takes a lane
@@ -458,6 +476,20 @@ instrument, module 2, parameter 32 3 Sample: entry 77 808 cymbal
 instrument, module 2, parameter 32 3 Sample: entry 78 808 cowbell
 instrument, module 2, parameter 32 3 Sample: entry 79 808 clap
 instrument, module 2, parameter 32 3 Sample: entry 80 909 clap
+instrument, module 2, parameter 32 3 Sample: entry 81 FM kick
+instrument, module 2, parameter 32 3 Sample: entry 82 FM snare
+instrument, module 2, parameter 32 3 Sample: entry 83 FM hat cl
+instrument, module 2, parameter 32 3 Sample: entry 84 FM hat op
+instrument, module 2, parameter 32 3 Sample: entry 85 FM cymbal
+instrument, module 2, parameter 32 3 Sample: entry 86 FM tom
+instrument, module 2, parameter 32 3 Sample: entry 87 FM rim
+instrument, module 2, parameter 32 3 Sample: entry 88 FM claves
+instrument, module 2, parameter 32 3 Sample: entry 89 FM cowbell
+instrument, module 2, parameter 32 3 Sample: entry 90 Nse snare
+instrument, module 2, parameter 32 3 Sample: entry 91 Nse clap
+instrument, module 2, parameter 32 3 Sample: entry 92 Nse hat cl
+instrument, module 2, parameter 32 3 Sample: entry 93 Nse hat op
+instrument, module 2, parameter 32 3 Sample: entry 94 Nse cymbal
 instrument, module 2, parameter 32 3 Sample: takes a lane
 instrument, module 2, parameter 33 3 Smp level: Track Decibels { min: -60.0, max: 0.0 }
 instrument, module 2, parameter 33 3 Smp level: takes a lane
@@ -587,6 +619,20 @@ instrument, module 2, parameter 48 4 Sample: entry 77 808 cymbal
 instrument, module 2, parameter 48 4 Sample: entry 78 808 cowbell
 instrument, module 2, parameter 48 4 Sample: entry 79 808 clap
 instrument, module 2, parameter 48 4 Sample: entry 80 909 clap
+instrument, module 2, parameter 48 4 Sample: entry 81 FM kick
+instrument, module 2, parameter 48 4 Sample: entry 82 FM snare
+instrument, module 2, parameter 48 4 Sample: entry 83 FM hat cl
+instrument, module 2, parameter 48 4 Sample: entry 84 FM hat op
+instrument, module 2, parameter 48 4 Sample: entry 85 FM cymbal
+instrument, module 2, parameter 48 4 Sample: entry 86 FM tom
+instrument, module 2, parameter 48 4 Sample: entry 87 FM rim
+instrument, module 2, parameter 48 4 Sample: entry 88 FM claves
+instrument, module 2, parameter 48 4 Sample: entry 89 FM cowbell
+instrument, module 2, parameter 48 4 Sample: entry 90 Nse snare
+instrument, module 2, parameter 48 4 Sample: entry 91 Nse clap
+instrument, module 2, parameter 48 4 Sample: entry 92 Nse hat cl
+instrument, module 2, parameter 48 4 Sample: entry 93 Nse hat op
+instrument, module 2, parameter 48 4 Sample: entry 94 Nse cymbal
 instrument, module 2, parameter 48 4 Sample: takes a lane
 instrument, module 2, parameter 49 4 Smp level: Track Decibels { min: -60.0, max: 0.0 }
 instrument, module 2, parameter 49 4 Smp level: takes a lane
@@ -716,6 +762,20 @@ instrument, module 2, parameter 64 5 Sample: entry 77 808 cymbal
 instrument, module 2, parameter 64 5 Sample: entry 78 808 cowbell
 instrument, module 2, parameter 64 5 Sample: entry 79 808 clap
 instrument, module 2, parameter 64 5 Sample: entry 80 909 clap
+instrument, module 2, parameter 64 5 Sample: entry 81 FM kick
+instrument, module 2, parameter 64 5 Sample: entry 82 FM snare
+instrument, module 2, parameter 64 5 Sample: entry 83 FM hat cl
+instrument, module 2, parameter 64 5 Sample: entry 84 FM hat op
+instrument, module 2, parameter 64 5 Sample: entry 85 FM cymbal
+instrument, module 2, parameter 64 5 Sample: entry 86 FM tom
+instrument, module 2, parameter 64 5 Sample: entry 87 FM rim
+instrument, module 2, parameter 64 5 Sample: entry 88 FM claves
+instrument, module 2, parameter 64 5 Sample: entry 89 FM cowbell
+instrument, module 2, parameter 64 5 Sample: entry 90 Nse snare
+instrument, module 2, parameter 64 5 Sample: entry 91 Nse clap
+instrument, module 2, parameter 64 5 Sample: entry 92 Nse hat cl
+instrument, module 2, parameter 64 5 Sample: entry 93 Nse hat op
+instrument, module 2, parameter 64 5 Sample: entry 94 Nse cymbal
 instrument, module 2, parameter 64 5 Sample: takes a lane
 instrument, module 2, parameter 65 5 Smp level: Track Decibels { min: -60.0, max: 0.0 }
 instrument, module 2, parameter 65 5 Smp level: takes a lane
@@ -845,6 +905,20 @@ instrument, module 2, parameter 80 6 Sample: entry 77 808 cymbal
 instrument, module 2, parameter 80 6 Sample: entry 78 808 cowbell
 instrument, module 2, parameter 80 6 Sample: entry 79 808 clap
 instrument, module 2, parameter 80 6 Sample: entry 80 909 clap
+instrument, module 2, parameter 80 6 Sample: entry 81 FM kick
+instrument, module 2, parameter 80 6 Sample: entry 82 FM snare
+instrument, module 2, parameter 80 6 Sample: entry 83 FM hat cl
+instrument, module 2, parameter 80 6 Sample: entry 84 FM hat op
+instrument, module 2, parameter 80 6 Sample: entry 85 FM cymbal
+instrument, module 2, parameter 80 6 Sample: entry 86 FM tom
+instrument, module 2, parameter 80 6 Sample: entry 87 FM rim
+instrument, module 2, parameter 80 6 Sample: entry 88 FM claves
+instrument, module 2, parameter 80 6 Sample: entry 89 FM cowbell
+instrument, module 2, parameter 80 6 Sample: entry 90 Nse snare
+instrument, module 2, parameter 80 6 Sample: entry 91 Nse clap
+instrument, module 2, parameter 80 6 Sample: entry 92 Nse hat cl
+instrument, module 2, parameter 80 6 Sample: entry 93 Nse hat op
+instrument, module 2, parameter 80 6 Sample: entry 94 Nse cymbal
 instrument, module 2, parameter 80 6 Sample: takes a lane
 instrument, module 2, parameter 81 6 Smp level: Track Decibels { min: -60.0, max: 0.0 }
 instrument, module 2, parameter 81 6 Smp level: takes a lane
@@ -974,6 +1048,20 @@ instrument, module 2, parameter 96 7 Sample: entry 77 808 cymbal
 instrument, module 2, parameter 96 7 Sample: entry 78 808 cowbell
 instrument, module 2, parameter 96 7 Sample: entry 79 808 clap
 instrument, module 2, parameter 96 7 Sample: entry 80 909 clap
+instrument, module 2, parameter 96 7 Sample: entry 81 FM kick
+instrument, module 2, parameter 96 7 Sample: entry 82 FM snare
+instrument, module 2, parameter 96 7 Sample: entry 83 FM hat cl
+instrument, module 2, parameter 96 7 Sample: entry 84 FM hat op
+instrument, module 2, parameter 96 7 Sample: entry 85 FM cymbal
+instrument, module 2, parameter 96 7 Sample: entry 86 FM tom
+instrument, module 2, parameter 96 7 Sample: entry 87 FM rim
+instrument, module 2, parameter 96 7 Sample: entry 88 FM claves
+instrument, module 2, parameter 96 7 Sample: entry 89 FM cowbell
+instrument, module 2, parameter 96 7 Sample: entry 90 Nse snare
+instrument, module 2, parameter 96 7 Sample: entry 91 Nse clap
+instrument, module 2, parameter 96 7 Sample: entry 92 Nse hat cl
+instrument, module 2, parameter 96 7 Sample: entry 93 Nse hat op
+instrument, module 2, parameter 96 7 Sample: entry 94 Nse cymbal
 instrument, module 2, parameter 96 7 Sample: takes a lane
 instrument, module 2, parameter 97 7 Smp level: Track Decibels { min: -60.0, max: 0.0 }
 instrument, module 2, parameter 97 7 Smp level: takes a lane
@@ -1103,6 +1191,20 @@ instrument, module 2, parameter 112 8 Sample: entry 77 808 cymbal
 instrument, module 2, parameter 112 8 Sample: entry 78 808 cowbell
 instrument, module 2, parameter 112 8 Sample: entry 79 808 clap
 instrument, module 2, parameter 112 8 Sample: entry 80 909 clap
+instrument, module 2, parameter 112 8 Sample: entry 81 FM kick
+instrument, module 2, parameter 112 8 Sample: entry 82 FM snare
+instrument, module 2, parameter 112 8 Sample: entry 83 FM hat cl
+instrument, module 2, parameter 112 8 Sample: entry 84 FM hat op
+instrument, module 2, parameter 112 8 Sample: entry 85 FM cymbal
+instrument, module 2, parameter 112 8 Sample: entry 86 FM tom
+instrument, module 2, parameter 112 8 Sample: entry 87 FM rim
+instrument, module 2, parameter 112 8 Sample: entry 88 FM claves
+instrument, module 2, parameter 112 8 Sample: entry 89 FM cowbell
+instrument, module 2, parameter 112 8 Sample: entry 90 Nse snare
+instrument, module 2, parameter 112 8 Sample: entry 91 Nse clap
+instrument, module 2, parameter 112 8 Sample: entry 92 Nse hat cl
+instrument, module 2, parameter 112 8 Sample: entry 93 Nse hat op
+instrument, module 2, parameter 112 8 Sample: entry 94 Nse cymbal
 instrument, module 2, parameter 112 8 Sample: takes a lane
 instrument, module 2, parameter 113 8 Smp level: Track Decibels { min: -60.0, max: 0.0 }
 instrument, module 2, parameter 113 8 Smp level: takes a lane
@@ -1313,6 +1415,160 @@ instrument, module 2, sample 80: number 4 is Low cut Linear { min: -32.0, max: 3
 instrument, module 2, sample 80: number 5 is Spacing Exponential { min: 0.002, octaves: 4.643856 }
 instrument, module 2, sample 80: number 9 is Bst decay Square { max: 0.5 }
 instrument, module 2, sample 80: number 12 is Tail decay Square { max: 4.0 }
+instrument, module 2, sample 81: number 1 is Nse level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 81: number 2 is Nse tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 81: number 3 is Tone level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 81: number 4 is Tone freq Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, sample 81: number 5 is Sweep Linear { min: 0.0, max: 48.0 }
+instrument, module 2, sample 81: number 6 is Sweep time Square { max: 1.0 }
+instrument, module 2, sample 81: number 7 is FM ratio Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, sample 81: number 8 is FM index Linear { min: 0.0, max: 10.0 }
+instrument, module 2, sample 81: number 9 is Decay Square { max: 4.0 }
+instrument, module 2, sample 81: number 12 is Nse decay Square { max: 4.0 }
+instrument, module 2, sample 81: number 13 is Feedback Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 82: number 1 is Nse level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 82: number 2 is Nse tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 82: number 3 is Tone level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 82: number 4 is Tone freq Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, sample 82: number 5 is Sweep Linear { min: 0.0, max: 48.0 }
+instrument, module 2, sample 82: number 6 is Sweep time Square { max: 1.0 }
+instrument, module 2, sample 82: number 7 is FM ratio Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, sample 82: number 8 is FM index Linear { min: 0.0, max: 10.0 }
+instrument, module 2, sample 82: number 9 is Decay Square { max: 4.0 }
+instrument, module 2, sample 82: number 12 is Nse decay Square { max: 4.0 }
+instrument, module 2, sample 82: number 13 is Feedback Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 83: number 1 is Nse level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 83: number 2 is Nse tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 83: number 3 is Tone level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 83: number 4 is Tone freq Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, sample 83: number 5 is Sweep Linear { min: 0.0, max: 48.0 }
+instrument, module 2, sample 83: number 6 is Sweep time Square { max: 1.0 }
+instrument, module 2, sample 83: number 7 is FM ratio Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, sample 83: number 8 is FM index Linear { min: 0.0, max: 10.0 }
+instrument, module 2, sample 83: number 9 is Decay Square { max: 4.0 }
+instrument, module 2, sample 83: number 12 is Nse decay Square { max: 4.0 }
+instrument, module 2, sample 83: number 13 is Feedback Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 84: number 1 is Nse level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 84: number 2 is Nse tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 84: number 3 is Tone level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 84: number 4 is Tone freq Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, sample 84: number 5 is Sweep Linear { min: 0.0, max: 48.0 }
+instrument, module 2, sample 84: number 6 is Sweep time Square { max: 1.0 }
+instrument, module 2, sample 84: number 7 is FM ratio Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, sample 84: number 8 is FM index Linear { min: 0.0, max: 10.0 }
+instrument, module 2, sample 84: number 9 is Decay Square { max: 4.0 }
+instrument, module 2, sample 84: number 12 is Nse decay Square { max: 4.0 }
+instrument, module 2, sample 84: number 13 is Feedback Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 85: number 1 is Nse level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 85: number 2 is Nse tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 85: number 3 is Tone level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 85: number 4 is Tone freq Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, sample 85: number 5 is Sweep Linear { min: 0.0, max: 48.0 }
+instrument, module 2, sample 85: number 6 is Sweep time Square { max: 1.0 }
+instrument, module 2, sample 85: number 7 is FM ratio Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, sample 85: number 8 is FM index Linear { min: 0.0, max: 10.0 }
+instrument, module 2, sample 85: number 9 is Decay Square { max: 4.0 }
+instrument, module 2, sample 85: number 12 is Nse decay Square { max: 4.0 }
+instrument, module 2, sample 85: number 13 is Feedback Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 86: number 1 is Nse level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 86: number 2 is Nse tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 86: number 3 is Tone level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 86: number 4 is Tone freq Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, sample 86: number 5 is Sweep Linear { min: 0.0, max: 48.0 }
+instrument, module 2, sample 86: number 6 is Sweep time Square { max: 1.0 }
+instrument, module 2, sample 86: number 7 is FM ratio Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, sample 86: number 8 is FM index Linear { min: 0.0, max: 10.0 }
+instrument, module 2, sample 86: number 9 is Decay Square { max: 4.0 }
+instrument, module 2, sample 86: number 12 is Nse decay Square { max: 4.0 }
+instrument, module 2, sample 86: number 13 is Feedback Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 87: number 1 is Nse level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 87: number 2 is Nse tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 87: number 3 is Tone level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 87: number 4 is Tone freq Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, sample 87: number 5 is Sweep Linear { min: 0.0, max: 48.0 }
+instrument, module 2, sample 87: number 6 is Sweep time Square { max: 1.0 }
+instrument, module 2, sample 87: number 7 is FM ratio Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, sample 87: number 8 is FM index Linear { min: 0.0, max: 10.0 }
+instrument, module 2, sample 87: number 9 is Decay Square { max: 4.0 }
+instrument, module 2, sample 87: number 12 is Nse decay Square { max: 4.0 }
+instrument, module 2, sample 87: number 13 is Feedback Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 88: number 1 is Nse level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 88: number 2 is Nse tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 88: number 3 is Tone level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 88: number 4 is Tone freq Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, sample 88: number 5 is Sweep Linear { min: 0.0, max: 48.0 }
+instrument, module 2, sample 88: number 6 is Sweep time Square { max: 1.0 }
+instrument, module 2, sample 88: number 7 is FM ratio Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, sample 88: number 8 is FM index Linear { min: 0.0, max: 10.0 }
+instrument, module 2, sample 88: number 9 is Decay Square { max: 4.0 }
+instrument, module 2, sample 88: number 12 is Nse decay Square { max: 4.0 }
+instrument, module 2, sample 88: number 13 is Feedback Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 89: number 1 is Nse level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 89: number 2 is Nse tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 89: number 3 is Tone level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 89: number 4 is Tone freq Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, sample 89: number 5 is Sweep Linear { min: 0.0, max: 48.0 }
+instrument, module 2, sample 89: number 6 is Sweep time Square { max: 1.0 }
+instrument, module 2, sample 89: number 7 is FM ratio Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, sample 89: number 8 is FM index Linear { min: 0.0, max: 10.0 }
+instrument, module 2, sample 89: number 9 is Decay Square { max: 4.0 }
+instrument, module 2, sample 89: number 12 is Nse decay Square { max: 4.0 }
+instrument, module 2, sample 89: number 13 is Feedback Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 90: number 1 is Nse level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 90: number 2 is Nse tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 90: number 3 is Tone level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 90: number 4 is Tone freq Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, sample 90: number 5 is Sweep Linear { min: 0.0, max: 48.0 }
+instrument, module 2, sample 90: number 6 is Sweep time Square { max: 1.0 }
+instrument, module 2, sample 90: number 7 is FM ratio Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, sample 90: number 8 is FM index Linear { min: 0.0, max: 10.0 }
+instrument, module 2, sample 90: number 9 is Decay Square { max: 4.0 }
+instrument, module 2, sample 90: number 12 is Nse decay Square { max: 4.0 }
+instrument, module 2, sample 90: number 13 is Feedback Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 91: number 1 is Nse level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 91: number 2 is Nse tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 91: number 3 is Tone level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 91: number 4 is Tone freq Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, sample 91: number 5 is Sweep Linear { min: 0.0, max: 48.0 }
+instrument, module 2, sample 91: number 6 is Sweep time Square { max: 1.0 }
+instrument, module 2, sample 91: number 7 is FM ratio Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, sample 91: number 8 is FM index Linear { min: 0.0, max: 10.0 }
+instrument, module 2, sample 91: number 9 is Decay Square { max: 4.0 }
+instrument, module 2, sample 91: number 12 is Nse decay Square { max: 4.0 }
+instrument, module 2, sample 91: number 13 is Feedback Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 92: number 1 is Nse level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 92: number 2 is Nse tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 92: number 3 is Tone level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 92: number 4 is Tone freq Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, sample 92: number 5 is Sweep Linear { min: 0.0, max: 48.0 }
+instrument, module 2, sample 92: number 6 is Sweep time Square { max: 1.0 }
+instrument, module 2, sample 92: number 7 is FM ratio Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, sample 92: number 8 is FM index Linear { min: 0.0, max: 10.0 }
+instrument, module 2, sample 92: number 9 is Decay Square { max: 4.0 }
+instrument, module 2, sample 92: number 12 is Nse decay Square { max: 4.0 }
+instrument, module 2, sample 92: number 13 is Feedback Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 93: number 1 is Nse level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 93: number 2 is Nse tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 93: number 3 is Tone level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 93: number 4 is Tone freq Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, sample 93: number 5 is Sweep Linear { min: 0.0, max: 48.0 }
+instrument, module 2, sample 93: number 6 is Sweep time Square { max: 1.0 }
+instrument, module 2, sample 93: number 7 is FM ratio Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, sample 93: number 8 is FM index Linear { min: 0.0, max: 10.0 }
+instrument, module 2, sample 93: number 9 is Decay Square { max: 4.0 }
+instrument, module 2, sample 93: number 12 is Nse decay Square { max: 4.0 }
+instrument, module 2, sample 93: number 13 is Feedback Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 94: number 1 is Nse level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 94: number 2 is Nse tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 94: number 3 is Tone level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 94: number 4 is Tone freq Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, sample 94: number 5 is Sweep Linear { min: 0.0, max: 48.0 }
+instrument, module 2, sample 94: number 6 is Sweep time Square { max: 1.0 }
+instrument, module 2, sample 94: number 7 is FM ratio Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, sample 94: number 8 is FM index Linear { min: 0.0, max: 10.0 }
+instrument, module 2, sample 94: number 9 is Decay Square { max: 4.0 }
+instrument, module 2, sample 94: number 12 is Nse decay Square { max: 4.0 }
+instrument, module 2, sample 94: number 13 is Feedback Linear { min: 0.0, max: 1.0 }
 insert, module 1
 insert, module 1: first parameters 0-4
 insert, module 1, parameter 0 On: Track Choices

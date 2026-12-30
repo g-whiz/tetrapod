@@ -92,8 +92,9 @@ pub mod drawing_log {
     pub const START: &str = "start";
     /// The step ends.
     pub const DRAWN: &str = "drawn";
-    /// The step has changed one more tile. The line follows [`DRAWN`].
-    pub const TILE: &str = "tile";
+    /// The step has changed one more tile. The line follows [`DRAWN`]. It fits into one word,
+    /// because the emulator keeps at most 1 MiB of the log, and most lines are this one.
+    pub const TILE: &str = "box";
     /// Everything is drawn.
     pub const END: &str = "end";
 }
@@ -179,16 +180,16 @@ const GENERAL: &[Kernel] = &[
     Kernel::new("log2", filters::log2_sweep, (1005, 0x838c_3938_1dfa_9786)),
     Kernel::from_state("modulation", modulation::run, (433, 0x76b5_9fbd_b19c_8ac4)),
     Kernel::from_state("sequencer", sequencer::run, (2509, 0x4a46_e0ec_a7bc_4eb9)),
-    Kernel::from_state("project", project::run, (107, 0xb84f_e20e_2328_4e34)),
+    Kernel::from_state("project", project::run, (107, 0x33b2_72de_d214_f2f2)),
     Kernel::from_state(
         "store-usual",
         project::run_usual,
-        (59, 0x1498_78b6_f898_0cff),
+        (59, 0xf1f7_bdd9_dcc6_598e),
     ),
     Kernel::from_state(
         "store-largest",
         project::run_largest,
-        (127, 0xcdce_b570_8d97_715c),
+        (127, 0x8a88_ce5b_5725_f06b),
     ),
     Kernel::from_state(
         "store-faults",

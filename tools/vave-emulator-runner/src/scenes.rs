@@ -10,7 +10,8 @@ use crate::{
     display_watch::DisplayWatch,
     machine::power_on_firmware,
     prototype::{
-        ALGORITHM, EDIT, ENV, FIRST_KEY, FX, HOME, Heard, LFO, PrototypeError, SELECT, Script,
+        ALGORITHM, EDIT, ENV, FIRST_KEY, FX, HOME, Heard, LFO, OCTAVE_UP, PrototypeError, SELECT,
+        Script,
     },
     unit::Load,
 };
@@ -58,6 +59,17 @@ const EFFECTS: [i32; 3] = [1, 2, 3];
 /// The turns of SELECT from the first slot to the last one. The screen opens with the slot that
 /// was selected last.
 const LAST_SLOT: i32 = 2;
+const LAST_MODULATOR: i32 = 3;
+/// The turns from a filter with 12 dB per octave to one with 24 dB.
+const STEEP: i32 = 1;
+/// The turns of SELECT from the first type of a distortion to the sine fold, which needs the most
+/// cycles.
+const SINE_FOLD: i32 = 4;
+/// The page of a synthesizer with its filter, and the turns of its first knob that lead to the
+/// first of its types and from there to the low-pass with 24 dB per octave.
+const FILTER_PAGE: usize = 3;
+const FIRST_TYPE: i32 = -6;
+const LOW_24: i32 = 2;
 const TRACKS: i32 = 4;
 
 /// What the controls of the front panel do before a scene plays.
@@ -68,11 +80,19 @@ pub enum SceneSetup {
     Plain,
     /// They put three effects on each track.
     Effects,
-    /// They assign one modulator of each kind on the drums and on both synthesizers. The sampler
-    /// has no value for them.
+    /// They assign one modulator of each kind on every track.
     Modulators,
-    /// They do both.
+    /// They do both, and let the modulators also move an equalizer on each track.
     Everything,
+    /// They do both, make each filter steep, and choose the distortion that needs the most time,
+    /// with a bias, a tone, and a mix.
+    Costliest,
+}
+
+impl SceneSetup {
+    const fn has_effects(self) -> bool {
+        matches!(self, Self::Effects | Self::Everything | Self::Costliest)
+    }
 }
 
 /// Puts three effects on each track, with the controls that a user has, and selects the first
@@ -99,25 +119,33 @@ fn add_effects(script: &mut Script) -> Result<(), PrototypeError> {
     script.turn(SELECT, 1 - TRACKS)
 }
 
-/// Lets each modulator of three tracks move the value of another knob, chooses a kind for each,
-/// and selects the first track again.
+/// Holds LFO and lets each modulator of the track on the screen move the value of another knob. LFO
+/// stays held.
+fn assign_each_knob(script: &mut Script) -> Result<(), PrototypeError> {
+    script.key(LFO, true)?;
+    script.turn(ALGORITHM, -LAST_MODULATOR)?;
+    for (number, knob) in VALUE_KNOBS.into_iter().enumerate() {
+        if number > 0 {
+            script.turn(ALGORITHM, 1)?;
+        }
+        script.turn(knob, 25)?;
+    }
+    Ok(())
+}
+
+/// Lets each modulator of every track move the value of another knob, chooses a kind for each,
+/// and selects the first track again. The first knob of the sampler has no value that moves.
 fn assign_modulators(script: &mut Script) -> Result<(), PrototypeError> {
-    const LAST_MODULATOR: i32 = 3;
-    for (distance, opens_page) in [(0, true), (2, false), (1, false)] {
-        script.turn(SELECT, distance)?;
+    for (track, page) in (0..TRACKS).zip([Some(EDIT), Some(OCTAVE_UP), None, None]) {
+        if track > 0 {
+            script.turn(SELECT, 1)?;
+        }
         script.tap(EDIT)?;
-        if opens_page {
-            script.tap(EDIT)?;
+        if let Some(button) = page {
+            script.tap(button)?;
         }
         script.expect_new_screen("EDIT on a track")?;
-        script.key(LFO, true)?;
-        script.turn(ALGORITHM, -LAST_MODULATOR)?;
-        for (number, knob) in VALUE_KNOBS.into_iter().enumerate() {
-            if number > 0 {
-                script.turn(ALGORITHM, 1)?;
-            }
-            script.turn(knob, 25)?;
-        }
+        assign_each_knob(script)?;
         script.expect_new_screen("LFO and the knobs")?;
         script.tap(EDIT)?;
         script.key(LFO, false)?;
@@ -130,6 +158,72 @@ fn assign_modulators(script: &mut Script) -> Result<(), PrototypeError> {
         script.tap(HOME)?;
         script.tap(HOME)?;
         script.expect_new_screen("HOME from the modulators")?;
+    }
+    script.turn(SELECT, 1 - TRACKS)
+}
+
+/// Lets each modulator of every track move a value of the equalizer in the last slot, and selects
+/// the first track again.
+fn move_effects(script: &mut Script) -> Result<(), PrototypeError> {
+    for track in 0..TRACKS {
+        if track > 0 {
+            script.turn(SELECT, 1)?;
+        }
+        script.tap(FX)?;
+        script.turn(SELECT, LAST_SLOT)?;
+        script.tap(EDIT)?;
+        script.expect_new_screen("EDIT on an effect")?;
+        assign_each_knob(script)?;
+        script.expect_new_screen("LFO and the knobs on an effect")?;
+        script.key(LFO, false)?;
+        for _ in 0..3 {
+            script.tap(HOME)?;
+        }
+        script.expect_new_screen("HOME from an effect")?;
+    }
+    script.turn(SELECT, 1 - TRACKS)
+}
+
+/// Makes the filters in the first slot and in the synthesizers steep, and gives the distortion in
+/// the second slot its slowest type and all of its options. Selects the first track again.
+fn choose_costliest(script: &mut Script) -> Result<(), PrototypeError> {
+    let [first, bias, tone, last] = VALUE_KNOBS;
+    for track in 0..TRACKS {
+        if track > 0 {
+            script.turn(SELECT, 1)?;
+        }
+        script.tap(FX)?;
+        script.turn(SELECT, -LAST_SLOT)?;
+        script.tap(EDIT)?;
+        script.expect_new_screen("EDIT on a filter")?;
+        script.turn(last, STEEP)?;
+        script.expect_new_value("the slope of a filter")?;
+        script.tap(HOME)?;
+        script.turn(SELECT, 1)?;
+        script.tap(EDIT)?;
+        script.expect_new_screen("EDIT on a distortion")?;
+        script.turn(SELECT, SINE_FOLD)?;
+        for (knob, clicks) in [(bias, 25), (tone, 25), (last, -25)] {
+            script.turn(knob, clicks)?;
+        }
+        script.expect_new_value("the options of a distortion")?;
+        for _ in 0..3 {
+            script.tap(HOME)?;
+        }
+        script.expect_new_screen("HOME from a distortion")?;
+        if track >= 2 {
+            script.tap(EDIT)?;
+            for _ in 0..FILTER_PAGE {
+                script.tap(OCTAVE_UP)?;
+            }
+            script.expect_new_screen("the filter of a synthesizer")?;
+            script.turn(first, FIRST_TYPE)?;
+            script.turn(first, LOW_24)?;
+            script.expect_new_value("the type of a filter")?;
+            script.tap(HOME)?;
+            script.tap(HOME)?;
+            script.expect_new_screen("HOME from the filter")?;
+        }
     }
     script.turn(SELECT, 1 - TRACKS)
 }
@@ -157,7 +251,10 @@ pub struct SceneLoad {
     /// The time of the slowest block while knobs are turned on the overview and on the page of
     /// a sound of the drum kit, in thousandths of its length.
     pub turning: [u16; 2],
-    /// The longest time between two moves of the water, in milliseconds.
+    /// The same on the page of each insert effect of the drum kit, if it has any.
+    pub effects: Option<[u16; 3]>,
+    /// The longest time between two moves of the water, or between one and an edge of the
+    /// measurement, in milliseconds.
     pub gap: u64,
     /// The first strip of the display and the number of strips above the water that were drawn
     /// during this time.
@@ -187,7 +284,13 @@ impl fmt::Display for SceneLoad {
             self.gap_strips.0,
             self.gaps,
             self.page
-        )
+        )?;
+        self.effects.map_or(Ok(()), |[first, second, third]| {
+            write!(
+                f,
+                ". The slowest block takes {first}, {second}, and {third} while knobs turn on the pages of the three effects"
+            )
+        })
     }
 }
 
@@ -210,7 +313,14 @@ impl ChipScript {
             SceneSetup::Modulators => assign_modulators(&mut script),
             SceneSetup::Everything => {
                 add_effects(&mut script)?;
-                assign_modulators(&mut script)
+                assign_modulators(&mut script)?;
+                move_effects(&mut script)
+            }
+            SceneSetup::Costliest => {
+                add_effects(&mut script)?;
+                assign_modulators(&mut script)?;
+                choose_costliest(&mut script)?;
+                move_effects(&mut script)
             }
         });
         prepared.map_err(|error| error.to_string())?;
@@ -248,45 +358,76 @@ impl ChipScript {
         Ok(self.script.take_status()?.load)
     }
 
-    /// Turns the knobs one after the other on the overview, and then on the first page of the
-    /// drum kit. Notes the slowest block of both, and how long the page takes to open.
-    fn turn_knobs(&mut self, result: &mut SceneLoad) -> Result<(), String> {
-        let scene = result.scene;
-        for (number, slowest) in result.turning.iter_mut().enumerate() {
-            if number > 0 {
-                self.display.forget();
-                let start = self.script.board.soc().periph.ms();
-                for down in [true, false] {
-                    let key = Action::Key { id: ENV, down };
-                    self.script.board.bus().soc.periph.apply(&key);
-                    self.wait(PRESS_MILLIS, |_| ())?;
-                }
-                self.wait(PAGE_MILLIS, |_| ())?;
-                result.page = self.display.page_after(start);
-                self.load()?;
-            }
-            for (turn, enc) in VALUE_KNOBS.into_iter().cycle().take(TURNS).enumerate() {
-                let clicks = if (turn / VALUE_KNOBS.len()).is_multiple_of(2) {
-                    -1
-                } else {
-                    1
-                };
-                let action = Action::Enc { enc, clicks };
-                self.script.board.bus().soc.periph.apply(&action);
-                self.wait(TURN_MILLIS, |_| ())?;
-            }
-            let load = self.load()?;
-            if load.late > 0 {
-                return Err(format!(
-                    "scene {scene} plays with late blocks while knobs turn, {load:?}"
-                ));
-            }
-            *slowest = load.slowest;
+    /// Turns the knobs one after the other on the present screen, and returns the slowest block.
+    fn turn_knobs(&mut self, scene: usize) -> Result<u16, String> {
+        self.load()?;
+        for (turn, enc) in VALUE_KNOBS.into_iter().cycle().take(TURNS).enumerate() {
+            let clicks = if (turn / VALUE_KNOBS.len()).is_multiple_of(2) {
+                -1
+            } else {
+                1
+            };
+            let action = Action::Enc { enc, clicks };
+            self.script.board.bus().soc.periph.apply(&action);
+            self.wait(TURN_MILLIS, |_| ())?;
         }
+        let load = self.load()?;
+        if load.late > 0 {
+            return Err(format!(
+                "scene {scene} plays with late blocks while knobs turn, {load:?}"
+            ));
+        }
+        Ok(load.slowest)
+    }
+
+    /// Presses a button and waits until its screen is complete.
+    fn tap(&mut self, id: u8) -> Result<(), String> {
+        for down in [true, false] {
+            let key = Action::Key { id, down };
+            self.script.board.bus().soc.periph.apply(&key);
+            self.wait(PRESS_MILLIS, |_| ())?;
+        }
+        self.wait(PAGE_MILLIS, |_| ())
+    }
+
+    /// Turns the knobs on the overview, on the first page of the drum kit, and on the page of
+    /// each of its effects. Notes the slowest blocks, and how long the first page takes to open.
+    fn turn_all_knobs(&mut self, result: &mut SceneLoad, setup: SceneSetup) -> Result<(), String> {
+        let overview = self.turn_knobs(result.scene)?;
+        self.display.forget();
+        let start = self.script.board.soc().periph.ms();
+        self.tap(ENV)?;
+        let now = self.script.board.soc().periph.ms();
+        result.page = self.display.page_after(start, now).ok_or_else(|| {
+            format!(
+                "scene {} shows no complete page of the drum kit after ENV",
+                result.scene
+            )
+        })?;
+        result.turning = [overview, self.turn_knobs(result.scene)?];
+        if !setup.has_effects() {
+            return Ok(());
+        }
+        self.tap(HOME)?;
+        self.tap(FX)?;
+        let mut slowest = [0; 3];
+        for (slot, slowest) in slowest.iter_mut().enumerate() {
+            let clicks = if slot == 0 { -LAST_SLOT } else { 1 };
+            let action = Action::Enc {
+                enc: SELECT,
+                clicks,
+            };
+            self.script.board.bus().soc.periph.apply(&action);
+            self.wait(PRESS_MILLIS, |_| ())?;
+            self.tap(EDIT)?;
+            *slowest = self.turn_knobs(result.scene)?;
+            self.tap(HOME)?;
+        }
+        result.effects = Some(slowest);
         Ok(())
     }
 
-    fn measure(&mut self, scene: usize) -> Result<SceneLoad, String> {
+    fn measure(&mut self, scene: usize, setup: SceneSetup) -> Result<SceneLoad, String> {
         self.load()?;
         let first = self.script.board.soc().periph.audio.len();
         let mut result = SceneLoad {
@@ -298,12 +439,14 @@ impl ChipScript {
             second: 0,
             longest: 0,
             turning: [0; 2],
+            effects: None,
             gap: 0,
             gap_strips: (0, 0),
             gaps: 0,
             page: 0,
         };
         self.display.forget();
+        let start = self.script.board.soc().periph.ms();
         self.time.take_work();
         for _ in 0..LOOKS {
             self.wait(LOOK_MILLIS, |_| ())?;
@@ -320,13 +463,14 @@ impl ChipScript {
             result.second = result.second.max(share(work.second));
             result.longest = result.longest.max(work.longest * 1000 / PIECE_CYCLES);
         }
-        let gaps = self.display.gaps();
+        let end = self.script.board.soc().periph.ms();
+        let gaps = self.display.gaps(start, end);
         if let Some(longest) = gaps.iter().max_by_key(|gap| gap.millis) {
             (result.gap, result.gap_strips) = (longest.millis, longest.others);
         }
         let long = gaps.iter().filter(|gap| gap.millis > LONGEST_GAP_MILLIS);
         result.gaps = long.count();
-        self.turn_knobs(&mut result)?;
+        self.turn_all_knobs(&mut result, setup)?;
         let samples = &self.script.board.soc().periph.audio;
         let loudest = Heard::of(samples.get(first..).unwrap_or_default()).loudest();
         if loudest < LEAST_LEVEL {
@@ -337,7 +481,7 @@ impl ChipScript {
             Err(format!(
                 "expected at least {LEAST_PICTURES} pictures a second, {result}"
             ))
-        } else if gaps.is_empty() || result.gap > LONGEST_GAP_MILLIS {
+        } else if result.gap > LONGEST_GAP_MILLIS {
             Err(format!(
                 "expected water that moves at least every {LONGEST_GAP_MILLIS} ms, {result}"
             ))
@@ -404,24 +548,30 @@ pub fn check_scenes(
     model: ChipModel,
     setup: SceneSetup,
 ) -> Result<Vec<SceneLoad>, String> {
-    for_each_scene(|scene, key| ChipScript::playing(image, model, key, setup)?.measure(scene))
+    for_each_scene(|scene, key| {
+        ChipScript::playing(image, model, key, setup)?.measure(scene, setup)
+    })
 }
 
 /// Returns the lines of code that an image runs while each scene of its song plays, in the time
 /// that the chip needs by a model.
 ///
 /// The words are those of [`record_songs`](crate::record_songs), except that a word of all ones
-/// stands before each scene and at the end. All scenes come twice, and the first time is short.
+/// stands before each scene and at the end. The scenes play with both setups that have modulators
+/// and effects, one after the other. All of this comes twice, and the first time is short.
 ///
 /// # Errors
 ///
 /// Returns a description of an instruction whose cost no source gives, or of a fault.
 pub fn record_scenes(image: &[u8], model: ChipModel) -> Result<Vec<u32>, String> {
-    let scenes = for_each_scene(|_, key| {
-        let mut script = ChipScript::playing(image, model, key, SceneSetup::Everything)?;
-        let [first, second] = RECORDED_MILLIS;
-        Ok([script.record(first)?, script.record(second)?])
-    })?;
+    let mut scenes = Vec::new();
+    for setup in [SceneSetup::Everything, SceneSetup::Costliest] {
+        scenes.extend(for_each_scene(|_, key| {
+            let mut script = ChipScript::playing(image, model, key, setup)?;
+            let [first, second] = RECORDED_MILLIS;
+            Ok([script.record(first)?, script.record(second)?])
+        })?);
+    }
     let rounds = [0, 1].map(|round| scenes.iter().flat_map(move |scene| &scene[round]));
     let words = rounds.into_iter().flatten().copied();
     Ok(words.chain([u32::MAX]).collect())

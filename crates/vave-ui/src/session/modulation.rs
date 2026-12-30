@@ -1,12 +1,14 @@
 //! The modulators in a session, with their undo.
 
+use vave_engine::SAMPLER;
 use vave_mod::{
-    Descriptor, ModulatorCurve, ModulatorPosition, Norm, Place, SLOTS, SlotIndex, hash,
+    Descriptor, ModulatorCurve, ModulatorPosition, Norm, Place, SLOTS, SlotIndex, Sum, hash,
 };
 use vave_seq::{HistoryError, OTHER_BYTES, TRACKS, TrackIndex};
 
-use super::{Session, UndoKey, to_bytes};
+use super::{Session, TrackKind, UndoKey, to_bytes};
 use crate::{
+    MixerRow,
     modulators::{Assignment, Destination, Item, Limit, Modulation, Part, moved_step, parameter},
     sound,
 };
@@ -79,9 +81,49 @@ impl Session {
         destination: Destination,
     ) -> Option<(Descriptor, Norm)> {
         match destination.place {
+            Place::Instrument if Self::kind(track) == TrackKind::Sampler => {
+                let parameter = SAMPLER.parameters().get(usize::from(destination.number));
+                parameter.map(|parameter| (*parameter, parameter.default_value()))
+            }
             Place::Instrument => self.sounds.get(track, destination.number),
-            Place::Insert(_) | Place::NoteEffects | Place::Channel | Place::Slot(_) => None,
+            Place::Insert(slot) => self.effects.slot(track, slot).get(destination.number),
+            Place::Channel => {
+                let row = MixerRow::of_number(destination.number)?;
+                Some((*row.descriptor(), self.mixer.strip(track).stored(row)))
+            }
+            Place::NoteEffects | Place::Slot(_) => None,
         }
+    }
+
+    /// Returns where the modulators have moved a parameter from this value, from 0 to 1, or `None`
+    /// if none of them can move it. `output` returns the present output of a modulator.
+    pub(crate) fn moved_value(
+        &self,
+        track: TrackIndex,
+        (destination, stored): (Destination, Norm),
+        mut output: impl FnMut(SlotIndex) -> f32,
+    ) -> Option<f32> {
+        let assignments = self.modulation.track(track).assignments().iter().flatten();
+        let target = (destination.place, destination.number);
+        let mut assignments = assignments
+            .filter(|assignment| assignment.target() == target)
+            .peekable();
+        assignments.peek()?;
+        let sum = assignments.fold(Sum::from(stored), |sum, assignment| {
+            let output = output(assignment.slot());
+            sum.connection(assignment.amount().to_f32(), output, None)
+        });
+        Some(sum.limited())
+    }
+
+    /// Returns the present output of a modulator, which is 0 for one that does not run.
+    pub(crate) fn modulator_output(&self, track: TrackIndex, slot: SlotIndex) -> f32 {
+        let kind = self.modulation.track(track).get(slot).kind();
+        let position = self.modulator_position(track, slot);
+        let position = position.filter(|position| position.kind() == kind);
+        position.map_or(0.0, |position| {
+            self.modulator_curve(track, slot).output(position)
+        })
     }
 
     /// Turns the amount by which a modulator moves a parameter. An amount of 0 takes the
@@ -182,9 +224,14 @@ impl Session {
             self.modulation.exchange(place, old);
             return Err(error);
         }
+        self.count_modulation_change(track);
+        Ok(())
+    }
+
+    /// Counts a change of the modulators of a track.
+    pub(super) fn count_modulation_change(&mut self, track: TrackIndex) {
         if let Some(count) = self.modulation_changes.get_mut(usize::from(track.number())) {
             *count = count.wrapping_add(1);
         }
-        Ok(())
     }
 }

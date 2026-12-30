@@ -11,7 +11,7 @@ use vave_seq::{
 use crate::{
     Project, SharedModule,
     code::{self, Section},
-    counts::{BODY_BYTES, CHOP_RESERVED, CLIP_RECORD, LANE_RECORD, SECTION_HEADER, VALUE},
+    counts::{BODY_BYTES, CLIP_RECORD, LANE_RECORD, SECTION_HEADER, VALUE},
     value::{self, NO_VALUE},
 };
 
@@ -424,7 +424,7 @@ fn chops(sink: &mut dyn Sink, chops: &Chops) {
             let [low, middle, high, _] = sample.to_le_bytes();
             sink.put(&[low, middle, high]);
         }
-        sink.put(&[0; CHOP_RESERVED]);
+        sink.put(&chop.settings().to_bytes());
     }
 }
 
