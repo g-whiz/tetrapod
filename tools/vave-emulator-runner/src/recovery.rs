@@ -158,6 +158,7 @@ const BOOT_THE_RELEASE_BUILD: &[&str] = &[
     "clock 3.9% faster than expected",
     "clock 4.1% slower than expected",
     "clock 4.1% faster than expected",
+    "clock found at 320 MHz and slower than expected",
     "status after more than two minutes",
     "second processor that never starts for the sound of a release build",
     "second processor that stops during the sound of a release build",

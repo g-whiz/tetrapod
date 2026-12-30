@@ -43,7 +43,7 @@ fn an_image_without_a_recovery_core_fails_every_scenario() {
         failures
     });
     // One scenario boots both builds.
-    assert_eq!(failures.each_ref().map(Vec::len), [15, 138], "{failures:?}");
+    assert_eq!(failures.each_ref().map(Vec::len), [16, 137], "{failures:?}");
     let mut failures = failures.concat();
     failures.sort_unstable();
     failures.dedup_by_key(|(name, _)| *name);
