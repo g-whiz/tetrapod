@@ -742,3 +742,38 @@ fn the_mixer_shows_the_range_beside_the_slider_of_the_value() {
         stage.turn(Knob::Select, 1);
     }
 }
+
+/// The parameters that shift the cycle and the length of all chops have twice the range of these
+/// values, so a modulator moves the values twice as far as a pitch with the same amount.
+#[test]
+fn the_cards_of_a_stretched_chop_show_the_whole_reach_of_a_modulator() {
+    let mut stage = first_screen(1);
+    stage.tap(button(Button::OctaveUp));
+    stage.tap(button(Button::OctaveUp));
+    stage.turn(Knob::One, 3);
+    stage.turn(Knob::Three, -12);
+    stage.turn(Knob::Four, 6);
+    let strip = |knob: Knob, amount: i8| {
+        let mut stage = stage.fork();
+        assign(&mut stage, &[(knob, amount)]);
+        let first = match knob {
+            Knob::Two => 68,
+            Knob::Three => 128,
+            _ => 186,
+        };
+        let picture = stage.drawn_from(0);
+        let rows = picture.chunks(240).skip(147).take(7);
+        rows.map(|row| row[first..first + 44].to_vec())
+            .collect::<Vec<_>>()
+    };
+    let expected = strip(Knob::Two, 40);
+    assert!(strip(Knob::Four, 20) == expected, "the length");
+    assert_ne!(strip(Knob::Four, 40), expected);
+    let reach = |strip: &[Vec<[u8; 2]>]| {
+        let line = expected[3][12];
+        strip[3].iter().filter(|pixel| **pixel == line).count()
+    };
+    let cycle = reach(&strip(Knob::Three, 20));
+    assert!(reach(&expected) > 20);
+    assert!(cycle.abs_diff(reach(&expected)) <= 1, "the cycle: {cycle}");
+}

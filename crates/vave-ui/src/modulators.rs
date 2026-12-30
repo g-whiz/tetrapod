@@ -1,7 +1,8 @@
 //! The modulators of the tracks and what they move, and the pages that show them.
 
 use vave_engine::{
-    SAMPLER_CYCLE, SAMPLER_LENGTH, SAMPLER_LEVEL, SAMPLER_PAN, SAMPLER_PITCH, chops::ChopSettings,
+    SAMPLER, SAMPLER_CYCLE, SAMPLER_LENGTH, SAMPLER_LEVEL, SAMPLER_PAN, SAMPLER_PITCH,
+    chops::{CHOP, ChopSettings},
 };
 use vave_mod::{
     Access, Amount, CONNECTIONS, Curve, Descriptor, InsertIndex, ModulatorKind, Norm, Place,
@@ -149,18 +150,47 @@ impl Destination {
         if Session::kind(track) != TrackKind::Sampler {
             return Some(Self::of_instrument(number));
         }
-        Some(Self::of_instrument(
-            match ChopValue::from_number(number).setting {
-                ChopSettings::LEVEL => SAMPLER_LEVEL,
-                ChopSettings::PITCH => SAMPLER_PITCH,
-                ChopSettings::PAN => SAMPLER_PAN,
-                ChopSettings::CYCLE => SAMPLER_CYCLE,
-                ChopSettings::LENGTH => SAMPLER_LENGTH,
-                _ => return None,
-            },
-        ))
+        let setting = ChopValue::from_number(number).setting;
+        let (_, number) = OF_ALL_CHOPS
+            .iter()
+            .find(|(of_chop, _)| *of_chop == setting)?;
+        Some(Self::of_instrument(*number))
+    }
+
+    /// Returns how much further a modulator moves the value on its card than an equal part of the
+    /// range of that value. It is 1, except where the parameter that moves all chops has another
+    /// range than the value of a chop.
+    pub(crate) fn scale_on_card(self, track: TrackIndex) -> f32 {
+        if Session::kind(track) != TrackKind::Sampler || self.place != Place::Instrument {
+            return 1.0;
+        }
+        let ranges = OF_ALL_CHOPS
+            .iter()
+            .find(|(_, number)| *number == self.number)
+            .and_then(|(setting, number)| {
+                let of_all = SAMPLER.parameters().get(usize::from(*number))?;
+                Some((of_all, CHOP.get(usize::from(*setting))?))
+            });
+        ranges.map_or(1.0, |(of_all, of_chop)| {
+            match (of_all.curve(), of_chop.curve()) {
+                (Curve::Linear { min, max }, Curve::Exponential { octaves, .. }) => {
+                    (max - min) / octaves
+                }
+                _ => 1.0,
+            }
+        })
     }
 }
+
+/// The values of a chop that a modulator can move, each with the parameter of the sampler that
+/// moves it for all chops.
+const OF_ALL_CHOPS: [(u8, u8); 5] = [
+    (ChopSettings::LEVEL, SAMPLER_LEVEL),
+    (ChopSettings::PITCH, SAMPLER_PITCH),
+    (ChopSettings::PAN, SAMPLER_PAN),
+    (ChopSettings::CYCLE, SAMPLER_CYCLE),
+    (ChopSettings::LENGTH, SAMPLER_LENGTH),
+];
 
 /// Returns whether a modulator can move a parameter.
 pub(crate) fn is_movable(parameter: &Descriptor) -> bool {
