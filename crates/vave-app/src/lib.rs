@@ -38,7 +38,7 @@ pub use input::{Input, PacketKind};
 pub use lights::{Dimmer, PanelLights, pulse_brightness};
 pub use limit::limit;
 pub use vave_demo::{Keeper, KeeperMemory, RamFlash};
-pub use vave_engine::{Cores, OneCore};
+pub use vave_engine::{Cores, OneCore, Track};
 #[cfg(feature = "measurement")]
 pub use vave_kernels::Misses;
 pub use vave_recovery::LoadReport;

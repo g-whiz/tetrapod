@@ -130,6 +130,46 @@ impl TrackModulation {
         }
     }
 
+    /// Makes the modulation like a [new](Self::new) one where it lies, without a copy of all of
+    /// it on the stack.
+    #[inline(never)]
+    pub fn start_anew(&mut self) {
+        let Self {
+            patch,
+            targets,
+            is_sorted,
+            has_new_lanes,
+            values,
+            segments,
+            moved,
+            changed,
+            slots,
+            sources,
+            voices,
+            latest,
+            latest_note,
+            has_new_note,
+            position,
+            clip_start,
+        } = self;
+        patch.clone_from(const { &Patch::new() });
+        targets.start_anew();
+        *is_sorted = true;
+        *has_new_lanes = false;
+        values.fill(0.0);
+        segments.fill(None);
+        *moved = Moved::NOTHING;
+        *changed = 0;
+        slots.fill(Slot::EMPTY);
+        *sources = Sources::INITIAL;
+        *voices = Voices::IDLE;
+        *latest = None;
+        *latest_note = NoteStart::NONE;
+        *has_new_note = false;
+        *position = Cycles::ZERO;
+        *clip_start = Cycles::ZERO;
+    }
+
     /// Returns the patch that the track plays.
     #[must_use]
     pub const fn patch(&self) -> &Patch {

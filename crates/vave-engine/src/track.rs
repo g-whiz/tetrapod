@@ -258,6 +258,37 @@ impl Track {
         }
     }
 
+    /// Makes the track like a [new](Self::new) one where it lies, whatever it held, without a
+    /// copy of all of it on the stack.
+    #[inline(never)]
+    pub fn start_anew(&mut self) {
+        let Self {
+            chain:
+                Chain {
+                    modulation,
+                    instrument,
+                    unknown,
+                    inserts,
+                    channel,
+                    tempo,
+                    leaving,
+                    is_silent,
+                },
+            audio,
+            report,
+        } = self;
+        modulation.start_anew();
+        *instrument = Instrument::Empty;
+        *unknown = None;
+        *inserts = Inserts::new();
+        *channel = Channel::EMPTY;
+        *tempo = Tempo::FIRST;
+        *leaving = None;
+        *is_silent = true;
+        *audio = TrackAudio::SILENT;
+        *report = TrackReport::new();
+    }
+
     /// Plays the next block, which [`audio`](Self::audio) then returns.
     ///
     /// If a sample is not finite, the block is silent, and the instrument and the insert

@@ -212,6 +212,7 @@ impl Sequencer {
 
     /// Makes the sequencer like a [new](Self::new) one where it lies, without a copy of all of
     /// it on the stack.
+    #[inline(never)]
     pub fn start_anew(&mut self) {
         let Self {
             tracks,

@@ -158,6 +158,7 @@ impl History {
     }
 
     /// Makes the history like a [new](Self::new) one where it lies, without a copy on the stack.
+    #[inline(never)]
     pub fn start_anew(&mut self) {
         let Self {
             entries,

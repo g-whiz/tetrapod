@@ -191,7 +191,7 @@ The start that writes in step 2 holds CPU1. `vave-firmware-store` first tests at
 
 Between two operations, `flash_projects.rs` waits until 350 ms have passed since the end of the last one. The driver asks for a feed of the watchdog after each operation, and learns of it up to 300 ms late (Section 5.3). Meanwhile the main loop fills the output with zeros, polls the controls, and draws. The interface obeys no press. The service interrupt also runs there and feeds the watchdog.
 
-A small project took 19 operations and 6.6 s in the emulator. Nearly all of this is the pause of 350 ms, so the times of the chip change it little. The largest project so far, with 13,339 bytes, needs about 60 operations and 21 s (calculated). A rule that asks only for a feed that is at most 0.5 s old would allow several operations for each feed, and a save would take about 1 s (calculated). That rule would be weaker, so it is left to a decision (question 11). The longest pause is one step that erases sector 0, with 23 ms by the times of Section 3.2 (calculated).
+A small project took 19 operations and 6.6 s in the emulator. Nearly all of this is the pause of 350 ms, so the times of the chip change it little. The largest project so far, with 13,431 bytes, needs about 60 operations and 21 s (calculated). A rule that asks only for a feed that is at most 0.5 s old would allow several operations for each feed, and a save would take about 1 s (calculated). That rule would be weaker, so it is left to a decision (question 11). The longest pause is one step that erases sector 0, with 23 ms by the times of Section 3.2 (calculated).
 
 Loading and scanning only read the window. They need no standstill.
 
@@ -550,7 +550,12 @@ Questions for the owner:
 3. Answered for step 2 on 2026-12-30: without the protection. Open for step 3: may the driver protect the boot area with the protection bits of the chip while it saves (Section 5.4)? This project recommends it. It is the only barrier that also stops a wrong address on the bus. In return, the firmware writes a register of the chip that also decides how the chip starts. The setting ends at power-off. A mistake in the driver could make it permanent. The unit would then still start, and M-Flasher can clear it through M-Bootloader (inferred from the code of M-Bootloader).
 4. Answered for step 2 on 2026-12-30: without a dongle. Open for step 3: shall a recovery dongle be built and tested before it? Nothing that has been tried so far can repair a damaged boot area. This project recommends it, because step 2 is the first time that code of this project writes flash while it runs.
 
-11. May the driver make several operations for each feed of the watchdog, as long as the last feed is at most 0.5 s old (Section 4.6)? A save would take about 1 s in place of 7 to 21 s.
+11. May the driver make several operations for each feed of the watchdog, as long as the last feed is at most 0.5 s old (Section 4.6)? A save would take about 1 s in place of 7 to 21 s. The proposal of this project is a pause of 20 ms in place of 350 ms (all figures calculated):
+
+    - The driver would no longer ask for a feed after each operation. The 0.5 s, the reports of the audio path and of the USB poll after each operation, and every other check of Section 5.3 stay.
+    - Between two operations, the interrupts are open for 20 ms. The service interrupt then runs about 200 times, and the recovery core feeds every 250 ms, as it does without a save. An operation begins at most 0.5 s after a feed and masks interrupts for at most about 4 s, which leaves 3.5 s of the 8 s of the watchdog.
+    - What gets lost is the certainty that a feed has happened between any two operations. The driver would notice missing feeds only when the last one is more than 0.5 s old.
+    - A small project of 19 operations would take about 0.4 s, and the largest one of about 60 operations about 1.4 s.
 
 Technical questions:
 

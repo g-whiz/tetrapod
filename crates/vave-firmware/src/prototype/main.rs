@@ -16,10 +16,10 @@ mod scanner;
 mod service;
 #[path = "../stop.rs"]
 mod stop;
-#[path = "../storage.rs"]
-mod storage;
 #[path = "../vector.rs"]
 mod vector;
+#[path = "../zeros.rs"]
+mod zeros;
 
 #[cfg(target_os = "none")]
 #[path = "../no_recovery.rs"]
@@ -35,7 +35,7 @@ use fm1::{
 use static_cell::ConstStaticCell;
 use vave_app::{
     App, BLOCK_FRAMES, Block, Input, Keeper, KeeperMemory, OneCore, REGION_HEIGHT, RamFlash,
-    Region, Time,
+    Region, Storage, Time,
 };
 use vave_demo::ComputedBreaks;
 use vave_ui::{
@@ -58,6 +58,7 @@ const NOTICE: [&str; 6] = [
     "Press any key",
 ];
 
+static STORAGE: Storage = Storage::with(zeros::SESSION, [zeros::TRACK; _]);
 static BREAKS: ComputedBreaks = ComputedBreaks::new();
 static NOTICE_PICTURE: ConstStaticCell<Picture> = ConstStaticCell::new(Picture::new());
 static FLASH: ConstStaticCell<RamFlash> = ConstStaticCell::new(RamFlash::new());
@@ -72,7 +73,7 @@ fn run(board: Board) -> ! {
 #[inline(never)]
 fn set_up(board: Board) -> Device {
     vector::enable_exceptions();
-    let mut app = App::with_computed_breaks(&storage::STORAGE, &BREAKS, cycles);
+    let mut app = App::with_computed_breaks(&STORAGE, &BREAKS, cycles);
     app.set_stereo(true);
     let mut projects = Keeper::new(FLASH.take(), KEEPER.take());
     if !app.offer_projects(&mut projects) {

@@ -88,12 +88,12 @@ mod small_worker;
 mod stall_counters;
 mod status;
 mod stop;
-mod storage;
 #[cfg(feature = "recovery-test")]
 mod test_commands;
 #[cfg(feature = "recovery-test")]
 mod test_lights;
 mod vector;
+mod zeros;
 
 use fm1::{
     Board, HeadphoneJack,
@@ -102,7 +102,7 @@ use fm1::{
     time::{Timers, cycles},
 };
 use static_cell::ConstStaticCell;
-use vave_app::{App, BLOCK_FRAMES, Block, Input, LoadReport, REGION_HEIGHT, Region, Time};
+use vave_app::{App, BLOCK_FRAMES, Block, Input, LoadReport, REGION_HEIGHT, Region, Storage, Time};
 use vave_recovery::{Path, SysExReader, sysex_bytes};
 #[cfg(feature = "recovery-test")]
 use {fm1::power::SupplySetup, vave_app::BothCores, vave_recovery::STATUS_MESSAGE};
@@ -116,6 +116,7 @@ const LIGHTS_MILLIS: u32 = 40;
 /// times a second, and the main loop never masks it for as long as this.
 const LOST_INTERRUPT_TICKS: u32 = Timers::CRYSTAL_HZ / 10;
 
+static STORAGE: Storage = Storage::with(zeros::SESSION, [zeros::TRACK; _]);
 static BLOCK: ConstStaticCell<Block> = ConstStaticCell::new([[0; 2]; BLOCK_FRAMES]);
 
 #[expect(
@@ -239,7 +240,7 @@ fn run() -> ! {
 /// Returns before the main loop starts, so that its temporary values leave the stack.
 #[inline(never)]
 fn create_app(_: &ram_code::Loaded) -> App {
-    let app = App::new(&storage::STORAGE, cycles);
+    let app = App::new(&STORAGE, cycles);
     #[cfg(feature = "emulator-log")]
     if !app.has_whole_demo() {
         emulator_log::write_line("vave-firmware: the demo song is not whole");

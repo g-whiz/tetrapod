@@ -37,12 +37,12 @@ const _: () = assert!(
 /// Everything that a [`Sound`] keeps outside of the stack.
 ///
 /// A program holds it in a static and lends it to one [`Sound`]. All of its bytes are zero at
-/// first, so an image does not store them.
+/// first, apart from the tracks, so an image does not store them.
 pub struct Memory {
     mixer: StaticCell<vave_engine::mixer::Mixer>,
     patches: StaticCell<[Patch; TRACKS]>,
     changes: StaticCell<[Changes; TRACKS]>,
-    tracks: [StaticCell<Track>; TRACKS],
+    tracks: [ConstStaticCell<Track>; TRACKS],
     events: StaticCell<BlockOutput>,
     effects: StaticCell<Effects>,
     mixed: ConstStaticCell<StereoBlock>,
@@ -66,17 +66,36 @@ impl Default for Memory {
 
 impl Memory {
     /// Creates the memory, which a constant or a static holds without a temporary
-    /// copy on the stack.
+    /// copy on the stack. A static with it takes the whole size of the tracks in an image.
     #[expect(
         clippy::large_stack_arrays,
         reason = "a constant or a static holds the value without a copy on the stack"
     )]
     #[must_use]
     pub const fn new() -> Self {
+        Self::with([const { Track::new() }; TRACKS])
+    }
+
+    /// Creates the memory with these values in the place of the tracks, for a program that
+    /// wants a static of zeros, which takes no room in its image.
+    ///
+    /// A [`Sound`] makes the tracks new before it reads them, so the values have no other effect.
+    #[expect(
+        clippy::large_stack_arrays,
+        reason = "a constant or a static holds the value without a copy on the stack"
+    )]
+    #[must_use]
+    pub const fn with(tracks: [Track; TRACKS]) -> Self {
+        let [first, second, third, fourth] = tracks;
         Self {
             patches: StaticCell::new(),
             changes: StaticCell::new(),
-            tracks: [const { StaticCell::new() }; TRACKS],
+            tracks: [
+                ConstStaticCell::new(first),
+                ConstStaticCell::new(second),
+                ConstStaticCell::new(third),
+                ConstStaticCell::new(fourth),
+            ],
             mixer: StaticCell::new(),
             events: StaticCell::new(),
             effects: StaticCell::new(),
@@ -159,10 +178,11 @@ fn changes(cell: &'static StaticCell<[Changes; TRACKS]>) -> &'static mut [Change
     cell.init_with(|| [Changes::NONE; TRACKS])
 }
 
-/// Copies the start value from a constant, because no stack of the device can hold it.
 #[inline(never)]
-fn track(cell: &'static StaticCell<Track>) -> &'static mut Track {
-    cell.init_with(|| const { Track::new() })
+fn track(cell: &'static ConstStaticCell<Track>) -> &'static mut Track {
+    let track = cell.take();
+    track.start_anew();
+    track
 }
 
 #[inline(never)]

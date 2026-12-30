@@ -16,6 +16,7 @@ mod panel_lines {
 #[cfg(target_os = "none")]
 #[path = "no_recovery.rs"]
 mod recovery;
+mod zeros;
 
 use core::hint::black_box;
 
@@ -138,13 +139,13 @@ const TURNS: [(Knob, i8); 4] = [
     (Knob::Four, 12),
 ];
 
-static SESSION: ConstStaticCell<Session> = ConstStaticCell::new(Session::new());
+static SESSION: ConstStaticCell<Session> = ConstStaticCell::new(zeros::SESSION);
 static DRAWING: ConstStaticCell<Picture> = ConstStaticCell::new(Picture::new());
 static OUTPUT: ConstStaticCell<BlockOutput> = ConstStaticCell::new(BlockOutput::new());
 static INTERFACE: StaticCell<Interface> = StaticCell::new();
 /// The interface after the list of projects, which the first one keeps offering.
 static LATER_INTERFACE: StaticCell<Interface> = StaticCell::new();
-static MEMORY: Memory = Memory::new();
+static MEMORY: Memory = Memory::with([zeros::TRACK; _]);
 static BREAKS: ComputedBreaks = ComputedBreaks::new();
 static BLOCK: ConstStaticCell<[Frame; FRAMES]> = ConstStaticCell::new([[0; 2]; FRAMES]);
 
@@ -160,6 +161,7 @@ struct Device {
 
 fn run(_: Board) -> ! {
     let session = SESSION.take();
+    session.start_anew();
     let (sound, filled) = Sound::with_demo(&MEMORY, Breaks::Computed(&BREAKS), session);
     if filled.is_err() {
         write_line("the demo does not fit");

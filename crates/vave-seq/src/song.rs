@@ -283,6 +283,7 @@ impl Song {
     /// Makes the song like a [new](Self::new) one where it lies, without a copy on the stack.
     ///
     /// [`Edit::Reset`] also empties a song, but keeps the counts of its changes.
+    #[inline(never)]
     pub fn start_anew(&mut self) {
         let Self {
             chunks,

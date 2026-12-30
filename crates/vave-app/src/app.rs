@@ -10,8 +10,9 @@ mod timing;
 use core::{fmt, mem};
 
 use static_cell::{ConstStaticCell, StaticCell};
-use vave_demo::{Breaks, ComputedBreaks, Keeper, Memory, Sound};
+use vave_demo::{Breaks, ComputedBreaks, Keeper, Memory, Sound, TRACKS};
 use vave_engine::Cores;
+use vave_engine::Track;
 use vave_project::ProjectFlash;
 use vave_recovery::LoadReport;
 use vave_ui::{
@@ -70,23 +71,28 @@ impl fmt::Debug for Storage {
 }
 
 impl Storage {
-    /// Creates the storage. A static with it takes the whole size of a session in an image.
+    /// Creates the storage. A static with it takes the whole size of a session and of the
+    /// tracks in an image.
+    #[expect(
+        clippy::large_stack_arrays,
+        reason = "a constant or a static holds the value without a copy on the stack"
+    )]
     #[must_use]
     pub const fn new() -> Self {
-        Self::with(Session::new())
+        Self::with(Session::new(), [const { Track::new() }; TRACKS])
     }
 
-    /// Creates the storage with this value in the place of the session, for a program that wants
+    /// Creates the storage with these values in the place of the session and of the tracks, for a program that wants
     /// a static of zeros, which takes no room in its image.
     ///
-    /// The [`App`] makes the session new before it reads it, so the value has no other effect.
+    /// The [`App`] makes them new before it reads them, so the values have no other effect.
     #[must_use]
-    pub const fn with(session: Session) -> Self {
+    pub const fn with(session: Session, tracks: [Track; TRACKS]) -> Self {
         Self {
             session: ConstStaticCell::new(session),
             picture: StaticCell::new(),
             interface: StaticCell::new(),
-            sounds: Memory::new(),
+            sounds: Memory::with(tracks),
             #[cfg(feature = "measurement")]
             breaks: ComputedBreaks::new(),
         }

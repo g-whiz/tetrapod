@@ -406,6 +406,36 @@ impl Targets {
         voice_sources: 0,
     };
 
+    /// Sets every field to that of [`EMPTY`](Self::EMPTY), without a copy of all of them.
+    pub(crate) fn start_anew(&mut self) {
+        let Self {
+            linked,
+            by_parameter,
+            list,
+            list_sources,
+            voice_list,
+            links,
+            lanes,
+            has_lanes,
+            slots,
+            sounds,
+            macros,
+            voice_sources,
+        } = self;
+        *linked = ParameterSet::EMPTY;
+        by_parameter.fill(Entry::NONE);
+        *list = const { [Target::UNUSED; TARGETS] };
+        list_sources.fill(SourceIndex::NEW_START);
+        *voice_list = const { [VoiceTarget::UNUSED; VOICE_TARGETS] };
+        *links = const { [Link::UNUSED; CONNECTIONS] };
+        lanes.fill(None);
+        *has_lanes = false;
+        slots.fill(SlotTargets::EMPTY);
+        *sounds = SlotTargets::EMPTY;
+        macros.fill(Sum::new(0.0));
+        *voice_sources = 0;
+    }
+
     /// Computes targets that connections move for the whole track, and hands the
     /// sums on to the voices. Returns whether it has computed any.
     ///

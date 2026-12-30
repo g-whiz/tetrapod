@@ -217,6 +217,12 @@ fn a_track_plays_its_parts_in_their_order() {
         }
         let audible = loudest.iter().filter(|peak| **peak > 0.001);
         assert!(audible.count() > 2, "{loudest:?}");
+        let new = format!("{:?}", Track::new());
+        for mut track in tracks {
+            assert_ne!(format!("{track:?}"), new);
+            track.start_anew();
+            assert_eq!(format!("{track:?}"), new);
+        }
     }
 }
 

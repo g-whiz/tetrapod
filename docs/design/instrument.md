@@ -55,14 +55,14 @@ The crate exists so that most changes stay out of the dependency hash. The hash 
 
 The set-up takes longer than a block, so the firmware creates the `App` before it starts the audio output.
 
-The memory of an `App` lies in a `Storage`, which the firmware keeps in a static, because the main stack of 16 KiB could not hold it. Apart from the session, the parts of a `Storage` have no value at the start, so they take no space in the flash image (Section 3.1).
+The memory of an `App` lies in a `Storage`, which the firmware keeps in a static, because the main stack of 16 KiB could not hold it. Apart from the session and the four tracks, the parts of a `Storage` have no value at the start, so they take no space in the flash image (Section 3.1).
 
-`App::new` sets the parts up one after another, each in a function of its own, so that no two temporary copies are on the stack at once. The session, which holds the song, is too large for the stack. As a constant in flash, its start value took 24,688 bytes. The memory of the session therefore starts as zeros in the firmware and in `vave-prototype`, and `Session::start_anew` makes it new where it lies. The rules for this are:
+`App::new` sets the parts up one after another, each in a function of its own, so that no two temporary copies are on the stack at once. The session, which holds the song, and a track are too large for the stack. As constants in flash, their start values took 24,688 and 11,988 bytes. Their memory therefore starts as zeros in the firmware, `vave-prototype`, and `vave-drawing-cost`, and `Session::start_anew` and `Track::start_anew` make them new where they lie, with 1.9 KB of code. The rules for this are:
 
-- `storage.rs` of `vave-firmware` gives `Storage::with` a constant of zeros. The compiler evaluates it and refuses a type that zeros do not fit. A session therefore holds an `Option` in place of an empty list of recordings, because a reference is never zero.
+- `zeros.rs` of `vave-firmware` gives `Storage::with` constants of zeros. The compiler evaluates them and refuses a type that zeros do not fit. A session therefore holds an `Option` in place of an empty list of recordings, because a reference is never zero.
 - The start-up code writes the zeros before anything else runs.
-- `App::new` takes the memory out of its cell, makes it new, and only then uses it. Neither an interrupt nor CPU1 has a reference to it before.
-- `start_anew` names every field, so a new field that it forgets does not compile. A test compares a used session after the call with a new one.
+- `App::new` takes each part out of its cell, makes it new, and only then uses it. Neither an interrupt nor CPU1 has a reference to it before.
+- `start_anew` names every field, so a new field that it forgets does not compile. Tests compare a used session and used tracks after the call with new ones.
 
 ### 3.1. Other Contents
 

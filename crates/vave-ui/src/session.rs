@@ -212,7 +212,7 @@ impl Session {
         modulation.copy_from(const { &Modulation::new() });
         *modulation_changes = [0; TRACKS];
         *modulator_positions = [[None; SLOTS]; TRACKS];
-        *live = Live::new();
+        live.start_anew();
         *effects = Effects::START;
         *block_start = 0;
         *peaks = [0; TRACKS];
