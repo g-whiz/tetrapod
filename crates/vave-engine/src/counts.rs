@@ -1,4 +1,4 @@
-use vave_mod::{ModuleDescriptor, ModuleKind, VOICES};
+use vave_mod::{INSERT_PARAMETERS, ModuleDescriptor, ModuleKind, VOICES};
 use vave_seq::TRACKS;
 
 use crate::{KIT, SAMPLER};
@@ -17,8 +17,8 @@ pub const SOUNDING_HITS: usize = VOICES;
 pub const SYNTHESIZER_VOICES: usize = VOICES;
 
 /// The largest number of parameters whose values a [`TrackReport`](crate::TrackReport)
-/// holds for the screen.
-pub const SHOWN_PARAMETERS: usize = 8;
+/// holds for the screen, which is enough for a whole insert effect.
+pub const SHOWN_PARAMETERS: usize = INSERT_PARAMETERS;
 
 /// The largest number of single changes that a track takes in a block.
 pub const PATCH_CHANGES: usize = 32;

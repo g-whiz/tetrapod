@@ -136,7 +136,7 @@ The host that the unit is connected to is called "the Raspberry Pi 2".
 
 The reader knows Rust but may know nothing about synthesis or about the FM-1. An author defines a term from audio or from the hardware, or links to its definition, on its first use in the documentation of each item.
 
-Code and its comments cite no document under `docs/`, no section of one, and no rule identifier. They also hold no project history, such as a milestone. The documents cite the code, never the reverse. `check-doc-references` enforces the citations, and history wording is a judgement rule.
+Code and its comments cite no document under `docs/`, no section of one, and no rule identifier. They also hold no project history, such as a milestone. The documents cite the code, never the reverse. The TOML and JSON files under `docs/` are part of the documents and may cite them. `check-doc-references` enforces the citations, and history wording is a judgement rule.
 
 ### 7.2. Comments in Code
 

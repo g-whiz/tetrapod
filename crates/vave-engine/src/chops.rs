@@ -5,6 +5,7 @@ mod settings;
 use core::num::NonZero;
 
 pub use crate::tables::CHOP;
+pub(crate) use settings::pitch_factor;
 pub use settings::{ChopMode, ChopSettings, ChopSpeed};
 
 use crate::{Recording, SampleFormat};
@@ -177,7 +178,7 @@ impl ChopLength {
 pub struct Chops([Option<Chop>; Self::COUNT]);
 
 const _: () = assert!(
-    size_of::<Chops>() == 20 * Chops::COUNT,
+    size_of::<Chops>() == 24 * Chops::COUNT,
     "a chop that is not set takes no memory of its own"
 );
 

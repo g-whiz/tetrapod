@@ -77,7 +77,7 @@ impl Editor {
     }
 }
 
-fn brightness(pixel: [u8; 2]) -> u32 {
+pub(crate) fn brightness(pixel: [u8; 2]) -> u32 {
     let pixel = u32::from(u16::from_be_bytes(pixel));
     (pixel >> 11) + (pixel >> 6 & 0x1f) + (pixel & 0x1f)
 }

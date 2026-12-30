@@ -181,16 +181,20 @@ fn a_chop_that_starts_at_the_end_of_its_recording_stays_finite_and_short() {
     let data = noise(48);
     let recordings = [recording(&data, SAMPLES, 1)];
     for left in [1, 2, 20, 31, 32, 33, 100, 128, 200] {
-        for pitch in [Norm::ZERO, Norm::HALF, Norm::ONE] {
+        for (pitch, speed) in [Norm::ZERO, Norm::HALF, Norm::ONE]
+            .into_iter()
+            .flat_map(|pitch| (0..4).map(move |speed| (pitch, Norm::for_choice(speed, 4))))
+        {
             let start = SAMPLES - left;
-            let chop = with(chop(0, start, start + 9000), &[(PITCH, pitch)]);
+            let settings = [(PITCH, pitch), (ChopSettings::SPEED, speed)];
+            let chop = with(chop(0, start, start + 9000), &settings);
             let mut stage = Stage::new(&recordings, &[chop], &[]);
             stage.press(&[down(0, 0)]);
             stage.run(16_384);
             let mut samples = stage.audio.iter().flatten();
             assert!(
                 samples.all(|sample| sample.is_finite() && sample.abs() <= 1.5),
-                "{left} samples left, {pitch:?}"
+                "{left} samples left, {pitch:?}, {speed:?}"
             );
             assert!(stage.audio[0][16_000..].iter().all(|sample| *sample == 0.0));
         }

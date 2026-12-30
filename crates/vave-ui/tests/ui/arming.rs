@@ -65,18 +65,21 @@ fn icon_colours(stage: &Stage, on: usize) -> (bool, bool) {
     (has(ink), has(TRACKS[on]))
 }
 
-/// Returns whether REC is lit now and at the end of a pulse.
+/// Returns whether REC is lit at the start and in the second half of a beat of 364 ms while the
+/// song is stopped.
 fn rec_light(stage: &Stage) -> (bool, bool) {
     let mut stage = stage.fork();
+    stage.session.command(Command::Stop);
+    stage.play(5);
     let mut at = |now| {
         stage.now = now;
         stage.is_lit(REC)
     };
-    (at(10_000), at(11_900))
+    (at(3_630), at(3_630 + 250))
 }
 
 const SOLID: (bool, bool) = (true, true);
-const PULSE: (bool, bool) = (true, false);
+const BEAT: (bool, bool) = (true, false);
 
 fn status(stage: &Stage) -> String {
     format!("{:?}", stage.session.status(&stage.patches))
@@ -92,7 +95,7 @@ fn rec_arms_the_highlighted_track_moves_to_another_one_and_ends() {
         stage.tap(REC);
         assert_eq!(played(&stage), Some(on), "track {on}");
         assert_eq!(marked(&stage), [usize::from(on)]);
-        assert_eq!(rec_light(&stage), PULSE);
+        assert_eq!(rec_light(&stage), BEAT);
     }
     stage.tap(REC);
     assert_eq!((played(&stage), marked(&stage)), (None, vec![]));
@@ -120,7 +123,7 @@ fn a_turn_of_select_leaves_the_armed_track() {
     for on in 1..4 {
         stage.turn(Knob::Select, 1);
         assert_eq!((played(&stage), marked(&stage)), (Some(0), vec![0]));
-        assert_eq!(rec_light(&stage), PULSE);
+        assert_eq!(rec_light(&stage), BEAT);
         let mut opened = stage.fork();
         opened.tap(button(Button::Edit));
         opened.press(white(0));
@@ -259,16 +262,12 @@ fn home_only_ends_the_arming_and_then_works_as_before() {
 }
 
 #[test]
-fn holding_home_leaves_the_track_armed() {
+fn glo_with_home_leaves_the_track_armed() {
     let mut stage = armed(2);
-    stage.press(HOME);
-    stage.wait(400);
-    stage.release(HOME);
+    stage.chord(button(Button::Glo), HOME);
     assert_eq!(played(&stage), Some(2));
     stage.tap(button(Button::Edit));
-    stage.press(HOME);
-    stage.wait(400);
-    stage.release(HOME);
+    stage.chord(button(Button::Glo), HOME);
     assert_eq!(stage.interface.screen(), Screen::Overview);
     assert_eq!(played(&stage), Some(2));
 }
@@ -278,7 +277,9 @@ fn a_track_stays_armed_while_another_screen_is_open_and_does_nothing_there() {
     type Way = (Screen, fn(&mut Stage));
     let ways: [Way; 3] = [
         (Screen::Track, |stage| stage.tap(button(Button::Edit))),
-        (Screen::Steps, |stage| stage.tap(button(Button::Seq))),
+        (Screen::Steps, |stage| {
+            stage.chord(button(Button::Seq), button(Button::Edit));
+        }),
         (Screen::Sound, |stage| stage.tap(button(Button::Env))),
     ];
     for (screen, way) in ways {
@@ -328,7 +329,9 @@ fn a_held_note_ends_when_the_keys_change_what_they_play() {
         }),
         ("HOME", |stage| stage.tap(HOME)),
         ("EDIT", |stage| stage.tap(button(Button::Edit))),
-        ("SEQ", |stage| stage.tap(button(Button::Seq))),
+        ("SEQ", |stage| {
+            stage.chord(button(Button::Seq), button(Button::Edit));
+        }),
         ("ENV", |stage| stage.tap(button(Button::Env))),
         ("EDIT with another track", |stage| {
             stage.turn(Knob::Select, -2);
@@ -413,7 +416,7 @@ fn a_note_from_the_step_editor_ends_when_the_armed_track_takes_the_keys() {
         if is_armed {
             stage.tap(REC);
         }
-        stage.tap(button(Button::Seq));
+        stage.chord(button(Button::Seq), button(Button::Edit));
         stage.press(white(2));
         stage.play(10);
         assert_eq!(stage.sounding(), [(3, PADS + WHITE[2])], "{name}");
@@ -446,11 +449,10 @@ fn a_note_ends_when_a_peek_ends_during_a_request_for_a_project() {
 #[test]
 fn a_key_that_was_down_before_rec_plays_only_after_another_press() {
     let mut stage = Stage::with_demo();
-    stage.press(white(0));
+    stage.tap(white(0));
     stage.press(black(10));
     stage.tap(REC);
     assert_eq!(stage.starts_within(5).len(), 2, "only the clip starts");
-    stage.release(white(0));
     stage.release(black(10));
     stage.press(white(7));
     assert!(stage.starts_within(10).contains(&(0, 7)));
@@ -491,10 +493,8 @@ fn arming_changes_no_project_and_has_no_undo() {
     stage.tap(white(3));
     stage.tap(button(Button::OctaveUp));
     assert!(!stage.is_lit(button(Button::Save)), "nothing to save");
-    stage.press(button(Button::Edit));
+    stage.press(button(Button::Glo));
     assert!(!stage.is_lit(button(Button::OctaveDown)), "nothing to undo");
-    stage.release(button(Button::Edit));
-    assert_eq!(stage.interface.screen(), Screen::Track);
 }
 
 #[test]
@@ -565,7 +565,14 @@ fn no_note_stays_and_no_key_leaves_the_overview_under_random_events() {
             Stage::with_projects()
         };
         for event in 0..200 {
-            let was_armed = rec_light(&stage) == PULSE;
+            if event % 10 == 9 {
+                for name in [Button::Glo, Button::Seq, Button::Lfo] {
+                    if stage.held.contains(&button(name)) {
+                        stage.release(button(name));
+                    }
+                }
+            }
+            let was_armed = rec_light(&stage) == BEAT;
             let sounded = !stage.sounding().is_empty();
             let mut is_rec = false;
             let before = (stage.interface.screen(), status(&stage));
@@ -587,9 +594,11 @@ fn no_note_stays_and_no_key_leaves_the_overview_under_random_events() {
                 6 => stage.turn(Knob::Select, i8::try_from(below(5)).unwrap() - 2),
                 _ => stage.play(u32::try_from(below(300)).unwrap()),
             }
-            let is_armed = rec_light(&stage) == PULSE;
-            let glo = button(Button::Glo);
-            let covers = stage.held.contains(&glo) || down.contains(&glo);
+            let is_armed = rec_light(&stage) == BEAT;
+            let covers = [Button::Glo, Button::Seq]
+                .map(button)
+                .iter()
+                .any(|name| stage.held.contains(name) || down.contains(name));
             let is_changed = was_armed != is_armed || is_armed && is_rec;
             if is_changed && !covers && !stage.session.is_running() {
                 stage.play(10);

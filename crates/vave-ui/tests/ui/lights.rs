@@ -150,12 +150,12 @@ fn the_octave_lights_show_the_set_of_chops_and_stay_dark_for_drums() {
 }
 
 #[test]
-fn edit_lights_the_octave_buttons_for_the_undo_in_every_step_editor() {
+fn glo_lights_the_octave_buttons_for_the_undo_in_every_step_editor() {
     for on in 0..4 {
         let mut stage = Stage::new();
         stage.open(on, 0);
         stage.tap(white(0));
-        stage.press(button(Button::Edit));
+        stage.press(button(Button::Glo));
         assert_eq!(octave_lights(&stage), (true, false), "track {on}");
         stage.tap(button(Button::OctaveDown));
         assert_eq!(stage.notes(on, 0), [], "track {on}");
@@ -198,7 +198,7 @@ fn the_octave_lights_go_out_at_the_ends_of_the_range_of_the_keys() {
         let mut stage = Stage::new();
         stage.open(2, 0);
         if screen == Screen::Track {
-            stage.tap(button(Button::Seq));
+            stage.open_track();
         }
         assert_eq!(stage.interface.screen(), screen);
         assert_eq!(octave_lights(&stage), (true, true));

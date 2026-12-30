@@ -7,7 +7,7 @@ use vave_dsp::{
     gate::Gate,
     ring_modulator::{Mix, RingModulator},
 };
-use vave_engine::{COMPRESSOR, DISTORTION, EQ, GATE, RING_MODULATOR};
+use vave_engine::{COMPRESSOR, DISTORTION, EQ, GATE, RING_MODULATOR, added_mix};
 use vave_mod::{ModuleDescriptor, Norm};
 
 use super::{ALL, Rack, TICK, Tick, bits, tone};
@@ -22,7 +22,8 @@ fn shuffle(rack: &mut Rack, module: &ModuleDescriptor, random: &mut Random) {
 }
 
 /// Plays a tone of two levels and compares each tick with that of `kernel`, which gets the
-/// rack to read its parameters. They change every 30 ticks.
+/// rack to read its parameters. They change every 30 ticks, except a `Mix` that the kernel does
+/// not have, which stays at its default.
 fn assert_bits(module: &'static ModuleDescriptor, mut kernel: impl FnMut(&Rack, &mut Tick)) {
     let mut random = Random::new(17);
     let mut rack = Rack::new(Some(module));
@@ -30,6 +31,9 @@ fn assert_bits(module: &'static ModuleDescriptor, mut kernel: impl FnMut(&Rack, 
     for tick in 0..3000 {
         if tick % 30 == 0 {
             shuffle(&mut rack, module, &mut random);
+            if let Some(mix) = added_mix(module.kind()) {
+                rack.set(mix, Norm::ONE);
+            }
         }
         let level = if tick % 20 < 10 { 1.0 } else { 0.01 };
         let input = tone(110.0, 0.1, tick).map(|channel| channel.map(|sample| level * sample));

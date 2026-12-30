@@ -250,6 +250,7 @@ impl Decoder {
     ///   256. Nothing is decoded then.
     /// - [`DecodeError::StepIndex`] when playback reaches a block whose header
     ///   holds an index above 88.
+    #[inline(never)]
     pub fn render(&mut self, data: &[u8], output: &mut [f32]) -> Result<(), DecodeError> {
         if !data.len().is_multiple_of(BLOCK_BYTES) {
             output.fill(0.0);

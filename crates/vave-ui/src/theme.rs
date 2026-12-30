@@ -21,6 +21,9 @@ pub(crate) const OUTSIDE: Colour = Colour::new(67, 72, 78);
 pub(crate) const SELECTED: Colour = Colour::new(255, 197, 61);
 /// Text, and what plays now.
 pub(crate) const TEXT: Colour = Colour::new(237, 238, 240);
+/// The way over which modulators move a value. The value itself moves on it in the colour of
+/// what is selected.
+pub(crate) const RANGE: Colour = PANEL.mixed(SELECTED, 120);
 /// Text of something that is off.
 pub(crate) const QUIET_TEXT: Colour = Colour::new(119, 123, 132);
 /// Shapes on top of a bright colour.

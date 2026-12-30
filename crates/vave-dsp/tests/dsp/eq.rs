@@ -2,7 +2,7 @@ use core::f64::consts::{SQRT_2, TAU};
 
 use vave_dsp::{
     RangeError,
-    eq::{BandFrequency, Eq, Gain, Peak, Quality, Shelf},
+    eq::{self, BandFrequency, Eq, Gain, Peak, Quality, Shelf},
 };
 
 use crate::support::{
@@ -572,4 +572,32 @@ fn an_equalizer_stays_finite_and_falls_silent() {
 #[test]
 fn the_state_of_an_equalizer_is_small() {
     assert!(size_of::<Eq>() <= 204);
+}
+
+#[test]
+fn the_picture_of_an_equalizer_has_its_analytic_response() {
+    let mut random = Random::new(0x51);
+    for round in 0..200 {
+        let bands = match round {
+            0 => [FLAT; 4],
+            1 => [[40.0, 18.0, 4.0]; 4],
+            2 => [[16_000.0, -18.0, 0.25]; 4],
+            _ => random_bands(&mut random),
+        };
+        let [low, first, second, high] = bands;
+        let response = eq::Response::new(shelf(low), peak(first), peak(second), shelf(high));
+        for hertz in [20.0_f32, 45.0, 130.0, 700.0, 2_100.0, 9_000.0, 20_000.0] {
+            let level = f64::from(response.decibels(hertz));
+            let expected = expected(bands, hertz.into());
+            assert!(
+                (level - expected).abs() < 0.05,
+                "{bands:?} at {hertz} Hz: {level} instead of {expected}"
+            );
+            let quiet = eq::Response::new(shelf(FLAT), peak(FLAT), peak(FLAT), shelf(FLAT));
+            let (lowest, highest) = eq::Response::range(&[quiet, response], hertz);
+            let level = response.decibels(hertz);
+            assert!((lowest - level.min(0.0)).abs() < 0.001);
+            assert!((highest - level.max(0.0)).abs() < 0.001);
+        }
+    }
 }

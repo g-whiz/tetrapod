@@ -4,8 +4,11 @@ use vave_mod::Norm;
 
 use super::stage::{PLAIN, Stage, assert_plays, chop, down, noise, parts, recording, reference};
 
+/// The setting with which a chop follows the tempo.
+const TEMPO: Norm = Norm::for_choice(1, 4);
+
 /// Returns blocks whose samples all have the same value.
-fn constant(blocks: usize) -> Vec<u8> {
+pub(super) fn constant(blocks: usize) -> Vec<u8> {
     let mut data = vec![0; 192 * blocks];
     for block in data.as_chunks_mut::<192>().0 {
         block[..2].copy_from_slice(&16_384_i16.to_le_bytes());
@@ -14,7 +17,11 @@ fn constant(blocks: usize) -> Vec<u8> {
 }
 
 /// Returns the number of frames that a whole recording plays.
-fn length(recording: Recording<'_>, settings: &[(u8, Norm)], beats_per_minute: f32) -> f32 {
+pub(super) fn length(
+    recording: Recording<'_>,
+    settings: &[(u8, Norm)],
+    beats_per_minute: f32,
+) -> f32 {
     let mut settings = settings.to_vec();
     settings.extend(PLAIN);
     let whole = chop(0, 0, recording.samples());
@@ -32,14 +39,14 @@ fn length(recording: Recording<'_>, settings: &[(u8, Norm)], beats_per_minute: f
 }
 
 #[track_caller]
-fn assert_near(value: f32, expected: f32) {
+pub(super) fn assert_near(value: f32, expected: f32) {
     assert!((value / expected - 1.0).abs() < 0.001, "{value} {expected}");
 }
 
 #[test]
 fn a_recording_that_follows_the_tempo_lasts_its_bars() {
     let data = constant(90);
-    let settings = [(ChopSettings::SPEED, Norm::ONE)];
+    let settings = [(ChopSettings::SPEED, TEMPO)];
     for bars in 1..=3 {
         let samples = 505 * 90 - 17;
         let recording =

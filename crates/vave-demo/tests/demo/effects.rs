@@ -2,7 +2,9 @@
 
 use vave_demo::Frame;
 use vave_seq::{ClipIndex, Command, Launch, TrackIndex};
-use vave_ui::{Button, Control, Event, Interface, Key, Knob, Session, Time, fill_with_demo};
+use vave_ui::{
+    Button, Control, Event, Interface, Key, Knob, Picture, Session, Time, fill_with_demo,
+};
 
 use crate::{SECOND, peak, sound};
 
@@ -62,7 +64,7 @@ fn a_value_of_each_kind_of_effect_changes_the_sound() {
         assert!(peak(&turned) > 0, "kind {kind} is silent");
         assert!(plain != turned, "kind {kind} ignores its knob");
         let mut off = tapped(Button::Home).to_vec();
-        off.push(Event::Turn(Knob::One, -1));
+        off.push(Event::Turn(Knob::Four, -1));
         let mut turned_off = vec![Event::Turn(knob, detents)];
         turned_off.extend(off);
         let [_, off] = play_with_effects(0, &setup, &turned_off);
@@ -115,7 +117,9 @@ fn a_switch_and_a_new_kind_do_not_click() {
     dark.push(Event::Turn(Knob::Two, -70));
     dark.extend(tapped(Button::Home));
     let changes = [
-        Event::Turn(Knob::One, -1),
+        Event::Turn(Knob::Four, -1),
+        Event::Turn(Knob::One, -127),
+        Event::Turn(Knob::One, -60),
         Event::Turn(Knob::Algorithm, -1),
         Event::Turn(Knob::Algorithm, 1),
         Event::Turn(Knob::Algorithm, 2),
@@ -133,4 +137,55 @@ fn a_switch_and_a_new_kind_do_not_click() {
             "{change:?}: {change_steps} after {steady}"
         );
     }
+}
+
+/// Draws the whole display.
+fn picture(interface: &Interface, session: &Session, time: Time) -> Vec<u8> {
+    let mut picture = Picture::new();
+    let mut bytes = Vec::new();
+    let mut is_complete = false;
+    while !is_complete {
+        is_complete = picture.draw_next(
+            interface.shown(session, time),
+            |canvas| interface.draw(canvas, session, time),
+            |region| bytes.extend_from_slice(region.bytes()),
+        );
+    }
+    bytes
+}
+
+#[test]
+fn the_page_of_an_effect_shows_what_the_engine_reports() {
+    let mut sound = sound();
+    let mut session = Box::new(Session::new());
+    let mut interface = Interface::new();
+    let lfo = Control::Button(Button::Lfo);
+    let mut events = vec![Event::Turn(Knob::Select, 3)];
+    events.extend(tapped(Button::Fx));
+    events.push(Event::Turn(Knob::Algorithm, 1));
+    events.extend(tapped(Button::Edit));
+    events.extend([
+        Event::Press(lfo),
+        Event::Turn(Knob::Two, 40),
+        Event::Release(lfo),
+    ]);
+    for event in events {
+        interface.handle(event, &mut session, Time::from_millis(0));
+    }
+    let track = TrackIndex::new(3).unwrap();
+    let mut pictures = std::collections::HashSet::new();
+    for number in 1..=10 {
+        let time = Time::from_millis(100 * number);
+        interface.advance(&mut session, time);
+        session.sample_values();
+        assert_eq!(session.shown_parameters(track).count(), 1);
+        pictures.insert(picture(&interface, &session, time));
+        sound.render(&mut session, &mut vec![[0; 2]; SECOND / 10]);
+    }
+    assert!(pictures.len() > 4, "{}", pictures.len());
+    for event in tapped(Button::Home) {
+        interface.handle(event, &mut session, Time::from_millis(1100));
+    }
+    interface.advance(&mut session, Time::from_millis(1200));
+    assert_eq!(session.shown_parameters(track).count(), 0);
 }

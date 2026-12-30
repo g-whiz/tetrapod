@@ -171,6 +171,7 @@ impl Stage {
         self.now += millis;
         let now = self.time();
         self.interface.advance(&mut self.session, now);
+        self.session.sample_values();
         self.interface.move_water(&self.session, now);
     }
 
@@ -186,6 +187,14 @@ impl Stage {
         self.press(held);
         self.tap(control);
         self.release(held);
+    }
+
+    /// Opens the instrument of the selected track.
+    pub(crate) fn open_track(&mut self) {
+        while self.interface.screen() != Screen::Overview {
+            self.tap(button(Button::Home));
+        }
+        self.tap(button(Button::Edit));
     }
 
     /// Opens the step editor of a clip.

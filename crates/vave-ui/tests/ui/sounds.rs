@@ -55,7 +55,7 @@ fn the_keys_of_each_track_play_its_sounds_until_they_go_up() {
 fn a_key_that_plays_a_sound_also_selects_it() {
     let mut stage = stage_on_track(0);
     stage.tap(white(5));
-    stage.tap(button(Button::Seq));
+    stage.chord(button(Button::Seq), button(Button::Edit));
     stage.tap(white(0));
     assert_eq!(stage.notes(0, 0), [(0, 16, 5, 100)]);
 }

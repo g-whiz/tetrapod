@@ -1,5 +1,5 @@
 mod channel;
-mod inserts;
+pub(crate) mod inserts;
 mod instruments;
 pub(crate) mod kit;
 mod mixer;
@@ -9,7 +9,10 @@ use vave_mod::{Access, Curve, Descriptor, Norm, Unit};
 
 pub use channel::CHANNEL;
 pub use inserts::{COMPRESSOR, DISTORTION, EQ, FILTER, GATE, RING_MODULATOR};
-pub use instruments::{CHOP, SAMPLER, SAMPLER_LEVEL, SAMPLER_PAN, SAMPLER_PITCH, SYNTHESIZER};
+pub use instruments::{
+    CHOP, SAMPLER, SAMPLER_CYCLE, SAMPLER_LENGTH, SAMPLER_LEVEL, SAMPLER_PAN, SAMPLER_PITCH,
+    SYNTHESIZER,
+};
 pub use kit::KIT;
 pub use mixer::MIXER;
 

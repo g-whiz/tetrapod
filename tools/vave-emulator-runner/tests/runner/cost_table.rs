@@ -83,12 +83,16 @@ fn endings(name: &'static str, stage: Stage, blocks: &[u64]) -> KernelCycles {
 }
 
 /// Returns the kernels that run one insert, and the one without an insert.
-fn inserts() -> [KernelCycles; 10] {
+fn inserts() -> [KernelCycles; 11] {
     let slots = |name, cycles| one_block(name, &[(Stage::Distortion, EMPTY_SLOTS + cycles)]);
     let insert = |name, kind: InsertKind| slots(name, number(kind.cost()));
     [
         slots("insert-none", 0),
         insert("insert-filter", InsertKind::Filter),
+        slots(
+            "insert-filter-mixed",
+            number(InsertKind::Filter.cost()) + number(costs::INSERT_MIX),
+        ),
         insert("insert-filter-high-24", InsertKind::SteepFilter),
         insert("insert-distortion", InsertKind::Distortion),
         insert(
@@ -107,7 +111,7 @@ fn inserts() -> [KernelCycles; 10] {
 fn exact() -> Vec<KernelCycles> {
     use VoiceKind::{
         Chop, Clap, Cowbell, Cymbal, Hat, Kick, LargeRecording, PlainChop, PlainCymbal, PlainSnare,
-        PlainSynthesizer, Recording, ReplacingChop, Snare, Synthesizer,
+        PlainSynthesizer, Recording, ReplacingChop, Snare, StretchedChop, Synthesizer,
     };
     let chops = [start(Chop), running(ReplacingChop), start(ReplacingChop)];
     let plain_chops = [start(PlainChop), running(PlainChop), start(PlainChop)];
@@ -150,6 +154,14 @@ fn exact() -> Vec<KernelCycles> {
             Stage::Sampler,
             plain_chops,
             costs::PLAIN_SAMPLER_MODULATION,
+        ),
+        one_block(
+            "sampler-stretch",
+            &[(Stage::Sampler, number(StretchedChop.cost().start()))],
+        ),
+        one_block(
+            "sampler-stretch-alone",
+            &[(Stage::Sampler, number(StretchedChop.cost().running()))],
         ),
         endings("sampler-tail", Stage::Sampler, &with_tail),
         endings("synthesizer-endings", Stage::Synthesizer, &of_voices),
@@ -225,7 +237,7 @@ fn wrong(kernels: &[KernelCycles]) -> Vec<String> {
 fn a_table_that_equals_the_estimates_is_right() {
     let kernels = exact();
     assert_eq!(wrong(&kernels), <[String; 0]>::default());
-    assert_eq!(compare_cost_table(&kernels).unwrap().len(), 67);
+    assert_eq!(compare_cost_table(&kernels).unwrap().len(), 70);
 }
 
 #[test]
@@ -248,6 +260,8 @@ fn each_part_that_costs_more_than_the_table_says_is_too_low() {
         ("synthesizer-plain", Stage::Synthesizer),
         ("sampler-plain", Stage::Sampler),
         ("sampler", Stage::Sampler),
+        ("sampler-stretch", Stage::Sampler),
+        ("sampler-stretch-alone", Stage::Sampler),
         ("synthesizer", Stage::Synthesizer),
         ("kit-recordings", Stage::Drums),
         ("kit-models", Stage::Drums),

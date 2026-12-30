@@ -1,4 +1,4 @@
-use vave_engine::chops::{Chop, ChopSettings, Chops};
+use vave_engine::chops::{Chop, ChopSettings, ChopSpeed, Chops};
 use vave_mod::{Norm, PatchChange, PatchError, Place};
 use vave_project::{LoadFault, Project, SaveError};
 use vave_seq::TrackIndex;
@@ -22,7 +22,6 @@ fn chops_have_their_bytes() {
     let mut project = with_sampler();
     let whole = section(&project, 0x21);
     let settings = [
-        (ChopSettings::SPEED, 32_768),
         (ChopSettings::PITCH, 0x2001),
         (ChopSettings::LEVEL, 0),
         (ChopSettings::PAN, 32_768),
@@ -34,7 +33,8 @@ fn chops_have_their_bytes() {
         .into_iter()
         .fold(ChopSettings::DEFAULT, |settings, (number, value)| {
             settings.with(number, Norm::new(value).unwrap())
-        });
+        })
+        .with_speed(ChopSpeed::Tempo);
     set_chop(
         &mut project,
         1,
@@ -43,10 +43,19 @@ fn chops_have_their_bytes() {
             .unwrap()
             .with_settings(settings),
     );
-    set_chop(&mut project, 1, 15, Chop::new(63, 0, 256).unwrap());
+    let stretched = ChopSettings::DEFAULT
+        .with_speed(ChopSpeed::Free)
+        .with(ChopSettings::CYCLE, Norm::ZERO)
+        .with(ChopSettings::LENGTH, Norm::ONE);
+    let last = Chop::new(63, 0, 256).unwrap();
+    set_chop(&mut project, 1, 15, last.with_settings(stretched));
     let expected = [
-        [2, 5, 3, 2, 1, 6, 5, 4, 0x01, 1, 0x20, 0, 240, 120, 24, 80],
-        [15, 63, 0, 0, 0, 0, 1, 0, 0x40, 0, 0x40, 240, 120, 0, 24, 42],
+        [
+            2, 5, 3, 2, 1, 6, 5, 4, 0x01, 1, 0x20, 0, 240, 120, 24, 80, 170, 96, 0, 0,
+        ],
+        [
+            15, 63, 0, 0, 0, 0, 1, 0, 0x43, 0, 0x40, 240, 120, 0, 24, 42, 0, 240, 0, 0,
+        ],
     ]
     .concat();
     assert_eq!(section(&project, 0x25), expected);

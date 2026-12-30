@@ -1,11 +1,12 @@
+use vave_engine::SHOWN_PARAMETERS;
 use vave_mod::SLOTS;
 use vave_seq::{ClipId, ClipIndex, Launch, TRACKS, TrackIndex, TrackStatus};
 
 use crate::{
-    Interface, Screen, Session, Time,
+    Interface, Screen, Session, Time, TrackKind,
     breakwater::{self, Breakwater},
     canvas::{Canvas, ROWS, WIDTH},
-    draw::{self, MovingPoint},
+    draw::{self, MARKS, MovingMark, MovingPoint},
     interface::is_wait_on,
     notes::PAGE_STEPS,
     session::NO_SOUND,
@@ -80,6 +81,8 @@ enum Moving {
     Played(Option<u8>, u8),
     /// The points on the curves of the modulators.
     Modulators([Option<MovingPoint>; SLOTS]),
+    /// The values from which the pictures of a sound or an effect are drawn.
+    Values([i16; SHOWN_PARAMETERS]),
 }
 
 /// A screen, with the clip and the page that a step editor shows, or the page of a sound or a
@@ -89,8 +92,6 @@ struct View {
     screen: Screen,
     track: Option<TrackIndex>,
     page: Option<(ClipIndex, u8)>,
-    /// Whether the battery page covers the screen.
-    is_covered: bool,
 }
 
 /// Stands for everything that the display shows.
@@ -104,7 +105,7 @@ pub struct Shown {
     view: Option<View>,
     moving: Moving,
     /// The marks that show where modulators have moved the values.
-    marks: [Option<(i16, i16)>; 4],
+    marks: [Option<MovingMark>; MARKS],
     /// The number of moves of the water on this screen.
     water: u32,
 }
@@ -118,7 +119,7 @@ impl Shown {
             changes: [number, u32::MAX],
             view: None,
             moving: Moving::Nothing,
-            marks: [None; 4],
+            marks: [None; MARKS],
             water: 0,
         }
     }
@@ -130,7 +131,6 @@ impl Shown {
         changes: [u32; 2],
     ) -> Self {
         let moving = match interface.screen() {
-            _ if interface.shows_battery() => Moving::Nothing,
             Screen::Modulators | Screen::Modulator => {
                 Moving::Modulators(draw::moving_points(interface, session))
             }
@@ -142,6 +142,12 @@ impl Shown {
                 Moving::Tracks(each_track(|track| shown_track(status.track(track), now)))
             }
             Screen::Mixer => Moving::Meters(each_track(|track| draw::lit_rows(session, track))),
+            Screen::Insert | Screen::Sound | Screen::Inserts => {
+                Moving::Values(session.live.key(interface.track()))
+            }
+            Screen::Track if Session::kind(interface.track()) == TrackKind::Synthesizer => {
+                Moving::Values(session.live.key(interface.track()))
+            }
             Screen::Steps => Moving::Played(
                 draw::played_step(session, interface.clip()),
                 interface.page(),
@@ -153,13 +159,12 @@ impl Shown {
             | Screen::Track
             | Screen::Note
             | Screen::Chop
-            | Screen::Sound
             | Screen::Engines
-            | Screen::Inserts
-            | Screen::Insert
+            | Screen::Connections
             | Screen::Sends
             | Screen::Projects
-            | Screen::SaveQuestion => Moving::Nothing,
+            | Screen::SaveQuestion
+            | Screen::Settings => Moving::Nothing,
         };
         let screen = interface.screen();
         let view = View {
@@ -174,6 +179,7 @@ impl Shown {
                     | Screen::Engines
                     | Screen::Modulators
                     | Screen::Modulator
+                    | Screen::Connections
                     | Screen::Inserts
                     | Screen::Insert
             )
@@ -194,22 +200,19 @@ impl Shown {
                 | Screen::Chop
                 | Screen::Engines
                 | Screen::Modulators
+                | Screen::Connections
                 | Screen::Inserts
                 | Screen::Projects
-                | Screen::SaveQuestion => None,
+                | Screen::SaveQuestion
+                | Screen::Settings => None,
             }
             .map(|page| (interface.clip().clip(), page)),
-            is_covered: interface.shows_battery(),
         };
         Self {
             changes,
             view: Some(view),
             moving,
-            marks: if interface.shows_battery() {
-                [None; 4]
-            } else {
-                draw::moving_marks(interface, session)
-            },
+            marks: draw::moving_marks(interface, session),
             water: interface.shown_breakwater().map_or(0, Breakwater::moves),
         }
     }
@@ -253,7 +256,7 @@ impl Shown {
         for (new, old) in self.marks.into_iter().zip(old.marks) {
             if new != old {
                 for mark in [new, old].into_iter().flatten() {
-                    let (first, end) = draw::mark_rows(mark);
+                    let (first, end) = mark.rows();
                     strips.add(Strips::of_rows(first, end));
                 }
             }
@@ -291,12 +294,18 @@ impl Shown {
                     }
                 }
             }
+            (Moving::Values(_), Moving::Values(_)) => {
+                let has_cards = self.view.is_some_and(|view| view.screen == Screen::Track);
+                let end = if has_cards { 240 } else { draw::PANEL_END };
+                strips.add(Strips::of_rows(0, end));
+            }
             (
                 Moving::Nothing
                 | Moving::Tracks(_)
                 | Moving::Meters(_)
                 | Moving::Played(..)
-                | Moving::Modulators(_),
+                | Moving::Modulators(_)
+                | Moving::Values(_),
                 _,
             ) => {
                 return Strips::ALL;

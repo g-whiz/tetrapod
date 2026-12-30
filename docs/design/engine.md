@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-29 |
+| Date | 2026-12-30 |
 | Applies to | The portable crate `vave-engine`, of which every step in Section 15 exists except a part of 15 and a part of 17: tracks, instruments, voices, inserts, sends, mixer, and safety limiter |
 
 ## Abstract
@@ -14,7 +14,7 @@ The engine turns the events of the sequencer into sound. Each track holds its mo
 
 The owner decided on 4 tracks at most (OD-4), 3 inserts and shared sends (OD-6), the instruments (OD-10 to OD-13), three values per note (OD-16), glide with two curves (OD-27, OD-47), one break track at most (OD-49), 4 sounding drum hits (OD-50), a control tick that may last 64 frames (OD-51), and 2 drum tracks at most (OD-52). Depth of sound design comes before tracks and voices (OD-5).
 
-On 2026-12-23, the owner also decided on at most 4 modulators per track (OD-55), with 32 connections and 4 macros (OD-43), 3 inserts (OD-6), and 8 configurable drum hits (OD-12) as before, and on physical modelling as the fourth synthesizer engine after virtual analogue, FM, and wavetable (OD-57). The 4 scenes (OD-56) and 4 projects (OD-58) of that day do not affect the engine. OD-63 gives a drum hit noise as an alternative to a recording, and parameters for a separate decay of the recording or noise, the FM feedback of the tone, and a choke. On 2026-12-24, the owner accepted the sound of separate models for the drums of two analogue machines (OD-93).
+On 2026-12-23, the owner also decided on at most 4 modulators per track (OD-55), with 32 connections and 4 macros (OD-43), 3 inserts (OD-6), and 8 configurable drum hits (OD-12) as before. The 4 scenes (OD-56) and 4 projects (OD-58) of that day do not affect the engine. OD-63 gives a drum hit noise as an alternative to a recording, and parameters for a separate decay of the recording or noise, the FM feedback of the tone, and a choke. On 2026-12-24, the owner accepted the sound of separate models for the drums of two analogue machines (OD-93). On 2026-12-29, they decided on two synthesizer engines, virtual analogue and wavetable (OD-224).
 
 Everything else here is a proposal. Section 3 of `docs/design/architecture.md` holds the decisions, and its Section 5 the proposals cited as PROP.
 
@@ -77,7 +77,7 @@ One constant, `TICK_FRAMES` of `vave-dsp`, sets the length of the tick. `vave-en
 
 ### 4.1. Shared Interface
 
-`Instrument` is an enum with the variants `Empty`, `Sampler`, `Kit`, and `Synthesizer`. FM, wavetable, and physical modelling become further variants (Section 4.6). An enum has a fixed size and needs no allocation. The rejected alternative was a trait object, which needs a place of unknown size.
+`Instrument` is an enum with the variants `Empty`, `Sampler`, `Kit`, and `Synthesizer`. The wavetable engine becomes a further variant (Section 4.6). An enum has a fixed size and needs no allocation. The rejected alternative was a trait object, which needs a place of unknown size.
 
 Each variant has these functions, with the same names and arguments:
 
@@ -113,7 +113,7 @@ The number of a note selects one of 16 chops. A chop is a part of a recording wi
 
 - One chop sounds at a time, and the one that it replaces fades out as a tail. These are the 2 voices of OD-10. `vave-mod` sees one voice, because a tail reads no parameters.
 - With the speed `Fixed`, the speed of the decoder is the sample rate of the recording divided by `SAMPLE_RATE`. With `Tempo`, it is length x q / (4 x bars), where q is the number of quarter notes per frame, so the whole recording would last as many bars as it states (OD-11). A chop therefore takes the tempo from the bars of its recording and not from its own length.
-- The sum p of the pitch of the chop, the parameter `Pitch`, and the pitch of the note multiplies both speeds by 2^(p / 12), and the limits of the speed apply last.
+- The sum p of the pitch of the chop, the parameter `Pitch`, and the pitch of the note multiplies both speeds by 2^(p / 12), and the limits of the speed apply last. With a time-stretch, p changes the pitch alone and not how fast the place in the chop moves (Section 4.2.6).
 
 #### 4.2.1. Format of the Recordings
 
@@ -199,7 +199,7 @@ A chop names a recording, its first sample, and the sample after its last one. S
 With equal parts, the attack of an early hit therefore belongs to the part before it. The design of the chops is a proposal in these points:
 
 - The 16 chops belong to the instrument of the track, beside its `Patch`, and all clips of the track share them. The rejected alternative was a parameter for each value. A `Norm` has 32,768 steps, too few for a recording of 113,500 samples, and 48 more parameters would take places that modulators can use. The chops are therefore not automated in the first version.
-- `Chops` takes 320 bytes, because each chop also holds its settings (Section 4.2.9).
+- `Chops` takes 384 bytes, because each chop also holds its settings (Section 4.2.9).
 - `Chop::new` refuses a chop with fewer than 256 samples, with its end before its start, or with an end above 2^24 - 1. Chops may overlap, and a change of one changes no other.
 - The recordings that a chop can name are the breaks of the firmware, counted from 0, at most 64.
 - The number of a recording is fixed and is never used again for another one, because projects store it. This rule covers the numbers of chops and those of the parameter `Sample` in the drum kit (Section 7.2). A new recording comes at the end. A removed one leaves a placeholder under its number: a recording with one block of silence in the format of its instrument, because `Recording::new` refuses one without samples (proposal). It takes 192 bytes for a break and 256 for a drum hit.
@@ -274,12 +274,22 @@ A break at 22.05 kHz with its original pitch has a speed of 0.5, so its shortest
 
 | Stage | Kernel `sampler`, first block | Kernel `sampler-tail`, block with a replaced chop | `load-track-breaks`, slowest block without its inserts |
 | --- | --- | --- | --- |
-| Modulation | 39,380 | 28,876 | 31,931 |
-| Sampler | 48,114 | 79,496 | 64,375 |
+| Modulation | 41,308 | 29,967 | 32,071 |
+| Sampler | 49,192 | 80,831 | 64,375 |
 
-The first tick of a new patch costs more modulation than any later one, but the block with a replaced chop is the slowest one. There, a chop replaces another one at the largest speed, whose tail lasts for the whole block, and its first sample lies 504 samples into a block of the format, which the decoder has to pass first. In the kernel `sampler`, the replaced chop ends within that block, so its sampler takes only 63,920. In a later block, the tail costs 31,092 beside the new chop. All 32 connections are used, and all parameters that a modulator can move change in each tick. The sampler of the hand-made track takes about 15,000 cycles less than the replaced chop of the kernel, and the figures of the full load do not include this difference. The fastest block of the kernel `sampler` takes 63,679 cycles for both parts.
+The first tick of a new patch costs more modulation than any later one, but the block with a replaced chop is the slowest one. There, a chop replaces another one at the largest speed, whose tail lasts for the whole block, and its first sample lies 504 samples into a block of the format, which the decoder has to pass first. In the kernel `sampler`, the replaced chop ends within that block, so its sampler takes only 65,433. In a later block, the tail costs 31,164 beside the new chop. All 32 connections are used, and all parameters that a modulator can move change in each tick. The sampler of the hand-made track takes about 17,000 cycles less than the replaced chop of the kernel, and the figures of the full load do not include this difference. The fastest block of the kernel `sampler` takes 65,703 cycles for both parts.
 
-By the call graph of the image, a block of these kernels uses at most 2,028 bytes of stack, through the tail of a replaced chop. The function that renders a block has a frame of 1,012 bytes.
+A chop with a time-stretch (Section 4.2.6) takes these cycles in its slowest block, which holds a crossfade between two cycles (estimated in the same way):
+
+| Kernel | What sounds | Sampler |
+| --- | --- | --- |
+| `sampler-stretch` | A stretched chop that replaces another one, whose tail lasts for the whole block | 79,503 |
+| `sampler-stretch-plain` | The same with a plain patch | 73,110 |
+| `sampler-stretch-alone` | A stretched chop without a tail | 50,467 |
+
+A stretched chop reads its cycles at up to 2 samples for each frame, and an unstretched one up to 4, so the slowest blocks of both cost about the same. The plan for overload counts a stretched chop at 79,000 cycles with a tail and at 50,000 without one.
+
+By the call graph of the image, the function that renders a tick uses at most 1,208 bytes of stack, through the tail of a replaced chop. Its own frame has 284 bytes.
 
 #### 4.2.5. Waveforms
 
@@ -299,26 +309,35 @@ Nothing is stored with the recordings. The kernel `waveform` estimates at most 3
 
 The last row is the worst case for a grid of all chops, and real chops are far shorter. A picture of 56 columns takes 112 bytes, so 16 of them take 1,792 bytes. `add_block` uses about 1.1 KiB of the stack. The rejected alternative was an overview that is stored in flash, which would take space from the samples and would not serve the close views.
 
-#### 4.2.6. Planned Time-Stretch
+#### 4.2.6. Time-Stretch
 
-The speed of a chop is to get a third choice, an Akai-style time-stretch (OD-141). Its design is incomplete. Section 6 of `docs/design/roadmap.md` proposes its place in the order.
+An Akai-style time-stretch plays a break in short pieces, called cycles (OD-141). The owner heard examples of it and liked the sound (OD-143). The speed of a chop has two entries for it. With both, the pitch and the length of the chop are independent:
 
-The stretch plays a break in short pieces, called cycles. The owner heard examples of it and liked the sound (OD-143). An agent then told the owner that the project would use the details below, and the owner has not objected. They are proposals:
+| Entry | `ChopSpeed` | Length of the chop |
+| --- | --- | --- |
+| `Stretch` | `Stretch` | That of its bars at the tempo of the song, as with `Tempo` |
+| `Free` | `Free` | 25 to 800% of its own length, whatever the tempo |
 
-- A cycle lasts 35 ms by default. The user sets this length from 15 to 80 ms, and modulators can move it. The sampler reads the value at the start of each cycle.
-- One cycle fades into the next with a linear crossfade of 128 frames, which has no control of its own.
-- Each chop starts a new cycle.
+The owner wants the sampler to have a flexibility like that of the plug-in Amigo (OD-229), whose stretch has a length, a cycle, and a pitch [AMIGO-MANUAL]. The length of a cycle is therefore a value of each chop, from 3 to 96 ms. It starts at 35 ms. The owner liked examples over most of this range (OD-229), which were rendered on the host and not played by the FM-1. Both ranges have 5 octaves, so a detent is a twelfth of an octave.
 
-The examples had cycles of 672, 1,536, and 3,520 frames, which are about 15, 35, and 80 ms at 44.1 kHz (calculated). They computed the start of each cycle from the output time, so rounding errors did not add up. Their cycles ran through the whole loop without a restart at the chops, so the owner has not heard the third proposal.
+A cycle is rounded to ticks of 32 frames and has at least 4 of them, which are 2.9 ms. Its rate is then heard as a tone of its own, at most 345 Hz (calculated). The cycle lasts no longer than the chop can read.
 
-During a crossfade, the stretch reads the break in two places, and a decoder passes up to 507 samples to reach its place (Section 4.2.1). Section 4.2.7 gives the estimated cost and the limits on the speed and the number of reads.
+The parameters `Cycle` and `Length` of the track shift both values for all chops by -5 to 5 octaves, so a modulator or a lane can move either from any place of its range to any other one. The shift of the length applies only to `Free`. The rejected alternative was a target for each chop, which would take 32 parameters. A sounding chop takes over a new cycle when its present one ends, and a new length at the next tick.
 
-The design still has to settle these points:
+These rules are proposals:
 
-- How a stretched chop ends, because nothing from its end on may be heard (Section 4.2.3).
-- What the smallest and the largest stretch are.
-- Whether `Pitch` stays independent of the tempo.
-- What the stretch costs on the unit.
+- The type `Stretch` keeps the place that the chop has reached. With `Stretch`, the place moves as with `Tempo`, so a chop stays in time while the tempo changes.
+- A cycle starts at that place, at a control tick, and reads the recording at its original speed times the pitch. The pitch therefore depends neither on the tempo nor on the length, and a note, a knob, or a modulator moves it alone.
+- One cycle fades into the next with a linear crossfade, which has no control. It lasts 128 frames, or half of the new cycle if that is shorter, in whole ticks. A cycle that would start within a sample of the place that is read already goes on without a crossfade. At the tempo of the recording, a stretched chop therefore gives the same bits as one with `Fixed`.
+- Each chop starts a new cycle, without a crossfade, so its first 128 frames are the same as with `Fixed`.
+- A block holds the start of at most one cycle, because a start is the most expensive part. If the pitch rises so fast that the reader would run out of samples before the next start, the pitch stays lower until then, for less than 3 ms.
+- A cycle reads at most 2 samples for each frame, because two places sound during a crossfade. In a very short chop, the limit is lower.
+- The pitches of the chop, of the track with its modulators, and of the note add up. The sum of the track and the note stays within 32 semitones. If the total asks for more than the limit, the pitch stays there: 2 octaves above the original for a break at 22.05 kHz with a stretch, and 3 octaves with `Fixed` (calculated). The length of a stretched chop does not change.
+- The amount of the stretch has no limit of its own. The place moves by 1/64 to 4 samples for each frame, as in any chop.
+- Nothing from the end of the chop on is heard. A cycle starts so early that it does not reach the end before the place does, so the last piece repeats. Section 4.2.3 describes the fade at the end, which stays the same.
+- A replaced chop fades out with a crossfade that has begun, and starts no new cycle. At most three places therefore sound at once.
+
+A `Reader` holds the decoder of a chop and, during a crossfade, that of the place it leaves. Section 4.2.4 gives what it costs.
 
 #### 4.2.7. Planned Sampler Engines
 
@@ -334,12 +353,15 @@ The owner wants four sampler engines and the features below, on the condition th
 These features come with them:
 
 - Reverse, for each chop.
-- Loop, for each chop: off, forwards, or back and forth.
-- Crunch, which lowers the sample rate without smoothing.
+- Loop, for each chop: off, forwards, or back and forth, from a loop point on that the user sets.
+- Crunch, which lowers the sample rate without smoothing, and a switch that turns the interpolation off.
 - A start that modulators and automation can move. The first version does not automate the chops (Section 4.2.2).
-- A keys mode, which plays one chop across the keyboard, with one voice at first.
 
-A trial on 2026-12-25 ran code for the four engines and the six features in the emulator. That code is not merged. The rules that follow from it are proposals:
+The owner rejected a keys mode with glide and chords, slices at the transients, and a chop that plays on past its end (OD-229). The pitch of a note takes the place of the keys mode (Section 4.5).
+
+The loop point and the switch for the interpolation are not in the estimates below.
+
+A trial on 2026-12-25 ran code for the four engines and six features in the emulator, of which the keys mode is dropped now. That code is not merged, and the time-stretch as built is new code. The rules that follow from it are proposals:
 
 - A chop reads at most 2 samples for each output frame if it plays with Stretch or Freeze, in reverse, or in a loop. For the breaks at about 21.8 kHz, this is still about two octaves above the original pitch (calculated). A chop with Classic and neither reverse nor a loop keeps the limit of 4. Cycle has no limit of 2.
 - A sounding chop has at most two reads, and two only during a crossfade. A replaced chop fades out and starts no new cycle, jump, or turn. A new chop starts with one read, and its first cycle lasts at least 640 frames. There are therefore never more than three reads at once.
@@ -367,9 +389,8 @@ The first table is for a usual patch. The movable start and the values for each 
 | Reverse | 83.4 | 54 |
 | Loop | 75.7 | 61 |
 | Crunch | 78.0 | 59 |
-| Keys mode | 77.4 | 60 |
 
-The dearest combinations show why the limit of 2 is needed:
+The dearest combinations show why the limit of 2 is needed. The first two still contain the keys mode, so they are slightly too high:
 
 | Combination | Samples for each frame | Sampler track | Left on CPU0 |
 | --- | --- | --- | --- |
@@ -393,10 +414,7 @@ The trial also gave these sizes:
 
 In the trial, one sampler engine applies to the whole track, because the parameters belong to the track. Direction and loop belong to each chop. The stored chop has bits for both, which have to be 0 at present (Section 5.4 of `docs/design/project-format.md`).
 
-These points are open:
-
-- How the keys mode works with melodic note effects, which the sampler does not support (OD-33), and with note numbers above 15, which it drops at present (Section 4.2.2). The trial took note 60 as the original pitch.
-- Whether the owner likes the sounds of Freeze, Cycle, Crunch, reverse, and loop, which they have not judged yet.
+It is open whether the owner likes the sounds of Freeze, Cycle, Crunch, reverse, and loop, which they have not judged yet.
 
 The owner named the sampler plugin Amigo as a reference. It has reverse, loops, slice modes, chromatic modes, an adjustable sample rate, and an Akai-style stretch [AMIGO] [AMIGO-CDM].
 
@@ -424,11 +442,11 @@ What shot mode means for Freeze and Cycle, which hold or repeat one place of the
 
 #### 4.2.9. Settings of Each Chop
 
-Each chop has a speed, a pitch, a level, and a pan of its own (OD-163), beside its mode with the fade-out, the attack, and the release. `ChopSettings` holds them, and the table `CHOP` describes them for the screen, with the numbers of `ChopSettings`. They are no parameters of the patch, so modulators and lanes do not reach them. All ranges and defaults are proposals:
+Each chop has a speed, a pitch, a level, and a pan of its own (OD-163), beside the cycle and the length of its time-stretch, and its mode with the fade-out, the attack, and the release. `ChopSettings` holds them, and the table `CHOP` describes them for the screen, with the numbers of `ChopSettings`. They are no parameters of the patch, so modulators and lanes do not reach them. All ranges and defaults are proposals:
 
 | Number | Name | Curve and range | Default |
 | --- | --- | --- | --- |
-| 0 | `Speed` | `Fixed`, `Tempo` | `Fixed` |
+| 0 | `Speed` | `Fixed`, `Tempo`, `Stretch`, `Free` | `Fixed` |
 | 1 | `Pitch` | `Linear`, -32 to 32 semitones | 0 |
 | 2 | `Level` | `Decibels`, -60 to 0 dB | 0 dB |
 | 3 | `Pan` | `Linear`, -1 to 1 | 0 |
@@ -436,12 +454,14 @@ Each chop has a speed, a pitch, a level, and a pan of its own (OD-163), beside i
 | 5 | `Fade-out` | `Linear`, 0 to 1 | 0 |
 | 6 | `Attack` | `Square`, 0 to 0.1 s | 1 ms |
 | 7 | `Release` | `Square`, 0 to 1 s | 31 ms |
+| 8 | `Cycle` | `Exponential`, 3 to 96 ms | 35 ms |
+| 9 | `Length` | `Exponential`, 25 to 800% | 100% |
 
-- The parameters `Pitch`, `Level`, and `Pan` of the track stay as targets of modulators, lanes, and the engine value of a note, which moves the pitch. They have no knob. Their values add to those of the chop, in dB for the level. The rejected alternative was to remove them, because a note could then no longer change the pitch of a chop.
+- The parameters `Pitch`, `Level`, `Pan`, `Cycle`, and `Length` of the track are targets of modulators and lanes, and the engine value of a note moves the pitch. They have no knob. Their values add to those of the chop, in dB for the level and in octaves for the cycle and the length. The rejected alternative was to remove them, because a note could then no longer change the pitch of a chop.
 - The parameters `Speed`, `Attack`, and `Release` of the track do not exist any more. A lane can therefore not switch or move them.
-- The pitch has the steps of a `Norm`. The other five values with a range have 240 steps, which one byte holds.
+- The pitch has the steps of a `Norm`. The other seven values with a range have 240 steps, which one byte holds. For the cycle and the length, a step is a quarter of a detent.
 - The tail of a replaced chop keeps its last speed and gain and reads no settings, so the two chops may differ in all of them.
-- One list for each chop is to hold `Fixed`, `Tempo`, Stretch, Freeze, and Cycle. The choice then stays the same while a note sounds.
+- The list of the speed is to get entries for Freeze and Cycle too. A change of the speed reaches a chop that sounds already, as every setting does.
 
 The trial of Section 4.2.7 timed one sampler engine for the whole track. The cost of a tail beside a chop with another engine is therefore unknown.
 
@@ -836,26 +856,58 @@ The level is not a term of the sum in `vave-mod`. As a term, a note at 40% on an
 
 The pan is left out of that sum too, because `vave-mod` adds it to the normalized value from 0 to 1. On a range from -1 to 1, a note pan of 0.5 would already reach the right end.
 
-`Pitch` runs from -32 to 32 semitones. One step of the engine value, which has 64 on each side, is then exactly one semitone.
+`Pitch` runs from -32 to 32 semitones. One step of the engine value, which has 64 on each side, is then exactly one semitone. Beyond 32 steps, a note moves the pitch no further. The fine offset of a note, which reaches the drum kit and the sampler too, adds to the sum.
 
-### 4.6. Later Synthesizer Engines
+### 4.6. Wavetable Engine
 
-FM, wavetable, and physical modelling (OD-13, OD-57) use the same functions, voices, takeover, envelopes, and glide as the virtual analogue engine. Only the source of the sound and the parameter table differ. FM and wavetable need no memory per voice beyond the state of their kernels.
+A wavetable engine joins the virtual analogue one and replaces the other engines of OD-13 and OD-57 (OD-224). The number of its cycles is unknown, because no kernel exists. A measurement of a voice on the unit comes first, before the design is fixed.
 
-Physical modelling also needs a short delay line per voice, which holds one period of the lowest note:
+These parts are decided (OD-224, OD-225, OD-227):
 
-| Line of 16-bit samples | Lowest pitch (calculated) | 4 voices of a track | 4 tracks |
-| --- | --- | --- | --- |
-| 1,024 | 43.1 Hz | 8 KiB | 32 KiB |
-| 2,048 | 21.5 Hz | 16 KiB | 64 KiB |
+- A voice has two wavetable oscillators, a sub oscillator, and noise.
+- One oscillator modulates the frequency of the other while the note plays.
+- Unison of about two is a goal. If the measurement leads to a cap on voices, both oscillators share one budget for unison (Section 5.11.6 of `docs/design/interface.md`).
+- A warp is rendered into a new table, in which its amount rises from the first wave to the last. Warps can be stacked, and undo brings the old table back.
+- The user can keep tables in user slots and resample the sound of the synthesizer into a table.
 
-The proposal is 1,024 samples, for which Section 11 reserves the memory. A line that runs at half the rate for low notes, as the delay kernel does, reaches 21.5 Hz in the same memory.
+These details are proposals:
 
-- The lines belong to the track and not to the instrument, because an instrument may take at most 2,816 bytes (Section 11) and the lines of 4 voices take 8 KiB. A track has one instrument at a time, so one set suffices.
-- `TickContext` lends the lines to `render`, which then takes the context as `&mut`. This changes the inside of the crate and not its interface.
-- A takeover needs no second line, because the new note excites the sounding line again. A note in a free voice first writes its excitation over the part of the line that it uses, so nothing old is heard.
+- The engine uses the same functions, voices, takeover, envelopes, and glide as the virtual analogue one. Only the source of the sound and the parameter table differ.
+- The FM is calculated as an offset of the phase, and its ratio need not be whole.
+- Ring and amplitude modulation between the two oscillators are also live, because they only multiply. FM from the sub oscillator and the noise is a later option.
+- The position in the table is a parameter, so modulators can reach it.
+- A table takes 8 KiB in 8 bits, as 32 waves of 256 points or as 64 waves of 128 points (calculated). The factory tables lie in flash, and the engine calculates the basic waves.
+- A rendered table lies in RAM and plays without being saved. Section 11 reserves 8 KiB in each track for one such table. The table belongs to the track and not to the instrument, because an instrument may take at most 2,816 bytes.
+- `TickContext` lends the table to `render`. This changes the inside of the crate and not its interface.
 
-The first version has no such lines. The number of cycles is unknown, because no kernel exists.
+A table holds one cycle for each wave, so a resampled table keeps only the harmonics of the note. The beating of a unison, noise, and inharmonic tones become a snapshot in each wave.
+
+These points are open:
+
+- Which of the two forms of a table sounds better? A listening test decides.
+- How do high notes stay free of aliasing, and how much memory does this take?
+- Where does the old table wait for the undo? A factory table is still in flash, but a table that was rendered before needs another 8 KiB. If each of the two oscillators plays a rendered table, the second table also needs 8 KiB.
+- How does a project or a preset keep a rendered table that is in no user slot? A preset is to fit in 1 KiB (Section 8.2 of `docs/design/tetra.md`), so it cannot hold a table.
+- How many user slots are there? The proposal is 2 or 3 slots of 8 KiB (Section 7.2 of `docs/design/architecture.md`).
+
+#### 4.6.1. Warps
+
+This list is a proposal, and the owner has not confirmed it. It follows the warps of the software synthesizer Serum 1, as its manual describes them [SERUM]. Serum can also render a warp into a table, but not FM, AM, and RM [SERUM-UNISON].
+
+| Set | Warp | What it does to a wave |
+| --- | --- | --- |
+| First | Sync | Restarts the wave several times within one cycle. An optional window softens the restarts. |
+| First | Bend | Moves both halves towards the middle or towards the edges |
+| First | Asymmetric bend | Moves the whole wave towards one side |
+| First | Pulse width | Squeezes the wave to one side of the cycle |
+| First | Mirror | Makes the second half a reflection of the first |
+| First | Flip | Turns the polarity over from a position on |
+| First | Quantize | Divides the wave into steps in time |
+| Second | Remap | Reads the wave along a curve, over the whole wave, mirrored, or four times. The user of Serum draws the curve, and a few fixed curves suit the unit better. |
+
+The manual of Serum 1.0.1 describes the warps in words and gives no formulas [SERUM]. Those of this project are therefore its own, and the owner judges them by ear. No code of GPL-3.0-only projects is copied.
+
+If the measurement shows room, a cheap warp, such as sync, could also be calculated while the note plays (OD-225).
 
 ## 5. Voices
 
@@ -1122,8 +1174,10 @@ Sampler:
 | 0 | `Level` | `Decibels`, -60 to 0 dB | 0 dB | Voice |
 | 1 | `Pitch` | `Linear`, -32 to 32 semitones | 0 | Voice, `NoteValue::Engine` |
 | 2 | `Pan` | `Linear`, -1 to 1 | 0 | Voice |
+| 3 | `Cycle` | `Linear`, -5 to 5 octaves | 0 | Voice |
+| 4 | `Length` | `Linear`, -5 to 5 octaves | 0 | Voice |
 
-All three apply to every chop of the track, in addition to the values of the chop itself (Section 4.2.9). The chops are not parameters (Section 4.2.2). Earlier versions had other parameters under these numbers. No project has been saved yet, so the numbers are used again. With `Pitch` as number 0, the bytes of its entry would be those of a register address of the flash controller, which `just check-device-flash-code` refuses.
+All five apply to every chop of the track, in addition to the values of the chop itself (Section 4.2.9). `Cycle` changes only chops with a time-stretch, and `Length` only those with `Free` (Section 4.2.6). The chops are not parameters (Section 4.2.2). Earlier versions had other parameters under these numbers. No project has been saved yet, so the numbers are used again. With `Pitch` as number 0, the bytes of its entry would be those of a register address of the flash controller, which `just check-device-flash-code` refuses.
 
 The drum kit has 15 parameters for each hit h from 0 to 7, with the number 16 h + n, and one for all hits. The names start with the number of the hit, such as `1 Decay`:
 
@@ -1260,6 +1314,7 @@ The numbers from 24 to 127 are free. Section 4.4 proposes 24 for the key trackin
 | Filter | 2 | `Cutoff` | As in the synthesizer, once per track | 20,000 Hz |
 | Filter | 3 | `Resonance` | As in the synthesizer, once per track | 0.7 |
 | Filter | 4 | `Slope` | Choice of `6 dB`, `12 dB`, `24 dB` | `12 dB` |
+| Filter | 5 | `Mix` | `Linear`, 0 to 1 | 1 |
 | Distortion | 1 | `Type` | Choice of `Soft`, `Tube`, `Hard`, `Fold`, `Sine fold`, `Rectify`, `Bits`, `Rate` | `Soft` |
 | Distortion | 2 | `Drive` | `Linear`, 0 to 36 dB | 0 dB |
 | Distortion | 3 | `Bias` | `Linear`, -1 to 1 | 0 |
@@ -1269,19 +1324,22 @@ The numbers from 24 to 127 are free. Section 4.4 proposes 24 for the key trackin
 | EQ | 1, 3, 6, 9 | `Low freq`, `Mid 1 freq`, `Mid 2 freq`, `High freq` | `Exponential`, 40 to 16,000 Hz | 100, 500, 2,500, and 8,000 Hz |
 | EQ | 2, 4, 7, 10 | `Low gain`, `Mid 1 gain`, `Mid 2 gain`, `High gain` | `Linear`, -18 to 18 dB | 0 dB |
 | EQ | 5, 8 | `Mid 1 Q`, `Mid 2 Q` | `Exponential`, 0.25 to 4 | 1 |
+| EQ | 11 | `Mix` | `Linear`, 0 to 1 | 1 |
 | Compressor | 1 | `Threshold` | `Linear`, -60 to 0 dBFS | 0 dBFS |
 | Compressor | 2 | `Ratio` | `Exponential`, 1 to 20 | 4 |
 | Compressor | 3 | `Knee` | `Linear`, 0 to 24 dB | 6 dB |
 | Compressor | 4 | `Attack` | `Exponential`, 0.001 to 0.2 s | 0.01 s |
 | Compressor | 5 | `Release` | `Exponential`, 0.01 to 2 s | 0.1 s |
 | Compressor | 6 | `Makeup` | `Linear`, 0 to 24 dB | 0 dB |
-| Compressor | 7 | Kept for the source of a sidechain | | |
+| Compressor | 7 | `Mix` | `Linear`, 0 to 1 | 1 |
+| Compressor | 8 | Kept for the source of a sidechain | | |
 | Gate | 1 | `Threshold` | `Linear`, -80 to 0 dBFS | -80 dBFS |
 | Gate | 2 | `Floor` | `Decibels`, -60 to 0 dB | 0, which is silent |
 | Gate | 3 | `Attack` | `Exponential`, 0.001 to 0.2 s | 0.001 s |
 | Gate | 4 | `Hold` | `Square`, 0 to 0.5 s | 0.05 s |
 | Gate | 5 | `Release` | `Exponential`, 0.01 to 2 s | 0.1 s |
-| Gate | 6 | Kept for the source of a sidechain | | |
+| Gate | 6 | `Mix` | `Linear`, 0 to 1 | 1 |
+| Gate | 7 | Kept for the source of a sidechain | | |
 | Ring modulator | 1 | `Frequency` | `Exponential`, 4 to 8,192 Hz | 256 Hz |
 | Ring modulator | 2 | `Mix` | `Linear`, 0 to 1 | 0 |
 | Channel | 0 to 3 | The macros | `MACRO_PARAMETERS` | 0 |
@@ -1294,7 +1352,8 @@ The kinds are 1 for the filter, 2 for the distortion, 3 for the EQ, 4 for the co
 - A new insert leaves a sound almost as it is, so it changes the sound only when a knob turns. The compressor already turns peaks above -3 dBFS down a little, because of its knee, and the gate closes below -80 dBFS.
 - `Floor` is the gain of the closed gate. The gate opens at the threshold and closes 6 dB below it, once the hold time has passed. This distance is fixed. A hold of half a period keeps the gate open for a low tone, which is 13 ms for 40 Hz.
 - The time constants are those of the gain. After this time, 63% of the change has taken effect.
-- The EQ uses 11 of the 12 places that `INSERT_PARAMETERS` allows.
+- The EQ uses all 12 places that `INSERT_PARAMETERS` allows.
+- `Mix` is the share of the changed signal, and the rest is the input. The owner asked for it in every effect on 2026-12-29. Its default is 1, so a new effect sounds as it did without this value. That of the ring modulator is 0 (proposal), because it would otherwise bend every sound at once. A new ring modulator is therefore not heard until its `Mix` turns up.
 - Decibels that are no level have a `Linear` curve and no unit in their descriptor, as `Drive` does.
 
 The channel uses all 8 places that `CHANNEL_PARAMETERS` allows, so a further one needs a larger count.
@@ -1303,7 +1362,7 @@ The owner named three wishes for the inserts:
 
 - More options for the distortion (OD-207). They exist and are described below.
 - A choice of the filter's slope, if the computing power allows it (OD-208). It exists, and Section 8.1 gives the cost.
-- An equalizer with 3 or 4 fixed bands (OD-209). The EQ of the table has a low shelf, two peaks, and a high shelf, so only its screen is missing.
+- An equalizer with 3 or 4 fixed bands (OD-209). The EQ of the table has a low shelf, two peaks, and a high shelf, and its pages exist.
 
 The project took the parameters of the distortion from a review of the distortions of Bitwig Studio [BITWIG-DEST]. This document has no source for other plug-ins, which the owner also named. The order of the signal is `Drive`, `Bias`, `Type`, `Tone`, `Mix`, and `Level`:
 
@@ -1346,7 +1405,7 @@ When a module enters the patch, the engine takes the `ParameterIndex` of each of
 
 ### 8.1. Insert Slots
 
-`Insert` is an enum with the variants `Empty`, `Filter`, `Distortion`, `Eq`, `Compressor`, `Gate`, and `RingModulator`. Chorus and the other filters (OD-8) become further variants. `InsertSlot` holds the present insert and the one that leaves, and `Inserts` runs the three slots of a track in order. `Inserts::follow` finds the modules in the patch when one of them changes or a patch is loaded. `Inserts::read` takes the values from the modulation in each tick, and `Inserts::play` processes the block later, for one slot after another. The track and the kernels `insert-*` use the same three functions, so the estimates below hold for the track. `InsertSlot::process` does all of it for one slot and one tick, and only tests use it.
+`Insert` holds a `Kernel` and its mix. `Kernel` is an enum with the variants `Empty`, `Filter`, `Distortion`, `Eq`, `Compressor`, `Gate`, and `RingModulator`. Chorus and the other filters (OD-8) become further variants. `InsertSlot` holds the present insert and the one that leaves, and `Inserts` runs the three slots of a track in order. `Inserts::follow` finds the modules in the patch when one of them changes or a patch is loaded. `Inserts::read` takes the values from the modulation in each tick, and `Inserts::play` processes the block later, for one slot after another. The track and the kernels `insert-*` use the same three functions, so the estimates below hold for the track. `InsertSlot::process` does all of it for one slot and one tick, and only tests use it.
 
 Every insert is a type with the same three functions, and nothing outside the module `insert` tells one kind from another. `InsertValues` holds a copy of the values of one tick, because the next tick of the modulation overwrites them before the insert plays. It copies them in groups of 4, and only the groups that the insert has. `Insert` passes `new` on without the kind:
 
@@ -1362,7 +1421,28 @@ The compressor and the gate also have `start_from(left, right)`, which the slot 
 - The gate starts open if this peak reaches the threshold. Without it, a sound above the threshold would get a hole as long as the attack.
 - A tick lasts 0.7 ms, so a low tone can enter near its zero crossing. The compressor then starts with less reduction, and the gate starts closed.
 
-A new insert needs its table, its type, and a variant with its arms in `Insert`. Number 0 of each table is `On`, which only the slot reads. A slot that is off counts as one without an insert, so these rules cover both a switch and a change of the module:
+The kernels of the distortion and of the ring modulator apply their own `Mix`. For the other four, `Insert` does it after the kernel:
+
+- The share moves in a straight line over each tick, so neither a knob nor a modulator makes it click. The tests of Section 8.1.1 cover it as they do every other value.
+- While the share rests at 1, `Insert` calls the kernel alone and copies nothing. The only cost is one comparison in each tick.
+- At any other share, also at 0, the kernel runs too. Its filters and its levels therefore follow the signal, and a share that rises again brings back no old sound. An effect at 0 costs as much as one at 0.5. The switch `On` is there to save the time.
+- Any share below 1 adds about 4,800 cycles to a block, which is 0.5% of what a core has (estimated with `just device-cost`). One loop mixes both channels, so the share moves only once for each frame. The version with a loop for each channel needed 5,600. The first version needed 7,900, because it copied the input with `memcpy` and took one frame in a pass. `costs::INSERT_MIX` holds this cost, and the kernel `insert-filter-mixed` measures it. The other kernels `insert-*` leave these four mixes at 1, and their results have not changed by a bit.
+
+The input and the changed signal have different phases behind a filter, so a mix of both can cancel a part of the sound. The table gives the deepest place of a mix against the quieter one of both signals there, for a low-pass at 1 kHz (measured in the host tests). The high-pass gives the same depths on the other side of the cutoff:
+
+| Slope | `Resonance` | `Mix` 0.25 | `Mix` 0.5 | `Mix` 0.75 |
+| --- | --- | --- | --- | --- |
+| 6 dB | Any | None | None | None |
+| 12 dB | 0.6 | None | -0.6 dB at 850 Hz | -2.8 dB at 1.6 kHz |
+| 12 dB | 2.5 | -5.2 dB at 1.3 kHz | -10.9 dB at 1.4 kHz | -13.7 dB at 1.9 kHz |
+| 24 dB | 0.6 | -3.2 dB at 760 Hz | -12.2 dB at 960 Hz | -10.0 dB at 1.1 kHz |
+| 24 dB | 2.5 | -15.7 dB at 1.0 kHz | -4.8 dB at 1.1 kHz | -2.6 dB at 1.3 kHz |
+
+- The dip moves with the cutoff, so a modulated cutoff sounds a little like a phaser with one notch. This is how a filter with a mix behaves in general, and nothing corrects it (proposal). A dry signal with the phase of the filter would need a second filter.
+- The band has no dip at any slope, and neither has a single band of the EQ beyond 0.3 dB. With all four bands at 18 dB in both directions, the EQ loses up to 1.8 dB.
+- The compressor and the gate only change the gain, so their mix has no dip. It gives parallel compression, and a gate that leaves a part of the sound.
+
+A new insert needs its table, its type, and a variant with its arms in `Kernel`. Number 0 of each table is `On`, which only the slot reads. A slot that is off counts as one without an insert, so these rules cover both a switch and a change of the module:
 
 - `On` set to `Off` crossfades to the unchanged signal. After the fade, the slot runs no kernel. Set to `On` again, the kernels start at rest.
 - A new slot takes the insert of the patch in its first tick without a crossfade, so the first note of a project already has its effect (proposal).
@@ -1371,7 +1451,9 @@ A new insert needs its table, its type, and a variant with its arms in `Insert`.
 - A new value of a parameter moves over a tick and starts no crossfade, whether a knob, a lane, or a modulator causes it. The `Type` and the `Slope` of the filter and the `Type` of the distortion are the exceptions, because their kernels fade from the old one to the new one over 256 frames. A crossfade of the slot for `Type` was rejected. With the filter of the click test, it clicks 0 to 4 dB less, but it needs a second filter, and it adds 18,000 cycles in place of 10,400 for the length of the fade. Other filters turn this around: of 792 cases at a high resonance, 12 miss the limit of -48.5 dB with the fade in the kernel, and 159 with the crossfade of the slot (measured in a review).
 - A module of an unknown kind acts as none and counts one `UnknownModule` when it enters the slot.
 
-A slot takes 452 bytes on the device with both states and the crossfade, of the 512 that Section 11 allows. The EQ is the largest insert.
+The slots run from the flash, so the length of their code counts as much as its instructions (Section 2.5.10 of `docs/research/hardware.md`). `InsertSlot::play` therefore holds only what each tick needs. The start of an insert and the fade are functions of their own, and the loops of the mix are not unrolled. This took `play` from 4,982 to 2,610 bytes, and the mix takes about 0.5 KiB. When the mix first came with the rare parts still inside, the mean block rose by 1.2% to 1.5% of its length with three effects on each track, although every mix rested at 1 (calculated by the model of the caches).
+
+A slot takes 476 bytes on the device with both states, their mixes, and the crossfade (calculated from 452 bytes without the mixes), of the 512 that Section 11 allows. The EQ is the largest insert.
 
 `just device-cost` estimates these costs of the slots in one block, by the calibrated value at `opt-level = 3`. One slot holds the insert, and the other two are empty. The input is noise, and for the distortion quiet noise, which costs it the most. "Still" means that no parameter moves, and "moving" that every parameter that a modulator can move changes in each tick:
 
@@ -1385,28 +1467,28 @@ A slot takes 452 bytes on the device with both states and the crossfade, of the 
 | Gate | 8,452 | 8,452 | 18,564 | 20,986 |
 | Ring modulator | 9,936 | 11,234 | 20,048 | 22,376 |
 
-All these figures come from an earlier build. The kernels `insert-*` gave the empty slots, the moving cases, and the EQ at rest, and trial kernels the other cases at rest. In the present image, these kernels take 1,707 for the slots without an insert and 30,477 for the EQ at rest. A moving distortion takes 24,718, which is 3,496 more than the table says. Its code is made for sounds in which the driven input changes by at least 0.01 from one frame to the next, and a quiet input takes longer. The options of the distortion have a table of their own below. The slots of each other moving case take between 977 less and 360 more than the table. The code around the kernels shifts the figures by a few hundred cycles. The costs add up: distortion, compressor, and EQ need 55,778 still and 71,868 moving, and three EQs 88,328 and 127,652 (calculated). Section 5.6 of `docs/design/benchmark.md` says which mixes fit into a song.
+All these figures come from an earlier build. The kernels `insert-*` gave the empty slots, the moving cases, and the EQ at rest, and trial kernels the other cases at rest. In a later image, these kernels took 1,707 for the slots without an insert and 30,477 for the EQ at rest. A moving distortion took 24,718, which is 3,496 more than the table says. Since then, an EQ whose bands all move has become cheaper by 2,500, and a plain distortion by 2,700 with the quiet noise of that time. The options of the distortion have a table of their own below. The slots of each other moving case take between 977 less and 360 more than the table. The code around the kernels shifts the figures by a few hundred cycles. The costs add up: distortion, compressor, and EQ need 55,778 still and 71,868 moving, and three EQs 88,328 and 127,652 (calculated). Section 5.6 of `docs/design/benchmark.md` says which mixes fit into a song.
 
-- EQ: a moving parameter of any band makes the kernel compute all four bands again, twice in each tick, and once more at its start. A filter that follows an envelope is therefore cheaper as a `Filter` than as a band of the EQ.
+- EQ: a moving parameter makes the kernel compute its band again twice in each tick. The other bands stay at the cost of rest. A filter that follows an envelope is still cheaper as a `Filter` than as a band of the EQ.
 - Compressor and gate: a moving parameter costs nothing in the kernel, because both compute their settings in each tick in any case.
-- Quiet input: a distortion took 3,200 more than with loud noise, because it uses another path when the driven input changes by less than 0.01 from one frame to the next. The difference of the present code, which favours loud input, has not been estimated. A gate takes 180 more, and the others the same (both estimated in an earlier build).
+- Quiet input: a distortion uses another path for a group of frames in which the driven input changes by less than 0.01 from one frame to the next, and it computes the areas of its curve only for the other groups. The input that costs the most therefore has both kinds of groups. This is noise with a level of 0.003, and it costs a plain distortion 1,900 more than noise with a level of 0.001. A gate takes 180 more, and the others the same (both estimated in an earlier build).
 
-These are the costs of the types and options of the distortion in one block, without the 1,707 of the empty slots. `Drive` and `Level` move in each tick, and the input is quiet noise (estimated with `just device-cost`):
+These are the costs of the types and options of the distortion in one block, without the 1,707 of the empty slots. `Drive` and `Level` move in each tick, and the input is noise with a level of 0.003 (estimated with `just device-cost`):
 
 | Distortion | Cycles | Beside the plain one |
 | --- | --- | --- |
-| `Soft`, without an option | 22,807 | - |
-| `Tube` | 31,275 | +8,468 |
-| `Hard` | 21,994 | -813 |
-| `Fold` | 30,512 | +7,705 |
-| `Sine fold` | 35,617 | +12,810 |
-| `Rectify` | 22,554 | -253 |
-| `Bits` | 10,032 | -12,775 |
-| `Rate` | 7,530 | -15,277 |
-| `Soft` with a resting `Bias` | 32,788 | +9,981 |
-| `Soft` with a resting `Tone` | 34,006 | +11,199 |
-| `Soft` with a resting `Mix` below 1 | 37,858 | +15,051 |
-| `Sine fold` with every parameter moving | 79,031 | +56,224 |
+| `Soft`, without an option | 22,059 | - |
+| `Tube` | 27,279 | +5,220 |
+| `Hard` | 20,787 | -1,272 |
+| `Fold` | 25,819 | +3,760 |
+| `Sine fold` | 31,037 | +8,978 |
+| `Rectify` | 21,342 | -717 |
+| `Bits` | 10,134 | -11,925 |
+| `Rate` | 7,636 | -14,423 |
+| `Soft` with a resting `Bias` | 30,147 | +8,088 |
+| `Soft` with a resting `Tone` | 31,335 | +9,276 |
+| `Soft` with a resting `Mix` below 1 | 33,327 | +11,268 |
+| `Sine fold` with every parameter moving | 69,107 | +47,048 |
 
 An option costs nothing while it is at its default. The four kernels `song-*` that play the real engine take less than 0.1% more than before the options, although each track has two distortions. The plain curve therefore has loops of its own. For all other cases, one pass applies the drive and the bias, and each curve has a single loop after it. A loop for each combination of curve, bias, and movement was rejected. It saved 2,300 to 5,000 cycles for each of these cases, but its code took about 33 KB in place of 11.5 KB. The release build of that time did not link with it, because the code in RAM lay too low to reach the functions for copying memory at the end of the flash.
 
@@ -1484,7 +1566,7 @@ An effect with a delay line, such as a comb filter, gets a fixed buffer per slot
 
 A sidechain (OD-9, OD-44) reads the output of another track, so it breaks the independence of the tracks. It will read the previous block of that track, so it is one block (2.9 ms) late. It does not exist yet, and these places are ready for it:
 
-- Format: the parameter `Source` gets number 7 in the compressor and 6 in the gate, with the own track as its first choice. A project that was saved before has no value for it and takes the default, so the format keeps its version (Section 3.3 of `docs/design/project-format.md`).
+- Format: the parameter `Source` gets number 8 in the compressor and 7 in the gate, with the own track as its first choice. A project that was saved before has no value for it and takes the default, so the format keeps its version (Section 3.3 of `docs/design/project-format.md`).
 - Slot: `InsertSlot::play` runs after the ticks of the instrument, also while an insert leaves. It gets only the values of a tick and the two channels, so it needs a further parameter that lends the block of the other track. The `TickContext` that `read` gets does not reach the kernels.
 - Kernels: `Compressor` and `Gate` of `vave-dsp` share the type `Follower` there. It finds the peak of a frame in one function and applies the gain in another one. A variant of `process` with a second pair of slices for the peaks changes neither the state nor the parameters.
 
@@ -1973,22 +2055,22 @@ The table takes a block of each planned load with division A and pressure 0 in w
 
 | Load | Left on CPU0 | Fewer voices | Left on CPU1 | Fewer voices |
 | --- | --- | --- | --- | --- |
-| `song-busy` with a usual patch | 4 | 0 of 5 | 22 | 0 of 8 |
-| `song-busy` with every parameter moving | -42 | 2 of 5 | -58 | 2 of 8 |
-| `song-breaks` | -62 | 3 of 5 | -126 | 3 of 8 |
-| `song-slowest` | -108 | 5 of 8 | -126 | 3 of 8 |
-| `song-synthesizers` | -108 | 5 of 8 | 9 | 0 of 8 |
+| `song-busy` with a usual patch | 8 | 0 of 5 | 26 | 0 of 8 |
+| `song-busy` with every parameter moving | -39 | 2 of 5 | -55 | 2 of 8 |
+| `song-breaks` | -59 | 3 of 5 | -123 | 3 of 8 |
+| `song-slowest` | -105 | 5 of 8 | -123 | 3 of 8 |
+| `song-synthesizers` | -105 | 5 of 8 | 12 | 0 of 8 |
 
 The kernels `song-*` play the real tracks. The table of costs gives more than they take. The sums take the notes that these kernels start (calculated from the table):
 
 | Kernel | By the table, CPU0 | By the kernel, CPU0 | By the table, CPU1 | By the kernel, CPU1 |
 | --- | --- | --- | --- | --- |
-| `song-busy` | 335 | 253 | 648 | 514 |
-| `song-slowest` | 448 | 409 | 791 | 648 |
+| `song-busy` | 332 | 253 | 645 | 514 |
+| `song-slowest` | 445 | 409 | 788 | 648 |
 
 One entry explains a part of the difference on CPU1. `MIXER` includes the EQ and the compressor of the master chain, which take 32 and which the engine does not have yet. The plan can therefore end voices in blocks that would fit by the kernels.
 
-`song-busy` with a usual patch therefore loses no voice, even in the block in which its kit replaces a cymbal and three snares and all other voices start. Four cymbals with a usual patch would take 66 more, which is 44 more than CPU1 has left, so voices would end in that block (calculated from the table).
+`song-busy` with a usual patch therefore loses no voice, even in the block in which its kit replaces a cymbal and three snares and all other voices start. Four cymbals with a usual patch would take 66 more, which is 40 more than CPU1 has left, so voices would end in that block (calculated from the table).
 
 With 44% of a block for CPU0 in place of 40%, 36 more are left there. On CPU0, `song-busy` with every parameter moving then loses 1 voice, `song-breaks` 2, and `song-slowest` 4.
 
@@ -1996,14 +2078,14 @@ An ordinary song has fewer voices than `song-busy` and does not start all of the
 
 #### What It Cannot Solve
 
-Stealing frees only voices. On CPU1, 225 for the mixer and 132 for the channels of two tracks with two distortions and a filter each are fixed, which is 48% of its limit. On CPU0, 132 are fixed, which is 35%. These costs also stay:
+Stealing frees only voices. On CPU1, 225 for the mixer and 129 for the channels of two tracks with two distortions and a filter each are fixed, which is 48% of its limit. On CPU0, 129 are fixed, which is 35%. These costs also stay:
 
 - The modulation. If all connections are used, two synthesizer tracks take 76 for it.
 - A change of an insert, in which the old and the new one both run. The dearest one, from an EQ to a new one, takes 79 in one slot, against 44 after it (Section 8.1). A movement of the reverb decay also stays.
 - The sequencer, whose cost on the unit is unknown, and cache misses.
 - Dear inserts, such as several EQs on one track.
 
-One new voice on each track, with all connections in use, brings CPU0 to 268 and, with two synthesizers there, CPU1 to 493. This exceeds the budgets of pressure 3 on both cores. The plan then starts these notes, ends every other voice, and exceeds the budget. If blocks are still late at that point, only a limit on the modules of a project or a longer control tick helps (OD-51).
+One new voice on each track, with all connections in use, brings CPU0 to 265 and, with two synthesizers there, CPU1 to 490. This exceeds the budgets of pressure 3 on both cores. The plan then starts these notes, ends every other voice, and exceeds the budget. If blocks are still late at that point, only a limit on the modules of a project or a longer control tick helps (OD-51).
 
 ### 10.2. Errors
 
@@ -2034,7 +2116,7 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 | Output block with the send levels | 1,088 | 2 x 128 x 4, and 2 levels per tick |
 | Channel with its parameter indices, and report | 512 | 2 bytes for each number, up to the largest one of the module. An instrument holds its own indices, and an insert finds its parameters by the first one. |
 | Reserved for the delay lines of inserts | 9,216 | 768 stereo frames of 16 bits, or 17 ms, in each of 3 slots |
-| Reserved for the delay lines of physical modelling | 8,192 | 1,024 samples of 16 bits for each of 4 voices (Section 4.6) |
+| Reserved for a rendered wavetable | 8,192 | One table in 8 bits (Section 4.6) |
 | Reserve | 448 | |
 | Total | 32,768 | |
 
@@ -2042,11 +2124,11 @@ These sizes hold for a target with addresses of 32 bits. They were measured with
 
 | Type | Bytes |
 | --- | --- |
-| `Engine` | 53,100 |
-| `Track` | 11,800, of the 15,360 that the limits allow without the reserved rows |
+| `Engine` | 53,388 |
+| `Track` | 11,872, of the 15,360 that the limits allow without the reserved rows |
 | `TrackModulation` | 6,080 |
-| `Kit`, `Synthesizer`, `Sampler` | 2,796, 2,620, and 1,068 |
-| `InsertSlot` | 452 |
+| `Kit`, `Synthesizer`, `Sampler` | 2,796, 2,620, and 1,304 |
+| `InsertSlot` | 476 |
 | `TrackAudio` | 1,056 |
 | `TrackReport`, `Channel` | 128 (calculated) and 104 |
 | `Mixer`, without the lines of the delay and the reverb | 5,900 |
@@ -2061,7 +2143,7 @@ The last two ticks of the voices and the ring-down take 1,072 bytes of the synth
 
 No instrument needs more than 4 voices in `vave-mod`, because tails have none there.
 
-Longer lines for physical modelling would take the reserve and most of the lines of the inserts. The two reserved rows can also share their memory, if a track with physical modelling may use fewer inserts with a delay line. The design of the first such effect decides.
+A second rendered table would take most of the lines of the inserts. The two reserved rows can share their memory, if a track with two rendered tables may use fewer inserts with a delay line. The design of the wavetable engine decides.
 
 The loops of Section 4.3.3 belong to no track.
 
@@ -2388,7 +2470,7 @@ pub fn check_instruments(kinds: [Option<ModuleKind>; TRACKS]) -> Result<(), Inst
 - `Sampler`, `Chops`, and `Waveform` are described in Sections 4.2.2 to 4.2.5.
 - `MixerChange` names a parameter by its number in Section 8.2. `Mixer::apply` returns `MixerError::UnknownParameter` for any other number and then changes nothing.
 - `Pressure` has the levels 0 to 3 and is in the module `overload`, whose other types Section 10.1 describes. `raised` and `lowered` move it by one level and stop at the ends.
-- `TrackReport` holds the counters of Section 10.2, the peak of each channel, the values of up to 8 shown parameters, and the position of each modulator after the last block, for its picture. `record` raises the counter of a `Fault`, which stays at its largest value once it is full. The peaks are those of the last block.
+- `TrackReport` holds the counters of Section 10.2, the peak of each channel, the values of up to 12 shown parameters, as many as an insert has, and the position of each modulator after the last block, for its picture. `record` raises the counter of a `Fault`, which stays at its largest value once it is full. The peaks are those of the last block.
 - `SOUNDING_HITS` and `SYNTHESIZER_VOICES` are the constant `VOICES` of `vave-mod`, so the number 4 is stated once, there.
 - `Recording::new` checks that the data consists of whole blocks of its format (Section 4.2.1), that the last stated sample lies in the last block, that every step index is at most 88, that the rate is above 0 and finite, and that there are 1 to 4 bars. It refuses a recording without samples and one with whole surplus blocks (proposal). The type `Samples` of each decoder reads the blocks, so that only the decoder knows their layout. `Recording::new` runs when a project or a sample set is loaded and not in the audio path.
 - The last block can hold up to 504 surplus samples, because a block has a fixed size. `render_three_bit` and `render_four_bit` play silence in their place. They are the only way to the samples of a `Recording`, so no instrument needs code for the end (proposal). `has_played` tells the sampler that the recording has ended, so that its voice becomes free. Finding the end takes up to about 2,000 cycles more in the block in which a recording ends. All 8 hits of the two kits need them in one block only if their recordings end in the same block.
@@ -2521,12 +2603,15 @@ The crate has no Cargo features and supports the host and the device. Section 10
 ## 19. References
 
 - [AMIGO] Potenza DSP, product page of Amigo, read on 2026-12-25, <https://potenzadsp.com/plugins/amigo/>.
+- [AMIGO-MANUAL] Potenza DSP, manual of Amigo, October 2024, pages 5 to 7, read on 2026-12-29, <https://potenzadsp.com/wp-content/uploads/2024/10/Amigo-Manual.pdf>.
 - [AMIGO-CDM] CDM, article on Amigo, March 2024, read on 2026-12-25, <https://cdm.link/2024/03/amigo-sampler-amiga-plugin/>.
 - [BITWIG-DEST] Bitwig Studio User Guide, "Destruction", read on 2026-12-29, <https://www.bitwig.com/userguide/latest/destruction>.
 - [IMA] IMA, "Recommended Practices for Enhancing Digital Audio Compatibility in Multimedia Systems", 1992-10-21, <http://www.cs.columbia.edu/~hgs/audio/dvi/IMA_ADPCM.pdf>.
 - [LCG-WIKI] Wikipedia, "Linear congruential generator", read on 2026-12-23, <https://en.wikipedia.org/wiki/Linear_congruential_generator>. It gives the conditions after Hull and Dobell, "Random Number Generators", SIAM Review 4(3), 1962, whose text was not read.
 - [MURMUR] Appleby, `src/MurmurHash3.cpp` of SMHasher, function `fmix32`, read on 2026-12-23, <https://github.com/aappleby/smhasher>.
 - [NUMREC] Press, Teukolsky, Vetterling, Flannery, "Numerical Recipes in C", second edition, Cambridge University Press, 1992, Section 7.1, equation 7.1.6. Only the numbers are used, and no code.
+- [SERUM] Xfer Records, "Serum Synthesizer Manual", version 1.0.1, 2014-10-21, read on 2026-12-29, <https://s3.amazonaws.com/decembercymatics/Serum_Manual.pdf>. This is a copy on the site of a third party.
+- [SERUM-UNISON] Unison, "A Complete Guide To Reverse-Engineering Any Preset In Serum", 2018-06-14, <https://unison.audio/reverse-engineer-presets-in-serum/>.
 - [TR-808] Roland, "TR-808 Service Notes", June 1981, text from a scan, read on 2026-12-24, <https://archive.org/stream/synthmanual-roland-tr-808-service-notes/rolandtr-808servicenotes_djvu.txt>.
 - [TR-909] Roland, "TR-909 Service Notes", June 1984, text from a scan, read on 2026-12-24, <https://archive.org/stream/synth_Roland_TR-909_service_notes/Roland_TR-909_service_notes_djvu.txt>.
 - [WERNER-BD] Werner, Abel, and Smith, "A Physically-Informed, Circuit-Bendable, Digital Model of the Roland TR-808 Bass Drum Circuit", DAFx-14, September 2014, <https://dafx14.fau.de/papers/dafx14_kurt_james_werner_a_physically_informed,_ci.pdf>.

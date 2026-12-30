@@ -31,6 +31,8 @@ mod overload;
 #[cfg(test)]
 mod random;
 #[cfg(test)]
+mod readers;
+#[cfg(test)]
 mod recordings;
 #[cfg(test)]
 mod reports;

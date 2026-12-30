@@ -74,10 +74,59 @@ impl EffectKind {
         }
     }
 
+    /// Returns the number of the share of the changed sound in the output.
+    pub(crate) const fn mix(self) -> u8 {
+        match self {
+            Self::RingModulator => ring_modulator::MIX,
+            Self::Filter => filter::MIX,
+            Self::Distortion => distortion::MIX,
+            Self::Gate => gate::MIX,
+            Self::Compressor => compressor::MIX,
+            Self::Eq => eq::MIX,
+        }
+    }
+
+    /// Returns the numbers of the values that change the picture of the effect.
+    pub(crate) const fn drawn(self) -> &'static [u8] {
+        match self {
+            Self::Filter => &[filter::CUTOFF, filter::RESONANCE],
+            Self::Distortion => &[distortion::DRIVE, distortion::BIAS, distortion::MIX],
+            Self::Eq => &[
+                eq::LOW_FREQUENCY,
+                eq::LOW_GAIN,
+                eq::FIRST_FREQUENCY,
+                eq::FIRST_GAIN,
+                eq::FIRST_WIDTH,
+                eq::SECOND_FREQUENCY,
+                eq::SECOND_GAIN,
+                eq::SECOND_WIDTH,
+                eq::HIGH_FREQUENCY,
+                eq::HIGH_GAIN,
+            ],
+            Self::Compressor => &[
+                compressor::THRESHOLD,
+                compressor::RATIO,
+                compressor::KNEE,
+                compressor::MAKEUP,
+            ],
+            Self::Gate => &[
+                gate::THRESHOLD,
+                gate::FLOOR,
+                gate::ATTACK,
+                gate::HOLD,
+                gate::RELEASE,
+            ],
+            Self::RingModulator => &[ring_modulator::FREQUENCY, ring_modulator::MIX],
+        }
+    }
+
     /// Returns the pages, each with the numbers of the values for knobs 1 to 4.
     pub(crate) const fn pages(self) -> &'static [Knobs] {
         match self {
-            Self::Filter => &[[Some(1), Some(2), Some(3), Some(4)]],
+            Self::Filter => &[
+                [Some(1), Some(2), Some(3), Some(4)],
+                [None, None, None, Some(5)],
+            ],
             Self::Distortion => &[
                 [Some(2), Some(3), Some(4), Some(5)],
                 [Some(6), None, None, None],
@@ -86,26 +135,27 @@ impl EffectKind {
             Self::Eq => &[
                 [Some(2), Some(4), Some(7), Some(10)],
                 [Some(1), Some(3), Some(6), Some(9)],
-                [None, Some(5), Some(8), None],
+                [None, Some(5), Some(8), Some(11)],
             ],
             Self::Compressor => &[
                 [Some(1), Some(2), Some(3), Some(6)],
-                [Some(4), Some(5), None, None],
+                [Some(4), Some(5), None, Some(7)],
             ],
             Self::Gate => &[
                 [Some(1), Some(3), Some(4), Some(5)],
-                [Some(2), None, None, None],
+                [Some(2), None, None, Some(6)],
             ],
         }
     }
 }
 
-/// The numbers of the parameters of a filter and of a distortion.
+/// The numbers of the parameters of the effects, each kind in a module of its own.
 pub(crate) mod filter {
     pub(crate) const TYPE: u8 = 1;
     pub(crate) const CUTOFF: u8 = 2;
     pub(crate) const RESONANCE: u8 = 3;
     pub(crate) const SLOPE: u8 = 4;
+    pub(crate) const MIX: u8 = 5;
 }
 
 pub(crate) mod distortion {
@@ -114,6 +164,46 @@ pub(crate) mod distortion {
     pub(crate) const BIAS: u8 = 3;
     pub(crate) const TONE: u8 = 4;
     pub(crate) const MIX: u8 = 5;
+    pub(crate) const LEVEL: u8 = 6;
+}
+
+/// The two shelves have a frequency and a gain, and the two peaks between them a width too.
+pub(crate) mod eq {
+    pub(crate) const LOW_FREQUENCY: u8 = 1;
+    pub(crate) const LOW_GAIN: u8 = 2;
+    pub(crate) const FIRST_FREQUENCY: u8 = 3;
+    pub(crate) const FIRST_GAIN: u8 = 4;
+    pub(crate) const FIRST_WIDTH: u8 = 5;
+    pub(crate) const SECOND_FREQUENCY: u8 = 6;
+    pub(crate) const SECOND_GAIN: u8 = 7;
+    pub(crate) const SECOND_WIDTH: u8 = 8;
+    pub(crate) const HIGH_FREQUENCY: u8 = 9;
+    pub(crate) const HIGH_GAIN: u8 = 10;
+    pub(crate) const MIX: u8 = 11;
+}
+
+pub(crate) mod compressor {
+    pub(crate) const THRESHOLD: u8 = 1;
+    pub(crate) const RATIO: u8 = 2;
+    pub(crate) const KNEE: u8 = 3;
+    pub(crate) const ATTACK: u8 = 4;
+    pub(crate) const RELEASE: u8 = 5;
+    pub(crate) const MAKEUP: u8 = 6;
+    pub(crate) const MIX: u8 = 7;
+}
+
+pub(crate) mod gate {
+    pub(crate) const THRESHOLD: u8 = 1;
+    pub(crate) const FLOOR: u8 = 2;
+    pub(crate) const ATTACK: u8 = 3;
+    pub(crate) const HOLD: u8 = 4;
+    pub(crate) const RELEASE: u8 = 5;
+    pub(crate) const MIX: u8 = 6;
+}
+
+pub(crate) mod ring_modulator {
+    pub(crate) const FREQUENCY: u8 = 1;
+    pub(crate) const MIX: u8 = 2;
 }
 
 /// The insert effect in a slot of a track, or none.
@@ -166,6 +256,11 @@ impl Effect {
         self.kind.is_some() && self.stored(ON).choice(2) == 0
     }
 
+    /// Returns the number of the mix, if the slot has an effect that is on.
+    pub(crate) fn mix(&self) -> Option<u8> {
+        self.kind.filter(|_| self.is_on()).map(EffectKind::mix)
+    }
+
     pub(crate) fn stored(&self, number: u8) -> Norm {
         let value = self.values.get(usize::from(number));
         value.copied().unwrap_or_default()
@@ -200,10 +295,14 @@ impl Effect {
 
     /// Returns the same effect with another value.
     pub(crate) fn with(mut self, number: u8, value: Norm) -> Self {
+        self.set(number, value);
+        self
+    }
+
+    pub(crate) fn set(&mut self, number: u8, value: Norm) {
         if let Some(place) = self.values.get_mut(usize::from(number)) {
             *place = value;
         }
-        self
     }
 }
 

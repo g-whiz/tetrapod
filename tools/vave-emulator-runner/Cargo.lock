@@ -85,7 +85,6 @@ dependencies = [
 name = "vave-ram-timing"
 version = "0.1.0"
 dependencies = [
- "vave-dsp",
  "vave-kernels",
 ]
 

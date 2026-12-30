@@ -69,11 +69,12 @@ pub use counts::{
 };
 pub(crate) use counts::{INSERT_SLOT_BYTES, INSTRUMENT_BYTES};
 pub use engine::Engine;
+pub use insert::added_mix;
 pub use recording::{Recording, RecordingError, SampleFormat};
 pub use report::{Fault, TrackReport};
 pub use tables::{
     CHANNEL, COMPRESSOR, DISTORTION, EQ, FILTER, GATE, KIT, MIXER, RING_MODULATOR, SAMPLER,
-    SAMPLER_LEVEL, SAMPLER_PAN, SAMPLER_PITCH, SYNTHESIZER,
+    SAMPLER_CYCLE, SAMPLER_LENGTH, SAMPLER_LEVEL, SAMPLER_PAN, SAMPLER_PITCH, SYNTHESIZER,
 };
 pub use track::{Track, TrackInput};
 

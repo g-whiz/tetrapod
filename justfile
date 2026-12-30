@@ -1,6 +1,9 @@
 set positional-arguments
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
+# The map of what each control does on each screen
+interface_map := "docs/design/interface-map.toml"
+
 # CI is set by GitHub Actions. There, ${CI:+--locked} makes a stale Cargo.lock an error instead of resolving again.
 
 # List the available recipes
@@ -15,9 +18,9 @@ check: check-documents check-advisories check-code
 [group('checks')]
 check-documents: check-prose check-prose-self-test check-typos check-doc-references check-doc-references-self-test check-doctest-attributes check-doctest-attributes-self-test
 
-# Run the checks that read no Markdown: shell, the self-tests of the other checkers, TOML formatting, workflows, the jobs of CI, the tables of the interface, the Rust checks that no target affects, and the Rust checks on the host
+# Run the checks that read no Markdown: shell, the self-tests of the other checkers, TOML formatting, workflows, the jobs of CI, the map and the tables of the interface, the Rust checks that no target affects, and the Rust checks on the host
 [group('checks')]
-check-code: check-shell check-commit-message-self-test check-rust-comments-self-test check-doc-headings-self-test check-feature-docs-self-test check-workflow-pins-self-test check-lint-tables-self-test merge-branch-self-test interface-page-self-test page-files-self-test publish-page-self-test flash-gate-self-test emulator-queue-self-test check-toml check-workflows check-workflow-pins check-ci-jobs check-ci-jobs-self-test ci-scope-self-test check-breaks check-breaks-self-test check-interface-shapes check-rust check-host
+check-code: check-shell check-commit-message-self-test check-rust-comments-self-test check-doc-headings-self-test check-feature-docs-self-test check-workflow-pins-self-test check-lint-tables-self-test merge-branch-self-test interface-page-self-test page-files-self-test publish-page-self-test flash-gate-self-test emulator-queue-self-test check-toml check-workflows check-workflow-pins check-ci-jobs check-ci-jobs-self-test ci-scope-self-test check-interface-map check-interface-map-self-test check-interface-controls check-breaks check-breaks-self-test check-interface-shapes check-rust check-host
 
 # Check the prose of Markdown files and of Rust documentation comments in the given files, or in every Markdown and Rust file when none are given
 [group('checks')]
@@ -353,7 +356,7 @@ check-device-sound: (device-build "vave-firmware") (device-build "vave-firmware-
     @scripts/emulator-runner run -- sound target/device/vave-firmware.bin
     @scripts/emulator-runner run -- sound-with-log target/device/vave-firmware-emulator.bin
 
-# Check that each scene of the song in the release build plays without a late block and with at least 15 pictures a second and with moving water in the time that the chip needs by the model of its caches, also with three insert effects on each track, and with four modulators on each track, and with both, where the modulators also move an equalizer on each track, and with steep filters and the distortion that needs the most time as well
+# Check that each scene of the song in the release build plays without a late block and with at least 15 pictures a second and with moving water in the time that the chip needs by the model of its caches, also with three insert effects on each track, and with four modulators on each track, and with both, where the modulators also move an equalizer on each track, and with stretched chops, steep filters, and the distortion that needs the most time as well
 [group('device')]
 check-device-scenes: (check-device-scene "sound") (check-device-scene "effects") (check-device-scene "modulation") (check-device-scene "everything") (check-device-scene "costliest")
 
@@ -606,6 +609,32 @@ music DIRECTORY:
 [group('host')]
 interface-shapes:
     @scripts/interface-shapes write
+
+# Check that the map of what each control does on each screen keeps the rules for the interface, apart from the problems that it lists
+[group('checks')]
+check-interface-map:
+    @python3 -I scripts/interface-map check "{{ interface_map }}"
+
+# Check with a small map and changed copies of it that check-interface-map finds a violation of each rule and refuses a map that is not valid, and with a small program that check-interface-controls finds code that does not follow the map
+[group('checks')]
+check-interface-map-self-test:
+    @python3 -I scripts/self-test-interface-map
+
+# Check that the code of the interface follows the map: the lights of the buttons on each screen, also while a control is held, where each control leads, and that a control without a function changes nothing
+[group('checks')]
+check-interface-controls:
+    @cargo build --quiet --locked --release --target-dir target --package vave-demo --example controls
+    @python3 -I scripts/interface-map compare "{{ interface_map }}" target/release/examples/controls
+
+# Print every place where the map of the interface breaks a rule, with the problem that lists it, and the counts for each rule
+[group('host')]
+interface-map-violations:
+    @python3 -I scripts/interface-map list "{{ interface_map }}"
+
+# Write the map of the interface into DIRECTORY as map.mmd, a Mermaid flowchart
+[group('host')]
+interface-map DIRECTORY:
+    @python3 -I scripts/interface-map write "{{ interface_map }}" "$1"
 
 # Check that assets/breaks holds only the files of the breaks, compare the breaks, their table, and their licence note with their checksums, and decode every block
 [group('checks')]

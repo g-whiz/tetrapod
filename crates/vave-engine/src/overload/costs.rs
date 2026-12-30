@@ -76,6 +76,8 @@ pub enum VoiceKind {
     /// A chop near its original speed that replaces another one, in whose patch only the level
     /// and the pan move.
     PlainChop,
+    /// A chop with a time-stretch, whose start includes the tail of the chop that it replaces.
+    StretchedChop,
     /// A drum hit with a tone alone.
     Tone,
     /// A drum hit with a recording of 3 bits and a tone.
@@ -104,7 +106,7 @@ pub enum VoiceKind {
 
 impl VoiceKind {
     /// Every kind.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Synthesizer,
         Self::PlainSynthesizer,
         Self::Chop,
@@ -122,6 +124,7 @@ impl VoiceKind {
         Self::Clap,
         Self::PlainSnare,
         Self::PlainCymbal,
+        Self::StretchedChop,
     ];
 
     /// Returns what a voice of this kind costs.
@@ -130,6 +133,7 @@ impl VoiceKind {
     /// | --- | --- |
     /// | Synthesizers | A quarter of the kernels `synthesizer` and `synthesizer-plain`, with a quarter of what 4 new notes add to the modulation |
     /// | Chops | The kernel `sampler`, whose chops play at the largest speed and start inside a block of the format, the same with whole tails in the kernel `sampler-tail`, and the kernel `sampler-plain` |
+    /// | Stretched chops | The kernels `sampler-stretch` and `sampler-stretch-alone`, with the start of a cycle, of which a block has at most one |
     /// | Hits with a recording | A quarter of the kernels `kit-recordings` and `kit-recordings-4-bit`, less [`KIT`] |
     /// | Other hits without a metal model | A quarter of a trial of 4 equal hits, each with 8 settings that move |
     /// | Snares after their first block | The kernel `hit-snare-moving` with what a snare takes in a kit beside its model |
@@ -150,6 +154,7 @@ impl VoiceKind {
             Self::Chop => VoiceCost::thousands(50, 40),
             Self::ReplacingChop => VoiceCost::thousands(82, 40),
             Self::PlainChop => VoiceCost::thousands(62, 31),
+            Self::StretchedChop => VoiceCost::thousands(79, 50),
             Self::Tone => VoiceCost::thousands(31, 30),
             Self::Recording => VoiceCost::thousands(45, 44),
             Self::LargeRecording => VoiceCost::thousands(44, 43),
@@ -220,25 +225,29 @@ pub enum InsertKind {
 impl InsertKind {
     /// Returns what an insert of this kind costs in a slot, without its modulation.
     ///
-    /// The figures come from the kernels `insert-*`. All parameters move, except those of
+    /// The figures come from the kernels `insert-*`, without [`INSERT_MIX`]. All parameters move, except those of
     /// [`EqAtRest`](Self::EqAtRest) and the options of [`Distortion`](Self::Distortion). A
-    /// distortion gets a quiet signal, which takes the longest. While an insert changes, the
+    /// distortion gets the signal that takes the longest. While an insert changes, the
     /// old and the new one both count.
     #[must_use]
     pub const fn cost(self) -> Cycles {
         Cycles::new(match self {
             Self::Filter => 11_200,
             Self::SteepFilter => 21_700,
-            Self::Distortion => 22_900,
-            Self::DistortionWithOptions => 80_000,
+            Self::Distortion => 22_100,
+            Self::DistortionWithOptions => 69_300,
             Self::EqAtRest => 28_800,
-            Self::Eq => 42_100,
+            Self::Eq => 40_500,
             Self::Compressor => 9_700,
             Self::RingModulator => 9_400,
             Self::Gate => 6_500,
         })
     }
 }
+
+/// What a mix with the dry signal adds to a filter, an equalizer, a compressor, or a gate, from
+/// the kernel `insert-filter-mixed`. A mix that rests at 100% adds nothing.
+pub const INSERT_MIX: Cycles = Cycles::new(4800);
 
 /// The channel of a track and its three slots without inserts, from the kernels `mixer` and
 /// `insert-none`.

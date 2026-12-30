@@ -306,3 +306,20 @@ fn a_curve_is_computed_once_until_it_is_forgotten() {
     draw(&mut curves, 16);
     assert_eq!(computed.get(), 4);
 }
+
+#[test]
+fn a_canvas_without_a_limit_draws_everything_after_a_long_curve() {
+    const LONG: u32 = 1_000_000;
+    let mut curves = Curves::new();
+    let mut pixels: Pixels = [[0; WIDTH]; ROWS];
+    let mut canvas = Canvas::new(&mut pixels, 0).with_curves(&mut curves);
+    canvas.spend(1);
+    for x in [0, 100] {
+        let area = Area::new(x, 0, 50, 64);
+        canvas.curve(area, &[Layer::Below(FRONT)], LONG, |rows| {
+            *rows = [0; POINTS];
+        });
+    }
+    assert_eq!(canvas.rest(), None);
+    assert_eq!([25, 125].map(|x| pixels[4][x]), [u16::MAX; 2]);
+}

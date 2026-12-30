@@ -2,16 +2,25 @@ use vave_mod::{Curve, Descriptor, ModuleDescriptor, ModuleKind, Norm, Unit};
 
 use super::{CUTOFF, FLAT, ON_OFF, RESONANCE, SHARE, choice, level, time};
 
+/// The numbers of the `Mix` of the effects behind which the slot adds the unchanged signal.
+pub(crate) mod mix {
+    pub(crate) const FILTER: u8 = 5;
+    pub(crate) const EQ: u8 = 11;
+    pub(crate) const COMPRESSOR: u8 = 7;
+    pub(crate) const GATE: u8 = 6;
+}
+
 /// The filter as an insert effect.
 pub static FILTER: ModuleDescriptor =
     ModuleDescriptor::declare(ModuleKind::new(1), &FILTER_PARAMETERS);
 
-static FILTER_PARAMETERS: [Descriptor; 5] = [
+static FILTER_PARAMETERS: [Descriptor; 6] = [
     choice(0, "On", ON_OFF, 0),
     choice(1, "Type", &["Low", "Band", "High"], 0),
     Descriptor::new(2, "Cutoff", Unit::Hertz, CUTOFF, Norm::ONE),
     Descriptor::new(3, "Resonance", Unit::None, RESONANCE, FLAT),
     choice(4, "Slope", &["6 dB", "12 dB", "24 dB"], 1),
+    wet(mix::FILTER),
 ];
 
 /// The distortion as an insert effect.
@@ -24,7 +33,7 @@ static DISTORTION_PARAMETERS: [Descriptor; 7] = [
     decibels(2, "Drive", 0.0, 36.0, Norm::ZERO),
     Descriptor::new(3, "Bias", Unit::Percent, BIAS, Norm::HALF),
     decibels(4, "Tone", -12.0, 12.0, Norm::HALF),
-    Descriptor::new(5, "Mix", Unit::Percent, SHARE, Norm::ONE),
+    wet(5),
     level(6, "Level", Norm::ONE),
 ];
 
@@ -47,7 +56,7 @@ const BIAS: Curve = Curve::Linear {
 /// The equalizer as an insert effect: a low shelf, two peaks, and a high shelf.
 pub static EQ: ModuleDescriptor = ModuleDescriptor::declare(ModuleKind::new(3), &EQ_PARAMETERS);
 
-static EQ_PARAMETERS: [Descriptor; 11] = [
+static EQ_PARAMETERS: [Descriptor; 12] = [
     choice(0, "On", ON_OFF, 0),
     band_frequency(1, "Low freq", Norm::saturating(5_011)),
     band_gain(2, "Low gain"),
@@ -59,6 +68,7 @@ static EQ_PARAMETERS: [Descriptor; 11] = [
     quality(8, "Mid 2 Q"),
     band_frequency(9, "High freq", Norm::saturating(28_977)),
     band_gain(10, "High gain"),
+    wet(mix::EQ),
 ];
 
 const fn band_frequency(number: u8, name: &'static str, default: Norm) -> Descriptor {
@@ -83,11 +93,11 @@ const fn quality(number: u8, name: &'static str) -> Descriptor {
 
 /// The compressor as an insert effect.
 ///
-/// Number 7 is kept for the track whose level it follows.
+/// Number 8 is kept for the track whose level it follows.
 pub static COMPRESSOR: ModuleDescriptor =
     ModuleDescriptor::declare(ModuleKind::new(4), &COMPRESSOR_PARAMETERS);
 
-static COMPRESSOR_PARAMETERS: [Descriptor; 7] = [
+static COMPRESSOR_PARAMETERS: [Descriptor; 8] = [
     choice(0, "On", ON_OFF, 0),
     decibels(1, "Threshold", -60.0, 0.0, Norm::ONE),
     Descriptor::new(2, "Ratio", Unit::None, RATIO, Norm::saturating(15_164)),
@@ -95,6 +105,7 @@ static COMPRESSOR_PARAMETERS: [Descriptor; 7] = [
     attack(4, Norm::saturating(14_241)),
     release(5, Norm::saturating(14_241)),
     decibels(6, "Makeup", 0.0, 24.0, Norm::ZERO),
+    wet(mix::COMPRESSOR),
 ];
 
 const RATIO: Curve = Curve::Exponential {
@@ -104,16 +115,17 @@ const RATIO: Curve = Curve::Exponential {
 
 /// The gate as an insert effect.
 ///
-/// Number 6 is kept for the track whose level it follows.
+/// Number 7 is kept for the track whose level it follows.
 pub static GATE: ModuleDescriptor = ModuleDescriptor::declare(ModuleKind::new(5), &GATE_PARAMETERS);
 
-static GATE_PARAMETERS: [Descriptor; 6] = [
+static GATE_PARAMETERS: [Descriptor; 7] = [
     choice(0, "On", ON_OFF, 0),
     decibels(1, "Threshold", -80.0, 0.0, Norm::ZERO),
     level(2, "Floor", Norm::ZERO),
     attack(3, Norm::ZERO),
     time(4, "Hold", 0.5, Norm::saturating(10_362)),
     release(5, Norm::saturating(14_241)),
+    wet(mix::GATE),
 ];
 
 /// The ring modulator as an insert effect.
@@ -136,6 +148,11 @@ const CARRIER: Curve = Curve::Exponential {
     min: 4.0,
     octaves: 11.0,
 };
+
+/// Describes the share of the changed sound in the output, which starts with all of it.
+const fn wet(number: u8) -> Descriptor {
+    Descriptor::new(number, "Mix", Unit::Percent, SHARE, Norm::ONE)
+}
 
 /// Describes a value in decibels, and not the factor that a curve for a level gives.
 const fn decibels(number: u8, name: &'static str, min: f32, max: f32, default: Norm) -> Descriptor {
