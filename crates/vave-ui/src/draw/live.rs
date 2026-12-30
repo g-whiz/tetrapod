@@ -3,6 +3,8 @@
 //! A value that moves too fast for the display has no place there. Its picture is then the area
 //! that the curve crosses, which stands still.
 
+use core::slice;
+
 use vave_engine::SHOWN_PARAMETERS;
 use vave_mod::Place;
 use vave_seq::TrackIndex;
@@ -251,7 +253,8 @@ fn passes(plot: &Plot<'_>, is_fast: bool) -> [Option<Pass>; 3] {
         }
     }
     let Some((ground, colour)) = plot.ground.zip(line.or(area)) else {
-        return [upper(plot.layers), lower(plot.layers), None];
+        let front = plot.layers.last().map_or(&[][..], slice::from_ref);
+        return [upper(front), lower(front), None];
     };
     let way = crossed(colour, ground);
     if has_reflection {

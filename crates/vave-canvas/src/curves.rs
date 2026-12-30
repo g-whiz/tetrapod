@@ -90,19 +90,21 @@ impl Curves {
         self.next = 0;
     }
 
-    pub(crate) fn get(&self, name: Name) -> Option<&Rows> {
-        let place = self.names.iter().position(|kept| *kept == Some(name))?;
-        self.rows.get(place)
+    pub(crate) fn has(&self, name: Name) -> bool {
+        self.names.contains(&Some(name))
     }
 
-    pub(crate) fn keep(&mut self, name: Name, rows: &Rows) {
-        if let (Some(kept), Some(place)) =
-            (self.names.get_mut(self.next), self.rows.get_mut(self.next))
-        {
-            *kept = Some(name);
-            *place = *rows;
-            self.next = (self.next + 1) % KEPT;
-        }
+    /// Returns the rows of a curve. A new one takes the place of the oldest, and its rows are
+    /// those of the old curve until the caller has computed them.
+    pub(crate) fn place(&mut self, name: Name) -> &mut Rows {
+        let known = self.names.iter().position(|kept| *kept == Some(name));
+        let place = known.unwrap_or_else(|| {
+            let place = self.next % KEPT;
+            self.names[place] = Some(name);
+            self.next = (place + 1) % KEPT;
+            place
+        });
+        &mut self.rows[place % KEPT]
     }
 }
 
@@ -117,11 +119,13 @@ mod tests {
         let kept = i16::try_from(KEPT).unwrap();
         let mut curves = Curves::new();
         for number in 0..3 * kept {
-            curves.keep(name(number), &[number; POINTS]);
+            *curves.place(name(number)) = [number; POINTS];
             for old in 0..=number {
-                let rows = curves.get(name(old)).map(|rows| rows[POINTS - 1]);
-                let expected = (old + kept > number).then_some(old);
-                assert_eq!(rows, expected, "curve {old} after {number}");
+                let is_kept = old + kept > number;
+                assert_eq!(curves.has(name(old)), is_kept, "curve {old} after {number}");
+                if is_kept {
+                    assert_eq!(curves.place(name(old))[POINTS - 1], old);
+                }
             }
         }
     }
