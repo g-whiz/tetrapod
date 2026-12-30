@@ -3,13 +3,16 @@
 use core::{cell::Cell, num::NonZeroU32};
 
 use vave_demo::{Frame, Keeper, KeeperMemory, RamFlash, write_project};
-use vave_engine::chops::Chop;
-use vave_mod::{ModulatorKind, Place, SlotIndex};
+use vave_engine::{CHANNEL, MIXER, chops::Chop};
+use vave_mod::{
+    Amount, Connection, ConnectionIndex, Curve, MacroIndex, Modulator, ModulatorKind, Norm, Patch,
+    PatchChange, Place, Scope, SlotIndex, Source,
+};
 use vave_project::{
     FlashError, FlashPlace, PAGE_BYTES, PLACE_BYTES, PageIndex, Project, ProjectFlash, ProjectSlot,
-    SectorIndex, write_copy,
+    SectorIndex, SharedModule, write_copy,
 };
-use vave_seq::{ClipIndex, Command, Launch, TrackIndex};
+use vave_seq::{ClipIndex, Command, Key as MusicalKey, Launch, Mode, TRACKS, TrackIndex};
 use vave_ui::{
     Button, Control, Event, Interface, Key, Knob, Screen, Session, Time, fill_with_demo,
 };
@@ -140,13 +143,22 @@ impl Device {
     }
 }
 
-/// Returns the bytes that a save would write.
-fn stored(session: &Session) -> Box<[u8; PLACE_BYTES]> {
+/// Returns the project that a save would write.
+fn project_of(session: &Session) -> Box<Project> {
     let mut project = Box::new(Project::new());
     assert!(write_project(session, &mut project));
+    project
+}
+
+/// Returns the bytes that a save would write.
+fn stored(session: &Session) -> Box<[u8; PLACE_BYTES]> {
+    bytes_of(&project_of(session))
+}
+
+fn bytes_of(project: &Project) -> Box<[u8; PLACE_BYTES]> {
     let mut bytes = Box::new([0; PLACE_BYTES]);
     let slot = ProjectSlot::new(0).unwrap();
-    assert!(write_copy(&project, slot, NonZeroU32::MIN, &mut bytes));
+    assert!(write_copy(project, slot, NonZeroU32::MIN, &mut bytes));
     bytes
 }
 
@@ -553,4 +565,161 @@ fn a_project_that_is_damaged_later_shows_as_damaged_after_the_try_to_open_it() {
     let lights = device.interface.lights(&device.session, time);
     let can_copy = lights.is_on(Control::Button(Button::Sel));
     assert!(!can_copy, "nothing can read it");
+}
+
+/// Returns whether a project is refused, or a save after it writes the same bytes.
+fn is_refused_or_kept(project: &Project) -> (bool, bool) {
+    let mut session = Box::new(Session::new());
+    if !vave_demo::open_project(project, &mut session) {
+        return (true, true);
+    }
+    (false, stored(&session) == bytes_of(project))
+}
+
+/// Returns a value that differs from the present one also in the stored form.
+fn other_value(curve: Curve, present: Norm) -> Norm {
+    match curve {
+        Curve::Choices(names) => {
+            let count = u8::try_from(names.len()).unwrap();
+            Norm::for_choice((present.choice(count) + 1) % count, count)
+        }
+        _ if present == Norm::ONE => Norm::saturating(present.steps() - 1),
+        _ => Norm::saturating(present.steps() ^ 1),
+    }
+}
+
+/// Every parameter of every module in the patches of a project.
+fn parameters(patch: &Patch) -> Vec<(Place, u8, Curve)> {
+    let inserts = vave_mod::InsertIndex::all().map(Place::Insert);
+    let slots = SlotIndex::all().map(Place::Slot);
+    [Place::NoteEffects, Place::Instrument, Place::Channel]
+        .into_iter()
+        .chain(inserts)
+        .chain(slots)
+        .flat_map(|place| {
+            patch
+                .parameters(place)
+                .map(move |(descriptor, _)| (place, descriptor.number(), descriptor.curve()))
+        })
+        .collect()
+}
+
+#[test]
+fn a_project_with_the_value_of_a_macro_is_refused() {
+    let mut session = Box::new(Session::new());
+    fill_with_demo(&mut session).unwrap();
+    for track in TrackIndex::all() {
+        for number in 0..4 {
+            let mut project = project_of(&session);
+            let patch = &mut project.parts_mut().1[usize::from(track.number())];
+            let parameter = patch.parameter(Place::Channel, number).unwrap();
+            patch
+                .apply(&PatchChange::Base(parameter, Norm::HALF))
+                .unwrap();
+            assert_eq!(
+                is_refused_or_kept(&project),
+                (true, true),
+                "macro {number} of {track:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn no_value_of_a_project_that_opens_is_lost_at_the_next_save() {
+    let mut device = Device::new(Box::new(RamFlash::new()));
+    change_much(&mut device);
+    let mut lost = Vec::new();
+    let mut kept = 0;
+    let mut check = |project: &Project, what: String| match is_refused_or_kept(project) {
+        (_, false) => lost.push(what),
+        (is_refused, true) => kept += u32::from(!is_refused),
+    };
+    for track in 0..TRACKS {
+        for (place, number, curve) in parameters(&project_of(&device.session).patches()[track]) {
+            let mut project = project_of(&device.session);
+            let patch = &mut project.parts_mut().1[track];
+            let parameter = patch.parameter(place, number).unwrap();
+            let value = other_value(curve, patch.base(parameter));
+            patch.apply(&PatchChange::Base(parameter, value)).unwrap();
+            check(&project, format!("{place:?} {number} of track {track}"));
+        }
+    }
+    for descriptor in MIXER.parameters() {
+        let mut project = project_of(&device.session);
+        let mixer = &mut project.shared_mut()[0];
+        let number = descriptor.number();
+        let value = other_value(descriptor.curve(), mixer.value(number).unwrap());
+        mixer.set(number, value).unwrap();
+        check(&project, format!("{number} of the mixer"));
+    }
+    for place in 1..vave_project::SHARED_PLACES {
+        let mut project = project_of(&device.session);
+        project.shared_mut()[place] = SharedModule::new(&CHANNEL).unwrap();
+        check(&project, format!("shared place {place}"));
+    }
+    for track in [0, 1] {
+        let mut project = project_of(&device.session);
+        let effects = PatchChange::Module(Place::NoteEffects, Some(&vave_seq::MELODIC_EFFECTS));
+        project.parts_mut().1[track].apply(&effects).unwrap();
+        check(&project, format!("the note effects of track {track}"));
+    }
+    let slot = SlotIndex::new(0).unwrap();
+    let macros = Source::Macro(MacroIndex::new(0).unwrap());
+    for track in 0..TRACKS {
+        for (source, scaling) in [
+            (macros, None),
+            (Source::NoteLevel, None),
+            (Source::KeyTracking, None),
+            (Source::NoteRandom, None),
+            (Source::Slot(slot), Some(macros)),
+        ] {
+            let mut project = project_of(&device.session);
+            let patch = &mut project.parts_mut().1[track];
+            let level = patch.parameter(Place::Channel, 4).unwrap();
+            let mut connection = Connection::new(source, level, Amount::new(5).unwrap());
+            if let Some(scaling) = scaling {
+                connection = connection.scaled_by(scaling);
+            }
+            let index = ConnectionIndex::new(0).unwrap();
+            let change = PatchChange::Connection(index, Some(connection));
+            patch.apply(&change).unwrap();
+            check(
+                &project,
+                format!("{source:?} by {scaling:?} on track {track}"),
+            );
+        }
+        for kind in ModulatorKind::ALL {
+            for scope in [Scope::Track, Scope::Voice] {
+                let mut project = project_of(&device.session);
+                let patch = &mut project.parts_mut().1[track];
+                for index in ConnectionIndex::all() {
+                    let change = PatchChange::Connection(index, None);
+                    patch.apply(&change).unwrap();
+                }
+                let modulator = Some(Modulator::new(kind, scope));
+                patch.apply(&PatchChange::Slot(slot, modulator)).unwrap();
+                check(&project, format!("{modulator:?} on track {track}"));
+            }
+        }
+    }
+    let mut project = project_of(&device.session);
+    let settings = project.settings_mut();
+    *settings = settings.with_mode(MusicalKey::new(2).unwrap(), Mode::Dorian);
+    check(&project, "the key and the mode".to_owned());
+    assert!(lost.is_empty(), "lost: {lost:#?}");
+    assert!(kept > 350, "only {kept} values are kept");
+}
+
+#[test]
+fn a_new_project_does_not_get_the_key_of_the_one_before() {
+    let mut session = Box::new(Session::new());
+    let empty = stored(&session);
+    let mut project = project_of(&session);
+    let settings = project.settings_mut();
+    *settings = settings.with_mode(MusicalKey::new(2).unwrap(), Mode::Dorian);
+    assert!(vave_demo::open_project(&project, &mut session));
+    session.open_empty();
+    let is_empty = stored(&session) == empty;
+    assert!(is_empty);
 }

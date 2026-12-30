@@ -5,8 +5,8 @@ use vave_engine::{
 };
 use vave_mod::{
     Access, Amount, CONNECTIONS, Connection as PatchConnection, ConnectionIndex, Curve, Descriptor,
-    InsertIndex, ModulatorKind, Norm, Patch, Place, SLOT_PARAMETERS, SLOTS, STEPS, Scope,
-    SlotIndex, Source, VOICE_CONNECTIONS,
+    InsertIndex, MACRO_PARAMETERS, ModulatorKind, Norm, Patch, Place, SLOT_PARAMETERS, SLOTS,
+    STEPS, Scope, SlotIndex, Source, VOICE_CONNECTIONS,
 };
 use vave_seq::{OTHER_BYTES, TRACKS, TrackIndex};
 
@@ -560,14 +560,22 @@ impl Modulation {
     }
 
     /// Returns whether the screens show every modulator of a patch, and all that they move.
+    ///
+    /// No screen has the macros yet, so a patch with the value of one is refused.
     pub(crate) fn can_read(patch: &Patch) -> bool {
-        SlotIndex::all().all(|slot| {
-            let modulator = patch.slot(slot);
-            modulator.is_some_and(|modulator| modulator.scope() == scope(modulator.kind()))
-        }) && ConnectionIndex::all().all(|index| {
-            let connection = patch.connection(index);
-            connection.is_none_or(|connection| Assignment::read(connection, patch).is_some())
-        })
+        let has_macros = MACRO_PARAMETERS.iter().any(|descriptor| {
+            let parameter = patch.parameter(Place::Channel, descriptor.number());
+            parameter.is_some_and(|parameter| patch.base(parameter) != Norm::ZERO)
+        });
+        !has_macros
+            && SlotIndex::all().all(|slot| {
+                let modulator = patch.slot(slot);
+                modulator.is_some_and(|modulator| modulator.scope() == scope(modulator.kind()))
+            })
+            && ConnectionIndex::all().all(|index| {
+                let connection = patch.connection(index);
+                connection.is_none_or(|connection| Assignment::read(connection, patch).is_some())
+            })
     }
 
     /// Takes the modulators of a track from its patch, and what they move. The kinds that are

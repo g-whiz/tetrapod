@@ -5,7 +5,7 @@ use vave_engine::{
     kit::{HitEngine, HitType, choice_of, entry_of, model_descriptor},
 };
 use vave_mod::{Curve, Descriptor, ModuleDescriptor, Norm, Patch, Place, Unit};
-use vave_seq::{TRACKS, TrackIndex};
+use vave_seq::{MELODIC_EFFECTS, TRACKS, TrackIndex};
 
 use crate::{Session, TrackKind};
 
@@ -539,7 +539,8 @@ impl Sounds {
         Some(core::mem::replace(old, value))
     }
 
-    /// Returns whether a patch has the instrument of a track.
+    /// Returns whether a patch has the instrument of a track, and no value that no screen shows,
+    /// which a note effect or a sampler can have.
     pub(crate) fn can_read(track: TrackIndex, patch: &Patch) -> bool {
         let instrument = match Session::kind(track) {
             TrackKind::Drums => &KIT,
@@ -547,7 +548,14 @@ impl Sounds {
             TrackKind::Synthesizer => &SYNTHESIZER,
         };
         let module = patch.module(Place::Instrument);
+        let kind = Session::kind(track);
+        let effects = patch.module(Place::NoteEffects);
         module.map(ModuleDescriptor::kind) == Some(instrument.kind())
+            && (kind != TrackKind::Sampler || has_defaults(patch, Place::Instrument))
+            && effects.is_none_or(|effects| {
+                kind == TrackKind::Synthesizer && effects.kind() == MELODIC_EFFECTS.kind()
+            })
+            && has_defaults(patch, Place::NoteEffects)
     }
 
     /// Takes the sound of a track from its patch.
@@ -562,6 +570,11 @@ impl Sounds {
     pub(crate) fn can_turn(track: TrackIndex, number: u8) -> bool {
         Session::kind(track) != TrackKind::Drums || !number.is_multiple_of(HIT_NUMBERS)
     }
+}
+
+fn has_defaults(patch: &Patch, place: Place) -> bool {
+    let mut parameters = patch.parameters(place);
+    parameters.all(|(descriptor, parameter)| patch.base(parameter) == descriptor.default_value())
 }
 
 /// Returns the value of a curve in its unit.

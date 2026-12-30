@@ -28,13 +28,15 @@ pub struct SessionParts<'a> {
 }
 
 impl Session {
-    /// Returns the commands that give a sequencer the tempo of the session and the time for
-    /// which its launches wait.
+    /// Returns the commands that give a sequencer the tempo of the session, the key and the
+    /// mode of its project, and the time for which its launches wait.
     #[must_use]
-    pub fn settings(&self) -> [Command; 2] {
+    pub fn settings(&self) -> [Command; 3] {
         let status = self.status(NO_SOUND);
+        let (key, mode) = self.mode;
         [
             Command::Tempo(status.tempo()),
+            Command::Mode(key, mode),
             Command::Quantization(status.quantization()),
         ]
     }
@@ -42,7 +44,7 @@ impl Session {
     /// Stops playback and replaces the project by a stored one. The breaks stay.
     ///
     /// Returns `false` and changes nothing if a patch has something that no screen shows, such
-    /// as another instrument.
+    /// as another instrument or the value of a macro.
     #[must_use = "a refused project is not open"]
     #[inline(never)]
     pub fn open_parts(&mut self, parts: &SessionParts<'_>) -> bool {
@@ -91,6 +93,9 @@ impl Session {
     /// Gives the sequencer the settings of a project that is there apart from them.
     pub(super) fn finish_opening(&mut self, settings: impl IntoIterator<Item = Command>) {
         for setting in settings {
+            if let Command::Mode(key, mode) = setting {
+                self.mode = (key, mode);
+            }
             self.sequencer.command(setting);
         }
         self.changes = self.changes.wrapping_add(1);
@@ -100,9 +105,11 @@ impl Session {
 }
 
 impl Playback {
-    pub(super) const fn commands(self) -> [Command; 2] {
+    pub(super) const fn commands(self) -> [Command; 3] {
+        let (key, mode) = self.mode;
         [
             Command::Tempo(self.tempo),
+            Command::Mode(key, mode),
             Command::Quantization(self.quantization),
         ]
     }

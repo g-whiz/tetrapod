@@ -28,7 +28,7 @@ const VOICES: u8 = 14;
 const VOICE_COUNTS: u8 = 4;
 
 /// The number of the parameter of the mixer that sets the level of the whole mix.
-const MASTER_LEVEL: u8 = 6;
+pub(crate) const MASTER_LEVEL: u8 = 6;
 /// The range of the level of a track, which has the number 4 in its channel.
 const LEVEL_RANGE: f32 = decibels(&CHANNEL, 4);
 /// The number of the parameter that mutes the first track.

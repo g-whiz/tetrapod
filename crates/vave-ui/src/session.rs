@@ -12,9 +12,9 @@ use vave_engine::{
 use vave_mod::{Descriptor, InsertIndex, ModulatorPosition, Norm, Patch, Place, SLOTS};
 use vave_seq::{
     BLOCK_FRAMES, BlockOutput, Changed, ClipId, ClipIndex, ClipPosition, ClipView, Command, Edit,
-    EditError, Frames, History, HistoryError, Launch, LaunchQuantization, Level, LiveNote,
-    NoteNumber, NoteSource, OTHER_BYTES, Other, PULSES_PER_QUARTER, Pitch, Sequencer, Song, Status,
-    TRACKS, Tempo, TrackIndex,
+    EditError, Frames, History, HistoryError, Key as MusicalKey, Launch, LaunchQuantization, Level,
+    LiveNote, Mode, NoteNumber, NoteSource, OTHER_BYTES, Other, PULSES_PER_QUARTER, Pitch,
+    Sequencer, Song, Status, TRACKS, Tempo, TrackIndex,
 };
 
 use crate::{
@@ -76,6 +76,7 @@ pub(crate) struct Content {
 #[derive(Clone, Copy, Debug)]
 struct Playback {
     tempo: Tempo,
+    mode: (MusicalKey, Mode),
     quantization: LaunchQuantization,
 }
 
@@ -83,6 +84,7 @@ impl Playback {
     /// The settings of a new sequencer.
     const START: Self = Self {
         tempo: Tempo::DEFAULT,
+        mode: (MusicalKey::C, Mode::Chromatic),
         quantization: LaunchQuantization::Bar,
     };
 }
@@ -108,6 +110,8 @@ pub struct Session {
     song: Song,
     history: History,
     sequencer: Sequencer,
+    /// The key and the mode of the project. A scene can change those of the sequencer.
+    mode: (MusicalKey, Mode),
     mixer: Mixer,
     /// The recordings of the device, which belong to every project.
     ///
@@ -160,6 +164,7 @@ impl Session {
             song: Song::new(),
             history: History::new(),
             sequencer: Sequencer::new(),
+            mode: Playback::START.mode,
             mixer: Mixer::START,
             breaks: None,
             chops: Chops::new(),
@@ -186,6 +191,7 @@ impl Session {
             song,
             history,
             sequencer,
+            mode,
             mixer,
             breaks,
             chops,
@@ -205,6 +211,7 @@ impl Session {
         song.start_anew();
         history.start_anew();
         sequencer.start_anew();
+        *mode = Playback::START.mode;
         *mixer = Mixer::START;
         *breaks = None;
         *chops = Chops::new();
@@ -473,6 +480,7 @@ impl Session {
         content.effects = self.effects;
         content.playback = Playback {
             tempo: status.tempo(),
+            mode: self.mode,
             quantization: status.quantization(),
         };
     }

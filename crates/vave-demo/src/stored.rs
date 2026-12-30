@@ -1,13 +1,13 @@
 //! Turns the session of the screens into a stored project and back.
 
 use vave_engine::MIXER;
-use vave_mod::{Norm, Patch};
-use vave_project::{Project, SharedModule};
+use vave_mod::{Norm, Patch, Place};
+use vave_project::{Project, SHARED_PLACES, SharedModule};
 use vave_seq::{Command, TRACKS, TrackIndex};
-use vave_ui::{Effects, Mixer, Session, SessionParts, TrackKind};
+use vave_ui::{Effects, Mixer, Session, SessionParts, Strip, TrackKind};
 
 use crate::{
-    changes::{self, Screens},
+    changes::{self, MASTER_LEVEL, Screens},
     sound::PAD_VOICES,
 };
 
@@ -48,12 +48,13 @@ pub fn write_project(session: &Session, project: &mut Project) -> bool {
     for command in session.settings() {
         *settings = match command {
             Command::Tempo(tempo) => settings.with_tempo(tempo),
+            Command::Mode(key, mode) => settings.with_mode(key, mode),
             Command::Quantization(quantization) => settings.with_quantization(quantization),
             _ => *settings,
         };
     }
     let shared = project.shared_mut();
-    *shared = [SharedModule::EMPTY; vave_project::SHARED_PLACES];
+    *shared = [SharedModule::EMPTY; SHARED_PLACES];
     is_whole & write_mixer(session, &mut shared[MIXER_PLACE])
 }
 
@@ -68,21 +69,51 @@ fn write_mixer(session: &Session, place: &mut SharedModule) -> bool {
     is_whole
 }
 
+/// Returns whether the shared places hold nothing except the mixer, whose volume no project sets.
+fn can_read_shared(shared: &[SharedModule; SHARED_PLACES]) -> bool {
+    let mut places = shared.iter().map(SharedModule::module).enumerate();
+    let is_known = places.all(|(place, module)| {
+        module.is_none_or(|module| place == MIXER_PLACE && module.kind() == MIXER.kind())
+    });
+    let mut parameters = MIXER.parameters().iter();
+    let volume = parameters.find(|parameter| parameter.number() == MASTER_LEVEL);
+    let has_volume = volume.is_some_and(|volume| {
+        let stored = shared[MIXER_PLACE].value(MASTER_LEVEL);
+        stored.is_some_and(|stored| stored != volume.default_value())
+    });
+    is_known && !has_volume
+}
+
+/// Returns whether the channels of the screens have exactly the stored values.
+fn can_read_channels(project: &Project, strips: &[Strip; TRACKS]) -> bool {
+    let mut tracks = project.patches().iter().zip(strips);
+    tracks.all(|(patch, strip)| {
+        strip.parameters().into_iter().all(|(number, value)| {
+            let parameter = patch.parameter(Place::Channel, number);
+            parameter.is_none_or(|parameter| patch.base(parameter) == value)
+        })
+    })
+}
+
 /// Opens `project` in the session, which stops and keeps its breaks. Returns `false` and
 /// changes nothing if the project has something that no screen shows.
 #[must_use = "a refused project is not open"]
 #[inline(never)]
 pub fn open_project(project: &Project, session: &mut Session) -> bool {
     let mixer = &project.shared()[MIXER_PLACE];
+    if !can_read_shared(project.shared()) {
+        return false;
+    }
     let mut tracks = TrackIndex::all().zip(project.patches());
     let strips = [(); TRACKS].map(|()| {
-        tracks
-            .next()
-            .map_or(vave_ui::Strip::SILENT, |(track, patch)| {
-                let muted = mixer.value(changes::mute(track));
-                vave_ui::Strip::from_patch(patch, muted.is_some_and(|muted| muted > Norm::HALF))
-            })
+        tracks.next().map_or(Strip::SILENT, |(track, patch)| {
+            let muted = mixer.value(changes::mute(track));
+            Strip::from_patch(patch, muted.is_some_and(|muted| muted > Norm::HALF))
+        })
     });
+    if !can_read_channels(project, &strips) {
+        return false;
+    }
     let sends = Effects::default();
     let sends = sends.sends().fold(sends, |effects, (number, value)| {
         effects.with_send(number, mixer.value(number).unwrap_or(value))

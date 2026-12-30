@@ -319,14 +319,25 @@ EDIT opens the actions of the selected project (OD-173). These points are propos
 
 An interface has the list only after a call of `Interface::offer_projects`. With a place for the session, the interface stays on its screen. Without one, it shows the list at once, and only SELECT, the white keys, SEL, and EDIT work there until a project is open (OD-60). The first project is then selected, because nothing stores which one was open last. An image that cannot save leaves the call out, so that HOME does nothing on the overview while no track is armed, and SAVE does nothing anywhere. That is the setting of `vave-firmware` and of the test builds. `vave-firmware-store` makes the call.
 
-`Keeper` of `vave-demo` keeps the projects in the store of `vave-project`, in any flash that implements `ProjectFlash`. `write_project` turns the session into a `Project`, and `open_project` turns one back into a session. Both use the same tables as the sound, so a value that a screen gets later is stored without further code. A project keeps the song, the chops, the sounds, the insert effects, the delay and the reverb, the modulators with their targets, the mixer with its mutes, the tempo, and the launch quantization. It leaves out:
+`Keeper` of `vave-demo` keeps the projects in the store of `vave-project`, in any flash that implements `ProjectFlash`. `write_project` turns the session into a `Project`, and `open_project` turns one back into a session. Both use the same tables as the sound, so a value that a screen gets later is stored without further code. A project keeps the song, the chops, the sounds, the insert effects, the delay and the reverb, the modulators with their targets, the mixer with its mutes, the tempo, the key and the mode, and the launch quantization. No screen changes the key and the mode, so a save writes those with which the project was opened, also after a scene has set others. It leaves out:
 
 - The solos and the throws, which belong to a performance.
-- The key and the mode, which no screen changes. Opening a project passes them to the sequencer all the same.
 - The settings of a kind of modulator that a slot does not use. They come back with their defaults.
 - The volume of the whole mix, which MASTER sets.
 
-A level from 1 to 4 in the mixer lies below the lowest gain of the engine and comes back as 0, which sounds the same. A project is refused if it holds something that no screen shows, such as another instrument on a track.
+A level from 1 to 4 in the mixer lies below the lowest gain of the engine and comes back as 0, which sounds the same.
+
+A later build can store something that this session cannot hold. The next save would lose it without a message, so `open_project` refuses such a project, which stays as it is in the flash. This is a project with:
+
+- Another instrument on a track, or an insert effect or a shared module that no screen has.
+- A value of a macro other than 0, or a connection from anything except the output of a slot.
+- An empty slot, or a modulator that runs in another way than its kind does on the screens.
+- A value of the whole sampler or of a note effect other than its default. A chop keeps its own values.
+- Note effects on the track of the drum kit or of the sampler.
+- A level, a pan, or a send between two steps of the mixer.
+- Another volume of the whole mix than the default.
+
+A test changes each value of the patches and of the mixer in turn. It checks that the project is refused or that a save writes the same bytes.
 
 A save fails if the only room holds a newer, damaged version of another project (`SaveError::DamagedCopy`). The interface has no question for this case yet and shows the sign of a failed request. Deleting that project in the list makes room.
 
