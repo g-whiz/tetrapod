@@ -89,7 +89,9 @@ finish() {
 }
 
 # A check with a wrong number of files has to print the usage, and not read what is there.
-for arguments in "song-times" "record-songs one two" "cost" "ram-timing-estimate one" "package one two three"; do
+# The first file exists, because emulator-queue refuses a missing one.
+for arguments in "song-times" "record-songs ${BASH_SOURCE[0]} two" "cost" "ram-timing-estimate ${BASH_SOURCE[0]}" \
+    "package one two three"; do
     status=0
     read -ra words <<<"${arguments}"
     "${root}/scripts/emulator-runner" run -- "${words[@]}" >/dev/null 2>"${work}/usage.txt" || status=$?

@@ -244,11 +244,20 @@ def blocked_output_stops_nobody(case):
     os.set_blocking(writer, True)
     # It needs one place more than are free, and nobody reads what it says.
     case.processes["blocked"] = subprocess.Popen(
-        [QUEUE, "run", "sound-in-time", "true"], env=case.environment, stderr=writer, start_new_session=True
+        [QUEUE, "run", "sound-in-time", "bash", "-c", PROGRAM, "bash", "blocked"],
+        cwd=case.directory,
+        env=case.environment,
+        stderr=writer,
+        start_new_session=True,
     )
     until(lambda: "sound-in-time" in case.show(), "the ticket of the run with the blocked output")
     case.wait_in_queue("later", "silence")
-    os.kill(case.processes["blocked"].pid, signal.SIGKILL)
+    case.end("holder")
+    case.end("second")
+    case.expect_start("blocked")
+    case.expect_no_start("later")
+    (case.directory / "blocked.log").touch()
+    case.end("blocked")
     case.expect_start("later")
     os.close(reader)
     os.close(writer)
@@ -330,12 +339,41 @@ def deletes_nothing_but_unused_copies(case):
     expect(all(path in after and after[path] == text for path, text in before.items()), "a store lost something else than a copy")
 
 
-def knows_every_check_that_writes(case):
+def refuses_a_missing_file(case):
+    write_runner(case, "runner")
+    image = case.directory / "image.bin"
+    image.write_text("image\n")
+    for number, files in enumerate((["missing.bin"], [image, "missing.bin"])):
+        start_pinned(case, f"missing-{number}", "silence", *files)
+        expect(case.processes[f"missing-{number}"].wait(LIMIT_S) == 2, "a missing file was accepted")
+        expect("missing.bin is no file" in case.log(f"missing-{number}"), case.log(f"missing-{number}"))
+    start_pinned(case, "parameters", "sound-in-time", image, "output", "32:8:64:lru:746/484")
+    expect(case.processes["parameters"].wait(LIMIT_S) == 0, case.log("parameters"))
+
+
+def a_flash_keeps_its_files_too(case):
+    write_runner(case, "runner")
+    image = case.directory / "image.bin"
+    image.write_text("old image\n")
+    # Of the 4 processors, a flash may use every one, and this leaves none.
+    case.run("holder", "sound-in-time")
+    case.run("build", "sound", "--first")
+    case.wait_in_queue("usual", "silence")
+    start_pinned(case, "flash", "sound", image, options=("--first",))
+    until(lambda: "waits for" in case.log("flash"), "the wait of flash")
+    expect("at position 1 of the queue" in case.log("flash"), case.log("flash"))
+    image.write_text("new image\n")
+    case.end("build")
+    expect(case.processes["flash"].wait(LIMIT_S) == 0, case.log("flash"))
+    expect("old image" in case.log("flash"), case.log("flash"))
+
+
+def knows_every_check_that_reads_one_file(case):
     source = (SCRIPTS.parent / "tools/vave-emulator-runner/src/main.rs").read_text()
-    writing = set(re.findall(r"^ +vave-emulator-runner ([a-z0-9-]+) [A-Z]+ OUTPUT", source, re.MULTILINE))
-    names = re.search(r"^WRITING = \((.*?)^\)", QUEUE.read_text(), re.MULTILINE | re.DOTALL).group(1)
+    lines = re.findall(r"^ +vave-emulator-runner ([a-z0-9-]+) [A-Z]+ [A-Z]+", source, re.MULTILINE)
+    names = re.search(r"^ONE_FILE = \((.*?)^\)", QUEUE.read_text(), re.MULTILINE | re.DOTALL).group(1)
     known = set(re.findall(r'"([^"]+)"', names)) | {"package", "emulator-package"}
-    expect(writing == known, f"the runner writes a file in {writing}, and the queue knows {known}")
+    expect(set(lines) == known, f"the runner reads one file for {sorted(lines)}, and the queue knows {sorted(known)}")
 
 
 def runner_calls(case, root, *arguments, **environment):
@@ -432,7 +470,9 @@ CASES = [
     blocked_output_stops_nobody,
     keeps_the_files_that_it_waited_with,
     deletes_nothing_but_unused_copies,
-    knows_every_check_that_writes,
+    refuses_a_missing_file,
+    a_flash_keeps_its_files_too,
+    knows_every_check_that_reads_one_file,
     is_called_by_the_runner,
     runs_without_emulator_do_not_wait,
     passes_the_status_on,

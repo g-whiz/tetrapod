@@ -27,7 +27,7 @@ order in which they came. With --first, a run goes before all others that wait a
 also use the places for builds, as a flash does. A run that has to wait says so once.
 With --pin, COMMAND is the runner with CHECK and its files, and run copies the runner
 and the files that it reads into DIRECTORY before it waits, under the SHA-256 of their
-contents. The copies run, so nothing that is built in the meantime takes part. It then
+contents. It is an error if one of them is missing. The copies run, so nothing that is built in the meantime takes part. It then
 deletes the copies that no run uses, and nothing else. DIRECTORY has to be empty or
 missing, or to be such a store already.
 show prints what runs and what waits.
@@ -55,8 +55,8 @@ THREADS = {
 }
 # These start no emulator.
 WITHOUT_EMULATOR = ("package", "emulator-package", "ram-timing-arguments", "recovery-block")
-# These write their second file, and read only the first.
-WRITING = (
+# These read only their first file. What follows is a file that they write, or a parameter.
+ONE_FILE = (
     "song-times",
     "step-8",
     "time-instructions",
@@ -65,8 +65,14 @@ WRITING = (
     "record-scenes",
     "ram-timing-estimate",
     "ram-timing-executed",
+    "sound-in-time",
+    "effects-in-time",
+    "modulation-in-time",
+    "everything-in-time",
+    "costliest-in-time",
 )
 POLL_S = 0.5
+MESSAGE_LIMIT_S = 1
 ENTRY = re.compile(r"[0-9a-f]{64}")
 
 
@@ -198,9 +204,10 @@ def pin(directory, check, command):
         fcntl.flock(guard, fcntl.LOCK_EX)
         delete_unused(store)
         pinned = list(command)
-        for index in [0, 2] if check in WRITING else [0, *range(2, len(command))]:
-            if index < len(command) and os.path.isfile(command[index]):
-                pinned[index] = str(pin_file(store, Path(command[index]), held))
+        for index in [0, *range(2, len(command))[: 1 if check in ONE_FILE else None]]:
+            if not os.path.isfile(command[index]):
+                raise QueueError(f"{command[index]} is no file, and {check} would read it after the wait")
+            pinned[index] = str(pin_file(store, Path(command[index]), held))
     return pinned, held
 
 
@@ -261,14 +268,12 @@ def wait_for_places(check, is_first):
                     f"Now runs: {now}. just emulator-queue shows the queue"
                 )
         if not message:
-            # The output can block, for example in a terminal that is paused. This run has to
-            # go on looking for its places then, because all later ones wait behind it.
-            message = threading.Thread(target=say, args=(text,), daemon=True)
-            message.start()
+            message = say_aside(text)
         time.sleep(POLL_S)
     if message:
-        message.join()
-        say(f"{check} starts with {len(held)} threads after it waited {minutes(record)}")
+        message.join(MESSAGE_LIMIT_S)
+        if not message.is_alive():
+            say_aside(f"{check} starts with {len(held)} threads after it waited {minutes(record)}").join(MESSAGE_LIMIT_S)
     return held
 
 
@@ -306,7 +311,17 @@ def show():
 
 
 def say(text):
-    print(f"emulator-queue: {text}", file=sys.stderr, flush=True)
+    # Without the buffer of sys.stderr, whose lock a blocked thread would keep.
+    os.write(2, f"emulator-queue: {text}\n".encode())
+
+
+def say_aside(text):
+    """Says it in a thread, because the output can block, for example in a terminal that is
+    paused. The run has to look for its places and to start COMMAND all the same, because
+    others wait behind it. The exec ends a thread that is still blocked."""
+    thread = threading.Thread(target=say, args=(text,), daemon=True)
+    thread.start()
+    return thread
 
 
 def main(argv):
