@@ -867,3 +867,19 @@ fn an_empty_battery_starts_no_save_and_no_deletion() {
     stage.turn(Knob::Select, 1);
     assert!(!stage.is_lit(sel()));
 }
+
+#[test]
+fn a_session_that_starts_anew_is_like_a_new_one() {
+    let mut stage = Stage::with_projects();
+    stage.tap(white(6));
+    stage.tap(button(Button::Edit));
+    stage.tap(white(3));
+    stage.turn(Knob::One, 2);
+    stage.tap(button(Button::Play));
+    stage.play(2_000);
+    let before = format!("{:?}", stage.session);
+    let new = format!("{:?}", Session::new());
+    assert_ne!(before, new);
+    stage.session.start_anew();
+    assert_eq!(format!("{:?}", stage.session), new);
+}

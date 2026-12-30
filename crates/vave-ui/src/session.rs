@@ -110,7 +110,10 @@ pub struct Session {
     sequencer: Sequencer,
     mixer: Mixer,
     /// The recordings of the device, which belong to every project.
-    breaks: &'static [Recording<'static>],
+    ///
+    /// A session without them has nothing here, and no empty list, so that its memory can be zeros
+    /// before [`start_anew`](Self::start_anew).
+    breaks: Option<&'static [Recording<'static>]>,
     chops: Chops,
     sounds: Sounds,
     modulation: Modulation,
@@ -158,7 +161,7 @@ impl Session {
             history: History::new(),
             sequencer: Sequencer::new(),
             mixer: Mixer::START,
-            breaks: &[],
+            breaks: None,
             chops: Chops::new(),
             sounds: Sounds::new(),
             modulation: Modulation::new(),
@@ -173,6 +176,50 @@ impl Session {
             changes: 0,
             is_unsaved: false,
         }
+    }
+
+    /// Makes the session like a [new](Self::new) one where it lies, whatever it held. A new one
+    /// would take more than the stack of the device.
+    #[inline(never)]
+    pub fn start_anew(&mut self) {
+        let Self {
+            song,
+            history,
+            sequencer,
+            mixer,
+            breaks,
+            chops,
+            sounds,
+            modulation,
+            modulation_changes,
+            modulator_positions,
+            live,
+            effects,
+            block_start,
+            peaks,
+            loudness,
+            restored,
+            changes,
+            is_unsaved,
+        } = self;
+        song.start_anew();
+        history.start_anew();
+        sequencer.start_anew();
+        *mixer = Mixer::START;
+        *breaks = None;
+        *chops = Chops::new();
+        sounds.clone_from(const { &Sounds::new() });
+        modulation.copy_from(const { &Modulation::new() });
+        *modulation_changes = [0; TRACKS];
+        *modulator_positions = [[None; SLOTS]; TRACKS];
+        *live = Live::new();
+        *effects = Effects::START;
+        *block_start = 0;
+        *peaks = [0; TRACKS];
+        *loudness = [0; TRACKS];
+        *restored = None;
+        *changes = 0;
+        *is_unsaved = false;
     }
 
     /// Computes the events of the next block. The function is safe to call in the
@@ -363,7 +410,7 @@ impl Session {
     ///
     /// The caller does this once for each session, before the first picture.
     pub fn set_breaks(&mut self, breaks: &'static [Recording<'static>]) {
-        self.breaks = breaks;
+        self.breaks = Some(breaks);
         self.history.clear();
         self.changes = self.changes.wrapping_add(1);
         self.cut_first_break();
@@ -371,7 +418,7 @@ impl Session {
 
     fn cut_first_break(&mut self) {
         self.chops = Chops::new();
-        if let Some(first) = self.breaks.first() {
+        if let Some(first) = self.breaks().first() {
             let divided = self.chops.divide(0, first, ChopLength::Eighth);
             debug_assert!(divided.is_ok(), "a break has eighths that are long enough");
             for number in (0..=u8::MAX).take(Chops::COUNT) {
@@ -390,7 +437,7 @@ impl Session {
         let part = |recording: u8, samples: u32, (first, end, count): (u32, u32, u32)| {
             Chop::new(recording, samples / count * first, samples / count * end)
         };
-        let breaks = self.breaks;
+        let breaks = self.breaks();
         let bars = (0..).zip(breaks).flat_map(|(recording, of)| {
             let count = u32::from(of.bars());
             (0..count).map(move |bar| part(recording, of.samples(), (bar, bar + 1, count)))
@@ -463,7 +510,10 @@ impl Session {
     }
 
     pub(crate) const fn breaks(&self) -> &'static [Recording<'static>] {
-        self.breaks
+        match self.breaks {
+            Some(breaks) => breaks,
+            None => &[],
+        }
     }
 
     pub(crate) fn set_chop(&mut self, number: u8, chop: Chop) -> Result<(), HistoryError> {

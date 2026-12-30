@@ -42,4 +42,4 @@ pub use vave_engine::{Cores, OneCore};
 #[cfg(feature = "measurement")]
 pub use vave_kernels::Misses;
 pub use vave_recovery::LoadReport;
-pub use vave_ui::{ProjectRequest, Region, Time};
+pub use vave_ui::{ProjectRequest, Region, Session, Time};

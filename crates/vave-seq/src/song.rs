@@ -248,6 +248,32 @@ impl Song {
         }
     }
 
+    /// Makes the song like a [new](Self::new) one where it lies, without a copy on the stack.
+    ///
+    /// [`Edit::Reset`] also empties a song, but keeps the counts of its changes.
+    pub fn start_anew(&mut self) {
+        let Self {
+            chunks,
+            pages,
+            clips,
+            tunings,
+            seed,
+            scenes,
+            revisions,
+            changes,
+            module_changes,
+        } = self;
+        chunks.start_anew(Chunk::EMPTY);
+        pages.start_anew(Page::EMPTY);
+        clips.as_flattened_mut().fill(Clip::EMPTY);
+        tunings.fill(Tuning::EQUAL);
+        *seed = 0;
+        scenes.fill(Scene::EMPTY);
+        *revisions = [[0; CLIPS]; TRACKS];
+        *changes = 0;
+        *module_changes = [0; TRACKS];
+    }
+
     /// Applies a change.
     ///
     /// The song does not know the sound, so it accepts a lane for a parameter that no

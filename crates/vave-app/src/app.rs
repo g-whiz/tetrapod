@@ -9,7 +9,7 @@ mod timing;
 
 use core::{fmt, mem};
 
-use static_cell::StaticCell;
+use static_cell::{ConstStaticCell, StaticCell};
 use vave_demo::{Breaks, ComputedBreaks, Keeper, Memory, Sound};
 use vave_engine::Cores;
 use vave_project::ProjectFlash;
@@ -55,7 +55,7 @@ const DEMO_SCENE_KEY: u8 = 15;
 ///
 /// A program holds it in a static and lends it to one [`App`].
 pub struct Storage {
-    session: StaticCell<Session>,
+    session: ConstStaticCell<Session>,
     picture: StaticCell<Picture>,
     interface: StaticCell<Interface>,
     sounds: Memory,
@@ -70,11 +70,20 @@ impl fmt::Debug for Storage {
 }
 
 impl Storage {
-    /// Creates the storage.
+    /// Creates the storage. A static with it takes the whole size of a session in an image.
     #[must_use]
     pub const fn new() -> Self {
+        Self::with(Session::new())
+    }
+
+    /// Creates the storage with this value in the place of the session, for a program that wants
+    /// a static of zeros, which takes no room in its image.
+    ///
+    /// The [`App`] makes the session new before it reads it, so the value has no other effect.
+    #[must_use]
+    pub const fn with(session: Session) -> Self {
         Self {
-            session: StaticCell::new(),
+            session: ConstStaticCell::new(session),
             picture: StaticCell::new(),
             interface: StaticCell::new(),
             sounds: Memory::new(),
@@ -90,10 +99,11 @@ impl Default for Storage {
     }
 }
 
-/// Copies the start value from a constant, because no stack of the device can hold it.
 #[inline(never)]
-fn session(cell: &'static StaticCell<Session>) -> &'static mut Session {
-    cell.init_with(|| const { Session::new() })
+fn session(cell: &'static ConstStaticCell<Session>) -> &'static mut Session {
+    let session = cell.take();
+    session.start_anew();
+    session
 }
 
 /// Returns before the next part is set up, so that its temporary copy leaves the stack.

@@ -210,6 +210,47 @@ impl Sequencer {
         }
     }
 
+    /// Makes the sequencer like a [new](Self::new) one where it lies, without a copy of all of
+    /// it on the stack.
+    pub fn start_anew(&mut self) {
+        let Self {
+            tracks,
+            inbox,
+            clock,
+            time,
+            block_start,
+            mode,
+            waiting_mode,
+            quantization,
+            fill,
+            live_count,
+            recorder,
+            sent_seed,
+            refresh,
+            transport,
+            has_jumped,
+            has_played_pulse,
+        } = self;
+        for track in tracks {
+            *track = Track::new();
+        }
+        *inbox = Inbox::new();
+        *clock = Clock::new(Tempo::DEFAULT);
+        *time = SongTime::START;
+        *block_start = Frames::new(0);
+        *mode = (Key::C, Mode::Chromatic);
+        *waiting_mode = None;
+        *quantization = LaunchQuantization::Bar;
+        *fill = Fill::Released;
+        *live_count = 0;
+        *recorder = Recorder::new();
+        *sent_seed = None;
+        *refresh = LaneRefresh::NONE;
+        *transport = Transport::Stopped;
+        *has_jumped = false;
+        *has_played_pulse = false;
+    }
+
     /// Takes a command.
     pub fn command(&mut self, command: Command) {
         match command {
