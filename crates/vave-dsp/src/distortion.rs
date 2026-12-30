@@ -485,16 +485,20 @@ impl Distortion {
 /// the sums.
 #[inline]
 fn sums_of_pairs(samples: &[f32], before: &mut f32) -> [[f32; GROUP]; TICK / GROUP] {
-    let (groups, rest) = samples.as_chunks();
+    let padded;
+    let tick: &[f32; TICK] = if let Ok(tick) = samples.try_into() {
+        tick
+    } else {
+        cold_path();
+        let mut copy = [0.0; TICK];
+        copy[..samples.len()].copy_from_slice(samples);
+        padded = copy;
+        &padded
+    };
     let mut last = mem::replace(before, samples.last().copied().unwrap_or(*before));
-    array::from_fn(|index| {
-        let [first, second, third, fourth] = groups.get(index).copied().unwrap_or_else(|| {
-            let mut group = [0.0; GROUP];
-            if index == groups.len() {
-                group[..rest.len()].copy_from_slice(rest);
-            }
-            group
-        });
+    let mut groups = tick.as_chunks().0.iter();
+    array::from_fn(|_| {
+        let [first, second, third, fourth] = groups.next().copied().unwrap_or_default();
         let sums = [first + last, second + first, third + second, fourth + third];
         last = fourth;
         sums
