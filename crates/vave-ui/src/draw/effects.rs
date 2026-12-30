@@ -53,28 +53,32 @@ pub(super) fn chain(canvas: &mut Canvas<'_>, interface: &Interface, session: &Se
     if canvas.shows(WAY_TOP, WAY_WIDTH) {
         canvas.fill(Area::new(0, WAY_TOP, 240, WAY_WIDTH), full);
     }
-    let mut outputs = modulators::Outputs::new(session);
-    for (column, (slot, effect)) in (0..).zip(session.effects().slots(interface.track())) {
+    let slots = session.effects().slots(interface.track());
+    let shows_values = canvas.shows(VALUES_TOP, VALUES_HEIGHT);
+    let mut outputs = shows_values.then(|| modulators::Outputs::new(session));
+    for (column, (slot, effect)) in (0..).zip(slots) {
         canvas.begin_part(0);
         let is_selected = slot == interface.slot();
         slot_card(canvas, column, effect, (full, is_selected));
-        let Some(kind) = effect.kind() else {
-            if canvas.shows(VALUES_TOP, VALUES_HEIGHT) {
-                empty_card(canvas, value_area(column));
-            }
+        let Some(outputs) = &mut outputs else {
             continue;
         };
         let place = Place::Insert(slot);
-        let number = kind.mix();
-        let value = effect.get(number).map(|(descriptor, stored)| Value {
-            icon: &shapes::MIX,
-            descriptor,
-            stored,
-            has_effect: effect.is_on(),
-            destination: effect.is_on().then_some(Destination { place, number }),
+        let mix = effect.kind().map(EffectKind::mix);
+        let value = mix.and_then(|number| {
+            effect.get(number).map(|(descriptor, stored)| Value {
+                icon: &shapes::MIX,
+                descriptor,
+                stored,
+                has_effect: effect.is_on(),
+                destination: effect.is_on().then_some(Destination { place, number }),
+            })
         });
-        value_in(canvas, column, value, (interface, &mut outputs, full));
+        value_in(canvas, column, value, (interface, outputs, full));
     }
+    let Some(outputs) = &mut outputs else {
+        return;
+    };
     let effect = interface.effect(session);
     let switch = effect.get(ON).map(|(descriptor, stored)| Value {
         icon: &shapes::POWER,
@@ -83,7 +87,7 @@ pub(super) fn chain(canvas: &mut Canvas<'_>, interface: &Interface, session: &Se
         has_effect: effect.is_on(),
         destination: None,
     });
-    value_in(canvas, 3, switch, (interface, &mut outputs, full));
+    value_in(canvas, 3, switch, (interface, outputs, full));
 }
 
 /// Draws a slot with the icon of its effect, and the way of the sound there.
@@ -95,8 +99,10 @@ fn slot_card(
 ) {
     let area = Area::new(GAP + column * COLUMN, SLOTS_TOP, COLUMN_WIDTH, SLOTS_HEIGHT);
     let is_on = effect.is_on();
-    if is_on && canvas.shows(WAY_TOP, SLOTS_TOP - WAY_TOP) {
-        let mix = effect.mix().map_or(1.0, |number| effect.value(number));
+    if let Some(number) = effect.mix()
+        && canvas.shows(WAY_TOP, SLOTS_TOP - WAY_TOP)
+    {
+        let mix = effect.value(number);
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
@@ -362,9 +368,6 @@ fn value_in(
     value: Option<Value>,
     (interface, outputs, colour): (&Interface, &mut modulators::Outputs<'_>, Colour),
 ) {
-    if !canvas.shows(VALUES_TOP, VALUES_HEIGHT) {
-        return;
-    }
     let Some(value) = value else {
         empty_card(canvas, value_area(column));
         return;
@@ -404,7 +407,15 @@ pub(super) const fn insert_icon(kind: EffectKind, number: u8) -> &'static Icon {
         (EffectKind::Compressor, 6) => &shapes::MAKEUP,
         (EffectKind::Gate, 4) => &shapes::HOLD,
         (EffectKind::Gate, 2) => &shapes::FLOOR,
-        _ => &shapes::MIX,
+        (
+            EffectKind::Filter
+            | EffectKind::Distortion
+            | EffectKind::Eq
+            | EffectKind::Compressor
+            | EffectKind::Gate
+            | EffectKind::RingModulator,
+            _,
+        ) => &shapes::MIX,
     }
 }
 

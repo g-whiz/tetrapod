@@ -2,7 +2,10 @@
 
 use vave_ui::{Button, EffectKind, Knob, Screen};
 
-use crate::stage::{Stage, button, track, white};
+use crate::{
+    note_looks::brightness,
+    stage::{Stage, button, track, white},
+};
 
 const KNOBS: [Knob; 4] = [Knob::One, Knob::Two, Knob::Three, Knob::Four];
 const KINDS: [EffectKind; 6] = [
@@ -109,17 +112,29 @@ fn the_chain_turns_the_mix_of_the_slot_above_each_knob() {
     }
 }
 
+/// The way of the sound past the first slot becomes brighter as its mix falls, and that through
+/// the slot darker.
 #[test]
 fn a_mix_shows_on_the_way_of_the_sound() {
     let mut stage = chain(1);
     stage.turn(Knob::Algorithm, 1);
-    let mut pictures = vec![stage.drawn_from(0)];
+    let way = |stage: &Stage| {
+        let picture = stage.drawn_from(0);
+        [(30, 19), (16, 30)].map(|(column, row)| brightness(picture[row * 240 + column]))
+    };
+    let mut last = way(&stage);
+    let [whole_past, whole_through] = last;
     for _ in 0..4 {
         stage.turn(Knob::One, -12);
-        pictures.push(stage.drawn_from(0));
+        let [past, through] = way(&stage);
+        assert!(
+            past > last[0] && through < last[1],
+            "{last:?}, then {past} and {through}"
+        );
+        last = [past, through];
     }
-    pictures.dedup();
-    assert_eq!(pictures.len(), 5);
+    stage.turn(Knob::One, -12);
+    assert_eq!(way(&stage), [whole_through, whole_past], "at 0%");
 }
 
 #[test]
@@ -324,21 +339,34 @@ fn the_sends_open_from_the_mixer_and_take_every_value() {
     assert_eq!(stage.interface.screen(), Screen::Mixer);
 }
 
+fn assert_strips_fit(stage: &Stage) {
+    let picture = stage.drawn_from(0);
+    for first in -7..0 {
+        assert!(
+            stage.drawn_from(first) == picture,
+            "strips from row {first}"
+        );
+    }
+}
+
 #[test]
 fn every_kind_has_another_picture() {
     let mut stage = chain(2);
     let mut pictures = vec![stage.drawn_from(0)];
+    assert_strips_fit(&stage);
     for _ in KINDS {
         stage.turn(Knob::Algorithm, 1);
         for _ in 0..2 {
             pictures.push(stage.drawn_from(0));
+            assert_strips_fit(&stage);
             stage.turn(Knob::Four, -1);
         }
         stage.turn(Knob::Four, 1);
+        stage.turn(Knob::One, -1);
+        assert_strips_fit(&stage);
         stage.tap(button(Button::Edit));
         pictures.push(stage.drawn_from(0));
-        let is_same = stage.drawn_from(-3) == *pictures.last().unwrap();
-        assert!(is_same, "the strips do not fit together");
+        assert_strips_fit(&stage);
         stage.tap(button(Button::Home));
     }
     let count = pictures.len();
