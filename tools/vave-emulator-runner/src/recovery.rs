@@ -1147,10 +1147,12 @@ pub fn check_recovery_within(
     } else {
         &[]
     };
-    let writes = if names_feature(test, "store-sector") {
-        flash_sector::SCENARIOS
+    let (beside, writes): (&[Scenario], _) = if names_feature(test, "store-sector") {
+        (&[], flash_sector::SCENARIOS)
+    } else if looks.is_empty() {
+        (&[], &[][..])
     } else {
-        &[]
+        (flash_look::BESIDE_SCENARIOS, &[][..])
     };
     let mut scenarios: Vec<Scenario> = [
         SCENARIOS,
@@ -1158,6 +1160,7 @@ pub fn check_recovery_within(
         second_core::SCENARIOS,
         both_cores::SCENARIOS,
         looks,
+        beside,
         writes,
     ]
     .concat();

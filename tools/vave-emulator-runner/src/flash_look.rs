@@ -225,24 +225,27 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
             Err(format!("the look after the reset gives {found:?}"))
         }
     }),
-    (
-        "exception of the second processor while the flash window is off",
-        |images| {
-            let mut unit = images.test(PATIENT);
-            unit.crash_cpu1_without_window()?;
-            let mut unit = starts_normally(unit)?;
-            unit.reach_main_loop()?;
-            let found = ask(&mut unit)?;
-            if found.refusal == Refusal::SecondProcessor as u8 {
-                Ok(unit)
-            } else {
-                Err(format!(
-                    "the look beside a stopped processor gives {found:?}"
-                ))
-            }
-        },
-    ),
 ];
+
+/// The scenario of a build that also looks beside the running second processor. A build that
+/// writes the sector never turns the flash window off while that one runs.
+pub(crate) const BESIDE_SCENARIOS: &[Scenario] = &[(
+    "exception of the second processor while the flash window is off",
+    |images| {
+        let mut unit = images.test(PATIENT);
+        unit.crash_cpu1_without_window()?;
+        let mut unit = starts_normally(unit)?;
+        unit.reach_main_loop()?;
+        let found = ask(&mut unit)?;
+        if found.refusal == Refusal::SecondProcessor as u8 {
+            Ok(unit)
+        } else {
+            Err(format!(
+                "the look beside a stopped processor gives {found:?}"
+            ))
+        }
+    },
+)];
 
 pub(crate) fn store(unit: &mut Unit) -> Result<&mut StoreBoard, String> {
     let store = unit.bus().store.as_deref_mut();
