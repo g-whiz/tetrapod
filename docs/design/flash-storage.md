@@ -262,7 +262,7 @@ The raw transfers of checks 1, 4, and 6 stop both cores for a short time, so the
 | The memory-copy unit is idle | In the RAM routine |
 | Vector 1 points to the entry in RAM | In the RAM routine |
 | The address, calculated in the routine from place and sector or page, lies in the store. An erase begins on a sector, and a program covers one whole page. | In the RAM routine, before `06` |
-| Before each of the three bytes of the address, the address equals the inverse of its inverse, lies in the limits, and begins a sector or a page. Both are first loaded into registers, and the byte goes to SPI0 from there without another load. Otherwise the command ends before the chip has a whole address, and the routine sends `04`. | In the RAM routine, after `06` |
+| Before each of the three bytes of the address, the address equals the inverse of its inverse, lies in the limits, and begins a sector or a page. Both are first loaded into registers, and the byte goes to SPI0 from there without another load. For an erase and a program, the routine calculates the byte before the comparison, and the byte has to equal that of the second copy. Otherwise the command ends before the chip has a whole address, and the routine sends `04`. | In the RAM routine, after `06` |
 | The control word of the controller is the expected one | In the RAM routine, before the controller goes off |
 | The identifier and both status registers are the expected ones, and after `06` the first one shows the permission to write and an idle chip | In the RAM routine, before the erase or program |
 

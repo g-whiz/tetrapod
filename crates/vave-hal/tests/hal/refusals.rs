@@ -345,6 +345,9 @@ fn the_routine_refuses_numbers_outside_the_store() {
     assert!(unit.device().is_untouched_outside());
 }
 
+/// The driver takes the address into registers twice for each byte that it sends in a write.
+const HOLDS: u32 = 2;
+
 /// A fault changes the address after its first check, before one of its bytes.
 #[test]
 fn an_address_that_changes_before_a_byte_reaches_no_chip() {
@@ -361,10 +364,11 @@ fn an_address_that_changes_before_a_byte_reaches_no_chip() {
     let mut clean = Unit::new();
     let first = clean.device().holds;
     clean.save(0, &project("A", 0)).unwrap();
-    let bytes = clean.device().holds - first;
+    let bytes = (clean.device().holds - first) / HOLDS;
     let mut codes = Vec::new();
-    for fault in faults {
-        for hold in 1..=bytes {
+    for (number, fault) in (0..).zip(faults) {
+        for byte in 1..=bytes {
+            let hold = HOLDS * byte - (number + byte) % HOLDS;
             let mut unit = Unit::new();
             let before = unit.device().holds;
             unit.device().held_fault = Some((before + hold, fault));
@@ -372,7 +376,7 @@ fn an_address_that_changes_before_a_byte_reaches_no_chip() {
             assert_eq!(result, Err(SaveError::FlashRefused), "{hold}");
             assert_eq!(unit.last_refusal(), Some(Refusal::Address), "{hold}");
             let device = unit.device();
-            assert_eq!(device.holds, before + hold);
+            assert_eq!(device.holds, before + HOLDS * byte);
             assert_eq!(device.port.status(), USUAL_STATUS);
             assert!(device.has_window() && !device.has_reset);
             assert!(device.is_untouched_outside());
@@ -381,12 +385,33 @@ fn an_address_that_changes_before_a_byte_reaches_no_chip() {
                 panic!("the log holds {log:?}");
             };
             assert_eq!((cut.address, cut.has_effect), (None, false));
-            assert_eq!(usize::try_from((hold - 1) % 3).unwrap() + 1, cut.bytes);
+            assert_eq!(usize::try_from((byte - 1) % 3).unwrap() + 1, cut.bytes);
             assert_eq!(end.code, 0x04);
             codes.push(cut.code);
         }
     }
     assert!(codes.contains(&0x20) && codes.contains(&0x02));
+}
+
+/// A fault moves both copies of the address to another sector in the limits, after the routine
+/// has calculated the middle byte.
+#[test]
+fn a_byte_that_does_not_belong_to_the_checked_address_is_not_sent() {
+    let mut clean = Unit::new();
+    let first = clean.device().holds;
+    clean.save(0, &project("A", 0)).unwrap();
+    let bytes = (clean.device().holds - first) / HOLDS;
+    for byte in (2..=bytes).step_by(3) {
+        let mut unit = Unit::new();
+        let before = unit.device().holds;
+        unit.device().held_fault = Some((before + HOLDS * byte, |address, _| {
+            (address + 0x1000, !(address + 0x1000))
+        }));
+        let result = unit.save(0, &project("A", 0));
+        assert_eq!(result, Err(SaveError::FlashRefused), "{byte}");
+        assert_eq!(unit.last_refusal(), Some(Refusal::Address), "{byte}");
+        assert!(unit.device().is_untouched_outside());
+    }
 }
 
 /// Some bits may change by themselves, and one that must not can read wrong for a moment.

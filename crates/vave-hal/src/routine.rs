@@ -643,6 +643,9 @@ impl<R: Registers> Chip<'_, R> {
     /// change it. Each byte is therefore taken from an address that was checked after its last
     /// load, and the inverse shows a change to another address in the limits. Otherwise the
     /// command ends before the chip has a whole address, so the chip ignores it.
+    ///
+    /// An erase and a program have a `STEP` above 1. For them, the byte itself is compared with
+    /// a second copy of the address too, so that one wrong step of its calculation is seen.
     #[inline(always)]
     fn send_address<const FIRST: u32, const LAST: u32, const STEP: u32>(
         &mut self,
@@ -661,12 +664,21 @@ impl<R: Registers> Chip<'_, R> {
         inverse: u32,
     ) -> Result<(), Trouble> {
         self.prepare(false);
-        let (address, inverse) = self.registers.hold(address, inverse);
-        if address != !inverse || address < FIRST || address > LAST || address % STEP != 0 {
+        let (mut address, mut inverse) = self.registers.hold(address, inverse);
+        let byte = address >> SHIFT & 0xff;
+        if STEP > 1 {
+            (address, inverse) = self.registers.hold(address, inverse);
+        }
+        if address != !inverse
+            || address < FIRST
+            || address > LAST
+            || address % STEP != 0
+            || STEP > 1 && byte != !inverse >> SHIFT & 0xff
+        {
             self.select(false);
             return Err(Trouble::Refused(Refusal::Address));
         }
-        self.registers.send_held(address >> SHIFT & 0xff);
+        self.registers.send_held(byte);
         self.finish_byte(false).map(|_| ())
     }
 
