@@ -91,7 +91,7 @@ The script extracts the linked file twice, with `0x00` and with `0xFF` in the ga
 
 `just device-package IMAGE` builds, packs, and checks one image. It leaves the package and its application in `target/device/package/` only if the check passes, and it removes an earlier package of either image first.
 
-Every emulator check then runs on the extracted application, with all recovery and clock scenarios. These need a release build and a test build. The one that is not packaged takes part as a raw image, so no second package exists that someone could flash by mistake.
+The gate then runs every emulator check on the extracted application, with all recovery and clock scenarios, unless a stamp stands for them (Section 5.2). `just check-device-package-image` leaves out the scenarios that do not boot this application. The scenarios need a release build and a test build. The one that is not packaged takes part as a raw image, so no second package exists that someone could flash by mistake.
 
 ## 5. Checks
 
@@ -101,7 +101,7 @@ The rows are those of Section 8.1 of `docs/design/device-access.md`, in the same
 | --- | --- | --- |
 | Two backups | Pi, `flash-unit` hashes both files. `flash-gate` passes the attested values. | `backup N does not match the attestation` |
 | M-Bootloader and REC | Dev, `flash-gate` | `the attestation names no M-Bootloader test` |
-| Emulator tests | Dev, runner: `sound`, `silence`, and `recovery`, or for `flash-approved` a stamp (Section 5.2) | `the emulator check NAME failed` |
+| Emulator tests | Dev, runner: `sound`, `silence`, and `recovery` | `the emulator check NAME failed` |
 | Recovery functions | Dev, runner: `recovery` | `the emulator check recovery failed` |
 | Proven recovery core, or the owner's answers | Dev, `recovery-hashes` and `flash-gate`, not in bootstrap mode | `not attested, so the build needs the owner at a terminal: the core hash, the dependency hash`, with only what differs, `this test build needs the owner at a terminal`, or `no date for FUNCTION` for a damaged attestation |
 | No failed recovery function | Pi, `flash-unit`, in every mode | `NAME has failed on the unit with this recovery core` |
@@ -123,6 +123,8 @@ The rows are those of Section 8.1 of `docs/design/device-access.md`, in the same
 | Same package | Pi, `flash-unit` with `sha256sum` | `the package is not the one that passed` |
 
 On the Raspberry Pi 2, the errors that programs print go to a file of the attempt. A refusal there shows the last five lines of that file and the directory of the attempt. If the unit is in download mode, it also shows the next step, `just unit-restart`.
+
+For `flash-approved`, a valid stamp stands for the runs of `silence`, `sound`, `recovery-block`, and `recovery` in every row (Section 5.2).
 
 Three rows are weaker than the requirement for now. A test build is silent and the firmware has no USB audio, so `sound` runs on the release build of the same commit instead. The firmware saves nothing, so the flash code check and the unchanged flash replace the test with a known pattern until a build has a store. The toolchain archives are checked when they are unpacked, and nothing checks the unpacked compiler, standard library, LLVM tools, Cargo, and packager again.
 
