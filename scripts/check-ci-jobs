@@ -1,0 +1,186 @@
+#!/usr/bin/env -S python3 -I
+import json
+import re
+import subprocess
+import sys
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+from pathlib import Path
+
+USAGE = """usage: check-ci-jobs
+
+Compares .github/workflows/ci.yml with the justfile in the current directory and
+reports:
+- a recipe with commands that just check or just check-device runs, with its
+  arguments, and that no job runs
+- a part that scripts/self-test-device-checks names and that no job runs
+- a job that the last job, result, does not wait for
+- a job that may be skipped for another reason than the decision of the job scope, or
+  that does not hide the documents although it may be skipped
+The workflow is read line by line. A job runs the recipes in its lines
+"run: just RECIPE" and in the list recipe of its matrix, one in each line. Other
+forms and steps with a condition are not seen, so their recipes are reported as missing. Prints one line for
+each finding. Exits 1 if there are findings, and 2 if a file cannot be read."""
+
+WORKFLOW = Path(".github/workflows/ci.yml")
+COMPLETE_CHECKS = ("check", "check-device")
+PARTS_SCRIPT = "scripts/self-test-device-checks"
+PARTS_RECIPE = "check-device-self-test-images"
+RESULT_JOB = "result"
+CONDITION = "${{ !cancelled() && needs.scope.outputs.code != 'skip' }}"
+HIDING_STEPS = ("- *hide-documents", "- &hide-documents")
+MATRIX_RUN = 'just "${recipe[@]}"'
+WORD = r"[A-Za-z0-9_-]+"
+JOB = re.compile(rf"^  ({WORD}):$")
+KEY = re.compile(rf"^    ({WORD}): *(.*)$")
+RECIPE_LIST = re.compile(r"^        recipe:$")
+RECIPE_ITEM = re.compile(rf"^          - ({WORD}(?: {WORD})*)$")
+STEP = re.compile(r"^      - ")
+RUN = re.compile(rf"^ +(?:- )?run: just ({WORD}(?: {WORD})*)$")
+STEP_CONDITION = re.compile(r"^ +(?:- )?if:")
+
+
+class SetupError(Exception):
+    pass
+
+
+def load_scope():
+    sys.dont_write_bytecode = True
+    loader = SourceFileLoader("ci_scope", str(Path(__file__).resolve().parent / "ci-scope"))
+    module = module_from_spec(spec_from_loader("ci_scope", loader))
+    loader.exec_module(module)
+    return module
+
+
+def output_of(*command):
+    try:
+        return subprocess.run(command, capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise SetupError(f"cannot run {' '.join(command)}: {getattr(error, 'stderr', None) or error}") from error
+
+
+def runs_of(recipes, call):
+    """Returns each recipe with commands that a call of just runs, with its arguments."""
+    found = set()
+    left = [call]
+    while left:
+        name, *arguments = left.pop()
+        recipe = recipes.get(name)
+        if recipe is None:
+            raise SetupError(f"the justfile has no recipe {name}")
+        if recipe["body"]:
+            found.add((name, *arguments))
+        values = dict(zip((parameter["name"] for parameter in recipe["parameters"]), arguments))
+        for dependency in recipe["dependencies"]:
+            words = [values.get(word[1]) if isinstance(word, list) else word for word in dependency["arguments"]]
+            if not all(isinstance(word, str) for word in words):
+                raise SetupError(f"cannot read an argument of {dependency['recipe']} in {name}")
+            left.append((dependency["recipe"], *words))
+    return found
+
+
+def jobs_of(text):
+    jobs = {}
+    lines = None
+    is_job = False
+    for line in text.split("\n"):
+        if line and not line.startswith(" "):
+            is_job = line == "jobs:"
+        match = JOB.match(line)
+        if is_job and match:
+            lines = jobs.setdefault(match.group(1), [])
+        elif is_job and lines is not None:
+            lines.append(line)
+    return jobs
+
+
+def steps_of(lines):
+    steps = []
+    for line in lines:
+        if STEP.match(line):
+            steps.append([])
+        if steps:
+            steps[-1].append(line)
+    return steps
+
+
+def matrix_of(lines):
+    calls = []
+    is_list = False
+    for line in lines:
+        item = RECIPE_ITEM.match(line)
+        if RECIPE_LIST.match(line):
+            is_list = True
+        elif is_list and item:
+            calls.append(tuple(item.group(1).split()))
+        elif not line.strip().startswith("#"):
+            is_list = False
+    return calls
+
+
+def calls_of(lines):
+    calls = []
+    for step in steps_of(lines):
+        if any(STEP_CONDITION.match(line) for line in step):
+            continue
+        calls += [tuple(match.group(1).split()) for match in map(RUN.match, step) if match]
+        if any(line.strip() == MATRIX_RUN for line in step):
+            calls += matrix_of(lines)
+    return calls
+
+
+def check_job(job, lines, scope):
+    keys = dict(match.groups() for match in map(KEY.match, lines) if match)
+    condition = keys.get("if")
+    if job in scope.ALWAYS:
+        return [f"the job {job} has a condition, and it has to run for every commit"] if condition else []
+    findings = []
+    if condition != CONDITION or keys.get("needs") != scope.SCOPE_JOB:
+        findings.append(f"the job {job} needs 'needs: {scope.SCOPE_JOB}' and 'if: {CONDITION}'")
+    if not any(line.strip() in HIDING_STEPS for line in lines):
+        findings.append(f"the job {job} may be skipped after a change to documents, and does not hide them")
+    return findings
+
+
+def check(recipes, text, scope):
+    jobs = jobs_of(text)
+    findings = []
+    result = jobs.pop(RESULT_JOB, None)
+    if result is None:
+        raise SetupError(f"{WORKFLOW} has no job {RESULT_JOB}")
+    keys = dict(match.groups() for match in map(KEY.match, result) if match)
+    needs = {name.strip() for name in keys.get("needs", "").strip("[]").split(",")}
+    findings += [f"the job {RESULT_JOB} does not wait for the job {job}" for job in jobs if job not in needs]
+    if keys.get("if") != "${{ !cancelled() }}":
+        findings.append(f"the job {RESULT_JOB} needs 'if: ${{{{ !cancelled() }}}}'")
+    if f"'{scope.COMPLETE}'" not in keys.get("name", ""):
+        findings.append(f"the name of the job {RESULT_JOB} lacks '{scope.COMPLETE}', which marks a complete run")
+    covered = set()
+    for job, lines in jobs.items():
+        findings += check_job(job, lines, scope)
+        for call in calls_of(lines):
+            covered |= runs_of(recipes, call)
+    required = {run for name in COMPLETE_CHECKS for run in runs_of(recipes, (name,))}
+    for part in output_of("bash", PARTS_SCRIPT, "--parts").split():
+        required.add((PARTS_RECIPE, part))
+    findings += [f"no job runs: just {' '.join(run)}" for run in sorted(required - covered)]
+    return findings
+
+
+def main(argv):
+    if argv:
+        print(USAGE, file=sys.stdout if argv in (["-h"], ["--help"]) else sys.stderr)
+        return 0 if argv in (["-h"], ["--help"]) else 2
+    try:
+        recipes = json.loads(output_of("just", "--dump", "--dump-format", "json"))["recipes"]
+        findings = check(recipes, WORKFLOW.read_text(encoding="utf-8"), load_scope())
+    except (OSError, UnicodeDecodeError, SetupError) as error:
+        print(f"check-ci-jobs: {error}", file=sys.stderr)
+        return 2
+    for finding in findings:
+        print(f"{WORKFLOW}: {finding}")
+    return 1 if findings else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

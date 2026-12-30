@@ -2428,7 +2428,7 @@ The modules `chops`, `waveform`, `voices`, `context`, `note`, `sampler`, `kit`, 
 
 ## 15. Order of Implementation
 
-Each step is a change of its own that passes `just check`, is reviewed, and is merged before a step that depends on it starts. Steps that touch code for the device also pass `just check-device`. A step brings its own tests from Section 12 and updates the documents that it makes wrong.
+Each step is a change of its own that passes CI, is reviewed, and is merged before a step that depends on it starts. A step brings its own tests from Section 12 and updates the documents that it makes wrong.
 
 | Step | Content | After step |
 | --- | --- | --- |

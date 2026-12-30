@@ -1,0 +1,255 @@
+#!/usr/bin/env -S python3 -I
+import contextlib
+import fcntl
+import json
+import os
+import signal
+import stat
+import sys
+import time
+from pathlib import Path
+
+USAGE = """usage: emulator-queue run [--first] CHECK COMMAND [ARGUMENT ...]
+       emulator-queue show
+
+Limits the emulator runs of all worktrees of this user together. Each processor of
+this computer is one place, except the last quarter, which stays free for builds. A
+check of the emulator runner takes one place for each of its threads and runs on
+these processors only.
+run waits until CHECK has its places, and then becomes COMMAND, so the place is free
+once that process and the test processes that it started have ended, however they end.
+CHECK is a check of the emulator runner, or tests for its tests. The runs start in the
+order in which they came. With --first, a run goes before all others that wait and may
+also use the places for builds, as a flash does. A run that has to wait says so once.
+show prints what runs and what waits.
+The places and the tickets of the waiting runs are files that their process locks with
+flock. They lie in one directory for each user, in XDG_RUNTIME_DIR, /run/user, or
+/tmp. Nothing deletes them, because another process may be about to lock one."""
+
+# The least and the most threads of each check with more than one. The scenarios
+# of recovery wait for a thread, and those of store share the processors, so these checks
+# can do with any number.
+THREADS = {
+    "sound-in-time": (4, 4),
+    "effects-in-time": (4, 4),
+    "modulation-in-time": (4, 4),
+    "everything-in-time": (4, 4),
+    "costliest-in-time": (4, 4),
+    "record-scenes": (4, 4),
+    "ram-timing": (5, 5),
+    "ram-timing-estimate": (5, 5),
+    "ram-timing-executed": (5, 5),
+    "ram-timing-report": (5, 5),
+    "recovery": (4, 8),
+    "store": (4, 8),
+    "tests": (4, 8),
+}
+# These start no emulator.
+WITHOUT_EMULATOR = ("package", "emulator-package", "ram-timing-arguments", "recovery-block")
+POLL_S = 0.5
+
+
+class QueueError(Exception):
+    pass
+
+
+def shared_directory():
+    user = os.getuid()
+    for parent in (os.environ.get("XDG_RUNTIME_DIR"), f"/run/user/{user}"):
+        if parent and os.path.isdir(parent) and os.access(parent, os.W_OK | os.X_OK):
+            path = Path(parent) / "vave-emulator-queue"
+            break
+    else:
+        path = Path(f"/tmp/vave-emulator-queue-{user}")
+    with contextlib.suppress(FileExistsError):
+        path.mkdir(mode=0o700)
+    found = path.lstat()
+    if not stat.S_ISDIR(found.st_mode) or found.st_uid != user or found.st_mode & 0o077:
+        raise QueueError(f"{path} is not a directory that only this user can enter")
+    return path
+
+
+def lock(path):
+    """Returns a descriptor that holds the lock of the file, or None when another one does."""
+    descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(descriptor)
+        return None
+    return descriptor
+
+
+def write(descriptor, record):
+    os.ftruncate(descriptor, 0)
+    os.pwrite(descriptor, json.dumps(record).encode(), 0)
+
+
+class Queue:
+    """The files of the queue. Every method needs the guard, so that no process takes the
+    short lock of another one that only looks for a holder."""
+
+    def __init__(self):
+        self.directory = shared_directory()
+
+    @contextlib.contextmanager
+    def guard(self):
+        descriptor = os.open(self.directory / "guard", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(descriptor)
+
+    def place(self, processor):
+        return self.directory / f"place-{processor:03}"
+
+    def held(self, pattern):
+        """Returns the records of the files that a living process holds."""
+        records = []
+        for path in sorted(self.directory.glob(pattern)):
+            descriptor = lock(path)
+            if descriptor is None:
+                records.append(json.loads(path.read_text()))
+            else:
+                os.close(descriptor)
+        return records
+
+    def waiting(self):
+        return sorted(self.held("ticket-*"), key=order)
+
+    def draw(self, record):
+        record["number"] = 1 + max((other["number"] for other in self.waiting()), default=0)
+        index = 0
+        while (ticket := lock(self.directory / f"ticket-{index:03}")) is None:
+            index += 1
+        write(ticket, record)
+        return ticket
+
+
+def order(record):
+    return not record["first"], record["number"]
+
+
+def usual_places(processors):
+    return processors[: len(processors) - len(processors) // 4]
+
+
+def minutes(record):
+    return f"{(time.time() - record['since']) / 60:.0f} min"
+
+
+def running(records):
+    runs = {}
+    for record in records:
+        runs.setdefault(record["pid"], []).append(record)
+    return [
+        f"{run[0]['check']} with {len(run)} threads for {minutes(run[0])}, process {pid}, in {run[0]['directory']}"
+        for pid, run in runs.items()
+    ]
+
+
+def wait_for_places(check, is_first):
+    processors = sorted(os.sched_getaffinity(0))
+    places = usual_places(processors)
+    if is_first:
+        places = processors
+    least, most = (min(threads, len(places)) for threads in THREADS.get(check, (1, 1)))
+    record = {"check": check, "first": is_first, "pid": os.getpid(), "directory": os.getcwd(), "since": time.time()}
+    queue = Queue()
+    with queue.guard():
+        ticket = queue.draw(record)
+    held = {}
+    has_told = False
+    while True:
+        with queue.guard():
+            waiting = queue.waiting()
+            ahead = [other for other in waiting if order(other) < order(record)]
+            if ahead:
+                # A flash came while this run collected its places.
+                for descriptor in held.values():
+                    os.close(descriptor)
+                held = {}
+            for processor in [] if ahead else places:
+                if processor not in held and len(held) < most:
+                    descriptor = lock(queue.place(processor))
+                    if descriptor is not None:
+                        held[processor] = descriptor
+                        write(descriptor, {**record, "since": time.time()})
+            if held and len(held) >= least:
+                os.close(ticket)
+                break
+            if not has_told:
+                others = [run for run in queue.held("place-*") if run["pid"] != os.getpid()]
+                now = "; ".join(running(others)) or "nothing"
+                say(
+                    f"{check} waits for {least} threads at place {len(ahead) + 1} of the queue, and does not hang. "
+                    f"Now runs: {now}. just emulator-queue shows the queue"
+                )
+        has_told = True
+        time.sleep(POLL_S)
+    if has_told:
+        say(f"{check} starts with {len(held)} threads after it waited {minutes(record)}")
+    return held
+
+
+def run(check, is_first, command):
+    if check not in WITHOUT_EMULATOR:
+        held = wait_for_places(check, is_first)
+        # Without this, the exec would close the descriptors and free the places.
+        for descriptor in held.values():
+            os.set_inheritable(descriptor, True)
+        # The recovery scenarios and the tests start as many threads as they have processors.
+        os.sched_setaffinity(0, held)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    try:
+        os.execvp(command[0], command)
+    except OSError as error:
+        raise QueueError(f"cannot run {command[0]}: {error.strerror}") from error
+
+
+def show():
+    queue = Queue()
+    with queue.guard():
+        held = queue.held("place-*")
+        waiting = queue.waiting()
+    print(f"{len(held)} threads run, and {len(usual_places(sorted(os.sched_getaffinity(0))))} may, apart from a flash")
+    for line in running(held):
+        print(f"  {line}")
+    print(f"{len(waiting)} runs wait")
+    for place, record in enumerate(waiting, start=1):
+        flash = ", a flash" if record["first"] else ""
+        print(f"  {place}. {record['check']}{flash} for {minutes(record)}, process {record['pid']}, in {record['directory']}")
+
+
+def say(text):
+    print(f"emulator-queue: {text}", file=sys.stderr, flush=True)
+
+
+def main(argv):
+    # Python ignores a closed pipe, and COMMAND would inherit that.
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+    if argv in (["-h"], ["--help"]):
+        print(USAGE)
+        return 0
+    try:
+        if argv == ["show"]:
+            show()
+            return 0
+        if argv[:1] == ["run"]:
+            is_first = argv[1:2] == ["--first"]
+            check, *command = argv[1 + is_first :] or [""]
+            if command:
+                run(check, is_first, command)
+    except (OSError, QueueError) as error:
+        say(error)
+        return 2
+    print(USAGE, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
