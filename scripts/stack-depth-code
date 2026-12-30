@@ -295,6 +295,11 @@ class Walk:
         self.core_calls = {}
         names = set(image.names.values())
         self.listed_calls = CORE_CALLS | (SECOND_CORE_CALLS if SECOND_ENTRY in names else {})
+        # An image that turns the flash window off keeps this entry in RAM. The recovery
+        # core lies behind the window, so the entry must not call it.
+        entry = next((address for address, name in image.names.items() if name == EXCEPTION_ENTRY), None)
+        if entry is not None and image.section(entry) != ".text":
+            self.listed_calls = {name: calls for name, calls in self.listed_calls.items() if name != EXCEPTION_ENTRY}
         self.held_calls = {name: image.held(pattern) for name, (pattern, _) in HELD_CALLS.items() if name in names}
 
     def register_call(self, address, register):

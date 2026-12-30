@@ -814,6 +814,18 @@ replace '\x60\x00\x20\x00\x64\xe0\x00\x06' '\x10\x04\x20\x00\x64\xe0\x00\x06' "$
     "${work}/exception-stack.elf"
 "${toolchain}/llvm/bin/llvm-objcopy" --strip-symbol=vave_exception_entry "${images}/vave-firmware.elf" \
     "${work}/no-exception.elf"
+# The first function in RAM becomes this entry, with `r1 = __recovery_core; r1 = [r1+44]; call r1`.
+address="$("${toolchain}/llvm/bin/llvm-readelf" --wide --sections "${images}/vave-firmware.elf" |
+    sed -n 's/^ *\[ *[0-9]*\] \.ram_code  *[A-Z]*  *\([0-9a-f]*\) .*/\1/p')"
+first="$("${toolchain}/llvm/bin/llvm-nm" --format=posix "${images}/vave-firmware.elf" |
+    sed -n "s/^\([^ ]*\) [tT] ${address} .*/\1/p")"
+[[ -n "${address}" && -n "${first}" && "${first}" != *$'\n'* ]] || die "the release build has not one function at the start of its code in RAM"
+"${toolchain}/llvm/bin/llvm-objcopy" --strip-symbol="${first}" --strip-symbol=vave_exception_entry \
+    --add-symbol vave_exception_entry=.ram_code:0,function "${images}/vave-firmware.elf" "${work}/exception-in-ram.elf"
+offset="$("${toolchain}/llvm/bin/llvm-readelf" --wide --sections "${work}/exception-in-ram.elf" |
+    sed -n 's/^ *\[ *[0-9]*\] \.ram_code  *[A-Z]*  *[0-9a-f]* \([0-9a-f]*\) .*/\1/p')"
+printf '\xc1\xff\x00\x04\x00\x02\x11\x6b\xc1\x00' |
+    dd of="${work}/exception-in-ram.elf" bs=1 conv=notrunc status=none seek="$((16#${offset}))"
 
 expect_rejection sound "${images}/vave-firmware-emulator.bin" "the address of the log register"
 expect_rejection sound-with-log "${images}/vave-firmware.bin" "expected only the line of the start"
@@ -991,6 +1003,7 @@ expect_depth_failure "of the 2048 bytes of the main stack, and 1024 must stay un
 expect_depth_failure "of the 1280 bytes of the stack of the interrupts, and 1024 must" small-interrupts.elf
 expect_depth_failure "vave_exception_entry uses 4 bytes of a stack" exception-stack.elf
 expect_depth_failure "vave_exception_entry calls shared_faults of the recovery core 0 times" no-exception.elf
+expect_depth_failure "vave_exception_entry calls an address in a register" exception-in-ram.elf
 
 expect_failure "the frame of vave_engine::other has 2052 bytes, above 2048" \
     "${root}/scripts/check-frame-sizes" "${work}/large-frame.elf"

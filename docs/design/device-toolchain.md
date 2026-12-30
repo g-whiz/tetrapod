@@ -258,7 +258,7 @@ A frame that skips the last 1,024 bytes without a write to them is therefore cer
 
 - Less than 1,024 bytes of a stack would stay unused. On the stack of the interrupts, all interrupt entries count together, because interrupts of different priorities can nest. The check knows these entries by their return from an interrupt.
 - The program of CPU1 needs more than its stack of 11,264 bytes, less the guard of 256 bytes. Its entry follows the same rules as the other two.
-- The entry for exceptions, `vave_exception_entry`, is missing or uses the stack. It never returns, and the stack pointer may be the fault that it handles.
+- The entry for exceptions, `vave_exception_entry`, is missing or uses the stack. It never returns, and the stack pointer may be the fault that it handles. If it lies in RAM, because the image turns the flash window off, it may not call the recovery core, which lies behind the window.
 - A function can call itself, or does not leave the stack as it found it.
 - A call or a jump leads to an address in a register that the check cannot find, and `scripts/stack-depth-code` does not list the call.
 
