@@ -209,7 +209,7 @@ Each screen without another rule in this list is drawn four times, 46 ms apart, 
 
 CPU0 has about 928,800 cycles in a block of 128 frames (calculated for 320 MHz). A step may need 20% of them, which is a proposal, because the audio needs most of a block. The recipe fails if any step needs more, and `just check-device` runs it.
 
-The table holds estimates with the firmware profile, each for the dearest scene of the demo. A later picture is the dearest of the three after the first one. The last three columns are the slowest step with full clips, long notes, and full rolls. Since this table was made, the pages for effects, modulators, and chops have come, and the values of the older screens have moved a little. In the build that joins them, the slowest step of all screens needs 19.2% of a block, on a page of an FM hit with a fast modulator (estimated on 2026-12-30):
+The table holds estimates with the firmware profile, each for the dearest scene of the demo. A later picture is the dearest of the three after the first one. The last three columns are the slowest step with full clips, long notes, and full rolls. Since this table was made, the pages for effects, modulators, and chops have come, and the values of the older screens have moved a little. In the build that joins them, the slowest step of all screens needs 18.8% of a block, on the page of an EQ whose values move (estimated on 2026-12-30):
 
 | Screen | Whole picture, million cycles | Later picture, million cycles | Most tiles of a later picture | Slowest step, part of a block | Full clips | Long notes | Full rolls |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -238,29 +238,29 @@ For the screens of the sounds, this table also gives the most steps of a later p
 | Screen | Whole picture, million cycles | Later picture, million cycles | Steps of a later picture | Slowest step, part of a block |
 | --- | --- | --- | --- | --- |
 | First screen of a synthesizer | 3.40 to 3.78 | 0.005 | 2 | 11.2% |
-| Pages of a synthesizer | 3.29 to 4.64 | 1.00 to 2.92 | 19 to 39 | 8.7 to 15.1% |
-| Pages of a synthesizer while an LFO moves four values | 3.41 to 5.17 | 1.32 to 4.14 | 19 to 47 | 11.3 to 16.6% |
-| The same pages while the LFO is too fast for the display | 3.80 to 6.65 | 0.40 to 4.10 | 8 to 45 | 11.2 to 17.9% |
-| Choice of an engine | 4.08 | 2.88 | 45 | 11.9% |
+| Pages of a synthesizer | 3.28 to 4.68 | 1.00 to 3.02 | 19 to 39 | 8.7 to 15.5% |
+| Pages of a synthesizer while an LFO moves four values | 3.38 to 5.77 | 1.12 to 3.46 | 19 to 43 | 11.1 to 16.5% |
+| The same pages while the LFO is too fast for the display | 3.47 to 5.81 | 0.03 to 4.02 | 2 to 45 | 11.0 to 17.9% |
+| Choice of an engine | 4.27 | 3.04 | 45 | 12.9% |
 | First screen of the drum kit | 4.25 | 0.005 | 2 | 11.0% |
-| Pages of a hit | 4.03 to 6.41 | 1.08 to 2.81 | 16 to 30 | 11.3 to 18.8% |
-| Pages of a hit while an LFO moves four values | 4.17 to 6.49 | 0.46 to 3.86 | 5 to 38 | 12.8 to 18.3% |
-| The same pages while the LFO is too fast for the display | 4.58 to 9.60 | 0.02 to 1.27 | 2 to 15 | 13.2 to 19.2% |
+| Pages of a hit | 4.05 to 6.72 | 1.09 to 3.03 | 16 to 38 | 11.4 to 17.9% |
+| Pages of a hit while an LFO moves four values | 4.18 to 6.84 | 0.46 to 4.28 | 5 to 41 | 12.7 to 18.4% |
+| The same pages while the LFO is too fast for the display | 4.52 to 9.19 | 0.03 to 1.24 | 2 to 15 | 13.1 to 18.2% |
 | Pages of a chop | 5.45 to 6.99 | 3.60 to 3.81 | 41 to 42 | 16.5 to 16.6% |
-| Pages of a chop while an LFO moves its values, slow or fast | 5.11 to 6.03 | 0.02 to 1.57 | 2 to 20 | 10.6 to 12.7% |
+| Pages of a chop while an LFO moves its values, slow or fast | 5.10 to 6.03 | 0.02 to 1.56 | 2 to 20 | 10.6 to 12.6% |
 | Slots of a track, with one to three effects | 3.26 to 4.74 | 1.18, after a turn of a mix | 16 | 9.8 to 14.2% |
-| Slots of a track while an LFO moves every mix | 4.86 | 1.00 | 12 | 15.1% |
-| Pages of the insert effects, the delay, and the reverb | 2.81 to 4.52 | 1.55 to 4.40 | 23 to 63 | 12.0 to 17.9% |
-| Page of an insert effect while an LFO moves four values | 3.87 to 4.64 | 1.21 to 2.39 | 15 to 30 | 15.0 to 19.0% |
-| The same page while the LFO is too fast for the display | 5.82 to 7.51 | 0.03 | 2 | 15.0 to 18.3% |
-| Mixer while all 16 values move | 4.69 | 1.32 | 16 | 14.3% |
-| Amounts of a modulator, while LFO is held | 4.63 | 0.60, while the point and four marks move | 7 | 15.2% |
-| Page of a sound whose four values move | 5.66 | 3.29 | 39 | 18.1% |
-| Amounts of a modulator, while LFO is held, with all four modulators on each of the four values | 4.60 to 4.67 | 0.52 to 0.55 | 5 | 17.2 to 18.3% |
-| Page of an effect or a sound with all four modulators on each of the four values | 5.55 to 5.67 | 0.03 | 2 | 15.5 to 17.2% |
+| Slots of a track while an LFO moves every mix | 4.84 | 0.97 | 12 | 15.1% |
+| Pages of the insert effects, the delay, and the reverb | 2.81 to 4.56 | 1.57 to 4.44 | 23 to 63 | 11.9 to 18.1% |
+| Page of an insert effect while an LFO moves four values | 3.90 to 4.67 | 1.20 to 2.35 | 15 to 30 | 14.5 to 18.8% |
+| The same page while the LFO is too fast for the display | 5.69 to 6.47 | 0.03 | 2 | 15.0 to 16.5% |
+| Mixer while all 16 values move | 4.74 | 1.34 | 16 | 14.6% |
+| Amounts of a modulator, while LFO is held | 4.67 | 0.60, while the point and four marks move | 7 | 14.9% |
+| Page of a sound whose four values move | 5.63 | 3.27 | 39 | 18.2% |
+| Amounts of a modulator, while LFO is held, with all four modulators on each of the four values | 4.63 to 4.70 | 0.51 to 0.54 | 5 | 17.0 to 18.0% |
+| Page of an effect or a sound with all four modulators on each of the four values | 5.33 to 5.64 | 0.03 | 2 | 15.2 to 17.4% |
 | Connections of a modulator | 3.27 | 0.01 | 2 | 8.2% |
-| Modulators of a track | 4.40 | 1.95, while all four points move | 26 | 13.1% |
-| Pages of a modulator | 3.69 to 4.34 | 3.69 to 4.35 | 62 | 13.4 to 17.1% |
+| Modulators of a track | 4.48 | 1.99, while all four points move | 26 | 12.7% |
+| Pages of a modulator | 3.73 to 4.39 | 3.73 to 4.39 | 62 | 12.8 to 16.4% |
 
 With one step in each block, a turn of a knob on a page shows within 0.11 s, on a page of a chop within 0.13 s, and a turn in the choice of an engine within 0.13 s (calculated). The slowest turn of the synthesizers is the one that switches the unison, because it changes the whole page. A test limits the steps of a turn on the pages to 38. The mode of a chop changes all four values and the waveform with one turn, so there the limit is 48 steps, or 0.14 s (proposal).
 
@@ -327,7 +327,7 @@ The water has the lowest priority of all drawing:
 - Before 2026-12-29, the water had a clock of its own, and a picture that was due interrupted it. Two clocks of about 40 ms drift against each other, so some moves were never drawn, and the owner saw the display skip. Section 8.2 of `docs/design/instrument.md` has the figures.
 - `Picture::decorate_next` still lets a picture interrupt it, for a caller without `Schedule`. The water then goes on at the tile where it stopped, and what has changed before that tile waits until the other strips had their turn. A single step in each break therefore reaches all the water, which a test checks.
 - The selected track has a frame that reaches into the first strip of the breakwater. A change of the frame counts as a part of the picture and not as water.
-- The sound comes before both, because a step of the water has the same limit as any other step. The table in Section 3.2 has a row for the loudest hits. The computation of a move comes on top, with about 25,000 cycles or 2.7% of a block (estimated by `just device-drawing-cost`).
+- The sound comes before both, because a step of the water has the same limit as any other step. The table in Section 3.2 has a row for the loudest hits. The computation of a move comes on top, with 25,000 to 42,000 cycles or 2.6 to 4.5% of a block (estimated by `just device-drawing-cost`).
 
 Only the tiles that differ are sent. Three of the 30 strips hold the water, so a move sends at most 24 tiles, which take 7.7 ms at 12 MHz (calculated). In the demo, a move sends 11 to 13 tiles on average, and one of quiet water about 7 (measured on the host).
 
