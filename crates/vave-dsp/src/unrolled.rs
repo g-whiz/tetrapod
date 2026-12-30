@@ -51,26 +51,6 @@ pub(crate) fn each_frame(
     }
 }
 
-/// Does the same as [`each_frame`], and jumps once for every two frames. This suits a loop whose
-/// code is long.
-#[inline]
-pub(crate) fn each_frame_in_pairs(
-    left: &mut [f32],
-    right: &mut [f32],
-    mut put: impl FnMut(&mut f32, &mut f32),
-) {
-    let frames = left.len().min(right.len());
-    let (lefts, left) = left[..frames].as_chunks_mut::<2>();
-    let (rights, right) = right[..frames].as_chunks_mut::<2>();
-    for ([a, b], [c, d]) in lefts.iter_mut().zip(rights) {
-        put(a, c);
-        put(b, d);
-    }
-    for (left, right) in left.iter_mut().zip(right) {
-        put(left, right);
-    }
-}
-
 /// Calls `put` with each sample of `output` and the one of `input`, up to the end of the
 /// shorter one.
 #[inline]
