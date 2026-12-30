@@ -2,6 +2,14 @@ use vave_mod::{Curve, Descriptor, ModuleDescriptor, ModuleKind, Norm, Unit};
 
 use super::{CUTOFF, FLAT, ON_OFF, RESONANCE, SHARE, choice, level, time};
 
+/// The numbers of the `Mix` of the effects behind which the slot adds the unchanged signal.
+pub(crate) mod mix {
+    pub(crate) const FILTER: u8 = 5;
+    pub(crate) const EQ: u8 = 11;
+    pub(crate) const COMPRESSOR: u8 = 7;
+    pub(crate) const GATE: u8 = 6;
+}
+
 /// The filter as an insert effect.
 pub static FILTER: ModuleDescriptor =
     ModuleDescriptor::declare(ModuleKind::new(1), &FILTER_PARAMETERS);
@@ -12,7 +20,7 @@ static FILTER_PARAMETERS: [Descriptor; 6] = [
     Descriptor::new(2, "Cutoff", Unit::Hertz, CUTOFF, Norm::ONE),
     Descriptor::new(3, "Resonance", Unit::None, RESONANCE, FLAT),
     choice(4, "Slope", &["6 dB", "12 dB", "24 dB"], 1),
-    wet(5),
+    wet(mix::FILTER),
 ];
 
 /// The distortion as an insert effect.
@@ -60,7 +68,7 @@ static EQ_PARAMETERS: [Descriptor; 12] = [
     quality(8, "Mid 2 Q"),
     band_frequency(9, "High freq", Norm::saturating(28_977)),
     band_gain(10, "High gain"),
-    wet(11),
+    wet(mix::EQ),
 ];
 
 const fn band_frequency(number: u8, name: &'static str, default: Norm) -> Descriptor {
@@ -97,7 +105,7 @@ static COMPRESSOR_PARAMETERS: [Descriptor; 8] = [
     attack(4, Norm::saturating(14_241)),
     release(5, Norm::saturating(14_241)),
     decibels(6, "Makeup", 0.0, 24.0, Norm::ZERO),
-    wet(7),
+    wet(mix::COMPRESSOR),
 ];
 
 const RATIO: Curve = Curve::Exponential {
@@ -117,7 +125,7 @@ static GATE_PARAMETERS: [Descriptor; 7] = [
     attack(3, Norm::ZERO),
     time(4, "Hold", 0.5, Norm::saturating(10_362)),
     release(5, Norm::saturating(14_241)),
-    wet(6),
+    wet(mix::GATE),
 ];
 
 /// The ring modulator as an insert effect.

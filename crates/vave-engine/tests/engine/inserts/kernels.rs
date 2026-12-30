@@ -7,7 +7,7 @@ use vave_dsp::{
     gate::Gate,
     ring_modulator::{Mix, RingModulator},
 };
-use vave_engine::{COMPRESSOR, DISTORTION, EQ, GATE, RING_MODULATOR};
+use vave_engine::{COMPRESSOR, DISTORTION, EQ, GATE, RING_MODULATOR, added_mix};
 use vave_mod::{ModuleDescriptor, Norm};
 
 use super::{ALL, Rack, TICK, Tick, bits, tone};
@@ -21,14 +21,6 @@ fn shuffle(rack: &mut Rack, module: &ModuleDescriptor, random: &mut Random) {
     }
 }
 
-/// Returns the number of the `Mix` that is added behind the kernel of an effect.
-fn own_mix(module: &ModuleDescriptor) -> Option<u8> {
-    let has_none = [&DISTORTION, &RING_MODULATOR].map(ModuleDescriptor::kind);
-    let mix = module.parameters().iter().find(|one| one.name() == "Mix");
-    mix.filter(|_| !has_none.contains(&module.kind()))
-        .map(vave_mod::Descriptor::number)
-}
-
 /// Plays a tone of two levels and compares each tick with that of `kernel`, which gets the
 /// rack to read its parameters. They change every 30 ticks, except a `Mix` that the kernel does
 /// not have, which stays at its default.
@@ -39,7 +31,7 @@ fn assert_bits(module: &'static ModuleDescriptor, mut kernel: impl FnMut(&Rack, 
     for tick in 0..3000 {
         if tick % 30 == 0 {
             shuffle(&mut rack, module, &mut random);
-            if let Some(mix) = own_mix(module) {
+            if let Some(mix) = added_mix(module.kind()) {
                 rack.set(mix, Norm::ONE);
             }
         }

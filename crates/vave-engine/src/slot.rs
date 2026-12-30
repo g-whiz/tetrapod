@@ -84,6 +84,29 @@ struct Leaving {
     fade: Crossfade,
 }
 
+impl Leaving {
+    /// Fades from this insert to the present one, and returns whether the fade is over.
+    #[inline(never)]
+    fn fade_to(
+        &mut self,
+        present: &mut Insert,
+        left: &mut TickBuffer,
+        right: &mut TickBuffer,
+    ) -> bool {
+        let mut old = [*left, *right];
+        let [old_left, old_right] = &mut old;
+        self.insert.process(old_left, old_right);
+        present.process(left, right);
+        if self.waiting > 0 {
+            self.waiting -= 1;
+            [*left, *right] = old;
+            return false;
+        }
+        self.fade.process(&old, left, right);
+        self.fade.is_over()
+    }
+}
+
 /// What a slot reads of the patch and of the modulation in a tick.
 #[derive(Clone, Copy, Debug)]
 struct SlotTick {
@@ -225,8 +248,10 @@ impl InsertSlot {
         } else if self.leaving.is_none() {
             self.change(tick, left, right);
         }
-        if self.leaving.is_some() {
-            self.fade(left, right);
+        if let Some(leaving) = &mut self.leaving {
+            if leaving.fade_to(&mut self.present, left, right) {
+                self.leaving = None;
+            }
         } else {
             self.present.process(left, right);
         }
@@ -248,32 +273,6 @@ impl InsertSlot {
             });
         }
         self.module = Module::Known;
-    }
-
-    /// Fades from the insert that leaves to the present one.
-    #[inline(never)]
-    fn fade(&mut self, left: &mut TickBuffer, right: &mut TickBuffer) {
-        let Some(Leaving {
-            insert,
-            waiting,
-            fade,
-        }) = &mut self.leaving
-        else {
-            return;
-        };
-        let mut old = [*left, *right];
-        let [old_left, old_right] = &mut old;
-        insert.process(old_left, old_right);
-        self.present.process(left, right);
-        if *waiting > 0 {
-            *waiting -= 1;
-            [*left, *right] = old;
-            return;
-        }
-        fade.process(&old, left, right);
-        if fade.is_over() {
-            self.leaving = None;
-        }
     }
 
     /// Finds the module of the slot in the patch, and counts one that the engine does not know.

@@ -1,7 +1,7 @@
 use core::{hint::black_box, iter};
 
 use vave_engine::{
-    COMPRESSOR, DISTORTION, EQ, FILTER, GATE, RING_MODULATOR, TrackReport,
+    COMPRESSOR, DISTORTION, EQ, FILTER, GATE, RING_MODULATOR, TrackReport, added_mix,
     context::TickContext,
     slot::{InsertTicks, Inserts},
 };
@@ -241,14 +241,9 @@ fn is_usual(module: &ModuleDescriptor, number: u8) -> bool {
 /// Returns the numbers of all parameters of an insert, except its switch and a mix that is added
 /// behind it. That mix has the same cost for each insert and a kernel of its own.
 fn numbers(module: &ModuleDescriptor) -> impl Iterator<Item = u8> {
-    let mixes_itself = [&DISTORTION, &RING_MODULATOR]
-        .iter()
-        .any(|other| other.kind() == module.kind());
-    let parameters = module.parameters().iter();
-    parameters
-        .filter(move |parameter| mixes_itself || parameter.name() != "Mix")
-        .map(Descriptor::number)
-        .filter(|number| *number != 0)
+    let added = added_mix(module.kind());
+    let parameters = module.parameters().iter().map(Descriptor::number);
+    parameters.filter(move |number| *number != 0 && Some(*number) != added)
 }
 
 /// Gives the slots their modules and moves the parameters that a modulator can move.

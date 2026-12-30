@@ -1,5 +1,5 @@
 mod channel;
-mod inserts;
+pub(crate) mod inserts;
 mod instruments;
 pub(crate) mod kit;
 mod mixer;
