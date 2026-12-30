@@ -191,7 +191,7 @@ The start that writes in step 2 holds CPU1. `vave-firmware-store` first tests at
 
 Between two operations, `flash_projects.rs` waits until 350 ms have passed since the end of the last one. The driver asks for a feed of the watchdog after each operation, and learns of it up to 300 ms late (Section 5.3). Meanwhile the main loop fills the output with zeros, polls the controls, and draws. The interface obeys no press. The service interrupt also runs there and feeds the watchdog.
 
-A small project with about 10 operations therefore takes about 4 s, and the largest one with about 50 takes 15 to 20 s (calculated). A rule that asks only for a feed that is at most 0.5 s old would allow several operations for each feed, and a save would take about 1 s (calculated). That rule would be weaker, so it is left to a decision (question 11). The longest pause is one step that erases sector 0, with 23 ms by the times of Section 3.2 (calculated).
+A small project took 19 operations and 6.6 s in the emulator, whose chip erases in a shorter time than the one of the unit may need. The largest project so far, with 13,339 bytes, needs about 60 operations and 21 s (calculated). A rule that asks only for a feed that is at most 0.5 s old would allow several operations for each feed, and a save would take about 1 s (calculated). That rule would be weaker, so it is left to a decision (question 11). The longest pause is one step that erases sector 0, with 23 ms by the times of Section 3.2 (calculated).
 
 Loading and scanning only read the window. They need no standstill.
 
@@ -530,7 +530,7 @@ Questions for the owner:
 3. May the driver protect the boot area with the protection bits of the chip while it saves (Section 5.4)? This project recommends it. It is the only barrier that also stops a wrong address on the bus. In return, the firmware writes a register of the chip that also decides how the chip starts. The setting ends at power-off. A mistake in the driver could make it permanent. The unit would then still start, and M-Flasher can clear it through M-Bootloader (inferred from the code of M-Bootloader).
 4. Shall a recovery dongle be built and tested before step 2? Nothing that has been tried so far can repair a damaged boot area. This project recommends it, because step 2 is the first time that code of this project writes flash while it runs.
 
-11. May the driver make several operations for each feed of the watchdog, as long as the last feed is at most 0.5 s old (Section 4.6)? A save would take about 1 s in place of 4 to 20 s.
+11. May the driver make several operations for each feed of the watchdog, as long as the last feed is at most 0.5 s old (Section 4.6)? A save would take about 1 s in place of 7 to 21 s.
 
 Technical questions:
 
