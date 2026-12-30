@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-29 |
+| Date | 2026-12-30 |
 | Applies to | The portable crate `vave-engine`, of which every step in Section 15 exists except a part of 15 and a part of 17: tracks, instruments, voices, inserts, sends, mixer, and safety limiter |
 
 ## Abstract
@@ -113,7 +113,7 @@ The number of a note selects one of 16 chops. A chop is a part of a recording wi
 
 - One chop sounds at a time, and the one that it replaces fades out as a tail. These are the 2 voices of OD-10. `vave-mod` sees one voice, because a tail reads no parameters.
 - With the speed `Fixed`, the speed of the decoder is the sample rate of the recording divided by `SAMPLE_RATE`. With `Tempo`, it is length x q / (4 x bars), where q is the number of quarter notes per frame, so the whole recording would last as many bars as it states (OD-11). A chop therefore takes the tempo from the bars of its recording and not from its own length.
-- The sum p of the pitch of the chop, the parameter `Pitch`, and the pitch of the note multiplies both speeds by 2^(p / 12), and the limits of the speed apply last. With a time-stretch, the place in the chop moves as with `Tempo` and without p, which then changes the pitch alone (Section 4.2.6).
+- The sum p of the pitch of the chop, the parameter `Pitch`, and the pitch of the note multiplies both speeds by 2^(p / 12), and the limits of the speed apply last. With a time-stretch, p changes the pitch alone and not how fast the place in the chop moves (Section 4.2.6).
 
 #### 4.2.1. Format of the Recordings
 
@@ -329,7 +329,8 @@ These rules are proposals:
 - The type `Stretch` keeps the place that the chop has reached. With `Stretch`, the place moves as with `Tempo`, so a chop stays in time while the tempo changes.
 - A cycle starts at that place, at a control tick, and reads the recording at its original speed times the pitch. The pitch therefore depends neither on the tempo nor on the length, and a note, a knob, or a modulator moves it alone.
 - One cycle fades into the next with a linear crossfade, which has no control. It lasts 128 frames, or half of the new cycle if that is shorter, in whole ticks. A cycle that would start within a sample of the place that is read already goes on without a crossfade. At the tempo of the recording, a stretched chop therefore gives the same bits as one with `Fixed`.
-- Each chop starts a new cycle.
+- Each chop starts a new cycle, without a crossfade, so its first 128 frames are the same as with `Fixed`.
+- A block holds the start of at most one cycle, because a start is the most expensive part. If the pitch rises so fast that the reader would run out of samples before the next start, the pitch stays lower until then, for less than 3 ms.
 - A cycle reads at most 2 samples for each frame, because two places sound during a crossfade. In a very short chop, the limit is lower.
 - The pitches of the chop, of the track with its modulators, and of the note add up. The sum of the track and the note stays within 32 semitones. If the total asks for more than the limit, the pitch stays there: 2 octaves above the original for a break at 22.05 kHz with a stretch, and 3 octaves with `Fixed` (calculated). The length of a stretched chop does not change.
 - The amount of the stretch has no limit of its own. The place moves by 1/64 to 4 samples for each frame, as in any chop.
@@ -345,7 +346,7 @@ The owner wants four sampler engines and the features below, on the condition th
 | Sampler engine | What it does |
 | --- | --- |
 | Classic | Plays a chop as the sampler does now, with the speeds `Fixed` and `Tempo` |
-| Stretch | Plays a chop with the time-stretch of Section 4.2.6, which is built |
+| Stretch | Plays a chop with the time-stretch of Section 4.2.6 |
 | Freeze | Holds one place of the break as a grainy, sustained sound. A knob or a modulator moves the place. |
 | Cycle | Repeats a tiny piece of the break so fast that it becomes a tone that can be played |
 
@@ -1141,8 +1142,10 @@ Sampler:
 | 0 | `Level` | `Decibels`, -60 to 0 dB | 0 dB | Voice |
 | 1 | `Pitch` | `Linear`, -32 to 32 semitones | 0 | Voice, `NoteValue::Engine` |
 | 2 | `Pan` | `Linear`, -1 to 1 | 0 | Voice |
+| 3 | `Cycle` | `Linear`, -5 to 5 octaves | 0 | Voice |
+| 4 | `Length` | `Linear`, -5 to 5 octaves | 0 | Voice |
 
-All three apply to every chop of the track, in addition to the values of the chop itself (Section 4.2.9). The chops are not parameters (Section 4.2.2). Earlier versions had other parameters under these numbers. No project has been saved yet, so the numbers are used again. With `Pitch` as number 0, the bytes of its entry would be those of a register address of the flash controller, which `just check-device-flash-code` refuses.
+All five apply to every chop of the track, in addition to the values of the chop itself (Section 4.2.9). `Cycle` changes only chops with a time-stretch, and `Length` only those with `Free` (Section 4.2.6). The chops are not parameters (Section 4.2.2). Earlier versions had other parameters under these numbers. No project has been saved yet, so the numbers are used again. With `Pitch` as number 0, the bytes of its entry would be those of a register address of the flash controller, which `just check-device-flash-code` refuses.
 
 The drum kit has 15 parameters for each hit h from 0 to 7, with the number 16 h + n, and one for all hits. The names start with the number of the hit, such as `1 Decay`:
 

@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-29 |
+| Date | 2026-12-30 |
 | Applies to | The crates `vave-canvas`, `vave-ui`, `vave-demo`, and `vave-web`, the image `vave-prototype`, and the two pages |
 
 ## Abstract
@@ -396,7 +396,7 @@ Each track has four modulators, and `Modulation` in the session holds their kind
 - One detent changes an amount by 1%. An amount of 0 removes the connection. A connection that finds no free place is refused.
 - An envelope needs one of the 16 connections of the voices for each value that it moves. A turn of ALGORITHM skips it if too few are left, and goes on to the next kind. After a skipped kind or a refused connection, the numbers and the dots of the modulators that use up the connections are red until the next turn or press (proposal).
 - A dot on the card of a modulator stands for each value that it moves. With more than 8 values, the card shows their number.
-- A yellow bar over each value that a modulator moves shows the range that the modulators can reach together. It follows the polarity and `Range` of each modulator.
+- A yellow bar over each value that a modulator moves shows the range that the modulators can reach together. It follows the polarity and `Range` of each modulator. On the cycle and the length of a chop, it shows twice the amount, because the parameter that shifts all chops has twice the range of the value.
 - A line on that bar marks the value that the user set, and a dot the present one. `Session::moved_value` adds the present outputs of the modulators, so an envelope of the voices shows the last note. A dot that moves redraws only its rows. The mixer shows no dot.
 - On the mixer and the overview, each knob belongs to another track. The modulator with the selected number of that track then moves the value, and the turn also selects the track, whose modulator the screen shows (proposal).
 - The mixer shows the reach of the modulators as a yellow line beside each slider. The overview shows none.

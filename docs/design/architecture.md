@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-29 |
+| Date | 2026-12-30 |
 | Applies to | The firmware as a whole: its features, crates, data flow, and resource budgets |
 
 ## Abstract
@@ -56,7 +56,7 @@ The owner made these decisions on 2026-12-22, unless this paragraph gives anothe
 | OD-8 | Filters | Clean multimode first, then acid or dirty, then comb, formant, and phaser. A ladder filter was not chosen. |
 | OD-9 | Mixing | A mixer, and a master chain with EQ, compressor, and limiter. A sidechain for the compressor and the gate is nice to have. |
 | OD-10 | Sampler | Streams compressed breaks from flash, with 2 voices that crossfade |
-| OD-11 | Tempo of breaks | Chops that keep their pitch, or a record-style speed change. An Akai-style time-stretch is planned as a third way (OD-141). A time-stretch with the FFT unit stays a later experiment (PROP-11). |
+| OD-11 | Tempo of breaks | Chops that keep their pitch, or a record-style speed change. An Akai-style time-stretch is a third way (OD-141). A time-stretch with the FFT unit stays a later experiment (PROP-11). |
 | OD-12 | Drum kit | 8 configurable hits, with sampled transients and synthesized tones. OD-63 adds noise. |
 | OD-13 | Synthesizer | Virtual analogue first, then FM, then wavetable. OD-57 adds a fourth engine. |
 | OD-14 | Modulation | A fixed number of modulator slots per track. Each slot can drive any parameter of that track. |
@@ -170,7 +170,7 @@ The owner made these decisions on 2026-12-22, unless this paragraph gives anothe
 | OD-138 | Screens of the synthesizer and the drum kit | The owner welcomed the direction of the sketches, with one exception: "The screens look pretty good, except for high hat body. It is not clear what the screen is showing". This decides no detail of the other screens. |
 | OD-139 | First page of a hi-hat | Two pictures side by side. The left one is the wave that dies away, above knob 1 for the bite and knob 2 for the decay. The right one is a filter curve, above knob 3 for the tone, which moves the peak, and knob 4 for the low cut, which moves the edge. What the low cut removes turns grey. The owner chose this from two new versions: "B looks good". |
 | OD-140 | Choosing a synthesizer engine | Provisional. The owner said about the way described here: "That way of choosing sounds like a decent start. I will come back to it later". Turning ALGORITHM on the first screen of a synthesizer track opens a picker with four pictures, one for each engine of OD-57. SEL confirms, and HOME cancels. The settings that the engines share stay, such as the envelope of the loudness and the glide. The settings of the new engine start with a good basic sound. Undo should bring the old engine back. A preset brings its engine with it. |
-| OD-141 | Akai-style time-stretch | "Definitely add akai style stretching to the plan". The owner answered an agent's offer: the sampler cuts a break into short pieces and repeats or skips them, so the tempo changes and the pitch stays. The offer described the sound as metallic and grainy, as known from jungle, and made the stretch a third choice of the sampler's parameter `Speed`. Section 4.2.6 of `docs/design/engine.md` proposes details and lists what its design still has to settle. |
+| OD-141 | Akai-style time-stretch | "Definitely add akai style stretching to the plan". The owner answered an agent's offer: the sampler cuts a break into short pieces and repeats or skips them, so the tempo changes and the pitch stays. The offer described the sound as metallic and grainy, as known from jungle, and made the stretch a third choice of the sampler's parameter `Speed`. Section 4.2.6 of `docs/design/engine.md` describes it. |
 | OD-142 | Android app | The owner asked: "could we feasibly make an android companion app with similar function to the web app. And with the ability to record live sessions to phone storage?" An agent proposed to build the web tool first, then to make the app from it, and to add the recording once the firmware has stereo USB audio. Asked whether to add it to the plan that way, the owner answered: "Sure". Section 6 of `docs/design/roadmap.md` describes the app. |
 | OD-143 | Sound of the time-stretch | The owner heard examples of the stretch of OD-141 on the Amen break and said: "The time stretching sounds good". This decides none of its details. |
 | OD-144 | Engines and features of the sampler | Wanted on the condition that they fit. The owner asked to "consider what other sampler features / engines we might want to include". An agent proposed four sampler engines, which are ways of playing a chop, and a list of features. The owner answered: "Yeah, if that all fits, it sounds great" (spelling corrected). Section 4.2.7 of `docs/design/engine.md` describes them and estimates what fits. |
