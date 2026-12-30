@@ -57,7 +57,7 @@ DECIDING_LINES = {
     "scope": ("id: decide", "env:", "GH_TOKEN: ${{ github.token }}", "run: just ci-scope decide"),
     RESULT_JOB: ("env:", "NEEDS: ${{ toJSON(needs) }}", "run: just ci-scope report"),
 }
-MATRIX_RUN = 'just "${recipe[@]}"'
+MATRIX_RUNS = ('just "${recipe[@]}"', 'just "${recipe[@]}" | tee "${RUNNER_TEMP}/recipe.txt"')
 WORD = r"[A-Za-z0-9_-]+"
 RUN = re.compile(rf"^just ({WORD}(?: {WORD})*)$")
 
@@ -166,7 +166,7 @@ def calls_of(job):
         run = RUN.match(unquote(step.keys.get("run", "")))
         if run:
             calls.append(tuple(run.group(1).split()))
-        if any(line.strip() == MATRIX_RUN for line in step.lines):
+        if any(line.strip() in MATRIX_RUNS for line in step.lines):
             calls += job.recipes
     return calls
 

@@ -428,6 +428,7 @@ Each job does the following:
 3. Run `just toolchain-install`, which checks each archive against its committed hash before it unpacks it.
 4. Run its recipe.
 5. In the job of `check-device-images`, build the page of the emulator, and write the size of each image to the job summary, because code size is a constraint (Section 7.2 of `docs/design/architecture.md`).
+6. In each job of `check-device-scene`, write the figures of its scenes to the job summary (Section 8.2 of `docs/design/instrument.md`).
 
 The cache holds only the archives. A cached copy of the unpacked toolchain would be used without a check against the hashes.
 

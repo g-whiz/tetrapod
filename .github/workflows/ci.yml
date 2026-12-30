@@ -212,7 +212,10 @@ jobs:
           RECIPE: ${{ matrix.recipe }}
         run: |
           read -ra recipe <<<"${RECIPE}"
-          just "${recipe[@]}"
+          just "${recipe[@]}" | tee "${RUNNER_TEMP}/recipe.txt"
+      - name: Report the load of the scenes
+        if: startsWith(matrix.recipe, 'check-device-scene ')
+        run: grep '^  scene ' "${RUNNER_TEMP}/recipe.txt" | sed 's/^  scene /- Scene /' >>"${GITHUB_STEP_SUMMARY}"
       - name: Build the page of the emulator and check its files
         if: matrix.recipe == 'check-device-images'
         run: just emulator-page-build
