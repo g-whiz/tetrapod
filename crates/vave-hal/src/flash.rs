@@ -110,7 +110,7 @@ pub struct StoreFlash<H> {
     reports: &'static Reports,
     state: State,
     refusal: Option<Refusal>,
-    /// When the last operation ended, or when the flash was opened.
+    /// When the last operation since the flash was opened ended, or when it was opened.
     last_end: Option<u32>,
     found: Found,
 }
@@ -254,6 +254,8 @@ impl<H: Hardware> StoreFlash<H> {
     /// Ends a save or a deletion. The function does nothing when the flash is closed.
     pub fn close(&mut self) {
         self.hardware.remove_writer();
+        // The time says nothing any more once the counter has come round.
+        self.last_end = None;
         if self.state == State::Open {
             self.state = State::Closed;
         }

@@ -425,3 +425,28 @@ fn a_control_word_that_reads_wrong_is_written_again() {
         assert_eq!(CONTROL & bits != 0, bits == 1 << 21);
     }
 }
+
+/// The counter of the crystal comes round after 179 s. The end of the last operation then seems
+/// to lie just before the next save, and after the last reports of the main loop and the
+/// audio, which come only between two calls of the driver.
+#[test]
+fn a_save_begins_when_the_counter_has_come_round_since_the_last_one() {
+    const NEARLY_ROUND: u32 = u32::MAX - 50 * MILLISECOND;
+    for is_refused in [false, true] {
+        let mut unit = Unit::new();
+        unit.save(0, &project("Old", 30)).unwrap();
+        if is_refused {
+            let control = std::mem::take(&mut unit.device().settings.cpu1_control);
+            assert!(unit.flash().open().is_err());
+            unit.device().settings.cpu1_control = control;
+        }
+        unit.device().pass(NEARLY_ROUND);
+        let reporters = std::mem::take(&mut unit.device().settings.reporters);
+        unit.device().pass(100 * MILLISECOND);
+        assert_eq!(unit.flash().open(), Ok(()));
+        unit.device().settings.reporters = reporters;
+        unit.flash().close();
+        unit.save(0, &project("New", 30)).unwrap();
+        assert_eq!(unit.load(0).as_deref(), Some("New"));
+    }
+}
