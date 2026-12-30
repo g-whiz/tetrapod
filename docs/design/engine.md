@@ -274,12 +274,22 @@ A break at 22.05 kHz with its original pitch has a speed of 0.5, so its shortest
 
 | Stage | Kernel `sampler`, first block | Kernel `sampler-tail`, block with a replaced chop | `load-track-breaks`, slowest block without its inserts |
 | --- | --- | --- | --- |
-| Modulation | 39,380 | 28,876 | 31,931 |
-| Sampler | 48,114 | 79,496 | 64,375 |
+| Modulation | 41,308 | 29,967 | 32,071 |
+| Sampler | 49,414 | 81,056 | 64,375 |
 
-The first tick of a new patch costs more modulation than any later one, but the block with a replaced chop is the slowest one. There, a chop replaces another one at the largest speed, whose tail lasts for the whole block, and its first sample lies 504 samples into a block of the format, which the decoder has to pass first. In the kernel `sampler`, the replaced chop ends within that block, so its sampler takes only 63,920. In a later block, the tail costs 31,092 beside the new chop. All 32 connections are used, and all parameters that a modulator can move change in each tick. The sampler of the hand-made track takes about 15,000 cycles less than the replaced chop of the kernel, and the figures of the full load do not include this difference. The fastest block of the kernel `sampler` takes 63,679 cycles for both parts.
+The first tick of a new patch costs more modulation than any later one, but the block with a replaced chop is the slowest one. There, a chop replaces another one at the largest speed, whose tail lasts for the whole block, and its first sample lies 504 samples into a block of the format, which the decoder has to pass first. In the kernel `sampler`, the replaced chop ends within that block, so its sampler takes only 65,433. In a later block, the tail costs 31,164 beside the new chop. All 32 connections are used, and all parameters that a modulator can move change in each tick. The sampler of the hand-made track takes about 17,000 cycles less than the replaced chop of the kernel, and the figures of the full load do not include this difference. The fastest block of the kernel `sampler` takes 65,703 cycles for both parts.
 
-By the call graph of the image, a block of these kernels uses at most 2,028 bytes of stack, through the tail of a replaced chop. The function that renders a block has a frame of 1,012 bytes.
+A chop with a time-stretch (Section 4.2.6) takes these cycles in its slowest block, which holds a crossfade between two cycles (estimated in the same way):
+
+| Kernel | What sounds | Sampler |
+| --- | --- | --- |
+| `sampler-stretch` | A stretched chop that replaces another one, whose tail lasts for the whole block | 79,479 |
+| `sampler-stretch-plain` | The same with a plain patch | 73,110 |
+| `sampler-stretch-alone` | A stretched chop without a tail | 50,365 |
+
+A stretched chop reads its cycles at up to 2 samples for each frame, and an unstretched one up to 4, so the slowest blocks of both cost about the same. The plan for overload counts a stretched chop at 79,000 cycles with a tail and at 50,000 without one.
+
+By the call graph of the image, the function that renders a tick uses at most 1,208 bytes of stack, through the tail of a replaced chop. Its own frame has 284 bytes.
 
 #### 4.2.5. Waveforms
 
@@ -326,7 +336,7 @@ These rules are proposals:
 - Nothing from the end of the chop on is heard. A cycle starts so early that it does not reach the end before the place does, so the last piece repeats. Section 4.2.3 describes the fade at the end, which stays the same.
 - A replaced chop fades out with a crossfade that has begun, and starts no new cycle. At most three places therefore sound at once.
 
-A `Reader` holds the decoder of a chop and, during a crossfade, that of the place it leaves. Section 4.2.7 gives what it costs.
+A `Reader` holds the decoder of a chop and, during a crossfade, that of the place it leaves. Section 4.2.4 gives what it costs.
 
 #### 4.2.7. Planned Sampler Engines
 
