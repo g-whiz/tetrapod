@@ -328,6 +328,19 @@ link_at() {
 assemble_switch "${work}/good.elf" 16 48 </dev/null
 "${root}/scripts/check-clock-code" "${work}/good.elf" >/dev/null
 
+# Prints the code that can run while the flash window is off. The instructions $1 stand in the
+# entry of exceptions, $2 in the wait of the second processor, $3 behind it in the program, and
+# $4 before it.
+without_window() {
+    printf '    .section .cpu1,"ax",@progbits\n    .globl vave_exception_entry\nvave_exception_entry:\n'
+    printf '    cli\n    %s\n5:\n    goto 5b\n' "${1:-csync}"
+    printf '    .globl vave_wait_in_ram\nvave_wait_in_ram:\n    %s\n    rts\n' "${2:-csync}"
+    printf '    .globl vave_second_core_main\nvave_second_core_main:\n    %s\n6:\n' "${4:-r0 = 0x2001000}"
+    printf '    call vave_wait_in_ram\n    %s\n    goto 6b\n' "${3:-csync}"
+    printf '    .size vave_second_core_main, . - vave_second_core_main\n'
+}
+
+
 # Prints code that checks an address in a register and sends three bytes of it. $1 is an
 # instruction between a check and a byte, and $2 stands in the place of the check.
 address_bytes() {
@@ -354,9 +367,10 @@ assemble_store() {
         printf '    .globl vave_store_write\n    .section .vave_write,"ax",@progbits\nvave_store_write:\n'
         cat
         printf '%s\n    rts\n    .size vave_store_write, . - vave_store_write\n' "${bytes}"
+        without_window
     } | assemble "$1.o"
     "${toolchain}/llvm/bin/ld.lld" --image-base=0 --section-start=.other=0x01c50ff0 \
-        --section-start=.vave_look="$2" --section-start=.vave_write="$3" --entry=0 \
+        --section-start=.vave_look="$2" --section-start=.vave_write="$3" --section-start=.cpu1=0x01c60000 --entry=0 \
         -o "$1" "$1.o"
 }
 assemble_store "${work}/store.elf" 0x01c50000 0x01c51000 </dev/null
@@ -382,9 +396,10 @@ for place in other vave_look; do
         [[ "${place}" != vave_look ]] || printf '    r0 = 0x40200\n'
         address_bytes
         printf '    rts\n    .size vave_store_look, . - vave_store_look\n'
+        without_window
     } | assemble "${work}/reads-${place}.elf.o"
     "${toolchain}/llvm/bin/ld.lld" --image-base=0 --section-start=.other=0x02000120 \
-        --section-start=.vave_look=0x01c50000 --entry=0 -o "${work}/reads-${place}.elf" "${work}/reads-${place}.elf.o"
+        --section-start=.vave_look=0x01c50000 --section-start=.cpu1="${cpu1:-0x01c60000}" --entry=0 -o "${work}/reads-${place}.elf" "${work}/reads-${place}.elf.o"
 done
 "${root}/scripts/check-flash-code" --store-read "${work}/reads-vave_look.elf" >/dev/null
 # Links a build that reads, whose routine also holds the instructions from standard input.
@@ -395,12 +410,21 @@ assemble_reads() {
         address_bytes
         cat
         printf '    rts\n    .size vave_store_look, . - vave_store_look\n'
+        without_window "${@:2}"
     } | assemble "$1.o"
     "${toolchain}/llvm/bin/ld.lld" --image-base=0 --section-start=.other=0x02000120 \
-        --section-start=.vave_look=0x01c50000 --entry=0 -o "$1" "$1.o"
+        --section-start=.vave_look=0x01c50000 --section-start=.cpu1="${cpu1:-0x01c60000}" --entry=0 -o "$1" "$1.o"
 }
 assemble_reads "${work}/sends-reading.elf" <<<$'    [r5+8] = 0x9f\n    r4 = 0x35\n    [r5+8] = r4\n    [r5+8] = 0xff'
 "${root}/scripts/check-flash-code" --store-read "${work}/sends-reading.elf" >/dev/null
+assemble_reads "${work}/window-before.elf" "" "" "r1 = [r1+0]" "r1 = 0x2000400" </dev/null
+"${root}/scripts/check-flash-code" --store-read "${work}/window-before.elf" >/dev/null
+assemble_reads "${work}/window-entry.elf" "r1 = 0x2000400" </dev/null
+assemble_reads "${work}/window-call.elf" "call r1" </dev/null
+assemble_reads "${work}/window-wait.elf" "" "r1 = 0x20fffff" </dev/null
+cpu1=0x01c00000 assemble_reads "${work}/window-jump.elf" "" "if (r1 == 0) goto vave_exception_entry - 0x100" </dev/null
+assemble_reads "${work}/window-after.elf" "" "" "r1 = 0x2000000" </dev/null
+cpu1=0x02003000 assemble_reads "${work}/window-flash.elf" </dev/null
 assemble_reads "${work}/sends-permission.elf" <<<"    [r5+8] = 0x6"
 assemble_reads "${work}/sends-status.elf" <<<$'    r4 = 1\n    r3 = r4\n    [r5+8] = r3'
 assemble_reads "${work}/sends-loaded.elf" <<<$'    r3 = [r4+0]\n    [r5+8] = r3'
@@ -930,6 +954,11 @@ done
 # Each build of the driver passes only the check of its own step.
 reads="${images}/vave-firmware-store-read.elf"
 writes="${images}/vave-firmware-store-sector.elf"
+for file in "entry:vave_exception_entry uses the flash window" "call:vave_exception_entry leaves its function" \
+    "wait:vave_wait_in_ram uses the flash window" "jump:which is not in RAM" \
+    "after:vave_second_core_main uses the flash window" "flash:which is not in RAM"; do
+    expect_failure "${file#*:}" "${root}/scripts/check-flash-code" --store-read "${work}/window-${file%%:*}.elf"
+done
 expect_failure "holds the symbol vave_store_look" "${root}/scripts/check-flash-code" "${reads}"
 expect_failure "holds the symbol vave_store_write" "${root}/scripts/check-flash-code" "${writes}"
 expect_failure "holds the symbol vave_store_write" "${root}/scripts/check-flash-code" --store-read "${writes}"

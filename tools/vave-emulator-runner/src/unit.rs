@@ -930,6 +930,20 @@ impl Unit {
         Ok(())
     }
 
+    /// Runs until the image has turned the flash window off while the second processor runs,
+    /// and sends that one to its exception entry.
+    pub(crate) fn crash_cpu1_without_window(&mut self) -> Result<(), String> {
+        const MOST_LOOKS: usize = 1_000;
+        for _ in 0..MOST_LOOKS {
+            self.run_until_store(|store| !store.is_window_off())?;
+            self.run_until_store(StoreBoard::is_window_off)?;
+            if self.board.crash_cpu1() {
+                return Ok(());
+            }
+        }
+        Err("the second processor does not run while the flash window is off".to_owned())
+    }
+
     /// Runs one instruction after the other until the board of the store is in a state.
     pub(crate) fn run_until_store(
         &mut self,

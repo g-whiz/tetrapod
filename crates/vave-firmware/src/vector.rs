@@ -93,6 +93,9 @@ mod device {
     /// The place in the table of the recovery core of the function that returns the causes
     /// that both processors share.
     const SHARED_FAULTS: usize = core::mem::offset_of!(Table, shared_faults);
+    /// The register that this function reads. A build that turns the flash window off reads it
+    /// without the core, which lies behind the window.
+    const FAULTS: usize = 0x01ee_e244;
 
     // The return from an interrupt differs from the return of a function, and
     // the interrupted code expects the registers that a function may change to
@@ -149,9 +152,14 @@ mod device {
         "[r0+4] = r1",
         "r1 = reti",
         "[r0+8] = r1",
+        ".if {turns_window_off}",
+        "r0 = {faults}",
+        "r0 = [r0+0]",
+        ".else",
         "r1 = __recovery_core",
         "r1 = [r1+{shared_faults}]",
         "call r1",
+        ".endif",
         "r1 = {fault}",
         "[r1+12] = r0",
         "r0 = r1",
@@ -183,6 +191,8 @@ mod device {
         fault = const Mailbox::FAULT,
         causes = const SECOND_CAUSES,
         shared_faults = const SHARED_FAULTS,
+        turns_window_off = const cfg!(any(feature = "store-read", feature = "store")) as u32,
+        faults = const FAULTS,
         marker = const Mailbox::FAULT_MARKER,
         port_a = const PORT_A_ADDRESS,
         dark_a = const !PORT_A_LIGHTS,

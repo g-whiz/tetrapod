@@ -505,7 +505,7 @@ extern "C" fn vave_second_core_main() -> ! {
                 unsafe { &mut *job }.run(cycles);
             }
             #[cfg(any(feature = "store-read", feature = "store"))]
-            PARK => wait_in_ram(),
+            PARK => vave_wait_in_ram(),
             #[cfg(any(feature = "store-read", feature = "store"))]
             SUM => Word::SUM.write(FlashWords(job).sum()),
             _ => {}
@@ -522,13 +522,12 @@ fn cycles() -> u32 {
 
 /// Waits while CPU0 turns the flash window off. CPU1 takes no interrupts, and a word that it
 /// reads wrong only leads it to the loop that waits for work, which lies in RAM too.
-#[expect(
-    clippy::inline_always,
-    reason = "the program of CPU1 must not call flash"
-)]
-#[inline(always)]
+/// `check-flash-code` finds it by its name.
+#[unsafe(no_mangle)]
+#[unsafe(link_section = ".cpu1.text.vave_wait_in_ram")]
+#[inline(never)]
 #[cfg(any(feature = "store-read", feature = "store"))]
-fn wait_in_ram() {
+extern "C" fn vave_wait_in_ram() {
     synchronize();
     Word::PARKED.write(Facts::PARKED);
     synchronize();

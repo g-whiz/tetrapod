@@ -246,6 +246,12 @@ impl Board {
         self.cpu1 = Some(self.bus.start_cpu1(program));
     }
 
+    /// Sends the second processor to its exception entry. Returns `false` if none runs.
+    pub(crate) fn crash_cpu1(&mut self) -> bool {
+        let Self { cpu1, bus, .. } = self;
+        cpu1.as_mut().is_some_and(|cpu1| cpu1.crash(&mut bus.soc))
+    }
+
     /// Returns whether the flash of the emulator has changed, which the store board stands in
     /// for.
     pub(crate) fn emulator_flash_has_changed(&self) -> bool {

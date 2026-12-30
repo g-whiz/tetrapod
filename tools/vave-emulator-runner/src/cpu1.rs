@@ -295,6 +295,17 @@ impl Cpu1 {
         Ok(())
     }
 
+    /// Goes on at the exception entry, unless the processor is held or does not run.
+    pub(crate) fn crash(&mut self, soc: &mut Soc) -> bool {
+        if self.has_stopped || Self::is_held(soc) {
+            return false;
+        }
+        self.cpu.pc = soc.read32(EXCEPTION_VECTOR);
+        self.waits_for = None;
+        self.round = None;
+        true
+    }
+
     /// Describes what the processor needs from the flash at the end of a [`run`](Self::run),
     /// unless it is held.
     pub(crate) fn use_of_flash(&self, soc: &mut Soc) -> Option<String> {

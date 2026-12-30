@@ -59,7 +59,7 @@ The block starts with a table: a marker, the interface version, the size of the 
 | `answer_sent` | Service interrupt | Notes that the USB driver has accepted the whole answer |
 | `hold_second_core` | The steps of the test of CPU1, with interrupts masked | Holds CPU1 as step 2 of Section 8 does, and returns whether the hold bit reads back |
 | `set_debug_access` | The start of CPU1 and the counters of stalls, with interrupts masked | Opens or closes the access to the debug registers, and returns whether it was open |
-| `shared_faults` | The start of CPU1, and the exception handler on CPU1 | Returns the faults that both cores share, without a stack |
+| `shared_faults` | The start of CPU1, and the exception handler on CPU1 in builds that never turn the flash window off | Returns the faults that both cores share, without a stack |
 | `clear_shared_faults` | The start of CPU1 | Clears these faults |
 
 The last four take no state. They are in the block because the emulator writes its log at `0x01EEE244`, where the chip holds the shared faults. The search of Section 5 of `docs/design/device-toolchain.md` therefore refuses an image that holds an address in the 16 bytes from `0x01EEE240` outside the block. The firmware reaches these registers only through the block, and it has no second version of the hold.
