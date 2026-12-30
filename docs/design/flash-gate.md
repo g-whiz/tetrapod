@@ -14,7 +14,7 @@ The flash gate turns a linked build into a package, checks that package, and wri
 
 Everything in this document is a proposal, except where it cites an owner decision. `docs/design/device-access.md` holds the requirements: Section 5 the conditions, Section 6 the permissions, Section 8 the checks, and Section 9 the recovery functions. This document says how the programs of Section 3 meet them.
 
-One run builds, checks, and writes. It exports the current commit with `git archive` into the directory `target/flash/run/`, which it empties first and which only one run can use at a time. The path is always the same, because Cargo puts it into the names of the symbols, and the order of the functions follows from these names. Two runs of one worktree on one commit therefore give the same package, and a run in another directory gives another one (measured on 2026-12-28). Everything is built there with empty target directories, and the scripts of the export run the checks, so a stale result cannot let a package through. A run shares these things with earlier ones: the pinned device toolchain, the crates that `toolchain-install` fetched (Section 5.1), the Rust release and the Cargo settings of the user, which build `vave-unit` and the emulator runner, and a recent battery count.
+One run builds, checks, and writes. It exports the current commit with `git archive` into the directory `target/flash/run/`, which it empties first and which only one run can use at a time. The path is always the same, because Cargo puts it into the names of the symbols, and the order of the functions follows from these names. Two runs of one worktree on one commit therefore give the same package, and a run in another directory gives another one (measured on 2026-12-28). Everything is built there with empty target directories, and the scripts of the export run the checks, so a stale result cannot let a package through. A run shares these things with earlier ones: the pinned device toolchain, the crates that `toolchain-install` fetched (Section 5.1), the Rust release and the Cargo settings of the user, which build `vave-unit` and the emulator runner, a recent battery count, and for `flash-approved` the stamp of Section 5.2.
 
 This needs about 1.5 minutes more than a build in the worktree. A build there is not safe, because Cargo compares the times of files and keeps two target directories for the image and for the lint. This project tried it on 2026-12-24: flash code in `tone.rs`, a build that was interrupted before the lint, and the old file put back with its old time. The next build in the worktree kept the image with the flash code, and its record showed none.
 
@@ -47,7 +47,7 @@ Section 3 of `docs/design/device-access.md` defines the unit, download mode, the
 
 `scripts/flash-common.bash` holds what `flash-gate`, `flash-confirm`, `flash-attest`, and `flash-forget-failure` share. The scripts call the Raspberry Pi 2 the recovery computer. The recipes are `flash-check IMAGE`, `flash IMAGE`, `flash-approved IMAGE PACKAGE_SHA256`, `flash-bootstrap`, `flash-bootstrap-unattended PACKAGE_SHA256`, `flash-repeat`, `flash-attest`, `flash-forget-failure`, `unit-power on|off`, `unit COMMAND`, `unit-restart`, `unit-prove NAME`, `unit-step NUMBER`, `unit-step-unattended NUMBER`, and `unit-timing LEVEL`.
 
-`flash-check` makes only the checks of the build and the package, and it prints the two hashes of the recovery core and the features. It contacts neither the Raspberry Pi 2 nor the unit, and it reads neither the settings nor the attestation, so that it also works before a bootstrap session.
+`flash-check` makes only the checks of the build and the package, and it prints the two hashes of the recovery core and the features. It contacts neither the Raspberry Pi 2 nor the unit, and it reads neither the settings nor the attestation, so that it also works before a bootstrap session. After a complete success it writes the stamp of Section 5.2.
 
 `IMAGE` is `vave-firmware-test` or `vave-firmware`. The gate refuses every other image, because the emulator log writes to a register that reports faults on the chip.
 
@@ -101,7 +101,7 @@ The rows are those of Section 8.1 of `docs/design/device-access.md`, in the same
 | --- | --- | --- |
 | Two backups | Pi, `flash-unit` hashes both files. `flash-gate` passes the attested values. | `backup N does not match the attestation` |
 | M-Bootloader and REC | Dev, `flash-gate` | `the attestation names no M-Bootloader test` |
-| Emulator tests | Dev, runner: `sound`, `silence`, and `recovery` | `the emulator check NAME failed` |
+| Emulator tests | Dev, runner: `sound`, `silence`, and `recovery`, or for `flash-approved` a stamp (Section 5.2) | `the emulator check NAME failed` |
 | Recovery functions | Dev, runner: `recovery` | `the emulator check recovery failed` |
 | Proven recovery core, or the owner's answers | Dev, `recovery-hashes` and `flash-gate`, not in bootstrap mode | `not attested, so the build needs the owner at a terminal: the core hash, the dependency hash`, with only what differs, `this test build needs the owner at a terminal`, or `no date for FUNCTION` for a damaged attestation |
 | No failed recovery function | Pi, `flash-unit`, in every mode | `NAME has failed on the unit with this recovery core` |
@@ -125,6 +125,8 @@ The rows are those of Section 8.1 of `docs/design/device-access.md`, in the same
 On the Raspberry Pi 2, the errors that programs print go to a file of the attempt. A refusal there shows the last five lines of that file and the directory of the attempt. If the unit is in download mode, it also shows the next step, `just unit-restart`.
 
 Three rows are weaker than the requirement for now. A test build is silent and the firmware has no USB audio, so `sound` runs on the release build of the same commit instead. The firmware saves nothing, so the flash code check and the unchanged flash replace the test with a known pattern until a build has a store. The toolchain archives are checked when they are unpacked, and nothing checks the unpacked compiler, standard library, LLVM tools, Cargo, and packager again.
+
+The gate shows each line of a check when the check prints it. A check that waits in the queue of the emulator runs (Section 8.2 of `docs/design/device-toolchain.md`) says so at once.
 
 The age limit of 10 minutes is a choice of this project.
 
@@ -182,6 +184,36 @@ These programs of the gate are on no hash, so a change to one of them needs no n
 - What runs on the Raspberry Pi 2, and `flash-confirm`, `flash-attest`, and `flash-forget-failure`.
 
 `build-record`, `expand-crate`, `check-build-record`, `check-crates`, `check-ram-code`, `stack-depth-code`, `pi32v2_code.py`, `device-build`, `device-toolchain.bash`, `recovery-hashes`, and `recovery-build-inputs` are on the dependency list themselves. After a change to one of them, unattended flashing needs a new bootstrap session. Changes of these programs that are known to be needed therefore have to be on `main` before a session.
+
+### 5.2. Stamp of a Passed Check
+
+The coordinating agent runs `just flash-check IMAGE`, and then `just flash-approved` with the SHA-256 that it printed. Both ran the same emulator scenarios on the same bytes. The owner decided on 2026-12-30 that `flash-approved` may leave the second run out (OD-231 in Section 3 of `docs/design/architecture.md`).
+
+After every check has passed, `flash-check` writes `target/flash/passed-IMAGE`. This file is the stamp. It holds:
+
+| Value | Meaning |
+| --- | --- |
+| `commit`, `image` | What was checked |
+| `package_sha256` | The package |
+| `release_sha256`, `test_sha256`, `core_sha256` | The three images that the scenarios boot or read |
+| `runner_sha256` | The built emulator runner |
+| `source_sha256` | All files of the exported commit with their names, among them every script |
+| `toolchain_sha256` | The file with the toolchain pins |
+| `checks` | `silence`, `sound`, `recovery-block`, and `recovery`, which are the checks that a stamp can replace |
+| `checked_at` | The time |
+
+`flash-approved` still builds everything again in its own copy of the commit, and calculates every value again from what it built. It leaves out the four checks only if all values are equal and the stamp is at most 24 hours old. Otherwise, all four run, and the output names the first reason, for example `every emulator check runs, because the stamp has another value runner_sha256`. A stamp that is missing, incomplete, or from the future counts as different.
+
+- All other checks run in every case. These are the checks of the package, the crates, the build record, the flash code, the clock code, the code in RAM, and the RAM reader.
+- The backups, the battery limit, the limits of the addresses, and the comparison after the write do not change.
+- `flash`, `flash-bootstrap`, `flash-bootstrap-unattended`, and `flash-repeat` do not read the stamp.
+- `flash-check` runs the four checks each time, also with a valid stamp. Each run of the four deletes the old stamp first, so a failure leaves none.
+- The stamp appears in one step, because the gate writes another file and renames it.
+- It lies in `target/` of one worktree, so another worktree does not see it, and git ignores it.
+
+The comparison of the runner needs a build that gives the same bytes each time. Two builds in the same directory did (measured by this project on 2026-12-30).
+
+The stamp guards against a mix-up and not against someone who writes a false one (Section 13).
 
 ## 6. Files Outside the Repository
 
@@ -604,6 +636,8 @@ A flash write in the same session should work afterwards, because the loader ins
 - One case runs the whole session of Section 7.2, from the first attestation to the first unattended write. `unit-prove` must store a proof only with the exit status of `vave-unit` and the reason in the boot record. A failure or an unclear end must block the rest of the session, the attestation, and another write of that recovery core, and a check that could not be made must store nothing. Two starts without REC must store nothing either, and the third must count as a failure. For `rec`, only an unchanged or lost boot record may give a proof. Other programs in the worktree must have no effect, and a changed program of the session must refuse. A check has to go on after its connection has ended, and it must trigger nothing if the failure cannot be stored.
 - `flash` has to write an audible build and a test build with foreign hashes or features only after the owner's answers, also with the first part of the attestation alone. With one foreign hash, it has to refuse without a terminal, with piped answers, with variables that name the owner, inside `tmux`, and after each wrong answer. With a stored failure, it has to refuse in each case, also if the failure cannot be read.
 - `flash-approved` has to write an audible build and a test build with foreign hashes, and to record `owner = chat`. It has to refuse a wrong SHA-256, a missing, old, or low battery count, a worktree with changes, a failed check, a stored failure, and an incomplete write. The repetition of its write has to refuse without the owner.
+- A valid stamp of `flash-check` has to leave out exactly the four checks of Section 5.2, and only for `flash-approved`. All four have to run after a stamp that is missing, too old, from the future, incomplete, or half written, and after one from another commit, package, image, or program. A check that fails has to leave no stamp.
+- A line that a check prints has to appear before the check ends.
 - `flash-attest` has to write the file only after the last `yes`, and to replace one only after another. Without a terminal, inside `tmux`, with two different backups, with a missing proof, with proofs of another build, or with a wrong value it has to refuse.
 - `flash-forget-failure` has to delete the failure and every proof of its build, and nothing of another build. Without a terminal, inside `tmux` or `herdr`, with a wrong code, without the `yes`, or during a check it has to change nothing.
 - A step has to refuse without the four proofs, out of order, with a stored failure, and while a stop exists. A step that does not pass has to leave the stop, and then no write, restart, proof, or message may reach the unit. Times that are incomplete leave none.
@@ -634,7 +668,7 @@ These tests cannot show that the unit itself accepts a package. The first bootst
 
 The threat is an accident by an agent, or a faulty build. An agent that acts against the rules is out of scope, because it can run M-Flasher directly, and so is physical access. Packages carry no signature. The SHA-256 finds a mix-up between the two computers and does not stop someone who controls either one. Nobody here has audited `fm1-cli` or M-Flasher. The parser and the plan check limit an error in the first, and only M-Flasher's own verification limits one in the second.
 
-The settings, the attestation, the backups, the stored records, and the output of M-Flasher, which prints the identifier of the unit, stay outside the repository. `flash-gate` prints only its own messages and those of `flash-unit`. The self-test uses invented values. `vave-unit` treats received bytes as untrusted and holds no unsafe code. The remaining risk is a package that passes every check and does not start, which the recovery core and M-Bootloader are expected to cover.
+The settings, the attestation, the backups, the stored records, and the output of M-Flasher, which prints the identifier of the unit, stay outside the repository. `flash-gate` prints only its own messages and those of the checks and of `flash-unit`. The self-test uses invented values. `vave-unit` treats received bytes as untrusted and holds no unsafe code. The remaining risk is a package that passes every check and does not start, which the recovery core and M-Bootloader are expected to cover.
 
 ## 14. Operational Considerations
 
