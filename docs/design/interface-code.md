@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-29 |
+| Date | 2026-12-30 |
 | Applies to | The crates `vave-canvas`, `vave-ui`, `vave-demo`, and `vave-web`, the image `vave-prototype`, and the two pages |
 
 ## Abstract
@@ -175,7 +175,15 @@ A step looks for the changes in one strip after the other, and draws at most one
 
 A step goes on with the next strip while 40,000 of its estimated cycles are left. It ends when it finds a second region.
 
-A strip with many shapes takes several steps in stage 2, and a region in stage 3. A step begins no further shape after an estimated 80,000 cycles, and the next one goes on from there. The estimates are rough constants for each kind of shape and for each note (`Canvas::limited`), so a step may need about twice as much. A selected note in a melody also counts its frame. The clips are walked in the groups of up to 8 notes in which they lie in memory, and a later step leaves out the parts that are done. The steps share the last seven curves (`Canvas::begin_curve`), so a curve is computed once for all its strips and layers. Seven is the number of curves side by side in the lower row of the choice of an engine, and no other screen has more, also while fast values draw both edges of a curve. A step that has computed a curve with an estimate of 50,000 cycles or more ends there, and the next one draws it. Computing a curve that falls and drawing its thick lines in one step took up to 26% of a block (estimated on 2026-12-30). A step takes the rows of a known curve from their place without a copy, and the pictures of fast values add 10,000 cycles to the estimate of each edge. Each picture brings only the function for its heights. The passes, the layers, the known curves, and the lines between the places are in one copy (`Drawing` in `vave-ui`), because a copy for each picture made the release build 45 KB larger. A test counts the computations for a whole picture of that screen and of the first screen of the pads. Each change of what the interface shows drops them. If the content changes meanwhile, the strip or the region begins anew. A region is passed on only when it is complete.
+A strip with many shapes takes several steps in stage 2, and a region in stage 3. A step begins no further shape after an estimated 80,000 cycles, and the next one goes on from there. The estimates are rough constants for each kind of shape and for each note (`Canvas::limited`), so a step may need about twice as much.
+
+A selected note in a melody also counts its frame. The clips are walked in the groups of up to 8 notes in which they lie in memory, and a later step leaves out the parts that are done.
+
+The steps share the last seven curves (`Canvas::begin_curve`), so a curve is computed once for all its strips and layers. Seven is the number of curves side by side in the lower row of the choice of an engine. While values are fast, each curve has two edges, and the lower row of the first screen of a synthesizer then has up to six. No screen has more than seven side by side, or each of its strips would compute them again. A test counts the computations for a whole picture of both screens.
+
+A step that has computed a curve with an estimate of 50,000 cycles or more ends there, and the next one draws it. Computing a curve that falls and drawing its thick lines in one step took up to 26% of a block (estimated on 2026-12-30). A step takes the rows of a known curve from their place without a copy, and the pictures of fast values add 10,000 cycles to the estimate of each edge. Each picture brings only the function for its heights. The passes, the layers, the known curves, and the lines between the places are in one copy (`Drawing` in `vave-ui`), because a copy for each picture made the release build 45 KB larger.
+
+Each change of what the interface shows drops the known curves. If the content changes meanwhile, the strip or the region begins anew. A region is passed on only when it is complete.
 
 If the content changes between the stages 2 and 3, the checksum no longer fits the drawn tile. The tile then loses it and is drawn again in the next round.
 
@@ -190,7 +198,8 @@ When another screen opens, the drawing starts again at the top. The old screen s
 - The 7 pages of the bass, and the pages of one hit of each kind: kick, snare, clap, open hi-hat, cymbal, cowbell, FM, and noise. Each page is drawn as a whole, and again after a turn of each knob.
 - The slots of a track with each kind of insert effect, and the pages of each kind and of the delay and the reverb.
 - The assignment of a modulator, also when all four modulators move each of the four values of a page, the page of these values, the four modulators of a track with one of each kind, the list of four connections, and the pages of each kind, while the points move.
-- The pages of a filter, a distortion, and an EQ, and the mixer with 16 connections, while an LFO moves their values. The three pages are drawn again with an LFO that is too fast for the display.
+- The slots of a track and the mixer with 16 connections, while an LFO moves their values.
+- The pages of all six insert effects, the first screen and the pages of a synthesizer, the pages of a chop, and the pages of five hits, while an LFO moves their values. Each of them is drawn again with an LFO that is too fast for the display.
 - The overview with the loudest hits in the water, while nothing else moves, and one move of the water without drawing it.
 - The overview with a low battery, and the battery page with one bar and with three, all with a USB host.
 - The editor of a chop, also while it scrolls, the list of projects, and the question about unsaved changes.
@@ -412,7 +421,9 @@ Each track has four modulators, and `Modulation` in the session holds their kind
 - A dot on the card of a modulator stands for each value that it moves. With more than 8 values, the card shows their number.
 - A yellow bar over each value that a modulator moves shows the range that the modulators can reach together. It follows the polarity and `Range` of each modulator.
 - A line on that bar marks the value that the user set, and a yellow dot the present one. The number stays at the set value.
-- The engine reports the present values as it has applied them to the sound (the owner asked for moving values and pictures on 2026-12-29). `Interface::advance` tells the session which moved values the screen needs, up to 12 for each track. `Session::shown_parameters` lists them, `vave-demo` passes them to `TrackInput::with_shown` and gives the answers back with `Session::set_shown_values`. The session takes one sample of all values every 40 ms, so that all parts of a picture agree.
+- The engine reports the present values as it has applied them to the sound (the owner asked for moving values and pictures on 2026-12-29). `Interface::advance` tells the session which moved values the screen needs, up to 12 for each track. `Session::shown_parameters` lists them, `vave-demo` passes them to `TrackInput::with_shown` and gives the answers back with `Session::set_shown_values`. `Session::sample_values` takes one sample of all values. The caller does this when a round of `Schedule` begins, so all parts of a picture agree, also when a picture takes longer than a round.
+- The engine knows a value of a hit in the curve of the instrument table, and the screen shows it in that of its drum model. `Session::reported_curve` returns the first one, which turns a reported value back into a place. A test compares every page of each drum model, with values that the engine moves, with the same values set by hand.
+- Each picture names the values that it reads (`drawn` in `vave-ui`). The session asks for these and for those of the knobs, and only a change of a named one draws the picture again. A test changes every value on every page and compares.
 - Where each voice has a modulator of its own, the engine reports the voice that started last. When this voice ends, the value returns to the set one. A modulator of the whole track goes on moving its values in silence, because the engine applies it then too (proposal).
 - The pictures of an insert effect, a synthesizer, a hit, and a chop are drawn from the moved values (the owner asked for this on all pages on 2026-12-29). A change draws only the rows of the picture, and a dot that moves only its own rows. On the first screen of a synthesizer, the pictures lie in the cards, so a change draws the whole screen.
 - A value that turns back and forth more than 6 times in a second would look like a slow movement at 25 pictures in a second. The bar then becomes thick and bright without a dot, and the picture shows the whole area that the curve crosses, from five curves along the way. Nothing moves there. The dots at the corners of a curve disappear. The tile of the output and the voices become five discs along their way. The wave of a hit is dim and has the middle of the values, because the area that it crosses would hide the loudness. The dot returns below 4 cycles in a second, so that a value between both rates does not change its look all the time (proposal).
