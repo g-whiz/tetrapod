@@ -35,6 +35,12 @@ impl KeeperMemory {
             scratch: Patch::new(),
         }
     }
+
+    /// Empties the memory where it lies, without a copy on the stack.
+    pub fn clear(&mut self) {
+        self.project.clear();
+        self.scratch.clone_from(const { &Patch::new() });
+    }
 }
 
 impl Default for KeeperMemory {

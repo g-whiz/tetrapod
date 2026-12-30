@@ -453,9 +453,9 @@ impl Project {
         &mut self.shared
     }
 
-    /// Empties the project. A new one would take more than the stack of the
+    /// Empties the project where it lies. A new one would take more than the stack of the
     /// device.
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         const PATCH: &Patch = &Patch::new();
         let _is_reset = self.song.apply(&Edit::Reset).is_ok();
         for patch in &mut self.patches {

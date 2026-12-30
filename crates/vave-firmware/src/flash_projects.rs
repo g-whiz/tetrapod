@@ -6,6 +6,7 @@
 
 use core::{
     cell::Cell,
+    mem,
     sync::atomic::{AtomicU32, Ordering},
 };
 
@@ -30,7 +31,13 @@ use crate::{
     send,
 };
 
-static MEMORY: ConstStaticCell<KeeperMemory> = ConstStaticCell::new(KeeperMemory::new());
+/// Zeros take no room in the flash, where an empty project would take 16.7 KB. The start-up code
+/// writes them before anything else runs.
+static MEMORY: ConstStaticCell<KeeperMemory> = ConstStaticCell::new(ZEROS);
+#[expect(unsafe_code, reason = "Rust has no safe form of a value of zeros")]
+// SAFETY: The compiler checks the value of a constant, and refuses one with a field that zeros do
+// not fit.
+const ZEROS: KeeperMemory = unsafe { mem::zeroed() };
 /// When the last operation ended, or when the flash was opened.
 static LAST_END: AtomicU32 = AtomicU32::new(0);
 
@@ -97,7 +104,9 @@ impl Projects {
             stream: OUTPUT.init(Cell::new(None)),
             silence: SILENCE.take(),
         };
-        let mut keeper = Keeper::new(DarkFlash { flash, output }, MEMORY.take());
+        let memory = MEMORY.take();
+        memory.clear();
+        let mut keeper = Keeper::new(DarkFlash { flash, output }, memory);
         app.choose_project(&mut keeper);
         Some(Self(keeper))
     }

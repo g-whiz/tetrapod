@@ -2,8 +2,6 @@
 
 mod settings;
 
-use core::num::NonZero;
-
 pub use crate::tables::CHOP;
 pub use settings::{ChopMode, ChopSettings, ChopSpeed};
 
@@ -57,7 +55,7 @@ impl core::error::Error for ChopError {}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Chop {
     start: u32,
-    end: NonZero<u32>,
+    end: u32,
     recording: u8,
     settings: ChopSettings,
 }
@@ -88,15 +86,15 @@ impl Chop {
         if end > Self::MAX_END {
             return Err(ChopError::End);
         }
-        match NonZero::new(end) {
-            Some(end) if end.get().saturating_sub(start) >= Self::MIN_SAMPLES => Ok(Self {
-                start,
-                end,
-                recording,
-                settings: ChopSettings::DEFAULT,
-            }),
-            _ => Err(ChopError::Length),
+        if end.saturating_sub(start) < Self::MIN_SAMPLES {
+            return Err(ChopError::Length);
         }
+        Ok(Self {
+            start,
+            end,
+            recording,
+            settings: ChopSettings::DEFAULT,
+        })
     }
 
     /// Returns the place of the recording.
@@ -114,7 +112,7 @@ impl Chop {
     /// Returns the sample after the last one.
     #[must_use]
     pub const fn end(self) -> u32 {
-        self.end.get()
+        self.end
     }
 
     /// Returns how the chop sounds.
