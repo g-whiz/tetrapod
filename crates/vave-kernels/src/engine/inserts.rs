@@ -107,9 +107,10 @@ pub(super) const LOW_6: Single = one_filter_of(&[(1, Norm::ZERO), (4, Norm::ZERO
 pub(super) const LOW_24: Single = one_filter_of(&[(1, Norm::ZERO), (4, Norm::ONE)]);
 pub(super) const HIGH_24: Single = one_filter_of(&[(1, Norm::ONE), (4, Norm::ONE)]);
 
-/// The signal is quiet, because a distortion takes longer for one that hardly changes.
+/// The driven signal has steps on both sides of the length from which a distortion needs the areas
+/// under its curve, which takes the longest.
 pub(super) const ONE_DISTORTION: Single = Single {
-    level: 0.001,
+    level: 0.003,
     ..Single::moving(&DISTORTION)
 };
 

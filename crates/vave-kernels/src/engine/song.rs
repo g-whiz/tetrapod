@@ -213,8 +213,8 @@ const BARE_KITS: [Sound; 2] = {
 const ALL_HITS: &[u8] = &[0, 1, 2, 3];
 
 /// The largest load of a song: two kits and two synthesizers whose voices are all taken over
-/// at once, while everything moves. The notes are quiet, because a distortion takes longer
-/// for a signal that hardly changes.
+/// at once, while everything moves. The notes are quiet, which a distortion needs about 3% less
+/// time for than for loud ones.
 pub(super) const SLOWEST: Song = Song {
     tracks: [&FULL_SYNTHESIZER, &FULL_SYNTHESIZER, &FULL_KIT, &FULL_KIT],
     drums: [ALL_HITS; 2],
