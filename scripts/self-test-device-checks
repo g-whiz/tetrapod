@@ -287,9 +287,9 @@ assemble_switch "${work}/good.elf" 16 48 </dev/null
 address_bytes() {
     local byte
     printf '    r5 = 0x11c00\n'
-    for byte in 16 8 0; do
+    for byte in ' >> 16' ' >> 8' ''; do
         printf '    r1 = [sp+4]\n1:\n    .pushsection .vave_address_marks,"",@progbits\n    .long 1b, 0\n    .popsection\n'
-        printf '    %s\n    r3 = r1 >> %s\n    %s\n    [r5+8] = r3\n' "${2:-if (r1 != r2) goto 9f}" "${byte}" "${1:-csync}"
+        printf '    %s\n    r3 = r1%s\n    %s\n    [r5+8] = r3\n' "${2:-if (r1 != r2) goto 9f}" "${byte}" "${1:-csync}"
         printf '1:\n    .pushsection .vave_address_marks,"",@progbits\n    .long 1b, 1\n    .popsection\n'
     done
     printf '9:\n'
@@ -578,6 +578,18 @@ assemble_table() {
 assemble_table "${work}/jump-table.elf" 0x0204eaac 0x0204eaac
 assemble_table "${work}/jump-table-end.elf" 0x0204eaac 0x0304eaac
 
+# Links an image with four halfwords behind the instruction $2. The last two look like a
+# register of the flash controller, and as a table of jumps they are none.
+assemble_halfwords() {
+    {
+        printf '    .globl other\n    .type other,@function\nother:\n    nop\n    %s\n    .short 4, 4, 0x2b0, 4\n' "$2"
+        printf '    .rept 700\n    nop\n    .endr\n    rts\n'
+    } | assemble "$1.o"
+    link_at 0x02000120 "$1"
+}
+assemble_halfwords "${work}/halfword-table.elf" "tbh [r1]"
+assemble_halfwords "${work}/halfword-data.elf" nop
+
 # Links an image with one function of the engine, which holds the lines on standard input.
 assemble_engine() {
     {
@@ -740,7 +752,7 @@ expect_rejection sound-with-log "${images}/vave-dsp-check.bin" "expected only th
 expect_rejection results "${images}/vave-prototype.bin" "no end within"
 expect_rejection results "${work}/stack.bin" "the main stack has fewer than 1024 bytes left"
 
-expect_rejection sound "${work}/truncated.bin" "faulted"
+expect_rejection sound "${work}/truncated.bin" "the run ended early: Decode"
 
 expect_rejection silence "${images}/vave-firmware.bin" "is not silent"
 expect_rejection sound "${images}/vave-firmware-test.bin" "the song without a cable"
@@ -830,6 +842,8 @@ done
 "${root}/scripts/check-flash-code" "${work}/flash-reads.elf" >/dev/null
 "${root}/scripts/check-flash-code" "${work}/jump-table.elf" >/dev/null
 expect_failure "which is outside the image" "${root}/scripts/check-flash-code" "${work}/jump-table-end.elf"
+"${root}/scripts/check-flash-code" "${work}/halfword-table.elf" >/dev/null
+expect_failure "holds 0x402b0, a register of the flash controller" "${root}/scripts/check-flash-code" "${work}/halfword-data.elf"
 for file in elsewhere:0x40200 twice:0x40200 write:0x40204 other-register:0x40204 other-address:0x40208; do
     path="${work}/flash-reads-${file%:*}.elf"
     [[ -f "${path}" ]] || path="${work}/flash-${file%:*}.elf"
