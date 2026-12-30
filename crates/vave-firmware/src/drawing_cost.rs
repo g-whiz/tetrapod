@@ -422,6 +422,24 @@ impl Device {
         let [home, lfo, edit] = [Button::Home, Button::Lfo, Button::Edit].map(Control::Button);
         self.open(12);
         self.tap(Control::Button(Button::Fx));
+        let assign = |device: &mut Self, amount| {
+            device.press(Some(lfo));
+            for knob in KNOBS {
+                device.turn(knob, amount);
+            }
+            device.release(Some(lfo));
+        };
+        let turn_effects = |device: &mut Self, clicks| {
+            for next in [1, 1, -2] {
+                device.turn(Knob::Algorithm, clicks);
+                device.turn(Knob::Select, next);
+            }
+        };
+        turn_effects(self, 1);
+        assign(self, 40);
+        self.measure("slots, every mix moves");
+        assign(self, -40);
+        turn_effects(self, -1);
         for (clicks, slow, fast) in [
             (1, "filter, moving", "filter, blurred"),
             (1, "distortion, moving", "distortion, blurred"),
@@ -432,11 +450,7 @@ impl Device {
         ] {
             self.turn(Knob::Algorithm, clicks);
             self.tap(edit);
-            self.press(Some(lfo));
-            for knob in KNOBS {
-                self.turn(knob, 40);
-            }
-            self.release(Some(lfo));
+            assign(self, 40);
             self.measure(slow);
             for (rate, screen) in [(60, Some(fast)), (-60, None)] {
                 self.press(Some(lfo));
@@ -460,11 +474,7 @@ impl Device {
         self.tap(black(1));
         for (amount, screen) in [(40, Some("mixer, every value moves")), (-40, None)] {
             for next in [1, 1, 1, -3] {
-                self.press(Some(lfo));
-                for knob in KNOBS {
-                    self.turn(knob, amount);
-                }
-                self.release(Some(lfo));
+                assign(self, amount);
                 self.turn(Knob::Select, next);
             }
             if let Some(screen) = screen {

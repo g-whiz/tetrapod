@@ -688,6 +688,14 @@ fn moving_pages() -> Vec<(String, Stage, u8)> {
         }
     }
     pages.push(("synthesizer".to_owned(), first_screen(2), 2));
+    let mut slots = first_screen(2);
+    slots.tap(button(Button::Fx));
+    slots.turn(Knob::Algorithm, 1);
+    slots.turn(Knob::Select, 1);
+    slots.turn(Knob::Algorithm, 2);
+    slots.turn(Knob::Select, 1);
+    slots.turn(Knob::Algorithm, 3);
+    pages.push(("slots".to_owned(), slots, 2));
     let mut chop = first_screen(1);
     chop.tap(button(Button::OctaveUp));
     chop.read_waveforms();
