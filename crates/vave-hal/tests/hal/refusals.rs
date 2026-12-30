@@ -436,12 +436,12 @@ fn a_save_begins_when_the_counter_has_come_round_since_the_last_one() {
         let mut unit = Unit::new();
         unit.save(0, &project("Old", 30)).unwrap();
         if is_refused {
-            let control = std::mem::take(&mut unit.device().settings.cpu1_control);
+            let control = core::mem::take(&mut unit.device().settings.cpu1_control);
             assert!(unit.flash().open().is_err());
             unit.device().settings.cpu1_control = control;
         }
         unit.device().pass(NEARLY_ROUND);
-        let reporters = std::mem::take(&mut unit.device().settings.reporters);
+        let reporters = core::mem::take(&mut unit.device().settings.reporters);
         unit.device().pass(100 * MILLISECOND);
         assert_eq!(unit.flash().open(), Ok(()));
         unit.device().settings.reporters = reporters;
