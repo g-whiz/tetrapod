@@ -169,8 +169,8 @@ jobs:
       matrix:
         recipe:
           - check-device-images
-          - check-device-package
-          - check-device-recovery
+          - check-device-package-image vave-firmware
+          - check-device-package-image vave-firmware-test
           - check-device-scene sound
           - check-device-scene effects
           - check-device-scene modulation

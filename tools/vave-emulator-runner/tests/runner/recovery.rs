@@ -21,7 +21,8 @@ fn an_image_without_a_recovery_core_fails_every_scenario() {
         endless_loop([0, 30, 0], 2458),
         endless_loop([300, 30, 1], 2458),
     );
-    let RecoveryError::Scenarios { failures } = check_recovery(&release, &test).unwrap_err() else {
+    let RecoveryError::Scenarios { failures } = check_recovery(&release, &test, None).unwrap_err()
+    else {
         panic!("the images hold the right parameters");
     };
     for name in [
@@ -48,7 +49,7 @@ fn an_image_without_a_recovery_core_fails_every_scenario() {
 #[test]
 fn images_with_other_parameters_are_not_run() {
     let release = endless_loop([0, 30, 0], 2458);
-    let error = check_recovery(&release, &release).unwrap_err();
+    let error = check_recovery(&release, &release, None).unwrap_err();
     assert_eq!(error, RecoveryError::Parameters);
     assert!(error.to_string().contains("parameters"), "{error}");
 }
@@ -58,7 +59,7 @@ fn images_that_check_for_another_clock_are_not_run() {
     let release = |ticks| endless_loop([0, 30, 0], ticks);
     let test = |ticks| endless_loop([300, 30, 1], ticks);
     for (release, test) in [(release(2185), test(2458)), (release(2458), test(2185))] {
-        let error = check_recovery(&release, &test).unwrap_err();
+        let error = check_recovery(&release, &test, None).unwrap_err();
         assert_eq!(error, RecoveryError::ClockTicks);
         assert!(error.to_string().contains("320 MHz"), "{error}");
     }

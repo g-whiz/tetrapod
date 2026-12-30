@@ -14,6 +14,8 @@ reports:
 - a recipe with commands that just check or just check-device runs, with its
   arguments, and that no job runs
 - a part that scripts/self-test-device-checks names and that no job runs
+- an image that scripts/device-package packs for the unit and that no job runs
+  through the recovery scenarios
 - a job that the last job, result, does not wait for
 - a job that may be skipped for another reason than the decision of the job scope, or
   that does not hide the documents although it may be skipped
@@ -26,6 +28,9 @@ WORKFLOW = Path(".github/workflows/ci.yml")
 COMPLETE_CHECKS = ("check", "check-device")
 PARTS_SCRIPT = "scripts/self-test-device-checks"
 PARTS_RECIPE = "check-device-self-test-images"
+PACKAGE_SCRIPT = Path("scripts/device-package")
+PACKAGE_RECIPE = "check-device-package-image"
+PACKED_IMAGES = re.compile(r"^    (vave-[a-z-]+(?: \| vave-[a-z-]+)*)\)", re.MULTILINE)
 RESULT_JOB = "result"
 CONDITION = "${{ !cancelled() && needs.scope.outputs.code != 'skip' }}"
 HIDING_STEPS = ("- *hide-documents", "- &hide-documents")
@@ -163,6 +168,10 @@ def check(recipes, text, scope):
     required = {run for name in COMPLETE_CHECKS for run in runs_of(recipes, (name,))}
     for part in output_of("bash", PARTS_SCRIPT, "--parts").split():
         required.add((PARTS_RECIPE, part))
+    images = [image for label in PACKED_IMAGES.findall(PACKAGE_SCRIPT.read_text(encoding="utf-8")) for image in label.split(" | ")]
+    if not images:
+        raise SetupError(f"{PACKAGE_SCRIPT} names no image")
+    required |= {(PACKAGE_RECIPE, image) for image in images}
     findings += [f"no job runs: just {' '.join(run)}" for run in sorted(required - covered)]
     return findings
 

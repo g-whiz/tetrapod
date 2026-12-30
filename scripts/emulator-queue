@@ -40,6 +40,8 @@ THREADS = {
     "ram-timing-executed": (5, 5),
     "ram-timing-report": (5, 5),
     "recovery": (4, 8),
+    "recovery-release": (4, 8),
+    "recovery-test": (4, 8),
     "tests": (4, 8),
 }
 # These start no emulator.

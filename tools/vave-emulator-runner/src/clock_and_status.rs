@@ -204,7 +204,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         refuses_disturbance(images, 4, Disturbance::ChangesDividers, WRONG_STATE)
     }),
     ("unchanged image at 320 MHz", |images| {
-        let mut unit = Unit::at(images.release, 320);
+        let mut unit = Unit::at(images.release_image(), 320);
         unit.expect_no_reset(BY_THE_SWITCH)?;
         unit.expect_clock_writes(&[], SWITCH_WRITES)?;
         unit.connect()?;
@@ -217,7 +217,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         }
     }),
     ("unchanged image at 360 MHz", |images| {
-        let unit = Unit::at(images.release, 360);
+        let unit = Unit::at(images.release_image(), 360);
         refuses(unit, SWITCH_WRITES, WRONG_SPEED, 2_180..=2_190)
     }),
     ("clock 3.9% slower than expected", |images| {
@@ -554,7 +554,7 @@ fn starting_from(images: &Images<'_>, registers: ClockRegisters) -> Unit {
 }
 
 fn expecting_ticks(images: &Images<'_>, ticks: u32) -> Unit {
-    Unit::at(&with_clock_ticks(images.release, ticks), MHZ)
+    Unit::at(&with_clock_ticks(images.release_image(), ticks), MHZ)
 }
 
 /// Expects each start to end in a watchdog reset after `writes` writes of the

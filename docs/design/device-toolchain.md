@@ -387,14 +387,17 @@ CI runs `just check-device` in parts beside each other, each as one job of the m
 | `just check-device-tests` | The checks and tests of the runner, and the self-tests for the programs of download mode and for the choice of the code in RAM | 23 minutes |
 | `just check-device-self-test-images download-mode`, and the same with `reset-stack` | One image each that the check `recovery` must reject after a run of every scenario | 15 to 18 minutes |
 | `just check-device-self-test-others` | The other self-tests of the device checks | 17 minutes |
-| `just check-device-recovery` | The scenarios of the recovery core | 27 minutes |
-| `just check-device-package` | The checks on what the packages hold | 21 minutes |
+| `just check-device-package-image` with `vave-firmware` or `vave-firmware-test` | The package, and on what it holds the check of the audio output and every recovery scenario that boots the image | not measured |
 | `just check-device-scene` with `sound`, `effects`, `modulation`, `everything`, or `costliest` | The scenes of the song in the time of the chip, with one setup of the controls | 9 to 16 minutes |
 | `just check-device-images` | Everything else | 19 minutes |
 
-The times are those of one run on 2026-12-30, which took 28 minutes in all, because GitHub started the last job only after 9 minutes (measured in CI). `just check-device-scenes` runs all five setups, and `just check-device-self-test` runs all self-tests.
+The times are those of one run on 2026-12-30, which took 28 minutes in all, because GitHub started the last job only after 9 minutes (measured in CI). `just check-device-scenes` runs all five setups, `just check-device-package` does both packages, and `just check-device-self-test` runs all self-tests.
 
-`just check-ci-jobs`, which is part of `just check`, expands `just check` and `just check-device` to the recipes that they run, with their arguments, and fails if one of them is in no job of the workflow. It also fails if a part that `scripts/self-test-device-checks` names is in no job, or if the last job does not wait for a job.
+Each recovery scenario runs once for each distinct image that it boots, on the application in the package, because these bytes reach the unit. The raw image differs from them only in the gaps between sections, which `scripts/check-package` proves for each package (Section 4.3 of `docs/design/flash-gate.md`), so `just check-device` runs no scenario on it. `just check-device-recovery` still does, as a shortcut without a package while someone changes the recovery core.
+
+The runner knows for each scenario whether it boots the release build, the test build, or both, and the scenario fails if it boots anything else. The check `recovery-release` runs those that boot the release build, and `recovery-test` those that boot the test build, so together they leave none out. A test of the runner counts them.
+
+`just check-ci-jobs`, which is part of `just check`, expands `just check` and `just check-device` to the recipes that they run, with their arguments, and fails if one of them is in no job of the workflow. It also fails if a part that `scripts/self-test-device-checks` names is in no job, if an image that `scripts/device-package` packs has no job with `check-device-package-image`, or if the last job does not wait for a job.
 
 Each job does the following:
 

@@ -332,7 +332,7 @@ device-build IMAGE:
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-device-tests check-device-self-test check-device-images check-device-recovery check-device-package check-device-scenes
+check-device: check-device-tests check-device-self-test check-device-images check-device-package check-device-scenes
 
 # Run the part of check-device that tests the emulator runner and the checks of the programs for download mode, which CI runs beside the other parts
 [group('device')]
@@ -373,7 +373,7 @@ check-device-cost-table: (device-build "vave-dsp-check")
 check-device-silence: (device-build "vave-firmware-test")
     @scripts/emulator-runner run -- silence target/device/vave-firmware-test.bin
 
-# Check in the emulator that the recovery core resets a build that hangs, asks for download mode when it must, and leaves a running build alone, that the clock switch works or refuses, and that the firmware answers status requests
+# Check in the emulator that the recovery core resets a build that hangs, asks for download mode when it must, and leaves a running build alone, that the clock switch works or refuses, and that the firmware answers status requests. A shortcut without a package, which check-device leaves out, because check-device-package runs the same scenarios on what the packages hold
 [group('device')]
 check-device-recovery: (device-build "vave-firmware") (device-build "vave-firmware-test")
     @scripts/emulator-runner run -- recovery target/device/vave-firmware.bin target/device/vave-firmware-test.bin
@@ -467,8 +467,12 @@ device-package IMAGE: (device-build IMAGE)
 
 # Check that the packages of the release build and the test build hold their application and nothing else, and run the checks in the emulator on what they hold
 [group('device')]
-check-device-package: (device-build "vave-firmware") (device-build "vave-firmware-test")
-    @scripts/check-device-package
+check-device-package: (check-device-package-image "vave-firmware") (check-device-package-image "vave-firmware-test")
+
+# Pack vave-firmware or vave-firmware-test, check the package, and run the check of its audio output and every recovery scenario that boots it on what the package holds
+[group('device')]
+check-device-package-image IMAGE: (device-build "vave-firmware") (device-build "vave-firmware-test")
+    @scripts/check-device-package "$1"
 
 # Check that the image that shows the interface in the emulator starts, answers its keys on the screens, plays its song without a late block of audio, and leaves room on both stacks
 [group('device')]

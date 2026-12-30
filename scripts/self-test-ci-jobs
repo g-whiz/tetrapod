@@ -6,13 +6,14 @@ from pathlib import Path
 
 USAGE = """usage: self-test-ci-jobs
 
-Runs check-ci-jobs on changed copies of the workflow, the justfile, and the script
-with parts, and fails unless it reports exactly what each change breaks."""
+Runs check-ci-jobs on changed copies of the workflow, the justfile, and the scripts
+that it reads, and fails unless it reports exactly what each change breaks."""
 
 SCRIPTS = Path(__file__).resolve().parent
 WORKFLOW = ".github/workflows/ci.yml"
 JUSTFILE = "justfile"
 PARTS = "scripts/self-test-device-checks"
+PACKAGE = "scripts/device-package"
 SCOPE_CONDITION = "if: ${{ !cancelled() && needs.scope.outputs.code != 'skip' }}"
 
 # A name, the file, the old and the new text of its first place, and what to report.
@@ -28,9 +29,23 @@ CASES = [
     (
         "a job outside the list of recipes",
         WORKFLOW,
-        "          - check-device-recovery\n",
-        "          # - check-device-recovery\n",
-        ["no job runs: just check-device-recovery"],
+        "          - check-device-scene sound\n",
+        "          # - check-device-scene sound\n",
+        ["no job runs: just check-device-scene sound"],
+    ),
+    (
+        "an image whose recovery scenarios are in no job",
+        WORKFLOW,
+        "          - check-device-package-image vave-firmware-test\n",
+        "",
+        ["no job runs: just check-device-package-image vave-firmware-test"],
+    ),
+    (
+        "a new image for the unit without recovery scenarios",
+        PACKAGE,
+        "    vave-firmware) image=",
+        "    vave-firmware | vave-firmware-new) image=",
+        ["no job runs: just check-device-package-image vave-firmware-new"],
     ),
     (
         "a new scene in no job",
@@ -114,7 +129,7 @@ def check(directory):
 
 def run_case(file, old, new, expected):
     with tempfile.TemporaryDirectory(prefix="ci-jobs-") as work:
-        for name in (WORKFLOW, JUSTFILE, PARTS):
+        for name in (WORKFLOW, JUSTFILE, PARTS, PACKAGE):
             text = (SCRIPTS.parent / name).read_text(encoding="utf-8")
             if name == file:
                 if old not in text:
