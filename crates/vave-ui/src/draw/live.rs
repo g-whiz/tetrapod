@@ -9,7 +9,7 @@ use vave_engine::SHOWN_PARAMETERS;
 use vave_mod::Place;
 use vave_seq::TrackIndex;
 
-use super::plot::{PLACE_CYCLES, THIN_LINE, dear_curve};
+use super::plot::{Drawing, Pass, THIN_LINE};
 use crate::{
     Effect, Session, SynthesizerSound,
     canvas::{Area, Canvas, Colour, Layer},
@@ -114,9 +114,6 @@ impl<T: Movable> Live<T> {
 /// have them further apart, because five of them take too long for one step of a picture.
 const FAST_STEP: usize = 4;
 
-/// The estimated cycles that a drawn pass of a fast curve takes beside its layers.
-const STEEP: u32 = 10_000;
-
 /// Where and how a curve is drawn.
 pub(super) struct Plot<'a> {
     pub(super) area: Area,
@@ -144,25 +141,28 @@ pub(super) fn live_curve<T: Movable, H: FnMut(f32) -> f32>(
     height: impl Fn(&T) -> H,
 ) {
     let is_fast = live.is_fast(plot.numbers);
-    let mut heights = None;
-    let step = match (is_fast, plot.step) {
-        (false, step) => step,
-        (true, 1) => FAST_STEP,
-        (true, _) => FAST_STEP + 2,
+    let mut drawing = begin(plot, is_fast);
+    while let Some(part) = drawing.next_part(canvas) {
+        let part = if is_fast { PARTS.get(part) } else { None };
+        let mut height = begun(&height, &live.at(*part.unwrap_or(&0.5)));
+        while let Some(place) = drawing.place() {
+            drawing.set(height_at(&mut height, place));
+        }
+    }
+}
+
+#[inline(never)]
+fn begin(plot: &Plot<'_>, is_fast: bool) -> Drawing {
+    let passes = passes(plot, is_fast);
+    if !is_fast {
+        return Drawing::new(plot.area, plot.step, passes);
+    }
+    let step = if plot.step == 1 {
+        FAST_STEP
+    } else {
+        FAST_STEP + 2
     };
-    draw(canvas, plot, (is_fast, step), |place| {
-        let begin = || {
-            let parts = if is_fast {
-                PARTS.map(Some)
-            } else {
-                [Some(0.5), None, None, None, None]
-            };
-            parts.map(|part| part.map(|part| begun(&height, &live.at(part))))
-        };
-        let heights = heights.get_or_insert_with(begin).iter_mut().flatten();
-        let heights = heights.map(|height| height_at(height, place));
-        heights.fold((1.0, 0.0), widened)
-    });
+    Drawing::new(plot.area, step, passes).fast(CURVES)
 }
 
 /// Begins the curve for some values. The code of each picture is large, and this function and
@@ -187,57 +187,13 @@ pub(super) fn widened((low, high): (f32, f32), height: f32) -> (f32, f32) {
 pub(super) fn swept(
     canvas: &mut Canvas<'_>,
     plot: &Plot<'_>,
-    range: impl FnMut(f32) -> (f32, f32),
-) {
-    draw(canvas, plot, (true, FAST_STEP), range);
-}
-
-/// Draws the passes of a curve. A fast one has steep edges in many layers, which take longer
-/// than the canvas estimates, so its passes cost [`STEEP`] more.
-fn draw(
-    canvas: &mut Canvas<'_>,
-    plot: &Plot<'_>,
-    (is_fast, step): (bool, usize),
     mut range: impl FnMut(f32) -> (f32, f32),
 ) {
-    let cycles = if is_fast {
-        5 * PLACE_CYCLES
-    } else {
-        PLACE_CYCLES
-    };
-    for pass in passes(plot, is_fast).iter().flatten() {
-        let left = canvas.cycles_left();
-        dear_curve(canvas, plot.area, (step, cycles), pass.layers(), |place| {
-            let (low, high) = range(place);
-            if pass.is_upper { high } else { low }
-        });
-        if is_fast && canvas.cycles_left() < left {
-            canvas.spend(STEEP);
+    let mut drawing = Drawing::new(plot.area, FAST_STEP, passes(plot, true)).fast(1);
+    while drawing.next_part(canvas).is_some() {
+        while let Some(place) = drawing.place() {
+            drawing.set_range(range(place));
         }
-    }
-}
-
-/// The layers of one edge of the area that a curve crosses.
-struct Pass {
-    layers: [Layer; 2],
-    count: usize,
-    is_upper: bool,
-}
-
-impl Pass {
-    /// Takes one or two layers, or returns `None` for none.
-    fn new(layers: &[Layer], is_upper: bool) -> Option<Self> {
-        let first = *layers.first()?;
-        let second = layers.get(1).copied().unwrap_or(first);
-        Some(Self {
-            layers: [first, second],
-            count: layers.len().min(2),
-            is_upper,
-        })
-    }
-
-    fn layers(&self) -> &[Layer] {
-        self.layers.get(..self.count).unwrap_or(&self.layers)
     }
 }
 

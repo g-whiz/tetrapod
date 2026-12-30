@@ -470,35 +470,47 @@ impl<'pixels> Canvas<'pixels> {
         cycles: u32,
         compute: impl FnOnce(&mut Rows),
     ) {
-        /// The estimated cycles from which a curve is long.
-        const LONG: u32 = 50_000;
+        if self.begin_curve(area, layers, cycles) {
+            let mut rows = [0; POINTS];
+            compute(&mut rows);
+            self.end_curve(area, &rows, layers, cycles);
+        }
+    }
+
+    /// Does the first half of [`curve`](Self::curve). Returns whether the caller has to compute
+    /// the rows and to give them to [`end_curve`](Self::end_curve) before it draws anything
+    /// else. The two halves save space where many pictures compute curves.
+    #[inline(never)]
+    pub fn begin_curve(&mut self, area: Area, layers: &[Layer], cycles: u32) -> bool {
         let Some((name, is_known)) = self.find_curve(area, layers, cycles) else {
-            return;
+            return false;
         };
         let mut curves = self.curves.take();
-        let mut own;
-        let (rows, is_kept) = if let Some(curves) = &mut curves {
-            (curves.place(name), true)
-        } else {
-            own = [0; POINTS];
-            (&mut own, false)
-        };
-        if !is_known {
-            compute(rows);
-        }
-        if is_kept && !is_known && cycles >= LONG && self.limit.cycles != u32::MAX {
-            self.limit.is_full = true;
-        } else {
-            self.layers(area, rows, layers);
+        if let Some(rows) = curves.as_mut().filter(|_| is_known) {
+            self.layers(area, rows.place(name), layers);
         }
         self.curves = curves;
+        !is_known
+    }
+
+    /// Keeps the rows of a curve that [`begin_curve`](Self::begin_curve) asked for, and draws
+    /// it with the same layers. After a long one, the step ends, and the next one draws it.
+    #[inline(never)]
+    pub fn end_curve(&mut self, area: Area, rows: &Rows, layers: &[Layer], cycles: u32) {
+        /// The estimated cycles from which a curve is long.
+        const LONG: u32 = 50_000;
+        if let (Some(curves), Some(name)) = (&mut self.curves, self.curve) {
+            *curves.place(name) = *rows;
+            if cycles >= LONG && self.limit.cycles != u32::MAX {
+                self.limit.is_full = true;
+                return;
+            }
+        }
+        self.layers(area, rows, layers);
     }
 
     /// Counts a curve and gives it a part. Returns its name and whether its rows are known, or
     /// `None` if this canvas does not draw the curve.
-    ///
-    /// The flash holds this code once, unlike that of [`curve`](Self::curve).
-    #[inline(never)]
     fn find_curve(&mut self, area: Area, layers: &[Layer], cycles: u32) -> Option<(Name, bool)> {
         /// The estimated cycles to take a curve that is known.
         const KNOWN: u32 = 1_000;
@@ -555,12 +567,11 @@ impl<'pixels> Canvas<'pixels> {
             let (x, top, colour) = (columns.start, self.top, layer.colour());
             let lines = near.array_windows();
             match *layer {
-                Layer::Below(_) => {
-                    let lines = lines.map(|[_, row, _]| in_strip((*row, bottom), top));
-                    self.draw_lines(x, lines, colour);
-                }
-                Layer::BothSides(_) => {
-                    let lines = lines.map(|[_, row, _]| in_strip((*row, 2 * bottom - row), top));
+                Layer::Below(_) | Layer::BothSides(_) => {
+                    let mirrored = i16::from(matches!(layer, Layer::BothSides(_)));
+                    let lines = lines.map(|[_, row, _]| {
+                        in_strip((*row, bottom + mirrored * (bottom - row)), top)
+                    });
                     self.draw_lines(x, lines, colour);
                 }
                 Layer::Line(half, _) => {
