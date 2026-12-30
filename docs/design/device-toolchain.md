@@ -380,18 +380,21 @@ The check does not see the recovery core, whose bytes lie in both images without
 
 `just check` stays limited to the host, so it needs no device toolchain. `just check-device` runs Clippy, rustdoc, `check-feature-docs`, `cargo-deny`, and the tests on the runner, builds the six images, runs the checks of Sections 6 and 7, of Section 11 of `docs/design/recovery-core.md`, of Section 5 of `docs/design/clock-and-status.md`, of the RAM reader (Section 5), of the timing program (Section 7 of `docs/design/ram-timing.md`), of the stacks (Section 5), of the interface (Section 4 of `docs/design/interface-code.md`), of the time to draw it (Section 5), and of Section 4 of `docs/design/flash-gate.md` with their self-tests, and reports the image sizes. `AGENTS.md` says when it is required.
 
-`just check-device` has six parts, which CI runs beside each other, each as one job of the matrix `device` with a limit of 90 minutes:
+CI runs `just check-device` in parts beside each other, each as one job of the matrix `device` with a limit of 90 minutes:
 
 | Recipe | Contents | Time in CI, about |
 | --- | --- | --- |
-| `just check-device-tests` | The checks and tests of the runner, and the self-tests for the programs of download mode and for the choice of the code in RAM | 25 minutes |
-| `just check-device-self-test` | The self-tests of the device checks | 48 minutes |
-| `just check-device-recovery` | The scenarios of the recovery core | 18 minutes |
-| `just check-device-package` | The checks on what the packages hold | 19 minutes |
-| `just check-device-scenes` | The scenes of the song in the time of the chip | 47 minutes |
-| `just check-device-images` | Everything else | 16 minutes |
+| `just check-device-tests` | The checks and tests of the runner, and the self-tests for the programs of download mode and for the choice of the code in RAM | 23 minutes |
+| `just check-device-self-test-images download-mode`, and the same with `reset-stack` | One image each that the check `recovery` must reject after a run of every scenario | 15 to 18 minutes |
+| `just check-device-self-test-others` | The other self-tests of the device checks | 17 minutes |
+| `just check-device-recovery` | The scenarios of the recovery core | 27 minutes |
+| `just check-device-package` | The checks on what the packages hold | 21 minutes |
+| `just check-device-scene` with `sound`, `effects`, `modulation`, `everything`, or `costliest` | The scenes of the song in the time of the chip, with one setup of the controls | 9 to 16 minutes |
+| `just check-device-images` | Everything else | 19 minutes |
 
-The times are those of one run on 2026-12-29 (measured in CI). Before that, two jobs held all of this, and one ran into its limit.
+The times are those of one run on 2026-12-30, which took 28 minutes in all, because GitHub started the last job only after 9 minutes (measured in CI). `just check-device-scenes` runs all five setups, and `just check-device-self-test` runs all self-tests.
+
+`just check-ci-jobs`, which is part of `just check`, expands `just check` and `just check-device` to the recipes that they run, with their arguments, and fails if one of them is in no job of the workflow. It also fails if a part that `scripts/self-test-device-checks` names is in no job, or if the last job does not wait for a job.
 
 Each job does the following:
 
@@ -403,6 +406,44 @@ Each job does the following:
 The cache holds only the archives. A cached copy of the unpacked toolchain would be used without a check against the hashes.
 
 The other jobs do not depend on the device toolchain, so a fault in a community release cannot block them. The compiler needs glibc 2.39 or later, and Ubuntu 24.04 has exactly 2.39. Section 2.4 of `docs/research/rust-toolchain.md` reports a run of the job on GitHub Actions.
+
+### 8.1. Checks That CI Leaves Out
+
+The first job of the workflow, `scope`, looks for a complete run that counts for the commit. If it finds one, CI runs only the job `documents`, with `just check-documents` and `just check-advisories`, and the last job, `result`. In every other case, also when GitHub does not answer, all jobs run. `scripts/ci-scope` holds the rules, and `just ci-scope-self-test` tests them with a program in place of `gh`.
+
+A run counts when all of these conditions hold:
+
+- A push to this repository started it, and it is less than 7 days old. Some check tools and the stable Rust release are not pinned, so an older result says less.
+- Every job of it succeeded, and none was skipped. Its last job has the name `Every check ran for this commit`.
+- Its commit has the same git tree as the new one, or a tree that differs only in documents.
+
+Documents are `AGENTS.md`, `CLAUDE.md`, and the Markdown files under `docs/`. Any other Markdown file, a link, or an executable file is no document.
+
+| Case | What the rule relies on |
+| --- | --- |
+| Same tree, as after a squash merge into an unchanged `main` | The checks read the same files, and the workflow is one of them. |
+| Other documents | Every job that can be skipped removes the documents from its working tree first. A complete run therefore shows that these jobs succeed without them. |
+| Several pushes that change only documents | A run that skipped a job never counts, so each push is compared with a run that did all jobs. |
+
+A job that reads a document fails in the first complete run, because the file is missing there. A check that accepts a missing document would pass, so a check that reads documents goes into `just check-documents`.
+
+The name of the job `result` says whether every check ran, or from which commit the checks of the code count. Its summary has a line for each job. It fails if a job was skipped without that decision, so a commit is checked when `result` and all jobs that ran have succeeded.
+
+### 8.2. Queue of the Emulator Runs
+
+A check in the emulator starts up to one thread for each processor, and several worktrees can run checks at the same time. Outside CI, `scripts/emulator-runner` therefore starts each check, and the tests of the runner, through `scripts/emulator-queue`. In CI, where the variable `CI` is set, a job has the computer for itself, and there is no queue.
+
+Each processor is one place, except the last quarter, which stays free for builds. A run takes one place for each of its threads: 4 for the scenes, 5 for the timing program, 4 to 8 for the recovery scenarios and the tests of the runner, and 1 for any other check. It may use only the processors of its places, which also limits the threads of the recovery scenarios and of the tests.
+
+- The runs start in the order in which they came. Nobody overtakes a run that waits for several places, so places can stay empty for a while.
+- The runs of a flash check and of a flash go before all others that wait, and they may also use the processors for builds. The script recognizes them by the path of the copy that the flash gate works on. They do not stop a run that has started.
+- Only a steady row of flashes could keep another run waiting forever.
+- A run that has to wait says so once, with its place in the queue and what runs now. The checks measure time in the emulator, so waiting does not count towards their limits. The flash gate shows the output of a check only after its end, so there the message comes late.
+- A build of the runner takes no place.
+
+Each place is a file that a process locks with `flock`, and so is the ticket of each waiting run. The kernel releases both when the process ends, also after `kill -9`. The run keeps the locks of its places across `exec`, so the emulator holds them itself. The test processes of the runner inherit them, because they are the emulator runs, so a place stays taken until the last one of them has ended.
+
+The files lie in `vave-emulator-queue` in `$XDG_RUNTIME_DIR`, in `/run/user/`, or, without both, in a directory under `/tmp` that only the user can enter. Nothing deletes them. `just emulator-queue` shows what runs and what waits.
 
 ## 9. What the Checks Cannot Show
 
