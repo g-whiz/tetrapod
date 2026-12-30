@@ -145,6 +145,26 @@ mod tests {
     }
 
     #[test]
+    fn a_short_time_has_a_decimal() {
+        let time = Curve::Linear {
+            min: 0.0,
+            max: 0.032_768,
+        };
+        let time = Descriptor::new(0, "Time", Unit::Seconds, time, Norm::ZERO);
+        for (microseconds, expected) in [
+            (1_500, "1.5"),
+            (3_000, "3"),
+            (3_540, "3.5"),
+            (9_940, "9.9"),
+            (9_960, "10"),
+            (10_400, "10"),
+            (20_600, "21"),
+        ] {
+            assert_text(&time, Norm::saturating(microseconds), (expected, "ms"));
+        }
+    }
+
+    #[test]
     fn the_index_of_a_modulation_is_no_level() {
         let index = vave_engine::kit::model_descriptor(81, 8).unwrap();
         assert_text(&index, Norm::HALF, ("5", ""));
