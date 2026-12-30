@@ -17,22 +17,66 @@ defaults:
     shell: bash
 
 jobs:
-  check:
-    name: Run every host check on Linux
+  scope:
+    name: Look for a complete run that counts for this commit
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      code: ${{ steps.decide.outputs.code }}
+      commit: ${{ steps.decide.outputs.commit }}
+      run: ${{ steps.decide.outputs.run }}
+      relation: ${{ steps.decide.outputs.relation }}
     steps:
       - &checkout
         name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Decide which checks run
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci-scope decide
+
+  documents:
+    name: Run the checks of the documents and the advisories on Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - name: Install the stable Rust toolchain
+        run: rustup toolchain install stable --profile minimal
+      - name: Install just, typos, and cargo-deny
+        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: just,typos,cargo-deny
+          fallback: none
+      - name: Run the checks that read documents
+        run: just check-documents
+      - name: Check the advisories
+        run: just check-advisories
+
+  check:
+    name: Run every host check of the code on Linux
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.code != 'skip' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      # A check in this job that reads a document has to fail, because a change to documents alone skips the job.
+      - &hide-documents
+        name: Hide the documents
+        run: scripts/ci-scope hide-documents
       - name: Install the stable Rust toolchain
         run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - name: Install the check tools
         uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
-          tool: just,shellcheck,typos,taplo,cargo-machete,cargo-deny,cargo-nextest
+          tool: just,shellcheck,taplo,cargo-machete,cargo-deny,cargo-nextest
           fallback: none
       - name: Install actionlint
         run: |
@@ -54,19 +98,26 @@ jobs:
           mkdir -p "${HOME}/.local/bin"
           install -m 0755 "${work}/actionlint" "${HOME}/.local/bin/actionlint"
           printf '%s\n' "${HOME}/.local/bin" >>"${GITHUB_PATH}"
-      - name: Run just check
-        run: just check
+      - name: Run just check-code
+        run: just check-code
 
   ci-only:
     name: Run ${{ matrix.recipe }} on Linux
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.code != 'skip' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        recipe: [check-host-features, check-host-msrv, unit-build, test-host-long]
+        recipe:
+          - check-host-features
+          - check-host-msrv
+          - unit-build
+          - test-host-long
     steps:
       - *checkout
+      - *hide-documents
       - name: Install the stable Rust toolchain
         run: rustup toolchain install stable --profile minimal
       - name: Install just, cargo-hack, and cargo-nextest
@@ -77,14 +128,19 @@ jobs:
       - name: Run the recipe
         env:
           RECIPE: ${{ matrix.recipe }}
-        run: just "${RECIPE}"
+        run: |
+          read -ra recipe <<<"${RECIPE}"
+          just "${recipe[@]}"
 
   coverage:
     name: Measure test coverage on Linux
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.code != 'skip' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - *checkout
+      - *hide-documents
       - name: Install the stable Rust toolchain
         run: rustup toolchain install stable --profile minimal --component rustfmt,llvm-tools
       - name: Install just, cargo-nextest, and cargo-llvm-cov
@@ -104,6 +160,8 @@ jobs:
 
   device:
     name: Run ${{ matrix.recipe }} on Linux
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.code != 'skip' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -113,11 +171,18 @@ jobs:
           - check-device-images
           - check-device-package
           - check-device-recovery
-          - check-device-scenes
-          - check-device-self-test
+          - check-device-scene sound
+          - check-device-scene effects
+          - check-device-scene modulation
+          - check-device-scene everything
+          - check-device-scene costliest
+          - check-device-self-test-images download-mode
+          - check-device-self-test-images reset-stack
+          - check-device-self-test-others
           - check-device-tests
     steps:
       - *checkout
+      - *hide-documents
       - name: Install the stable Rust toolchain
         run: rustup toolchain install stable --profile minimal --component clippy
       - name: Install just, cargo-nextest, and cargo-deny
@@ -136,7 +201,9 @@ jobs:
       - name: Run the recipe
         env:
           RECIPE: ${{ matrix.recipe }}
-        run: just "${RECIPE}"
+        run: |
+          read -ra recipe <<<"${RECIPE}"
+          just "${recipe[@]}"
       - name: Build the page of the emulator and check its files
         if: matrix.recipe == 'check-device-images'
         run: just emulator-page-build
@@ -151,10 +218,13 @@ jobs:
 
   page:
     name: Build the page that simulates the interface on Linux
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.code != 'skip' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - *checkout
+      - *hide-documents
       - name: Install just
         uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
@@ -162,3 +232,16 @@ jobs:
           fallback: none
       - name: Build the page and check its files
         run: just interface-page-build
+
+  result:
+    name: ${{ needs.scope.outputs.code == 'skip' && format('The checks of the code count from commit {0}', needs.scope.outputs.commit) || 'Every check ran for this commit' }}
+    needs: [scope, documents, check, ci-only, coverage, device, page]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - name: Compare the results with what had to run
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: scripts/ci-scope report
