@@ -12,13 +12,14 @@ use crate::{Recording, TickBuffer, chops::Chop};
 ///
 /// ```
 /// use vave_dsp::{FadeOut, StereoGain, TICK_FRAMES, decoder::Speed, three_bit::Decoder};
-/// use vave_engine::{Recording, SampleFormat, chops::Chop, voices::Tail};
+/// use vave_engine::{Recording, SampleFormat, chops::Chop, voices::{Reader, Tail}};
 ///
 /// let data = [0; 192];
 /// let recordings = [Recording::new(SampleFormat::ThreeBit, &data, 44_100.0, 505, 1)?];
 /// let mut tail = Tail::new();
 /// let fade = StereoGain::new(0.5, 0.5).fade_out();
-/// tail.start(Chop::new(0, 0, 505)?, Decoder::new(Speed::new(1.0)?), 1.0, fade);
+/// let reader = Reader::from(Decoder::new(Speed::new(1.0)?));
+/// tail.start(Chop::new(0, 0, 505)?, reader, 1.0, fade);
 ///
 /// let (mut left, mut right) = ([0.0; TICK_FRAMES as usize], [0.0; TICK_FRAMES as usize]);
 /// for _ in 0..FadeOut::FRAMES / left.len() {
@@ -58,10 +59,10 @@ impl Tail {
     /// present level of the envelope, which stays as it is, and `fade` starts from the
     /// present gains. All of them have to be finite. The function is safe to call in the
     /// audio path.
-    pub fn start(&mut self, chop: Chop, reader: impl Into<Reader>, level: f32, fade: FadeOut) {
+    pub fn start(&mut self, chop: Chop, reader: Reader, level: f32, fade: FadeOut) {
         self.0 = Some(Sounding {
             chop,
-            reader: reader.into(),
+            reader,
             level,
             fade,
         });
