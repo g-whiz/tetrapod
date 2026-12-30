@@ -13,10 +13,14 @@ mod filter;
 mod gate;
 mod ring_modulator;
 
+use core::array;
+
 use vave_dsp::Crossfade;
 use vave_mod::{INSERT_PARAMETERS, ModuleDescriptor, ModuleKind, TICK_FRAMES};
 
-use crate::{COMPRESSOR, DISTORTION, EQ, FILTER, GATE, RING_MODULATOR, TickBuffer};
+use crate::{
+    COMPRESSOR, DISTORTION, EQ, FILTER, GATE, RING_MODULATOR, TickBuffer, tables::inserts::mix,
+};
 use compressor::CompressorInsert;
 use distortion::DistortionInsert;
 use eq::EqInsert;
@@ -26,14 +30,6 @@ use ring_modulator::RingModulatorInsert;
 
 /// The number of the switch that every insert effect has.
 pub(crate) const ON: u8 = 0;
-
-/// The numbers of `Mix` in the effects whose kernels do not mix by themselves.
-mod mix {
-    pub(super) const FILTER: u8 = 5;
-    pub(super) const EQ: u8 = 11;
-    pub(super) const COMPRESSOR: u8 = 7;
-    pub(super) const GATE: u8 = 6;
-}
 
 /// The modules of all insert effects.
 const MODULES: [&ModuleDescriptor; 6] = [
@@ -46,21 +42,6 @@ const MODULES: [&ModuleDescriptor; 6] = [
 ];
 
 const _: () = {
-    let mixed = [
-        (&FILTER, mix::FILTER),
-        (&EQ, mix::EQ),
-        (&COMPRESSOR, mix::COMPRESSOR),
-        (&GATE, mix::GATE),
-    ];
-    let mut place = 0;
-    while place < mixed.len() {
-        let (module, number) = mixed[place];
-        assert!(
-            module.parameters().len() == number as usize + 1,
-            "the mix is the last parameter of the effect"
-        );
-        place += 1;
-    }
     let mut modules: &[&ModuleDescriptor] = &MODULES;
     while let [module, others @ ..] = modules {
         let mut parameters = module.parameters();
@@ -76,6 +57,31 @@ const _: () = {
         modules = others;
     }
 };
+
+/// Returns the number of the `Mix` that a slot adds behind the effect of a kind.
+///
+/// The distortion and the ring modulator mix by themselves, so they have none, and neither has
+/// an unknown kind.
+///
+/// # Examples
+///
+/// ```
+/// use vave_engine::{EQ, RING_MODULATOR, added_mix};
+///
+/// assert_eq!(added_mix(EQ.kind()), Some(11));
+/// assert_eq!(added_mix(RING_MODULATOR.kind()), None);
+/// ```
+#[must_use]
+pub fn added_mix(kind: ModuleKind) -> Option<u8> {
+    let mixes = [
+        (&FILTER, mix::FILTER),
+        (&EQ, mix::EQ),
+        (&COMPRESSOR, mix::COMPRESSOR),
+        (&GATE, mix::GATE),
+    ];
+    let found = mixes.iter().find(|(module, _)| module.kind() == kind);
+    found.map(|(_, number)| *number)
+}
 
 /// The values of the parameters of an insert effect in a tick, at the places of their numbers.
 ///
@@ -174,27 +180,22 @@ impl Insert {
 
     /// Creates the effect of a kind. An unknown kind gives no effect.
     pub(crate) fn new(kind: Option<ModuleKind>, values: &InsertValues) -> Self {
-        let (kernel, number) = if kind == Some(FILTER.kind()) {
-            (Kernel::Filter(FilterInsert::new(values)), Some(mix::FILTER))
+        let kernel = if kind == Some(FILTER.kind()) {
+            Kernel::Filter(FilterInsert::new(values))
         } else if kind == Some(DISTORTION.kind()) {
-            (Kernel::Distortion(DistortionInsert::new(values)), None)
+            Kernel::Distortion(DistortionInsert::new(values))
         } else if kind == Some(EQ.kind()) {
-            (Kernel::Eq(EqInsert::new(values)), Some(mix::EQ))
+            Kernel::Eq(EqInsert::new(values))
         } else if kind == Some(COMPRESSOR.kind()) {
-            (
-                Kernel::Compressor(CompressorInsert::new(values)),
-                Some(mix::COMPRESSOR),
-            )
+            Kernel::Compressor(CompressorInsert::new(values))
         } else if kind == Some(GATE.kind()) {
-            (Kernel::Gate(GateInsert::new(values)), Some(mix::GATE))
+            Kernel::Gate(GateInsert::new(values))
         } else if kind == Some(RING_MODULATOR.kind()) {
-            (
-                Kernel::RingModulator(RingModulatorInsert::new(values)),
-                None,
-            )
+            Kernel::RingModulator(RingModulatorInsert::new(values))
         } else {
-            (Kernel::Empty, None)
+            Kernel::Empty
         };
+        let number = kind.and_then(added_mix);
         Self {
             kernel,
             mix: [number.map_or(WET, |number| values.get(number)); 2],
@@ -265,8 +266,8 @@ impl Insert {
     /// Adds the unchanged signal. The kernel also runs at a mix of 0, so that its filters and
     /// levels follow the signal and no mix that rises brings back an old sound.
     ///
-    /// The copy moves several words at once, which takes a third of the time of `memcpy`. A
-    /// function that returns it would copy it twice.
+    /// The copy moves several words in each pass, and `memcpy` only one. A function that returns
+    /// it would copy it twice.
     #[inline(never)]
     fn process_mixed(&mut self, left: &mut TickBuffer, right: &mut TickBuffer) {
         const STEP: f32 = 1.0 / TICK_FRAMES as f32;
@@ -279,19 +280,29 @@ impl Insert {
         self.kernel.process(left, right);
         let [last, next] = self.mix;
         let step = (next - last) * STEP;
-        for (dry, signal) in dry.iter().zip([left, right]) {
-            add_dry(dry, signal.as_chunks_mut().0, last, step);
-        }
+        let wet = [left.as_chunks_mut().0, right.as_chunks_mut().0];
+        add_dry([&dry[0], &dry[1]], wet, last, step);
         self.mix[0] = next;
     }
 }
 
-/// Mixes a channel with the dry one, with a share that rises by `step` in each frame. As it gets
-/// slices, it stays a short loop, and the missing lines of a long one would cost more.
+/// Mixes both channels with the dry ones, with a share that rises by `step` in each frame. As it
+/// gets slices, it stays a short loop, and the missing lines of a long one would cost more.
 #[inline(never)]
-fn add_dry(dry: &[[f32; PASS]], wet: &mut [[f32; PASS]], mut mix: f32, step: f32) {
-    for (dry, wet) in dry.iter().zip(wet) {
-        *wet = mixed(dry, wet, &mut mix, step);
+fn add_dry(
+    [dry_left, dry_right]: [&[[f32; PASS]]; 2],
+    [left, right]: [&mut [[f32; PASS]]; 2],
+    mut mix: f32,
+    step: f32,
+) {
+    let dry = dry_left.iter().zip(dry_right);
+    for ((dry_left, dry_right), (left, right)) in dry.zip(left.iter_mut().zip(right)) {
+        let shares: [f32; PASS] = array::from_fn(|_| {
+            mix += step;
+            mix
+        });
+        *left = mixed(dry_left, left, shares);
+        *right = mixed(dry_right, right, shares);
     }
 }
 
@@ -300,20 +311,18 @@ fn add_dry(dry: &[[f32; PASS]], wet: &mut [[f32; PASS]], mut mix: f32, step: f32
 const PASS: usize = 4;
 const PASSES: usize = TICK_FRAMES as usize / PASS;
 
-/// Returns the next frames of a mix whose share rises by `step` in each frame.
+/// Returns the next frames of a mix with a share for each of them.
 #[inline]
-fn mixed(dry: &[f32; PASS], wet: &[f32; PASS], mix: &mut f32, step: f32) -> [f32; PASS] {
+fn mixed(dry: &[f32; PASS], wet: &[f32; PASS], shares: [f32; PASS]) -> [f32; PASS] {
     let [dry_0, dry_1, dry_2, dry_3] = *dry;
     let [wet_0, wet_1, wet_2, wet_3] = *wet;
-    let mut next = |dry: f32, wet: f32| {
-        *mix += step;
-        dry + *mix * (wet - dry)
-    };
+    let [share_0, share_1, share_2, share_3] = shares;
+    let mix = |dry: f32, wet: f32, share: f32| dry + share * (wet - dry);
     [
-        next(dry_0, wet_0),
-        next(dry_1, wet_1),
-        next(dry_2, wet_2),
-        next(dry_3, wet_3),
+        mix(dry_0, wet_0, share_0),
+        mix(dry_1, wet_1, share_1),
+        mix(dry_2, wet_2, share_2),
+        mix(dry_3, wet_3, share_3),
     ]
 }
 

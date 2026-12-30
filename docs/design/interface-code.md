@@ -493,6 +493,8 @@ These points do not stop a person who makes a package of the plain image with an
 
 The crate `vave-demo` connects the session of `vave-ui` with `vave-engine`. `Sound` holds the four tracks, their patches, and the mixer. Its patches hold a drum kit, a sampler, and two synthesizers, which have the note effects of a melodic track. The insert slots take the effects of the session, and each track starts with four LFOs that move nothing.
 
+Before each block, `Sound` compares what the screens changed with the patch of the track. It compares only the changed part, which is the instrument, the channel, the inserts, or the modulators. A new module in an insert slot also marks the modulators, because the connections to the old one go with it.
+
 Every value that a screen can change changes the sound, and a test turns each knob of each page of a hit and a synthesizer. Another test does this with one value of each kind of insert effect, and with one of the delay and one of the reverb. A level or a send of the mixer has the gain of its value squared. The table lists what the engine has and no screen reaches:
 
 | Part | State in this version |

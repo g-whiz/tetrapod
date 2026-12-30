@@ -448,7 +448,7 @@ fn show_effects(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> 
     device.tap(fx);
     device.save("inserts-empty")?;
     let kinds = [
-        ("filter", 1),
+        ("filter", 2),
         ("distortion", 2),
         ("eq", 3),
         ("compressor", 2),
@@ -518,6 +518,7 @@ fn show_effects(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> 
 fn show_options(device: &mut Device, kind: &str) -> io::Result<()> {
     match kind {
         "filter" => {
+            device.tap(Control::Button(Button::OctaveDown));
             device.event(Event::Turn(Knob::Three, 30));
             for pass in ["low", "band", "high"] {
                 for slope in [6, 12, 24] {

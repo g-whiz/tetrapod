@@ -69,6 +69,7 @@ pub use counts::{
 };
 pub(crate) use counts::{INSERT_SLOT_BYTES, INSTRUMENT_BYTES};
 pub use engine::Engine;
+pub use insert::added_mix;
 pub use recording::{Recording, RecordingError, SampleFormat};
 pub use report::{Fault, TrackReport};
 pub use tables::{

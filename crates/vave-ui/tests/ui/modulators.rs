@@ -506,6 +506,30 @@ fn lfo_assigns_to_the_mix_of_the_slots_that_are_on() {
     );
 }
 
+/// All mixes and amounts are the same, so only the icons can differ.
+#[test]
+fn the_card_of_a_mix_shows_the_kind_while_lfo_is_held() {
+    let mut icons = Vec::new();
+    for kind in 1..=6 {
+        let mut stage = first_screen(2);
+        stage.tap(button(Button::Fx));
+        stage.turn(Knob::Algorithm, kind);
+        stage.press(button(LFO));
+        stage.turn(Knob::One, -20);
+        let picture = stage.drawn_from(0);
+        let rows = picture.chunks(240).skip(153).take(24);
+        let icon: Vec<_> = rows.flat_map(|row| row[20..44].to_vec()).collect();
+        assert!(
+            icon.iter().any(|pixel| *pixel != icon[0]),
+            "kind {kind} has no icon"
+        );
+        icons.push(icon);
+    }
+    icons.sort_unstable();
+    icons.dedup();
+    assert_eq!(icons.len(), 6);
+}
+
 #[test]
 fn a_knob_without_a_mix_changes_nothing_on_the_slots_while_lfo_is_held() {
     let mut stage = first_screen(2);
@@ -531,7 +555,9 @@ fn another_effect_in_a_slot_takes_the_connections_along_and_undo_brings_them_bac
     let all = targets(&stage, 2);
     assert_eq!(all.len(), 3);
     stage.tap(button(Button::Fx));
-    stage.turn(Knob::One, -1);
+    stage.turn(Knob::Four, -1);
+    let first = stage.session.effects().slots(track(2)).next();
+    assert!(first.is_some_and(|(_, effect)| !effect.is_on()));
     assert_eq!(targets(&stage, 2), all, "an effect that is off keeps them");
     stage.turn(Knob::Algorithm, 1);
     assert_eq!(targets(&stage, 2), [(0, Place::Instrument, 8, 25)]);
@@ -606,7 +632,7 @@ fn a_mark_that_moves_leaves_the_same_picture_as_a_new_one() {
         assign(&mut stage, &KNOBS.map(|knob| (knob, 40)));
         (stage, on.unsigned_abs())
     };
-    for case in 0..10 {
+    for case in 0..11 {
         let (mut stage, on) = match case {
             0 => on(0, &[]),
             1 => on(0, &[Button::Edit]),
@@ -638,6 +664,14 @@ fn a_mark_that_moves_leaves_the_same_picture_as_a_new_one() {
                 stage.press(button(LFO));
                 stage.turn(Knob::Four, 40);
                 (stage, 3)
+            }
+            9 => {
+                let mut stage = first_screen(1);
+                stage.tap(button(Button::Fx));
+                stage.turn(Knob::Algorithm, 1);
+                assign(&mut stage, &[(Knob::One, -40)]);
+                assert_eq!(stage.interface.screen(), Screen::Inserts);
+                (stage, 1)
             }
             _ => {
                 let mut stage = first_screen(2);
@@ -1120,7 +1154,7 @@ fn the_card_of_a_chop_shows_the_range_around_the_value_of_the_selected_one() {
         held.turn(Knob::Three, 1);
         held.turn(Knob::Three, -1);
         let assigned = held.drawn_from(0);
-        assert_ne!(assigned, on_page);
+        assert!(assigned != on_page, "chop {chop}: LFO changes nothing");
         assert!(range(&assigned) == range(&on_page), "chop {chop}");
         ranges.push(range(&assigned));
     }

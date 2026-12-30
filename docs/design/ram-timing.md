@@ -24,7 +24,7 @@ Two versions have run on the unit, each at both levels, and Section 2.2 of `docs
 - `load`, `load-busy`, `load-track-breaks`, `load-track-drums`, and `load-track-synthesizer`, the loads of Section 5.1 of `docs/design/benchmark.md` and a track of each instrument alone.
 - `load-without-fade`, the full load in which a replaced drum hit ends at once. The difference to `load` is the cost of the fade.
 
-The present program has the same cases and newer kernels. A replaced drum hit now ends in a ring-down, so the difference between `load` and `load-without-fade` is the cost of the ring-down. The present program has not run on the unit.
+The present program has newer kernels and the same cases without `drum-hit`. This case timed one drum hit with a recording and a tone. Both versions have timed it on the unit, `load-track-drums` renders such hits too, and the program needed its place in the RAM. A replaced drum hit now ends in a ring-down, so the difference between `load` and `load-without-fade` is the cost of the ring-down. The present program has not run on the unit.
 
 ## 2. Terminology
 
@@ -78,11 +78,11 @@ The program calls one function of the ROM, the send function that the ROM passes
 
 ## 6. Commands and Time Limits
 
-The program answers `FC80` to `FC9F`, one command for each case, and `FD61` for the results only. It leaves every other command to the ROM. M-Flasher and its loader use none of these case commands [MF-JL].
+The program answers `FC80` to `FC9E`, one command for each case, and `FD61` for the results only. It leaves every other command to the ROM. M-Flasher and its loader use none of these case commands [MF-JL].
 
 A command runs one case, stores its record in RAM, puts the registers back, and returns to the ROM. The answer holds the command, the number of samples, and the two medians.
 
-No command may take more than 12 million cycles of the high estimate, which is 0.25 s at 48 MHz. The emulator check enforces it. The longest command is `known-cycles` with 5.80 million cycles by the high estimate and 5.77 by the calibrated one, which is 0.12 s. The ROM therefore answers USB between the cases, and a watchdog with a period above 0.25 s is served as often as without the program, if the ROM serves it at all. The flash loader of M-Flasher also stays in one command while a block of flash is erased.
+No command may take more than 12 million cycles of the high estimate, which is 0.25 s at 48 MHz. The emulator check enforces it. The longest command at level 3 is `known-cycles` with 5.80 million cycles by the high estimate and 5.77 by the calibrated one, which is 0.12 s. At level `s`, a load is the longest, with 6.16 million by the high estimate, or 0.13 s, and 5.11 by the calibrated one. The ROM therefore answers USB between the cases, and a watchdog with a period above 0.25 s is served as often as without the program, if the ROM serves it at all. The flash loader of M-Flasher also stays in one command while a block of flash is erased.
 
 ### 6.1. Loads over Several Commands
 
@@ -95,8 +95,8 @@ The longest of these commands takes this many million cycles:
 
 | Level | High estimate | Calibrated estimate |
 | --- | --- | --- |
-| `s` | 5.39 | 4.69 |
-| 3 | 4.81 | 4.17 |
+| `s` | 6.16 | 5.11 |
+| 3 | 4.47 | 3.92 |
 
 A fourth command changes nothing, because M-Flasher sends a command again when its transfer failed. A command of another case ends the load, and the next command of the load starts it again.
 

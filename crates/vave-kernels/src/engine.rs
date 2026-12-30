@@ -95,7 +95,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
         sampler::run_stretch_alone,
         (80, 0xeeda_08e7_a12e_7e9b),
     ),
-    Kernel::from_state("inserts", inserts::run, (240, 0x8947_1262_ca1a_cfd6)),
+    Kernel::from_state("inserts", inserts::run, (240, 0xa6fd_2d80_5f1a_4b92)),
     Kernel::from_state(
         "insert-none",
         |memory, emit| inserts::run_single(memory, &inserts::NONE, emit),
@@ -129,32 +129,32 @@ pub(crate) const KERNELS: &[Kernel] = &[
     Kernel::from_state(
         "insert-distortion",
         |memory, emit| inserts::run_single(memory, &inserts::ONE_DISTORTION, emit),
-        (20, 0x1783_cd03_a489_de0d),
+        (20, 0x0766_cd7d_bc4a_618c),
     ),
     Kernel::from_state(
         "insert-distortion-tube",
         |memory, emit| inserts::run_single(memory, &inserts::TUBE, emit),
-        (20, 0xeef6_11cc_18c6_944c),
+        (20, 0xae74_ae09_e39c_dd47),
     ),
     Kernel::from_state(
         "insert-distortion-hard",
         |memory, emit| inserts::run_single(memory, &inserts::HARD, emit),
-        (20, 0x0710_c110_b1a3_059d),
+        (20, 0x7f3f_5c10_0837_79a1),
     ),
     Kernel::from_state(
         "insert-distortion-fold",
         |memory, emit| inserts::run_single(memory, &inserts::FOLD, emit),
-        (20, 0x0710_c110_b1a3_059d),
+        (20, 0x7f3f_5c10_0837_79a1),
     ),
     Kernel::from_state(
         "insert-distortion-sine-fold",
         |memory, emit| inserts::run_single(memory, &inserts::SINE_FOLD, emit),
-        (20, 0x8855_48b9_9751_5176),
+        (20, 0x3303_865d_1b22_fa3c),
     ),
     Kernel::from_state(
         "insert-distortion-rectify",
         |memory, emit| inserts::run_single(memory, &inserts::RECTIFY, emit),
-        (20, 0x0b8c_115a_8ab9_c728),
+        (20, 0xb44b_5ce7_6642_2042),
     ),
     Kernel::from_state(
         "insert-distortion-bits",
@@ -164,37 +164,37 @@ pub(crate) const KERNELS: &[Kernel] = &[
     Kernel::from_state(
         "insert-distortion-rate",
         |memory, emit| inserts::run_single(memory, &inserts::RATE, emit),
-        (20, 0x43bc_5328_ef61_49ec),
+        (20, 0xeae5_914d_13c0_94cf),
     ),
     Kernel::from_state(
         "insert-distortion-bias",
         |memory, emit| inserts::run_single(memory, &inserts::BIASED, emit),
-        (20, 0xfb30_8caa_836a_527f),
+        (20, 0x8951_8d26_e6a3_8176),
     ),
     Kernel::from_state(
         "insert-distortion-tone",
         |memory, emit| inserts::run_single(memory, &inserts::TILTED, emit),
-        (20, 0x008d_d409_88f2_8bdb),
+        (20, 0x1254_eb28_b063_2328),
     ),
     Kernel::from_state(
         "insert-distortion-mix",
         |memory, emit| inserts::run_single(memory, &inserts::MIXED, emit),
-        (20, 0x41cd_358a_8673_314d),
+        (20, 0x5499_3c86_db48_bfa4),
     ),
     Kernel::from_state(
         "insert-distortion-moving",
         |memory, emit| inserts::run_single(memory, &inserts::DISTORTION_MOVING, emit),
-        (20, 0x1644_2610_f860_16c8),
+        (20, 0x5d60_880d_fe90_1e7e),
     ),
     Kernel::from_state(
         "insert-eq-at-rest",
         |memory, emit| inserts::run_single(memory, &inserts::ONE_EQ_AT_REST, emit),
-        (20, 0xa154_07fb_8c3e_1542),
+        (20, 0x3436_904b_3e8c_669f),
     ),
     Kernel::from_state(
         "insert-eq",
         |memory, emit| inserts::run_single(memory, &inserts::ONE_EQ, emit),
-        (20, 0x60b1_c1fd_d4f5_cad4),
+        (20, 0xcdee_117d_da6c_9a19),
     ),
     Kernel::from_state(
         "insert-compressor",

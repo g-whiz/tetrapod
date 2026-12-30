@@ -1,17 +1,41 @@
 use core::f64::consts::TAU;
 
-use vave_engine::{COMPRESSOR, EQ, FILTER, GATE};
+use vave_dsp::Crossfade;
+use vave_engine::{COMPRESSOR, DISTORTION, EQ, FILTER, GATE, RING_MODULATOR, added_mix};
 use vave_mod::{ModuleDescriptor, Norm};
 
-use super::{Rack, SAMPLE_RATE, TICK, Tick, bits, to_f64, tone};
+use super::{FADE_TICKS, Rack, SAMPLE_RATE, TICK, Tick, bits, to_f64, tone};
 
-/// The effects whose mix is added behind their kernels, with the number of the mix.
-const MIXED: [(&ModuleDescriptor, u8); 4] = [(&FILTER, 5), (&EQ, 11), (&COMPRESSOR, 7), (&GATE, 6)];
+/// Returns the effects whose mix is added behind their kernels, with the number of the mix.
+fn mixed() -> impl Iterator<Item = (&'static ModuleDescriptor, u8)> {
+    let modules = [
+        &FILTER,
+        &DISTORTION,
+        &EQ,
+        &COMPRESSOR,
+        &GATE,
+        &RING_MODULATOR,
+    ];
+    let mixed = modules.map(|module| added_mix(module.kind()).map(|number| (module, number)));
+    mixed.into_iter().flatten()
+}
 
-/// Returns an effect that changes a tone of 110 Hz clearly.
-fn strong(module: &'static ModuleDescriptor) -> Rack {
-    let mut rack = Rack::new(Some(module));
-    let settings: &[(u8, u16)] = if module.kind() == FILTER.kind() {
+#[test]
+fn the_added_mix_is_the_parameter_of_that_name() {
+    let mut count = 0;
+    for (module, number) in mixed() {
+        assert_eq!(module.parameters()[usize::from(number)].name(), "Mix");
+        count += 1;
+    }
+    assert_eq!(
+        count, 4,
+        "the distortion and the ring modulator mix by themselves"
+    );
+}
+
+/// Returns the settings with which an effect changes a tone of 110 Hz clearly.
+fn settings(module: &ModuleDescriptor) -> &'static [(u8, u16)] {
+    if module.kind() == FILTER.kind() {
         &[(2, 6_000), (3, 8_000)]
     } else if module.kind() == EQ.kind() {
         &[(2, 32_768), (4, 0)]
@@ -19,8 +43,13 @@ fn strong(module: &'static ModuleDescriptor) -> Rack {
         &[(1, 10_000), (6, 10_000)]
     } else {
         &[(1, 32_768), (2, 20_000)]
-    };
-    for (number, value) in settings {
+    }
+}
+
+/// Returns an effect with these settings.
+fn strong(module: &'static ModuleDescriptor) -> Rack {
+    let mut rack = Rack::new(Some(module));
+    for (number, value) in settings(module) {
         rack.set(*number, Norm::saturating(*value));
     }
     rack
@@ -35,7 +64,7 @@ fn is_near(output: Tick, expected: Tick) -> bool {
 
 #[test]
 fn a_mix_takes_its_share_of_both_signals() {
-    for (module, number) in MIXED {
+    for (module, number) in mixed() {
         let mut wet = strong(module);
         let mut half = strong(module);
         half.set(number, Norm::HALF);
@@ -60,7 +89,7 @@ fn a_mix_takes_its_share_of_both_signals() {
 
 #[test]
 fn an_effect_goes_on_while_its_mix_is_at_0() {
-    for (module, number) in MIXED {
+    for (module, number) in mixed() {
         let mut wet = strong(module);
         let mut turned = strong(module);
         turned.set(number, Norm::ZERO);
@@ -162,15 +191,18 @@ fn the_steeper_a_filter_the_deeper_the_dip_of_its_mix() {
 }
 
 #[test]
-fn a_mix_of_an_equalizer_has_no_dip() {
-    let settings: [&[(u8, u16)]; 5] = [
-        &[(2, 0)],
-        &[(4, 32_768)],
-        &[(7, 0)],
-        &[(10, 32_768)],
-        &[(2, 0), (3, 20_000), (4, 32_768), (7, 0), (10, 32_768)],
+fn the_dip_of_a_mixed_equalizer_stays_small() {
+    let settings: [(&[(u8, u16)], f64); 5] = [
+        (&[(2, 0)], -0.35),
+        (&[(4, 32_768)], -0.35),
+        (&[(7, 0)], -0.35),
+        (&[(10, 32_768)], -0.35),
+        (
+            &[(2, 0), (3, 20_000), (4, 32_768), (7, 0), (10, 32_768)],
+            -2.0,
+        ),
     ];
-    for values in settings {
+    for (values, least) in settings {
         let make = |mix| {
             let mut rack = Rack::new(Some(&EQ));
             for (number, value) in values {
@@ -180,6 +212,56 @@ fn a_mix_of_an_equalizer_has_no_dip() {
             rack
         };
         let (hertz, depth) = deepest(&make, 16_384);
-        assert!(depth > -2.0, "{depth} dB at {hertz} Hz of {values:?}");
+        assert!(depth > least, "{depth} dB at {hertz} Hz of {values:?}");
+    }
+}
+
+/// Changes a mixed effect for another one, and compares the slot with a fade between two slots
+/// that play each of them alone. An equalizer waits for the length of a fade first.
+#[test]
+fn a_change_of_the_effect_keeps_the_mix_of_both() {
+    const START: usize = 10;
+    let half = |module: &'static ModuleDescriptor, number| {
+        let mut rack = strong(module);
+        rack.set(number, Norm::HALF);
+        rack
+    };
+    for (from, from_mix) in mixed() {
+        for (to, to_mix) in mixed().filter(|(to, _)| to.kind() != from.kind()) {
+            let mut slot = half(from, from_mix);
+            let mut old = half(from, from_mix);
+            let mut new = half(to, to_mix);
+            let wait = if to.kind() == EQ.kind() {
+                FADE_TICKS
+            } else {
+                0
+            };
+            let mut fade = Crossfade::new();
+            for tick in 0..START + 2 * FADE_TICKS + 10 {
+                if tick == START {
+                    slot.load(Some(to));
+                    for (number, value) in settings(to) {
+                        slot.set(*number, Norm::saturating(*value));
+                    }
+                    slot.set(to_mix, Norm::HALF);
+                }
+                let input = tone(110.0, 0.1, tick);
+                let mut expected = old.process(input);
+                if tick >= START {
+                    let [mut left, mut right] = new.process(input);
+                    if tick >= START + wait {
+                        fade.process(&expected, &mut left, &mut right);
+                        expected = [left, right];
+                    }
+                }
+                assert_eq!(
+                    bits(slot.process(input)),
+                    bits(expected),
+                    "{:?} to {:?}, tick {tick}",
+                    from.kind(),
+                    to.kind()
+                );
+            }
+        }
     }
 }

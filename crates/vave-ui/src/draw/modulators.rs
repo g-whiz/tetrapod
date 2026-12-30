@@ -508,7 +508,7 @@ fn stored(
     value.map(|(_, stored)| stored)
 }
 
-/// Returns what stands for a value with this number in a module.
+/// Returns the icon of the kind of effect in a slot, or nothing for another place or an empty slot.
 fn kind_of(session: &Session, track: TrackIndex, place: Place) -> Option<Symbol> {
     let Place::Insert(slot) = place else {
         return None;
@@ -517,6 +517,7 @@ fn kind_of(session: &Session, track: TrackIndex, place: Place) -> Option<Symbol>
     Some(Symbol::Icon(kind_icons(kind).0))
 }
 
+/// Returns what stands for a value with this number in a module.
 fn symbol_of(session: &Session, track: TrackIndex, place: Place, number: u8) -> Option<Symbol> {
     match place {
         Place::Instrument => value_of(session, track, number).0,

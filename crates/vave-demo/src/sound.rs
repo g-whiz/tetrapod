@@ -15,7 +15,7 @@ use vave_ui::{Effects, Interface, Mixer, Modulation, ProjectMemory, Session, Sou
 
 use crate::{
     breaks,
-    changes::{self, Changes, Progress, Screens},
+    changes::{self, Behind, Changes, Progress, Screens},
     cores::{FIRST_TRACKS, Job, Shared},
     recorded,
     shown::ShownParameters,
@@ -233,8 +233,8 @@ pub struct Sound {
     performance: Performance,
     /// The numbers of the last changes of the modulators that the patches follow.
     modulation_changes: [u32; TRACKS],
-    /// The tracks whose patches some values have not reached yet.
-    behind: [bool; TRACKS],
+    /// What some values have not reached yet in the patch of each track.
+    behind: [Behind; TRACKS],
     pad_voices: u8,
     has_refused: bool,
     /// The refused changes that the tracks have counted.
@@ -320,7 +320,7 @@ impl Sound {
             effects,
             performance: Performance::NONE,
             modulation_changes: [0; TRACKS],
-            behind: [false; TRACKS],
+            behind: [Behind::NOTHING; TRACKS],
             pad_voices: PAD_VOICES,
             has_refused: has_refused || !is_set,
             refusals: 0,
@@ -442,8 +442,8 @@ impl Sound {
     /// in time.
     pub fn drop_voice(&mut self) {
         self.pad_voices = self.pad_voices.saturating_sub(1).max(1);
-        if let Some(is_behind) = self.behind.get_mut(usize::from(PADS)) {
-            *is_behind = true;
+        if let Some(behind) = self.behind.get_mut(usize::from(PADS)) {
+            behind.modules.instrument = true;
         }
     }
 
@@ -488,21 +488,21 @@ impl Sound {
             for change in changes::mutes(&self.mixer) {
                 self.apply_to_mixer(change);
             }
-            for (track, is_behind) in TrackIndex::all().zip(&mut self.behind) {
-                *is_behind |= old.strip(track) != self.mixer.strip(track);
+            for (track, behind) in TrackIndex::all().zip(&mut self.behind) {
+                behind.modules.channel |= old.strip(track) != self.mixer.strip(track);
             }
         }
         if self.sounds != *session.sounds() {
             let new = session.sounds();
-            for (track, is_behind) in TrackIndex::all().zip(&mut self.behind) {
-                *is_behind |= !new.is_same_track(&self.sounds, track);
+            for (track, behind) in TrackIndex::all().zip(&mut self.behind) {
+                behind.modules.instrument |= !new.is_same_track(&self.sounds, track);
             }
             self.sounds.clone_from(new);
         }
         let changes = session.modulation_changes().iter();
         let seen = changes.zip(&mut self.modulation_changes);
-        for ((new, seen), is_behind) in seen.zip(&mut self.behind) {
-            *is_behind |= new != seen;
+        for ((new, seen), behind) in seen.zip(&mut self.behind) {
+            behind.modulators |= new != seen;
             *seen = *new;
         }
         if *self.effects != *session.effects() {
@@ -510,15 +510,15 @@ impl Sound {
             for change in changes::sends(session.effects()) {
                 self.apply_to_mixer(change);
             }
-            for (track, is_behind) in TrackIndex::all().zip(&mut self.behind) {
-                *is_behind |= !old.is_same_track(self.effects, track);
+            for (track, behind) in TrackIndex::all().zip(&mut self.behind) {
+                behind.modules.inserts |= !old.is_same_track(self.effects, track);
             }
         }
         let patches = self.patches.iter_mut().zip(&mut *self.changes);
-        for ((track, is_behind), (patch, changes)) in
+        for ((track, behind), (patch, changes)) in
             TrackIndex::all().zip(&mut self.behind).zip(patches)
         {
-            if !mem::take(is_behind) {
+            if *behind == Behind::NOTHING {
                 continue;
             }
             let voices = if track.number() == PADS {
@@ -532,9 +532,8 @@ impl Sound {
                 effects: self.effects,
                 modulation: session.modulation(),
             };
-            match changes::follow(patch, changes, track, wanted, voices) {
-                Progress::Done => {}
-                Progress::Partial => *is_behind = true,
+            match changes::follow(patch, changes, track, wanted, voices, behind) {
+                Progress::Done | Progress::Partial => {}
                 Progress::Refused => self.has_refused = true,
             }
         }
