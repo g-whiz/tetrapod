@@ -27,6 +27,7 @@ pub(super) fn curve(
 }
 
 /// Draws a [`curve`] whose places take another number of cycles.
+#[expect(clippy::cast_precision_loss, reason = "a plot has few columns")]
 pub(super) fn dear_curve(
     canvas: &mut Canvas<'_>,
     area: Area,
@@ -43,6 +44,7 @@ pub(super) fn dear_curve(
         let mut places = Places {
             area,
             columns,
+            share: 1.0 / columns as f32,
             step,
             next: Some(0),
         };
@@ -60,6 +62,8 @@ pub(super) fn dear_curve(
 struct Places {
     area: Area,
     columns: usize,
+    /// The part of the width that a column takes.
+    share: f32,
     step: usize,
     next: Option<usize>,
 }
@@ -71,7 +75,7 @@ impl Places {
     fn next(&mut self) -> Option<(usize, f32)> {
         let column = self.next?;
         self.next = (column < self.columns).then(|| (column + self.step).min(self.columns));
-        Some((column, column as f32 / self.columns as f32))
+        Some((column, column as f32 * self.share))
     }
 
     /// Sets the row in a column from its height. The first entry belongs to the column before

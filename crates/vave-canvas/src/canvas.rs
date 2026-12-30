@@ -470,6 +470,8 @@ impl<'pixels> Canvas<'pixels> {
         cycles: u32,
         compute: impl FnOnce(&mut Rows),
     ) {
+        /// The estimated cycles from which a curve is long.
+        const LONG: u32 = 50_000;
         let mut rows = [0; POINTS];
         let Some(is_known) = self.find_curve(area, layers, cycles, &mut rows) else {
             return;
@@ -477,7 +479,8 @@ impl<'pixels> Canvas<'pixels> {
         if !is_known {
             compute(&mut rows);
         }
-        self.finish_curve(area, &rows, layers, is_known);
+        let is_long = !is_known && cycles >= LONG;
+        self.finish_curve(area, &rows, layers, (is_known, is_long));
     }
 
     /// Counts a curve and gives it a part. Copies its rows and returns `true` if they are
@@ -514,11 +517,23 @@ impl<'pixels> Canvas<'pixels> {
             .then_some(is_known)
     }
 
-    /// Keeps the rows of a new curve, and draws its layers.
+    /// Keeps the rows of a new curve, and draws its layers. A step that has computed a long one
+    /// ends there, and the next step finds the curve and draws it.
     #[inline(never)]
-    fn finish_curve(&mut self, area: Area, rows: &Rows, layers: &[Layer], is_known: bool) {
+    fn finish_curve(
+        &mut self,
+        area: Area,
+        rows: &Rows,
+        layers: &[Layer],
+        (is_known, is_long): (bool, bool),
+    ) {
         if let (Some(curves), Some(name), false) = (&mut self.curves, self.curve, is_known) {
             curves.keep(name, rows);
+            if is_long && self.limit.cycles != u32::MAX {
+                self.limit.has_progress = true;
+                self.limit.is_full = true;
+                return;
+            }
         }
         self.layers(area, rows, layers);
     }
