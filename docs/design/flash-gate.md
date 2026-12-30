@@ -101,7 +101,7 @@ The rows are those of Section 8.1 of `docs/design/device-access.md`, in the same
 | --- | --- | --- |
 | Two backups | Pi, `flash-unit` hashes both files. `flash-gate` passes the attested values. | `backup N does not match the attestation` |
 | M-Bootloader and REC | Dev, `flash-gate` | `the attestation names no M-Bootloader test` |
-| Emulator tests | Dev, runner: `sound`, `silence`, and `recovery` | `the emulator check NAME failed` |
+| Emulator tests | Dev, runner: `sound`, `silence`, and `recovery` | `the emulator check NAME failed`, or `the emulator check NAME did not say that it passed` |
 | Recovery functions | Dev, runner: `recovery` | `the emulator check recovery failed` |
 | Proven recovery core, or the owner's answers | Dev, `recovery-hashes` and `flash-gate`, not in bootstrap mode | `not attested, so the build needs the owner at a terminal: the core hash, the dependency hash`, with only what differs, `this test build needs the owner at a terminal`, or `no date for FUNCTION` for a damaged attestation |
 | No failed recovery function | Pi, `flash-unit`, in every mode | `NAME has failed on the unit with this recovery core` |
@@ -209,7 +209,9 @@ After every check has passed, `flash-check` writes `target/flash/passed-IMAGE`. 
 - All other checks run in every case. These are the checks of the package, the crates, the build record, the flash code, the clock code, the code in RAM, and the RAM reader.
 - The backups, the battery limit, the limits of the addresses, and the comparison after the write do not change.
 - `flash`, `flash-bootstrap`, `flash-bootstrap-unattended`, and `flash-repeat` do not read the stamp.
-- `flash-check` runs the four checks each time, also with a valid stamp. Each run of the four deletes the old stamp first, so a failure leaves none.
+- `flash-check` runs the four checks each time, also with a valid stamp.
+- Each run that builds deletes the stamps of both images before it does anything that can fail. A run that fails therefore leaves none, and only the image of the last `flash-check` has one. `flash-approved` reads its own stamp first, so a stamp serves one write or one attempt.
+- No value of the stamp shows the environment. The gate therefore removes every variable that could change what a check does. These are `FM1_*`, which the emulator reads, `CI`, and `CARGO_TARGET_*_RUNNER`. `scripts/emulator-runner` removes `FM1_*` for every other run too.
 - The stamp appears in one step, because the gate writes another file and renames it.
 - It lies in `target/` of one worktree, so another worktree does not see it, and git ignores it.
 
@@ -638,7 +640,7 @@ A flash write in the same session should work afterwards, because the loader ins
 - One case runs the whole session of Section 7.2, from the first attestation to the first unattended write. `unit-prove` must store a proof only with the exit status of `vave-unit` and the reason in the boot record. A failure or an unclear end must block the rest of the session, the attestation, and another write of that recovery core, and a check that could not be made must store nothing. Two starts without REC must store nothing either, and the third must count as a failure. For `rec`, only an unchanged or lost boot record may give a proof. Other programs in the worktree must have no effect, and a changed program of the session must refuse. A check has to go on after its connection has ended, and it must trigger nothing if the failure cannot be stored.
 - `flash` has to write an audible build and a test build with foreign hashes or features only after the owner's answers, also with the first part of the attestation alone. With one foreign hash, it has to refuse without a terminal, with piped answers, with variables that name the owner, inside `tmux`, and after each wrong answer. With a stored failure, it has to refuse in each case, also if the failure cannot be read.
 - `flash-approved` has to write an audible build and a test build with foreign hashes, and to record `owner = chat`. It has to refuse a wrong SHA-256, a missing, old, or low battery count, a worktree with changes, a failed check, a stored failure, and an incomplete write. The repetition of its write has to refuse without the owner.
-- A valid stamp of `flash-check` has to leave out exactly the four checks of Section 5.2, and only for `flash-approved`. All four have to run after a stamp that is missing, too old, from the future, incomplete, or half written, and after one from another commit, package, image, or program. A check that fails has to leave no stamp.
+- A valid stamp of `flash-check` has to leave out exactly the four checks of Section 5.2, and only for `flash-approved`. All four have to run after a stamp that is missing, too old, from the future, incomplete, or half written, and after one from another commit, package, image, or program. A run that fails or is killed has to leave no stamp of either image. No variable of the emulator may reach a check, and a check that succeeds without its success text has to count as failed.
 - A line that a check prints has to appear before the check ends.
 - `flash-attest` has to write the file only after the last `yes`, and to replace one only after another. Without a terminal, inside `tmux`, with two different backups, with a missing proof, with proofs of another build, or with a wrong value it has to refuse.
 - `flash-forget-failure` has to delete the failure and every proof of its build, and nothing of another build. Without a terminal, inside `tmux` or `herdr`, with a wrong code, without the `yes`, or during a check it has to change nothing.

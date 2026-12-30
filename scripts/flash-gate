@@ -118,6 +118,12 @@ case "$#:${action}" in
     *) wrong_usage ;;
 esac
 
+# The emulator reads the first ones and Cargo the last, and emulator-runner waits in no
+# queue with CI. None of them may change what a check does, because no stamp shows them.
+while IFS= read -r name; do
+    [[ ! "${name}" =~ ^(FM1_.*|CI|CARGO_TARGET_.*_RUNNER)$ ]] || unset "${name}"
+done < <(compgen -e)
+
 # shellcheck source=scripts/device-toolchain.bash
 source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
 # shellcheck source=scripts/flash-common.bash
@@ -130,6 +136,14 @@ else
 fi
 declare -A product_ids=([audible]=FM-1_901 [test]=FM-1_902)
 scenario_checks="silence sound recovery-block recovery"
+declare -A success_texts=(
+    [silence]="sets the display up and answers its keys"
+    [sound]="sets the display up and answers its keys"
+    [recovery-block]="the same recovery core of "
+    [recovery]=" recovery scenarios went as expected"
+    [ram-reader]=" commands went as expected"
+    [ram-timing]="every command went as expected"
+)
 stamp_names=(commit image package_sha256 release_sha256 test_sha256 core_sha256 source_sha256 runner_sha256
     toolchain_sha256 checks checked_at)
 stamp_limit_s=86400
@@ -170,26 +184,37 @@ emulate() {
         silence:*"is not silent"*) refuse "the analogue output is not silent" ;;
         *) refuse "the emulator check ${check} failed" ;;
     esac
+    [[ "${output}" == *"${success_texts[${check}]}"* ]] || refuse "the emulator check ${check} did not say that it passed"
+}
+
+# No stamp stays behind when a run fails, also not that of the other image, because both
+# builds take part in each run. flash-approved puts its own one aside to compare it.
+take_stamps() {
+    local directory="${root}/target/flash"
+    stamp_file="${directory}/passed-${image}"
+    rm -rf -- "${taken_stamp:?}"
+    [[ "${action}" != approved || ! -e "${stamp_file}" ]] || mv -- "${stamp_file}" "${taken_stamp}"
+    rm -rf -- "${directory}"/passed-*
 }
 
 # Every program and every file of this run comes from the export, except the crates and
 # the toolchain, which all worktrees share.
 prepare_export() {
-    (use_packager) || refuse "the pinned toolchain cannot be used"
     mkdir -p -- "${root}/target/flash"
     exec 7<"${root}/target/flash"
     flock 7
+    taken_stamp="${root}/target/flash/taken-stamp"
+    take_stamps
+    (use_packager) || refuse "the pinned toolchain cannot be used"
     # The path of the source enters the names of the symbols and so the order of the
     # functions. Only the same path gives the same package for the same commit.
     work="${root}/target/flash/run"
     rm -rf -- "${work:?}"
     mkdir -- "${work}"
     # No package stays behind that someone could flash without the checks.
-    trap 'rm -rf -- "${work:?}"' EXIT
+    trap 'rm -rf -- "${work:?}" "${taken_stamp:?}"' EXIT
     export_commit "${work}/source"
     built="${work}/source/target/device"
-    # Outside the directory of the run, which is deleted, and one for each image.
-    stamp_file="${root}/target/flash/passed-${image}"
 }
 
 build_images() {
@@ -294,15 +319,15 @@ describe_scenarios() {
 stamp_objection() {
     local name age problem
     local -A stamp
-    if [[ ! -e "${stamp_file}" ]]; then
+    if [[ ! -e "${taken_stamp}" ]]; then
         printf 'there is no stamp of flash-gate check\n'
         return
     fi
-    if ! problem="$(read_fields "${stamp_file}" "the stamp" "the value" stamp "${stamp_names[@]}" 2>&1)"; then
+    if ! problem="$(read_fields "${taken_stamp}" "the stamp" "the value" stamp "${stamp_names[@]}" 2>&1)"; then
         printf '%s\n' "${problem#refused: }"
         return
     fi
-    read_fields "${stamp_file}" "the stamp" "the value" stamp "${stamp_names[@]}"
+    read_fields "${taken_stamp}" "the stamp" "the value" stamp "${stamp_names[@]}"
     for name in "${stamp_names[@]}"; do
         if [[ -z "${stamp[${name}]:-}" ]]; then
             printf 'the stamp lacks the value %s\n' "${name}"
@@ -345,8 +370,6 @@ run_scenarios() {
         fi
         step "every emulator check runs, because ${objection}"
     fi
-    # A run that fails leaves no stamp of an earlier one.
-    rm -f -- "${stamp_file:?}"
     emulate silence "${built}/vave-firmware-test.bin"
     emulate sound "${built}/vave-firmware.bin"
     emulate recovery-block "${built}/vave-firmware.bin" "${built}/vave-firmware-test.bin" "${built}/vave-recovery-core.bin"

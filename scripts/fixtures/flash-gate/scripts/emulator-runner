@@ -7,6 +7,7 @@ if [[ "$3" == ram-timing-arguments ]]; then
     value timing-arguments "$(<"${FAKE_LIBRARY%/*}/ram-timing-arguments")"
     exit
 fi
+compgen -e | grep -E '^(FM1_|CI$|CARGO_TARGET_)' >>"${FAKE}/environment" || true
 record "check $3 $(cat -- "${@:4}" | tr '\n' ',')"
 if [[ -e "${FAKE}/set/waits" ]]; then
     printf 'emulator-queue: %s waits\n' "$3" >&2
@@ -15,6 +16,10 @@ if [[ -e "${FAKE}/set/waits" ]]; then
         read -r -t 0.1 <> <(:) || true
     done
     grep --quiet "^emulator-queue: $3 waits\$" "${FAKE%/*}/output"
+fi
+# The gate leads the session.
+if [[ "$3" == recovery && -e "${FAKE}/set/kill-gate" ]]; then
+    kill -"$(<"${FAKE}/set/kill-gate")" "$(ps -o sid= -p $$ | tr -d ' ')"
 fi
 # check-ram-reader and check-ram-timing are the names of other fakes.
 check="${3/%ram-reader/ram-reader-run}"
@@ -32,3 +37,12 @@ fi
 if [[ "$3" == "$(value commit-at recovery)" && -e "${FAKE}/set/change-commit" ]]; then
     git -C "${FAKE%/*}/repository" commit --quiet --allow-empty --message Later
 fi
+case "$3" in
+    silence | sound) text="sets the display up and answers its keys, and more" ;;
+    recovery-block) text="the same recovery core of 1 bytes" ;;
+    recovery) text="152 recovery scenarios went as expected" ;;
+    ram-reader) text="7 commands went as expected" ;;
+    ram-timing) text="every command went as expected, and more" ;;
+    *) text="" ;;
+esac
+value "text-$3" "$4: ${text}"
