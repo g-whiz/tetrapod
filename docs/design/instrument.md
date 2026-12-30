@@ -514,7 +514,7 @@ The third run has both. In addition, the four modulators of each track, the samp
 
 Before the modulators could move the equalizers and the sampler, the same run had a mean of 55.7% to 58.2% and a slowest block of 80.1%. An equalizer whose bands move needs 42,200 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
 
-The last run also chooses the most expensive settings that the controls reach. The filters of the first slot and of both synthesizers have 24 dB per octave, and the distortion is a sine fold with a bias and a tone. Every effect has a mix of 50% (calculated by the same model, on 2026-12-30):
+The last run also chooses the most expensive settings that the controls reach. The filters of the first slot and of both synthesizers have 24 dB per octave, and the distortion is a sine fold with a bias and a tone. Every effect has a mix of 50%. All 16 chops of the sampler play with `Stretch` at the highest pitch, so they read 2 samples for each frame, which is the most that a stretched chop may read (Section 4.2.6 of `docs/design/engine.md`). The first modulator also moves the cycles of all chops by a quarter of the range of `Cycle` (calculated by the same model, on 2026-12-30):
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | Slowest block while knobs turn on the pages of the three effects | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
