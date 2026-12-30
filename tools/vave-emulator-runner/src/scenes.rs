@@ -75,10 +75,10 @@ const LOW_24: i32 = 2;
 const TRACKS: i32 = 4;
 /// The white keys that select the 16 chops, in semitones from the first one.
 const CHOP_KEYS: [u8; 16] = [0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26];
-/// The turns from a chop at the tempo to a stretched one, and to the pitch an octave higher, at
-/// which a stretched chop reads the most samples.
+/// The turns from a chop at the tempo to a stretched one, and to the highest pitch. A stretched
+/// chop reads at most 2 samples for each frame, which a break at 22 kHz reaches 2 octaves up.
 const STRETCHED: i32 = 1;
-const OCTAVE: i32 = 12;
+const HIGHEST_PITCH: i32 = 32;
 /// The turns that let a modulator move the cycle over a quarter of the range of its parameter.
 const HALF_CYCLES: i32 = 25;
 
@@ -208,7 +208,7 @@ fn stretch_chops(script: &mut Script) -> Result<(), PrototypeError> {
         script.tap(FIRST_KEY + key)?;
         script.turn(speed, STRETCHED)?;
         script.expect_new_value("the speed of a chop")?;
-        script.turn(pitch, OCTAVE)?;
+        script.turn(pitch, HIGHEST_PITCH)?;
         script.expect_new_value("the pitch of a chop")?;
     }
     script.key(LFO, true)?;
