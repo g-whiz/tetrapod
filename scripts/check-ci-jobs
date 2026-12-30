@@ -29,6 +29,7 @@ reports:
 - a job that the last job, result, does not wait for
 - a job that may be skipped for another reason than the decision of the job scope, or
   that does not hide the documents although it may be skipped
+- a job scope or result without the exact lines that decide and that report
 The workflow is read line by line, as check-workflow-pins does. A job runs the recipes
 in its lines "run: just RECIPE" and in the list recipe of its matrix, one in each
 line. Other forms and steps with a condition are not seen, so their recipes are
@@ -47,6 +48,13 @@ PACKED_IMAGES = re.compile(r"^    (vave-[a-z-]+(?: \| vave-[a-z-]+)*)\)", re.MUL
 RESULT_JOB = "result"
 CONDITION = "${{ !cancelled() && needs.scope.outputs.code != 'skip' }}"
 HIDING_STEPS = ("*hide-documents", "&hide-documents")
+DECISION = "${{ steps.decide.outputs.code }}"
+# The lines of the step after its name. A condition or another command in it could let a
+# run pass that did not do every check.
+DECIDING_LINES = {
+    "scope": ("id: decide", "env:", "GH_TOKEN: ${{ github.token }}", "run: just ci-scope decide"),
+    RESULT_JOB: ("env:", "NEEDS: ${{ toJSON(needs) }}", "run: just ci-scope report"),
+}
 MATRIX_RUN = 'just "${recipe[@]}"'
 WORD = r"[A-Za-z0-9_-]+"
 RUN = re.compile(rf"^just ({WORD}(?: {WORD})*)$")
@@ -68,6 +76,7 @@ class Step:
 @dataclass
 class Job:
     keys: dict[str, str] = field(default_factory=dict)
+    outputs: dict[str, str] = field(default_factory=dict)
     recipes: list[tuple[str, ...]] = field(default_factory=list)
     steps: list[Step] = field(default_factory=list)
 
@@ -128,6 +137,8 @@ def jobs_of(text):
         job = jobs.setdefault(path[1], Job())
         if len(path) == 3 and key is not None:
             job.keys[key] = value
+        elif len(path) == 4 and path[2] == "outputs" and key is not None:
+            job.outputs[key] = value
         elif path[2:] == ["strategy", "matrix", "recipe"] and key is None:
             words = unquote(value).split()
             if not words:
@@ -170,9 +181,20 @@ def check_job(name, job, scope):
     return findings
 
 
+def check_deciding_steps(jobs):
+    findings = []
+    for name, expected in DECIDING_LINES.items():
+        found = [tuple(line.strip() for line in step.lines if line.strip())[1:] for step in jobs.get(name, Job()).steps]
+        if expected not in found:
+            findings.append(f"the job {name} needs a step with a name and then exactly: {' | '.join(expected)}")
+    if jobs.get("scope", Job()).outputs.get("code") != DECISION:
+        findings.append(f"the job scope needs the output 'code: {DECISION}'")
+    return findings
+
+
 def check(recipes, text, scope):
     jobs = jobs_of(text)
-    findings = []
+    findings = check_deciding_steps(jobs)
     result = jobs.pop(RESULT_JOB, None)
     if result is None:
         raise SetupError(f"{WORKFLOW} has no job {RESULT_JOB}")

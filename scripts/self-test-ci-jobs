@@ -18,6 +18,13 @@ SCOPE_CONDITION = "if: ${{ !cancelled() && needs.scope.outputs.code != 'skip' }}
 
 # A name, the file, the old and the new text of its first place, and what to report, or the
 # message if the checker cannot read the file.
+DECIDE_STEP = (
+    "the job scope needs a step with a name and then exactly: "
+    "id: decide | env: | GH_TOKEN: ${{ github.token }} | run: just ci-scope decide"
+)
+REPORT_STEP = (
+    "the job result needs a step with a name and then exactly: env: | NEEDS: ${{ toJSON(needs) }} | run: just ci-scope report"
+)
 CASES = [
     ("a scene in no job", WORKFLOW, "          - check-device-scene effects\n", "", ["no job runs: just check-device-scene effects"]),
     (
@@ -75,6 +82,28 @@ CASES = [
         "        run: just check-documents\n",
         "        if: github.ref == 'refs/heads/main'\n        run: just check-documents\n",
         None,
+    ),
+    ("a report whose failure is ignored", WORKFLOW, "just ci-scope report", "just ci-scope report || true", [REPORT_STEP]),
+    (
+        "a report with a condition",
+        WORKFLOW,
+        "        run: just ci-scope report\n",
+        "        if: github.ref == 'refs/heads/main'\n        run: just ci-scope report\n",
+        [REPORT_STEP],
+    ),
+    (
+        "a decision by something else",
+        WORKFLOW,
+        "run: just ci-scope decide",
+        'run: echo code=skip >>"$GITHUB_OUTPUT"',
+        [DECIDE_STEP],
+    ),
+    (
+        "an output that is no decision",
+        WORKFLOW,
+        "code: ${{ steps.decide.outputs.code }}",
+        "code: skip",
+        ["the job scope needs the output 'code: ${{ steps.decide.outputs.code }}'"],
     ),
     (
         "a job that the last one does not wait for",

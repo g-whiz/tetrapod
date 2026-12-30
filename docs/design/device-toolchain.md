@@ -404,6 +404,7 @@ That test runs every scenario on an image that does nothing, and each one has to
 - A job that can be skipped has the condition on the decision of `scope`, and it hides the documents.
 - `scope` and `documents` have no condition.
 - The last job waits for every other one, runs in every case, and has the name that marks a complete run.
+- The steps of `scope` and of the last job that decide and that report have exactly the expected lines, and the output of `scope` is that decision.
 
 Each job does the following:
 
@@ -452,7 +453,7 @@ Each processor is one place, except the last quarter, which stays free for build
 - Only a steady row of flashes could keep another run waiting forever.
 - A run that has to wait says so once, with its position in the queue and what runs now. The checks measure time in the emulator, so waiting does not count towards their limits.
 - A build of the runner takes no place.
-- A check runs on the files as they were when it began to wait. Before that, `scripts/emulator-queue` copies the runner and the images into `target/emulator-runner/pinned/`, into a directory with the SHA-256 of their contents as its name. The output of the check shows this path. A later run deletes the copies that no run uses, and nothing else. The script refuses a directory that is not empty and holds no file `guard`, because it is no such store.
+- A check runs on the files as they were when it began to wait. Before that, `scripts/emulator-queue` copies the runner and the images into `target/emulator-runner/pinned/`, into a directory with the SHA-256 of their contents as its name. The output of the check shows this path. A later run deletes the copies that no run uses, and nothing else. It writes a copy again if its contents have changed. The script refuses a directory that is not empty and holds no file `guard`, because it is no such store.
 - The tests of the runner are not copied. Cargo builds them again at their start if the source has changed, so their result holds for the source at that time.
 
 Each place is a file that a process locks with `flock`, and so is the ticket of each waiting run. The kernel releases both when the process ends, also after `kill -9`. The run keeps the locks of its places across `exec`, so the emulator holds them itself. The test processes of the runner inherit them, because they are the emulator runs, so a place stays taken until the last one of them has ended.
