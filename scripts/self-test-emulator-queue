@@ -1,0 +1,285 @@
+#!/usr/bin/env -S python3 -I
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+USAGE = """usage: self-test-emulator-queue
+
+Runs emulator-queue with small programs in place of the emulator, in a directory of
+its own and on 4 processors, of which 3 are places and 1 is for builds. Checks the
+order, the limit, killed runs, and that a flash goes first. Exits 1 on a failure."""
+
+QUEUE = Path(__file__).resolve().parent / "emulator-queue"
+PROGRAM = """nproc >"$1.processors"
+echo "$1" >>starts
+until [[ -e "$1.end" ]]; do sleep 0.05; done"""
+LIMIT_S = 30
+# Long enough for a run that may start to look for its place several times.
+SETTLE_S = 1.6
+
+
+class Failure(Exception):
+    pass
+
+
+def expect(condition, text):
+    if not condition:
+        raise Failure(text)
+
+
+def until(condition, text):
+    end = time.monotonic() + LIMIT_S
+    while not condition():
+        expect(time.monotonic() < end, f"{text} did not happen within {LIMIT_S} s")
+        time.sleep(0.02)
+
+
+class Case:
+    def __init__(self, directory):
+        self.directory = directory
+        self.environment = {**os.environ, "XDG_RUNTIME_DIR": str(directory)}
+        self.processes = {}
+
+    def start(self, name, check="sound", *options, program=PROGRAM):
+        with open(self.directory / f"{name}.log", "w") as log:
+            self.processes[name] = subprocess.Popen(
+                [QUEUE, "run", *options, check, "bash", "-c", program, "bash", name],
+                cwd=self.directory,
+                env=self.environment,
+                stdout=log,
+                stderr=log,
+                start_new_session=True,
+            )
+
+    def wait_in_queue(self, name, *arguments):
+        self.start(name, *arguments)
+        until(lambda: "waits for" in self.log(name), f"the wait of {name}")
+
+    def run(self, name, *arguments):
+        self.start(name, *arguments)
+        self.expect_start(name)
+
+    def log(self, name):
+        return (self.directory / f"{name}.log").read_text()
+
+    def starts(self):
+        path = self.directory / "starts"
+        return path.read_text().split() if path.exists() else []
+
+    def expect_start(self, name):
+        until(lambda: name in self.starts(), f"the start of {name}")
+
+    def expect_no_start(self, *names):
+        time.sleep(SETTLE_S)
+        for name in names:
+            expect(name not in self.starts(), f"{name} started too early")
+
+    def end(self, name):
+        (self.directory / f"{name}.end").touch()
+        expect(self.processes[name].wait(LIMIT_S) == 0, f"{name} failed: {self.log(name)}")
+
+    def kill(self, name):
+        self.processes[name].kill()
+        self.processes[name].wait(LIMIT_S)
+
+    def show(self):
+        return subprocess.run([QUEUE, "show"], env=self.environment, capture_output=True, text=True, check=True).stdout
+
+    def clean_up(self):
+        for process in self.processes.values():
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait(LIMIT_S)
+
+
+def starts_in_order(case):
+    case.run("first", "sound-in-time")
+    names = ["one", "all", "other", "last"]
+    for name, check in zip(names, ["sound", "sound-in-time", "silence", "results"]):
+        case.wait_in_queue(name, check)
+    case.end("first")
+    case.expect_start("one")
+    # Two places are free, and all needs three. Nobody may overtake it.
+    case.expect_no_start("all", "other", "last")
+    case.end("one")
+    case.expect_start("all")
+    case.expect_no_start("other", "last")
+    case.end("all")
+    case.expect_start("last")
+    expect(case.starts() == ["first", *names], f"the order was {case.starts()}")
+
+
+def counts_threads(case):
+    for name in ("one", "two", "three"):
+        case.run(name)
+    case.wait_in_queue("four")
+    case.expect_no_start("four")
+    case.end("two")
+    case.expect_start("four")
+    for name, processors in (("one", "1"), ("four", "1")):
+        expect((case.directory / f"{name}.processors").read_text().strip() == processors, f"{name} may use more")
+
+
+def takes_what_is_free(case):
+    case.run("recovery", "recovery")
+    expect((case.directory / "recovery.processors").read_text().strip() == "3", "recovery has not all three places")
+
+
+def killed_holder(case):
+    case.run("holder", "sound-in-time")
+    case.wait_in_queue("next")
+    case.kill("holder")
+    case.expect_start("next")
+
+
+def killed_waiter(case):
+    case.run("holder", "sound-in-time")
+    case.wait_in_queue("dead", "sound-in-time")
+    case.wait_in_queue("next")
+    case.kill("dead")
+    expect("1 runs wait" in case.show(), f"the dead run still waits: {case.show()}")
+    case.end("holder")
+    case.expect_start("next")
+    expect("dead" not in case.starts(), "the dead run started")
+
+
+def killed_waiter_with_places(case):
+    for name in ("one", "two"):
+        case.run(name)
+    # This one holds the third place while it waits for the others.
+    case.wait_in_queue("dead", "sound-in-time")
+    case.wait_in_queue("next")
+    case.expect_no_start("next")
+    case.kill("dead")
+    case.expect_start("next")
+
+
+def test_process_keeps_its_place(case):
+    program = 'echo "$1" >>starts; (until [[ -e "$1.end" ]]; do sleep 0.05; done) & wait'
+    case.start("tests", "tests", program=program)
+    case.expect_start("tests")
+    case.wait_in_queue("next")
+    case.kill("tests")
+    case.expect_no_start("next")
+    (case.directory / "tests.end").touch()
+    case.expect_start("next")
+
+
+def flash_uses_places_for_builds(case):
+    case.run("holder", "sound-in-time")
+    case.wait_in_queue("waiter")
+    case.run("flash", "sound", "--first")
+    case.expect_no_start("waiter")
+
+
+def flash_goes_first(case):
+    for name in ("one", "two"):
+        case.run(name)
+    # The waiter already holds the third place, and has to give it back.
+    case.wait_in_queue("waiter", "sound-in-time")
+    case.wait_in_queue("later")
+    case.wait_in_queue("flash", "recovery", "--first")
+    expect("at place 1 of the queue" in case.log("flash"), case.log("flash"))
+    case.end("one")
+    case.expect_no_start("waiter", "later", "flash")
+    case.end("two")
+    case.expect_start("flash")
+    case.expect_no_start("waiter", "later")
+    case.end("flash")
+    case.expect_start("waiter")
+    case.end("waiter")
+    case.expect_start("later")
+
+
+def tells_the_wait_once(case):
+    case.run("holder", "sound-in-time")
+    case.wait_in_queue("waiter", "silence")
+    case.expect_no_start("waiter")
+    log = case.log("waiter")
+    expect(log.count("\n") == 1 and "Now runs: sound-in-time with 3 threads" in log, f"the log holds: {log}")
+    shown = case.show()
+    for text in ("3 threads run, and 3 may", "1 runs wait", "  1. silence for 0 min"):
+        expect(text in shown, f"show lacks '{text}': {shown}")
+    case.end("holder")
+    case.expect_start("waiter")
+    expect("silence starts with 1 threads after it waited" in case.log("waiter"), case.log("waiter"))
+
+
+def runs_without_emulator_do_not_wait(case):
+    case.run("holder", "sound-in-time")
+    case.run("package", "package")
+
+
+def passes_the_status_on(case):
+    for program, status in (("exit 3", 3), ("kill -PIPE $$", -signal.SIGPIPE)):
+        case.start("status", program=program)
+        found = case.processes["status"].wait(LIMIT_S)
+        expect(found == status, f"'{program}' gave {found}")
+    result = subprocess.run([QUEUE, "run", "sound", "/no/such/program"], env=case.environment, capture_output=True, text=True, check=False)
+    expect(result.returncode == 2 and "cannot run /no/such/program" in result.stderr, result.stderr)
+    for arguments in ([], ["run"], ["run", "sound"], ["show", "more"]):
+        result = subprocess.run([QUEUE, *arguments], env=case.environment, capture_output=True, text=True, check=False)
+        expect(result.returncode == 2 and result.stderr.startswith("usage:"), f"{arguments} gave no usage")
+
+
+def refuses_an_open_directory(case):
+    shared = case.directory / "vave-emulator-queue"
+    shared.mkdir()
+    shared.chmod(0o755)
+    case.start("run")
+    expect(case.processes["run"].wait(LIMIT_S) == 2, "an open directory was used")
+    expect("only this user can enter" in case.log("run"), case.log("run"))
+
+
+CASES = [
+    starts_in_order,
+    counts_threads,
+    takes_what_is_free,
+    killed_holder,
+    killed_waiter,
+    killed_waiter_with_places,
+    test_process_keeps_its_place,
+    flash_uses_places_for_builds,
+    flash_goes_first,
+    tells_the_wait_once,
+    runs_without_emulator_do_not_wait,
+    passes_the_status_on,
+    refuses_an_open_directory,
+]
+
+
+def main(argv):
+    if argv:
+        print(USAGE, file=sys.stdout if argv in (["-h"], ["--help"]) else sys.stderr)
+        return 0 if argv in (["-h"], ["--help"]) else 2
+    processors = sorted(os.sched_getaffinity(0))[:4]
+    if len(processors) < 4:
+        print("self-test-emulator-queue: needs 4 processors", file=sys.stderr)
+        return 2
+    os.sched_setaffinity(0, processors)
+    failed = 0
+    for test in CASES:
+        with tempfile.TemporaryDirectory(prefix="emulator-queue-") as directory:
+            case = Case(Path(directory))
+            try:
+                test(case)
+            except Failure as failure:
+                failed += 1
+                print(f"FAIL {test.__name__}: {failure}")
+            finally:
+                case.clean_up()
+    if failed:
+        print(f"emulator-queue self-test failed: {failed} of {len(CASES)} cases")
+        return 1
+    print(f"emulator-queue self-test passed: {len(CASES)} cases")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

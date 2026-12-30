@@ -10,9 +10,17 @@ interface_map := "docs/design/interface-map.toml"
 default:
     @just --list --unsorted
 
-# Run every check: prose, shell, the self-tests of the checkers, spelling, TOML formatting, workflows, references to project documents, the map and the tables of the interface, the Rust checks that no target affects, and the Rust checks on the host
+# Run every check: those that read Markdown, and those of the code
 [group('checks')]
-check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-doctest-attributes-self-test check-feature-docs-self-test check-workflow-pins-self-test check-doc-references-self-test check-lint-tables-self-test merge-branch-self-test interface-page-self-test page-files-self-test publish-page-self-test flash-gate-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-interface-map check-interface-map-self-test check-interface-controls check-breaks check-breaks-self-test check-interface-shapes check-rust check-host
+check: check-documents check-code
+
+# Run the checks that read Markdown, which also read the text in Rust and other files: prose, spelling, references to project documents, and doctest attributes, with the self-tests of their checkers
+[group('checks')]
+check-documents: check-prose check-prose-self-test check-typos check-doc-references check-doc-references-self-test check-doctest-attributes check-doctest-attributes-self-test
+
+# Run the checks that read no Markdown: shell, the self-tests of the other checkers, TOML formatting, workflows, the jobs of CI, the map and the tables of the interface, the Rust checks that no target affects, and the Rust checks on the host
+[group('checks')]
+check-code: check-shell check-commit-message-self-test check-rust-comments-self-test check-doc-headings-self-test check-feature-docs-self-test check-workflow-pins-self-test check-lint-tables-self-test merge-branch-self-test interface-page-self-test page-files-self-test publish-page-self-test flash-gate-self-test emulator-queue-self-test check-toml check-workflows check-workflow-pins check-ci-jobs check-ci-jobs-self-test ci-scope-self-test check-interface-map check-interface-map-self-test check-interface-controls check-breaks check-breaks-self-test check-interface-shapes check-rust check-host
 
 # Check the prose of Markdown files and of Rust documentation comments in the given files, or in every Markdown and Rust file when none are given
 [group('checks')]
@@ -137,6 +145,21 @@ check-workflow-pins *paths:
 check-workflow-pins-self-test:
     @python3 -I scripts/self-test-checker check-workflow-pins
 
+# Check that the jobs of CI together run every check of check and of check-device, and that the last job waits for every other one
+[group('checks')]
+check-ci-jobs:
+    @python3 -I scripts/check-ci-jobs
+
+# Check with changed copies of the workflow, the justfile, and a script that check-ci-jobs finds each check that no job runs
+[group('checks')]
+check-ci-jobs-self-test:
+    @python3 -I scripts/self-test-ci-jobs
+
+# Check in a throwaway repository with a stand-in for gh that CI skips jobs only when a complete run counts for the commit, and that its last job fails when a check did not run
+[group('checks')]
+ci-scope-self-test:
+    @python3 -I scripts/self-test-ci-scope
+
 # Check that code and configuration cite no project document, section, or rule identifier, in the given files or in every Rust, TOML, YAML, and JSON file, the justfile, and every file under scripts/ except the cases of this checker when none are given
 [group('checks')]
 [no-cd]
@@ -259,6 +282,11 @@ test-host-store-search:
 check-deny:
     cargo deny ${CI:+--locked} check
 
+# Check the security advisories, licences, and sources of the dependencies of both workspaces with cargo-deny, which needs network access and no device toolchain. The advisories change without a commit, so CI always runs it
+[group('checks')]
+check-advisories: check-deny
+    cargo deny ${CI:+--locked} --manifest-path tools/vave-emulator-runner/Cargo.toml --config tools/vave-emulator-runner/deny.toml check
+
 # Check every file of the repository for spelling mistakes
 [group('checks')]
 check-typos:
@@ -325,12 +353,12 @@ check-device-sound: (device-build "vave-firmware") (device-build "vave-firmware-
 
 # Check that each scene of the song in the release build plays without a late block and with at least 15 pictures a second and with moving water in the time that the chip needs by the model of its caches, also with three insert effects on each track, and with four modulators on each track, and with both, where the modulators also move an equalizer on each track, and with stretched chops, steep filters, and the distortion that needs the most time as well
 [group('device')]
-check-device-scenes: (device-build "vave-firmware")
-    @scripts/emulator-runner run -- sound-in-time target/device/vave-firmware.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
-    @scripts/emulator-runner run -- effects-in-time target/device/vave-firmware.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
-    @scripts/emulator-runner run -- modulation-in-time target/device/vave-firmware.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
-    @scripts/emulator-runner run -- everything-in-time target/device/vave-firmware.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
-    @scripts/emulator-runner run -- costliest-in-time target/device/vave-firmware.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
+check-device-scenes: (check-device-scene "sound") (check-device-scene "effects") (check-device-scene "modulation") (check-device-scene "everything") (check-device-scene "costliest")
+
+# Run one part of check-device-scenes, which CI runs beside the others: sound, effects, modulation, everything, or costliest
+[group('device')]
+check-device-scene SETUP: (device-build "vave-firmware")
+    @scripts/emulator-runner run -- "$1-in-time" target/device/vave-firmware.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
 
 # Check that the kernels give the same results in the emulator as on the host, bit for bit, and that no portable code in them multiplies or divides 64-bit numbers
 [group('device')]
@@ -467,8 +495,16 @@ recovery-inputs:
 
 # Check that the device checks reject images that they must not accept, and that the dependency hash changes with everything that can alter the recovery functions, and that the check of the build rejects unsafe code that the hashes do not show
 [group('device')]
-check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype")
-    @scripts/self-test-device-checks
+check-device-self-test: (check-device-self-test-images "download-mode") (check-device-self-test-images "reset-stack") check-device-self-test-others
+
+# Run the device checks on one part of the images that they must reject: download-mode or reset-stack, which each take a run of every recovery scenario and which CI runs beside the others, or others
+[group('device')]
+check-device-self-test-images PART: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype")
+    @scripts/self-test-device-checks "$1"
+
+# Run the parts of check-device-self-test that need no run of every recovery scenario, which CI runs beside the others
+[group('device')]
+check-device-self-test-others: (check-device-self-test-images "others")
     @scripts/self-test-recovery-hashes
     @scripts/self-test-build-record
 
@@ -659,6 +695,16 @@ check-emulator-runner:
 [group('device')]
 test-emulator-runner:
     CARGO_BUILD_WARNINGS=deny scripts/emulator-runner nextest run --no-tests=fail
+
+# Show which emulator runs of all worktrees run now, and which wait for a place and in what order
+[group('device')]
+emulator-queue:
+    @scripts/emulator-queue show
+
+# Check with small programs in place of the emulator that its runs keep to the limit and to their order, that a killed run frees its place, and that a flash goes first
+[group('device')]
+emulator-queue-self-test:
+    @python3 -I scripts/self-test-emulator-queue
 
 # Build, package, and check vave-firmware or vave-firmware-test as before a flash write, without the attestation and without contact to the recovery computer
 [group('unit')]
