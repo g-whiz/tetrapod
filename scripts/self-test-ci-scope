@@ -300,6 +300,32 @@ def stalled(program):
     return test
 
 
+def fetch_that_holds_a_lock(case):
+    """The first fetch stalls with a lock file, and the next one must not find it."""
+    older = case.commit({"docs/one.md": "b"})
+    case.add_run(case.base)
+    case.add_run(older)
+    case.commit({"docs/one.md": "c"})
+    real = subprocess.run(["which", "git"], capture_output=True, text=True, check=True).stdout.strip()
+    clone = case.clone()
+    case.clone = lambda: clone
+    lock, stalled_once = clone / ".git/shallow.lock", case.work / "stalled"
+    (case.work / "bin/git").write_text(
+        f"""#!/bin/sh
+if [ "$1" = fetch ] && [ ! -e "{stalled_once}" ]; then
+    touch "{stalled_once}" "{lock}"
+    trap 'rm "{lock}"; exit 143' TERM
+    sleep 60 &
+    wait
+fi
+exec {real} "$@"
+"""
+    )
+    (case.work / "bin/git").chmod(0o755)
+    with_limit(case, "COMMAND_LIMIT_S", 2)
+    case.expect_skip(case.base, "differs only in documents")
+
+
 def hides_documents(case):
     clone = case.clone()
     result = case.call(clone, "hide-documents")
@@ -356,6 +382,7 @@ CASES = {
     "a search that takes too long": long_search,
     "a request that stalls": stalled("gh"),
     "a fetch that stalls": stalled("git"),
+    "a fetch that stalls with a lock file": fetch_that_holds_a_lock,
     "an answer without runs": answer({"message": "Not Found"}),
     "an answer of another form": answer({"workflow_runs": [{"id": 1}]}),
     "the documents": hides_documents,

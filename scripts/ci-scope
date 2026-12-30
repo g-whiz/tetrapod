@@ -1,8 +1,10 @@
 #!/usr/bin/env -S python3 -I
+import contextlib
 import datetime
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -47,6 +49,7 @@ MAXIMUM_AGE = datetime.timedelta(days=7)
 MAXIMUM_COMPARED = 10
 # A stalled connection must end long before the time limit of the job, which would fail.
 COMMAND_LIMIT_S = 60
+STOP_LIMIT_S = 5
 SEARCH_LIMIT_S = 300
 DOCUMENT = re.compile(r"(AGENTS|CLAUDE)\.md|docs/.+\.md")
 HIDDEN = ("/*", "!/AGENTS.md", "!/CLAUDE.md", "!/docs/**/*.md")
@@ -60,14 +63,29 @@ class ScopeError(Exception):
 
 def output_of(*command):
     try:
-        result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=COMMAND_LIMIT_S)
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
     except OSError as error:
         raise ScopeError(f"cannot run {command[0]}: {error.strerror}") from error
-    except subprocess.TimeoutExpired as error:
-        raise ScopeError(f"{command[0]} {command[1]} did not end within {COMMAND_LIMIT_S} s") from error
-    if result.returncode != 0:
-        raise ScopeError(f"{command[0]} {command[1]} failed: {result.stderr.strip()}")
-    return result.stdout
+    with process:
+        try:
+            output, errors = process.communicate(timeout=COMMAND_LIMIT_S)
+        except subprocess.TimeoutExpired as error:
+            stop(process)
+            raise ScopeError(f"{command[0]} {command[1]} did not end within {COMMAND_LIMIT_S} s") from error
+    if process.returncode != 0:
+        raise ScopeError(f"{command[0]} {command[1]} failed: {errors.strip()}")
+    return output
+
+
+def stop(process):
+    """Ends the process and those that it started. SIGTERM comes first, because git removes
+    its lock files then, and the next fetch would fail on one."""
+    for number in (signal.SIGTERM, signal.SIGKILL):
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, number)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(STOP_LIMIT_S)
+            return
 
 
 def github(path):
