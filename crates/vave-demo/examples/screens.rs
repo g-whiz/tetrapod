@@ -13,8 +13,8 @@ use vave_seq::{
     NoteNumber, Pitch, RepeatLevel, Repeats, TRACKS, TrackIndex,
 };
 use vave_ui::{
-    Button, Control, Event, Interface, Key, Knob, Picture, RequestOutcome, Screen, Session,
-    StoredProject, Time,
+    Button, Control, Event, Interface, Key, Knob, Miniature, Picture, RequestOutcome, Screen,
+    Session, StoredProject, Time,
 };
 
 const SIZE: usize = 240;
@@ -897,6 +897,13 @@ fn show_projects(
         &StoredProject::Empty,
     );
     device.save("failed-save")?;
+    let older = StoredProject::Older(Miniature::of(device.session.song()));
+    let ready = StoredProject::Ready(Miniature::of(device.session.song()));
+    device
+        .interface
+        .offer_projects(&[ready, older, StoredProject::Unreadable, ready], None);
+    device.play(1_100);
+    device.save("projects-older")?;
     device
         .interface
         .offer_projects(&[StoredProject::Unreadable; 4], None);

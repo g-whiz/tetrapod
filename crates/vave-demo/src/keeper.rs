@@ -2,8 +2,9 @@ use core::fmt;
 
 use vave_mod::Patch;
 use vave_project::{
-    CATALOGUE, FlashError, FlashPlace, PAGE_BYTES, PLACE_BYTES, PLACES, PageIndex, Progress,
-    Project, ProjectFlash, ProjectSlot, SECTOR_BYTES, SaveStart, SectorIndex, SlotContent, Store,
+    CATALOGUE, DamagedCopy, FlashError, FlashPlace, PAGE_BYTES, PLACE_BYTES, PLACES, PageIndex,
+    Progress, Project, ProjectFlash, ProjectSlot, SECTOR_BYTES, SaveError, SaveStart, SectorIndex,
+    SlotContent, SlotState, Store,
 };
 use vave_ui::{
     Interface, Miniature, ProjectNumber, ProjectRequest, RequestOutcome, Session, StoredProject,
@@ -121,12 +122,20 @@ impl<'a, F: ProjectFlash> Keeper<'a, F> {
     /// Reads a project from the flash, which leaves it in the memory if it can be read.
     #[inline(never)]
     fn look_at(&mut self, number: ProjectNumber) -> StoredProject {
-        if self.is_empty(number) {
+        let state = slot(number).map(|slot| self.store.slot(slot));
+        let is_older = state.is_some_and(SlotState::is_older_copy);
+        let is_empty = state.is_some_and(|state| state.content() == SlotContent::Empty);
+        if is_empty && !is_older {
             StoredProject::Empty
-        } else if self.load(number) {
-            StoredProject::Ready(Miniature::of(self.memory.project.song()))
-        } else {
+        } else if !self.load(number) {
             StoredProject::Unreadable
+        } else {
+            let miniature = Miniature::of(self.memory.project.song());
+            if is_older {
+                StoredProject::Older(miniature)
+            } else {
+                StoredProject::Ready(miniature)
+            }
         }
     }
 
@@ -167,6 +176,17 @@ impl<'a, F: ProjectFlash> Keeper<'a, F> {
                 RequestOutcome::Failed
             };
             interface.finish_project_request(session, outcome, &stored);
+            if !is_done {
+                self.look_at_others(place, interface);
+            }
+        }
+    }
+
+    /// Reads the other places again, because one of them can be the reason of a failure.
+    fn look_at_others(&mut self, place: ProjectNumber, interface: &mut Interface) {
+        for number in ProjectNumber::all().filter(|number| *number != place) {
+            let stored = self.look_at(number);
+            interface.set_stored_project(number, &stored);
         }
     }
 
@@ -176,10 +196,6 @@ impl<'a, F: ProjectFlash> Keeper<'a, F> {
             let stored = self.look_at(request.place());
             interface.finish_project_request(session, RequestOutcome::Failed, &stored);
         }
-    }
-
-    fn is_empty(&self, number: ProjectNumber) -> bool {
-        slot(number).is_some_and(|slot| self.store.slot(slot).content() == SlotContent::Empty)
     }
 
     fn load(&mut self, number: ProjectNumber) -> bool {
@@ -198,22 +214,42 @@ impl<'a, F: ProjectFlash> Keeper<'a, F> {
                 session.open_empty();
                 true
             }
-            StoredProject::Ready(_) => open_project(&self.memory.project, session),
+            StoredProject::Ready(_) | StoredProject::Older(_) => {
+                open_project(&self.memory.project, session)
+            }
             StoredProject::Unreadable => false,
         };
         (is_open, stored)
     }
 
+    /// Saves the project of the memory. The user asked to save over what the place holds, so this
+    /// also replaces a damaged newer version of the same place, but none of another one.
     #[inline(never)]
     fn save(&mut self, number: ProjectNumber, between: &mut impl FnMut()) -> bool {
-        let KeeperMemory { project, scratch } = &mut *self.memory;
         let Some(slot) = slot(number) else {
             return false;
         };
-        match self.store.save(slot, None, project, &CATALOGUE, scratch) {
-            Ok(SaveStart::AlreadySaved) => true,
-            Ok(SaveStart::Writing(mut save)) => finish(|| save.step(), between),
-            Err(_) => false,
+        match self.save_over(slot, None, between) {
+            Err(SaveError::DamagedCopy(copy)) if copy.slot() == slot => {
+                self.save_over(slot, Some(copy), between).is_ok()
+            }
+            result => result.is_ok(),
+        }
+    }
+
+    fn save_over(
+        &mut self,
+        slot: ProjectSlot,
+        replace: Option<DamagedCopy>,
+        between: &mut impl FnMut(),
+    ) -> Result<(), SaveError> {
+        let KeeperMemory { project, scratch } = &mut *self.memory;
+        let save = self
+            .store
+            .save(slot, replace, project, &CATALOGUE, scratch)?;
+        match save {
+            SaveStart::AlreadySaved => Ok(()),
+            SaveStart::Writing(mut save) => finish(|| save.step(), between),
         }
     }
 
@@ -221,20 +257,21 @@ impl<'a, F: ProjectFlash> Keeper<'a, F> {
     fn delete(&mut self, number: ProjectNumber, between: &mut impl FnMut()) -> bool {
         slot(number).is_some_and(|slot| match self.store.delete(slot, None) {
             None => true,
-            Some(mut delete) => finish(|| delete.step(), between),
+            Some(mut delete) => finish(|| delete.step(), between).is_ok(),
         })
     }
 }
 
-/// Goes through the steps of a write, and returns whether it succeeded.
-fn finish<E>(mut step: impl FnMut() -> Result<Progress, E>, between: &mut impl FnMut()) -> bool {
+/// Goes through the steps of a write.
+fn finish<E>(
+    mut step: impl FnMut() -> Result<Progress, E>,
+    between: &mut impl FnMut(),
+) -> Result<(), E> {
     loop {
         let progress = step();
         between();
-        match progress {
-            Ok(Progress::Working) => {}
-            Ok(Progress::Done) => return true,
-            Err(_) => return false,
+        if progress? == Progress::Done {
+            return Ok(());
         }
     }
 }

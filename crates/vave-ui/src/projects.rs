@@ -123,6 +123,9 @@ pub enum StoredProject {
     Empty,
     /// A project with this picture.
     Ready(Miniature),
+    /// A project with this picture, whose newer version is damaged. It takes room that a save of
+    /// another project may need, until this one is saved or deleted.
+    Older(Miniature),
     /// A project that nothing can open, because it is damaged or comes from a newer firmware.
     Unreadable,
 }

@@ -13,6 +13,7 @@ use vave_project::{
     SectorIndex, SharedModule, write_copy,
 };
 use vave_seq::{ClipIndex, Command, Key as MusicalKey, Launch, Mode, TRACKS, TrackIndex};
+use vave_ui::canvas::{Canvas, Colour, Pixels, ROWS, WIDTH};
 use vave_ui::{
     Button, Control, Event, Interface, Key, Knob, Screen, Session, Time, fill_with_demo,
 };
@@ -567,6 +568,145 @@ fn a_project_that_is_damaged_later_shows_as_damaged_after_the_try_to_open_it() {
     let lights = device.interface.lights(&device.session, time);
     let can_copy = lights.is_on(Control::Button(Button::Sel));
     assert!(!can_copy, "nothing can read it");
+}
+
+/// Returns for each card of the list of projects how many pixels show a fault in red.
+fn faults_on_the_list(device: &mut Device) -> [usize; 4] {
+    const RED: Colour = Colour::new(229, 72, 77);
+    listed(device);
+    let mut pixels: Pixels = [[0; WIDTH]; ROWS];
+    Canvas::new(&mut pixels, 0).clear(RED);
+    let red = pixels[0][0];
+    let mut counts = [0; 4];
+    let height = i16::try_from(ROWS).unwrap();
+    for top in (0..240).step_by(ROWS) {
+        let time = Time::from_millis(device.time);
+        let canvas = &mut Canvas::new(&mut pixels, top);
+        device.interface.draw(canvas, &device.session, time);
+        for (y, row) in (top..top + height).zip(&pixels) {
+            for (x, pixel) in row.iter().enumerate() {
+                if *pixel == red {
+                    counts[usize::from(x >= WIDTH / 2) + 2 * usize::from(y >= 120)] += 1;
+                }
+            }
+        }
+    }
+    counts
+}
+
+/// Returns a flash with a project in every place and two versions of the fourth one, and where
+/// the newer one of them lies. If `is_deleted`, the version before it is a deletion.
+fn with_a_newer_version(is_deleted: bool) -> (Box<RamFlash>, FlashPlace) {
+    let mut device = Device::new(Box::new(RamFlash::new()));
+    for place in 0..4 {
+        listed(&mut device);
+        device.select(place);
+        device.tap(Button::Sel);
+        assert_eq!(device.interface.screen(), Screen::Overview);
+        fill_with_demo(&mut device.session).unwrap();
+        device.turn(Knob::One, 1);
+        device.tap(Button::Save);
+        assert!(!device.can_save());
+    }
+    if is_deleted {
+        delete(&mut device, 3);
+        device.select(3);
+        device.tap(Button::Sel);
+        fill_with_demo(&mut device.session).unwrap();
+    }
+    let before = copy_of(&*device.keeper.flash_mut().flash);
+    device.turn(Knob::One, 1);
+    device.tap(Button::Save);
+    assert!(!device.can_save());
+    let flash = device.keeper.into_flash().flash;
+    let is_new = |place: &FlashPlace| flash.bytes(*place) != before.bytes(*place);
+    let place = FlashPlace::all().find(is_new).unwrap();
+    (flash, place)
+}
+
+fn damage(flash: &mut RamFlash, place: FlashPlace) {
+    let page = PageIndex::new(3).unwrap();
+    flash.program(place, page, &[0; PAGE_BYTES]).unwrap();
+}
+
+/// Returns a device that starts with a damaged newer version of the fourth project.
+fn with_a_damaged_version(is_deleted: bool) -> Device {
+    let (mut flash, place) = with_a_newer_version(is_deleted);
+    damage(&mut flash, place);
+    Device::new(flash)
+}
+
+fn delete(device: &mut Device, place: i8) {
+    listed(device);
+    device.select(place);
+    device.tap(Button::Edit);
+    device.turn(Knob::Select, 1);
+    device.tap(Button::Sel);
+    assert_eq!(device.interface.screen(), Screen::DeleteQuestion);
+    device.tap(Button::Sel);
+    assert_eq!(device.interface.screen(), Screen::Projects);
+}
+
+/// The damaged version takes the only free place.
+#[test]
+fn the_list_shows_which_project_blocks_the_saves_and_deletes_it() {
+    for is_deleted in [false, true] {
+        let mut device = with_a_damaged_version(is_deleted);
+        device.select(0);
+        device.tap(Button::Sel);
+        device.turn(Knob::One, 1);
+        device.tap(Button::Save);
+        assert!(device.can_save(), "the save has room");
+        // The sign of the failure goes away.
+        device.time += 1_100;
+        let session = stored(&device.session);
+
+        let [first, second, third, fourth] = faults_on_the_list(&mut device);
+        assert_eq!([first, second, third], [0; 3]);
+        assert!(fourth > 0, "nothing shows the reason");
+        delete(&mut device, 3);
+        assert_eq!(faults_on_the_list(&mut device), [0; 4]);
+
+        device.select(0);
+        device.tap(Button::Sel);
+        device.tap(Button::Save);
+        assert!(!device.can_save(), "the save still fails");
+        let mut later = Device::new(device.keeper.into_flash().flash);
+        assert_eq!(listed(&mut later), [true, true, true, false]);
+        later.select(0);
+        later.tap(Button::Sel);
+        assert!(stored(&later.session) == session);
+    }
+}
+
+#[test]
+fn a_failed_save_shows_what_has_been_damaged_since_the_start() {
+    let (flash, place) = with_a_newer_version(false);
+    let mut device = Device::new(flash);
+    device.select(0);
+    device.tap(Button::Sel);
+    damage(&mut device.keeper.flash_mut().flash, place);
+    device.turn(Knob::One, 1);
+    device.tap(Button::Save);
+    assert!(device.can_save(), "the save has room");
+    device.time += 1_100;
+    assert!(faults_on_the_list(&mut device)[3] > 0);
+}
+
+#[test]
+fn a_save_over_a_damaged_newer_version_ends_the_fault() {
+    let mut device = with_a_damaged_version(false);
+    assert!(faults_on_the_list(&mut device)[3] > 0);
+    device.select(3);
+    device.tap(Button::Sel);
+    assert_eq!(device.interface.screen(), Screen::Overview);
+    assert!(faults_on_the_list(&mut device)[3] > 0, "it is open");
+    device.tap(Button::Sel);
+    device.turn(Knob::One, 2);
+    assert!(device.can_save());
+    device.tap(Button::Save);
+    assert!(!device.can_save());
+    assert_eq!(faults_on_the_list(&mut device), [0; 4]);
 }
 
 /// Returns whether a project is refused, or a save after it writes the same bytes.

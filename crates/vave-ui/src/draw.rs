@@ -327,7 +327,9 @@ fn projects(canvas: &mut Canvas<'_>, interface: &Interface) {
         let is_selected = interface.selected_project() == Some(number);
         let colour = match project {
             StoredProject::Empty => theme::QUIET_PANEL,
-            StoredProject::Ready(_) | StoredProject::Unreadable => theme::PANEL,
+            StoredProject::Ready(_) | StoredProject::Older(_) | StoredProject::Unreadable => {
+                theme::PANEL
+            }
         };
         let area = Area::new(x, y, CARD_SIZE, CARD_SIZE);
         card(canvas, area, PANEL_RADIUS, is_selected, colour);
@@ -341,6 +343,10 @@ fn projects(canvas: &mut Canvas<'_>, interface: &Interface) {
                 continue;
             }
             StoredProject::Ready(miniature) => small_clips(canvas, &miniature, (x + 6, y + 8)),
+            StoredProject::Older(miniature) => {
+                small_clips(canvas, &miniature, (x + 6, y + 8));
+                damaged_version(canvas, (x + CARD_SIZE - 20, y + 91));
+            }
             StoredProject::Unreadable => {
                 canvas.icon(&shapes::FORBIDDEN, (x + middle - 46, y + 1), theme::DISCARD);
             }
@@ -355,6 +361,13 @@ fn projects(canvas: &mut Canvas<'_>, interface: &Interface) {
     }
     let middle = GAP + CARD_SIZE + GAP / 2;
     battery::draw_small(canvas, (middle, middle), interface.charge());
+}
+
+/// Draws a red exclamation mark for a damaged version of a project.
+fn damaged_version(canvas: &mut Canvas<'_>, (x, y): (i16, i16)) {
+    for (top, height) in [(0, 11), (14, 5)] {
+        canvas.rounded(Area::new(x, y + top, 5, height), 2, theme::DISCARD);
+    }
 }
 
 /// Draws the clips of a project, a row for each track.

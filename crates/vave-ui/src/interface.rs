@@ -141,7 +141,10 @@ impl Projects {
         let mut places = ProjectNumber::all();
         let is_free = |place: &ProjectNumber| *self.stored(*place) == StoredProject::Empty;
         let to = places.find(|place| is_free(place) && Some(*place) != self.open)?;
-        let is_ready = matches!(self.stored(self.selected), StoredProject::Ready(_));
+        let is_ready = matches!(
+            self.stored(self.selected),
+            StoredProject::Ready(_) | StoredProject::Older(_)
+        );
         is_ready.then_some(ProjectAction::Copy(to))
     }
 }
@@ -636,6 +639,15 @@ impl Interface {
         }
     }
 
+    /// Sets what a place holds that no request has named, when the keeper of the projects has
+    /// looked at it again.
+    pub fn set_stored_project(&mut self, number: ProjectNumber, stored: &StoredProject) {
+        if let Some(projects) = &mut self.projects {
+            projects.set_stored(number, stored);
+            self.events = self.events.wrapping_add(1);
+        }
+    }
+
     /// Shows the sign of a failed request for a second, for example because the device cannot
     /// store projects at all.
     pub const fn show_failure(&mut self) {
@@ -806,10 +818,10 @@ impl Interface {
             return (StoredProject::Empty, false);
         };
         let is_open = projects.open == Some(number);
-        let project = if is_open {
-            StoredProject::Ready(projects.present)
-        } else {
-            *projects.stored(number)
+        let project = match *projects.stored(number) {
+            StoredProject::Older(_) if is_open => StoredProject::Older(projects.present),
+            _ if is_open => StoredProject::Ready(projects.present),
+            stored => stored,
         };
         (project, is_open)
     }
