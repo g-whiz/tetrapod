@@ -719,12 +719,14 @@ On 2026-12-29, the owner tried the effects on the unit and wished for two change
 
 The page of an insert shows a curve and up to four values on each of its pages. It has no switch.
 
-| Insert | Curve | Knob 1 | Knob 2 | Knob 3 |
-| --- | --- | --- | --- | --- |
-| Filter | The frequencies that pass, with a dot at the cutoff | Type | Cutoff | Resonance |
-| Distortion | How the input is bent, and a wave before and after | Drive | Level | Free |
+| Insert | Curve |
+| --- | --- |
+| Filter | The frequencies that pass, with a dot at the cutoff |
+| Distortion | How the input is bent, and a wave before and after |
 
-If a modulator moves a value of the filter, the page shows it. ALGORITHM changes the kind of the effect. PRESETS opens the presets of the instrument, each of which includes all inserts of the track (OD-150), and a single insert has no presets. The effects of the sends open from the mixer (Section 5.7). What EDIT opens on the card of the sends here is question 23 in Section 6.
+Section 3.6 of `docs/design/interface-code.md` lists the knobs of every page.
+
+If a modulator moves a value of the filter, the page shows it. ALGORITHM changes the kind of the effect. PRESETS opens the presets of the instrument, each of which includes all inserts of the track (OD-150), and a single insert has no presets. The effects of the sends open from the mixer (Section 5.7). This screen has no card for them.
 
 #### 5.10.2. Modulators
 
@@ -1026,7 +1028,7 @@ The owner answers these questions, unless one names another way.
 20. Answered by OD-109 and OD-111. EDIT opens a card of the effects and the connections of a modulator.
 21. Does the owner agree with the proposed details of the view of the 16 modulators (Section 5.10.2)? If the view was opened inside a track, does a tap on HOME lead back to that track or to the overview?
 22. Answered by OD-190 (Section 5.8). Question 57 asks about two values without a place.
-23. What does EDIT open on the card of the sends among the effects of a track (Section 5.10.1)? The effects of the sends themselves open with FX in the mixer (OD-157). All tracks share them, so a change on the screen of one track would change the others too.
+23. No longer open. It asked about a card of the sends among the effects of a track, and that screen has none (Section 5.10.1). The effects of the sends open with FX in the mixer (OD-157).
 24. How does the user select a clip on the overview, so that EDIT alone opens it (OD-109)? SELECT selects a track there (OD-73), so for now only holding the key of a clip and pressing EDIT opens a clip that has notes. An empty slot is selected by its key (OD-182), and SEQ opens it until the screen of the scenes exists. How does the user leave that selection, so that EDIT opens the track again?
 25. What does EDIT do if the user holds it for long and releases it without pressing OCT- or OCT+?
 26. Does the light of a clip's key also flash fast while the clip waits for its stop (Section 5.4)? OD-180 answers this for the launch.
