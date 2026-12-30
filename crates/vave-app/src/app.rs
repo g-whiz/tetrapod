@@ -1,4 +1,5 @@
 mod output;
+mod pause;
 mod silence;
 #[cfg(not(feature = "measurement"))]
 #[path = "app/no_timing.rs"]
@@ -14,7 +15,8 @@ use vave_engine::Cores;
 use vave_project::ProjectFlash;
 use vave_recovery::LoadReport;
 use vave_ui::{
-    Control, Event, Interface, Picture, Region, Schedule, Session, Time, Turn, canvas::Canvas,
+    Control, Event, Interface, Picture, ProjectRequest, Region, RequestOutcome, Schedule, Session,
+    Time, Turn, canvas::Canvas,
 };
 
 use crate::{
@@ -24,6 +26,8 @@ use crate::{
     load::{Fault, LoadMeter},
 };
 use output::Output;
+pub use pause::Pause;
+use pause::draw_step;
 use silence::Silence;
 use timing::SongTimer;
 #[cfg(feature = "measurement")]
@@ -298,21 +302,50 @@ impl App {
     /// song stopped. A caller that has offered `projects` calls this between two blocks.
     /// Returns whether it did anything, which takes longer than a block.
     ///
-    /// The output fades out first, so nothing happens until [`App::render`] has given some
-    /// silent blocks. The caller has passed on all but the last of them by then, so an output
-    /// that repeats its two buffers is silent.
+    /// Nothing happens before [`App::due_request`] returns a request.
     ///
-    /// `between` runs after each step of a write, for what cannot wait for its end.
+    /// `between` runs after each step of a write, for what cannot wait for its end. It passes
+    /// the [`Pause`] what the panel tells, and lets it draw.
     pub fn serve_projects<F: ProjectFlash>(
         &mut self,
         projects: &mut Keeper<'_, F>,
-        between: impl FnMut(),
+        mut between: impl FnMut(&mut Pause<'_>),
     ) -> bool {
-        if self.interface.project_request().is_none() || !self.silence.is_reached() {
+        if self.due_request().is_none() {
             return false;
         }
-        projects.serve(self.interface, self.session, between);
+        let (picture, schedule) = (&mut *self.picture, &mut self.schedule);
+        projects.serve(self.interface, self.session, |interface, session| {
+            between(&mut Pause {
+                interface,
+                session,
+                picture,
+                schedule,
+            });
+        });
         true
+    }
+
+    /// Returns the request for a project that [`App::serve_projects`] would carry out now.
+    ///
+    /// The output fades out first, so there is none until [`App::render`] has given some
+    /// silent blocks. The caller has passed on all but the last of them by then, so an output
+    /// that repeats its two buffers is silent.
+    #[must_use]
+    pub fn due_request(&self) -> Option<ProjectRequest> {
+        let request = self.interface.project_request();
+        request.filter(|_| self.silence.is_reached())
+    }
+
+    /// Shows for a second that projects cannot be saved until the next start.
+    pub const fn show_missing_storage(&mut self) {
+        self.interface.show_failure();
+    }
+
+    /// Ends the present request for a project as failed, when the caller cannot carry it out.
+    pub fn refuse_request(&mut self) {
+        self.interface
+            .finish_project_request(self.session, RequestOutcome::Failed);
     }
 
     /// Starts a scene of the demo song, as its key on the first screen does.
@@ -436,10 +469,7 @@ impl App {
     /// of them has the brightness of a pulse yet.
     #[must_use]
     pub fn lights(&self, now: Time) -> Option<PanelLights> {
-        (!self.is_measuring()).then(|| PanelLights {
-            on: self.interface.lights(self.session, now).by_number(),
-            pulsing: [0; 2],
-        })
+        (!self.is_measuring()).then(|| pause::lights(self.interface, self.session, now))
     }
 
     /// Prepares the next part of a waveform, or draws the next part of the picture when it
@@ -483,7 +513,10 @@ impl App {
             if turn == Turn::Nothing {
                 return false;
             }
-            self.draw_step(now, show);
+            let parts = (&mut *self.picture, &mut self.schedule);
+            if draw_step(self.interface, self.session, parts, now, show) {
+                self.load.add_picture();
+            }
         }
         self.load.add_drawing(self.clock.since(start));
         true
@@ -492,23 +525,6 @@ impl App {
     fn time_beside_transfer(&mut self) {
         if let Some(measurement) = &mut self.measurement {
             measurement.step_beside_transfer();
-        }
-    }
-
-    fn draw_step(&mut self, now: Time, show: impl FnMut(Region<'_>)) {
-        if self.schedule.is_late(now) {
-            self.interface
-                .move_water(self.session, self.schedule.round());
-        }
-        let shown = self.interface.shown(self.session, now);
-        let draw = |canvas: &mut Canvas<'_>| {
-            self.interface.draw(canvas, self.session, now);
-        };
-        let picture = &mut *self.picture;
-        if self.schedule.step(now, picture, shown, draw, show) {
-            self.load.add_picture();
-            self.interface
-                .move_water(self.session, self.schedule.round());
         }
     }
 

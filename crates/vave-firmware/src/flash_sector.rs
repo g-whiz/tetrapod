@@ -12,9 +12,13 @@ use vave_hal::{
     store_range::{self, TEST_SECTOR, Unit},
 };
 use vave_project::{FlashPlace, PAGE_BYTES, PageIndex, ProjectFlash as _, SectorIndex, crc32};
-use vave_recovery::{Record, SectorAnswer, SectorMark, SectorState, TICKS_PER_MS};
+use vave_recovery::{Record, SectorAnswer, SectorMark, SectorState};
 
-use crate::{panel_lines, recovery::hold_second_core, retained, scanner, stop};
+use crate::{
+    flash_store::{BATTERY_LIMIT, PAUSE_TICKS, in_the_dark},
+    recovery::hold_second_core,
+    retained, scanner, stop,
+};
 
 /// The sector that the driver lets this build write.
 const PLACE: u8 = 3;
@@ -28,12 +32,6 @@ const _: () = assert!(
 );
 const PAGES: u8 = 16;
 const SECTOR_BYTES: usize = PAGES as usize * PAGE_BYTES;
-
-/// The lowest battery count for a write.
-const BATTERY_LIMIT: u16 = 565;
-/// The time between two operations. The driver asks for a feed of the watchdog after each one,
-/// and learns of it at most 300 ms late.
-const PAUSE_TICKS: u32 = 350 * TICKS_PER_MS;
 
 /// Returns what the last start has left, and clears it, so that no later start finds it.
 ///
@@ -202,29 +200,4 @@ impl SectorWriter {
 /// Tells the next start how far the write has come, in case this one does not end it.
 fn note_begun(operations: u8) {
     retained::SECTOR_MARK.write(SectorMark::Begun { operations }.to_words());
-}
-
-/// Does the work with interrupts masked and all lights off. The service interrupt switches a
-/// column off after its share of the time, so a column would keep its full current for as long
-/// as the interrupt waits.
-///
-/// The main loop calls it, whose interrupts are on.
-#[cfg_attr(
-    target_os = "none",
-    expect(unsafe_code, reason = "Rust has no other way to mask interrupts")
-)]
-fn in_the_dark<T>(work: impl FnOnce() -> T) -> T {
-    #[cfg(target_os = "none")]
-    // SAFETY: The instructions only change the interrupt state, and the ones below restore it.
-    unsafe {
-        core::arch::asm!("cli", "csync");
-    }
-    panel_lines::blank();
-    let result = work();
-    #[cfg(target_os = "none")]
-    // SAFETY: As above. The main loop never runs with interrupts masked.
-    unsafe {
-        core::arch::asm!("sti", "csync");
-    }
-    result
 }

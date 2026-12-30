@@ -38,6 +38,7 @@ crates/vave-firmware/src/small_worker.rs
 crates/vave-firmware/src/flash_reading.rs
 crates/vave-firmware/src/flash_store.rs
 crates/vave-firmware/src/flash_sector.rs
+crates/vave-firmware/src/flash_projects.rs
 crates/vave-firmware/src/instruction_cases.rs
 crates/vave-firmware/src/interrupt_times.rs
 crates/vave-firmware/src/stall_counters.rs

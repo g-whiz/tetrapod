@@ -131,7 +131,7 @@ impl Device {
             });
             if refill == Refill::WouldBlock {
                 self.take_inputs();
-                self.has_paused |= self.app.serve_projects(&mut self.projects, || ());
+                self.has_paused |= self.app.serve_projects(&mut self.projects, |_| ());
                 if !self.draw() {
                     sleep();
                 }

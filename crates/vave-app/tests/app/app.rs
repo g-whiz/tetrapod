@@ -47,14 +47,14 @@ pub(crate) fn loudest(app: &mut App, blocks: usize) -> u32 {
 /// Renders until the output is silent, and then carries out the request for a project.
 fn serve(app: &mut App, projects: &mut Keeper<'_, &mut RamFlash>) {
     let mut blocks = 0;
-    while !app.serve_projects(projects, || ()) {
+    while !app.serve_projects(projects, |_| ()) {
         loudest(app, 1);
         blocks += 1;
         assert!(blocks < 10, "the request is never carried out");
     }
     assert!(blocks > 1, "the output may still play");
     assert!(
-        !app.serve_projects(projects, || ()),
+        !app.serve_projects(projects, |_| ()),
         "nothing is left to do"
     );
 }

@@ -152,8 +152,10 @@ pub(crate) fn screen(canvas: &mut Canvas<'_>, interface: &Interface, session: &S
     } else {
         content(canvas, interface, session, now);
     }
-    if interface.shows_failure() {
-        failure(canvas);
+    if interface.shows_write() {
+        sign(canvas, theme::SAVE);
+    } else if interface.shows_failure() {
+        sign(canvas, theme::DISCARD);
     }
 }
 
@@ -454,14 +456,18 @@ fn crossed_disk(canvas: &mut Canvas<'_>, button: Area) {
     canvas.icon(&shapes::FORBIDDEN, place, theme::TEXT);
 }
 
-/// Draws the red button of the question over a screen, as the sign that a project was not
-/// saved or not opened.
-fn failure(canvas: &mut Canvas<'_>) {
+/// Draws a button of the question over a screen: the green one while the flash is written, and
+/// the red one as the sign that a project was not saved or not opened.
+fn sign(canvas: &mut Canvas<'_>, colour: Colour) {
     let area = answer(66);
     canvas.begin_part(0);
     canvas.rounded(area.inset(-4), PANEL_RADIUS + 4, theme::BACKGROUND);
-    canvas.rounded(area, PANEL_RADIUS, theme::DISCARD);
-    crossed_disk(canvas, area);
+    canvas.rounded(area, PANEL_RADIUS, colour);
+    if colour == theme::DISCARD {
+        crossed_disk(canvas, area);
+    } else {
+        disk(canvas, area);
+    }
 }
 
 /// Draws a value as the filled part of a horizontal line.

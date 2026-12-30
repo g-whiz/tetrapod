@@ -882,7 +882,7 @@ The kernels `store-usual` and `store-largest` save, check, and load a project of
 - The stack counts from the caller down, with everything that the function calls, and is the largest value of three kernels. The third one, `store-faults`, runs saves, deletions, checks, and loads while erases or programs fail, a page gets a wrong bit, copies are damaged, or the flash changes during a load. None of these paths goes deeper than the others, except that a failed deletion needs the 2,376 bytes of the table.
 - The stack stays within the 6,308 bytes that Section 11.1 of `docs/design/engine.md` leaves for the screen, the controls, and saving. No function of this crate has a frame above 2 KiB. The largest ones are the encoder with 1,644 bytes and the decoder with 868, without the registers that they save (measured in the linked image).
 
-Once the firmware saves projects, `just check-device-stack-depth` also covers the paths that the kernels do not reach (Section 5 of `docs/design/device-toolchain.md`). That check stops at calls through a pointer until they are listed, and the encoder and the decoder have such calls.
+`just check-device-store-projects` checks the depth of the stacks with the paths for saving (Section 5 of `docs/design/device-toolchain.md`). The main stack takes at most 14,388 of its 16,384 bytes there (calculated from the linked image). `scripts/stack-depth-code` lists the calls through a pointer in the encoder and the decoder.
 
 | Module | Content |
 | --- | --- |
@@ -1019,7 +1019,7 @@ Two sequences have two interruptions and show the gap of Section 7.3. The third 
 1. `counts`, `number`, `code`, `crc`, `header`, and `project` with its catalogue.
 2. The encoder and the decoder, with the round trips, the damaged input, and the example files.
 3. The store with the simulated flash and the power cuts.
-4. The implementation of `ProjectFlash` in `vave-hal`. It exists and has run on the host and in the emulator only (`docs/design/flash-storage.md`). Two test builds link parts of it, and no build saves projects with it yet.
+4. The implementation of `ProjectFlash` in `vave-hal`. It exists and has run on the host and in the emulator only (`docs/design/flash-storage.md`). Two test builds link parts of it, and `vave-firmware-store` saves projects with it.
 
 The first playable version has the list with all 4 projects (proposal). The store supports them from the start, and the choice at power-on (OD-60) needs the list anyway.
 

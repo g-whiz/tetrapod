@@ -92,10 +92,10 @@ const SMALL_PROGRAM: u32 = 0x01c7_f600;
 /// The counter with the time, the control register of TIMER4, and the words about a fault, which every program may write.
 const MAILBOX: [Range<u32>; 2] = [0x01c7_f700..0x01c7_f708, 0x01c7_f70c..0x01c7_f720];
 /// What the program that waits for work may write besides: its stacks without the guard
-/// below them, two words for the first processor, and the checks of its stack pointer.
+/// below them, four words for the first processor, and the checks of its stack pointer.
 const WORKER: [Range<u32>; 3] = [
     0x01c7_c100..0x01c7_ef00,
-    0x01c7_ef20..0x01c7_ef28,
+    0x01c7_ef20..0x01c7_ef30,
     0x01ee_f2d0..0x01ee_f2e8,
 ];
 /// The memory of the image whose start value is zero begins here, and it ends below the code of
@@ -173,6 +173,8 @@ pub(crate) struct Cpu1 {
     ahead: u32,
     /// What TIMER4 shows it until something starts the timer again after a reset.
     pub(crate) stopped_count: u32,
+    /// The last address in flash that it has read in the present run.
+    flash_read: Option<u32>,
 }
 
 impl Cpu1 {
@@ -216,6 +218,7 @@ impl Cpu1 {
             round: None,
             ahead: 0,
             stopped_count: 0,
+            flash_read: None,
         }
     }
 
@@ -264,6 +267,7 @@ impl Cpu1 {
         instructions: u32,
         rules: Rules,
     ) -> Result<(), String> {
+        self.flash_read = None;
         if self.is_at_rest(soc, instructions, rules) {
             return Ok(());
         }
@@ -289,6 +293,23 @@ impl Cpu1 {
             self.find_wait(soc, rules)?;
         }
         Ok(())
+    }
+
+    /// Describes what the processor needs from the flash at the end of a [`run`](Self::run),
+    /// unless it is held.
+    pub(crate) fn use_of_flash(&self, soc: &mut Soc) -> Option<String> {
+        if Self::is_held(soc) {
+            return None;
+        }
+        let place = self.cpu.pc;
+        if is_in_flash(place) {
+            return Some(format!(
+                "the second processor runs {place:#010x} while the flash window is off"
+            ));
+        }
+        self.flash_read.map(|address| {
+            format!("the second processor reads {address:#010x} while the flash window is off")
+        })
     }
 
     /// Returns whether the processor does nothing new while the first one runs `instructions`.
@@ -461,6 +482,7 @@ impl Cpu1 {
             cpu,
             allowed,
             stopped_count,
+            flash_read,
             ..
         } = self;
         let Some(allowed) = allowed else {
@@ -471,6 +493,7 @@ impl Cpu1 {
             watched.note_reads();
         }
         let ran = Self::advance_on(cpu, &mut watched, left)?;
+        *flash_read = watched.flash_read().or(*flash_read);
         if let Some(address) = watched.forbidden_write() {
             return Err(format!(
                 "the second processor wrote to {address:#010x} before pc {:#010x}, which its program must not touch",

@@ -10,8 +10,9 @@ checks of the sound, the silence, the recovery core, the clock switch, and the
 status message on the applications in them. Deletes both packages at the end, so
 that nobody can flash one of them by mistake. The images must be built.
 
-With IMAGE, a test build, packs only that one. It leaves out the check of the sound,
-and the raw release build takes the other place in the checks that need two builds.
+With IMAGE, packs only that one. A test build leaves out the check of the sound, and the
+raw release build takes the other place in the checks that need two builds. With
+vave-firmware-store, which is audible, the raw test build takes that place.
 EOF
 }
 
@@ -21,7 +22,7 @@ case "$#:${1:-}" in
         usage
         exit 0
         ;;
-    1:vave-firmware-store-read | 1:vave-firmware-store-sector) packed=("$1") ;;
+    1:vave-firmware-store | 1:vave-firmware-store-read | 1:vave-firmware-store-sector) packed=("$1") ;;
     *)
         usage >&2
         exit 2
@@ -36,15 +37,19 @@ trap 'rm -rf -- "${work:?}"' EXIT
 for image in "${packed[@]}"; do
     "${root}/scripts/device-package" "${image}" "${work}/${image}"
 done
-release="${work}/vave-firmware/vave-firmware.bin"
-[[ -e "${release}" ]] || release="${images}/vave-firmware.bin"
-image="${packed[-1]}"
-test="${work}/${image}/${image}.bin"
+release="${images}/vave-firmware.bin"
+test="${images}/vave-firmware-test.bin"
+for image in "${packed[@]}"; do
+    case "${image}" in
+        vave-firmware | vave-firmware-store) release="${work}/${image}/${image}.bin" ;;
+        *) test="${work}/${image}/${image}.bin" ;;
+    esac
+done
 
 check() {
     "${root}/scripts/emulator-runner" run -- "$@"
 }
-[[ $# -gt 0 ]] || check sound "${release}"
-check silence "${test}"
+[[ "${release}" != "${work}"/* ]] || check sound "${release}"
+[[ "${test}" != "${work}"/* ]] || check silence "${test}"
 check recovery-block "${release}" "${test}" "${images}/vave-recovery-core.bin"
 check recovery "${release}" "${test}"

@@ -23,7 +23,7 @@ const BREAKS: &str = "../../assets/breaks/breaks.bin";
 const TEST_RAM_CODE: &str = "ram-code.txt";
 const RELEASE_RAM_CODE: &str = "ram-code-release.txt";
 /// The most bytes that these functions may take.
-const RAM_CODE_BYTES: u32 = 92 * 1024;
+const RAM_CODE_BYTES: u32 = 93 * 1024;
 /// What they have to leave free below the stacks of the first core.
 const RESERVED_BYTES: u32 = 4 * 1024;
 /// The crates whose functions may run from RAM, as their names appear in those of
@@ -65,10 +65,19 @@ fn features() -> String {
 /// The section is not part of what the start-up code of `fm1` copies, because the watchdog
 /// does not run yet at that time. The firmware copies it from `__ram_code_load` on to
 /// `__ram_code_start`. A name that fits no function stops the link.
-fn ram_code_script(list: &str, names: &str) -> Result<String, String> {
+///
+/// The routines of the flash driver come before the section in both memories. Without an
+/// address of its own there, the section would keep their distance in RAM also in the flash.
+fn ram_code_script(list: &str, names: &str, has_driver: bool) -> Result<String, String> {
+    let (load, region) = if has_driver {
+        let end = "LOADADDR(.vave_write) + SIZEOF(.vave_write)";
+        (format!("AT(ALIGN({end}, 4)) "), "ram")
+    } else {
+        (String::new(), "ram AT> flash")
+    };
     let most = RAM_CODE_BYTES + RESERVED_BYTES;
     let mut script = format!(
-        "SECTIONS {{\n  .ram_code MAX(ALIGN(__data_end, 4), __interrupt_stack_end - {most}) : ALIGN(4) {{\n"
+        "SECTIONS {{\n  .ram_code MAX(ALIGN(__data_end, 4), __interrupt_stack_end - {most}) : {load}ALIGN(4) {{\n"
     );
     for name in names.lines().filter(|line| !line.starts_with('#')) {
         let is_known = RAM_CODE_CRATES.iter().any(|start| name.starts_with(start));
@@ -87,7 +96,7 @@ fn ram_code_script(list: &str, names: &str) -> Result<String, String> {
     write!(
         script,
         "    . = ALIGN(4);
-  }} > ram AT> flash
+  }} > {region}
 }} INSERT AFTER .data;
 __ram_code_start = ADDR(.ram_code);
 __ram_code_end = ADDR(.ram_code) + SIZEOF(.ram_code);
@@ -121,9 +130,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     if fs::symlink_metadata(&list).is_ok_and(|file| !file.is_file()) {
         return Err(format!("{} is no regular file", list.display()).into());
     }
+    let driver = ["CARGO_FEATURE_STORE", "CARGO_FEATURE_STORE_READ"];
+    let has_driver = driver.map(env::var_os).iter().any(Option::is_some);
     let names = fs::read_to_string(&list)
         .map_err(|error| format!("cannot read {}: {error}", list.display()))?;
-    fs::write(&script, ram_code_script(ram_code, &names)?)
+    fs::write(&script, ram_code_script(ram_code, &names, has_driver)?)
         .map_err(|error| format!("cannot write {}: {error}", script.display()))?;
     // The first script that names a section gets it, so this one comes before that of `fm1`.
     println!(
@@ -144,7 +155,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!("cargo::rustc-link-arg-bin=vave-firmware=-T{directory}/table.ld");
     }
     println!("cargo::rustc-link-arg-bins=-Tfm1.ld");
-    if env::var_os("CARGO_FEATURE_STORE_READ").is_some() {
+    if has_driver {
         println!("cargo::rerun-if-changed=../vave-hal/store.ld");
         println!("cargo::rustc-link-arg-bin=vave-firmware=-T{directory}/../vave-hal/store.ld");
     }

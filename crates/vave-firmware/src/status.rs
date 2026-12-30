@@ -144,7 +144,7 @@ impl Status {
     }
 
     /// Answers a request for what the look at the flash chip has found.
-    #[cfg(feature = "store-read")]
+    #[cfg(any(feature = "store-read", feature = "store"))]
     pub(crate) fn take_flash(message: [u8; MESSAGE_BYTES]) {
         if message == vave_recovery::FLASH_MESSAGE && !ANSWER.is_full() {
             ANSWER.put(crate::flash_store::answer());

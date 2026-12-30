@@ -56,7 +56,7 @@ impl Default for KeeperMemory {
 /// let (mut interface, mut session) = (Interface::new(), Box::new(Session::new()));
 /// keeper.offer(&mut interface);
 /// assert_eq!(interface.screen(), Screen::Overview, "no project is saved");
-/// keeper.serve(&mut interface, &mut session, || ());
+/// keeper.serve(&mut interface, &mut session, |_, _| ());
 /// ```
 #[derive(Debug)]
 pub struct Keeper<'a, F> {
@@ -71,6 +71,11 @@ impl<'a, F: ProjectFlash> Keeper<'a, F> {
             store: Store::scan(flash),
             memory,
         }
+    }
+
+    /// Returns the flash, for example to prepare it for a write.
+    pub const fn flash_mut(&mut self) -> &mut F {
+        self.store.flash_mut()
     }
 
     /// Returns the flash.
@@ -122,22 +127,27 @@ impl<'a, F: ProjectFlash> Keeper<'a, F> {
     /// each event.
     ///
     /// `between` runs after each step of a write. A step erases one sector or writes one page at
-    /// most, so the caller can do what cannot wait for the end.
+    /// most, so the caller can do what cannot wait for the end. The interface takes no presses
+    /// and no turns meanwhile, so the session stays as it is.
     pub fn serve(
         &mut self,
         interface: &mut Interface,
         session: &mut Session,
-        mut between: impl FnMut(),
+        mut between: impl FnMut(&mut Interface, &mut Session),
     ) {
         while let Some(request) = interface.project_request() {
             let is_done = match request {
                 ProjectRequest::Save(number) => {
                     write_project(session, &mut self.memory.project)
-                        && self.save(number, &mut between)
+                        && self.save(number, &mut || between(interface, session))
                 }
                 ProjectRequest::Open(number) => self.open(number, session),
-                ProjectRequest::Copy(from, to) => self.load(from) && self.save(to, &mut between),
-                ProjectRequest::Delete(number) => self.delete(number, &mut between),
+                ProjectRequest::Copy(from, to) => {
+                    self.load(from) && self.save(to, &mut || between(interface, session))
+                }
+                ProjectRequest::Delete(number) => {
+                    self.delete(number, &mut || between(interface, session))
+                }
             };
             let outcome = if is_done {
                 RequestOutcome::Done

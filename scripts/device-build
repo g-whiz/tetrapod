@@ -17,6 +17,8 @@ target/device/IMAGE.bin. The last four are for the emulator only:
   vave-firmware-store-sector
                           the same, and a message of the host lets it write one
                           sector of the project area
+  vave-firmware-store     the firmware that also saves projects in the flash
+                          chip
   vave-firmware-emulator  the firmware that also writes to the emulator's log
   vave-dsp-check          the results of the signal processing kernels
   vave-prototype          the interface with simple sounds, without a recovery
@@ -26,7 +28,7 @@ target/device/IMAGE.bin. The last four are for the emulator only:
   vave-store-check        the project store with the driver that writes flash,
                           without a recovery core
 The recovery core is linked first, and its bytes go into every image of
-vave-firmware. For the first four images, also writes target/device/IMAGE.record,
+vave-firmware. For the first five images, also writes target/device/IMAGE.record,
 which says which crates and features the image holds and which files bring unsafe code
 or nightly features into it. An image of vave-firmware has to pass check-ram-code before
 it replaces the one of before.
@@ -54,6 +56,10 @@ case "${1:-}" in
     vave-firmware-store-sector)
         selection=(--bin vave-firmware --features "recovery-test,store-read,store-sector")
         ram_code=ram-code.txt
+        ;;
+    vave-firmware-store)
+        selection=(--bin vave-firmware --features store)
+        ram_code=ram-code-release.txt
         ;;
     vave-firmware-emulator)
         selection=(--bin vave-firmware --features emulator-log)
@@ -134,7 +140,7 @@ fi
 # The core hash covers the recovery core, so the record leaves it out.
 rm -f -- "${record}"
 # Nothing checks the record of an image for the emulator.
-if [[ "${image}" =~ ^vave-firmware(-test|-store-read|-store-sector)?$ ]]; then
+if [[ "${image}" =~ ^vave-firmware(-test|-store|-store-read|-store-sector)?$ ]]; then
     list_unsafe_code --package vave-firmware "${selection[@]}"
     # Expands each crate in the same run that compiles it. Another run has other variables,
     # and `env!` could make the source include another file there.

@@ -160,7 +160,7 @@ impl Device {
         let now = self.now();
         self.interface.handle(event, &mut self.session, now);
         self.projects
-            .serve(&mut self.interface, &mut self.session, || ());
+            .serve(&mut self.interface, &mut self.session, |_, _| ());
     }
 
     fn now(&self) -> Time {

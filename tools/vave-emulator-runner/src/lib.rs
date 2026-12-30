@@ -65,6 +65,7 @@ mod ram_timing;
 mod ram_timing_report;
 mod recovery;
 mod results;
+mod saving;
 mod scenes;
 mod second_core;
 mod song_times;
@@ -91,6 +92,7 @@ pub use ram_timing::{CommandCycles, RamTimingCheck, RamTimingError, check_ram_ti
 pub use ram_timing_report::{TimingReport, report_ram_timing};
 pub use recovery::{RecoveryError, check_recovery};
 pub use results::{ResultsError, check_results};
+pub use saving::check_saving;
 pub use scenes::{SceneLoad, SceneSetup, check_scenes, record_scenes};
 pub use song_times::{SongReport, measure_songs, measure_songs_in_time, record_songs};
 pub use step_times::{step_8, time_instructions};

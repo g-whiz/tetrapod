@@ -492,18 +492,61 @@ fn a_failed_request_shows_a_sign_for_a_second_on_every_screen() {
 #[test]
 fn the_sign_goes_while_the_next_request_waits() {
     let mut stage = Stage::with_projects();
-    stage.turn(Knob::One, -1);
-    let before = stage.drawn_from(0);
     stage.memory = None;
-    stage.tap(button(Button::Save));
-    stage
-        .interface
-        .finish_project_request(&mut stage.session, RequestOutcome::Failed);
-    stage.press(button(Button::Save));
+    stage.tap(home());
+    choose(&mut stage, 1);
+    let list = stage.drawn_from(0);
+    for _ in 0..2 {
+        let interface = &mut stage.interface;
+        interface.finish_project_request(&mut stage.session, RequestOutcome::Failed);
+        stage.press(sel());
+        stage.release(sel());
+    }
     stage.wait(0);
-    assert!(difference(&stage, &before) > 6_000);
+    assert!(difference(&stage, &list) > 6_000);
     stage.wait(1_000);
     assert!(stage.interface.project_request().is_some());
+    assert_eq!(difference(&stage, &list), 0);
+}
+
+/// The sign waits a moment, so that a write in RAM does not make it flash.
+#[test]
+fn a_disk_shows_while_a_write_takes_long() {
+    let mut stage = Stage::with_projects();
+    stage.turn(Knob::One, -1);
+    stage.memory = None;
+    let before = stage.drawn_from(0);
+    stage.tap(button(Button::Save));
+    stage.wait(0);
+    stage.wait(199);
+    assert_eq!(difference(&stage, &before), 0);
+    stage.wait(1);
+    let shown = stage.drawn_from(0);
+    assert!(difference(&stage, &before) > 6_000);
+    stage.tap(button(Button::Play));
+    stage.wait(5_000);
+    assert_eq!(difference(&stage, &shown), 0, "nothing else happens");
+    let interface = &mut stage.interface;
+    interface.finish_project_request(&mut stage.session, RequestOutcome::Failed);
+    let failed = difference(&stage, &shown);
+    assert!(failed > 1_000, "{failed} pixels tell the failure apart");
+    stage.tap(button(Button::Save));
+    let interface = &mut stage.interface;
+    interface.finish_project_request(&mut stage.session, RequestOutcome::Done);
+    assert_eq!(difference(&stage, &before), 0);
+}
+
+#[test]
+fn a_request_that_only_reads_shows_no_disk() {
+    let mut stage = Stage::with_projects();
+    stage.memory = None;
+    stage.tap(home());
+    choose(&mut stage, 1);
+    let open = ProjectRequest::Open(place(1));
+    assert_eq!(stage.interface.project_request(), Some(open));
+    let before = stage.drawn_from(0);
+    stage.wait(0);
+    stage.wait(1_000);
     assert_eq!(difference(&stage, &before), 0);
 }
 

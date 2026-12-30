@@ -97,9 +97,9 @@ The routine is written from the facts of Section 3 and the registers of Section 
 | `vave-hal`, module `device` | The registers, the instructions, the copies in RAM, and the window | Device |
 | `vave-hal`, module `simulated` | A model of the UC25HQ80 and of SPI0, and the check of a log of commands. The Cargo feature `simulated-chip` turns it on. | Tests on the host, and the emulator runner |
 | `vave-store-check` | An image that saves, deletes, and loads projects when the emulator runner tells it to. It has no recovery core. | Emulator only |
-| `flash_store.rs` in `vave-firmware` | Looks at the chip 16 times at the start of the builds of steps 1 and 2 (Section 7.1), keeps the result for the host, and notes the progress of the paths and the feeds of the watchdog for step 2 | Device |
+| `flash_store.rs` in `vave-firmware` | Looks at the chip 16 times at the start of the builds of Section 7.1, keeps the result for the host, and notes the progress of the paths and the feeds of the watchdog for steps 2 and 3 | Device |
 | `flash_sector.rs` in `vave-firmware` | Writes the sector of step 2 when the host asks for it | Device |
-| Glue in `vave-firmware` for a save, which does not exist | Stops playback, brings about the standstill, and calls the steps of a save | Device |
+| `flash_projects.rs` in `vave-firmware` | Offers the projects at the start, brings about the standstill, and calls the steps of a save, only in `vave-firmware-store` | Device |
 
 `StoreFlash` is created once from the finished board. It is neither `Clone` nor `Copy`, because two of them would allow two stores. The glue calls `StoreFlash::open` before the first step of a save or a deletion, and `StoreFlash::close` after the last one. `Store::flash_mut` gives access to both.
 
@@ -156,7 +156,7 @@ The store counts a place as failed when a write failed, and tries another one (S
 
 Two rules keep refusals rare:
 
-- The glue checks the battery once, before `Store::save` or `Store::delete`, and not before each operation. A count that falls below the limit during a save does not end it.
+- The glue checks the battery once, before `Store::save` or `Store::delete`, and not before each operation. A count that falls below the limit during a save does not end it. The interface turns SAVE off only at a lower count (Section 5.14 of `docs/design/interface.md`). Between the two counts, SAVE is lit and the save ends with the sign of a failure.
 - An operation masks interrupts for up to 20 ms, so the reports of Section 5.3 are old afterwards. Before each operation, the driver waits with open interrupts until the audio path and the USB poll have reported again and the watchdog has been fed. It waits at most 100 ms (a choice of this project) and then refuses. The main loop cannot report while the driver waits, but it has just called the step, and a step holds at most one erase and one page.
 
 ### 4.5. Reading
@@ -175,7 +175,7 @@ Only CPU0 reads the store. Whether `flushinv` on CPU0 also discards the lines th
 The glue brings about the standstill before the first step of a save or a deletion, and ends it after the last one:
 
 1. Stop playback, fade the output out, and end all voices and tails.
-2. Let CPU1 finish its job, and give it no new one. CPU1 closes both gates of its own interrupts, waits in a loop in RAM, and says so with an exact word in shared RAM. CPU0 waits at most 5 ms for it.
+2. Let CPU1 finish its job, and give it no new one. CPU1 takes no interrupts, waits in a loop in RAM, and says so with an exact word in shared RAM (`Facts::PARKED`).
 3. Fill both halves of the audio buffer with zeros, and let the audio interrupt go on with zeros.
 4. Wait until no DMA reads from the window. The memory-copy unit has to be idle, and the DMA of the audio output, the screen, and USB may use only addresses in RAM.
 
@@ -183,9 +183,15 @@ The glue brings about the standstill before the first step of a save or a deleti
 
 Some units misread bit 21 when CPU1 restores a register from RAM [RUST-RAM]. The loop of CPU1 therefore creates its constants where it uses them, keeps no pointer on the stack, and leaves only at an exact zero. The source reports this only for CPU1, but Section 4.3 does not rely on that for the control word.
 
-Until U11 of Section 7.2 has passed, no start that writes flash may also start CPU1. The build of step 2 follows this rule while it runs: the start that writes holds CPU1 first, and the other starts do not write. The routine reads the hold bit before each operation and refuses otherwise.
+CPU1 waits and is not held, because the ROM starts it only once after a reset of the cores. A CPU1 that was held for a save would stay off until the next restart, and half of the sound with it. The routine accepts either the hold bit or the word, and refuses otherwise.
 
-Between two steps, the main loop draws the progress and polls the controls. The service interrupt also runs there and feeds the watchdog. The longest pause is one step that erases sector 0, with 23 ms by the times of Section 3.2 (calculated).
+If the chip stays busy, the driver resets the cores while CPU1 waits. Only a reset by the watchdog is known to stop CPU1 (Section 2.6 of `docs/research/hardware.md`), and nobody has tested a core reset there. If CPU1 went on, it would stay in its loop until the bootloader changes the word in RAM, and the recovery core would hold it at the start of the firmware (inferred). Without a fault of the chip, no save leads to this reset.
+
+The start that writes in step 2 holds CPU1. `vave-firmware-store` first tests at each start whether CPU1 can wait: 32 times, CPU1 waits, the routine that only reads turns the window off and on, and both processors then add up the same 512 words of the application through the window. If a sum differs, or CPU1 does not answer, nothing is written until the next start. This is U11 of Section 7.2 with fewer looks.
+
+Between two operations, `flash_projects.rs` waits until 350 ms have passed since the end of the last one. The driver asks for a feed of the watchdog after each operation, and learns of it up to 300 ms late (Section 5.3). Meanwhile the main loop fills the output with zeros, polls the controls, and draws. The interface obeys no press. The service interrupt also runs there and feeds the watchdog.
+
+A small project with about 10 operations therefore takes about 4 s, and the largest one with about 50 takes 15 to 20 s (calculated). A rule that asks only for a feed that is at most 0.5 s old would allow several operations for each feed, and a save would take about 1 s (calculated). That rule would be weaker, so it is left to a decision (question 11). The longest pause is one step that erases sector 0, with 23 ms by the times of Section 3.2 (calculated).
 
 Loading and scanning only read the window. They need no standstill.
 
@@ -225,13 +231,13 @@ A wrong address must never reach the boot area, the firmware, or the unit data. 
 | `held-address`, which `check-flash-code` runs for each routine of the driver, follows every path through the linked routine. It refuses a load or a missing comparison between the place where the address is in registers and the place where SPI0 has its byte. | A compiler that keeps the checked address on the stack and loads it again |
 | A build that only reads the flash leaves the writing commands out by conditional compilation. The log of commands in the emulator shows that it sends none (Section 6.2). | A step 1 that could write |
 | With the feature `flash-sector` and without `flash-store`, the constants of the writing routine cover only `0xD5000..0xD6000` | A step 2 that writes outside its sector |
-| `check-flash-code --store-sector` asks for both routines under the rules of `--store-read`, and only the image of step 2 is checked with it | A step 2 with another way to the flash |
+| `check-flash-code --store-sector` asks for both routines under the rules of `--store-read`, and the images of steps 2 and 3 are checked with it | Another way to the flash |
 
 Two obvious checks are missing here, because they cannot be built. A search of the linked code for the numbers `06`, `20`, and `02` finds them in many other places, as lengths and offsets. A search for every store to SPI0 fails because an address can be calculated while the firmware runs.
 
 ### 5.2. At the Start
 
-These checks run once. They only read. If one fails, the firmware goes on without storage, says so on the screen, and sends no `06` until the next start:
+These checks run once. They only read. If one fails, the firmware goes on without storage, shows a red sign, and sends no `06` until the next start:
 
 1. The identifier of the flash chip is the one in the attestation, `0xB36014` for this unit. The builds of the steps in Section 7.1 accept no other. Whether later builds also accept `0x856014` is decided when a unit with that chip has been measured.
 2. The controller is on, its read mode is one of 0 to 3, and its base is `0x4000`. In a continuous read mode, the chip could take a command for an address [RUST-RAM].
@@ -313,9 +319,9 @@ The alternatives are protection from the start until the power goes off, and non
 
 ### 5.6. Battery
 
-Section 7.3 of `docs/design/project-format.md` asks for a battery count below which the firmware does not save, and no measurement gives it. Until then, the limit is 565, the value that the gate uses for a flash (Section 8.1 of `docs/design/device-access.md`). It is checked once, before a save or a deletion starts, and it applies from step 2 on. The voltage of a battery falls slowly, so it does not change much during a save, which takes less than a second (inferred).
+Section 7.3 of `docs/design/project-format.md` asks for a battery count below which the firmware does not save, and no measurement gives it. Until then, the limit is 565, the value that the gate uses for a flash (Section 8.1 of `docs/design/device-access.md`). It is checked once, before a save or a deletion starts, and it applies from step 2 on. The voltage of a battery falls slowly, so it does not change much during a save, which takes up to 20 s (inferred).
 
-The build of step 2 also refuses without a reading. It takes the last count and does not know its age. The interrupt that reads the count also polls USB, and the driver refuses when that poll has stopped (Section 5.3). Refusing without a reading is stricter than Section 7.3 of `docs/design/project-format.md`, which lets a finished firmware save without a reading.
+The builds of steps 2 and 3 also refuse without a reading. It takes the last count and does not know its age. The interrupt that reads the count also polls USB, and the driver refuses when that poll has stopped (Section 5.3). Refusing without a reading is stricter than Section 7.3 of `docs/design/project-format.md`, which lets a finished firmware save without a reading.
 
 ## 6. Tests
 
@@ -351,7 +357,16 @@ The runner rejects every write of the other images to `0x40200`, because it is o
 - A chip that keeps its old bytes, which ends as different, and a chip with another identifier after three operations, which ends as refused.
 - A chip that stays busy, and an exception while the chip erases. The unit resets. The next start says that the write was interrupted, and it does not write.
 
-The checks of `just check-device-store` are these. Check 7, the battery count in check 6, and the read mode in check 5 as a mode of the chip and not only of the controller are missing. The first two need the part of the firmware that saves projects, which does not exist.
+The checks of `just check-device-store` are these. Check 7, the battery count in check 6, and the read mode in check 5 as a mode of the chip and not only of the controller are missing.
+
+`just check-device-store-projects` saves projects with `vave-firmware-store` through its panel, with the application from the image in the chip. It has these scenarios:
+
+- SAVE is dark after the start, lit after a new note, and dark after the save. After a restart, the list shows, the project opens and plays, and the chip holds the same project.
+- A battery count of 564, and a chip with another identifier. SAVE stays lit, and no erase and no page follow.
+- A second save of a changed project, with the power cut at each of its erases and pages in turn, once with no part of the operation done and once with all of it. After the restart, the old or the new project loads without a fault and plays.
+- A chip that stays busy at an erase. The firmware resets the cores, and the next start can save.
+
+In each scenario, the runner also makes checks 1, 3, and 4 below, and fails if CPU1 leaves the RAM while the window is off.
 
 1. **Commands.** The runner keeps a log of every byte that goes to the flash chip. It fails on a command that Section 5.3 does not name, on an address of an erase or program outside the store, and on an erase or program without the steps of Section 4.3. A build that only reads may send nothing but `9F`, `05`, `35`, and `03`, also `vave-firmware-store-sector` until the host has asked for the write. No image may send `01`, `11`, `31`, or `50`.
 2. **Wrong addresses.** The runner calls the linked RAM routine directly, with every number from 0 to 255 and with single bits as the place, each with some numbers of a sector and a page, and the other way round. It expects no `06` for a value outside the ranges. The host tests all combinations of the calculation.
@@ -386,7 +401,7 @@ The owner allowed writes to the store on 2026-12-29 in three steps, each flashed
 | 2 | `vave-firmware-store-sector`, a silent test build whose store is the single sector `0xD5000..0xD6000` | One sector |
 | 3 | An audible build with the whole driver and the project store. As the last test, the owner switches the unit off once during a save. | The store |
 
-The images of steps 1 and 2 exist, and only the one of step 1 has run on the unit. Every step follows the rules of `docs/design/device-access.md`: the gate, nothing connected except the USB host, and a charged battery. After steps 1 and 2, M-Flasher reads the whole flash, and everything outside the installed package and the sector of step 2 has to equal the backup.
+The images of all three steps exist, and only the one of step 1 has run on the unit. Every step follows the rules of `docs/design/device-access.md`: the gate, nothing connected except the USB host, and a charged battery. After steps 1 and 2, M-Flasher reads the whole flash, and everything outside the installed package and the sector of step 2 has to equal the backup.
 
 **Step 1.** At the start, before the second processor and the audio output run, the build makes the checks of Section 5.2 and reads the chip 16 times. The host asks for the result with `just unit flash-chip` (Section 7.3). A refusal turns the looks off, and the build goes on as the normal test build. The number of looks is a choice of this project, so that a start stays short. A restart gives 16 more.
 
@@ -447,6 +462,18 @@ The test finds a fault that is there at every read. It cannot exclude one that c
 
 REC can bring back a damaged application, but not the boot area. No sector of the store avoids the last two rows, because the lower four bits of the middle byte are 0 for each sector. The choice of the sector is therefore only one barrier. The others are the address test and the protection of Section 5.4, which does not exist.
 
+**Step 3.** `vave-firmware-store` is the release build with the feature `store`. It takes the place of `vave-firmware`, so it is audible, and the owner has to be present. It is flashed only after steps 1 and 2 have succeeded. The build of step 1 from the same commit should run once more before it, because it also tests that CPU1 can wait (Section 4.6), and it holds no routine that writes. The owner does these tests in this order:
+
+1. Start the unit. The interface shows an empty project, because the store is blank. SAVE is dark. A red sign at the start means that the driver refuses, and the test ends.
+2. Set a note, stop the song, and press SAVE, which is lit. A green sign shows during the save, and SAVE is dark afterwards. A red sign means that nothing was saved.
+3. Switch the unit off and on. The list shows the project. Open it and play it.
+4. Change it, save it, and save copies in the other places. Delete one of them. Restart the unit and look at the list again.
+5. An agent reads the whole flash with M-Flasher. Everything outside the package and the store has to equal the backup.
+6. Change the first project so that the change can be heard, and save it. Switch the unit off while the green sign shows. This is the only cut of the power, and it comes last (OD-228). After the start, the first project has to be the old or the new one, and all others have to be whole.
+7. An agent reads the whole flash once more, and compares it as before.
+
+Step 6 is safe for the application only because the driver writes nothing but the store. If the unit does not start after it, REC at power-on leads to download mode, and the application is flashed again.
+
 **Before step 2.** The first point has to be met, and the owner decides on the other two:
 
 1. The address test had to show four matches on the unit in step 1, and it did.
@@ -473,7 +500,7 @@ The identifier, the status registers, and the control word that step 1 reads hav
 | U8 | How long does a page take? | 16 pages with TIMER4, and then zeros over the same pages, which the store relies on | 2, without the zeros |
 | U9 | Is `flushinv` needed, and does it work? | Read the sector through the window before a write, after it without `flushinv`, and after `flushinv`. Compare each with a raw read. | 2, only after `flushinv`. Step 1 does not answer it. The application went on after its lines had been shown plain and discarded again, which agrees with a `flushinv` that works, but the cache may also have dropped these lines by itself. |
 | U10 | Do the audio output and USB survive the pause? | Count missed blocks, and exchange a keep-alive message after each erase | 2, only USB |
-| U11 | Does CPU1 stop and go on? | 1,000 raw reads with a running CPU1 that checks its own work. This needs an image that starts CPU1. It is a condition for any image that starts CPU1 and writes flash (Section 4.6). | Before 3 |
+| U11 | Does CPU1 stop and go on? | 1,000 raw reads with a running CPU1 that checks its own work. This needs an image that starts CPU1. `vave-firmware-store-read` and `vave-firmware-store` make 32 at each start (Section 4.6). | 3, before the first write |
 | U12 | How long does a whole save take, and its longest step? | Save the usual and the largest project | 3 |
 | U13 | Does a project survive a restart and a watchdog reset between two steps? | Stop the main loop after each step of a save in turn, so that the watchdog resets the cores, and load | 3 |
 | U14 | Does it survive a cut of the power during a write? | The owner switches the unit off during a save. Only the store is being written then. This comes last. | 3 |
@@ -502,6 +529,8 @@ Questions for the owner:
 2. Answered on 2026-12-29: the unit is switched off once during a save, as the last test of step 3 (OD-228).
 3. May the driver protect the boot area with the protection bits of the chip while it saves (Section 5.4)? This project recommends it. It is the only barrier that also stops a wrong address on the bus. In return, the firmware writes a register of the chip that also decides how the chip starts. The setting ends at power-off. A mistake in the driver could make it permanent. The unit would then still start, and M-Flasher can clear it through M-Bootloader (inferred from the code of M-Bootloader).
 4. Shall a recovery dongle be built and tested before step 2? Nothing that has been tried so far can repair a damaged boot area. This project recommends it, because step 2 is the first time that code of this project writes flash while it runs.
+
+11. May the driver make several operations for each feed of the watchdog, as long as the last feed is at most 0.5 s old (Section 4.6)? A save would take about 1 s in place of 4 to 20 s.
 
 Technical questions:
 
@@ -547,13 +576,13 @@ The threat is a fault in this firmware, not an attacker. A crafted project canno
 
 ## 11. Operational Considerations
 
-The device part supports only the FM-1. Three Cargo features are off by default. `flash-read` links the routine that only reads. `flash-sector` adds the writing routine, limited to `0xD5000..0xD6000`. `flash-store` lets it write the whole store. Images without them hold no code of the driver. `vave-firmware-store-read` turns `flash-read` on, `vave-firmware-store-sector` also `flash-sector`, and `vave-store-check` turns on all three.
+The device part supports only the FM-1. Three Cargo features are off by default. `flash-read` links the routine that only reads. `flash-sector` adds the writing routine, limited to `0xD5000..0xD6000`. `flash-store` lets it write the whole store. Images without them hold no code of the driver. `vave-firmware-store-read` turns `flash-read` on, `vave-firmware-store-sector` also `flash-sector`, and `vave-firmware-store` and `vave-store-check` turn on all three.
 
 | Failure | Result | Recovery |
 | --- | --- | --- |
-| A check at the start fails | The firmware runs without storage and says so | Look at the reason in the status message |
+| A check at the start fails | The firmware runs with the demo song and without storage. A red sign shows for a second at the start. | Restart the unit |
 | A check before an operation fails, or SPI0 fails before one | A refusal. Nothing was written in this operation, and no place counts as failed. | Save again. After an error of SPI0, restart the unit first. |
-| The battery count is too low or missing | Nothing was written, and the screen says why | Charge the unit, and save again |
+| The battery count is too low or missing | Nothing was written, and a red sign shows for a second | Charge the unit, and save again |
 | The chip did not erase or program | The store finds it when it reads back, and tries another place | Save again |
 | The chip stays busy to the limit, or SPI0 fails during an operation | The unit restarts. The stored project is the old or the new one. | Save again. Edits that were only in RAM are lost. |
 | The power fails during a save | As above | As above |

@@ -34,8 +34,8 @@ refusals! {
     Closed = 1, "flash not opened";
     /// The code does not run on the first processor.
     Processor = 2, "wrong processor";
-    /// The second processor is not held.
-    SecondProcessor = 3, "second processor not held";
+    /// The second processor is neither held nor waits in RAM.
+    SecondProcessor = 3, "second processor not stopped";
     /// The memory-copy unit is at work.
     CopyUnit = 4, "memory-copy unit busy";
     /// The entry of exceptions does not lie in RAM, or is not the expected one.
@@ -68,6 +68,9 @@ refusals! {
     Routine = 18, "no intact routine in ram";
     /// A read without the window gives other bytes than the window shows at the same address.
     Addresses = 19, "wrong address on the flash bus";
+    /// The caller has found no count of the battery or one that is too low. The driver itself
+    /// does not know it.
+    Battery = 20, "battery low";
 }
 
 impl core::error::Error for Refusal {}

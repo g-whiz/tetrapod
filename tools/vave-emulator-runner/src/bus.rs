@@ -583,7 +583,9 @@ impl BoardBus {
     }
 
     fn write_core_reset(&mut self, value: u32) {
-        if let Err(misuse) = self.hold.expect_end() {
+        let store = self.store.as_ref();
+        let is_waiting = store.is_some_and(|store| store.lets_second_processor_wait());
+        if let Err(misuse) = self.hold.expect_end(is_waiting) {
             self.misuse.get_or_insert(misuse);
         }
         let changed = value ^ self.soc.read32(CORE_RESET);

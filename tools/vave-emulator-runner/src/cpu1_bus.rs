@@ -5,7 +5,10 @@ use core::ops::Range;
 use fm1_core::{Bus, JitMem};
 use fm1_soc::machine::Core1Bus;
 
-use crate::unit::{TIMER4_CONTROL, TIMER4_COUNT};
+use crate::{
+    bus::is_in_flash,
+    unit::{TIMER4_CONTROL, TIMER4_COUNT},
+};
 
 /// Passes everything on except a write outside of the allowed places. It notes the first one of
 /// these, and none of them arrives. It shows the count of a stopped TIMER4. Compiled code would write to the RAM without the bus, so
@@ -18,6 +21,7 @@ pub(crate) struct WatchedBus<'bus, 'soc> {
     has_written: bool,
     /// The words that were read, if somebody asked for them.
     reads: Option<Vec<u32>>,
+    flash_read: Option<u32>,
 }
 
 impl<'bus, 'soc> WatchedBus<'bus, 'soc> {
@@ -33,6 +37,7 @@ impl<'bus, 'soc> WatchedBus<'bus, 'soc> {
             forbidden: None,
             has_written: false,
             reads: None,
+            flash_read: None,
         }
     }
 
@@ -50,7 +55,15 @@ impl<'bus, 'soc> WatchedBus<'bus, 'soc> {
         }
     }
 
+    /// Returns the last address in flash that was read, apart from the code.
+    pub(crate) const fn flash_read(&self) -> Option<u32> {
+        self.flash_read
+    }
+
     fn note(&mut self, address: u32) {
+        if is_in_flash(address) {
+            self.flash_read = Some(address);
+        }
         if let Some(reads) = &mut self.reads {
             reads.push(address & !3);
         }

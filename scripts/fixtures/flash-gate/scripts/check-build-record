@@ -8,6 +8,7 @@ case "$(<"$2")" in
     *-test) features=recovery-test ;;
     *-store-read) features=recovery-test,store-read ;;
     *-store-sector) features=recovery-test,store-read,store-sector ;;
+    *-store) features=store ;;
     *) features=none ;;
 esac
 printf '%s: covered\n%s\n' "$2" "$(value features "features = ${features}")"

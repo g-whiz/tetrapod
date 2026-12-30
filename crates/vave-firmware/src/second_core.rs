@@ -18,6 +18,9 @@ use vave_recovery::{StepOutcome, TICKS_PER_MS};
 
 use crate::{recovery::hold_second_core, retained, stop::halt_masked};
 
+#[cfg(any(feature = "store-read", feature = "store"))]
+pub(crate) use device::{PARKING, forget_parking};
+
 #[cfg(feature = "recovery-test")]
 pub(crate) use {
     device::synchronize,
@@ -26,6 +29,9 @@ pub(crate) use {
 
 /// The time in which a CPU1 that runs shows it.
 const LOOK_TICKS: u32 = TICKS_PER_MS;
+/// The longest time until a CPU1 without work waits in RAM or has read some flash.
+#[cfg(any(feature = "store-read", feature = "store"))]
+const PARK_TICKS: u32 = 5 * TICKS_PER_MS;
 /// The longest time that CPU0 waits for its part of a block, which lasts 2.9 ms.
 const BLOCK_TICKS: u32 = 20 * TICKS_PER_MS;
 
@@ -103,6 +109,30 @@ impl Worker {
         device::submit(self.requests, work);
     }
 
+    /// Lets CPU1 wait in RAM. The caller has given it no other work that is under way.
+    #[cfg(any(feature = "store-read", feature = "store"))]
+    fn park(&mut self) -> bool {
+        self.submit(device::Work::Park);
+        wait(PARK_TICKS, device::is_parked)
+    }
+
+    /// Ends [`park`](Self::park), and returns whether CPU1 waits for work again, with a stack
+    /// that it has not left.
+    #[cfg(any(feature = "store-read", feature = "store"))]
+    fn resume(&self) -> bool {
+        device::release_parked();
+        wait(PARK_TICKS, || self.is_done()) && device::stack_is_whole()
+    }
+
+    /// Returns whether both processors read the same words of the flash.
+    #[cfg(any(feature = "store-read", feature = "store"))]
+    fn reads_flash(&mut self, part: u32) -> bool {
+        let words = device::FlashWords::part(part);
+        self.submit(device::Work::Sum(words));
+        let sum = words.sum();
+        wait(PARK_TICKS, || self.is_done()) && device::last_sum() == sum
+    }
+
     fn is_done(&self) -> bool {
         device::finished() == self.requests
     }
@@ -150,6 +180,51 @@ impl Player {
     /// Interrupts are masked, the watchdog runs, and the clock has its final speed.
     pub(crate) fn start() -> Self {
         Self(Worker::start().ok())
+    }
+
+    /// Lets CPU1 wait in RAM, so that CPU0 can turn the flash window off. One that does not
+    /// answer in time is held for good, and then its tracks stay silent. The driver of the flash
+    /// checks by itself that one of the two is true.
+    #[cfg(any(feature = "store-read", feature = "store"))]
+    pub(crate) fn park(&mut self) {
+        if self.0.as_mut().is_some_and(|worker| !worker.park()) {
+            self.give_up();
+        }
+    }
+
+    /// Lets CPU1 take work again after [`park`](Self::park).
+    #[cfg(any(feature = "store-read", feature = "store"))]
+    pub(crate) fn resume(&mut self) {
+        if self.0.as_ref().is_some_and(|worker| !worker.resume()) {
+            self.give_up();
+        }
+    }
+
+    /// Returns whether CPU1 still works and reads the same flash as CPU0. Holds it otherwise.
+    /// `part` chooses what both read.
+    #[cfg(any(feature = "store-read", feature = "store"))]
+    pub(crate) fn reads_flash(&mut self, part: u32) -> bool {
+        let is_right = self
+            .0
+            .as_mut()
+            .is_some_and(|worker| worker.reads_flash(part));
+        if !is_right && self.0.is_some() {
+            self.give_up();
+        }
+        is_right
+    }
+
+    /// Returns whether CPU1 takes work.
+    #[cfg(any(feature = "store-read", feature = "store"))]
+    pub(crate) const fn is_running(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// Holds CPU1 for good. Nothing is lent to it, so the image goes on even if the hold fails.
+    #[cfg(any(feature = "store-read", feature = "store"))]
+    fn give_up(&mut self) {
+        self.0 = None;
+        device::hold_at_any_time();
     }
 }
 

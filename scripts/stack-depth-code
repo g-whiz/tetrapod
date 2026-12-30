@@ -63,6 +63,13 @@ SECOND_CORE_CALLS = {
     "vave_firmware::recovery::clear_shared_faults": ["clear_shared_faults"],
 }
 WRITER = r"<.+ as core::fmt::Write>::write_(str|char)"
+# What vave-project writes to, reads into, and reads from, the values of a module that it
+# writes, and the check of a stored project.
+SINK = r"<vave_project::write::\w+ as vave_project::write::Sink>::put"
+TARGET = r"<vave_project::read::\w+ as vave_project::read::Target>::\w+"
+SOURCE = r"<?(vave_project::read::stored|<vave_project::writer::Writer<.+>>::check_project)::\{closure#0\}( as .+)?"
+VALUE = r"vave_project::write::(patch_values|shared_module)::\{closure#0\}"
+CHECK = r"<vave_project::writer::(Save|Delete)<.+>>::step::\{closure#0\}"
 # The calls through an address in a register that vave-app makes to read the clock, that
 # vave-hal makes to its routines in RAM, and that the formatting code of the standard library
 # makes. Each may lead to every function of that name whose address the image
@@ -79,6 +86,20 @@ HELD_CALLS = {
     "<&str as core::fmt::Display>::fmt": (WRITER, 2),
     "<vave_hal::device::Device as vave_hal::flash::Hardware>::look": ("vave_store_look|__vave_look_start", 1),
     "<vave_hal::device::Device as vave_hal::flash::Hardware>::write": ("vave_store_write|__vave_write_start", 1),
+    "vave_project::write::content": (SINK, 3),
+    "vave_project::write::put_header": (SINK, 3),
+    "vave_project::write::values": (f"{SINK}|{VALUE}", 5),
+    "<vave_project::write::Piece>::write": (SINK, 3),
+    "<vave_project::read::Reading>::go_on": (f"{SOURCE}|{TARGET}", 16),
+    "<vave_project::read::Reader>::edit": (TARGET, 12),
+    "<vave_project::read::Reader>::change": (TARGET, 12),
+    "<vave_project::read::Reader>::patch_values": (TARGET, 12),
+    "<vave_project::read::Input>::byte": (SOURCE, 4),
+    "<vave_project::read::Input>::three_bytes": (SOURCE, 4),
+    "<vave_project::read::Input>::take::<2>": (SOURCE, 4),
+    "<vave_project::read::Input>::take::<4>": (SOURCE, 4),
+    "<vave_project::read::Input>::take::<8>": (SOURCE, 4),
+    "<vave_project::writer::Writer<vave_firmware::flash_projects::DarkFlash>>::step": (CHECK, 2),
 }
 # The entry for exceptions. It never returns, so its instructions do not show that an
 # interrupt leads to it. The stack pointer may be the fault that it handles.

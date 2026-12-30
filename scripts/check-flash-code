@@ -29,8 +29,8 @@ In each routine that a build holds, scripts/held-address has to find that every 
 address goes to the chip straight from a comparison in the registers of the processor, and
 scripts/flash-commands that every other byte is a command which the routine may send.
 
-With --store-sector, the same holds for a build that writes one sector, and it also has
-to hold vave_store_write, under the same rules.
+With --store-sector, the same holds for a build that writes one sector or whole
+projects, and it also has to hold vave_store_write, under the same rules.
 
 With --store, FILE.elf is the image for the emulator that saves projects. It has
 to hold the routine of this project exactly once. That one, and the reading

@@ -94,7 +94,7 @@ pub(crate) fn report(path: Path) {
     // SAFETY: The state is filled, because `Core::start` runs before everything
     // else. This call may interrupt any other call, and be interrupted.
     unsafe { (table().progress)(STATE.0.get().cast(), path.number()) };
-    #[cfg(feature = "store-sector")]
+    #[cfg(any(feature = "store-sector", feature = "store"))]
     crate::flash_store::note(path);
 }
 
@@ -160,7 +160,7 @@ impl Core {
     pub(crate) fn tick(&mut self) {
         // SAFETY: As for `receive`.
         unsafe { (self.table.tick)(STATE.0.get().cast()) };
-        #[cfg(feature = "store-sector")]
+        #[cfg(any(feature = "store-sector", feature = "store"))]
         crate::flash_store::note_feed();
     }
 

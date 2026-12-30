@@ -48,6 +48,9 @@ const DOUBLE_TAP_MILLIS: u32 = 250;
 /// After this many milliseconds without a turn, the next one is another step of the undo.
 const PAUSE_MILLIS: u32 = 1_000;
 
+/// How long a write of a project lasts until its sign shows, in milliseconds. One in RAM ends
+/// before.
+const WRITE_SIGN_MILLIS: u32 = 200;
 /// How long the sign of a failed request for a project shows, in milliseconds.
 const FAILURE_MILLIS: u32 = 1_000;
 
@@ -281,6 +284,10 @@ struct Projects {
     request: Option<ProjectRequest>,
     /// The project that opens after the request to save.
     next: Option<ProjectNumber>,
+    /// Since when the present request writes, as far as the interface has learned of it.
+    writes_since: Option<Time>,
+    /// Whether the sign of a write shows.
+    shows_write: bool,
 }
 
 /// The sign that a request for a project failed.
@@ -554,6 +561,8 @@ impl Interface {
             is_right: false,
             request: None,
             next: None,
+            writes_since: None,
+            shows_write: false,
         });
         if open.is_none() {
             self.screen = Screen::Projects;
@@ -590,6 +599,8 @@ impl Interface {
         let Some(request) = projects.request.take() else {
             return;
         };
+        projects.writes_since = None;
+        projects.shows_write = false;
         let next = projects.next.take();
         self.failure = match outcome {
             RequestOutcome::Done => None,
@@ -633,10 +644,18 @@ impl Interface {
         }
     }
 
+    /// Shows the sign of a failed request for a second, for example because the device cannot
+    /// store projects at all.
+    pub const fn show_failure(&mut self) {
+        self.failure = Some(Failure { since: None });
+        self.events = self.events.wrapping_add(1);
+    }
+
     /// Lets the taps take effect that wait for a second one, and HOME and GLO when they are
     /// held. Also reads the count of the battery.
     ///
-    /// Nothing does while a request for a project waits. Also takes the sign of a failed
+    /// Nothing does while a request for a project waits, except that a disk shows over the
+    /// screen once a write takes a fifth of a second. Also takes the sign of a failed
     /// request away after a second, even during such a request.
     pub fn advance(&mut self, session: &mut Session, now: Time) {
         if self.battery.advance(now) {
@@ -649,6 +668,7 @@ impl Interface {
             self.events = self.events.wrapping_add(1);
         }
         if self.project_request().is_some() {
+            self.show_write(now);
             return;
         }
         let played = self.played_track();
@@ -677,6 +697,21 @@ impl Interface {
             self.replay_sound(session, now);
         }
         self.end_sounds_of_others(played, session);
+    }
+
+    /// Shows the sign of a write once the present request has written for a while.
+    fn show_write(&mut self, now: Time) {
+        let Some(projects) = &mut self.projects else {
+            return;
+        };
+        if projects.shows_write || !projects.request.is_some_and(ProjectRequest::writes) {
+            return;
+        }
+        let since = *projects.writes_since.get_or_insert(now);
+        if now.millis_since(since) >= WRITE_SIGN_MILLIS {
+            projects.shows_write = true;
+            self.events = self.events.wrapping_add(1);
+        }
     }
 
     /// Moves the water on the overview, at most every 40 ms. The caller calls it once after each
@@ -838,6 +873,12 @@ impl Interface {
         self.projects
             .as_ref()
             .is_some_and(|projects| projects.is_right)
+    }
+
+    /// Returns whether the sign of a write shows.
+    pub(crate) fn shows_write(&self) -> bool {
+        let projects = self.projects.as_ref();
+        projects.is_some_and(|projects| projects.shows_write)
     }
 
     /// Returns whether the sign of a failed request shows.

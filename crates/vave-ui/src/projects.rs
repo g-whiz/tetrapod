@@ -146,6 +146,14 @@ pub enum ProjectRequest {
     Delete(ProjectNumber),
 }
 
+impl ProjectRequest {
+    /// Returns whether the request changes what is stored.
+    #[must_use]
+    pub const fn writes(self) -> bool {
+        !matches!(self, Self::Open(_))
+    }
+}
+
 /// How a [`ProjectRequest`] ended.
 #[expect(
     clippy::exhaustive_enums,

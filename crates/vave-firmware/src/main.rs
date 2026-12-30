@@ -53,17 +53,22 @@
 //!   the next feature is on. Off by default.
 //! - `store-sector`: Turns on `store-read`, and writes a pattern to the flash
 //!   `0xD5000..0xD6000` and to no other place, after two messages of the host. Off by default.
+//! - `store`: Saves the projects in the flash `0xC8000..0xDC000`, and writes no other place. It
+//!   plays sound, so it does not go with `recovery-test`. The image reads the flash chip at the
+//!   start as with `store-read`, and starts with the list of the saved projects. Off by default.
 
 #![cfg_attr(target_os = "none", no_std, no_main, feature(asm_experimental_arch))]
 
 mod clock;
 #[cfg(feature = "emulator-log")]
 mod emulator_log;
+#[cfg(feature = "store")]
+mod flash_projects;
 #[cfg(feature = "recovery-test")]
 mod flash_reading;
 #[cfg(feature = "store-sector")]
 mod flash_sector;
-#[cfg(feature = "store-read")]
+#[cfg(any(feature = "store-read", feature = "store"))]
 mod flash_store;
 #[cfg(feature = "recovery-test")]
 mod instruction_cases;
@@ -96,7 +101,7 @@ use fm1::{
     time::{Timers, cycles},
 };
 use static_cell::ConstStaticCell;
-use vave_app::{App, BLOCK_FRAMES, Block, Input, LoadReport, REGION_HEIGHT, Storage, Time};
+use vave_app::{App, BLOCK_FRAMES, Block, Input, LoadReport, REGION_HEIGHT, Region, Storage, Time};
 use vave_recovery::{Path, SysExReader, sysex_bytes};
 #[cfg(feature = "recovery-test")]
 use {fm1::power::SupplySetup, vave_app::BothCores, vave_recovery::STATUS_MESSAGE};
@@ -146,10 +151,8 @@ fn run() -> ! {
     let without_usb = test_commands::fail_start_if_told();
     // SAFETY: This is the first processor, and no DMA and no other unit is in use yet. The
     // entry lies in RAM and only stops the image.
-    #[cfg(feature = "store-read")]
-    let flash = unsafe { flash_store::look(vector::enable_exceptions()) };
-    #[cfg(all(feature = "store-read", not(feature = "store-sector")))]
-    let _ = flash;
+    #[cfg(any(feature = "store-read", feature = "store"))]
+    let mut flash = unsafe { flash_store::look(vector::enable_exceptions()) };
     #[cfg(feature = "recovery-test")]
     let is_told = second_core::is_told();
     #[cfg(feature = "store-sector")]
@@ -168,6 +171,14 @@ fn run() -> ! {
     };
     #[cfg(not(feature = "recovery-test"))]
     let player = Player::start();
+    #[cfg(any(feature = "store-read", feature = "store"))]
+    let player = {
+        let mut player = player;
+        flash_store::look_beside(&mut flash, &mut player);
+        player
+    };
+    #[cfg(any(feature = "store-sector", feature = "store"))]
+    let mut flash = Some(flash);
     #[cfg(feature = "recovery-test")]
     let counter_setting = stall_counters::setting_at_start();
     // SAFETY: The start-up code has set up RAM and runs on CPU0 with interrupts
@@ -209,8 +220,14 @@ fn run() -> ! {
                 device.take_second_core(second_core, has_supplies);
                 #[cfg(feature = "store-sector")]
                 {
-                    device.sector = Some(flash_sector::SectorWriter::new(flash, sector_mark));
+                    device.sector = flash
+                        .take()
+                        .map(|flash| flash_sector::SectorWriter::new(flash, sector_mark));
                 }
+            }
+            #[cfg(feature = "store")]
+            if let (Some(app), Some(flash)) = (&mut device.app, flash.take()) {
+                device.projects = flash_projects::Projects::offer(flash, app);
             }
             device.run()
         }
@@ -236,7 +253,7 @@ struct Device {
     app: Option<App>,
     player: Player,
     block: &'static mut Block,
-    stream: Stream<BLOCK_FRAMES>,
+    stream: Option<Stream<BLOCK_FRAMES>>,
     status: Status,
     display: Option<Display>,
     headphones: HeadphoneJack,
@@ -253,6 +270,12 @@ struct Device {
     instructions: instruction_cases::InstructionCases,
     #[cfg(feature = "store-sector")]
     sector: Option<flash_sector::SectorWriter>,
+    /// The projects, or nothing if the flash chip is not as expected.
+    #[cfg(feature = "store")]
+    projects: Option<flash_projects::Projects>,
+    /// Whether work on the projects has kept the silent output waiting.
+    #[cfg(feature = "store")]
+    has_paused: bool,
 }
 
 impl Device {
@@ -268,7 +291,7 @@ impl Device {
             app,
             player,
             block: BLOCK.take(),
-            stream,
+            stream: Some(stream),
             status,
             display,
             headphones,
@@ -284,6 +307,10 @@ impl Device {
             instructions: instruction_cases::InstructionCases::new(),
             #[cfg(feature = "store-sector")]
             sector: None,
+            #[cfg(feature = "store")]
+            projects: None,
+            #[cfg(feature = "store")]
+            has_paused: false,
         }
     }
 
@@ -342,9 +369,24 @@ impl Device {
             self.take_inputs();
             #[cfg(feature = "recovery-test")]
             self.test();
+            #[cfg(feature = "store")]
+            self.serve_projects();
             if !has_played {
                 self.draw();
             }
+        }
+    }
+
+    /// Carries out what the interface asks for with a project.
+    #[cfg(feature = "store")]
+    fn serve_projects(&mut self) {
+        let (Some(app), Some(projects)) = (&mut self.app, &mut self.projects) else {
+            return;
+        };
+        if projects.serve(app, &mut self.player, &mut self.stream, &mut self.display) {
+            self.has_paused = true;
+            // The interrupts were masked during each operation, so they were not lost.
+            self.last_interrupt = (now(), cycles());
         }
     }
 
@@ -383,11 +425,11 @@ impl Device {
                         ..load
                     }
                 });
+                #[cfg(any(feature = "store-read", feature = "store"))]
+                Status::take_flash(message);
                 #[cfg(feature = "recovery-test")]
                 {
                     Status::take_second_core(message);
-                    #[cfg(feature = "store-read")]
-                    Status::take_flash(message);
                     #[cfg(feature = "store-sector")]
                     if let Some(sector) = &mut self.sector {
                         if message == vave_recovery::WRITE_SECTOR_MESSAGE {
@@ -419,7 +461,10 @@ impl Device {
     fn play(&mut self) -> bool {
         let mut is_late = false;
         let block = &*self.block;
-        let refill = self.stream.try_write_with_interval(|interval| {
+        let Some(stream) = &mut self.stream else {
+            return false;
+        };
+        let refill = stream.try_write_with_interval(|interval| {
             is_late = matches!(interval, RefillInterval::Elapsed(periods) if periods.get() > 1);
             block
         });
@@ -436,7 +481,10 @@ impl Device {
         let Some(app) = &mut self.app else {
             return true;
         };
-        if is_late || refill == Refill::Late {
+        let is_late = is_late || refill == Refill::Late;
+        #[cfg(feature = "store")]
+        let is_late = !core::mem::take(&mut self.has_paused) && is_late;
+        if is_late {
             app.give_way();
         }
         let start = cycles();
@@ -487,21 +535,26 @@ impl Device {
         let (Some(app), Some(display)) = (&mut self.app, &mut self.display) else {
             return;
         };
-        let mut has_failed = false;
-        let has_drawn = app.draw_next(now(), |region| {
-            has_failed |= display
-                .write_rect_buffered(
-                    region.x(),
-                    region.y(),
-                    region.width(),
-                    REGION_HEIGHT,
-                    region.bytes(),
-                )
-                .is_err();
-        });
-        if has_failed || !has_drawn && display.flush().is_err() {
-            self.display = None;
-        }
+        let mut is_sent = true;
+        let has_drawn = app.draw_next(now(), |region| is_sent &= send(display, &region));
+        end_step(&mut self.display, is_sent, has_drawn);
+    }
+}
+
+/// Starts to send a region, and returns whether the display has taken it.
+fn send(display: &mut Display, region: &Region<'_>) -> bool {
+    let (x, y, width) = (region.x(), region.y(), region.width());
+    display
+        .write_rect_buffered(x, y, width, REGION_HEIGHT, region.bytes())
+        .is_ok()
+}
+
+/// Waits for the end of the last region if nothing was drawn, and leaves a display out that has
+/// failed.
+fn end_step(display: &mut Option<Display>, is_sent: bool, has_drawn: bool) {
+    let has_ended = |display: &mut Display| has_drawn || display.flush().is_ok();
+    if !is_sent || !display.as_mut().is_some_and(has_ended) {
+        *display = None;
     }
 }
 

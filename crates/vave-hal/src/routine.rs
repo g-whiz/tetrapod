@@ -119,9 +119,16 @@ pub struct Facts {
     pub stable_control: u32,
     /// The address of the entry of exceptions in RAM.
     pub exception_entry: u32,
+    /// The address of a word in RAM that holds [`Facts::PARKED`] as long as the second
+    /// processor waits there: it runs only code in RAM, takes no interrupts, and uses nothing
+    /// in flash. With 0, the driver works only while that processor is held.
+    pub parking: u32,
 }
 
 impl Facts {
+    /// The word that shows that the second processor waits.
+    pub const PARKED: u32 = u32::from_le_bytes(*b"VBPK");
+
     /// Returns what is known about the FM-1. The control word, the
     /// identifier, and the status were read on one unit. Only the bit that shows a busy
     /// controller has changed there.
@@ -133,6 +140,7 @@ impl Facts {
             control: 0x0098_03b5,
             stable_control: !CONTROLLER_BUSY,
             exception_entry,
+            parking: 0,
         }
     }
 }
@@ -236,10 +244,19 @@ struct Saved {
     direction: u32,
 }
 
+/// Returns whether the second processor says that it waits in RAM.
+#[inline(always)]
+fn is_parked(registers: &mut impl Registers, facts: &Facts) -> bool {
+    match RamWord::new(facts.parking) {
+        Some(word) => registers.read_ram(word) == Facts::PARKED,
+        None => false,
+    }
+}
+
 /// Checks what has to hold while the window is off, except what only a write needs.
 #[inline(always)]
 fn check_surroundings(registers: &mut impl Registers, facts: &Facts) -> Result<(), Refusal> {
-    if registers.read(Register::CPU1_CONTROL) & HOLDS_CPU1 == 0 {
+    if registers.read(Register::CPU1_CONTROL) & HOLDS_CPU1 == 0 && !is_parked(registers, facts) {
         return Err(Refusal::SecondProcessor);
     }
     let copy = registers.read(Register::COPY_CONTROL);

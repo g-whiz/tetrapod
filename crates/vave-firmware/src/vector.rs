@@ -115,13 +115,13 @@ mod device {
 
     /// The section of the entry of exceptions. The start-up code copies the second one to RAM
     /// with the data, for a build that turns the flash window off.
-    #[cfg(not(feature = "store-read"))]
+    #[cfg(not(any(feature = "store-read", feature = "store")))]
     macro_rules! exception_section {
         () => {
             ".section .text.vave_exception_entry,\"ax\",@progbits"
         };
     }
-    #[cfg(feature = "store-read")]
+    #[cfg(any(feature = "store-read", feature = "store"))]
     macro_rules! exception_section {
         () => {
             ".section .cpu1.text.vave_exception_entry,\"ax\",@progbits"

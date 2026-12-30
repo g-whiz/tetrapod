@@ -50,6 +50,7 @@ pub const FACTS: Facts = Facts {
     control: 0x0020_0301,
     stable_control: 0x0020_0f01,
     exception_entry: 0,
+    parking: 0,
 };
 
 /// What the image does next.

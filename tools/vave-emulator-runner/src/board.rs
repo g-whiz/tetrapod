@@ -168,11 +168,14 @@ impl Board {
     /// Creates a board that has just been switched on, with `image` in its flash
     /// window and a processor clock of `mhz`.
     pub(crate) fn power_on(image: &[u8], mhz: u32) -> Self {
-        if names_feature(image, "store-read") {
+        let saves = names_feature(image, "store");
+        if saves || names_feature(image, "store-read") {
             let facts = Facts::fm1(0);
             let port = FlashPort::new(VARIANT, facts.status);
             let memory = chip(image, size_of_image(image));
-            let use_of_chip = if names_feature(image, "store-sector") {
+            let use_of_chip = if saves {
+                Use::SavesProjects
+            } else if names_feature(image, "store-sector") {
                 Use::WritesSector
             } else {
                 Use::ReadsAtStart
@@ -362,7 +365,14 @@ impl Board {
             if let Some(cpu1) = cpu1
                 && !*paces_cpu1
             {
+                let is_window_off = bus
+                    .store
+                    .as_ref()
+                    .is_some_and(|store| store.is_window_off());
                 cpu1.run(&mut bus.soc, ran, bus.cpu1_rules)?;
+                if is_window_off && let Some(use_of_flash) = cpu1.use_of_flash(&mut bus.soc) {
+                    return Err(use_of_flash);
+                }
             }
         }
         Ok(Stop::Budget)

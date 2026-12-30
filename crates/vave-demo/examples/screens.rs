@@ -796,7 +796,7 @@ fn show_projects(
     device.event(Event::Turn(Knob::Select, 1));
     device.save("projects-one")?;
     device.tap(confirm);
-    projects.serve(&mut device.interface, &mut device.session, || ());
+    projects.serve(&mut device.interface, &mut device.session, |_, _| ());
     device.open(white(4)?);
     for number in [0, 3, 6, 10, 12] {
         device.tap(white(number)?);
@@ -823,6 +823,8 @@ fn show_projects(
     for button in [Button::Play, Button::Save] {
         device.tap(Control::Button(button));
     }
+    device.play(300);
+    device.save("save-under-way")?;
     device
         .interface
         .finish_project_request(&mut device.session, RequestOutcome::Failed);

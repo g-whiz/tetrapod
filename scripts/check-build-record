@@ -21,7 +21,8 @@ recovery-hashes cover everything in the image that can reach the hardware:
   - No other crate of the workspace has a feature turned on, because the image names
     only those of the firmware. The exceptions are the measurement of vave-app, which a
     test build has and no other build may have, and those of vave-hal, which has
-    flash-read exactly with store-read, and also flash-sector exactly with store-sector.
+    flash-read exactly with store-read, also flash-sector exactly with store-sector, and
+    all three of its features for writing exactly with store.
   - Each crate of the workspace has the edition of the workspace. In an older one, some
     unsafe code needs no word for it.
   - No Python file in scripts/ has the name of a module of the standard library, and
@@ -76,6 +77,8 @@ def features_of(crate, enabled):
     enabled = {name for names in enabled for name in names.split(",")}
     if crate == "vave-app" and "recovery-test" in enabled:
         return ["measurement"]
+    if crate == "vave-hal" and "store" in enabled:
+        return ["flash-read", "flash-sector", "flash-store"]
     if crate == "vave-hal" and "store-sector" in enabled:
         return ["flash-read", "flash-sector"]
     if crate == "vave-hal" and "store-read" in enabled:

@@ -89,7 +89,7 @@ impl Device {
         self.interface.handle(event, &mut self.session, time);
         let steps = &mut self.steps;
         self.keeper
-            .serve(&mut self.interface, &mut self.session, || *steps += 1);
+            .serve(&mut self.interface, &mut self.session, |_, _| *steps += 1);
     }
 
     fn tap(&mut self, button: Button) {

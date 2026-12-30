@@ -92,6 +92,8 @@ pub(crate) enum Use {
     ReadsAtStart,
     /// The same, and it writes [`TEST_SECTOR`] once a scenario expects that.
     WritesSector,
+    /// It reads at its start, and it writes the store once a scenario expects that.
+    SavesProjects,
 }
 
 /// The flash chip with its bus, the controller of the window, and what the window shows of the
@@ -112,8 +114,13 @@ pub(crate) struct StoreBoard {
     is_watching: bool,
     /// Whether the image may write now. A reset ends this.
     may_write: bool,
-    /// When the image has last set the entry of exceptions or written a register of the driver.
+    /// Whether it was ever allowed to.
+    has_saved: bool,
+    /// When the image has last set the entry of exceptions, written a register of the driver, or
+    /// looked at the second processor from flash, as the driver does before each routine in RAM.
     last_use: u64,
+    /// The time of the last instruction that was looked at or pass of the emulator.
+    now: u64,
     /// What the chip held at first.
     first: Vec<u8>,
     pub(crate) port: FlashPort,
@@ -195,7 +202,9 @@ impl StoreBoard {
             use_of_chip,
             is_watching: use_of_chip == Use::Saves,
             may_write: use_of_chip == Use::Saves,
+            has_saved: false,
             last_use: 0,
+            now: 0,
             first: memory.clone(),
             port,
             memory,
@@ -251,23 +260,28 @@ impl StoreBoard {
         self.is_watching
     }
 
-    /// Returns whether the chip holds something else than at first, apart from the sector that
+    /// Returns whether the chip holds something else than at first, apart from the places that
     /// the image may write.
     pub(crate) fn has_changed(&self) -> bool {
         let sector = [TEST_SECTOR.start, TEST_SECTOR.end].map(index);
-        if self.use_of_chip == Use::WritesSector {
-            self.memory[..sector[0]] != self.first[..sector[0]]
-                || self.memory[sector[1]..] != self.first[sector[1]..]
-        } else {
-            self.memory != self.first
-        }
+        let written = match self.use_of_chip {
+            Use::WritesSector => sector[0]..sector[1],
+            Use::SavesProjects if self.has_saved => store_places(),
+            _ => 0..0,
+        };
+        self.memory[..written.start] != self.first[..written.start]
+            || self.memory[written.end..] != self.first[written.end..]
     }
 
-    /// Lets an image write its sector until the next reset.
+    /// Lets an image write its sector or the store until the next reset.
     pub(crate) fn allow_writes(&mut self) {
-        assert_eq!(self.use_of_chip, Use::WritesSector);
+        assert!(matches!(
+            self.use_of_chip,
+            Use::WritesSector | Use::SavesProjects
+        ));
         self.may_write = true;
-        self.is_watching = true;
+        self.has_saved = true;
+        self.is_watching = self.use_of_chip == Use::WritesSector;
     }
 
     /// Returns the sector that an image may write by itself.
@@ -295,6 +309,11 @@ impl StoreBoard {
     /// Returns whether the image has turned the window off.
     pub(crate) const fn is_window_off(&self) -> bool {
         self.control == 0
+    }
+
+    /// Returns whether the driver works while the second processor waits in RAM.
+    pub(crate) fn lets_second_processor_wait(&self) -> bool {
+        self.use_of_chip == Use::SavesProjects && self.is_window_off()
     }
 
     /// Prepares the pins of the chip as the bootloader leaves them.
@@ -362,10 +381,11 @@ impl StoreBoard {
 
     /// Checks the next instruction, and carries it out if it discards a line.
     pub(crate) fn check_instruction(&mut self, soc: &mut Soc, cpu: &Cpu) {
+        self.now = soc.periph.cycles;
         if !self.is_watching {
             return;
         }
-        if !self.may_write
+        if (!self.may_write || self.use_of_chip == Use::SavesProjects)
             && self.exception_is_set
             && self.control != 0
             && soc.periph.cycles - self.last_use > PAUSE_CYCLES
@@ -426,6 +446,10 @@ impl StoreBoard {
             let stored = self.memory.get(place..place + index(bytes))?;
             let word = stored.iter().rev();
             return Some(word.fold(0, |word, byte| word << 8 | u32::from(*byte)));
+        }
+        if address == CPU1_CONTROL && self.may_write && self.use_of_chip == Use::SavesProjects {
+            self.is_watching = true;
+            self.last_use = self.now;
         }
         if address == CPU1_CONTROL
             && let Some(looks) = &mut self.held_looks
@@ -620,6 +644,8 @@ mod tests {
                 (Use::ReadsAtStart, false, reads),
                 (Use::WritesSector, false, reads),
                 (Use::WritesSector, true, writes),
+                (Use::SavesProjects, false, reads),
+                (Use::SavesProjects, true, writes),
             ] {
                 let complaint = complaint(use_of_chip, may_write, code);
                 let case = format!("{code:#04x} {use_of_chip:?} {may_write}: {complaint:?}");
@@ -639,7 +665,7 @@ mod tests {
             (0xd_c000, 1, false),
             (0xe_8000, 256, false),
         ] {
-            for use_of_chip in [Use::ReadsAtStart, Use::WritesSector] {
+            for use_of_chip in [Use::ReadsAtStart, Use::WritesSector, Use::SavesProjects] {
                 let complaint = complaint_at(use_of_chip, false, READ, (address, bytes));
                 let case = format!("{address:#07x} {use_of_chip:?}: {complaint:?}");
                 assert_eq!(complaint.is_none(), passes, "{case}");
@@ -662,6 +688,10 @@ mod tests {
             (Use::WritesSector, TEST_SECTOR.start, false),
             (Use::WritesSector, TEST_SECTOR.start - 1, true),
             (Use::WritesSector, TEST_SECTOR.end, true),
+            (Use::SavesProjects, STORE.start, false),
+            (Use::SavesProjects, STORE.end - 1, false),
+            (Use::SavesProjects, STORE.start - 1, true),
+            (Use::SavesProjects, STORE.end, true),
         ] {
             let facts = Facts::fm1(0);
             let port = FlashPort::new(VARIANT, facts.status);

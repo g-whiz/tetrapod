@@ -97,8 +97,8 @@ pub struct Found {
 /// The flash with the projects, as [`Store`](vave_project::Store) uses it.
 ///
 /// Reading needs nothing else. Before the first step of a save or a deletion, the caller stops
-/// playback, holds the second processor, fills the audio buffer with zeros, checks the battery,
-/// and calls [`open`](Self::open). After the last step, it calls [`close`](Self::close). Only
+/// playback, holds the second processor or lets it wait in RAM (see [`Facts::parking`]), fills
+/// the audio buffer with zeros, checks the battery, and calls [`open`](Self::open). After the last step, it calls [`close`](Self::close). Only
 /// between the two, the routine that writes lies in RAM.
 ///
 /// Every error of the driver is a [`Refusal`] and thus a [`FlashError::Refused`]. After a
@@ -136,8 +136,15 @@ impl<H: Hardware> StoreFlash<H> {
         flash
     }
 
-    /// Makes the checks of [`new`](Self::new) once more, under the same conditions, unless one
-    /// has failed already.
+    /// Refuses every write until the next start, because the caller has found a fault that the
+    /// driver cannot see.
+    pub const fn turn_off(&mut self, refusal: Refusal) {
+        self.state = State::Off(refusal);
+        self.refusal = Some(refusal);
+    }
+
+    /// Makes the checks of [`new`](Self::new) once more, unless one has failed already. The second
+    /// processor may run by now, if it waits in RAM as [`Facts::parking`] says.
     pub fn look_again(&mut self) {
         if self.fault().is_none()
             && let Err(refusal) = self.check()

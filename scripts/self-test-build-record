@@ -380,6 +380,8 @@ hal() {
 }
 hal store-read '"flash-read", "flash-sector"' "flash-read"
 hal store-sector '"flash-read"' "flash-read and flash-sector"
+hal store '"flash-read", "flash-sector"' "flash-read and flash-sector and flash-store"
+hal store '"flash-read", "flash-sector", "flash-store", "simulated-chip"' "flash-read and flash-sector and flash-store"
 hal store-sector '"flash-read", "flash-sector", "flash-store"' "flash-read and flash-sector"
 sed '/"crate": "vave-dsp"/s/"edition": "2024"/"edition": "2021"/' "${work}/vave-firmware-test.record" >"${work}/record"
 reject "vave-dsp has the edition 2021, and the workspace has 2024" \

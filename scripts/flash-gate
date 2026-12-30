@@ -21,8 +21,9 @@ usage: flash-gate check IMAGE
 Checks a build of this project and writes it to the unit, through the recovery
 computer, which the unit is connected to. IMAGE is vave-firmware,
 vave-firmware-test, vave-firmware-store-read, the test build that also reads the flash
-chip at its start, or vave-firmware-store-sector, which also writes one sector of the
-project area on request. The last two take the place of the test build in all checks.
+chip at its start, vave-firmware-store-sector, which also writes one sector of the
+project area on request, or vave-firmware-store, the audible build that saves projects.
+Each takes the place of vave-firmware-test or of vave-firmware in all checks.
 
   check      build, package, and check IMAGE here, and contact no other
              computer. Reads neither the settings nor the attestation.
@@ -95,11 +96,11 @@ case "$#:${action}" in
         exit 0
         ;;
     2:check | 2:flash)
-        [[ "$2" =~ ^vave-firmware(-test|-store-read|-store-sector)?$ ]] || wrong_usage
+        [[ "$2" =~ ^vave-firmware(-test|-store|-store-read|-store-sector)?$ ]] || wrong_usage
         image="$2"
         ;;
     3:approved)
-        [[ "$2" =~ ^vave-firmware(-test|-store-read|-store-sector)?$ && "$3" =~ ^[0-9a-f]{64}$ ]] || wrong_usage
+        [[ "$2" =~ ^vave-firmware(-test|-store|-store-read|-store-sector)?$ && "$3" =~ ^[0-9a-f]{64}$ ]] || wrong_usage
         image="$2"
         ;;
     1:bootstrap) image=vave-firmware-test ;;
@@ -123,18 +124,24 @@ source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
 # shellcheck source=scripts/flash-common.bash
 source "${scripts}/flash-common.bash"
 
-# The test build that takes part in the checks, also in those of the release build.
+# The two builds that take part in the checks, of which IMAGE is one.
+released=vave-firmware
 tested=vave-firmware-test
-if [[ "${image}" == vave-firmware-* ]]; then
+if [[ "${image}" == vave-firmware-store ]]; then
+    kind=audible
+    released="${image}"
+elif [[ "${image}" == vave-firmware-* ]]; then
     kind="test"
     tested="${image}"
 else
     kind=audible
 fi
 # What a build may do with the flash chip, and the only features that it may have then.
-declare -A flash_code=([vave-firmware-store-read]=--store-read [vave-firmware-store-sector]=--store-sector)
+declare -A flash_code=([vave-firmware-store-read]=--store-read [vave-firmware-store-sector]=--store-sector
+    [vave-firmware-store]=--store-sector)
 declare -A chip_features=([vave-firmware-store-read]="recovery-test,store-read"
-    [vave-firmware-store-sector]="recovery-test,store-read,store-sector")
+    [vave-firmware-store-sector]="recovery-test,store-read,store-sector"
+    [vave-firmware-store]="store")
 declare -A product_ids=([audible]=FM-1_901 [test]=FM-1_902)
 # Far longer than a write with its checks and the restart takes.
 result_limit_s=1200
@@ -187,10 +194,10 @@ prepare_export() {
 build_images() {
     local name
     prepare_export
-    for name in vave-firmware "${tested}"; do
+    for name in "${released}" "${tested}"; do
         "${scripts}/device-build" "${name}" || refuse "the build of ${name} failed"
     done
-    run_check "${scripts}/check-crates" "${built}/vave-firmware.record" "${built}/${tested}.record" \
+    run_check "${scripts}/check-crates" "${built}/${released}.record" "${built}/${tested}.record" \
         || refuse "a crate is not the pinned one"
 }
 
@@ -238,7 +245,7 @@ check_build() {
     esac
     if [[ -n "${chip_features[${image}]:-}" ]]; then
         [[ "${features}" == "${chip_features[${image}]}" ]] || refuse "the features are not those of ${image}"
-    elif [[ ",${features}" == *,store-* ]]; then
+    elif [[ ",${features}" == *,store* ]]; then
         refuse "the features are not those of ${image}"
     fi
 }
@@ -265,14 +272,14 @@ check_image() {
     run_check "${scripts}/check-flash-code" "${mode[@]}" "${built}/${image}.elf" || refuse "the image holds flash code"
     run_check "${scripts}/check-clock-code" "${built}/${image}.elf" || refuse "the clock check failed"
     # No hash covers the lists, and both builds take part in every check of a package.
-    run_check "${scripts}/check-ram-code" "${work}/source/crates/vave-firmware/ram-code-release.txt" "${built}/vave-firmware.elf" \
+    run_check "${scripts}/check-ram-code" "${work}/source/crates/vave-firmware/ram-code-release.txt" "${built}/${released}.elf" \
         || refuse "the check of the code in RAM failed"
     run_check "${scripts}/check-ram-code" "${work}/source/crates/vave-firmware/ram-code.txt" "${built}/${tested}.elf" \
         || refuse "the check of the code in RAM failed"
     emulate silence "${built}/${tested}.bin"
-    emulate sound "${built}/vave-firmware.bin"
-    emulate recovery-block "${built}/vave-firmware.bin" "${built}/${tested}.bin" "${built}/vave-recovery-core.bin"
-    emulate recovery "${built}/vave-firmware.bin" "${built}/${tested}.bin"
+    emulate sound "${built}/${released}.bin"
+    emulate recovery-block "${built}/${released}.bin" "${built}/${tested}.bin" "${built}/vave-recovery-core.bin"
+    emulate recovery "${built}/${released}.bin" "${built}/${tested}.bin"
 }
 
 unit_tool="${root}/${unit_program}"

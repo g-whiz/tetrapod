@@ -246,7 +246,7 @@ fn each_project_has_its_own_chops() {
     let mut send = |events: &[Event]| {
         for event in events {
             interface.handle(*event, &mut session, Time::from_millis(0));
-            projects.serve(&mut interface, &mut session, || ());
+            projects.serve(&mut interface, &mut session, |_, _| ());
         }
         session.chops().clone()
     };

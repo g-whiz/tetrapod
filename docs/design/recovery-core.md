@@ -367,9 +367,9 @@ A second check compares the block in the test build with the one in the release 
 
 ### 11.3. Flash Code
 
-The firmware saves nothing yet. Of the images that can be flashed, only `vave-firmware-store-sector` links code that erases or programs flash. The features `flash-storage` and `firmware-update` of `fm1` stay off. `scripts/check-flash-code` fails if the linked file contains the symbol `fm1_storage_ram_transfer` or a non-empty section `.fm1_storage_ram`, which hold the flash routine of `fm1` [BSP-RAM], or the symbol `vave_store_write` or a non-empty section `.vave_write`, which hold that of `vave-hal`. It also fails on a direct constant that reaches the registers of the flash. Other code could compute the address, so the proof lies in the check of the unsafe code, and Section 5.1 of `docs/design/flash-gate.md` says what each check covers. The self-test runs on files that contain these things.
+Of the images that can be flashed, `vave-firmware-store-sector` and `vave-firmware-store` link code that erases or programs flash. The features `flash-storage` and `firmware-update` of `fm1` stay off. `scripts/check-flash-code` fails if the linked file contains the symbol `fm1_storage_ram_transfer` or a non-empty section `.fm1_storage_ram`, which hold the flash routine of `fm1` [BSP-RAM], or the symbol `vave_store_write` or a non-empty section `.vave_write`, which hold that of `vave-hal`. It also fails on a direct constant that reaches the registers of the flash. Other code could compute the address, so the proof lies in the check of the unsafe code, and Section 5.1 of `docs/design/flash-gate.md` says what each check covers. The self-test runs on files that contain these things.
 
-The flash routine of `fm1` checks no address and is an exported symbol [BSP-RAM], so the project has its own driver (`docs/design/flash-storage.md`). The image `vave-store-check` links the whole driver, and it runs in the emulator only. The test build `vave-firmware-store-read` links the routine that reads, and `vave-firmware-store-sector` also the one that writes, limited to one sector.
+The flash routine of `fm1` checks no address and is an exported symbol [BSP-RAM], so the project has its own driver (`docs/design/flash-storage.md`). The image `vave-store-check` links the whole driver, and it runs in the emulator only. The test build `vave-firmware-store-read` links the routine that reads, and `vave-firmware-store-sector` also the one that writes, limited to one sector. The audible build `vave-firmware-store` links both for the whole store.
 
 ### 11.4. What the Emulator Cannot Show
 
@@ -437,7 +437,7 @@ The remaining risk is a hang before `main`, or a fault in the core itself. M-Boo
 
 ## 15. Operational Considerations
 
-The two recovery crates have no Cargo features. The glue has `recovery-test` of `vave-firmware`, which is off by default (Section 10), and `store-read` and `store-sector` for the two builds of Section 11.3. `vave-recovery` builds for the host and for `pi32v2-none`. `vave-recovery-core` runs only on `pi32v2-none`, and the build links it before the firmware that embeds it.
+The two recovery crates have no Cargo features. The glue has `recovery-test` of `vave-firmware`, which is off by default (Section 10), and `store-read`, `store-sector`, and `store` for the three builds of Section 11.3. `vave-recovery` builds for the host and for `pi32v2-none`. `vave-recovery-core` runs only on `pi32v2-none`, and the build links it before the firmware that embeds it.
 
 | Failure | Recovery |
 | --- | --- |

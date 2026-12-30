@@ -1,8 +1,8 @@
-use vave_hal::{Refusal, Reporter, simulated, store_range::STORE};
+use vave_hal::{Facts, Refusal, Reporter, StoreFlash, simulated, store_range::STORE};
 use vave_project::SaveError;
 
 use crate::{
-    device::{CONTROL, HeldFault, MILLISECOND, SimulatedDevice, USUAL_STATUS, VARIANT},
+    device::{CONTROL, FACTS, HeldFault, MILLISECOND, SimulatedDevice, USUAL_STATUS, VARIANT},
     unit::{Unit, can_change, project},
 };
 
@@ -234,6 +234,41 @@ fn each_path_has_to_report_again_after_an_operation() {
         assert_eq!(unit.flash().open(), Err(Refusal::Reports), "{missing:?}");
         assert!(!unit.take_log().iter().any(can_change));
     }
+}
+
+#[test]
+fn a_second_processor_that_waits_is_as_good_as_one_that_is_held() {
+    let save = |parked: u32| {
+        let mut unit = Unit::new();
+        unit.device().settings.cpu1_control = 0;
+        unit.device().settings.parked = parked;
+        let result = unit.save(0, &project("A", 40));
+        assert_eq!(result.is_err(), unit.last_refusal().is_some());
+        (result.is_ok(), unit.last_refusal())
+    };
+    assert_eq!(save(Facts::PARKED), (true, None));
+    let refused = (false, Some(Refusal::SecondProcessor));
+    for bit in 0..32 {
+        assert_eq!(save(Facts::PARKED ^ 1 << bit), refused, "bit {bit}");
+    }
+    for parked in [0, u32::MAX, 1] {
+        assert_eq!(save(parked), refused, "{parked:#x}");
+    }
+}
+
+#[test]
+fn without_a_word_for_it_the_second_processor_has_to_be_held() {
+    let mut device = SimulatedDevice::new();
+    device.settings.cpu1_control = 0;
+    device.settings.parked = Facts::PARKED;
+    let reports = device.reports();
+    let facts = Facts {
+        parking: 0,
+        ..FACTS
+    };
+    let mut flash = StoreFlash::new(device, facts, reports);
+    assert_eq!(flash.fault(), Some(Refusal::SecondProcessor));
+    assert_eq!(flash.open(), Err(Refusal::SecondProcessor));
 }
 
 #[test]

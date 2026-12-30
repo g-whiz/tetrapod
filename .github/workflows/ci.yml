@@ -115,6 +115,7 @@ jobs:
           - check-device-recovery
           - check-device-scenes
           - check-device-self-test
+          - check-device-store-projects
           - check-device-store-read
           - check-device-store-sector
           - check-device-tests

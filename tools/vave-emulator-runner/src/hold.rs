@@ -177,11 +177,11 @@ impl HoldWatch {
     }
 
     /// Checks at the request for a reset that the hold has come to its end, if it
-    /// has begun.
-    pub(crate) fn expect_end(&self) -> Result<(), String> {
+    /// has begun. A processor that waits in RAM is not held, and the image only reads that.
+    pub(crate) fn expect_end(&self, is_waiting: bool) -> Result<(), String> {
         match self.step {
             Step::None | Step::Done => Ok(()),
-            Step::Begun if self.has_ended => Ok(()),
+            Step::Begun if self.has_ended || is_waiting => Ok(()),
             step => Err(format!(
                 "the hold of the second processor ended after {step:?}"
             )),
@@ -250,7 +250,7 @@ mod tests {
                 Act::Wait(us) => soc.periph.cycles += soc.periph.hz / 1_000_000 * us,
             }
         }
-        watch.expect_end()
+        watch.expect_end(false)
     }
 
     /// Checks the reason for the hold with one act replaced.

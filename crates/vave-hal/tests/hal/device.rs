@@ -14,6 +14,7 @@ pub(crate) const USUAL_STATUS: [u8; 2] = [0x00, 0x02];
 pub(crate) const CONTROL: u32 = 0x0020_0301;
 const STABLE: u32 = 0x0020_0f01;
 const ENTRY: u32 = 0x01c4_0000;
+const PARKING: u32 = 0x01c7_ef28;
 const AUDIO_BUFFER: u32 = 0x01c1_0000;
 const AUDIO_HALF: u32 = 256;
 const GATES: u32 = 0x300;
@@ -34,6 +35,7 @@ pub(crate) const FACTS: Facts = Facts {
     control: CONTROL,
     stable_control: STABLE,
     exception_entry: ENTRY,
+    parking: PARKING,
 };
 
 /// A chip that erases in 20 ms and programs in 3 ms.
@@ -47,6 +49,8 @@ pub(crate) struct Settings {
     pub(crate) copy_control: u32,
     pub(crate) cpu1_control: u32,
     pub(crate) exception_entry: u32,
+    /// What the second processor says while it is not held.
+    pub(crate) parked: u32,
     pub(crate) audio_control: u32,
     pub(crate) audio_half: u32,
     pub(crate) audio: Vec<u32>,
@@ -138,6 +142,7 @@ impl SimulatedDevice {
                 copy_control: 0,
                 cpu1_control: 1 << 1,
                 exception_entry: ENTRY,
+                parked: 0,
                 audio_control: 1 << 11,
                 audio_half: AUDIO_HALF,
                 audio: vec![0; 2 * usize::try_from(AUDIO_HALF).unwrap()],
@@ -402,6 +407,9 @@ impl Registers for SimulatedDevice {
     }
 
     fn read_ram(&mut self, word: RamWord) -> u32 {
+        if word.address() == PARKING {
+            return self.settings.parked;
+        }
         let index = usize::try_from((word.address() - AUDIO_BUFFER) / 4).unwrap();
         self.settings.audio[index]
     }
