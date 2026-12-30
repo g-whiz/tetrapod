@@ -295,10 +295,14 @@ impl Effect {
 
     /// Returns the same effect with another value.
     pub(crate) fn with(mut self, number: u8, value: Norm) -> Self {
+        self.set(number, value);
+        self
+    }
+
+    pub(crate) fn set(&mut self, number: u8, value: Norm) {
         if let Some(place) = self.values.get_mut(usize::from(number)) {
             *place = value;
         }
-        self
     }
 }
 

@@ -198,13 +198,12 @@ struct Hit<'a> {
 const HIT_VALUES: usize = 15;
 
 impl Movable for Hit<'_> {
-    fn moved(mut self, number: u8, place: f32) -> Self {
+    fn move_to(&mut self, number: u8, place: f32) {
         let of_hit = HitIndex::of_value(number).filter(|(hit, _)| *hit == self.number);
         let value = of_hit.and_then(|(_, number)| self.values.get_mut(usize::from(number)));
         if let Some(value) = value {
             *value = norm(place);
         }
-        self
     }
 }
 

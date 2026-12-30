@@ -9,7 +9,7 @@ use vave_engine::SHOWN_PARAMETERS;
 use vave_mod::Place;
 use vave_seq::TrackIndex;
 
-use super::plot::{Drawing, Pass, THIN_LINE};
+use super::plot::{Drawing, FAST, PLAIN, Pass, STEEP, THIN_LINE};
 use crate::{
     Effect, Session, SynthesizerSound,
     canvas::{Area, Canvas, Colour, Layer},
@@ -19,19 +19,19 @@ use crate::{
 
 /// The values of a picture, each of which a modulator can move.
 pub(super) trait Movable: Clone {
-    /// Returns the same values with another one, from 0 to 1.
-    fn moved(self, number: u8, place: f32) -> Self;
+    /// Moves a value to a place from 0 to 1.
+    fn move_to(&mut self, number: u8, place: f32);
 }
 
 impl Movable for Effect {
-    fn moved(self, number: u8, place: f32) -> Self {
-        self.with(number, norm(place))
+    fn move_to(&mut self, number: u8, place: f32) {
+        self.set(number, norm(place));
     }
 }
 
 impl Movable for SynthesizerSound {
-    fn moved(self, number: u8, place: f32) -> Self {
-        self.with(number, norm(place))
+    fn move_to(&mut self, number: u8, place: f32) {
+        self.set(number, norm(place));
     }
 }
 
@@ -61,7 +61,7 @@ impl<T: Movable> Live<T> {
             }
             match moved {
                 Moved::At(place) => {
-                    live.values = live.values.clone().moved(destination.number, place);
+                    live.values.move_to(destination.number, place);
                 }
                 Moved::Blurred => {
                     let ends = session.way(track, destination);
@@ -74,10 +74,11 @@ impl<T: Movable> Live<T> {
 
     /// Returns the values with each fast one at the same part of its way, from 0 to 1.
     fn at(&self, part: f32) -> T {
-        let ways = self.ways.iter().flatten();
-        ways.fold(self.values.clone(), |values, (number, low, high)| {
-            values.moved(*number, low + part * (high - low))
-        })
+        let mut values = self.values.clone();
+        for (number, low, high) in self.ways.iter().flatten() {
+            values.move_to(*number, low + part * (high - low));
+        }
+        values
     }
 
     /// Returns the values with each fast one in the middle of its way.
@@ -151,15 +152,13 @@ pub(super) fn live_curve<T: Movable, H: FnMut(f32) -> f32>(
 #[inline(never)]
 fn begin(plot: &Plot<'_>, is_fast: bool) -> Drawing {
     let passes = passes(plot, is_fast);
-    if !is_fast {
-        return Drawing::new(plot.area, plot.step, passes);
-    }
-    let step = if plot.step == 1 {
-        FAST_STEP
-    } else {
-        FAST_STEP + 2
+    let (step, effort) = match (is_fast, plot.ground) {
+        (false, Some(_)) => (plot.step, PLAIN),
+        (false, None) => (plot.step, STEEP),
+        (true, _) if plot.step == 1 => (FAST_STEP, FAST),
+        (true, _) => (FAST_STEP + 2, FAST),
     };
-    Drawing::new(plot.area, step, passes).fast()
+    Drawing::new(plot.area, step, passes, effort)
 }
 
 /// Begins the curves along the way of the values, or one in the middle of it. The code of each
@@ -197,7 +196,7 @@ pub(super) fn swept<R: Fn(f32) -> (f32, f32)>(
     plot: &Plot<'_>,
     begin: impl Fn() -> R,
 ) {
-    let mut drawing = Drawing::new(plot.area, FAST_STEP, passes(plot, true)).fast();
+    let mut drawing = Drawing::new(plot.area, FAST_STEP, passes(plot, true), FAST);
     let mut range = None;
     while drawing.next_pass(canvas) {
         let range = range.get_or_insert_with(&begin);

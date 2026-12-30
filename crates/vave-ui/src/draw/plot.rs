@@ -24,7 +24,7 @@ pub(super) fn curve(
     height: impl FnMut(f32) -> f32,
 ) {
     let passes = [Pass::new(layers, false), None];
-    let mut drawing = Drawing::new(area, step, passes);
+    let mut drawing = Drawing::new(area, step, passes, PLAIN);
     let mut height = height;
     while drawing.next_pass(canvas) {
         while let Some(place) = drawing.place() {
@@ -66,45 +66,45 @@ pub(super) struct Drawing {
     area: Area,
     passes: [Option<Pass>; 2],
     pass: usize,
-    /// The estimated cycles of a place, and those that a drawn pass takes beside
-    /// its layers.
-    place_cycles: u32,
-    extra: u32,
+    effort: Effort,
     columns: usize,
     /// The part of the width that a column takes.
     share: f32,
     step: usize,
     column: Option<usize>,
-    /// The rows of the pass that is computed.
-    rows: Option<Rows>,
+    /// The rows of the pass that is computed, if one is.
+    rows: Rows,
+    is_computing: bool,
 }
+
+/// The estimated cycles of a place, and those that a drawn pass takes beside its layers.
+pub(super) type Effort = (u32, u32);
+
+/// A curve on a ground of its own.
+pub(super) const PLAIN: Effort = (PLACE_CYCLES, 0);
+/// Steep lines in several layers take longer than the canvas estimates.
+pub(super) const STEEP: Effort = (PLACE_CYCLES, 10_000);
+/// The edge of what a fast curve crosses is steep too, and its places take longer.
+pub(super) const FAST: Effort = (5 * PLACE_CYCLES, 10_000);
 
 impl Drawing {
     /// Begins to draw one curve in some passes. Its places are `step` columns apart.
     #[expect(clippy::cast_precision_loss, reason = "a plot has few columns")]
     #[inline(never)]
-    pub(super) fn new(area: Area, step: usize, passes: [Option<Pass>; 2]) -> Self {
+    pub(super) fn new(area: Area, step: usize, passes: [Option<Pass>; 2], effort: Effort) -> Self {
         let columns = usize::from(area.width.unsigned_abs()).min(POINTS - 2);
         Self {
             area,
             passes,
             pass: 0,
-            place_cycles: PLACE_CYCLES,
-            extra: 0,
+            effort,
             columns,
             share: 1.0 / columns as f32,
             step,
             column: None,
-            rows: None,
+            rows: [0; POINTS],
+            is_computing: false,
         }
-    }
-
-    /// Lets each pass draw the edge of what a fast curve crosses, whose places take longer. The
-    /// edge is steep in many layers, which take longer than the canvas estimates.
-    pub(super) const fn fast(mut self) -> Self {
-        self.place_cycles = 5 * PLACE_CYCLES;
-        self.extra = 10_000;
-        self
     }
 
     /// Ends the pass that was computed, and returns whether the places of another one are to be
@@ -112,27 +112,28 @@ impl Drawing {
     #[inline(never)]
     pub(super) fn next_pass(&mut self, canvas: &mut Canvas<'_>) -> bool {
         let places = u32::try_from(self.columns / self.step).unwrap_or_default();
-        let cycles = JOIN_CYCLES + self.place_cycles * places;
+        let (of_place, extra) = self.effort;
+        let cycles = JOIN_CYCLES + of_place * places;
         self.column = Some(0);
-        let new = self.rows.take().map(|mut rows| {
-            join(&mut rows, (self.columns, self.step));
-            rows
-        });
-        if let Some((rows, pass)) = new.as_ref().zip(self.pass()) {
-            canvas.end_curve(self.area, rows, pass.layers(), cycles);
-            canvas.spend(self.extra);
+        if self.is_computing {
+            join(&mut self.rows, (self.columns, self.step));
+            if let Some(pass) = self.pass() {
+                canvas.end_curve(self.area, &self.rows, pass.layers(), cycles);
+                canvas.spend(extra);
+            }
             self.pass += 1;
+            self.is_computing = false;
         }
         while let Some(pass) = self.pass() {
             let left = canvas.cycles_left();
             if canvas.begin_curve(self.area, pass.layers(), cycles) {
                 #[cfg(test)]
                 tests::COMPUTED.set(tests::COMPUTED.get() + 1);
-                self.rows = Some([0; POINTS]);
+                self.is_computing = true;
                 return true;
             }
             if canvas.cycles_left() < left {
-                canvas.spend(self.extra);
+                canvas.spend(extra);
             }
             self.pass += 1;
         }
@@ -168,8 +169,7 @@ impl Drawing {
         let full = f32::from(self.area.height) * 16.0;
         let is_upper = self.pass().is_some_and(|pass| pass.is_upper);
         let height = if is_upper { high } else { low };
-        let row = self.rows.as_mut().and_then(|rows| rows.get_mut(column + 1));
-        if let Some(row) = row {
+        if let Some(row) = self.rows.get_mut(column + 1) {
             *row = (bottom - height.clamp(0.0, 1.0) * full) as i16;
         }
     }
