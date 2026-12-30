@@ -232,7 +232,7 @@ impl InsertKind {
             Self::Distortion => 22_900,
             Self::DistortionWithOptions => 80_000,
             Self::EqAtRest => 28_800,
-            Self::Eq => 42_200,
+            Self::Eq => 40_500,
             Self::Compressor => 9_700,
             Self::RingModulator => 9_400,
             Self::Gate => 6_500,

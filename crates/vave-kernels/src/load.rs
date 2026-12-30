@@ -149,7 +149,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
             },
             Cores::Both,
         ),
-        (832, 0xb7b6_ddfc_7644_0c40),
+        (832, 0x452f_4f3d_d592_c4c4),
     ),
     Kernel::from_load(
         "load-cpu0",
@@ -160,7 +160,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
             },
             Cores::Only(Core::Cpu0),
         ),
-        (400, 0x641a_e2b9_c977_2be4),
+        (400, 0x1e11_acd5_15ef_7726),
     ),
     Kernel::from_load(
         "load-cpu1",
@@ -171,7 +171,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
             },
             Cores::Only(Core::Cpu1),
         ),
-        (448, 0xa11e_476b_cbc5_56f9),
+        (448, 0xe4c2_a43f_b5fd_9cae),
     ),
 ];
 

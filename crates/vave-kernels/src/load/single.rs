@@ -12,7 +12,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
             |load, _, drive| render(load, Instrument::Breaks(FASTEST), drive),
             Cores::Either,
         ),
-        (208, 0x9a22_f60f_7c3d_7d92),
+        (208, 0x436d_b11c_41c2_d0a8),
     ),
     Kernel::from_load(
         "load-track-drums",
@@ -20,7 +20,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
             |load, _, drive| render(load, Instrument::Drums(HITS), drive),
             Cores::Either,
         ),
-        (208, 0x596b_b575_f706_1d6c),
+        (208, 0x02e9_49f1_e2b2_40ef),
     ),
     Kernel::from_load(
         "load-track-synthesizer",
@@ -28,7 +28,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
             |load, _, drive| render(load, Instrument::Synthesizer, drive),
             Cores::Either,
         ),
-        (208, 0xdb0e_511c_c616_96a1),
+        (208, 0x4f9f_84c1_ca61_d565),
     ),
 ];
 

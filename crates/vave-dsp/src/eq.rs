@@ -5,12 +5,13 @@
 //! peak that of a band around its frequency.
 
 use core::{
-    array,
     f32::consts::{FRAC_1_SQRT_2, PI, SQRT_2},
-    marker::PhantomData,
+    mem,
 };
 
-use crate::{SAMPLE_RATE, TICK_FRAMES, decibels_to_gain, parameter::parameter, ramp::Ramps, tan};
+use crate::{
+    SAMPLE_RATE, TICK_FRAMES, decibels_to_gain, parameter::parameter, ramp::Ramps, tan, unrolled,
+};
 
 parameter! {
     /// The frequency of a band, from 40 to 16,000 Hz.
@@ -126,18 +127,20 @@ impl Peak {
 pub struct Eq {
     /// What the last change set, which saves the time to compute the same shape again.
     settings: (Shelf, Peak, Peak, Shelf),
-    shape: Ramps<10, TICK_FRAMES, GROUP>,
+    shape: Ramps<10, TICK_FRAMES>,
     /// The inverse of the angle of each band to which `states` belong.
     inverses: [f32; 4],
-    states: [[State; 4]; 2],
+    /// The states of each band in both channels.
+    states: [[State; 2]; 4],
 }
 
-/// Ten numbers from which the coefficients of the bands follow with one division
-/// for each band. Any mixture of two shapes is a shape too, because every number is
-/// above 0.
+/// The numbers of the four bands after one another, from which the coefficients follow with
+/// one division for each band. Any mixture of two shapes is a shape too, because each number
+/// is above 0.
 ///
-/// A shelf has its frequency and the square root of its gain. A peak has its
-/// frequency, the width of its numerator, and that of its denominator.
+/// The first number of a band is its frequency, as the tangent of half the angle that it turns
+/// in one sample. A shelf then has the square root of its gain, and a peak has its widths in
+/// the numerator and in the denominator.
 type Shape = [f32; 10];
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -148,6 +151,18 @@ struct State {
     low: f32,
 }
 
+impl State {
+    /// Returns the state, or one at rest if nobody can hear its decay any more.
+    #[inline]
+    fn or_silent(self) -> Self {
+        if self.band.abs() + self.low.abs() < SILENT {
+            Self::default()
+        } else {
+            self
+        }
+    }
+}
+
 impl Eq {
     /// Creates an equalizer that has heard only silence.
     #[must_use]
@@ -156,28 +171,39 @@ impl Eq {
         Self {
             settings: (low, first, second, high),
             shape: Ramps::new(shape),
-            inverses: [
-                Filter::<Below>::new(numbers::<Below>(0, |place| shape[place])).inverse,
-                Filter::<Neither>::new(numbers::<Neither>(1, |place| shape[place])).inverse,
-                Filter::<Neither>::new(numbers::<Neither>(2, |place| shape[place])).inverse,
-                Filter::<Above>::new(numbers::<Above>(3, |place| shape[place])).inverse,
-            ],
-            states: [[State::default(); 4]; 2],
+            inverses: BANDS
+                .map(|band| band.numbers(&shape)[0])
+                .map(|angle| 1.0 / angle),
+            states: [[State::default(); 2]; 4],
         }
     }
 
     /// Changes all bands, which takes effect gradually over the next [`TICK_FRAMES`] frames.
     ///
-    /// The function is safe to call in the audio path. It costs four calls each of
-    /// [`tan`] and [`decibels_to_gain`]. The change also makes [`process`](Self::process)
-    /// compute the coefficients of each band that moves twice. A call with the settings that are
-    /// already there costs almost nothing.
+    /// The function is safe to call in the audio path. It costs one call each of [`tan`] and
+    /// [`decibels_to_gain`] for each band whose setting is new. The change also makes
+    /// [`process`](Self::process) compute the coefficients of these bands twice. A call with
+    /// the settings that are already there costs almost nothing.
     pub fn set(&mut self, low: Shelf, first: Peak, second: Peak, high: Shelf) {
         let settings = (low, first, second, high);
-        if settings != self.settings {
-            self.settings = settings;
-            self.shape.set_target(shape(low, first, second, high));
+        let last = mem::replace(&mut self.settings, settings);
+        if settings == last {
+            return;
         }
+        let mut shape = self.shape.target();
+        if low != last.0 {
+            shape[..2].copy_from_slice(&below(low));
+        }
+        if first != last.1 {
+            shape[2..5].copy_from_slice(&around(first));
+        }
+        if second != last.2 {
+            shape[5..8].copy_from_slice(&around(second));
+        }
+        if high != last.3 {
+            shape[8..].copy_from_slice(&above(high));
+        }
+        self.shape.set_target(shape);
     }
 
     /// Filters one slice of each channel in place. Both have the same length.
@@ -185,165 +211,123 @@ impl Eq {
     /// A sample that is infinite or not a number spoils the output up to the end of the
     /// slices. The equalizer then starts again at rest. The function is safe to call in the
     /// audio path.
+    #[inline(never)]
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
-        let moving = self.shape.moving_frames(left.len().min(right.len()));
-        self.run::<Below>(0, moving, left, right);
-        self.run::<Neither>(1, moving, left, right);
-        self.run::<Neither>(2, moving, left, right);
-        self.run::<Above>(3, moving, left, right);
+        let frames = left.len().min(right.len());
+        let moving = self.shape.moving_frames(frames);
+        let remaining = self.shape.remaining();
+        let (target, step) = self.shape.lines();
+        let states = self.inverses.iter_mut().zip(&mut self.states);
+        for (band, (inverse, states)) in BANDS.iter().zip(states) {
+            let line = BandLine {
+                target: band.numbers(target),
+                step: band.numbers(step),
+            };
+            let run = BandRun {
+                inverse,
+                states,
+                channels: [&mut left[..frames], &mut right[..frames]],
+            };
+            let moving = if line.moves() { moving } else { 0 };
+            match band.kind {
+                Kind::LowShelf => run.process::<Below>(&line, remaining, moving),
+                Kind::Peak => run.process::<Neither>(&line, remaining, moving),
+                Kind::HighShelf => run.process::<Above>(&line, remaining, moving),
+            }
+        }
         self.shape.skip(moving);
         self.recover();
-        self.fall_silent();
-    }
-
-    /// Filters both channels with one band, which moves in the first `moving` frames if
-    /// any of its numbers does.
-    #[inline(never)]
-    fn run<S: Side>(&mut self, band: usize, moving: usize, left: &mut [f32], right: &mut [f32]) {
-        let Self {
-            shape,
-            inverses,
-            states: [left_states, right_states],
-            ..
-        } = self;
-        let states = [&mut left_states[band], &mut right_states[band]];
-        let mut run = Run {
-            states,
-            inverse: &mut inverses[band],
-        };
-        let start = STARTS[band];
-        let moving = if shape.moves(start..start + S::NUMBERS) {
-            moving
-        } else {
-            0
-        };
-        let (mut moving_left, left) = left.split_at_mut(moving);
-        let (mut moving_right, right) = right.split_at_mut(moving);
-        let numbers_at = |frames| numbers::<S>(band, |place| shape.value_before_end(place, frames));
-        let mut last = None;
-        for group in shape.groups(moving) {
-            let filter = Filter::<S>::new(numbers_at(group.end));
-            let before = last.unwrap_or_else(|| S::weights(numbers_at(group.end + GROUP)));
-            let steps = filter.steps_from(before);
-            last = Some(filter.weights);
-            let (left_group, left_rest) = moving_left.split_at_mut(group.frames);
-            let (right_group, right_rest) = moving_right.split_at_mut(group.frames);
-            run.process(&filter, [left_group, right_group], &steps, group.later);
-            (moving_left, moving_right) = (left_rest, right_rest);
-        }
-        if !left.is_empty() {
-            let filter = Filter::<S>::new(numbers_at(0));
-            run.process(&filter, [left, right], &AtRest, 0);
-        }
     }
 
     /// Starts again at rest if a state is not finite. Such a value reaches the last band
     /// with the next frame, so the others need no check.
     #[inline]
     fn recover(&mut self) {
-        let [[.., left], [.., right]] = &self.states;
+        let [.., [left, right]] = &self.states;
         if !(left.low + right.low).is_finite() {
-            self.states = [[State::default(); 4]; 2];
+            self.states = [[State::default(); 2]; 4];
         }
     }
-
-    /// Ends the decay of the bands that nobody can hear any more.
-    #[inline]
-    fn fall_silent(&mut self) {
-        for state in self.states.as_flattened_mut() {
-            if state.band.abs() + state.low.abs() < SILENT {
-                *state = State::default();
-            }
-        }
-    }
-}
-
-/// The states of one band in both channels, and the inverse of the angle to which they
-/// belong.
-struct Run<'a> {
-    states: [&'a mut State; 2],
-    inverse: &'a mut f32,
-}
-
-impl Run<'_> {
-    /// Filters samples of both channels that end `later` frames before the end of their
-    /// group.
-    #[inline]
-    fn process<S: Side>(
-        &mut self,
-        filter: &Filter<S>,
-        channels: [&mut [f32]; 2],
-        motion: &impl Motion,
-        later: u16,
-    ) {
-        self.turn(filter);
-        for (state, samples) in self.states.iter_mut().zip(channels) {
-            filter.process(state, samples, motion, later);
-        }
-    }
-
-    /// Makes the states belong to the angle of `filter`.
-    #[inline]
-    #[expect(
-        clippy::float_cmp,
-        reason = "an angle that stays the same leaves every bit of the states"
-    )]
-    fn turn<S>(&mut self, filter: &Filter<S>) {
-        if filter.inverse != *self.inverse {
-            let ratio = filter.angle * *self.inverse;
-            for state in &mut self.states {
-                state.band *= ratio;
-            }
-            *self.inverse = filter.inverse;
-        }
-    }
-}
-
-/// The first number of each band in a [`Shape`].
-const STARTS: [usize; 4] = [0, 2, 5, 8];
-
-/// Returns the numbers of a band. The last one of a shelf is 0.
-#[inline]
-fn numbers<S: Side>(band: usize, number: impl Fn(usize) -> f32) -> [f32; 3] {
-    array::from_fn(|place| {
-        if place < S::NUMBERS {
-            number(STARTS[band] + place)
-        } else {
-            0.0
-        }
-    })
 }
 
 /// The number of frames that share the coefficients of the states while the bands change.
 const GROUP: u16 = 16;
+
 const GROUP_LENGTH: f32 = GROUP as f32;
 
 /// The states below which a band falls silent, 400 dB below full scale. A decay would
 /// otherwise reach the subnormal numbers, with which many processors are slow.
 const SILENT: f32 = 1e-20;
 
-/// The change of the output of a filter within a group.
-trait Motion {
-    /// Returns the shares for the first frame of a group from those for its last one.
-    fn start(&self, end: Shares) -> Shares;
-
-    /// Returns the shares for the next frame.
-    fn next(&self, shares: Shares) -> Shares;
+/// What a band raises.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    LowShelf,
+    Peak,
+    HighShelf,
 }
 
-/// The motion of a filter whose band keeps its settings.
-#[derive(Clone, Copy)]
-struct AtRest;
+/// A band of the equalizer.
+struct Band {
+    kind: Kind,
+    /// The place of its first number in a [`Shape`].
+    start: usize,
+}
 
-impl Motion for AtRest {
+const BANDS: [Band; 4] = [
+    Band {
+        kind: Kind::LowShelf,
+        start: 0,
+    },
+    Band {
+        kind: Kind::Peak,
+        start: 2,
+    },
+    Band {
+        kind: Kind::Peak,
+        start: 5,
+    },
+    Band {
+        kind: Kind::HighShelf,
+        start: 8,
+    },
+];
+
+impl Band {
+    /// Returns the numbers of this band. A shelf has only two, so its last one is 0.
     #[inline]
-    fn start(&self, end: Shares) -> Shares {
-        end
+    fn numbers(&self, shape: &Shape) -> [f32; 3] {
+        let last = if self.kind == Kind::Peak {
+            shape[self.start + 2]
+        } else {
+            0.0
+        };
+        [shape[self.start], shape[self.start + 1], last]
+    }
+}
+
+/// The numbers of a band on their way.
+struct BandLine {
+    target: [f32; 3],
+    step: [f32; 3],
+}
+
+impl BandLine {
+    #[inline]
+    fn moves(&self) -> bool {
+        self.step.iter().any(|step| *step != 0.0)
     }
 
+    /// Returns the numbers at this many frames before the end.
     #[inline]
-    fn next(&self, shares: Shares) -> Shares {
-        shares
+    fn before_end(&self, frames: u16) -> [f32; 3] {
+        let frames = f32::from(frames);
+        let ([angle, gain, last], steps) = (self.target, self.step);
+        [
+            angle - steps[0] * frames,
+            gain - steps[1] * frames,
+            last - steps[2] * frames,
+        ]
     }
 }
 
@@ -356,41 +340,32 @@ struct Shares {
     side: f32,
 }
 
-/// The change of the shares in each frame of a group. The shares move with every frame,
-/// because stairs would add a tone to the change of a gain.
-#[derive(Clone, Copy)]
-struct Steps(Shares);
-
-impl Motion for Steps {
+impl Shares {
     #[inline]
-    fn start(&self, end: Shares) -> Shares {
-        Shares {
-            band: end.band - (GROUP_LENGTH - 1.0) * self.0.band,
-            side: end.side - (GROUP_LENGTH - 1.0) * self.0.side,
+    fn after(self, step: Self) -> Self {
+        Self {
+            band: self.band + step.band,
+            side: self.side + step.side,
         }
     }
 
+    /// Returns the shares in the first frame of a group from those in its last frame.
     #[inline]
-    fn next(&self, shares: Shares) -> Shares {
-        Shares {
-            band: shares.band + self.0.band,
-            side: shares.side + self.0.side,
+    fn at_start(self, step: Self) -> Self {
+        Self {
+            band: self.band - (GROUP_LENGTH - 1.0) * step.band,
+            side: self.side - (GROUP_LENGTH - 1.0) * step.side,
         }
     }
 }
 
 /// What a band raises beside the frequencies around its own.
 trait Side {
-    /// How many numbers of a [`Shape`] the band has. The second one of a shelf is the root of
-    /// the gain far from its frequency.
-    const NUMBERS: usize;
+    /// Returns the shares, of which the one of the band-pass is multiplied by the angle.
+    fn shares(numbers: [f32; 3]) -> Shares;
 
-    /// Returns the damping from the numbers of the band.
+    /// Returns the damping of the filter.
     fn damping(numbers: [f32; 3]) -> f32;
-
-    /// Returns the shares, of which that of the band-pass is multiplied by the angle. This
-    /// needs no division.
-    fn weights(numbers: [f32; 3]) -> Shares;
 
     /// Returns `sample` with this part, from the state of the low-pass and from the input
     /// less this state.
@@ -407,20 +382,18 @@ struct Neither;
 struct Above;
 
 impl Side for Below {
-    const NUMBERS: usize = 2;
-
     #[inline]
-    fn damping(_: [f32; 3]) -> f32 {
-        SQRT_2
-    }
-
-    #[inline]
-    fn weights([angle, gain, _]: [f32; 3]) -> Shares {
+    fn shares([angle, gain, _]: [f32; 3]) -> Shares {
         let side = gain * gain - 1.0;
         Shares {
             band: FRAC_1_SQRT_2 * (gain - 1.0) + 0.5 * side * angle,
             side,
         }
+    }
+
+    #[inline]
+    fn damping(_: [f32; 3]) -> f32 {
+        SQRT_2
     }
 
     #[inline]
@@ -430,19 +403,17 @@ impl Side for Below {
 }
 
 impl Side for Neither {
-    const NUMBERS: usize = 3;
-
     #[inline]
-    fn damping([_, _, cut]: [f32; 3]) -> f32 {
-        cut
-    }
-
-    #[inline]
-    fn weights([_, boost, cut]: [f32; 3]) -> Shares {
+    fn shares([_, boost, cut]: [f32; 3]) -> Shares {
         Shares {
             band: 0.5 * (boost - cut),
             side: 0.0,
         }
+    }
+
+    #[inline]
+    fn damping([.., cut]: [f32; 3]) -> f32 {
+        cut
     }
 
     #[inline]
@@ -452,20 +423,18 @@ impl Side for Neither {
 }
 
 impl Side for Above {
-    const NUMBERS: usize = 2;
-
     #[inline]
-    fn damping(_: [f32; 3]) -> f32 {
-        SQRT_2
-    }
-
-    #[inline]
-    fn weights([angle, gain, _]: [f32; 3]) -> Shares {
+    fn shares([angle, gain, _]: [f32; 3]) -> Shares {
         let side = gain * gain - 1.0;
         Shares {
             band: FRAC_1_SQRT_2 * gain * (1.0 - gain) - 0.5 * side * angle,
             side,
         }
+    }
+
+    #[inline]
+    fn damping(_: [f32; 3]) -> f32 {
+        SQRT_2
     }
 
     #[inline]
@@ -485,7 +454,7 @@ impl Side for Above {
 ///
 /// The state of the band-pass is stored with the angle as a factor. This saves a
 /// multiplication for each sample, and a new angle has to change the state.
-struct Filter<S> {
+struct Filter {
     /// The tangent of half the angle that the frequency turns in one sample.
     angle: f32,
     inverse: f32,
@@ -493,46 +462,47 @@ struct Filter<S> {
     /// as a factor too.
     kept: f32,
     taken: f32,
-    weights: Shares,
     shares: Shares,
-    side: PhantomData<S>,
 }
 
-impl<S: Side> Filter<S> {
+impl Filter {
+    /// Creates the filter from the numbers and the [shares](Side::shares) of a band.
     #[inline]
-    fn new(numbers: [f32; 3]) -> Self {
-        let angle = numbers[0];
-        let sum = 1.0 + angle * (angle + S::damping(numbers));
+    fn new(angle: f32, damping: f32, shares: Shares) -> Self {
+        let sum = 1.0 + angle * (angle + damping);
         let scale = 1.0 / (angle * sum);
         let (inverse, kept) = (sum * scale, 2.0 * angle * scale);
-        let weights = S::weights(numbers);
         Self {
             angle,
             inverse,
             kept,
             taken: angle * angle * kept,
-            weights,
             shares: Shares {
-                band: weights.band * inverse,
-                side: weights.side,
+                band: shares.band * inverse,
+                side: shares.side,
             },
-            side: PhantomData,
         }
     }
 
-    /// Returns the steps of a group that begins with the weights `last`, which may belong
-    /// to another angle.
+    /// Makes the states belong to the angle of this filter. `last` is the inverse of the angle
+    /// to which they belong.
     #[inline]
-    fn steps_from(&self, last: Shares) -> Steps {
-        const SHARE: f32 = 1.0 / GROUP_LENGTH;
-        Steps(Shares {
-            band: SHARE * (self.weights.band - last.band) * self.inverse,
-            side: SHARE * (self.weights.side - last.side),
-        })
+    #[expect(
+        clippy::float_cmp,
+        reason = "an angle that stays the same leaves every bit of the states"
+    )]
+    fn turn(&self, last: &mut f32, states: &mut [State; 2]) {
+        if self.inverse != *last {
+            let ratio = self.angle * *last;
+            for state in states {
+                state.band *= ratio;
+            }
+            *last = self.inverse;
+        }
     }
 
     #[inline]
-    fn advance(&self, state: &mut State, sample: &mut f32, shares: Shares) {
+    fn advance<S: Side>(&self, state: &mut State, sample: &mut f32, shares: Shares) {
         let low = state.low;
         let rise = *sample - low;
         let band = self.kept * state.band + self.taken * rise;
@@ -540,72 +510,110 @@ impl<S: Side> Filter<S> {
         state.low = low + band;
         *sample = S::raise(*sample, shares.side, low, rise) + shares.band * band;
     }
+}
 
-    /// Filters 8 frames without a jump, because each one takes as long as four
-    /// multiplications. Returns the shares for the next frame.
-    #[expect(
-        clippy::inline_always,
-        reason = "the frames are computed in registers, which a call would save and load"
-    )]
-    #[inline(always)]
-    fn process_eight(
-        &self,
-        state: &mut State,
-        samples: &mut [f32; 8],
-        mut shares: Shares,
-        motion: &impl Motion,
-    ) -> Shares {
-        let mut advance = |sample| {
-            self.advance(state, sample, shares);
-            shares = motion.next(shares);
-        };
-        let [first, second, third, fourth, fifth, sixth, seventh, eighth] = samples;
-        advance(first);
-        advance(second);
-        advance(third);
-        advance(fourth);
-        advance(fifth);
-        advance(sixth);
-        advance(seventh);
-        advance(eighth);
-        shares
+/// A band with the frames that it filters.
+struct BandRun<'a> {
+    /// The inverse of the angle to which the states belong.
+    inverse: &'a mut f32,
+    states: &'a mut [State; 2],
+    /// Both have the same length.
+    channels: [&'a mut [f32]; 2],
+}
+
+impl BandRun<'_> {
+    /// Filters the first `moving` frames while the band moves, and the others while it rests.
+    /// `remaining` is the number of frames from the start to the end of the way.
+    #[inline]
+    fn process<S: Side>(mut self, line: &BandLine, remaining: u16, moving: usize) {
+        if moving > 0 {
+            self.follow::<S>(line, remaining, moving);
+        }
+        if moving < self.channels[0].len() {
+            self.rest::<S>(line.target, moving);
+        }
     }
 
-    #[inline]
-    fn process(&self, state: &mut State, samples: &mut [f32], motion: &impl Motion, later: u16) {
-        let mut local = *state;
-        let mut shares = motion.start(self.shares);
-        for _ in samples.len() + usize::from(later)..GROUP.into() {
-            shares = motion.next(shares);
+    /// Filters both channels together, so that the shares move once for each frame. They move
+    /// with every frame, because stairs would add a tone to the change of a gain.
+    ///
+    /// The groups count from the end, so a frame has the same coefficients however the frames
+    /// are split.
+    #[inline(never)]
+    fn follow<S: Side>(&mut self, line: &BandLine, mut remaining: u16, moving: usize) {
+        let [left, right] = &mut self.channels;
+        let (mut left, mut right) = (&mut left[..moving], &mut right[..moving]);
+        let mut last = S::shares(line.before_end(remaining.next_multiple_of(GROUP)));
+        while !left.is_empty() {
+            let end = remaining.saturating_sub(1) / GROUP * GROUP;
+            let numbers = line.before_end(end);
+            let shares = S::shares(numbers);
+            let filter = Filter::new(numbers[0], S::damping(numbers), shares);
+            filter.turn(self.inverse, self.states);
+            let step = Shares {
+                band: (1.0 / GROUP_LENGTH) * (shares.band - last.band) * filter.inverse,
+                side: (1.0 / GROUP_LENGTH) * (shares.side - last.side),
+            };
+            last = shares;
+            let mut shares = filter.shares.at_start(step);
+            for _ in remaining - end..GROUP {
+                shares = shares.after(step);
+            }
+            let count = usize::from(remaining - end).min(left.len());
+            let (left_group, left_rest) = left.split_at_mut(count);
+            let (right_group, right_rest) = right.split_at_mut(count);
+            let [mut left_state, mut right_state] = *self.states;
+            unrolled::each_frame(left_group, right_group, |left, right| {
+                filter.advance::<S>(&mut left_state, left, shares);
+                filter.advance::<S>(&mut right_state, right, shares);
+                shares = shares.after(step);
+            });
+            *self.states = [left_state.or_silent(), right_state.or_silent()];
+            (left, right) = (left_rest, right_rest);
+            remaining = end;
         }
-        let (eights, rest) = samples.as_chunks_mut();
-        for eight in eights {
-            shares = self.process_eight(&mut local, eight, shares, motion);
+    }
+
+    /// Filters one channel after the other, which leaves enough registers for all values.
+    #[inline(never)]
+    fn rest<S: Side>(&mut self, numbers: [f32; 3], start: usize) {
+        let filter = Filter::new(numbers[0], S::damping(numbers), S::shares(numbers));
+        filter.turn(self.inverse, self.states);
+        for (state, samples) in self.states.iter_mut().zip(&mut self.channels) {
+            let mut local = *state;
+            unrolled::each(&mut samples[start..], |sample| {
+                filter.advance::<S>(&mut local, sample, filter.shares);
+            });
+            *state = local.or_silent();
         }
-        for sample in rest {
-            self.advance(&mut local, sample, shares);
-            shares = motion.next(shares);
-        }
-        *state = local;
     }
 }
 
 fn shape(low: Shelf, first: Peak, second: Peak, high: Shelf) -> Shape {
-    let (low_root, high_root) = (fourth_root(low.gain), fourth_root(high.gain));
-    let [first_boost, first_cut] = widths(first);
-    let [second_boost, second_cut] = widths(second);
-    [
-        warped(low.frequency) / low_root,
-        low_root * low_root,
-        warped(first.frequency),
-        first_boost,
-        first_cut,
-        warped(second.frequency),
-        second_boost,
-        second_cut,
-        warped(high.frequency) * high_root,
-        high_root * high_root,
-    ]
+    let mut shape = [0.0; 10];
+    shape[..2].copy_from_slice(&below(low));
+    shape[2..5].copy_from_slice(&around(first));
+    shape[5..8].copy_from_slice(&around(second));
+    shape[8..].copy_from_slice(&above(high));
+    shape
+}
+
+/// Returns the numbers of a low shelf.
+fn below(shelf: Shelf) -> [f32; 2] {
+    let root = fourth_root(shelf.gain);
+    [warped(shelf.frequency) / root, root * root]
+}
+
+/// Returns the numbers of a high shelf.
+fn above(shelf: Shelf) -> [f32; 2] {
+    let root = fourth_root(shelf.gain);
+    [warped(shelf.frequency) * root, root * root]
+}
+
+/// Returns the numbers of a peak.
+fn around(peak: Peak) -> [f32; 3] {
+    let [boost, cut] = widths(peak);
+    [warped(peak.frequency), boost, cut]
 }
 
 /// Returns the frequency that the bilinear transform moves to `frequency`.

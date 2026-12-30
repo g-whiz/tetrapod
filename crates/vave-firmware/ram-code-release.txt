@@ -72,10 +72,8 @@
 8vave_dsp10distortion4tone*4Tilt7process
 8vave_dsp10distortion7picture*8BentWave6output
 8vave_dsp10oscillator*10Oscillator6render
-8vave_dsp2eq*2Eq14process_moving
-8vave_dsp2eq*6Filter*7Neither*7process*5Steps*
-8vave_dsp2eq*6Filter*7Neither*7process*6AtRest*
-8vave_dsp2eq5shape
+8vave_dsp2eq*2Eq7process
+8vave_dsp2eq*7BandRun*6follow*
 8vave_dsp3tan3tan
 8vave_dsp4exp24exp2
 8vave_dsp4gain*10StereoGain14add_to_silence
