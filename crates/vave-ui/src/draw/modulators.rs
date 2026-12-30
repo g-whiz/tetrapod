@@ -563,7 +563,6 @@ pub(super) fn connections(canvas: &mut Canvas<'_>, interface: &Interface, sessio
         return;
     }
     let first = (selected + 2).min(count).saturating_sub(ROWS_IN_VIEW);
-    let first = first.min(selected);
     let rows = interface.connections(session).enumerate();
     for (row, (place, connection)) in (0..).zip(rows.skip(first).take(ROWS_IN_VIEW)) {
         let area = area(row);
@@ -655,7 +654,8 @@ fn part_of_module(session: &Session, track: TrackIndex, destination: Destination
                 1 | 2 => Some(1),
                 3..=5 => Some(2),
                 6..=8 => Some(3),
-                _ => Some(4),
+                9 | 10 => Some(4),
+                _ => None,
             }
         }
         _ => None,
