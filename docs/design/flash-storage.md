@@ -402,7 +402,7 @@ The build of commit `1a2ecd60a` ran on the unit on 2026-12-30 (measured, as the 
 | First pages of the five places | All blank, with the CRC-32 `0x94AF80BC` |
 | Longest look | 41,667 ticks of the 24 MHz crystal, which are 1.74 ms (calculated) |
 
-No block of sound came late after the start. The comparison of the whole flash with the older backup is still missing. It uses the backup that M-Flasher makes before the next write.
+No block of sound came late after the start. The whole flash was compared afterwards. Between the backup from just before the write and the one of 03:49 UTC, after the build had run, only `0x04000..0xA6000` differs, which is the range of the package. From `0xB1000` on, the flash is the same as in the first backup of 2026-12-22, and `0xC8000..0xDC000` is blank. Step 1 therefore changed nothing but its own package.
 
 **Step 2.** The build looks at the chip as in step 1. It writes only when the host asks for it:
 

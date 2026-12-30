@@ -2042,8 +2042,8 @@ These sizes hold for a target with addresses of 32 bits. They were measured with
 
 | Type | Bytes |
 | --- | --- |
-| `Engine` | 53,100 |
-| `Track` | 11,800, of the 15,360 that the limits allow without the reserved rows |
+| `Engine` | 53,436 |
+| `Track` | 11,884, of the 15,360 that the limits allow without the reserved rows |
 | `TrackModulation` | 6,164 |
 | `Kit`, `Synthesizer`, `Sampler` | 2,796, 2,620, and 1,068 |
 | `InsertSlot` | 452 |

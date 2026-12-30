@@ -836,7 +836,7 @@ The looks of 2026-12-30 showed this (measured by this project):
 - The chip gave the identifier `0xB36014` and the status registers `00` and `02` each time. No protection bit is set.
 - SPI0 read the same bytes as the window at four places of the application, once the window showed them without descrambling. It read them at the clock setting of the driver, after the switch to 320 MHz.
 - A look with the identifier, both status registers, and 5 pages of 256 bytes took at most 41,667 ticks of the 24 MHz crystal, or 1.74 ms (calculated). Both cores have no flash in that time.
-- The first page of each of the five places for projects in `0xC8000..0xDC000` is blank.
+- The store for projects, `0xC8000..0xDC000`, is blank. The looks found that for the first page of each of its five places, and a backup made after them for the whole range.
 
 Sources state this about both registers:
 
