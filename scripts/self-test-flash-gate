@@ -3422,6 +3422,7 @@ scenarios_run() {
 # After a stamp with the change that the caller made, everything runs, for the reason $1.
 approved_runs_everything() {
     : >fake/commands
+    rm -f fake/restarted
     unattended 0 flash-gate approved vave-firmware "${approved}"
     contains output "every emulator check runs, because $1"
     lacks output "do not run again"
