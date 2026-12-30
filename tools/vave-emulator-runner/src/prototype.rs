@@ -29,18 +29,18 @@ pub(crate) const CLIP_KEYS: [u8; 3] = [FIRST_KEY, FIRST_KEY + 2, FIRST_KEY + 14]
 pub(crate) const OVERVIEW_KEY: u8 = FIRST_KEY + 1;
 pub(crate) const MIXER_KEY: u8 = FIRST_KEY + 3;
 pub(crate) const SCENE_KEY: u8 = FIRST_KEY + 15;
+pub(crate) const OCTAVE_UP: u8 = 1;
 pub(crate) const FX: u8 = 2;
 const SEL: u8 = 3;
 pub(crate) const ENV: u8 = 4;
 pub(crate) const LFO: u8 = 5;
-const GLO: u8 = 7;
-pub(crate) const OCTAVE_UP: u8 = 10;
+pub(crate) const GLO: u8 = 7;
 const SEQ: u8 = 11;
 const REC: u8 = 13;
 /// The buttons that work on the overview of a song that is stopped and saved, without PLAY. The
 /// green light of PLAY is on then, and the emulator shows only its other light.
-const LIT_BUTTONS: [u8; 7] = [FX, ENV, LFO, EDIT, HOME, SEQ, REC];
-/// Longer than the 400 ms for which the pulse of LFO is dark.
+const LIT_BUTTONS: [u8; 8] = [FX, ENV, LFO, EDIT, GLO, HOME, SEQ, REC];
+/// Longer than the 400 ms for which a pulse is dark.
 const LIGHTS_MILLIS: u64 = 1_000;
 pub(crate) const SELECT: u8 = 0;
 pub(crate) const ALGORITHM: u8 = 1;
@@ -336,15 +336,16 @@ pub fn check_prototype(image: &[u8]) -> Result<(), PrototypeError> {
     script.expect_lights()?;
 
     script.key(GLO, true)?;
-    script.wait(400)?;
-    script.expect_new_screen("a held GLO")?;
+    script.tap(EDIT)?;
+    script.key(GLO, false)?;
+    script.expect_new_screen("GLO and EDIT")?;
     let battery = &mut script.board.bus().soc.periph.adc_value[BATTERY_CHANNEL];
     let full = core::mem::replace(battery, EMPTY_BATTERY);
     script.wait(4_000)?;
     script.expect_new_screen("an empty battery")?;
     script.board.bus().soc.periph.adc_value[BATTERY_CHANNEL] = full;
-    script.key(GLO, false)?;
-    script.expect_new_screen("the release of GLO")?;
+    script.tap(HOME)?;
+    script.expect_new_screen("HOME from the battery")?;
 
     script.tap(CLIP_KEYS[0])?;
     let heard = script.listen(1_500, "a clip of drums")?;

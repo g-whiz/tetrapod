@@ -8,7 +8,7 @@
 
 ## Abstract
 
-A project is stored as a header of fixed layout and a body of tagged sections, each with its length. The body of the largest project takes 14,366 bytes, so 4 projects and one free place fit in 80 KiB. The firmware saves when the user asks for it and, by default, before another project opens. A save writes to a free place, then programs the header, and then confirms it on a page of its own, so a power cut leaves the old project or the new one. A load checks every byte before it changes the open project, and refuses a project as a whole.
+A project is stored as a header of fixed layout and a body of tagged sections, each with its length. The body of the largest project takes 14,430 bytes, so 4 projects and one free place fit in 80 KiB. The firmware saves when the user asks for it and, by default, before another project opens. A save writes to a free place, then programs the header, and then confirms it on a page of its own, so a power cut leaves the old project or the new one. A load checks every byte before it changes the open project, and refuses a project as a whole.
 
 ## 1. Introduction
 
@@ -85,10 +85,10 @@ A project whose recording is missing still loads (proposal). This crate does not
 | Seed that is not frozen (OD-40) | A field of the settings. Only the value for a frozen seed is accepted until the sequencer draws new ones (Section 9 of `docs/design/sequencer.md`). |
 | Other note effects (OD-25, OD-26, OD-33) | New parameter numbers in the note effects of the track, or a new kind for drums and breaks |
 | Adjustable glide curve (OD-47), sidechain source (OD-9, OD-44) | New parameter numbers |
-| Akai-style time-stretch (OD-141) and the other sampler engines and features (OD-144) | New parameter numbers for the values of the track, which need no new format version (Section 8). The choice of the sampler engine is a field of the chop, together with the speed (Section 5.4). |
+| The other sampler engines and features (OD-144) | New parameter numbers for the values of the track, which need no new format version (Section 8). The choice of the sampler engine is a field of the chop, together with the speed (Section 5.4). |
 | Settings of a recording (Section 6.4 of `docs/design/sequencer.md`) | Open. Fields of the settings while version 1 is not fixed, or a new section later (Section 8) |
 | Direction and loop of each chop (OD-144) | Bits that the record of a chop reserves (Section 5.4) |
-| FM, wavetable, and physical modelling (OD-13, OD-57), other inserts and filters (OD-7, OD-8) | New kinds in the catalogue |
+| Wavetable engine (OD-224), other inserts and filters (OD-7, OD-8) | New kinds in the catalogue |
 | Envelope follower (OD-44) and other modulators | A new `ModulatorKind` with its number |
 | More clips or scenes (OD-37) | Their numbers have room in the records. The size has to be calculated again. |
 | Wavetables, and other data of an instrument | The reserved section of each track, `0x16` to `0x46` |
@@ -137,23 +137,23 @@ The largest body follows from the counts in `vave-seq` and `vave-mod`, with 4 sl
 | Shared modules | 8 x (3 + 12 x 2) | 216 | 27 |
 | User tunings | 4 x (1 + 12 x 2) | 100 | 0 |
 | Scenes | 4 x 7 | 28 | 28 |
-| Modules of the tracks | 4 x ((3 + 128 x 2) + 3 x (3 + 12 x 2) + (3 + 36 x 2) + (3 + 8 x 2)) | 1,736 | 600 |
+| Modules of the tracks | 4 x ((3 + 128 x 2) + 3 x (3 + 12 x 2) + (3 + 36 x 2) + (3 + 8 x 2)) | 1,736 | 604 |
 | Slots | 4 x 4 x (4 + 8 x 2 + 1 + 16 x 2) | 848 | 272 |
 | Connections | 4 x 32 x 7 | 896 | 224 |
 | Clip records | 16 x 5 | 80 | 40 |
 | Notes | 512 x 12 | 6,144 | 1,536 |
 | Lane records | 16 x 8 x 15 | 1,920 | 240 |
 | Lane values | 64 x 16 x 2 | 2,048 | 256 |
-| Chops | 16 x 16 | 256 | 256 |
+| Chops | 16 x 20 | 320 | 320 |
 | Section headers | 21 x 4 | 84 | 80 |
-| Body | | 14,366 | 3,563 |
-| Flash place, with 512 bytes for the pages of the header and the confirmation | | 14,878 | 4,075 |
+| Body | | 14,430 | 3,631 |
+| Flash place, with 512 bytes for the pages of the header and the confirmation | | 14,942 | 4,143 |
 
-`Catalogue::new` calculates the largest body for the modules of a catalogue. That of `CATALOGUE` is 12,951 bytes, without the drum kit. The slots above count the 8 parameters that a slot may have. The step modulator has the largest record of all kinds and only 5 parameters, so with otherwise full places the calculation gives 14,270 bytes. Only one track can have a sampler (OD-49), so the chops count once. With chops on all 4 tracks, the body would take 15,146 bytes and still fit.
+`Catalogue::new` calculates the largest body for the modules of a catalogue. That of `CATALOGUE` is 13,019 bytes, without the drum kit. The slots above count the 8 parameters that a slot may have. The step modulator has the largest record of all kinds and only 5 parameters, so with otherwise full places the calculation gives 14,334 bytes. Only one track can have a sampler (OD-49), so the chops count once. With chops on all 4 tracks, the body would take 15,402 bytes and still fit.
 
 The typical project is an assumption, because no project exists yet. Its modules are those of `docs/design/engine.md`:
 
-- A sampler with 3 values and all 16 chops, a drum kit with 127, and 2 synthesizers with 24 each. Each track has a filter with 6 values, a distortion with 7, and a channel with 8. The synthesizer tracks also have the 4 values of `MELODIC_EFFECTS`.
+- A sampler with 5 values and all 16 chops, a drum kit with 127, and 2 synthesizers with 24 each. Each track has a filter with 6 values, a distortion with 7, and a channel with 8. The synthesizer tracks also have the 4 values of `MELODIC_EFFECTS`.
 - 2 LFOs, 2 envelopes, and 8 connections per track.
 - 8 clips in all, each with 16 notes and 2 lanes of 8 values.
 - The mixer with 12 values, and no user tuning.
@@ -279,7 +279,7 @@ Each record starts with its number, and the numbers in a section are strictly as
 | Modules | Place (1), kind (1), count n (1), n values (2 each) | 3 + 2 n |
 | Slots | Slot 0 to 3 (1), kind (1), scope (1), count n (1), n values (2 each). The step modulator adds the number of steps, 16 (1), and an amount per step (2 each). | 4 + 2 n, or 37 + 2 n |
 | Connections | Number 0 to 31 (1), source (1), scaling source or 0 (1), place of the target (1), parameter number of the target (1), amount (2) | 7 |
-| Chops | Number 0 to 15 (1), recording (1), start (3), end (3), settings (8) | 16 |
+| Chops | Number 0 to 15 (1), recording (1), start (3), end (3), settings (12) | 20 |
 | Clips | Clip 0 to 3 (1), steps (1), step length (1), number of notes (1), number of lanes (1), then the notes and the lanes | 5 + notes + lanes |
 | Note, in a clip | The 12 bytes of `Note::to_bytes`, in ascending order of step and then pitch byte | 12 |
 | Lane, in a clip | Lane 0 to 7 (1), place (1), parameter number (1), interpolation (1), phantom step (1), its own value or 0 (2), a bit per step (8), a value for each set bit in ascending order (2 each) | 15 + 2 per value |
@@ -293,29 +293,32 @@ Each record starts with its number, and the numbers in a section are strictly as
 - The count n of a module is its highest parameter number plus 1. The value at place i belongs to parameter number i. A number that the module does not have holds `0xFFFF`, which no value uses. So does a parameter that joined the module later (rule 6 in Section 3.4) and has the stored form of its default. An older firmware therefore accepts the module as long as nobody uses the parameter (Section 8).
 - The order of the notes in a clip has no meaning in `Song`, so sorting them loses nothing.
 
-The settings of a chop are the 8 bytes of `ChopSettings::to_bytes` (Section 4.2.9 of `docs/design/engine.md`):
+The settings of a chop are the 12 bytes of `ChopSettings::to_bytes` (Section 4.2.9 of `docs/design/engine.md`):
 
 | Field | Bytes |
 | --- | --- |
-| Speed in bits 0 to 2, and shot mode in bit 6. Bits 3 to 5 are for the planned loop and direction. They and bit 7 have to be 0. | 1 |
+| Speed in bits 0 to 2, of which 0 to 3 are in use, and shot mode in bit 6. Bits 3 to 5 are for the planned loop and direction. They and bit 7 have to be 0. | 1 |
 | Pitch, in the stored form of a `Norm` | 2 |
 | Level, from 0 to 240 | 1 |
 | Pan, from 0 to 240, with 120 in the centre | 1 |
 | Fade-out, from 0 to 240 | 1 |
 | Attack, from 0 to 240 | 1 |
 | Release, from 0 to 240 | 1 |
+| Cycle, from 0 to 240 | 1 |
+| Length, from 0 to 240 | 1 |
+| Reserved, 0. A loop point can take them (proposal). | 2 |
 
-A load refuses a loop or a direction with `LaterFeature` and every other value with `Range`. The five values of one byte have 240 steps over the range that their entry in the table `CHOP` states, because 240 has the exact half that the centre of the pan needs, and gives the level steps of a quarter of a decibel (proposal). The largest step of the attack is 0.8 ms, and that of the release 8.3 ms (calculated).
+A load refuses a loop, a direction, or a reserved byte that is not 0 with `LaterFeature` and every other value with `Range`. The seven values of one byte have 240 steps over the range that their entry in the table `CHOP` states, because 240 has the exact half that the centre of the pan needs, and gives the level steps of a quarter of a decibel (proposal). The largest step of the attack is 0.8 ms, and that of the release 8.3 ms (calculated).
 
 Shot mode uses the fade-out, and a chop with an envelope uses the attack and the release. Each value has a byte of its own all the same, so switching between the two modes loses none. The table compares the sizes, with the largest body that chops on all 4 tracks give (calculated):
 
 | Record | Bytes | Largest body, of 15,872 allowed |
 | --- | --- | --- |
-| Level and pan with 1 byte each (as built) | 16 | 15,146 |
-| Level and pan with 2 bytes, attack and release with 1 | 18 | 15,274 |
-| All four with 2 bytes | 20 | 15,402 |
+| Without the cycle, the length, and a reserve | 16 | 15,146 |
+| Without a reserve | 18 | 15,274 |
+| As built | 20 | 15,402 |
 
-The two larger records fit into a project. In a preset, they can exceed the 896 bytes that a sector with a header and a confirmation leaves (Section 8.2 of `docs/design/tetra.md`): its largest sampler takes 888 bytes with a record of 16 bytes, 920 with 18, and 952 with 20. Each new parameter of the sampler takes 2 more bytes.
+In a preset, records of 20 bytes can exceed the 896 bytes that a sector with a header and a confirmation leaves (Section 8.2 of `docs/design/tetra.md`): the largest sampler takes 881 bytes without note effects and 956 with those of the largest size. A preset has a format of its own, so it can store the chops more tightly. Each new parameter of the sampler takes 2 more bytes.
 
 A fourth insert and a time signature, which Section 6 of `docs/design/roadmap.md` lists as possible later features, are not in these figures.
 
@@ -729,10 +732,10 @@ The firmware holds a second `Project` in RAM. It loads the next project there be
 | --- | --- |
 | Room for both projects, 56 KiB | 57,344 |
 | Song, patches, and state of `vave-seq`, with 4,160 bytes for the history of the undo | 34,672 |
-| Name, settings, chops, and shared modules of the open project | 1,540 |
+| Name, settings, chops, and shared modules of the open project | 1,796 |
 | Scratch `Patch` of a check | 944 |
-| Second `Project` | 15,700 |
-| Free, for the state of the screen | 4,488 |
+| Second `Project` | 15,956 |
+| Free, for the state of the screen | 3,976 |
 
 The sizes are calculated for the device. Section 7.1 of `docs/design/architecture.md` proposes the 56 KiB as one row for both projects. The history belongs to the open project and is emptied by a switch, so it needs no second one.
 
@@ -879,7 +882,7 @@ The kernels `store-usual` and `store-largest` save, check, and load a project of
 | `Store::delete` | 2,000 | | |
 | `Delete::step` | 2,376 | | |
 
-- The largest project has the size that `Catalogue::new` calculates (Section 4). The usual one is the typical project of Section 4 with a synthesizer in place of the drum kit, and its body takes 3,368 bytes. The table comes from a build without `Mix` in four of the inserts, when it took 3,360 bytes. With the kit, one record grows by 206 bytes. The other 4 places hold copies of the same size, so every reading of the states takes as long as it can.
+- The largest project has the size that `Catalogue::new` calculates (Section 4). The usual one is the typical project of Section 4 with a synthesizer in place of the drum kit, and its body takes 3,436 bytes. The table comes from a build without `Mix` in four of the inserts and without the time-stretch of the chops, when it took 3,360 bytes. With the kit, one record grows by 206 bytes. The other 4 places hold copies of the same size, so every reading of the states takes as long as it can.
 - At 320 MHz, a load takes 5.3 ms for the usual project and 20.3 ms for the largest one (calculated). A whole save takes 25 and 98 ms, and its longest step 1.4 and 4.7 ms, without the time of the flash.
 - No step reads the states of all places more than once, also after a write that failed. With the usual project, the longest step of a save with faults takes 1.4 ms, and that of a deletion 1.7 ms (estimated from `store-faults`). When each place holds the largest project, one reading takes 3.8 ms.
 - The longest call for the largest project is the `Store::save` that returns `AlreadySaved`, with 22.0 ms. It writes nothing and compares the whole project with flash.
@@ -1050,7 +1053,7 @@ Technical questions:
 
 Later questions for the owner:
 
-11. Does the design of Section 7.9 for switching projects during playback (OD-118) suit the owner? The second project takes 15,700 bytes of RAM. Also, an old project with changes blocks the next switch until playback stops. The alternative is a short pause for each load.
+11. Does the design of Section 7.9 for switching projects during playback (OD-118) suit the owner? The second project takes 15,956 bytes of RAM. Also, an old project with changes blocks the next switch until playback stops. The alternative is a short pause for each load.
 12. Do modulators and automation need a target for the speed, the attack, and the release of a sampler? These belong to each chop, and nothing but the user moves them (Section 4.2.9 of `docs/design/engine.md`).
 13. Does the sequencer hold back the notes of the new song until each track has its new patch (Section 7.9)? Otherwise the notes that come before the turn of a track are lost, which can be up to 9 blocks, or 26 ms, for the last of four tracks that sound (calculated). Held notes would start late instead.
 

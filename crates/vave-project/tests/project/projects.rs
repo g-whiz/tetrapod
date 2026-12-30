@@ -110,7 +110,7 @@ fn random_chop(random: &mut Random) -> Chop {
     let start = random.below(1 << 23);
     let end = start + Chop::MIN_SAMPLES + random.below(1 << 23);
     let chop = Chop::new(random.byte_below(64), start, end.min(Chop::MAX_END)).unwrap();
-    let settings = (0..8).fold(ChopSettings::DEFAULT, |settings, number| {
+    let settings = (0..10).fold(ChopSettings::DEFAULT, |settings, number| {
         settings.with(number, random.norm())
     });
     chop.with_settings(settings)

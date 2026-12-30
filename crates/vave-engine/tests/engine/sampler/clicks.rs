@@ -100,7 +100,7 @@ fn tone(hertz: f64, phase: usize, speed: u16) -> Vec<u8> {
 }
 
 /// Encodes a block and takes for each sample the code that comes nearest to it.
-fn encode(samples: &[i32]) -> Vec<u8> {
+pub(crate) fn encode(samples: &[i32]) -> Vec<u8> {
     let (mut sample, mut index) = (samples[0], 0_usize);
     let first = (samples[1] - sample).unsigned_abs();
     while index < 88 && u32::from(STEP_SIZES[index]) < first {

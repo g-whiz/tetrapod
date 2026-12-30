@@ -39,7 +39,7 @@ M3 does not depend on M2, so the two can run side by side.
 
 The owner and the agents plan the screens and controls together (OD-48), and `docs/design/interface.md` records the results. This work waits for no milestone and runs beside M3 to M5, because M6 needs its result. Settling the interface modes (OD-34) in the same work is a proposal. The breakwater on the overview and at the start is decided (OD-54), and Section 6 says what the animation at the start waits for.
 
-The owner judges the interface on the unit and not on the published page (OD-133). The project therefore proposes to build a firmware with the interface for the unit before further work on the page. It takes the drivers for the screen and the controls from M5, and waits for neither the rest of M4 nor the rest of M5.
+A version that the owner can play on the unit comes first (OD-213). The owner judges the interface there and not on the published page (OD-133), and said that "a lot of the detailed review requires actual user testing". By the project's reading, this version is a firmware with the interface and sound. It comes before further work on the page and does not have to be the whole of M6. What else it contains is not decided. It takes the drivers for the screen and the controls from M5, and waits for neither the rest of M4 nor the rest of M5.
 
 The owner can flash this firmware at the terminal without a bootstrap session (OD-221). A build with sound is an audible build, so the owner has to approve each one in the current session and be present (SAFE-20 in Section 4 of `docs/design/device-access.md`).
 
@@ -119,30 +119,33 @@ Swing, live recording, and the external clock come right after the first playabl
 | Note effects | The core effects of OD-25, with the tunings of OD-30 and OD-31, for the synthesizer. The rhythm effects of OD-33 for the drum kit and the sampler. Bouncing repeats come later than the core effects (OD-26). The proposed order of the core effects is the one in which OD-25 lists them. |
 | Presets | 12 user presets that projects share (OD-150), factory presets (OD-152), and their screens. They need the looks and the project store of M6, a format of their own, and a wider flash allow-list (Section 8 of `docs/design/tetra.md`). |
 | Arrangement | 4 clips per track (OD-37) and 4 scenes (OD-56). Key and mode per scene need the scenes, so they arrive here and not with the note effects (OD-32). A scene has no tuning, because tuning is only a note effect of each track (OD-45). |
-| Sampler | The sampler engines and features of OD-144. Section 4.2.7 of `docs/design/engine.md` describes them and says under which condition they fit. Stretch (OD-141) comes first. The proposed order of the rest is the reader with reverse, both loops, and the speed limit, then the movable start and Crunch, then Freeze, the keys mode, and Cycle. |
+| Sampler | The sampler engines and features of OD-144. Section 4.2.7 of `docs/design/engine.md` describes them and says under which condition they fit. The proposed order is the reader with reverse, both loops with a loop point, and the speed limit, then the movable start, Crunch, and the switch for the interpolation, then Freeze and Cycle. The owner rejected the keys mode (OD-229). |
 | Insert effects | Compressor, gate, multiband EQ, and ring modulation |
 | Sends | One free effect for each of the two sends, with delay and reverb at the start (OD-113). The free effects replace the fixed delay and the fixed reverb of the engine and the stored format. The format should change before its version 1 is fixed (proposal, Section 8 of `docs/design/project-format.md`). |
-| Filters | Acid or dirty, then comb, formant, and phaser (owner's order) |
-| Synthesizer engines | FM, then wavetable (owner's order), and physical modelling as the fourth engine (OD-57). Warps, described below the table, are a wish and not decided. |
+| Filters | Acid or dirty, then comb, formant, and phaser (owner's order). |
+| Synthesizer engines | A wavetable engine with live FM between its two oscillators, beside the virtual analogue one (OD-224). Warps that are rendered into a table (OD-225), and user slots with resampling (OD-227). The steps are below the table. |
 | Glide | An adjustable glide curve (OD-47) |
 | Master chain | EQ, compressor, and limiter in full. A safety limiter comes before the first audible build, and M4 needs no audible build (proposal). |
-| Modulation | More modulator types, first the envelope follower (OD-44) |
+| Modulation | More modulator types, first the envelope follower (OD-44). |
 | Sidechain | For the compressor, the gate, and the envelope follower |
 | USB audio | 4 stereo tracks beside the master |
 | Storage | Saving during playback. Switching projects without stopping the music, for which memory is already reserved (OD-118, and Section 7.1 of `docs/design/architecture.md`). Several projects (OD-58) and the choice at power-on (OD-60) also belong here if the owner refuses the proposal of Section 5. |
 | Analysis screens | A live spectrum and an oscilloscope, each for the master or for one track. They are a wish (OD-156), described below the table. |
-| Breakwater | The animation at the start (OD-54). It does not depend on playback and waits for the choice of a variant and for space in flash (Section 5.15 of `docs/design/interface.md`). |
+| Waves with the spectrum | The water of the strip shows bass, mids, and treble (OD-222). It waits for the real breaks and the real sound engine in the firmware (Section 5.15 of `docs/design/interface.md`). |
+| Breakwater | The animation at the start (OD-54). Its flow is decided (OD-212). It does not depend on playback. It waits for a test of the drawing speed, in the emulator and then on the unit, and for space in flash (proposal, Section 5.15 of `docs/design/interface.md`). Once the animation has run on the unit, a measurement shows whether there is budget for sounds during it (OD-216). |
 | Experiments | A time-stretch with the FFT unit, after the live spectrum (PROP-11 in Section 5 of `docs/design/architecture.md`) |
 
-On 2026-12-26 the owner wished to "consider how far we can push our synth engines", with "features like from Serum where one can apply warp parameters. For example, one could frequency modulate one oscillator using another with a variable parameter." Serum is a software synthesizer, and a warp changes the waveform of an oscillator while it plays. This is a wish for later and not a decision to build it.
+On 2026-12-26 the owner wished to "consider how far we can push our synth engines", with "features like from Serum where one can apply warp parameters. For example, one could frequency modulate one oscillator using another with a variable parameter." Serum is a software synthesizer, and a warp changes the waveform of an oscillator while it plays. On 2026-12-29, the owner decided on the plan of OD-224 to OD-227: FM between the oscillators stays live, and the other warps are rendered into a table.
 
-The proposed first step is a study that answers these questions:
+The measurement comes first (OD-224). The order of the other steps is a proposal:
 
-- Which warp modes are worth building? The candidates are modulation of one oscillator by another in frequency or phase, hard sync, bending and mirroring of the waveform, and wavefolding.
-- Which of the four synthesizer engines does each mode suit?
-- How many cycles does each mode take, as measured on the unit? The project promises no warp before this is known. By the present estimate, some songs already fill CPU0 (Section 5.6 of `docs/design/benchmark.md`).
+1. Measure on the unit how many cycles a voice with two wavetable oscillators, FM, a sub oscillator, and noise takes. By the present estimate, some songs already fill CPU0 (Section 5.6 of `docs/design/benchmark.md`).
+2. Fix the design, and build the engine with some factory tables.
+3. Render warps into tables in RAM, which needs no storage.
+4. Add the user slots and the resampling, once projects can be saved.
+5. Calculate a cheap warp live, such as sync, if the measurement shows room.
 
-The amount of a warp would be a parameter that modulators can reach (proposal).
+Section 4.6 of `docs/design/engine.md` describes the engine and proposes a list of warps.
 
 The analysis screens of OD-156 would show the sound while it plays. The spectrum would use the FFT unit, which one core owns (proposal, Section 8 of `docs/design/architecture.md`). A real FFT of 1,024 points takes about 40 us, as measured by another project and not by this one (Section 3 of `docs/research/hardware.md`). The oscilloscope needs no FFT.
 

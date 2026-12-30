@@ -113,16 +113,16 @@ fn an_undo_brings_back_every_value_from_before_the_turn() {
     let of_engine = values(&stage, 1);
     assert!(old != of_type && of_type != of_engine);
     stage.tap(white(4));
-    let mut go = |to| stage.chord(button(Button::Edit), button(to));
+    let mut go = |to| stage.chord(button(Button::Glo), button(to));
     go(Button::OctaveDown);
     assert_eq!(values(&stage, 1), of_type);
     let mut other = stage.fork();
     other.turn(Knob::Two, 1);
     assert_ne!(values(&other, 1), of_type, "the undo selects its hit");
-    let mut go = |to| stage.chord(button(Button::Edit), button(to));
+    let mut go = |to| stage.chord(button(Button::Glo), button(to));
     go(Button::OctaveDown);
     assert_eq!(values(&stage, 1), old);
-    let mut go = |to| stage.chord(button(Button::Edit), button(to));
+    let mut go = |to| stage.chord(button(Button::Glo), button(to));
     go(Button::OctaveUp);
     go(Button::OctaveUp);
     assert_eq!(values(&stage, 1), of_engine);
@@ -196,7 +196,7 @@ fn a_running_clip_plays_the_new_sound_instead_of_an_extra_hit() {
     let mut stage = Stage::new();
     stage.open(0, 0);
     stage.tap(white(0));
-    stage.tap(button(Button::Seq));
+    stage.open_track();
     stage.tap(button(Button::Play));
     stage.play(300);
     assert_eq!(stage.interface.screen(), Screen::Track);
@@ -260,9 +260,9 @@ fn an_undo_and_a_redo_bring_back_all_values_of_a_step_in_any_order() {
             stage.release(white(1));
             let new = values(&stage, 1);
             for _ in 0..2 {
-                stage.chord(button(Button::Edit), button(Button::OctaveDown));
+                stage.chord(button(Button::Glo), button(Button::OctaveDown));
                 assert_eq!(values(&stage, 1), old, "undo of {order:?}");
-                stage.chord(button(Button::Edit), button(Button::OctaveUp));
+                stage.chord(button(Button::Glo), button(Button::OctaveUp));
                 assert_eq!(values(&stage, 1), new, "redo of {order:?}");
             }
         }

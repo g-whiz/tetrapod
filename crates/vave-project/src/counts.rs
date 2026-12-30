@@ -97,7 +97,7 @@ const _: () = {
     let slots = FORMAT_SLOTS * (SLOT_RECORD + SLOT_PARAMETERS * VALUE + STEP_VALUES);
     let shared = SHARED_PLACES * module_record(SHARED_PARAMETERS);
     let largest = FULL_LISTS + TRACKS * (modules + slots) + shared + CHOPS;
-    assert!(largest == 14_366, "the largest body has another size");
+    assert!(largest == 14_430, "the largest body has another size");
     assert!(largest <= BODY_BYTES, "the largest body does not fit");
     assert!(
         TRACKS == 4 && CLIPS == 4 && SCENES == 4,

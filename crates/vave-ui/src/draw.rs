@@ -147,11 +147,7 @@ impl fmt::Write for Label {
 
 pub(crate) fn screen(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, now: Time) {
     canvas.clear(theme::BACKGROUND);
-    if interface.shows_battery() {
-        battery::draw_page(canvas, interface.charge());
-    } else {
-        content(canvas, interface, session, now);
-    }
+    content(canvas, interface, session, now);
     if interface.shows_failure() {
         failure(canvas);
     }
@@ -180,6 +176,7 @@ fn content(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, no
         Screen::Sends => effects::send_page(canvas, interface, session),
         Screen::Projects => projects(canvas, interface),
         Screen::SaveQuestion => save_question(canvas, interface.discards()),
+        Screen::Settings => battery::draw_page(canvas, interface.charge()),
         Screen::Steps => match Session::kind(interface.track()) {
             TrackKind::Synthesizer => melody(canvas, interface, session),
             kind => hits(canvas, interface, session, kind),
@@ -478,7 +475,7 @@ pub(crate) fn line_rows(old: i16, new: i16) -> (i16, i16) {
     (first.max(0), end.min(height))
 }
 
-/// Marks the empty clip that SEQ opens.
+/// Marks the empty clip that is selected.
 fn selected_empty_clip(canvas: &mut Canvas<'_>, area: Area) {
     canvas.frame(area, CLIP_RADIUS, 2, theme::SELECTED);
     let (x, y) = (area.x + area.width / 2, area.y + area.height / 2);
@@ -1321,22 +1318,37 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, note: Note, y: i16, co
     }
     let shades = theme::track(interface.track());
     let page = interface.value_page();
-    for ((number, x), icon) in (0..4).zip(columns).zip(value_icons(note, page)) {
+    let kind = Session::kind(interface.track());
+    for ((number, x), icon) in (0..4).zip(columns).zip(value_icons(note, page, kind)) {
         let has_effect = page != ValuePage::Rhythm || number != 3 || note.repeats().count() > 1;
         let colour = if has_effect { shades.full } else { shades.rest };
         canvas.icon(icon, (x, y - 7), colour);
         let label = value(note, page, number);
+        let label = if is_pitch(kind, page, number) {
+            Label::new(format_args!("{}st", label.as_str()))
+        } else {
+            label
+        };
         canvas.text(&SMALL, label.as_str(), (x + 18, y), theme::TEXT);
     }
 }
 
+/// Returns whether a value of a note moves its pitch in semitones.
+fn is_pitch(kind: TrackKind, page: ValuePage, number: u8) -> bool {
+    (page, number) == (ValuePage::Sound, 2) && notes::furthest_pitch(kind).is_some()
+}
+
 /// Returns the icons of the four values of a note on a page.
-fn value_icons(note: Note, page: ValuePage) -> [&'static Icon; 4] {
+fn value_icons(note: Note, page: ValuePage, kind: TrackKind) -> [&'static Icon; 4] {
     match page {
         ValuePage::Sound => [
             &shapes::LEVEL,
             &shapes::NOTE_PAN,
-            &shapes::ENGINE_VALUE,
+            if is_pitch(kind, page, 2) {
+                &shapes::NOTE_PITCH
+            } else {
+                &shapes::ENGINE_VALUE
+            },
             &shapes::CHANCE,
         ],
         ValuePage::Rhythm => [

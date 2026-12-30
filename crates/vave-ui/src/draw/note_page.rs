@@ -1,15 +1,15 @@
 //! The two pages with all values of a note.
 
-use vave_seq::{Level, Note, RepeatLevel};
+use vave_seq::{Balance, Level, Note, RepeatLevel};
 
 use super::{
-    CARD_RADIUS, COLUMN, COLUMN_WIDTH, GAP, Label, PANEL_RADIUS,
+    CARD_RADIUS, COLUMN, COLUMN_WIDTH, GAP, Label, PANEL_RADIUS, is_pitch,
     note::{of_same_number, spend_search},
     sound::{self, VALUES_HEIGHT, VALUES_TOP},
     value, value_icons,
 };
 use crate::{
-    Interface, Session,
+    Interface, Session, TrackKind,
     canvas::{Area, Canvas, Colour},
     notes::{self, Lane, NotePlace, PAGE_STEPS, STEP_PULSES, ValuePage},
     theme,
@@ -37,13 +37,14 @@ pub(super) fn draw(
     let colour = theme::track(place.clip.track()).full;
     row(canvas, &lane, colour);
     let page = interface.value_page();
+    let kind = Session::kind(place.clip.track());
     if canvas.shows(PANEL.y, PANEL.height) && canvas.begin_part(0) {
         match page {
-            ValuePage::Sound => values(canvas, note, colour),
+            ValuePage::Sound => values(canvas, note, kind, colour),
             ValuePage::Rhythm => repeats(canvas, note, colour),
         }
     }
-    cards(canvas, note, page, colour);
+    cards(canvas, note, (kind, page), colour);
     sound::marks(canvas, page as u8, 2);
     spend_search(canvas, session, place.clip);
 }
@@ -85,7 +86,7 @@ fn row(canvas: &mut Canvas<'_>, lane: &Lane, colour: Colour) {
 }
 
 /// Draws the level, the pan, the value of the instrument, and the chance, each above its knob.
-fn values(canvas: &mut Canvas<'_>, note: Note, colour: Colour) {
+fn values(canvas: &mut Canvas<'_>, note: Note, kind: TrackKind, colour: Colour) {
     const BAR: i16 = 14;
     let left = |number: i16| PANEL.x + number * COLUMN;
     let middle = |number: i16| left(number) + COLUMN_WIDTH / 2;
@@ -116,7 +117,17 @@ fn values(canvas: &mut Canvas<'_>, note: Note, colour: Colour) {
     );
 
     canvas.rounded(bar(2, PICTURE_TOP, PICTURE_HEIGHT), 5, theme::RAISED);
-    let value = i16::from(note.engine_value().number()) * (PICTURE_HEIGHT / 2) / 64;
+    let furthest = if let Some(furthest) = notes::furthest_pitch(kind) {
+        for octave in [-2, -1, 1, 2] {
+            let y = centre - octave * 12 * (PICTURE_HEIGHT / 2) / furthest;
+            canvas.fill(Area::new(middle(2) - 13, y, 27, 1), guide);
+        }
+        furthest
+    } else {
+        i16::from(Balance::MAX.number())
+    };
+    let value = i16::from(note.engine_value().number()).clamp(-furthest, furthest);
+    let value = value * (PICTURE_HEIGHT / 2) / furthest;
     canvas.rounded(bar(2, centre - value.max(0), value.abs()), 2, colour);
     canvas.fill(Area::new(middle(2) - 13, centre - 1, 27, 2), theme::TEXT);
 
@@ -182,12 +193,17 @@ fn repeats(canvas: &mut Canvas<'_>, note: Note, colour: Colour) {
 }
 
 /// Draws a card for each knob with its value.
-fn cards(canvas: &mut Canvas<'_>, note: Note, page: ValuePage, colour: Colour) {
+fn cards(
+    canvas: &mut Canvas<'_>,
+    note: Note,
+    (kind, page): (TrackKind, ValuePage),
+    colour: Colour,
+) {
     if !canvas.shows(VALUES_TOP, VALUES_HEIGHT) {
         return;
     }
     canvas.begin_part(0);
-    for (number, icon) in (0..4).zip(value_icons(note, page)) {
+    for (number, icon) in (0..4).zip(value_icons(note, page, kind)) {
         let column = i16::from(number);
         if (page, number) == (ValuePage::Rhythm, 3) {
             course(canvas, note, column, colour);
@@ -195,6 +211,8 @@ fn cards(canvas: &mut Canvas<'_>, note: Note, page: ValuePage, colour: Colour) {
         }
         let (label, unit) = if (page, number) == (ValuePage::Sound, 3) {
             (Label::new(format_args!("{}", note.chance().number())), "%")
+        } else if is_pitch(kind, page, number) {
+            (value(note, page, number), "st")
         } else {
             (value(note, page, number), "")
         };

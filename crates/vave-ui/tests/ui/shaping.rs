@@ -228,10 +228,10 @@ fn an_undo_brings_a_value_back_and_shows_its_page() {
     for _ in 0..5 {
         stage.tap(button(Button::OctaveUp));
     }
-    stage.chord(button(Button::Edit), button(Button::OctaveDown));
+    stage.chord(button(Button::Glo), button(Button::OctaveDown));
     assert_eq!(values(&stage, 2), start, "both turns are one step");
     assert!(stage.drawn_from(0) == first_page, "another page shows");
-    stage.chord(button(Button::Edit), button(Button::OctaveUp));
+    stage.chord(button(Button::Glo), button(Button::OctaveUp));
     assert_eq!(values(&stage, 2), changed);
 }
 
@@ -430,7 +430,7 @@ fn an_undo_of_the_pitch_or_of_another_track_keeps_the_selected_hit() {
     let mut stage = first_screen(0);
     stage.turn(Knob::Select, 4);
     stage.turn(Knob::One, 3);
-    stage.chord(button(Button::Edit), button(Button::OctaveDown));
+    stage.chord(button(Button::Glo), button(Button::OctaveDown));
     assert_eq!(turned_kit_values(&mut stage)[3], Some(410));
 
     let mut stage = first_screen(2);
@@ -440,7 +440,7 @@ fn an_undo_of_the_pitch_or_of_another_track_keeps_the_selected_hit() {
     stage.turn(Knob::Select, -2);
     stage.tap(button(Button::Edit));
     stage.turn(Knob::Select, 4);
-    stage.chord(button(Button::Edit), button(Button::OctaveDown));
+    stage.chord(button(Button::Glo), button(Button::OctaveDown));
     assert_eq!(values(&stage, 2), start);
     assert_eq!(turned_kit_values(&mut stage)[3], Some(410));
 }
@@ -458,7 +458,7 @@ fn an_undo_selects_the_hit_whose_value_it_brings_back() {
     let start = kit_values(&stage);
     stage.turn(Knob::Four, -4);
     stage.turn(Knob::Select, 4);
-    stage.chord(button(Button::Edit), button(Button::OctaveDown));
+    stage.chord(button(Button::Glo), button(Button::OctaveDown));
     assert_eq!(kit_values(&stage), start);
     assert_eq!(
         turned_kit_values(&mut stage)[3],
@@ -470,7 +470,7 @@ fn an_undo_selects_the_hit_whose_value_it_brings_back() {
     stage.tap(button(Button::OctaveUp));
     stage.turn(Knob::One, 3);
     stage.tap(white(3));
-    stage.chord(button(Button::Edit), button(Button::OctaveDown));
+    stage.chord(button(Button::Glo), button(Button::OctaveDown));
     assert_eq!(turned_kit_values(&mut stage)[0], Some(5), "on a page");
 }
 

@@ -745,8 +745,8 @@ const INSERT_KEYS: u8 = 5;
 const SEND_KEYS: u8 = 9;
 const MODULATION_KEYS: u8 = 128;
 
-/// The first key of the hits among those of the sound of a track, which has fewer values, and
-/// the number of keys of each hit.
+/// The first key of the hits among those of a drum kit, whose sound has fewer values, and the
+/// number of keys of each hit. The values of the chops of a sampler use these keys too.
 const FIRST_HIT: u8 = 128;
 const HIT_KEYS: u8 = 2;
 
@@ -790,7 +790,8 @@ impl UndoKey {
             CHOP_KEYS => Self::Chop(number),
             SOUND_KEYS..INSERT_KEYS => {
                 let track = TrackIndex::new(group - SOUND_KEYS).ok()?;
-                match number.checked_sub(FIRST_HIT) {
+                let is_kit = Session::kind(track) == TrackKind::Drums;
+                match number.checked_sub(FIRST_HIT).filter(|_| is_kit) {
                     None => Self::Sound(track, number),
                     Some(number) => {
                         let part = SoundPart::ALL.get(usize::from(number % HIT_KEYS))?;

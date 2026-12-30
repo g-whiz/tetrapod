@@ -220,26 +220,28 @@ fn a_split_without_room_for_another_note_leaves_the_note_whole() {
 }
 
 #[test]
-fn seq_with_an_octave_button_moves_the_keys_by_12_notes() {
+fn an_octave_button_moves_the_keys_by_12_notes() {
     let mut stage = melody();
-    stage.chord(button(Button::Seq), button(Button::OctaveUp));
+    stage.tap(button(Button::OctaveUp));
     assert_eq!(stage.interface.screen(), Screen::Steps);
     stage.tap(white(0));
-    stage.tap(button(Button::Seq));
+    stage.open_track();
     for _ in 0..9 {
         stage.tap(button(Button::OctaveDown));
     }
-    stage.tap(button(Button::Seq));
+    stage.chord(button(Button::Seq), button(Button::Edit));
     stage.tap(white(0));
     let numbers: Vec<_> = stage.notes(2, 0).iter().map(|note| note.2).collect();
     assert_eq!(numbers, [17, LOWEST + 12]);
 }
 
 #[test]
-fn seq_can_open_the_editor_and_move_the_keys_in_one_hold() {
+fn the_hold_of_seq_ends_when_the_editor_opens() {
     let mut stage = Stage::new();
     stage.turn(Knob::Select, 2);
     stage.press(button(Button::Seq));
+    assert_eq!(stage.interface.screen(), Screen::Overview);
+    stage.tap(button(Button::Edit));
     assert_eq!(stage.interface.screen(), Screen::Steps);
     stage.tap(button(Button::OctaveUp));
     stage.release(button(Button::Seq));
@@ -401,13 +403,13 @@ fn the_octave_buttons_move_the_notes_that_are_entered_and_played() {
     };
     assert_eq!(numbers(&stage), [LOWEST, LOWEST + 12]);
 
-    stage.tap(button(Button::Seq));
+    stage.open_track();
     assert_eq!(stage.interface.screen(), Screen::Track);
     assert_eq!(played(&mut stage, white(0)), [(2, LOWEST + 12)]);
     stage.tap(button(Button::OctaveUp));
     assert_eq!(played(&mut stage, white(0)), [(2, LOWEST + 24)]);
 
-    stage.tap(button(Button::Seq));
+    stage.chord(button(Button::Seq), button(Button::Edit));
     assert_eq!(played(&mut stage, white(0)), [(2, LOWEST + 24)]);
     stage.open(3, 0);
     stage.tap(button(Button::OctaveUp));
@@ -430,7 +432,7 @@ fn a_key_that_is_down_while_the_octave_changes_leaves_no_note_sounding() {
             for leaves in [false, true] {
                 let mut stage = melody();
                 if screen == Screen::Track {
-                    stage.tap(button(Button::Seq));
+                    stage.open_track();
                 }
                 assert_eq!(stage.interface.screen(), screen);
                 stage.press(white(0));
@@ -507,7 +509,7 @@ fn two_earlier_notes_that_are_tapped_together_both_go() {
 fn a_tap_leaves_a_note_that_another_key_holds() {
     let mut stage = melody();
     stage.press(white(10));
-    stage.chord(button(Button::Seq), button(Button::OctaveUp));
+    stage.tap(button(Button::OctaveUp));
     stage.wait(1_000);
     stage.tap(white(3));
     assert_eq!(stage.notes(2, 0).len(), 1);

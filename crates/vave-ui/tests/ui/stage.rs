@@ -188,6 +188,14 @@ impl Stage {
         self.release(held);
     }
 
+    /// Opens the instrument of the selected track.
+    pub(crate) fn open_track(&mut self) {
+        while self.interface.screen() != Screen::Overview {
+            self.tap(button(Button::Home));
+        }
+        self.tap(button(Button::Edit));
+    }
+
     /// Opens the step editor of a clip.
     pub(crate) fn open(&mut self, on: u8, place: u8) {
         while self.interface.screen() != Screen::Overview {

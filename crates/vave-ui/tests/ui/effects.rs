@@ -45,11 +45,11 @@ fn values(stage: &Stage, on: u8, slot: usize) -> Vec<(u8, u16)> {
 }
 
 fn undo(stage: &mut Stage) {
-    stage.chord(button(Button::Edit), button(Button::OctaveDown));
+    stage.chord(button(Button::Glo), button(Button::OctaveDown));
 }
 
 fn redo(stage: &mut Stage) {
-    stage.chord(button(Button::Edit), button(Button::OctaveUp));
+    stage.chord(button(Button::Glo), button(Button::OctaveUp));
 }
 
 #[test]
@@ -274,29 +274,24 @@ fn the_undo_of_the_switch_and_of_a_whole_step_with_a_held_key_works() {
 #[test]
 fn fx_and_home_lead_through_the_levels() {
     let mut stage = chain(3);
-    let steps = [
-        (Button::Fx, Screen::Track),
-        (Button::Fx, Screen::Inserts),
-        (Button::Home, Screen::Track),
-        (Button::Seq, Screen::Steps),
-        (Button::Fx, Screen::Inserts),
-    ];
-    for (press, screen) in steps {
-        assert!(stage.is_lit(button(press)));
-        stage.tap(button(press));
-        assert_eq!(stage.interface.screen(), screen);
-    }
+    let fx = button(Button::Fx);
+    assert!(!stage.is_lit(fx), "its screen is open");
+    stage.tap(button(Button::Home));
+    assert_eq!(stage.interface.screen(), Screen::Track);
+    stage.chord(button(Button::Seq), button(Button::Edit));
+    assert_eq!(stage.interface.screen(), Screen::Steps);
+    assert!(stage.is_lit(fx));
+    stage.tap(fx);
+    assert_eq!(stage.interface.screen(), Screen::Inserts);
     stage.turn(Knob::Algorithm, 1);
-    for way in [Button::Fx, Button::Home] {
-        stage.tap(button(Button::Edit));
-        assert_eq!(stage.interface.screen(), Screen::Insert);
-        stage.tap(button(way));
-        assert_eq!(stage.interface.screen(), Screen::Inserts);
-    }
     stage.tap(button(Button::Edit));
+    assert_eq!(stage.interface.screen(), Screen::Insert);
+    assert!(!stage.is_lit(fx));
     stage.turn(Knob::Algorithm, -9);
     let first = (Some(EffectKind::Filter), true);
     assert_eq!(slots(&stage, 3)[0], first, "a page keeps an effect");
+    stage.tap(button(Button::Home));
+    assert_eq!(stage.interface.screen(), Screen::Inserts);
 }
 
 #[test]

@@ -1,11 +1,11 @@
-//! The screens of the modulators, and what LFO does while it is held.
+//! The screens of the modulators, and what the knobs do while LFO is held.
 
 use vave_mod::{Amount, ModulatorKind, Place, SlotIndex};
 use vave_seq::{HistoryError, TrackIndex};
 
 use super::{Interface, Screen, moved};
 use crate::{
-    Button, Knob, MixerRow, Session,
+    Knob, MixerRow, Session,
     control::Light,
     modulators::{
         self, Connection, Destination, Field, Fields, Limit, Part, SelectedConnection, is_movable,
@@ -19,17 +19,10 @@ pub(super) struct ModulationView {
     page: u8,
     step: u8,
     connection: SelectedConnection,
-    lfo: Lfo,
+    /// Whether LFO is held and a knob has turned since.
+    is_assigning: bool,
     /// The limit that the last turn has met.
     limit: Option<Limit>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Lfo {
-    Up,
-    Down,
-    /// It is down, and a knob has turned since.
-    Assigning,
 }
 
 impl ModulationView {
@@ -39,7 +32,7 @@ impl ModulationView {
             page: 0,
             step: 0,
             connection: SelectedConnection::default(),
-            lfo: Lfo::Up,
+            is_assigning: false,
             limit: None,
         }
     }
@@ -49,24 +42,16 @@ impl ModulationView {
         SlotIndex::new(number).expect("a track has the modulator")
     }
 
-    /// Selects the first modulator. LFO stays held if it is.
     pub(super) fn look_from_start(&mut self) {
-        *self = Self {
-            lfo: self.lfo,
-            ..Self::new()
-        };
-    }
-
-    pub(super) const fn is_lfo_held(self) -> bool {
-        !matches!(self.lfo, Lfo::Up)
+        *self = Self::new();
     }
 
     pub(super) const fn forget_limit(&mut self) {
         self.limit = None;
     }
 
-    pub(super) const fn release_lfo(&mut self) {
-        self.lfo = Lfo::Up;
+    pub(super) const fn end_assignment(&mut self) {
+        self.is_assigning = false;
     }
 }
 
@@ -97,20 +82,21 @@ impl Interface {
     /// Returns whether the screen shows what the selected modulator moves, in place of the
     /// values themselves.
     pub(crate) fn is_assigning(&self) -> bool {
-        self.modulation.lfo == Lfo::Assigning && self.shows_parameters()
+        self.modulation.is_assigning && self.shows_parameters()
     }
 
     /// Returns whether knobs 1 to 4 change something that a modulator can move.
     pub(super) fn shows_parameters(&self) -> bool {
-        matches!(
-            self.screen,
-            Screen::Overview
-                | Screen::Mixer
-                | Screen::Track
-                | Screen::Sound
-                | Screen::Inserts
-                | Screen::Insert
-        )
+        !self.shows_chops()
+            && matches!(
+                self.screen,
+                Screen::Overview
+                    | Screen::Mixer
+                    | Screen::Track
+                    | Screen::Sound
+                    | Screen::Inserts
+                    | Screen::Insert
+            )
     }
 
     /// Returns the parameters that knobs 1 to 4 change on the present screen, each with its
@@ -152,7 +138,8 @@ impl Interface {
             | Screen::Connections
             | Screen::Sends
             | Screen::Projects
-            | Screen::SaveQuestion => [None; 4],
+            | Screen::SaveQuestion
+            | Screen::Settings => [None; 4],
         }
     }
 
@@ -194,23 +181,6 @@ impl Interface {
         self.modulation.step = number;
     }
 
-    /// Returns the light of a button while LFO is held.
-    pub(super) const fn light_with_lfo(button: Button) -> Light {
-        Light::solid_if(matches!(button, Button::Edit | Button::Lfo))
-    }
-
-    pub(super) const fn hold_lfo(&mut self) {
-        self.modulation.lfo = Lfo::Down;
-    }
-
-    /// Does what a button does while LFO is held.
-    pub(super) fn press_with_lfo(&mut self, button: Button, session: &mut Session) {
-        if button == Button::Edit {
-            self.modulation.release_lfo();
-            self.show(Screen::Modulators, session);
-        }
-    }
-
     /// Does what a knob does while LFO is held. A knob of another track also selects that track,
     /// whose modulator the screen then shows.
     pub(super) fn turn_with_lfo(&mut self, knob: Knob, detents: i8, session: &mut Session) {
@@ -219,7 +189,7 @@ impl Interface {
         }
         let number = match knob {
             Knob::Algorithm => {
-                self.modulation.lfo = Lfo::Assigning;
+                self.modulation.is_assigning = true;
                 return self.turn_modulator(detents);
             }
             Knob::One => 0,
@@ -228,11 +198,11 @@ impl Interface {
             Knob::Four => 3,
             Knob::Select | Knob::Presets => return,
         };
-        self.modulation.lfo = Lfo::Assigning;
         let destinations = self.destinations(session);
         let Some((track, destination)) = destinations.get(number).copied().flatten() else {
             return;
         };
+        self.modulation.is_assigning = true;
         self.track = track;
         let parameter = session.parameter(self.track, destination);
         if parameter.is_some_and(|(descriptor, _)| is_movable(&descriptor)) {

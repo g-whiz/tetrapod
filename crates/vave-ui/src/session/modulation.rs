@@ -109,9 +109,10 @@ impl Session {
             .filter(|assignment| assignment.target() == target)
             .peekable();
         assignments.peek()?;
+        let scale = destination.scale_on_card(track);
         let sum = assignments.fold(Sum::from(stored), |sum, assignment| {
             let output = output(assignment.slot());
-            sum.connection(assignment.amount().to_f32(), output, None)
+            sum.connection(assignment.amount().to_f32() * scale, output, None)
         });
         Some(sum.limited())
     }

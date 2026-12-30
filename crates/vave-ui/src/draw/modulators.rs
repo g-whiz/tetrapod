@@ -833,6 +833,8 @@ pub(super) fn range_around(
     };
     let area = Area::new(x, y, width, HEIGHT);
     let base = stored.to_f32();
+    let scale = destination.scale_on_card(track);
+    let (low, high) = (low * scale, high * scale);
     let [(start, _), (middle, _), (end, _)] =
         [base + low, base, base + high].map(|place| point(area, place, 0.0));
     canvas.fill(area, theme::OUTSIDE);
@@ -888,7 +890,8 @@ pub(crate) fn moving_marks(interface: &Interface, session: &Session) -> [Option<
         | Screen::Connections
         | Screen::Sends
         | Screen::Projects
-        | Screen::SaveQuestion => return [None; 4],
+        | Screen::SaveQuestion
+        | Screen::Settings => return [None; 4],
     };
     interface.destinations(session).map(|target| {
         let column = columns.next()?.into();

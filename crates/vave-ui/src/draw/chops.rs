@@ -1,7 +1,7 @@
 //! The waveforms of the chops, which are as loud as the chops play them.
 
 use vave_engine::{
-    chops::{ChopMode, ChopSettings},
+    chops::{ChopMode, ChopSettings, ChopSpeed},
     waveform::Column,
 };
 
@@ -151,11 +151,15 @@ pub(super) fn symbol(settings: ChopSettings, number: u8) -> (Option<&'static Ico
         ChopSettings::FADE_OUT => &shapes::FADE_OUT,
         ChopSettings::ATTACK => &shapes::ATTACK,
         ChopSettings::RELEASE => &shapes::RELEASE,
+        ChopSettings::CYCLE => &shapes::CYCLE,
+        ChopSettings::LENGTH => &shapes::LENGTH,
         _ => return (None, false),
     };
     let has_effect = match number {
         ChopSettings::FADE_OUT => is_shot,
         ChopSettings::ATTACK | ChopSettings::RELEASE => !is_shot,
+        ChopSettings::CYCLE => settings.speed().is_stretched(),
+        ChopSettings::LENGTH => settings.speed() == ChopSpeed::Free,
         _ => true,
     };
     (Some(icon), has_effect)

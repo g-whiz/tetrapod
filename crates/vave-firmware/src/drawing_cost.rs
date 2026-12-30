@@ -203,8 +203,7 @@ impl Device {
             self.show_editors(key - 6);
         }
         for (key, name) in INSTRUMENTS {
-            self.open(key);
-            self.tap(Control::Button(Button::Seq));
+            self.open_track(key);
             self.read_waveforms();
             self.measure(name);
         }
@@ -270,8 +269,7 @@ impl Device {
 
     /// Moves the frame over the engines of a synthesizer.
     fn show_engines(&mut self) {
-        self.open(8);
-        self.tap(Control::Button(Button::Seq));
+        self.open_track(8);
         name(SCREEN, "engines");
         for _ in 0..4 {
             self.turn(Knob::Algorithm, 1);
@@ -284,8 +282,7 @@ impl Device {
     /// overview, and `sound` one on the first screen of the track. ALGORITHM turns by `clicks`
     /// there.
     fn show_pages(&mut self, key: u8, (sound, clicks): (u8, i8)) {
-        self.open(key);
-        self.tap(Control::Button(Button::Seq));
+        self.open_track(key);
         self.tap(white(sound));
         if clicks != 0 {
             self.turn(Knob::Algorithm, clicks);
@@ -355,8 +352,7 @@ impl Device {
     #[inline(never)]
     fn show_modulators(&mut self) {
         let [home, lfo, edit] = [Button::Home, Button::Lfo, Button::Edit].map(Control::Button);
-        self.open(8);
-        self.tap(Control::Button(Button::Seq));
+        self.open_track(8);
         self.press(Some(lfo));
         for knob in [Knob::One, Knob::Two, Knob::Three, Knob::Four] {
             self.turn(knob, 20);
@@ -422,8 +418,7 @@ impl Device {
     }
 
     fn show_chop(&mut self) {
-        self.open(4);
-        self.tap(Control::Button(Button::Seq));
+        self.open_track(4);
         self.press(white(2));
         self.tap(Control::Button(Button::Edit));
         self.release(white(2));
@@ -457,18 +452,16 @@ impl Device {
 
     /// Shows the low battery on the overview, the battery page, and then the page with three bars.
     fn show_battery(&mut self) {
-        const BLOCKS_OF_HOLD: u32 = 70;
         self.set_battery(540);
         self.measure("overview, low battery");
         let glo = Some(Control::Button(Button::Glo));
         self.press(glo);
-        self.blocks += BLOCKS_OF_HOLD;
-        self.interface.advance(self.session, self.now());
-        self.interface.move_water(self.session, self.now());
+        self.tap(Control::Button(Button::Edit));
+        self.release(glo);
         self.measure("battery, one bar");
         self.set_battery(640);
         self.measure("battery, three bars");
-        self.release(glo);
+        self.tap(Control::Button(Button::Home));
     }
 
     /// Waits until the bars show a count, with a USB host.
@@ -589,6 +582,13 @@ impl Device {
         self.press(white(key));
         self.tap(Control::Button(Button::Edit));
         self.release(white(key));
+    }
+
+    /// Opens the instrument of the track that a white key of the overview belongs to.
+    fn open_track(&mut self, key: u8) {
+        self.open(key);
+        self.tap(Control::Button(Button::Home));
+        self.tap(Control::Button(Button::Edit));
     }
 
     /// Replaces the song by one with full first clips. All notes start on the first page,

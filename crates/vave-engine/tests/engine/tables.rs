@@ -190,7 +190,7 @@ fn modulators_move_everything_but_choices_and_macros() {
 #[test]
 fn only_some_parameters_have_a_value_for_each_voice() {
     let expected: [&[u8]; 11] = [
-        &[0, 1, 2],
+        &[0, 1, 2, 3, 4],
         &[15],
         &[1, 3, 4, 5, 6, 8, 9, 19, 20],
         &[],
@@ -249,11 +249,19 @@ fn a_step_of_the_engine_value_is_a_semitone() {
 
 #[test]
 fn the_sampler_has_its_parameters() {
-    let expected = [(0, "Level"), (1, "Pitch"), (2, "Pan")];
+    let expected = [
+        (0, "Level"),
+        (1, "Pitch"),
+        (2, "Pan"),
+        (3, "Cycle"),
+        (4, "Length"),
+    ];
     assert_eq!(names(&SAMPLER), expected);
     assert_curve(&SAMPLER, 0, LEVEL);
     assert_curve(&SAMPLER, 1, PITCH);
     assert_curve(&SAMPLER, 2, PAN);
+    assert_curve(&SAMPLER, 3, [-5.0, 5.0, 0.0]);
+    assert_curve(&SAMPLER, 4, [-5.0, 5.0, 0.0]);
 }
 
 fn assert_choice(module: &ModuleDescriptor, number: u8, default: &str) {

@@ -137,8 +137,8 @@ fn a_new_chop_has_the_defaults_of_the_table() {
             "{number}"
         );
     }
-    assert_eq!(settings.value(8), Norm::ZERO);
-    assert_eq!(settings.with(8, Norm::ONE), settings);
+    assert_eq!(settings.value(10), Norm::ZERO);
+    assert_eq!(settings.with(10, Norm::ONE), settings);
     assert_eq!(settings.applied(ChopSettings::LEVEL), 1.0);
     assert_eq!(settings.applied(ChopSettings::PAN), 0.0);
     assert!((settings.applied(ChopSettings::ATTACK) - 0.001).abs() < 1e-6);
@@ -153,8 +153,9 @@ fn a_setting_comes_back_as_it_was_set() {
             _ => 240,
         };
         for step in 0..=steps {
-            let value = if steps == 1 {
-                Norm::for_choice(u8::try_from(step).unwrap(), 2)
+            let value = if let Curve::Choices(names) = parameter.curve() {
+                let count = u8::try_from(names.len()).unwrap();
+                Norm::for_choice(u8::try_from(step).unwrap(), count)
             } else {
                 let value = u32::from(step) * 32_768 / u32::from(steps);
                 Norm::new(u16::try_from(value).unwrap()).unwrap()
@@ -167,7 +168,7 @@ fn a_setting_comes_back_as_it_was_set() {
                 ChopSettings::from_bytes(settings.to_bytes()),
                 Some(settings)
             );
-            for other in (0..8).filter(|other| *other != number) {
+            for other in (0..10).filter(|other| *other != number) {
                 assert_eq!(settings.value(other), ChopSettings::DEFAULT.value(other));
             }
         }
@@ -175,11 +176,28 @@ fn a_setting_comes_back_as_it_was_set() {
 }
 
 #[test]
+fn a_cycle_and_a_free_length_start_at_their_usual_values() {
+    let settings = ChopSettings::DEFAULT;
+    let cycle = settings.applied(ChopSettings::CYCLE);
+    assert!((cycle - 0.035).abs() < 0.0002, "{cycle}");
+    let length = settings.applied(ChopSettings::LENGTH);
+    assert!((length - 1.0).abs() < 1e-5, "{length}");
+    for (number, lowest, highest) in [
+        (ChopSettings::CYCLE, 0.003, 0.096),
+        (ChopSettings::LENGTH, 0.25, 8.0),
+    ] {
+        let ends = [Norm::ZERO, Norm::ONE].map(|end| settings.with(number, end).applied(number));
+        assert!((ends[0] / lowest - 1.0).abs() < 1e-5, "{ends:?}");
+        assert!((ends[1] / highest - 1.0).abs() < 1e-5, "{ends:?}");
+    }
+}
+
+#[test]
 fn bytes_that_no_settings_give_are_refused() {
     let bytes = ChopSettings::DEFAULT.to_bytes();
-    assert_eq!(bytes, [0x40, 0, 0x40, 240, 120, 0, 24, 42]);
+    assert_eq!(bytes, [0x40, 0, 0x40, 240, 120, 0, 24, 42, 170, 96, 0, 0]);
     for (place, byte) in [
-        (0, 0x42),
+        (0, 0x44),
         (0, 0x48),
         (0, 0x60),
         (0, 0xc0),
@@ -189,6 +207,10 @@ fn bytes_that_no_settings_give_are_refused() {
         (5, 255),
         (6, 241),
         (7, 241),
+        (8, 241),
+        (9, 241),
+        (10, 1),
+        (11, 1),
     ] {
         let mut wrong = bytes;
         wrong[place] = byte;

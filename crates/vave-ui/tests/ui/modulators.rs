@@ -54,11 +54,11 @@ fn settings(stage: &Stage, on: u8, slot: u8) -> ModulatorSettings {
 }
 
 fn undo(stage: &mut Stage) {
-    stage.chord(button(Button::Edit), button(Button::OctaveDown));
+    stage.chord(button(Button::Glo), button(Button::OctaveDown));
 }
 
 fn redo(stage: &mut Stage) {
-    stage.chord(button(Button::Edit), button(Button::OctaveUp));
+    stage.chord(button(Button::Glo), button(Button::OctaveUp));
 }
 
 /// Opens the four modulators of the track on the screen.
@@ -136,7 +136,7 @@ fn lfo_pulses_where_it_can_be_held_and_then_shows_its_partner() {
         .filter(|other| stage.is_lit(button(*other)))
         .collect();
     assert_eq!(lit, [LFO, Button::Edit]);
-    stage.tap(button(Button::Seq));
+    stage.chord(button(Button::Seq), button(Button::Edit));
     stage.tap(button(Button::Home));
     assert_eq!(stage.interface.screen(), Screen::Track);
     stage.release(button(LFO));
@@ -531,11 +531,25 @@ fn the_card_of_a_mix_shows_the_kind_while_lfo_is_held() {
 }
 
 #[test]
+fn a_knob_without_a_mix_changes_nothing_on_the_slots_while_lfo_is_held() {
+    let mut stage = first_screen(2);
+    stage.tap(button(Button::Fx));
+    stage.turn(Knob::Algorithm, 1);
+    stage.press(button(LFO));
+    let held = stage.drawn_from(0);
+    for knob in [Knob::Two, Knob::Three, Knob::Four] {
+        stage.turn(knob, 5);
+        assert!(stage.drawn_from(0) == held, "{knob:?}");
+    }
+    assert_eq!(targets(&stage, 2), []);
+}
+
+#[test]
 fn another_effect_in_a_slot_takes_the_connections_along_and_undo_brings_them_back() {
     let mut stage = open_effect(2, 1);
     assign(&mut stage, &[(Knob::Two, 20), (Knob::Three, 20)]);
-    stage.tap(button(Button::Fx));
-    stage.tap(button(Button::Fx));
+    stage.tap(button(Button::Home));
+    stage.tap(button(Button::Home));
     assert_eq!(stage.interface.screen(), Screen::Track);
     assign(&mut stage, &[(Knob::Three, 25)]);
     let all = targets(&stage, 2);
@@ -954,4 +968,39 @@ fn the_mixer_shows_the_range_beside_the_slider_of_the_value() {
         }
         stage.turn(Knob::Select, 1);
     }
+}
+
+/// The parameters that shift the cycle and the length of all chops have twice the range of these
+/// values, so a modulator moves the values twice as far as a pitch with the same amount.
+#[test]
+fn the_cards_of_a_stretched_chop_show_the_whole_reach_of_a_modulator() {
+    let mut stage = first_screen(1);
+    stage.tap(button(Button::OctaveUp));
+    stage.tap(button(Button::OctaveUp));
+    stage.turn(Knob::One, 3);
+    stage.turn(Knob::Three, -12);
+    stage.turn(Knob::Four, 6);
+    let strip = |knob: Knob, amount: i8| {
+        let mut stage = stage.fork();
+        assign(&mut stage, &[(knob, amount)]);
+        let first = match knob {
+            Knob::Two => 68,
+            Knob::Three => 128,
+            _ => 186,
+        };
+        let picture = stage.drawn_from(0);
+        let rows = picture.chunks(240).skip(147).take(7);
+        rows.map(|row| row[first..first + 44].to_vec())
+            .collect::<Vec<_>>()
+    };
+    let expected = strip(Knob::Two, 40);
+    assert!(strip(Knob::Four, 20) == expected, "the length");
+    assert_ne!(strip(Knob::Four, 40), expected);
+    let reach = |strip: &[Vec<[u8; 2]>]| {
+        let line = expected[3][12];
+        strip[3].iter().filter(|pixel| **pixel == line).count()
+    };
+    let cycle = reach(&strip(Knob::Three, 20));
+    assert!(reach(&expected) > 20);
+    assert!(cycle.abs_diff(reach(&expected)) <= 1, "the cycle: {cycle}");
 }
