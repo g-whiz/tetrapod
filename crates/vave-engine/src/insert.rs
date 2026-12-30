@@ -13,6 +13,8 @@ mod filter;
 mod gate;
 mod ring_modulator;
 
+use core::array;
+
 use vave_dsp::Crossfade;
 use vave_mod::{INSERT_PARAMETERS, ModuleDescriptor, ModuleKind, TICK_FRAMES};
 
@@ -278,19 +280,29 @@ impl Insert {
         self.kernel.process(left, right);
         let [last, next] = self.mix;
         let step = (next - last) * STEP;
-        for (dry, signal) in dry.iter().zip([left, right]) {
-            add_dry(dry, signal.as_chunks_mut().0, last, step);
-        }
+        let wet = [left.as_chunks_mut().0, right.as_chunks_mut().0];
+        add_dry([&dry[0], &dry[1]], wet, last, step);
         self.mix[0] = next;
     }
 }
 
-/// Mixes a channel with the dry one, with a share that rises by `step` in each frame. As it gets
-/// slices, it stays a short loop, and the missing lines of a long one would cost more.
+/// Mixes both channels with the dry ones, with a share that rises by `step` in each frame. As it
+/// gets slices, it stays a short loop, and the missing lines of a long one would cost more.
 #[inline(never)]
-fn add_dry(dry: &[[f32; PASS]], wet: &mut [[f32; PASS]], mut mix: f32, step: f32) {
-    for (dry, wet) in dry.iter().zip(wet) {
-        *wet = mixed(dry, wet, &mut mix, step);
+fn add_dry(
+    [dry_left, dry_right]: [&[[f32; PASS]]; 2],
+    [left, right]: [&mut [[f32; PASS]]; 2],
+    mut mix: f32,
+    step: f32,
+) {
+    let dry = dry_left.iter().zip(dry_right);
+    for ((dry_left, dry_right), (left, right)) in dry.zip(left.iter_mut().zip(right)) {
+        let shares: [f32; PASS] = array::from_fn(|_| {
+            mix += step;
+            mix
+        });
+        *left = mixed(dry_left, left, shares);
+        *right = mixed(dry_right, right, shares);
     }
 }
 
@@ -299,20 +311,18 @@ fn add_dry(dry: &[[f32; PASS]], wet: &mut [[f32; PASS]], mut mix: f32, step: f32
 const PASS: usize = 4;
 const PASSES: usize = TICK_FRAMES as usize / PASS;
 
-/// Returns the next frames of a mix whose share rises by `step` in each frame.
+/// Returns the next frames of a mix with a share for each of them.
 #[inline]
-fn mixed(dry: &[f32; PASS], wet: &[f32; PASS], mix: &mut f32, step: f32) -> [f32; PASS] {
+fn mixed(dry: &[f32; PASS], wet: &[f32; PASS], shares: [f32; PASS]) -> [f32; PASS] {
     let [dry_0, dry_1, dry_2, dry_3] = *dry;
     let [wet_0, wet_1, wet_2, wet_3] = *wet;
-    let mut next = |dry: f32, wet: f32| {
-        *mix += step;
-        dry + *mix * (wet - dry)
-    };
+    let [share_0, share_1, share_2, share_3] = shares;
+    let mix = |dry: f32, wet: f32, share: f32| dry + share * (wet - dry);
     [
-        next(dry_0, wet_0),
-        next(dry_1, wet_1),
-        next(dry_2, wet_2),
-        next(dry_3, wet_3),
+        mix(dry_0, wet_0, share_0),
+        mix(dry_1, wet_1, share_1),
+        mix(dry_2, wet_2, share_2),
+        mix(dry_3, wet_3, share_3),
     ]
 }
 

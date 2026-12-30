@@ -222,15 +222,15 @@ impl InsertKind {
     ///
     /// The figures come from the kernels `insert-*`, without [`INSERT_MIX`]. All parameters move, except those of
     /// [`EqAtRest`](Self::EqAtRest) and the options of [`Distortion`](Self::Distortion). A
-    /// distortion gets a quiet signal, which takes the longest. While an insert changes, the
+    /// distortion gets the signal that takes the longest. While an insert changes, the
     /// old and the new one both count.
     #[must_use]
     pub const fn cost(self) -> Cycles {
         Cycles::new(match self {
             Self::Filter => 11_200,
             Self::SteepFilter => 21_700,
-            Self::Distortion => 22_900,
-            Self::DistortionWithOptions => 80_000,
+            Self::Distortion => 22_100,
+            Self::DistortionWithOptions => 69_300,
             Self::EqAtRest => 28_800,
             Self::Eq => 40_500,
             Self::Compressor => 9_700,
@@ -242,7 +242,7 @@ impl InsertKind {
 
 /// What a mix with the dry signal adds to a filter, an equalizer, a compressor, or a gate, from
 /// the kernel `insert-filter-mixed`. A mix that rests at 100% adds nothing.
-pub const INSERT_MIX: Cycles = Cycles::new(5700);
+pub const INSERT_MIX: Cycles = Cycles::new(4800);
 
 /// The channel of a track and its three slots without inserts, from the kernels `mixer` and
 /// `insert-none`.
