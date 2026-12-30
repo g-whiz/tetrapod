@@ -6,7 +6,8 @@ usage() {
         "Runs each device check on images that it must reject, and exits 1 when it" \
         "accepts one or fails for another reason. The images must be built. PART is" \
         "download-mode or reset-stack, for one image that takes a run of every recovery" \
-        "scenario, or others, for the rest. --parts prints the names of all parts."
+        "scenario, others, for the rest, or all, which runs the parts at the same time." \
+        "--parts prints the names of all parts but all."
 }
 
 parts=(download-mode reset-stack others)
@@ -19,7 +20,7 @@ case "$#:${1:-}" in
         printf '%s\n' "${parts[@]}"
         exit 0
         ;;
-    1:download-mode | 1:reset-stack | 1:others) part="$1" ;;
+    1:download-mode | 1:reset-stack | 1:others | 1:all) part="$1" ;;
     *)
         usage >&2
         exit 2
@@ -119,9 +120,11 @@ replace() {
 # processor: `r0 = 10` before the call of the wait becomes `r0 = 0`.
 replace '\x40[\x2a]\x80\xea\x9f\x00' '\x40\x20\x80\xea\x9f\x00' "${test}" "${work}/no-wait.bin"
 replace usb_update_mode usb_update_modf "${work}/no-wait.bin" "${work}/text.bin"
-if [[ "${part}" == download-mode ]]; then
+if [[ "${part}" == download-mode || "${part}" == all ]]; then
     expect_rejection recovery "${release}" "${work}/text.bin" \
         $'the ROM would read\nthe image did not wait for the hold to take effect'
+fi
+if [[ "${part}" == download-mode ]]; then
     finish
     exit 0
 fi
@@ -130,9 +133,11 @@ fi
 # just before it resets the chip: `r4 = 4; r4 += -1; if (r4 == 0) goto 18`, the start
 # of the loop that asks for the reset, becomes `sp = 0x01c77100`.
 replace '\x44\x24\xfc\x3f\x04\x49' '\xee\xff\x00\x71\xc7\x01' "${test}" "${work}/reset-stack.bin"
-if [[ "${part}" == reset-stack ]]; then
+if [[ "${part}" == reset-stack || "${part}" == all ]]; then
     expect_rejection recovery "${release}" "${work}/reset-stack.bin" \
         "keep-alive messages in time: the stack of the interrupts has fewer than 1024 bytes left"
+fi
+if [[ "${part}" == reset-stack ]]; then
     finish
     exit 0
 fi

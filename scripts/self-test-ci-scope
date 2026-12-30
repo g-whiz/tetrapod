@@ -2,6 +2,7 @@
 import datetime
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -34,6 +35,7 @@ class Failure(Exception):
 
 class Case:
     def __init__(self, work):
+        self.scope = SCOPE
         self.work = work
         self.origin = work / "origin"
         self.runs = []
@@ -110,7 +112,7 @@ class Case:
 
     def call(self, directory, command, **environment):
         return subprocess.run(
-            [sys.executable, "-I", SCOPE, command],
+            [sys.executable, "-I", self.scope, command],
             cwd=directory,
             env={**self.environment, **environment},
             capture_output=True,
@@ -160,6 +162,29 @@ def chain_of_documents(case):
     case.add_run(second, jobs={"device": "skipped"}, last="The checks of the code count from commit")
     case.commit({"docs/one.md": "c"})
     case.expect_skip(case.base, "differs only in documents")
+
+
+def long_chain_of_documents(case):
+    case.add_run(case.base)
+    for text in range(12):
+        commit = case.commit({"docs/one.md": f"{text}"})
+        case.add_run(commit, jobs={"device": "skipped"}, last="The checks of the code count from commit")
+    case.commit({"docs/one.md": "end"})
+    case.expect_skip(case.base, "differs only in documents")
+
+
+def many_complete_runs(own_branch):
+    def test(case):
+        case.add_run(case.base, head_branch="feature/new" if own_branch else "feature/other")
+        for text in range(10):
+            case.add_run(case.commit({"main.rs": f"{text}"}))
+        case.commit({"main.rs": "a", "docs/one.md": "b"})
+        if own_branch:
+            case.expect_skip(case.base, "differs only in documents")
+        else:
+            case.expect_run()
+
+    return test
 
 
 def chain_without_its_start(case):
@@ -244,6 +269,37 @@ def no_answer(case):
     case.expect_run()
 
 
+def with_limit(case, name, seconds):
+    text, count = re.subn(rf"^{name} = \d+$", f"{name} = {seconds}", SCOPE.read_text(), flags=re.MULTILINE)
+    if count != 1:
+        raise Failure(f"ci-scope holds no {name}")
+    case.scope = case.work / "ci-scope"
+    case.scope.write_text(text)
+
+
+def long_search(case):
+    case.add_run(case.base)
+    case.commit({"docs/one.md": "b"})
+    with_limit(case, "SEARCH_LIMIT_S", -1)
+    case.expect_run()
+
+
+def stalled(program):
+    def test(case):
+        case.add_run(case.base)
+        case.commit({"docs/one.md": "b"})
+        real = subprocess.run(["which", program], capture_output=True, text=True, check=True).stdout.strip()
+        stall = {"gh": "sleep 60", "git": f'[ "$1" != fetch ] || sleep 60\nexec {real} "$@"'}[program]
+        clone = case.clone()
+        case.clone = lambda: clone
+        (case.work / "bin" / program).write_text(f"#!/bin/sh\n{stall}\n")
+        (case.work / "bin" / program).chmod(0o755)
+        with_limit(case, "COMMAND_LIMIT_S", 1)
+        case.expect_run()
+
+    return test
+
+
 def hides_documents(case):
     clone = case.clone()
     result = case.call(clone, "hide-documents")
@@ -275,6 +331,9 @@ CASES = {
     "the same files": same_files,
     "a changed document": changed_document,
     "a chain of changed documents": chain_of_documents,
+    "a chain longer than the number of compared runs": long_chain_of_documents,
+    "more complete runs of other branches than are compared": many_complete_runs(False),
+    "as many, and an older one of the same branch": many_complete_runs(True),
     "a chain after a change that no run checked": chain_without_its_start,
     "a change that was taken back": changed_back,
     "a changed source": changed({"main.rs": "b", "docs/one.md": "b"}),
@@ -294,6 +353,9 @@ CASES = {
     "an old run": old_run,
     "a commit that is gone": lost_commit,
     "no answer": no_answer,
+    "a search that takes too long": long_search,
+    "a request that stalls": stalled("gh"),
+    "a fetch that stalls": stalled("git"),
     "an answer without runs": answer({"message": "Not Found"}),
     "an answer of another form": answer({"workflow_runs": [{"id": 1}]}),
     "the documents": hides_documents,

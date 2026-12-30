@@ -76,7 +76,7 @@ jobs:
       - name: Install the check tools
         uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
-          tool: just,shellcheck,taplo,cargo-machete,cargo-deny,cargo-nextest
+          tool: just,shellcheck,taplo,cargo-machete,cargo-nextest
           fallback: none
       - name: Install actionlint
         run: |
@@ -185,10 +185,10 @@ jobs:
       - *hide-documents
       - name: Install the stable Rust toolchain
         run: rustup toolchain install stable --profile minimal --component clippy
-      - name: Install just, cargo-nextest, and cargo-deny
+      - name: Install just and cargo-nextest
         uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
-          tool: just,cargo-nextest,cargo-deny
+          tool: just,cargo-nextest
           fallback: none
       # Only the archives are cached, because toolchain-install checks them against the pins before it unpacks them.
       - name: Cache the archives of the device toolchain

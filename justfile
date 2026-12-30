@@ -7,9 +7,9 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 default:
     @just --list --unsorted
 
-# Run every check: those that read Markdown, and those of the code
+# Run every check: those that read Markdown, those of the advisories, and those of the code
 [group('checks')]
-check: check-documents check-code
+check: check-documents check-advisories check-code
 
 # Run the checks that read Markdown, which also read the text in Rust and other files: prose, spelling, references to project documents, and doctest attributes, with the self-tests of their checkers
 [group('checks')]
@@ -213,9 +213,9 @@ fmt:
     cargo fmt --all -- "${files[@]}"
     taplo fmt
 
-# Run the Rust checks that no target affects: comments, headings, doctest attributes, feature documentation, lint tables, formatting, and unused and denied dependencies
+# Run the Rust checks that no target affects: comments, headings, doctest attributes, feature documentation, lint tables, formatting, and unused dependencies
 [group('checks')]
-check-rust: check-rust-comments check-doc-headings check-doctest-attributes check-feature-docs check-lint-tables check-fmt check-unused-deps check-deny
+check-rust: check-rust-comments check-doc-headings check-doctest-attributes check-feature-docs check-lint-tables check-fmt check-unused-deps
 
 # Run the Rust checks that compile for the host: Clippy, documentation, doctests, and tests
 [group('host')]
@@ -496,16 +496,20 @@ recovery-inputs:
 
 # Check that the device checks reject images that they must not accept, and that the dependency hash changes with everything that can alter the recovery functions, and that the check of the build rejects unsafe code that the hashes do not show
 [group('device')]
-check-device-self-test: (check-device-self-test-images "download-mode") (check-device-self-test-images "reset-stack") check-device-self-test-others
+check-device-self-test: (check-device-self-test-rest "all")
 
-# Run the device checks on one part of the images that they must reject: download-mode or reset-stack, which each take a run of every recovery scenario and which CI runs beside the others, or others
+# Run the device checks on one image that they must reject after a run of every recovery scenario: download-mode or reset-stack, which CI runs beside the others
 [group('device')]
-check-device-self-test-images PART: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype")
+check-device-self-test-images PART: (device-build "vave-firmware") (device-build "vave-firmware-test")
     @scripts/self-test-device-checks "$1"
 
 # Run the parts of check-device-self-test that need no run of every recovery scenario, which CI runs beside the others
 [group('device')]
-check-device-self-test-others: (check-device-self-test-images "others")
+check-device-self-test-others: (check-device-self-test-rest "others")
+
+[private]
+check-device-self-test-rest PART: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype")
+    @scripts/self-test-device-checks "$1"
     @scripts/self-test-recovery-hashes
     @scripts/self-test-build-record
 
@@ -658,13 +662,12 @@ interface-page PORT="8643": interface-page-build
 device-size: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype") (device-build "vave-drawing-cost")
     @scripts/device-size
 
-# Run Clippy, rustdoc, the feature documentation check, and cargo-deny on the emulator runner, which is a workspace of its own
+# Run Clippy, rustdoc, and the feature documentation check on the emulator runner, which is a workspace of its own
 [group('device')]
 check-emulator-runner:
     CARGO_BUILD_WARNINGS=deny scripts/emulator-runner clippy --all-targets
     CARGO_BUILD_WARNINGS=deny scripts/emulator-runner doc --no-deps
     python3 -I scripts/check-feature-docs tools/vave-emulator-runner/Cargo.toml
-    scripts/emulator-runner deny
 
 # Run the tests of the emulator runner, which prove that its checks reject a song in the test build, silence or a level too high in the release build, a wrong start-up of the display, a corrupted result, and a changed or missing recovery core
 [group('device')]

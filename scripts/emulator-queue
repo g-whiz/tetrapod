@@ -1,15 +1,17 @@
 #!/usr/bin/env -S python3 -I
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
+import shutil
 import signal
 import stat
 import sys
 import time
 from pathlib import Path
 
-USAGE = """usage: emulator-queue run [--first] CHECK COMMAND [ARGUMENT ...]
+USAGE = """usage: emulator-queue run [--first] [--pin DIRECTORY] CHECK COMMAND [ARGUMENT ...]
        emulator-queue show
 
 Limits the emulator runs of all worktrees of this user together. Each processor of
@@ -21,6 +23,9 @@ once that process and the test processes that it started have ended, however the
 CHECK is a check of the emulator runner, or tests for its tests. The runs start in the
 order in which they came. With --first, a run goes before all others that wait and may
 also use the places for builds, as a flash does. A run that has to wait says so once.
+With --pin, COMMAND is the runner with CHECK and its files, and run copies the runner
+and the files that it reads into DIRECTORY before it waits, under the SHA-256 of their
+contents. The copies run, so nothing that is built in the meantime takes part.
 show prints what runs and what waits.
 The places and the tickets of the waiting runs are files that their process locks with
 flock. They lie in one directory for each user, in XDG_RUNTIME_DIR, /run/user, or
@@ -46,6 +51,17 @@ THREADS = {
 }
 # These start no emulator.
 WITHOUT_EMULATOR = ("package", "emulator-package", "ram-timing-arguments", "recovery-block")
+# These write their second file, and read only the first.
+WRITING = (
+    "song-times",
+    "step-8",
+    "time-instructions",
+    "song-times-with-caches",
+    "record-songs",
+    "record-scenes",
+    "ram-timing-estimate",
+    "ram-timing-executed",
+)
 POLL_S = 0.5
 
 
@@ -135,8 +151,58 @@ def usual_places(processors):
     return processors[: len(processors) - len(processors) // 4]
 
 
+def pin_file(store, source, held):
+    """Copies the file into the directory of its contents, and returns the copy. The
+    descriptor that it adds to held keeps other runs from deleting that directory."""
+    contents = source.read_bytes()
+    entry = store / hashlib.sha256(contents).hexdigest()
+    entry.mkdir(exist_ok=True)
+    descriptor = os.open(entry, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    fcntl.flock(descriptor, fcntl.LOCK_SH)
+    held.append(descriptor)
+    copy = entry / source.name
+    if not copy.exists():
+        new = entry / f"{source.name}.new"
+        new.write_bytes(contents)
+        new.chmod(0o500 if os.access(source, os.X_OK) else 0o400)
+        new.rename(copy)
+    return copy
+
+
+def delete_unused(store):
+    for entry in store.iterdir():
+        if not entry.is_dir():
+            continue
+        descriptor = os.open(entry, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        with contextlib.suppress(BlockingIOError):
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            shutil.rmtree(entry)
+        os.close(descriptor)
+
+
+def pin(directory, check, command):
+    """Returns the command with the copies of its files, and what keeps them."""
+    store = Path(directory).resolve()
+    store.mkdir(parents=True, exist_ok=True)
+    held = []
+    with open(store / "guard", "a") as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        delete_unused(store)
+        pinned = list(command)
+        for index in [0, 2] if check in WRITING else [0, *range(2, len(command))]:
+            if index < len(command) and os.path.isfile(command[index]):
+                pinned[index] = str(pin_file(store, Path(command[index]), held))
+    return pinned, held
+
+
 def minutes(record):
     return f"{(time.time() - record['since']) / 60:.0f} min"
+
+
+def started(places, waiting):
+    """Leaves out the places that a run collects while it waits for more of them."""
+    processes = {record["pid"] for record in waiting}
+    return [record for record in places if record["pid"] not in processes]
 
 
 def running(records):
@@ -180,10 +246,9 @@ def wait_for_places(check, is_first):
                 os.close(ticket)
                 break
             if not has_told:
-                others = [run for run in queue.held("place-*") if run["pid"] != os.getpid()]
-                now = "; ".join(running(others)) or "nothing"
+                now = "; ".join(running(started(queue.held("place-*"), waiting))) or "nothing"
                 say(
-                    f"{check} waits for {least} threads at place {len(ahead) + 1} of the queue, and does not hang. "
+                    f"{check} waits for {least} threads at position {len(ahead) + 1} of the queue, and does not hang. "
                     f"Now runs: {now}. just emulator-queue shows the queue"
                 )
         has_told = True
@@ -193,11 +258,14 @@ def wait_for_places(check, is_first):
     return held
 
 
-def run(check, is_first, command):
+def run(check, is_first, directory, command):
     if check not in WITHOUT_EMULATOR:
+        kept = []
+        if directory:
+            command, kept = pin(directory, check, command)
         held = wait_for_places(check, is_first)
         # Without this, the exec would close the descriptors and free the places.
-        for descriptor in held.values():
+        for descriptor in (*held.values(), *kept):
             os.set_inheritable(descriptor, True)
         # The recovery scenarios and the tests start as many threads as they have processors.
         os.sched_setaffinity(0, held)
@@ -212,15 +280,15 @@ def run(check, is_first, command):
 def show():
     queue = Queue()
     with queue.guard():
-        held = queue.held("place-*")
         waiting = queue.waiting()
+        held = started(queue.held("place-*"), waiting)
     print(f"{len(held)} threads run, and {len(usual_places(sorted(os.sched_getaffinity(0))))} may, apart from a flash")
     for line in running(held):
         print(f"  {line}")
     print(f"{len(waiting)} runs wait")
-    for place, record in enumerate(waiting, start=1):
+    for position, record in enumerate(waiting, start=1):
         flash = ", a flash" if record["first"] else ""
-        print(f"  {place}. {record['check']}{flash} for {minutes(record)}, process {record['pid']}, in {record['directory']}")
+        print(f"  {position}. {record['check']}{flash} for {minutes(record)}, process {record['pid']}, in {record['directory']}")
 
 
 def say(text):
@@ -240,10 +308,15 @@ def main(argv):
             show()
             return 0
         if argv[:1] == ["run"]:
-            is_first = argv[1:2] == ["--first"]
-            check, *command = argv[1 + is_first :] or [""]
-            if command:
-                run(check, is_first, command)
+            words = argv[1:]
+            is_first = words[:1] == ["--first"]
+            words = words[is_first:]
+            directory = None
+            if words[:1] == ["--pin"]:
+                directory, words = "".join(words[1:2]), words[2:]
+            check, *command = words or [""]
+            if command and directory != "":
+                run(check, is_first, directory, command)
     except (OSError, QueueError) as error:
         say(error)
         return 2

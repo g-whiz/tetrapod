@@ -28,6 +28,8 @@ WORKFLOW = Path(".github/workflows/ci.yml")
 COMPLETE_CHECKS = ("check", "check-device")
 PARTS_SCRIPT = "scripts/self-test-device-checks"
 PARTS_RECIPE = "check-device-self-test-images"
+REST_RECIPE = "check-device-self-test-rest"
+REST_PART = "others"
 PACKAGE_SCRIPT = Path("scripts/device-package")
 PACKAGE_RECIPE = "check-device-package-image"
 PACKED_IMAGES = re.compile(r"^    (vave-[a-z-]+(?: \| vave-[a-z-]+)*)\)", re.MULTILINE)
@@ -167,7 +169,9 @@ def check(recipes, text, scope):
             covered |= runs_of(recipes, call)
     required = {run for name in COMPLETE_CHECKS for run in runs_of(recipes, (name,))}
     for part in output_of("bash", PARTS_SCRIPT, "--parts").split():
-        required.add((PARTS_RECIPE, part))
+        required.add((REST_RECIPE if part == REST_PART else PARTS_RECIPE, part))
+    # On one computer, all parts run in one call.
+    required.discard((REST_RECIPE, "all"))
     images = [image for label in PACKED_IMAGES.findall(PACKAGE_SCRIPT.read_text(encoding="utf-8")) for image in label.split(" | ")]
     if not images:
         raise SetupError(f"{PACKAGE_SCRIPT} names no image")

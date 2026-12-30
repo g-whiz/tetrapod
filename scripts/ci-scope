@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 USAGE = """usage: ci-scope decide
        ci-scope hide-documents
@@ -21,8 +22,10 @@ when all of this is true:
 - It was started by a push to this repository, and it succeeded in the last 7 days,
   because the versions of some check tools are not pinned.
 - Each of its jobs succeeded, and none was skipped. A run that left out checks itself
-  therefore never counts, and a chain of changed documents always leads back to a run
-  that did every check.
+  therefore never counts, and a chain of changed documents leads back to a run that did
+  every check.
+The search looks at the newest 100 runs, those of the same branch first. It ends after
+the files of 10 complete runs, or after 5 minutes, and then every check runs.
 
 hide-documents removes the documents from the working tree without a change that git
 status shows. The jobs that decide may skip run it first. A build, a test, or a check
@@ -40,8 +43,11 @@ ALWAYS = (SCOPE_JOB, "documents")
 # The name of the last job of a run that did every check, which the workflow repeats.
 COMPLETE = "Every check ran for this commit"
 MAXIMUM_AGE = datetime.timedelta(days=7)
-# Each of these costs a fetch and a request.
+# Each of these costs a fetch.
 MAXIMUM_COMPARED = 10
+# A stalled connection must end long before the time limit of the job, which would fail.
+COMMAND_LIMIT_S = 60
+SEARCH_LIMIT_S = 300
 DOCUMENT = re.compile(r"(AGENTS|CLAUDE)\.md|docs/.+\.md")
 HIDDEN = ("/*", "!/AGENTS.md", "!/CLAUDE.md", "!/docs/**/*.md")
 OBJECT = re.compile(r"[0-9a-f]{40}")
@@ -54,9 +60,11 @@ class ScopeError(Exception):
 
 def output_of(*command):
     try:
-        result = subprocess.run(command, capture_output=True, text=True, check=False)
+        result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=COMMAND_LIMIT_S)
     except OSError as error:
         raise ScopeError(f"cannot run {command[0]}: {error.strerror}") from error
+    except subprocess.TimeoutExpired as error:
+        raise ScopeError(f"{command[0]} {command[1]} did not end within {COMMAND_LIMIT_S} s") from error
     if result.returncode != 0:
         raise ScopeError(f"{command[0]} {command[1]} failed: {result.stderr.strip()}")
     return result.stdout
@@ -109,6 +117,7 @@ def differs_only_in_documents(tree, run):
 
 def find_reference(repository):
     """Returns the run that counts for HEAD and what it has in common with it, or None."""
+    end = time.monotonic() + SEARCH_LIMIT_S
     tree = output_of("git", "rev-parse", "HEAD^{tree}").strip()
     runs = recent_runs(repository)
     for run in runs:
@@ -117,9 +126,15 @@ def find_reference(repository):
     others = [run for run in runs if run["head_commit"]["tree_id"] != tree]
     branch = os.environ.get("GITHUB_REF_NAME")
     others.sort(key=lambda run: run["head_branch"] != branch)
-    for run in others[:MAXIMUM_COMPARED]:
-        if differs_only_in_documents(tree, run) and is_complete(repository, run):
-            return run, "differs only in documents"
+    compared = 0
+    for run in others:
+        if compared == MAXIMUM_COMPARED or time.monotonic() > end:
+            print(f"ci-scope: the search ended after it compared the files of {compared} complete runs", file=sys.stderr)
+            break
+        if is_complete(repository, run):
+            compared += 1
+            if differs_only_in_documents(tree, run):
+                return run, "differs only in documents"
     return None
 
 
