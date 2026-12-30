@@ -233,8 +233,8 @@ For the screens of the sounds, this table also gives the most steps of a later p
 | First screen of the drum kit | 4.25 | 0.005 | 2 | 11.0% |
 | Pages of a hit | 3.11 to 5.08 | 0.80 to 2.35 | 16 to 29 | 9.9 to 17.6% |
 | Pages of a chop | 4.65 to 6.26 | 3.28 to 3.36 | 41 to 42 | 15.4 to 15.7% |
-| Slots of a track, with one to three effects | 2.35 to 3.78 | 0.79, after a turn of a mix | 16 | 8.5 to 11.9% |
-| Pages of the insert effects, the delay, and the reverb | 2.73 to 4.27 | 0.85 to 3.92 | 17 to 62 | 9.5 to 11.7% |
+| Slots of a track, with one to three effects | 2.48 to 3.91 | 0.85, after a turn of a mix | 16 | 8.6 to 12.2% |
+| Pages of the insert effects, the delay, and the reverb | 2.79 to 4.33 | 0.88 to 4.38 | 17 to 62 | 9.8 to 13.1% |
 | Amounts of a modulator, while LFO is held | 4.72 | 0.51, while the point and four marks move | 6 | 15.9% |
 | Page of a sound whose four values move | 4.76 | 0.32, while the marks move | 6 | 17.4% |
 | Modulators of a track | 4.08 | 1.76, while all four points move | 24 | 11.3% |

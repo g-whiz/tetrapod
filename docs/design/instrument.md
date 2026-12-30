@@ -514,16 +514,19 @@ The third run has both. In addition, the four modulators of each track, the samp
 
 Before the modulators could move the equalizers and the sampler, the same run had a mean of 55.7% to 58.2% and a slowest block of 80.1%. An equalizer whose bands move needs 42,200 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
 
-The last run also chooses the most expensive settings that the controls reach. The filters of the first slot and of both synthesizers have 24 dB per octave, and the distortion is a sine fold with a bias, a tone, and a mix (calculated by the same model):
+The last run also chooses the most expensive settings that the controls reach. The filters of the first slot and of both synthesizers have 24 dB per octave, and the distortion is a sine fold with a bias and a tone. Every effect has a mix of 50% (calculated by the same model, on 2026-12-30):
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | Slowest block while knobs turn on the pages of the three effects | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 68.5% | 81.9% | 88.5% | 82.3% | 89.5% | 3.7% | 40.3% | 55.8% | At least 25 | 41 ms |
-| 2 | 71.6% | 86.9% | 95.1% | 89.4% | 95.1% | 1.1% | 41.4% | 56.1% | At least 24 | 42 ms |
-| 3 | 68.9% | 87.1% | 89.3% | 86.2% | 92.6% | 2.1% | 40.4% | 52.6% | At least 23 | 41 ms |
-| 4 | 70.2% | 87.2% | 90.3% | 88.9% | 91.1% | 1.2% | 41.0% | 53.9% | At least 24 | 41 ms |
+| 1 | 71.4% | 85.4% | 90.7% | 90.6% | 95.3% | 3.7% | 42.8% | 58.6% | At least 25 | 42 ms |
+| 2 | 74.4% | 89.5% | 93.4% | 96.3% | 96.9% | 1.0% | 43.9% | 58.7% | At least 22 | 42 ms |
+| 3 | 71.7% | 88.7% | 93.6% | 94.8% | 95.8% | 2.1% | 42.7% | 55.3% | At least 24 | 42 ms |
+| 4 | 72.9% | 88.2% | 93.1% | 94.4% | 94.1% | 1.2% | 43.5% | 57.6% | At least 24 | 46 ms |
 
-- No block is late in this run, but a block with turning knobs needs up to 95.1%. An image of the same code from another computer needed 94.5%, because the linker placed its functions a little differently (inferred). The model was 1% to 5% too low on CPU0, so a late block on the unit is possible with these settings.
+- No block is late in this run, but a block with turning knobs needs up to 96.9%. An image of almost the same code from another computer needed 99.1%, because the linker placed its functions a little differently (inferred).
+- With the mixes of the filter and the equalizer at 100%, the same image has a mean of up to 71.5%, and up to 94.9% in a block with turning knobs. The build before these two could be mixed had 71.6% and 95.1%, so a mix at 100% costs nothing that this run can show. The tables above come from that build.
+- The mixes add about 3% of a block to the highest mean and to the slowest block without a turning knob, and 2% to the highest value with one.
+- The model was 1% to 5% too low on CPU0, so a late block on the unit is possible with these settings.
 - The loop of the filters with 6 and 24 dB per octave now runs from RAM. With the list before that, scene 2 of this run had a mean of 75.0% and a slowest block of 96.4%, and the water stood still for up to 76 ms. With the same new list without this loop, they were 73.4%, 93.9%, and 75 ms.
 - A picture that is late now stops for the water (Section 3.4 of `docs/design/interface-code.md`). Before that, the same code gave 54 ms or 64 ms in scene 2, depending on where the linker put it.
 
