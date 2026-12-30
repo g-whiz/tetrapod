@@ -27,9 +27,9 @@ order in which they came. With --first, a run goes before all others that wait a
 also use the places for builds, as a flash does. A run that has to wait says so once.
 With --pin, COMMAND is the runner with CHECK and its files, and run copies the runner
 and the files that it reads into DIRECTORY before it waits, under the SHA-256 of their
-contents. It is an error if one of them is missing. The copies run, so nothing that is built in the meantime takes part. It then
-deletes the copies that no run uses, and nothing else. DIRECTORY has to be empty or
-missing, or to be such a store already.
+contents. It is an error if one of them is missing. The copies run, so nothing that is
+built in the meantime takes part. It then deletes the copies that no run uses, and
+nothing else. DIRECTORY has to be empty or missing, or to be such a store already.
 show prints what runs and what waits.
 The places and the tickets of the waiting runs are files that their process locks with
 flock. They lie in one directory for each user, in XDG_RUNTIME_DIR, /run/user, or
