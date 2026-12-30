@@ -61,8 +61,6 @@ pub(crate) struct Settings {
     pub(crate) processor: u32,
     /// The paths that report, each with the time after which it does so again.
     pub(crate) reporters: Vec<Reporter>,
-    /// An interrupt reports right after each look at the clock.
-    pub(crate) reports_after_clock: bool,
     /// The time from the opening of the gates to the first report.
     pub(crate) report_delay: u32,
     /// An interrupt writes a sound into the audio buffer just before the gates close.
@@ -102,6 +100,8 @@ pub(crate) struct SimulatedDevice {
     pub(crate) resets: u32,
     /// The power goes in the erase or program with this number, counted from 1.
     pub(crate) loses_power_in: Option<u32>,
+    /// An interrupt reports right after each look at the clock.
+    pub(crate) reports_after_clock: bool,
     /// A sound begins before the check of the operation with this number.
     pub(crate) plays_in: Option<u32>,
     /// What a fault puts in the place of the numbers of each erase and program.
@@ -157,7 +157,6 @@ impl SimulatedDevice {
                     Reporter::Usb,
                     Reporter::Watchdog,
                 ],
-                reports_after_clock: false,
                 report_delay: MILLISECOND,
                 plays_before_gates: false,
                 has_wrong_routine: false,
@@ -183,6 +182,7 @@ impl SimulatedDevice {
             lost: None,
             resets: 0,
             loses_power_in: None,
+            reports_after_clock: false,
             plays_in: None,
             numbers: None,
             wrong_after_write: None,
@@ -475,7 +475,7 @@ impl Registers for SimulatedDevice {
 impl Hardware for SimulatedDevice {
     fn ticks(&mut self) -> u32 {
         let ticks = self.read(Register::TIMER4_COUNT);
-        if self.settings.reports_after_clock {
+        if self.reports_after_clock {
             self.time += 1;
             self.report();
         }
