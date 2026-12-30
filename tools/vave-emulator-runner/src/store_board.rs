@@ -618,11 +618,11 @@ mod tests {
         let port = FlashPort::new(VARIANT, facts.status);
         let mut soc = Soc::new(0, Vec::new());
         let mut board = StoreBoard::new(facts, use_of_chip, port, chip(&[0; 64], 64));
-        board.is_watching = true;
-        board.is_in_ram = true;
         if may_write {
             board.allow_writes();
         }
+        board.is_watching = true;
+        board.is_in_ram = true;
         board.write(&mut soc, FLASH_CONTROL, 0);
         board.write(&mut soc, PORT_D_OUTPUT, 0b1100);
         let rest = core::iter::repeat_n(0xff, bytes);
@@ -696,6 +696,9 @@ mod tests {
             let facts = Facts::fm1(0);
             let port = FlashPort::new(VARIANT, facts.status);
             let mut board = StoreBoard::new(facts, use_of_chip, port, chip(&[0; 64], 64));
+            if use_of_chip != Use::ReadsAtStart {
+                board.allow_writes();
+            }
             assert!(!board.has_changed());
             board.memory[index(address)] ^= 1;
             assert_eq!(

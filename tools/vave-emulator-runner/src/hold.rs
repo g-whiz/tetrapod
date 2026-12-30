@@ -50,11 +50,12 @@ pub(crate) struct HoldWatch {
 }
 
 impl HoldWatch {
-    /// Notes a read of the control register. The first one that shows a processor
-    /// that is not held begins the hold, which has to restore what it finds then. After a hold
-    /// without an effect, such a read can begin another one.
+    /// Notes a read of the control register. The last one that shows a processor that is not
+    /// held, before the first write, begins the hold, which has to restore what it finds then.
+    /// An image can also only look whether the processor runs. After a hold without an effect,
+    /// such a read can begin another one.
     pub(crate) fn note_read(&mut self, soc: &mut Soc, access_is_open: bool) {
-        let is_idle = matches!(self.step, Step::None | Step::Done);
+        let is_idle = matches!(self.step, Step::None | Step::Begun | Step::Done);
         if is_idle && visible_control(soc) & CPU1_HOLD == 0 {
             self.has_ended |= self.step == Step::Done;
             self.step = Step::Begun;

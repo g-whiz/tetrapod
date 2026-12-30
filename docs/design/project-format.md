@@ -882,7 +882,7 @@ The kernels `store-usual` and `store-largest` save, check, and load a project of
 - The stack counts from the caller down, with everything that the function calls, and is the largest value of three kernels. The third one, `store-faults`, runs saves, deletions, checks, and loads while erases or programs fail, a page gets a wrong bit, copies are damaged, or the flash changes during a load. None of these paths goes deeper than the others, except that a failed deletion needs the 2,376 bytes of the table.
 - The stack stays within the 6,308 bytes that Section 11.1 of `docs/design/engine.md` leaves for the screen, the controls, and saving. No function of this crate has a frame above 2 KiB. The largest ones are the encoder with 1,644 bytes and the decoder with 868, without the registers that they save (measured in the linked image).
 
-`just check-device-store-projects` checks the depth of the stacks with the paths for saving (Section 5 of `docs/design/device-toolchain.md`). The main stack takes at most 14,388 of its 16,384 bytes there (calculated from the linked image). `scripts/stack-depth-code` lists the calls through a pointer in the encoder and the decoder.
+`just check-device-store-projects` checks the depth of the stacks with the paths for saving (Section 5 of `docs/design/device-toolchain.md`). The main stack takes at most 14,408 of its 16,384 bytes there (calculated from the linked image). `scripts/stack-depth-code` lists the calls through a pointer in the encoder and the decoder.
 
 | Module | Content |
 | --- | --- |

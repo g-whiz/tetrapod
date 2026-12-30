@@ -1,12 +1,16 @@
 use core::{error::Error, fmt, iter::zip, ops::RangeInclusive};
 
+use vave_hal::simulated::Variant;
+
 use crate::{
+    block::names_feature,
     bus::Jack,
     machine::{NOMINAL_MHZ, power_on_firmware},
     prototype::{
         CLIP_KEYS, EDIT, ENV, FX, HOME, LFO, MIXER_KEY, OVERVIEW_KEY, PrototypeError, SCENE_KEY,
         Script, expect,
     },
+    store_board::VARIANT,
     unit::{BATTERY_CHANNEL, StatusAnswer},
 };
 
@@ -152,6 +156,9 @@ impl fmt::Display for InstrumentReport {
 /// Boots a firmware image, checks what the display gets, uses the controls, and checks
 /// what the image shows and plays while the song runs.
 ///
+/// An image that saves projects finds an unknown flash chip, because the song, which the script
+/// plays, stays only without a store.
+///
 /// `log` is what the image writes to the log of the emulator. The emulator models the
 /// time that instructions take only roughly, so the figures say little about the chip.
 ///
@@ -163,7 +170,16 @@ pub fn check_instrument(
     output: Output,
     log: &'static [u8],
 ) -> Result<InstrumentReport, InstrumentError> {
-    let mut script = Script::new(power_on_firmware(image), log);
+    let mut board = power_on_firmware(image);
+    if names_feature(image, "store")
+        && let Some(store) = &mut board.bus().store
+    {
+        store.port.set_variant(Variant {
+            identifier: [0; 3],
+            ..VARIANT
+        });
+    }
+    let mut script = Script::new(board, log);
     let level = script.wait(1_500)?;
     expect(level == 0, "the start", level)?;
     script
