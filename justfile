@@ -505,8 +505,12 @@ check-device-self-test: (check-device-self-test-rest "all")
 
 # Run the device checks on one image that they must reject after a run of every recovery scenario: download-mode or reset-stack, which CI runs beside the others
 [group('device')]
-check-device-self-test-images PART: (device-build "vave-firmware") (device-build "vave-firmware-test")
+check-device-self-test-images PART: (check-device-self-test-part PART) (device-build "vave-firmware") (device-build "vave-firmware-test")
     @scripts/self-test-device-checks "$1"
+
+[private]
+check-device-self-test-part PART:
+    @[[ "$1" == download-mode || "$1" == reset-stack ]] || { printf 'check-device-self-test-images takes download-mode or reset-stack, and just check-device-self-test-others builds the images for the rest\n' >&2; exit 2; }
 
 # Run the parts of check-device-self-test that need no run of every recovery scenario, which CI runs beside the others
 [group('device')]
