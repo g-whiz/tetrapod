@@ -260,6 +260,21 @@ fn has_code(log: &[Command], codes: &[u8]) -> bool {
     log.iter().any(|command| codes.contains(&command.code))
 }
 
+/// Returns whether the driver has ended the last erase or program of a log: it has taken the
+/// permission back, and then read the whole identifier. A refusal of the next one is no fault.
+fn has_ended_writes(log: &[Command]) -> bool {
+    let last = log
+        .iter()
+        .rposition(|command| WRITES.contains(&command.code));
+    let Some(after) = last.and_then(|last| log.get(last + 1..)) else {
+        return true;
+    };
+    after
+        .iter()
+        .skip_while(|command| command.code != 0x04)
+        .any(|command| (command.code, command.bytes) == (0x9f, 4))
+}
+
 const WRITES: [u8; 2] = [0x02, 0x20];
 /// The commands that let the chip change something.
 const CHANGING_COMMANDS: [u8; 7] = [0x01, 0x02, 0x06, 0x11, 0x20, 0x31, 0x50];
@@ -634,8 +649,8 @@ fn bus_faults(image: &[u8]) -> Checked {
             End::Reset => resets += 1,
             _ if end == refused(Refusal::Bus) => {
                 refusals += 1;
-                ensure(!has_code(&log, &WRITES), || {
-                    format!("a refusal after a write, at byte {bytes}")
+                ensure(has_ended_writes(&log), || {
+                    format!("a refusal in the middle of a write, at byte {bytes}: {log:x?}")
                 })?;
                 unit.store()?.port.fail_after(None);
                 let log = unit.expect(save(0, b'B', false), refused(Refusal::Bus))?;

@@ -623,9 +623,9 @@ impl<R: Registers> Chip<'_, R> {
     /// `STEP`.
     ///
     /// The compiler may keep the address on the stack while the bus works, where a fault can
-    /// change it. The inverse shows a change to another address in the limits. Each byte is therefore taken from an address that was checked after its last
-    /// load. Otherwise the command ends before the chip has a whole address, so the chip
-    /// ignores it.
+    /// change it. Each byte is therefore taken from an address that was checked after its last
+    /// load, and the inverse shows a change to another address in the limits. Otherwise the
+    /// command ends before the chip has a whole address, so the chip ignores it.
     #[inline(always)]
     fn send_address<const FIRST: u32, const LAST: u32, const STEP: u32>(
         &mut self,

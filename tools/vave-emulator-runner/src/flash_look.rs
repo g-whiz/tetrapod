@@ -174,7 +174,6 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         let mut unit = end_first_look(images)?;
         let board = store(&mut unit)?;
         board.change_byte(STORE.start, 0x7f);
-        // The first read checks the window, and the second one is that of the next look.
         board.wrong_control = Some(WrongControl {
             bits: BUSY_CONTROLLER,
             reads: 2,
