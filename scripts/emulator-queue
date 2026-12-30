@@ -172,7 +172,7 @@ def pin_file(store, source, held):
     fcntl.flock(descriptor, fcntl.LOCK_SH)
     held.append(descriptor)
     copy = entry / source.name
-    if not copy.exists():
+    if not copy.exists() or copy.read_bytes() != contents:
         new = entry / f"{source.name}.new"
         new.write_bytes(contents)
         new.chmod(0o500 if os.access(source, os.X_OK) else 0o400)

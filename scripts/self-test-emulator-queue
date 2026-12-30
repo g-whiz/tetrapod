@@ -309,6 +309,25 @@ def keeps_the_files_that_it_waited_with(case):
     expect(len(left) == 2, f"unused copies stay: {left}")
 
 
+def replaces_a_changed_copy(case):
+    write_runner(case, "runner")
+    image = case.directory / "image.bin"
+    image.write_text("image\n")
+    case.run("holder", "sound-in-time")
+    # This run keeps the copy, so the next one does not delete it first.
+    start_pinned(case, "keeper", "sound", image)
+    until(lambda: "waits for" in case.log("keeper"), "the wait of keeper")
+    copy = case.directory / "pinned" / hashlib.sha256(b"image\n").hexdigest() / "image.bin"
+    copy.chmod(0o600)
+    copy.write_text("changed\n")
+    start_pinned(case, "check", "sound", image)
+    until(lambda: "waits for" in case.log("check"), "the wait of check")
+    case.end("holder")
+    expect(case.processes["check"].wait(LIMIT_S) == 0, case.log("check"))
+    lines = case.log("check").splitlines()
+    expect("image" in lines and "changed" not in lines, f"check ran a changed copy: {lines}")
+
+
 def contents_of(directory):
     return {path: path.read_bytes() if path.is_file() else None for path in directory.rglob("*")}
 
@@ -388,8 +407,10 @@ def runner_calls(case, root, *arguments, **environment):
     calls.unlink(missing_ok=True)
     programs = case.directory / "bin"
     programs.mkdir(exist_ok=True)
-    for path, name in ((programs / "cargo", "cargo"), (scripts / "emulator-queue", "queue")):
-        path.write_text(f'#!/bin/sh\necho {name} "$@" >>"{calls}"\n')
+    runner = root / "target/emulator-runner/release/vave-emulator-runner"
+    runner.parent.mkdir(parents=True, exist_ok=True)
+    for path, name in ((programs / "cargo", "cargo"), (scripts / "emulator-queue", "queue"), (runner, "runner")):
+        path.write_text(f'#!/bin/sh\necho {name}${{FM1_FLASH_CUT:+ with FM1_FLASH_CUT}} "$@" >>"{calls}"\n')
         path.chmod(0o755)
     kept = {key: value for key, value in case.environment.items() if key != "CI"}
     subprocess.run(
@@ -410,13 +431,13 @@ def is_called_by_the_runner(case):
     expected = [
         (usual, ["run", "--", "sound", "a.bin"], {}, [build, f"queue run {pinned} sound {program} sound a.bin"]),
         (flash, ["run", "--", "sound", "a.bin"], {}, [build, f"queue run --first {pinned} sound {program} sound a.bin"]),
-        (usual, ["run", "--", "sound", "a.bin"], {"CI": "true"}, [f"cargo run --quiet --release {manifest} -- sound a.bin"]),
+        (usual, ["run", "--", "sound", "a.bin"], {"CI": "true"}, [build, "runner sound a.bin"]),
         (usual, ["nextest", "run"], {}, [f"cargo nextest run --no-run {manifest}", f"queue run tests cargo nextest run {manifest}"]),
         (usual, ["nextest", "run"], {"CI": "true"}, [f"cargo nextest run {manifest}"]),
         (usual, ["clippy"], {}, [f"cargo clippy {manifest}"]),
     ]
     for root, arguments, environment, calls in expected:
-        found = runner_calls(case, root, *arguments, **environment)
+        found = runner_calls(case, root, *arguments, **environment, FM1_FLASH_CUT="0")
         expect(found == calls, f"{arguments} with {environment} called {found}")
     # The flash gate has to work in the directory by which emulator-runner knows it.
     gate = (SCRIPTS / "flash-gate").read_text()
@@ -469,6 +490,7 @@ CASES = [
     collected_places_are_not_running,
     blocked_output_stops_nobody,
     keeps_the_files_that_it_waited_with,
+    replaces_a_changed_copy,
     deletes_nothing_but_unused_copies,
     refuses_a_missing_file,
     a_flash_keeps_its_files_too,
