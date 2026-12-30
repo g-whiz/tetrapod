@@ -117,13 +117,12 @@ fn values(canvas: &mut Canvas<'_>, note: Note, kind: TrackKind, colour: Colour) 
     );
 
     canvas.rounded(bar(2, PICTURE_TOP, PICTURE_HEIGHT), 5, theme::RAISED);
-    let is_pitch = is_pitch(kind, ValuePage::Sound, 2);
-    let furthest = if is_pitch {
+    let furthest = if let Some(furthest) = notes::furthest_pitch(kind) {
         for octave in [-2, -1, 1, 2] {
-            let y = centre - rows_of_pitch(octave * 12);
+            let y = centre - octave * 12 * (PICTURE_HEIGHT / 2) / furthest;
             canvas.fill(Area::new(middle(2) - 13, y, 27, 1), guide);
         }
-        notes::FURTHEST_PITCH
+        furthest
     } else {
         i16::from(Balance::MAX.number())
     };
@@ -142,11 +141,6 @@ fn values(canvas: &mut Canvas<'_>, note: Note, kind: TrackKind, colour: Colour) 
         };
         canvas.rounded(Area::new(x - 6, y - 6, 13, 13), 6, hue);
     }
-}
-
-/// Returns the rows between the middle of the picture and a pitch in semitones.
-const fn rows_of_pitch(semitones: i16) -> i16 {
-    semitones * (PICTURE_HEIGHT / 2) / notes::FURTHEST_PITCH
 }
 
 /// Returns the rows of a bar for a level.

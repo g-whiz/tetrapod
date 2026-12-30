@@ -205,7 +205,7 @@ fn knobs_change_only_the_held_steps_and_keep_them() {
     };
     assert_eq!((first.level().number(), first.pan().number()), (100, 0));
     assert_eq!((second.level().number(), second.pan().number()), (80, 16));
-    assert_eq!(second.engine_value().number(), -8);
+    assert_eq!(second.engine_value().number(), -2);
     assert_eq!(second.chance().number(), 85);
     let lengths = [first, second].map(|note| note.length().number());
     assert_eq!(lengths, [240, 4 * 240]);

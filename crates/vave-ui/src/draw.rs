@@ -1335,9 +1335,9 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, note: Note, y: i16, co
     }
 }
 
-/// Returns whether a value of a note moves its pitch in semitones, which only a chop has.
+/// Returns whether a value of a note moves its pitch in semitones.
 fn is_pitch(kind: TrackKind, page: ValuePage, number: u8) -> bool {
-    (kind, page, number) == (TrackKind::Sampler, ValuePage::Sound, 2)
+    (page, number) == (ValuePage::Sound, 2) && notes::furthest_pitch(kind).is_some()
 }
 
 /// Returns the icons of the four values of a note on a page.

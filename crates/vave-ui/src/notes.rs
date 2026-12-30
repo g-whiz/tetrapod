@@ -1,5 +1,7 @@
 //! Finds and changes the notes of a clip for the step editors.
 
+use vave_engine::{KIT, SAMPLER, SYNTHESIZER};
+use vave_mod::{Curve, NoteValue, Unit};
 use vave_seq::{
     Balance, CLIP_STEPS, Chance, ClipId, ClipSettings, ClipStep, Condition, Edit, HistoryError,
     Level, NOTE_REPEATS, Note, NoteLength, NoteNumber, NoteNumbers, PassCycle, Pitch, RepeatLevel,
@@ -434,8 +436,25 @@ pub(crate) fn remove_covered(
     Ok(())
 }
 
-/// The furthest that a note moves the pitch of a chop, in semitones. The engine goes no further.
-pub(crate) const FURTHEST_PITCH: i16 = 32;
+/// Returns how far a note on a kind of track moves its pitch to each side, in semitones, or
+/// `None` if the engine value of the note moves something else.
+pub(crate) fn furthest_pitch(kind: TrackKind) -> Option<i16> {
+    let module = match kind {
+        TrackKind::Drums => &KIT,
+        TrackKind::Sampler => &SAMPLER,
+        TrackKind::Synthesizer => &SYNTHESIZER,
+    };
+    let mut parameters = module.parameters().iter();
+    let moved = parameters.find(|parameter| parameter.note_value() == Some(NoteValue::Engine))?;
+    match (moved.unit(), moved.curve()) {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a pitch has a range of a few octaves"
+        )]
+        (Unit::Semitones, Curve::Linear { max, .. }) => Some(max as i16),
+        _ => None,
+    }
+}
 
 /// Returns a note on a kind of track after a turn of the knob with this number, counted from 0.
 pub(crate) fn turned(
@@ -453,15 +472,15 @@ pub(crate) fn turned(
             level.map_or(note, |level| note.with_level(level.unwrap_or(note.level())))
         }
         (ValuePage::Sound, 1) => note.with_pan(balance(note.pan(), detents)),
-        (ValuePage::Sound, 2) if kind == TrackKind::Sampler => {
-            let pitch = i16::from(note.engine_value().number()) + detents;
-            let pitch = pitch.clamp(-FURTHEST_PITCH, FURTHEST_PITCH);
+        (ValuePage::Sound, 2) => {
+            let old = note.engine_value();
+            let Some(furthest) = furthest_pitch(kind) else {
+                return note.with_engine_value(balance(old, detents));
+            };
+            let pitch = (i16::from(old.number()) + detents).clamp(-furthest, furthest);
             let pitch = i8::try_from(pitch).map(Balance::new);
-            pitch.map_or(note, |pitch| {
-                note.with_engine_value(pitch.unwrap_or(note.engine_value()))
-            })
+            pitch.map_or(note, |pitch| note.with_engine_value(pitch.unwrap_or(old)))
         }
-        (ValuePage::Sound, 2) => note.with_engine_value(balance(note.engine_value(), detents)),
         (ValuePage::Sound, _) => {
             let chance = i16::from(note.chance().number()) + CHANCE_DETENT * detents;
             let chance = chance - chance.rem_euclid(CHANCE_DETENT);
