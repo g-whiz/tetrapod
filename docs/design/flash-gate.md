@@ -110,7 +110,7 @@ The rows are those of Section 8.1 of `docs/design/device-access.md`, in the same
 | Parameters | Dev, runner: `recovery-block` | `the parameters are not those of this build` |
 | Clean commit and toolchain | Dev, `flash-gate` with git and `device-toolchain.bash` | `the worktree has changes`, `the commit cannot be exported`, or `the pinned toolchain cannot be used` |
 | Pinned crates | Dev, `check-crates`, in every mode and before `unit-timing` | `a crate is not the pinned one` |
-| Application area | Dev, runner: `package`. Pi, `flash-unit` with the plan. | `the package writes outside 0x04000..0xDC000`, or `the package writes over the projects in 0xC8000..0xDC000` |
+| Application area | Dev, runner: `package`. Pi, `flash-unit` with the plan. | `the package check failed`, `the package writes outside 0x04000..0xDC000`, or `the package writes over the projects in 0xC8000..0xDC000` |
 | Only the store is written | Dev, runner: `recovery` compares the flash after each scenario | `the image wrote to flash` |
 | Saved projects, only for `vave-firmware-store` | Dev, runner: `saving` | `the emulator check saving failed`, or `the emulator check saving did not say that it passed` |
 | Flash routine | Dev, `check-flash-code` | `the image holds flash code` |

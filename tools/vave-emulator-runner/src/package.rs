@@ -24,6 +24,8 @@ pub(crate) const SECTOR_BYTES: usize = 0x1000;
 pub(crate) const BOOT_BYTES: usize = 0x4000;
 /// The end of the part of the flash that a build of this project may change.
 const APPLICATION_AREA_END: usize = 0xdc000;
+/// The first byte of the projects of the user, which lie at the end of that part.
+const PROJECTS_START: usize = 0xc8000;
 pub(crate) const ERASED: u8 = 0xff;
 
 const CHIP_KEY: u16 = 0x980f;
@@ -84,7 +86,7 @@ impl Package {
     ///
     /// Returns an error if any byte differs from what a package with one
     /// application and no boot area, resource, or signature holds, if the package
-    /// would write outside the application area, or if the application holds the
+    /// would write outside the application area or over the projects at its end, or if the application holds the
     /// address of the log register, as an image for the emulator does.
     pub fn parse(file: &[u8]) -> Result<Self, PackageError> {
         let (identity, image) = split_identity(file)?;
@@ -96,6 +98,10 @@ impl Package {
         ensure(
             flash.len() <= APPLICATION_AREA_END,
             "flash.bin ends beyond the application area",
+        )?;
+        ensure(
+            flash.len() <= PROJECTS_START,
+            "flash.bin writes over the projects in 0xC8000..0xDC000",
         )?;
         ensure(
             flash.len().is_multiple_of(SECTOR_BYTES),

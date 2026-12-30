@@ -25,7 +25,9 @@ NOCROSSREFS_TO(.entry .vave_write)
 NOCROSSREFS_TO(.text .vave_write)
 NOCROSSREFS_TO(.data .vave_write)
 
-/* The first byte of the store as the window shows it. The largest end of all contents in
-   flash is that of the last section that has any there. */
+/* The first byte of the store as the window shows it. After these two routines, the flash
+   holds the code that runs from RAM and the assets, so the end of each one counts. */
 ASSERT(LOADADDR(.vave_write) + SIZEOF(.vave_write) <= 0x020C4000, "the image reaches into the store")
+ASSERT(SIZEOF(.ram_code) == 0 ? 1 : LOADADDR(.ram_code) + SIZEOF(.ram_code) <= 0x020C4000, "the code for RAM reaches into the store")
+ASSERT(SIZEOF(.fm1_assets) == 0 ? 1 : LOADADDR(.fm1_assets) + SIZEOF(.fm1_assets) <= 0x020C4000, "the assets reach into the store")
 ASSERT((__vave_look_load & 3) == 0 && (__vave_write_load & 3) == 0, "unaligned routine")
