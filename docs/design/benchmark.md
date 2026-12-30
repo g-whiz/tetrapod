@@ -725,7 +725,14 @@ The kernels `song-*` play four tracks on the engine of `vave-engine`, with the s
 
 The inserts of each track are a distortion, a filter, and a distortion. Each kernel plays 8 blocks after one that is not counted, because the first tick of a new patch costs more than any other. The sequencer runs outside the counted part. `just check-device-dsp` compares the digest of each kernel with the host.
 
-The notes of `song-slowest` and `song-drums` are quiet, because a distortion then takes longer (Section 5.5). With loud notes, `song-slowest` takes 28 less. `song-busy` plays loud notes. With quiet ones it takes 29 more. Both differences were measured before the latest changes of the kits, the distortion, the events, and the master.
+The notes of `song-slowest` have the full level of 128, and those of `song-drums` a level of 64. Of 14 levels from 1 to 128, these cost the most, because a distortion computes the areas of its curve only where its driven input changes by at least 0.01 between two frames. These are the slowest blocks at some of the levels, in thousands of cycles (calibrated estimate with `just device-cost`, on 2026-12-30):
+
+| Level | 4 | 16 | 32 | 64 | 96 | 128 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `song-slowest` | 1,042 | 1,053 | 1,054 | 1,061 | 1,064 | 1,065 |
+| `song-drums` | 893 | 905 | 911 | 916 | 915 | 916 |
+
+Both songs played notes of level 4 before that day, because quiet notes cost more with the distortion of that time. The estimates of `song-slowest` and `song-drums` in the other tables of this section, and all their times on the unit, belong to that level. The loud notes raise the estimate by 2.2% for `song-slowest`, from 400 to 411 on CPU0 and from 642 to 654 on CPU1, and by 2.6% for `song-drums` (calculated from the stages). A comparison of an image with older answers of the unit therefore starts with this difference.
 
 These are the calibrated estimates of the slowest block at 3, in thousands of cycles:
 
