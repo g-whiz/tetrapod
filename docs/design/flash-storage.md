@@ -276,7 +276,7 @@ The routine sends only the commands `9F`, `05`, `35`, `03`, `06`, `04`, `20`, `0
 
 The boot area is the one part that REC cannot bring back, because M-Bootloader itself lies there. The UC25HQ80 can refuse writes to it. The setting `BP4` to `BP0` = `11011` with `CMP` = 0 protects exactly `0x00000..0x04000` (Table 6.0 of [UC25HQ80]). The chip then ignores an erase or program there.
 
-Nothing of this section is built, because the owner has not decided on it (question 3). This document recommends the protection, as a volatile write and only during a save. The steps would be these:
+Nothing of this section is built, because the owner allowed step 2 without it and has not decided on step 3 (question 3). This document recommends the protection, as a volatile write and only during a save. The steps would be these:
 
 1. Before the first operation of a save, read both status registers. Go on only if they hold the values that U4 found on this unit. The first may also be `6C`, which is left when the cores were reset during a save.
 2. Check that `PD2` and `PD3` are outputs that are driven high, and that the first register shows no permission to write. If a permission is left, send `04` and read again. Without this check, a permission from an earlier `06` could make `01` permanent, because the data sheet does not say which of `50` and `06` wins.
@@ -476,11 +476,11 @@ REC can bring back a damaged application, but not the boot area. No sector of th
 
 Step 6 is safe for the application only because the driver writes nothing but the store. If the unit does not start after it, REC at power-on leads to download mode, and the application is flashed again.
 
-**Before step 2.** The first point has to be met, and the owner decides on the other two:
+**Before step 2.** The first point is met, and the owner decided on the other two on 2026-12-30, as the coordinating agent reported:
 
 1. The address test had to show four matches on the unit in step 1, and it did.
-2. The protection of Section 5.4 (question 3).
-3. The recovery dongle (question 4).
+2. Step 2 is flashed without the protection of Section 5.4 (question 3).
+3. It is flashed without a recovery dongle (question 4).
 
 The identifier, the status registers, and the control word that step 1 reads have to be those that the driver expects. They were, and the mask of the stable bits of the control word is set from them.
 
@@ -529,8 +529,8 @@ Questions for the owner:
 
 1. Answered on 2026-12-29: the owner allowed the three steps of Section 7.1 (OD-228).
 2. Answered on 2026-12-29: the unit is switched off once during a save, as the last test of step 3 (OD-228).
-3. May the driver protect the boot area with the protection bits of the chip while it saves (Section 5.4)? This project recommends it. It is the only barrier that also stops a wrong address on the bus. In return, the firmware writes a register of the chip that also decides how the chip starts. The setting ends at power-off. A mistake in the driver could make it permanent. The unit would then still start, and M-Flasher can clear it through M-Bootloader (inferred from the code of M-Bootloader).
-4. Shall a recovery dongle be built and tested before step 2? Nothing that has been tried so far can repair a damaged boot area. This project recommends it, because step 2 is the first time that code of this project writes flash while it runs.
+3. Answered for step 2 on 2026-12-30: without the protection. Open for step 3: may the driver protect the boot area with the protection bits of the chip while it saves (Section 5.4)? This project recommends it. It is the only barrier that also stops a wrong address on the bus. In return, the firmware writes a register of the chip that also decides how the chip starts. The setting ends at power-off. A mistake in the driver could make it permanent. The unit would then still start, and M-Flasher can clear it through M-Bootloader (inferred from the code of M-Bootloader).
+4. Answered for step 2 on 2026-12-30: without a dongle. Open for step 3: shall a recovery dongle be built and tested before it? Nothing that has been tried so far can repair a damaged boot area. This project recommends it, because step 2 is the first time that code of this project writes flash while it runs.
 
 11. May the driver make several operations for each feed of the watchdog, as long as the last feed is at most 0.5 s old (Section 4.6)? A save would take about 1 s in place of 7 to 21 s.
 
