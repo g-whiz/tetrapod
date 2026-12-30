@@ -114,6 +114,9 @@ impl<T: Movable> Live<T> {
 /// have them further apart, because five of them take too long for one step of a picture.
 const FAST_STEP: usize = 4;
 
+/// The estimated cycles that a drawn pass of a fast curve takes beside its layers.
+const STEEP: u32 = 10_000;
+
 /// Where and how a curve is drawn.
 pub(super) struct Plot<'a> {
     pub(super) area: Area,
@@ -189,6 +192,8 @@ pub(super) fn swept(
     draw(canvas, plot, (true, FAST_STEP), range);
 }
 
+/// Draws the passes of a curve. A fast one has steep edges in many layers, which take longer
+/// than the canvas estimates, so its passes cost [`STEEP`] more.
 fn draw(
     canvas: &mut Canvas<'_>,
     plot: &Plot<'_>,
@@ -201,10 +206,14 @@ fn draw(
         PLACE_CYCLES
     };
     for pass in passes(plot, is_fast).iter().flatten() {
+        let left = canvas.cycles_left();
         dear_curve(canvas, plot.area, (step, cycles), pass.layers(), |place| {
             let (low, high) = range(place);
             if pass.is_upper { high } else { low }
         });
+        if is_fast && canvas.cycles_left() < left {
+            canvas.spend(STEEP);
+        }
     }
 }
 
@@ -233,6 +242,9 @@ impl Pass {
 }
 
 /// Returns what is drawn of a curve, from the back to the front.
+///
+/// Without a filled layer, the line of a fast curve stays only where the values do not move
+/// the curve.
 #[inline(never)]
 fn passes(plot: &Plot<'_>, is_fast: bool) -> [Option<Pass>; 3] {
     let upper = |layers: &[Layer]| Pass::new(layers, true);
@@ -263,7 +275,6 @@ fn passes(plot: &Plot<'_>, is_fast: bool) -> [Option<Pass>; 3] {
     }
     let way = upper(&[Layer::Below(way)]);
     let ground = Layer::Below(ground);
-    // The line stays where the values do not move the curve.
     let edge = Layer::Line(THIN_LINE, colour);
     match area {
         Some(area) => [way, lower(&[ground, Layer::Below(area)]), None],

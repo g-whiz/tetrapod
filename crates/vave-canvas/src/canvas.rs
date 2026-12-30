@@ -521,7 +521,7 @@ impl<'pixels> Canvas<'pixels> {
     #[inline(never)]
     fn layers(&mut self, area: Area, rows: &Rows, layers: &[Layer]) {
         /// The estimated cycles of a column that is only counted, and of one that is drawn.
-        const COLUMN: (u32, u32) = (30, 120);
+        const COLUMN: (u32, u32) = (40, 120);
         /// The estimated cycles of a layer for a row, and for each of its pixels.
         const FILLED: Effort = (100, 8);
         const LINE: Effort = (100, 2);
