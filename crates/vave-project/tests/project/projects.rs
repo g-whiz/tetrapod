@@ -1,7 +1,7 @@
 use vave_engine::chops::{Chop, ChopSettings, Chops};
 use vave_mod::{
     Access, Connection, ConnectionIndex, InsertIndex, Interpolation, LaneIndex, MacroIndex,
-    Modulator, ModulatorKind, ModuleDescriptor, Norm, PatchChange, Place, Scope, SlotIndex, Source,
+    Modulator, ModulatorKind, ModuleDescriptor, Norm, PatchChange, Place, SlotIndex, Source,
     StepIndex,
 };
 use vave_project::{Project, ProjectName, Settings, SharedModule};
@@ -154,7 +154,7 @@ pub(crate) fn largest() -> Project {
         add_module(&mut project, on, Place::NoteEffects, &RHYTHM);
         add_module(&mut project, on, Place::Channel, &CHANNEL);
         for number in 0..4 {
-            let steps = Modulator::new(ModulatorKind::Steps, Scope::Voice);
+            let steps = Modulator::new(ModulatorKind::Steps);
             change(
                 &mut project,
                 on,
@@ -235,7 +235,7 @@ pub(crate) fn typical() -> Project {
         add_module(&mut project, on, insert(2), &MUTE);
         add_module(&mut project, on, Place::Channel, &CHANNEL);
         for (number, kind) in (0..).zip(ModulatorKind::ALL) {
-            let modulator = Modulator::new(kind, Scope::Track);
+            let modulator = Modulator::new(kind);
             change(
                 &mut project,
                 on,
@@ -317,8 +317,7 @@ pub(crate) fn varied() -> Project {
         add_module(&mut project, on, Place::NoteEffects, &MELODIC_EFFECTS);
         add_module(&mut project, on, Place::Channel, &CHANNEL);
         for (number, kind) in (0..).zip(ModulatorKind::ALL) {
-            let scope = [Scope::Voice, Scope::Track][usize::from(number + on) % 2];
-            let modulator = PatchChange::Slot(slot(number), Some(Modulator::new(kind, scope)));
+            let modulator = PatchChange::Slot(slot(number), Some(Modulator::new(kind)));
             change(&mut project, on, modulator);
         }
         set_steps(&mut project, on, 2, random);
@@ -540,7 +539,7 @@ fn random_track(
     for number in 0..4 {
         if random.chance(share) {
             let kind = random.item(&ModulatorKind::ALL);
-            let modulator = Modulator::new(kind, random.item(&[Scope::Track, Scope::Voice]));
+            let modulator = Modulator::new(kind);
             change(
                 project,
                 on,

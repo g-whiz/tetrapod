@@ -632,7 +632,7 @@ impl Interface {
             self.end_replay(session);
         }
         if !matches!(event, Event::Release(_)) {
-            self.modulation.forget_limit();
+            self.modulation.forget_refusal();
         }
         match event {
             Event::Press(Control::Key(key)) => self.press_key(key, session, now),

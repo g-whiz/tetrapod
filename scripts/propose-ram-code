@@ -5,6 +5,8 @@ usage() {
     cat <<'EOT'
 usage: propose-ram-code record IMAGE RECORDING
        propose-ram-code list IMAGE RECORDING BYTES
+       propose-ram-code order IMAGE
+       propose-ram-code room BYTES IMAGE ...
 
 IMAGE is a build without its ending, target/device/vave-firmware-test or
 target/device/vave-firmware.
@@ -16,6 +18,9 @@ some minutes.
 list prints the functions that should run from RAM, as lines for
 crates/vave-firmware/ram-code.txt, or for ram-code-release.txt, that take at most BYTES.
 RECORDING is that of the same IMAGE.
+order prints the present list of IMAGE in the order that leaves the code in the flash the
+most room to grow. room fails if an IMAGE leaves it less than BYTES.
+scripts/ram-code-reach --help says what limits this room.
 scripts/ram-code-choice --help describes the form of RECORDING and the choice.
 EOT
 }
@@ -25,7 +30,8 @@ case "$#:${1:-}" in
         usage
         exit 0
         ;;
-    3:record | 4:list) ;;
+    3:record | 4:list | 2:order) ;;
+    [3-9]:room) ;;
     *)
         usage >&2
         exit 2
@@ -36,7 +42,24 @@ esac
 source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
 use_toolchain
 
-nm="${toolchain}/llvm/bin/llvm-nm"
+bin="${toolchain}/llvm/bin"
+case "$1" in
+    order)
+        case "${2##*/}" in
+            vave-firmware | vave-firmware-emulator) list=ram-code-release.txt ;;
+            *) list=ram-code.txt ;;
+        esac
+        exec "${scripts}/ram-code-reach" "${bin}" "$2.elf" "${root}/crates/vave-firmware/${list}"
+        ;;
+    room)
+        for image in "${@:3}"; do
+            "${scripts}/ram-code-reach" --least "$2" "${bin}" "${image}.elf"
+        done
+        exit 0
+        ;;
+esac
+
+nm="${bin}/llvm-nm"
 choice=("${scripts}/ram-code-choice")
 [[ "${2##*/}" != vave-firmware ]] || choice+=(--scenes)
 case "${#choice[@]}:$1" in

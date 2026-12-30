@@ -5,7 +5,7 @@ use vave_engine::{
 };
 use vave_mod::{
     Access, Amount, CONNECTIONS, Curve, Descriptor, InsertIndex, ModulatorKind, Norm, Place,
-    SLOT_PARAMETERS, SLOTS, STEPS, Scope, SlotIndex, VOICE_CONNECTIONS,
+    SLOT_PARAMETERS, SLOTS, STEPS, SlotIndex,
 };
 use vave_seq::{OTHER_BYTES, TRACKS, TrackIndex};
 
@@ -57,14 +57,6 @@ impl ModulatorSettings {
         self.kind
     }
 
-    /// Returns whether the modulator runs for each voice, which only an envelope does.
-    ///
-    /// The function is safe to call in the audio path.
-    #[must_use]
-    pub const fn scope(&self) -> Scope {
-        scope(self.kind)
-    }
-
     /// Returns the values of the parameters of its kind, in the order of their table.
     ///
     /// The function is safe to call in the audio path.
@@ -106,13 +98,6 @@ impl ModulatorSettings {
     }
 }
 
-const fn scope(kind: ModulatorKind) -> Scope {
-    match kind {
-        ModulatorKind::Envelope => Scope::Voice,
-        ModulatorKind::Lfo | ModulatorKind::Steps | ModulatorKind::Random => Scope::Track,
-    }
-}
-
 /// A parameter in the patch of a track.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Destination {
@@ -134,12 +119,6 @@ impl Destination {
             place: Place::Channel,
             number: row.number(),
         }
-    }
-
-    /// Returns whether an envelope moves the parameter for each voice. An effect and the channel
-    /// play all voices together, and there it follows the last note.
-    fn is_per_voice(self) -> bool {
-        self.place == Place::Instrument
     }
 
     /// Returns the parameter that a modulator moves on the card of a value in the sound of a
@@ -277,14 +256,9 @@ pub(crate) struct SelectedConnection {
     pub(crate) removed: Option<Destination>,
 }
 
-/// The connections that a change of a modulator has no room for.
+/// The track has no free connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Limit {
-    /// Those that run for each voice.
-    OfVoices,
-    /// Those of the whole track.
-    OfTrack,
-}
+pub(crate) struct NoFreeConnection;
 
 /// The four modulators of a track and what they move.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -379,47 +353,12 @@ impl Modulators {
             })
     }
 
-    /// Returns how many parameters of voices a modulator moves.
-    fn voice_count(&self, slot: SlotIndex) -> usize {
-        let assignments = self.assignments.iter().flatten();
-        assignments
-            .filter(|assignment| assignment.slot == slot && assignment.destination.is_per_voice())
-            .count()
-    }
-
     /// Returns the assignments to a module, each with its place.
     pub(crate) fn on(&self, place: Place) -> impl Iterator<Item = (u8, Assignment)> + Clone {
         (0..)
             .zip(&self.assignments)
             .filter_map(|(index, assignment)| Some((index, (*assignment)?)))
             .filter(move |(_, assignment)| assignment.destination.place == place)
-    }
-
-    /// Returns how many assignments run for each voice if the modulator in `slot` has this kind.
-    fn voice_assignments(&self, slot: SlotIndex, kind: ModulatorKind) -> usize {
-        SlotIndex::all()
-            .filter(|other| {
-                let kind = if *other == slot {
-                    kind
-                } else {
-                    self.get(*other).kind
-                };
-                scope(kind) == Scope::Voice
-            })
-            .map(|other| self.voice_count(other))
-            .sum()
-    }
-
-    /// Returns whether a modulator uses up connections of this limit. The one in `turned` asked
-    /// for more of them.
-    pub(crate) fn fills(&self, slot: SlotIndex, limit: Limit, turned: SlotIndex) -> bool {
-        match limit {
-            Limit::OfVoices => {
-                let runs = slot == turned || self.get(slot).scope() == Scope::Voice;
-                runs && self.voice_count(slot) > 0
-            }
-            Limit::OfTrack => self.count(slot) > 0,
-        }
     }
 
     /// Returns the place of an assignment and what it holds after a turn, or `None` if nothing
@@ -430,7 +369,7 @@ impl Modulators {
         destination: Destination,
         wanted: Option<u8>,
         detents: i8,
-    ) -> Result<Option<(u8, Option<Assignment>)>, Limit> {
+    ) -> Result<Option<(u8, Option<Assignment>)>, NoFreeConnection> {
         let found = self.place(slot, destination);
         let old = found.map_or(Amount::ZERO, |(_, assignment)| assignment.amount);
         let amount = moved(old, detents, ASSIGNED);
@@ -440,16 +379,9 @@ impl Modulators {
         let index = if let Some((index, _)) = found {
             index
         } else {
-            let kind = self.get(slot).kind;
-            if destination.is_per_voice()
-                && scope(kind) == Scope::Voice
-                && self.voice_assignments(slot, kind) >= VOICE_CONNECTIONS
-            {
-                return Err(Limit::OfVoices);
-            }
             let free = (0..).zip(&self.assignments);
             let mut free = free.filter(|(_, other)| other.is_none());
-            let first = free.clone().next().ok_or(Limit::OfTrack)?;
+            let first = free.clone().next().ok_or(NoFreeConnection)?;
             free.find(|(index, _)| Some(*index) == wanted)
                 .unwrap_or(first)
                 .0
@@ -463,28 +395,6 @@ impl Modulators {
             index,
             (amount != Amount::ZERO).then_some(assignment),
         )))
-    }
-
-    /// Returns the kind after a turn. A kind without room for the assignments is skipped, and
-    /// the limit then tells why.
-    pub(crate) fn turned_kind(
-        &self,
-        slot: SlotIndex,
-        detents: i8,
-    ) -> (ModulatorKind, Option<Limit>) {
-        let old = self.get(slot).kind;
-        let mut place = (old as usize)
-            .saturating_add_signed(detents.into())
-            .min(KINDS - 1);
-        let mut limit = None;
-        while let Some(kind) = ModulatorKind::ALL.get(place).copied() {
-            if kind == old || self.voice_assignments(slot, kind) <= VOICE_CONNECTIONS {
-                return (kind, limit);
-            }
-            limit = Some(Limit::OfVoices);
-            place = place.wrapping_add_signed(detents.signum().into());
-        }
-        (old, limit)
     }
 }
 

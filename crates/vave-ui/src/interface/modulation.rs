@@ -10,7 +10,7 @@ use crate::{
     control::Light,
     live::{Want, Wanted},
     modulators::{
-        self, Connection, Destination, Field, Fields, Limit, Part, SelectedConnection, is_movable,
+        self, Connection, Destination, Field, Fields, Part, SelectedConnection, is_movable,
     },
     pages::{DRAWN_ON_CARDS, Picture},
 };
@@ -24,8 +24,8 @@ pub(super) struct ModulationView {
     connection: SelectedConnection,
     /// Whether LFO is held and a knob has turned since.
     is_assigning: bool,
-    /// The limit that the last turn has met.
-    limit: Option<Limit>,
+    /// Whether the track had no free connection for the last turn.
+    is_refused: bool,
 }
 
 impl ModulationView {
@@ -36,7 +36,7 @@ impl ModulationView {
             step: 0,
             connection: SelectedConnection::default(),
             is_assigning: false,
-            limit: None,
+            is_refused: false,
         }
     }
 
@@ -49,8 +49,8 @@ impl ModulationView {
         *self = Self::new();
     }
 
-    pub(super) const fn forget_limit(&mut self) {
-        self.limit = None;
+    pub(super) const fn forget_refusal(&mut self) {
+        self.is_refused = false;
     }
 
     pub(super) const fn end_assignment(&mut self) {
@@ -66,14 +66,12 @@ impl Interface {
 
     /// Returns whether a modulator uses up the connections that the last turn asked for.
     pub(crate) fn is_full(&self, session: &Session, slot: SlotIndex) -> bool {
-        let modulators = session.modulation().track(self.track);
-        let limit = self.modulation.limit;
-        limit.is_some_and(|limit| modulators.fills(slot, limit, self.modulator()))
+        self.modulation.is_refused && session.modulation().track(self.track).count(slot) > 0
     }
 
-    fn note_limit(&mut self, result: Result<Option<Limit>, HistoryError>) {
-        let limit = result.as_ref().ok().copied().flatten();
-        self.modulation.limit = limit;
+    /// Keeps whether a turn of an assignment was refused, and the error that it gave.
+    fn note_assignment(&mut self, result: Result<bool, HistoryError>) {
+        self.modulation.is_refused = result == Ok(true);
         self.note(result.map(drop));
     }
 
@@ -296,7 +294,7 @@ impl Interface {
         if parameter.is_some_and(|(descriptor, _)| is_movable(&descriptor)) {
             let slot = self.modulator();
             let result = session.turn_assignment(self.track, slot, (destination, None), detents);
-            self.note_limit(result);
+            self.note_assignment(result);
         }
     }
 
@@ -308,9 +306,17 @@ impl Interface {
     }
 
     pub(super) fn turn_modulator_kind(&mut self, detents: i8, session: &mut Session) {
-        let result = session.turn_modulator_kind(self.track, self.modulator(), detents);
+        let place = moved(
+            self.modulator_kind(session) as u8,
+            detents,
+            ModulatorKind::ALL.len(),
+        );
+        let Some(kind) = ModulatorKind::ALL.get(usize::from(place)) else {
+            return;
+        };
+        let result = session.set_modulator_kind(self.track, self.modulator(), *kind);
         self.modulation.page = 0;
-        self.note_limit(result);
+        self.note(result);
     }
 
     /// Opens the pages of the selected modulator.
@@ -379,7 +385,7 @@ impl Interface {
         };
         let slot = self.modulator();
         let result = session.turn_assignment(self.track, slot, (destination, Some(index)), detents);
-        self.note_limit(result);
+        self.note_assignment(result);
     }
 
     /// Returns the page of the modulator that an octave button leads to, if there is one.

@@ -5,8 +5,8 @@ use vave_engine::{
 };
 use vave_mod::{
     Connection, ConnectionIndex, InsertIndex, Interpolation, LaneIndex, Modulator, ModulatorKind,
-    ModuleDescriptor, Norm, ParameterIndex, Patch, PatchChange, Place, Scope, Source, StepIndex,
-    Sum, TICK_FRAMES, TrackModulation,
+    ModuleDescriptor, Norm, ParameterIndex, Patch, PatchChange, Place, Source, StepIndex, Sum,
+    TICK_FRAMES, TrackModulation,
 };
 use vave_project::{CATALOGUE, Project, Settings, SharedModule, StoredCopy};
 use vave_seq::{
@@ -253,9 +253,8 @@ fn track(number: u8) -> TrackIndex {
 /// Adds the four kinds of modulators, and moves a parameter of a voice, of an insert, and
 /// of the channel.
 fn connect(project: &mut Project, on: u8) {
-    let scopes = [Scope::Voice, Scope::Voice, Scope::Track, Scope::Track];
-    for ((number, kind), scope) in (0..).zip(ModulatorKind::ALL).zip(scopes) {
-        let modulator = Some(Modulator::new(kind, scope));
+    for (number, kind) in (0..).zip(ModulatorKind::ALL) {
+        let modulator = Some(Modulator::new(kind));
         change(project, on, PatchChange::Slot(slot(number), modulator));
     }
     let random = &mut Random::new(17);

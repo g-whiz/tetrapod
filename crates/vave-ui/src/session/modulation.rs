@@ -2,14 +2,17 @@
 
 use vave_engine::SAMPLER;
 use vave_mod::{
-    Descriptor, ModulatorCurve, ModulatorPosition, Norm, Place, SLOTS, SlotIndex, hash,
+    Descriptor, ModulatorCurve, ModulatorKind, ModulatorPosition, Norm, Place, SLOTS, SlotIndex,
+    hash,
 };
 use vave_seq::{HistoryError, OTHER_BYTES, TRACKS, TrackIndex};
 
 use super::{Session, TrackKind, UndoKey, to_bytes};
 use crate::{
     MixerRow,
-    modulators::{Assignment, Destination, Item, Limit, Modulation, Part, moved_step, parameter},
+    modulators::{
+        Assignment, Destination, Item, Modulation, NoFreeConnection, Part, moved_step, parameter,
+    },
     sound,
 };
 
@@ -96,23 +99,23 @@ impl Session {
     }
 
     /// Turns the amount by which a modulator moves a parameter. An amount of 0 takes the
-    /// connection back. A new one takes the place `wanted` if that is free. Returns the limit if no
-    /// more connection fits.
+    /// connection back. A new one takes the place `wanted` if that is free. Returns whether the
+    /// turn was refused, because the track has no free connection.
     pub(crate) fn turn_assignment(
         &mut self,
         track: TrackIndex,
         slot: SlotIndex,
         (destination, wanted): (Destination, Option<u8>),
         detents: i8,
-    ) -> Result<Option<Limit>, HistoryError> {
+    ) -> Result<bool, HistoryError> {
         let modulators = self.modulation.track(track);
         match modulators.assigned(slot, destination, wanted, detents) {
-            Err(limit) => Ok(Some(limit)),
-            Ok(None) => Ok(None),
+            Err(NoFreeConnection) => Ok(true),
+            Ok(None) => Ok(false),
             Ok(Some((place, assignment))) => {
                 let value = assignment.map_or([0; OTHER_BYTES], Assignment::to_bytes);
                 self.change_modulation(track, Part::Assignment(place), value)?;
-                Ok(None)
+                Ok(false)
             }
         }
     }
@@ -160,23 +163,19 @@ impl Session {
         self.change_modulation(track, Part::Item(slot, Item::Step(step)), value)
     }
 
-    /// Chooses another kind for a modulator, which keeps what it moves. Returns the limit if
-    /// the turn has skipped a kind without room for that.
-    pub(crate) fn turn_modulator_kind(
+    /// Chooses another kind for a modulator, which keeps what it moves.
+    pub(crate) fn set_modulator_kind(
         &mut self,
         track: TrackIndex,
         slot: SlotIndex,
-        detents: i8,
-    ) -> Result<Option<Limit>, HistoryError> {
-        let modulators = self.modulation.track(track);
-        let (kind, limit) = modulators.turned_kind(slot, detents);
-        if kind == modulators.get(slot).kind() {
-            return Ok(limit);
+        kind: ModulatorKind,
+    ) -> Result<(), HistoryError> {
+        if kind == self.modulation.track(track).get(slot).kind() {
+            return Ok(());
         }
         let mut value = [0; OTHER_BYTES];
         value[0] = kind as u8;
-        self.change_modulation(track, Part::Item(slot, Item::Kind), value)?;
-        Ok(limit)
+        self.change_modulation(track, Part::Item(slot, Item::Kind), value)
     }
 
     /// Replaces a part, and forgets the change if the undo has no room for the old value.

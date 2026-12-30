@@ -234,7 +234,6 @@ pub(crate) struct VoiceTarget {
     curve: PreparedCurve,
     /// The sum of everything that moves it for the track.
     start: Sum,
-    pub(crate) parameter: ParameterIndex,
     links: Links,
     /// The sources that the links read, as in [`Targets`], but without the values that a note
     /// adds.
@@ -245,7 +244,6 @@ impl VoiceTarget {
     const UNUSED: Self = Self {
         curve: PreparedCurve::ZERO,
         start: Sum::new(0.0),
-        parameter: ParameterIndex::FIRST,
         links: Links::NONE,
         sources: SourceIndex::NEW_START,
     };
@@ -298,8 +296,8 @@ pub(crate) enum LaneRole {
     /// Connections add to the value for the whole track.
     Linked(u8),
     Macro(MacroIndex),
-    /// As `Alone` or `Voices`, for a parameter of a modulator.
-    Slot(SlotIndex, Entry),
+    /// As `Alone`, for a parameter of a modulator.
+    Slot(SlotIndex),
 }
 
 /// What has changed since the last tick, besides the targets.
@@ -342,15 +340,15 @@ pub(crate) struct LaneTarget {
     pub(crate) role: LaneRole,
 }
 
-/// The targets among the parameters of one slot, or among all others.
+/// The targets that are no parameters of slots.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct SlotTargets {
+pub(crate) struct SoundTargets {
     /// Those that connections move for the whole track.
     pub(crate) track: Span,
     pub(crate) voice: Span,
 }
 
-impl SlotTargets {
+impl SoundTargets {
     const EMPTY: Self = Self {
         track: Span::EMPTY,
         voice: Span::EMPTY,
@@ -382,9 +380,9 @@ pub(crate) struct Targets {
     links: [Link; CONNECTIONS],
     lanes: [Option<LaneTarget>; LANES],
     pub(crate) has_lanes: bool,
-    pub(crate) slots: [SlotTargets; SLOTS],
-    /// The targets that are no parameters of slots.
-    pub(crate) sounds: SlotTargets,
+    /// The targets among the parameters of each slot.
+    pub(crate) slots: [Span; SLOTS],
+    pub(crate) sounds: SoundTargets,
     pub(crate) macros: [Sum; MACROS],
     /// The sources that a connection reads for each voice, one bit for each.
     pub(crate) voice_sources: u16,
@@ -400,8 +398,8 @@ impl Targets {
         links: [Link::UNUSED; CONNECTIONS],
         lanes: [None; LANES],
         has_lanes: false,
-        slots: [SlotTargets::EMPTY; SLOTS],
-        sounds: SlotTargets::EMPTY,
+        slots: [Span::EMPTY; SLOTS],
+        sounds: SoundTargets::EMPTY,
         macros: [Sum::new(0.0); MACROS],
         voice_sources: 0,
     };
@@ -539,7 +537,7 @@ impl Targets {
         }
         let row = target.map_or(Entry::NONE, |target| target.voice_row);
         match Place::of(parameter) {
-            Place::Slot(slot) => LaneRole::Slot(slot, row),
+            Place::Slot(slot) => LaneRole::Slot(slot),
             Place::Instrument | Place::Insert(_) | Place::NoteEffects | Place::Channel => row
                 .position()
                 .map_or(LaneRole::Alone, |_| LaneRole::Voices(row)),
@@ -583,11 +581,11 @@ impl Targets {
             let row = match lane.role {
                 LaneRole::Alone | LaneRole::Linked(_) => continue,
                 LaneRole::Voices(row) => row,
-                LaneRole::Slot(slot, row) => {
+                LaneRole::Slot(slot) => {
                     if is_new {
                         moved.insert(slot);
                     }
-                    row
+                    continue;
                 }
                 LaneRole::Macro(number) => {
                     if let Some(entry) = self.macros.get_mut(number.position()) {
@@ -736,7 +734,6 @@ impl Targets {
             *row = VoiceTarget {
                 curve: target.curve,
                 start: target.start,
-                parameter,
                 ..VoiceTarget::UNUSED
             };
             rows += 1;
@@ -830,28 +827,32 @@ impl Targets {
         }
     }
 
+    /// Divides the first `linked` targets by the place of their parameters. The `rows` targets
+    /// that differ between voices are never parameters of a slot.
     fn divide_by_slot(&mut self, linked: usize, rows: usize) {
         let linked = self.list.iter().take(linked).map(|target| target.parameter);
-        let voiced = self.voice_list.iter().take(rows);
         let mut linked = linked.peekable();
-        let mut voiced = voiced.map(|target| target.parameter).peekable();
-        let (mut track, mut voice) = (Span::EMPTY, Span::EMPTY);
+        let mut span = Span::EMPTY;
         let mut take = |end: usize| {
-            track.start = track.end;
-            voice.start = voice.end;
-            let is_inside = |parameter: &ParameterIndex| parameter.position() < end;
-            while linked.next_if(is_inside).is_some() {
-                track.end += 1;
+            span.start = span.end;
+            while linked
+                .next_if(|parameter| parameter.position() < end)
+                .is_some()
+            {
+                span.end += 1;
             }
-            while voiced.next_if(is_inside).is_some() {
-                voice.end += 1;
-            }
-            SlotTargets { track, voice }
+            span
         };
         for (slot, targets) in (1..).zip(&mut self.slots) {
             *targets = take(slot * SLOT_PARAMETERS);
         }
-        self.sounds = take(PARAMETERS);
+        self.sounds = SoundTargets {
+            track: take(PARAMETERS),
+            voice: Span {
+                start: 0,
+                end: u8::try_from(rows).unwrap_or_default(),
+            },
+        };
     }
 }
 

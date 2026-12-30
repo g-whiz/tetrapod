@@ -258,24 +258,24 @@ pub const MIXER: Cycles = Cycles::thousands(225);
 
 /// The modulation of a synthesizer track with all connections in use and 4 voices, without
 /// the start of a note, from the kernel `synthesizer`.
-pub const SYNTHESIZER_MODULATION: Cycles = Cycles::thousands(38);
+pub const SYNTHESIZER_MODULATION: Cycles = Cycles::thousands(23);
 
 /// The same with the patch of the kernel `synthesizer-plain`.
-pub const PLAIN_SYNTHESIZER_MODULATION: Cycles = Cycles::thousands(20);
+pub const PLAIN_SYNTHESIZER_MODULATION: Cycles = Cycles::thousands(16);
 
 /// The modulation of a break track in the block in which a chop starts, from the kernel
 /// `sampler`. The first block of a new patch takes about 19 thousand cycles more.
-pub const SAMPLER_MODULATION: Cycles = Cycles::thousands(30);
+pub const SAMPLER_MODULATION: Cycles = Cycles::thousands(22);
 
 /// The same with the patch of the kernel `sampler-plain`.
-pub const PLAIN_SAMPLER_MODULATION: Cycles = Cycles::thousands(21);
+pub const PLAIN_SAMPLER_MODULATION: Cycles = Cycles::thousands(18);
 
 /// The modulation of a drum track with the start of 4 hits, from the kernel
 /// `load-track-drums`.
-pub const KIT_MODULATION: Cycles = Cycles::thousands(50);
+pub const KIT_MODULATION: Cycles = Cycles::thousands(43);
 
 /// The same with the patch of the kernel `kit-plain`.
-pub const PLAIN_KIT_MODULATION: Cycles = Cycles::thousands(15);
+pub const PLAIN_KIT_MODULATION: Cycles = Cycles::thousands(10);
 
 /// The quick sum with which each plan begins, with the step of the pressure, from the kernel
 /// `voice-plan-quiet`. The reserve of the budget has to hold it.

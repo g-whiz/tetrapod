@@ -225,7 +225,7 @@ fn settings_outside_their_ranges_are_refused() {
 
 #[test]
 fn codes_outside_their_ranges_are_refused() {
-    let cases: [(u8, &[u8], usize); 14] = [
+    let cases: [(u8, &[u8], usize); 16] = [
         (2, &[8, 4, 0], 0),
         (3, &[4; 25], 0),
         (4, &[4, 0, 0, 0, 0, 0, 0], 0),
@@ -237,6 +237,8 @@ fn codes_outside_their_ranges_are_refused() {
         (0x11, &[6, 0, 0], 0),
         (0x11, &[0x20, 0, 0], 0),
         (0x12, &[4, 0, 0, 0], 0),
+        (0x12, &[0, 0, 1, 0], 2),
+        (0x12, &[0, 1, 1, 0], 2),
         (0x12, &[0, 0, 2, 0], 2),
         (0x12, &[0, 2, 0, 0, 15], 4),
         (0x13, &[32, 1, 0, 1, 0, 0, 0], 0),

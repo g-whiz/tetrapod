@@ -11,7 +11,7 @@ use vave_engine::{
 };
 use vave_mod::{
     Amount, Connection, ConnectionIndex, Interpolation, LaneIndex, Modulator, ModulatorKind,
-    ModuleDescriptor, Norm, Patch, PatchChange, Place, Scope, SlotIndex, Source, Unit,
+    ModuleDescriptor, Norm, Patch, PatchChange, Place, SlotIndex, Source, Unit,
 };
 use vave_seq::{
     BLOCK_FRAMES, Balance, BlockOutput, ClipId, ClipIndex, ClipStep, Command, Edit, Frames,
@@ -282,8 +282,7 @@ impl<'a> Stage<'a> {
             ModulatorKind::Random,
         ];
         for (slot, kind) in SlotIndex::all().zip(kinds) {
-            let scope = [Scope::Track, Scope::Voice][random.below(2) as usize];
-            let modulator = Modulator::new(kind, scope);
+            let modulator = Modulator::new(kind);
             self.change(track, PatchChange::Slot(slot, Some(modulator)));
         }
         let places = [Place::Instrument, Place::Channel];

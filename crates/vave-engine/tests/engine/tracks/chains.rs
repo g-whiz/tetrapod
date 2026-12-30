@@ -6,7 +6,7 @@ use vave_engine::{
 };
 use vave_mod::{
     Access, Amount, Connection, ConnectionIndex, InsertIndex, Modulator, ModulatorKind,
-    ModuleDescriptor, Norm, ParameterIndex, Patch, PatchChange, Place, Scope, SlotIndex, Source,
+    ModuleDescriptor, Norm, ParameterIndex, Patch, PatchChange, Place, SlotIndex, Source,
     TrackModulation,
 };
 use vave_seq::{
@@ -310,7 +310,7 @@ fn a_track_plays_its_parts_while_its_patch_changes_and_returns() {
 fn shake(stage: &mut Stage<'_>, insert: Place, effect: &'static ModuleDescriptor) {
     stage.change(0, PatchChange::Module(insert, Some(effect)));
     let slot = SlotIndex::new(0).unwrap();
-    let lfo = Modulator::new(ModulatorKind::Lfo, Scope::Track);
+    let lfo = Modulator::new(ModulatorKind::Lfo);
     stage.change(0, PatchChange::Slot(slot, Some(lfo)));
     stage.set(0, Place::Slot(slot), 1, Norm::ONE);
     for place in ConnectionIndex::all() {

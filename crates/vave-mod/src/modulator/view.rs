@@ -15,6 +15,8 @@ pub struct ModulatorPosition {
     note: u32,
     cycle: u32,
     place: f32,
+    /// The output of an envelope that runs, which depends on where its stage has started.
+    level: Option<f32>,
 }
 
 impl ModulatorPosition {
@@ -28,6 +30,7 @@ impl ModulatorPosition {
             note,
             cycle,
             place: place.clamp(0.0, 1.0),
+            level: None,
         }
     }
 
@@ -59,7 +62,10 @@ impl ModulatorPosition {
         match present {
             State::Envelope(envelope) => {
                 let (stage, progress) = envelope.position();
-                Self::new(kind, note, stage, progress)
+                Self {
+                    level: Some(envelope.level()),
+                    ..Self::new(kind, note, stage, progress)
+                }
             }
             State::Clock(_) | State::Random(_) => {
                 let Cycles { whole, fraction } = present.cycles();
@@ -71,8 +77,10 @@ impl ModulatorPosition {
 
 /// The output of a modulator at any position, for a screen that draws it.
 ///
-/// It comes from the same functions as the sound. The parameters stand still, and the release
-/// of an envelope starts from its sustain.
+/// It comes from the same functions as the sound. The parameters stand still. At a position
+/// that the caller has created, the attack of an envelope starts from 0 and its release from
+/// its sustain. A position that a track has reported gives the output of that track, also after
+/// a note has started the envelope again on the way.
 ///
 /// # Examples
 ///
@@ -129,16 +137,21 @@ impl ModulatorCurve {
 
     /// Returns the output, which is from 0 to 1 for an envelope and for a unipolar LFO or random
     /// modulator, and from -1 to 1 for the rest.
+    #[must_use]
+    #[inline]
+    pub fn output(&mut self, position: ModulatorPosition) -> f32 {
+        match position.level {
+            Some(level) => level,
+            None => self.output_at(position.note, position.cycle, position.place),
+        }
+    }
+
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "a place lies between 0 and 1, and a conversion to an integer saturates"
     )]
-    #[must_use]
-    pub fn output(&mut self, position: ModulatorPosition) -> f32 {
-        let ModulatorPosition {
-            note, cycle, place, ..
-        } = position;
+    fn output_at(&mut self, note: u32, cycle: u32, place: f32) -> f32 {
         let clock = Clock::starting_at(Cycles {
             whole: cycle,
             fraction: (place * 4_294_967_296.0) as u32,

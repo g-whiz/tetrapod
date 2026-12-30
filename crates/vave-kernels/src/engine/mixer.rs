@@ -6,7 +6,7 @@ use vave_engine::{
     mixer::{Mixer, MixerChange, Performance},
 };
 use vave_mod::{
-    Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange, Place, Scope,
+    Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange, Place,
     SlotIndex, Source, TrackModulation,
 };
 use vave_seq::{TRACKS, TrackIndex};
@@ -67,7 +67,7 @@ fn set_up(modulation: &mut TrackModulation) {
         debug_assert!(result.is_ok(), "{change:?} gave {result:?}");
     };
     apply(PatchChange::Module(Place::Channel, Some(&CHANNEL)));
-    let lfo = Modulator::new(ModulatorKind::Lfo, Scope::Track);
+    let lfo = Modulator::new(ModulatorKind::Lfo);
     let slot = SlotIndex::all().next();
     if let Some(slot) = slot {
         apply(PatchChange::Slot(slot, Some(lfo)));

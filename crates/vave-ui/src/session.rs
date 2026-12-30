@@ -899,7 +899,7 @@ fn exchange(
 
 #[cfg(test)]
 mod tests {
-    use vave_mod::{InsertIndex, SlotIndex};
+    use vave_mod::{InsertIndex, ModulatorKind, SlotIndex};
     use vave_seq::TrackIndex;
 
     use super::{Chops, Effects, Modulation, Session, Sounds};
@@ -932,9 +932,10 @@ mod tests {
                 session.set_effect(track, slot, Effect::new(kind))
             }
             6 => session.turn_send(value % 6, detents),
-            7 => session
-                .turn_modulator_kind(track, of_modulator, detents)
-                .map(|_| ()),
+            7 => {
+                let kind = ModulatorKind::ALL[usize::from(value) % ModulatorKind::ALL.len()];
+                session.set_modulator_kind(track, of_modulator, kind)
+            }
             8 => session.turn_sound(sampler, value, detents),
             _ => session
                 .turn_assignment(

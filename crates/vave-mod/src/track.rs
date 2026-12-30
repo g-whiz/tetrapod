@@ -1,23 +1,23 @@
-use core::{mem, slice};
+use core::mem;
 
 use crate::{
     Curve, InsertIndex, LANES, LaneIndex, MacroIndex, Modulator, ModulatorKind, ModulatorPosition,
     NoteValues, ParameterIndex, Patch, PatchChange, PatchError, Place, SLOT_PARAMETERS, SLOTS,
-    Scope, Segment, SlotIndex, SongPosition, Source, Sum, VOICES, VoiceIndex,
+    Segment, SlotIndex, SongPosition, Source, Sum, VOICES, VoiceIndex,
     counts::PARAMETERS,
     cycles::Cycles,
     hash::RandomStream,
     modulator::{Inputs, NoteStart, Restart, Settings, SlotValues, State},
     place::macro_number,
     source::{SourceIndex, Sources},
-    targets::{Entry, Moved, SlotTargets, Targets},
-    voice::{Column, Voices},
+    targets::{Moved, SoundTargets, Span, Targets},
+    voice::Voices,
 };
 
 const NOTE_STREAM: u8 = u8::MAX;
 
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(size_of::<TrackModulation>() == 6080);
+const _: () = assert!(size_of::<TrackModulation>() == 5540);
 
 /// Evaluates the parameters of a track, its modulators, and its lanes at each
 /// control tick.
@@ -32,13 +32,13 @@ const _: () = assert!(size_of::<TrackModulation>() == 6080);
 ///
 /// ```
 /// use vave_mod::{
-///     Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, PatchChange, Place, Scope,
+///     Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, PatchChange, Place,
 ///     SlotIndex, SongPosition, Source, TrackModulation,
 /// };
 ///
 /// let mut track = TrackModulation::new();
 /// let [first, second] = [SlotIndex::new(0)?, SlotIndex::new(1)?];
-/// let lfo = Some(Modulator::new(ModulatorKind::Lfo, Scope::Track));
+/// let lfo = Some(Modulator::new(ModulatorKind::Lfo));
 /// track.apply(&PatchChange::Slot(first, lfo))?;
 /// track.apply(&PatchChange::Slot(second, lfo))?;
 ///
@@ -65,7 +65,10 @@ pub struct TrackModulation {
     slots: [Slot; SLOTS],
     sources: Sources,
     voices: Voices,
+    /// The voice that started last.
     latest: Option<VoiceIndex>,
+    /// The voices whose note has not ended, one bit for each.
+    held: u8,
     latest_note: NoteStart,
     /// Whether the last tick was the first one of a note.
     has_new_note: bool,
@@ -77,19 +80,15 @@ pub struct TrackModulation {
 #[derive(Clone, Copy, Debug)]
 struct Slot {
     modulator: Option<Modulator>,
-    /// The position among the slots that run once per voice.
-    row: Entry,
     restart: Restart,
     random: RandomStream,
     settings: Settings,
-    /// The state of a slot of the track, or the common phase of all voices.
     state: State,
 }
 
 impl Slot {
     const EMPTY: Self = Self {
         modulator: None,
-        row: Entry::NONE,
         restart: Restart::Never,
         random: RandomStream::new(0, 0),
         settings: Settings::NONE,
@@ -123,6 +122,7 @@ impl TrackModulation {
             sources: Sources::INITIAL,
             voices: Voices::IDLE,
             latest: None,
+            held: 0,
             latest_note: NoteStart::NONE,
             has_new_note: false,
             position: Cycles::ZERO,
@@ -195,10 +195,10 @@ impl TrackModulation {
     /// # Examples
     ///
     /// ```
-    /// use vave_mod::{Modulator, ModulatorKind, Patch, PatchChange, Scope, SlotIndex, TrackModulation};
+    /// use vave_mod::{Modulator, ModulatorKind, Patch, PatchChange, SlotIndex, TrackModulation};
     ///
     /// let mut patch = Patch::new();
-    /// let lfo = Modulator::new(ModulatorKind::Lfo, Scope::Voice);
+    /// let lfo = Modulator::new(ModulatorKind::Lfo);
     /// patch.apply(&PatchChange::Slot(SlotIndex::new(0)?, Some(lfo)))?;
     ///
     /// let mut track = TrackModulation::new();
@@ -212,6 +212,7 @@ impl TrackModulation {
         self.sources = Sources::INITIAL;
         self.voices.end_all();
         self.latest = None;
+        self.held = 0;
         self.latest_note = NoteStart {
             position: self.position,
             ..NoteStart::NONE
@@ -272,9 +273,7 @@ impl TrackModulation {
     /// the new position.
     pub fn set_position(&mut self, position: SongPosition) {
         let previous = mem::replace(&mut self.position, position.0);
-        let notes = self.voices.notes.iter_mut().chain([&mut self.latest_note]);
-        let starts = notes.map(|note| &mut note.position);
-        for start in starts.chain([&mut self.clip_start]) {
+        for start in [&mut self.latest_note.position, &mut self.clip_start] {
             *start = position.0.since(previous.since(*start));
         }
     }
@@ -282,26 +281,24 @@ impl TrackModulation {
     /// Starts a note on a voice, at the end of the last tick or at the position
     /// that [`set_position`](Self::set_position) has set since.
     ///
-    /// Envelopes start from their current level, which is 0 unless the voice was
-    /// still sounding.
+    /// The envelopes of the track start again from their current level.
     pub fn note_on(&mut self, voice: VoiceIndex, note: &NoteValues) {
         let (level, key) = note.sources();
         let random = RandomStream::new(self.patch.seed(), NOTE_STREAM)
             .of_note(note.count())
             .value(0);
         let sources = [level, key, random];
-        let start = NoteStart {
+        self.latest = Some(voice);
+        self.held |= bit(voice);
+        self.latest_note = NoteStart {
             count: note.count(),
             position: self.position,
         };
-        self.latest = Some(voice);
-        self.latest_note = start;
         self.changed |= self.sources.set_note(sources);
 
         let sounding = self.voices.sounding(voice);
         let column = sounding.unwrap_or_else(|| self.voices.start(voice));
         let place = column.position();
-        self.voices.notes[place] = start;
         let offsets = SourceIndex::OFFSETS.into_iter().zip(note.offsets());
         for (source, value) in SourceIndex::NOTE.into_iter().zip(sources).chain(offsets) {
             if let Some(row) = self.voices.sources.of_mut(source) {
@@ -310,38 +307,51 @@ impl TrackModulation {
         }
         self.moved.notes = true;
         for slot in &mut self.slots {
-            let Some(modulator) = slot.modulator else {
-                continue;
-            };
-            let row = slot.row.position();
-            if let Some(states) = row.and_then(|row| self.voices.states.get_mut(row)) {
-                let state = &mut states[place];
-                if sounding.is_none() {
-                    *state = State::new(modulator.kind());
-                }
-                state.start(match slot.restart {
-                    Restart::Note => Cycles::ZERO,
-                    Restart::Clip | Restart::Never => slot.state.cycles(),
-                });
-            } else if slot.restart == Restart::Note {
-                slot.state.start(Cycles::ZERO);
+            if slot.restart == Restart::Note {
+                slot.state.start();
             }
         }
     }
 
-    /// Releases the note on a voice, so its envelopes start their release.
+    /// Releases the note on a voice. The envelopes start their release when the last
+    /// held note ends.
     ///
-    /// The voice goes on until [`end_voice`](Self::end_voice). An envelope of the
-    /// track follows the voice that started last.
+    /// The voice goes on until [`end_voice`](Self::end_voice).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_mod::{
+    ///     Modulator, ModulatorKind, Norm, NoteValues, PatchChange, SlotIndex, SongPosition,
+    ///     TrackModulation, VoiceIndex,
+    /// };
+    ///
+    /// const RELEASE: u32 = 4;
+    ///
+    /// let mut track = TrackModulation::new();
+    /// let slot = SlotIndex::new(0)?;
+    /// let envelope = Modulator::new(ModulatorKind::Envelope);
+    /// track.apply(&PatchChange::Slot(slot, Some(envelope)))?;
+    /// let [low, high] = [VoiceIndex::new(0)?, VoiceIndex::new(1)?];
+    /// track.note_on(low, &NoteValues::new(0, 48.0, Norm::ONE));
+    /// track.note_on(high, &NoteValues::new(1, 60.0, Norm::ONE));
+    ///
+    /// track.note_off(high);
+    /// track.tick(SongPosition::START);
+    /// assert!(track.modulator_position(slot).is_some_and(|at| at.cycle() < RELEASE));
+    /// track.note_off(low);
+    /// track.tick(SongPosition::START);
+    /// assert!(track.modulator_position(slot).is_some_and(|at| at.cycle() == RELEASE));
+    /// # Ok::<(), Box<dyn core::error::Error>>(())
+    /// ```
     pub fn note_off(&mut self, voice: VoiceIndex) {
-        if self.latest == Some(voice) {
+        let others = self.held & !bit(voice);
+        let was_last = self.held != 0 && others == 0;
+        self.held = others;
+        if was_last {
             for slot in &mut self.slots {
                 slot.state.release();
             }
-        }
-        let place = self.voices.column(voice).position();
-        for states in &mut self.voices.states {
-            states[place].release();
         }
     }
 
@@ -367,13 +377,7 @@ impl TrackModulation {
             if slot.modulator.is_none() || slot.restart != Restart::Clip {
                 continue;
             }
-            slot.state.start(Cycles::ZERO);
-            let row = slot.row.position();
-            if let Some(states) = row.and_then(|row| self.voices.states.get_mut(row)) {
-                for state in states {
-                    state.start(Cycles::ZERO);
-                }
-            }
+            slot.state.start();
         }
     }
 
@@ -425,11 +429,10 @@ impl TrackModulation {
         if self.moved.macros {
             self.read_macros();
         }
-        let latest = self.latest.and_then(|voice| self.voices.sounding(voice));
         for index in SlotIndex::all() {
-            self.run_slot(index, latest);
+            self.run_slot(index);
         }
-        self.evaluate(self.targets.sounds);
+        self.evaluate();
         self.moved = Moved::NOTHING;
         self.changed = 0;
     }
@@ -533,20 +536,19 @@ impl TrackModulation {
 
     /// Returns where the modulator of a slot was at the end of the last [`tick`](Self::tick).
     ///
-    /// One that runs once per voice gives the position in the voice that started last, or `None`
-    /// if that voice is silent. An empty slot has no position.
+    /// An empty slot has no position.
     ///
     /// # Examples
     ///
     /// ```
     /// use vave_mod::{
-    ///     Modulator, ModulatorKind, PatchChange, Scope, SlotIndex, SongPosition, TrackModulation,
+    ///     Modulator, ModulatorKind, PatchChange, SlotIndex, SongPosition, TrackModulation,
     /// };
     ///
     /// let mut track = TrackModulation::new();
     /// let slot = SlotIndex::new(0)?;
     /// assert_eq!(track.modulator_position(slot), None);
-    /// let lfo = Modulator::new(ModulatorKind::Lfo, Scope::Track);
+    /// let lfo = Modulator::new(ModulatorKind::Lfo);
     /// track.apply(&PatchChange::Slot(slot, Some(lfo)))?;
     /// track.tick(SongPosition::START);
     /// assert!(track.modulator_position(slot).is_some_and(|position| position.place() > 0.0));
@@ -560,12 +562,7 @@ impl TrackModulation {
             Restart::Note => self.latest_note.count,
             Restart::Clip | Restart::Never => 0,
         };
-        let Some(row) = slot.row.position() else {
-            return Some(ModulatorPosition::of(kind, &slot.state, note));
-        };
-        let column = self.voices.sounding(self.latest?)?;
-        let state = self.voices.states.get(row)?.get(column.position())?;
-        Some(ModulatorPosition::of(kind, state, note))
+        Some(ModulatorPosition::of(kind, &slot.state, note))
     }
 
     /// Returns the value of a parameter for a voice after its curve.
@@ -698,21 +695,12 @@ impl TrackModulation {
             return;
         };
         let state = State::new(modulator.kind());
-        let row = match modulator.scope() {
-            Scope::Voice => Entry::new(index.position()),
-            Scope::Track => Entry::NONE,
-        };
         if let Some(slot) = self.slots.get_mut(index.position()) {
             *slot = Slot {
                 modulator: Some(modulator),
-                row,
                 state,
                 ..Slot::EMPTY
             };
-        }
-        let states = row.position();
-        if let Some(states) = states.and_then(|row| self.voices.states.get_mut(row)) {
-            states.fill(state);
         }
     }
 
@@ -762,41 +750,18 @@ impl TrackModulation {
         }
     }
 
-    /// Computes the targets whose sources have changed since the last tick, and returns
-    /// whether one of them moves for the whole track.
+    /// Computes the parameters of a slot and then its output.
     #[inline]
-    fn evaluate(&mut self, targets: SlotTargets) -> bool {
-        let changed = self.changed;
-        let has_new = !targets.track.is_empty()
-            && self
-                .targets
-                .evaluate_track(targets.track, changed, &self.sources, &mut self.values);
-        if !targets.voice.is_empty() {
-            self.targets.evaluate_voices(
-                targets.voice,
-                changed,
-                self.moved.notes,
-                &mut self.voices,
-            );
-        }
-        has_new
-    }
-
-    /// Computes the parameters of a slot and then its output. `latest` is the
-    /// column of the voice that started last, if it still sounds.
-    #[inline]
-    fn run_slot(&mut self, index: SlotIndex, latest: Option<Column>) {
+    fn run_slot(&mut self, index: SlotIndex) {
         let place = index.position() % SLOTS;
         let Some(modulator) = self.slots[place].modulator else {
             return;
         };
         let targets = self.targets.slots[place];
-        let has_new = self.evaluate(targets);
+        let has_new = self.evaluate_track(targets);
         let slot = &mut self.slots[place];
-        let kind = modulator.kind();
-        let values = slot_values(&self.values, index);
         if has_new || self.moved.contains(index) {
-            slot.settings = Settings::new(kind, values);
+            slot.settings = Settings::new(modulator.kind(), slot_values(&self.values, index));
             slot.random = RandomStream::new(self.patch.seed(), index.number());
         }
         let inputs = Inputs {
@@ -805,63 +770,37 @@ impl TrackModulation {
             restart: slot.restart,
             steps: self.patch.steps(index),
             random: slot.random,
+            note: self.latest_note,
         };
-        let source = SourceIndex::of(Source::Slot(index));
-        let voices = &mut self.voices;
-        let count = voices.count();
-        let row = slot.row.position();
-        let Some(states) = row.and_then(|row| voices.states.get_mut(row)) else {
-            let mut output = 0.0;
-            slot.settings.advance(
-                &inputs,
-                slice::from_ref(&self.latest_note),
-                slice::from_mut(&mut slot.state),
-                slice::from_mut(&mut output),
-            );
-            self.set_source(Source::Slot(index), output);
-            return;
-        };
+        let output = slot.settings.advance(&inputs, &mut slot.state);
+        self.set_source(Source::Slot(index), output);
+    }
 
-        slot.settings.advance_clock(&inputs, &mut slot.state);
-        let states = states.get_mut(..count).unwrap_or_default();
-        let Some(outputs) = voices.sources.of_mut(source) else {
-            return;
-        };
-        let before = *outputs;
-        let columns = states.iter_mut().zip(&voices.notes).zip(&mut *outputs);
-        if targets.voice.is_empty() {
-            slot.settings
-                .advance(&inputs, &voices.notes, states, outputs);
-        } else {
-            let own_targets = self.targets.voice_list.get(targets.voice.range());
-            let own_values = voices.values.get(targets.voice.range());
-            for (column, ((state, note), output)) in columns.enumerate() {
-                let mut values = *values;
-                let own = own_targets.unwrap_or_default().iter();
-                for (target, own) in own.zip(own_values.unwrap_or_default()) {
-                    let offset = usize::from(target.parameter.slot_offset());
-                    if let Some((value, own)) = values.get_mut(offset).zip(own.get(column)) {
-                        *value = *own;
-                    }
-                }
-                Settings::new(kind, &values).advance(
-                    &inputs,
-                    slice::from_ref(note),
-                    slice::from_mut(state),
-                    slice::from_mut(output),
-                );
-            }
-        }
-        let is_steady =
-            kind != ModulatorKind::Lfo && before.map(f32::to_bits) == outputs.map(f32::to_bits);
-        if !is_steady {
-            self.changed |= source.bit();
-        }
-        if let Some(column) = latest {
-            let output = outputs[column.position()];
-            self.changed |= self.sources.set(source, output);
+    /// Computes targets whose sources have changed since the last tick, and returns whether
+    /// there was one.
+    #[inline]
+    fn evaluate_track(&mut self, targets: Span) -> bool {
+        !targets.is_empty()
+            && self
+                .targets
+                .evaluate_track(targets, self.changed, &self.sources, &mut self.values)
+    }
+
+    /// Computes the targets that are no parameters of slots, first for the track and then for
+    /// each voice.
+    #[inline]
+    fn evaluate(&mut self) {
+        let SoundTargets { track, voice } = self.targets.sounds;
+        self.evaluate_track(track);
+        if !voice.is_empty() {
+            self.targets
+                .evaluate_voices(voice, self.changed, self.moved.notes, &mut self.voices);
         }
     }
+}
+
+fn bit(voice: VoiceIndex) -> u8 {
+    1 << (voice.position() % VOICES)
 }
 
 fn slot_values(values: &[f32; PARAMETERS], slot: SlotIndex) -> &SlotValues {

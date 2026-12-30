@@ -1,5 +1,5 @@
 use vave_mod::{
-    Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange, Place, Scope,
+    Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange, Place,
     SlotIndex, Source,
 };
 
@@ -77,7 +77,7 @@ fn full_modulation_and_random_changes_give_finite_sound() {
     for _ in 0..12 {
         let mut stage = Stage::new(&[]);
         for (slot, kind) in SlotIndex::all().zip(KINDS.into_iter().cycle()) {
-            let modulator = Modulator::new(kind, Scope::Voice);
+            let modulator = Modulator::new(kind);
             stage.apply(PatchChange::Slot(slot, Some(modulator)));
             let rate = stage.modulation.patch().parameter(Place::Slot(slot), 1);
             if kind == ModulatorKind::Lfo {

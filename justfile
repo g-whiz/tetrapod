@@ -407,11 +407,12 @@ check-device-stack-depth: (device-build "vave-firmware") (device-build "vave-fir
 check-device-frame-sizes: (device-build "vave-dsp-check")
     @scripts/check-frame-sizes target/device/vave-dsp-check.elf
 
-# Check that the section for code in RAM holds the functions of crates/vave-firmware/ram-code.txt in the test build, and those of ram-code-release.txt in the release build, and no others, and that nothing calls them before they are copied
+# Check that the section for code in RAM holds the functions of crates/vave-firmware/ram-code.txt in the test build, and those of ram-code-release.txt in the release build, and no others, that nothing calls them before they are copied, and that the code in the flash may grow by 16 KiB before a call between it and the RAM reaches too far
 [group('device')]
 check-device-ram-code: (device-build "vave-firmware") (device-build "vave-firmware-test")
     @scripts/check-ram-code crates/vave-firmware/ram-code-release.txt target/device/vave-firmware.elf
     @scripts/check-ram-code crates/vave-firmware/ram-code.txt target/device/vave-firmware-test.elf
+    @scripts/propose-ram-code room 16384 target/device/vave-firmware target/device/vave-firmware-test
 
 # Check that no function of the release build or the test build multiplies or divides 64-bit numbers, apart from the measurements of the test build and the recovery core, which the check does not see
 [group('device')]
@@ -540,10 +541,16 @@ ram-code-record RECORDING IMAGE="vave-firmware-test": (device-build IMAGE)
 ram-code-propose RECORDING BYTES="92916" IMAGE="vave-firmware-test": (device-build IMAGE)
     @scripts/propose-ram-code list "target/device/$3" "$1" "$2"
 
-# Check that the choice of the functions for RAM saves the most, stays within its limit, names nothing outside the crates that may run from RAM, and refuses recordings and builds that it cannot read
+# Print crates/vave-firmware/ram-code.txt, or ram-code-release.txt for the IMAGE vave-firmware, in the order that leaves the code in the flash the most room to grow. The IMAGE has to link with the present order
+[group('device')]
+ram-code-order IMAGE="vave-firmware-test": (device-build IMAGE)
+    @scripts/propose-ram-code order "target/device/$1"
+
+# Check that the choice of the functions for RAM saves the most, stays within its limit, names nothing outside the crates that may run from RAM, and refuses recordings and builds that it cannot read, and that the order of these functions leaves the code in the flash the most room
 [group('device')]
 ram-code-propose-self-test: (device-build "vave-firmware-test")
     @scripts/self-test-ram-code-choice
+    @scripts/self-test-ram-code-reach
 
 # Let the test build time the songs of the real engine in the emulator, collect its reports as the host does, and check that the instructions of each song are within 3 % of those of device-cost
 [group('device')]

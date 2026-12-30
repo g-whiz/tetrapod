@@ -305,14 +305,14 @@ impl Song {
     ///
     /// ```
     /// use vave_mod::{
-    ///     Interpolation, LaneIndex, Modulator, ModulatorKind, Patch, PatchChange, Place, Scope,
+    ///     Interpolation, LaneIndex, Modulator, ModulatorKind, Patch, PatchChange, Place,
     ///     SlotIndex,
     /// };
     /// use vave_seq::{ClipId, ClipIndex, Edit, LaneSettings, PhantomStep, Song, TrackIndex};
     ///
     /// let (mut song, mut patch) = (Song::new(), Patch::new());
     /// let (track, slot) = (TrackIndex::new(0)?, SlotIndex::new(0)?);
-    /// let lfo = Modulator::new(ModulatorKind::Lfo, Scope::Track);
+    /// let lfo = Modulator::new(ModulatorKind::Lfo);
     /// song.change_patch(track, &mut patch, &PatchChange::Slot(slot, Some(lfo)))?;
     ///
     /// let (clip, lane) = (ClipId::new(track, ClipIndex::new(0)?), LaneIndex::new(0)?);

@@ -589,7 +589,9 @@ impl Reader<'_> {
             let mut kinds = ModulatorKind::ALL.into_iter();
             let kind = kinds.find(|entry| entry.descriptor().kind().number() == kind);
             let kind = kind.ok_or_else(|| self.input.error(LoadFault::UnknownModule))?;
-            let modulator = Modulator::new(kind, self.input.code(code::scope)?);
+            self.input
+                .code(|scope| (scope == code::TRACK_SCOPE).then_some(()))?;
+            let modulator = Modulator::new(kind);
             self.change(&PatchChange::Slot(slot, Some(modulator)), LoadFault::Range)?;
             self.patch_values(Place::Slot(slot))?;
             if kind == ModulatorKind::Steps {

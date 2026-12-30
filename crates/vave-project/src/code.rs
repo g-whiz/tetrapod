@@ -1,4 +1,4 @@
-use vave_mod::{InsertIndex, Interpolation, MacroIndex, Place, STEPS, Scope, SlotIndex, Source};
+use vave_mod::{InsertIndex, Interpolation, MacroIndex, Place, STEPS, SlotIndex, Source};
 use vave_seq::{ClipIndex, Launch, LaunchQuantization, Mode, Note, StepLength, TrackIndex};
 
 use crate::counts::FORMAT_SLOTS;
@@ -18,10 +18,6 @@ macro_rules! codes {
             }
         }
     };
-}
-
-codes! {
-    scope_code, scope: Scope { 0 => Track, 1 => Voice, }
 }
 
 codes! {
@@ -73,6 +69,9 @@ codes! {
         17 => Saba,
     }
 }
+
+/// The scope of every stored modulator, which runs once for its track.
+pub(crate) const TRACK_SCOPE: u8 = 0;
 
 pub(crate) const PHANTOM_WRAP: u8 = 0;
 pub(crate) const PHANTOM_HOLD: u8 = 1;

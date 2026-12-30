@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-29 |
+| Date | 2026-12-30 |
 | Applies to | The order of the work, from the repository to the full feature set |
 
 ## Abstract
@@ -62,7 +62,7 @@ From M4 on, the unit is connected to the recovery computer, which is the Raspber
 5. What does a 1,024-point FFT cost from Rust, with the wait included?
 6. How large is the image?
 7. Do 64-bit multiplies beside 16-bit and 32-bit loads fail on this unit at 320 MHz, and what does the workaround in Section 9 of `docs/design/device-toolchain.md` cost?
-8. What do a modulator, the common phase of a slot per voice, a connection, and a target or lane cost per control tick (proposal)? Section 6 of `docs/design/modulation.md` gives only counted instructions.
+8. What do a modulator, a connection, and a target or lane cost per control tick (proposal)? Section 6 of `docs/design/modulation.md` gives only counted instructions.
 9. How much of a block can CPU0 give to rendering? The division between the cores assumes 40% (Section 5.6 of `docs/design/benchmark.md`).
 
 The timing program has answered parts of these questions before M4, on CPU0, in RAM, and at 48 MHz (Section 2.2 of `docs/research/hardware.md`). The test build has answered others with the songs of the real engine, on both cores and at 320 MHz (Sections 2.5.11 to 2.5.13 there). No question has its full answer:

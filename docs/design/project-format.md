@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-29 |
+| Date | 2026-12-30 |
 | Applies to | The portable crate `vave-project`: the stored project, its versions, its validation, and the project store |
 
 ## Abstract
@@ -277,7 +277,7 @@ Each record starts with its number, and the numbers in a section are strictly as
 | User tunings | Number 0 to 3 (1), 12 offsets in 0.1 cent (2 each) | 25 |
 | Scenes | Number 0 to 3 (1), a launch per track (4), key plus 1 or 0 for none (1), mode or 0 without a key (1) | 7 |
 | Modules | Place (1), kind (1), count n (1), n values (2 each) | 3 + 2 n |
-| Slots | Slot 0 to 3 (1), kind (1), scope (1), count n (1), n values (2 each). The step modulator adds the number of steps, 16 (1), and an amount per step (2 each). | 4 + 2 n, or 37 + 2 n |
+| Slots | Slot 0 to 3 (1), kind (1), scope, which is always 0 (1), count n (1), n values (2 each). The step modulator adds the number of steps, 16 (1), and an amount per step (2 each). | 4 + 2 n, or 37 + 2 n |
 | Connections | Number 0 to 31 (1), source (1), scaling source or 0 (1), place of the target (1), parameter number of the target (1), amount (2) | 7 |
 | Chops | Number 0 to 15 (1), recording (1), start (3), end (3), settings (12) | 20 |
 | Clips | Clip 0 to 3 (1), steps (1), step length (1), number of notes (1), number of lanes (1), then the notes and the lanes | 5 + notes + lanes |
@@ -329,7 +329,7 @@ A fourth insert and a time signature, which Section 6 of `docs/design/roadmap.md
 | Place | `0x00` instrument, `0x01` to `0x03` inserts, `0x04` note effects, `0x05` channel, `0x20` to `0x23` slots. The modules section allows only `0x00` to `0x05`. |
 | Source | `0x01` note level, `0x02` key tracking, `0x03` note random, `0x10` to `0x13` macros, `0x20` to `0x23` slots |
 | Kind of a slot | The number of the `ModuleKind` of its table: 0 LFO, 1 envelope, 2 steps, 3 random |
-| Scope | 0 track, 1 voice |
+| Scope of a slot | 0, which stands for the track. A load refuses any other value with `LoadFault::Range`, and a save always writes 0, so a project cannot bring back a modulator for each voice (OD-230). The rejected alternative was to leave the byte out. The sizes in Section 4 would then change for 16 bytes of the largest project. |
 | Launch | 0 keep, 1 stop, `0x10` to `0x13` start of clip 0 to 3 |
 | Step length | 0 quarter, 1 eighth, 2 eighth triplet, 3 sixteenth, 4 sixteenth triplet, 5 thirty-second, 6 thirty-second triplet |
 | Interpolation | 0 hold, 1 linear, 2 smooth |

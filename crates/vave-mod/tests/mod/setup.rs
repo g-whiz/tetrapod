@@ -1,8 +1,8 @@
 use vave_mod::{
     Amount, Connection, ConnectionIndex, Curve, Descriptor, INSTRUMENT_PARAMETERS, Lane, LaneIndex,
     MACRO_PARAMETERS, MacroIndex, Modulator, ModulatorKind, ModuleDescriptor, ModuleKind, Norm,
-    NoteValue, NoteValues, ParameterIndex, PatchChange, Place, Scope, SlotIndex, SongPosition,
-    Source, TICK_SECONDS, TrackModulation, Unit, VoiceIndex,
+    NoteValue, NoteValues, ParameterIndex, PatchChange, Place, SlotIndex, SongPosition, Source,
+    TICK_SECONDS, TrackModulation, Unit, VoiceIndex,
 };
 
 /// The first parameter of the test instrument that has a value for each voice.
@@ -78,9 +78,9 @@ impl Track {
         self.apply(PatchChange::Base(parameter, value));
     }
 
-    pub(crate) fn set_slot(&mut self, slot: u8, kind: ModulatorKind, scope: Scope) -> Place {
+    pub(crate) fn set_slot(&mut self, slot: u8, kind: ModulatorKind) -> Place {
         let slot = SlotIndex::new(slot).unwrap();
-        self.apply(PatchChange::Slot(slot, Some(Modulator::new(kind, scope))));
+        self.apply(PatchChange::Slot(slot, Some(Modulator::new(kind))));
         Place::Slot(slot)
     }
 

@@ -380,8 +380,7 @@ fn slots(sink: &mut dyn Sink, patch: &Patch) {
             continue;
         };
         let module = modulator.kind().descriptor();
-        let scope = code::scope_code(modulator.scope());
-        sink.put(&[slot.number(), module.kind().number(), scope]);
+        sink.put(&[slot.number(), module.kind().number(), code::TRACK_SCOPE]);
         patch_values(sink, patch, Place::Slot(slot), module);
         if modulator.kind() == ModulatorKind::Steps {
             let steps = patch.steps(slot);

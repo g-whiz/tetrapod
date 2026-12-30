@@ -5,7 +5,7 @@ use vave_engine::{
 use vave_mod::{
     Amount, Connection, ConnectionIndex, Curve, Descriptor, InsertIndex, Interpolation, LaneIndex,
     MACRO_PARAMETERS, Modulator, ModulatorKind, ModuleDescriptor, Norm, ParameterIndex,
-    PatchChange, Place, Scope, SlotIndex, Source, Unit,
+    PatchChange, Place, SlotIndex, Source, Unit,
 };
 use vave_seq::{
     ClipId, ClipIndex, ClipStep, Command, Edit, Event, Frames, LaneSettings, Launch,
@@ -690,7 +690,7 @@ fn a_clip_that_starts_during_a_fade_sets_the_phase_of_the_modulators() {
     let play = |is_sounding: bool, launch: usize| {
         let mut player = Player::new(&material, &SYNTHESIZER);
         let slot = SlotIndex::new(0).unwrap();
-        let lfo = Modulator::new(ModulatorKind::Lfo, Scope::Track);
+        let lfo = Modulator::new(ModulatorKind::Lfo);
         player.change(PatchChange::Slot(slot, Some(lfo)));
         let place = Place::Slot(slot);
         let number = |name: &str| {

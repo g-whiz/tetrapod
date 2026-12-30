@@ -1,7 +1,7 @@
 use vave_mod::{
     Access, Amount, CHANNEL_PARAMETERS, Connection, ConnectionIndex, Curve, Descriptor,
     InsertIndex, Lane, MACRO_PARAMETERS, Modulator, ModulatorKind, Norm, Patch, PatchChange,
-    PatchError, Place, SLOTS, Scope, SlotIndex, Source, StepIndex, Unit, VOICE_CONNECTIONS,
+    PatchError, Place, SLOTS, SlotIndex, Source, StepIndex, Unit, VOICE_CONNECTIONS,
 };
 
 use crate::{
@@ -25,10 +25,6 @@ fn connection_index(index: u8) -> ConnectionIndex {
 
 fn slot_index(index: u8) -> SlotIndex {
     SlotIndex::new(index).unwrap()
-}
-
-fn lfo(scope: Scope) -> Modulator {
-    Modulator::new(ModulatorKind::Lfo, scope)
 }
 
 /// Applies a change that must be refused without a trace.
@@ -73,7 +69,7 @@ fn a_parameter_is_found_by_its_number_in_any_table() {
 fn a_slot_moves_only_higher_slots() {
     let mut track = Track::new();
     for index in 0..4 {
-        track.set_slot(index, ModulatorKind::Lfo, Scope::Track);
+        track.set_slot(index, ModulatorKind::Lfo);
     }
     for source in 0..4 {
         for target in 0..4 {
@@ -110,13 +106,8 @@ fn random_change(random: &mut Random, patch: &Patch) -> Option<PatchChange> {
     };
     Some(match random.below(12) {
         0 | 1 => {
-            let scope = if random.below(2) == 0 {
-                Scope::Track
-            } else {
-                Scope::Voice
-            };
             let kind = KINDS[usize::from(random.byte_below(4))];
-            PatchChange::Slot(slot, Some(Modulator::new(kind, scope)))
+            PatchChange::Slot(slot, Some(Modulator::new(kind)))
         }
         2 => PatchChange::Slot(slot, None),
         3 => PatchChange::Base(parameter?, random.norm()),
@@ -181,7 +172,7 @@ fn random_edits_never_break_a_rule() {
 }
 
 #[test]
-fn the_limit_per_voice_holds_for_new_connections_and_slots() {
+fn only_connections_per_voice_count_for_their_limit() {
     let mut track = Track::new();
     let target = track.instrument(FIRST_VOICE_PARAMETER);
     let connection = Connection::new(Source::NoteLevel, target, Amount::ONE);
@@ -194,39 +185,23 @@ fn the_limit_per_voice_holds_for_new_connections_and_slots() {
     );
     track.apply(connecting(3, connection));
 
-    track.set_slot(0, ModulatorKind::Lfo, Scope::Track);
-    track.connect(Connection::new(slot(0), target, Amount::ONE));
-    let change = PatchChange::Slot(slot_index(0), Some(lfo(Scope::Voice)));
+    track.set_slot(0, ModulatorKind::Lfo);
+    let of_track = Connection::new(slot(0), target, Amount::ONE);
+    track.connect(of_track);
     assert_eq!(
-        refusal(&mut track, change),
+        refusal(
+            &mut track,
+            connecting(20, of_track.scaled_by(Source::NoteLevel))
+        ),
         PatchError::TooManyVoiceConnections
     );
-}
-
-#[test]
-fn a_new_kind_of_modulator_makes_room_for_its_dropped_connections() {
-    let mut track = Track::new();
-    let place = track.set_slot(0, ModulatorKind::Lfo, Scope::Track);
-    let rate = track.parameter(place, 1);
-    let into = track.connect(Connection::new(Source::NoteLevel, rate, Amount::ONE));
-    let target = track.instrument(FIRST_VOICE_PARAMETER);
-    for _ in 0..VOICE_CONNECTIONS {
-        track.connect(Connection::new(Source::NoteLevel, target, Amount::ONE));
-    }
-    let change = PatchChange::Slot(slot_index(0), Some(lfo(Scope::Voice)));
-    assert_eq!(
-        refusal(&mut track, change),
-        PatchError::TooManyVoiceConnections
-    );
-    track.set_slot(0, ModulatorKind::Envelope, Scope::Voice);
-    assert_eq!(track.modulation.patch().connection(into), None);
 }
 
 #[test]
 fn a_new_kind_of_modulator_drops_what_moved_the_old_one() {
     let mut track = Track::new();
-    track.set_slot(0, ModulatorKind::Lfo, Scope::Track);
-    let place = track.set_slot(1, ModulatorKind::Steps, Scope::Track);
+    track.set_slot(0, ModulatorKind::Lfo);
+    let place = track.set_slot(1, ModulatorKind::Steps);
     let step = StepIndex::new(3).unwrap();
     track.apply(PatchChange::Step(slot_index(1), step, Amount::ONE));
     let rate = track.parameter(place, 1);
@@ -238,13 +213,13 @@ fn a_new_kind_of_modulator_drops_what_moved_the_old_one() {
     let scaled = track.connect(scaled);
     track.automate(0, rate);
 
-    track.set_slot(1, ModulatorKind::Steps, Scope::Voice);
+    track.set_slot(1, ModulatorKind::Steps);
     let patch = track.modulation.patch();
     assert!(patch.connection(into).is_some());
     assert_eq!(patch.base(rate), Norm::ONE);
     assert_eq!(patch.steps(slot_index(1))[3], Amount::ONE);
 
-    track.set_slot(1, ModulatorKind::Lfo, Scope::Voice);
+    track.set_slot(1, ModulatorKind::Lfo);
     let patch = track.modulation.patch();
     assert_eq!(patch.connection(into), None);
     assert_eq!(patch.lane(lane_index(0)), None);
@@ -278,7 +253,7 @@ fn invalid_changes_are_refused() {
     let insert = Place::Insert(InsertIndex::new(2).unwrap());
     let sound = track.instrument(0);
     let first_macro = track.parameter(Place::Channel, 0);
-    let place = track.set_slot(0, ModulatorKind::Lfo, Scope::Track);
+    let place = track.set_slot(0, ModulatorKind::Lfo);
     let restart = track.parameter(place, 5);
     track.apply(PatchChange::Module(Place::Instrument, None));
 
@@ -407,18 +382,21 @@ fn every_place_finds_its_parameters_by_their_number() {
 }
 
 #[test]
-fn only_a_voice_source_with_a_voice_target_runs_per_voice() {
+fn only_a_value_of_a_note_with_a_voice_target_runs_per_voice() {
     let mut track = Track::new();
-    track.set_slot(0, ModulatorKind::Envelope, Scope::Voice);
-    let place = track.set_slot(1, ModulatorKind::Lfo, Scope::Voice);
+    let place = track.set_slot(0, ModulatorKind::Lfo);
     let patch = track.modulation.patch();
     let (sound, pan) = (track.instrument(0), track.instrument(PAN));
     let rate = track.parameter(place, 1);
     let connect = |source, target| Connection::new(source, target, Amount::ONE);
-    assert!(patch.runs_per_voice(connect(slot(0), pan)));
-    assert!(patch.runs_per_voice(connect(slot(0), rate)));
-    assert!(!patch.runs_per_voice(connect(slot(0), sound)));
-    assert!(!patch.runs_per_voice(connect(macro_source(0), pan)));
-    let scaled = connect(macro_source(0), pan).scaled_by(Source::NoteLevel);
-    assert!(patch.runs_per_voice(scaled));
+    for source in [Source::NoteLevel, Source::KeyTracking, Source::NoteRandom] {
+        assert!(patch.runs_per_voice(connect(source, pan)));
+        assert!(!patch.runs_per_voice(connect(source, sound)));
+        assert!(!patch.runs_per_voice(connect(source, rate)));
+    }
+    for source in [slot(0), macro_source(0)] {
+        assert!(!patch.runs_per_voice(connect(source, pan)));
+        let scaled = connect(source, pan).scaled_by(Source::NoteLevel);
+        assert!(patch.runs_per_voice(scaled));
+    }
 }

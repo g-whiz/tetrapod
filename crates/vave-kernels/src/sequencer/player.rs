@@ -1,5 +1,5 @@
 use vave_mod::{
-    Interpolation, LaneIndex, Modulator, ModulatorKind, Norm, PatchChange, Place, Scope, SlotIndex,
+    Interpolation, LaneIndex, Modulator, ModulatorKind, Norm, PatchChange, Place, SlotIndex,
 };
 use vave_seq::{
     BLOCK_FRAMES, BuiltInTuning, Chance, ClipId, ClipIndex, ClipSettings, ClipStep, Command,
@@ -159,7 +159,7 @@ fn add_event(digest: &mut Digest, event: Event) {
 /// move, and a mode and a tuning of its own.
 fn set_up_patches(state: &mut State) {
     let effects = PatchChange::Module(Place::NoteEffects, Some(&MELODIC_EFFECTS));
-    let lfo = Some(Modulator::new(ModulatorKind::Lfo, Scope::Track));
+    let lfo = Some(Modulator::new(ModulatorKind::Lfo));
     for (patch, entry) in state.patches.iter_mut().zip(0..) {
         let mut accept = |change| {
             let _is_accepted = patch.apply(&change).is_ok();

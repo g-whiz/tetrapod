@@ -4,7 +4,7 @@ use alloc::collections::BTreeMap;
 
 use vave_mod::{
     Interpolation, LaneIndex, Modulator, ModulatorKind, Norm, ParameterIndex, Patch, PatchChange,
-    Place, Scope, SlotIndex,
+    Place, SlotIndex,
 };
 use vave_seq::{
     CLIP_NOTES, Changed, ClipId, ClipIndex, ClipSettings, ClipStep, Edit, EditError, History,
@@ -978,7 +978,7 @@ fn a_direct_clear_counts_only_if_the_clip_has_content() {
 #[test]
 fn a_new_module_empties_the_history_only_if_a_lane_depends_on_it() {
     let slot = SlotIndex::new(0).unwrap();
-    let lfo = PatchChange::Slot(slot, Some(Modulator::new(ModulatorKind::Lfo, Scope::Track)));
+    let lfo = PatchChange::Slot(slot, Some(Modulator::new(ModulatorKind::Lfo)));
     let run = |lane_on: u8, is_removed: bool, is_undone: bool, changed: u8| {
         let (mut song, mut history) = (Song::new(), History::new());
         let mut patch = Patch::new();
@@ -1023,7 +1023,7 @@ fn a_new_module_empties_the_history_only_if_a_lane_depends_on_it() {
 
 #[test]
 fn a_module_in_another_place_empties_the_history_only_if_it_replaces_one() {
-    let lfo = Some(Modulator::new(ModulatorKind::Lfo, Scope::Track));
+    let lfo = Some(Modulator::new(ModulatorKind::Lfo));
     let [first, second] = [0, 1].map(|slot| SlotIndex::new(slot).unwrap());
     let run = |is_present: bool, is_replaced: bool| {
         let (mut song, mut history) = (Song::new(), History::new());
@@ -1043,7 +1043,7 @@ fn a_module_in_another_place_empties_the_history_only_if_it_replaces_one() {
             history.apply(&mut song, &remove).unwrap();
             history.end_step(&song);
         }
-        let steps = Some(Modulator::new(ModulatorKind::Steps, Scope::Track));
+        let steps = Some(Modulator::new(ModulatorKind::Steps));
         song.change_patch(track(1), &mut patch, &PatchChange::Slot(second, steps))
             .unwrap();
         let is_kept = history.undo(&mut song, Other::value).is_some();
@@ -1148,7 +1148,7 @@ fn a_playing_lane_follows_an_undo_of_its_settings_and_of_the_clip() {
         let (mut first, mut second) = (Stage::new(), Stage::new());
         let mut history = History::new();
         let slot = SlotIndex::new(0).unwrap();
-        let lfo = Modulator::new(ModulatorKind::Lfo, Scope::Track);
+        let lfo = Modulator::new(ModulatorKind::Lfo);
         for stage in [&mut first, &mut second] {
             let change = PatchChange::Slot(slot, Some(lfo));
             stage.patches[0].apply(&change).unwrap();

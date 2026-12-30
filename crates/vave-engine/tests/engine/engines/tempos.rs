@@ -4,7 +4,7 @@ use vave_engine::{
     chops::{Chop, ChopSpeed},
 };
 use vave_mod::{
-    Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange, Place, Scope,
+    Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange, Place,
     SlotIndex, Source,
 };
 use vave_seq::{BlockOutput, Command, Tempo};
@@ -112,7 +112,7 @@ fn a_song_that_starts_again_leaves_the_modulators_of_a_held_note_alone() {
         let mut stage = Stage::new(&material);
         stage.equip(0, &SYNTHESIZER);
         let slot = SlotIndex::all().next().unwrap();
-        let lfo = Modulator::new(ModulatorKind::Lfo, Scope::Voice);
+        let lfo = Modulator::new(ModulatorKind::Lfo);
         stage.change(0, PatchChange::Slot(slot, Some(lfo)));
         stage.set(0, Place::Slot(slot), 2, Norm::for_choice(8, 13));
         let pan = stage.patches[0].parameter(Place::Channel, 5).unwrap();

@@ -4,7 +4,7 @@ use vave_engine::{
     voices::Previous,
 };
 use vave_mod::{
-    Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange, Place, Scope,
+    Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange, Place,
     SlotIndex, Source, TICK_FRAMES,
 };
 use vave_seq::Balance;
@@ -286,24 +286,28 @@ fn a_voice_that_has_just_started_rings_down_without_the_note_before_it() {
     }
 }
 
-/// An envelope starts from the level that it has on a voice that still sounds.
+/// An envelope without a release is at 0 again as soon as no note is held.
 #[test]
-fn a_voice_that_a_plan_ends_is_free_for_its_modulators_too() {
+fn a_voice_that_a_plan_ends_releases_the_envelopes() {
+    const RELEASE: u8 = 4;
     let slot = SlotIndex::new(0).unwrap();
-    let envelope = Modulator::new(ModulatorKind::Envelope, Scope::Voice);
-    let stage = Stage::new(&plain());
+    let envelope = Modulator::new(ModulatorKind::Envelope);
+    let mut stage = Stage::new(&plain());
+    stage.apply(PatchChange::Slot(slot, Some(envelope)));
     let patch = stage.modulation.patch();
+    let release = patch.parameter(Place::Slot(slot), RELEASE).unwrap();
     let cutoff = patch.parameter(Place::Instrument, number::CUTOFF).unwrap();
     let connection = Connection::new(Source::Slot(slot), cutoff, Amount::new(16_384).unwrap());
     let changes = [
         PatchChange::Slot(slot, Some(envelope)),
+        PatchChange::Base(release, Norm::ZERO),
         PatchChange::Connection(ConnectionIndex::new(0).unwrap(), Some(connection)),
     ];
     let mut settings = plain();
     settings.push((number::CUTOFF, share(0.3)));
     let play = |count, has_first| second_note(&settings, &changes[..count], 8184, false, has_first);
-    assert_ne!(play(2, false), play(1, false), "the envelope has no effect");
-    assert_eq!(play(2, true), play(2, false));
+    assert_ne!(play(3, false), play(2, false), "the envelope has no effect");
+    assert_eq!(play(3, true), play(3, false));
 }
 
 /// The harmonics of the saw differ in each output of the filter, so the energy between

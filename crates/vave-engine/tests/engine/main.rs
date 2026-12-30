@@ -13,6 +13,8 @@ mod endings;
 #[cfg(test)]
 mod engines;
 #[cfg(test)]
+mod envelopes;
+#[cfg(test)]
 mod inserts;
 #[cfg(test)]
 mod instruments;

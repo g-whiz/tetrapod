@@ -4,16 +4,19 @@ use vave_dsp::{
 };
 use vave_engine::chops::ChopSettings;
 use vave_mod::{
-    Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange, Place, Scope,
-    SlotIndex, Source,
+    Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange, Place,
+    SlotIndex, Source, VoiceIndex,
 };
 use vave_seq::Balance;
 
 use super::stage::{
-    MIDDLE, PLAIN, Press, Stage, TICK, chop, down, noise, number, recording, reference, up,
+    ENVELOPE_RELEASE, MIDDLE, PLAIN, Press, Stage, TICK, chop, down, noise, number, recording,
+    reference, up,
 };
+use crate::envelopes::{ENVELOPE_ATTACK, assert_goes_on, places_of_replacement};
 
 const HELD: usize = 5000;
+const FRAMES: usize = 128;
 
 /// Returns the seconds of a time whose curve is a square.
 fn seconds(value: Norm, longest: f32) -> f32 {
@@ -148,7 +151,7 @@ fn a_chop_that_is_replaced_during_its_attack_goes_on_from_its_present_level() {
     }
 }
 
-/// Plays two chops while the envelope of a voice moves its level down and its pan.
+/// Plays two chops while an envelope without a release moves their level down and their pan.
 fn play_with_modulator(presses: &[Press]) -> [Vec<f32>; 2] {
     let data = noise(48);
     let recordings = [
@@ -158,8 +161,13 @@ fn play_with_modulator(presses: &[Press]) -> [Vec<f32>; 2] {
     let chops = [chop(1, 0, 3000), chop(0, 5000, 20_000)];
     let mut stage = Stage::new(&recordings, &chops, &PLAIN);
     let slot = SlotIndex::new(0).unwrap();
-    let envelope = Modulator::new(ModulatorKind::Envelope, Scope::Voice);
+    let envelope = Modulator::new(ModulatorKind::Envelope);
     stage.apply(PatchChange::Slot(slot, Some(envelope)));
+    let patch = stage.modulation.patch();
+    let release = patch
+        .parameter(Place::Slot(slot), ENVELOPE_RELEASE)
+        .unwrap();
+    stage.apply(PatchChange::Base(release, Norm::ZERO));
     let amounts = [(number::PAN, 16_384), (number::LEVEL, -8192)];
     for (place, (number, amount)) in ConnectionIndex::all().zip(amounts) {
         let patch = stage.modulation.patch();
@@ -173,14 +181,50 @@ fn play_with_modulator(presses: &[Press]) -> [Vec<f32>; 2] {
 }
 
 #[test]
-fn a_modulator_starts_anew_for_each_chop() {
+fn the_end_of_the_last_chop_releases_the_envelopes() {
     let alone = play_with_modulator(&[down(4000, 1)]);
     let after_an_end = play_with_modulator(&[down(0, 0), down(4000, 1)]);
-    let after_a_replacement = play_with_modulator(&[down(3000, 0), down(4000, 1)]);
     for (side, alone) in alone.iter().enumerate() {
         assert!(alone[4000..].iter().any(|sample| *sample != 0.0));
         assert_eq!(after_an_end[side][4000..], alone[4000..]);
-        assert_eq!(after_a_replacement[side][4000..], alone[4000..]);
+    }
+}
+
+/// Returns the values of `Pitch` after each block, which an envelope with a slow attack
+/// moves. One of two chops starts in each of the given blocks, in turn.
+fn pitch_with_envelope(starts: &[usize]) -> Vec<f32> {
+    let data = noise(397);
+    let recordings = [recording(&data, 200_000, 1)];
+    let chops = [chop(0, 0, 200_000), chop(0, 1000, 200_000)];
+    let mut stage = Stage::new(&recordings, &chops, &PLAIN);
+    let slot = SlotIndex::new(0).unwrap();
+    let envelope = Modulator::new(ModulatorKind::Envelope);
+    stage.apply(PatchChange::Slot(slot, Some(envelope)));
+    let patch = stage.modulation.patch();
+    let attack = patch.parameter(Place::Slot(slot), ENVELOPE_ATTACK).unwrap();
+    let moved = patch.parameter(Place::Instrument, number::PITCH).unwrap();
+    stage.apply(PatchChange::Base(attack, Norm::saturating(8192)));
+    let connection = Connection::new(Source::Slot(slot), moved, Amount::new(4096).unwrap());
+    let place = ConnectionIndex::new(0).unwrap();
+    stage.apply(PatchChange::Connection(place, Some(connection)));
+    for (start, key) in starts.iter().zip(0..) {
+        stage.press(&[down(u32::try_from(start * FRAMES).unwrap(), key)]);
+    }
+    let blocks = 1..=500;
+    let values = blocks.map(|block| {
+        stage.run(block * u32::try_from(FRAMES).unwrap());
+        stage
+            .modulation
+            .voice_value(moved, VoiceIndex::new(0).unwrap())
+    });
+    values.collect()
+}
+
+#[test]
+fn a_replaced_chop_lets_the_envelope_rise_from_its_present_level() {
+    let alone = pitch_with_envelope(&[0]);
+    for start in places_of_replacement(&alone) {
+        assert_goes_on(&pitch_with_envelope(&[0, start]), &alone, start);
     }
 }
 
@@ -195,7 +239,7 @@ fn the_end_of_a_note_releases_its_modulators() {
     ];
     let mut stage = Stage::new(&recordings, &[chop(0, 0, 24_000)], &settings);
     let slot = SlotIndex::new(0).unwrap();
-    let envelope = Modulator::new(ModulatorKind::Envelope, Scope::Voice);
+    let envelope = Modulator::new(ModulatorKind::Envelope);
     stage.apply(PatchChange::Slot(slot, Some(envelope)));
     let patch = stage.modulation.patch();
     let pan = patch.parameter(Place::Instrument, number::PAN).unwrap();

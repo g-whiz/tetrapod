@@ -1,16 +1,15 @@
 //! Brings the modulators of the screens and what they move into the patch of a track.
 
 use vave_mod::{
-    Connection, ConnectionIndex, Modulator, Patch, PatchChange, Place, Scope, SlotIndex, Source,
-    StepIndex,
+    Connection, ConnectionIndex, Modulator, Patch, PatchChange, Place, SlotIndex, Source, StepIndex,
 };
 use vave_ui::{Assignment, Modulators};
 
 /// Passes the changes that turn the modulators of `patch` into the wanted ones to `apply`, one
 /// after the other. Stops when `apply` returns `false`.
 ///
-/// Connections that go come first and those that run for each voice last, so that the patch
-/// never holds more of them than before or after.
+/// Connections that go come first and new ones last, so that the patch never holds more of them
+/// than before or after.
 pub(crate) fn follow(
     patch: &mut Patch,
     wanted: &Modulators,
@@ -30,16 +29,12 @@ pub(crate) fn follow(
             return false;
         }
     }
-    for scope in [Scope::Track, Scope::Voice] {
-        for slot in SlotIndex::all() {
-            let settings = wanted.get(slot);
-            let modulator = Modulator::new(settings.kind(), settings.scope());
-            if settings.scope() == scope
-                && patch.slot(slot) != Some(modulator)
-                && !apply(patch, PatchChange::Slot(slot, Some(modulator)))
-            {
-                return false;
-            }
+    for slot in SlotIndex::all() {
+        let modulator = Modulator::new(wanted.get(slot).kind());
+        if patch.slot(slot) != Some(modulator)
+            && !apply(patch, PatchChange::Slot(slot, Some(modulator)))
+        {
+            return false;
         }
     }
     for slot in SlotIndex::all() {

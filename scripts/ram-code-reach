@@ -1,0 +1,149 @@
+#!/usr/bin/env -S python3 -I
+import argparse
+import bisect
+import re
+import subprocess
+import sys
+from pathlib import Path
+from runpy import run_path
+
+# Another file in this folder, or a compiled copy, could stand in for a module.
+scripts = Path(__file__).resolve().parent
+shared = run_path(str(scripts / "pi32v2_code.py"))
+Rejection, disassemble, tool = (shared[name] for name in "Rejection disassemble tool".split())
+choice = run_path(str(scripts / "ram-code-choice"))
+fits, read_functions = choice["fits"], choice["read_functions"]
+
+DESCRIPTION = """Says how much larger the code in the flash may become before a call between
+it and the code in RAM reaches too far for the linker, and orders the functions that run
+from RAM so that this room is as large as possible.
+
+A call reaches 4 MiB in each direction. The flash begins less than that above the RAM, so a
+function high in the RAM reaches more of the flash than a low one. The functions lie in the
+RAM in the order of the list. Those that fill and copy memory come last in the flash, so
+the functions that call them have to come last in the list.
+
+BIN is the directory of the tools of LLVM, and FILE the ELF file of a build. The room counts
+as if all code in the flash moved up by the same distance.
+
+Without an option, prints LIST in the best order, with its comments first. LIST is the file
+with the patterns of this build. The order that it has does not matter.
+With --least, prints the room, and exits 1 if it is below this number of bytes."""
+
+REACH = 4 * 1024 * 1024
+FLASH = range(0x2000000, 0x2100000)
+SECTION = re.compile(r"\] \.ram_code +[A-Z]+ +([0-9a-f]+) [0-9a-f]+ ([0-9a-f]+) ")
+JUMP = re.compile(r"\b(?:call|goto) (-?\d+) <")
+
+
+class Functions:
+    """The functions between two addresses, without what else the linker puts there."""
+
+    def __init__(self, symbols, places):
+        self.all = sorted(symbol for symbol in symbols if symbol[0] in places)
+        self.starts = [start for start, _, _ in self.all]
+
+    def at(self, address):
+        index = bisect.bisect_right(self.starts, address) - 1
+        return index if index >= 0 and address < sum(self.all[index][:2]) else None
+
+
+class Image:
+    def __init__(self, directory, elf):
+        match = SECTION.search(tool(directory, "llvm-readelf", "--wide", "--sections", elf))
+        if not match or not int(match[2], 16):
+            raise Rejection("it has no code in RAM")
+        start = int(match[1], 16)
+        self.ram = range(start, start + int(match[2], 16))
+        # The constants of the compiler look like code, but their names start like labels.
+        functions = read_functions(f"{directory}/llvm-nm", elf)
+        symbols = [function for function in functions if not function.name.startswith(".L")]
+        self.functions = Functions(symbols, self.ram)
+        in_flash = Functions(symbols, FLASH)
+        # How far the code in the flash could move up if the function began at the start of
+        # the section, or None if no call connects it with the flash.
+        self.slacks = [None] * len(self.functions.all)
+        for place, instruction, after in (
+            *disassemble(directory, elf, self.ram.start, self.ram.stop, "--disassemble", "--section=.ram_code"),
+            *disassemble(directory, elf, FLASH.start, FLASH.stop, "--disassemble", "--section=.text"),
+        ):
+            match = JUMP.search(instruction)
+            if not match or (place not in self.ram and in_flash.at(place) is None):
+                continue
+            target = after + int(match[1])
+            if place in self.ram and target in FLASH:
+                self.connect(place, target)
+            elif place in FLASH and target in self.ram:
+                self.connect(target, place)
+
+    def connect(self, inside, outside):
+        index = self.functions.at(inside)
+        if index is None:
+            raise Rejection(f"no function in RAM holds the address {inside:#x}")
+        slack = inside - self.functions.starts[index] + REACH - (outside - self.ram.start)
+        known = self.slacks[index]
+        self.slacks[index] = slack if known is None else min(known, slack)
+
+    def room(self):
+        """Returns the room, or None if no call connects the RAM with the flash."""
+        places = (start - self.ram.start for start in self.functions.starts)
+        return min((place + slack for place, slack in zip(places, self.slacks) if slack is not None), default=None)
+
+    def order(self, patterns):
+        """Returns the patterns with the largest slack first, which gives the most room."""
+        found = {}
+        for (_, _, name), slack in zip(self.functions.all, self.slacks):
+            for pattern in patterns:
+                if fits(name, pattern):
+                    found.setdefault(pattern, []).append(slack)
+                    break
+            else:
+                raise Rejection(f"no pattern names {name}, which is in RAM")
+        for pattern in patterns:
+            if pattern not in found:
+                raise Rejection(f"it holds no function for {pattern}")
+
+        def key(pattern):
+            slack = min((slack for slack in found[pattern] if slack is not None), default=REACH)
+            return -slack, pattern
+
+        return sorted(patterns, key=key)
+
+
+def main(arguments):
+    parser = argparse.ArgumentParser(description=DESCRIPTION, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--least", type=int, metavar="BYTES", help="the room that the build must have")
+    parser.add_argument("bin", metavar="BIN")
+    parser.add_argument("file", metavar="FILE")
+    parser.add_argument("list", metavar="LIST", nargs="?")
+    options = parser.parse_args(arguments)
+    if (options.least is None) == (options.list is None):
+        parser.error("either --least or LIST is needed")
+    try:
+        image = Image(options.bin, options.file)
+        room = image.room()
+        if options.least is None:
+            lines = Path(options.list).read_text(encoding="utf-8").splitlines()
+            comments = [line for line in lines if line.startswith("#")]
+            print(*comments, *image.order([line for line in lines if not line.startswith("#")]), sep="\n")
+        elif room is None:
+            print(f"{options.file}: no call connects the code in RAM with the flash")
+        elif room < options.least:
+            raise Rejection(
+                f"the code in the flash may grow by only {room} bytes, and {options.least} are needed. "
+                "just ram-code-order orders the list for more room"
+            )
+        else:
+            print(f"{options.file}: the code in the flash may grow by {room} bytes")
+    except Rejection as error:
+        print(f"ram-code-reach: {options.file}: rejected, {error}", file=sys.stderr)
+        return 1
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        reason = (getattr(error, "stderr", None) or str(error)).strip()
+        print(f"ram-code-reach: {options.file}: {reason}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

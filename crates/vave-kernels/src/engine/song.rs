@@ -13,7 +13,7 @@ use vave_engine::{
 };
 use vave_mod::{
     Amount, Connection, ConnectionIndex, InsertIndex, Modulator, ModulatorKind, ModuleDescriptor,
-    Norm, Patch, PatchChange, Place, SLOTS, Scope, SlotIndex, Source,
+    Norm, Patch, PatchChange, Place, SLOTS, SlotIndex, Source,
 };
 use vave_seq::{
     BLOCK_FRAMES, BlockOutput, Event as TrackEvent, Frames, Level, LiveNote, NoteNumber,
@@ -64,7 +64,7 @@ pub(super) struct Song {
 /// What a track plays.
 struct Sound {
     module: &'static ModuleDescriptor,
-    modulators: &'static [(ModulatorKind, Scope)],
+    modulators: &'static [ModulatorKind],
     settings: &'static [(u8, Norm)],
     /// What the modulators move, one after another.
     moved: &'static [(Part, u8)],
@@ -127,24 +127,21 @@ const FULL_KIT: Sound = Sound {
     plays: true,
 };
 
-/// The chords of a usual patch: an LFO of the track moves the width of the pulse, and an
-/// envelope for each voice opens the filter.
+/// The chords of a usual patch: an LFO moves the width of the pulse, and an
+/// envelope opens the filter.
 const PLAIN_SYNTHESIZER: Sound = Sound {
     module: &SYNTHESIZER,
-    modulators: &[
-        (ModulatorKind::Lfo, Scope::Track),
-        (ModulatorKind::Envelope, Scope::Voice),
-    ],
+    modulators: &[ModulatorKind::Lfo, ModulatorKind::Envelope],
     settings: &[(2, Norm::ONE), (9, Norm::saturating(12_000))],
     moved: &[(Part::Instrument, 3), (Part::Instrument, 8)],
     has_inserts: true,
     plays: true,
 };
 
-/// The brightness and the decay of each hit move with LFOs of the track.
+/// The brightness and the decay of each hit move with LFOs.
 const PLAIN_KIT: Sound = Sound {
     module: &KIT,
-    modulators: &[(ModulatorKind::Lfo, Scope::Track); SLOTS],
+    modulators: &[ModulatorKind::Lfo; SLOTS],
     settings: &[],
     moved: &[
         (Part::Instrument, 2),
@@ -160,13 +157,10 @@ const PLAIN_KIT: Sound = Sound {
     plays: true,
 };
 
-/// An LFO of the track moves the pitch, and an envelope of the voice the level.
+/// An LFO moves the pitch, and an envelope the level.
 const PLAIN_SAMPLER: Sound = Sound {
     module: &SAMPLER,
-    modulators: &[
-        (ModulatorKind::Lfo, Scope::Track),
-        (ModulatorKind::Envelope, Scope::Voice),
-    ],
+    modulators: &[ModulatorKind::Lfo, ModulatorKind::Envelope],
     settings: &[],
     moved: &[(Part::Instrument, 1), (Part::Instrument, 0)],
     has_inserts: true,
@@ -434,8 +428,8 @@ fn set_up(patch: &mut Patch, sound: &Sound) {
             &PatchChange::Module(Place::Insert(index), Some(module)),
         );
     }
-    for (slot, (kind, scope)) in SlotIndex::all().zip(sound.modulators) {
-        let modulator = Modulator::new(*kind, *scope);
+    for (slot, kind) in SlotIndex::all().zip(sound.modulators) {
+        let modulator = Modulator::new(*kind);
         change(patch, &PatchChange::Slot(slot, Some(modulator)));
     }
     if sound.module == &KIT {

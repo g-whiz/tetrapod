@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-29 |
+| Date | 2026-12-30 |
 | Applies to | Milestone M4: the first DSP code of `vave-dsp`, the benchmark image, and the decisions that its results settle |
 
 ## Abstract
@@ -411,7 +411,7 @@ Depth of sound design comes first (OD-5). If 4 tracks do not fit, the full load 
 
 ### 5.4. Modulation
 
-Section 6 of `docs/design/modulation.md` gives the counted instructions of each item, which are not measured cycles. With its 13 voices, the slowest load has 52 modulators, 272 connections, 419 targets and lanes, and 16 common phases per control tick, and 4 control ticks per block. With the measured average costs m, c, t, and p and the cost e of an empty track, a block takes 4 x (52m + 272c + 419t + 16p + 4e) cycles. A slot whose parameters move costs more than m, because `vave-mod` then computes its settings again, and no case has such a slot. Cases of their own time each modulator type and an exponential target.
+Section 6 of `docs/design/modulation.md` gives the counted instructions of each item, which are not measured cycles. With its 13 voices, the slowest load has 16 modulators, 272 connections, and 419 targets and lanes per control tick, and 4 control ticks per block. With the measured average costs m, c, and t and the cost e of an empty track, a block takes 4 x (16m + 272c + 419t + 4e) cycles. A slot whose parameters move costs more than m, because `vave-mod` then computes its settings again, and no case has such a slot. Cases of their own time each modulator type and an exponential target.
 
 One more case times the first control tick after a change to modules, slots, or connections, which also prepares the targets and connections. It reports the largest time for a track with all 35 targets and 8 lanes active, and `docs/design/modulation.md` gets the result.
 
@@ -419,14 +419,14 @@ A scene can change the clips of all 4 tracks (OD-37, OD-38) in one tick, which p
 
 | Voices | Change | Counted instructions per block | Estimated cycles per block (Section 5.5) | Part of a block |
 | --- | --- | --- | --- | --- |
-| 13, as in the slowest load | None | 68,972 | 155,000 | 17% |
-| 13, as in the slowest load | New clips | 103,412 | 256,000 | 28% |
-| 4 on each of 4 tracks | None | 73,973 | 166,000 | 18% |
-| 4 on each of 4 tracks | New clips | 108,413 | 267,000 | 29% |
+| 13, as in the slowest load | None | 51,055 | 106,000 | 11% |
+| 13, as in the slowest load | New clips | 69,219 | 159,000 | 17% |
+| 4 on each of 4 tracks | None | 54,631 | 113,000 | 12% |
+| 4 on each of 4 tracks | New clips | 72,795 | 166,000 | 18% |
 
-The estimates are calibrated values of the kernels `mod-load`, `mod-load-scene`, `mod-dense`, and `mod-dense-scene` at `opt-level = "s"`. They leave out the start of notes in that tick. At `opt-level = 3`, the four estimates are 14 to 28% lower.
+The estimates are calibrated values of the kernels `mod-load`, `mod-load-scene`, `mod-dense`, and `mod-dense-scene` at `opt-level = 3` on 2026-12-30. They leave out the start of notes in that tick.
 
-The kernel `mod-patch` loads a whole patch on one track and starts 4 notes in every block. A block of it took 204,000 cycles by the calibrated estimate at `"s"` and 115,000 at 3. Without the change and the notes, the same track takes 42,000 and 36,000. The load therefore added 79,000 to 162,000 cycles. With the smaller loops of Section 5.6, a block takes 98,000 at 3. In a trial with a module in every place and 8 new segments, a reviewer of this project found 77,000 to 169,000. The upper figure is 18% of a block at `"s"`, which is why the firmware loads one track per block (Section 9 of `docs/design/engine.md`).
+The kernel `mod-patch` loads a whole patch on one track and starts 4 notes in every block. In an earlier build with modulators for each voice, a block of it took 204,000 cycles by the calibrated estimate at `"s"` and 115,000 at 3. Without the change and the notes, the same track took 42,000 and 36,000. The load therefore added 79,000 to 162,000 cycles. With the smaller loops of Section 5.6, a block took 98,000 at 3. With modulators of the track, it takes 89,000, and 29,000 without the change and the notes. In a trial with a module in every place and 8 new segments, a reviewer of this project found 77,000 to 169,000. The upper figure is 18% of a block at `"s"`, which is why the firmware loads one track per block (Section 9 of `docs/design/engine.md`).
 
 An earlier version of this rule allowed the modulation 225,000 cycles, which is 1 cycle for each instruction. The sources show that this is too low, so the rule now judges the modulation only as a part of the full load:
 
@@ -485,14 +485,14 @@ This is a proposal for `just device-cost`:
 
 The high value takes 10 cycles for each conditional branch that is taken. The low value takes 7.5 for a forward branch and 6.3 for a backward one, which is what regular loops on an FM-1 pay for each pass [MATRYOSHKA]. A regular loop is therefore not nearly free. The unit gave 6 cycles for each pass of the shortest loop. A branch that changes its direction irregularly costs no more than a regular one (Section 2.2.2 of `docs/research/hardware.md`).
 
-The tables of the loads in this section come from an image whose decoders still interpolated with a straight line. With the filter of 8 points, the present image takes this much at 3, in thousands of cycles:
+The tables of the loads in this section come from an image whose decoders still interpolated with a straight line. With the filter of 8 points and with modulators of the track, the image of 2026-12-30 takes this much at 3, in thousands of cycles:
 
 | Case at 3 | Both cores | CPU1 | CPU0 | Left on CPU1 | Other core, on CPU1 | Left on CPU0 | Other core, on CPU0 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Slowest load | 1,025 | 682 | 349 | 39 | 38 | 12 | 19 |
-| Busy load | 930 | 606 | 330 | 118 | 33 | 31 | 17 |
+| Slowest load | 972 | 654 | 324 | 68 | 36 | 37 | 18 |
+| Busy load | 876 | 576 | 306 | 148 | 32 | 56 | 16 |
 
-The filter adds 67 to the slowest load, which plays 8 drum hits with recordings and 2 slices. By the estimate, this load therefore just fits on CPU1 and lacks 7 on CPU0 with the work of the other core, and the busy load still fits. The songs with real patches change little (Section 5.6). The other rows and the conclusions below were not calculated again.
+The filter adds 67 to the slowest load, which plays 8 drum hits with recordings and 2 slices. By the estimate, both loads fit on each core, also with the work of the other core. The songs with real patches change little (Section 5.6). The other rows and the conclusions below were not calculated again.
 
 The tables show the slowest block of each load in thousands of cycles, with the whole image at `opt-level = "s"`, and with `opt-level = 3` for the sound engine. The profile of the firmware uses the second setting, as the end of this section explains. CPU1 may use 742, CPU0 371, and both together 1,114. "Left" is the limit less the calibrated value plus 3%, so a negative number is over the limit. "Other core" is what the work of the other core adds, at 0.1 cycle for each instruction [MATRYOSHKA-EMU]. The instructions are counted by `just device-cost`:
 
@@ -595,7 +595,7 @@ The kernels `kit-*` time the kit of `vave-engine`. Four hits start in the same b
 | `kit-recordings-4-bit` | Four with a recording of 4 bits and a tone | 8 | 205, with a straight line between the samples | 187 |
 | Hand-made hits of the loads | Four with a recording and a tone | - | 110 | 106 |
 
-- The modulation of the track takes 28 at `"s"` and 30 at 3 with 8 settings per hit, and 14 and 14 with 2. Its modulators are LFOs that belong to the track. Modulators of a voice cost more. The loads count their own modulation.
+- The modulation of the track takes 24 at 3 with 8 settings per hit, and 10 with 2. An earlier build took 30 and 14, and 28 and 14 at `"s"`. Its modulators are LFOs. The loads count their own modulation.
 - The kernels alone, with moving settings and with level and pan, add up to 144 at `"s"` and 124 at 3 for the cymbal and the three snares (calculated). The kit adds the reading and conversion of its settings, the starts, the ring-down, and the buffers.
 - A cymbal and three snares take 30 less at 3 than four recordings of 3 bits with their tones. In the trial of Section 4.3.5 of `docs/design/engine.md`, four cymbals took 232. The build of that trial took 168 for a cymbal and three snares, and four cymbals were not timed again. The recordings themselves are only a part of what their hits take, because each hit also has an FM pair, two envelopes, and the conversion of 8 settings.
 - Section 4.3.5 of `docs/design/engine.md` holds the cost of each kind of hit.
@@ -757,6 +757,22 @@ With the same hits, the sum of separate kernels is 1,270 for the slowest load an
 - Both sums take 57 for three hand-made inserts of a track, among them the EQ of that time, which was the dearest one. The three real inserts took 46 with loud input and 50 with quiet input in the same build.
 - Without the master chain and with the real inserts, the sum for the slowest load is 1,198, and the kernel would take 1,148 with loud notes (both calculated). The separate kernels are therefore a good guide, and 4% too high.
 - The sum for the busy load takes the break track with every parameter moving, which is 167. With a usual patch, it takes 107.
+
+#### Songs With Modulators of the Track
+
+A modulator runs once for its track (OD-230). The songs had modulators for each voice until 2026-12-30, because `vave-mod` could run them. This raised their cost above that of any project. They now have modulators of the track, and `vave-mod` can no longer run others (Section 6 of `docs/design/modulation.md`). These are the slowest blocks in thousands of cycles, estimated with the engine of that day. "Before" is the same engine with modulators for each voice:
+
+| Song | CPU0, before | CPU0 | CPU1, before | CPU1 | Both, before | Both | Difference for both |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `song-busy` | 272 | 263 | 530 | 517 | 802 | 781 | -2.6% |
+| `song-load` | - | - | - | - | 804 | 783 | -2.7% |
+| `song-drums`, at level 64 | - | 299 | - | 588 | 916 | 887 | -3.2% |
+| `song-slowest`, at level 128 | 411 | 371 | 654 | 620 | 1,065 | 991 | -7.0% |
+
+- All other figures of the songs in this section and in `docs/research/hardware.md` belong to modulators for each voice. This includes every time of a song on the unit up to 2026-12-29. A comparison of a new image with those times has to take off the differences of this table first. The unit has not run the songs in their new form.
+- The full load of Section 5.5 also has modulators of the track now. The modulation takes 141 of its slowest block. Before, the whole block took 30 more.
+- At level 4, `song-slowest` took 968 in place of 1,042, and `song-drums` 864 in place of 893.
+- `song-slowest` takes the whole 371 that CPU0 may use. With the 3% of Section 5.5 and the work of the other core, it still does not fit there (calculated).
 
 #### Limits
 

@@ -5,7 +5,7 @@ use vave_engine::{
     Engine, KIT, SAMPLER, SYNTHESIZER, StereoBlock, Track,
     mixer::{MixerChange, Performance},
 };
-use vave_mod::{Norm, PatchChange, Place, Scope, SlotIndex};
+use vave_mod::{Norm, PatchChange, Place, SlotIndex};
 use vave_seq::{ClipIndex, Command, Launch, TRACKS};
 
 use crate::{
@@ -158,7 +158,7 @@ fn every_division_between_two_cores_gives_the_same_bits() {
 /// mix from there.
 ///
 /// It leaves out what moves with the time since the start and not with the notes: the echoes
-/// of the reverb, and the modulators that all voices share.
+/// of the reverb, and the modulators.
 fn play(material: &mut Material, seed: u32, shift: usize) -> Vec<u32> {
     let material = material.lend();
     let mut random = Random::new(seed);
@@ -172,10 +172,7 @@ fn play(material: &mut Material, seed: u32, shift: usize) -> Vec<u32> {
             stage.set(number, Place::Channel, send, Norm::saturating(25_000));
         }
         for slot in SlotIndex::all() {
-            let modulator = stage.patches[number].slot(slot);
-            if modulator.is_some_and(|modulator| modulator.scope() == Scope::Track) {
-                stage.change(number, PatchChange::Slot(slot, None));
-            }
+            stage.change(number, PatchChange::Slot(slot, None));
         }
         stage.load(number);
     }

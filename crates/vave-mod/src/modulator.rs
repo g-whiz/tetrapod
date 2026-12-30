@@ -5,7 +5,7 @@ mod settings;
 mod tables;
 mod view;
 
-use crate::{Amount, ModuleDescriptor, SLOT_PARAMETERS, STEPS, Scope, cycles::Cycles};
+use crate::{Amount, ModuleDescriptor, SLOT_PARAMETERS, STEPS, cycles::Cycles};
 
 pub(crate) use clock::{Clock, Movement, Shape};
 pub(crate) use envelope::Envelope;
@@ -51,30 +51,23 @@ impl ModulatorKind {
     }
 }
 
-/// The modulator in a slot.
+/// The modulator in a slot, which runs once for its track.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Modulator {
     kind: ModulatorKind,
-    scope: Scope,
 }
 
 impl Modulator {
-    /// Creates a modulator that runs once for the track or once for each voice.
+    /// Creates a modulator.
     #[must_use]
-    pub const fn new(kind: ModulatorKind, scope: Scope) -> Self {
-        Self { kind, scope }
+    pub const fn new(kind: ModulatorKind) -> Self {
+        Self { kind }
     }
 
     /// Returns the kind of the modulator.
     #[must_use]
     pub const fn kind(self) -> ModulatorKind {
         self.kind
-    }
-
-    /// Returns whether the modulator runs once for the track or for each voice.
-    #[must_use]
-    pub const fn scope(self) -> Scope {
-        self.scope
     }
 }
 
@@ -106,7 +99,7 @@ impl NoteStart {
     };
 }
 
-/// What the modulator of a slot reads in a control tick, for every voice.
+/// What the modulator of a slot reads in a control tick.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Inputs<'a> {
     pub(crate) position: Cycles,
@@ -114,6 +107,8 @@ pub(crate) struct Inputs<'a> {
     pub(crate) restart: Restart,
     pub(crate) steps: &'a [Amount; STEPS],
     pub(crate) random: RandomStream,
+    /// The note that started last.
+    pub(crate) note: NoteStart,
 }
 
 impl Inputs<'_> {
@@ -157,11 +152,11 @@ impl State {
         }
     }
 
-    /// Starts an envelope, or a clock from `cycles`.
-    pub(crate) const fn start(&mut self, cycles: Cycles) {
+    /// Starts an envelope from its current level, or a clock from its beginning.
+    pub(crate) const fn start(&mut self) {
         match self {
-            Self::Clock(clock) => *clock = Clock::starting_at(cycles),
-            Self::Random(random) => *random = RandomClock::new(Clock::starting_at(cycles)),
+            Self::Clock(clock) => *clock = Clock::START,
+            Self::Random(random) => *random = RandomClock::new(Clock::START),
             Self::Envelope(envelope) => envelope.start(),
         }
     }
@@ -174,80 +169,37 @@ impl State {
 }
 
 impl Settings {
-    /// Moves only the clock of `state` one tick ahead.
-    pub(crate) fn advance_clock(&self, inputs: &Inputs<'_>, state: &mut State) {
-        let clock = match self {
-            Self::Lfo(settings) => &settings.clock,
-            Self::Steps(settings) => &settings.clock,
-            Self::Random(settings) => &settings.clock,
-            Self::Envelope(_) => return,
-        };
-        let state = match state {
-            State::Clock(clock) => clock,
-            State::Random(random) => &mut random.clock,
-            State::Envelope(_) => return,
-        };
-        state.advance(&inputs.movement(clock), Cycles::ZERO);
-    }
-
-    /// Moves each of `states` one tick ahead and writes its output over the one of
-    /// `outputs` at the same place. The note at that place is the one that it
-    /// follows.
-    ///
-    /// The kind is chosen once for all of them, and a state of another kind keeps
-    /// its output.
-    pub(crate) fn advance(
-        &self,
-        inputs: &Inputs<'_>,
-        notes: &[NoteStart],
-        states: &mut [State],
-        outputs: &mut [f32],
-    ) {
-        let voices = states.iter_mut().zip(notes).zip(outputs);
-        match self {
-            Self::Lfo(settings) => {
-                let movement = inputs.movement(&settings.clock);
-                for ((state, note), output) in voices {
-                    if let State::Clock(clock) = state {
-                        clock.advance(&movement, note.position);
-                        *output = settings.output.apply(clock.wave(settings));
-                    }
-                }
+    /// Moves `state` one tick ahead and returns its output, which is 0 for a state of
+    /// another kind.
+    #[inline]
+    pub(crate) fn advance(&self, inputs: &Inputs<'_>, state: &mut State) -> f32 {
+        let note = inputs.note;
+        match (self, state) {
+            (Self::Lfo(settings), State::Clock(clock)) => {
+                clock.advance(&inputs.movement(&settings.clock), note.position);
+                settings.output.apply(clock.wave(settings))
             }
-            Self::Envelope(settings) => {
-                for ((state, _), output) in voices {
-                    if let State::Envelope(envelope) = state {
-                        *output = envelope.advance(settings);
-                    }
-                }
+            (Self::Envelope(settings), State::Envelope(envelope)) => envelope.advance(settings),
+            (Self::Steps(settings), State::Clock(clock)) => {
+                clock.advance(&inputs.movement(&settings.clock), note.position);
+                clock.step(settings.count, settings.slew, |index| {
+                    let step = usize::try_from(index)
+                        .ok()
+                        .and_then(|index| inputs.steps.get(index));
+                    step.map_or(0.0, |step| step.to_f32())
+                })
             }
-            Self::Steps(settings) => {
-                let movement = inputs.movement(&settings.clock);
-                for ((state, note), output) in voices {
-                    if let State::Clock(clock) = state {
-                        clock.advance(&movement, note.position);
-                        *output = clock.step(settings.count, settings.slew, |index| {
-                            let step = usize::try_from(index)
-                                .ok()
-                                .and_then(|index| inputs.steps.get(index));
-                            step.map_or(0.0, |step| step.to_f32())
-                        });
-                    }
-                }
+            (Self::Random(settings), State::Random(random)) => {
+                random
+                    .clock
+                    .advance(&inputs.movement(&settings.clock), note.position);
+                let stream = inputs.random.of_note(match inputs.restart {
+                    Restart::Note => note.count,
+                    Restart::Clip | Restart::Never => 0,
+                });
+                settings.output.apply(random.value(settings, stream))
             }
-            Self::Random(settings) => {
-                let movement = inputs.movement(&settings.clock);
-                for ((state, note), output) in voices {
-                    if let State::Random(random) = state {
-                        random.clock.advance(&movement, note.position);
-                        let stream = inputs.random.of_note(match inputs.restart {
-                            Restart::Note => note.count,
-                            Restart::Clip | Restart::Never => 0,
-                        });
-                        *output = settings.output.apply(random.value(settings, stream));
-                    }
-                }
-            }
+            _ => 0.0,
         }
     }
 }

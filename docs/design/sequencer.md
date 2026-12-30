@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-29 |
+| Date | 2026-12-30 |
 | Applies to | The portable crate `vave-seq`: clock, steps, clips, scenes, note effects, and tunings |
 
 ## Abstract
@@ -116,7 +116,7 @@ With counts, a flag, and padding, a track takes 68 + 12 + 320 + 128 + 384 + 8 = 
 - When the tempo changes, the crate sends each active segment again with the same two keyframes, its phase at the end of the tick, and the new increment. The value does not jump, and `vave-mod` keeps a fixed increment per segment. An external clock can cause this in every block.
 - Identifiers have 16 bits and count per track. After wrapping, the crate skips those that still sound.
 
-A scene that changes the clips of all 4 tracks makes CPU1 prepare the lanes of all tracks in one tick. The targets and connections stay prepared, because they do not depend on the clip. Section 5.4 of `docs/design/benchmark.md` estimates the cost: with the 13 voices of the full load, the modulation takes 28% of that block at 320 MHz, or 17% without the change. The start of the notes adds 3%. These are 2 drum tracks with 4 voices each (OD-50, OD-52), the one break track with 1 (OD-49), and a synthesizer with 4. With 4 voices on each track, the modulation takes 29% of that block.
+A scene that changes the clips of all 4 tracks makes CPU1 prepare the lanes of all tracks in one tick. The targets and connections stay prepared, because they do not depend on the clip. Section 5.4 of `docs/design/benchmark.md` estimates the cost at 320 MHz, without the start of the notes, which adds 3%. The 13 voices of its full load are 2 drum tracks with 4 voices each (OD-50, OD-52), the one break track with 1 (OD-49), and a synthesizer with 4.
 
 The change stays in one tick, and the benchmark times this case (proposal). The deadline applies to the whole block, so spreading the work over its ticks saves nothing. Spreading it over blocks would let new notes start with the old automation.
 
@@ -219,7 +219,7 @@ A note stores its length in the same way on every track, and its repeats divide 
 | --- | --- |
 | Synthesizer | The note gets its release |
 | Sampler | A chop with an envelope gets its release, and one in shot mode plays on to its end (Section 4.2.8 of `docs/design/engine.md`). |
-| Drum kit | The hit sounds until it dies away. Only the envelopes among the modulators of the hit get their release. |
+| Drum kit | The hit sounds until it dies away. Only the envelopes among the modulators of the track get their release, once no other note of the track is held. |
 
 For a single drum hit without repeats, the length changes nothing in the sound of the hit itself (OD-168). It still sets when the modulation envelopes are released, and over which time repeats spread once the user adds them. The rejected alternative was to cut the hit at the end of its note, because short notes would then cut off cymbals.
 

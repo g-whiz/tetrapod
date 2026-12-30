@@ -648,7 +648,7 @@ fn the_patch_follows_the_kind_the_values_and_the_steps_of_a_modulator() {
         let modulators = session.modulation().track(drums);
         for slot in SlotIndex::all() {
             let settings = modulators.get(slot);
-            let modulator = Modulator::new(settings.kind(), settings.scope());
+            let modulator = Modulator::new(settings.kind());
             assert_eq!(patch.slot(slot), Some(modulator), "{events:?}");
             for parameter in settings.kind().descriptor().parameters() {
                 let number = parameter.number();

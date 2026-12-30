@@ -3,7 +3,7 @@ use core::error::Error;
 use vave_engine::{KIT, kit::model_descriptor};
 use vave_mod::{
     Amount, Connection, ConnectionIndex, Curve, Descriptor, Modulator, ModulatorKind,
-    ModuleDescriptor, Norm, ParameterIndex, PatchChange, Place, Scope, SlotIndex, Source, Sum,
+    ModuleDescriptor, Norm, ParameterIndex, PatchChange, Place, SlotIndex, Source, Sum,
 };
 use vave_project::Project;
 use vave_seq::TrackIndex;
@@ -150,10 +150,10 @@ impl<'a> Sound<'a> {
         &mut self,
         slot: SlotIndex,
         kind: ModulatorKind,
-        scope: Scope,
         values: &[(&str, f32)],
     ) -> Result<()> {
-        self.change(&PatchChange::Slot(slot, Some(Modulator::new(kind, scope))))?;
+        let modulator = Modulator::new(kind);
+        self.change(&PatchChange::Slot(slot, Some(modulator)))?;
         for (name, target) in values {
             let parameter = self.parameter(Place::Slot(slot), name)?;
             let (_, value) = value(kind.descriptor(), name, *target)?;

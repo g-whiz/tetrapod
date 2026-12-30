@@ -7,8 +7,8 @@ use vave_engine::{
 };
 use vave_mod::{
     Access, Amount, Connection, ConnectionIndex, Descriptor, INSERTS, InsertIndex, Modulator,
-    ModulatorKind, ModuleDescriptor, Norm, PatchChange, Place, Scope, SlotIndex, SongPosition,
-    Source, TrackModulation,
+    ModulatorKind, ModuleDescriptor, Norm, PatchChange, Place, SlotIndex, SongPosition, Source,
+    TrackModulation,
 };
 use vave_seq::TICKS;
 
@@ -202,7 +202,7 @@ pub(super) fn run_single(memory: &mut Memory, single: &Single, emit: &mut dyn Fn
 fn start(memory: &mut Memory) -> &mut State {
     let state: &mut State = memory.start().state;
     state.inserts = Some(Inserts::new());
-    let lfo = Modulator::new(ModulatorKind::Lfo, Scope::Track);
+    let lfo = Modulator::new(ModulatorKind::Lfo);
     for slot in SlotIndex::all() {
         change(&mut state.modulation, &PatchChange::Slot(slot, Some(lfo)));
     }

@@ -239,28 +239,28 @@ For the screens of the sounds, this table also gives the most steps of a later p
 | --- | --- | --- | --- | --- |
 | First screen of a synthesizer | 3.40 to 3.78 | 0.005 | 2 | 11.2% |
 | Pages of a synthesizer | 3.28 to 4.68 | 1.00 to 3.02 | 19 to 39 | 8.7 to 15.5% |
-| Pages of a synthesizer while an LFO moves four values | 3.38 to 5.77 | 1.12 to 3.46 | 19 to 43 | 11.1 to 16.5% |
-| The same pages while the LFO is too fast for the display | 3.47 to 5.81 | 0.03 to 4.02 | 2 to 45 | 11.0 to 17.9% |
+| Pages of a synthesizer while an LFO moves four values | 3.39 to 5.78 | 1.12 to 3.40 | 19 to 43 | 11.2 to 16.5% |
+| The same pages while the LFO is too fast for the display | 3.47 to 5.76 | 0.72 to 3.50 | 9 to 49 | 11.0 to 17.4% |
 | Choice of an engine | 4.27 | 3.04 | 45 | 12.9% |
 | First screen of the drum kit | 4.25 | 0.005 | 2 | 11.0% |
 | Pages of a hit | 4.05 to 6.72 | 1.09 to 3.03 | 16 to 38 | 11.4 to 17.9% |
-| Pages of a hit while an LFO moves four values | 4.18 to 6.84 | 0.46 to 4.28 | 5 to 41 | 12.7 to 18.4% |
-| The same pages while the LFO is too fast for the display | 4.52 to 9.19 | 0.03 to 1.24 | 2 to 15 | 13.1 to 18.2% |
-| Pages of a chop | 5.46 to 7.47 | 2.27 to 3.80 | 22 to 41 | 16.2 to 16.6% |
+| Pages of a hit while an LFO moves four values | 4.18 to 6.84 | 0.46 to 4.33 | 5 to 46 | 12.7 to 18.2% |
+| The same pages while the LFO is too fast for the display | 4.87 to 9.19 | 0.03 | 2 | 13.1 to 18.2% |
+| Pages of a chop | 5.45 to 7.47 | 2.26 to 3.80 | 22 to 41 | 16.2 to 16.6% |
 | Pages of a chop while an LFO moves its values, slow or fast | 5.12 to 10.59 | 0.02 to 3.77 | 2 to 38 | 10.6 to 17.0% |
 | Slots of a track, with one to three effects | 3.26 to 4.74 | 1.18, after a turn of a mix | 16 | 9.8 to 14.2% |
-| Slots of a track while an LFO moves every mix | 4.84 | 0.97 | 12 | 15.1% |
+| Slots of a track while an LFO moves every mix | 4.67 | 0.92 | 12 | 15.1% |
 | Pages of the insert effects, the delay, and the reverb | 2.81 to 4.56 | 1.57 to 4.44 | 23 to 63 | 11.9 to 18.1% |
 | Page of an insert effect while an LFO moves four values | 3.90 to 4.67 | 0.89 to 2.29 | 13 to 27 | 14.0 to 17.1% |
-| The same page while the LFO is too fast for the display | 5.69 to 6.47 | 0.03 | 2 | 15.0 to 16.5% |
-| Mixer while all 16 values move | 4.74 | 1.34 | 16 | 14.6% |
-| Amounts of a modulator, while LFO is held | 4.67 | 0.60, while the point and four marks move | 7 | 14.9% |
-| Page of a sound whose four values move | 5.63 | 3.27 | 39 | 18.2% |
-| Amounts of a modulator, while LFO is held, with all four modulators on each of the four values | 4.63 to 4.70 | 0.51 to 0.54 | 5 | 17.0 to 18.0% |
-| Page of an effect or a sound with all four modulators on each of the four values | 5.33 to 5.64 | 0.03 | 2 | 15.2 to 17.4% |
+| The same page while the LFO is too fast for the display | 5.70 to 6.47 | 0.03 | 2 | 15.0 to 16.5% |
+| Mixer while all 16 values move | 4.74 | 1.46 | 19 | 14.6% |
+| Amounts of a modulator, while LFO is held | 4.68 | 0.59, while the point and four marks move | 7 | 15.0% |
+| Page of a sound whose four values move | 5.64 | 3.37 | 41 | 18.0% |
+| Amounts of a modulator, while LFO is held, with all four modulators on each of the four values | 4.66 to 4.73 | 0.52 to 0.54 | 5 | 17.1 to 18.1% |
+| Page of an effect or a sound with all four modulators on each of the four values | 5.34 to 5.65 | 0.03 | 2 | 15.3 to 17.4% |
 | Connections of a modulator | 3.27 | 0.01 | 2 | 8.2% |
-| Modulators of a track | 4.48 | 1.99, while all four points move | 26 | 12.7% |
-| Pages of a modulator | 3.73 to 4.39 | 3.73 to 4.39 | 62 | 12.8 to 16.4% |
+| Modulators of a track | 4.51 | 1.99, while all four points move | 25 | 12.9% |
+| Pages of a modulator | 3.75 to 4.45 | 3.75 to 4.45 | 62 | 13.1 to 16.9% |
 
 With one step in each block, a turn of a knob on a page shows within 0.11 s, on a page of a chop within 0.13 s, and a turn in the choice of an engine within 0.13 s (calculated). The slowest turn of the synthesizers is the one that switches the unison, because it changes the whole page. A test limits the steps of a turn on the pages to 38. The mode of a chop changes all four values and the waveform with one turn, so there the limit is 48 steps, or 0.14 s (proposal).
 
@@ -419,25 +419,24 @@ Each track has four modulators, and `Modulation` in the session holds their kind
 | Steps | The value of the selected step, `Length`, `Rate`, `Slew` | `Restart`, free, `Division`, free |
 | Random | `Rate`, `Smoothness`, `Range`, `Step` | `Restart`, `Polarity`, `Division`, `Repeat` |
 
-- An envelope runs for each voice, and the other kinds run once for the track (proposal).
+- Each modulator runs once for the track (OD-230). Section 5 of `docs/design/modulation.md` says how an envelope follows the notes.
 - The white keys select a step on page 1 of the steps, and play the instrument on every other page.
 - LFO held alone only lights EDIT. After the first turn of ALGORITHM or of a knob that has a parameter there, the screen shows the curve of the selected modulator and the amounts in place of the values. A knob without one changes nothing.
 - One detent changes an amount by 1%. An amount of 0 removes the connection. A connection that finds no free place is refused.
-- An envelope needs one of the 16 connections of the voices for each value that it moves. A turn of ALGORITHM skips it if too few are left, and goes on to the next kind. After a skipped kind or a refused connection, the numbers and the dots of the modulators that use up the connections are red until the next turn or press (proposal).
+- All four modulators share the 32 connections, whatever their kinds. After a refused connection, the numbers and the dots of the modulators that use up the connections are red until the next turn or press (proposal).
 - A dot on the card of a modulator stands for each value that it moves. With more than 8 values, the card shows their number.
 - A yellow bar over each value that a modulator moves shows the range that the modulators can reach together. It follows the polarity and `Range` of each modulator.
 - A line on that bar marks the value that the user set, and a yellow dot the present one. The number stays at the set value.
 - The engine reports the present values as it has applied them to the sound (the owner asked for moving values and pictures on 2026-12-29). `Interface::advance` tells the session which moved values the screen needs, up to 12 for each track. `Session::shown_parameters` lists them, `vave-demo` passes them to `TrackInput::with_shown` and gives the answers back with `Session::set_shown_values`. `Session::sample_values` takes one sample of all values. The caller does this when a round of `Schedule` begins, so all parts of a picture agree, also when a picture takes longer than a round.
 - The engine knows a value of a hit in the curve of the instrument table, and the screen shows it in that of its drum model. `Session::reported_curve` returns the first one, which turns a reported value back into a place. A test compares every page of each drum model, with values that the engine moves, with the same values set by hand.
 - Each picture names the values that it reads (`drawn` in `vave-ui`). The session asks for these and for those of the knobs, and only a change of a named one draws the picture again. A test changes every value on every page and compares.
-- Where each voice has a modulator of its own, the engine reports the voice that started last. When this voice ends, the value returns to the set one. A modulator of the whole track goes on moving its values in silence, because the engine applies it then too (proposal).
+- A value that differs between voices, as with key tracking, is reported for the voice that started last. When this voice ends, the screen shows the value of the track. A modulator goes on moving its values in silence, because the engine applies it then too (proposal).
 - The pictures of an insert effect, a synthesizer, a hit, and a chop are drawn from the moved values (the owner asked for this on all pages on 2026-12-29). A change draws only the rows of the picture, and a dot that moves only its own rows. On the first screen of a synthesizer, the pictures lie in the cards, so a change draws the whole screen.
 - A value that turns back and forth more than 6 times in a second would look like a slow movement at 25 pictures in a second. The bar then becomes thick and bright without a dot, and the picture shows the whole area that the curve crosses, from five curves along the way. Nothing moves there. The dots at the corners of a curve disappear. The tile of the output and the voices become five discs along their way. The wave of a hit is dim and has the middle of the values, because the area that it crosses would hide the loudness. The dot returns below 4 cycles in a second, so that a value between both rates does not change its look all the time (proposal).
 - The values of a hit belong to the whole track. A modulator that restarts with each note therefore moves them back with each note of any hit, in the sound as on the screen.
 - A modulator moves the level, the pitch, the pan, the cycle, and the length of all chops, and the page shows those of one. `Session::place_on_card` combines the reported value with the setting of the chop as the sampler does: it multiplies the levels, adds the pitches and the pans, and multiplies a cycle or a length by the octaves of the reported value. The bar of a cycle or a length therefore shows twice the amount, because the parameter that shifts all chops has twice the range of the value. The waveform on the page follows the level. The 16 waveforms of the grid show the set levels, because a change there would draw the whole screen (proposal).
 - On the mixer and the overview, each knob belongs to another track. The modulator with the selected number of that track then moves the value, and the turn also selects the track, whose modulator the screen shows (proposal).
 - The mixer shows the reach of the modulators as a yellow line beside each slider, with the same dot. The overview shows neither.
-- An envelope on an effect or a channel follows the last note, because both play all voices together. It needs no connection of the voices.
 - Another kind of effect in a slot, or none, takes back the connections to that slot. One undo brings the effect and its connections back. An effect that is off keeps them.
 - Only parameters that `vave-mod` lets a modulator move can be assigned, so choices cannot. `Interface::destinations` returns the parameters of a screen, and `Session::parameter` their values, so a further screen needs an entry in both.
 - `ModulatorCurve` of `vave-mod` draws each curve with the functions that the sound uses. After each block, the track reports the position of its modulators, and `Session::set_modulator_positions` takes them for the moving point. A point that moves redraws only its rows.

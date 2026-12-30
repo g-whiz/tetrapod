@@ -1,4 +1,4 @@
-use vave_mod::{Interpolation, LaneIndex, Modulator, ModulatorKind, PatchChange, Place, Scope};
+use vave_mod::{Interpolation, LaneIndex, Modulator, ModulatorKind, PatchChange, Place};
 use vave_project::Project;
 use vave_seq::{
     BlockOutput, Changed, ClipId, ClipIndex, Command, Edit, EditError, Frames, History,
@@ -71,7 +71,7 @@ fn a_refused_edit_leaves_the_project_and_the_history() {
 
 #[test]
 fn an_undo_brings_back_no_lane_of_a_parameter_that_was_missing() {
-    let lfo = Modulator::new(ModulatorKind::Lfo, Scope::Track);
+    let lfo = Modulator::new(ModulatorKind::Lfo);
     let add = PatchChange::Slot(slot(0), Some(lfo));
     let mut other = Project::new();
     change(&mut other, 2, add);
@@ -109,7 +109,7 @@ type Make<'a> = &'a dyn Fn(&mut Project);
 
 #[test]
 fn what_goes_past_the_history_empties_it() {
-    let lfo = Modulator::new(ModulatorKind::Lfo, Scope::Track);
+    let lfo = Modulator::new(ModulatorKind::Lfo);
     let add = PatchChange::Slot(slot(0), Some(lfo));
     let mut project = Project::new();
     change(&mut project, 2, add);

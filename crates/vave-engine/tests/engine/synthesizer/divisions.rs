@@ -1,5 +1,5 @@
 use vave_mod::{
-    Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange, Place, Scope,
+    Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange, Place,
     SlotIndex, Source,
 };
 
@@ -60,7 +60,7 @@ fn a_song_sounds_the_same_from_every_tick_with_free_modulators() {
     let play = |seed, shift: u32| {
         let mut stage = Stage::new(&settings());
         let slot = SlotIndex::new(0).unwrap();
-        let lfo = Modulator::new(ModulatorKind::Lfo, Scope::Voice);
+        let lfo = Modulator::new(ModulatorKind::Lfo);
         stage.apply(PatchChange::Slot(slot, Some(lfo)));
         stage.set(number::GLIDE_TIME, seconds(0.05, 5.0));
         let mut connections = Vec::new();

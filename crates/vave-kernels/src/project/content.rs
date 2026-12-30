@@ -4,7 +4,7 @@ use vave_engine::{
 };
 use vave_mod::{
     Connection, ConnectionIndex, InsertIndex, Interpolation, LaneIndex, Modulator, ModulatorKind,
-    ModuleDescriptor, ParameterIndex, PatchChange, Place, Scope, SlotIndex, Source, StepIndex,
+    ModuleDescriptor, ParameterIndex, PatchChange, Place, SlotIndex, Source, StepIndex,
 };
 use vave_project::{Project, ProjectName, SharedModule};
 use vave_seq::{
@@ -153,7 +153,7 @@ impl Filling<'_> {
             self.add_module(track, Place::Insert(index), module);
         }
         for (slot, kind) in SlotIndex::all().zip(content.slots) {
-            let modulator = Modulator::new(kind, Scope::Track);
+            let modulator = Modulator::new(kind);
             self.change(track, &PatchChange::Slot(slot, Some(modulator)));
             self.set_values(track, Place::Slot(slot), kind.descriptor());
             if kind == ModulatorKind::Steps {
