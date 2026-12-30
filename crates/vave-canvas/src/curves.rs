@@ -29,24 +29,20 @@ impl Layer {
         }
     }
 
-    /// Returns the ends of the layer in a column. `near` is the row of the curve there, with
-    /// those of its neighbours, and `bottom` that of the lower edge.
-    pub(crate) fn ends(self, near: [i16; 3], bottom: i16) -> (i16, i16) {
-        let [left, row, right] = near;
+    /// Returns the ends of the layer in a column of a level curve. `row` is the row of the curve,
+    /// and `bottom` that of the lower edge.
+    const fn ends(self, row: i16, bottom: i16) -> (i16, i16) {
         match self {
             Self::Below(_) => (row, bottom),
             Self::BothSides(_) => (row, 2 * bottom - row),
-            Self::Line(half, _) => (
-                row.min(left).min(right) - half,
-                row.max(left).max(right) + half,
-            ),
+            Self::Line(half, _) => (row - half, row + half),
         }
     }
 
     /// Returns the part of an area that the layer of a curve between two rows can reach.
     pub(crate) fn reach(self, area: Area, (highest, lowest): (i16, i16)) -> Area {
         let bottom = (area.y + area.height) * 16;
-        let [first, second] = [highest, lowest].map(|row| self.ends([row; 3], bottom));
+        let [first, second] = [highest, lowest].map(|row| self.ends(row, bottom));
         let upper = first.0.min(second.0).div_euclid(16);
         let lower = first.1.max(second.1).div_euclid(16) + 1;
         Area::new(area.x, upper, area.width, lower - upper)
@@ -99,12 +95,14 @@ impl Curves {
     pub(crate) fn place(&mut self, name: Name) -> &mut Rows {
         let known = self.names.iter().position(|kept| *kept == Some(name));
         let place = known.unwrap_or_else(|| {
-            let place = self.next % KEPT;
-            self.names[place] = Some(name);
-            self.next = (place + 1) % KEPT;
+            let place = self.next;
+            if let Some(kept) = self.names.get_mut(place) {
+                *kept = Some(name);
+            }
+            self.next = if place + 1 < KEPT { place + 1 } else { 0 };
             place
         });
-        &mut self.rows[place % KEPT]
+        &mut self.rows[place.min(KEPT - 1)]
     }
 }
 

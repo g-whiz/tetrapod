@@ -353,6 +353,8 @@ struct Limit {
     has_progress: bool,
     /// Whether a shape found no cycles left. All later ones are left out too.
     is_full: bool,
+    /// Whether another canvas goes on with the shapes that this one leaves out.
+    is_set: bool,
 }
 
 impl Limit {
@@ -362,6 +364,7 @@ impl Limit {
         cycles: u32::MAX,
         has_progress: false,
         is_full: false,
+        is_set: false,
     };
     /// The distance between the places of two parts.
     const PART: u32 = 1 << 16;
@@ -446,6 +449,7 @@ impl<'pixels> Canvas<'pixels> {
             cycles,
             has_progress: false,
             is_full: false,
+            is_set: true,
         };
         self
     }
@@ -501,7 +505,7 @@ impl<'pixels> Canvas<'pixels> {
         const LONG: u32 = 50_000;
         if let (Some(curves), Some(name)) = (&mut self.curves, self.curve) {
             *curves.place(name) = *rows;
-            if cycles >= LONG && self.limit.cycles != u32::MAX {
+            if cycles >= LONG && self.limit.is_set {
                 self.limit.is_full = true;
                 return;
             }
