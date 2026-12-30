@@ -112,6 +112,14 @@ The verifier itself crashes now and then while it builds `core` (Section 2.2 of 
 
 For `vave-firmware` and `vave-firmware-test`, the recipe also writes `target/device/IMAGE.record`, which lists the crates, the features, and the files with unsafe code of the image. For that, the compiler checks the code a second time after the build (Section 5.1 of `docs/design/flash-gate.md`).
 
+One commit gives the same image in each directory, also with the toolchain in another place. A worktree, the copy of the flash gate, and CI therefore check and flash the same bytes. For commit `7e726369d`, both images had the same SHA-256 on a development computer and in CI (measured by this project on 2026-12-30). The run of the flash gate is inferred, because it builds with the same script.
+
+Only one path had entered the images. Cargo mixes the path of `RUSTC_WORKSPACE_WRAPPER` into the metadata value of each crate of the workspace. That value is a part of every symbol name, and the order of the functions follows from the names. `device-build` therefore passes `expand-crate` as a plain name, which Cargo finds in `PATH`.
+
+`just check-device-same-image` builds both images of the firmware once more in another directory, with a copy of the toolchain, and compares them. It also prints their SHA-256, so that the results of two computers can be compared.
+
+Two other solutions were rejected. `--remap-path-prefix` left the metadata values different (measured), because it changes only the paths in the text of an image, and the images hold none. A mount namespace or one fixed directory for all builds needs permissions that not every computer grants, or lets only one worktree build at a time.
+
 The recipe links the program `vave-recovery-core` first and writes it to `target/device/vave-recovery-core.bin`. The build of the firmware embeds these bytes.
 
 Builds in one worktree take a lock and run one at a time. The first three images come from the same binary name, so a second build could otherwise replace the binary before the first one has copied it.
@@ -380,28 +388,33 @@ The check does not see the recovery core, whose bytes lie in both images without
 
 ## 8. Recipes and CI
 
-`just check` stays limited to the host, so it needs no device toolchain. `just check-device` runs Clippy, rustdoc, `check-feature-docs`, and the tests on the runner, builds the six images, runs the checks of Sections 6 and 7, of Section 11 of `docs/design/recovery-core.md`, of Section 5 of `docs/design/clock-and-status.md`, of the RAM reader (Section 5), of the timing program (Section 7 of `docs/design/ram-timing.md`), of the stacks (Section 5), of the interface (Section 4 of `docs/design/interface-code.md`), of the time to draw it (Section 5), and of Section 4 of `docs/design/flash-gate.md` with their self-tests, and reports the image sizes. `AGENTS.md` says when it is required.
+`just check` stays limited to the host, so it needs no device toolchain. `just check-device` runs Clippy, rustdoc, `check-feature-docs`, and the tests on the runner, builds the six images, runs the checks of Sections 6 and 7, of Section 11 of `docs/design/recovery-core.md`, of Section 5 of `docs/design/clock-and-status.md`, of the images from two directories (Section 3.4), of the RAM reader (Section 5), of the timing program (Section 7 of `docs/design/ram-timing.md`), of the stacks (Section 5), of the interface (Section 4 of `docs/design/interface-code.md`), of the time to draw it (Section 5), and of Section 4 of `docs/design/flash-gate.md` with their self-tests, and reports the image sizes. `AGENTS.md` says when it is required.
 
 CI runs `just check-device` in parts beside each other, each as one job of the matrix `device` with a limit of 90 minutes:
 
 | Recipe | Contents | Time in CI, about |
 | --- | --- | --- |
-| `just check-device-tests` | The checks and tests of the runner, and the self-tests for the programs of download mode and for the choice of the code in RAM | 7 to 8 minutes |
-| `just check-device-self-test-images download-mode`, and the same with `reset-stack` | One image each that the check `recovery` must reject after a run of every scenario | 13 to 25 minutes |
-| `just check-device-self-test-others` | The other self-tests of the device checks | 9 to 11 minutes |
-| `just check-device-package-image` with `vave-firmware` or `vave-firmware-test` | The package, and on what it holds the check of the audio output and every recovery scenario that boots the image | 12 to 17 minutes |
-| `just check-device-scene` with `sound`, `effects`, `modulation`, `everything`, or `costliest` | The scenes of the song in the time of the chip, with one setup of the controls | 5 to 19 minutes |
-| `just check-device-images` | Everything else | 17 to 18 minutes |
+| `just check-device-tests` | The checks and tests of the runner, the self-tests for the programs of download mode and for the choice of the code in RAM, and the comparison of the images from two directories | 12 minutes |
+| `just check-device-self-test-images` with `download-mode-1`, `download-mode-2`, `reset-stack-1`, or `reset-stack-2` | One part of the recovery scenarios on one of two images that the check `recovery` must reject | 9 to 18 minutes |
+| `just check-device-self-test-others` | The other self-tests of the device checks | 9 to 19 minutes |
+| `just check-device-package-image vave-firmware` | The package, and on what it holds the check of the audio output and every recovery scenario that boots the image | 7 to 12 minutes |
+| `just check-device-package-image vave-firmware-test`, with `1` or `2` after it | The same for the test build, with one part of the scenarios. The checks of the audio output and of the recovery core run only with part 1. | 9 to 16 minutes |
+| `just check-device-scene` with `sound`, `effects`, `modulation`, `everything`, or `costliest` | The scenes of the song in the time of the chip, with one setup of the controls | 5 to 21 minutes |
+| `just check-device-images` | Everything else | 17 to 21 minutes |
 
-The times are those of two runs on 2026-12-30 (measured in CI). Jobs also wait until GitHub has a free computer. The complete one of the two took 39 minutes in all, because it started some jobs only after 15 minutes, while runs of other branches used the computers. `just check-device-scenes` runs all five setups, `just check-device-package` does both packages, and `just check-device-self-test` runs all self-tests.
+The times are those of runs on 2026-12-30 (measured in CI). Jobs also wait until GitHub has a free computer. The free plan runs 20 jobs at the same time [GH-LIMITS], and the last 45 runs of this repository never had more than 20 at once (measured on 2026-12-30). One run starts up to 22, so two of them wait until the short ones end. One complete run took 39 minutes in all, because it started some jobs only after 15 minutes, while runs of other branches used the computers. `just check-device-scenes` runs all five setups, `just check-device-package` does both packages, and `just check-device-self-test` runs all self-tests.
 
-Each recovery scenario runs once for each distinct image that it boots, on the application in the package, because these bytes reach the unit. The raw image differs from them only in the gaps between sections, which `scripts/check-package` proves for each package (Section 4.3 of `docs/design/flash-gate.md`), so no scenario has to run on it. Two cases still boot a raw image. The scenario that boots both builds runs in both package checks, each time with the other build as a raw image. The self-tests with a changed test build run every scenario, also those of the release build. `just check-device-recovery` runs all of them on both raw images, as a shortcut without a package while someone changes the recovery core.
+Each recovery scenario runs once for each distinct image that it boots, on the application in the package, because these bytes reach the unit. The raw image differs from them only in the gaps between sections, which `scripts/check-package` proves for each package (Section 4.3 of `docs/design/flash-gate.md`), so no scenario has to run on it. The owner decided on 2026-12-30 that the package checks do not repeat the scenarios on the raw image (OD-231). Two cases still boot a raw image. The scenario that boots both builds runs in both package checks, each time with the other build as a raw image. The self-tests with a changed test build run every scenario, also those of the release build. `just check-device-recovery` runs all of them on both raw images, as a shortcut without a package while someone changes the recovery core.
 
-The runner knows for each scenario whether it boots the release build, the test build, or both, and the scenario fails if it boots anything else. The check `recovery-release` runs those that boot the release build, and `recovery-test` those that boot the test build, so together they leave none out. A test of the runner counts them. The owner decided on 2026-12-30 that the run on the raw image goes (OD-231).
+The runner knows for each scenario whether it boots the release build, the test build, or both, and the scenario fails if it boots anything else. The check `recovery-release` runs those that boot the release build, and `recovery-test` those that boot the test build, so together they leave none out. A test of the runner counts them. The checks `recovery-1` and `recovery-2` run one of two parts of all scenarios, and `recovery-test-1` and `recovery-test-2` do the same for those of the test build. A test of the runner proves that no scenario is in both parts or in none. The flash gate and `just check-device-recovery` never run only one part. `just flash-approved` can leave the scenarios out as a whole, when a stamp of `just flash-check` stands for them (Section 5.2 of `docs/design/flash-gate.md`).
 
-That test runs every scenario on an image that does nothing, and each one has to fail for a reason that the test names. Two thirds of them fail because the host finds no USB device. For this test only, the host looks for 500 ms of the emulated time and not for 1,000 ms (OD-231). The slowest of the two builds connects after 371 ms in the slowest scenario (measured in the emulator on 2026-12-30), so the limit is 1.35 times as long (calculated). It is emulated time, so a busy computer cannot change the result. The checks of real builds keep the limit of 1,000 ms.
+A few scenarios dominate. On the test build, all of them need about 87 minutes of processor time together. The longest one needs about 11 minutes, and four others need more than 3 (measured by this project on 2026-12-30, on a busy development computer). The runner therefore starts the 20 slowest first, in every check, and gives each of them a fixed part. The part of each other scenario follows from a hash of its name, so a new scenario moves no other one. With four threads, the full list then takes about 22 minutes in place of 26, and each part at most 12 (calculated from these times).
 
-`just check-ci-jobs`, which is part of `just check`, expands `just check` and `just check-device` to the recipes that they run, with their arguments, and fails if one of them is in no job of the workflow. It also fails if a part that `scripts/self-test-device-checks` names is in no job, or if an image that `scripts/device-package` packs has no job with `check-device-package-image`. It also enforces what Section 8.1 relies on:
+The self-test on a changed image knows which scenarios have to fail. `scripts/fixtures/recovery-failures/` holds the name and the reason of each one, in one file for each part, and any other result fails the test. A new or renamed scenario that fails on these images needs its own line there, and leaves all others as they are. `just recovery-failures` prints the lists from a run, with the same names as `just check-device-self-test-images`. It writes no file, because a person has to compare them and to decide whether each difference is right.
+
+The test that counts the scenarios of each build runs them on an image that does nothing, and each one has to fail for a reason that the test names. Two thirds of them fail because the host finds no USB device. For this test only, the host looks for 500 ms of the emulated time and not for 1,000 ms (OD-231). The slowest of the two builds connects after 371 ms in the slowest scenario (measured in the emulator on 2026-12-30), so the limit is 1.35 times as long (calculated). It is emulated time, so a busy computer cannot change the result. The checks of real builds keep the limit of 1,000 ms.
+
+`just check-ci-jobs`, which is part of `just check`, expands `just check` and `just check-device` to the recipes that they run, with their arguments, and fails if one of them is in no job of the workflow. It also fails if a part that `scripts/self-test-device-checks` names is in no job, or if an image that `scripts/device-package` packs, or a part of its scenarios that `scripts/check-device-package` names, has no job with `check-device-package-image`. It also enforces what Section 8.1 relies on:
 
 - A job that can be skipped has the condition on the decision of `scope`, and it hides the documents.
 - `scope` and `documents` have no condition.
@@ -450,9 +463,12 @@ A check in the emulator starts up to one thread for each processor, and several 
 
 Each processor is one place, except the last quarter, which stays free for builds. A run takes one place for each of its threads. The table `THREADS` in `scripts/emulator-queue` holds the numbers, and the checks that start no emulator do not wait. A run may use only the processors of its places, which also limits the threads of the recovery scenarios and of the tests.
 
-- The runs start in the order in which they came. Nobody overtakes a run that waits for several places, so places can stay empty for a while.
+- The runs start in the order in which they came, with one exception. While the first run waits for more places than are free, a run of one place may take one of them. If enough places for the first run are free, nobody else takes them.
+- At most three runs overtake the same waiting run, so none waits forever because of them. Nobody overtakes a flash or a run of one place.
+- `recovery-release` takes two places, because one of its scenarios needs more time than all others of that build together (measured on 2026-12-30). More threads would not end it earlier.
 - The runs of a flash check and of a flash go before all others that wait, and they may also use the processors for builds. The script recognizes them by the path of the copy that the flash gate works on. They do not stop a run that has started.
 - Only a steady row of flashes could keep another run waiting forever.
+- A file of a run without a record, for example after a full disk, stops nobody. The other runs name it once and leave that run out.
 - A run that has to wait says so once, with its position in the queue and what runs now. The checks measure time in the emulator, so waiting does not count towards their limits.
 - A build of the runner takes no place.
 - A check runs on the files as they were when it began to wait. Before that, `scripts/emulator-queue` copies the runner and the images into `target/emulator-runner/pinned/`, into a directory with the SHA-256 of their contents as its name. The output of the check shows this path. A later run deletes the copies that no run uses, and nothing else. It writes a copy again if its contents have changed. The script refuses a directory that is not empty and holds no file `guard`, because it is no such store.
@@ -521,6 +537,7 @@ All pages were read on 2026-12-22.
 - [CLI-RUN] fm1-rust, `fm1-cli/src/package.rs`, at d498a7d, read on 2026-12-29, <https://github.com/fm1-rust/fm1-rust>.
 - [EMU-SOC] fm1-emu, `crates/fm1-soc/src/lib.rs`, at c782d1e, <https://github.com/joakimeriksson/fm1-emu>.
 - [FLASHER-32] M-Flasher 0.13.0 with the 32-bit fixes, at 428481d, read on 2026-12-29, <https://github.com/g-whiz/m-flasher>.
+- [GH-LIMITS] GitHub, "Actions limits", read on 2026-12-30, <https://docs.github.com/en/actions/reference/limits>.
 - [MBOOT-SPEC] M-Bootloader, `docs/SPEC.md`, main, <https://github.com/jvitkauskas/m-bootloader>.
 - [MF-USB] M-Flasher 0.13.0 with the 32-bit fixes, `src/usb.rs` and `src/jl.rs`, <https://github.com/g-whiz/m-flasher>.
 

@@ -119,6 +119,24 @@ call_from_unlisted() {
 scripts/check-build-record "${image}.record" "${image}.bin" >"${work}/output" || die "the unchanged build is rejected"
 [[ "$(tail -n 1 "${work}/output")" == "features = recovery-test" ]] || die "the unchanged build has other features"
 
+# The copy has the target directory of another checkout. Its record has to be the same,
+# also when Cargo repeats what the compiler said there.
+same_record() {
+    # Cargo reports the crates in the order in which they are ready. A toolchain inside the
+    # root has relative names there and absolute ones here. Any other name of the root is an error.
+    diff <(sed "s|\"${root}/.toolchain/|\".toolchain/|g" "${root}/${image}.record" | LC_ALL=C sort) \
+        <(sed "s|\"${root}/.toolchain/|\".toolchain/|g" "${image}.record" | LC_ALL=C sort) || die "$1 has another record"
+    count=$((count + 1))
+}
+build
+same_record "a build in another directory"
+# Messages of another expand-crate must not count.
+printf 'another\n' >target/device/expand-crate.sha256
+touch target/device/cargo/old
+build
+[[ ! -e target/device/cargo/old ]] || die "a target directory of another expand-crate is used"
+same_record "a build with an empty target directory"
+
 # A module that the test build runs for each block and that the dependency list does
 # not name.
 cat >"${unlisted}" <<'EOT'
@@ -418,6 +436,15 @@ expands "main.rs" <<<'#[r#no_mangle] fn a() { }'
 expands "" <<<'extern crate core; extern "C" fn a() { } fn link(b: [u8; 1]) { type C = extern "C" fn(); }'
 expands "elsewhere/named.rs main.rs" <<<'#[path = "elsewhere/named.rs"] mod other { global_asm!("nop"); } mod one { }'
 expands "main.rs" <<<'unsafe impl Send for A { } unsafe impl ::core::clone::TrivialClone for A { }'
+# Cargo starts it in the root of the workspace, and the names must not tell where that is.
+for place in here elsewhere/deeper; do
+    mkdir -p "${work}/places/${place}/crates"
+    cp -R -- "${work}/crate" "${work}/places/${place}/crates/one"
+    printf 'mod one { unsafe { } }' >"${work}/expanded"
+    found="$(cd "${work}/places/${place}" && "${copy}/scripts/expand-crate" "${work}/compiler" --target device crates/one/main.rs 2>&1)"
+    [[ "${found}" == *'[\"crates/one/main.rs\", \"crates/one/one.rs\"]'* ]] || die "expand-crate says in ${place}: ${found}"
+    count=$((count + 1))
+done
 for named in 'mod one { #[path = "missing.rs"] mod other { unsafe { } } }' '#[path = r"elsewhere/named.rs"] mod other { unsafe { } }'; do
     expand <<<"${named}" | grep --quiet "unresolved module other at" || die "expand-crate guesses the file of: ${named}"
     count=$((count + 1))

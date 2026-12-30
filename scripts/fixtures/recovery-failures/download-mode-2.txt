@@ -1,0 +1,43 @@
+REC held while the second processor runs: Idles: the image did not wait for the hold to take effect
+REC held: the ROM would read "usb_update_modf\x00" and not the request for download mode
+TIMER4 stopped at the first write of the clock switch: the ROM would read "usb_update_modf\x00" and not the request for download mode
+TIMER4 stopped at the third write of the clock switch: the ROM would read "usb_update_modf\x00" and not the request for download mode
+audio output after a panic: the image did not wait for the hold to take effect
+bridge that stays busy while the second processor runs: Idles: the image did not wait for the hold to take effect
+bridge that stays busy: the ROM would read "usb_update_modf\x00" and not the request for download mode
+clock with another multiplier of the second PLL: the ROM would read "usb_update_modf\x00" and not the request for download mode
+clock with the crystal as its path: the ROM would read "usb_update_modf\x00" and not the request for download mode
+display that never answers: the image did not wait for the hold to take effect
+display that stops during its start-up: the image did not wait for the hold to take effect
+download message during an open transfer: the image did not wait for the hold to take effect
+download message split with realtime bytes between: the image did not wait for the hold to take effect
+download message when neither reset works: the image did not wait for the hold to take effect
+download message while blocks come too late: the image did not wait for the hold to take effect
+download message while the second processor runs: Idles: the image did not wait for the hold to take effect
+download message with TIMER4 stopped: the image did not wait for the hold to take effect
+download message: the image did not wait for the hold to take effect
+endless work without a download message: the image did not wait for the hold to take effect
+fault of the second processor that reaches the first one: the image did not wait for the hold to take effect
+fifth write of the clock switch lost: the ROM would read "usb_update_modf\x00" and not the request for download mode
+fourth write of the clock switch lost: the ROM would read "usb_update_modf\x00" and not the request for download mode
+no keep-alive message while the second processor runs: Idles: the image did not wait for the hold to take effect
+no keep-alive message: the image did not wait for the hold to take effect
+panic of the first processor beside endless work: the image did not wait for the hold to take effect
+panic right after the main loop was held: the image did not wait for the hold to take effect
+processor stopped at the first write of the clock switch: the ROM would read "usb_update_modf\x00" and not the request for download mode
+processor stopped at the third write of the clock switch: the ROM would read "usb_update_modf\x00" and not the request for download mode
+second processor that cannot be held: the image did not wait for the hold to take effect
+second processor that is held at the third attempt: the image did not wait for the hold to take effect
+second processor that never starts for the sound: the image did not wait for the hold to take effect
+second processor that renders the sound: the image did not wait for the hold to take effect
+second processor that runs on through a watchdog reset: Idles: the image did not wait for the hold to take effect
+second processor that stops before the reset of step 4: the image did not wait for the hold to take effect
+second processor that stops in the songs: the image did not wait for the hold to take effect
+second processor that takes no fault in step 7: the image did not wait for the hold to take effect
+second processor that the restored windows stop: the image did not wait for the hold to take effect
+second processor whose hold does not read back: the image did not wait for the hold to take effect
+silence when the demo song ends in a panic: the image did not wait for the hold to take effect
+songs on both processors: the image did not wait for the hold to take effect
+third write of the clock switch lost: the ROM would read "usb_update_modf\x00" and not the request for download mode
+three starts without a USB device: the ROM would read "usb_update_modf\x00" and not the request for download mode
+too many failed starts while the second processor runs: the image did not wait for the hold to take effect

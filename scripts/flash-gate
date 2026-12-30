@@ -206,8 +206,6 @@ prepare_export() {
     taken_stamp="${root}/target/flash/taken-stamp"
     take_stamps
     (use_packager) || refuse "the pinned toolchain cannot be used"
-    # The path of the source enters the names of the symbols and so the order of the
-    # functions. Only the same path gives the same package for the same commit.
     work="${root}/target/flash/run"
     rm -rf -- "${work:?}"
     mkdir -- "${work}"

@@ -1,0 +1,36 @@
+bridge that loses every write: the ROM would read "usb_update_modf\x00" and not the request for download mode
+bus dividers changed by the clock switch: the ROM would read "usb_update_modf\x00" and not the request for download mode
+clock at 320 MHz with a multiplier left in the second PLL: the ROM would read "usb_update_modf\x00" and not the request for download mode
+clock at 320 MHz with a second PLL that is still set up: the ROM would read "usb_update_modf\x00" and not the request for download mode
+clock with another divider of the fast bus: the ROM would read "usb_update_modf\x00" and not the request for download mode
+clock with another main PLL: the ROM would read "usb_update_modf\x00" and not the request for download mode
+clock with another multiplier of the main PLL: the ROM would read "usb_update_modf\x00" and not the request for download mode
+clock with another second PLL: the ROM would read "usb_update_modf\x00" and not the request for download mode
+clock with the source of 320 MHz and both PLLs: the ROM would read "usb_update_modf\x00" and not the request for download mode
+display that stops during the song: the image did not wait for the hold to take effect
+download message after the clock switch: the image did not wait for the hold to take effect
+download message beside endless work of the second processor: the image did not wait for the hold to take effect
+download message when the first stop of the watchdog is lost: the image did not wait for the hold to take effect
+download message while the second processor computes songs: the image did not wait for the hold to take effect
+download message with the main loop stopped: the image did not wait for the hold to take effect
+fault of the second processor alone: the image did not wait for the hold to take effect
+fault of the second processor in step 7: the image did not wait for the hold to take effect
+first write of the clock switch lost: the ROM would read "usb_update_modf\x00" and not the request for download mode
+flash controller with another pause, read mode, or divider before step 8: the image did not wait for the hold to take effect
+flood of status requests without a keep-alive message: the image did not wait for the hold to take effect
+keep-alive messages in time: the image did not wait for the hold to take effect
+panic: the image did not wait for the hold to take effect
+record lost over a watchdog reset while the second processor runs: Idles: the image did not wait for the hold to take effect
+record lost over a watchdog reset: the ROM would read "usb_update_modf\x00" and not the request for download mode
+reset command while the second processor computes songs: the image did not wait for the hold to take effect
+second processor that never answers: the image did not wait for the hold to take effect
+second processor that runs on although its hold reads back: the image did not wait for the hold to take effect
+second processor that runs on through step 4: the image did not wait for the hold to take effect
+second processor that stops during the sound and whose hold is lost: the image did not wait for the hold to take effect
+second processor that stops during the sound: the image did not wait for the hold to take effect
+second write of the clock switch lost: the ROM would read "usb_update_modf\x00" and not the request for download mode
+status requests without a keep-alive message: the image did not wait for the hold to take effect
+steps 1 to 4 with the second processor: the image did not wait for the hold to take effect
+three failed starts: the ROM would read "usb_update_modf\x00" and not the request for download mode
+write limit over the boot record: the image did not wait for the hold to take effect
+writes to the boot record have no effect: the ROM would read "usb_update_modf\x00" and not the request for download mode

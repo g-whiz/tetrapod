@@ -342,9 +342,9 @@ device-build IMAGE:
 [group('device')]
 check-device: check-device-tests check-device-self-test check-device-images check-device-package check-device-scenes
 
-# Run the part of check-device that tests the emulator runner and the checks of the programs for download mode, which CI runs beside the other parts
+# Run the part of check-device that tests the emulator runner, the checks of the programs for download mode, and that a build gives the same image in every directory, which CI runs beside the other parts
 [group('device')]
-check-device-tests: check-emulator-runner test-emulator-runner check-device-ram-reader-self-test check-device-ram-timing-self-test ram-code-propose-self-test
+check-device-tests: check-emulator-runner test-emulator-runner check-device-ram-reader-self-test check-device-ram-timing-self-test ram-code-propose-self-test check-device-same-image
 
 # Run the part of check-device that checks the images, the RAM reader, and the timing program, and reports the image sizes
 [group('device')]
@@ -424,6 +424,11 @@ check-device-wide-math: (device-build "vave-firmware") (device-build "vave-firmw
 check-device-flash-code: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-prototype")
     @scripts/check-flash-code target/device/vave-firmware.elf target/device/vave-firmware-test.elf target/device/vave-firmware-emulator.elf target/device/vave-prototype.elf
 
+# Build both images of the firmware once more in another directory with a copy of the toolchain, and check that they are the same byte for byte
+[group('device')]
+check-device-same-image: (device-build "vave-firmware") (device-build "vave-firmware-test")
+    @scripts/check-same-image
+
 # Check that the recovery hashes cover the unsafe code and the outside crates of the release build and the test build, and that the files of these crates are the pinned ones, and print the features of both
 [group('device')]
 check-device-build-record: (device-build "vave-firmware") (device-build "vave-firmware-test")
@@ -476,12 +481,12 @@ device-package IMAGE: (device-build IMAGE)
 
 # Check that the packages of the release build and the test build hold their application and nothing else, and run the checks in the emulator on what they hold
 [group('device')]
-check-device-package: (check-device-package-image "vave-firmware") (check-device-package-image "vave-firmware-test")
+check-device-package: (check-device-package-image "vave-firmware") (check-device-package-image "vave-firmware-test" "1") (check-device-package-image "vave-firmware-test" "2")
 
-# Pack vave-firmware or vave-firmware-test, check the package, and run the check of its audio output and every recovery scenario that boots it on what the package holds
+# Pack vave-firmware or vave-firmware-test, check the package, and run the check of its audio output and every recovery scenario that boots it on what the package holds, or with 1 or 2 after vave-firmware-test one part of these scenarios
 [group('device')]
-check-device-package-image IMAGE: (device-build "vave-firmware") (device-build "vave-firmware-test")
-    @scripts/check-device-package "$1"
+check-device-package-image IMAGE *PART: (device-build "vave-firmware") (device-build "vave-firmware-test")
+    @scripts/check-device-package "$@"
 
 # Check that the image that shows the interface in the emulator starts, answers its keys on the screens, plays its song without a late block of audio, and leaves room on both stacks
 [group('device')]
@@ -507,14 +512,19 @@ recovery-inputs:
 [group('device')]
 check-device-self-test: (check-device-self-test-rest "all")
 
-# Run the device checks on one image that they must reject after a run of every recovery scenario: download-mode or reset-stack, which CI runs beside the others
+# Run the device checks on one image that they must reject after a run of every recovery scenario: download-mode or reset-stack, or one part of it with -1 or -2 at the end, which CI runs beside the others
 [group('device')]
 check-device-self-test-images PART: (check-device-self-test-part PART) (device-build "vave-firmware") (device-build "vave-firmware-test")
     @scripts/self-test-device-checks "$1"
 
 [private]
 check-device-self-test-part PART:
-    @[[ "$1" == download-mode || "$1" == reset-stack ]] || { printf 'check-device-self-test-images takes download-mode or reset-stack, and just check-device-self-test-others builds the images for the rest\n' >&2; exit 2; }
+    @[[ "$1" =~ ^(download-mode|reset-stack)(-[12])?$ ]] || { printf 'the images are download-mode or reset-stack, also with -1 or -2, and just check-device-self-test-others builds the images for the rest\n' >&2; exit 2; }
+
+# Print which recovery scenarios fail on an image that check-device-self-test-images takes, and why, in the form of the lists in scripts/fixtures/recovery-failures/, for a person to compare. It writes none of them
+[group('device')]
+recovery-failures PART: (check-device-self-test-part PART) (device-build "vave-firmware") (device-build "vave-firmware-test")
+    @scripts/self-test-device-checks --print "$1"
 
 # Run the parts of check-device-self-test that need no run of every recovery scenario, which CI runs beside the others
 [group('device')]

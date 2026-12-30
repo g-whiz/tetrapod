@@ -1,0 +1,21 @@
+REC held while the second processor runs: Idles: the main stack has fewer than 1024 bytes left
+REC held: the main stack has fewer than 1024 bytes left
+display that never answers: the stack of the interrupts has fewer than 1024 bytes left
+display that stops during its start-up: the stack of the interrupts has fewer than 1024 bytes left
+download message during an open transfer: the stack of the interrupts has fewer than 1024 bytes left
+download message split with realtime bytes between: the stack of the interrupts has fewer than 1024 bytes left
+download message when neither reset works: the stack of the interrupts has fewer than 1024 bytes left
+download message while blocks come too late: the stack of the interrupts has fewer than 1024 bytes left
+download message while the second processor runs: Idles: the stack of the interrupts has fewer than 1024 bytes left
+download message with TIMER4 stopped: the stack of the interrupts has fewer than 1024 bytes left
+download message: the stack of the interrupts has fewer than 1024 bytes left
+endless work without a download message: the stack of the interrupts has fewer than 1024 bytes left
+no keep-alive message while the second processor runs: Idles: the stack of the interrupts has fewer than 1024 bytes left
+no keep-alive message: the stack of the interrupts has fewer than 1024 bytes left
+second processor that cannot be held: the stack of the interrupts has fewer than 1024 bytes left
+second processor that is held at the third attempt: the stack of the interrupts has fewer than 1024 bytes left
+second processor that never starts for the sound: the stack of the interrupts has fewer than 1024 bytes left
+second processor that renders the sound: the stack of the interrupts has fewer than 1024 bytes left
+second processor that runs on through a watchdog reset: Idles: the stack of the interrupts has fewer than 1024 bytes left
+three starts without a USB device: the main stack has fewer than 1024 bytes left
+too many failed starts while the second processor runs: the main stack has fewer than 1024 bytes left

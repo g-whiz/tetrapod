@@ -25,7 +25,8 @@ reports:
   arguments, and that no job runs
 - a part that scripts/self-test-device-checks names and that no job runs
 - an image that scripts/device-package packs for the unit and that no job runs
-  through the recovery scenarios
+  through the recovery scenarios, or a part of them that scripts/check-device-package
+  names and that no job runs
 - a job that the last job, result, does not wait for
 - a job that may be skipped for another reason than the decision of the job scope, or
   that does not hide the documents although it may be skipped
@@ -43,6 +44,7 @@ PARTS_RECIPE = "check-device-self-test-images"
 REST_RECIPE = "check-device-self-test-rest"
 REST_PART = "others"
 PACKAGE_SCRIPT = Path("scripts/device-package")
+PACKAGE_PARTS_SCRIPT = "scripts/check-device-package"
 PACKAGE_RECIPE = "check-device-package-image"
 PACKED_IMAGES = re.compile(r"^    (vave-[a-z-]+(?: \| vave-[a-z-]+)*)\)", re.MULTILINE)
 RESULT_JOB = "result"
@@ -217,7 +219,9 @@ def check(recipes, text, scope):
     images = [image for label in PACKED_IMAGES.findall(PACKAGE_SCRIPT.read_text(encoding="utf-8")) for image in label.split(" | ")]
     if not images:
         raise SetupError(f"{PACKAGE_SCRIPT} names no image")
-    required |= {(PACKAGE_RECIPE, image) for image in images}
+    parts = [tuple(line.split()) for line in output_of("bash", PACKAGE_PARTS_SCRIPT, "--parts").splitlines()]
+    required |= {(PACKAGE_RECIPE, *part) for part in parts}
+    required |= {(PACKAGE_RECIPE, image) for image in images if image not in {part[0] for part in parts}}
     findings += [f"no job runs: just {' '.join(run)}" for run in sorted(required - covered)]
     return findings
 

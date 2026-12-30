@@ -3,13 +3,19 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-usage: check-device-package IMAGE
+usage: check-device-package IMAGE [PART]
+       check-device-package --parts
 
 Packs vave-firmware or vave-firmware-test, checks the package, and runs the check of
 its audio output, the check of its recovery core, and each recovery scenario that
-boots it on the application in the package. A few scenarios boot both builds, and
-the other build then takes part as it was linked. Deletes the package at the end, so
-that nobody can flash it by mistake. Both images must be built.
+boots it on the application in the package. The test build has many scenarios, and with
+the PART 1 or 2 only one part of them runs, so that CI can run both beside each other.
+The other checks then belong to part 1.
+A few scenarios boot both builds, and the other build then takes part as it was linked.
+Deletes the package at the end, so that nobody can flash it by mistake. Both images must
+be built.
+
+--parts prints one line for each call that CI has to make, with its arguments.
 EOF
 }
 
@@ -18,8 +24,19 @@ case "$#:${1:-}" in
         usage
         exit 0
         ;;
+    1:--parts)
+        printf '%s\n' vave-firmware "vave-firmware-test 1" "vave-firmware-test 2"
+        exit 0
+        ;;
     1:vave-firmware) audio=sound scenarios=recovery-release ;;
     1:vave-firmware-test) audio=silence scenarios=recovery-test ;;
+    2:vave-firmware-test)
+        [[ "$2" == 1 || "$2" == 2 ]] || {
+            usage >&2
+            exit 2
+        }
+        audio=silence scenarios="recovery-test-$2"
+        ;;
     *)
         usage >&2
         exit 2
@@ -43,6 +60,9 @@ fi
 check() {
     "${root}/scripts/emulator-runner" run -- "$@"
 }
-check "${audio}" "${packed}"
-check recovery-block "${release}" "${test}" "${images}/vave-recovery-core.bin"
+# These run once for the image, with the first part.
+if [[ "${2:-1}" == 1 ]]; then
+    check "${audio}" "${packed}"
+    check recovery-block "${release}" "${test}" "${images}/vave-recovery-core.bin"
+fi
 check "${scenarios}" "${release}" "${test}"

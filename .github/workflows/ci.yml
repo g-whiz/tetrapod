@@ -176,14 +176,17 @@ jobs:
         recipe:
           - check-device-images
           - check-device-package-image vave-firmware
-          - check-device-package-image vave-firmware-test
+          - check-device-package-image vave-firmware-test 1
+          - check-device-package-image vave-firmware-test 2
           - check-device-scene sound
           - check-device-scene effects
           - check-device-scene modulation
           - check-device-scene everything
           - check-device-scene costliest
-          - check-device-self-test-images download-mode
-          - check-device-self-test-images reset-stack
+          - check-device-self-test-images download-mode-1
+          - check-device-self-test-images download-mode-2
+          - check-device-self-test-images reset-stack-1
+          - check-device-self-test-images reset-stack-2
           - check-device-self-test-others
           - check-device-tests
     steps:
