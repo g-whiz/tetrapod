@@ -161,7 +161,7 @@ Two rules keep refusals rare:
 
 ### 4.5. Reading
 
-`bytes` returns a slice of the window. At the start, the driver sets the plain range to exactly the store, with interrupts masked, and discards the cache lines of the store. The rest of the window stays descrambled, because the code of the firmware lies there.
+`bytes` returns a slice of the window. At the start, the driver sets the plain range to exactly the store, with interrupts masked, and discards the cache lines of the store. `refresh` discards the lines of one place, so that a repeated read comes from the flash (Section 7.4 of `docs/design/project-format.md`). The rest of the window stays descrambled, because the code of the firmware lies there.
 
 The named fallback is raw reading. The firmware uses it if U5 or U9 of Section 7.2 fails. The driver then copies one place of 16 KiB to a buffer in RAM with raw transfers, and `bytes` returns that buffer. It needs no plain range and no `flushinv`, but it has a price:
 

@@ -91,6 +91,8 @@ impl ProjectFlash for Flash<'_> {
             .unwrap_or(first)
     }
 
+    fn refresh(&mut self, _: FlashPlace) {}
+
     fn erase(&mut self, place: FlashPlace, sector: SectorIndex) -> Result<(), FlashError> {
         if matches!(self.fault, Fault::Erase | Fault::Both) {
             return Err(FlashError::Failed);

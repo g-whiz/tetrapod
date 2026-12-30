@@ -232,6 +232,8 @@ impl ProjectFlash for RamFlash {
         self.place(place.number())
     }
 
+    fn refresh(&mut self, _: FlashPlace) {}
+
     fn erase(&mut self, place: FlashPlace, sector: SectorIndex) -> Result<(), FlashError> {
         let (place_number, sector) = (place.number(), usize::from(sector.number()));
         assert!(

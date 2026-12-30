@@ -401,14 +401,15 @@ The checks of a chop are those of `Chop::new` in `vave-engine`, so the format an
 | A log of changes | Depends on the edits | A load has to replay the changes, and a full log has to be compacted, which can also be interrupted |
 | One free place that all projects share (recommended) | 20 sectors | One write path and no compaction |
 
-A copy is intact if its header is valid and its body has the right CRC. A deletion mark is a copy too, and its body is empty. Each place is in one of four states:
+A copy is intact if its header is valid and its body has the right CRC. A deletion mark is a copy too, and its body is empty. Each place is in one of five states:
 
 - Current: It is the newest confirmed copy among the intact ones of its project slot. If none of them is confirmed, it is the newest one.
 - Damaged: Its project slot has no intact copy, and this one is the newest with a valid header. It stays until the user deletes or replaces the project.
 - Kept: Its project slot has a current copy, and this one is the newest confirmed copy of the slot that is newer than the current one. Its body is damaged, perhaps only for a time (Section 7.4). For a save or a deletion of the same slot, it counts as free.
+- Unclear: Its header was valid at an earlier look since the start and cannot be read any more, and its copy would be the current one of its project slot if it could (Section 7.4). It is never cleaned. A deletion of its project slot may use it, and so may a save of that slot if the slot has a newer intact copy.
 - Free: Everything else, such as a blank place, an unfinished copy, or an older copy.
 
-Each of the 4 project slots has at most one place that is current or damaged. At least one of the 5 places is therefore free, unless a damaged newer copy is kept. The newest copy is the one with the highest sequence number.
+Each of the 4 project slots has at most one place that is current or damaged. At least one of the 5 places is therefore free, unless a damaged newer copy is kept or a place is unclear. The newest copy is the one with the highest sequence number.
 
 If two copies have the same sequence number, the one in the lower place counts as newer.
 
@@ -422,14 +423,14 @@ A save runs only while playback is stopped and the output is muted, because a pl
 
 The first steps run the check of Section 6 on what the encoder produces, before anything is written, and calculate its CRC. `Refused` names the fault and its place, and flash stays as it was.
 
-At the first write after a start or an error, `Save::step` next does the cleaning: it erases sector 0 of each free place without a valid header, one after another, even if the sector reads as blank. After each erase, it reads all places again. If an erase fails, the save goes on. If the cleaning was cut short or had an error, the next write starts it again.
+At the first write after a start or an error, `Save::step` next does the cleaning: it erases sector 0 of each free place without a valid header, one after another, even if the sector reads as blank. A place counts as one without a valid header only after the repeated reads of Section 7.4, and an unclear place is left alone. After each erase, it reads all places again. If an erase fails, the save goes on. If the cleaning was cut short or had an error, the next write starts it again.
 
 Only then does `Save::step` choose the place and the sequence number. It takes the first free place after the current or damaged one of the project slot, continuing at place 0 after place 4, or the first free place of all if the project slot has neither. It passes over two kinds of places:
 
 - A place that has failed since the start, as long as another free place has not failed.
 - A place that holds a copy of any project slot, while another free place that may be chosen holds a copy of the same slot with a lower sequence number. The oldest copy of a slot is thus overwritten first, unless its place has failed.
 
-If no place is free because one is kept, the save ends with a `DamagedCopy`, which stands for the kept copy and names its project slot. The firmware asks the user whether that damaged version may be replaced. After a yes, it calls `Store::save` again with this value as `replace`, and the kept copy then counts as free. The value holds the slot, the sequence number, and the CRC of the body, and only the store creates it. A yes therefore never applies to another version than the one in the question.
+If no place is free because one is kept or unclear, the save ends with a `DamagedCopy`, which stands for the copy there and names its project slot. The firmware asks the user whether that damaged version may be replaced. After a yes, it calls `Store::save` again with this value as `replace`, and the kept copy then counts as free. The value holds the slot, the sequence number, and the CRC of the body, and only the store creates it. A yes therefore never applies to another version than the one in the question.
 
 Two project slots can have a kept copy at the same time. The error then stands for the first one in the order of the places. If the next save has no room either, its error stands for the other one.
 
@@ -500,7 +501,7 @@ After a start, the first save therefore always writes, because nothing shows tha
 | `Flash` | The hardware layer reported a failure | As for a save that ends in that step |
 | `Verify` | Flash does not hold what was written | As for a save that ends in that step |
 | `NoGoodPlace` | As `Flash` or `Verify`, and every free place has now failed | As for a save that ends in that step |
-| `DamagedCopy` | No place is free, because a damaged newer copy of another project slot is kept | At most the cleaning has run |
+| `DamagedCopy` | No place is free, because a damaged newer copy of another project slot is kept, or a place is unclear | At most the cleaning has run |
 | `Refused` | The check refused the project, with its `LoadError` | Nothing was written, unless step 4 finds the fault. The old copy is current. |
 | `TooLarge` | The body is longer than 15,872 bytes | Nothing was written |
 | `SequenceExhausted` | The slot has a copy or a note with the number `0xFFFFFFFF` | At most the cleaning has run |
@@ -574,9 +575,9 @@ The rejected alternative was to load an unconfirmed copy and also keep the old o
 
 ### 7.4. Start and Recovery
 
-`Store::scan` reads the 5 headers, their confirmations, and the CRC of each body with a valid header, and determines the state of each place. It writes nothing, so a power cut during the start changes nothing either. An unfinished copy needs no action at the start, because the next write cleans the store or uses its place.
+`Store::scan` reads the 5 headers, their confirmations, and the CRC of each body with a valid header, and determines the state of each place. It writes nothing, so a power cut during the start changes nothing either. If a place holds no copy that is intact and confirmed, the store reads it up to 8 times and uses the best of what the reads have found. Before each read, `ProjectFlash::refresh` discards the cache lines of the place, so the bytes come from the flash. One wrong read of a header therefore changes nothing. The number 8 is chosen, not measured, because nobody has seen a wrong read on the unit. An unfinished copy needs no action at the start, because the next write cleans the store or uses its place.
 
-`Store::rescan` does the same and keeps what the store has remembered since the start: failed places, the headers that it has read or written in each place and that no erase has removed, whether the cleaning has run, and the place that the last write completed. `Store::save` and `Store::delete` call it, and the firmware calls it before it shows the list again.
+`Store::rescan` does the same and keeps what the store has remembered since the start: failed places, the headers that it has read or written in each place and that no erase has removed, whether such a header was valid at the last look, whether the cleaning has run, and the place that the last write completed. `Store::save` and `Store::delete` call it, and the firmware calls it before it shows the list again.
 
 `Store::slot` reports each project slot as empty, ready, or damaged, and for the last two also the checksum of the body, by which the tests tell the versions of a project apart. Two flags add what the store can know from the headers:
 
@@ -589,20 +590,20 @@ A save that was cut in steps 1 to 4, or whose header does not read as valid, lea
 
 A copy can also read as damaged because an interrupted erase of another place disturbs its cells ([AN500]), so the damage may pass. The store changes nothing by itself. The user can delete a damaged project or try again after a restart. A save of another project overwrites a kept copy only after the user has agreed (Section 7.2).
 
-The rejected alternative was a repair that erases all free places to end such a disturbance. If the header of a copy is disturbed, its place looks free, so the repair could erase the only good version.
+The rejected alternative was a repair that erases all free places to end such a disturbance. If the header of a copy is disturbed since the start, its place looks free, so the repair could erase the only good version.
 
-The cleaning has the same limit: it cannot tell a disturbed header from an unfinished copy. It reads all places again after each erase, which helps only if the disturbance ends in time. A copy whose confirmation is disturbed also loses its protection while an older confirmed copy exists. This design accepts both, because the vendor note calls the effect very improbable.
+The cleaning has the same limit, but only for a header that no read since the start has found valid. It cannot tell such a header from an unfinished copy. It reads all places again after each erase, which helps only if the disturbance ends in time. A copy whose confirmation is disturbed also loses its protection while an older confirmed copy exists. This design accepts both, because the vendor note calls the effect very improbable.
 
 A copy whose header cannot be read for a time does not come back over a completed save or deletion of its project slot:
 
-- **Header read or written since the start.** The store keeps the project slot and the sequence number of that header (Section 7.5), so the new copy gets a higher number. The unreadable copy stays in flash, and its place counts as free.
+- **Header read or written since the start.** The store keeps the project slot and the sequence number of that header (Section 7.5), so the new copy gets a higher number. The unreadable copy stays in flash. Its place is unclear, or free if its project slot has a newer confirmed copy that is intact. If the slot has no other copy, the list shows the project as damaged.
 - **Header unreadable since the start.** The store cannot know the number. The cleaning erases the place before the first save or deletion chooses its number.
 
 One case remains. If a header is unreadable since the start, and its place takes neither an erase nor zeros, the older copy can come back over a save that ended with `Done`. The alternative is to refuse every save as long as such a place exists. It was rejected because one bad place would then stop all saves.
 
-The rule costs no erase. It also costs no RAM, because the store already had an entry for each place, for the copies that a failed erase leaves. The rejected alternative was to erase each place whose header becomes unreadable. It costs an erase, and it could destroy the only good version of another project during a passing fault.
+The rule costs no erase. The store keeps what the last valid look has found in the entry that it has for each place anyway. The rejected alternative was to erase each place whose header becomes unreadable. It costs an erase, and it could destroy the only good version of another project during a passing fault.
 
-The rule protects a project only from saves and deletions of its own slot. A save of another project can still take the place of a copy whose header cannot be read, as the cleaning can. The project then opens in its older version, if there is one.
+The rule protects a project from the saves of all slots. A save of another project ends with `DamagedCopy` when only an unclear place is left. The limit that remains is a header that no read since the start has found valid: the cleaning erases its place. The project then opens in its older version, if there is one.
 
 A load does not fall back to an older copy when the check of Section 6 refuses the current one. Its CRC is right, so a power cut is not the cause, and the user should see the reason.
 
@@ -660,6 +661,7 @@ The store reaches flash only through this trait. The simulated flash of the test
 ```rust
 pub trait ProjectFlash {
     fn bytes(&self, place: FlashPlace) -> &[u8; PLACE_BYTES];
+    fn refresh(&mut self, place: FlashPlace);
     fn erase(&mut self, place: FlashPlace, sector: SectorIndex) -> Result<(), FlashError>;
     fn program(&mut self, place: FlashPlace, page: PageIndex, bytes: &[u8; PAGE_BYTES]) -> Result<(), FlashError>;
 }
@@ -676,6 +678,7 @@ The trait has no addresses. `FlashPlace` runs from 0 to 4, `SectorIndex` from 0 
 
 The hardware layer has these duties:
 
+- `refresh` makes the next `bytes` of the place come from the flash and not from a cache. `vave-hal` runs `flushinv` on every line of the place in the window (Section 4.5 of `docs/design/flash-storage.md`).
 - It maps the places to the store that Section 9.2 of `docs/design/device-access.md` proposes, `0xC8000..0xDC000`, and to nothing else. Place p, sector s, and page g start at `0xC8000` + p x `0x4000`, plus s x `0x1000` or g x `0x100`.
 - Its lowest-level routine still checks each address against the allow-list (SAFE-19).
 - `erase` and `program` return only when the chip has finished or a timeout has passed, and their code and data are in RAM (HW-3 and HW-5 in Section 9 of `docs/rust-coding-standards.md`).
@@ -711,7 +714,7 @@ The list always has 4 entries, in the order of the project slots. Before it appe
 | Damaged | Number and "damaged" | Offers to delete the project, or to leave it and try again after a restart |
 | Empty | Number and "new", and after an interrupted save also that it did not finish | Opens an empty project |
 
-- In the present version, a refused and a damaged project look alike, and nothing shows an older copy or an interruption. Section 3.3 of `docs/design/interface-code.md` describes it.
+- In the present version, a refused and a damaged project look alike, and nothing shows an interruption. An older copy has a red mark, and it looks like a damaged project if it is a deletion. Section 3.3 of `docs/design/interface-code.md` describes it.
 - A refused or damaged project has no pictures, because its notes cannot be trusted (proposal). Only its number identifies it.
 - To draw the pictures, the keeper of the projects loads each project once at the start (Section 3.3 of `docs/design/interface-code.md`).
 - An empty project that is opened writes nothing until its first save, which the user asks for or which comes before another project opens.
@@ -920,6 +923,7 @@ Most tests use a catalogue of their own with small and full modules, and a simul
 - Weak bits: after one cut, each affected bit reads at random in each scan until its sector is erased. Named cases let the header, the confirmation, or a whole erased sector switch between valid and invalid. Random scans, loads, saves, and deletions of all projects follow. No project is ever lost, a project slot changes only between the old and the new copy, and after the next `Done` in the slot only that copy is found.
 - Exhaustive test: searches drive the real `Store`, with small projects, through every state that their limits allow. Section 10.1 specifies them.
 - Second cut: the next save is cut too, with bits that keep their value after the cut. The project is one of the versions that a save has written.
+- Wrong reads: with 4 projects, one read of a header returns a wrong bit, for each place and each read of a start and a save in turn. No project is lost. A header that stays unreadable after the start keeps its place through further saves, and the project opens again when the header reads as valid.
 - Changed bits: after each step from the last page of the body on, one bit of the new copy changes, and the save goes on. It ends with `Verify`, with `NoGoodPlace` if no other place is free, or with `Done` and a copy that loads after a start.
 - Flash rules: the simulated flash fails the test if a page is programmed twice after an erase, apart from the zeros of Section 7.2, if sector 0 is erased without zeros in its header page just before, or if a save erases a sector of a current copy or, without `replace`, of a kept copy of another slot.
 - Failing flash: an error at each step, a bit that does not program, and a body that is damaged after the save leave a project that loads. The last case loads the older copy and reports it. After each error, and after a `Save` or a `Delete` that is dropped between any two steps, the project slot is in a state that Section 7.2 allows for that step, and the next `Store::save` writes a complete copy with a higher sequence number. A `Save` that is dropped before its first step changes nothing.
@@ -1074,7 +1078,7 @@ The crate has no Cargo features and supports the host and the device.
 | Power cut or failure during a deletion | The project is still there, or it is deleted | Delete again |
 | Damaged newest copy | The older copy opens, if it still exists, and the screen says so | Save again |
 | Two interruptions | In rare cases, a project is lost, or an older version or a deleted project comes back (Section 7.3) | A lost project cannot be recovered. Delete a project that came back. |
-| `DamagedCopy` | Nothing is saved or deleted, because the only room holds a damaged newer version of another project | Agree to replace that version, or keep it and delete another project |
+| `DamagedCopy` | Nothing is saved or deleted, because the only room holds a damaged newer version of a project, or one that cannot be read any more | Agree to replace that version, or keep it and delete another project |
 | `NotErased` | A place with an old copy takes neither an erase nor zeros. The project is still there if the old copy was an older version of it, and otherwise it may come back after a restart (Section 7.5). | Delete it again. Until the next restart, that cannot bring back an older version. If the place stays bad, the project may never be deleted for good. An attempt after a restart can remove the newest version, and an older one may then come back at a later start. |
 | No intact copy | The project slot shows as damaged, and its bytes stay | Try again after a restart, or delete or replace the project |
 | Bad flash place | After a failed erase in the cleaning, the save uses another place. If a write fails later, that save fails and the next one uses another place. If no other place is free, every save fails with `NoGoodPlace`. | Save again, or delete another project to make room |

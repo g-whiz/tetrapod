@@ -64,6 +64,10 @@ impl ProjectFlash for DarkFlash {
         self.flash.bytes(place)
     }
 
+    fn refresh(&mut self, place: FlashPlace) {
+        self.flash.refresh(place);
+    }
+
     fn erase(&mut self, place: FlashPlace, sector: SectorIndex) -> Result<(), FlashError> {
         self.output.rest(|| ());
         let result = in_the_dark(|| self.flash.erase(place, sector));

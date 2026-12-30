@@ -21,6 +21,8 @@ mod flash;
 #[cfg(test)]
 mod flips;
 #[cfg(test)]
+mod glitches;
+#[cfg(test)]
 mod headers;
 #[cfg(test)]
 mod histories;

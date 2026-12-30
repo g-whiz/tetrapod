@@ -59,6 +59,8 @@ impl ProjectFlash for TestFlash {
         self.flash.bytes(place)
     }
 
+    fn refresh(&mut self, _: FlashPlace) {}
+
     fn erase(&mut self, place: FlashPlace, sector: SectorIndex) -> Result<(), FlashError> {
         self.write(|flash| flash.erase(place, sector))
     }

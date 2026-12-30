@@ -44,6 +44,10 @@ pub trait ProjectFlash {
     /// Returns the bytes of a flash place.
     fn bytes(&self, place: FlashPlace) -> &[u8; PLACE_BYTES];
 
+    /// Makes the next [`bytes`](Self::bytes) of a place come from the flash and not from a
+    /// cache, so that a wrong read does not repeat itself. A flash without a cache does nothing.
+    fn refresh(&mut self, place: FlashPlace);
+
     /// Sets every bit of a sector.
     ///
     /// # Errors
@@ -71,6 +75,10 @@ pub trait ProjectFlash {
 impl<F: ProjectFlash> ProjectFlash for &mut F {
     fn bytes(&self, place: FlashPlace) -> &[u8; PLACE_BYTES] {
         F::bytes(self, place)
+    }
+
+    fn refresh(&mut self, place: FlashPlace) {
+        F::refresh(self, place);
     }
 
     fn erase(&mut self, place: FlashPlace, sector: SectorIndex) -> Result<(), FlashError> {

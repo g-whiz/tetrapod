@@ -688,14 +688,18 @@ fn a_header_that_changes_after_the_scan_is_damaged() {
 struct Unstable {
     flash: [Unit; 2],
     reads: Cell<usize>,
+    /// The number of the first read that returns other bytes.
+    changes_at: Cell<usize>,
 }
 
 impl ProjectFlash for Unstable {
     fn bytes(&self, place: FlashPlace) -> &[u8; PLACE_BYTES] {
-        let is_changed = self.reads.get() > PLACES;
+        let is_changed = self.reads.get() >= self.changes_at.get();
         self.reads.set(self.reads.get() + 1);
         self.flash[usize::from(is_changed)].place(place.number())
     }
+
+    fn refresh(&mut self, _: FlashPlace) {}
 
     fn erase(&mut self, _: FlashPlace, _: SectorIndex) -> Result<(), FlashError> {
         Err(FlashError::Failed)
@@ -764,7 +768,10 @@ fn a_flash_that_reads_differently_leaves_an_empty_project() {
         let store = Store::scan(Unstable {
             flash: [sound.clone(), other],
             reads: Cell::new(0),
+            changes_at: Cell::new(usize::MAX),
         });
+        let flash = store.flash();
+        flash.changes_at.set(flash.reads.get() + 1);
         let mut project = largest();
         let mut scratch = Patch::new();
         let result = store.load(slot(0), &CATALOGUE, &mut scratch, &mut project);

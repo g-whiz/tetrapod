@@ -517,4 +517,11 @@ impl Hardware for SimulatedDevice {
         let start = usize::try_from(place_address(place) - STORE.start).unwrap();
         self.shown[start..].first_chunk().unwrap()
     }
+
+    fn discard(&mut self, place: FlashPlace) {
+        let start = window_address(place_address(place));
+        for line in (start..start + PLACE_BYTES as u32).step_by(32) {
+            Registers::discard(self, line);
+        }
+    }
 }

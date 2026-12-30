@@ -61,6 +61,8 @@ pub trait Hardware {
     fn application_header(&mut self) -> [u32; HEADER_WORDS];
     /// Returns what the window shows of a flash place.
     fn window(&self, place: FlashPlace) -> &[u8; PLACE_BYTES];
+    /// Makes the cache of the window forget a flash place.
+    fn discard(&mut self, place: FlashPlace);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -398,6 +400,10 @@ const fn into_result(code: u32) -> Result<(), Refusal> {
 impl<H: Hardware> ProjectFlash for StoreFlash<H> {
     fn bytes(&self, place: FlashPlace) -> &[u8; PLACE_BYTES] {
         self.hardware.window(place)
+    }
+
+    fn refresh(&mut self, place: FlashPlace) {
+        self.hardware.discard(place);
     }
 
     fn erase(&mut self, place: FlashPlace, sector: SectorIndex) -> Result<(), FlashError> {

@@ -59,6 +59,8 @@ impl ProjectFlash for Places<'_> {
         &self.0[index.unwrap_or_default()]
     }
 
+    fn refresh(&mut self, _: FlashPlace) {}
+
     fn erase(&mut self, _: FlashPlace, _: SectorIndex) -> Result<(), FlashError> {
         Err(FlashError::Failed)
     }

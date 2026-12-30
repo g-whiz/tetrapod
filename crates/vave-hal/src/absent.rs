@@ -68,4 +68,8 @@ impl Hardware for Device {
     fn window(&self, _: FlashPlace) -> &[u8; PLACE_BYTES] {
         match self.0 {}
     }
+
+    fn discard(&mut self, _: FlashPlace) {
+        match self.0 {}
+    }
 }

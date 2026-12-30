@@ -283,6 +283,8 @@ impl ProjectFlash for RamFlash {
         self.0.get(usize::from(place.number())).unwrap_or(first)
     }
 
+    fn refresh(&mut self, _: FlashPlace) {}
+
     fn erase(&mut self, place: FlashPlace, sector: SectorIndex) -> Result<(), FlashError> {
         let start = usize::from(sector.number()) * SECTOR_BYTES;
         let bytes = self.part(place, start, SECTOR_BYTES);

@@ -54,6 +54,8 @@ impl ProjectFlash for Flash<'_> {
         }
     }
 
+    fn refresh(&mut self, _: FlashPlace) {}
+
     fn erase(&mut self, place: FlashPlace, sector: SectorIndex) -> Result<(), FlashError> {
         let start = usize::from(sector.number()) * SECTOR_BYTES;
         self.write(place, start, &[0xff; SECTOR_BYTES]);

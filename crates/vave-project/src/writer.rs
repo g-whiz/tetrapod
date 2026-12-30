@@ -7,6 +7,7 @@ use crate::{
     crc::Crc,
     header::Header,
     read::{self, Check, Reading, Source},
+    store::Purpose,
     write::{self, Cursor},
 };
 
@@ -388,8 +389,9 @@ impl<F: ProjectFlash> Writer<'_, F> {
             Stage::CheckConfirmation(place) => {
                 let page = self.header.confirmation();
                 self.compare(place, PageIndex::CONFIRMATION, &page)?;
+                let is_sound = self.store.has_sound_copy(place);
                 self.store.rescan();
-                if !self.store.has_sound_copy(place) {
+                if !is_sound {
                     return Err(self.fail_after_rescan(place, Stop::Verify));
                 }
                 self.store.finished = Some(place);
@@ -453,7 +455,7 @@ impl<F: ProjectFlash> Writer<'_, F> {
         if !self.store.is_clean {
             let places = FlashPlace::all().zip(&mut cleaning.erased);
             for (place, is_erased) in places {
-                if *is_erased || self.store.has_header(place) {
+                if *is_erased || !self.store.has_nothing(place) {
                     continue;
                 }
                 *is_erased = true;
@@ -468,10 +470,9 @@ impl<F: ProjectFlash> Writer<'_, F> {
     /// mark is not worth a try in a place that has failed, because a deletion can also
     /// erase.
     fn begin(&mut self) -> Result<Stage, Stop> {
-        let slot = self.header.slot;
-        let highest = self.store.highest_sequence(slot);
+        let highest = self.store.highest_sequence(self.header.slot);
         let sequence = highest.checked_add(1).ok_or(Stop::SequenceExhausted)?;
-        let place = self.store.choose(slot, self.replace);
+        let place = self.store.choose(self.purpose());
         let place = place.map_err(|copy| copy.map_or(Stop::NoGoodPlace, Stop::DamagedCopy))?;
         if self.project.is_none() && self.store.has_failed(place) {
             return Err(Stop::NoGoodPlace);
@@ -497,6 +498,7 @@ impl<F: ProjectFlash> Writer<'_, F> {
         if zeros == Err(FlashError::Refused) {
             return Err(self.stop(place, FlashError::Refused));
         }
+        self.store.forget(place);
         let erase = self.store.flash.erase(place, SectorIndex::FIRST);
         self.store.rescan();
         if erase == Err(FlashError::Refused) {
@@ -531,6 +533,14 @@ impl<F: ProjectFlash> Writer<'_, F> {
             Some(next) => Stage::Erase(place, next),
             None if self.header.length == 0 => Stage::Header(place),
             None => Stage::Body(place, PageIndex::BODY),
+        }
+    }
+
+    const fn purpose(&self) -> Purpose {
+        Purpose {
+            slot: self.header.slot,
+            replace: self.replace,
+            is_deletion: self.project.is_none(),
         }
     }
 
@@ -584,7 +594,7 @@ impl<F: ProjectFlash> Writer<'_, F> {
     /// Does the same when the store has read the flash since the last write.
     fn fail_after_rescan(&mut self, place: FlashPlace, stop: Stop) -> Stop {
         self.store.fail(place);
-        if self.store.has_no_good_place(self.header.slot, self.replace) {
+        if self.store.has_no_good_place(self.purpose()) {
             Stop::NoGoodPlace
         } else {
             stop
@@ -600,6 +610,7 @@ impl<F: ProjectFlash> Writer<'_, F> {
         if result == Err(FlashError::Refused) {
             return Err(self.stop(place, FlashError::Refused));
         }
+        self.store.forget(place);
         let keeps_page = result.is_err() || !holds(&self.store.flash, place, page, &ZEROS);
         let Zeros::Confirmation { keeps_header } = zeros else {
             let zeros = Zeros::Confirmation {
@@ -625,9 +636,8 @@ impl<F: ProjectFlash> Writer<'_, F> {
     /// Goes on with erasing after no mark could be written. The store has read the flash
     /// since the last write.
     fn start_erasing(&mut self) {
-        let slot = self.header.slot;
         self.stage = Stage::EraseCopies(Erasing {
-            places: self.store.places_to_erase(slot, self.replace),
+            places: self.store.places_to_erase(self.purpose()),
             has_failed: false,
         });
     }

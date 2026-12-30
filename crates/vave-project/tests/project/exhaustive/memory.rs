@@ -13,12 +13,20 @@ use vave_project::{
 use super::{
     copies::{BLANK, bytes_of, project},
     flash::Flash,
-    state::{Contents, Copy, Label, Part},
+    state::{Contents, Copy, Label},
 };
 use crate::{flash::slot, modules::CATALOGUE};
 
-/// What a store knows of each place: the slot and the sequence number of the last header there.
-pub(super) type Notes = [Option<(u8, u8)>; PLACES];
+/// What a store knows of a place: the slot and the sequence number of the last header there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct Note {
+    pub(super) slot: u8,
+    pub(super) sequence: u8,
+    /// Whether the copy was confirmed, if the store has read its header and has not erased it.
+    pub(super) lost: Option<bool>,
+}
+
+pub(super) type Notes = [Option<Note>; PLACES];
 
 /// The memories of the store, each as it is after a look at blank flash.
 ///
@@ -89,6 +97,8 @@ impl ProjectFlash for Current {
         })
     }
 
+    fn refresh(&mut self, _: FlashPlace) {}
+
     fn erase(&mut self, place: FlashPlace, sector: SectorIndex) -> Result<(), FlashError> {
         VIEW.with_borrow_mut(|view| match view {
             View::Blank => Ok(()),
@@ -111,31 +121,29 @@ impl ProjectFlash for Current {
     }
 }
 
-/// Lets a store read a header with each of these notes, and then blank flash.
-fn read_notes(store: &mut Store<Current>, notes: Notes) {
-    use_contents(notes.map(|note| {
-        note.map(|(slot, sequence)| Copy {
-            slot,
-            sequence,
-            label: Label::Old,
-            is_mark: true,
-            header: Part::Solid,
-            confirmation: Part::Solid,
-            body: Part::Solid,
-        })
-    }));
-    store.rescan();
-    use_blank();
-    store.rescan();
+fn set_notes(store: &mut Store<Current>, notes: Notes) {
+    for (place, note) in FlashPlace::all().zip(notes) {
+        let note = note.map(|note| (slot(note.slot), note.sequence.into(), note.lost));
+        store.set_note(place, note);
+    }
 }
 
 /// Returns the number of the memory of a store whose flash holds `contents`.
 pub(super) fn memory_of(mut store: Store<Current>, contents: &Contents) -> usize {
     let has_header = |copy: Option<Copy>| copy.is_some_and(|copy| copy.header.is_valid());
-    read_notes(
-        &mut store,
-        contents.map(|copy| has_header(copy).then_some((0, 1))),
-    );
+    use_blank();
+    store.rescan();
+    let mut notes = notes_in(&store);
+    for (note, copy) in notes.iter_mut().zip(contents) {
+        if has_header(*copy) {
+            *note = Some(Note {
+                slot: 0,
+                sequence: 1,
+                lost: None,
+            });
+        }
+    }
+    set_notes(&mut store, notes);
     number_of(store)
 }
 
@@ -153,18 +161,16 @@ fn number_of(store: Store<Current>) -> usize {
     number
 }
 
-/// Returns the notes of a store. Only its debug text shows them.
 fn notes_in(store: &Store<Current>) -> Notes {
-    let text = format!("{store:?}");
-    let (_, known) = text.split_once("known: [").expect("a store without notes");
-    let (known, _) = known.split_once(']').expect("notes without an end");
-    let known = known.replace("None", "Some((ProjectSlot(), 0))");
-    let mut notes = known.split("Some((ProjectSlot(").skip(1).map(|note| {
-        let (slot, rest) = note.split_once("), ").expect("a slot without a number");
-        let (sequence, _) = rest.split_once(')').expect("a note without an end");
-        Some((slot.parse().ok()?, sequence.parse().unwrap()))
-    });
-    [(); PLACES].map(|()| notes.next().expect("a place without a note"))
+    let mut places = FlashPlace::all();
+    [(); PLACES].map(|()| {
+        let (slot, sequence, lost) = store.note(places.next()?)?;
+        Some(Note {
+            slot: slot.number(),
+            sequence: sequence.try_into().unwrap(),
+            lost,
+        })
+    })
 }
 
 pub(super) fn notes_of(memory: usize) -> Notes {
@@ -182,7 +188,7 @@ pub(super) fn with_notes(memory: usize, notes: Notes) -> usize {
         return *number;
     }
     let mut store = store_with(memory);
-    read_notes(&mut store, notes);
+    set_notes(&mut store, notes);
     let number = number_of(store);
     CHANGED.write().unwrap().insert((memory, notes), number);
     number
@@ -193,7 +199,9 @@ pub(super) fn with_notes(memory: usize, notes: Notes) -> usize {
 /// search has none, so the states with and without it behave alike.
 pub(super) fn forget_last_write(store: &mut Store<Current>) {
     use_blank();
+    store.rescan();
     let notes = notes_in(store);
+    set_notes(store, [None; PLACES]);
     let mut scratch = Patch::new();
     let project = project(Label::New);
     let save = store.save(slot(0), None, project, &CATALOGUE, &mut scratch);
@@ -204,7 +212,7 @@ pub(super) fn forget_last_write(store: &mut Store<Current>) {
     for _ in 0..2 {
         save.step().unwrap();
     }
-    read_notes(store, notes);
+    set_notes(store, notes);
 }
 
 pub(super) fn store_with(memory: usize) -> Store<Current> {

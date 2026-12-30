@@ -70,7 +70,7 @@ const SPI_FINISHED: u32 = 1 << 15;
 
 const DESCRAMBLES: u8 = 1;
 const HAS_PLAIN_RANGE: u8 = 1 << 1;
-const LINE: u32 = 32;
+pub(crate) const LINE: u32 = 32;
 
 /// The bits of the first status register.
 const CHIP_BUSY: u8 = 1;

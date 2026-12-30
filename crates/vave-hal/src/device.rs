@@ -357,4 +357,11 @@ impl Hardware for Device {
         // borrows it as mutable for that. The reference cannot outlive that borrow.
         unsafe { &*with_exposed_provenance::<[u8; PLACE_BYTES]>(address) }
     }
+
+    fn discard(&mut self, place: FlashPlace) {
+        let start = window_address(place_address(place));
+        for line in (start..start + PLACE_BYTES as u32).step_by(routine::LINE as usize) {
+            Direct.discard(line);
+        }
+    }
 }
