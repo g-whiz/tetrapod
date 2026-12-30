@@ -384,14 +384,14 @@ CI runs `just check-device` in parts beside each other, each as one job of the m
 
 | Recipe | Contents | Time in CI, about |
 | --- | --- | --- |
-| `just check-device-tests` | The checks and tests of the runner, and the self-tests for the programs of download mode and for the choice of the code in RAM | 23 minutes |
-| `just check-device-self-test-images download-mode`, and the same with `reset-stack` | One image each that the check `recovery` must reject after a run of every scenario | 15 to 18 minutes |
-| `just check-device-self-test-others` | The other self-tests of the device checks | 17 minutes |
-| `just check-device-package-image` with `vave-firmware` or `vave-firmware-test` | The package, and on what it holds the check of the audio output and every recovery scenario that boots the image | not measured |
-| `just check-device-scene` with `sound`, `effects`, `modulation`, `everything`, or `costliest` | The scenes of the song in the time of the chip, with one setup of the controls | 9 to 16 minutes |
-| `just check-device-images` | Everything else | 19 minutes |
+| `just check-device-tests` | The checks and tests of the runner, and the self-tests for the programs of download mode and for the choice of the code in RAM | 7 to 8 minutes |
+| `just check-device-self-test-images download-mode`, and the same with `reset-stack` | One image each that the check `recovery` must reject after a run of every scenario | 13 to 25 minutes |
+| `just check-device-self-test-others` | The other self-tests of the device checks | 9 to 11 minutes |
+| `just check-device-package-image` with `vave-firmware` or `vave-firmware-test` | The package, and on what it holds the check of the audio output and every recovery scenario that boots the image | 12 to 17 minutes |
+| `just check-device-scene` with `sound`, `effects`, `modulation`, `everything`, or `costliest` | The scenes of the song in the time of the chip, with one setup of the controls | 5 to 19 minutes |
+| `just check-device-images` | Everything else | 17 to 18 minutes |
 
-The times are those of one run on 2026-12-30, which took 28 minutes in all, because GitHub started the last job only after 9 minutes (measured in CI). `just check-device-scenes` runs all five setups, `just check-device-package` does both packages, and `just check-device-self-test` runs all self-tests.
+The times are those of two runs on 2026-12-30 (measured in CI). Jobs also wait until GitHub has a free computer. The complete one of the two took 39 minutes in all, because it started some jobs only after 15 minutes, while runs of other branches used the computers. `just check-device-scenes` runs all five setups, `just check-device-package` does both packages, and `just check-device-self-test` runs all self-tests.
 
 Each recovery scenario runs once for each distinct image that it boots, on the application in the package, because these bytes reach the unit. The raw image differs from them only in the gaps between sections, which `scripts/check-package` proves for each package (Section 4.3 of `docs/design/flash-gate.md`), so `just check-device` runs no scenario on it. `just check-device-recovery` still does, as a shortcut without a package while someone changes the recovery core.
 
