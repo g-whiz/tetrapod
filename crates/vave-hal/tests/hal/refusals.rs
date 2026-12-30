@@ -310,6 +310,16 @@ fn an_operation_without_a_wait_looks_at_the_reports_once() {
     unit.flash().program_now(place, page, &[0; 256]).unwrap();
 }
 
+/// The driver looks at the reports only once before an operation, so one that comes during this
+/// look must not count as old.
+#[test]
+fn a_report_right_after_a_look_at_the_clock_refuses_nothing() {
+    let mut unit = Unit::new();
+    unit.device().settings.reports_after_clock = true;
+    unit.save(0, &project("A", 0)).unwrap();
+    assert_eq!(unit.last_refusal(), None);
+}
+
 #[test]
 fn a_refusal_is_forgotten_when_the_flash_opens_again() {
     let mut unit = Unit::new();

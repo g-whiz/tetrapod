@@ -60,18 +60,24 @@ impl Reports {
         time.store(now, Ordering::Relaxed);
     }
 
-    /// Returns whether every path runs at the time `now`, and the ones that an operation holds
-    /// up have reported since the last one ended.
-    pub(crate) fn are_fresh(&self, now: u32, last_end: Option<u32>) -> bool {
-        let is_fresh = |time: &AtomicU32, limit: u32, last_end: Option<u32>| {
-            let time = time.load(Ordering::Relaxed);
+    /// Returns whether every path runs, and the ones that an operation holds up have reported
+    /// since the last one ended.
+    ///
+    /// `ticks` reads the clock. This happens after the reports are read, because one that an
+    /// interrupt makes in between would otherwise lie after the present time and look very old.
+    pub(crate) fn are_fresh(&self, ticks: impl FnOnce() -> u32, last_end: Option<u32>) -> bool {
+        let read = |time: &AtomicU32| time.load(Ordering::Acquire);
+        let (main_loop, audio) = (read(&self.main_loop), read(&self.audio));
+        let (usb, watchdog) = (read(&self.usb), read(&self.watchdog));
+        let now = ticks();
+        let is_fresh = |time: u32, limit: u32, last_end: Option<u32>| {
             let age = now.wrapping_sub(time);
             let is_new = last_end.is_none_or(|end| age <= now.wrapping_sub(end));
             time != 0 && age <= limit && is_new
         };
-        is_fresh(&self.main_loop, REPORT_AGE, None)
-            && is_fresh(&self.audio, REPORT_AGE, last_end)
-            && is_fresh(&self.usb, REPORT_AGE, last_end)
-            && is_fresh(&self.watchdog, FEED_AGE, last_end)
+        is_fresh(main_loop, REPORT_AGE, None)
+            && is_fresh(audio, REPORT_AGE, last_end)
+            && is_fresh(usb, REPORT_AGE, last_end)
+            && is_fresh(watchdog, FEED_AGE, last_end)
     }
 }

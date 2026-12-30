@@ -61,6 +61,8 @@ pub(crate) struct Settings {
     pub(crate) processor: u32,
     /// The paths that report, each with the time after which it does so again.
     pub(crate) reporters: Vec<Reporter>,
+    /// An interrupt reports right after each look at the clock.
+    pub(crate) reports_after_clock: bool,
     /// The time from the opening of the gates to the first report.
     pub(crate) report_delay: u32,
     /// An interrupt writes a sound into the audio buffer just before the gates close.
@@ -155,6 +157,7 @@ impl SimulatedDevice {
                     Reporter::Usb,
                     Reporter::Watchdog,
                 ],
+                reports_after_clock: false,
                 report_delay: MILLISECOND,
                 plays_before_gates: false,
                 has_wrong_routine: false,
@@ -471,7 +474,12 @@ impl Registers for SimulatedDevice {
 
 impl Hardware for SimulatedDevice {
     fn ticks(&mut self) -> u32 {
-        self.read(Register::TIMER4_COUNT)
+        let ticks = self.read(Register::TIMER4_COUNT);
+        if self.settings.reports_after_clock {
+            self.time += 1;
+            self.report();
+        }
+        ticks
     }
 
     fn check_before_write(&mut self, facts: &Facts, last_feed: &AtomicU32) -> Result<(), Refusal> {

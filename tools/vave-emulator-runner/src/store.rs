@@ -572,6 +572,8 @@ fn changed_routine(image: &[u8]) -> Checked {
         format!("a late sound ended with {end:?}")
     })?;
     unit.check(end)?;
+    // The sound stays in the buffer until the audio path has filled it again.
+    unit.pass(10)?;
     unit.expect(save(0, b'C', false), DONE)?;
     Ok(())
 }

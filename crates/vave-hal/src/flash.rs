@@ -357,11 +357,11 @@ impl<H: Hardware> StoreFlash<H> {
         }
         let start = self.hardware.ticks();
         for _ in 0..REPORT_LOOKS {
-            let now = self.hardware.ticks();
-            if self.reports.are_fresh(now, self.last_end) {
+            let hardware = &mut self.hardware;
+            if self.reports.are_fresh(|| hardware.ticks(), self.last_end) {
                 return Ok(());
             }
-            if now.wrapping_sub(start) >= REPORT_WAIT {
+            if self.hardware.ticks().wrapping_sub(start) >= REPORT_WAIT {
                 break;
             }
         }
@@ -394,8 +394,8 @@ impl<H: Hardware> StoreFlash<H> {
             State::Off(refusal) => Err(refusal),
             State::Closed => Err(Refusal::Closed),
             State::Open => {
-                let now = self.hardware.ticks();
-                if !self.reports.are_fresh(now, self.last_end) {
+                let hardware = &mut self.hardware;
+                if !self.reports.are_fresh(|| hardware.ticks(), self.last_end) {
                     return Err(Refusal::Reports);
                 }
                 let last_feed = &self.reports.watchdog;
