@@ -4,7 +4,7 @@ use crate::{Area, Colour};
 pub const POINTS: usize = 214;
 /// The number of curves that are kept. A new one replaces the oldest, so with more than this
 /// many curves side by side each strip would compute all of them again.
-const KEPT: usize = 8;
+const KEPT: usize = 7;
 
 /// The rows of a curve in sixteenths of a pixel, from the column before its area to the one
 /// after it.
