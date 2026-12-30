@@ -5,6 +5,7 @@ mod settings;
 use core::num::NonZero;
 
 pub use crate::tables::CHOP;
+pub(crate) use settings::pitch_factor;
 pub use settings::{ChopMode, ChopSettings, ChopSpeed};
 
 use crate::{Recording, SampleFormat};

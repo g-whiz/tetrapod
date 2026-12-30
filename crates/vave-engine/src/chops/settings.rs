@@ -1,7 +1,7 @@
-use vave_dsp::{SAMPLE_RATE, decoder::Speed, exp2};
+use vave_dsp::{decoder::Speed, exp2};
 use vave_mod::{Norm, Sum};
 
-use crate::{Recording, tables::CHOP};
+use crate::{Recording, recording::to_f32, tables::CHOP};
 
 const QUARTER_NOTES_PER_BAR: f32 = 4.0;
 
@@ -28,22 +28,6 @@ impl ChopSpeed {
     #[must_use]
     pub const fn is_stretched(self) -> bool {
         matches!(self, Self::Stretch | Self::Free)
-    }
-
-    /// The value of each choice, because firmware code may not divide by their number.
-    const VALUES: [Norm; Self::ALL.len()] = {
-        let mut values = [Norm::ZERO; Self::ALL.len()];
-        let mut index = 0_u8;
-        while index < count(&Self::ALL) {
-            values[index as usize] = Norm::for_choice(index, count(&Self::ALL));
-            index += 1;
-        }
-        values
-    };
-
-    fn value(self) -> Norm {
-        let value = Self::VALUES.get(usize::from(self as u8));
-        value.copied().unwrap_or(Norm::ZERO)
     }
 }
 
@@ -182,7 +166,7 @@ impl ChopSettings {
     #[must_use]
     pub fn value(self, number: u8) -> Norm {
         match number {
-            Self::SPEED => self.speed.value(),
+            Self::SPEED => Norm::for_choice(self.speed as u8, count(&ChopSpeed::ALL)),
             Self::PITCH => self.pitch,
             Self::LEVEL => self.level.norm(),
             Self::PAN => self.pan.norm(),
@@ -264,17 +248,15 @@ impl ChopSettings {
         semitones: f32,
         length: f32,
     ) -> Speed {
-        let own = recording.sample_rate() * (1.0 / SAMPLE_RATE);
         let of_song = || {
             to_f32(recording.samples()) * quarter_notes_per_frame
                 / (QUARTER_NOTES_PER_BAR * f32::from(recording.bars()))
         };
-        let pitch = || exp2(semitones * (1.0 / 12.0));
         let speed = match self.speed {
-            ChopSpeed::Fixed => own * pitch(),
-            ChopSpeed::Tempo => of_song() * pitch(),
+            ChopSpeed::Fixed => recording.speed_with(pitch_factor(semitones)),
+            ChopSpeed::Tempo => of_song() * pitch_factor(semitones),
             ChopSpeed::Stretch => of_song(),
-            ChopSpeed::Free => own / length,
+            ChopSpeed::Free => recording.speed_with(1.0) / length,
         };
         Speed::new(speed.clamp(Speed::MIN.value(), Speed::MAX.value())).unwrap_or(Speed::MIN)
     }
@@ -389,10 +371,7 @@ fn chosen<T: Copy, const COUNT: usize>(choices: &[T; COUNT], value: Norm) -> Opt
         .copied()
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "a relative error of 2 to the power of -24 changes no pitch that can be heard"
-)]
-const fn to_f32(samples: u32) -> f32 {
-    samples as f32
+/// Returns the factor by which a pitch in semitones changes the speed.
+pub(crate) fn pitch_factor(semitones: f32) -> f32 {
+    exp2(semitones * (1.0 / 12.0))
 }

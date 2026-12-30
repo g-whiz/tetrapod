@@ -133,7 +133,7 @@ impl VoiceKind {
     /// | --- | --- |
     /// | Synthesizers | A quarter of the kernels `synthesizer` and `synthesizer-plain`, with a quarter of what 4 new notes add to the modulation |
     /// | Chops | The kernel `sampler`, whose chops play at the largest speed and start inside a block of the format, the same with whole tails in the kernel `sampler-tail`, and the kernel `sampler-plain` |
-    /// | Stretched chops | The kernels `sampler-stretch` and `sampler-stretch-alone`, whose cycles start as often as they can |
+    /// | Stretched chops | The kernels `sampler-stretch` and `sampler-stretch-alone`, with the start of a cycle, of which a block has at most one |
     /// | Hits with a recording | A quarter of the kernels `kit-recordings` and `kit-recordings-4-bit`, less [`KIT`] |
     /// | Other hits without a metal model | A quarter of a trial of 4 equal hits, each with 8 settings that move |
     /// | Snares after their first block | The kernel `hit-snare-moving` with what a snare takes in a kit beside its model |

@@ -1,4 +1,5 @@
 use vave_dsp::{
+    SAMPLE_RATE,
     decoder::{self, DecodeError},
     three_bit::{self, BLOCK_SAMPLES},
 };
@@ -274,9 +275,22 @@ impl<'a> Recording<'a> {
         self.samples
     }
 
+    /// Returns how many samples pass in a frame at a multiple of the original speed.
+    pub(crate) fn speed_with(&self, factor: f32) -> f32 {
+        self.sample_rate * (1.0 / SAMPLE_RATE) * factor
+    }
+
     /// Returns the length in bars of four quarter notes at the original tempo.
     #[must_use]
     pub const fn bars(&self) -> u8 {
         self.bars
     }
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a recording has at most 2^24 samples, which a float holds"
+)]
+pub(crate) const fn to_f32(samples: u32) -> f32 {
+    samples as f32
 }

@@ -10,13 +10,14 @@ use vave_seq::NoteStart;
 
 use super::{
     Table,
-    stretch::{Pace, Span, Stretch, to_f32},
+    stretch::{Cycles, Span, Stretch},
 };
 use crate::{
     Recording, SAMPLER_CYCLE, SAMPLER_LENGTH, SAMPLER_LEVEL, SAMPLER_PAN, SAMPLER_PITCH,
     TickBuffer,
-    chops::{Chop, ChopMode, ChopSettings, ChopSpeed},
+    chops::{Chop, ChopMode, ChopSettings, ChopSpeed, pitch_factor},
     note::pan_gains,
+    recording::to_f32,
     voices::{NoteFrames, Reader, Tail},
 };
 
@@ -68,9 +69,9 @@ struct Sound {
     pan: f32,
     attack: Attack,
     release: Release,
-    /// The length of a cycle in frames.
+    /// The length of a cycle in frames, or 0 without a time-stretch.
     cycle: f32,
-    /// The free length, compared with the own one.
+    /// The length of the chop, compared with the own one, or 1 if it is not free.
     length: f32,
 }
 
@@ -81,6 +82,17 @@ impl Sound {
             ChopMode::Envelope => settings.applied(ChopSettings::ATTACK),
         };
         let release = settings.applied(ChopSettings::RELEASE);
+        let speed = settings.speed();
+        let cycle = if speed.is_stretched() {
+            settings.applied(ChopSettings::CYCLE) * SAMPLE_RATE
+        } else {
+            0.0
+        };
+        let length = if speed == ChopSpeed::Free {
+            settings.applied(ChopSettings::LENGTH)
+        } else {
+            1.0
+        };
         Self {
             pitch: settings.applied(ChopSettings::PITCH),
             level: settings.applied(ChopSettings::LEVEL),
@@ -89,8 +101,8 @@ impl Sound {
                 .unwrap_or(Attack::MIN),
             release: Release::new(release.clamp(Release::MIN.seconds(), Release::MAX.seconds()))
                 .unwrap_or(Release::MIN),
-            cycle: settings.applied(ChopSettings::CYCLE) * SAMPLE_RATE,
-            length: settings.applied(ChopSettings::LENGTH),
+            cycle,
+            length,
         }
     }
 
@@ -107,15 +119,6 @@ pub(super) struct Speeds {
     place: Speed,
     /// The cycles, if the chop is stretched.
     cycles: Option<Cycles>,
-}
-
-/// The cycles of a stretched chop.
-#[derive(Clone, Copy, Debug)]
-struct Cycles {
-    /// The factor that the pitch puts on the speed of the recording.
-    pitch: f32,
-    /// Their length in frames.
-    length: f32,
 }
 
 /// The sounding chop.
@@ -211,7 +214,7 @@ impl Voice {
         Speeds {
             place: settings.playback(recording, quarter_notes_per_frame, semitones, length),
             cycles: shifts.map(|shifts| Cycles {
-                pitch: exp2(semitones * (1.0 / 12.0)),
+                speed: recording.speed_with(pitch_factor(semitones)),
                 length: self.sound.cycle * exp2(shifts.cycle),
             }),
         }
@@ -278,12 +281,7 @@ impl Voice {
                 start: self.chop.start(),
                 end,
             };
-            let pace = Pace {
-                pitch: cycles.pitch,
-                cycle: cycles.length,
-                frames_left,
-            };
-            stretch.follow(&mut self.reader, recording, span, pace);
+            stretch.follow(&mut self.reader, recording, span, cycles, frames_left);
         } else {
             self.reader.decoder_mut().set(speed);
         }

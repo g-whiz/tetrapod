@@ -1,6 +1,6 @@
-use vave_dsp::{FadeOut, SAMPLE_RATE, TICK_FRAMES, decoder::Speed};
+use vave_dsp::{FadeOut, TICK_FRAMES, decoder::Speed};
 
-use crate::{Recording, voices::Reader};
+use crate::{Recording, recording::to_f32, voices::Reader};
 
 /// The largest speed at which a stretched chop reads its recording. The reader can read in two
 /// places at once, so it may take only half as many samples in each.
@@ -17,6 +17,12 @@ const TAIL_FRAMES: f32 = FadeOut::FRAMES as f32;
 /// The shortest cycle in ticks.
 const SHORTEST: u16 = 4;
 
+/// The longest cycle in ticks, whose frames fit into 16 bits.
+const LONGEST: u16 = u16::MAX / TICK_FRAMES;
+
+/// The least frames between the starts of two cycles, so that an audio block holds only one.
+const APART: u16 = SHORTEST * TICK_FRAMES;
+
 /// Plays a chop in short pieces, called cycles. Each one starts at the place that the tempo has
 /// reached, and reads the recording at the speed that the pitch asks for.
 #[derive(Clone, Debug)]
@@ -24,8 +30,9 @@ pub(super) struct Stretch {
     /// The place that the tempo has reached, as a whole number of samples and a rest below 1.
     place: u32,
     rest: f32,
-    /// The frames up to the next cycle.
+    /// The frames up to the next cycle, and those since the start of the present one.
     frames: u16,
+    passed: u16,
 }
 
 /// The part of a recording that a chop plays.
@@ -35,15 +42,13 @@ pub(super) struct Span {
     pub(super) end: u32,
 }
 
-/// What a stretched chop does in a tick.
+/// The cycles that a stretched chop asks for.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Pace {
-    /// The factor that the pitch puts on the speed of the recording.
-    pub(super) pitch: f32,
-    /// The length of a cycle in frames, before it is rounded to ticks.
-    pub(super) cycle: f32,
-    /// The frames after which the tempo reaches the end of the chop.
-    pub(super) frames_left: f32,
+pub(super) struct Cycles {
+    /// The samples of the recording that they pass in each frame.
+    pub(super) speed: f32,
+    /// Their length in frames, before it is rounded to ticks.
+    pub(super) length: f32,
 }
 
 impl Stretch {
@@ -53,6 +58,7 @@ impl Stretch {
             place,
             rest: 0.0,
             frames: 0,
+            passed: 0,
         }
     }
 
@@ -70,36 +76,41 @@ impl Stretch {
     /// The tempo reaches the end of the chop after `frames_left` frames. A cycle starts so
     /// early that its reader does not reach the end before that, even if the next chop replaces
     /// this one in the last frame of the cycle.
+    ///
+    /// A pitch that rises just after the start of a cycle can ask for more samples than the reader
+    /// has. The reader then stays slower until the next cycle may start.
     #[inline(never)]
     pub(super) fn follow(
         &mut self,
         reader: &mut Reader,
         recording: &Recording<'_>,
         Span { start, end }: Span,
-        Pace {
-            pitch,
-            cycle,
-            frames_left,
-        }: Pace,
+        cycles: Cycles,
+        frames_left: f32,
     ) {
         let samples = to_f32(end.saturating_sub(start));
         let fastest = (samples * (1.0 / (f32::from(SHORTEST) * TICK + TAIL_FRAMES))).min(FASTEST);
-        let speed = recording.sample_rate() * (1.0 / SAMPLE_RATE) * pitch;
-        let speed = speed.min(fastest).max(Speed::MIN.value());
+        let mut speed = cycles.speed.min(fastest).max(Speed::MIN.value());
         let unread = recording.samples_left(reader.decoder());
         let last = (TAIL_FRAMES + TICK).min(frames_left);
-        if !reader.is_moving() && (self.frames == 0 || unread < last * speed) {
-            let longest = samples / speed - TAIL_FRAMES;
-            let ticks = to_u16(cycle.min(longest) * (1.0 / TICK) + 0.5).max(SHORTEST);
+        let may_start = self.frames == 0 || self.passed >= APART && unread < last * speed;
+        if may_start && !reader.is_moving() {
+            let longest = (samples / speed - TAIL_FRAMES) * (1.0 / TICK);
+            let ticks = to_u16((cycles.length * (1.0 / TICK) + 0.5).min(longest));
+            let ticks = ticks.clamp(SHORTEST, LONGEST);
             let frames = ticks * TICK_FRAMES;
             let needed = (f32::from(frames) + TAIL_FRAMES).min(frames_left) * speed;
             let left = self.samples_left(end).max(needed);
-            if (left - unread - 1.0).abs() >= 1.0 {
-                reader.move_to(end.saturating_sub(to_u32(left)).max(start), frames / 2);
+            let place = end.saturating_sub(to_u32(left)).max(start);
+            if (to_f32(end.saturating_sub(place)) - unread - 1.0).abs() >= 1.0 {
+                reader.move_to(place, frames / 2);
             }
             self.frames = frames;
+            self.passed = 0;
+        } else if self.passed < APART && unread + 1.0 < (last - 1.0) * speed {
+            speed = unread / (last - 1.0);
         }
-        if let Ok(speed) = Speed::new(speed) {
+        if let Ok(speed) = Speed::new(speed.max(Speed::MIN.value())) {
             reader.decoder_mut().set(speed);
         }
     }
@@ -113,15 +124,8 @@ impl Stretch {
         self.rest = rest - to_f32(whole);
         self.place = self.place.saturating_add(whole);
         self.frames = self.frames.saturating_sub(frames);
+        self.passed = self.passed.saturating_add(frames);
     }
-}
-
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "a recording has at most 2^24 samples, which a float holds"
-)]
-pub(super) const fn to_f32(samples: u32) -> f32 {
-    samples as f32
 }
 
 #[expect(

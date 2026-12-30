@@ -122,7 +122,8 @@ impl Left {
         let old = old.get_mut(..output.len().min(TICK)).unwrap_or_default();
         recording.render_three_bit(&mut self.decoder, old)?;
         let mut share = 1.0 - f32::from(self.frames) * self.step;
-        for (output, old) in output.iter_mut().zip(old.iter()) {
+        let frames = usize::from(self.frames);
+        for (output, old) in output.iter_mut().zip(old.iter()).take(frames) {
             share += self.step;
             *output = *old + (*output - *old) * share;
         }

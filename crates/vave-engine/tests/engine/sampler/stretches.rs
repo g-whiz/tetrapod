@@ -305,3 +305,132 @@ fn the_track_shifts_the_cycle_and_the_free_length() {
     assert_eq!(render(64, 1.0, [up, Norm::HALF]), plain);
     assert_ne!(render(64, 0.0, [Norm::HALF; 2]), plain);
 }
+
+/// Returns the first frames of a chop, from the start of its note at `frame` on.
+fn attack(
+    recording: Recording<'_>,
+    samples: u32,
+    settings: &[(u8, Norm)],
+    (pace, frame): (f32, u32),
+) -> Vec<f32> {
+    let settings = [settings, &PLAIN].concat();
+    let mut stage = Stage::new(&[recording], &[chop(0, 100, 100 + samples)], &settings);
+    set_pace(&mut stage, pace);
+    stage.press(&[down(frame, 0)]);
+    stage.run(320);
+    let first = usize::try_from(frame).unwrap();
+    stage.audio[0][first..first + 128].to_vec()
+}
+
+/// A crossfade at the start of a note would smear its attack, and a step in it would click.
+/// The chops last long enough for the attack to end before their fade begins.
+#[test]
+fn chops_of_every_length_start_in_the_same_way_at_each_speed() {
+    let data = noise(60);
+    let recording = recording(&data, 30_000, 1);
+    let mut length = 420;
+    while length < 6000 {
+        let frame = length % 32;
+        let expected = attack(recording, length, &[], (1.0, frame));
+        assert_eq!(
+            attack(recording, length, &[speed(ChopSpeed::Tempo)], (1.0, frame)),
+            expected
+        );
+        for step in CYCLES {
+            for pace in [0.3, 0.5, 0.9] {
+                let settings = [speed(ChopSpeed::Stretch), cycle(step)];
+                let start = attack(recording, length, &settings, (pace, frame));
+                assert_eq!(start, expected, "{length} {step} {pace}");
+            }
+            for octaves in [0.0, 1.0, 3.0] {
+                let [speed, free] = free(octaves);
+                let start = attack(recording, length, &[speed, free, cycle(step)], (1.0, frame));
+                assert_eq!(start, expected, "{length} {step} {octaves}");
+            }
+        }
+        length += 37;
+    }
+}
+
+/// The track can shift a cycle to more than 65,536 frames.
+#[test]
+fn a_cycle_of_seconds_plays_the_chop_as_it_is() {
+    let data = noise(400);
+    let recording = recording(&data, 505 * 400, 1);
+    let render = |settings: &[(u8, Norm)]| {
+        let mut stage = Stage::new(&[recording], &[chop(0, 100, 200_000)], settings);
+        stage.set(SAMPLER_CYCLE, Norm::ONE);
+        set_pace(&mut stage, 0.5);
+        stage.press(&[down(0, 0)]);
+        stage.run(60_000);
+        stage.audio
+    };
+    let settings = [speed(ChopSpeed::Stretch), cycle(240)];
+    assert_eq!(render(&[&settings[..], &PLAIN].concat()), render(&PLAIN));
+}
+
+/// Plays a chop whose speed changes to another one at a frame.
+fn changed(
+    recording: Recording<'_>,
+    (first, second): (ChopSpeed, ChopSpeed),
+    (pace, frame): (f32, u32),
+) -> Stage<'_> {
+    let settings = |of: ChopSpeed| [&[speed(of), cycle(112)][..], &PLAIN].concat();
+    let mut stage = stage(recording, (100, 15_100), &settings(first), pace);
+    stage.run(frame);
+    let next = with(chop(0, 100, 15_100), &settings(second));
+    stage.sampler.chops_mut().set(0, Some(next)).unwrap();
+    stage
+}
+
+#[test]
+fn a_change_of_the_speed_keeps_the_place_in_a_sounding_chop() {
+    let data = noise(60);
+    let recording = recording(&data, 30_000, 1);
+    let mut fixed = stage(recording, (100, 15_100), &PLAIN, 1.0);
+    fixed.run(16_000);
+    for speeds in [
+        (ChopSpeed::Fixed, ChopSpeed::Stretch),
+        (ChopSpeed::Stretch, ChopSpeed::Fixed),
+        (ChopSpeed::Fixed, ChopSpeed::Free),
+        (ChopSpeed::Tempo, ChopSpeed::Stretch),
+    ] {
+        let mut stage = changed(recording, speeds, (1.0, 2048));
+        stage.run(16_000);
+        assert_eq!(stage.audio, fixed.audio, "{speeds:?}");
+    }
+    let mut slower = changed(
+        recording,
+        (ChopSpeed::Fixed, ChopSpeed::Stretch),
+        (0.5, 2048),
+    );
+    slower.run(2048 + 640);
+    assert_eq!(slower.audio[0][..2688], fixed.audio[0][..2688]);
+}
+
+/// The first speed is in the middle of a crossfade at some of the changes.
+#[test]
+fn a_change_of_the_speed_makes_no_step() {
+    let data = constant(60);
+    let recording = recording(&data, 30_000, 1);
+    let speeds = [
+        ChopSpeed::Fixed,
+        ChopSpeed::Tempo,
+        ChopSpeed::Stretch,
+        ChopSpeed::Free,
+    ];
+    for first in speeds {
+        for second in speeds {
+            for frame in (1024..1024 + 704).step_by(64) {
+                let mut stage = changed(recording, (first, second), (0.6, frame));
+                stage.run(4096);
+                for pair in stage.audio[0][64..].windows(2) {
+                    assert!(
+                        (pair[1] - pair[0]).abs() < 1e-3,
+                        "{first:?} {second:?} {frame}"
+                    );
+                }
+            }
+        }
+    }
+}
