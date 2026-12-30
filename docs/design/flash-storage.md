@@ -157,7 +157,7 @@ The store counts a place as failed when a write failed, and tries another one (S
 Two rules keep refusals rare:
 
 - The glue checks the battery once, before `Store::save` or `Store::delete`, and not before each operation. A count that falls below the limit during a save does not end it. The firmware gives the interface the same limit, so SAVE, a copy, and a deletion are dark below it (Section 3.5 of `docs/design/interface-code.md`). Only a count that falls between the press and the save ends with the sign of a failure.
-- An operation masks interrupts for up to 20 ms, so the reports of Section 5.3 are old afterwards. Before each operation, the driver waits with open interrupts until the audio path and the USB poll have reported again and the watchdog has been fed. It waits at most 100 ms (a choice of this project) and then refuses. The main loop cannot report while the driver waits, but it has just called the step, and a step holds at most one erase and one page.
+- An operation masks interrupts for up to 20 ms, so the reports of Section 5.3 are old afterwards. Before each operation, the glue calls `StoreFlash::wait` with open interrupts, which waits until the audio path and the USB poll have reported again and the watchdog has been fed. It waits at most 100 ms (a choice of this project) and then refuses. The glue then masks the interrupts for `erase_now` or `program_now`, which look at the reports once more and do not wait. The main loop cannot report while the driver waits, but it has just called the step, and a step holds at most one erase and one page.
 
 ### 4.5. Reading
 
@@ -222,8 +222,8 @@ A wrong address must never reach the boot area, the firmware, or the unit data. 
 | Constant assertions: the store begins and ends on a sector, lies inside `0x04000..0xDC000`, has exactly 5 places of 16 KiB, and does not touch the boot area, `0xE0000..0xE5000`, `0xE8000..0xEA000`, or `0xFF000..0x100000` | A wrong constant |
 | The interface knows only a place, a sector, and a page, each a type with a fixed range. No function takes an address. | A wrong caller |
 | `store.ld` in `crates/vave-hal/` gives each RAM routine a section and an address of its own. The name does not begin with `.data`, because the pattern for the initial values would then take the routine in. | A routine that is in RAM all the time |
-| The linker refuses an image whose last byte, with the initial values of the data, lies at or above `0xC8000`. `store.ld` states this. | Firmware or samples that reach into the store |
-| The gate refuses a package that ends above `0xC8000` | A flash that overwrites projects |
+| The linker refuses an image if the initial values of the data, the routines of the driver, the code that runs from RAM, or the assets reach to `0xC8000` or beyond. `store.ld` states this for each of them. | Firmware or samples that reach into the store |
+| `check-package` and the gate each refuse a package that ends above `0xC8000` | A flash that overwrites projects |
 | `check-flash-code` refuses the routines of this driver, also the one that reads, and that of `fm1`. With `--store-read` it asks for the reading routine, exactly once, and still refuses the writing one. With `--store`, for the image `vave-store-check`, it asks for both, exactly once each. | A second way to the flash |
 | With `--store-read`, the reading routine is also the only function that may hold the address of a register of the flash controller or of SPI0. The one exception is `read_flash_setting` of the test build, which reads two registers of the controller for the test of CPU1. | A build that reaches the flash beside the routine |
 | `check-flash-code --store` reads both linked routines and refuses a call, a jump to other code, or an instruction outside RAM. `store.ld` lets the linker refuse any use of code, constants, or initial values of the rest of the image. | Code that the compiler moved to flash |
@@ -364,7 +364,7 @@ The checks of `just check-device-store` are these. Check 7, the battery count in
 
 - SAVE is dark after the start, lit after a new note, and dark after the save. After a restart, the list shows, the project opens and plays, and the chip holds the same project.
 - A battery count of 564, with which SAVE is dark, and lit again at 620. A chip with another identifier, with which SAVE stays lit. No erase and no page follow in either case.
-- A second save of a changed project, with the power cut at each of its erases and pages in turn, once with no part of the operation done and once with all of it. After the restart, the old or the new project loads without a fault and plays.
+- A first save, a save of a changed project over it, and a deletion, with the power cut at each erase and page of the three in turn, with no part of the operation done, with the first half of its bytes, and with all of it. The end of one operation leaves the chip as it is before the next one, so the check runs each content of the chip once. After the restart, the old or the new project loads without a fault and plays. Without a project, which is the state before the first save and after the deletion, an empty one opens and SAVE lights up after a change.
 - A chip that stays busy at an erase. The firmware resets the cores, and the next start can save.
 
 In each scenario, the runner also makes checks 1, 3, and 4 below, and fails if CPU1 leaves the RAM while the window is off.
@@ -540,7 +540,7 @@ U16 matters because the store begins at `0xC8000`, inside the block of 64 KiB at
 | `F0 7D 56 42 0B F7` | The first one prepares the next start and restarts the unit, and one in a prepared start orders the write (Section 7.1). It gives no answer. | `vave-firmware-store-sector` |
 | `F0 7D 56 42 0C F7` | Asks how far the write has come. The answer starts with `F0 7D 56 42 0D`. | `vave-firmware-store-sector` |
 
-Both answers have 44 bytes. In the first one, after the command come the version 1 and seven numbers of 32 bits, each in 5 bytes of 7 bits with the higher ones first: the refusal, the looks, the looks that differ, and the blank places, one byte each, then the identifier, both status registers with the four bits of the address test, the bits of `0x40200` that were 1 in every look and those that were 1 in some look, the CRC-32 of the first pages of all places, and the ticks of the longest look. `vave-recovery` holds the type `FlashAnswer`, and `vave-unit flash-chip` prints it. The second one has the same form. Its numbers are the state, the code of a refusal, and the count of finished operations, one byte each, then the ticks of the erase, those of the longest page, and the CRC-32 of the sector, followed by three zeros. Its type is `SectorAnswer`. No message carries an address, a length, or data.
+Both answers have 44 bytes. In the first one, after the command come the version 1 and seven numbers of 32 bits, each in 5 bytes of 7 bits with the higher ones first: the refusal, the looks, the looks that differ, and the blank places, one byte each, then the identifier, both status registers with the four bits of the address test, the bits of `0x40200` that were 1 in every look and those that were 1 in some look, the CRC-32 of the first pages of all places, and the ticks of the longest look. After a save or a deletion of `vave-firmware-store`, the refusal is that of this write, or 0 if nothing was refused. `vave-recovery` holds the type `FlashAnswer`, and `vave-unit flash-chip` prints it. The second one has the same form. Its numbers are the state, the code of a refusal, and the count of finished operations, one byte each, then the ticks of the erase, those of the longest page, and the CRC-32 of the sector, followed by three zeros. Its type is `SectorAnswer`. No message carries an address, a length, or data.
 
 ## 8. Open Questions
 
@@ -557,6 +557,8 @@ Questions for the owner:
     - Between two operations, the interrupts are open for 20 ms. The service interrupt then runs about 200 times, and the recovery core feeds every 250 ms, as it does without a save. An operation begins at most 0.5 s after a feed and masks interrupts for at most about 4 s, which leaves 3.5 s of the 8 s of the watchdog.
     - What gets lost is the certainty that a feed has happened between any two operations. The driver would notice missing feeds only when the last one is more than 0.5 s old.
     - A small project of 19 operations would take about 0.4 s, and the largest one of about 60 operations about 1.4 s.
+
+    A review of 2026-12-30 called this safe under four conditions: the reports stay, the pause stays outside the masked part, the time of the last feed comes from a real feed, and the change gets its own run with a power cut at every operation. The third condition is not met. The recovery core does not tell the firmware when it feeds, and it drops a feed whose transfer to the watchdog fails, so `note_feed` only assumes a feed at most 300 ms ago. The core would have to report its feeds, which changes its attested hash. The pause therefore stays at 350 ms. The 8 s of the watchdog have not been measured on the unit.
 
 Technical questions:
 

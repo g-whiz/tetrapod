@@ -112,10 +112,6 @@ fn draw_clip(song: &Song, clip: ClipId, rows: &mut [u16; PICTURE_ROWS as usize])
     clippy::exhaustive_enums,
     reason = "a keeper of projects has to know every state"
 )]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "only the four places of an interface hold one for long"
-)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum StoredProject {
     /// No project.

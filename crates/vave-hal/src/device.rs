@@ -359,8 +359,9 @@ impl Hardware for Device {
     }
 
     fn discard(&mut self, place: FlashPlace) {
+        const LINE: usize = routine::LINE as usize;
         let start = window_address(place_address(place));
-        for line in (start..start + PLACE_BYTES as u32).step_by(routine::LINE as usize) {
+        for line in (start..).step_by(LINE).take(PLACE_BYTES / LINE) {
             Direct.discard(line);
         }
     }

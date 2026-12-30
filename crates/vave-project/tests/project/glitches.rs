@@ -180,7 +180,7 @@ fn a_newer_version_that_cannot_be_read_any_more_needs_the_yes_of_the_user() {
         panic!("{refused:?}");
     };
     assert_eq!(copy.slot(), slot(3));
-    assert!(store.flash().erased.is_empty());
+    assert_eq!(store.flash().erased, []);
     assert!(store.slot(slot(3)).is_older_copy());
     assert_same(&load(&store, 3), &named("D"));
 

@@ -18,13 +18,13 @@ fn a_project_of_zeros_is_an_empty_one_after_it_was_cleared() {
     // SAFETY: The function panics for a type that does not allow zeros.
     let mut cleared: Box<Project> = Box::new(unsafe { mem::zeroed() });
     cleared.clear();
-    assert!(bytes_of(&cleared) == bytes_of(&Project::new()));
+    assert_eq!(bytes_of(&cleared), bytes_of(&Project::new()));
 
     let full = bytes_of(&project("Full", 512));
     let copy = StoredCopy::read(&full).unwrap();
     let mut scratch = Patch::new();
     copy.load(&CATALOGUE, &mut scratch, &mut cleared).unwrap();
-    assert!(bytes_of(&cleared) == full);
+    assert_eq!(bytes_of(&cleared), full);
     cleared.clear();
-    assert!(bytes_of(&cleared) == bytes_of(&Project::new()));
+    assert_eq!(bytes_of(&cleared), bytes_of(&Project::new()));
 }

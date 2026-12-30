@@ -675,7 +675,8 @@ fn the_list_shows_which_project_blocks_the_saves_and_deletes_it() {
         assert_eq!(listed(&mut later), [true, true, true, false]);
         later.select(0);
         later.tap(Button::Sel);
-        assert!(stored(&later.session) == session);
+        let is_same = stored(&later.session) == session;
+        assert!(is_same);
     }
 }
 

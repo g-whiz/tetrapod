@@ -149,15 +149,19 @@ impl SectorWriter {
         };
         note_begun(done);
         let start = cycles();
+        if self.flash.wait().is_err() {
+            self.refuse(self.flash.last_refusal().unwrap_or(Refusal::Bus));
+            return;
+        }
         let result = match done.checked_sub(1) {
-            None => in_the_dark(|| self.flash.erase(place, sector)),
+            None => in_the_dark(|| self.flash.erase_now(place, sector)),
             Some(page) => {
                 let Ok(index) = PageIndex::new(SECTOR * PAGES + page) else {
                     return;
                 };
                 let first = usize::from(page) * PAGE_BYTES;
                 let bytes = core::array::from_fn(|offset| pattern(first + offset));
-                in_the_dark(|| self.flash.program(place, index, &bytes))
+                in_the_dark(|| self.flash.program_now(place, index, &bytes))
             }
         };
         self.last_end = cycles();

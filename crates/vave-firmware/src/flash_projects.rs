@@ -70,7 +70,8 @@ impl ProjectFlash for DarkFlash {
 
     fn erase(&mut self, place: FlashPlace, sector: SectorIndex) -> Result<(), FlashError> {
         self.output.rest(|| ());
-        let result = in_the_dark(|| self.flash.erase(place, sector));
+        self.flash.wait()?;
+        let result = in_the_dark(|| self.flash.erase_now(place, sector));
         note_end();
         result
     }
@@ -82,7 +83,8 @@ impl ProjectFlash for DarkFlash {
         bytes: &[u8; PAGE_BYTES],
     ) -> Result<(), FlashError> {
         self.output.rest(|| ());
-        let result = in_the_dark(|| self.flash.program(place, page, bytes));
+        self.flash.wait()?;
+        let result = in_the_dark(|| self.flash.program_now(place, page, bytes));
         note_end();
         result
     }
@@ -137,7 +139,7 @@ impl Projects {
         output.stream.set(stream.take());
         player.park();
         if let Err(refusal) = self.open() {
-            flash_store::note_refusal(refusal);
+            flash_store::note_refusal(Some(refusal));
             app.refuse_request(&mut self.0);
         } else {
             let mut volume = None;
@@ -150,9 +152,7 @@ impl Projects {
             if let Some(volume) = volume {
                 app.take(volume, now());
             }
-            if let Some(refusal) = self.0.flash_mut().flash.last_refusal() {
-                flash_store::note_refusal(refusal);
-            }
+            flash_store::note_refusal(self.0.flash_mut().flash.last_refusal());
         }
         self.0.flash_mut().flash.close();
         *stream = output.stream.take();

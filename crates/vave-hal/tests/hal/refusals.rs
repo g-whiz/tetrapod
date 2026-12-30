@@ -285,6 +285,42 @@ fn a_late_report_leads_to_a_wait() {
     }
 }
 
+/// The firmware masks interrupts around such an operation, so no path can report during it.
+#[test]
+fn an_operation_without_a_wait_looks_at_the_reports_once() {
+    use vave_hal::Hardware as _;
+    use vave_project::{FlashError, FlashPlace, PageIndex, SectorIndex};
+    let (place, sector) = (FlashPlace::new(0).unwrap(), SectorIndex::new(0).unwrap());
+    let mut unit = Unit::new();
+    unit.flash().open().unwrap();
+    unit.flash().wait().unwrap();
+    unit.flash().erase_now(place, sector).unwrap();
+    unit.device().settings.report_delay = 50 * MILLISECOND;
+    unit.take_log();
+    let before = unit.device().ticks();
+    let result = unit.flash().erase_now(place, sector);
+    assert_eq!(result, Err(FlashError::Refused));
+    assert_eq!(unit.last_refusal(), Some(Refusal::Reports));
+    assert!(unit.device().ticks().wrapping_sub(before) < MILLISECOND);
+    assert!(!unit.take_log().iter().any(can_change));
+
+    unit.flash().open().unwrap();
+    unit.flash().wait().unwrap();
+    let page = PageIndex::new(0).unwrap();
+    unit.flash().program_now(place, page, &[0; 256]).unwrap();
+}
+
+#[test]
+fn a_refusal_is_forgotten_when_the_flash_opens_again() {
+    let mut unit = Unit::new();
+    unit.device().settings.audio[0] = 1;
+    unit.save(0, &project("A", 0)).unwrap_err();
+    assert_eq!(unit.last_refusal(), Some(Refusal::Sound));
+    unit.device().settings.audio.fill(0);
+    unit.save(0, &project("A", 0)).unwrap();
+    assert_eq!(unit.last_refusal(), None);
+}
+
 #[test]
 fn a_closed_flash_refuses_every_write() {
     use vave_project::{FlashError, FlashPlace, PageIndex, ProjectFlash, SectorIndex};

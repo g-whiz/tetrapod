@@ -218,7 +218,8 @@ impl<H: Hardware> StoreFlash<H> {
         }
     }
 
-    /// Returns the reason of the last refusal.
+    /// Returns the reason of the last refusal since the flash was opened, or why it cannot be
+    /// used.
     #[must_use]
     pub const fn last_refusal(&self) -> Option<Refusal> {
         self.refusal
@@ -247,7 +248,8 @@ impl<H: Hardware> StoreFlash<H> {
             self.hardware.load_writer();
             self.state = State::Open;
         }
-        let result = self.prepare();
+        self.refusal = None;
+        let result = self.await_reports().and_then(|()| self.prepare());
         // The first operation waits until every path has reported once more.
         self.last_end = Some(self.hardware.ticks());
         result.inspect_err(|refusal| self.refuse(*refusal))
@@ -310,7 +312,49 @@ impl<H: Hardware> StoreFlash<H> {
     }
 
     /// Waits until every path has reported again since the last operation, which held them up.
+    ///
+    /// The caller has interrupts on, because the paths report from there. After the wait, it may
+    /// mask them for [`erase_now`](Self::erase_now) or [`program_now`](Self::program_now).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FlashError::Refused`] if a path does not report in time. The flash is closed then.
+    pub fn wait(&mut self) -> Result<(), FlashError> {
+        self.await_reports().map_err(|refusal| {
+            self.refuse(refusal);
+            FlashError::Refused
+        })
+    }
+
+    /// Erases a sector like [`ProjectFlash::erase`], but does not wait for the reports.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FlashError::Refused`] if a check fails. The flash is closed then.
+    pub fn erase_now(&mut self, place: FlashPlace, sector: SectorIndex) -> Result<(), FlashError> {
+        self.change(Request::Erase, (place.number(), sector.number()), None)
+    }
+
+    /// Programs a page like [`ProjectFlash::program`], but does not wait for the reports.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FlashError::Refused`] if a check fails. The flash is closed then.
+    pub fn program_now(
+        &mut self,
+        place: FlashPlace,
+        page: PageIndex,
+        bytes: &[u8; PAGE_BYTES],
+    ) -> Result<(), FlashError> {
+        let numbers = (place.number(), page.number());
+        self.change(Request::Program, numbers, Some(bytes))
+    }
+
+    /// Does nothing while the flash is not open, so that the operation gives the reason.
     fn await_reports(&mut self) -> Result<(), Refusal> {
+        if self.state != State::Open {
+            return Ok(());
+        }
         let start = self.hardware.ticks();
         for _ in 0..REPORT_LOOKS {
             let now = self.hardware.ticks();
@@ -350,7 +394,10 @@ impl<H: Hardware> StoreFlash<H> {
             State::Off(refusal) => Err(refusal),
             State::Closed => Err(Refusal::Closed),
             State::Open => {
-                self.await_reports()?;
+                let now = self.hardware.ticks();
+                if !self.reports.are_fresh(now, self.last_end) {
+                    return Err(Refusal::Reports);
+                }
                 let last_feed = &self.reports.watchdog;
                 self.hardware.check_before_write(&self.facts, last_feed)?;
                 if self.hardware.has_writer() {
@@ -407,7 +454,8 @@ impl<H: Hardware> ProjectFlash for StoreFlash<H> {
     }
 
     fn erase(&mut self, place: FlashPlace, sector: SectorIndex) -> Result<(), FlashError> {
-        self.change(Request::Erase, (place.number(), sector.number()), None)
+        self.wait()?;
+        self.erase_now(place, sector)
     }
 
     fn program(
@@ -416,7 +464,7 @@ impl<H: Hardware> ProjectFlash for StoreFlash<H> {
         page: PageIndex,
         bytes: &[u8; PAGE_BYTES],
     ) -> Result<(), FlashError> {
-        let numbers = (place.number(), page.number());
-        self.change(Request::Program, numbers, Some(bytes))
+        self.wait()?;
+        self.program_now(place, page, bytes)
     }
 }

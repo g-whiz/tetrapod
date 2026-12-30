@@ -520,7 +520,7 @@ impl Hardware for SimulatedDevice {
 
     fn discard(&mut self, place: FlashPlace) {
         let start = window_address(place_address(place));
-        for line in (start..start + PLACE_BYTES as u32).step_by(32) {
+        for line in (start..).step_by(32).take(PLACE_BYTES / 32) {
             Registers::discard(self, line);
         }
     }

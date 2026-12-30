@@ -54,8 +54,10 @@ impl Reports {
             Reporter::Usb => &self.usb,
             Reporter::Watchdog => &self.watchdog,
         };
-        // Zero stands for a path that has never run, and a count more or less does not matter.
-        time.store(now | 1, Ordering::Relaxed);
+        // Zero stands for a path that has never run. A time after the report would look like one
+        // that is very old.
+        let now = if now == 0 { u32::MAX } else { now };
+        time.store(now, Ordering::Relaxed);
     }
 
     /// Returns whether every path runs at the time `now`, and the ones that an operation holds
