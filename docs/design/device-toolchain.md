@@ -398,7 +398,7 @@ CI runs `just check-device` in parts beside each other, each as one job of the m
 | `just check-device-package-image` with `vave-firmware`, `vave-firmware-test`, `vave-firmware-store`, `vave-firmware-store-read`, or `vave-firmware-store-sector` | The package, and on what it holds the check of the audio output and every recovery scenario that boots the image | 12 to 17 minutes for the first two, not measured for the others |
 | `just check-device-scene` with `sound`, `effects`, `modulation`, `everything`, or `costliest` | The scenes of the song in the time of the chip, with one setup of the controls | 5 to 19 minutes |
 | `just check-device-store-read` and `just check-device-store-sector` | The static checks of the test builds that read the flash chip and that write one sector (Section 6.2 of `docs/design/flash-storage.md`) | Not measured |
-| `just check-device-store-projects` | The static checks of the build that saves projects, and the scenarios of saving (Section 6.2 there) | Not measured |
+| `just check-device-store-projects` | The static checks of the build that saves projects, and the scenarios of saving (Section 6.2 there) | Not measured in CI. The scenarios alone took 5 minutes with 7 threads on a busy computer |
 | `just check-device-images` | Everything else | 17 to 18 minutes |
 
 The times are those of two runs on 2026-12-30 (measured in CI). Jobs also wait until GitHub has a free computer. The complete one of the two took 39 minutes in all, because it started some jobs only after 15 minutes, while runs of other branches used the computers. `just check-device-scenes` runs all five setups, `just check-device-package` does all five packages, and `just check-device-self-test` runs all self-tests.
