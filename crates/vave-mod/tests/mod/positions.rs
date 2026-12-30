@@ -115,6 +115,36 @@ fn an_envelope_has_the_position_of_the_last_voice_that_sounds() {
 }
 
 #[test]
+fn the_newest_value_is_that_of_the_last_voice_until_it_ends() {
+    let (mut track, probe) = track_with(ModulatorKind::Envelope, Scope::Voice);
+    for number in [0, 1, 2, 4] {
+        track.set(Place::Slot(first()), number, Norm::HALF);
+    }
+    let value = |track: &Track| track.modulation.newest_value(probe).to_bits();
+    let of_voice = |track: &Track, voice| {
+        track
+            .modulation
+            .voice_value(probe, voice_index(voice))
+            .to_bits()
+    };
+    let at_rest = value(&track);
+    track.note_on(0, 0);
+    track.run(1.0);
+    assert_eq!(value(&track), of_voice(&track, 0));
+    track.note_on(1, 1);
+    track.run(0.5);
+    assert_eq!(value(&track), of_voice(&track, 1));
+    assert_ne!(value(&track), of_voice(&track, 0));
+    track.modulation.end_voice(voice_index(1));
+    track.tick();
+    assert_eq!(
+        value(&track),
+        at_rest,
+        "the older voice does not take its place"
+    );
+}
+
+#[test]
 fn a_random_modulator_that_restarts_with_the_notes_counts_them() {
     let (mut track, _) = track_with(ModulatorKind::Random, Scope::Track);
     let settings = ModulatorKind::Random.descriptor().parameters();

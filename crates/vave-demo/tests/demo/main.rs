@@ -9,6 +9,8 @@
 mod effects;
 #[cfg(test)]
 mod hits;
+#[cfg(test)]
+mod moved_hits;
 
 use vave_demo::{Breaks, ComputedBreaks, Frame, Job, Memory, Sound};
 use vave_dsp::{decoder::Speed, three_bit::Decoder};

@@ -69,6 +69,7 @@ impl Interface {
             | Screen::Engines
             | Screen::Modulators
             | Screen::Modulator
+            | Screen::Connections
             | Screen::Inserts
             | Screen::Insert
             | Screen::Sends

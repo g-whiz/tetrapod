@@ -63,7 +63,6 @@
 8vave_dsp10distortion*10Distortion13process_plain
 8vave_dsp10distortion*10Distortion14bend_with_fade
 8vave_dsp10distortion4tone*4Tilt7process
-8vave_dsp10distortion7picture*8BentWave6output
 8vave_dsp10oscillator*10Oscillator6render
 8vave_dsp2eq*2Eq14process_moving
 8vave_dsp2eq*6Filter*7Neither*7process*5Steps*

@@ -175,6 +175,9 @@ fn screens() -> Vec<Stage> {
         stages.push(stage.fork());
         stage.tap(button(Button::Edit));
         stages.push(stage.fork());
+        let mut connections = stage.fork();
+        connections.tap(button(Button::Edit));
+        stages.push(connections);
         stage.tap(button(Button::OctaveUp));
         stages.push(stage);
     }
@@ -237,7 +240,7 @@ fn a_light_tells_what_a_button_does_on_every_screen() {
             seen.push(screen);
         }
     }
-    assert_eq!(seen.len(), 20, "{seen:?}");
+    assert_eq!(seen.len(), 21, "{seen:?}");
     for (name, way) in ways {
         for stage in &screens {
             let mut stage = stage.fork();

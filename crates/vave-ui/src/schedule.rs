@@ -77,6 +77,14 @@ impl Schedule {
         }
     }
 
+    /// Returns whether the next step at the time `now` begins a round. The caller then gives the
+    /// picture of the round its values with
+    /// [`Session::sample_values`](crate::Session::sample_values).
+    #[must_use]
+    pub const fn begins_round(self, now: Time) -> bool {
+        matches!(self.turn, Turn::Nothing) && matches!(self.turn(now), Turn::Decoration)
+    }
+
     /// Returns the time of the round, which is 40 ms after the last one unless the display was
     /// too slow. After a complete picture, decoration moves to this time, and the next round
     /// shows it.

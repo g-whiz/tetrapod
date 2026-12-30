@@ -97,6 +97,8 @@ pub enum Screen {
     Modulators,
     /// The pages with the values of a modulator.
     Modulator,
+    /// The list of what a modulator moves.
+    Connections,
     /// The three slots of the selected track for insert effects.
     Inserts,
     /// The pages with the values of an insert effect.
@@ -121,6 +123,7 @@ impl Screen {
             Self::Insert => Self::Inserts,
             Self::Sends => Self::Mixer,
             Self::Modulator => Self::Modulators,
+            Self::Connections => Self::Modulator,
             Self::Note => Self::Steps,
             Self::Overview | Self::Projects | Self::SaveQuestion => Self::Projects,
             Self::Mixer
@@ -334,6 +337,8 @@ pub struct Interface {
     asks_to_save: bool,
     /// The number of events, each of which can change what the display shows.
     events: u32,
+    /// The numbers of changes for which the session knows the values that the screen needs.
+    wanted_for: Option<[u32; 2]>,
     breakwater: Breakwater,
     battery: Battery,
     /// The tracks that stay silent, because the processor that rendered them is lost.
@@ -421,6 +426,7 @@ impl Interface {
             failure: None,
             asks_to_save: false,
             events: 0,
+            wanted_for: None,
             breakwater: Breakwater::new(),
             battery: Battery::default(),
             lost: [false; TRACKS],
@@ -537,11 +543,13 @@ impl Interface {
         }
     }
 
-    /// Lets the taps take effect that wait for a second one, and reads the count of the battery.
+    /// Lets the taps take effect that wait for a second one, reads the count of the battery, and
+    /// lets the values follow that the modulators move.
     ///
     /// Nothing does while a request for a project waits. Also takes the sign of a failed
     /// request away after a second, even during such a request.
     pub fn advance(&mut self, session: &mut Session, now: Time) {
+        self.follow_values(session);
         if self.battery.advance(now) {
             self.events = self.events.wrapping_add(1);
         }
@@ -654,6 +662,15 @@ impl Interface {
     #[must_use]
     pub fn shown(&self, session: &Session, now: Time) -> Shown {
         Shown::new(self, session, now, [self.events, session.changes()])
+    }
+
+    /// Tells the session which values the screen needs.
+    fn follow_values(&mut self, session: &mut Session) {
+        let changes = [self.events, session.changes()];
+        if self.wanted_for != Some(changes) {
+            self.wanted_for = Some(changes);
+            self.want_values(session);
+        }
     }
 
     /// Returns the breakwater if the present screen shows it.
@@ -896,6 +913,7 @@ impl Interface {
                 | Screen::Engines
                 | Screen::Modulators
                 | Screen::Modulator
+                | Screen::Connections
                 | Screen::Inserts
                 | Screen::Insert
                 | Screen::Sends
@@ -920,6 +938,7 @@ impl Interface {
                 | Screen::Note
                 | Screen::Chop
                 | Screen::Modulator
+                | Screen::Connections
                 | Screen::Sound
                 | Screen::Inserts
                 | Screen::Insert
@@ -959,6 +978,7 @@ impl Interface {
             | Screen::Engines
             | Screen::Modulators
             | Screen::Modulator
+            | Screen::Connections
             | Screen::Inserts
             | Screen::Insert
             | Screen::Sends
@@ -977,6 +997,7 @@ impl Interface {
             | Screen::Chop
             | Screen::Sound
             | Screen::Modulator
+            | Screen::Connections
             | Screen::Inserts
             | Screen::Insert => true,
             Screen::Mixer
@@ -1014,6 +1035,7 @@ impl Interface {
             | Screen::Engines
             | Screen::Modulators
             | Screen::Modulator
+            | Screen::Connections
             | Screen::Sends
             | Screen::Projects
             | Screen::SaveQuestion
@@ -1143,7 +1165,8 @@ impl Interface {
                 | Screen::Inserts
                 | Screen::Insert
                 | Screen::Modulators
-                | Screen::Modulator,
+                | Screen::Modulator
+                | Screen::Connections,
             ) => plays(),
             (Place::Black(number), Screen::Steps)
                 if Session::kind(self.track) != TrackKind::Synthesizer =>
@@ -1294,6 +1317,7 @@ impl Interface {
                 | Screen::Engines
                 | Screen::Modulators
                 | Screen::Modulator
+                | Screen::Connections
                 | Screen::Inserts
                 | Screen::Insert
                 | Screen::Sends
@@ -1312,6 +1336,7 @@ impl Interface {
             | Screen::Chop
             | Screen::Sound
             | Screen::Modulators
+            | Screen::Connections
             | Screen::Inserts
             | Screen::Insert => true,
             Screen::Modulator => {
@@ -1462,6 +1487,7 @@ impl Interface {
                 | Screen::Note
                 | Screen::Chop
                 | Screen::Modulator
+                | Screen::Connections
                 | Screen::Sound
                 | Screen::Inserts
                 | Screen::Insert
@@ -1535,7 +1561,8 @@ impl Interface {
         });
         let is_overview = self.screen == Screen::Overview;
         let shows_effect = self.screen == Screen::Inserts && self.effect(session).kind().is_some();
-        let is_sound = self.shows_sound() || shows_effect || self.screen == Screen::Modulators;
+        let shows_modulator = matches!(self.screen, Screen::Modulators | Screen::Modulator);
+        let is_sound = self.shows_sound() || shows_effect || shows_modulator;
         (is_sound || is_free && (is_overview || self.shows_chops())).then_some(Target::Selection)
     }
 
@@ -1614,6 +1641,7 @@ impl Interface {
                 self.show(Screen::Track, session);
             }
             Target::Selection if self.screen == Screen::Modulators => self.open_modulator(session),
+            Target::Selection if self.screen == Screen::Modulator => self.open_connections(session),
             Target::Selection if self.screen == Screen::Inserts => self.open_effect(session),
             Target::Selection if self.shows_chops() => self.open_chop(session),
             Target::Selection if self.shows_sound() => {
@@ -1788,6 +1816,7 @@ impl Interface {
                 Screen::Chop
                 | Screen::Engines
                 | Screen::Modulators
+                | Screen::Connections
                 | Screen::Inserts
                 | Screen::Projects
                 | Screen::SaveQuestion
@@ -1901,6 +1930,7 @@ impl Interface {
             Screen::Chop => self.turn_chop(number, detents, session, now),
             Screen::Track | Screen::Sound => self.turn_sound(number.into(), detents, session, now),
             Screen::Modulator => self.turn_field(number.into(), detents, session),
+            Screen::Connections if number == 0 => self.turn_connection(detents, session),
             Screen::Inserts | Screen::Insert | Screen::Sends => {
                 self.turn_effect(number, detents, session);
             }
@@ -1910,6 +1940,7 @@ impl Interface {
             | Screen::SecondFree
             | Screen::Engines
             | Screen::Modulators
+            | Screen::Connections
             | Screen::Projects
             | Screen::SaveQuestion
             | Screen::Settings => {}
@@ -1940,6 +1971,7 @@ impl Interface {
             | Screen::Steps
             | Screen::Note
             | Screen::Chop
+            | Screen::Connections
             | Screen::Sends
             | Screen::Projects
             | Screen::SaveQuestion
@@ -2044,6 +2076,7 @@ impl Interface {
                 self.show_edge(session);
             }
             (Screen::Modulators, _) => self.turn_modulator(detents),
+            (Screen::Connections, _) => self.turn_connection_row(detents, session),
             (Screen::Track, TrackKind::Synthesizer) => {
                 self.select_sound(moved(self.sound(), detents, CARDS.into()));
             }
@@ -2541,7 +2574,7 @@ impl Interface {
             && let Some(UndoKey::Modulation(track, part)) = UndoKey::from_number(key)
             && track == self.track
         {
-            self.show_changed_modulator(part);
+            self.show_changed_modulator(part, session);
         }
         if self.screen == Screen::Settings
             && self.before_settings == Screen::Chop
@@ -2594,6 +2627,7 @@ impl Interface {
                 | Screen::Engines
                 | Screen::Modulators
                 | Screen::Modulator
+                | Screen::Connections
                 | Screen::Inserts
                 | Screen::Insert
                 | Screen::Sends

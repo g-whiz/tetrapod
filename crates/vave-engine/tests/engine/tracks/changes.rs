@@ -163,16 +163,47 @@ fn a_track_shows_the_values_at_the_end_of_the_block() {
     let parameters: Vec<_> = stage.patches[0]
         .parameters(Place::Channel)
         .map(|(_, parameter)| parameter)
-        .chain(stage.patches[0].parameter(Place::Instrument, 0))
         .collect();
-    assert!(parameters.len() > SHOWN_PARAMETERS);
+    let count = SHOWN_PARAMETERS + 1;
+    let parameters: Vec<_> = parameters.into_iter().cycle().take(count).collect();
     stage.next_block();
     let mut track = Track::new();
     track.render(&stage.input(0).with_shown(&parameters));
-    let expected = [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+    let channel = [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+    let expected: Vec<f32> = channel.into_iter().cycle().take(SHOWN_PARAMETERS).collect();
     assert_eq!(track.report().shown(), expected);
     track.render(&stage.input(0));
     assert_eq!(track.report().shown(), []);
+}
+
+#[test]
+fn a_track_shows_the_value_of_the_newest_voice() {
+    const CUTOFF: u8 = 8;
+    let mut material = Material::new();
+    let material = material.lend();
+    let mut stage = Stage::new(&material);
+    stage.equip(0, &SYNTHESIZER);
+    stage.set(0, Place::Instrument, CUTOFF, Norm::ZERO);
+    let slot = SlotIndex::all().next().unwrap();
+    let envelope = Modulator::new(ModulatorKind::Envelope, Scope::Voice);
+    stage.change(0, PatchChange::Slot(slot, Some(envelope)));
+    let cutoff = stage.patches[0]
+        .parameter(Place::Instrument, CUTOFF)
+        .unwrap();
+    let connection = Connection::new(Source::Slot(slot), cutoff, Amount::ONE);
+    let place = ConnectionIndex::all().next().unwrap();
+    stage.change(0, PatchChange::Connection(place, Some(connection)));
+    let mut track = Track::new();
+    let mut shown = |stage: &mut Stage<'_>| {
+        stage.next_block();
+        track.render(&stage.input(0).with_shown(&[cutoff]));
+        stage.finish_block();
+        track.report().shown()[0]
+    };
+    let silent = shown(&mut stage);
+    stage.press(0, BLOCK, 0, (40, 128));
+    let highest = (0..20).map(|_| shown(&mut stage)).fold(0.0, f32::max);
+    assert!(highest > 8.0 * silent, "{highest} after {silent}");
 }
 
 #[test]

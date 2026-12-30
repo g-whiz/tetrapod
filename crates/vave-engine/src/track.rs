@@ -165,8 +165,8 @@ impl<'a> TrackInput<'a> {
     }
 
     /// Asks for the values that these parameters have at the end of the block, for
-    /// [`TrackReport::shown`]. A track shows the first
-    /// [`SHOWN_PARAMETERS`](crate::SHOWN_PARAMETERS) of them.
+    /// [`TrackReport::shown`]. One that differs between voices has that of the newest note. A
+    /// track shows the first [`SHOWN_PARAMETERS`](crate::SHOWN_PARAMETERS) of them.
     #[must_use]
     pub const fn with_shown(self, parameters: &'a [ParameterIndex]) -> Self {
         Self {
@@ -290,7 +290,7 @@ impl Track {
             chain.inserts.restart();
         }
         let values = input.shown.iter();
-        report.set_shown(values.map(|parameter| chain.modulation.track_value(*parameter)));
+        report.set_shown(values.map(|parameter| chain.modulation.newest_value(*parameter)));
         let mut positions = [None; SLOTS];
         for (place, slot) in positions.iter_mut().zip(SlotIndex::all()) {
             *place = chain.modulation.modulator_position(slot);

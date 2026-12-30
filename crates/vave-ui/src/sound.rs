@@ -102,6 +102,12 @@ impl SynthesizerSound {
         self.0.get(usize::from(number)).copied().unwrap_or_default()
     }
 
+    pub(crate) fn set(&mut self, number: u8, value: Norm) {
+        if let Some(place) = self.0.get_mut(usize::from(number)) {
+            *place = value;
+        }
+    }
+
     /// Returns a parameter of the instrument in its unit.
     pub(crate) fn value(&self, number: u8) -> f32 {
         let parameter = SYNTHESIZER.parameters().get(usize::from(number));
@@ -357,8 +363,13 @@ impl KitSound {
     }
 
     fn applied(&self, number: u8) -> f32 {
-        let curve = self.descriptor(number).map(|value| value.curve());
-        curve.map_or(0.0, |curve| applied(curve, self.stored(number)))
+        self.in_unit(number, self.stored(number))
+    }
+
+    /// Returns what a stored value would be in the unit of the parameter with this number.
+    pub(crate) fn in_unit(&self, number: u8, stored: Norm) -> f32 {
+        let descriptor = self.descriptor(number);
+        descriptor.map_or(0.0, |descriptor| applied(descriptor.curve(), stored))
     }
 
     fn sample(&self, hit: HitIndex) -> u8 {
@@ -374,16 +385,23 @@ impl KitSound {
         self.0.get(usize::from(number)).copied().unwrap_or_default()
     }
 
+    /// Returns what describes a value for the model that its hit plays.
     pub(crate) fn descriptor(&self, number: u8) -> Option<Descriptor> {
+        let of_model = || {
+            let (hit, of_hit) = HitIndex::of_value(number).filter(|_| number != KIT_PITCH)?;
+            model_descriptor(self.sample(hit), of_hit)
+        };
+        of_model().or_else(|| Self::parameter(number))
+    }
+
+    /// Returns what describes a value in a patch, where it is the same for every model.
+    pub(crate) fn parameter(number: u8) -> Option<Descriptor> {
         if number == KIT_PITCH {
             return KIT.parameters().last().copied();
         }
         let (hit, of_hit) = HitIndex::of_value(number)?;
-        model_descriptor(self.sample(hit), of_hit).or_else(|| {
-            let place =
-                usize::from(hit.number()) * usize::from(HIT_NUMBERS - 1) + usize::from(of_hit);
-            KIT.parameters().get(place).copied()
-        })
+        let place = usize::from(hit.number()) * usize::from(HIT_NUMBERS - 1) + usize::from(of_hit);
+        KIT.parameters().get(place).copied()
     }
 
     #[expect(
@@ -548,7 +566,6 @@ pub(crate) fn is_decibels(parameter: &Descriptor) -> bool {
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_precision_loss,
-    clippy::cast_sign_loss,
     reason = "a range has fewer than 200 places, and the result is limited"
 )]
 pub(crate) fn turned(parameter: &Descriptor, value: Norm, detents: i8) -> Norm {
@@ -575,8 +592,17 @@ pub(crate) fn turned(parameter: &Descriptor, value: Norm, detents: i8) -> Norm {
     };
     let nearest = (value.to_f32() * count + first + SHIFT as f32 + 0.5) as i32;
     let moved = (nearest - SHIFT + i32::from(detents)) as f32;
-    let share = ((moved - first) / count).clamp(0.0, 1.0);
-    Norm::saturating((share * f32::from(Norm::ONE.steps()) + 0.5) as u16)
+    norm((moved - first) / count)
+}
+
+/// Returns the stored value that is nearest to a place from 0 to 1.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the product lies between 0 and the largest value"
+)]
+pub(crate) fn norm(place: f32) -> Norm {
+    Norm::saturating((place.clamp(0.0, 1.0) * f32::from(Norm::ONE.steps()) + 0.5) as u16)
 }
 
 #[cfg(test)]

@@ -172,7 +172,7 @@ controls = [
         "steps-melody",
     ], light = "solid", what = "Opens the steps of the clip", source = "assumption" },
     { control = "HOME", does = "opens", to = "modulators", light = "solid", what = "Leads to the view of the modulators", source = "OD-110" },
-    { control = "EDIT", does = "opens", to = "connections", light = "solid", what = "Opens the connections of the modulator", source = "OD-111", built = false },
+    { control = "EDIT", does = "opens", to = "connections", light = "solid", what = "Opens the connections of the modulator", source = "OD-111" },
 ]
 
 [groups.insert]
@@ -1228,9 +1228,11 @@ name = "Connections of a modulator"
 level = 6
 parent = "lfo"
 parents = ["lfo", "random", "step-modulator", "envelope-modulator"]
-built = false
+built = true
 looks = "A list of targets with amounts"
-use = ["top", "undo"]
+try = "SELECT 2, EDIT, +LFO, KNOB 1 5, KNOB 2 5, EDIT, -LFO, EDIT, EDIT"
+screen = "Connections"
+use = ["top", "undo", "track"]
 controls = [
     { control = "HOME", does = "opens", to = [
         "lfo",
@@ -1239,7 +1241,8 @@ controls = [
         "envelope-modulator",
     ], light = "solid", what = "Leads to the modulator", source = "OD-110" },
     { control = "SELECT", does = "selects", shows = "the yellow row", what = "Selects a connection", source = "proposal" },
-    { control = "KNOB 1", does = "changes", shows = "the amount", what = "Changes the amount. At 0, the connection goes.", replaces = "the connection", safe = "none", source = "proposal" },
+    { control = "KNOB 1", does = "changes", shows = "the amount", what = "Changes the amount. At 0, the connection goes.", replaces = "the connection", safe = "undo", source = "proposal" },
+    { control = "WHITE 1-16", does = "plays", sign = "The keys play the instrument on every screen of a track", what = "Play the instrument", source = "proposal" },
 ]
 
 [[context]]
@@ -1493,9 +1496,9 @@ covers = [
 [[known]]
 title = "Changes that nothing takes back"
 decided = "OD-111, OD-140, OD-157, and proposals"
-reason = "Another instrument, engine, or effect of a send replaces the old one with its settings, and a turn to 0 removes a connection. The undo knows none of these, because none of them is built."
+reason = "Another instrument, engine, or effect of a send replaces the old one with its settings. The undo knows none of these, because none of them is built."
 solution = "One place in RAM keeps the whole sound of a track from before the change, which OD-211 needs for the presets anyway. The undo brings it back in all these cases."
-covers = [{ rule = 9, control = ["ALGORITHM", "SEL", "KNOB 1"], count = 4 }]
+covers = [{ rule = 9, control = ["ALGORITHM", "SEL"], count = 3 }]
 
 [[known]]
 title = "Where HOME leads"

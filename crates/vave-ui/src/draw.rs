@@ -5,6 +5,7 @@ mod drums;
 mod effects;
 mod engines;
 mod large;
+mod live;
 mod modulators;
 mod note;
 mod note_page;
@@ -33,7 +34,7 @@ use self::{
     rows::{Editor, Row},
 };
 pub(crate) use self::{
-    modulators::{MovingPoint, mark_rows, moving_marks, moving_points},
+    modulators::{MARKS, MovingMark, MovingPoint, moving_marks, moving_points},
     plot::fall,
 };
 use crate::{
@@ -85,6 +86,8 @@ const KEY_RADIUS: i16 = 2;
 const STEPS_TOP: i16 = 25;
 /// The row under the small pages of a step editor.
 pub(crate) const PAGES_END: i16 = 21;
+/// The row below the picture of a sound or an effect.
+pub(crate) const PANEL_END: i16 = sound::PANEL.y + sound::PANEL.height;
 /// The distance between the rows of drums and chops, that after the selected one, and the
 /// part of both that stays free.
 const HIT_ROW_HEIGHT: i16 = 25;
@@ -170,6 +173,7 @@ fn content(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, no
         Screen::Engines => engines::draw(canvas, interface),
         Screen::Modulators => modulators::list(canvas, interface, session),
         Screen::Modulator => modulators::page(canvas, interface, session),
+        Screen::Connections => modulators::connections(canvas, interface, session),
         Screen::Inserts => effects::chain(canvas, interface, session),
         Screen::Insert => effects::insert_page(canvas, interface, session),
         Screen::Sends => effects::send_page(canvas, interface, session),
@@ -629,6 +633,22 @@ pub(crate) const fn meter_rows(lowest: i16, highest: i16) -> (i16, i16) {
     (METER_BOTTOM - highest, METER_BOTTOM - same)
 }
 
+/// Returns the ends of the line beside a slider of the mixer on which the modulators move its
+/// value.
+fn slider_ends(track: TrackIndex, row: MixerRow) -> ((i16, i16), (i16, i16)) {
+    let x = GAP + i16::from(track.number()) * COLUMN;
+    let (left, right, y) = match row {
+        MixerRow::Level => {
+            let bottom = METER_BOTTOM - 4;
+            return ((x + 34, bottom), (x + 34, bottom - METER_HEIGHT + 8));
+        }
+        MixerRow::Pan => (29, 45, 162),
+        MixerRow::Delay => (25, 49, 180),
+        MixerRow::Reverb => (25, 49, 198),
+    };
+    ((x + left, y), (x + right, y))
+}
+
 /// Draws a channel of the mixer. The controls that the knobs change are yellow.
 fn channel(canvas: &mut Canvas<'_>, session: &Session, track: TrackIndex, selected: MixerRow) {
     const TOP: i16 = METER_BOTTOM - METER_HEIGHT;
@@ -674,8 +694,10 @@ fn channel(canvas: &mut Canvas<'_>, session: &Session, track: TrackIndex, select
         theme::BACKGROUND.mixed(handle, 90),
     );
 
-    let ends = ((x + 34, BOTTOM - 4), (x + 34, BOTTOM - 4 - HEIGHT + 8));
-    modulators::channel_range(canvas, session, (track, MixerRow::Level), ends);
+    let range = |canvas: &mut Canvas<'_>, row| {
+        modulators::channel_range(canvas, session, (track, row), slider_ends(track, row));
+    };
+    range(canvas, MixerRow::Level);
 
     let lit = lit_rows(session, track);
     canvas.rounded(Area::new(x + 39, TOP, 6, HEIGHT), 3, back);
@@ -688,8 +710,7 @@ fn channel(canvas: &mut Canvas<'_>, session: &Session, track: TrackIndex, select
     canvas.rounded(Area::new(x + 25, 154, 24, 4), 2, back);
     let dot = x + 33 + strip.value(MixerRow::Pan) * 8 / FULL;
     canvas.rounded(Area::new(dot, 152, 8, 8), 4, pan_colour);
-    let ends = ((x + 29, 162), (x + 45, 162));
-    modulators::channel_range(canvas, session, (track, MixerRow::Pan), ends);
+    range(canvas, MixerRow::Pan);
     for (icon, send, row, y) in [
         (&shapes::DELAY, Send::Delay, MixerRow::Delay, 168),
         (&shapes::REVERB, Send::Reverb, MixerRow::Reverb, 186),
@@ -697,8 +718,7 @@ fn channel(canvas: &mut Canvas<'_>, session: &Session, track: TrackIndex, select
         let colour = colour_of(row);
         canvas.icon(icon, (x + 7, y), colour);
         slider(canvas, (x + 25, y + 4, 24), strip.send(send), back, colour);
-        let ends = ((x + 25, y + 12), (x + 49, y + 12));
-        modulators::channel_range(canvas, session, (track, row), ends);
+        range(canvas, row);
     }
 
     for (letter, is_on, x) in [("M", strip.is_muted, x + 6), ("S", strip.is_solo, x + 29)] {

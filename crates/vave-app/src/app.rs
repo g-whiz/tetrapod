@@ -467,6 +467,9 @@ impl App {
     }
 
     fn draw_step(&mut self, now: Time, show: impl FnMut(Region<'_>)) {
+        if self.schedule.begins_round(now) {
+            self.session.sample_values();
+        }
         if self.schedule.is_late(now) {
             self.interface
                 .move_water(self.session, self.schedule.round());

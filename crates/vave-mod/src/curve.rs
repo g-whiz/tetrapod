@@ -1,4 +1,4 @@
-use vave_dsp::{decibels_to_gain, exp2};
+use vave_dsp::{decibels_to_gain, exp2, log2, square_root};
 
 use crate::Sum;
 
@@ -53,6 +53,44 @@ impl Curve {
     #[must_use]
     pub fn apply(self, sum: Sum) -> f32 {
         PreparedCurve::new(self).apply(sum)
+    }
+
+    /// Returns the place from 0 to 1 at which the curve has this value, the reverse of
+    /// [`apply`](Self::apply). A value outside the curve gives the nearest end.
+    ///
+    /// The function is safe to call in the audio path.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_mod::Curve;
+    ///
+    /// let cutoff = Curve::Exponential { min: 20.0, octaves: 10.0 };
+    /// assert!((cutoff.place_of(640.0) - 0.5).abs() < 0.000_1);
+    /// ```
+    #[must_use]
+    pub fn place_of(self, value: f32) -> f32 {
+        /// The octaves of a gain for each decibel.
+        const OCTAVES: f32 = 1.0 / 6.020_6;
+        let part = |value: f32, min: f32, max: f32| (value - min) / (max - min);
+        let place = match self {
+            Self::Linear { min, max } => part(value, min, max),
+            Self::Exponential { min, octaves } if value > 0.0 => log2(value / min) / octaves,
+            Self::Decibels { min, max } if value > 0.0 => {
+                part(log2(value), min * OCTAVES, max * OCTAVES)
+            }
+            Self::Square { max } if value > 0.0 => square_root(value / max),
+            Self::Choices(names) => {
+                let count = u8::try_from(names.len()).unwrap_or(u8::MAX);
+                (value + 0.5) / f32::from(count)
+            }
+            Self::Exponential { .. } | Self::Decibels { .. } | Self::Square { .. } => 0.0,
+        };
+        if place.is_nan() {
+            0.0
+        } else {
+            place.clamp(0.0, 1.0)
+        }
     }
 
     pub(crate) const fn is_valid(self) -> bool {

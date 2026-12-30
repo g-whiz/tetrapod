@@ -3,24 +3,30 @@
 use vave_mod::{
     Amount, ModulatorCurve, ModulatorKind, ModulatorPosition, Norm, Place, SLOTS, SlotIndex,
 };
-use vave_seq::{TRACKS, TrackIndex};
+use vave_seq::TrackIndex;
 
 use super::{
     CARD_RADIUS, CARD_SIZE, COLUMN, COLUMN_WIDTH, GAP, Label, PANEL_RADIUS, card, card_place,
     effects::{insert_icon, kind_icons},
+    hit_icons,
     plot::{curve, root},
+    slider_ends,
     sound::{
         Look, PANEL, Symbol, VALUES_HEIGHT, VALUES_TOP, colours, disc, dot, draw_symbol,
         empty_card, marks, point, value_area, value_card, value_of, value_text,
     },
-    text_around, text_before, value,
+    text_around, text_before, track_icon, value,
 };
 use crate::{
-    Interface, MixerRow, Screen, Session, TrackKind,
+    EffectKind, HitIndex, Interface, MixerRow, Screen, Session, TrackKind,
     canvas::{Area, Canvas, Colour, Icon},
-    modulators::{Destination, Field, ModulatorSettings, is_movable, pages, parameter},
+    chop::ChopValue,
+    live::Moved,
+    modulators::{Connection, Destination, Field, ModulatorSettings, is_movable, pages, parameter},
     pages::MAIN_VALUES,
-    shapes, theme,
+    shapes,
+    sound::KIT_PITCH,
+    theme,
 };
 
 /// The curve in the panel of a page.
@@ -325,6 +331,16 @@ fn badge(canvas: &mut Canvas<'_>, (x, y): (i16, i16), slot: SlotIndex, back: Col
     text_around(canvas, number.as_str(), (x + 10, y + 9), theme::INK);
 }
 
+/// Draws the numbers of all four modulators in a row.
+fn badges(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, y: i16) {
+    for slot in SlotIndex::all() {
+        let x = 14 + 25 * i16::from(slot.number());
+        let is_full = interface.is_full(session, slot);
+        let back = badge_colour(slot == interface.modulator(), is_full);
+        badge(canvas, (x, y), slot, back);
+    }
+}
+
 /// Draws the panel with the selected modulator, and the numbers of all four.
 fn panel(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     if !canvas.shows(PANEL.y, PANEL.height) {
@@ -335,12 +351,7 @@ fn panel(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
         back: theme::PANEL,
     };
     canvas.rounded(PANEL, PANEL_RADIUS, look.back);
-    for slot in SlotIndex::all() {
-        let x = 14 + 25 * i16::from(slot.number());
-        let is_full = interface.is_full(session, slot);
-        let back = badge_colour(slot == interface.modulator(), is_full);
-        badge(canvas, (x, 12), slot, back);
-    }
+    badges(canvas, interface, session, 12);
     let mut plot = Plot::new(session, interface.track(), interface.modulator());
     if let Movement::Cycles { count, .. } = plot.movement
         && interface.selects_steps(session)
@@ -440,7 +451,6 @@ pub(super) fn assignments(canvas: &mut Canvas<'_>, interface: &Interface, sessio
         return;
     }
     canvas.begin_part(0);
-    let mut outputs = Outputs::new(session);
     for (column, destination) in (0..).zip(interface.destinations(session)) {
         let parameter = destination.and_then(|(track, destination)| {
             Some((track, destination, session.parameter(track, destination)?))
@@ -467,7 +477,7 @@ pub(super) fn assignments(canvas: &mut Canvas<'_>, interface: &Interface, sessio
             value_text(canvas, area, (percent(amount).as_str(), "%"), text);
             if let Some(stored) = stored(interface, session, column, (track, destination)) {
                 let target = (destination, stored);
-                range_around(canvas, &mut outputs, track, target, above(area));
+                range_around(canvas, session, track, target, above(area));
             }
         }
     }
@@ -524,6 +534,181 @@ fn symbol_of(session: &Session, track: TrackIndex, place: Place, number: u8) -> 
     }
 }
 
+/// The first row of the list of connections, the height of a row, and the distance to the next one.
+const LIST_TOP: i16 = 36;
+const ROW_HEIGHT: i16 = 47;
+const ROW_DISTANCE: i16 = 50;
+/// The number of connections that the list shows at once.
+const ROWS_IN_VIEW: usize = 4;
+
+/// Draws what the selected modulator moves, a row for each connection. The selected one stays in
+/// view, and its place in the list stands above.
+pub(super) fn connections(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
+    let (selected, count) = interface.connection_row(session);
+    let selected = selected.min(count.saturating_sub(1));
+    if canvas.shows(8, 18) {
+        canvas.begin_part(0);
+        badges(canvas, interface, session, 8);
+        if count > 0 {
+            let place = Label::new(format_args!("{}/{count}", selected + 1));
+            text_before(canvas, place.as_str(), (226, 17), theme::QUIET_TEXT);
+        }
+    }
+    let area = |row| {
+        let y = LIST_TOP + row * ROW_DISTANCE;
+        Area::new(GAP, y, 240 - 2 * GAP, ROW_HEIGHT)
+    };
+    if count == 0 {
+        empty_card(canvas, area(0));
+        return;
+    }
+    let first = (selected + 2).min(count).saturating_sub(ROWS_IN_VIEW);
+    let first = first.min(selected);
+    let rows = interface.connections(session).enumerate();
+    for (row, (place, connection)) in (0..).zip(rows.skip(first).take(ROWS_IN_VIEW)) {
+        let area = area(row);
+        if !canvas.shows(area.y - 2, area.height + 4) || canvas.is_full() {
+            continue;
+        }
+        canvas.begin_part(0);
+        connection_card(
+            canvas,
+            (interface.track(), session),
+            connection,
+            area,
+            place == selected,
+        );
+    }
+}
+
+/// Draws the module, the parameter, and the amount of a connection. A removed one is dim.
+fn connection_card(
+    canvas: &mut Canvas<'_>,
+    (track, session): (TrackIndex, &Session),
+    connection: Connection,
+    area: Area,
+    is_selected: bool,
+) {
+    const BAR: i16 = 88;
+    let destination = connection.destination;
+    let is_removed = connection.amount == Amount::ZERO;
+    let (_, colour, text) = colours(theme::track(track).full, !is_removed, theme::PANEL);
+    let back = if is_selected {
+        theme::RAISED
+    } else {
+        theme::PANEL
+    };
+    card(canvas, area, CARD_RADIUS, is_selected, back);
+    module(
+        canvas,
+        (track, session),
+        destination,
+        (area.x, area.y),
+        colour,
+    );
+    let of_chop = destination
+        .setting_of_chop()
+        .filter(|_| destination.place == Place::Instrument)
+        .filter(|_| Session::kind(track) == TrackKind::Sampler)
+        .map(|setting| ChopValue { chop: 0, setting }.number());
+    let number = of_chop.unwrap_or(destination.number);
+    if let Some(Symbol::Icon(icon)) = symbol_of(session, track, destination.place, number) {
+        let is_small =
+            destination.place == Place::Channel && destination.number != MixerRow::Level.number();
+        let (x, y) = if is_small { (53, 16) } else { (50, 12) };
+        canvas.icon(icon, (area.x + x, area.y + y), colour);
+    }
+    if let Some(part) = part_of_module(session, track, destination) {
+        let number = Label::new(format_args!("{part}"));
+        text_around(
+            canvas,
+            number.as_str(),
+            (area.x + 78, area.y + 12),
+            theme::QUIET_TEXT,
+        );
+    }
+    let bar = Area::new(area.x + BAR, area.y + 21, 81, 5);
+    canvas.fill(bar, theme::OUTSIDE);
+    let [(middle, _), (end, _)] =
+        [0.5, 0.5 + 0.5 * connection.amount.to_f32()].map(|place| point(bar, place, 0.0));
+    let (from, width) = (middle.min(end), (middle - end).abs());
+    canvas.fill(Area::new(from, bar.y, width, bar.height), theme::SELECTED);
+    canvas.fill(Area::new(middle, bar.y - 3, 1, bar.height + 6), theme::TEXT);
+    let amount = Label::new(format_args!("{}%", percent(connection.amount).as_str()));
+    let middle = area.y + ROW_HEIGHT / 2;
+    text_before(canvas, amount.as_str(), (area.x + 224, middle), text);
+}
+
+/// Returns the number of the oscillator or of the band of an equalizer that a parameter belongs to,
+/// because the same icon stands for each of them.
+fn part_of_module(session: &Session, track: TrackIndex, destination: Destination) -> Option<u8> {
+    match destination.place {
+        Place::Instrument if Session::kind(track) == TrackKind::Synthesizer => {
+            match destination.number {
+                1 => Some(1),
+                3 => Some(2),
+                _ => None,
+            }
+        }
+        Place::Insert(slot) if session.effects().slot(track, slot).kind()? == EffectKind::Eq => {
+            match destination.number {
+                1 | 2 => Some(1),
+                3..=5 => Some(2),
+                6..=8 => Some(3),
+                9 | 10 => Some(4),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Draws what the parameter of a connection belongs to: the instrument, the hit with its number, the
+/// slot of the effect among the three, or the channel among the four.
+fn module(
+    canvas: &mut Canvas<'_>,
+    (track, session): (TrackIndex, &Session),
+    destination: Destination,
+    (x, y): (i16, i16),
+    colour: Colour,
+) {
+    let other = theme::OUTSIDE;
+    match destination.place {
+        Place::Insert(slot) => {
+            for (number, row) in (0..).zip([13, 21, 29]) {
+                let is_slot = number == slot.number();
+                let colour = if is_slot { colour } else { other };
+                canvas.rounded(Area::new(x + 12, y + row, 22, 5), 2, colour);
+            }
+        }
+        Place::Channel => {
+            for (number, column) in (0..).zip([12, 18, 24, 30]) {
+                let is_channel = number == track.number();
+                let colour = if is_channel { colour } else { other };
+                canvas.rounded(Area::new(x + column, y + 12, 4, 23), 2, colour);
+            }
+        }
+        Place::Instrument | Place::NoteEffects | Place::Slot(_) => {
+            let kind = Session::kind(track);
+            let hit = HitIndex::of_value(destination.number)
+                .filter(|_| kind == TrackKind::Drums && destination.number != KIT_PITCH)
+                .map(|(hit, _)| hit);
+            let icon = hit.map_or(track_icon(kind), |hit| {
+                hit_icons(session.sounds().kit(), hit).0
+            });
+            canvas.icon(
+                icon,
+                (x + 10, y + if hit.is_some() { 12 } else { 14 }),
+                colour,
+            );
+            if let Some(hit) = hit {
+                let number = Label::new(format_args!("{}", hit.number() + 1));
+                text_around(canvas, number.as_str(), (x + 42, y + 12), theme::QUIET_TEXT);
+            }
+        }
+    }
+}
+
 /// Returns the row for the range of the main value on a card of a synthesizer.
 pub(super) fn on_card(number: u8) -> (i16, i16, i16) {
     let (x, y) = card_place(number);
@@ -548,30 +733,32 @@ pub(super) const fn above(card: Area) -> (i16, i16, i16) {
     )
 }
 
-/// Draws how far the modulators move a value of a channel, as a line beside its slider. The
-/// slider goes from the first to the second end, which lie on one row or in one column.
+/// The first and the second end of a slider, which lie on one row or in one column.
+type SliderEnds = ((i16, i16), (i16, i16));
+
+/// Draws how far the modulators move a value of a channel, as a line beside its slider, and
+/// where the value is now.
 pub(super) fn channel_range(
     canvas: &mut Canvas<'_>,
     session: &Session,
     (track, row): (TrackIndex, MixerRow),
-    (start, end): ((i16, i16), (i16, i16)),
+    (start, end): SliderEnds,
 ) {
     const THICKNESS: i16 = 2;
     let (width, height) = (end.0 - start.0 + THICKNESS, start.1 - end.1 + THICKNESS);
-    if !canvas.touches(Area::new(start.0, end.1, width, height)) {
+    if !canvas.touches(Area::new(start.0, end.1, width, height).inset(-MARK)) {
         return;
     }
     let destination = Destination::of_channel(row);
-    let Some((low, high)) = session.modulation().track(track).reach(destination) else {
+    let Some((low, high)) = session.way(track, destination) else {
         return;
     };
-    let base = session.mixer().strip(track).stored(row).to_f32();
     #[expect(
         clippy::cast_possible_truncation,
         reason = "a slider is shorter than the display"
     )]
-    let [low, high] = [base + low, base + high].map(|stored| {
-        let place = row.place(stored.clamp(0.0, 1.0));
+    let [low, high] = [low, high].map(|stored| {
+        let place = row.place(stored);
         let between = |from: i16, to: i16| from + (f32::from(to - from) * place) as i16;
         (between(start.0, end.0), between(start.1, end.1))
     });
@@ -581,50 +768,39 @@ pub(super) fn channel_range(
         (high.0 - low.0).max(THICKNESS),
         (low.1 - high.1).max(THICKNESS),
     );
-    canvas.fill(area, theme::SELECTED);
-}
-
-/// The present outputs of the modulators, each of which one pass over a part of the display computes
-/// at most once.
-pub(super) struct Outputs<'a> {
-    session: &'a Session,
-    known: [[Option<f32>; SLOTS]; TRACKS],
-}
-
-impl<'a> Outputs<'a> {
-    pub(super) const fn new(session: &'a Session) -> Self {
-        Self {
-            session,
-            known: [[None; SLOTS]; TRACKS],
+    canvas.fill(area, theme::RANGE);
+    match session.moved(track, destination) {
+        None => {}
+        Some(Moved::Blurred) => canvas.rounded(area.inset(-1), 2, theme::SELECTED),
+        Some(Moved::At(place)) => {
+            let centre = channel_mark((start, end), row, place);
+            disc(canvas, centre, MARK, theme::SELECTED);
         }
     }
+}
 
-    fn of(&mut self, track: TrackIndex, slot: SlotIndex) -> f32 {
-        let output = || self.session.modulator_output(track, slot);
-        let of_track = self.known.get_mut(usize::from(track.number()));
-        let known = of_track.and_then(|known| known.get_mut(usize::from(slot.number())));
-        known.map_or(0.0, |known| *known.get_or_insert_with(output))
-    }
-
-    /// Returns where the modulators have moved a parameter from a value, from 0 to 1, or `None` if
-    /// none of them can move it.
-    fn moved(&mut self, track: TrackIndex, target: (Destination, Norm)) -> Option<f32> {
-        let session = self.session;
-        session.moved_value(track, target, |slot| self.of(track, slot))
-    }
+/// Returns the middle of the mark of a moved value beside a slider.
+fn channel_mark((start, end): SliderEnds, row: MixerRow, stored: f32) -> (i16, i16) {
+    let place = row.place(stored);
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a slider is shorter than the display"
+    )]
+    let between = |from: i16, to: i16| from + (f32::from(to - from) * place) as i16 + 1;
+    (between(start.0, end.0), between(start.1, end.1))
 }
 
 /// Draws how far the modulators move a value within its range, as a line of a given width, with a
 /// line for the value itself and a dot for its present place. Draws nothing for a value that nothing moves.
 pub(super) fn range(
     canvas: &mut Canvas<'_>,
-    outputs: &mut Outputs<'_>,
+    session: &Session,
     track: TrackIndex,
     destination: Destination,
     place: (i16, i16, i16),
 ) {
-    if let Some((_, stored)) = outputs.session.parameter(track, destination) {
-        range_around(canvas, outputs, track, (destination, stored), place);
+    if let Some((_, stored)) = session.parameter(track, destination) {
+        range_around(canvas, session, track, (destination, stored), place);
     }
 }
 
@@ -632,7 +808,7 @@ pub(super) fn range(
 /// itself, as the value of a chop is.
 pub(super) fn range_around(
     canvas: &mut Canvas<'_>,
-    outputs: &mut Outputs<'_>,
+    session: &Session,
     track: TrackIndex,
     (destination, stored): (Destination, Norm),
     (x, y, width): (i16, i16, i16),
@@ -643,51 +819,98 @@ pub(super) fn range_around(
     if !canvas.touches(around) {
         return;
     }
-    let modulators = outputs.session.modulation().track(track);
-    let Some((low, high)) = modulators.reach(destination) else {
+    let Some((low, high)) = session.way(track, destination) else {
         return;
     };
     let area = Area::new(x, y, width, HEIGHT);
-    let base = stored.to_f32();
-    let scale = destination.scale_on_card(track);
-    let (low, high) = (low * scale, high * scale);
-    let [(start, _), (middle, _), (end, _)] =
-        [base + low, base, base + high].map(|place| point(area, place, 0.0));
+    let target = (destination, stored);
+    let end = |place: f32| point(area, session.place_on_card(track, target, place), 0.0).0;
+    let (start, end) = (end(low), end(high));
+    let (middle, _) = point(area, stored.to_f32(), 0.0);
     canvas.fill(area, theme::OUTSIDE);
     canvas.fill(
         Area::new(start, y, (end - start).max(1), HEIGHT),
-        theme::SELECTED,
+        theme::RANGE,
     );
+    let moved = session.moved_on_card(track, target);
+    if moved == Some(Moved::Blurred) {
+        let way = Area::new(start, y - 1, (end - start).max(1), HEIGHT + 2);
+        canvas.rounded(way, 2, theme::SELECTED);
+    }
     let mark = Area::new(middle - 1, y - 1, GAP / 2, HEIGHT + 2);
     canvas.fill(mark, theme::TEXT);
-    if let Some(moved) = outputs.moved(track, (destination, stored)) {
-        let (x, _) = point(area, moved, 0.0);
-        disc(canvas, (x, y + 1), MARK, theme::TEXT);
+    if let Some(Moved::At(place)) = moved {
+        let (x, _) = point(area, place, 0.0);
+        disc(canvas, (x, y + 1), MARK, theme::SELECTED);
     }
 }
 
-/// Returns the middles of the marks that show where the modulators have moved the values on the
-/// screen.
-pub(crate) fn moving_marks(interface: &Interface, session: &Session) -> [Option<(i16, i16)>; 4] {
-    let mut outputs = Outputs::new(session);
-    let mut mark = |column, target: (TrackIndex, Destination), place| {
+/// The most values of a screen that move, which are four of each channel in the mixer.
+pub(crate) const MARKS: usize = 16;
+
+/// What shows on the display where the modulators have moved a value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MovingMark {
+    /// A mark with this middle.
+    At(i16, i16),
+    /// The whole way of the value, from the first row up to the end.
+    Blurred(i16, i16),
+}
+
+impl MovingMark {
+    /// Returns the first row and the one below the last.
+    pub(crate) const fn rows(self) -> (i16, i16) {
+        match self {
+            Self::At(_, y) => (y - MARK, y + MARK + 1),
+            Self::Blurred(first, end) => (first, end),
+        }
+    }
+}
+
+/// Returns the marks that show where the modulators have moved the values on the screen.
+pub(crate) fn moving_marks(
+    interface: &Interface,
+    session: &Session,
+) -> [Option<MovingMark>; MARKS] {
+    let mut marks = [None; MARKS];
+    let track = interface.track();
+    let is_assigning = interface.is_assigning();
+    if interface.screen() == Screen::Mixer && !is_assigning {
+        let sliders = TrackIndex::all().flat_map(|track| MixerRow::ALL.map(|row| (track, row)));
+        for (mark, (track, row)) in marks.iter_mut().zip(sliders) {
+            let moved = session.moved(track, Destination::of_channel(row));
+            let ends = slider_ends(track, row);
+            *mark = moved.map(|moved| match moved {
+                Moved::At(place) => {
+                    let (x, y) = channel_mark(ends, row, place);
+                    MovingMark::At(x, y)
+                }
+                Moved::Blurred => MovingMark::Blurred(ends.1.1 - 1, ends.0.1 + 4),
+            });
+        }
+        return marks;
+    }
+    let mark = |column, target: (TrackIndex, Destination), place| {
         let (x, y, width): (i16, i16, i16) = place;
         let (track, destination) = target;
         let stored = stored(interface, session, column, target)?;
-        let moved = outputs.moved(track, (destination, stored))?;
-        Some((point(Area::new(x, y, width, 1), moved, 0.0).0, y + 1))
+        Some(match session.moved_on_card(track, (destination, stored))? {
+            Moved::At(moved) => {
+                MovingMark::At(point(Area::new(x, y, width, 1), moved, 0.0).0, y + 1)
+            }
+            Moved::Blurred => MovingMark::Blurred(y - 1, y + 4),
+        })
     };
-    let track = interface.track();
-    let is_assigning = interface.is_assigning();
-    let mut columns = 0..;
     let is_kit = match interface.screen() {
         _ if is_assigning => false,
         Screen::Track if Session::kind(track) == TrackKind::Synthesizer => {
-            return MAIN_VALUES.map(|number| {
-                let card = columns.next()?;
-                let destination = Destination::of_instrument(number?);
-                mark(card.into(), (track, destination), on_card(card))
-            });
+            for ((card, place), number) in (0..).zip(marks.iter_mut()).zip(MAIN_VALUES) {
+                *place = number.and_then(|number| {
+                    let destination = Destination::of_instrument(number);
+                    mark(card.into(), (track, destination), on_card(card))
+                });
+            }
+            return marks;
         }
         Screen::Sound | Screen::Inserts | Screen::Insert => false,
         Screen::Track => true,
@@ -703,23 +926,19 @@ pub(crate) fn moving_marks(interface: &Interface, session: &Session) -> [Option<
         | Screen::Engines
         | Screen::Modulators
         | Screen::Modulator
+        | Screen::Connections
         | Screen::Sends
         | Screen::Projects
         | Screen::SaveQuestion
-        | Screen::Settings => return [None; 4],
+        | Screen::Settings => return marks,
     };
-    interface.destinations(session).map(|target| {
-        let column = columns.next()?.into();
-        let place = if is_kit {
+    for ((column, place), target) in (0..).zip(&mut marks).zip(interface.destinations(session)) {
+        let row = if is_kit {
             in_kit(column)
         } else {
             above(value_area(column))
         };
-        mark(column, target?, place)
-    })
-}
-
-/// Returns the rows of a mark, from the first to the one below it.
-pub(crate) const fn mark_rows((_, y): (i16, i16)) -> (i16, i16) {
-    (y - MARK, y + MARK + 1)
+        *place = target.and_then(|target| mark(column, target, row));
+    }
+    marks
 }

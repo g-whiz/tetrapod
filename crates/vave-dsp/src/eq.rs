@@ -9,6 +9,10 @@ use core::{
     marker::PhantomData,
 };
 
+mod response;
+
+pub use response::Response;
+
 use crate::{SAMPLE_RATE, TICK_FRAMES, decibels_to_gain, parameter::parameter, ramp::Ramps, tan};
 
 parameter! {
