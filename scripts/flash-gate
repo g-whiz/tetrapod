@@ -153,11 +153,13 @@ declare -A chip_features=([vave-firmware-store-read]="recovery-test,store-read"
     [vave-firmware-store]="store")
 declare -A product_ids=([audible]=FM-1_901 [test]=FM-1_902)
 scenario_checks="silence sound recovery-block recovery"
+[[ "${image}" != vave-firmware-store ]] || scenario_checks+=" saving"
 declare -A success_texts=(
     [silence]="sets the display up and answers its keys"
     [sound]="sets the display up and answers its keys"
     [recovery-block]="the same recovery core of "
     [recovery]=" recovery scenarios went as expected"
+    [saving]="saves and loads projects in "
     [ram-reader]=" commands went as expected"
     [ram-timing]="every command went as expected"
 )
@@ -397,6 +399,7 @@ run_scenarios() {
     emulate sound "${built}/${released}.bin"
     emulate recovery-block "${built}/${released}.bin" "${built}/${tested}.bin" "${built}/vave-recovery-core.bin"
     emulate recovery "${built}/${released}.bin" "${built}/${tested}.bin"
+    [[ "${image}" != vave-firmware-store ]] || emulate saving "${built}/${released}.bin"
 }
 
 check_image() {

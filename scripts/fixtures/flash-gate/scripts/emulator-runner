@@ -41,6 +41,7 @@ case "$3" in
     silence | sound) text="sets the display up and answers its keys, and more" ;;
     recovery-block) text="the same recovery core of 1 bytes" ;;
     recovery) text="152 recovery scenarios went as expected" ;;
+    saving) text="saves and loads projects in 4 scenarios" ;;
     ram-reader) text="7 commands went as expected" ;;
     ram-timing) text="every command went as expected, and more" ;;
     *) text="" ;;

@@ -1882,8 +1882,44 @@ case_check_the_build_that_saves_projects() {
         "check-flash-code --store-sector linked vave-firmware-store" \
         "check silence raw vave-firmware-test" \
         "check sound application of vave-firmware-store" \
-        "check recovery application of vave-firmware-store,raw vave-firmware-test,"
+        "check recovery application of vave-firmware-store,raw vave-firmware-test," \
+        "check saving application of vave-firmware-store,"
     contains output "audible"
+    contains "${stamp}-store" "checks = silence sound recovery-block recovery saving"
+}
+case_check_projects_that_are_not_saved() {
+    fake check-saving "the project on the chip is another one"
+    unattended 1 flash-gate check vave-firmware-store
+    contains output "refused: the emulator check saving failed"
+    no_stamp_stays
+}
+case_check_saving_that_does_not_say_that_it_passed() {
+    fake text-saving ""
+    unattended 1 flash-gate check vave-firmware-store
+    contains output "refused: the emulator check saving did not say that it passed"
+    no_stamp_stays
+}
+case_check_saving_only_with_the_build_that_saves() {
+    local image
+    for image in vave-firmware vave-firmware-test vave-firmware-store-read vave-firmware-store-sector; do
+        unattended 0 flash-gate check "${image}"
+    done
+    same "$(count "check saving")" 0
+}
+case_approved_leaves_out_the_saving_that_passed() {
+    approve vave-firmware-store
+    : >fake/commands
+    unattended 0 flash-gate approved vave-firmware-store "${approved}"
+    contains output "the emulator checks silence sound recovery-block recovery saving do not run again"
+    scenarios_run 0
+    # A stamp without the check does not stand for it.
+    approve vave-firmware-store
+    sed -i "s/^checks = .*/checks = silence sound recovery-block recovery/" "${stamp}-store"
+    : >fake/commands
+    rm -f fake/restarted
+    unattended 0 flash-gate approved vave-firmware-store "${approved}"
+    contains output "every emulator check runs, because the stamp has another value checks"
+    scenarios_run 5
 }
 case_build_with_the_driver_is_not_attested() {
     local image
@@ -3498,7 +3534,7 @@ case_approved_refuses_a_worktree_with_changes() {
 
 # The checks that a write leaves out after a stamp that stands.
 scenarios_run() {
-    same "$(grep --count --extended-regexp '^check (silence|sound|recovery-block|recovery) ' fake/commands || true)" "$1"
+    same "$(grep --count --extended-regexp '^check (silence|sound|recovery-block|recovery|saving) ' fake/commands || true)" "$1"
 }
 
 # After a stamp with the change that the caller made, everything runs, for the reason $1.
@@ -3733,7 +3769,7 @@ case_silent_success_of_a_check_is_a_failure() {
 case_success_texts_are_those_of_the_runner() {
     local text texts
     texts="$(sed -n '/^declare -A success_texts=/,/^)/s/^ .*="\(.*\)"$/\1/p' "${scripts}/flash-gate")"
-    same "$(wc -l <<<"${texts}")" 6
+    same "$(wc -l <<<"${texts}")" 7
     while IFS= read -r text; do
         grep --quiet --fixed-strings -- "${text}" "${scripts}"/../tools/vave-emulator-runner/src/{main,instrument}.rs \
             || fail "the runner does not print '${text}'"
