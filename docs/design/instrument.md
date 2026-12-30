@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-29 |
+| Date | 2026-12-30 |
 | Applies to | The crates `vave-app` and `vave-panel`, and the display, the panel, and the main loop of `vave-firmware` |
 
 ## Abstract
@@ -455,14 +455,14 @@ U3 needs a start after U2, because the measurement takes no input until the next
 
 The time of the emulator says nothing about the caches, so `just check-device-scenes` plays each scene of the demo song in the time of the model in Section 2.5.9 of `docs/research/hardware.md`. Each scene runs on a board of its own, for three looks of about a second and then with turning knobs. The check fails if a block is late, if the scene does not sound, if any look has fewer than 15 pictures a second, or if the water skips. The limits are proposals.
 
-In this model, each core takes the time of its own instructions and of its own missing lines, and both share the caches. The release build with empty effect slots gave these shares (calculated by the model, on 2026-12-29):
+In this model, each core takes the time of its own instructions and of its own missing lines, and both share the caches. The release build with empty effect slots gave these shares (calculated by the model, on 2026-12-30):
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 41.9% | 51.8% | 57.8% | 61.6% | 3.2% | 14.2% | 22.0% | At least 25 | 41 ms |
-| 2 | 46.2% | 58.1% | 64.1% | 68.5% | 0.1% | 14.4% | 22.4% | At least 25 | 42 ms |
-| 3 | 42.8% | 56.7% | 59.2% | 64.0% | 1.7% | 14.2% | 21.0% | At least 25 | 41 ms |
-| 4 | 43.6% | 57.3% | 60.2% | 65.0% | 0.3% | 14.4% | 21.9% | At least 25 | 41 ms |
+| 1 | 42.6% | 53.5% | 58.5% | 56.7% | 3.1% | 14.4% | 22.8% | At least 25 | 41 ms |
+| 2 | 47.3% | 59.7% | 65.7% | 69.0% | 0.1% | 14.5% | 23.0% | At least 25 | 42 ms |
+| 3 | 43.9% | 57.7% | 62.2% | 64.2% | 1.5% | 14.4% | 21.4% | At least 25 | 41 ms |
+| 4 | 44.8% | 58.5% | 62.4% | 66.9% | 0.2% | 14.6% | 22.3% | At least 25 | 41 ms |
 
 The number of pictures does not show whether the display skips, because it leaves out the water. The check therefore also notes each region that reaches the display, and measures the time between two moves of the water. A transfer to the display takes its real time at 12 MHz in this check. These were the longest gaps and the number of gaps above 60 ms (calculated by the model, on 2026-12-29):
 
@@ -478,7 +478,7 @@ The number of pictures does not show whether the display skips, because it leave
 - Now each round of 40 ms draws one whole move of the water and then the picture (Section 3.4 of `docs/design/interface-code.md`). Behind the picture, a move came later in a round in which the lines of several clips changed.
 - A gap at an edge of the measurement counts too, from its start to the first move and from the last move to its end. Water that stands still from some time on therefore fails the check.
 - The check fails if a gap is longer than 60 ms. This is one and a half rounds. A move that is left out makes a gap of 80 ms, and a move that only waits for a block or for many clips stays below 60 ms. The limit is a proposal.
-- The page of the drum kit is complete 132 to 144 ms after ENV goes down, and up to 286 ms in the most expensive run below. The check fails if it is not complete after 400 ms.
+- The page of the drum kit is complete 132 to 146 ms after ENV goes down, and up to 279 ms in the most expensive run below. The check fails if it is not complete after 400 ms.
 
 - The blocks are those that CPU0 counts, with its waits. They have 256 frames. A job of CPU1 stands for 128 frames, and its share is that of these 128.
 - The breaks are the recorded ones, which the sampler reads from the flash. The interpolation from 8 points (Section 4.2.1 of `docs/design/engine.md`) raises the cost of a chop by about 4,000 cycles in each half of a block, by the costs with which `vave-engine` plans. The list for the code in RAM comes from the scenes with effects and modulators. With the list from the scenes without them, the mean of a scene was 38.3% to 42.4%, so this table shows more than the least that is possible.
@@ -489,28 +489,28 @@ The recipe then plays the scenes again with a filter, a distortion, and an equal
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | Slowest block while knobs turn on the pages of the three effects | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 56.0% | 67.1% | 73.8% | 70.0% | 78.3% | 3.0% | 27.1% | 39.7% | At least 25 | 41 ms |
-| 2 | 60.2% | 73.5% | 80.3% | 82.6% | 87.6% | 0.3% | 28.0% | 40.9% | At least 24 | 42 ms |
-| 3 | 56.8% | 72.4% | 76.9% | 78.3% | 82.7% | 1.8% | 27.2% | 37.7% | At least 25 | 41 ms |
-| 4 | 58.2% | 72.5% | 77.4% | 79.8% | 82.9% | 0.8% | 27.8% | 39.0% | At least 25 | 41 ms |
+| 1 | 57.4% | 67.8% | 75.1% | 72.3% | 80.0% | 2.7% | 27.7% | 40.5% | At least 25 | 41 ms |
+| 2 | 62.2% | 74.5% | 81.4% | 83.3% | 88.1% | 0.2% | 28.5% | 41.3% | At least 24 | 41 ms |
+| 3 | 58.6% | 74.2% | 77.3% | 78.3% | 84.3% | 1.5% | 27.8% | 38.5% | At least 25 | 41 ms |
+| 4 | 60.0% | 74.7% | 79.2% | 81.3% | 83.1% | 0.6% | 28.4% | 40.7% | At least 25 | 42 ms |
 
 The modulators give these shares, with one of each kind on each track. Each one moves another value by 25%, and the insert slots are empty. On the sampler, three of them move the pitch, the level, and the pan of all chops (calculated by the same model):
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 43.0% | 53.7% | 68.8% | 58.3% | 3.8% | 15.6% | 24.7% | At least 25 | 41 ms |
-| 2 | 45.6% | 62.5% | 65.9% | 63.2% | 0.5% | 16.0% | 24.7% | At least 25 | 41 ms |
-| 3 | 43.4% | 56.9% | 62.9% | 66.7% | 1.8% | 15.6% | 23.7% | At least 25 | 41 ms |
-| 4 | 44.4% | 57.7% | 62.8% | 66.8% | 0.6% | 15.8% | 24.5% | At least 25 | 41 ms |
+| 1 | 43.8% | 55.1% | 66.7% | 57.6% | 4.2% | 15.8% | 25.8% | At least 25 | 41 ms |
+| 2 | 46.7% | 63.2% | 65.2% | 62.5% | 1.1% | 16.1% | 25.2% | At least 25 | 41 ms |
+| 3 | 44.3% | 58.1% | 62.7% | 67.0% | 2.4% | 15.8% | 24.4% | At least 25 | 41 ms |
+| 4 | 45.0% | 57.3% | 62.9% | 67.5% | 1.1% | 16.1% | 24.7% | At least 25 | 41 ms |
 
 The third run has both. In addition, the four modulators of each track, the sampler included, move four values of its equalizer. An equalizer whose bands move is the most expensive one, so this is close to the largest load that the controls can make (calculated by the same model):
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | Slowest block while knobs turn on the pages of the three effects | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 59.7% | 72.4% | 80.0% | 78.7% | 84.4% | 3.6% | 31.5% | 45.0% | At least 24 | 41 ms |
-| 2 | 62.6% | 77.7% | 83.8% | 86.3% | 91.3% | 0.8% | 32.4% | 46.3% | At least 24 | 41 ms |
-| 3 | 60.5% | 76.9% | 82.8% | 80.4% | 88.9% | 1.9% | 31.7% | 42.8% | At least 24 | 42 ms |
-| 4 | 61.3% | 76.1% | 80.2% | 83.4% | 86.6% | 1.0% | 32.2% | 44.4% | At least 24 | 42 ms |
+| 1 | 61.7% | 73.1% | 79.7% | 80.9% | 84.8% | 4.1% | 32.4% | 46.4% | At least 24 | 42 ms |
+| 2 | 64.7% | 78.3% | 84.5% | 83.8% | 90.7% | 1.5% | 33.3% | 46.5% | At least 24 | 42 ms |
+| 3 | 62.7% | 80.2% | 79.9% | 83.8% | 86.3% | 2.6% | 32.5% | 44.2% | At least 24 | 41 ms |
+| 4 | 63.1% | 75.9% | 82.2% | 81.9% | 83.3% | 1.6% | 33.1% | 45.4% | At least 24 | 41 ms |
 
 Before the modulators could move the equalizers and the sampler, the same run had a mean of 55.7% to 58.2% and a slowest block of 80.1%. An equalizer whose bands move needs 42,100 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
 
@@ -518,14 +518,27 @@ The last run also chooses the most expensive settings that the controls reach. T
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | Slowest block while knobs turn on the pages of the three effects | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 68.5% | 81.9% | 88.5% | 82.3% | 89.5% | 3.7% | 40.3% | 55.8% | At least 25 | 41 ms |
-| 2 | 71.6% | 86.9% | 95.1% | 89.4% | 95.1% | 1.1% | 41.4% | 56.1% | At least 24 | 42 ms |
-| 3 | 68.9% | 87.1% | 89.3% | 86.2% | 92.6% | 2.1% | 40.4% | 52.6% | At least 23 | 41 ms |
-| 4 | 70.2% | 87.2% | 90.3% | 88.9% | 91.1% | 1.2% | 41.0% | 53.9% | At least 24 | 41 ms |
+| 1 | 70.0% | 83.2% | 88.9% | 88.7% | 90.2% | 4.0% | 40.7% | 56.1% | At least 25 | 41 ms |
+| 2 | 73.1% | 86.6% | 95.1% | 92.5% | 95.2% | 1.5% | 41.7% | 56.4% | At least 23 | 42 ms |
+| 3 | 70.1% | 87.9% | 88.8% | 85.9% | 90.5% | 2.4% | 40.7% | 52.5% | At least 23 | 42 ms |
+| 4 | 71.6% | 85.4% | 90.3% | 87.3% | 93.0% | 1.4% | 41.3% | 54.8% | At least 23 | 41 ms |
 
-- No block is late in this run, but a block with turning knobs needs up to 95.1%. An image of the same code from another computer needed 94.5%, because the linker placed its functions a little differently (inferred). The model was 1% to 5% too low on CPU0, so a late block on the unit is possible with these settings.
+- No block is late in this run, but a block with turning knobs needs up to 95.2%. For an earlier commit, images from two computers differed by 0.6 points, because the linker placed their functions a little differently (inferred). The model was 1% to 5% too low on CPU0, so a late block on the unit is possible with these settings.
 - The loop of the filters with 6 and 24 dB per octave now runs from RAM. With the list before that, scene 2 of this run had a mean of 75.0% and a slowest block of 96.4%, and the water stood still for up to 76 ms. With the same new list without this loop, they were 73.4%, 93.9%, and 75 ms.
 - A picture that is late now stops for the water (Section 3.4 of `docs/design/interface-code.md`). Before that, the same code gave 54 ms or 64 ms in scene 2, depending on where the linker put it.
+
+A changed build played the same five runs with every break stretched. Each chop had `Free` with 150% of its length and a cycle of 3 ms, the shortest one, so a cycle starts in every block. In the runs with modulators, they moved the pitch, the cycle, and the length of all chops. Each cell with two shares gives the lowest and the highest of the four scenes (calculated by the same model):
+
+| Run | Mean block | Mean block, stretched | Slowest block | Slowest block, stretched | Slowest block while knobs turn | Slowest block while knobs turn, stretched |
+| --- | --- | --- | --- | --- | --- | --- |
+| No effects and no modulators | 42.6% to 47.3% | 43.6% to 49.8% | 59.7% | 63.1% | 69.0% | 72.9% |
+| Three effects | 57.4% to 62.2% | 58.1% to 64.6% | 74.7% | 78.3% | 88.1% | 91.6% |
+| Modulators | 43.8% to 46.7% | 44.5% to 49.1% | 63.2% | 63.9% | 67.5% | 68.5% |
+| Effects and modulators | 61.7% to 64.7% | 62.3% to 66.9% | 80.2% | 82.8% | 90.7% | 95.3% |
+| The most expensive settings | 70.0% to 73.1% | 71.0% to 75.7% | 87.9% | 90.7% | 95.2% | 99.5% |
+
+- No block was late in these runs either, but the most expensive settings need up to 99.5%. The model was up to 5% too low on CPU0, so a late block on the unit is possible there.
+- The functions that only a stretched chop uses run from the flash. A recording of the stretched scenes proposed to copy them into RAM. A list that held them in place of the filter for one channel changed the mean of a scene by -0.4 to +2.0 points. It was worse without effects and with the most expensive settings, and about the same in the runs with effects. The slowest stretched block of all runs got shorter, from 99.5% to 97.6%. The list therefore stayed as it was.
 
 - Scene 2 has the highest mean in every run. CPU0 is the core that decides, because it plays the drums and the breaks and mixes the tracks.
 - The demo song uses two simple synthesizer sounds. The songs of the benchmark load CPU1 much more (Section 5.6 of `docs/design/benchmark.md`).
