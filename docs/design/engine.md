@@ -275,7 +275,7 @@ A break at 22.05 kHz with its original pitch has a speed of 0.5, so its shortest
 | Stage | Kernel `sampler`, first block | Kernel `sampler-tail`, block with a replaced chop | `load-track-breaks`, slowest block without its inserts |
 | --- | --- | --- | --- |
 | Modulation | 41,308 | 29,967 | 32,071 |
-| Sampler | 49,414 | 81,056 | 64,375 |
+| Sampler | 49,192 | 80,831 | 64,375 |
 
 The first tick of a new patch costs more modulation than any later one, but the block with a replaced chop is the slowest one. There, a chop replaces another one at the largest speed, whose tail lasts for the whole block, and its first sample lies 504 samples into a block of the format, which the decoder has to pass first. In the kernel `sampler`, the replaced chop ends within that block, so its sampler takes only 65,433. In a later block, the tail costs 31,164 beside the new chop. All 32 connections are used, and all parameters that a modulator can move change in each tick. The sampler of the hand-made track takes about 17,000 cycles less than the replaced chop of the kernel, and the figures of the full load do not include this difference. The fastest block of the kernel `sampler` takes 65,703 cycles for both parts.
 
@@ -283,9 +283,9 @@ A chop with a time-stretch (Section 4.2.6) takes these cycles in its slowest blo
 
 | Kernel | What sounds | Sampler |
 | --- | --- | --- |
-| `sampler-stretch` | A stretched chop that replaces another one, whose tail lasts for the whole block | 79,479 |
+| `sampler-stretch` | A stretched chop that replaces another one, whose tail lasts for the whole block | 79,503 |
 | `sampler-stretch-plain` | The same with a plain patch | 73,110 |
-| `sampler-stretch-alone` | A stretched chop without a tail | 50,365 |
+| `sampler-stretch-alone` | A stretched chop without a tail | 50,467 |
 
 A stretched chop reads its cycles at up to 2 samples for each frame, and an unstretched one up to 4, so the slowest blocks of both cost about the same. The plan for overload counts a stretched chop at 79,000 cycles with a tail and at 50,000 without one.
 
@@ -2067,7 +2067,7 @@ These sizes hold for a target with addresses of 32 bits. They were measured with
 | `Engine` | 53,100 |
 | `Track` | 11,800, of the 15,360 that the limits allow without the reserved rows |
 | `TrackModulation` | 6,080 |
-| `Kit`, `Synthesizer`, `Sampler` | 2,796, 2,620, and 1,068 |
+| `Kit`, `Synthesizer`, `Sampler` | 2,796, 2,620, and 1,304 |
 | `InsertSlot` | 452 |
 | `TrackAudio` | 1,056 |
 | `TrackReport`, `Channel` | 128 (calculated) and 104 |
