@@ -576,7 +576,8 @@ impl Interface {
     /// Ends the present request. After this, the caller asks for the next one.
     ///
     /// `stored` is what the place of the request holds now, read from where the projects are
-    /// kept, also after a failure. For a copy, this is the place of the new project.
+    /// kept, also after a failure. For a copy, this is the place of the new project. After a failed
+    /// deletion of the open project, SAVE saves the session, which may be all that is left of it.
     ///
     /// After a failure, a red sign shows for a second over the present screen, and the list
     /// of projects shows in place of the question. A failed save leaves the project unsaved,
@@ -625,7 +626,6 @@ impl Interface {
                 self.look_at_project(session);
             }
             (_, RequestOutcome::Failed) => {
-                // The open project may be gone from its place, so the session is all that is left.
                 if projects.open.map(ProjectRequest::Delete) == Some(request) {
                     session.set_unsaved();
                 }

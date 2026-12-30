@@ -537,7 +537,8 @@ fn wrong_numbers(image: &[u8]) -> Checked {
 }
 
 /// Changes a bit of the routine while it waits for its next call, and then lets a sound come
-/// between the check in flash and the start of the routine.
+/// between the check in flash and the start of the routine. The sound stays in the buffer until
+/// the audio path has filled it again.
 fn changed_routine(image: &[u8]) -> Checked {
     let mut unit = Saver::new(image)?;
     unit.expect(save(0, b'A', false), DONE)?;
@@ -572,7 +573,6 @@ fn changed_routine(image: &[u8]) -> Checked {
         format!("a late sound ended with {end:?}")
     })?;
     unit.check(end)?;
-    // The sound stays in the buffer until the audio path has filled it again.
     unit.pass(10)?;
     unit.expect(save(0, b'C', false), DONE)?;
     Ok(())

@@ -647,7 +647,7 @@ fn delete(device: &mut Device, place: i8) {
     assert_eq!(device.interface.screen(), Screen::Projects);
 }
 
-/// The damaged version takes the only free place.
+/// The damaged version takes the only free place. The sign of a failed save goes away after a second.
 #[test]
 fn the_list_shows_which_project_blocks_the_saves_and_deletes_it() {
     for is_deleted in [false, true] {
@@ -657,7 +657,6 @@ fn the_list_shows_which_project_blocks_the_saves_and_deletes_it() {
         device.turn(Knob::One, 1);
         device.tap(Button::Save);
         assert!(device.can_save(), "the save has room");
-        // The sign of the failure goes away.
         device.time += 1_100;
         let session = stored(&device.session);
 
