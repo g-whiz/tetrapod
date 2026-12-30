@@ -137,6 +137,17 @@ impl Boots {
         }
     }
 
+    fn expect_those_of(self, name: &str) -> Result<(), String> {
+        let expected = Self::of(name);
+        if self == expected {
+            Ok(())
+        } else {
+            Err(format!(
+                "the scenario boots {self:?}, and the runner takes it for one of {expected:?}"
+            ))
+        }
+    }
+
     const fn include(self, build: Build) -> bool {
         match build {
             Build::Release => self.release,
@@ -1076,14 +1087,7 @@ fn run(
         ..Images::new(release, test, &boots)
     };
     scenario(&images)?.expect_unchanged_flash()?;
-    let (booted, expected) = (boots.get(), Boots::of(name));
-    if booted == expected {
-        Ok(())
-    } else {
-        Err(format!(
-            "the scenario boots {booted:?}, and the runner takes it for one of {expected:?}"
-        ))
-    }
+    boots.get().expect_those_of(name)
 }
 
 /// Runs the scenarios on a release build and a test build, and returns how
@@ -1160,5 +1164,56 @@ pub fn check_recovery_within(
         Ok(scenarios.len())
     } else {
         Err(RecoveryError::Scenarios { failures })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::cell::Cell;
+
+    use super::{
+        BOOT_BOTH_BUILDS, BOOT_THE_RELEASE_BUILD, Boots, Images, RELEASE_PARAMETERS,
+        TEST_PARAMETERS,
+    };
+
+    #[test]
+    fn a_scenario_in_the_wrong_list_fails() {
+        let lists = [
+            (BOOT_THE_RELEASE_BUILD[0], Boots::RELEASE),
+            (BOOT_BOTH_BUILDS[0], Boots::BOTH),
+            ("a scenario in no list", Boots::TEST),
+        ];
+        for (name, expected) in lists {
+            for booted in [Boots::default(), Boots::RELEASE, Boots::TEST, Boots::BOTH] {
+                let result = booted.expect_those_of(name);
+                assert_eq!(
+                    result.is_ok(),
+                    booted == expected,
+                    "{name} with {booted:?}: {result:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn each_boot_is_recorded() {
+        let image = [0; 0x1000];
+        let boots = Cell::default();
+        let images = Images::new(&image, &image, &boots);
+        let release: [fn(&Images<'_>); 3] = [
+            |images| drop(images.release(RELEASE_PARAMETERS)),
+            |images| drop(images.unchanged_release(320)),
+            |images| drop(images.release_expecting(2458)),
+        ];
+        for boot in release {
+            boots.set(Boots::default());
+            boot(&images);
+            assert_eq!(boots.get(), Boots::RELEASE);
+        }
+        boots.set(Boots::default());
+        drop(images.test(TEST_PARAMETERS));
+        assert_eq!(boots.get(), Boots::TEST);
+        drop(images.release(RELEASE_PARAMETERS));
+        assert_eq!(boots.get(), Boots::BOTH);
     }
 }
