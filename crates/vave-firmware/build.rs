@@ -60,7 +60,9 @@ fn features() -> String {
 /// constants to others.
 ///
 /// The section lies as high as its largest size allows, because a call reaches 4 MiB and the
-/// flash begins 3.5 to 4 MiB above the RAM. Higher code reaches more of the flash.
+/// flash begins 3.5 to 4 MiB above the RAM. Higher code reaches more of the flash. The last
+/// line of the list comes first, because the synthesizer at its beginning calls functions of
+/// the compiler, which lie at the end of the code in flash.
 ///
 /// The section is not part of what the start-up code of `fm1` copies, because the watchdog
 /// does not run yet at that time. The firmware copies it from `__ram_code_load` on to
@@ -79,7 +81,7 @@ fn ram_code_script(list: &str, names: &str, has_driver: bool) -> Result<String, 
     let mut script = format!(
         "SECTIONS {{\n  .ram_code MAX(ALIGN(__data_end, 4), __interrupt_stack_end - {most}) : {load}ALIGN(4) {{\n"
     );
-    for name in names.lines().filter(|line| !line.starts_with('#')) {
+    for name in names.lines().rev().filter(|line| !line.starts_with('#')) {
         let is_known = RAM_CODE_CRATES.iter().any(|start| name.starts_with(start));
         let is_plain = |letter: char| letter.is_ascii_alphanumeric() || "_*".contains(letter);
         if !is_known || !name.chars().all(is_plain) {
