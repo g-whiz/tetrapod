@@ -170,6 +170,27 @@ fn lines(present: &[String]) -> Vec<&str> {
     present.iter().map(String::as_str).collect()
 }
 
+/// A load gives every choice the value of its stored number. With another default, a loaded
+/// project would need more changes than the same one before the save, and its modulators would
+/// begin later.
+#[test]
+fn the_default_of_every_choice_is_the_value_that_a_load_gives() {
+    let mut wrong = Vec::new();
+    for (place, module) in every_module() {
+        for parameter in module.parameters() {
+            let Curve::Choices(names) = parameter.curve() else {
+                continue;
+            };
+            let count = u8::try_from(names.len()).unwrap();
+            let default = parameter.default_value();
+            if default != Norm::for_choice(default.choice(count), count) {
+                wrong.push(format!("{place}, {}", parameter.name()));
+            }
+        }
+    }
+    assert_eq!(wrong, [""; 0]);
+}
+
 /// A project of an earlier build needs each of these facts. A change gets a new kind or a
 /// new parameter number, and the old one stays, or the version of the format rises.
 #[test]

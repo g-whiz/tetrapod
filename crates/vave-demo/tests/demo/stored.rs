@@ -301,6 +301,12 @@ fn modulators_that_move_the_mixer_and_an_effect_come_back() {
     assert_eq!(assigned(&later.session), expected);
     let is_same = stored(&later.session) == stored(&device.session);
     assert!(is_same);
+    let mut other = Box::new(later.session.clone());
+    let mut project = Box::new(Project::new());
+    assert!(write_project(&device.session, &mut project));
+    assert!(vave_demo::open_project(&project, &mut other));
+    let is_same = play(&other) == play(&later.session);
+    assert!(is_same);
 }
 
 #[test]

@@ -121,22 +121,30 @@ const SHARE: Curve = Curve::Linear { min: 0.0, max: 1.0 };
 
 const TEN_SECONDS: Curve = Curve::Square { max: 10.0 };
 
+/// Describes a parameter that selects an entry of a list, and `default` is the number of one.
+///
+/// A project stores this number, so the default has the value that a stored number leads to.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a list has far fewer than 256 names"
+)]
 const fn choice(
     number: u8,
     name: &'static str,
     names: &'static [&'static str],
-    default: Norm,
+    default: u8,
 ) -> Descriptor {
+    let default = Norm::for_choice(default, names.len() as u8);
     Descriptor::new(number, name, Unit::None, Curve::Choices(names), default)
         .with_access(Access::AutomatedOnly)
 }
 
 const fn restart(number: u8) -> Descriptor {
-    choice(number, "Restart", RESTART_NAMES, Norm::ZERO).with_access(Access::Fixed)
+    choice(number, "Restart", RESTART_NAMES, 0).with_access(Access::Fixed)
 }
 
 const fn polarity(number: u8) -> Descriptor {
-    choice(number, "Polarity", POLARITY_NAMES, Norm::ZERO)
+    choice(number, "Polarity", POLARITY_NAMES, 0)
 }
 
 /// From 0.01 to 40 Hz, with 1 Hz as the default.
@@ -149,7 +157,7 @@ const fn rate(number: u8) -> Descriptor {
 }
 
 const fn division(number: u8) -> Descriptor {
-    choice(number, "Division", DIVISION_NAMES, Norm::ZERO)
+    choice(number, "Division", DIVISION_NAMES, 0)
 }
 
 const fn share(number: u8, name: &'static str, default: Norm) -> Descriptor {
@@ -183,7 +191,7 @@ const fn modulator(kind: u8, parameters: &'static [Descriptor]) -> ModuleDescrip
 pub(super) const LFO: ModuleDescriptor = modulator(
     0,
     &[
-        choice(lfo::SHAPE, "Shape", SHAPE_NAMES, Norm::ZERO),
+        choice(lfo::SHAPE, "Shape", SHAPE_NAMES, 0),
         rate(lfo::RATE),
         division(lfo::DIVISION),
         share(lfo::PHASE, "Phase", Norm::ZERO),
@@ -232,7 +240,7 @@ pub(super) const ENVELOPE: ModuleDescriptor = modulator(
 pub(super) const STEP_SEQUENCE: ModuleDescriptor = modulator(
     2,
     &[
-        choice(steps::LENGTH, "Length", LENGTHS, Norm::ONE),
+        choice(steps::LENGTH, "Length", LENGTHS, STEPS as u8 - 1),
         rate(steps::RATE),
         division(steps::DIVISION),
         share(steps::SLEW, "Slew", Norm::ZERO),
@@ -259,6 +267,6 @@ pub(super) const RANDOM: ModuleDescriptor = modulator(
         ),
         restart(random::RESTART),
         polarity(random::POLARITY),
-        choice(random::REPEAT, "Repeat", REPEATS, Norm::ZERO),
+        choice(random::REPEAT, "Repeat", REPEATS, 0),
     ],
 );
