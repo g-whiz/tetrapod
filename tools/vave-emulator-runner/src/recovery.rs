@@ -115,6 +115,15 @@ impl Images<'_> {
         Unit::new(&with_parameters(self.release, parameters))
     }
 
+    /// Returns a release build that can play its demo song, also if it saves projects.
+    pub(crate) fn release_with_song(&self, parameters: Parameters) -> Unit {
+        let mut unit = self.release(parameters);
+        if let Some(store) = &mut unit.bus().store {
+            store.keep_song();
+        }
+        unit
+    }
+
     pub(crate) fn test(&self, parameters: Parameters) -> Unit {
         let mut unit = Unit::new(&with_parameters(self.test, parameters)).require_silence();
         unit.bus().cpu1_rules.never_starts = !self.starts_second_core;
@@ -235,7 +244,7 @@ const SCENARIOS: &[Scenario] = &[
         ends_in_download_mode(plays_without_display(images.test(PATIENT), Some(0))?)
     }),
     ("display that never answers a release build", |images| {
-        let unit = plays_without_display(images.release(PATIENT), Some(0))?;
+        let unit = plays_without_display(images.release_with_song(PATIENT), Some(0))?;
         unit.expect_sound(LOUD)?;
         ends_in_download_mode(unit)
     }),
@@ -267,7 +276,7 @@ const SCENARIOS: &[Scenario] = &[
     (
         "audio output of a release build after a processor exception",
         |images| {
-            let mut unit = images.release(PATIENT);
+            let mut unit = images.release_with_song(PATIENT);
             unit.connect()?;
             unit.reach_main_loop()?;
             unit.tap(SCENE_KEY)?;

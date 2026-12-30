@@ -1,16 +1,12 @@
 use core::{error::Error, fmt, iter::zip, ops::RangeInclusive};
 
-use vave_hal::simulated::Variant;
-
 use crate::{
-    block::names_feature,
     bus::Jack,
     machine::{NOMINAL_MHZ, power_on_firmware},
     prototype::{
         CLIP_KEYS, EDIT, ENV, FX, HOME, LFO, MIXER_KEY, OVERVIEW_KEY, PrototypeError, SCENE_KEY,
         Script, expect,
     },
-    store_board::VARIANT,
     unit::{BATTERY_CHANNEL, StatusAnswer},
 };
 
@@ -171,13 +167,8 @@ pub fn check_instrument(
     log: &'static [u8],
 ) -> Result<InstrumentReport, InstrumentError> {
     let mut board = power_on_firmware(image);
-    if names_feature(image, "store")
-        && let Some(store) = &mut board.bus().store
-    {
-        store.port.set_variant(Variant {
-            identifier: [0; 3],
-            ..VARIANT
-        });
+    if let Some(store) = &mut board.bus().store {
+        store.keep_song();
     }
     let mut script = Script::new(board, log);
     let level = script.wait(1_500)?;

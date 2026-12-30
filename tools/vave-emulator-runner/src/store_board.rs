@@ -311,6 +311,17 @@ impl StoreBoard {
         self.control == 0
     }
 
+    /// Lets an image that saves projects find an unknown chip. Its demo song then stays, which
+    /// it replaces with an empty project otherwise.
+    pub(crate) fn keep_song(&mut self) {
+        if self.use_of_chip == Use::SavesProjects {
+            self.port.set_variant(Variant {
+                identifier: [0; 3],
+                ..VARIANT
+            });
+        }
+    }
+
     /// Returns whether the driver works while the second processor waits in RAM.
     pub(crate) fn lets_second_processor_wait(&self) -> bool {
         self.use_of_chip == Use::SavesProjects && self.is_window_off()
