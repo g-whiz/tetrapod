@@ -120,11 +120,12 @@ replace() {
 # processor: `r0 = 10` before the call of the wait becomes `r0 = 0`.
 replace '\x40[\x2a]\x80\xea\x9f\x00' '\x40\x20\x80\xea\x9f\x00' "${test}" "${work}/no-wait.bin"
 replace usb_update_mode usb_update_modf "${work}/no-wait.bin" "${work}/text.bin"
-if [[ "${part}" == download-mode || "${part}" == all ]]; then
+reject_download_mode() {
     expect_rejection recovery "${release}" "${work}/text.bin" \
         $'the ROM would read\nthe image did not wait for the hold to take effect'
-fi
+}
 if [[ "${part}" == download-mode ]]; then
+    reject_download_mode
     finish
     exit 0
 fi
@@ -133,11 +134,12 @@ fi
 # just before it resets the chip: `r4 = 4; r4 += -1; if (r4 == 0) goto 18`, the start
 # of the loop that asks for the reset, becomes `sp = 0x01c77100`.
 replace '\x44\x24\xfc\x3f\x04\x49' '\xee\xff\x00\x71\xc7\x01' "${test}" "${work}/reset-stack.bin"
-if [[ "${part}" == reset-stack || "${part}" == all ]]; then
+reject_reset_stack() {
     expect_rejection recovery "${release}" "${work}/reset-stack.bin" \
         "keep-alive messages in time: the stack of the interrupts has fewer than 1024 bytes left"
-fi
+}
 if [[ "${part}" == reset-stack ]]; then
+    reject_reset_stack
     finish
     exit 0
 fi
@@ -1025,4 +1027,9 @@ expect_failure "from before the end of the first round" "${table}" "${work}/new-
 expect_failure "holds other cases than probe.rs" "${table}" "${work}/more-times.txt" "${work}/cost.txt"
 expect_failure "does not hold song-busy" "${table}" "${work}/times.txt" "${work}/times.txt"
 
+# They take most places of the queue for a long time, so the short cases go first.
+if [[ "${part}" == all ]]; then
+    reject_download_mode
+    reject_reset_stack
+fi
 finish
