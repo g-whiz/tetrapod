@@ -10,9 +10,9 @@ interface_map := "docs/design/interface-map.toml"
 default:
     @just --list --unsorted
 
-# Run every check: those that read Markdown, and those of the code
+# Run every check: those that read Markdown, those of the advisories, and those of the code
 [group('checks')]
-check: check-documents check-code
+check: check-documents check-advisories check-code
 
 # Run the checks that read Markdown, which also read the text in Rust and other files: prose, spelling, references to project documents, and doctest attributes, with the self-tests of their checkers
 [group('checks')]
@@ -155,6 +155,11 @@ check-ci-jobs:
 check-ci-jobs-self-test:
     @python3 -I scripts/self-test-ci-jobs
 
+# Carry out one step of the choice of jobs in CI: decide, hide-documents, or report. Only the workflow sets what decide and report read
+[group('checks')]
+ci-scope ACTION:
+    @scripts/ci-scope "$1"
+
 # Check in a throwaway repository with a stand-in for gh that CI skips jobs only when a complete run counts for the commit, and that its last job fails when a check did not run
 [group('checks')]
 ci-scope-self-test:
@@ -216,9 +221,9 @@ fmt:
     cargo fmt --all -- "${files[@]}"
     taplo fmt
 
-# Run the Rust checks that no target affects: comments, headings, doctest attributes, feature documentation, lint tables, formatting, and unused and denied dependencies
+# Run the Rust checks that no target affects: comments, headings, doctest attributes, feature documentation, lint tables, formatting, and unused dependencies
 [group('checks')]
-check-rust: check-rust-comments check-doc-headings check-doctest-attributes check-feature-docs check-lint-tables check-fmt check-unused-deps check-deny
+check-rust: check-rust-comments check-doc-headings check-doctest-attributes check-feature-docs check-lint-tables check-fmt check-unused-deps
 
 # Run the Rust checks that compile for the host: Clippy, documentation, doctests, and tests
 [group('host')]
@@ -335,7 +340,7 @@ device-build IMAGE:
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-device-tests check-device-self-test check-device-images check-device-recovery check-device-package check-device-scenes
+check-device: check-device-tests check-device-self-test check-device-images check-device-package check-device-scenes
 
 # Run the part of check-device that tests the emulator runner and the checks of the programs for download mode, which CI runs beside the other parts
 [group('device')]
@@ -376,7 +381,7 @@ check-device-cost-table: (device-build "vave-dsp-check")
 check-device-silence: (device-build "vave-firmware-test")
     @scripts/emulator-runner run -- silence target/device/vave-firmware-test.bin
 
-# Check in the emulator that the recovery core resets a build that hangs, asks for download mode when it must, and leaves a running build alone, that the clock switch works or refuses, and that the firmware answers status requests
+# Check in the emulator that the recovery core resets a build that hangs, asks for download mode when it must, and leaves a running build alone, that the clock switch works or refuses, and that the firmware answers status requests. A shortcut without a package, which check-device leaves out, because check-device-package runs the same scenarios on what the packages hold
 [group('device')]
 check-device-recovery: (device-build "vave-firmware") (device-build "vave-firmware-test")
     @scripts/emulator-runner run -- recovery target/device/vave-firmware.bin target/device/vave-firmware-test.bin
@@ -470,8 +475,12 @@ device-package IMAGE: (device-build IMAGE)
 
 # Check that the packages of the release build and the test build hold their application and nothing else, and run the checks in the emulator on what they hold
 [group('device')]
-check-device-package: (device-build "vave-firmware") (device-build "vave-firmware-test")
-    @scripts/check-device-package
+check-device-package: (check-device-package-image "vave-firmware") (check-device-package-image "vave-firmware-test")
+
+# Pack vave-firmware or vave-firmware-test, check the package, and run the check of its audio output and every recovery scenario that boots it on what the package holds
+[group('device')]
+check-device-package-image IMAGE: (device-build "vave-firmware") (device-build "vave-firmware-test")
+    @scripts/check-device-package "$1"
 
 # Check that the image that shows the interface in the emulator starts, answers its keys on the screens, plays its song without a late block of audio, and leaves room on both stacks
 [group('device')]
@@ -495,16 +504,24 @@ recovery-inputs:
 
 # Check that the device checks reject images that they must not accept, and that the dependency hash changes with everything that can alter the recovery functions, and that the check of the build rejects unsafe code that the hashes do not show
 [group('device')]
-check-device-self-test: (check-device-self-test-images "download-mode") (check-device-self-test-images "reset-stack") check-device-self-test-others
+check-device-self-test: (check-device-self-test-rest "all")
 
-# Run the device checks on one part of the images that they must reject: download-mode or reset-stack, which each take a run of every recovery scenario and which CI runs beside the others, or others
+# Run the device checks on one image that they must reject after a run of every recovery scenario: download-mode or reset-stack, which CI runs beside the others
 [group('device')]
-check-device-self-test-images PART: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype")
+check-device-self-test-images PART: (check-device-self-test-part PART) (device-build "vave-firmware") (device-build "vave-firmware-test")
     @scripts/self-test-device-checks "$1"
+
+[private]
+check-device-self-test-part PART:
+    @[[ "$1" == download-mode || "$1" == reset-stack ]] || { printf 'check-device-self-test-images takes download-mode or reset-stack, and just check-device-self-test-others builds the images for the rest\n' >&2; exit 2; }
 
 # Run the parts of check-device-self-test that need no run of every recovery scenario, which CI runs beside the others
 [group('device')]
-check-device-self-test-others: (check-device-self-test-images "others")
+check-device-self-test-others: (check-device-self-test-rest "others")
+
+[private]
+check-device-self-test-rest PART: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype")
+    @scripts/self-test-device-checks "$1"
     @scripts/self-test-recovery-hashes
     @scripts/self-test-build-record
 
@@ -683,13 +700,12 @@ interface-page PORT="8643": interface-page-build
 device-size: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype") (device-build "vave-drawing-cost")
     @scripts/device-size
 
-# Run Clippy, rustdoc, the feature documentation check, and cargo-deny on the emulator runner, which is a workspace of its own
+# Run Clippy, rustdoc, and the feature documentation check on the emulator runner, which is a workspace of its own
 [group('device')]
 check-emulator-runner:
     CARGO_BUILD_WARNINGS=deny scripts/emulator-runner clippy --all-targets
     CARGO_BUILD_WARNINGS=deny scripts/emulator-runner doc --no-deps
     python3 -I scripts/check-feature-docs tools/vave-emulator-runner/Cargo.toml
-    scripts/emulator-runner deny
 
 # Run the tests of the emulator runner, which prove that its checks reject a song in the test build, silence or a level too high in the release build, a wrong start-up of the display, a corrupted result, and a changed or missing recovery core
 [group('device')]

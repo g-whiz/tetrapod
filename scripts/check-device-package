@@ -3,36 +3,46 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-usage: check-device-package
+usage: check-device-package IMAGE
 
-Packs the release build and the test build, checks both packages, and runs the
-checks of the sound, the silence, the recovery core, the clock switch, and the
-status message on the applications in them. Deletes both packages at the end, so
-that nobody can flash one of them by mistake. The images must be built.
+Packs vave-firmware or vave-firmware-test, checks the package, and runs the check of
+its audio output, the check of its recovery core, and each recovery scenario that
+boots it on the application in the package. A few scenarios boot both builds, and
+the other build then takes part as it was linked. Deletes the package at the end, so
+that nobody can flash it by mistake. Both images must be built.
 EOF
 }
 
-if [[ $# -gt 0 ]]; then
-    usage
-    [[ "$1" == "-h" || "$1" == "--help" ]] && exit 0
-    exit 2
-fi
+case "$#:${1:-}" in
+    1:-h | 1:--help)
+        usage
+        exit 0
+        ;;
+    1:vave-firmware) audio=sound scenarios=recovery-release ;;
+    1:vave-firmware-test) audio=silence scenarios=recovery-test ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
+image="$1"
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 images="${root}/target/device"
 work="$(mktemp -d "${images}/check-package.XXXXXX")"
 trap 'rm -rf -- "${work:?}"' EXIT
 
-for image in vave-firmware vave-firmware-test; do
-    "${root}/scripts/device-package" "${image}" "${work}/${image}"
-done
-release="${work}/vave-firmware/vave-firmware.bin"
-test="${work}/vave-firmware-test/vave-firmware-test.bin"
+"${root}/scripts/device-package" "${image}" "${work}"
+packed="${work}/${image}.bin"
+if [[ "${image}" == vave-firmware ]]; then
+    release="${packed}" test="${images}/vave-firmware-test.bin"
+else
+    release="${images}/vave-firmware.bin" test="${packed}"
+fi
 
 check() {
     "${root}/scripts/emulator-runner" run -- "$@"
 }
-check sound "${release}"
-check silence "${test}"
+check "${audio}" "${packed}"
 check recovery-block "${release}" "${test}" "${images}/vave-recovery-core.bin"
-check recovery "${release}" "${test}"
+check "${scenarios}" "${release}" "${test}"
