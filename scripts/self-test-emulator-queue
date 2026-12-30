@@ -254,9 +254,9 @@ def blocked_output_stops_nobody(case):
     os.close(writer)
 
 
-def start_pinned(case, name, check, *files):
+def start_pinned(case, name, check, *files, store="pinned", options=()):
     runner = case.directory / "runner"
-    command = [QUEUE, "run", "--pin", case.directory / "pinned", check, runner, check, *files]
+    command = [QUEUE, "run", *options, "--pin", case.directory / store, check, runner, check, *files]
     with open(case.directory / f"{name}.log", "w") as log:
         case.processes[name] = subprocess.Popen(
             command, cwd=case.directory, env=case.environment, stdout=log, stderr=log, start_new_session=True
@@ -298,6 +298,36 @@ def keeps_the_files_that_it_waited_with(case):
     expect(case.processes["last"].wait(LIMIT_S) == 0, case.log("last"))
     left = [path for path in (case.directory / "pinned").iterdir() if path.is_dir()]
     expect(len(left) == 2, f"unused copies stay: {left}")
+
+
+def contents_of(directory):
+    return {path: path.read_bytes() if path.is_file() else None for path in directory.rglob("*")}
+
+
+def deletes_nothing_but_unused_copies(case):
+    write_runner(case, "runner")
+    image = case.directory / "image.bin"
+    image.write_text("image\n")
+    checkout = case.directory / "checkout"
+    subprocess.run(["git", "init", "--quiet", checkout], check=True)
+    for path in ("crates/vave-dsp/lib.rs", "docs/one.md", "target/device/image.bin", f"{'a' * 64}/image.bin"):
+        (checkout / path).parent.mkdir(parents=True, exist_ok=True)
+        (checkout / path).write_text(path)
+    before = contents_of(checkout)
+    start_pinned(case, "mistake", "sound", image, store="checkout")
+    expect(case.processes["mistake"].wait(LIMIT_S) == 2, "a checkout was taken for a store")
+    expect("is no store of copies" in case.log("mistake"), case.log("mistake"))
+    expect(contents_of(checkout) == before, "a checkout given by mistake has changed")
+    # A directory with a file of this name passes for a store, and stays whole too.
+    (checkout / "guard").touch()
+    unused = checkout / ("a" * 64)
+    (checkout / ("b" * 64)).symlink_to("crates")
+    before = {path: text for path, text in contents_of(checkout).items() if path != unused and unused not in path.parents}
+    start_pinned(case, "store", "sound", image, store="checkout")
+    expect(case.processes["store"].wait(LIMIT_S) == 0, case.log("store"))
+    after = contents_of(checkout)
+    expect(not unused.exists(), "an unused copy stays")
+    expect(all(path in after and after[path] == text for path, text in before.items()), "a store lost something else than a copy")
 
 
 def knows_every_check_that_writes(case):
@@ -401,6 +431,7 @@ CASES = [
     collected_places_are_not_running,
     blocked_output_stops_nobody,
     keeps_the_files_that_it_waited_with,
+    deletes_nothing_but_unused_copies,
     knows_every_check_that_writes,
     is_called_by_the_runner,
     runs_without_emulator_do_not_wait,

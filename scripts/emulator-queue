@@ -4,6 +4,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import stat
@@ -26,7 +27,9 @@ order in which they came. With --first, a run goes before all others that wait a
 also use the places for builds, as a flash does. A run that has to wait says so once.
 With --pin, COMMAND is the runner with CHECK and its files, and run copies the runner
 and the files that it reads into DIRECTORY before it waits, under the SHA-256 of their
-contents. The copies run, so nothing that is built in the meantime takes part.
+contents. The copies run, so nothing that is built in the meantime takes part. It then
+deletes the copies that no run uses, and nothing else. DIRECTORY has to be empty or
+missing, or to be such a store already.
 show prints what runs and what waits.
 The places and the tickets of the waiting runs are files that their process locks with
 flock. They lie in one directory for each user, in XDG_RUNTIME_DIR, /run/user, or
@@ -64,6 +67,7 @@ WRITING = (
     "ram-timing-executed",
 )
 POLL_S = 0.5
+ENTRY = re.compile(r"[0-9a-f]{64}")
 
 
 class QueueError(Exception):
@@ -172,7 +176,7 @@ def pin_file(store, source, held):
 
 def delete_unused(store):
     for entry in store.iterdir():
-        if not entry.is_dir():
+        if not ENTRY.fullmatch(entry.name) or entry.is_symlink() or not entry.is_dir():
             continue
         descriptor = os.open(entry, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
         with contextlib.suppress(BlockingIOError):
@@ -185,6 +189,10 @@ def pin(directory, check, command):
     """Returns the command with the copies of its files, and what keeps them."""
     store = Path(directory).resolve()
     store.mkdir(parents=True, exist_ok=True)
+    # The names first: another run can create the guard and an entry in the meantime.
+    names = os.listdir(store)
+    if names and not (store / "guard").is_file():
+        raise QueueError(f"{store} is no store of copies, because it is not empty and has no file guard")
     held = []
     with open(store / "guard", "a") as guard:
         fcntl.flock(guard, fcntl.LOCK_EX)
