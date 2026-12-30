@@ -1,0 +1,197 @@
+#!/usr/bin/env -S python3 -I
+import datetime
+import json
+import os
+import re
+import subprocess
+import sys
+
+USAGE = """usage: ci-scope decide
+       ci-scope hide-documents
+       ci-scope report
+
+What the jobs of CI use to leave out checks that a run for another commit has done.
+
+decide looks for a complete run of the workflow in this repository for the files of
+HEAD, or for files that differ from them only in documents. Appends code=skip, with
+the reference commit and the number of its run, to the file GITHUB_OUTPUT when it
+finds one, and code=run in every other case, also when GitHub does not answer.
+Documents are AGENTS.md, CLAUDE.md, and the Markdown files under docs/. A run counts
+when all of this is true:
+- It was started by a push to this repository, and it succeeded in the last 7 days,
+  because the versions of some check tools are not pinned.
+- Each of its jobs succeeded, and none was skipped. A run that left out checks itself
+  therefore never counts, and a chain of changed documents always leads back to a run
+  that did every check.
+
+hide-documents removes the documents from the working tree without a change that git
+status shows. The jobs that decide may skip run it first. A build, a test, or a check
+that reads a document then fails in them, so nothing that depends on a document can be
+left out unnoticed.
+
+report is the last job. It reads the results of the others as JSON from NEEDS, writes
+to GITHUB_STEP_SUMMARY which checks ran for this commit and which commit the others
+count from, and fails unless each job succeeded, or was skipped because decide said so."""
+
+WORKFLOW = "ci.yml"
+SCOPE_JOB = "scope"
+# These run for every commit.
+ALWAYS = (SCOPE_JOB, "documents")
+# The name of the last job of a run that did every check, which the workflow repeats.
+COMPLETE = "Every check ran for this commit"
+MAXIMUM_AGE = datetime.timedelta(days=7)
+# Each of these costs a fetch and a request.
+MAXIMUM_COMPARED = 10
+DOCUMENT = re.compile(r"(AGENTS|CLAUDE)\.md|docs/.+\.md")
+HIDDEN = ("/*", "!/AGENTS.md", "!/CLAUDE.md", "!/docs/**/*.md")
+OBJECT = re.compile(r"[0-9a-f]{40}")
+PLAIN_MODES = ("000000", "100644")
+
+
+class ScopeError(Exception):
+    pass
+
+
+def output_of(*command):
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, check=False)
+    except OSError as error:
+        raise ScopeError(f"cannot run {command[0]}: {error.strerror}") from error
+    if result.returncode != 0:
+        raise ScopeError(f"{command[0]} {command[1]} failed: {result.stderr.strip()}")
+    return result.stdout
+
+
+def github(path):
+    return json.loads(output_of("gh", "api", path))
+
+
+def recent_runs(repository):
+    path = f"repos/{repository}/actions/workflows/{WORKFLOW}/runs?event=push&status=success&per_page=100"
+    oldest = datetime.datetime.now(datetime.UTC) - MAXIMUM_AGE
+    return [
+        run
+        for run in github(path)["workflow_runs"]
+        if run["event"] == "push"
+        and run["status"] == "completed"
+        and run["conclusion"] == "success"
+        and run["head_repository"]["full_name"] == repository
+        and OBJECT.fullmatch(run["head_sha"])
+        and datetime.datetime.fromisoformat(run["created_at"]) > oldest
+    ]
+
+
+def is_complete(repository, run):
+    answer = github(f"repos/{repository}/actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100")
+    jobs = answer["jobs"]
+    return (
+        answer["total_count"] == len(jobs)
+        and all(job["conclusion"] == "success" for job in jobs)
+        and any(job["name"] == COMPLETE for job in jobs)
+    )
+
+
+def differs_only_in_documents(tree, run):
+    commit = run["head_sha"]
+    try:
+        output_of("git", "fetch", "--quiet", "--no-tags", "--depth=1", "--filter=blob:none", "origin", commit)
+    except ScopeError as error:
+        # A commit of a deleted branch can be gone, and another run may still count.
+        print(f"ci-scope: {error}", file=sys.stderr)
+        return False
+    fields = output_of("git", "diff-tree", "-r", "-z", "--raw", "--no-renames", f"{commit}^{{tree}}", tree).split("\0")
+    changes = zip(fields[::2], fields[1::2])
+    return all(
+        all(mode in PLAIN_MODES for mode in change.lstrip(":").split()[:2]) and DOCUMENT.fullmatch(path)
+        for change, path in changes
+    )
+
+
+def find_reference(repository):
+    """Returns the run that counts for HEAD and what it has in common with it, or None."""
+    tree = output_of("git", "rev-parse", "HEAD^{tree}").strip()
+    runs = recent_runs(repository)
+    for run in runs:
+        if run["head_commit"]["tree_id"] == tree and is_complete(repository, run):
+            return run, "has the same files"
+    others = [run for run in runs if run["head_commit"]["tree_id"] != tree]
+    branch = os.environ.get("GITHUB_REF_NAME")
+    others.sort(key=lambda run: run["head_branch"] != branch)
+    for run in others[:MAXIMUM_COMPARED]:
+        if differs_only_in_documents(tree, run) and is_complete(repository, run):
+            return run, "differs only in documents"
+    return None
+
+
+def decide():
+    try:
+        found = find_reference(os.environ["GITHUB_REPOSITORY"])
+    except (ScopeError, LookupError, TypeError, ValueError) as error:
+        print(f"ci-scope: every check runs, because the runs cannot be read: {error!r}", file=sys.stderr)
+        found = None
+    lines = ["code=run"]
+    if found:
+        run, relation = found
+        lines = ["code=skip", f"commit={run['head_sha']}", f"run={int(run['id'])}", f"relation={relation}"]
+    print("\n".join(lines))
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+        output.write("\n".join(lines) + "\n")
+    return 0
+
+
+def hide_documents():
+    output_of("git", "sparse-checkout", "set", "--no-cone", *HIDDEN)
+    left = [name for name in output_of("git", "ls-files", "-z").split("\0") if DOCUMENT.fullmatch(name) and os.path.lexists(name)]
+    if left:
+        raise ScopeError(f"these documents are still there: {' '.join(left)}")
+    return 0
+
+
+def report():
+    needs = json.loads(os.environ["NEEDS"])
+    scope = needs[SCOPE_JOB]["outputs"]
+    has_skipped = scope.get("code") == "skip"
+    expected = {job: "skipped" if has_skipped and job not in ALWAYS else "success" for job in needs}
+    wrong = [job for job in needs if needs[job]["result"] != expected[job]]
+    server, repository = os.environ["GITHUB_SERVER_URL"], os.environ["GITHUB_REPOSITORY"]
+    lines = ["| Job | Result |", "| --- | --- |"]
+    for job, state in needs.items():
+        result = state["result"]
+        if result == "skipped" and expected[job] == "skipped":
+            result = f"did not run, counts from {scope['commit']}"
+        lines.append(f"| {job} | {result} |")
+    if has_skipped:
+        lines += [
+            "",
+            f"Compared with this commit, {scope['commit']} {scope['relation']}. Every check ran for it in",
+            f"{server}/{repository}/actions/runs/{scope['run']}.",
+        ]
+    elif not wrong:
+        lines += ["", f"{COMPLETE}."]
+    if wrong:
+        lines += ["", f"These jobs did not end as they must: {', '.join(wrong)}."]
+    print("\n".join(lines))
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+        summary.write("\n".join(lines) + "\n")
+    return 1 if wrong else 0
+
+
+COMMANDS = {"decide": decide, "hide-documents": hide_documents, "report": report}
+
+
+def main(argv):
+    if argv in (["-h"], ["--help"]):
+        print(USAGE)
+        return 0
+    if len(argv) != 1 or argv[0] not in COMMANDS:
+        print(USAGE, file=sys.stderr)
+        return 2
+    try:
+        return COMMANDS[argv[0]]()
+    except ScopeError as error:
+        print(f"ci-scope: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

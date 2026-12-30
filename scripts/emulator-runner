@@ -14,6 +14,8 @@ the crates that toolchain-install fetched:
   deny                 check the dependencies against the deny.toml of the
                        runner, which needs network access for the advisory
                        database
+Except in CI, the checks and the tests of all worktrees share a limit and wait in
+one queue, and those of a flash go first. emulator-queue describes it.
 EOF
 }
 
@@ -36,9 +38,27 @@ use_toolchain
 
 manifest="${runner}/Cargo.toml"
 export CARGO_TARGET_DIR="${root}/target/emulator-runner"
+# Runs a program once the queue has places for the check $1. A flash works on its own copy
+# of the commit, and only it uses this path.
+wait_and_run() {
+    local options=()
+    [[ "${root}" != */target/flash/run/source ]] || options=(--first)
+    exec "${scripts}/emulator-queue" run "${options[@]}" "$@"
+}
+
 case "${command}" in
-    run) exec cargo run --quiet --release --locked --manifest-path "${manifest}" "$@" ;;
+    run)
+        [[ -z "${CI:-}" ]] || exec cargo run --quiet --release --locked --manifest-path "${manifest}" "$@"
+        [[ "${1:-}" != -- ]] || shift
+        # A build holds no place of the queue.
+        cargo build --quiet --release --locked --manifest-path "${manifest}"
+        wait_and_run "${1:-}" "${CARGO_TARGET_DIR}/release/vave-emulator-runner" "$@"
+        ;;
     clippy | doc) exec cargo "${command}" --locked --manifest-path "${manifest}" "$@" ;;
-    nextest) exec cargo nextest "$@" --locked --manifest-path "${manifest}" ;;
+    nextest)
+        [[ -z "${CI:-}" ]] || exec cargo nextest "$@" --locked --manifest-path "${manifest}"
+        cargo nextest run --no-run --locked --manifest-path "${manifest}"
+        wait_and_run tests cargo nextest "$@" --locked --manifest-path "${manifest}"
+        ;;
     deny) exec cargo deny --locked --manifest-path "${manifest}" --config "${runner}/deny.toml" check "$@" ;;
 esac

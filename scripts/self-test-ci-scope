@@ -1,0 +1,331 @@
+#!/usr/bin/env -S python3 -I
+import datetime
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+USAGE = """usage: self-test-ci-scope
+
+Runs ci-scope in throwaway repositories with a program in place of gh, and fails
+unless it leaves out checks only when a complete run counts for the commit, hides
+each document, and fails for a job that did not run although it had to. Nothing
+reaches GitHub."""
+
+SCOPE = Path(__file__).resolve().parent / "ci-scope"
+REPOSITORY = "owner/project"
+COMPLETE = "Every check ran for this commit"
+GH = """#!/usr/bin/env python3
+import json, os, sys
+answers = json.load(open(os.environ["FAKE_ANSWERS"]))
+if sys.argv[1] != "api" or sys.argv[2] not in answers:
+    sys.exit("gh: HTTP 404")
+print(json.dumps(answers[sys.argv[2]]))
+"""
+RUNS = f"repos/{REPOSITORY}/actions/workflows/ci.yml/runs?event=push&status=success&per_page=100"
+JOBS = ("scope", "documents", "check", "device")
+
+
+class Failure(Exception):
+    pass
+
+
+class Case:
+    def __init__(self, work):
+        self.work = work
+        self.origin = work / "origin"
+        self.runs = []
+        self.answers = {}
+        (work / "bin").mkdir()
+        (work / "bin/gh").write_text(GH)
+        (work / "bin/gh").chmod(0o755)
+        kept = {key: value for key, value in os.environ.items() if not key.startswith(("GIT_", "GITHUB_"))}
+        self.environment = {
+            **kept,
+            "PATH": f"{work / 'bin'}:{os.environ['PATH']}",
+            "HOME": str(work),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GITHUB_REPOSITORY": REPOSITORY,
+            "GITHUB_REF_NAME": "feature/new",
+            "GITHUB_SERVER_URL": "https://github.com",
+            "GITHUB_OUTPUT": str(work / "output"),
+            "GITHUB_STEP_SUMMARY": str(work / "summary"),
+            "FAKE_ANSWERS": str(work / "answers"),
+        }
+        self.git(work, "init", "--quiet", "--initial-branch=main", str(self.origin))
+        self.git(self.origin, "config", "uploadpack.allowFilter", "true")
+        self.git(self.origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+        self.base = self.commit(
+            {"AGENTS.md": "a", "CLAUDE.md": "a", "docs/one.md": "a", "docs/design/two.md": "a", "docs/map.toml": "a", "code/read.md": "a", "main.rs": "a"}
+        )
+
+    def git(self, directory, *arguments):
+        command = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "-C", directory, *arguments]
+        return subprocess.run(command, env=self.environment, capture_output=True, text=True, check=True).stdout.strip()
+
+    def commit(self, files):
+        for name, text in files.items():
+            path = self.origin / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.unlink(missing_ok=True)
+            if text is not None:
+                path.write_text(text)
+        return self.commit_all()
+
+    def commit_all(self):
+        self.git(self.origin, "add", "--all")
+        self.git(self.origin, "commit", "--quiet", "--allow-empty", "--message", "Change")
+        return self.git(self.origin, "rev-parse", "HEAD")
+
+    def add_run(self, commit, jobs=None, last=COMPLETE, total=None, **changes):
+        number = len(self.runs) + 1
+        run = {
+            "id": number,
+            "event": "push",
+            "status": "completed",
+            "conclusion": "success",
+            "head_repository": {"full_name": REPOSITORY},
+            "head_branch": "feature/other",
+            "head_sha": commit,
+            "head_commit": {"tree_id": self.git(self.origin, "rev-parse", f"{commit}^{{tree}}")},
+            "created_at": datetime.datetime.now(datetime.UTC).isoformat(),
+            **changes,
+        }
+        self.runs.insert(0, run)
+        results = [{"name": name, "conclusion": "success"} for name in (*JOBS, last)]
+        for result in results:
+            result["conclusion"] = (jobs or {}).get(result["name"], "success")
+        self.answers[f"repos/{REPOSITORY}/actions/runs/{number}/jobs?filter=latest&per_page=100"] = {
+            "total_count": len(results) if total is None else total,
+            "jobs": results,
+        }
+
+    def clone(self):
+        # As in CI, the clone holds one commit and nothing of its history.
+        clone = self.work / "clone"
+        self.git(self.work, "clone", "--quiet", "--depth=1", f"file://{self.origin}", str(clone))
+        return clone
+
+    def call(self, directory, command, **environment):
+        return subprocess.run(
+            [sys.executable, "-I", SCOPE, command],
+            cwd=directory,
+            env={**self.environment, **environment},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def decide(self):
+        self.answers.setdefault(RUNS, {"workflow_runs": self.runs})
+        (self.work / "answers").write_text(json.dumps(self.answers))
+        result = self.call(self.clone(), "decide")
+        if result.returncode != 0:
+            raise Failure(f"decide exited {result.returncode}: {result.stderr}")
+        return dict(line.split("=", 1) for line in (self.work / "output").read_text().splitlines())
+
+    def expect_skip(self, commit, relation):
+        found = self.decide()
+        if found.get("code") != "skip" or found["commit"] != commit or found["relation"] != relation:
+            raise Failure(f"expected to skip for {commit}, which {relation}, found {found}")
+
+    def expect_run(self):
+        found = self.decide()
+        if found != {"code": "run"}:
+            raise Failure(f"expected every check to run, found {found}")
+
+
+def no_run(case):
+    case.expect_run()
+
+
+def same_files(case):
+    # A squash gives another commit with the same files.
+    case.add_run(case.base)
+    case.commit_all()
+    case.expect_skip(case.base, "has the same files")
+
+
+def changed_document(case):
+    case.add_run(case.base)
+    case.commit({"AGENTS.md": "b", "docs/one.md": None, "docs/design/new.md": "b"})
+    case.expect_skip(case.base, "differs only in documents")
+
+
+def chain_of_documents(case):
+    case.add_run(case.base)
+    second = case.commit({"docs/one.md": "b"})
+    case.add_run(second, jobs={"device": "skipped"}, last="The checks of the code count from commit")
+    case.commit({"docs/one.md": "c"})
+    case.expect_skip(case.base, "differs only in documents")
+
+
+def chain_without_its_start(case):
+    case.commit({"main.rs": "b"})
+    second = case.commit({"docs/one.md": "b"})
+    case.add_run(case.base)
+    case.add_run(second, jobs={"device": "skipped"}, last="The checks of the code count from commit")
+    case.commit({"docs/one.md": "c"})
+    case.expect_run()
+
+
+def changed_back(case):
+    case.add_run(case.base)
+    case.commit({"main.rs": "b"})
+    case.commit({"main.rs": "a"})
+    case.expect_skip(case.base, "has the same files")
+
+
+def changed(files):
+    def test(case):
+        case.add_run(case.base)
+        case.commit(files)
+        case.expect_run()
+
+    return test
+
+
+def linked_document(case):
+    case.add_run(case.base)
+    (case.origin / "docs/one.md").unlink()
+    (case.origin / "docs/one.md").symlink_to("../main.rs")
+    case.commit_all()
+    case.expect_run()
+
+
+def executable_document(case):
+    case.add_run(case.base)
+    (case.origin / "docs/one.md").chmod(0o755)
+    case.commit_all()
+    case.expect_run()
+
+
+def renamed_code(case):
+    case.add_run(case.base)
+    (case.origin / "main.rs").rename(case.origin / "docs/main.md")
+    case.commit_all()
+    case.expect_run()
+
+
+def other_run(**changes):
+    def test(case):
+        case.add_run(case.base, **changes)
+        case.expect_run()
+
+    return test
+
+
+def old_run(case):
+    created = datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=8)
+    case.add_run(case.base, created_at=created.isoformat())
+    case.expect_run()
+
+
+def lost_commit(case):
+    # The commit of a deleted branch is gone, and the older run still counts.
+    case.add_run(case.base)
+    case.add_run(case.base, head_sha="0" * 40, head_commit={"tree_id": "0" * 40})
+    case.commit({"docs/one.md": "b"})
+    case.expect_skip(case.base, "differs only in documents")
+
+
+def answer(value):
+    def test(case):
+        case.answers[RUNS] = value
+        case.expect_run()
+
+    return test
+
+
+def no_answer(case):
+    (case.work / "bin/gh").write_text("#!/bin/sh\nexit 1\n")
+    case.expect_run()
+
+
+def hides_documents(case):
+    clone = case.clone()
+    result = case.call(clone, "hide-documents")
+    left = sorted(str(path.relative_to(clone)) for path in clone.rglob("*") if path.is_file() and ".git" not in path.parts)
+    if result.returncode != 0 or left != ["code/read.md", "docs/map.toml", "main.rs"]:
+        raise Failure(f"hide-documents exited {result.returncode} and left {left}: {result.stderr}")
+    if case.git(clone, "status", "--porcelain"):
+        raise Failure("hide-documents left a change")
+
+
+def reports(code, results, status, *texts):
+    def test(case):
+        outputs = {"code": code, "commit": "1" * 40, "run": "7", "relation": "has the same files"} if code == "skip" else {"code": code}
+        needs = {job: {"result": "success", "outputs": {}} for job in JOBS}
+        needs["scope"]["outputs"] = outputs
+        for job, result in results.items():
+            needs[job]["result"] = result
+        result = case.call(case.work, "report", NEEDS=json.dumps(needs))
+        summary = (case.work / "summary").read_text() if (case.work / "summary").exists() else ""
+        if result.returncode != status or not all(text in summary for text in texts):
+            raise Failure(f"report exited {result.returncode}: {summary}{result.stderr}")
+
+    return test
+
+
+SKIPPED = {"check": "skipped", "device": "skipped"}
+CASES = {
+    "no run": no_run,
+    "the same files": same_files,
+    "a changed document": changed_document,
+    "a chain of changed documents": chain_of_documents,
+    "a chain after a change that no run checked": chain_without_its_start,
+    "a change that was taken back": changed_back,
+    "a changed source": changed({"main.rs": "b", "docs/one.md": "b"}),
+    "a changed Markdown file beside the code": changed({"code/read.md": "b"}),
+    "a changed file under docs that is no Markdown": changed({"docs/map.toml": "b"}),
+    "a new README": changed({"README.md": "b"}),
+    "a document that became a link": linked_document,
+    "a document that became executable": executable_document,
+    "code that was renamed to a document": renamed_code,
+    "a run of another repository": other_run(head_repository={"full_name": "someone/project"}),
+    "a run for a pull request": other_run(event="pull_request"),
+    "a failed run": other_run(conclusion="failure"),
+    "a run with a skipped job": other_run(jobs={"device": "skipped"}),
+    "a run with a failed job": other_run(jobs={"device": "failure"}),
+    "a run without the last job": other_run(last="page"),
+    "a run with more jobs than the answer": other_run(total=101),
+    "an old run": old_run,
+    "a commit that is gone": lost_commit,
+    "no answer": no_answer,
+    "an answer without runs": answer({"message": "Not Found"}),
+    "an answer of another form": answer({"workflow_runs": [{"id": 1}]}),
+    "the documents": hides_documents,
+    "a report of every check": reports("run", {}, 0, COMPLETE),
+    "a report of skipped jobs": reports("skip", SKIPPED, 0, f"| device | did not run, counts from {'1' * 40} |", "/actions/runs/7"),
+    "a report of a job that was skipped without a decision": reports("run", {"device": "skipped"}, 1, "must: device"),
+    "a report of a failed job": reports("run", {"device": "failure"}, 1, "must: device"),
+    "a report of a cancelled job": reports("run", {"check": "cancelled"}, 1, "must: check"),
+    "a report of skipped documents": reports("skip", {**SKIPPED, "documents": "skipped"}, 1, "must: documents"),
+    "a report of failed documents": reports("skip", {**SKIPPED, "documents": "failure"}, 1, "must: documents"),
+    "a report without a decision": reports("", {"scope": "failure"}, 1, "must: scope"),
+}
+
+
+def main(argv):
+    if argv:
+        print(USAGE, file=sys.stdout if argv in (["-h"], ["--help"]) else sys.stderr)
+        return 0 if argv in (["-h"], ["--help"]) else 2
+    failed = 0
+    for name, test in CASES.items():
+        with tempfile.TemporaryDirectory(prefix="ci-scope-") as directory:
+            try:
+                test(Case(Path(directory)))
+            except Failure as failure:
+                failed += 1
+                print(f"FAIL {name}: {failure}")
+    if failed:
+        print(f"ci-scope self-test failed: {failed} of {len(CASES)} cases")
+        return 1
+    print(f"ci-scope self-test passed: {len(CASES)} cases")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

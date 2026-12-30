@@ -118,7 +118,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | `justfile` | Every recipe, in the groups `checks`, `host`, `rust`, `git`, `device`, and `unit` |
 | `scripts/` | The custom checkers, the scripts that recipes run, the pins of the three toolchain archives in `device-pins.bash`, and the dependency list of the recovery core in `recovery-dependencies.txt` |
 | `clippy.toml`, `deny.toml`, `taplo.toml`, `typos.toml`, `.config/nextest.toml` | Tool configuration |
-| `.github/workflows/ci.yml` | CI, with the jobs `check`, `ci-only`, `coverage`, `device`, which runs one job for each part of `check-device`, and `page` |
+| `.github/workflows/ci.yml` | CI, with the jobs `scope`, which decides what may be left out, `documents`, `check`, `ci-only`, `coverage`, `device`, which runs one job for each part of `check-device`, `page`, and `result` (Section 8 of `docs/design/device-toolchain.md`) |
 | `.github/workflows/pages.yml` | The workflow that publishes both pages, which starts only by hand |
 | `.pre-commit-config.yaml` | The git hooks |
 | `.claude/settings.json` | Claude Code settings |
@@ -160,11 +160,12 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 
 1. Read the section of the design document that covers the change. A new crate gets its design document in `docs/design/` first.
 2. Make the change in a worktree, and update the documents that it affects.
-3. Run the checks below and fix what they report.
+3. Run the checks that the next section names for the time before a push, and fix what they report.
 4. Commit in small commits. The subject is in the imperative mood, and the body says why.
-5. Push the branch. Wait until the CI run for its last commit has succeeded in every job.
-6. Fix every important review finding, and list the smaller ones in the report.
-7. Run `just merge BRANCH` from the main checkout. It squash-merges the branch, removes its worktree and branch, and pushes `main`.
+5. Fix every important review finding, and list the smaller ones in the report.
+6. Push the branch once, after the review fixes, because each new push cancels the run of the one before.
+7. Read the log of a job as soon as it fails, while the others still run. Wait until the CI run for the last commit has succeeded. Its job `result` has to succeed, and its name and summary say whether every check ran for this commit or from which commit the checks of the code count.
+8. Run `just merge BRANCH` from the main checkout. It squash-merges the branch, removes its worktree and branch, and pushes `main`.
 
 `just hooks-install` installs the git hooks once per clone.
 
@@ -172,9 +173,10 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 
 | When | Command |
 | --- | --- |
-| Before every merge | `just check` |
-| Before a merge that touches code that the device builds | `just check-device` |
-| Once per clone, and after `scripts/device-pins.bash` or either `Cargo.lock` changes | `just toolchain-install`, which `just check-device` needs |
+| Before a push that changes code | `just device-build vave-firmware`, `just device-build vave-firmware-test`, `just test-host`, and the rows below for what changed, and no others |
+| Before a push that changes only documents | `just check-documents` |
+| Before every merge | A successful CI run, which holds all of `just check` and `just check-device`. Nobody has to run these two locally. |
+| Once per clone, and after `scripts/device-pins.bash` or either `Cargo.lock` changes | `just toolchain-install`, which each `check-device-*` recipe needs |
 | The recovery core, its glue, the clock switch, the status message, or their scenarios | `just check-device-recovery`, `just check-device-recovery-block`, `just check-device-clock-code`. `just recovery-inputs` shows why the dependency hash changed. |
 | Code of the sound engine, for an estimate of its cycles | `just device-cost` |
 | Code of the audio path, before it is written | No recipe. Section 2.5.10 of `docs/research/hardware.md` says what makes code fast on this chip. |
@@ -186,15 +188,15 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | The RAM reader or its checks | `just check-device-ram-reader`, `just check-device-ram-reader-self-test` |
 | The timing program or its checks | `just check-device-ram-timing`, `just check-device-ram-timing-self-test`, `just test-emulator-runner`. `just ram-timing-unexecuted LEVEL` prints what a review has to read. |
 | The sound, the display, or the controls of the firmware | `just check-device-sound`, `just check-device-scenes`, `just check-device-silence` |
-| The measurement of the songs in the test build | `just check-device-song-times`, `just check-device-self-test`. `just song-times FILE` prints the table for answers of the unit. |
-| The test of CPU1, or the measurement of both cores | `just check-device-recovery`, `just check-device-stack-depth`, `just check-device-flash-code`, `just check-device-core-times`, `just check-device-self-test`. `just core-times FILE` and `just instruction-times FILE` print the tables for answers of the unit. |
+| The measurement of the songs in the test build | `just check-device-song-times`, `just check-device-self-test-others`. `just song-times FILE` prints the table for answers of the unit. |
+| The test of CPU1, or the measurement of both cores | `just check-device-recovery`, `just check-device-stack-depth`, `just check-device-flash-code`, `just check-device-core-times`, `just check-device-self-test-others`. `just core-times FILE` and `just instruction-times FILE` print the tables for answers of the unit. |
 | The interface or its image | `just test-host`, `just check-device-prototype`. `just interface-screens DIRECTORY` draws the screens, `just emulator-page` shows the image in the browser, and `just interface-page` shows the page of the simulation. |
 | Code that the firmware runs, for multiplies with a result of 64 bits, which can fail on the chip | `just check-device-wide-math` |
-| Unsafe code, a crate, or a feature of the firmware, or the scripts that record a build | `just check-device-build-record`, `just check-device-flash-code`, `just check-device-self-test` |
+| Unsafe code, a crate, or a feature of the firmware, or the scripts that record a build | `just check-device-build-record`, `just check-device-flash-code`, `just check-device-self-test-others` |
 | Code that the firmware runs, or the sizes of its stacks | `just check-device-stack-depth` |
 | The functions that run from RAM, or their names | `just check-device-ram-code`, and for the gain `just song-times-model` for the test build and `just check-device-scenes` for the release build. `just ram-code-record RECORDING` and `just ram-code-propose RECORDING` propose a new list, which for the release build take `vave-firmware` as their last argument, the second one after a number of bytes, and `just ram-code-propose-self-test` checks the programs for it. |
 | Code of the sound engine with large values on the stack | `just check-device-frame-sizes` |
-| The package, its scripts, or its parser | `just check-device-package`, `just test-emulator-runner`, `just check-device-self-test` |
+| The package, its scripts, or its parser | `just check-device-package`, `just test-emulator-runner`, `just check-device-self-test-others` |
 | Rust code, for everything that compiles on the host | `just check-host` |
 | One part of it | `just check-host-clippy`, `just check-host-doc`, `just check-host-doctest`, `just test-host` |
 | Rust code, for the checks that no target affects | `just check-rust` |
@@ -207,13 +209,15 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | Cargo features | `just check-host-features` |
 | `vave-unit`, for the Raspberry Pi 2 | `just unit-build`, which installs its pinned Rust release |
 | A shell script or a recipe | `just check-shell` |
-| A workflow | `just check-workflows`, `just check-workflow-pins` |
+| A workflow, or a recipe that `check` or `check-device` runs | `just check-workflows`, `just check-workflow-pins`, `just check-ci-jobs` |
+| `scripts/ci-scope` or `scripts/check-ci-jobs` | `just ci-scope-self-test`, `just check-ci-jobs-self-test`, `just check-shell` |
+| `scripts/emulator-queue` or `scripts/emulator-runner` | `just emulator-queue-self-test`, `just check-shell`. `just emulator-queue` shows what runs in all worktrees and what waits. |
 | The scripts of the flash gate | `just flash-gate-self-test`, `just check-shell` |
 | `scripts/interface-page` | `just interface-page-self-test`, `just check-shell` |
 | `scripts/publish-page`, or the scripts that build the pages | `just publish-page-self-test`, `just page-files-self-test`, `just interface-page-build`, `just emulator-page-build`, `just check-shell` |
 | A checker | Its recipe that ends in `-self-test` |
 
-`just check` and `just check-device` need network access for the advisory database, and the first run of `just check` for Pillow. CI also runs `check-host-features`, `check-host-msrv`, `unit-build`, `test-host-long`, `coverage`, `interface-page-build`, and `check-device`, which `just check` leaves out. Neither runs `test-host-store-search`.
+`just check` and `just check-device` need network access for the advisory database, and the first run of `just check` for Pillow. CI also runs `check-advisories`, `check-host-features`, `check-host-msrv`, `unit-build`, `test-host-long`, `coverage`, `interface-page-build`, and `check-device`, which `just check` leaves out. Neither runs `test-host-store-search`.
 
 ## References
 
