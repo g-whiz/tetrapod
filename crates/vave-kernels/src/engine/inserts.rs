@@ -102,6 +102,7 @@ const fn one_filter_of(settings: &'static [(u8, Norm)]) -> Single {
     }
 }
 
+pub(super) const FILTER_MIXED: Single = one_filter_of(&[(5, Norm::HALF)]);
 pub(super) const LOW_6: Single = one_filter_of(&[(1, Norm::ZERO), (4, Norm::ZERO)]);
 pub(super) const LOW_24: Single = one_filter_of(&[(1, Norm::ZERO), (4, Norm::ONE)]);
 pub(super) const HIGH_24: Single = one_filter_of(&[(1, Norm::ONE), (4, Norm::ONE)]);
@@ -237,10 +238,15 @@ fn is_usual(module: &ModuleDescriptor, number: u8) -> bool {
     module.kind() != DISTORTION.kind() || matches!(number, 2 | 6)
 }
 
-/// Returns the numbers of all parameters of an insert, except its switch.
+/// Returns the numbers of all parameters of an insert, except its switch and a mix that is added
+/// behind it. That mix has the same cost for each insert and a kernel of its own.
 fn numbers(module: &ModuleDescriptor) -> impl Iterator<Item = u8> {
+    let mixes_itself = [&DISTORTION, &RING_MODULATOR]
+        .iter()
+        .any(|other| other.kind() == module.kind());
     let parameters = module.parameters().iter();
     parameters
+        .filter(move |parameter| mixes_itself || parameter.name() != "Mix")
         .map(Descriptor::number)
         .filter(|number| *number != 0)
 }

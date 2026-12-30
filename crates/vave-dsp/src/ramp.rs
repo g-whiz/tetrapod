@@ -315,7 +315,7 @@ impl<const COUNT: usize, const FRAMES: u16, const GROUP: u16> Ramps<COUNT, FRAME
 }
 
 /// The groups of moving [`Ramps`], one after the other.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub(crate) struct Groups<const GROUP: u16> {
     remaining: u16,
     limit: usize,

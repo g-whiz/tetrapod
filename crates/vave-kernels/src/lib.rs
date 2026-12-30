@@ -180,16 +180,16 @@ const GENERAL: &[Kernel] = &[
     Kernel::new("log2", filters::log2_sweep, (1005, 0x838c_3938_1dfa_9786)),
     Kernel::from_state("modulation", modulation::run, (433, 0x76b5_9fbd_b19c_8ac4)),
     Kernel::from_state("sequencer", sequencer::run, (2509, 0x4a46_e0ec_a7bc_4eb9)),
-    Kernel::from_state("project", project::run, (107, 0x7c72_7cb1_0997_ad5c)),
+    Kernel::from_state("project", project::run, (107, 0xf745_d686_1a9a_0ab7)),
     Kernel::from_state(
         "store-usual",
         project::run_usual,
-        (57, 0x841d_4805_5722_d999),
+        (57, 0xafab_9d62_7be6_d1ce),
     ),
     Kernel::from_state(
         "store-largest",
         project::run_largest,
-        (123, 0x3c24_a62d_2cc4_58c9),
+        (123, 0x4bfb_2915_86c5_1fb3),
     ),
     Kernel::from_state(
         "store-faults",

@@ -311,7 +311,16 @@ impl Device {
             self.turn_pages(|_| ());
             self.tap(home);
         }
-        self.turn(Knob::Algorithm, -6);
+        for _ in 0..2 {
+            self.turn(Knob::Select, 1);
+            self.turn(Knob::Algorithm, 1);
+        }
+        name(SCREEN, "three slots");
+        self.turn_pages(|_| ());
+        for _ in 0..3 {
+            self.turn(Knob::Algorithm, -6);
+            self.turn(Knob::Select, -1);
+        }
         self.tap(home);
         self.tap(home);
         self.tap(black(1));

@@ -449,7 +449,7 @@ This table gives the functions that change with the screen. A cell or a part of 
 | Step editor of a sampler clip | The 16 steps in view | 1 to 8 choose the chop, and 9 and 10 the set of 8 (OD-185, Section 5.8) | Chooses the chop. While a step is held, changes the length of its note (OD-188). | Change the values of the held note (OD-190) | PRESETS turns the pages of 16 steps (OD-202), or the pages of values while a step is held (Section 5.8). ALGORITHM has its general function. |
 | Step editor of a melody | Enter notes at the selected step (OD-76) | Enter notes, as the white keys do (OD-76) | Moves the selected step. OD-76 suggests a knob, and SELECT is the proposed one. | Change the values of the held note (OD-190) | PRESETS turns the pages of 16 steps (OD-201), or the pages of values while a note is held (Section 5.8). ALGORITHM scrolls the view up and down. |
 | Curve of an automated value | The steps. While one is held, the knob of the value sets it there (OD-191). | - | - | The knob of the value sets it at the held step (OD-191) | - |
-| Effects of a track | Play the instrument | Section 5.6 | Chooses the card, and EDIT opens it (OD-109) | - | General function |
+| Effects of a track | Play the instrument | Section 5.6 | Chooses the slot, and EDIT opens it (OD-109) | 1 to 3 turn the mix of their slot, and 4 switches the selected one (Section 5.10.1) | General function |
 | Page of an insert | Play the instrument | Section 5.6 | - | Change the values of the insert (Section 5.10.1) | General function |
 | View of the 16 modulators | Open the modulator of the key. This is decided while LFO is held (OD-105), and proposed while the view stays. | - | Moves through the 16 modulators (OD-106) | - | General function |
 | Page of a modulator | Play the instrument, or select one of the 16 steps on the page of the steps | Section 5.6 | - | Change the values of the modulator (Section 5.10.2) | General function |
@@ -711,9 +711,13 @@ The owner has been told of two more changes to the sketch, which are proposals:
 
 #### 5.10.1. Effects of a Track
 
-The screen has four cards in rows: one for each of the three insert slots (OD-6), and one for the two sends (OD-113). A line shows the way of the sound. It runs through a slot that is on, and past one that is off or empty.
+On 2026-12-29, the owner tried the effects on the unit and wished for two changes to the screen of the slots: a knob for the mix of dry and wet for each active slot, and an icon that shows which kind of effect is loaded in each slot. Both exist. On the same day, the owner saw pictures of the new screen and said that they look good. The screen shows the three insert slots (OD-6) side by side, each above its knob. A line shows the way of the sound. It runs through a slot that is on, and past one that is off or empty. At a mix below 100%, it splits, and each part is as bright as its share.
 
-The page of an insert shows a curve and up to four values. Knob 4 always switches the insert on and off.
+- Each of the six kinds has one icon without a name. It stands in its slot, on the page of the effect, and at the mix of the slot while LFO is held. The icons differ in their shapes, so nobody needs the colour to tell them apart. An effect that is off keeps its icon, but dim.
+- An empty slot has only an outline and a plus, as an empty track has on the overview (OD-182).
+- Knob 4 switches the effect in the selected slot (proposal). The switches were on knobs 1 to 3 before.
+
+The page of an insert shows a curve and up to four values on each of its pages. It has no switch.
 
 | Insert | Curve | Knob 1 | Knob 2 | Knob 3 |
 | --- | --- | --- | --- | --- |

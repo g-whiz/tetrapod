@@ -7,7 +7,7 @@ use vave_seq::{TRACKS, TrackIndex};
 
 use super::{
     CARD_RADIUS, CARD_SIZE, COLUMN, COLUMN_WIDTH, GAP, Label, PANEL_RADIUS, card, card_place,
-    effects::insert_icon,
+    effects::{insert_icon, kind_icons},
     hit_icons,
     plot::{curve, root},
     sound::{
@@ -462,7 +462,12 @@ pub(super) fn assignments(canvas: &mut Canvas<'_>, interface: &Interface, sessio
         let (back, front, text) = colours(theme::track(track).full, is_movable, theme::QUIET_PANEL);
         let area = value_card(canvas, column, back);
         let number = chop_value(interface, session, column).unwrap_or(destination.number);
-        if let Some(symbol) = symbol_of(session, track, destination.place, number) {
+        let symbol = if interface.screen() == Screen::Inserts {
+            kind_of(session, track, destination.place)
+        } else {
+            symbol_of(session, track, destination.place, number)
+        };
+        if let Some(symbol) = symbol {
             draw_symbol(canvas, &symbol, area, front);
         }
         if is_movable {
@@ -503,6 +508,14 @@ fn stored(
 }
 
 /// Returns what stands for a value with this number in a module.
+fn kind_of(session: &Session, track: TrackIndex, place: Place) -> Option<Symbol> {
+    let Place::Insert(slot) = place else {
+        return None;
+    };
+    let kind = session.effects().slot(track, slot).kind()?;
+    Some(Symbol::Icon(kind_icons(kind).0))
+}
+
 fn symbol_of(session: &Session, track: TrackIndex, place: Place, number: u8) -> Option<Symbol> {
     match place {
         Place::Instrument => value_of(session, track, number).0,
@@ -857,7 +870,7 @@ pub(crate) fn moving_marks(interface: &Interface, session: &Session) -> [Option<
                 mark(card.into(), (track, destination), on_card(card))
             });
         }
-        Screen::Sound | Screen::Insert => false,
+        Screen::Sound | Screen::Inserts | Screen::Insert => false,
         Screen::Track => true,
         Screen::Overview
         | Screen::Mixer
@@ -872,7 +885,6 @@ pub(crate) fn moving_marks(interface: &Interface, session: &Session) -> [Option<
         | Screen::Modulators
         | Screen::Modulator
         | Screen::Connections
-        | Screen::Inserts
         | Screen::Sends
         | Screen::Projects
         | Screen::SaveQuestion => return [None; 4],
