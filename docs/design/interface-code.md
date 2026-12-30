@@ -175,7 +175,7 @@ A step looks for the changes in one strip after the other, and draws at most one
 
 A step goes on with the next strip while 40,000 of its estimated cycles are left. It ends when it finds a second region.
 
-A strip with many shapes takes several steps in stage 2, and a region in stage 3. A step begins no further shape after an estimated 80,000 cycles, and the next one goes on from there. The estimates are rough constants for each kind of shape and for each note (`Canvas::limited`), so a step may need about twice as much. A selected note in a melody also counts its frame. The clips are walked in the groups of up to 8 notes in which they lie in memory, and a later step leaves out the parts that are done. The steps share the last seven curves (`Canvas::curve`), so a curve is computed once for all its strips and layers. Seven is the number of curves side by side in the lower row of the choice of an engine, and no other screen has more, also while fast values draw both edges of a curve. A step that has computed a curve with an estimate of 50,000 cycles or more ends there, and the next one draws it. Computing a curve that falls and drawing its thick lines in one step took up to 26% of a block (estimated on 2026-12-30). Each picture brings only the function for its heights. The code for the layers, the known curves, and the lines between the places exists once, because a copy for each picture made the release build 45 KB larger. A test counts the computations for a whole picture of that screen and of the first screen of the pads. Each change of what the interface shows drops them. If the content changes meanwhile, the strip or the region begins anew. A region is passed on only when it is complete.
+A strip with many shapes takes several steps in stage 2, and a region in stage 3. A step begins no further shape after an estimated 80,000 cycles, and the next one goes on from there. The estimates are rough constants for each kind of shape and for each note (`Canvas::limited`), so a step may need about twice as much. A selected note in a melody also counts its frame. The clips are walked in the groups of up to 8 notes in which they lie in memory, and a later step leaves out the parts that are done. The steps share the last seven curves (`Canvas::begin_curve`), so a curve is computed once for all its strips and layers. Seven is the number of curves side by side in the lower row of the choice of an engine, and no other screen has more, also while fast values draw both edges of a curve. A step that has computed a curve with an estimate of 50,000 cycles or more ends there, and the next one draws it. Computing a curve that falls and drawing its thick lines in one step took up to 26% of a block (estimated on 2026-12-30). A step takes the rows of a known curve from their place without a copy, and the pictures of fast values add 10,000 cycles to the estimate of each edge. Each picture brings only the function for its heights. The passes, the layers, the known curves, and the lines between the places are in one copy (`Drawing` in `vave-ui`), because a copy for each picture made the release build 45 KB larger. A test counts the computations for a whole picture of that screen and of the first screen of the pads. Each change of what the interface shows drops them. If the content changes meanwhile, the strip or the region begins anew. A region is passed on only when it is complete.
 
 If the content changes between the stages 2 and 3, the checksum no longer fits the drawn tile. The tile then loses it and is drawn again in the next round.
 
@@ -200,7 +200,7 @@ Each screen without another rule in this list is drawn four times, 46 ms apart, 
 
 CPU0 has about 928,800 cycles in a block of 128 frames (calculated for 320 MHz). A step may need 20% of them, which is a proposal, because the audio needs most of a block. The recipe fails if any step needs more, and `just check-device` runs it.
 
-The table holds estimates with the firmware profile, each for the dearest scene of the demo. A later picture is the dearest of the three after the first one. The last three columns are the slowest step with full clips, long notes, and full rolls. Since this table was made, the pages for effects, modulators, and chops have come, and the values of the older screens have moved a little. In the build that joins them, the slowest step of all screens needs 19.0% of a block, on page 2 of the snare (estimated on 2026-12-29):
+The table holds estimates with the firmware profile, each for the dearest scene of the demo. A later picture is the dearest of the three after the first one. The last three columns are the slowest step with full clips, long notes, and full rolls. Since this table was made, the pages for effects, modulators, and chops have come, and the values of the older screens have moved a little. In the build that joins them, the slowest step of all screens needs 19.2% of a block, on a page of an FM hit with a fast modulator (estimated on 2026-12-30):
 
 | Screen | Whole picture, million cycles | Later picture, million cycles | Most tiles of a later picture | Slowest step, part of a block | Full clips | Long notes | Full rolls |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -229,26 +229,31 @@ For the screens of the sounds, this table also gives the most steps of a later p
 | Screen | Whole picture, million cycles | Later picture, million cycles | Steps of a later picture | Slowest step, part of a block |
 | --- | --- | --- | --- | --- |
 | First screen of a synthesizer | 3.40 to 3.78 | 0.005 | 2 | 11.2% |
-| Pages of a synthesizer | 2.49 to 3.68 | 0.72 to 2.26 | 19 to 36 | 7.4 to 15.9% |
-| Choice of an engine | 3.67 | 2.55 | 45 | 12.1% |
+| Pages of a synthesizer | 3.29 to 4.64 | 1.00 to 2.92 | 19 to 39 | 8.7 to 15.1% |
+| Pages of a synthesizer while an LFO moves four values | 3.41 to 5.17 | 1.32 to 4.14 | 19 to 47 | 11.3 to 16.6% |
+| The same pages while the LFO is too fast for the display | 3.80 to 6.65 | 0.40 to 4.10 | 8 to 45 | 11.2 to 17.9% |
+| Choice of an engine | 4.08 | 2.88 | 45 | 11.9% |
 | First screen of the drum kit | 4.25 | 0.005 | 2 | 11.0% |
-| Pages of a hit | 3.11 to 5.08 | 0.80 to 2.35 | 16 to 29 | 9.9 to 17.6% |
-| Pages of a chop | 4.65 to 6.26 | 3.28 to 3.36 | 41 to 42 | 15.4 to 15.7% |
-| Slots of a track, with one to three effects | 2.48 to 3.91 | 0.85, after a turn of a mix | 16 | 8.6 to 12.2% |
-| Page of a filter, a distortion, or an EQ, with all its pages and turns | 4.28 to 4.55 | not measured | not measured | 12.4 to 18.0% |
-| The same page while an LFO moves four values | 4.31 to 4.58 | 1.03 to 2.11 | 13 to 28 | 12.6 to 16.2% |
-| The same page while the LFO is too fast for the display | 5.94 to 6.11 | 0.03 | 2 | 17.6 to 18.3% |
-| Pages of the other insert effects, the delay, and the reverb | 2.53 to 3.61 | not measured | not measured | 8.1 to 10.8% |
-| Mixer while all 16 values move | 4.69 | 1.41 | 19 | 13.0% |
-| Amounts of a modulator, while LFO is held | 4.72 | 0.51, while the point and four marks move | 6 | 15.9% |
-| Page of a sound whose four values move | 4.90 | 0.28, while the marks move | 4 | 17.6% |
-| Amounts of a modulator, while LFO is held, with all four modulators on each of the four values | 4.68 to 4.76 | 0.47 to 0.52 | 5 | 15.7 to 16.9% |
-| Page of an effect or a sound with all four modulators on each of the four values | 4.64 to 4.92 | 0.02 to 0.44 | 5 | 14.6 to 17.6% |
-| Connections of a modulator | 3.20 | 0.01 | 2 | 8.0% |
-| Modulators of a track | 4.08 | 1.76, while all four points move | 24 | 11.3% |
-| Pages of a modulator | 3.42 to 4.24 | not measured | not measured | 9.9 to 15.2% |
+| Pages of a hit | 4.03 to 6.41 | 1.08 to 2.81 | 16 to 30 | 11.3 to 18.8% |
+| Pages of a hit while an LFO moves four values | 4.17 to 6.49 | 0.46 to 3.86 | 5 to 38 | 12.8 to 18.3% |
+| The same pages while the LFO is too fast for the display | 4.58 to 9.60 | 0.02 to 1.27 | 2 to 15 | 13.2 to 19.2% |
+| Pages of a chop | 5.45 to 6.99 | 3.60 to 3.81 | 41 to 42 | 16.5 to 16.6% |
+| Pages of a chop while an LFO moves its values, slow or fast | 5.11 to 6.03 | 0.02 to 1.57 | 2 to 20 | 10.6 to 12.7% |
+| Slots of a track, with one to three effects | 3.26 to 4.74 | 1.18, after a turn of a mix | 16 | 9.8 to 14.2% |
+| Slots of a track while an LFO moves every mix | 4.86 | 1.00 | 12 | 15.1% |
+| Pages of the insert effects, the delay, and the reverb | 2.81 to 4.52 | 1.55 to 4.40 | 23 to 63 | 12.0 to 17.9% |
+| Page of an insert effect while an LFO moves four values | 3.87 to 4.64 | 1.21 to 2.39 | 15 to 30 | 15.0 to 19.0% |
+| The same page while the LFO is too fast for the display | 5.82 to 7.51 | 0.03 | 2 | 15.0 to 18.3% |
+| Mixer while all 16 values move | 4.69 | 1.32 | 16 | 14.3% |
+| Amounts of a modulator, while LFO is held | 4.63 | 0.60, while the point and four marks move | 7 | 15.2% |
+| Page of a sound whose four values move | 5.66 | 3.29 | 39 | 18.1% |
+| Amounts of a modulator, while LFO is held, with all four modulators on each of the four values | 4.60 to 4.67 | 0.52 to 0.55 | 5 | 17.2 to 18.3% |
+| Page of an effect or a sound with all four modulators on each of the four values | 5.55 to 5.67 | 0.03 | 2 | 15.5 to 17.2% |
+| Connections of a modulator | 3.27 | 0.01 | 2 | 8.2% |
+| Modulators of a track | 4.40 | 1.95, while all four points move | 26 | 13.1% |
+| Pages of a modulator | 3.69 to 4.34 | 3.69 to 4.35 | 62 | 13.4 to 17.1% |
 
-With one step in each block, a turn of a knob on a page shows within 0.10 s, on a page of a chop within 0.13 s, and a turn in the choice of an engine within 0.13 s (calculated). The slowest turn of the synthesizers is the one that switches the unison, because it changes the whole page. A test limits the steps of a turn on the pages to 38. The mode of a chop changes all four values and the waveform with one turn, so there the limit is 48 steps, or 0.14 s (proposal).
+With one step in each block, a turn of a knob on a page shows within 0.11 s, on a page of a chop within 0.13 s, and a turn in the choice of an engine within 0.13 s (calculated). The slowest turn of the synthesizers is the one that switches the unison, because it changes the whole page. A test limits the steps of a turn on the pages to 38. The mode of a chop changes all four values and the waveform with one turn, so there the limit is 48 steps, or 0.14 s (proposal).
 
 With full rolls, a picture costs up to 21 million cycles, so it appears late, and the audio does not wait for it.
 
