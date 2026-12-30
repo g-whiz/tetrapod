@@ -63,6 +63,7 @@ exists = "The selected engine exists."
 playing = "The song plays."
 armed = "A track is armed."
 effect = "The slot holds an effect."
+active-effect = "The slot holds an effect that is on."
 
 [groups.top]
 rest = { GLO = "pulse" }
@@ -728,6 +729,7 @@ controls = [
     { control = "ENV", does = "opens", to = "chop-envelope", light = "solid", what = "Opens the envelope of the chop", source = "OD-157" },
     { control = "OCT-", does = "opens", to = "track-sampler", light = "solid", what = "Leads back to the grid", source = "proposal" },
     { control = "WHITE 1-16", does = "plays", sign = "The waveform changes to the played chop", what = "Play a chop and show it", source = "proposal" },
+    { control = "KNOB 1", holding = "LFO", does = "nothing", what = "Nothing, because a modulator moves no speed", source = "code" },
 ]
 
 [[context]]
@@ -753,6 +755,10 @@ controls = [
     { control = "OCT-", does = "opens", to = "chop-sound", light = "solid", what = "Shows the sound page", source = "code" },
     { control = "HOME", does = "opens", to = "track-sampler", light = "solid", what = "Leads to the grid", source = "OD-110" },
     { control = "WHITE 1-16", does = "plays", sign = "The waveform changes to the played chop", what = "Play a chop and show it", source = "proposal" },
+    { control = "KNOB 1", holding = "LFO", does = "nothing", what = "Nothing, because a modulator moves no value of the envelope", source = "code" },
+    { control = "KNOB 2", holding = "LFO", does = "nothing", what = "Nothing, because a modulator moves no value of the envelope", source = "code" },
+    { control = "KNOB 3", holding = "LFO", does = "nothing", what = "Nothing, because a modulator moves no value of the envelope", source = "code" },
+    { control = "KNOB 4", holding = "LFO", does = "nothing", what = "Nothing, because a modulator moves no value of the envelope", source = "code" },
 ]
 
 [[context]]
@@ -891,10 +897,10 @@ level = 4
 parent = "track-synth"
 parents = ["track-drums", "track-sampler", "track-synth"]
 built = true
-looks = "Three slots and the sends in a chain"
+looks = "Three slots with the icons of their effects, each above its knob"
 try = ["FX", "FX, ALGORITHM 1"]
 screen = "Inserts"
-use = ["top", "undo", "of-track", "track", "octave-with-seq"]
+use = ["top", "undo", "of-track", "track", "assign", "octave-with-seq"]
 controls = [
     { control = "FX", does = "nothing", what = "Nothing, because HOME leads back", source = "code" },
     { control = "HOME", does = "opens", to = [
@@ -911,16 +917,21 @@ controls = [
         "ring-modulator",
     ], light = "solid", when = "effect", what = "Opens the selected effect", source = "OD-109" },
     { control = "SELECT", does = "selects", shows = "the yellow frame", what = "Selects a slot", source = "OD-109" },
-    { control = "KNOB 1", does = "changes", when = "effect", shows = "the line through or past the slot", what = "Switches the effect in slot 1 on or off", source = "OD-215" },
-    { control = "KNOB 2", does = "changes", when = "effect", shows = "the line through or past the slot", what = "Switches the effect in slot 2 on or off", source = "OD-215" },
-    { control = "KNOB 3", does = "changes", when = "effect", shows = "the line through or past the slot", what = "Switches the effect in slot 3 on or off", source = "OD-215" },
-    { control = "ALGORITHM", does = "changes", shows = "the name of the effect", what = "Changes the kind of the effect", replaces = "the effect with its settings", safe = "undo", source = "proposal" },
+    { control = "KNOB 1", does = "changes", when = "active-effect", shows = "the value, and the brightness of the two ways of the sound", what = "Changes the mix of the effect in slot 1", source = "a wish of the owner of 2026-12-29" },
+    { control = "KNOB 2", does = "changes", when = "active-effect", shows = "the value, and the brightness of the two ways of the sound", what = "Changes the mix of the effect in slot 2", source = "a wish of the owner of 2026-12-29" },
+    { control = "KNOB 3", does = "changes", when = "active-effect", shows = "the value, and the brightness of the two ways of the sound", what = "Changes the mix of the effect in slot 3", source = "a wish of the owner of 2026-12-29" },
+    { control = "KNOB 4", does = "changes", when = "effect", shows = "the line through or past the slot", what = "Switches the effect in the selected slot on or off", source = "OD-215, and a proposal for the knob" },
+    { control = "KNOB 1", holding = "LFO", does = "changes", feature = "assign", when = "active-effect", shows = "an arrow at the value", what = "Assigns the chosen modulator to the mix of slot 1, and sets the amount", source = "OD-108" },
+    { control = "KNOB 2", holding = "LFO", does = "changes", feature = "assign", when = "active-effect", shows = "an arrow at the value", what = "Assigns the chosen modulator to the mix of slot 2, and sets the amount", source = "OD-108" },
+    { control = "KNOB 3", holding = "LFO", does = "changes", feature = "assign", when = "active-effect", shows = "an arrow at the value", what = "Assigns the chosen modulator to the mix of slot 3, and sets the amount", source = "OD-108" },
+    { control = "KNOB 4", holding = "LFO", does = "nothing", what = "Nothing, because no modulator moves the switch", source = "code" },
+    { control = "ALGORITHM", does = "changes", shows = "the icon of the effect", what = "Changes the kind of the effect", replaces = "the effect with its settings", safe = "undo", source = "proposal" },
     { control = "WHITE 1-16", does = "plays", sign = "The keys play the instrument on every screen of a track", what = "Play the instrument", source = "proposal" },
 ]
 
 [[context]]
 id = "filter"
-name = "Page of a filter"
+name = "Pages of a filter"
 level = 5
 parent = "effects"
 built = true
@@ -935,6 +946,7 @@ use = [
     "assign",
     "sound",
     "sound-knobs",
+    "pages",
     "octave-with-seq",
     "insert",
 ]
@@ -1060,6 +1072,8 @@ use = [
 controls = [
     { control = "KNOB 3", does = "nothing", what = "Nothing, because the effect has two values", source = "code" },
     { control = "KNOB 4", does = "nothing", what = "Nothing, because the effect has two values", source = "code" },
+    { control = "KNOB 3", holding = "LFO", does = "nothing", what = "Nothing, because the effect has two values", source = "code" },
+    { control = "KNOB 4", holding = "LFO", does = "nothing", what = "Nothing, because the effect has two values", source = "code" },
 ]
 
 [[context]]

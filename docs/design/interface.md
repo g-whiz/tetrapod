@@ -342,7 +342,7 @@ Section 5.15 proposes the details.
 
 ### 3.24. Switch of an Effect
 
-On the screen with the effects of a track, knobs 1 to 3 switch the inserts in slots 1 to 3 on and off. The page of an insert has no switch (OD-215).
+The screen with the effects of a track switches each insert on and off, and the page of an insert has no switch (OD-215). Knobs 1 to 3 were the switches at first. After a trial on the unit, the owner wished for a knob for the mix of each slot there, so knobs 1 to 3 turn the mixes now, and knob 4 switches the insert in the selected slot (proposal, Section 5.10.1).
 
 ### 3.25. Armed Track
 
@@ -480,7 +480,7 @@ This table gives the functions that change with the screen. A cell or a part of 
 | Step editor of a sampler clip | The 16 steps in view | 1 to 8 choose the chop, and 9 and 10 the set of 8 (OD-185, Section 5.8) | Chooses the chop. While a step is held, changes the length of its note (OD-188). | Change the values of the held note (OD-190) | PRESETS turns the pages of 16 steps (OD-202), or the pages of values while a step is held (Section 5.8). ALGORITHM has its general function. |
 | Step editor of a melody | Enter notes at the selected step (OD-76) | Enter notes, as the white keys do (OD-76) | Moves the selected step. OD-76 suggests a knob, and SELECT is the proposed one. | Change the values of the held note (OD-190) | PRESETS turns the pages of 16 steps (OD-201), or the pages of values while a note is held (Section 5.8). ALGORITHM scrolls the view up and down. |
 | Curve of an automated value | The steps. While one is held, the knob of the value sets it there (OD-191). | - | - | The knob of the value sets it at the held step (OD-191) | - |
-| Effects of a track | Play the instrument | Section 5.6 | Chooses the card, and EDIT opens it (OD-109) | 1 to 3 switch the inserts in slots 1 to 3 on and off (OD-215). 4: - | General function |
+| Effects of a track | Play the instrument | Section 5.6 | Chooses the slot, and EDIT opens it (OD-109) | 1 to 3 turn the mix of their slot, and 4 switches the selected one (Section 5.10.1) | General function |
 | Page of an insert | Play the instrument | Section 5.6 | Chooses the type of a distortion (Section 5.10.1). For the other inserts: - | Change the values of the insert (Section 5.10.1) | General function |
 | View of the four modulators of a track | Question 21 in Section 6 | - | Moves through the four modulators (OD-106, OD-206) | - | General function |
 | Page of a modulator | Play the instrument, or select one of the 16 steps on the page of the steps | Section 5.6 | - | Change the values of the modulator (Section 5.10.2) | General function |
@@ -740,20 +740,23 @@ The owner has been told of two more changes to the sketch, which are proposals:
 
 #### 5.10.1. Effects of a Track
 
-The screen has four cards in rows: one for each of the three insert slots (OD-6), and one for the two sends (OD-113). A line shows the way of the sound. It runs through a slot that is on, and past one that is off or empty.
+On 2026-12-29, the owner tried the effects on the unit and wished for two changes to the screen of the slots: a knob for the mix of dry and wet for each active slot, and an icon that shows which kind of effect is loaded in each slot. Both exist. On the same day, the owner saw pictures of the new screen and said that they look good. The screen shows the three insert slots (OD-6) side by side, each above its knob. A line shows the way of the sound. It runs through a slot that is on, and past one that is off or empty. At a mix below 100%, it splits, and each part is as bright as its share.
 
-Knobs 1 to 3 switch the inserts on and off (Section 3.24). The knob of an empty slot does nothing (proposal).
+- Each of the six kinds has one icon without a name. It stands in its slot, on the page of the effect, and at the mix of the slot while LFO is held. The icons differ in their shapes, so nobody needs the colour to tell them apart. An effect that is off keeps its icon, but dim.
+- An empty slot has only an outline and a plus, as an empty track has on the overview (OD-182).
+- Knob 4 switches the effect in the selected slot (proposal). Knobs 1 to 3 do nothing for an empty slot and for an effect that is off (proposal). A modulator can move the mix of an effect that is on, so LFO works on this screen too.
 
-A page of an insert shows a curve and up to four values, so an insert with more values has several pages (OD-112). The project proposes these pages, as the sketches show them:
+The page of an insert has no switch (Section 3.24). It shows a curve and up to four values, so an insert with more values has several pages (OD-112). The project proposes these pages, as the sketches show them:
 
 | Page | Curve | Knob 1 | Knob 2 | Knob 3 | Knob 4 |
 | --- | --- | --- | --- | --- | --- |
-| Filter | The frequencies that pass, with a dot at the cutoff | Type | Cutoff | Resonance | Slope |
+| Filter, page 1 | The frequencies that pass, with a dot at the cutoff | Type | Cutoff | Resonance | Slope |
+| Filter, page 2 | As on page 1 | - | - | - | Mix |
 | Distortion, page 1 | How the input is bent, and a wave before and after | Drive | Bias | Tone | Mix |
 | Distortion, page 2 | Not drawn | Level | - | - | - |
 | EQ, page 1 | The gain at each frequency, with a numbered dot for each band | Gain of the low shelf | Gain of peak 1 | Gain of peak 2 | Gain of the high shelf |
 | EQ, page 2 | As on page 1 | Frequency of the low shelf | Frequency of peak 1 | Frequency of peak 2 | Frequency of the high shelf |
-| EQ, page 3 | As on page 1 | - | Width of peak 1 | Width of peak 2 | - |
+| EQ, page 3 | As on page 1 | - | Width of peak 1 | Width of peak 2 | Mix |
 
 - Filter: The slope is 6, 12, or 24 dB (OD-208, and Section 8.1 of `docs/design/engine.md`).
 - Distortion: The owner wants more options (OD-207), and the project proposes 8 types. A row at the top of the page shows them, and SELECT chooses one. Section 7.3 of `docs/design/engine.md` lists them and says what the engine lacks.

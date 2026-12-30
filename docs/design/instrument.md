@@ -512,18 +512,21 @@ The third run has both. In addition, the four modulators of each track, the samp
 | 3 | 60.8% | 77.0% | 81.5% | 83.1% | 87.3% | 2.6% | 31.6% | 41.8% | At least 24 | 42 ms |
 | 4 | 61.2% | 74.2% | 81.4% | 83.3% | 86.7% | 1.7% | 32.1% | 44.7% | At least 24 | 42 ms |
 
-Before the modulators could move the equalizers and the sampler, the same run had a mean of 55.7% to 58.2% and a slowest block of 80.1%. An equalizer whose bands move needs 42,100 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
+Before the modulators could move the equalizers and the sampler, the same run had a mean of 55.7% to 58.2% and a slowest block of 80.1%. An equalizer whose bands move needs 42,200 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
 
-The last run also chooses the most expensive settings that the controls reach. The filters of the first slot and of both synthesizers have 24 dB per octave, and the distortion is a sine fold with a bias, a tone, and a mix (calculated by the same model):
+The last run also chooses the most expensive settings that the controls reach. The filters of the first slot and of both synthesizers have 24 dB per octave, and the distortion is a sine fold with a bias and a tone. Every effect has a mix of 50% (calculated by the same model, on 2026-12-30):
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | Slowest block while knobs turn on the pages of the three effects | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 69.3% | 82.2% | 87.9% | 82.7% | 89.8% | 4.3% | 40.5% | 55.7% | At least 25 | 41 ms |
-| 2 | 72.1% | 86.4% | 90.5% | 90.1% | 94.0% | 1.9% | 41.6% | 56.3% | At least 24 | 42 ms |
-| 3 | 69.4% | 87.4% | 88.3% | 84.6% | 90.3% | 2.9% | 40.7% | 52.4% | At least 24 | 41 ms |
-| 4 | 70.7% | 85.0% | 90.5% | 87.0% | 91.6% | 2.0% | 41.2% | 54.9% | At least 23 | 41 ms |
+| 1 | 71.4% | 85.4% | 90.7% | 90.6% | 95.3% | 3.7% | 42.8% | 58.6% | At least 25 | 42 ms |
+| 2 | 74.4% | 89.5% | 93.4% | 96.3% | 96.9% | 1.0% | 43.9% | 58.7% | At least 22 | 42 ms |
+| 3 | 71.7% | 88.7% | 93.6% | 94.8% | 95.8% | 2.1% | 42.7% | 55.3% | At least 24 | 42 ms |
+| 4 | 72.9% | 88.2% | 93.1% | 94.4% | 94.1% | 1.2% | 43.5% | 57.6% | At least 24 | 46 ms |
 
-- No block is late in this run, but a block with turning knobs needs up to 94.0%. Another image can differ by one or two points, because the linker places its functions a little differently (inferred). Two images of an earlier commit from different computers did. The model was 1% to 5% too low on CPU0, so a late block on the unit is possible with these settings.
+- No block is late in this run, but a block with turning knobs needs up to 96.9%. An image of almost the same code from another computer needed 99.1%, because the linker placed its functions a little differently (inferred).
+- With the mixes of the filter and the equalizer at 100%, the same image has a mean of up to 71.5%, and up to 94.9% in a block with turning knobs. The build before these two could be mixed had 71.6% and 95.1%, so a mix at 100% costs nothing that this run can show. The tables above come from a build with the new functions of the buttons and without these two mixes, and the table of this run from one with the mixes and the old functions. No run has measured both together yet.
+- The mixes add about 3% of a block to the highest mean and to the slowest block without a turning knob, and 2% to the highest value with one.
+- The model was 1% to 5% too low on CPU0, so a late block on the unit is possible with these settings.
 - The loop of the filters with 6 and 24 dB per octave now runs from RAM. With the list before that, scene 2 of this run had a mean of 75.0% and a slowest block of 96.4%, and the water stood still for up to 76 ms. With the same new list without this loop, they were 73.4%, 93.9%, and 75 ms.
 - A picture that is late now stops for the water (Section 3.4 of `docs/design/interface-code.md`). Before that, the same code gave 54 ms or 64 ms in scene 2, depending on where the linker put it.
 
@@ -562,7 +565,7 @@ What to try:
 - [ ] ENV on the bass or the pads, then the knobs. Do you hear each change?
 - [ ] On the first screen of the drums, choose a hit with a key or SELECT. Turn PRESETS for its type and ALGORITHM for its engine. Does each sound come at once, and does it fit its type? Judge the sounds of FM and Noise above all, because nobody has judged them yet. Hold GLO and tap OCT- to bring the old sound back.
 - [ ] On a page of the bass, hold LFO and turn a knob. Does the sound move, and does the picture show it? A turn back to 0 ends it. LFO with EDIT opens the four modulators.
-- [ ] FX with a track selected opens its three effects. SELECT chooses the slot, and ALGORITHM its kind. Knobs 1 to 3 switch the slots on and off. EDIT opens the pages with the values, and OCT- and OCT+ turn them.
+- [ ] FX with a track selected opens its three effects. SELECT chooses the slot, and ALGORITHM its kind. An icon shows the kind in each slot. Knobs 1 to 3 turn the mix of the slot above them without a click, and knob 4 switches the selected slot. EDIT opens the pages with the values, and OCT- and OCT+ turn them.
 - [ ] On the page of a distortion, SELECT chooses one of 8 types. Does a change of the type, or of `Tone` from 0 dB, click?
 - [ ] On the page of a filter, knob 4 sets the slope to 6, 12, or 24 dB. On page 4 of the bass or the pads, knob 1 chooses one of seven filters. Does the curve fit what you hear?
 - [ ] LFO with EDIT, then ALGORITHM, chooses the kind of a modulator. The LFO has a polarity and no fade-in, and random has a range, a largest step, and a repeat length.

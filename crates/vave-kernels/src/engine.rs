@@ -92,6 +92,11 @@ pub(crate) const KERNELS: &[Kernel] = &[
         (20, 0x1690_533f_7bbb_5992),
     ),
     Kernel::from_state(
+        "insert-filter-mixed",
+        |memory, emit| inserts::run_single(memory, &inserts::FILTER_MIXED, emit),
+        (20, 0x0a63_51a8_677d_f7c4),
+    ),
+    Kernel::from_state(
         "insert-filter-low-6",
         |memory, emit| inserts::run_single(memory, &inserts::LOW_6, emit),
         (20, 0x478b_d96d_c92a_e48f),

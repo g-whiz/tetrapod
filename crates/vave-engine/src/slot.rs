@@ -114,7 +114,7 @@ impl InsertSlot {
     pub const fn new(index: InsertIndex) -> Self {
         Self {
             index,
-            present: Insert::Empty,
+            present: Insert::EMPTY,
             leaving: None,
             unknown: None,
             module: Module::First,
@@ -223,26 +223,42 @@ impl InsertSlot {
             self.module = Module::Known;
             self.present.set(values);
         } else if self.leaving.is_none() {
-            let mut next = Insert::new(*wanted, values);
-            next.start_from(left, right);
-            let warm_up = next.warm_up_ticks();
-            let last = mem::replace(&mut self.present, next);
-            if self.module != Module::First {
-                self.leaving = Some(Leaving {
-                    insert: last,
-                    waiting: warm_up,
-                    fade: Crossfade::new(),
-                });
-            }
-            self.module = Module::Known;
+            self.change(tick, left, right);
         }
+        if self.leaving.is_some() {
+            self.fade(left, right);
+        } else {
+            self.present.process(left, right);
+        }
+    }
+
+    /// Starts the insert that a tick asks for. This is rare, so the code stays out of that of
+    /// each tick.
+    #[inline(never)]
+    fn change(&mut self, tick: &SlotTick, left: &TickBuffer, right: &TickBuffer) {
+        let mut next = Insert::new(tick.wanted, &tick.values);
+        next.start_from(left, right);
+        let warm_up = next.warm_up_ticks();
+        let last = mem::replace(&mut self.present, next);
+        if self.module != Module::First {
+            self.leaving = Some(Leaving {
+                insert: last,
+                waiting: warm_up,
+                fade: Crossfade::new(),
+            });
+        }
+        self.module = Module::Known;
+    }
+
+    /// Fades from the insert that leaves to the present one.
+    #[inline(never)]
+    fn fade(&mut self, left: &mut TickBuffer, right: &mut TickBuffer) {
         let Some(Leaving {
             insert,
             waiting,
             fade,
         }) = &mut self.leaving
         else {
-            self.present.process(left, right);
             return;
         };
         let mut old = [*left, *right];

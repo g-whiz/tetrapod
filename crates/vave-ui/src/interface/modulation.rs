@@ -86,7 +86,12 @@ impl Interface {
         !self.shows_chops()
             && matches!(
                 self.screen,
-                Screen::Overview | Screen::Mixer | Screen::Track | Screen::Sound | Screen::Insert
+                Screen::Overview
+                    | Screen::Mixer
+                    | Screen::Track
+                    | Screen::Sound
+                    | Screen::Inserts
+                    | Screen::Insert
             )
     }
 
@@ -107,6 +112,15 @@ impl Interface {
                 self.effect_knobs(session)
                     .map(|number| number.map(destination).map(of_track))
             }
+            Screen::Inserts => {
+                let mut slots = session.effects().slots(self.track);
+                [(); 4].map(|()| {
+                    let (slot, effect) = slots.next()?;
+                    let place = Place::Insert(slot);
+                    let destination = effect.mix().map(|number| Destination { place, number });
+                    destination.map(of_track)
+                })
+            }
             Screen::Effects
             | Screen::Macros
             | Screen::FirstFree
@@ -117,7 +131,6 @@ impl Interface {
             | Screen::Engines
             | Screen::Modulators
             | Screen::Modulator
-            | Screen::Inserts
             | Screen::Sends
             | Screen::Projects
             | Screen::SaveQuestion
@@ -180,11 +193,11 @@ impl Interface {
             Knob::Four => 3,
             Knob::Select | Knob::Presets => return,
         };
-        self.modulation.is_assigning = true;
         let destinations = self.destinations(session);
         let Some((track, destination)) = destinations.get(number).copied().flatten() else {
             return;
         };
+        self.modulation.is_assigning = true;
         self.track = track;
         let parameter = session.parameter(self.track, destination);
         if parameter.is_some_and(|(descriptor, _)| is_movable(&descriptor)) {
