@@ -28,7 +28,7 @@ use crate::{
     instrument::LOUD,
     prototype::{FIRST_KEY, SCENE_KEY},
     second_core,
-    unit::{Answer, Unit, WATCHDOG_RESET, record_words},
+    unit::{Answer, CONNECTION_MS, MHZ, Unit, WATCHDOG_RESET, record_words},
 };
 
 pub(crate) const POWER_ON: u8 = 0;
@@ -170,6 +170,7 @@ pub(crate) struct Images<'a> {
     test: &'a [u8],
     /// Whether the second processor starts when an image starts it.
     starts_second_core: bool,
+    connection_ms: u64,
     boots: &'a Cell<Boots>,
 }
 
@@ -179,12 +180,23 @@ impl<'a> Images<'a> {
             release,
             test,
             starts_second_core: true,
+            connection_ms: CONNECTION_MS,
             boots,
         }
     }
 
-    /// Returns the release build as it is, for a scenario that boots it.
-    pub(crate) fn release_image(&self) -> &'a [u8] {
+    /// Boots the release build as it is.
+    pub(crate) fn unchanged_release(&self, mhz: u32) -> Unit {
+        Unit::at(self.release_image(), mhz).with_connection_limit(self.connection_ms)
+    }
+
+    /// Boots the release build with other ticks for the check of its clock.
+    pub(crate) fn release_expecting(&self, ticks: u32) -> Unit {
+        Unit::at(&with_clock_ticks(self.release_image(), ticks), MHZ)
+            .with_connection_limit(self.connection_ms)
+    }
+
+    fn release_image(&self) -> &'a [u8] {
         self.boots.set(Boots {
             release: true,
             ..self.boots.get()
@@ -211,10 +223,13 @@ impl<'a> Images<'a> {
 
     pub(crate) fn release(&self, parameters: Parameters) -> Unit {
         Unit::new(&with_parameters(self.release_image(), parameters))
+            .with_connection_limit(self.connection_ms)
     }
 
     pub(crate) fn test(&self, parameters: Parameters) -> Unit {
-        let mut unit = Unit::new(&with_parameters(self.test_image(), parameters)).require_silence();
+        let mut unit = Unit::new(&with_parameters(self.test_image(), parameters))
+            .with_connection_limit(self.connection_ms)
+            .require_silence();
         unit.bus().cpu1_rules.never_starts = !self.starts_second_core;
         unit
     }
@@ -225,7 +240,9 @@ impl<'a> Images<'a> {
             &with_parameters(self.test_image(), PATIENT),
             clock_ticks_at(OVERLOAD_MHZ),
         );
-        let mut unit = Unit::at(&image, OVERLOAD_MHZ).require_silence();
+        let mut unit = Unit::at(&image, OVERLOAD_MHZ)
+            .with_connection_limit(self.connection_ms)
+            .require_silence();
         unit.connect()?;
         unit.expect_no_reset(4_000)?;
         unit.send_command(PLAY_DEMO);
@@ -235,7 +252,9 @@ impl<'a> Images<'a> {
 
     /// Returns a unit for a start that must fail before the main loop.
     pub(crate) fn failing(&self) -> Unit {
-        Unit::slow(&with_parameters(self.test_image(), PATIENT)).require_silence()
+        Unit::slow(&with_parameters(self.test_image(), PATIENT))
+            .with_connection_limit(self.connection_ms)
+            .require_silence()
     }
 
     pub(crate) fn connected(&self, parameters: Parameters) -> Result<Unit, String> {
@@ -510,7 +529,7 @@ const SCENARIOS: &[Scenario] = &[
         Ok(unit)
     }),
     ("release build without a host", |images| {
-        let mut unit = Unit::new(images.release_image());
+        let mut unit = images.unchanged_release(MHZ);
         unit.expect_no_reset(29_000)?;
         unit.expect_record(1, NO_REASON)?;
         unit.expect_no_reset(6_000)?;
@@ -1044,9 +1063,18 @@ impl fmt::Display for RecoveryError {
 
 impl Error for RecoveryError {}
 
-fn run(release: &[u8], test: &[u8], (name, scenario): Scenario) -> Result<(), String> {
+fn run(
+    release: &[u8],
+    test: &[u8],
+    connection_ms: u64,
+    (name, scenario): Scenario,
+) -> Result<(), String> {
     let boots = Cell::default();
-    scenario(&Images::new(release, test, &boots))?.expect_unchanged_flash()?;
+    let images = Images {
+        connection_ms,
+        ..Images::new(release, test, &boots)
+    };
+    scenario(&images)?.expect_unchanged_flash()?;
     let (booted, expected) = (boots.get(), Boots::of(name));
     if booted == expected {
         Ok(())
@@ -1073,6 +1101,24 @@ pub fn check_recovery(
     test: &[u8],
     only: Option<Build>,
 ) -> Result<usize, RecoveryError> {
+    check_recovery_within(release, test, only, CONNECTION_MS)
+}
+
+/// Does the same as [`check_recovery`], but lets the host look for the USB device only for
+/// `connection_ms` of the emulated time.
+///
+/// An image that never connects then fails sooner. This is for tests with such images, so
+/// that no check of a real build depends on the limit.
+///
+/// # Errors
+///
+/// Returns the errors of [`check_recovery`].
+pub fn check_recovery_within(
+    release: &[u8],
+    test: &[u8],
+    only: Option<Build>,
+    connection_ms: u64,
+) -> Result<usize, RecoveryError> {
     if parameter_words(release) != Some(RELEASE_PARAMETERS.words())
         || parameter_words(test) != Some(TEST_PARAMETERS.words())
     {
@@ -1096,7 +1142,7 @@ pub fn check_recovery(
         for _ in 0..workers.min(scenarios.len()) {
             scope.spawn(|| {
                 while let Some(scenario) = scenarios.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    if let Err(error) = run(release, test, *scenario) {
+                    if let Err(error) = run(release, test, connection_ms, *scenario) {
                         failures
                             .lock()
                             .unwrap_or_else(PoisonError::into_inner)

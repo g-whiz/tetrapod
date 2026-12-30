@@ -4,7 +4,7 @@
 use core::ops::RangeInclusive;
 
 use crate::{
-    block::{Parameters, with_clock_ticks},
+    block::Parameters,
     clock::{
         BUS_DIVIDERS, CLOCK_PATH, CLOCK_SOURCE, ClockRegisters, Disturbance, MAIN_PLL_CONTROL,
         MAIN_PLL_MULTIPLIER, SECOND_PLL_CONTROL, SECOND_PLL_MULTIPLIER, SWITCH_WRITES,
@@ -13,7 +13,7 @@ use crate::{
         AFTER_MASKING, AT_ONCE, FAILED_STARTS, Images, KEEP_ALIVE, MASK_AND_STOP, MESSAGE,
         NO_REASON, PATIENT, POWER_ON, Scenario, answer, starts_normally,
     },
-    unit::{MHZ, Reply, StatusAnswer, Unit, WATCHDOG_RESET},
+    unit::{Reply, StatusAnswer, Unit, WATCHDOG_RESET},
 };
 
 const SWITCHED: u8 = 1;
@@ -204,7 +204,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         refuses_disturbance(images, 4, Disturbance::ChangesDividers, WRONG_STATE)
     }),
     ("unchanged image at 320 MHz", |images| {
-        let mut unit = Unit::at(images.release_image(), 320);
+        let mut unit = images.unchanged_release(320);
         unit.expect_no_reset(BY_THE_SWITCH)?;
         unit.expect_clock_writes(&[], SWITCH_WRITES)?;
         unit.connect()?;
@@ -217,18 +217,18 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         }
     }),
     ("unchanged image at 360 MHz", |images| {
-        let unit = Unit::at(images.release_image(), 360);
+        let unit = images.unchanged_release(360);
         refuses(unit, SWITCH_WRITES, WRONG_SPEED, 2_180..=2_190)
     }),
     ("clock 3.9% slower than expected", |images| {
-        starts_normally(expecting_ticks(images, 3_154))
+        starts_normally(images.release_expecting(3_154))
     }),
     ("clock 3.9% faster than expected", |images| {
-        starts_normally(expecting_ticks(images, 3_410))
+        starts_normally(images.release_expecting(3_410))
     }),
     ("clock 4.1% slower than expected", |images| {
         refuses(
-            expecting_ticks(images, 3_148),
+            images.release_expecting(3_148),
             SWITCH_WRITES,
             WRONG_SPEED,
             TICKS,
@@ -236,7 +236,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
     }),
     ("clock 4.1% faster than expected", |images| {
         refuses(
-            expecting_ticks(images, 3_417),
+            images.release_expecting(3_417),
             SWITCH_WRITES,
             WRONG_SPEED,
             TICKS,
@@ -245,7 +245,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
     (
         "clock found at 320 MHz and slower than expected",
         |images| {
-            let unit = with_registers(expecting_ticks(images, 3_148), ClockRegisters::V16);
+            let unit = with_registers(images.release_expecting(3_148), ClockRegisters::V16);
             refuses(unit, 0, WRONG_SPEED, TICKS)
         },
     ),
@@ -551,10 +551,6 @@ fn with_registers(mut unit: Unit, registers: ClockRegisters) -> Unit {
 
 fn starting_from(images: &Images<'_>, registers: ClockRegisters) -> Unit {
     with_registers(images.test(PATIENT), registers)
-}
-
-fn expecting_ticks(images: &Images<'_>, ticks: u32) -> Unit {
-    Unit::at(&with_clock_ticks(images.release_image(), ticks), MHZ)
 }
 
 /// Expects each start to end in a watchdog reset after `writes` writes of the

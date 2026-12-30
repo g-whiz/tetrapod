@@ -1,7 +1,21 @@
-use vave_emulator_runner::{RecoveryError, check_recovery};
+use vave_emulator_runner::{Build, RecoveryError, check_recovery, check_recovery_within};
 
 const PARAMETERS: usize = 0x1e0;
 const CLOCK_TICKS: usize = 0x1f0;
+
+/// How long each scenario looks for the USB device of an image that has none. The slowest
+/// build of this project needs 371 ms of the emulated time.
+const CONNECTION_MS: u64 = 500;
+
+/// What a scenario says about an image that does nothing at all.
+const REASONS: [&str; 6] = [
+    "the host found no USB device within 500 ms",
+    "the boot record is [",
+    "the clock switches made [] and 0 writes",
+    "no reset with cause 0x04 within",
+    "no download mode within",
+    "[00000000, 00000000, 00000000, 00000000, 00000000, 00000000",
+];
 
 /// `1: goto 1b`
 const ENDLESS_LOOP: [u8; 2] = [0xf7, 0x9f];
@@ -21,10 +35,18 @@ fn an_image_without_a_recovery_core_fails_every_scenario() {
         endless_loop([0, 30, 0], 2458),
         endless_loop([300, 30, 1], 2458),
     );
-    let RecoveryError::Scenarios { failures } = check_recovery(&release, &test, None).unwrap_err()
-    else {
-        panic!("the images hold the right parameters");
-    };
+    let failures = [Build::Release, Build::Test].map(|build| {
+        let error = check_recovery_within(&release, &test, Some(build), CONNECTION_MS).unwrap_err();
+        let RecoveryError::Scenarios { failures } = error else {
+            panic!("the images hold the right parameters");
+        };
+        failures
+    });
+    // One scenario boots both builds.
+    assert_eq!(failures.each_ref().map(Vec::len), [15, 138], "{failures:?}");
+    let mut failures = failures.concat();
+    failures.sort_unstable();
+    failures.dedup_by_key(|(name, _)| *name);
     for name in [
         "cold start with zeroed RAM",
         "stopped main loop",
@@ -44,6 +66,12 @@ fn an_image_without_a_recovery_core_fails_every_scenario() {
         );
     }
     assert_eq!(failures.len(), 152, "{failures:?}");
+    for (name, reason) in &failures {
+        assert!(
+            REASONS.iter().any(|text| reason.contains(text)),
+            "{name}: {reason}"
+        );
+    }
 }
 
 #[test]

@@ -164,12 +164,17 @@ enum Event {
     Reset { cause: u8 },
 }
 
+/// How long the host looks for the USB device, unless a check says otherwise.
+pub(crate) const CONNECTION_MS: u64 = 1000;
+
 pub(crate) struct Unit {
     board: Board,
     mhz: u64,
     /// How many writes the switch of the clock made in each start that a reset
     /// has ended.
     clock_writes: Vec<usize>,
+    /// How long the host looks for the USB device.
+    connection_ms: u64,
     /// The time of the last check that the audio output is silent, if it has to be.
     silent_at: Option<u64>,
     /// What the next record of a request for download mode says about the hold of the second
@@ -202,6 +207,7 @@ impl Unit {
             board: Board::power_on(image, mhz),
             mhz: mhz.into(),
             clock_writes: Vec::new(),
+            connection_ms: CONNECTION_MS,
             silent_at: None,
             hold_flags: 0,
         };
@@ -209,6 +215,12 @@ impl Unit {
         unit.bus().disable_matrix();
         unit.bus().set_expiry_keeps_running();
         unit
+    }
+
+    /// Lets the host look for the USB device only for `ms` of the emulated time.
+    pub(crate) const fn with_connection_limit(mut self, ms: u64) -> Self {
+        self.connection_ms = ms;
+        self
     }
 
     pub(crate) const fn bus(&mut self) -> &mut BoardBus {
@@ -610,14 +622,15 @@ impl Unit {
         if !self.soc().usb.cable {
             self.soc().usb_plug();
         }
-        for _ in 0..1000 {
+        let limit = self.connection_ms;
+        for _ in 0..limit {
             if self.soc().usb.product().is_some() {
                 return Ok(());
             }
             self.expect_no_reset(1)?;
         }
         Err(format!(
-            "the host found no USB device within 1,000 ms, {:?}",
+            "the host found no USB device within {limit} ms, {:?}",
             self.soc().usb.events
         ))
     }

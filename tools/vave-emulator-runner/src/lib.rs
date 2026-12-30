@@ -84,7 +84,7 @@ pub use prototype::{PrototypeError, check_prototype};
 pub use ram_reader::{RamReaderError, check_ram_reader};
 pub use ram_timing::{CommandCycles, RamTimingCheck, RamTimingError, check_ram_timing};
 pub use ram_timing_report::{TimingReport, report_ram_timing};
-pub use recovery::{Build, RecoveryError, check_recovery};
+pub use recovery::{Build, RecoveryError, check_recovery, check_recovery_within};
 pub use results::{ResultsError, check_results};
 pub use scenes::{SceneLoad, SceneSetup, check_scenes, record_scenes};
 pub use song_times::{SongReport, measure_songs, measure_songs_in_time, record_songs};
