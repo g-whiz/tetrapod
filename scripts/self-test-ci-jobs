@@ -128,6 +128,14 @@ CASES = [
     ),
     ("a line that no checker can read", WORKFLOW, "\n  documents:\n", "\n  ? extra\n  documents:\n", "cannot read the line"),
     (
+        "an empty item in the list of recipes",
+        WORKFLOW,
+        "          - check-host-features\n",
+        "          - ''\n",
+        "an item of the list recipe is empty",
+    ),
+    ("a first step without its dash", WORKFLOW, "    steps:\n", "    steps:\n      name: x\n", "the line belongs to no step"),
+    (
         "an argument that just puts together",
         JUSTFILE,
         'check-device-scenes: (check-device-scene "sound")',

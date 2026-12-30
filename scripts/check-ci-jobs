@@ -61,15 +61,15 @@ class Step:
     """A step with what stands behind its dash, its keys, and its lines as they are."""
 
     head: str
-    keys: dict = field(default_factory=dict)
-    lines: list = field(default_factory=list)
+    keys: dict[str, str] = field(default_factory=dict)
+    lines: list[str] = field(default_factory=list)
 
 
 @dataclass
 class Job:
-    keys: dict = field(default_factory=dict)
-    recipes: list = field(default_factory=list)
-    steps: list = field(default_factory=list)
+    keys: dict[str, str] = field(default_factory=dict)
+    recipes: list[tuple[str, ...]] = field(default_factory=list)
+    steps: list[Step] = field(default_factory=list)
 
 
 def load_scope():
@@ -129,11 +129,16 @@ def jobs_of(text):
         if len(path) == 3 and key is not None:
             job.keys[key] = value
         elif path[2:] == ["strategy", "matrix", "recipe"] and key is None:
-            job.recipes.append(tuple(unquote(value).split()))
+            words = unquote(value).split()
+            if not words:
+                raise SetupError(f"{WORKFLOW}:{number}: an item of the list recipe is empty")
+            job.recipes.append(tuple(words))
         if path[2:3] == ["steps"] and len(path) + (key is None) >= 4:
             is_new = raw[number - 1].lstrip().startswith("-") and len(path) + (key is None) == 4
             if is_new:
                 job.steps.append(Step(value if key is None else ""))
+            if not job.steps:
+                raise SetupError(f"{WORKFLOW}:{number}: the line belongs to no step")
             if key is not None and len(path) == 4:
                 job.steps[-1].keys[key] = value
             job.steps[-1].lines += raw[number - 1 : end - 1]
