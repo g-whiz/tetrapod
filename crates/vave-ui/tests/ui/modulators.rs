@@ -714,6 +714,12 @@ fn moving_pages() -> Vec<(String, Stage, u8)> {
     chop.tap(button(Button::OctaveUp));
     chop.read_waveforms();
     pages.push(("chop".to_owned(), chop, 1));
+    let mut stretch = first_screen(1);
+    stretch.tap(button(Button::OctaveUp));
+    stretch.tap(button(Button::OctaveUp));
+    stretch.turn(Knob::One, 1);
+    stretch.read_waveforms();
+    pages.push(("stretch of a chop".to_owned(), stretch, 1));
     for (_, stage, _) in &mut pages {
         assign_page(stage);
         stage.read_waveforms();
@@ -744,7 +750,11 @@ fn every_picture_follows_the_values_and_returns_when_the_engine_reports_none() {
             still_pictures.push(name);
         }
     }
-    assert_eq!(still_pictures, Vec::<String>::new());
+    assert_eq!(
+        still_pictures,
+        ["stretch of a chop"],
+        "its waveform shows neither the cycle nor the length"
+    );
 }
 
 #[test]
@@ -776,6 +786,7 @@ fn a_value_that_is_faster_than_the_pictures_shows_its_whole_way_and_stands_still
         stage.forget_picture();
         stage.draw();
         assert!(last == stage.display, "{name}");
+        assert!(last == stage.drawn_from(0), "{name} in one step");
     }
     assert_eq!(unchanged, Vec::<String>::new());
 }

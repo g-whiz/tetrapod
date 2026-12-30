@@ -16,6 +16,9 @@ use crate::{
 
 /// The part of the colour of a chop in what its settings take away from the waveform, of 256.
 const LOST_SHARE: u16 = 48;
+/// The estimated cycles by which the lines of a waveform on a page exceed what the canvas counts
+/// for them. Three waveforms above each other would take too long for one step.
+const LINES_CYCLES: u32 = 30_000;
 
 /// Draws the lines of a waveform, whose loudest sample is `height` pixels away from the row
 /// `middle`.
@@ -77,8 +80,12 @@ fn moved_waveform(
     let back = theme::PANEL;
     let lost = back.mixed(colour, LOST_SHARE);
     waveform(canvas, x, columns, (middle, height), lost);
-    let between = (high > low).then_some((high, crossed(colour, back)));
+    let is_blurred = high > low;
+    let between = is_blurred.then_some((high, crossed(colour, back)));
     for (level, colour) in between.into_iter().chain([(low, colour)]) {
+        if is_blurred && !canvas.begin_part(LINES_CYCLES) {
+            continue;
+        }
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
