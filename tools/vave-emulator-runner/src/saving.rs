@@ -1,6 +1,13 @@
 //! Saves projects with the firmware, as a user does at the panel.
 
-use core::{iter, ops::Range};
+use core::{
+    ops::Range,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+use std::{
+    sync::{Mutex, PoisonError},
+    thread,
+};
 
 use vave_hal::{
     Facts,
@@ -20,7 +27,7 @@ use crate::{
     flash_sector::written_byte,
     instrument::LOUD,
     machine::NOMINAL_MHZ,
-    prototype::{CLIP_KEYS, EDIT, FIRST_KEY, HOME, PLAY, SCENE_KEY, Script},
+    prototype::{CLIP_KEYS, EDIT, FIRST_KEY, HOME, PLAY, SCENE_KEY, SEL, SELECT, Script},
     store_board::{CYCLES_PER_MS, StoreBoard, Use, chip, size_of_image},
     unit::BATTERY_CHANNEL,
 };
@@ -185,6 +192,24 @@ impl<'a> Unit<'a> {
     fn await_save(&mut self) -> Checked<u32> {
         let first = self.operations()?;
         self.tap(SAVE)?;
+        self.await_end(first)
+    }
+
+    /// Deletes the open project in the list.
+    fn delete(&mut self) -> Checked<u32> {
+        let first = self.operations()?;
+        let choose = |script: &mut Script| {
+            script.tap(HOME)?;
+            script.tap(EDIT)?;
+            script.turn(SELECT, 1)?;
+            script.tap(SEL)?;
+            script.tap(SEL)
+        };
+        choose(&mut self.script).map_err(|error| error.to_string())?;
+        self.await_end(first)
+    }
+
+    fn await_end(&mut self, first: u32) -> Checked<u32> {
         let mut last = (first, 0);
         for passed in (0..LONGEST_SAVE_MILLIS).step_by(100) {
             self.wait(100)?;
@@ -195,7 +220,7 @@ impl<'a> Unit<'a> {
                 break;
             }
         }
-        self.expect_save_light(false, "after a save")?;
+        self.expect_save_light(false, "after a write")?;
         Ok(self.operations()? - first)
     }
 
@@ -203,14 +228,11 @@ impl<'a> Unit<'a> {
         first_project(&self.store()?.memory)
     }
 
-    /// Switches the power off and on again, with the chip as it is or as it was at the cut.
+    /// Switches the power off and on again.
     fn restart(mut self, extent: Extent) -> Checked<Self> {
         let now = self.script.board.soc().periph.cycles;
         let store = self.store()?;
-        let (mut port, mut memory, now) = match store.cut.take() {
-            Some(cut) => cut,
-            None => (store.port.clone(), store.memory.clone(), now),
-        };
+        let (mut port, mut memory) = (store.port.clone(), store.memory.clone());
         port.set_variant(VARIANT);
         port.cut_power(now, &mut memory, extent);
         let mut unit = Self::start(self.image, port, memory)?;
@@ -279,33 +301,78 @@ fn refuses(image: &[u8]) -> Checked {
     unit.expect_refusal("another chip")
 }
 
-/// Cuts the power at each erase and each page of the second save in turn.
-fn loses_no_project(image: &[u8]) -> Checked {
-    let prepare = |cut_in: Option<u32>| {
-        let mut unit = Unit::new(image)?;
-        unit.change(STEPS[0])?;
-        let first = unit.await_save()?;
-        let old = unit.project()?;
-        unit.store()?.cut_in = cut_in.map(|operation| first + operation);
-        unit.change(STEPS[1])?;
-        let operations = unit.await_save()?;
+/// What a chip holds after a loss of power, and the two projects of which it has to hold one.
+struct Loss {
+    memory: Vec<u8>,
+    projects: [Option<u32>; 2],
+    moment: String,
+}
+
+/// Saves a project, saves over it, and deletes it, and returns what is left if the power fails
+/// at one of the erases and pages, before it, in the middle of it, and after it. The end of one
+/// operation is the beginning of the next, so each content of the chip comes only once.
+fn losses(image: &[u8]) -> Checked<Vec<Loss>> {
+    let mut unit = Unit::new(image)?;
+    unit.store()?.keeps_beginnings = true;
+    let mut losses = Vec::new();
+    let mut old = None;
+    for (write, step) in [
+        ("first save", Some(STEPS[0])),
+        ("second save", Some(STEPS[1])),
+        ("deletion", None),
+    ] {
+        if let Some(step) = step {
+            unit.change(step)?;
+            unit.await_save()?;
+        } else {
+            unit.delete()?;
+        }
         let new = unit.project()?;
-        ensure(old != new, || "the second save changes nothing".to_owned())?;
-        Ok::<_, String>((unit, old, new, operations))
-    };
-    let (_, _, _, operations) = prepare(None)?;
-    for (operation, extent) in
-        (1..=operations).zip(iter::repeat([Extent::None, Extent::Full]).flatten())
-    {
-        let (unit, old, new, _) = prepare(Some(operation))?;
-        let mut unit = unit.restart(extent)?;
-        let found = unit.project()?;
-        ensure(found.is_some() && (found == old || found == new), || {
-            format!("a power cut at operation {operation} of {operations} loses the project")
+        ensure(old != new && new.is_some() == step.is_some(), || {
+            format!("the {write} changes nothing")
         })?;
-        unit.open_and_play()?;
+        let first = losses.len();
+        let beginnings = core::mem::take(&mut unit.store()?.beginnings);
+        for (number, beginning) in (1..).zip(&beginnings) {
+            for extent in [Extent::None, Extent::Half, Extent::Full] {
+                let memory = beginning.cut_power(extent);
+                let known = losses.iter().skip(first);
+                if !known
+                    .map(|loss: &Loss| &loss.memory)
+                    .any(|known| *known == memory)
+                {
+                    losses.push(Loss {
+                        memory,
+                        projects: [old, new],
+                        moment: format!(
+                            "at operation {number} of {} of the {write}, {extent:?}",
+                            beginnings.len()
+                        ),
+                    });
+                }
+            }
+        }
+        old = new;
     }
-    Ok(())
+    Ok(losses)
+}
+
+fn loses_no_project(image: &[u8], loss: &Loss) -> Checked {
+    let start = || {
+        let port = FlashPort::new(VARIANT, Facts::fm1(0).status);
+        let mut unit = Unit::start(image, port, loss.memory.clone())?;
+        unit.expect_save_light(false, "after a start")?;
+        let found = unit.project()?;
+        ensure(loss.projects.contains(&found), || {
+            "the project is lost".to_owned()
+        })?;
+        if found.is_some() {
+            unit.open_and_play()
+        } else {
+            unit.change(STEPS[0])
+        }
+    };
+    start().map_err(|reason| format!("a power cut {}: {reason}", loss.moment))
 }
 
 /// Lets the chip stay busy for ever at an erase. The firmware has to reset the cores.
@@ -340,22 +407,62 @@ fn resets(image: &[u8]) -> Checked {
 /// The name and the steps with an image.
 type Scenario = (&'static str, fn(&[u8]) -> Checked);
 
-const SCENARIOS: [Scenario; 4] = [
+const SCENARIOS: [Scenario; 3] = [
     ("save and load", saves_and_loads),
     ("refusals", refuses),
-    ("power cut", loses_no_project),
     ("chip that stays busy", resets),
 ];
 
+/// What one thread does with a unit of its own.
+enum Run<'a> {
+    Scenario(&'a Scenario),
+    Loss(&'a Loss),
+}
+
+impl Run<'_> {
+    fn go(&self, image: &[u8]) -> Checked {
+        match self {
+            Self::Scenario((name, scenario)) => {
+                scenario(image).map_err(|reason| format!("{name}: {reason}"))
+            }
+            Self::Loss(loss) => loses_no_project(image, loss),
+        }
+    }
+}
+
 /// Saves projects with the audible firmware through its panel, restarts it, and cuts its power.
+/// Returns the number of scenarios and that of the power cuts, after which the chip holds
+/// something different each time.
 ///
 /// # Errors
 ///
-/// Returns the first scenario that fails, with the reason.
-pub fn check_saving(image: &[u8]) -> Result<usize, String> {
-    let image = with_clock_ticks(image, clock_ticks_at(NOMINAL_MHZ));
-    for (name, scenario) in SCENARIOS {
-        scenario(&image).map_err(|reason| format!("{name}: {reason}"))?;
+/// Returns every scenario that fails, with the reason.
+pub fn check_saving(image: &[u8]) -> Result<(usize, usize), String> {
+    let image = &*with_clock_ticks(image, clock_ticks_at(NOMINAL_MHZ));
+    let losses = losses(image)?;
+    let scenarios = SCENARIOS.iter().map(Run::Scenario);
+    let runs: Vec<_> = scenarios.chain(losses.iter().map(Run::Loss)).collect();
+    let next = AtomicUsize::new(0);
+    let failures = Mutex::new(Vec::new());
+    let workers = thread::available_parallelism().map_or(1, usize::from);
+    thread::scope(|scope| {
+        for _ in 0..workers.min(runs.len()) {
+            scope.spawn(|| {
+                while let Some(run) = runs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    if let Err(reason) = run.go(image) {
+                        let mut failures = failures.lock().unwrap_or_else(PoisonError::into_inner);
+                        failures.push(reason);
+                    }
+                }
+            });
+        }
+    });
+    let failures = failures
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner);
+    if failures.is_empty() {
+        Ok((SCENARIOS.len(), losses.len()))
+    } else {
+        Err(failures.join("\n"))
     }
-    Ok(SCENARIOS.len())
 }

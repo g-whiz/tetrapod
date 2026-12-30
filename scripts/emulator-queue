@@ -52,6 +52,7 @@ THREADS = {
     "recovery": (4, 8),
     "recovery-release": (4, 8),
     "recovery-test": (4, 8),
+    "saving": (4, 8),
     "store": (4, 8),
     "tests": (4, 8),
 }

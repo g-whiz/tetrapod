@@ -15,7 +15,7 @@ use fm1_core::{Bus as _, Cpu};
 use fm1_soc::Soc;
 use vave_hal::{
     Facts,
-    simulated::{CHIP_BYTES, Command, FlashPort, Variant, find_misuse},
+    simulated::{CHIP_BYTES, Command, Extent, FlashPort, Variant, find_misuse},
     store_range::{STORE, TEST_SECTOR, window_address},
 };
 
@@ -96,6 +96,22 @@ pub(crate) enum Use {
     SavesProjects,
 }
 
+/// The chip and its memory right after an erase or a program has begun.
+pub(crate) struct Beginning {
+    port: FlashPort,
+    memory: Vec<u8>,
+    now: u64,
+}
+
+impl Beginning {
+    /// Returns what the chip holds if the power fails then, after this part of the operation.
+    pub(crate) fn cut_power(&self, extent: Extent) -> Vec<u8> {
+        let mut memory = self.memory.clone();
+        self.port.clone().cut_power(self.now, &mut memory, extent);
+        memory
+    }
+}
+
 /// The flash chip with its bus, the controller of the window, and what the window shows of the
 /// store.
 ///
@@ -136,6 +152,9 @@ pub(crate) struct StoreBoard {
     /// The chip and its memory right after this erase or program has begun, counted from 1.
     pub(crate) cut_in: Option<u32>,
     pub(crate) cut: Option<(FlashPort, Vec<u8>, u64)>,
+    /// Whether the board notes the chip at the beginning of each operation.
+    pub(crate) keeps_beginnings: bool,
+    pub(crate) beginnings: Vec<Beginning>,
     /// The addresses in RAM from which code of the image has run.
     pub(crate) ram_code: Range<u32>,
     pub(crate) has_bus_fault: bool,
@@ -215,6 +234,8 @@ impl StoreBoard {
             stopped_timer_reads: 0,
             cut_in: None,
             cut: None,
+            keeps_beginnings: false,
+            beginnings: Vec::new(),
             ram_code: 0..0,
             has_bus_fault: false,
             held_looks: None,
@@ -489,6 +510,21 @@ impl StoreBoard {
         }
     }
 
+    /// Notes that an erase or a program has begun.
+    fn note_beginning(&mut self, now: u64) {
+        self.begun += 1;
+        if self.cut_in == Some(self.begun) {
+            self.cut = Some((self.port.clone(), self.memory.clone(), now));
+        }
+        if self.keeps_beginnings {
+            self.beginnings.push(Beginning {
+                port: self.port.clone(),
+                memory: self.memory.clone(),
+                now,
+            });
+        }
+    }
+
     /// Takes a write, and returns whether the emulator does not need it.
     pub(crate) fn write(&mut self, soc: &mut Soc, address: u32, value: u32) -> bool {
         let now = soc.periph.cycles;
@@ -567,10 +603,7 @@ impl StoreBoard {
                     }
                     self.log.push(command);
                     if command.has_effect {
-                        self.begun += 1;
-                        if self.cut_in == Some(self.begun) {
-                            self.cut = Some((self.port.clone(), self.memory.clone(), now));
-                        }
+                        self.note_beginning(now);
                     }
                 }
                 return false;

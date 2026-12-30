@@ -242,8 +242,10 @@ fn main() -> io::Result<ExitCode> {
 }
 
 fn saving(image: &[u8]) -> Result<String, String> {
-    check_saving(image)
-        .map(|scenarios| format!("saves and loads projects in {scenarios} scenarios"))
+    let (scenarios, cuts) = check_saving(image)?;
+    Ok(format!(
+        "saves and loads projects in {scenarios} scenarios and after {cuts} power cuts"
+    ))
 }
 
 fn prototype(image: &[u8]) -> Result<String, String> {
