@@ -16,8 +16,8 @@ use vave_engine::Track;
 use vave_project::ProjectFlash;
 use vave_recovery::LoadReport;
 use vave_ui::{
-    Control, Event, Interface, Picture, ProjectRequest, Region, RequestOutcome, Schedule, Session,
-    Time, Turn, canvas::Canvas,
+    Control, Event, Interface, Picture, ProjectRequest, Region, Schedule, Session, Time, Turn,
+    canvas::Canvas,
 };
 
 use crate::{
@@ -300,6 +300,11 @@ impl App {
         self.interface.set_battery(count, is_host_connected);
     }
 
+    /// Sets the count of the battery below which the caller refuses to write a project.
+    pub fn set_write_limit(&mut self, count: u16) {
+        self.interface.set_write_limit(count);
+    }
+
     /// Saves the song as the first of the `projects`, whose flash is erased. The interface
     /// offers them from then on. Returns `false` if the song could not be saved.
     pub fn offer_projects<F: ProjectFlash>(&mut self, projects: &mut Keeper<'_, F>) -> bool {
@@ -359,9 +364,8 @@ impl App {
     }
 
     /// Ends the present request for a project as failed, when the caller cannot carry it out.
-    pub fn refuse_request(&mut self) {
-        self.interface
-            .finish_project_request(self.session, RequestOutcome::Failed);
+    pub fn refuse_request<F: ProjectFlash>(&mut self, projects: &mut Keeper<'_, F>) {
+        projects.refuse(self.interface, self.session);
     }
 
     /// Starts a scene of the demo song, as its key on the first screen does.

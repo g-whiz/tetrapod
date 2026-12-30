@@ -891,9 +891,11 @@ fn show_projects(
     }
     device.play(300);
     device.save("save-under-way")?;
-    device
-        .interface
-        .finish_project_request(&mut device.session, RequestOutcome::Failed);
+    device.interface.finish_project_request(
+        &mut device.session,
+        RequestOutcome::Failed,
+        &StoredProject::Empty,
+    );
     device.save("failed-save")?;
     device
         .interface

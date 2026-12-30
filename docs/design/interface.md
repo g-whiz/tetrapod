@@ -1037,17 +1037,23 @@ The bolt shows a computer and not the charging, because the chip cannot see the 
 - The bolt also appears with a host whose 5 V is off, as during the tests of this project, although the unit then runs on its battery.
 - While the unit charges, the count reads up to about 8 counts too high, so the indicator can show one bar too many.
 
-A save must not be refused without a warning. The falling count therefore passes three limits in this order, each after three readings below it:
+The firmware refuses to save below a count that it gives to the interface, and this is the only limit for a save. `vave-firmware-store` uses 565, the limit of the gate for a flash, until a measurement gives another one (Section 5.6 of `docs/design/flash-storage.md`). Below it:
+
+- No save, no copy, and no deletion starts, and SAVE is dark (Section 5.4). They work again after three readings from 565 on. A save that has already started goes on.
+- If the open project has unsaved changes and the user opens another one, the question about them always appears, with the red card selected. SEL then discards the changes. SEL on the green card and SAVE are dark.
+- Two bars still show at this limit, and no warning comes before it. The unit therefore stops saving earlier than the plan below wants it to.
+
+A save must not be refused without a warning. The plan for a finished firmware is therefore that the falling count passes three limits in this order, each after three readings below it. Only the first one is built:
 
 | Below | What happens |
 | --- | --- |
 | 557 | The warning of a low battery appears |
 | 541 | If the project has unsaved changes, the unit asks once whether to save now. SAVE saves, which stops playback, and HOME closes the question. The music goes on until the user saves. |
-| 527 | No save starts, and no deletion. SAVE is dark (Section 5.4). No bar is left. Saving works again when the first bar returns, at 535. A save that has already started goes on. |
+| 527 | The limit for a save, in place of 565. No bar is left. |
 
 - The limits 541 and 527 are this project's choice, and no measurement shows that a save is safe at 527. On the unit of fm1-base, the reading stopped falling below 522, so a limit under that count might never take effect.
 - At the 5 counts per hour of Section 8 of `docs/research/hardware.md`, each step takes about 3 hours (calculated). That figure was measured between 597 and 578, so the time can be shorter at low counts.
-- The limit of 565 for a flash concerns updates by an agent and is independent of these three (Section 8.1 of `docs/design/device-access.md`).
+- The limit of 565 for a flash comes from the rules for updates by an agent (Section 8.1 of `docs/design/device-access.md`). The limit for a save has the same value only until it is measured.
 
 The project takes over only the numbers of other projects, as facts, and copies no code from them.
 

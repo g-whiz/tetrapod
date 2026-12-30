@@ -16,18 +16,38 @@ use vave_ui::{
 
 use crate::{SECOND, sound};
 
-/// A flash that refuses every write after some.
+/// What a flash does with a write once it takes no more.
+#[derive(Clone, Copy, Debug)]
+enum Failure {
+    Refuses,
+    DoesNothing,
+    /// The chip does it, and an error follows.
+    Succeeds,
+}
+
+/// A flash that fails at every write after some.
 struct TestFlash {
     flash: Box<RamFlash>,
     /// The number of writes that it still takes.
     writes: &'static Cell<u32>,
+    failure: Failure,
 }
 
 impl TestFlash {
-    fn count(&self) -> Result<(), FlashError> {
-        let left = self.writes.get().checked_sub(1);
-        self.writes.set(left.ok_or(FlashError::Refused)?);
-        Ok(())
+    fn write(
+        &mut self,
+        write: impl FnOnce(&mut RamFlash) -> Result<(), FlashError>,
+    ) -> Result<(), FlashError> {
+        if let Some(left) = self.writes.get().checked_sub(1) {
+            self.writes.set(left);
+            return write(&mut self.flash);
+        }
+        match self.failure {
+            Failure::Refuses => return Err(FlashError::Refused),
+            Failure::DoesNothing => {}
+            Failure::Succeeds => write(&mut self.flash)?,
+        }
+        Err(FlashError::Failed)
     }
 }
 
@@ -37,8 +57,7 @@ impl ProjectFlash for TestFlash {
     }
 
     fn erase(&mut self, place: FlashPlace, sector: SectorIndex) -> Result<(), FlashError> {
-        self.count()?;
-        self.flash.erase(place, sector)
+        self.write(|flash| flash.erase(place, sector))
     }
 
     fn program(
@@ -47,8 +66,7 @@ impl ProjectFlash for TestFlash {
         page: PageIndex,
         bytes: &[u8; PAGE_BYTES],
     ) -> Result<(), FlashError> {
-        self.count()?;
-        self.flash.program(place, page, bytes)
+        self.write(|flash| flash.program(place, page, bytes))
     }
 }
 
@@ -64,8 +82,16 @@ struct Device {
 impl Device {
     /// Switches a device on, whose flash can hold projects.
     fn new(flash: Box<RamFlash>) -> Self {
+        Self::with_failure(flash, Failure::Refuses)
+    }
+
+    fn with_failure(flash: Box<RamFlash>, failure: Failure) -> Self {
         let writes = Box::leak(Box::new(Cell::new(u32::MAX)));
-        let flash = TestFlash { flash, writes };
+        let flash = TestFlash {
+            flash,
+            writes,
+            failure,
+        };
         let memory = Box::leak(Box::new(KeeperMemory::new()));
         let mut keeper = Keeper::new(flash, memory);
         let mut interface = Interface::new();
@@ -423,4 +449,108 @@ fn a_damaged_project_is_on_the_list_and_cannot_be_opened() {
     let flash = later.keeper.into_flash().flash;
     let empty = Device::new(flash);
     assert_eq!(empty.interface.screen(), Screen::Overview);
+}
+
+/// Returns a flash with the same bytes.
+fn copy_of(flash: &impl ProjectFlash) -> Box<RamFlash> {
+    let mut copy = Box::new(RamFlash::new());
+    for place in FlashPlace::all() {
+        let (pages, _) = flash.bytes(place).as_chunks::<PAGE_BYTES>();
+        for (number, bytes) in (0..).zip(pages) {
+            let page = PageIndex::new(number).unwrap();
+            copy.program(place, page, bytes).unwrap();
+        }
+    }
+    copy
+}
+
+/// Returns for each place whether the list of projects shows a project there.
+fn listed(device: &mut Device) -> [bool; 4] {
+    if device.interface.screen() != Screen::Projects {
+        device.tap(Button::Home);
+    }
+    assert_eq!(device.interface.screen(), Screen::Projects);
+    [0, 1, 2, 3].map(|place| {
+        device.select(place);
+        let time = Time::from_millis(device.time);
+        let lights = device.interface.lights(&device.session, time);
+        lights.is_on(Control::Button(Button::Edit))
+    })
+}
+
+/// Lets the flash fail at each write of a copy or a deletion in turn, and compares the list with
+/// the one of a device that starts with the same flash.
+fn check_list_after_a_failure(is_deletion: bool) {
+    let mut saved = Device::new(Box::new(RamFlash::new()));
+    fill_with_demo(&mut saved.session).unwrap();
+    saved.turn(Knob::One, 1);
+    saved.tap(Button::Save);
+    let saved = saved.keeper.into_flash().flash;
+    let try_with = |writes: u32, failure: Failure| {
+        let mut device = Device::with_failure(copy_of(&*saved), failure);
+        device.tap(Button::Sel);
+        assert_eq!(device.interface.screen(), Screen::Overview);
+        device.tap(Button::Home);
+        device.tap(Button::Edit);
+        if is_deletion {
+            device.turn(Knob::Select, 1);
+            device.tap(Button::Sel);
+            assert_eq!(device.interface.screen(), Screen::DeleteQuestion);
+        }
+        device.writes.set(writes);
+        device.tap(Button::Sel);
+        device
+    };
+    let needed = u32::MAX - try_with(u32::MAX, Failure::Refuses).writes.get();
+    assert!(needed > 1, "it has to fail more than once");
+    for failure in [Failure::Refuses, Failure::DoesNothing, Failure::Succeeds] {
+        for writes in 0..needed {
+            let mut device = try_with(writes, failure);
+            let shown = listed(&mut device);
+            let can_save = device.can_save();
+            let flash = device.keeper.into_flash().flash;
+            let stored = listed(&mut Device::new(flash));
+            assert_eq!(shown, stored, "{failure:?} after {writes} writes");
+            let is_kept = stored[0] || can_save || !is_deletion;
+            assert!(
+                is_kept,
+                "{failure:?} after {writes} writes loses the session"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_list_shows_what_a_failed_copy_has_left() {
+    check_list_after_a_failure(false);
+}
+
+#[test]
+fn the_list_shows_what_a_failed_deletion_has_left() {
+    check_list_after_a_failure(true);
+}
+
+#[test]
+fn a_project_that_is_damaged_later_shows_as_damaged_after_the_try_to_open_it() {
+    let mut device = Device::new(Box::new(RamFlash::new()));
+    fill_with_demo(&mut device.session).unwrap();
+    device.turn(Knob::One, 1);
+    device.tap(Button::Save);
+    device.tap(Button::Home);
+    device.select(1);
+    device.tap(Button::Sel);
+    for place in FlashPlace::all() {
+        let page = PageIndex::new(3).unwrap();
+        let flash = &mut device.keeper.flash_mut().flash;
+        flash.program(place, page, &[0; PAGE_BYTES]).unwrap();
+    }
+    device.tap(Button::Home);
+    device.select(0);
+    device.tap(Button::Sel);
+    assert_eq!(device.interface.screen(), Screen::Projects);
+    device.tap(Button::Edit);
+    let time = Time::from_millis(device.time);
+    let lights = device.interface.lights(&device.session, time);
+    let can_copy = lights.is_on(Control::Button(Button::Sel));
+    assert!(!can_copy, "nothing can read it");
 }

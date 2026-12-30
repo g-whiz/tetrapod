@@ -118,6 +118,7 @@ impl<'a, F: ProjectFlash> Keeper<'a, F> {
         is_saved
     }
 
+    /// Reads a project from the flash, which leaves it in the memory if it can be read.
     #[inline(never)]
     fn look_at(&mut self, number: ProjectNumber) -> StoredProject {
         if self.is_empty(number) {
@@ -142,17 +143,22 @@ impl<'a, F: ProjectFlash> Keeper<'a, F> {
         mut between: impl FnMut(&mut Interface, &mut Session),
     ) {
         while let Some(request) = interface.project_request() {
-            let is_done = match request {
+            let place = request.place();
+            let (is_done, stored) = match request {
                 ProjectRequest::Save(number) => {
-                    write_project(session, &mut self.memory.project)
-                        && self.save(number, &mut || between(interface, session))
+                    let is_done = write_project(session, &mut self.memory.project)
+                        && self.save(number, &mut || between(interface, session));
+                    (is_done, self.look_at(place))
                 }
                 ProjectRequest::Open(number) => self.open(number, session),
                 ProjectRequest::Copy(from, to) => {
-                    self.load(from) && self.save(to, &mut || between(interface, session))
+                    let is_done =
+                        self.load(from) && self.save(to, &mut || between(interface, session));
+                    (is_done, self.look_at(place))
                 }
                 ProjectRequest::Delete(number) => {
-                    self.delete(number, &mut || between(interface, session))
+                    let is_done = self.delete(number, &mut || between(interface, session));
+                    (is_done, self.look_at(place))
                 }
             };
             let outcome = if is_done {
@@ -160,7 +166,15 @@ impl<'a, F: ProjectFlash> Keeper<'a, F> {
             } else {
                 RequestOutcome::Failed
             };
-            interface.finish_project_request(session, outcome);
+            interface.finish_project_request(session, outcome, &stored);
+        }
+    }
+
+    /// Ends the present request as failed, when the caller cannot carry it out.
+    pub fn refuse(&mut self, interface: &mut Interface, session: &mut Session) {
+        if let Some(request) = interface.project_request() {
+            let stored = self.look_at(request.place());
+            interface.finish_project_request(session, RequestOutcome::Failed, &stored);
         }
     }
 
@@ -176,12 +190,18 @@ impl<'a, F: ProjectFlash> Keeper<'a, F> {
         })
     }
 
-    fn open(&mut self, number: ProjectNumber, session: &mut Session) -> bool {
-        if self.is_empty(number) {
-            session.open_empty();
-            return true;
-        }
-        self.load(number) && open_project(&self.memory.project, session)
+    /// Returns whether the project is open now, and what its place holds.
+    fn open(&mut self, number: ProjectNumber, session: &mut Session) -> (bool, StoredProject) {
+        let stored = self.look_at(number);
+        let is_open = match stored {
+            StoredProject::Empty => {
+                session.open_empty();
+                true
+            }
+            StoredProject::Ready(_) => open_project(&self.memory.project, session),
+            StoredProject::Unreadable => false,
+        };
+        (is_open, stored)
     }
 
     #[inline(never)]

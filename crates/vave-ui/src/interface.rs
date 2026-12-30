@@ -514,6 +514,13 @@ impl Interface {
         self.lost.get(usize::from(track.number())) == Some(&true)
     }
 
+    /// Sets the count below which the device writes no project. SAVE, a copy, and a deletion
+    /// are then off, also without a count, until three readings in a row have reached it.
+    /// Without this call, they need no battery.
+    pub fn set_write_limit(&mut self, count: u16) {
+        self.battery.set_write_limit(count);
+    }
+
     /// Returns why the song refused a change since the last call, if it did.
     pub const fn take_refusal(&mut self) -> Option<HistoryError> {
         self.refusal.take()
@@ -547,7 +554,8 @@ impl Interface {
     }
 
     /// Sets whether the interface asks before it opens another project while the present
-    /// one has unsaved changes. At first, it saves them without a question.
+    /// one has unsaved changes. At first, it saves them without a question. It always asks while
+    /// the battery is too low for a save, because the changes are lost then.
     pub const fn set_asks_to_save(&mut self, asks: bool) {
         self.asks_to_save = asks;
     }
@@ -564,10 +572,18 @@ impl Interface {
 
     /// Ends the present request. After this, the caller asks for the next one.
     ///
+    /// `stored` is what the place of the request holds now, read from where the projects are
+    /// kept, also after a failure. For a copy, this is the place of the new project.
+    ///
     /// After a failure, a red sign shows for a second over the present screen, and the list
     /// of projects shows in place of the question. A failed save leaves the project unsaved,
     /// and a project that was to open after it does not open.
-    pub fn finish_project_request(&mut self, session: &mut Session, outcome: RequestOutcome) {
+    pub fn finish_project_request(
+        &mut self,
+        session: &mut Session,
+        outcome: RequestOutcome,
+        stored: &StoredProject,
+    ) {
         self.events = self.events.wrapping_add(1);
         let Some(projects) = &mut self.projects else {
             return;
@@ -577,16 +593,15 @@ impl Interface {
         };
         projects.writes_since = None;
         projects.shows_write = false;
+        projects.set_stored(request.place(), stored);
         let next = projects.next.take();
         self.failure = match outcome {
             RequestOutcome::Done => None,
             RequestOutcome::Failed => Some(Failure { since: None }),
         };
         match (request, outcome) {
-            (ProjectRequest::Save(number), RequestOutcome::Done) => {
+            (ProjectRequest::Save(_), RequestOutcome::Done) => {
                 projects.present = Miniature::of(session.song());
-                let saved = StoredProject::Ready(projects.present);
-                projects.set_stored(number, &saved);
                 projects.request = next.map(ProjectRequest::Open);
                 session.set_saved();
             }
@@ -594,14 +609,11 @@ impl Interface {
                 projects.open = Some(number);
                 self.look_from_start();
             }
-            (ProjectRequest::Copy(from, to), RequestOutcome::Done) => {
-                let copied = *projects.stored(from);
-                projects.set_stored(to, &copied);
+            (ProjectRequest::Copy(_, to), RequestOutcome::Done) => {
                 projects.selected = to;
                 self.show(Screen::Projects, session);
             }
             (ProjectRequest::Delete(number), RequestOutcome::Done) => {
-                projects.set_stored(number, &StoredProject::Empty);
                 if projects.open == Some(number) {
                     session.open_empty();
                     self.look_from_start();
@@ -610,6 +622,10 @@ impl Interface {
                 self.look_at_project(session);
             }
             (_, RequestOutcome::Failed) => {
+                // The open project may be gone from its place, so the session is all that is left.
+                if projects.open.map(ProjectRequest::Delete) == Some(request) {
+                    session.set_unsaved();
+                }
                 if matches!(
                     self.screen,
                     Screen::SaveQuestion | Screen::ProjectActions | Screen::DeleteQuestion
@@ -1015,7 +1031,7 @@ impl Interface {
         {
             return Light::Off;
         }
-        let can_write = !self.charge().is_empty();
+        let can_write = self.battery.can_write();
         match button {
             Button::Play if session.is_running() => Light::Beat,
             Button::Home => Light::solid_if(match self.screen {
@@ -1080,7 +1096,7 @@ impl Interface {
 
     /// Returns whether SEL has a function on the present screen.
     fn can_select(&self) -> bool {
-        let can_write = !self.charge().is_empty();
+        let can_write = self.battery.can_write();
         match self.screen {
             Screen::Projects | Screen::Modulators => true,
             Screen::SaveQuestion => can_write || self.is_right(),
@@ -1886,32 +1902,28 @@ impl Interface {
     /// or the interface asks.
     fn choose_project(&mut self, session: &mut Session) {
         self.finish_notes(session);
+        let can_write = self.battery.can_write();
         let Some(projects) = &mut self.projects else {
             return;
         };
         if projects.open == Some(projects.selected) {
             self.show(Screen::Overview, session);
-        } else if session.is_unsaved() && self.asks_to_save {
-            projects.is_right = false;
+        } else if session.is_unsaved() && (self.asks_to_save || !can_write) {
+            projects.is_right = !can_write;
             self.show(Screen::SaveQuestion, session);
         } else {
             self.leave_project(session.is_unsaved(), session);
         }
     }
 
-    /// Stops playback and asks for the selected project. With an empty battery, changes that
-    /// cannot be saved keep the present one open.
+    /// Stops playback and asks for the selected project, after a save of the present one if the
+    /// user wants it.
     fn leave_project(&mut self, saves: bool, session: &mut Session) {
         self.finish_notes(session);
-        let can_write = !self.charge().is_empty();
         let Some(projects) = &mut self.projects else {
             return;
         };
         let open = projects.open.filter(|_| saves);
-        if open.is_some() && !can_write {
-            self.failure = Some(Failure { since: None });
-            return;
-        }
         let selected = projects.selected;
         projects.next = open.map(|_| selected);
         let request = open.map_or(ProjectRequest::Open(selected), ProjectRequest::Save);

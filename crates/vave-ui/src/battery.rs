@@ -28,11 +28,6 @@ pub(crate) struct Charge {
 }
 
 impl Charge {
-    /// Returns whether no bar is left, with which nothing writes to the flash any more.
-    pub(crate) fn is_empty(self) -> bool {
-        self.bars == Some(0)
-    }
-
     /// Returns whether the overview shows the battery indicator.
     pub(crate) fn is_on_overview(self) -> bool {
         self.bars.is_some_and(|bars| bars < 2)
@@ -54,6 +49,10 @@ pub(crate) struct Battery {
     /// The number of readings in a row that ask for another number of bars, or that came
     /// before the first bars.
     readings: usize,
+    /// The count that a write needs, or nothing if a write needs no battery.
+    write_limit: Option<u16>,
+    /// The number of readings in a row that were enough for a write.
+    enough: usize,
 }
 
 impl Battery {
@@ -61,8 +60,30 @@ impl Battery {
         self.charge
     }
 
-    pub(crate) const fn set_count(&mut self, count: Option<u16>) {
+    pub(crate) fn set_count(&mut self, count: Option<u16>) {
         self.count = count;
+        self.note_limit();
+    }
+
+    pub(crate) fn set_write_limit(&mut self, limit: u16) {
+        self.write_limit = Some(limit);
+        self.note_limit();
+    }
+
+    /// A count that is too low counts at once, because the device refuses with it too.
+    fn note_limit(&mut self) {
+        if !self.is_enough() {
+            self.enough = 0;
+        }
+    }
+
+    fn is_enough(&self) -> bool {
+        self.count >= self.write_limit
+    }
+
+    /// Returns whether a project may be saved or deleted.
+    pub(crate) fn can_write(&self) -> bool {
+        self.write_limit.is_none() || self.enough >= READINGS
     }
 
     /// Returns whether the battery indicator has changed.
@@ -80,6 +101,9 @@ impl Battery {
             return false;
         }
         self.read = Some(now);
+        if self.is_enough() {
+            self.enough = self.enough.saturating_add(1);
+        }
         let Some(count) = self.count else {
             return false;
         };

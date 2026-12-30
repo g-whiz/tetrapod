@@ -232,12 +232,16 @@ impl<'a> Unit<'a> {
         self.wait(1_500).map(|_| ())
     }
 
-    fn expect_refusal(&mut self, reason: &str) -> Checked {
+    fn expect_no_write(&mut self, reason: &str) -> Checked {
         let before = self.operations()?;
         self.tap(SAVE)?;
         self.wait(1_500)?;
         let after = self.operations()?;
-        ensure(before == after, || format!("a save goes on with {reason}"))?;
+        ensure(before == after, || format!("a save goes on with {reason}"))
+    }
+
+    fn expect_refusal(&mut self, reason: &str) -> Checked {
+        self.expect_no_write(reason)?;
         self.expect_save_light(true, "after a refused save")
     }
 }
@@ -262,8 +266,10 @@ fn refuses(image: &[u8]) -> Checked {
     let mut unit = Unit::new(image)?;
     unit.change(STEPS[0])?;
     unit.set_battery(LOW_BATTERY)?;
-    unit.expect_refusal("a low battery")?;
+    unit.expect_save_light(false, "with a low battery")?;
+    unit.expect_no_write("a low battery")?;
     unit.set_battery(FULL_BATTERY)?;
+    unit.expect_save_light(true, "with a charged battery")?;
     unit.store()?.port.set_variant(Variant {
         identifier: [0; 3],
         ..VARIANT

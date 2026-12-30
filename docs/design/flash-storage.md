@@ -156,7 +156,7 @@ The store counts a place as failed when a write failed, and tries another one (S
 
 Two rules keep refusals rare:
 
-- The glue checks the battery once, before `Store::save` or `Store::delete`, and not before each operation. A count that falls below the limit during a save does not end it. The interface turns SAVE off only at a lower count (Section 5.14 of `docs/design/interface.md`). Between the two counts, SAVE is lit and the save ends with the sign of a failure.
+- The glue checks the battery once, before `Store::save` or `Store::delete`, and not before each operation. A count that falls below the limit during a save does not end it. The firmware gives the interface the same limit, so SAVE, a copy, and a deletion are dark below it (Section 3.5 of `docs/design/interface-code.md`). Only a count that falls between the press and the save ends with the sign of a failure.
 - An operation masks interrupts for up to 20 ms, so the reports of Section 5.3 are old afterwards. Before each operation, the driver waits with open interrupts until the audio path and the USB poll have reported again and the watchdog has been fed. It waits at most 100 ms (a choice of this project) and then refuses. The main loop cannot report while the driver waits, but it has just called the step, and a step holds at most one erase and one page.
 
 ### 4.5. Reading
@@ -319,9 +319,9 @@ The alternatives are protection from the start until the power goes off, and non
 
 ### 5.6. Battery
 
-Section 7.3 of `docs/design/project-format.md` asks for a battery count below which the firmware does not save, and no measurement gives it. Until then, the limit is 565, the value that the gate uses for a flash (Section 8.1 of `docs/design/device-access.md`). It is checked once, before a save or a deletion starts, and it applies from step 2 on. The voltage of a battery falls slowly, so it does not change much during a save, which takes up to 20 s (inferred).
+Section 7.3 of `docs/design/project-format.md` asks for a battery count below which the firmware does not save, and no measurement gives it. Until then, the limit is 565, the value that the gate uses for a flash (Section 8.1 of `docs/design/device-access.md`). It is checked once, before a save or a deletion starts, and it applies from step 2 on. The interface of step 3 uses the same number and has none of its own (Section 5.14 of `docs/design/interface.md`). The value stays for the first test on the unit. The voltage of a battery falls slowly, so it does not change much during a save, which takes up to 20 s (inferred).
 
-The builds of steps 2 and 3 also refuse without a reading. It takes the last count and does not know its age. The interrupt that reads the count also polls USB, and the driver refuses when that poll has stopped (Section 5.3). Refusing without a reading is stricter than Section 7.3 of `docs/design/project-format.md`, which lets a finished firmware save without a reading.
+The builds of steps 2 and 3 also refuse without a reading. It takes the last count and does not know its age. The interrupt that reads the count also polls USB, and the driver refuses when that poll has stopped (Section 5.3).
 
 ## 6. Tests
 
@@ -362,7 +362,7 @@ The checks of `just check-device-store` are these. Check 7, the battery count in
 `just check-device-store-projects` saves projects with `vave-firmware-store` through its panel, with the application from the image in the chip. It has these scenarios:
 
 - SAVE is dark after the start, lit after a new note, and dark after the save. After a restart, the list shows, the project opens and plays, and the chip holds the same project.
-- A battery count of 564, and a chip with another identifier. SAVE stays lit, and no erase and no page follow.
+- A battery count of 564, with which SAVE is dark, and lit again at 620. A chip with another identifier, with which SAVE stays lit. No erase and no page follow in either case.
 - A second save of a changed project, with the power cut at each of its erases and pages in turn, once with no part of the operation done and once with all of it. After the restart, the old or the new project loads without a fault and plays.
 - A chip that stays busy at an erase. The firmware resets the cores, and the next start can save.
 

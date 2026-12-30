@@ -152,6 +152,16 @@ impl ProjectRequest {
     pub const fn writes(self) -> bool {
         !matches!(self, Self::Open(_))
     }
+
+    /// Returns the place that the request opens or changes.
+    #[must_use]
+    pub const fn place(self) -> ProjectNumber {
+        match self {
+            Self::Save(place) | Self::Open(place) | Self::Copy(_, place) | Self::Delete(place) => {
+                place
+            }
+        }
+    }
 }
 
 /// How a [`ProjectRequest`] ended.
@@ -222,9 +232,7 @@ impl ProjectMemory {
         session.set_saved();
         let mut stored = [StoredProject::Empty; PROJECTS];
         for (stored, number) in stored.iter_mut().zip(ProjectNumber::all()) {
-            if let Some(content) = self.content(number) {
-                *stored = StoredProject::Ready(Miniature::of(&content.song));
-            }
+            *stored = self.look_at(number);
         }
         interface.offer_projects(&stored, Some(first));
     }
@@ -238,8 +246,16 @@ impl ProjectMemory {
                 ProjectRequest::Copy(from, to) => self.copy(from, to),
                 ProjectRequest::Delete(number) => self.set_saved(number, false),
             }
-            interface.finish_project_request(session, RequestOutcome::Done);
+            let stored = self.look_at(request.place());
+            interface.finish_project_request(session, RequestOutcome::Done, &stored);
         }
+    }
+
+    fn look_at(&self, number: ProjectNumber) -> StoredProject {
+        self.content(number)
+            .map_or(StoredProject::Empty, |content| {
+                StoredProject::Ready(Miniature::of(&content.song))
+            })
     }
 
     fn content(&self, number: ProjectNumber) -> Option<&Content> {

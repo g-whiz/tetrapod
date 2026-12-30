@@ -509,6 +509,11 @@ impl Session {
         self.is_unsaved = false;
     }
 
+    /// Lets SAVE save the present state although it has not changed.
+    pub(crate) const fn set_unsaved(&mut self) {
+        self.is_unsaved = true;
+    }
+
     pub(crate) const fn breaks(&self) -> &'static [Recording<'static>] {
         match self.breaks {
             Some(breaks) => breaks,

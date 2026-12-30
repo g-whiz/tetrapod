@@ -106,6 +106,7 @@ impl Projects {
         };
         let memory = MEMORY.take();
         memory.clear();
+        app.set_write_limit(BATTERY_LIMIT);
         let mut keeper = Keeper::new(DarkFlash { flash, output }, memory);
         app.choose_project(&mut keeper);
         Some(Self(keeper))
@@ -133,7 +134,7 @@ impl Projects {
         player.park();
         if let Err(refusal) = self.open() {
             flash_store::note_refusal(refusal);
-            app.refuse_request();
+            app.refuse_request(&mut self.0);
         } else {
             let mut volume = None;
             let mut last = now();

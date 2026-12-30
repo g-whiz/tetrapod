@@ -409,14 +409,10 @@ fn a_slow_store_gets_one_request_after_the_other_and_nothing_changes_meanwhile()
     assert_eq!(stage.interface.project_request(), save);
     assert_eq!(stage.interface.screen(), Screen::Projects);
     assert!(!stage.session.is_running());
-    stage
-        .interface
-        .finish_project_request(&mut stage.session, RequestOutcome::Done);
+    stage.finish_request(RequestOutcome::Done);
     let open = Some(ProjectRequest::Open(place(3)));
     assert_eq!(stage.interface.project_request(), open);
-    stage
-        .interface
-        .finish_project_request(&mut stage.session, RequestOutcome::Done);
+    stage.finish_request(RequestOutcome::Done);
     assert_eq!(stage.interface.project_request(), None);
     assert_eq!(stage.interface.screen(), Screen::Overview);
 }
@@ -426,9 +422,7 @@ fn a_save_that_fails_opens_nothing() {
     let mut stage = asked();
     stage.memory = None;
     stage.tap(sel());
-    stage
-        .interface
-        .finish_project_request(&mut stage.session, RequestOutcome::Failed);
+    stage.finish_request(RequestOutcome::Failed);
     assert_eq!(stage.interface.project_request(), None);
     assert_eq!(stage.interface.screen(), Screen::Projects);
     choose(&mut stage, 0);
@@ -468,9 +462,7 @@ fn a_failed_request_shows_a_sign_for_a_second_on_every_screen() {
         assert!(stage.interface.project_request().is_some(), "{name}");
         let before = stage.drawn_from(0);
         stage.draw();
-        stage
-            .interface
-            .finish_project_request(&mut stage.session, RequestOutcome::Failed);
+        stage.finish_request(RequestOutcome::Failed);
         for millis in [0, 900] {
             stage.wait(millis);
             stage.draw();
@@ -493,8 +485,7 @@ fn the_sign_goes_while_the_next_request_waits() {
     choose(&mut stage, 1);
     let list = stage.drawn_from(0);
     for _ in 0..2 {
-        let interface = &mut stage.interface;
-        interface.finish_project_request(&mut stage.session, RequestOutcome::Failed);
+        stage.finish_request(RequestOutcome::Failed);
         stage.press(sel());
         stage.release(sel());
     }
@@ -522,13 +513,11 @@ fn a_disk_shows_while_a_write_takes_long() {
     stage.tap(button(Button::Play));
     stage.wait(5_000);
     assert_eq!(difference(&stage, &shown), 0, "nothing else happens");
-    let interface = &mut stage.interface;
-    interface.finish_project_request(&mut stage.session, RequestOutcome::Failed);
+    stage.finish_request(RequestOutcome::Failed);
     let failed = difference(&stage, &shown);
     assert!(failed > 1_000, "{failed} pixels tell the failure apart");
     stage.tap(button(Button::Save));
-    let interface = &mut stage.interface;
-    interface.finish_project_request(&mut stage.session, RequestOutcome::Done);
+    stage.finish_request(RequestOutcome::Done);
     assert_eq!(difference(&stage, &before), 0);
 }
 
@@ -554,9 +543,7 @@ fn a_save_that_succeeds_takes_the_sign_away() {
     stage.memory = None;
     for outcome in [RequestOutcome::Failed, RequestOutcome::Done] {
         stage.tap(button(Button::Save));
-        stage
-            .interface
-            .finish_project_request(&mut stage.session, outcome);
+        stage.finish_request(outcome);
     }
     assert_eq!(difference(&stage, &before), 0);
 }
@@ -710,8 +697,7 @@ fn a_project_that_cannot_be_opened_leaves_the_present_one() {
                 ProjectRequest::Save(_) => RequestOutcome::Done,
                 _ => RequestOutcome::Failed,
             };
-            let interface = &mut stage.interface;
-            interface.finish_project_request(&mut stage.session, outcome);
+            stage.finish_request(outcome);
         }
         assert_eq!(stage.interface.project_request(), None);
         assert_eq!(stage.interface.screen(), Screen::Projects);
@@ -803,8 +789,7 @@ fn a_request_that_fails_leads_from_the_actions_to_the_list() {
             stage.tap(sel());
         }
         stage.tap(sel());
-        let interface = &mut stage.interface;
-        interface.finish_project_request(&mut stage.session, RequestOutcome::Failed);
+        stage.finish_request(RequestOutcome::Failed);
         assert_eq!(stage.interface.screen(), Screen::Projects);
         assert!(has_notes(&stage));
         assert!(stage.is_lit(button(Button::Edit)), "it is still there");
@@ -832,40 +817,84 @@ fn without_an_open_project_the_list_shows_and_nothing_leaves_it() {
     assert_eq!(stage.interface.project_request(), Some(open), "the first");
 }
 
-#[test]
-fn an_empty_battery_starts_no_save_and_no_deletion() {
-    let empty = |stage: &mut Stage| {
-        stage.interface.set_battery(Some(500), false);
+/// Gives the battery a count, and lets the interface read it often enough.
+fn read_battery(stage: &mut Stage, count: Option<u16>) {
+    stage.interface.set_battery(count, false);
+    for _ in 0..3 {
         stage.wait(100);
-        stage.wait(100);
-        stage.wait(100);
-    };
-    let mut stage = asked();
-    empty(&mut stage);
-    assert!(!stage.is_lit(sel()) && !stage.is_lit(button(Button::Save)));
-    stage.tap(sel());
-    stage.tap(button(Button::Save));
-    assert_eq!(stage.interface.screen(), Screen::SaveQuestion);
-    stage.turn(Knob::Select, 1);
-    assert!(stage.is_lit(sel()), "opening writes nothing");
+    }
+}
 
+#[test]
+fn a_battery_below_the_limit_of_the_device_starts_no_save_and_no_deletion() {
+    for count in [None, Some(0), Some(564)] {
+        let mut stage = Stage::with_projects();
+        stage.interface.set_write_limit(565);
+        read_battery(&mut stage, Some(565));
+        add_note(&mut stage);
+        assert!(stage.is_lit(button(Button::Save)), "565 is enough");
+        stage.interface.set_battery(count, false);
+        assert!(!stage.is_lit(button(Button::Save)), "{count:?}");
+        open_actions(&mut stage, 0);
+        for turns in [0, 1] {
+            stage.turn(Knob::Select, turns);
+            assert!(!stage.is_lit(sel()), "{count:?}, action {turns}");
+            stage.tap(sel());
+            assert_eq!(stage.interface.screen(), Screen::ProjectActions);
+        }
+        read_battery(&mut stage, Some(565));
+        assert!(stage.is_lit(sel()), "the battery is charged");
+    }
+}
+
+#[test]
+fn a_battery_at_the_limit_does_not_make_save_flash() {
+    let mut stage = Stage::with_projects();
+    stage.interface.set_write_limit(565);
+    add_note(&mut stage);
+    assert!(!stage.is_lit(button(Button::Save)), "no count has come yet");
+    for _ in 0..10 {
+        for count in [565, 566, 564] {
+            stage.interface.set_battery(Some(count), false);
+            stage.wait(100);
+            assert!(!stage.is_lit(button(Button::Save)), "{count}");
+        }
+    }
+}
+
+#[test]
+fn a_device_without_a_limit_saves_with_any_battery() {
     let mut stage = Stage::with_projects();
     add_note(&mut stage);
-    empty(&mut stage);
-    assert!(!stage.is_lit(button(Button::Save)));
-    let notes = stage.notes(0, 0);
-    stage.press(home());
-    stage.wait(400);
-    stage.release(home());
-    stage.tap(home());
-    choose(&mut stage, 1);
-    assert_eq!(stage.interface.screen(), Screen::Projects, "it stays open");
-    assert_eq!(stage.notes(0, 0), notes);
-    stage.turn(Knob::Select, -4);
-    stage.tap(button(Button::Edit));
-    assert!(!stage.is_lit(sel()));
-    stage.turn(Knob::Select, 1);
-    assert!(!stage.is_lit(sel()));
+    read_battery(&mut stage, Some(0));
+    assert!(stage.is_lit(button(Button::Save)));
+}
+
+/// The question comes also where the device usually saves without one, because it is the only
+/// way to another project while nothing can be saved.
+#[test]
+fn a_low_battery_lets_the_user_discard_changes_to_open_another_project() {
+    for asks in [false, true] {
+        let mut stage = Stage::with_projects();
+        stage.interface.set_asks_to_save(asks);
+        stage.interface.set_write_limit(565);
+        read_battery(&mut stage, Some(564));
+        add_note(&mut stage);
+        stage.tap(home());
+        choose(&mut stage, 1);
+        assert_eq!(stage.interface.screen(), Screen::SaveQuestion);
+        assert!(!stage.is_lit(button(Button::Save)));
+        assert!(stage.is_lit(sel()), "the red card is selected");
+        stage.turn(Knob::Select, -1);
+        assert!(!stage.is_lit(sel()), "nothing can be saved");
+        stage.tap(sel());
+        stage.tap(button(Button::Save));
+        assert_eq!(stage.interface.screen(), Screen::SaveQuestion);
+        stage.turn(Knob::Select, 1);
+        stage.tap(sel());
+        assert_eq!(stage.interface.screen(), Screen::Overview);
+        assert!(!has_notes(&stage), "the empty project is open");
+    }
 }
 
 #[test]
