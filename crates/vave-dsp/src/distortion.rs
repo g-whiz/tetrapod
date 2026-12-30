@@ -191,20 +191,16 @@ struct Channels {
 
 impl Channels {
     /// Returns the channels as if they had gone through the curve of `kind` all along.
-    fn with_kind(self, kind: Kind) -> Self {
-        let channel = |channel: Channel| match kind {
-            Kind::Soft => Channel::at::<Soft>(channel.input),
-            Kind::Tube => Channel::at::<Tube>(channel.input),
-            Kind::Hard => Channel::at::<Hard>(channel.input),
-            Kind::Fold => Channel::at::<Fold>(channel.input),
-            Kind::SineFold => Channel::at::<SineFold>(channel.input),
-            Kind::Rectify => Channel::at::<Rectified>(channel.input),
-            Kind::Bits | Kind::Rate => Channel::default(),
-        };
-        Self {
-            stereo: self.stereo.map(channel),
-            silent: channel(self.silent),
+    ///
+    /// Each channel bends its last input again, because a second list of the curves would take
+    /// about 0.5 KB.
+    fn with_kind(mut self, kind: Kind) -> Self {
+        for channel in self.stereo.iter_mut().chain([&mut self.silent]) {
+            let mut input = [channel.input];
+            *channel = Channel::default();
+            channel.bend(kind, &mut input, Finish::NONE);
         }
+        self
     }
 }
 
@@ -404,24 +400,8 @@ impl Distortion {
         self.bend_with_fade(gains.map(|gain| gain * share), left, right);
         self.tilt.process(left, right);
         let frames = left.len();
-        let moving = self.mix.moving_frames(frames);
         for ((samples, sums), gain) in [left, right].into_iter().zip(&sums).zip(gains) {
-            let half = 0.5 * gain;
-            let (samples, rest) = samples.split_at_mut(moving);
-            let (sums, rest_sums) = sums.as_flattened()[..frames].split_at(moving);
-            let mut line = self.mix.line();
-            unrolled::each_with(samples, sums, |sample, sum| {
-                let [mix] = line.advance();
-                *sample = *sample * mix + sum * (half * (1.0 - mix));
-            });
-            let input_gain = half * (1.0 - mix);
-            if is_moving {
-                unrolled::each_with(rest, rest_sums, |sample, sum| {
-                    *sample = *sample * mix + sum * input_gain;
-                });
-            } else {
-                unrolled::each_with(rest, rest_sums, |sample, sum| *sample += sum * input_gain);
-            }
+            add_input(&self.mix, samples, sums.as_flattened(), gain);
         }
         self.mix.skip(frames);
     }
@@ -460,13 +440,8 @@ impl Distortion {
                 input.bend_by(new, left, right);
                 let last = (self.kind.old, &mut self.old_channels, &mut self.hold);
                 input.bend_by(last, old_left, old_right);
-                for (new, old) in [(left, old_left), (right, old_right)] {
-                    let mut line = self.kind.old_share();
-                    unrolled::each_with(new, old, |new, old| {
-                        let [share] = line.advance();
-                        *new += share * (old - *new);
-                    });
-                }
+                fade_from(left, old_left, self.kind.old_share());
+                fade_from(right, old_right, self.kind.old_share());
                 self.kind.skip(fading);
             } else {
                 input.bend_by(new, left, right);
@@ -475,6 +450,54 @@ impl Distortion {
             self.bias.skip(end - done);
             done = end;
         }
+    }
+}
+
+/// Adds the share of the old sound that `line` gives. The function stands alone for the same
+/// reason as [`add_input`].
+#[inline(never)]
+fn fade_from(new: &mut [f32], old: &[f32], mut line: Line<1>) {
+    unrolled::each_with(new, old, |new, old| {
+        let [share] = line.advance();
+        *new += share * (old - *new);
+    });
+}
+
+/// Rounds each sample to one of `steps` in a unit, moved by `shift`, and gives each step this
+/// size. The function stands alone for the same reason as [`add_input`].
+#[inline(never)]
+fn round(samples: &mut [f32], steps: f32, shift: f32, size: f32) {
+    unrolled::each(samples, |sample| {
+        *sample = nearest(*sample * steps + shift) * size;
+    });
+}
+
+/// Mixes the distorted samples of a channel with the sums of its input. `gain` is the one of the
+/// channel.
+///
+/// The samples have their share already, unless the share moves.
+///
+/// The function stands alone, because the compiler would else repeat its loops for each channel.
+#[inline(never)]
+fn add_input(mix: &Ramps<1, TICK_FRAMES>, samples: &mut [f32], sums: &[f32], gain: f32) {
+    let half = 0.5 * gain;
+    let is_moving = mix.moving_frames(1) > 0;
+    let moving = mix.moving_frames(samples.len());
+    let mut line = mix.line();
+    let [mix] = mix.target();
+    let (sums, rest_sums) = sums[..samples.len()].split_at(moving);
+    let (samples, rest) = samples.split_at_mut(moving);
+    unrolled::each_with(samples, sums, |sample, sum| {
+        let [mix] = line.advance();
+        *sample = *sample * mix + sum * (half * (1.0 - mix));
+    });
+    let input_gain = half * (1.0 - mix);
+    if is_moving {
+        unrolled::each_with(rest, rest_sums, |sample, sum| {
+            *sample = *sample * mix + sum * input_gain;
+        });
+    } else {
+        unrolled::each_with(rest, rest_sums, |sample, sum| *sample += sum * input_gain);
     }
 }
 
@@ -546,14 +569,7 @@ impl Input<'_> {
         let channels = [left, right].into_iter().zip(&mut channels.stereo);
         for ((samples, channel), gain) in channels.zip(self.gains) {
             self.drive(samples);
-            if let Some(silence) = moving {
-                channel.bend(kind, samples, Finish::NONE);
-                unrolled::each_with(samples, silence, |sample, silence| {
-                    *sample = (*sample - silence) * gain;
-                });
-            } else {
-                channel.bend(kind, samples, Finish { level, gain });
-            }
+            channel.bend_around(kind, samples, moving, Finish { level, gain });
         }
     }
 
@@ -592,10 +608,7 @@ impl Input<'_> {
         let steps = LEVELS / drive;
         let step = drive * (1.0 / LEVELS);
         for (samples, gain) in [left, right].into_iter().zip(self.gains) {
-            let size = step * gain;
-            unrolled::each(samples, |sample| {
-                *sample = nearest(*sample * steps + shift) * size;
-            });
+            round(samples, steps, shift, step * gain);
         }
     }
 
@@ -668,20 +681,18 @@ impl Channel {
                 middles.map(C::at)
             } else {
                 let middle = Self::at::<C>(inputs[0]);
-                let mean = if are_small[0] {
-                    cold_path();
-                    C::at(middles[0])
-                } else {
-                    (middle.area - before.area) / steps[0]
-                };
+                let mut means = [(middle.area - before.area) / steps[0], 0.0];
                 before = middle;
-                if are_small[1] {
-                    cold_path();
-                    [mean, C::at(middles[1])]
-                } else {
+                if !are_small[1] {
                     before = Self::at::<C>(inputs[1]);
-                    [mean, (before.area - middle.area) / steps[1]]
+                    means[1] = (before.area - middle.area) / steps[1];
                 }
+                if are_small[0] || are_small[1] {
+                    cold_path();
+                    let small = usize::from(are_small[1]);
+                    means[small] = C::at(middles[small]);
+                }
+                means
             };
             is_area_known = !are_small[1];
             before.input = inputs[1];
@@ -711,6 +722,28 @@ impl Channel {
             Kind::Rectify => self.run::<Rectified>(samples, |sample| sample, finish),
             Kind::Bits | Kind::Rate => {}
         }
+    }
+
+    /// Sends driven samples through the curve and takes off the output for silence, which is the
+    /// level of `finish` while the bias rests.
+    ///
+    /// The function stands alone, because the compiler would else repeat its loop for each
+    /// channel.
+    #[inline(never)]
+    fn bend_around(
+        &mut self,
+        kind: Kind,
+        samples: &mut [f32],
+        silence: Option<&[f32]>,
+        finish: Finish,
+    ) {
+        let Some(silence) = silence else {
+            return self.bend(kind, samples, finish);
+        };
+        self.bend(kind, samples, Finish::NONE);
+        unrolled::each_with(samples, silence, |sample, silence| {
+            *sample = (*sample - silence) * finish.gain;
+        });
     }
 
     /// Runs the soft curve with a moving drive. The function stands alone, so that the

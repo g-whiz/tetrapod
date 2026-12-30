@@ -196,7 +196,7 @@ impl<const COUNT: usize, const FRAMES: u16> Ramps<COUNT, FRAMES> {
         let (moving_left, left) = left[..frames].split_at_mut(moving);
         let (moving_right, right) = right[..frames].split_at_mut(moving);
         let mut line = self.line();
-        unrolled::each_frame(moving_left, moving_right, |left, right| {
+        unrolled::each_frame_in_pairs(moving_left, moving_right, |left, right| {
             put(left, right, line.advance());
         });
         self.skip(frames);

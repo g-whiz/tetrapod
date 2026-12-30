@@ -563,7 +563,7 @@ impl BandRun<'_> {
             let (left_group, left_rest) = left.split_at_mut(count);
             let (right_group, right_rest) = right.split_at_mut(count);
             let [mut left_state, mut right_state] = *self.states;
-            unrolled::each_frame(left_group, right_group, |left, right| {
+            unrolled::each_frame_in_pairs(left_group, right_group, |left, right| {
                 filter.advance::<S>(&mut left_state, left, shares);
                 filter.advance::<S>(&mut right_state, right, shares);
                 shares = shares.after(step);
@@ -599,18 +599,21 @@ fn shape(low: Shelf, first: Peak, second: Peak, high: Shelf) -> Shape {
 }
 
 /// Returns the numbers of a low shelf.
+#[inline(never)]
 fn below(shelf: Shelf) -> [f32; 2] {
     let root = fourth_root(shelf.gain);
     [warped(shelf.frequency) / root, root * root]
 }
 
 /// Returns the numbers of a high shelf.
+#[inline(never)]
 fn above(shelf: Shelf) -> [f32; 2] {
     let root = fourth_root(shelf.gain);
     [warped(shelf.frequency) * root, root * root]
 }
 
 /// Returns the numbers of a peak.
+#[inline(never)]
 fn around(peak: Peak) -> [f32; 3] {
     let [boost, cut] = widths(peak);
     [warped(peak.frequency), boost, cut]
