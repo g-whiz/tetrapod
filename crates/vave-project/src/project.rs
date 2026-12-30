@@ -457,13 +457,20 @@ impl Project {
     /// device.
     pub fn clear(&mut self) {
         const PATCH: &Patch = &Patch::new();
-        let _is_reset = self.song.apply(&Edit::Reset).is_ok();
-        for patch in &mut self.patches {
+        let Self {
+            song,
+            patches,
+            chops,
+            shared,
+            settings,
+        } = self;
+        let _is_reset = song.apply(&Edit::Reset).is_ok();
+        for patch in patches {
             patch.clone_from(PATCH);
         }
-        self.chops = [const { Chops::new() }; TRACKS];
-        self.shared = [SharedModule::EMPTY; SHARED_PLACES];
-        self.settings = Settings::new();
+        *chops = [const { Chops::new() }; TRACKS];
+        *shared = [SharedModule::EMPTY; SHARED_PLACES];
+        *settings = Settings::new();
     }
 
     /// Returns the song and the sound of each track, for a program that fills all of them.
