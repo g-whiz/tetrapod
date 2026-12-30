@@ -3509,6 +3509,28 @@ case_approved_with_a_stamp_of_another_runner() {
     approved_runs_everything "the stamp has another value runner_sha256"
 }
 
+# The values of the stamp have to come from the files that the scenarios use.
+case_approved_after_another_build_of_the_commit() {
+    local file field
+    approve vave-firmware
+    contains "${stamp}" "release_sha256 = $(printf 'application of vave-firmware\n' | hash_of /dev/stdin)"
+    contains "${stamp}" "test_sha256 = $(printf 'raw vave-firmware-test\n' | hash_of /dev/stdin)"
+    contains "${stamp}" "core_sha256 = $(printf 'core\n' | hash_of /dev/stdin)"
+    for file in application image-vave-firmware-test; do
+        [[ -e "${stamp}" ]] || approve vave-firmware
+        field=release_sha256
+        [[ "${file}" == application ]] || field=test_sha256
+        fake "${file}" "another build"
+        approved_runs_everything "the stamp has another value ${field}"
+        rm fake/set/"${file}"
+    done
+    rm -rf source
+    mkdir source
+    git -C repository archive HEAD | tar -x -C source
+    approve vave-firmware
+    contains "${stamp}" "source_sha256 = $(cd source && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d ' ' -f 1)"
+}
+
 case_approved_with_a_stamp_of_other_inputs() {
     local name
     for name in release_sha256 test_sha256 core_sha256 source_sha256 toolchain_sha256 checks; do

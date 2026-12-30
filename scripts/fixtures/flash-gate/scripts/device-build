@@ -8,6 +8,6 @@ record "device-build $1 from $(cat -- "${device}/cargo" 2>/dev/null || cat -- "$
 [[ "$(value device-build good)" == good ]] || exit 1
 mkdir -p "${device}"
 printf 'linked %s\n' "$1" >"${device}/$1.elf"
-printf 'raw %s\n' "$1" >"${device}/$1.bin"
+value "image-$1" "raw $1" >"${device}/$1.bin"
 printf 'record of %s\n' "$1" >"${device}/$1.record"
 printf 'core\n' >"${device}/vave-recovery-core.bin"
