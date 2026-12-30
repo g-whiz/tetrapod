@@ -35,11 +35,17 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - &install-just
+        name: Install just
+        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: just
+          fallback: none
       - name: Decide which checks run
         id: decide
         env:
           GH_TOKEN: ${{ github.token }}
-        run: scripts/ci-scope decide
+        run: just ci-scope decide
 
   documents:
     name: Run the checks of the documents and the advisories on Linux
@@ -67,10 +73,6 @@ jobs:
     timeout-minutes: 60
     steps:
       - *checkout
-      # A check in this job that reads a document has to fail, because a change to documents alone skips the job.
-      - &hide-documents
-        name: Hide the documents
-        run: scripts/ci-scope hide-documents
       - name: Install the stable Rust toolchain
         run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - name: Install the check tools
@@ -78,6 +80,10 @@ jobs:
         with:
           tool: just,shellcheck,taplo,cargo-machete,cargo-nextest
           fallback: none
+      # A check in this job that reads a document has to fail, because a change to documents alone skips the job.
+      - &hide-documents
+        name: Hide the documents
+        run: just ci-scope hide-documents
       - name: Install actionlint
         run: |
           set -euo pipefail
@@ -117,7 +123,6 @@ jobs:
           - test-host-long
     steps:
       - *checkout
-      - *hide-documents
       - name: Install the stable Rust toolchain
         run: rustup toolchain install stable --profile minimal
       - name: Install just, cargo-hack, and cargo-nextest
@@ -125,6 +130,7 @@ jobs:
         with:
           tool: just,cargo-hack,cargo-nextest
           fallback: none
+      - *hide-documents
       - name: Run the recipe
         env:
           RECIPE: ${{ matrix.recipe }}
@@ -140,7 +146,6 @@ jobs:
     timeout-minutes: 60
     steps:
       - *checkout
-      - *hide-documents
       - name: Install the stable Rust toolchain
         run: rustup toolchain install stable --profile minimal --component rustfmt,llvm-tools
       - name: Install just, cargo-nextest, and cargo-llvm-cov
@@ -148,6 +153,7 @@ jobs:
         with:
           tool: just,cargo-nextest,cargo-llvm-cov
           fallback: none
+      - *hide-documents
       - name: Write the coverage report
         run: just coverage
       - name: Keep the coverage report
@@ -182,7 +188,6 @@ jobs:
           - check-device-tests
     steps:
       - *checkout
-      - *hide-documents
       - name: Install the stable Rust toolchain
         run: rustup toolchain install stable --profile minimal --component clippy
       - name: Install just and cargo-nextest
@@ -190,6 +195,7 @@ jobs:
         with:
           tool: just,cargo-nextest
           fallback: none
+      - *hide-documents
       # Only the archives are cached, because toolchain-install checks them against the pins before it unpacks them.
       - name: Cache the archives of the device toolchain
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -224,12 +230,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - *checkout
+      - *install-just
       - *hide-documents
-      - name: Install just
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
-        with:
-          tool: just
-          fallback: none
       - name: Build the page and check its files
         run: just interface-page-build
 
@@ -241,7 +243,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - *checkout
+      - *install-just
       - name: Compare the results with what had to run
         env:
           NEEDS: ${{ toJSON(needs) }}
-        run: scripts/ci-scope report
+        run: just ci-scope report

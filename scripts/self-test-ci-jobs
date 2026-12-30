@@ -16,7 +16,8 @@ PARTS = "scripts/self-test-device-checks"
 PACKAGE = "scripts/device-package"
 SCOPE_CONDITION = "if: ${{ !cancelled() && needs.scope.outputs.code != 'skip' }}"
 
-# A name, the file, the old and the new text of its first place, and what to report.
+# A name, the file, the old and the new text of its first place, and what to report, or the
+# message if the checker cannot read the file.
 CASES = [
     ("a scene in no job", WORKFLOW, "          - check-device-scene effects\n", "", ["no job runs: just check-device-scene effects"]),
     (
@@ -104,6 +105,36 @@ CASES = [
         ["the job ci-only may be skipped after a change to documents, and does not hide them"],
     ),
     (
+        "a job with a comment that the last job does not wait for",
+        WORKFLOW,
+        "\n  documents:\n",
+        "\n  extra: # a note\n    needs: scope\n    runs-on: ubuntu-latest\n\n  documents:\n",
+        [
+            "the job result does not wait for the job extra",
+            f"the job extra needs 'needs: scope' and '{SCOPE_CONDITION}'",
+            "the job extra may be skipped after a change to documents, and does not hide them",
+        ],
+    ),
+    (
+        "a job with a quoted name that the last job does not wait for",
+        WORKFLOW,
+        "\n  documents:\n",
+        '\n  "extra":\n    runs-on: ubuntu-latest\n\n  documents:\n',
+        [
+            "the job result does not wait for the job extra",
+            f"the job extra needs 'needs: scope' and '{SCOPE_CONDITION}'",
+            "the job extra may be skipped after a change to documents, and does not hide them",
+        ],
+    ),
+    ("a line that no checker can read", WORKFLOW, "\n  documents:\n", "\n  ? extra\n  documents:\n", "cannot read the line"),
+    (
+        "an argument that just puts together",
+        JUSTFILE,
+        'check-device-scenes: (check-device-scene "sound")',
+        'check-device-scenes: (check-device-scene justfile() + "und")',
+        "cannot read an argument of check-device-scene in check-device-scenes",
+    ),
+    (
         "another condition of the last job",
         WORKFLOW,
         "if: ${{ !cancelled() }}",
@@ -139,7 +170,9 @@ def run_case(file, old, new, expected):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text, encoding="utf-8")
         status, findings, errors = check(work)
-    if expected is None:
+    if isinstance(expected, str):
+        is_right = status == 2 and expected in errors and "Traceback" not in errors
+    elif expected is None:
         # Each check of the documents is then in no job.
         is_right = status == 1 and f"{WORKFLOW}: no job runs: just check-prose" in findings
     else:

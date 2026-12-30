@@ -1,4 +1,5 @@
 #!/usr/bin/env -S python3 -I
+import contextlib
 import hashlib
 import os
 import re
@@ -14,7 +15,8 @@ USAGE = """usage: self-test-emulator-queue
 Runs emulator-queue with small programs in place of the emulator, in a directory of
 its own and on 4 processors, of which 3 are places and 1 is for builds. Checks the
 order, the limit, killed runs, that a flash goes first, that a run keeps the files that
-it waited with, and how emulator-runner calls the queue. Exits 1 on a failure."""
+it waited with, and how emulator-runner calls the queue. Exits 1 on a failure. With
+fewer than 4 processors, it only says so, except in CI, where it exits 2."""
 
 SCRIPTS = Path(__file__).resolve().parent
 QUEUE = SCRIPTS / "emulator-queue"
@@ -231,6 +233,27 @@ def collected_places_are_not_running(case):
     expect("sound-in-time" not in case.log("later"), f"a run that waits is told as running: {case.log('later')}")
 
 
+def blocked_output_stops_nobody(case):
+    case.run("holder")
+    case.run("second")
+    reader, writer = os.pipe()
+    os.set_blocking(writer, False)
+    with contextlib.suppress(BlockingIOError):
+        while True:
+            os.write(writer, b"x" * 4096)
+    os.set_blocking(writer, True)
+    # It needs one place more than are free, and nobody reads what it says.
+    case.processes["blocked"] = subprocess.Popen(
+        [QUEUE, "run", "sound-in-time", "true"], env=case.environment, stderr=writer, start_new_session=True
+    )
+    until(lambda: "sound-in-time" in case.show(), "the ticket of the run with the blocked output")
+    case.wait_in_queue("later", "silence")
+    os.kill(case.processes["blocked"].pid, signal.SIGKILL)
+    case.expect_start("later")
+    os.close(reader)
+    os.close(writer)
+
+
 def start_pinned(case, name, check, *files):
     runner = case.directory / "runner"
     command = [QUEUE, "run", "--pin", case.directory / "pinned", check, runner, check, *files]
@@ -376,6 +399,7 @@ CASES = [
     flash_goes_first,
     tells_the_wait_once,
     collected_places_are_not_running,
+    blocked_output_stops_nobody,
     keeps_the_files_that_it_waited_with,
     knows_every_check_that_writes,
     is_called_by_the_runner,
@@ -391,8 +415,8 @@ def main(argv):
         return 0 if argv in (["-h"], ["--help"]) else 2
     processors = sorted(os.sched_getaffinity(0))[:4]
     if len(processors) < 4:
-        print("self-test-emulator-queue: needs 4 processors", file=sys.stderr)
-        return 2
+        print("self-test-emulator-queue: nothing was tested, because the cases need 4 processors", file=sys.stderr)
+        return 2 if os.environ.get("CI") else 0
     os.sched_setaffinity(0, processors)
     failed = 0
     for test in CASES:

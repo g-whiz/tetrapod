@@ -152,6 +152,11 @@ check-ci-jobs:
 check-ci-jobs-self-test:
     @python3 -I scripts/self-test-ci-jobs
 
+# Carry out one step of the choice of jobs in CI: decide, hide-documents, or report. Only the workflow sets what decide and report read
+[group('checks')]
+ci-scope ACTION:
+    @scripts/ci-scope "$1"
+
 # Check in a throwaway repository with a stand-in for gh that CI skips jobs only when a complete run counts for the commit, and that its last job fails when a check did not run
 [group('checks')]
 ci-scope-self-test:

@@ -8,6 +8,7 @@ import shutil
 import signal
 import stat
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -226,7 +227,7 @@ def wait_for_places(check, is_first):
     with queue.guard():
         ticket = queue.draw(record)
     held = {}
-    has_told = False
+    message = None
     while True:
         with queue.guard():
             waiting = queue.waiting()
@@ -242,18 +243,23 @@ def wait_for_places(check, is_first):
                     if descriptor is not None:
                         held[processor] = descriptor
                         write(descriptor, {**record, "since": time.time()})
-            if held and len(held) >= least:
+            if len(held) >= least:
                 os.close(ticket)
                 break
-            if not has_told:
+            if not message:
                 now = "; ".join(running(started(queue.held("place-*"), waiting))) or "nothing"
-                say(
+                text = (
                     f"{check} waits for {least} threads at position {len(ahead) + 1} of the queue, and does not hang. "
                     f"Now runs: {now}. just emulator-queue shows the queue"
                 )
-        has_told = True
+        if not message:
+            # The output can block, for example in a terminal that is paused. This run has to
+            # go on looking for its places then, because all later ones wait behind it.
+            message = threading.Thread(target=say, args=(text,), daemon=True)
+            message.start()
         time.sleep(POLL_S)
-    if has_told:
+    if message:
+        message.join()
         say(f"{check} starts with {len(held)} threads after it waited {minutes(record)}")
     return held
 

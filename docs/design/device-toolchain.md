@@ -407,7 +407,7 @@ That test runs every scenario on an image that does nothing, and each one has to
 
 Each job does the following:
 
-1. Remove the documents from its working tree (Section 8.1).
+1. Install `just`, and remove the documents from the working tree with `just ci-scope hide-documents` (Section 8.1).
 2. Restore the downloaded archives from a cache whose key is derived from the pin file.
 3. Run `just toolchain-install`, which checks each archive against its committed hash before it unpacks it.
 4. Run its recipe.
