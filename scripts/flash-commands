@@ -1,0 +1,154 @@
+#!/usr/bin/env -S python3 -I
+import re
+import sys
+from pathlib import Path
+from runpy import run_path
+
+# Another file in this folder, or a compiled copy, could stand in for a module.
+shared = run_path(str(Path(__file__).resolve().parent / "pi32v2_code.py"))
+JUMP, SPI0, Rejection, SENT, disassemble, find_routine, read_marks = (
+    shared[name] for name in "JUMP SPI0 Rejection SENT disassemble find_routine read_marks".split()
+)
+
+USAGE = """usage: flash-commands [--writes] TOOLS FILE.elf ROUTINE
+
+Checks which bytes a routine of the flash driver gives SPI0. Follows every path through the
+routine with the constants in its registers. Each constant that goes to the data register has
+to be a command that reads, 0x03, 0x05, 0x35, or 0x9F, or a byte that is sent while an answer
+comes in, 0x00 or 0xFF. Any other byte has to be one of an address, which held-address
+checks. With --writes, the commands that write are allowed too, 0x02, 0x04, 0x06, 0x20, 0x66,
+and 0x99, and so is any byte from a register, because the routine sends the contents of a page.
+TOOLS is the directory with the programs of LLVM. Prints the first other byte, or a write
+whose register the check cannot find out, and then exits 1."""
+
+DATA = SPI0[0] + 8
+READING = {0x03, 0x05, 0x35, 0x9F, 0x00, 0xFF}
+WRITING = {0x02, 0x04, 0x06, 0x20, 0x66, 0x99}
+NUMBER = r"-?(?:0x[0-9A-Fa-f]+|\d+)"
+CONSTANT = re.compile(rf"(r\d+) = ({NUMBER})")
+COPY = re.compile(r"(r\d+) = (r\d+)")
+SUM = re.compile(rf"(r\d+) = (r\d+) \+ ({NUMBER})")
+STORE = re.compile(rf"(?:([bh])?)\[(r\d+|sp)(?:\+({NUMBER}))?\] (\S*=) (r\d+|{NUMBER})")
+# A result in one register, whose operands change nothing.
+RESULT = re.compile(r"(r\d+)(?:\.\w+)? \S*= [^={}]*")
+REGISTER = re.compile(r"\br(\d+)(?:-r(\d+)|_r(\d+))?")
+# How many instructions behind a condition may run or not.
+CONDITIONAL = 4
+
+
+def changed(text):
+    """Returns the registers that an instruction can change, or more than these."""
+    if STORE.fullmatch(text) or text == "csync" or text.startswith(("if ", "ifs ", "flushinv ", "sp += ", "icfg = ")):
+        return set()
+    if (match := RESULT.fullmatch(text)) and "++" not in text and "--" not in text:
+        return {match[1]}
+    names = set()
+    for first, last, other in REGISTER.findall(text):
+        ends = [int(first), int(last or other or first)]
+        names.update(f"r{number}" for number in range(min(ends), max(ends) + 1))
+    if not names:
+        raise Rejection(f"the check does not know the instruction {text!r}")
+    return names
+
+
+def after(text, constants, is_conditional):
+    """Returns the constants in the registers after an instruction."""
+    found = {name: value for name, value in constants.items() if name not in changed(text)}
+    if is_conditional:
+        return found
+    if match := CONSTANT.fullmatch(text):
+        found[match[1]] = int(match[2], 0) & 0xFFFFFFFF
+    elif (match := COPY.fullmatch(text)) and match[2] in constants:
+        found[match[1]] = constants[match[2]]
+    elif (match := SUM.fullmatch(text)) and match[2] in constants:
+        found[match[1]] = constants[match[2]] + int(match[3], 0) & 0xFFFFFFFF
+    return found
+
+
+def constants_at(name, code, start):
+    """Returns the constants that the registers hold before each instruction on every path."""
+    conditional, left = set(), 0
+    for place, (text, _) in code.items():
+        if left:
+            conditional.add(place)
+            left -= 1
+        if text.endswith("{"):
+            left = CONDITIONAL
+    known, waiting = {start: {}}, [start]
+    while waiting:
+        place = waiting.pop()
+        if place not in code:
+            raise Rejection(f"{name} goes on at {place:#x}, where no instruction begins")
+        text, following = code[place]
+        constants = known[place]
+        if text == "rts":
+            continue
+        if jump := JUMP.fullmatch(text):
+            targets = [following + int(jump[2])] + ([following] if jump[1] else [])
+        else:
+            constants, targets = after(text, constants, place in conditional), [following]
+        for target in targets:
+            before = known.get(target)
+            both = constants if before is None else dict(before.items() & constants.items())
+            if both != before:
+                known[target] = both
+                waiting.append(target)
+    return known
+
+
+def check(name, code, start, marks, may_write):
+    allowed = READING | WRITING if may_write else READING
+    sent = 0
+    for place, constants in constants_at(name, code, start).items():
+        text, following = code[place]
+        store = STORE.fullmatch(text)
+        if not store:
+            continue
+        width, base, offset, operator, value = store.groups()
+        if base == "sp":
+            continue
+        address = constants[base] + int(offset or "0", 0) if base in constants else None
+        if address is None:
+            # What the routine finds goes to an address that it gets.
+            if offset and int(offset, 0) == DATA - SPI0[0]:
+                raise Rejection(f"{name} writes at {place:#x} to a register that the check cannot find out")
+            continue
+        if not DATA <= address < DATA + 4:
+            continue
+        if width or operator != "=":
+            raise Rejection(f"{name} changes a part of the data register at {place:#x}")
+        sent += 1
+        if marks.get(following) == SENT:
+            continue
+        byte = constants.get(value) if value.startswith("r") else int(value, 0)
+        if byte is None:
+            if not may_write:
+                raise Rejection(f"{name} sends a byte at {place:#x} that is neither a command nor a part of an address")
+        elif byte not in allowed:
+            raise Rejection(f"{name} sends {byte:#04x} at {place:#x}, which is no command for it")
+    if not sent:
+        raise Rejection(f"{name} sends nothing that the check can find")
+
+
+def main(argv):
+    may_write = argv[:1] == ["--writes"]
+    argv = argv[may_write:]
+    if len(argv) != 3 or argv[0] in ("-h", "--help"):
+        print(USAGE)
+        return 0 if argv and argv[0] in ("-h", "--help") else 2
+    tools, elf, name = argv
+    try:
+        start, end = find_routine(tools, elf, name)
+        code = {
+            place: (text, following)
+            for place, text, following in disassemble(tools, elf, start, end, "--disassemble")
+        }
+        check(name, code, start, read_marks(tools, elf), may_write)
+    except Rejection as rejection:
+        print(rejection)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

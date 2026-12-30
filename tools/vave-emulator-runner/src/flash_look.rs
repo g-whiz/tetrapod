@@ -8,7 +8,7 @@ use crate::{
         AFTER_MASKING, Images, MESSAGE, NO_REASON, PATIENT, Scenario, answer, enters_download_mode,
         starts_normally,
     },
-    store_board::{FLASH_CONTROL, StoreBoard},
+    store_board::{FLASH_CONTROL, StoreBoard, WrongControl},
     unit::{Unit, WATCHDOG_RESET},
 };
 
@@ -20,8 +20,8 @@ const ERASED_PAGES_CRC: u32 = 0x94af_80bc;
 type Fault = fn(u32) -> u32;
 
 const FACTS: Facts = Facts::fm1(0);
-/// A bit of the control word that the driver lets change.
-const UNSTABLE_CONTROL: u32 = 1 << 16;
+/// The bit of the control word that shows a transfer of the controller.
+const BUSY_CONTROLLER: u32 = 1 << 31;
 /// The commands that read the identifier, the status, the five places, and the four addresses
 /// of the application.
 const COMMANDS_PER_LOOK: usize = 12;
@@ -61,7 +61,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         enters_download_mode(unit, MESSAGE)
     }),
     ("flash chip with a fault at the look", |images| {
-        let cases: [Case; 7] = [
+        let cases: [Case; 8] = [
             (Refusal::Chip, |store| {
                 store.port.set_variant(Variant {
                     identifier: [0x85, 0x60, 0x14],
@@ -87,8 +87,11 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
                 store.port.set_status([0x00, 0x00]);
             }),
             (Refusal::Window, |store| store.ignores_plain_range = true),
+            (Refusal::Controller, |store| {
+                store.set_control(FACTS.control ^ 1 << 16);
+            }),
             (Refusal::Busy, |store| {
-                let busy = FACTS.control | 1 << 31;
+                let busy = FACTS.control | BUSY_CONTROLLER;
                 store.fixed.insert(FLASH_CONTROL, busy);
             }),
         ];
@@ -171,14 +174,18 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         let mut unit = end_first_look(images)?;
         let board = store(&mut unit)?;
         board.change_byte(STORE.start, 0x7f);
-        board.set_control(FACTS.control | UNSTABLE_CONTROL);
+        // The first read checks the window, and the second one is that of the next look.
+        board.wrong_control = Some(WrongControl {
+            bits: BUSY_CONTROLLER,
+            reads: 2,
+        });
         let mut unit = starts_normally(unit)?;
         unit.reach_main_loop()?;
         let found = ask(&mut unit)?;
         let expected = FlashAnswer {
             looks: LOOKS,
             differences: LOOKS - 1,
-            controls: [FACTS.control, FACTS.control | UNSTABLE_CONTROL],
+            controls: [FACTS.control, FACTS.control | BUSY_CONTROLLER],
             blank_places: 0b1_1111,
             identifier: FACTS.identifier,
             status: FACTS.status,

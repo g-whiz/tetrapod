@@ -5,7 +5,7 @@ use vave_project::{FlashPlace, ProjectFlash, SectorIndex};
 
 use crate::device::{FACTS, SimulatedDevice, VARIANT};
 
-const APPLICATION_BYTES: u32 = 0x9_b123;
+const APPLICATION_BYTES: u32 = 0xa_3123;
 const LAST: u32 = 0x4000 + APPLICATION_BYTES - 0x100;
 
 fn device(change: impl FnOnce(&mut SimulatedDevice)) -> StoreFlash<SimulatedDevice> {
@@ -53,7 +53,7 @@ fn right_addresses_match_and_only_the_application_is_read() {
         .iter()
         .map(|command| (command.code, command.address.unwrap(), command.bytes))
         .collect();
-    let expected = [0x4000, 0x6_a5c3, 0x9_5a3c, LAST].map(|address| (0x03, address, 260));
+    let expected = [0x4000, 0x5_e5c3, 0xa_1a3c, LAST].map(|address| (0x03, address, 260));
     assert_eq!(commands, expected);
     flash.open().unwrap();
 }
@@ -107,7 +107,7 @@ fn wrong_addresses_stop_the_store() {
 #[test]
 fn places_with_the_same_bytes_prove_nothing() {
     let mut flash = device(|device| {
-        for start in [0x6_a5c3, 0x9_5a3c] {
+        for start in [0x5_e5c3, 0xa_1a3c] {
             device.memory[start..][..256].fill(0);
         }
     });
@@ -118,9 +118,22 @@ fn places_with_the_same_bytes_prove_nothing() {
 
 #[test]
 fn an_application_that_ends_early_proves_nothing() {
-    let mut flash = device(|device| device.settings.header[1] = 0x9_1b00);
+    let mut flash = device(|device| device.settings.header[1] = 0x9_db00);
     flash.prove_addresses();
     assert_eq!(flash.fault(), Some(Refusal::Application));
+}
+
+/// The code in flash cannot run while the window shows something else than before.
+#[test]
+fn an_application_that_does_not_come_back_resets_the_cores() {
+    const SECTOR: u32 = 4_096 / 32;
+    for (discards, resets) in [(1, 1), (3, 1), (7, 1), (8, 0)] {
+        let mut flash = device(|_| {});
+        let device = flash.hardware_mut();
+        device.loses_discards_from = Some(device.discards + discards * SECTOR);
+        flash.prove_addresses();
+        assert_eq!(flash.hardware_mut().resets, resets, "{discards}");
+    }
 }
 
 /// The code in flash cannot run while a part of the application is not descrambled.

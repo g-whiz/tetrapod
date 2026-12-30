@@ -8,7 +8,7 @@
 
 ## Abstract
 
-The project store saves projects through an interface. This document proposes the driver behind it for the real flash: how it erases and programs the flash from which the firmware itself runs, which limits keep it away from the bootloader, the firmware, and the data of the unit, what the emulator tests, and which measurements only the unit can give. It covers saving while playback is stopped. The whole driver has run on the host and in the emulator only. The image `vave-firmware-store-read` holds only its reading half, and `vave-firmware-store-sector` can write a single sector. Neither has run on the unit.
+The project store saves projects through an interface. This document proposes the driver behind it for the real flash: how it erases and programs the flash from which the firmware itself runs, which limits keep it away from the bootloader, the firmware, and the data of the unit, what the emulator tests, and which measurements only the unit can give. It covers saving while playback is stopped. The whole driver has run on the host and in the emulator only. The image `vave-firmware-store-read` holds only its reading half, which has run on the unit on 2026-12-30 with every result as expected. `vave-firmware-store-sector` can write a single sector and has not run there.
 
 ## 1. Introduction
 
@@ -120,7 +120,7 @@ The image is a package of its own. Cargo joins the features of all crates that i
 9. Discard the cache lines of the sector or page.
 10. Restore the registers and the pins. Write the saved control word of the controller, which turns it on, and read it back. If it is not the expected one, write it again, at most 3 times in all. Then open the gates as they were.
 
-**The control word.** Nobody has shown that `0x40200` reads back exactly what was written. `fm1` writes the word back without a comparison [RUST-RAM]. Bit 21 is set in the normal word, and that is the bit that some units misread when a register is restored from RAM (Section 4.6). A wrong reading in step 5 would therefore be written back in step 10, and a comparison of the two would find nothing. A comparison with a bit that changes by itself would do the opposite and reset the unit after each save. U1 reads the word many times and shows which bits are stable. The expected word is therefore a constant, which was read on this unit in earlier test builds, and the comparisons cover only bit 0 and the read mode. The image of step 1 also tells which bits of the word were the same at every look, so that the comparison can cover more of them from step 2 on.
+**The control word.** Nobody has shown that `0x40200` reads back exactly what was written. `fm1` writes the word back without a comparison [RUST-RAM]. Bit 21 is set in the normal word, and that is the bit that some units misread when a register is restored from RAM (Section 4.6). A wrong reading in step 5 would therefore be written back in step 10, and a comparison of the two would find nothing. A comparison with a bit that changes by itself would do the opposite and reset the unit after each save. U1 reads the word many times and shows which bits are stable. The expected word is therefore a constant, `0x009803B5`, which was read on this unit. In step 1, only bit 31 differed between the 16 looks, so the comparisons cover all other bits from step 2 on. The driver had written the word back many times before the last look, so the register also reads back what is written (measured). Bit 31 is 1 while the controller moves data, such as a line of code for the cache ([BSP-FLASH], code). A look reads the word right after code from the flash has run, so it finds the bit set at some times (inferred). Before the driver turns the controller off, it waits until the bit is 0, and it neither writes the bit back nor compares it.
 
 Every wait ends after a time by TIMER4 and also after a fixed number of polls, because TIMER4 could have stopped. This holds for the cache, the controller, each byte of SPI0, the status, and the waits after an error. The waits before step 7 are short: 1 ms each for the cache, the controller, and a byte, and 10 ms for all of them together (choices of this project).
 
@@ -221,6 +221,7 @@ A wrong address must never reach the boot area, the firmware, or the unit data. 
 | `check-flash-code` refuses the routines of this driver, also the one that reads, and that of `fm1`. With `--store-read` it asks for the reading routine, exactly once, and still refuses the writing one. With `--store`, for the image `vave-store-check`, it asks for both, exactly once each. | A second way to the flash |
 | With `--store-read`, the reading routine is also the only function that may hold the address of a register of the flash controller or of SPI0. The one exception is `read_flash_setting` of the test build, which reads two registers of the controller for the test of CPU1. | A build that reaches the flash beside the routine |
 | `check-flash-code --store` reads both linked routines and refuses a call, a jump to other code, or an instruction outside RAM. `store.ld` lets the linker refuse any use of code, constants, or initial values of the rest of the image. | Code that the compiler moved to flash |
+| `flash-commands`, which `check-flash-code` runs for each routine of the driver, finds the values that the linked routine can write to the data register of SPI0. It accepts `03`, `05`, `35`, `9F`, `FF`, and `00`, and the bytes of an address. For the writing routine it also accepts `02`, `04`, `06`, `20`, `66`, and `99`, and the bytes of a page. It refuses a store to an address that it cannot find out. | A command that a look at the source misses, such as one that writes a status register |
 | `held-address`, which `check-flash-code` runs for each routine of the driver, follows every path through the linked routine. It refuses a load or a missing comparison between the place where the address is in registers and the place where SPI0 has its byte. | A compiler that keeps the checked address on the stack and loads it again |
 | A build that only reads the flash leaves the writing commands out by conditional compilation. The log of commands in the emulator shows that it sends none (Section 6.2). | A step 1 that could write |
 | With the feature `flash-sector` and without `flash-store`, the constants of the writing routine cover only `0xD5000..0xD6000` | A step 2 that writes outside its sector |
@@ -336,7 +337,7 @@ The build of step 2 also refuses without a reading. It takes the last count and 
 
 The runner rejects every write of the other images to `0x40200`, because it is on its list of clock and power registers. In this image it allows the writes of code in RAM, and only those.
 
-`just check-device-store-read` runs `vave-firmware-store-read` through all recovery scenarios, with the chip, SPI0, the controller, and the window of the store from this section. It adds six scenarios: a look that finds everything right, seven faults of the chip and the controller at the look, eight faults of the address on the bus, a bus that fails after 0 to 3,000 bytes, a chip that changes after the first look, and an exception while the window is off. The runner also fails if code in flash runs while a part of the application is not descrambled. After each fault, the build goes on, answers the host, and does not reset. In every scenario, the runner also fails if the build sends a command other than `9F`, `05`, `35`, and `03`, or uses the driver after its looks. A test of the runner tries all 256 codes, among them the erase of the chip and of a block.
+`just check-device-store-read` runs `vave-firmware-store-read` through all recovery scenarios, with the chip, SPI0, the controller, and the window of the store from this section. It adds six scenarios: a look that finds everything right, seven faults of the chip and the controller at the look, eight faults of the address on the bus, a bus that fails after 0 to 3,000 bytes, a chip that changes after the first look, and an exception while the window is off. It also fails if `03` reads outside `0x04000..0xDC000`. The runner also fails if code in flash runs while a part of the application is not descrambled. After each fault, the build goes on, answers the host, and does not reset. In every scenario, the runner also fails if the build sends a command other than `9F`, `05`, `35`, and `03`, or uses the driver after its looks. A test of the runner tries all 256 codes, among them the erase of the chip and of a block.
 
 `just check-device-store-read` and `just check-device-store-sector` run the checks of a test build on the two images, with these scenarios among them. The scenarios run on the application from the package of each image. The times of the songs and of both cores are left out, because those checks run on the normal test build. For `vave-firmware-store-sector`, the runner allows changing commands only after the host has asked for the write and until the next reset, and only in `0xD5000..0xD6000`. After each scenario, the rest of the chip has to be unchanged. The scenarios are these:
 
@@ -385,9 +386,23 @@ The owner allowed writes to the store on 2026-12-29 in three steps, each flashed
 | 2 | `vave-firmware-store-sector`, a silent test build whose store is the single sector `0xD5000..0xD6000` | One sector |
 | 3 | An audible build with the whole driver and the project store. As the last test, the owner switches the unit off once during a save. | The store |
 
-The images of steps 1 and 2 exist, and neither has run on the unit. Every step follows the rules of `docs/design/device-access.md`: the gate, nothing connected except the USB host, and a charged battery. After steps 1 and 2, M-Flasher reads the whole flash, and everything outside the installed package and the sector of step 2 has to equal the backup.
+The images of steps 1 and 2 exist, and only the one of step 1 has run on the unit. Every step follows the rules of `docs/design/device-access.md`: the gate, nothing connected except the USB host, and a charged battery. After steps 1 and 2, M-Flasher reads the whole flash, and everything outside the installed package and the sector of step 2 has to equal the backup.
 
 **Step 1.** At the start, before the second processor and the audio output run, the build makes the checks of Section 5.2 and reads the chip 16 times. The host asks for the result with `just unit flash-chip` (Section 7.3). A refusal turns the looks off, and the build goes on as the normal test build. The number of looks is a choice of this project, so that a start stays short. A restart gives 16 more.
+
+The build of commit `1a2ecd60a` ran on the unit on 2026-12-30 (measured, as the coordinating agent reported it):
+
+| Value | Result |
+| --- | --- |
+| Refusal, looks, looks that differ | 0, 16, 0 |
+| Identifier | `0xB36014` |
+| Status registers | `00` and `02`, so no protection bit is set, and quad output is on |
+| `0x40200` | `0x009803B5` in every look, and bit 31 was also 1 in some |
+| Address test, with the addresses `0x04000`, `0x6A5C3`, `0x95A3C`, and the end of the application | All four places match in every look |
+| First pages of the five places | All blank, with the CRC-32 `0x94AF80BC` |
+| Longest look | 41,667 ticks of the 24 MHz crystal, which are 1.74 ms (calculated) |
+
+No block of sound came late after the start. The comparison of the whole flash with the older backup is still missing. It uses the backup that M-Flasher makes before the next write.
 
 **Step 2.** The build looks at the chip as in step 1. It writes only when the host asks for it:
 
@@ -405,12 +420,15 @@ During the write, the words hold how many operations have ended. If the unit res
 
 The build writes the sector once for each pair of commands. It does not repeat the erase 20 times, as U7 of Section 7.2 proposes.
 
-**The address test.** A look at the store proves nothing about the address on the bus if the store is blank. After each look at the start, the routine therefore also reads 256 bytes at each of four addresses of the application, and compares them with what the window shows there: `0x04000`, `0x6A5C3`, `0x95A3C`, and the last 256 bytes of the application. The coordinating agent allowed these reads on 2026-12-29, because the owner had allowed a build that only reads.
+**The address test.** A look at the store proves nothing about the address on the bus if the store is blank. After each look at the start, the routine therefore also reads 256 bytes at each of four addresses of the application, and compares them with what the window shows there: `0x04000`, `0x5E5C3`, `0xA1A3C`, and the last 256 bytes of the application. The coordinating agent allowed these reads on 2026-12-29, because the owner had allowed a build that only reads.
 
 - The two middle addresses differ in each of the 20 bits that the chip uses. A bit that is lost or stuck, a shift, or bytes in another order therefore reads another place. The function `send_address` sends these addresses and those of an erase and a program.
+- No first byte of the four addresses is a command that permits, begins, or ends a write, for a chip that takes it for a command. The two middle addresses begin with `05` and `0A`, and the first address with `00`. The last one lies behind `0xA1A3C`.
 - A first byte that is lost, repeated, or 0 also leads elsewhere, and a test on the host tries each of these faults, every single bit, and three wrong orders of the bytes. This matters because the read of the identifier sends one byte only. The driver sends four bytes in a row for the first time when it reads at an address.
 - A place counts only if no other of the four holds the same bytes.
 - The chip holds the application scrambled, so the plain range covers one or two sectors of it during the comparison. The routine runs from RAM with interrupts closed, and puts the range back on the store and discards the lines before any code in flash runs. If it cannot do that, it resets the cores.
+- The routine keeps the 256 bytes that the window showed before the comparison. Once the range is back and the lines are discarded, it reads them through the window again. If one differs, code in flash would not run correctly, so the routine resets the cores.
+- The routine reads no page and no address if the identifier or a status register is not the expected one. The answer then holds the identifier and both registers, and the CRC of the pages is 0.
 - The routine refuses an address below `0x04000` or one that reaches into the store. The answer to the host holds only which places match, not what they hold.
 - If one place does not match, the driver refuses every operation until the next start, with the refusal 19. A fault that also moves the addresses of the store is found before that, if the store or the wrong place holds data. The look then ends with the refusal 17.
 
@@ -431,11 +449,11 @@ REC can bring back a damaged application, but not the boot area. No sector of th
 
 **Before step 2.** The first point has to be met, and the owner decides on the other two:
 
-1. The address test has to show four matches on the unit in step 1.
+1. The address test had to show four matches on the unit in step 1, and it did.
 2. The protection of Section 5.4 (question 3).
 3. The recovery dongle (question 4).
 
-The identifier, the status registers, and the control word that step 1 reads have to be those that the driver expects. The mask of the stable bits of the control word is set from them.
+The identifier, the status registers, and the control word that step 1 reads have to be those that the driver expects. They were, and the mask of the stable bits of the control word is set from them.
 
 **Hashes.** The driver, `flash_store.rs`, `flash_sector.rs`, and `flash_answer.rs` are on the dependency list, so steps 1 and 2 change the dependency hash and not the core hash. The features `store-read` and `store-sector` are not attested. `just flash` therefore asks the owner at the terminal, and `just flash-approved` needs their approval in the chat (Section 5.2 of `docs/design/device-access.md`).
 
@@ -445,15 +463,15 @@ The identifier, the status registers, and the control word that step 1 reads hav
 
 | Number | Question | Measurement | Step |
 | --- | --- | --- | --- |
-| U1 | In which state does M-Bootloader 3.1 leave the controller? | Read `0x40204`, `0x4020C`, and `0x40300`, and the direction and level of `PD2` and `PD3`. Read `0x40200` 100,000 times, and count for each bit how often it was 1. Bit 31 shows a busy controller, so it may change. Send the values in a status message. | 1, with 16 readings of `0x40200` only |
+| U1 | In which state does M-Bootloader 3.1 leave the controller? | Read `0x40204`, `0x4020C`, and `0x40300`, and the direction and level of `PD2` and `PD3`. Read `0x40200` 100,000 times, and count for each bit how often it was 1. Bit 31 shows a busy controller, so it may change. Send the values in a status message. | 1, with 16 readings of `0x40200` only. Answered for these: only bit 31 changes. The base `0x4020C` is `0x4000`, because the driver refuses any other. The rest is open. |
 | U2 | Does the window descramble the store before the plain range is set? | Read a blank sector through the window. `FF` means plain, and noise means descrambled. | Open |
-| U3 | Does SPI0 work after the switch to 320 MHz? | Read the identifier at every look, and count the looks that differ | 1 |
-| U4 | Are protection bits set? | Read both status registers | 1 |
-| U5 | Does the plain range work? | Set it, and compare the first page of each place through the window with raw transfers | 1 |
-| U6 | How long does a raw read of 256 bytes stop both cores? | TIMER4 before and after a look, which reads 5 pages | 1 |
+| U3 | Does SPI0 work after the switch to 320 MHz? | Read the identifier at every look, and count the looks that differ | 1. Answered: yes, no look differs. |
+| U4 | Are protection bits set? | Read both status registers | 1. Answered: no, `00` and `02`. |
+| U5 | Does the plain range work? | Set it, and compare the first page of each place through the window with raw transfers | 1. Answered: yes. The blank pages show as `FF`, and the four places of the application show the bytes of the chip. |
+| U6 | How long does a raw read of 256 bytes stop both cores? | TIMER4 before and after a look, which reads 5 pages | 1. Answered: at most 1.74 ms for 5 pages with the identifier and the status, so about 0.35 ms for each page (calculated). |
 | U7 | How long does an erase take on this chip, and how long are interrupts masked at most? | 20 erases of the sector with TIMER4, both when blank and when programmed, and the time from closing to opening the gates. The chip is rated for 100,000 erases. | 2, with one erase for each command |
 | U8 | How long does a page take? | 16 pages with TIMER4, and then zeros over the same pages, which the store relies on | 2, without the zeros |
-| U9 | Is `flushinv` needed, and does it work? | Read the sector through the window before a write, after it without `flushinv`, and after `flushinv`. Compare each with a raw read. | 2, only after `flushinv` |
+| U9 | Is `flushinv` needed, and does it work? | Read the sector through the window before a write, after it without `flushinv`, and after `flushinv`. Compare each with a raw read. | 2, only after `flushinv`. Step 1 does not answer it. The application went on after its lines had been shown plain and discarded again, which agrees with a `flushinv` that works, but the cache may also have dropped these lines by itself. |
 | U10 | Do the audio output and USB survive the pause? | Count missed blocks, and exchange a keep-alive message after each erase | 2, only USB |
 | U11 | Does CPU1 stop and go on? | 1,000 raw reads with a running CPU1 that checks its own work. This needs an image that starts CPU1. It is a condition for any image that starts CPU1 and writes flash (Section 4.6). | Before 3 |
 | U12 | How long does a whole save take, and its longest step? | Save the usual and the largest project | 3 |

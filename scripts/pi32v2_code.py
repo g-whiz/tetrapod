@@ -2,7 +2,10 @@
 llvm-objdump prints, and the tables of jumps. This is a module and not a checker."""
 
 import re
+import struct
 import subprocess
+import tempfile
+from pathlib import Path
 
 # The start and the end of the registers through which code reaches the flash.
 SPI0 = (0x11C00, 0x11D00)
@@ -14,6 +17,12 @@ OTHER_LINE = re.compile(r"|.*:\s+file format \S+|Disassembly of section .*:|[0-9
 # The name of the target of a jump, and not a comparison.
 LABEL = re.compile(r"\s*<[^<>=\s]+>\s*$")
 TABLE = re.compile(r"tb([bh]) \[r\d+\]")
+# A jump, and its condition if it has one. The s stands for a comparison with a sign.
+JUMP = re.compile(r"(ifs? \(.*\) )?goto (-?\d+)\b.*")
+# The places that a routine of the flash driver marks, and what each mark says: the address is
+# in registers, or SPI0 has a byte of it.
+MARKS = ".vave_address_marks"
+TAKEN, SENT = 0, 1
 
 
 class Rejection(Exception):
@@ -23,6 +32,31 @@ class Rejection(Exception):
 def tool(directory, name, *arguments):
     command = [f"{directory}/{name}", *arguments]
     return subprocess.run(command, check=True, capture_output=True, text=True).stdout
+
+
+def read_marks(tools, elf):
+    if not re.search(rf"^{re.escape(MARKS)}\s", tool(tools, "llvm-size", "--format=sysv", elf), re.MULTILINE):
+        raise Rejection(f"it has no section {MARKS}")
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work, "marks")
+        path.touch()
+        tool(tools, "llvm-objcopy", f"--dump-section={MARKS}={path}", elf, "/dev/null")
+        found = path.read_bytes()
+    if len(found) % 8:
+        raise Rejection(f"its section {MARKS} has {len(found)} bytes")
+    marks = {}
+    for place, kind in struct.iter_unpack("<II", found):
+        if kind not in (TAKEN, SENT) or marks.setdefault(place, kind) != kind:
+            raise Rejection(f"the mark at {place:#x} has no clear kind")
+    return marks
+
+
+def find_routine(tools, elf, name):
+    for line in tool(tools, "llvm-nm", "--print-size", elf).splitlines():
+        match line.split():
+            case [start, size, _, symbol] if symbol == name:
+                return int(start, 16), int(start, 16) + int(size, 16)
+    raise Rejection(f"it holds no {name} with a size")
 
 
 def instructions(text, end):

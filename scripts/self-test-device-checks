@@ -286,6 +286,7 @@ assemble_switch "${work}/good.elf" 16 48 </dev/null
 # instruction between a check and a byte, and $2 stands in the place of the check.
 address_bytes() {
     local byte
+    printf '    r5 = 0x11c00\n'
     for byte in 16 8 0; do
         printf '    r1 = [sp+4]\n1:\n    .pushsection .vave_address_marks,"",@progbits\n    .long 1b, 0\n    .popsection\n'
         printf '    %s\n    r3 = r1 >> %s\n    %s\n    [r5+8] = r3\n' "${2:-if (r1 != r2) goto 9f}" "${byte}" "${1:-csync}"
@@ -323,6 +324,8 @@ assemble_store "${work}/address-stack.elf" 0x01c50000 0x01c51000 "r3 = [sp+4]" <
 assemble_store "${work}/address-pop.elf" 0x01c50000 0x01c51000 "{r3-r1} = [sp++]" </dev/null
 assemble_store "${work}/address-unchecked.elf" 0x01c50000 0x01c51000 csync csync </dev/null
 assemble_store "${work}/address-around.elf" 0x01c50000 0x01c51000 $'if (r4 == 0) goto 8f\n    r3 = [sp+4]\n8:' </dev/null
+assemble_store "${work}/writes-status.elf" 0x01c50000 0x01c51000 <<<$'    r5 = 0x11c00\n    [r5+8] = 0x31'
+assemble_store "${work}/address-behind.elf" 0x01c50000 0x01c51000 $'ifs (r4 >= 0) goto 8f\n    goto 9f\n8:\n    r3 = [sp+4]' </dev/null
 assemble_store "${work}/address-none.elf" 0x01c50000 0x01c51000 none </dev/null
 # The routine that reads may hold a register, and other code may not.
 for place in other vave_look; do
@@ -338,6 +341,26 @@ for place in other vave_look; do
         --section-start=.vave_look=0x01c50000 --entry=0 -o "${work}/reads-${place}.elf" "${work}/reads-${place}.elf.o"
 done
 "${root}/scripts/check-flash-code" --store-read "${work}/reads-vave_look.elf" >/dev/null
+# Links a build that reads, whose routine also holds the instructions from standard input.
+assemble_reads() {
+    {
+        printf '    .globl other\n    .section .other,"ax",@progbits\nother:\n    rts\n'
+        printf '    .globl vave_store_look\n    .section .vave_look,"ax",@progbits\nvave_store_look:\n'
+        address_bytes
+        cat
+        printf '    rts\n    .size vave_store_look, . - vave_store_look\n'
+    } | assemble "$1.o"
+    "${toolchain}/llvm/bin/ld.lld" --image-base=0 --section-start=.other=0x02000120 \
+        --section-start=.vave_look=0x01c50000 --entry=0 -o "$1" "$1.o"
+}
+assemble_reads "${work}/sends-reading.elf" <<<$'    [r5+8] = 0x9f\n    r4 = 0x35\n    [r5+8] = r4\n    [r5+8] = 0xff'
+"${root}/scripts/check-flash-code" --store-read "${work}/sends-reading.elf" >/dev/null
+assemble_reads "${work}/sends-permission.elf" <<<"    [r5+8] = 0x6"
+assemble_reads "${work}/sends-status.elf" <<<$'    r4 = 1\n    r3 = r4\n    [r5+8] = r3'
+assemble_reads "${work}/sends-loaded.elf" <<<$'    r3 = [r4+0]\n    [r5+8] = r3'
+assemble_reads "${work}/sends-either.elf" <<<$'    r3 = 3\n    ifs (r4 >= 0) goto 1f\n    r3 = 6\n1:\n    [r5+8] = r3'
+assemble_reads "${work}/sends-behind.elf" <<<$'    ifs (r4 >= 0) goto 1f\n    rts\n1:\n    [r5+8] = 0x20'
+assemble_reads "${work}/sends-elsewhere.elf" <<<$'    r5 = [sp+8]\n    [r5+8] = 0x3'
 assemble "${work}/store-section.elf" <<'EOF'
     .globl other
     .section .vave_write,"ax",@progbits
@@ -778,8 +801,8 @@ expect_rejection prototype "${images}/vave-dsp-check.bin" "expected only the lin
 expect_rejection prototype "${work}/blind.bin" "the screen stays the same after: a key on the first screen"
 expect_rejection prototype "${work}/deaf.bin" "the screen stays the same after: a held GLO"
 expect_rejection prototype "${work}/mute.bin" "the loudest sample is 0 in: a clip of drums"
-expect_rejection prototype "${work}/reset.bin" "the processor faulted: the image reset the chip"
-expect_rejection prototype "${work}/fault.bin" "the processor faulted: "
+expect_rejection prototype "${work}/reset.bin" "the run ended early: the image reset the chip"
+expect_rejection prototype "${work}/fault.bin" "the run ended early: "
 expect_rejection cost-table "${work}/slow.bin" "too low"
 expect_rejection store "${images}/vave-prototype.bin" "saves, deletions, and restarts"
 mkdir "${work}/bin"
@@ -837,12 +860,17 @@ expect_store_failure "calls another function" "${work}/store-call.elf"
 expect_store_failure "jumps out of its function" "${work}/store-jump.elf"
 expect_store_failure "jumps out of its function" "${work}/store-indirect.elf"
 expect_store_failure "is not in RAM" "${work}/store-flash.elf"
-for change in stack pop unchecked around; do
+expect_store_failure "sends 0x31" "${work}/writes-status.elf"
+for change in stack pop unchecked around behind; do
     expect_store_failure "of an address that it has not checked after the last load" "${work}/address-${change}.elf"
     expect_failure "of an address that it has not checked after the last load" \
         "${root}/scripts/check-flash-code" --store-sector "${work}/address-${change}.elf"
 done
 expect_store_failure "vave_store_write marks fewer than three bytes" "${work}/address-none.elf"
+for file in "permission:sends 0x06" "status:sends 0x01" "behind:sends 0x20" "loaded:neither a command nor a part of an address" \
+    "either:neither a command nor a part of an address" "elsewhere:to a register that the check cannot find out"; do
+    expect_failure "${file#*:}" "${root}/scripts/check-flash-code" --store-read "${work}/sends-${file%%:*}.elf"
+done
 # Each build of the driver passes only the check of its own step.
 reads="${images}/vave-firmware-store-read.elf"
 writes="${images}/vave-firmware-store-sector.elf"

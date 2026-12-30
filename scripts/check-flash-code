@@ -26,7 +26,8 @@ the controller. Everything else is checked as above, so the routine that writes 
 still rejected.
 
 In each routine that a build holds, scripts/held-address has to find that every byte of an
-address goes to the chip straight from a comparison in the registers of the processor.
+address goes to the chip straight from a comparison in the registers of the processor, and
+scripts/flash-commands that every other byte is a command which the routine may send.
 
 With --store-sector, the same holds for a build that writes one sector, and it also has
 to hold vave_store_write, under the same rules.
@@ -105,11 +106,19 @@ check_routine() {
     [[ "${count}" -gt 0 ]] || die "${file}: rejected, $1 holds no code"
 }
 
-# Checks that the routines $@ send only addresses that they have just checked.
-check_addresses() {
-    local found
+# Checks that the routines $@ send only addresses that they have just checked, and only
+# their own commands.
+check_bytes() {
+    local found name
+    local -a writes
     found="$("${scripts}/held-address" "${tools}" "${file}" "$@")" ||
         die "${file}: rejected, ${found:-the search for addresses failed}"
+    for name in "$@"; do
+        writes=()
+        [[ "${name}" != vave_store_write ]] || writes=(--writes)
+        found="$("${scripts}/flash-commands" "${writes[@]}" "${tools}" "${file}" "${name}")" ||
+            die "${file}: rejected, ${found:-the search for commands failed}"
+    done
 }
 
 for file in "$@"; do
@@ -122,7 +131,7 @@ for file in "$@"; do
     if [[ "${mode}" == store ]]; then
         check_routine vave_store_write .vave_write
         check_routine vave_store_look .vave_look
-        check_addresses vave_store_write vave_store_look
+        check_bytes vave_store_write vave_store_look
         printf '%s: only the store writes flash, from RAM\n' "${file}"
         continue
     fi
@@ -140,17 +149,19 @@ for file in "$@"; do
         routines+=(--routine vave_store_look)
     fi
     case "${mode}" in
-        store-sector) check_addresses vave_store_write vave_store_look ;;
-        store-read) check_addresses vave_store_look ;;
+        store-sector) check_bytes vave_store_write vave_store_look ;;
+        store-read) check_bytes vave_store_look ;;
     esac
-    "${tools}/llvm-objdump" -d "${file}" >"${work}/disassembly"
+    # The labels of jump tables stay, because flash-constants needs them.
+    "${tools}/llvm-objcopy" --wildcard --strip-symbol='.Ltmp*' "${file}" "${work}/labels.elf"
+    "${tools}/llvm-objdump" -d "${work}/labels.elf" >"${work}/disassembly"
     "${tools}/llvm-objdump" -h "${file}" >"${work}/sections"
     "${tools}/llvm-objcopy" --output-target=binary "${file}" "${work}/image.bin"
     found="$("${scripts}/flash-constants" "${routines[@]}" "${work}"/{disassembly,sections,image.bin})" \
         || die "${file}: rejected, ${found:-the search for constants failed}"
     case "${mode}" in
         store-sector) printf '%s: only the driver of the store reaches the flash, from RAM\n' "${file}" ;;
-        store-read) printf '%s: no routine that erases or programs flash, and only the reading one reaches the flash, from RAM\n' "${file}" ;;
+        store-read) printf '%s: only the routine that reads reaches the flash, from RAM, and it sends the chip only commands that read\n' "${file}" ;;
         *) printf '%s: no routine that erases or programs flash, and no direct constant that reaches the flash\n' "${file}" ;;
     esac
 done

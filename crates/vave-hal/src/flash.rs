@@ -7,7 +7,7 @@ use vave_project::{
 use crate::{
     Refusal,
     reports::Reports,
-    routine::{self, DONE, Facts, Job, Look, MAY_WRITE, Request},
+    routine::{self, DONE, Facts, Job, Look, Request},
     store_range::{self, PROBES, STORE},
 };
 
@@ -276,7 +276,11 @@ impl<H: Hardware> StoreFlash<H> {
             identifier: look.identifier,
             status: look.status,
             control: look.control,
-            pages_crc: crc32(look.pages.as_flattened()),
+            pages_crc: if code == DONE {
+                crc32(look.pages.as_flattened())
+            } else {
+                0
+            },
             blank_places: look
                 .pages
                 .iter()
@@ -286,15 +290,6 @@ impl<H: Hardware> StoreFlash<H> {
             address_matches: 0,
         };
         into_result(code)?;
-        if look.identifier != self.facts.identifier {
-            return Err(Refusal::Chip);
-        }
-        let [first, second] = look.status;
-        let [usual, expected] = self.facts.status;
-        // A reset between the permission to write and the write leaves the permission behind.
-        if second != expected || first & !MAY_WRITE != usual {
-            return Err(Refusal::Status);
-        }
         for (place, page) in FlashPlace::all().zip(&look.pages) {
             if !self.hardware.window(place).starts_with(page) {
                 return Err(Refusal::Window);

@@ -1,15 +1,13 @@
 #!/usr/bin/env -S python3 -I
 import re
-import struct
 import sys
-import tempfile
 from pathlib import Path
 from runpy import run_path
 
 # Another file in this folder, or a compiled copy, could stand in for a module.
 shared = run_path(str(Path(__file__).resolve().parent / "pi32v2_code.py"))
-Rejection, disassemble, tool = (
-    shared[name] for name in "Rejection disassemble tool".split()
+JUMP, Rejection, SENT, TAKEN, disassemble, find_routine, read_marks = (
+    shared[name] for name in "JUMP Rejection SENT TAKEN disassemble find_routine read_marks".split()
 )
 
 USAGE = """usage: held-address TOOLS FILE.elf ROUTINE ...
@@ -22,36 +20,8 @@ the first kind has to be followed by a comparison and by no load. TOOLS is the d
 with the programs of LLVM. Prints the first other path and exits 1 when there is one, when
 a routine has fewer than three bytes, or when a mark lies outside the routines."""
 
-SECTION = ".vave_address_marks"
-TAKEN, SENT = 0, 1
-JUMP = re.compile(r"(if \(.*\) )?goto (-?\d+)\b.*")
 # Instructions that change registers or memory without a load into a register.
 HARMLESS = re.compile(r"csync|r\d+(\.\w+)? (<|[-+|&^]?)= [^\[\]{}]*|\[[^\[\]]*\] [|&]?= [^\[\]]*")
-
-
-def read_marks(tools, elf):
-    if not re.search(rf"^{re.escape(SECTION)}\s", tool(tools, "llvm-size", "--format=sysv", elf), re.MULTILINE):
-        raise Rejection(f"it has no section {SECTION}")
-    with tempfile.TemporaryDirectory() as work:
-        path = Path(work, "marks")
-        path.touch()
-        tool(tools, "llvm-objcopy", f"--dump-section={SECTION}={path}", elf, "/dev/null")
-        found = path.read_bytes()
-    if len(found) % 8:
-        raise Rejection(f"its section {SECTION} has {len(found)} bytes")
-    marks = {}
-    for place, kind in struct.iter_unpack("<II", found):
-        if kind not in (TAKEN, SENT) or marks.setdefault(place, kind) != kind:
-            raise Rejection(f"the mark at {place:#x} has no clear kind")
-    return marks
-
-
-def find_routine(tools, elf, name):
-    for line in tool(tools, "llvm-nm", "--print-size", elf).splitlines():
-        match line.split():
-            case [start, size, _, symbol] if symbol == name:
-                return int(start, 16), int(start, 16) + int(size, 16)
-    raise Rejection(f"it holds no {name} with a size")
 
 
 def check(name, code, start, marks):

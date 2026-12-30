@@ -40,10 +40,11 @@ pub(crate) const PROBES: usize = 4;
 /// first and the last bytes of the application, and two addresses between them.
 ///
 /// The two differ in each of the 20 bits that the chip uses, and the bytes of each one differ,
-/// so a bit or a byte that is lost, stuck, or in the wrong place leads elsewhere. Returns
-/// `None` when the application ends too early.
+/// so a bit or a byte that is lost, stuck, or in the wrong place leads elsewhere. The first
+/// byte is none that permits, begins, or ends a write, for a chip that takes it for a command.
+/// Returns `None` when the application ends too early.
 pub(crate) const fn probes(application_bytes: u32) -> Option<[u32; PROBES]> {
-    const MIDDLE: [u32; 2] = [0x6_a5c3, 0x9_5a3c];
+    const MIDDLE: [u32; 2] = [0x5_e5c3, 0xa_1a3c];
     const _: () = assert!(MIDDLE[0] ^ MIDDLE[1] == 0xf_ffff);
     let last = WINDOW_START + application_bytes - PAGE;
     if last <= MIDDLE[1] || last > START - PAGE {

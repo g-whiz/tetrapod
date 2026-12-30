@@ -112,6 +112,9 @@ pub(crate) struct SimulatedDevice {
     /// The number of the time when a fault changes the address, counted from 1, and what it
     /// makes of both copies.
     pub(crate) held_fault: Option<(u32, HeldFault)>,
+    /// The cache keeps every line from the discard with this number on, counted from 0.
+    pub(crate) loses_discards_from: Option<u32>,
+    pub(crate) discards: u32,
     /// The erases and programs that the chip has begun.
     begun: u32,
     reports: &'static Reports,
@@ -179,6 +182,8 @@ impl SimulatedDevice {
             stopped_at: None,
             holds: 0,
             held_fault: None,
+            loses_discards_from: None,
+            discards: 0,
             begun: 0,
             reports: Box::leak(Box::default()),
         };
@@ -440,6 +445,13 @@ impl Registers for SimulatedDevice {
 
     fn discard(&mut self, line: u32) {
         assert_eq!(line % 32, 0);
+        self.discards += 1;
+        if self
+            .loses_discards_from
+            .is_some_and(|first| self.discards > first)
+        {
+            return;
+        }
         self.load_line(line + STORE.start - window_address(STORE.start));
     }
 

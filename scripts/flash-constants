@@ -29,6 +29,9 @@ the project's own driver, which other checks look at.
 The compiler puts tables of jumps between the instructions, and llvm-objdump decodes them too.
 Their leading words that are addresses in the sections are no instructions here.
 
+Two entries of a table of halfwords behind the instruction tbh can also look like an address.
+Such a table ends where its lowest target begins. A word that lies whole in one is no address.
+
 Finds nothing that code computes, not even a register from a base and an offset,
 and no address of the ROM in a register, because no source gives these addresses."""
 
@@ -48,6 +51,7 @@ READER = re.compile(r"_RNvNt(?:Cs\w+_)13vave_firmware13flash_reading18read_flash
 READ = (0x40200, 0x40204)
 FLASH_WINDOW = 0x02000000
 # The label of a table of the targets of a jump.
+HALFWORD_JUMP = re.compile(r"tbh \[r\d+\]")
 TABLE = re.compile(r"\.Ljta\d+")
 CONSTANT = re.compile(r"(r\d+) = (\d+|0x[0-9A-Fa-f]+)")
 
@@ -71,6 +75,30 @@ def table_ends(lines, sections):
             end += 4
         ends[function] = end
     return ends
+
+
+def halfword_tables(lines):
+    """Returns the start and the end of each table behind an instruction tbh, whose entries
+    count halfwords from its start. Leaves out one with a target before its own end."""
+    for number, (_, _, start, _, text) in enumerate(lines):
+        if not HALFWORD_JUMP.fullmatch(text):
+            continue
+        content = bytearray()
+        size = place = 0
+        for _, first, end, code, _ in lines[number + 1 :]:
+            if first != start + len(content) or size and place >= size:
+                break
+            content += code
+            while place + 2 <= len(content) and not (size and place >= size):
+                (entry,) = struct.unpack_from("<H", content, place)
+                place += 2
+                size = min(size or 2 * entry, 2 * entry)
+                if size < place:
+                    break
+            if size < place:
+                break
+        if size and size == place:
+            yield start, start + size
 
 
 def findings(disassembly, sections, image, routines=(), moved=()):
@@ -99,6 +127,12 @@ def findings(disassembly, sections, image, routines=(), moved=()):
         for start, size, load in moved
         if start <= place < start + size
     ]
+    shown = [
+        (load + place - start, load + end - start)
+        for place, end in halfword_tables(lines)
+        for start, size, load in moved
+        if start <= place and end <= start + size
+    ]
     for (function, place, end, _, text), (*_, following) in zip(lines, lines[1:]):
         held = CONSTANT.fullmatch(text)
         if not held or not READER.fullmatch(function):
@@ -125,6 +159,8 @@ def findings(disassembly, sections, image, routines=(), moved=()):
     for number, (word,) in enumerate(struct.iter_unpack("<I", image[: len(image) & ~3])):
         address = base + 4 * number
         if any(place <= address < end for place, end in (*allowed.values(), *stored)):
+            continue
+        if any(place <= address and address + 4 <= end for place, end in shown):
             continue
         if name := register(word):
             yield f"a word of the image holds {word:#x}, a register of {name}"

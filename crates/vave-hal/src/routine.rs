@@ -74,7 +74,7 @@ const LINE: u32 = 32;
 
 /// The bits of the first status register.
 const CHIP_BUSY: u8 = 1;
-pub(crate) const MAY_WRITE: u8 = 1 << 1;
+const MAY_WRITE: u8 = 1 << 1;
 
 const READ_IDENTIFIER: u8 = 0x9f;
 const READ_FIRST_STATUS: u8 = 0x05;
@@ -122,16 +122,16 @@ pub struct Facts {
 }
 
 impl Facts {
-    /// Returns what is known about the FM-1. The control word was read on one unit, and only the
-    /// bits that turn the controller on and choose how it reads have to stay. The identifier
-    /// and the status are those of the data sheet.
+    /// Returns what is known about the FM-1. The control word, the
+    /// identifier, and the status were read on one unit. Only the bit that shows a busy
+    /// controller has changed there.
     #[must_use]
     pub const fn fm1(exception_entry: u32) -> Self {
         Self {
             identifier: [0xb3, 0x60, 0x14],
             status: [0x00, 0x02],
             control: 0x0098_03b5,
-            stable_control: 0x0000_0f01,
+            stable_control: !CONTROLLER_BUSY,
             exception_entry,
         }
     }
@@ -168,7 +168,8 @@ pub struct Look {
     pub(crate) control: u32,
     pub(crate) identifier: [u8; 3],
     pub(crate) status: [u8; 2],
-    /// The first page of each place, or what the chip holds at each address of `probes`.
+    /// The first page of each place, or what the chip holds at each address of `probes`, and
+    /// then what the window has shown at the last one of these that was read.
     pub(crate) pages: [[u8; PAGE_BYTES]; PLACES],
     /// The addresses to compare with the window, or zeros for a look at the store.
     pub(crate) probes: [u32; PROBES],
@@ -348,17 +349,21 @@ pub(crate) fn look(registers: &mut impl Registers, look: &mut Look) -> u32 {
 /// place is in the plain range of the window for the comparison. The range covers whole
 /// sectors, and the cache forgets all of them, because it may fetch more than was read. No code
 /// in flash can run in that time. A fault that leaves the range there therefore resets the
-/// cores.
+/// cores, and so does a window that then shows other bytes than before.
 #[inline(always)]
 fn compare(registers: &mut impl Registers, facts: &Facts, look: &mut Look) -> Result<(), Trouble> {
     let mut bit = 1;
-    for (address, page) in look.probes.iter().copied().zip(&mut look.pages) {
+    let [pages @ .., shown] = &mut look.pages;
+    for (address, page) in look.probes.iter().copied().zip(pages) {
         if !store_range::is_probe(address) {
             return Err(Trouble::Refused(Refusal::Address));
         }
         let sector = Unit::Sector.bytes();
         let start = address & !(sector - 1);
         let end = (address + Unit::Page.bytes() + sector - 1) & !(sector - 1);
+        for (flash, byte) in (address..).zip(&mut *shown) {
+            *byte = registers.read_window(flash);
+        }
         with_chip(
             registers,
             facts,
@@ -389,6 +394,12 @@ fn compare(registers: &mut impl Registers, facts: &Facts, look: &mut Look) -> Re
                 reset(registers);
             }
             return Err(Trouble::Unusable);
+        }
+        for (flash, byte) in (address..).zip(&*shown) {
+            if registers.read_window(flash) != *byte {
+                reset(registers);
+                return Err(Trouble::Unusable);
+            }
         }
         if is_same {
             look.matches |= bit;
@@ -726,6 +737,15 @@ impl<R: Registers> Chip<'_, R> {
     fn look(&mut self, look: &mut Look) -> Result<(), Trouble> {
         look.identifier = self.read_identifier()?;
         look.status = self.read_both()?;
+        if look.identifier != look.facts.identifier {
+            return Err(Trouble::Refused(Refusal::Chip));
+        }
+        let [first, second] = look.status;
+        let [usual, expected] = look.facts.status;
+        // A reset between the permission to write and the write leaves the permission behind.
+        if second != expected || first & !MAY_WRITE != usual {
+            return Err(Trouble::Refused(Refusal::Status));
+        }
         for (place, page) in (0..).zip(&mut look.pages) {
             let address = store_range::address(place, Unit::Page, 0);
             let address = address.ok_or(Trouble::Refused(Refusal::Address))?;

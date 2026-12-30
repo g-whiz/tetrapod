@@ -303,7 +303,7 @@ py_compile.compile(sys.argv[1], importlib.util.cache_from_source(sys.argv[2]), i
     else
         printf 'import os\nos._exit(0)\n' >"scripts/${name}"
     fi
-    for checker in stack-depth-code flash-constants held-address ram-reader-code ram-timing-code; do
+    for checker in stack-depth-code flash-constants held-address flash-commands ram-reader-code ram-timing-code; do
         status=0
         "scripts/${checker}" "${toolchain}/llvm/bin" "${work}/no-elf" /dev/null </dev/null >/dev/null 2>&1 || status=$?
         [[ ${status} -ne 0 ]] || die "scripts/${name} replaces a module of ${checker}"

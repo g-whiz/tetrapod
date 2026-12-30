@@ -109,7 +109,7 @@ impl fmt::Display for RecordError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Fault { reason, log } => {
-                write!(f, "the processor faulted: {reason}, {}", describe_log(log))
+                write!(f, "the run ended early: {reason}, {}", describe_log(log))
             }
             Self::Timeout { limit_ms, log } => {
                 write!(

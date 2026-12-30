@@ -83,7 +83,7 @@ pub enum PrototypeError {
 impl fmt::Display for PrototypeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Fault(reason) => write!(f, "the processor faulted: {reason}"),
+            Self::Fault(reason) => write!(f, "the run ended early: {reason}"),
             Self::Log(log) => write!(f, "expected only the line of the start, {log}"),
             Self::SameScreen(step) => write!(f, "the screen stays the same after: {step}"),
             Self::Lights(lit) => write!(f, "the lit buttons on the overview are {lit:?}"),

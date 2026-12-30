@@ -64,10 +64,23 @@ pub(crate) struct WrongControl {
 
 /// The only commands of a build that reads: the bytes at an address, both status registers, and
 /// the identifier.
-const READING_COMMANDS: [u8; 4] = [0x03, 0x05, 0x35, 0x9f];
+const READING_COMMANDS: [u8; 4] = [READ, 0x05, 0x35, 0x9f];
 /// The only further commands of a build while it may write: the permission and its end, the
 /// erase of a sector, the program of a page, and the two that reset the chip.
 const WRITING_COMMANDS: [u8; 6] = [0x02, 0x04, 0x06, 0x20, 0x66, 0x99];
+
+const READ: u8 = 0x03;
+/// The bytes of the command itself and of its address.
+const COMMAND_BYTES: usize = 4;
+/// The only part of the chip that an image may read without the window.
+const READABLE: Range<usize> = APPLICATION_START..0xd_c000;
+
+/// Returns whether a read with so many bytes stays in the application area.
+fn is_readable(address: u32, bytes: usize) -> bool {
+    let start = index(address);
+    let end = start + bytes.saturating_sub(COMMAND_BYTES);
+    READABLE.contains(&start) && end <= READABLE.end
+}
 
 /// What an image may do with the flash chip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -500,6 +513,14 @@ impl StoreBoard {
                             command.code
                         ));
                     }
+                    if let Some(address) = command.address
+                        && command.code == READ
+                        && !is_readable(address, command.bytes)
+                    {
+                        self.report(format!(
+                            "the image reads outside the application area: {command:x?}"
+                        ));
+                    }
                     if self.use_of_chip == Use::WritesSector
                         && command.has_effect
                         && !command
@@ -557,6 +578,17 @@ mod tests {
 
     /// Sends a command with an address, as a routine in RAM would, and returns the complaint.
     fn complaint(use_of_chip: Use, may_write: bool, code: u8) -> Option<String> {
+        complaint_at(use_of_chip, may_write, code, (TEST_SECTOR.start, 0))
+    }
+
+    /// The same with an address and so many further bytes.
+    fn complaint_at(
+        use_of_chip: Use,
+        may_write: bool,
+        code: u8,
+        (address, bytes): (u32, usize),
+    ) -> Option<String> {
+        let [low, middle, high, _] = address.to_le_bytes();
         let facts = Facts::fm1(0);
         let port = FlashPort::new(VARIANT, facts.status);
         let mut soc = Soc::new(0, Vec::new());
@@ -568,7 +600,8 @@ mod tests {
         }
         board.write(&mut soc, FLASH_CONTROL, 0);
         board.write(&mut soc, PORT_D_OUTPUT, 0b1100);
-        for byte in [code, 0x0d, 0x50, 0x00] {
+        let rest = core::iter::repeat_n(0xff, bytes);
+        for byte in [code, high, middle, low].into_iter().chain(rest) {
             board.write(&mut soc, SPI_CONTROL, CLEAR | ENABLE);
             board.write(&mut soc, SPI_DATA, byte.into());
         }
@@ -589,6 +622,25 @@ mod tests {
             ] {
                 let complaint = complaint(use_of_chip, may_write, code);
                 let case = format!("{code:#04x} {use_of_chip:?} {may_write}: {complaint:?}");
+                assert_eq!(complaint.is_none(), passes, "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_read_outside_the_application_area_is_found() {
+        for (address, bytes, passes) in [
+            (0x0_0000, 256, false),
+            (0x0_3fff, 256, false),
+            (0x0_4000, 256, true),
+            (0xd_bf00, 256, true),
+            (0xd_bf01, 256, false),
+            (0xd_c000, 1, false),
+            (0xe_8000, 256, false),
+        ] {
+            for use_of_chip in [Use::ReadsAtStart, Use::WritesSector] {
+                let complaint = complaint_at(use_of_chip, false, READ, (address, bytes));
+                let case = format!("{address:#07x} {use_of_chip:?}: {complaint:?}");
                 assert_eq!(complaint.is_none(), passes, "{case}");
             }
         }
