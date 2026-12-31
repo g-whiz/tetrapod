@@ -10,9 +10,10 @@ use crate::{
         MAIN_PLL_MULTIPLIER, SECOND_PLL_CONTROL, SECOND_PLL_MULTIPLIER, SWITCH_WRITES,
     },
     recovery::{
-        AFTER_MASKING, AT_ONCE, FAILED_STARTS, Images, KEEP_ALIVE, MASK_AND_STOP, MESSAGE,
-        NO_REASON, PATIENT, POWER_ON, Scenario, answer, starts_normally,
+        AFTER_MASKING, AT_ONCE, FAIL_STARTS, FAILED_STARTS, HOLD_MAIN_LOOP, Images, KEEP_ALIVE,
+        MASK_AND_STOP, MESSAGE, NO_REASON, PATIENT, POWER_ON, Scenario, answer, starts_normally,
     },
+    second_core,
     unit::{Reply, StatusAnswer, Unit, WATCHDOG_RESET},
 };
 
@@ -47,6 +48,10 @@ const BY_THE_SWITCH: u64 = 50;
 /// The watchdog starts just before the switch of the clock.
 const AFTER_THE_START: RangeInclusive<u64> = 7_980..=8_020;
 const AFTER_THE_SWITCH: RangeInclusive<u64> = 7_930..=7_970;
+
+/// Longer than the 2 s for which the core goes on feeding the watchdog when a flood keeps a path
+/// from its work.
+const FLOOD_MS: u32 = 2_500;
 
 /// The bit of a status for code in RAM that the processor may not run.
 const CODE_REFUSED: u8 = 1 << 3;
@@ -273,81 +278,18 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         expect_origin(&mut unit, FOUND)?;
         Ok(unit)
     }),
-    ("status request with realtime bytes inside", |images| {
+    ("requests and commands that need no reset", |images| {
         let mut unit = images.running()?;
-        unit.send(&[0xf0, 0xf8, 0x7d, 0x56, 0xfe, 0x42, 0x03, 0xff, 0xf7]);
-        unit.expect_no_reset(20)?;
-        expect_statuses(&mut unit, 1..=1)?;
-        Ok(unit)
-    }),
-    ("status request between two keep-alive messages", |images| {
-        let mut unit = images.running()?;
-        for _ in 0..20 {
-            unit.send_keep_alive();
-            unit.send_status_request();
-            unit.expect_no_reset(5)?;
-            unit.send_keep_alive();
-            unit.expect_no_reset(5)?;
-            expect_kinds(&mut unit, &[Kind::KeepAlive, Kind::Status, Kind::KeepAlive])?;
-        }
-        unit.expect_answer(answer(POWER_ON, 1, NO_REASON))?;
-        Ok(unit)
-    }),
-    ("keep-alive message while a status waits", |images| {
-        let mut unit = images.running()?;
-        unit.pause_host_reads(true);
-        for send in [
-            Unit::send_status_request,
-            Unit::send_status_request,
-            Unit::send_keep_alive,
-        ] {
-            send(&mut unit);
-            unit.expect_no_reset(10)?;
-        }
-        unit.expect_silent_host_side()?;
-        unit.pause_host_reads(false);
-        unit.expect_no_reset(10)?;
-        expect_kinds(&mut unit, &[Kind::Status, Kind::KeepAlive, Kind::Status])?;
-        Ok(unit)
-    }),
-    ("status request while a status waits", |images| {
-        let mut unit = images.running()?;
-        unit.pause_host_reads(true);
-        for count in [100, 200, 300] {
-            unit.set_battery(count);
-            unit.expect_no_reset(250)?;
-            unit.send_status_request();
-        }
-        unit.expect_no_reset(10)?;
-        unit.expect_silent_host_side()?;
-        unit.pause_host_reads(false);
-        unit.expect_no_reset(10)?;
-        let counts: Vec<[u8; 2]> = expect_statuses(&mut unit, 2..=2)?
-            .iter()
-            .map(|status| status.battery)
-            .collect();
-        if counts != [[0, 100], [1, 72]] {
-            return Err(format!("the battery counts are {counts:?}"));
-        }
-        expect_values(&mut unit, [2, 44], SUPPLY_READ)?;
-        Ok(unit)
-    }),
-    ("status that waits when the host disconnects", |images| {
-        let mut unit = images.running()?;
-        unit.pause_host_reads(true);
-        for _ in 0..2 {
-            unit.send_status_request();
-            unit.expect_no_reset(10)?;
-        }
-        unit.reconnect()?;
-        unit.expect_no_reset(100)?;
-        unit.expect_silent_host_side()?;
-        unit.status()?;
+        unit.run_in_time();
+        carry_out(&mut unit, QUICK_ANSWERS)?;
+        unit.run_quietly();
+        carry_out(&mut unit, WITHOUT_RESET)?;
+        unit.expect_feeding()?;
         Ok(unit)
     }),
     ("status requests without a keep-alive message", |images| {
         let mut unit = images.test(Parameters {
-            keep_alive_s: 3,
+            keep_alive_s: 4,
             ..PATIENT
         });
         unit.connect()?;
@@ -356,34 +298,8 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
             unit.status()?;
             unit.expect_no_reset(80)?;
         }
-        unit.expect_download_mode(300..=900, Some(KEEP_ALIVE))?;
+        expect_download_mode_at(&mut unit, 4_000)?;
         Ok(unit)
-    }),
-    ("100 status requests in a row", |images| {
-        let mut unit = images.running()?;
-        for _ in 0..100 {
-            unit.send_status_request();
-        }
-        unit.expect_no_reset(3_000)?;
-        expect_statuses(&mut unit, 5..=30)?;
-        unit.expect_answer(answer(POWER_ON, 1, NO_REASON))?;
-        Ok(unit)
-    }),
-    ("supply flags read at their own pace", |images| {
-        let mut unit = images.running()?;
-        let before = unit.bus().bridge.supply_reads;
-        for _ in 0..100 {
-            unit.status()?;
-            unit.expect_no_reset(80)?;
-        }
-        let reads = unit.bus().bridge.supply_reads - before;
-        if (19..=21).contains(&reads) {
-            Ok(unit)
-        } else {
-            Err(format!(
-                "the image read the supply flags {reads} times in 10 s"
-            ))
-        }
     }),
     ("command behind status requests", |images| {
         let mut unit = images.running()?;
@@ -396,29 +312,6 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         unit.connect()?;
         unit.expect_answer(answer(WATCHDOG_RESET, 2, NO_REASON))?;
         Ok(unit)
-    }),
-    ("battery counts", |images| {
-        let mut unit = images.running()?;
-        for (count, bytes) in [
-            (0, [0, 0]),
-            (127, [0, 127]),
-            (128, [1, 0]),
-            (564, [4, 52]),
-            (565, [4, 53]),
-            (1023, [7, 127]),
-        ] {
-            unit.set_battery(count);
-            unit.expect_no_reset(250)?;
-            expect_values(&mut unit, bytes, SUPPLY_READ)?;
-        }
-        Ok(unit)
-    }),
-    ("5 V flag", |images| shows_supply(images, 0xa1, 1 << 5, 1)),
-    ("charger flag", |images| {
-        shows_supply(images, 0x1a, 1, 1 << 1)
-    }),
-    ("charge full flag", |images| {
-        shows_supply(images, 0x19, 1, 1 << 2)
     }),
     ("kind of the build in the status", |images| {
         let mut unit = images.running()?;
@@ -448,33 +341,10 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         }
         Ok(unit)
     }),
-    ("supply flags while the bridge is busy", |images| {
-        let mut unit = images.running()?;
-        unit.open_transfer()?;
-        unit.expect_no_reset(1_000)?;
-        expect_values(&mut unit, BATTERY, 0)?;
-        unit.close_transfer(0)?;
-        unit.expect_no_reset(600)?;
-        expect_values(&mut unit, BATTERY, SUPPLY_READ)?;
-        Ok(unit)
-    }),
-    (
-        "messages that only look like the status request",
-        |images| {
-            let mut unit = images.running()?;
-            for message in LOOKALIKES {
-                unit.send(message);
-                unit.expect_no_reset(20)?;
-            }
-            unit.expect_silent_host_side()?;
-            unit.status()?;
-            Ok(unit)
-        },
-    ),
     ("status and keys while blocks come too late", |images| {
         let mut unit = images.overloaded()?;
         let first = unit.status()?.load;
-        unit.expect_no_reset(5_000)?;
+        unit.expect_no_reset(3_500)?;
         let second = unit.status()?.load;
         let blocks = second.blocks - first.blocks;
         let late = u32::from(second.late - first.late);
@@ -484,9 +354,9 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
             ));
         }
         unit.tap_play()?;
-        unit.expect_no_reset(5_000)?;
+        unit.expect_no_reset(1_500)?;
         let third = unit.status()?.load;
-        unit.expect_no_reset(2_000)?;
+        unit.expect_no_reset(1_500)?;
         let last = unit.status()?.load;
         let inputs = [second.input() > 0, third.input() > 0, last.input() > 0];
         if inputs == [false, true, false] && last.mean < second.mean {
@@ -501,29 +371,41 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         "flood of status requests without a keep-alive message",
         |images| {
             let mut unit = images.connected(Parameters {
-                keep_alive_s: 12,
+                keep_alive_s: 6,
                 ..PATIENT
             })?;
             unit.reach_main_loop()?;
-            for _ in 0..8_000 {
+            let mut feeds = 0;
+            for ms in 0..FLOOD_MS {
+                if ms == FLOOD_MS - 300 {
+                    feeds = unit.bus().bridge.feeds;
+                }
                 for _ in 0..8 {
                     unit.send_status_request();
                 }
                 unit.expect_no_reset(1)?;
                 unit.take_messages();
             }
-            unit.expect_download_mode(1_500..=3_500, Some(KEEP_ALIVE))?;
+            if unit.bus().bridge.feeds == feeds {
+                return Err("the core stops feeding the watchdog during the flood".to_owned());
+            }
+            expect_download_mode_at(&mut unit, 6_000)?;
             Ok(unit)
         },
     ),
-    ("status after more than two minutes", |images| {
+    ("status across a wrap of TIMER4", |images| {
         let mut unit = images.release(PATIENT);
+        unit.wrap_timer4_after(6);
         unit.connect()?;
         unit.reach_main_loop()?;
         let first = unit.status()?.seconds;
-        unit.expect_no_reset(200_000)?;
+        let count = unit.timer4_count();
+        unit.expect_no_reset(10_000)?;
+        if unit.timer4_count() > count {
+            return Err("the count of TIMER4 has not wrapped".to_owned());
+        }
         let last = unit.status()?.seconds;
-        if first == 0 && (200..=201).contains(&last) {
+        if first == 0 && (10..=11).contains(&last) {
             Ok(unit)
         } else {
             Err(format!("the seconds went from {first} to {last}"))
@@ -531,7 +413,194 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
     }),
 ];
 
+type Check = (&'static str, fn(&mut Unit) -> Result<(), String>);
+
+/// Runs each of the checks and expects that the unit then answers as before. The first failure
+/// ends them, because a unit in an unknown state tells nothing about the others.
+fn carry_out(unit: &mut Unit, checks: &[Check]) -> Result<(), String> {
+    for (index, (name, check)) in checks.iter().enumerate() {
+        check(unit)
+            .and_then(|()| unit.expect_silent_host_side())
+            .and_then(|()| unit.expect_answer(answer(POWER_ON, 1, NO_REASON)))
+            .map_err(|error| {
+                let left = checks.len() - index - 1;
+                format!("{name}: {error}, and {left} checks after it did not run")
+            })?;
+    }
+    Ok(())
+}
+
+/// The checks of answers that have to come within a few milliseconds, at full speed.
+const QUICK_ANSWERS: &[Check] = &[
+    ("status request between two keep-alive messages", |unit| {
+        for _ in 0..20 {
+            unit.send_keep_alive();
+            unit.send_status_request();
+            unit.expect_no_reset(5)?;
+            unit.send_keep_alive();
+            unit.expect_no_reset(5)?;
+            expect_kinds(unit, &[Kind::KeepAlive, Kind::Status, Kind::KeepAlive])?;
+        }
+        Ok(())
+    }),
+    ("keep-alive message while a status waits", |unit| {
+        unit.pause_host_reads(true);
+        for send in [
+            Unit::send_status_request,
+            Unit::send_status_request,
+            Unit::send_keep_alive,
+        ] {
+            send(unit);
+            unit.expect_no_reset(10)?;
+        }
+        unit.expect_silent_host_side()?;
+        unit.pause_host_reads(false);
+        unit.expect_no_reset(10)?;
+        expect_kinds(unit, &[Kind::Status, Kind::KeepAlive, Kind::Status])
+    }),
+    ("100 status requests in a row", |unit| {
+        for _ in 0..100 {
+            unit.send_status_request();
+        }
+        unit.expect_no_reset(1_000)?;
+        expect_statuses(unit, 5..=30)?;
+        unit.expect_answer(answer(POWER_ON, 1, NO_REASON))
+    }),
+];
+
+/// The checks that share one start, because each leaves the unit as it found it.
+const WITHOUT_RESET: &[Check] = &[
+    ("status request with realtime bytes inside", |unit| {
+        unit.send(&[0xf0, 0xf8, 0x7d, 0x56, 0xfe, 0x42, 0x03, 0xff, 0xf7]);
+        unit.expect_no_reset(20)?;
+        expect_statuses(unit, 1..=1).map(|_| ())
+    }),
+    ("status request while a status waits", |unit| {
+        unit.pause_host_reads(true);
+        for count in [100, 200, 300] {
+            unit.set_battery(count);
+            unit.expect_no_reset(250)?;
+            unit.send_status_request();
+        }
+        unit.expect_no_reset(10)?;
+        unit.expect_silent_host_side()?;
+        unit.pause_host_reads(false);
+        unit.expect_no_reset(10)?;
+        let counts: Vec<[u8; 2]> = expect_statuses(unit, 2..=2)?
+            .iter()
+            .map(|status| status.battery)
+            .collect();
+        if counts != [[0, 100], [1, 72]] {
+            return Err(format!("the battery counts are {counts:?}"));
+        }
+        expect_values(unit, [2, 44], SUPPLY_READ)?;
+        unit.set_battery(640);
+        unit.expect_no_reset(250)
+    }),
+    ("status that waits when the host disconnects", |unit| {
+        unit.pause_host_reads(true);
+        for _ in 0..2 {
+            unit.send_status_request();
+            unit.expect_no_reset(10)?;
+        }
+        unit.reconnect()?;
+        unit.expect_no_reset(100)?;
+        unit.expect_silent_host_side()?;
+        unit.status().map(|_| ())
+    }),
+    ("supply flags read at their own pace", |unit| {
+        let before = unit.bus().bridge.supply_reads;
+        for _ in 0..100 {
+            unit.status()?;
+            unit.expect_no_reset(80)?;
+        }
+        let reads = unit.bus().bridge.supply_reads - before;
+        if (19..=21).contains(&reads) {
+            Ok(())
+        } else {
+            Err(format!(
+                "the image read the supply flags {reads} times in 10 s"
+            ))
+        }
+    }),
+    ("battery counts", |unit| {
+        for (count, bytes) in [
+            (0, [0, 0]),
+            (127, [0, 127]),
+            (128, [1, 0]),
+            (564, [4, 52]),
+            (565, [4, 53]),
+            (1023, [7, 127]),
+            (640, BATTERY),
+        ] {
+            unit.set_battery(count);
+            unit.expect_no_reset(250)?;
+            expect_values(unit, bytes, SUPPLY_READ)?;
+        }
+        Ok(())
+    }),
+    ("supply flags", |unit| {
+        for (register, value, flag) in [(0xa1, 1 << 5, 1), (0x1a, 1, 1 << 1), (0x19, 1, 1 << 2)] {
+            let bus = unit.bus();
+            let old = bus.soc.p33.reg(register, false);
+            bus.set_power_register(register, value);
+            unit.expect_no_reset(600)?;
+            expect_values(unit, BATTERY, SUPPLY_READ | flag)?;
+            unit.bus().set_power_register(register, old);
+        }
+        unit.expect_no_reset(600)?;
+        expect_values(unit, BATTERY, SUPPLY_READ)
+    }),
+    ("supply flags while the bridge is busy", |unit| {
+        unit.open_transfer()?;
+        unit.expect_no_reset(1_000)?;
+        expect_values(unit, BATTERY, 0)?;
+        unit.close_transfer(0)?;
+        unit.expect_no_reset(600)?;
+        expect_values(unit, BATTERY, SUPPLY_READ)
+    }),
+    ("feed delayed by an open transfer", |unit| {
+        unit.open_transfer()?;
+        unit.close_transfer(400)?;
+        unit.expect_feeding()
+    }),
+    ("messages that only look like another one", |unit| {
+        for message in LOOKALIKES {
+            unit.send(message);
+            unit.expect_no_reset(20)?;
+        }
+        unit.expect_silent_host_side()?;
+        unit.status().map(|_| ())
+    }),
+    ("commands refused before the counter is cleared", |unit| {
+        for command in [FAIL_STARTS, second_core::HOLD_STEP] {
+            unit.send_command(command);
+            unit.expect_no_reset(1_000)?;
+            unit.status()?;
+        }
+        let report = unit.step_report()?;
+        if report.has_report {
+            return Err(format!("the step was carried out, {report:?}"));
+        }
+        Ok(())
+    }),
+    ("main loop held for 4 s", |unit| {
+        unit.send_command(HOLD_MAIN_LOOP);
+        unit.expect_no_reset(4_100)?;
+        unit.expect_feeding()
+    }),
+];
+
 const LOOKALIKES: &[&[u8]] = &[
+    &[0xf0, 0x22, 0x24, 0x35, 0x7f, 0xf7],
+    &[0xf0, 0x21, 0x24, 0x35, 0x7d, 0xf7],
+    &[0xf0, 0x22, 0x25, 0x35, 0x7d, 0xf7],
+    &[0xf0, 0x22, 0x24, 0x34, 0x7d, 0xf7],
+    &[0xf0, 0x22, 0x24, 0x35, 0x7c, 0xf7],
+    &[0xf0, 0x22, 0x24, 0x35, 0xf7],
+    &[0xf0, 0x24, 0x35, 0x7d, 0xf7],
+    &[0xf0, 0x22, 0x24, 0x35, 0x7d, 0x00, 0xf7],
+    &[0xf0, 0x00, 0x22, 0x24, 0x35, 0x7d, 0xf7],
     &[0xf0, 0x7c, 0x56, 0x42, 0x03, 0xf7],
     &[0xf0, 0x7d, 0x57, 0x42, 0x03, 0xf7],
     &[0xf0, 0x7d, 0x56, 0x43, 0x03, 0xf7],
@@ -616,13 +685,10 @@ fn refuses_disturbance(
     refuses(unit, index + 1, result, NO_TICKS)
 }
 
-fn shows_supply(images: &Images<'_>, register: u16, value: u8, flag: u8) -> Result<Unit, String> {
-    let mut unit = images.test(PATIENT);
-    unit.bus().set_power_register(register, value);
-    unit.connect()?;
-    unit.reach_main_loop()?;
-    expect_values(&mut unit, BATTERY, SUPPLY_READ | flag)?;
-    Ok(unit)
+/// Expects download mode for want of a keep-alive message, `ms` after the first start.
+fn expect_download_mode_at(unit: &mut Unit, ms: u64) -> Result<(), String> {
+    let left = ms.saturating_sub(unit.ms());
+    unit.expect_download_mode(left..=left + 100, Some(KEEP_ALIVE))
 }
 
 fn expect_origin(unit: &mut Unit, origin: u8) -> Result<(), String> {

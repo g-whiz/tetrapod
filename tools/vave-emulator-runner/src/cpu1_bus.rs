@@ -6,36 +6,57 @@ use fm1_core::{Bus, JitMem};
 use fm1_soc::machine::Core1Bus;
 
 use crate::{
-    bus::is_in_flash,
+    bus::{Timer4, is_in_flash},
     unit::{TIMER4_CONTROL, TIMER4_COUNT},
 };
 
 /// Passes everything on except a write outside of the allowed places. It notes the first one of
-/// these, and none of them arrives. It shows the count of a stopped TIMER4. Compiled code would write to the RAM without the bus, so
-/// it allows none.
+/// these, and none of them arrives. It shows the count of a stopped TIMER4, and that of a running
+/// one with what the scenario adds.
+///
+/// Compiled code writes to the RAM without the bus, except to words with a flag. With the flags of
+/// [`forbidden_words`], such code may run, because each write that is not allowed comes here.
 pub(crate) struct WatchedBus<'bus, 'soc> {
     bus: &'bus mut Core1Bus<'soc>,
     allowed: &'bus [Range<u32>],
-    stopped_count: u32,
+    timer4: Timer4,
     forbidden: Option<u32>,
     has_written: bool,
+    /// The flags for compiled code, which may not run without them.
+    flags: Option<&'bus [u8]>,
     /// The words that were read, if somebody asked for them.
     reads: Option<Vec<u32>>,
     flash_read: Option<u32>,
+}
+
+/// Returns a flag for each word of `bytes` of RAM from `start` on, which is set if a part of the
+/// word is not in one of the allowed places.
+pub(crate) fn forbidden_words(start: u32, bytes: usize, allowed: &[Range<u32>]) -> Box<[u8]> {
+    (start..)
+        .step_by(4)
+        .take(bytes.div_ceil(4))
+        .map(|word| {
+            let is_allowed = allowed
+                .iter()
+                .any(|place| place.start <= word && word + 4 <= place.end);
+            u8::from(!is_allowed)
+        })
+        .collect()
 }
 
 impl<'bus, 'soc> WatchedBus<'bus, 'soc> {
     pub(crate) const fn new(
         bus: &'bus mut Core1Bus<'soc>,
         allowed: &'bus [Range<u32>],
-        stopped_count: u32,
+        timer4: Timer4,
     ) -> Self {
         Self {
             bus,
             allowed,
-            stopped_count,
+            timer4,
             forbidden: None,
             has_written: false,
+            flags: None,
             reads: None,
             flash_read: None,
         }
@@ -44,6 +65,11 @@ impl<'bus, 'soc> WatchedBus<'bus, 'soc> {
     /// Notes the address of each word that is read from now on.
     pub(crate) fn note_reads(&mut self) {
         self.reads = Some(Vec::new());
+    }
+
+    /// Lets compiled code run. A write that it makes to an allowed place goes unnoticed.
+    pub(crate) const fn allow_compiled_code(&mut self, flags: &'bus [u8]) {
+        self.flags = Some(flags);
     }
 
     /// Returns the words that were read, or nothing after a write.
@@ -94,10 +120,13 @@ impl Bus for WatchedBus<'_, '_> {
     }
     fn read32(&mut self, address: u32) -> u32 {
         self.note(address);
-        if address == TIMER4_COUNT && self.bus.read32(TIMER4_CONTROL) == 0 {
-            return self.stopped_count;
+        match address {
+            TIMER4_COUNT => {
+                let runs = self.bus.read32(TIMER4_CONTROL) != 0;
+                self.timer4.shows(runs, self.bus.read32(address))
+            }
+            _ => self.bus.read32(address),
         }
-        self.bus.read32(address)
     }
     fn fetch32(&mut self, address: u32) -> u32 {
         self.bus.fetch32(address)
@@ -124,7 +153,13 @@ impl Bus for WatchedBus<'_, '_> {
         self.bus.irq_pending()
     }
     fn jit_mem(&mut self) -> Option<JitMem> {
-        None
+        let flags = self.flags?;
+        let memory = self.bus.jit_mem()?;
+        let is_covered = flags.len() * 4 >= usize::try_from(memory.ram_len).ok()?;
+        is_covered.then_some(JitMem {
+            ram_code: flags.as_ptr(),
+            ..memory
+        })
     }
     fn tick_room(&self) -> u64 {
         self.bus.tick_room()

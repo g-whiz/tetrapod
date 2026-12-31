@@ -169,7 +169,7 @@ What changed decides which rows apply. Hard Rule 17 says which long checks the a
 | Before every merge | A successful CI run of the branch. It holds the quick checks, and also the complete set if the branch changed code that step 5 of "Workflow" lists, or a file that `scripts/ci_plan.py` does not know. For all other branches, that set follows on `main`. |
 | Once per clone, and after `scripts/device-pins.bash` or either `Cargo.lock` changes | `just toolchain-install`, which each `check-device-*` recipe needs |
 | The recovery core, its glue, the clock switch, the status message, or their scenarios | `just check-device-recovery`, `just check-device-recovery-block`, `just check-device-clock-code`. `just recovery-inputs` shows why the dependency hash changed. |
-| A new, renamed, or changed recovery scenario | `just check-device-self-test-images` with `download-mode` and `reset-stack`. `just recovery-failures` with the same names prints the lists in `scripts/fixtures/recovery-failures/` from a run, for a person to compare. |
+| A new, renamed, or changed recovery scenario | `just check-device-self-test-images`. `just recovery-failures` prints the lists in `scripts/fixtures/recovery-failures/` from a run, for a person to compare. |
 | Code of the sound engine, for an estimate of its cycles | `just device-cost` |
 | Code of the audio path, before it is written | No recipe. Section 2.5.10 of `docs/research/hardware.md` says what makes code fast on this chip. |
 | Code that draws, for an estimate of its cycles | `just device-drawing-cost` |

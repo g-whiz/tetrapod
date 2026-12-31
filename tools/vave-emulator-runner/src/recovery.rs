@@ -39,11 +39,11 @@ const NO_FAILURE: u8 = 0;
 const RECORD_NOT_WRITTEN: u8 = 1;
 
 const STOP_MAIN_LOOP: u8 = 0x10;
-const HOLD_MAIN_LOOP: u8 = 0x11;
+pub(crate) const HOLD_MAIN_LOOP: u8 = 0x11;
 const STOP_AUDIO_REPORTS: u8 = 0x12;
 pub(crate) const MASK_AND_STOP: u8 = 0x13;
 pub(crate) const PANIC: u8 = 0x14;
-const FAIL_STARTS: u8 = 0x15;
+pub(crate) const FAIL_STARTS: u8 = 0x15;
 const START_WITHOUT_USB: u8 = 0x16;
 const PLAY_DEMO: u8 = 0x17;
 
@@ -76,6 +76,8 @@ pub(crate) const QUICK_KEEP_ALIVE: Parameters = Parameters {
 /// The watchdog expires 8 s after the last feed, which is at most 250 ms before
 /// interrupts are masked.
 pub(crate) const AFTER_MASKING: RangeInclusive<u64> = 7_700..=8_100;
+/// The longest time in milliseconds from the connection to the main loop at full speed.
+const MAIN_LOOP_IN_TIME: u64 = 1_500;
 /// Feeding goes on for at most 2 s after a path stops.
 const AFTER_STOPPING: RangeInclusive<u64> = 9_700..=10_100;
 /// A path that never begins counts as stopped after 5 s.
@@ -96,14 +98,17 @@ pub enum Build {
     Test,
 }
 
-/// One of the two parts of the scenarios, which take about the same time.
+/// Which scenarios run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum Part {
-    /// The first part.
-    First,
-    /// The second part.
-    Second,
+pub enum Selection {
+    /// Every scenario.
+    All,
+    /// Those that boot this build.
+    Booting(Build),
+    /// One for each recovery function and each way into download mode, of the test build. This
+    /// is for images with a known fault, and never enough for a build that somebody flashes.
+    OnePerFunction,
 }
 
 /// The builds that a scenario boots.
@@ -172,57 +177,29 @@ const BOOT_THE_RELEASE_BUILD: &[&str] = &[
     "clock 4.1% slower than expected",
     "clock 4.1% faster than expected",
     "clock found at 320 MHz and slower than expected",
-    "status after more than two minutes",
+    "status across a wrap of TIMER4",
     "second processor that never starts for the sound of a release build",
     "second processor that stops during the sound of a release build",
 ];
 /// The scenarios that boot one build after the other.
 const BOOT_BOTH_BUILDS: &[&str] = &["kind of the build in the status"];
 
-/// The slowest scenarios with the part of each one. They start first, so that none of them runs
-/// alone at the end. The names of the others decide their part.
-const SLOWEST: &[(&str, Part)] = &[
-    ("endless work without a download message", Part::Second),
-    ("status after more than two minutes", Part::Second),
-    (
-        "download message beside endless work of the second processor",
-        Part::First,
-    ),
-    (
-        "second processor that runs on although its hold reads back",
-        Part::First,
-    ),
-    ("steps 1 to 4 with the second processor", Part::First),
-    ("second processor that runs on through step 4", Part::First),
-    (
-        "second processor that the bootloader holds after step 4",
-        Part::First,
-    ),
-    (
-        "second processor that runs on through a watchdog reset",
-        Part::Second,
-    ),
-    ("three starts without a USB device", Part::Second),
-    (
-        "second processor that the restored windows stop",
-        Part::Second,
-    ),
-    ("release build without a host", Part::First),
-    (
-        "clock found at 320 MHz and slower than expected",
-        Part::First,
-    ),
-    ("display that never answers a release build", Part::First),
-    ("display that stops during its start-up", Part::Second),
-    ("display that stops during the song", Part::First),
-    ("display that never answers", Part::Second),
-    ("fault of the second processor alone", Part::First),
-    (
-        "panic of the first processor beside endless work",
-        Part::Second,
-    ),
-    ("writes to the boot record have no effect", Part::First),
-    ("songs on both processors", Part::Second),
+/// The scenarios of [`Selection::OnePerFunction`]. The first one needs no recovery function, so
+/// it tells an image with a fault from one that does not run.
+const ONE_PER_FUNCTION: &[&str] = &[
+    "cold start with random retained RAM",
+    "stopped main loop",
+    "stopped audio reports",
+    "panic",
+    "three failed starts",
+    "record lost over a watchdog reset",
+    "bridge that stays busy",
+    "download message",
+    "no keep-alive message",
+    "REC held",
+    "download message while the second processor runs",
+    "clock left at 360 MHz",
+    "clock with the crystal as its path",
 ];
 
 pub(crate) struct Images<'a> {
@@ -313,9 +290,9 @@ impl<'a> Images<'a> {
             .with_connection_limit(self.connection_ms)
             .require_silence();
         unit.connect()?;
-        unit.expect_no_reset(4_000)?;
+        unit.reach_main_loop()?;
         unit.send_command(PLAY_DEMO);
-        unit.expect_no_reset(12_000)?;
+        unit.expect_feeding()?;
         Ok(unit)
     }
 
@@ -356,7 +333,17 @@ pub(crate) type Scenario = (&'static str, fn(&Images<'_>) -> Result<Unit, String
 
 const SCENARIOS: &[Scenario] = &[
     ("cold start with zeroed RAM", |images| {
-        starts_normally(images.test(PATIENT))
+        let mut unit = images.test(PATIENT);
+        unit.run_in_time();
+        answers_normally(&mut unit)?;
+        let connected = unit.ms();
+        unit.reach_main_loop()?;
+        let passed = unit.ms() - connected;
+        if passed > MAIN_LOOP_IN_TIME {
+            return Err(format!("the main loop took {passed} ms to start"));
+        }
+        unit.expect_feeding()?;
+        Ok(unit)
     }),
     ("cold start with random retained RAM", |images| {
         let mut unit = images.test(PATIENT);
@@ -382,7 +369,23 @@ const SCENARIOS: &[Scenario] = &[
         fails_after(images, STOP_MAIN_LOOP, AFTER_STOPPING)
     }),
     ("stopped audio reports", |images| {
-        fails_after(images, STOP_AUDIO_REPORTS, AFTER_STOPPING)
+        let mut unit = images.running()?;
+        let before = unit.status()?.load;
+        unit.send_command(STOP_AUDIO_REPORTS);
+        let stopped = unit.ms();
+        unit.expect_no_reset(2_500)?;
+        let after = unit.status()?.load;
+        if after.late != before.late || after.blocks < before.blocks + 400 {
+            return Err(format!(
+                "the blocks are not in time, {before:?} and then {after:?}"
+            ));
+        }
+        let passed = unit.ms() - stopped;
+        unit.run_slowly();
+        fails(
+            unit,
+            AFTER_STOPPING.start() - passed..=AFTER_STOPPING.end() - passed,
+        )
     }),
     (
         "stopped audio reports while blocks come too late",
@@ -403,23 +406,18 @@ const SCENARIOS: &[Scenario] = &[
         enters_download_mode(unit, MESSAGE)
     }),
     ("masked interrupts", |images| {
-        fails_after(images, MASK_AND_STOP, AFTER_MASKING)
+        stops_audio(images.running()?, |unit| unit.send_command(MASK_AND_STOP))
     }),
-    ("panic", |images| fails_after(images, PANIC, AFTER_MASKING)),
+    ("panic", |images| {
+        stops_audio(images.running()?, |unit| unit.send_command(PANIC))
+    }),
     ("silence when the demo song ends in a panic", |images| {
         stays_silent(images, PANIC, AFTER_MASKING)
     }),
     (
-        "silence when the demo song ends with masked interrupts",
-        |images| stays_silent(images, MASK_AND_STOP, AFTER_MASKING),
-    ),
-    (
         "silence when the demo song ends with a stopped main loop",
         |images| stays_silent(images, STOP_MAIN_LOOP, AFTER_STOPPING),
     ),
-    ("display that never answers", |images| {
-        ends_in_download_mode(plays_without_display(images.test(PATIENT), Some(0))?)
-    }),
     ("display that never answers a release build", |images| {
         let unit = plays_without_display(images.release_with_song(PATIENT), Some(0))?;
         unit.expect_sound(LOUD)?;
@@ -437,17 +435,6 @@ const SCENARIOS: &[Scenario] = &[
         releases_key,
     ),
     ("processor exception", |images| {
-        let mut unit = images.running()?;
-        unit.raise_exception();
-        fails(unit, AFTER_MASKING)
-    }),
-    ("audio output after a panic", |images| {
-        stops_audio(images.running()?, |unit| unit.send_command(PANIC))
-    }),
-    ("audio output after masked interrupts", |images| {
-        stops_audio(images.running()?, |unit| unit.send_command(MASK_AND_STOP))
-    }),
-    ("audio output after a processor exception", |images| {
         stops_audio(images.running()?, Unit::raise_exception)
     }),
     (
@@ -456,8 +443,9 @@ const SCENARIOS: &[Scenario] = &[
             let mut unit = images.release_with_song(PATIENT);
             unit.connect()?;
             unit.reach_main_loop()?;
+            unit.run_in_time();
             unit.tap(SCENE_KEY)?;
-            unit.expect_no_reset(3_000)?;
+            unit.expect_no_reset(1_000)?;
             unit.expect_sound(LOUD)?;
             stops_audio(unit, Unit::raise_exception)
         },
@@ -469,13 +457,6 @@ const SCENARIOS: &[Scenario] = &[
         unit.expect_no_exception_causes()?;
         Ok(unit)
     }),
-    ("main loop held for 4 s", |images| {
-        let mut unit = images.connected(PATIENT)?;
-        unit.send_command(HOLD_MAIN_LOOP);
-        unit.expect_no_reset(14_000)?;
-        unit.expect_answer(answer(POWER_ON, 1, NO_REASON))?;
-        Ok(unit)
-    }),
     ("panic right after the main loop was held", |images| {
         let mut unit = images.running()?;
         unit.send_command(HOLD_MAIN_LOOP);
@@ -483,14 +464,33 @@ const SCENARIOS: &[Scenario] = &[
         fails(unit, AFTER_STOPPING)
     }),
     ("three failed starts", |images| {
-        three_failed_starts(images, FAIL_STARTS, AFTER_MASKING)
+        let mut unit = images.connected(QUICK_TO_CLEAR)?;
+        unit.expect_answer(answer(POWER_ON, 1, NO_REASON))?;
+        unit.reach_main_loop()?;
+        unit.expect_record(0, NO_REASON)?;
+        unit.send_command(FAIL_STARTS);
+        unit.expect_watchdog_reset(AFTER_MASKING)?;
+        for failed in 1..=3 {
+            unit.expect_watchdog_reset(AFTER_MASKING)
+                .map_err(|error| format!("failed start {failed}: {error}"))?;
+            unit.expect_record(failed, NO_REASON)?;
+        }
+        unit.expect_download_mode(AT_ONCE, Some(FAILED_STARTS))?;
+        starts_again(unit, FAILED_STARTS)
     }),
-    ("three starts without a USB device", |images| {
-        three_failed_starts(images, START_WITHOUT_USB, AFTER_STARTING_WITHOUT_A_PATH)
+    ("start without a USB device", |images| {
+        let mut unit = images.connected(QUICK_TO_CLEAR)?;
+        unit.exchange()?;
+        unit.reach_main_loop()?;
+        unit.expect_record(0, NO_REASON)?;
+        unit.send_command(START_WITHOUT_USB);
+        unit.expect_watchdog_reset(AFTER_MASKING)?;
+        unit.expect_watchdog_reset(AFTER_STARTING_WITHOUT_A_PATH)?;
+        unit.expect_record(1, NO_REASON)?;
+        Ok(unit)
     }),
     ("record lost over a watchdog reset", |images| {
-        let mut unit = images.connected(PATIENT)?;
-        unit.reach_main_loop()?;
+        let mut unit = images.running()?;
         unit.send_command(MASK_AND_STOP);
         unit.expect_watchdog_reset(AFTER_MASKING)?;
         unit.fill_retained_ram(0x6c07_8965);
@@ -505,7 +505,7 @@ const SCENARIOS: &[Scenario] = &[
             ..answer(POWER_ON, 1, NO_REASON)
         })?;
         unit.reach_main_loop()?;
-        unit.send_command(MASK_AND_STOP);
+        unit.halt();
         unit.expect_watchdog_reset(AFTER_MASKING)?;
         unit.expect_download_mode(AT_ONCE, None)?;
         Ok(unit)
@@ -527,7 +527,7 @@ const SCENARIOS: &[Scenario] = &[
         unit.connect()?;
         unit.expect_answer(answer(POWER_ON, 1, NO_REASON))?;
         unit.reach_main_loop()?;
-        unit.send_command(MASK_AND_STOP);
+        unit.halt();
         unit.expect_watchdog_reset(AFTER_MASKING)?;
         unit.preselect_bridge();
         unit.connect()?;
@@ -572,17 +572,10 @@ const SCENARIOS: &[Scenario] = &[
         unit.expect_download_request(AT_ONCE, Some(NO_WATCHDOG))?;
         Ok(unit)
     }),
-    (
-        "failing starts refused before the counter is cleared",
-        |images| {
-            let mut unit = images.connected(PATIENT)?;
-            unit.send_command(FAIL_STARTS);
-            unit.expect_no_reset(9_000)?;
-            Ok(unit)
-        },
-    ),
     ("counter cleared after an exchange", |images| {
-        let mut unit = images.connected(QUICK_TO_CLEAR)?;
+        let mut unit = images.test(QUICK_TO_CLEAR);
+        unit.run_in_time();
+        unit.connect()?;
         unit.expect_answer(answer(POWER_ON, 1, NO_REASON))?;
         unit.expect_no_reset(500)?;
         unit.expect_record(1, NO_REASON)?;
@@ -593,12 +586,14 @@ const SCENARIOS: &[Scenario] = &[
     }),
     ("counter kept without an exchange", |images| {
         let mut unit = images.connected(QUICK_TO_CLEAR)?;
-        unit.expect_no_reset(3_000)?;
+        unit.reach_main_loop()?;
+        unit.expect_no_reset(2_000)?;
         unit.expect_record(1, NO_REASON)?;
         Ok(unit)
     }),
     ("release build without a host", |images| {
         let mut unit = images.release(RELEASE_PARAMETERS);
+        unit.run_slowly();
         unit.expect_no_reset(29_000)?;
         unit.expect_record(1, NO_REASON)?;
         unit.expect_no_reset(6_000)?;
@@ -613,6 +608,7 @@ const SCENARIOS: &[Scenario] = &[
                 ..RELEASE_PARAMETERS
             });
             unit.connect()?;
+            unit.run_slowly();
             unit.expect_no_reset(12_000)?;
             unit.expect_record(0, NO_REASON)?;
             unit.expect_silent_host_side()?;
@@ -644,9 +640,9 @@ const SCENARIOS: &[Scenario] = &[
         },
     ),
     ("download message with the main loop stopped", |images| {
-        let mut unit = images.connected(PATIENT)?;
+        let mut unit = images.running()?;
         unit.send_command(STOP_MAIN_LOOP);
-        unit.reach_main_loop()?;
+        unit.expect_no_reset(500)?;
         unit.send_download();
         enters_download_mode(unit, MESSAGE)
     }),
@@ -705,8 +701,7 @@ const SCENARIOS: &[Scenario] = &[
             let images = &images.with_free_second_core();
             beside_each_program(|program| {
                 let mut unit = images.connected(PATIENT)?;
-                unit.reach_main_loop()?;
-                unit.send_command(MASK_AND_STOP);
+                unit.halt();
                 unit.expect_watchdog_reset(AFTER_MASKING)?;
                 unit.fill_retained_ram(0x6c07_8965);
                 unit.start_cpu1(program);
@@ -765,7 +760,7 @@ const SCENARIOS: &[Scenario] = &[
             beside_each_program(|program| {
                 let mut unit = with_running_cpu1(images.running()?, program)?;
                 unit.bus().cpu1_rules.runs_through_resets = true;
-                unit.send_command(MASK_AND_STOP);
+                unit.halt();
                 if program == Program::OverwritesRecord {
                     unit.expect_watchdog_reset(AFTER_MASKING)?;
                     enters_download_mode(unit, LOST_RECORD)
@@ -780,7 +775,7 @@ const SCENARIOS: &[Scenario] = &[
     ("fault of the second processor alone", |images| {
         let images = &images.with_free_second_core();
         let mut unit = with_running_cpu1(images.running()?, Program::Faults)?;
-        unit.expect_no_reset(*AFTER_STOPPING.end())?;
+        unit.expect_feeding()?;
         unit.send_download();
         enters_download_mode(unit, MESSAGE)
     }),
@@ -802,27 +797,6 @@ const SCENARIOS: &[Scenario] = &[
         unit.expect_watchdog_reset(AFTER_BOTH_RESETS)?;
         Ok(unit)
     }),
-    ("feed delayed by an open transfer", |images| {
-        let mut unit = images.running()?;
-        unit.open_transfer()?;
-        unit.close_transfer(400)?;
-        unit.expect_no_reset(9_000)?;
-        Ok(unit)
-    }),
-    (
-        "messages that only look like the download message",
-        |images| {
-            let mut unit = images.connected(PATIENT)?;
-            for message in LOOKALIKES {
-                unit.send(message);
-                unit.expect_no_reset(20)?;
-            }
-            unit.expect_no_reset(1_000)?;
-            unit.expect_silent_host_side()?;
-            unit.expect_answer(answer(POWER_ON, 1, NO_REASON))?;
-            Ok(unit)
-        },
-    ),
     ("no keep-alive message", |images| {
         let mut unit = images.test(QUICK_KEEP_ALIVE);
         unit.expect_download_mode(1_000..=1_100, Some(KEEP_ALIVE))?;
@@ -852,18 +826,6 @@ const SCENARIOS: &[Scenario] = &[
         unit.release_rec_at(600);
         starts_normally(unit)
     }),
-];
-
-const LOOKALIKES: &[&[u8]] = &[
-    &[0xf0, 0x22, 0x24, 0x35, 0x7f, 0xf7],
-    &[0xf0, 0x21, 0x24, 0x35, 0x7d, 0xf7],
-    &[0xf0, 0x22, 0x25, 0x35, 0x7d, 0xf7],
-    &[0xf0, 0x22, 0x24, 0x34, 0x7d, 0xf7],
-    &[0xf0, 0x22, 0x24, 0x35, 0x7c, 0xf7],
-    &[0xf0, 0x22, 0x24, 0x35, 0xf7],
-    &[0xf0, 0x24, 0x35, 0x7d, 0xf7],
-    &[0xf0, 0x22, 0x24, 0x35, 0x7d, 0x00, 0xf7],
-    &[0xf0, 0x00, 0x22, 0x24, 0x35, 0x7d, 0xf7],
 ];
 
 pub(crate) fn answer(cause: u8, count: u8, reason: u32) -> Answer {
@@ -907,12 +869,19 @@ fn with_running_cpu1(mut unit: Unit, program: Program) -> Result<Unit, String> {
     Ok(unit)
 }
 
+/// Expects a first start whose main loop runs and whose core goes on feeding the watchdog.
 pub(crate) fn starts_normally(mut unit: Unit) -> Result<Unit, String> {
-    unit.expect_no_reset(2_000)?;
-    unit.expect_record(1, NO_REASON)?;
-    unit.connect()?;
-    unit.expect_answer(answer(POWER_ON, 1, NO_REASON))?;
+    answers_normally(&mut unit)?;
+    unit.reach_main_loop()?;
+    unit.expect_feeding()?;
     Ok(unit)
+}
+
+/// Expects the answers of a first start, which come before the main loop runs.
+fn answers_normally(unit: &mut Unit) -> Result<(), String> {
+    unit.connect()?;
+    unit.expect_record(1, NO_REASON)?;
+    unit.expect_answer(answer(POWER_ON, 1, NO_REASON))
 }
 
 /// Expects a normal start after download mode, whatever cause of the reset the
@@ -939,7 +908,7 @@ fn starts_after_losing(images: &Images<'_>, write: (u16, u8)) -> Result<Unit, St
     unit.bus().bridge.lost_write = Some(write);
     unit.connect()?;
     unit.reach_main_loop()?;
-    unit.send_command(MASK_AND_STOP);
+    unit.halt();
     fails(unit, AFTER_MASKING)
 }
 
@@ -961,22 +930,36 @@ fn fails_after(
 
 fn fails(mut unit: Unit, after: RangeInclusive<u64>) -> Result<Unit, String> {
     unit.expect_watchdog_reset(after)?;
+    unit.run_quietly();
     unit.connect()?;
     unit.expect_answer(answer(WATCHDOG_RESET, 2, NO_REASON))?;
     Ok(unit)
 }
 
 /// Stops a unit whose audio output runs, and expects that the output stops with it and stays off
-/// until the watchdog resets the unit.
+/// until the watchdog resets the unit, which then starts and tells the cause.
 fn stops_audio(mut unit: Unit, stop: impl FnOnce(&mut Unit)) -> Result<Unit, String> {
     unit.expect_running_audio(true)?;
     stop(&mut unit);
+    let stopped = unit.ms();
     unit.expect_no_reset(20)?;
     unit.expect_running_audio(false)?;
     unit.expect_no_reset(7_000)?;
     unit.expect_running_audio(false)?;
-    unit.expect_watchdog_reset(1..=1_000)?;
-    Ok(unit)
+    let passed = unit.ms() - stopped;
+    unit.run_quietly();
+    fails(
+        unit,
+        AFTER_MASKING.start() - passed..=AFTER_MASKING.end() - passed,
+    )
+}
+
+/// Lets a unit run at the speed for a song, and returns the mean load without one. The mean is
+/// that of a whole second.
+fn idle_in_time(unit: &mut Unit) -> Result<u16, String> {
+    unit.run_in_time();
+    unit.expect_no_reset(2_000)?;
+    Ok(unit.status()?.load.mean)
 }
 
 /// Ends the demo song with a command, and expects an audio output without a sound before,
@@ -987,9 +970,9 @@ fn stays_silent(
     after: RangeInclusive<u64>,
 ) -> Result<Unit, String> {
     let mut unit = images.running()?;
-    let idle = unit.status()?.load.mean;
+    let idle = idle_in_time(&mut unit)?;
     unit.send_command(PLAY_DEMO);
-    unit.expect_no_reset(3_000)?;
+    unit.expect_no_reset(1_500)?;
     let playing = unit.status()?.load.mean;
     if playing <= idle {
         return Err(format!(
@@ -997,6 +980,7 @@ fn stays_silent(
         ));
     }
     unit.send_command(command);
+    unit.run_quietly();
     let mut unit = fails(unit, after)?;
     unit.reach_main_loop()?;
     unit.expect_no_reset(500)?;
@@ -1037,9 +1021,9 @@ fn plays_without_display(mut unit: Unit, last: Option<u32>) -> Result<Unit, Stri
     unit.bus().last_display_transfer = last;
     unit.connect()?;
     unit.reach_main_loop()?;
-    let idle = unit.status()?.load.mean;
+    let idle = idle_in_time(&mut unit)?;
     unit.tap(SCENE_KEY)?;
-    unit.expect_no_reset(3_000)?;
+    unit.expect_no_reset(1_500)?;
     if last.is_none() {
         let before = unit.status()?;
         if !before.load.has_display {
@@ -1050,13 +1034,13 @@ fn plays_without_display(mut unit: Unit, last: Option<u32>) -> Result<Unit, Stri
     }
     let before = unit.status()?.load;
     unit.tap(OCTAVE_UP)?;
-    unit.expect_no_reset(12_000)?;
+    unit.expect_feeding()?;
     let after = unit.status()?.load;
     let is_right = !before.has_display
         && !after.has_display
         && before.late <= u16::from(last.is_none())
         && after.late == before.late
-        && after.blocks > before.blocks + 2_000
+        && after.blocks > before.blocks + 400
         && after.input() > 0
         && before.mean > idle
         && after.mean > idle;
@@ -1072,28 +1056,6 @@ pub(crate) fn ends_in_download_mode(mut unit: Unit) -> Result<Unit, String> {
     unit.expect_answer(answer(POWER_ON, 1, NO_REASON))?;
     unit.send_download();
     enters_download_mode(unit, MESSAGE)
-}
-
-/// Sends a command that stops the build and makes its next three starts fail,
-/// each of them for `after`.
-fn three_failed_starts(
-    images: &Images<'_>,
-    command: u8,
-    after: RangeInclusive<u64>,
-) -> Result<Unit, String> {
-    let mut unit = images.connected(QUICK_TO_CLEAR)?;
-    unit.expect_answer(answer(POWER_ON, 1, NO_REASON))?;
-    unit.reach_main_loop()?;
-    unit.expect_record(0, NO_REASON)?;
-    unit.send_command(command);
-    unit.expect_watchdog_reset(AFTER_MASKING)?;
-    for failed in 1..=3 {
-        unit.expect_watchdog_reset(after.clone())
-            .map_err(|error| format!("failed start {failed}: {error}"))?;
-        unit.expect_record(failed, NO_REASON)?;
-    }
-    unit.expect_download_mode(AT_ONCE, Some(FAILED_STARTS))?;
-    starts_again(unit, FAILED_STARTS)
 }
 
 /// The reason why [`check_recovery`] rejected two builds.
@@ -1168,44 +1130,20 @@ fn all_scenarios(test: &[u8]) -> Vec<Scenario> {
     .concat()
 }
 
-/// Returns the part of a scenario that is not among the slowest. It follows from the name
-/// alone, by the hash FNV-1a, so a new scenario moves no other one to the other part.
-fn part_of(name: &str) -> Part {
-    let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-    });
-    if hash.count_ones() % 2 == 0 {
-        Part::First
-    } else {
-        Part::Second
-    }
-}
-
-/// Returns the scenarios that boot the build `only`, or all, and of these the ones in
-/// `part`, or all, in the order in which they start.
-fn chosen(test: &[u8], only: Option<Build>, part: Option<Part>) -> Vec<Scenario> {
-    let all = all_scenarios(test);
-    let is_slow = |name| SLOWEST.iter().any(|(slow, _)| *slow == name);
-    let slowest = SLOWEST.iter().flat_map(|(slow, part)| {
-        all.iter()
-            .filter(move |(name, _)| name == slow)
-            .map(|scenario| (*part, scenario))
-    });
-    let others = all
-        .iter()
-        .filter(|(name, _)| !is_slow(*name))
-        .map(|scenario| (part_of(scenario.0), scenario));
-    slowest
-        .chain(others)
-        .filter(|(its, _)| part.is_none_or(|part| part == *its))
-        .map(|(_, scenario)| *scenario)
-        .filter(|(name, _)| only.is_none_or(|build| Boots::of(name).include(build)))
+fn chosen(test: &[u8], selection: Selection) -> Vec<Scenario> {
+    let is_chosen = |name| match selection {
+        Selection::All => true,
+        Selection::Booting(build) => Boots::of(name).include(build),
+        Selection::OnePerFunction => ONE_PER_FUNCTION.contains(&name),
+    };
+    all_scenarios(test)
+        .into_iter()
+        .filter(|(name, _)| is_chosen(name))
         .collect()
 }
 
-/// Runs the scenarios on a release build and a test build, and returns how
-/// many ran. With `only`, leaves out those that do not boot that build, and with `part`
-/// those of the other part.
+/// Runs the scenarios of `selection` on a release build and a test build, and returns how
+/// many ran.
 ///
 /// Scenarios run at the same time, one for each processor of the host. They
 /// write shorter limits into their own copy of an image.
@@ -1218,10 +1156,9 @@ fn chosen(test: &[u8], only: Option<Build>, part: Option<Part>) -> Vec<Scenario>
 pub fn check_recovery(
     release: &[u8],
     test: &[u8],
-    only: Option<Build>,
-    part: Option<Part>,
+    selection: Selection,
 ) -> Result<usize, RecoveryError> {
-    check_recovery_within(release, test, only, part, CONNECTION_MS)
+    check_recovery_within(release, test, selection, CONNECTION_MS)
 }
 
 /// Does the same as [`check_recovery`], but lets the host look for the USB device only for
@@ -1236,8 +1173,7 @@ pub fn check_recovery(
 pub fn check_recovery_within(
     release: &[u8],
     test: &[u8],
-    only: Option<Build>,
-    part: Option<Part>,
+    selection: Selection,
     connection_ms: u64,
 ) -> Result<usize, RecoveryError> {
     if parameter_words(release) != Some(RELEASE_PARAMETERS.words())
@@ -1248,7 +1184,7 @@ pub fn check_recovery_within(
     if clock_ticks(release) != Some(CLOCK_TICKS) || clock_ticks(test) != Some(CLOCK_TICKS) {
         return Err(RecoveryError::ClockTicks);
     }
-    let scenarios = chosen(test, only, part);
+    let scenarios = chosen(test, selection);
     let failures = failures_of(&scenarios, |scenario| {
         run(release, test, connection_ms, *scenario).map_err(|error| (scenario.0, error))
     });
@@ -1264,12 +1200,12 @@ mod tests {
     use core::cell::Cell;
 
     use super::{
-        BOOT_BOTH_BUILDS, BOOT_THE_RELEASE_BUILD, Boots, Build, Images, Part, RELEASE_PARAMETERS,
-        SLOWEST, TEST_PARAMETERS, all_scenarios, chosen,
+        BOOT_BOTH_BUILDS, BOOT_THE_RELEASE_BUILD, Boots, Images, ONE_PER_FUNCTION,
+        RELEASE_PARAMETERS, Selection, TEST_PARAMETERS, all_scenarios, chosen,
     };
 
-    fn sorted_names(only: Option<Build>, part: Option<Part>) -> Vec<&'static str> {
-        let mut names: Vec<_> = chosen(&[], only, part)
+    fn names(selection: Selection) -> Vec<&'static str> {
+        let mut names: Vec<_> = chosen(&[], selection)
             .iter()
             .map(|(name, _)| *name)
             .collect();
@@ -1278,32 +1214,19 @@ mod tests {
     }
 
     #[test]
-    fn both_parts_together_hold_each_scenario_once() {
-        let mut all: Vec<_> = all_scenarios(&[]).iter().map(|(name, _)| *name).collect();
-        all.sort_unstable();
+    fn each_scenario_has_a_name_of_its_own() {
+        let all = names(Selection::All);
         assert!(all.is_sorted_by(|one, next| one < next), "{all:?}");
-        assert_eq!(sorted_names(None, None), all);
-        for only in [None, Some(Build::Release), Some(Build::Test)] {
-            let mut both = [Part::First, Part::Second]
-                .map(|part| sorted_names(only, Some(part)))
-                .concat();
-            both.sort_unstable();
-            assert_eq!(
-                both,
-                sorted_names(only, None),
-                "a scenario is missing or in both parts"
-            );
-        }
+        assert_eq!(all.len(), all_scenarios(&[]).len());
     }
 
     #[test]
-    fn the_slowest_scenarios_exist_and_start_first() {
-        let slowest: Vec<_> = SLOWEST.iter().map(|(name, _)| *name).collect();
-        let started: Vec<_> = chosen(&[], None, None)
-            .iter()
-            .map(|(name, _)| *name)
-            .collect();
-        assert_eq!(started.get(..slowest.len()), Some(slowest.as_slice()));
+    fn each_function_has_a_scenario_of_the_test_build() {
+        let names = names(Selection::OnePerFunction);
+        assert_eq!(names.len(), ONE_PER_FUNCTION.len(), "{names:?}");
+        for name in names {
+            assert_eq!(Boots::of(name), Boots::TEST, "{name}");
+        }
     }
 
     #[test]

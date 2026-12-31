@@ -1,0 +1,2 @@
+clock with the crystal as its path: no download mode within 60 ms
+three failed starts: no download mode within 60 ms

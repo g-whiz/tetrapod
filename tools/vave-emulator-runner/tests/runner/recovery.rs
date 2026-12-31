@@ -1,4 +1,6 @@
-use vave_emulator_runner::{Build, RecoveryError, check_recovery, check_recovery_within};
+use vave_emulator_runner::{
+    Build, RecoveryError, Selection, check_recovery, check_recovery_within,
+};
 
 const PARAMETERS: usize = 0x1e0;
 const CLOCK_TICKS: usize = 0x1f0;
@@ -36,8 +38,8 @@ fn an_image_without_a_recovery_core_fails_every_scenario() {
         endless_loop([300, 30, 1], 2458),
     );
     let failures = [Build::Release, Build::Test].map(|build| {
-        let error =
-            check_recovery_within(&release, &test, Some(build), None, CONNECTION_MS).unwrap_err();
+        let selection = Selection::Booting(build);
+        let error = check_recovery_within(&release, &test, selection, CONNECTION_MS).unwrap_err();
         let RecoveryError::Scenarios { failures } = error else {
             panic!("the images hold the right parameters");
         };
@@ -45,7 +47,7 @@ fn an_image_without_a_recovery_core_fails_every_scenario() {
     });
     assert_eq!(
         failures.each_ref().map(Vec::len),
-        [16, 137],
+        [16, 115],
         "one scenario boots both builds: {failures:?}"
     );
     let mut failures = failures.concat();
@@ -59,17 +61,17 @@ fn an_image_without_a_recovery_core_fails_every_scenario() {
         "second processor that cannot be held",
         "steps 1 to 4 with the second processor",
         "clock left at 360 MHz",
-        "battery counts",
-        "audio output after a panic",
+        "requests and commands that need no reset",
+        "panic",
         "silence when the demo song ends in a panic",
-        "display that never answers",
+        "display that never answers a release build",
     ] {
         assert!(
             failures.iter().any(|(failed, _)| *failed == name),
             "{failures:?}"
         );
     }
-    assert_eq!(failures.len(), 152, "{failures:?}");
+    assert_eq!(failures.len(), 130, "{failures:?}");
     for (name, reason) in &failures {
         assert!(
             REASONS.iter().any(|text| reason.contains(text)),
@@ -81,7 +83,7 @@ fn an_image_without_a_recovery_core_fails_every_scenario() {
 #[test]
 fn images_with_other_parameters_are_not_run() {
     let release = endless_loop([0, 30, 0], 2458);
-    let error = check_recovery(&release, &release, None, None).unwrap_err();
+    let error = check_recovery(&release, &release, Selection::All).unwrap_err();
     assert_eq!(error, RecoveryError::Parameters);
     assert!(error.to_string().contains("parameters"), "{error}");
 }
@@ -91,7 +93,7 @@ fn images_that_check_for_another_clock_are_not_run() {
     let release = |ticks| endless_loop([0, 30, 0], ticks);
     let test = |ticks| endless_loop([300, 30, 1], ticks);
     for (release, test) in [(release(2185), test(2458)), (release(2458), test(2185))] {
-        let error = check_recovery(&release, &test, None, None).unwrap_err();
+        let error = check_recovery(&release, &test, Selection::All).unwrap_err();
         assert_eq!(error, RecoveryError::ClockTicks);
         assert!(error.to_string().contains("320 MHz"), "{error}");
     }

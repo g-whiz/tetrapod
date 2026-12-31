@@ -153,7 +153,7 @@ impl Saver {
                 return Ok(End::Answer(answer, detail));
             }
             match self.board.run(INSTRUCTIONS_PER_STEP)? {
-                Stop::Budget => {}
+                Stop::Budget | Stop::Waited => {}
                 Stop::CoreReset {
                     state,
                     interrupts_enabled,

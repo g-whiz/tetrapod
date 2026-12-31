@@ -58,19 +58,6 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         }
         Ok(unit)
     }),
-    (
-        "step with the second processor before the counter is cleared",
-        |images| {
-            let mut unit = images.running()?;
-            unit.send_command(command(Step::Hold));
-            unit.expect_no_reset(9_000)?;
-            let report = unit.step_report()?;
-            if report.has_report {
-                return Err(format!("the step was carried out, {report:?}"));
-            }
-            Ok(unit)
-        },
-    ),
     ("RAM that is lost over the reset of step 1", |images| {
         let mut unit = prepared(images, Rules::FIRMWARE)?;
         begin(&mut unit, Step::Retention)?;
@@ -149,7 +136,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         |images| {
             let mut unit = with_endless_work(images)?;
             let mut last = unit.second_core_counter();
-            for _ in 0..13 {
+            for _ in 0..3 {
                 unit.expect_no_reset(1_000)?;
                 let now = unit.second_core_counter();
                 if now == last {
@@ -157,6 +144,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
                 }
                 last = now;
             }
+            unit.expect_feeding()?;
             unit.send_download();
             unit.expect_download_mode(AT_ONCE, Some(MESSAGE))?;
             starts_again(unit, MESSAGE)
@@ -165,7 +153,14 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
     ("endless work without a download message", |images| {
         let mut unit = with_endless_work(images)?;
         unit.status()?;
-        unit.expect_no_reset(31_000)?;
+        unit.run_slowly();
+        unit.expect_no_reset(27_000)?;
+        let counter = unit.second_core_counter();
+        unit.expect_no_reset(1_000)?;
+        if unit.second_core_counter() == counter {
+            return Err("the endless work ended by itself".to_owned());
+        }
+        unit.expect_no_reset(3_000)?;
         let report = unit.step_report()?;
         expect(report, Step::EndlessWork, NO_MESSAGE)?;
         let counter = unit.second_core_counter();
@@ -194,11 +189,12 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         let mut unit = prepared(images, Rules::FIRMWARE)?;
         begin(&mut unit, Step::Fault)?;
         unit.connect()?;
-        unit.expect_no_reset(3_000)?;
+        unit.reach_main_loop()?;
+        unit.expect_no_reset(1_500)?;
         let report = unit.step_report()?;
         expect(report, Step::Fault, PASSED)?;
         expect_after_reset(report, false)?;
-        unit.expect_no_reset(9_000)?;
+        unit.expect_feeding()?;
         Ok(unit)
     }),
     ("fault in step 7 that reaches both processors", |images| {
@@ -216,7 +212,8 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         unit.bus().cpu1_rules.misses_faults = true;
         begin(&mut unit, Step::Fault)?;
         unit.connect()?;
-        unit.expect_no_reset(3_000)?;
+        unit.reach_main_loop()?;
+        unit.expect_no_reset(1_500)?;
         let report = unit.step_report()?;
         expect(report, Step::Fault, NO_FAULT)?;
         Ok(unit)
@@ -234,7 +231,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
             }
         }
         expect(report, Step::BothCores, PASSED)?;
-        unit.expect_no_reset(9_000)?;
+        unit.expect_feeding()?;
         Ok(unit)
     }),
     (
@@ -284,6 +281,9 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
     ),
 ];
 
+/// The command of a step that a build refuses while its counter of failed starts runs.
+pub(crate) const HOLD_STEP: u8 = command(Step::Hold);
+
 const fn command(step: Step) -> u8 {
     FIRST_COMMAND + step as u8
 }
@@ -298,7 +298,8 @@ fn prepared(images: &Images<'_>, rules: Rules) -> Result<Unit, String> {
 
 fn wait_until_cleared(unit: &mut Unit) -> Result<(), String> {
     unit.exchange()?;
-    unit.expect_no_reset(1_500)?;
+    unit.reach_main_loop()?;
+    unit.expect_no_reset(1_000)?;
     unit.expect_record(0, NO_REASON)
 }
 
@@ -362,7 +363,7 @@ fn ends_without_reset(
     for step in steps {
         let report = carry_out(&mut unit, *step, 1)?;
         expect(report, *step, outcome)?;
-        unit.expect_no_reset(9_000)?;
+        unit.expect_feeding()?;
     }
     Ok(unit)
 }
@@ -392,6 +393,7 @@ fn measuring(images: &Images<'_>, stops_after: Option<u64>) -> Result<Unit, Stri
     };
     let mut unit = prepared(images, rules)?;
     begin(&mut unit, Step::BothCores)?;
+    unit.run_in_time();
     unit.connect()?;
     unit.expect_no_reset(100)?;
     Ok(unit)

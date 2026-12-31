@@ -313,7 +313,7 @@ No source settles how the chip treats CPU1 in some cases, and the unit has answe
 
 CPU1 takes an exception through the vector at `0x01C7FE04`, which both processors share, with its cause in `0x01EEF2D4`. No instruction after the faulting one runs. If the vector is empty, the runner fails. The scenarios of the recovery core use the options.
 
-The runner judges every write of CPU1. A program of the image may write only to the mailbox at `0x01C7F700..0x01C7F708` and `0x01C7F70C..0x01C7F720`. The real worker may also write to its stacks at `0x01C7C100..0x01C7EF00`, to two words behind them, and to the registers that check its stack pointer. Any other write fails the run, among them each write to the flash controller, the clock, the power domain, and the records. CPU1 runs without the just-in-time compiler, because compiled code writes to RAM directly. A test of the runner covers each forbidden range.
+The runner judges every write of CPU1. A program of the image may write only to the mailbox at `0x01C7F700..0x01C7F708` and `0x01C7F70C..0x01C7F720`. The real worker may also write to its stacks at `0x01C7C100..0x01C7EF00`, to two words behind them, and to the registers that check its stack pointer. Any other write fails the run, among them each write to the flash controller, the clock, the power domain, and the records. The program of the image that waits for work runs compiled. Compiled code writes to RAM directly, so the runner marks each word of RAM outside these places, and a compiled write to a marked word goes through the emulated bus, which judges it. The small programs run without the compiler. Tests of the runner cover each forbidden range and a compiled loop that leaves its place.
 
 For the image `vave-store-check`, the runner replaces the flash chip, SPI0, the flash controller, and the window of the store (Section 6.2 of `docs/design/flash-storage.md`).
 
@@ -430,7 +430,7 @@ CI has two stages. `scripts/ci_plan.py` divides the checks into groups:
 | --- | --- | --- | --- |
 | Quick | `quick` | `just check-code`, and `just check-device-builds`, which builds both images for the unit, checks them without the emulator, and runs Clippy on the runner, and `just check-device-short`, which holds the checks of the kernels and of the image of the interface, and the self-test of the recovery hashes | Every push that changes code |
 | Complete | `device` | `just check-device-images`, which plays the images in the emulator for minutes | Each push to `main`, and a branch that changed more than harmless files since it left `main` |
-| Complete | `recovery` | The packages with the recovery scenarios, and the same scenarios on images that must fail | As above |
+| Complete | `recovery` | The packages with the recovery scenarios, and one scenario for each recovery function on images that must fail | As above |
 | Complete | `self-tests` | `just check-self-tests` | As above |
 | Complete | `scripts` | `just check-script-tests`, the self-tests of the flash gate, of `just merge`, and of the queue in Section 8.2 | As above, if more than `crates/`, `assets/`, and `tools/emulator-page/` has changed since the last run. The job hides these directories, so a test that reads them fails |
 | Complete | `long` | `just check-long` | As above |
@@ -453,13 +453,29 @@ A complete set of a push to `main` that has started is never cancelled by a late
 
 `just ci-shard plan` prints the jobs and their checks. The plan follows from `scripts/ci-times.txt`, which holds the measured seconds and processors of each check and each build. `just ci-times RUN` writes this file from the logs of a run. A check without a time counts as 120 s on all processors. The plan puts checks that use the same image into one job, and takes one more job as long as a group misses its target time. Each job builds what its checks need, one after the other, and then runs the checks beside each other. Its summary lists the time of each check, with a mark at those above 3 minutes.
 
-Each recovery scenario runs once for each distinct image that it boots, on the application in the package, because these bytes reach the unit. The raw image differs from them only in the gaps between sections, which `scripts/check-package` proves for each package (Section 4.3 of `docs/design/flash-gate.md`), so no scenario has to run on it. The owner decided on 2026-12-30 that the package checks do not repeat the scenarios on the raw image (OD-231). Two cases still boot a raw image. The scenario that boots both builds runs in both package checks, each time with the other build as a raw image. The self-tests with a changed test build run every scenario, also those of the release build. `just check-device-recovery` runs all of them on both raw images, as a shortcut without a package while someone changes the recovery core.
+Each recovery scenario runs once for each distinct image that it boots, on the application in the package, because these bytes reach the unit. The raw image differs from them only in the gaps between sections, which `scripts/check-package` proves for each package (Section 4.3 of `docs/design/flash-gate.md`), so no scenario has to run on it. The owner decided on 2026-12-30 that the package checks do not repeat the scenarios on the raw image (OD-231). One case still boots a raw image. The scenario that boots both builds runs in both package checks, each time with the other build as a raw image. `just check-device-recovery` runs all of them on both raw images, as a shortcut without a package while someone changes the recovery core.
 
-The runner knows for each scenario whether it boots the release build, the test build, or both, and the scenario fails if it boots anything else. The check `recovery-release` runs those that boot the release build, and `recovery-test` those that boot the test build, so together they leave none out. A test of the runner counts them. The checks `recovery-1` and `recovery-2` run one of two parts of all scenarios, and `recovery-test-1` and `recovery-test-2` do the same for those of the test build. A test of the runner proves that no scenario is in both parts or in none. The flash gate and `just check-device-recovery` never run only one part. `just flash-approved` can leave the scenarios out as a whole, when a stamp of `just flash-check` stands for them (Section 5.2 of `docs/design/flash-gate.md`).
+The runner knows for each scenario whether it boots the release build, the test build, or both, and the scenario fails if it boots anything else. The check `recovery-release` runs those that boot the release build, and `recovery-test` those that boot the test build, so together they leave none out. A test of the runner counts them. The flash gate and `just check-device-recovery` run no selection of their own. `just flash-approved` can leave the scenarios out as a whole, when a stamp of `just flash-check` stands for them (Section 5.2 of `docs/design/flash-gate.md`).
 
-A few scenarios dominate. On the test build, all of them need about 87 minutes of processor time together. The longest one needs about 11 minutes, and four others need more than 3 (measured by this project on 2026-12-30, on a busy development computer). The runner therefore starts the 20 slowest first, in every check, and gives each of them a fixed part. The part of each other scenario follows from a hash of its name, so a new scenario moves no other one. With four threads, the full list then takes about 22 minutes in place of 26, and each part at most 12 (calculated from these times).
+All scenarios together need about 9 minutes of processor time, and the longest one about 30 seconds (measured by this project on 2026-12-31, on a busy development computer). Section 11.1 of `docs/design/recovery-core.md` says how the runner saves time. A new scenario asks for the full speed or for a long wait only where it needs one.
 
-The self-test on a changed image knows which scenarios have to fail. `scripts/fixtures/recovery-failures/` holds the name and the reason of each one, in one file for each part, and any other result fails the test. A new or renamed scenario that fails on these images needs its own line there, and leaves all others as they are. `just recovery-failures` prints the lists from a run, with the same names as `just check-device-self-test-images`. It writes no file, because a person has to compare them and to decide whether each difference is right.
+The self-test plants one fault at a time in the test build and runs one scenario for each recovery function and each way into download mode, with the check `recovery-functions`. It does not repeat all scenarios, because the others would find the same faults again. Its images have these faults:
+
+| Image | Fault |
+| --- | --- |
+| `watchdog` | The core feeds the watchdog although a path has stopped |
+| `audio-reports` | The core feeds the watchdog on after the audio path has stopped, but only while blocks are in time |
+| `start` | The image hangs after its first answer to the host |
+| `failed-starts` | The limit of failed starts is out of reach |
+| `message` | The core does not know the message for download mode |
+| `rec-key` | The core does not see REC |
+| `hold` | The hold of CPU1 sets no bit |
+| `hold-wait` | The core does not wait after the hold |
+| `clock` | The image runs on after a clock switch that failed |
+| `request` | The core asks the ROM for something else |
+| `reset-stack` | The core runs on the last bytes of a stack before its reset |
+
+`scripts/fixtures/recovery-failures/` holds the scenarios that have to fail for each image, with their reasons, and any other result fails the test. One scenario of the selection needs no recovery function, so it shows that the image still starts. A changed scenario of the selection can need another line there. `just recovery-failures` prints the lists from a run. It writes no file, because a person has to compare them and to decide whether each difference is right.
 
 The test that counts the scenarios of each build runs them on an image that does nothing, and each one has to fail for a reason that the test names. Two thirds of them fail because the host finds no USB device. For this test only, the host looks for 500 ms of the emulated time and not for 1,000 ms (OD-231). The slowest of the two builds connects after 371 ms in the slowest scenario (measured in the emulator on 2026-12-30), so the limit is 1.35 times as long (calculated). It is emulated time, so a busy computer cannot change the result. The checks of real builds keep the limit of 1,000 ms.
 
@@ -467,7 +483,7 @@ The test that counts the scenarios of each build runs them on an image that does
 
 - `just check` or `just check-device` runs a check that no group holds, or two groups hold the same check.
 - A recipe has the name of a check or of a self-test, and no group holds it. The script lists the few exceptions.
-- An image that `scripts/device-package` packs has no recovery scenarios in a group. The groups take the parts of the scenarios from the scripts that run them.
+- An image that `scripts/device-package` packs has no recovery scenarios in a group. The group takes the images from the script that runs the scenarios.
 - A file on the dependency list of the recovery core is harmless.
 - The workflow does not decide, run, or report with exactly the expected lines, or the last job does not wait for every other one.
 
@@ -505,7 +521,7 @@ Each processor is one place, except the last quarter, which stays free for build
 - The runs start in the order in which they came, with one exception. While the first run waits for more places than are free, a run of one place may take one of them. If enough places for the first run are free, nobody else takes them.
 - At most three runs overtake the same waiting run, so none waits forever because of them. Nobody overtakes a flash or a run of one place.
 - A run that `taskset` started on a few processors waits only for these. Later runs pass it on all other places.
-- `recovery-release` takes two places, because one of its scenarios needs more time than all others of that build together (measured on 2026-12-30). More threads would not end it earlier.
+- `recovery-release` takes two places, because it has few scenarios.
 - The runs of a flash check and of a flash go before all others that wait, and they may also use the processors for builds. The script recognizes them by the path of the copy that the flash gate works on. They do not stop a run that has started.
 - Only a steady row of flashes could keep another run waiting forever.
 - A file of a run without a record, for example after a full disk, stops nobody. The other runs name it once and leave that run out.

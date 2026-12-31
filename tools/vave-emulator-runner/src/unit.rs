@@ -27,9 +27,23 @@ pub(crate) const MHZ: u32 = NOMINAL_MHZ;
 /// The clock of the scenarios whose starts all fail before the main loop, which a slow
 /// processor only makes shorter to emulate.
 const SLOW_MHZ: u32 = 24;
-/// The time in milliseconds after which the main loop runs, because the display has been
-/// set up and the breaks of the sampler have been computed.
-const MAIN_LOOP_START: u64 = 1_500;
+/// The speed at which the image runs once it has measured its clock, unless a scenario plays a
+/// song. At this speed it still renders the silence of the instrument in time.
+const QUIET_MHZ: u32 = 60;
+/// A speed for long waits. The blocks come too late, but every path goes on.
+const WAITING_MHZ: u32 = 15;
+/// The longest time in milliseconds until the main loop runs, which first sets the display up
+/// and computes the breaks of the sampler.
+const MAIN_LOOP_START: u64 = 5_000;
+/// The time in milliseconds in which every path reports once the main loop runs.
+const FIRST_REPORTS: u64 = 100;
+/// The core feeds the watchdog for at most 2 s after a path has stopped.
+const PROGRESS_LIMIT: u64 = 2_100;
+/// The time in milliseconds after a start in which each path has to begin. One that has not
+/// counts as stopped after that.
+const BEGIN_LIMIT: u64 = 5_100;
+/// A little more than the time between two feeds.
+const FEED_INTERVAL: u64 = 300;
 /// While both processors compute songs, a pass of the main loop takes two blocks, so an answer
 /// about a step may take this many milliseconds.
 const STEP_ANSWER_LIMIT: u32 = 60;
@@ -51,6 +65,7 @@ const RETAINED_WORDS: core::ops::Range<u32> = 0x01c7_c000 / 4..0x01c7_fd00 / 4;
 
 pub(crate) const TIMER4_CONTROL: u32 = 0x1_0800;
 pub(crate) const TIMER4_COUNT: u32 = 0x1_0804;
+const TIMER4_HZ: u32 = 24_000_000;
 /// The core waits for 100 ms before it tries the second reset.
 const SECOND_RESET: RangeInclusive<u64> = 99..=102;
 
@@ -176,7 +191,9 @@ pub(crate) const CONNECTION_MS: u64 = 1000;
 
 pub(crate) struct Unit {
     board: Board,
-    mhz: u64,
+    mhz: u32,
+    /// The time in milliseconds of the last reset, or 0 for the power-on.
+    started_at: u64,
     /// How many writes the switch of the clock made in each start that a reset
     /// has ended.
     clock_writes: Vec<usize>,
@@ -212,7 +229,8 @@ impl Unit {
     pub(crate) fn at(image: &[u8], mhz: u32) -> Self {
         let mut unit = Self {
             board: Board::power_on(image, mhz),
-            mhz: mhz.into(),
+            mhz,
+            started_at: 0,
             clock_writes: Vec::new(),
             connection_ms: CONNECTION_MS,
             silent_at: None,
@@ -221,7 +239,33 @@ impl Unit {
         unit.bus().expect_second_core();
         unit.bus().disable_matrix();
         unit.bus().set_expiry_keeps_running();
+        unit.run_quietly();
         unit
+    }
+
+    /// Lets the image run just fast enough for its silence.
+    pub(crate) fn run_quietly(&mut self) {
+        self.run_at(QUIET_MHZ);
+    }
+
+    /// Lets the image run as slowly as its paths allow, for a long wait.
+    pub(crate) fn run_slowly(&mut self) {
+        self.run_at(WAITING_MHZ);
+    }
+
+    /// Lets the image run at its full speed, which a song needs.
+    pub(crate) const fn run_in_time(&mut self) {
+        self.board.pace = 1;
+    }
+
+    /// Lets the image run as at `mhz`. A unit with a slower clock keeps its own speed.
+    fn run_at(&mut self, mhz: u32) {
+        self.board.pace = (self.mhz / mhz).max(1);
+    }
+
+    /// Stops the processor, which only a reset starts again.
+    pub(crate) const fn halt(&mut self) {
+        self.bus().clock.halt_processor();
     }
 
     /// Lets the host look for the USB device only for `ms` of the emulated time.
@@ -285,7 +329,7 @@ impl Unit {
 
     /// Moves a key or a button in `ms` milliseconds.
     pub(crate) fn schedule_key(&mut self, id: u8, ms: u64, down: bool) {
-        let cycle = (self.ms() + ms) * self.mhz * 1000;
+        let cycle = (self.ms() + ms) * self.cycles_per_ms();
         self.soc().periph.schedule(cycle, Action::Key { id, down });
     }
 
@@ -309,7 +353,7 @@ impl Unit {
 
     fn schedule_rec(&mut self, ms: u64, down: bool) {
         let action = Action::Key { id: REC_KEY, down };
-        let cycle = ms * self.mhz * 1000;
+        let cycle = ms * self.cycles_per_ms();
         self.soc().periph.schedule(cycle, action);
     }
 
@@ -409,8 +453,12 @@ impl Unit {
         }
     }
 
+    fn cycles_per_ms(&self) -> u64 {
+        u64::from(self.mhz) * 1000
+    }
+
     pub(crate) fn ms(&self) -> u64 {
-        self.board.soc().periph.cycles / (self.mhz * 1000)
+        self.board.soc().periph.cycles / self.cycles_per_ms()
     }
 
     /// Lets every further run fail as soon as the memory of the audio output holds anything
@@ -472,7 +520,7 @@ impl Unit {
         let stop = self.board.run(INSTRUCTIONS_PER_STEP)?;
         self.check_silence()?;
         Ok(match stop {
-            Stop::Budget => None,
+            Stop::Budget | Stop::Waited => None,
             Stop::CoreReset {
                 state,
                 interrupts_enabled,
@@ -485,6 +533,7 @@ impl Unit {
                 self.clock_writes.push(writes);
                 self.board.reset()?;
                 self.hold_flags = 0;
+                self.started_at = self.ms();
                 let cause = self.soc().p33.reg(P33::RST_SRC, false);
                 Some(Event::Reset { cause })
             }
@@ -655,9 +704,46 @@ impl Unit {
         ))
     }
 
-    /// Waits until the image takes messages in its main loop.
+    /// Waits until the image answers a status request in its main loop and every path has
+    /// reported.
     pub(crate) fn reach_main_loop(&mut self) -> Result<(), String> {
-        self.expect_no_reset(MAIN_LOOP_START)
+        self.expect_silent_host_side()?;
+        self.send_status_request();
+        for _ in 0..MAIN_LOOP_START {
+            self.expect_no_reset(1)?;
+            let messages = self.take_messages();
+            if !messages.is_empty() {
+                read_only_status(&messages)?;
+                return self.expect_no_reset(FIRST_REPORTS);
+            }
+        }
+        Err(format!(
+            "the main loop answered no message within {MAIN_LOOP_START} ms"
+        ))
+    }
+
+    /// Lets the count of TIMER4 wrap `seconds` after the core has cleared it.
+    pub(crate) const fn wrap_timer4_after(&mut self, seconds: u32) {
+        self.bus().timer4.ahead = (seconds * TIMER4_HZ).wrapping_neg();
+    }
+
+    pub(crate) fn timer4_count(&mut self) -> u32 {
+        self.bus().read32(TIMER4_COUNT)
+    }
+
+    /// Expects that the core still feeds the watchdog after a time in which a path that has
+    /// stopped or has never begun would have ended this. No reset can then follow from what
+    /// happened before.
+    pub(crate) fn expect_feeding(&mut self) -> Result<(), String> {
+        let until_begun = (self.started_at + BEGIN_LIMIT).saturating_sub(self.ms());
+        self.expect_no_reset(until_begun.max(PROGRESS_LIMIT))?;
+        let before = self.bus().bridge.feeds;
+        self.expect_no_reset(FEED_INTERVAL)?;
+        if self.bus().bridge.feeds == before {
+            Err("the core no longer feeds the watchdog".to_owned())
+        } else {
+            Ok(())
+        }
     }
 
     pub(crate) fn send(&mut self, message: &[u8]) {

@@ -1,0 +1,7 @@
+clock left at 360 MHz: the main loop answered no message within 5000 ms
+cold start with random retained RAM: the main loop answered no message within 5000 ms
+panic: the main loop answered no message within 5000 ms
+record lost over a watchdog reset: the main loop answered no message within 5000 ms
+stopped audio reports: the main loop answered no message within 5000 ms
+stopped main loop: the main loop answered no message within 5000 ms
+three failed starts: the main loop answered no message within 5000 ms

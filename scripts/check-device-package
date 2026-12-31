@@ -3,17 +3,16 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-usage: check-device-package IMAGE [PART]
+usage: check-device-package IMAGE
        check-device-package --parts
 
 Packs a firmware image, checks the package, and runs the check of its audio output,
 the check of its recovery core, and each recovery scenario that boots it on the
-application in the package. The test build has many scenarios, and with the PART 1 or 2
-only one part of them runs, so that CI can run both beside each other. The other checks
-then belong to part 1.
+application in the package.
 A few scenarios boot a release build and a test build, and vave-firmware-test or
-vave-firmware then takes part as it was linked. Deletes the package at the end, so that
-nobody can flash it by mistake. Both images must be built.
+vave-firmware then takes part as it was linked.
+Deletes the package at the end, so that nobody can flash it by mistake. Both images must
+be built.
 
 --parts prints one line for each call that CI has to make, with its arguments.
 EOF
@@ -25,20 +24,13 @@ case "$#:${1:-}" in
         exit 0
         ;;
     1:--parts)
-        printf '%s\n' vave-firmware "vave-firmware-test 1" "vave-firmware-test 2" \
+        printf '%s\n' vave-firmware vave-firmware-test \
             vave-firmware-store vave-firmware-store-read vave-firmware-store-sector
         exit 0
         ;;
     1:vave-firmware | 1:vave-firmware-store) audio=sound scenarios=recovery-release ;;
     1:vave-firmware-test | 1:vave-firmware-store-read | 1:vave-firmware-store-sector)
         audio=silence scenarios=recovery-test
-        ;;
-    2:vave-firmware-test)
-        [[ "$2" == 1 || "$2" == 2 ]] || {
-            usage >&2
-            exit 2
-        }
-        audio=silence scenarios="recovery-test-$2"
         ;;
     *)
         usage >&2
@@ -63,9 +55,6 @@ fi
 check() {
     "${root}/scripts/emulator-runner" run -- "$@"
 }
-# These run once for the image, with the first part.
-if [[ "${2:-1}" == 1 ]]; then
-    check "${audio}" "${packed}"
-    check recovery-block "${release}" "${test}" "${images}/vave-recovery-core.bin"
-fi
+check "${audio}" "${packed}"
+check recovery-block "${release}" "${test}" "${images}/vave-recovery-core.bin"
 check "${scenarios}" "${release}" "${test}"

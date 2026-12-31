@@ -541,12 +541,12 @@ device-package IMAGE: (device-build IMAGE)
 
 # Check that the packages of the five images for the unit hold their application and nothing else, and run the checks in the emulator on what they hold
 [group('device')]
-check-device-package: (check-device-package-image "vave-firmware") (check-device-package-image "vave-firmware-test" "1") (check-device-package-image "vave-firmware-test" "2") (check-device-package-image "vave-firmware-store") (check-device-package-image "vave-firmware-store-read") (check-device-package-image "vave-firmware-store-sector")
+check-device-package: (check-device-package-image "vave-firmware") (check-device-package-image "vave-firmware-test") (check-device-package-image "vave-firmware-store") (check-device-package-image "vave-firmware-store-read") (check-device-package-image "vave-firmware-store-sector")
 
-# Pack one of the five images for the unit, check the package, and run the check of its audio output and every recovery scenario that boots it on what the package holds, or with 1 or 2 after vave-firmware-test one part of these scenarios
+# Pack one of the five images for the unit, check the package, and run the check of its audio output and every recovery scenario that boots it on what the package holds
 [group('device')]
-check-device-package-image IMAGE *PART: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build IMAGE)
-    @scripts/check-device-package "$@"
+check-device-package-image IMAGE: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build IMAGE)
+    @scripts/check-device-package "$1"
 
 # Check that the image that shows the interface in the emulator starts, answers its keys on the screens, plays its song without a late block of audio, and leaves room on both stacks
 [group('device')]
@@ -611,21 +611,17 @@ recovery-inputs:
 [group('device')]
 check-device-self-test: (check-device-self-test-rest "all") check-recovery-hashes-self-test (check-build-record-self-test "code") (check-build-record-self-test "ram") (check-build-record-self-test "crates") check-driver-record-self-test
 
-# Run the device checks on one image that they must reject after a run of every recovery scenario: download-mode or reset-stack, or one part of it with -1 or -2 at the end, which CI runs beside the others
+# Run one recovery scenario for each recovery function on images with a fault in one of them, and check that exactly those of the lists in scripts/fixtures/recovery-failures/ fail
 [group('device')]
-check-device-self-test-images PART: (check-device-self-test-part PART) (device-build "vave-firmware") (device-build "vave-firmware-test")
-    @scripts/self-test-device-checks "$1"
+check-device-self-test-images: (device-build "vave-firmware") (device-build "vave-firmware-test")
+    @scripts/self-test-device-checks recovery
 
-[private]
-check-device-self-test-part PART:
-    @[[ "$1" =~ ^(download-mode|reset-stack)(-[12])?$ ]] || { printf 'the images are download-mode or reset-stack, also with -1 or -2, and just check-device-self-test-others builds the images for the rest\n' >&2; exit 2; }
-
-# Print which recovery scenarios fail on an image that check-device-self-test-images takes, and why, in the form of the lists in scripts/fixtures/recovery-failures/, for a person to compare. It writes none of them
+# Print which recovery scenarios fail on the images of check-device-self-test-images, and why, in the form of the lists in scripts/fixtures/recovery-failures/, for a person to compare. It writes none of them
 [group('device')]
-recovery-failures PART: (check-device-self-test-part PART) (device-build "vave-firmware") (device-build "vave-firmware-test")
-    @scripts/self-test-device-checks --print "$1"
+recovery-failures: (device-build "vave-firmware") (device-build "vave-firmware-test")
+    @scripts/self-test-device-checks --print recovery
 
-# Run the parts of check-device-self-test that need no run of every recovery scenario
+# Run the parts of check-device-self-test that need no recovery scenario
 [group('device')]
 check-device-self-test-others: (check-device-self-test-rest "others") check-recovery-hashes-self-test (check-build-record-self-test "code") (check-build-record-self-test "ram") (check-build-record-self-test "crates") check-driver-record-self-test
 

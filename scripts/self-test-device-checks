@@ -2,22 +2,18 @@
 set -euo pipefail
 
 usage() {
-    printf '%s\n' "usage: self-test-device-checks PART" "       self-test-device-checks --parts" \
-        "       self-test-device-checks --print PART" "" \
+    printf '%s\n' "usage: self-test-device-checks PART" "       self-test-device-checks --print recovery" "" \
         "Runs each device check on images that it must reject, and exits 1 when it" \
         "accepts one or fails for another reason. The images must be built. PART is" \
-        "download-mode or reset-stack, for one image that takes a run of every recovery" \
-        "scenario, the same with -1 or -2 for one part of the scenarios, others, for the" \
-        "rest, or all, which runs the parts at the same time. The scenarios that fail have" \
-        "to be exactly those in fixtures/recovery-failures/, each for the reason there." \
-        "--parts prints the names of the parts that together are all. --print prints for" \
-        "download-mode or reset-stack, or one part of it, which scenarios fail and why, in" \
-        "the form of these files, for a person to compare. It writes none of them."
+        "recovery, for the faults in the recovery functions, others, for the rest, or all." \
+        "On an image with a fault, one recovery scenario runs for each function. Those that" \
+        "fail have to be exactly those in fixtures/recovery-failures/, each for the reason" \
+        "there. --print prints which scenarios fail and why, in the form of these files, for" \
+        "a person to compare. It writes none of them."
 }
 
-parts=(download-mode-1 download-mode-2 reset-stack-1 reset-stack-2 others)
 is_printing=false
-if [[ $# -eq 2 && "$1" == --print && "$2" =~ ^(download-mode|reset-stack)(-[12])?$ ]]; then
+if [[ $# -eq 2 && "$1 $2" == "--print recovery" ]]; then
     is_printing=true
     shift
 fi
@@ -26,11 +22,7 @@ case "$#:${1:-}" in
         usage
         exit 0
         ;;
-    1:--parts)
-        printf '%s\n' "${parts[@]}"
-        exit 0
-        ;;
-    1:download-mode | 1:download-mode-[12] | 1:reset-stack | 1:reset-stack-[12] | 1:others | 1:all) part="$1" ;;
+    1:recovery | 1:others | 1:all) part="$1" ;;
     *)
         usage >&2
         exit 2
@@ -84,38 +76,28 @@ expect_rejection() {
     expect_failure "${reason}" "${root}/scripts/emulator-runner" run -- "${check}" "${@:2:$#-2}"
 }
 
-# Runs one part of the recovery scenarios on an image. A line of the file NAME-PART.txt is
-# the name of a scenario that has to fail, and its reason.
+# Runs one scenario for each recovery function on an image with a fault. A line of the file
+# NAME.txt is the name of a scenario that has to fail, and its reason.
 compare_failures() {
-    local name="$1" half="$2" image="$3" status=0 output expected found
-    local list="scripts/fixtures/recovery-failures/${name}-${half}.txt"
-    output="$("${root}/scripts/emulator-runner" run -- "recovery-${half}" "${release}" "${image}" 2>&1)" || status=$?
+    local name="$1" status=0 output expected found
+    local list="scripts/fixtures/recovery-failures/${name}.txt"
+    output="$("${root}/scripts/emulator-runner" run -- recovery-functions "${release}" "${work}/${name}.bin" 2>&1)" || status=$?
     found="$(sed '0,/: rejected, [0-9]* recovery scenarios went wrong$/d' <<<"${output}" | LC_ALL=C sort)"
     if "${is_printing}"; then
         if [[ ${status} -ne 1 || -z "${found}" ]]; then
-            printf 'self-test-device-checks: part %s of the scenarios on %s exited %s without a list of failures:\n%s\n' \
-                "${half}" "${name}" "${status}" "${output}" >&2
+            printf 'self-test-device-checks: the scenarios on %s exited %s without a list of failures:\n%s\n' \
+                "${name}" "${status}" "${output}" >&2
             exit 1
         fi
-        printf '%s:\n%s\n' "${list}" "${found}" >"${work}/failures-${half}.txt"
+        printf '%s:\n%s\n' "${list}" "${found}" >"${work}/failures-${name}.txt"
         return
     fi
     expected="$(<"${root}/${list}")"
     if [[ ${status} -ne 1 || "${found}" != "${expected}" ]]; then
-        printf 'self-test-device-checks: part %s of the scenarios on %s exited %s, and other scenarios fail than expected:\n%s\n' \
-            "${half}" "${name}" "${status}" "$(diff <(printf '%s\n' "${expected}") <(printf '%s\n' "${found:-"${output}"}"))" >&2
+        printf 'self-test-device-checks: the scenarios on %s exited %s, and other scenarios fail than expected:\n%s\n' \
+            "${name}" "${status}" "$(diff <(printf '%s\n' "${expected}") <(printf '%s\n' "${found:-"${output}"}"))" >&2
         exit 1
     fi
-}
-
-# Compares both parts, or only the one at the end of the name of this part.
-expect_failed_scenarios() {
-    local half
-    for half in 1 2; do
-        [[ "${part}" != "$1"-[12] || "${part}" == "$1-${half}" ]] || continue
-        compare_failures "$1" "${half}" "$2" &
-        cases+=("$!")
-    done
 }
 
 # Waits for the cases, and ends the script if one failed.
@@ -126,7 +108,7 @@ finish() {
     done
     cases=()
     if "${is_printing}"; then
-        find "${work}" -name 'failures-[12].txt' -print0 | sort --zero-terminated | xargs --null --no-run-if-empty cat --
+        find "${work}" -name 'failures-*.txt' -print0 | sort --zero-terminated | xargs --null --no-run-if-empty cat --
         exit "${status}"
     fi
     [[ ${status} -eq 0 ]] || exit 1
@@ -146,16 +128,12 @@ for arguments in "song-times" "record-songs ${BASH_SOURCE[0]} two" "cost" "ram-t
     fi
 done
 
-# Only the test build has parts, and there are two.
-for arguments in "vave-firmware 1" "vave-firmware-test 3"; do
-    status=0
-    read -ra words <<<"${arguments}"
-    "${root}/scripts/check-device-package" "${words[@]}" >/dev/null 2>"${work}/usage.txt" || status=$?
-    if [[ ${status} -ne 2 ]] || ! grep --quiet '^usage: check-device-package' "${work}/usage.txt"; then
-        printf 'self-test-device-checks: check-device-package %s exited %s without the usage\n' "${arguments}" "${status}" >&2
-        exit 1
-    fi
-done
+status=0
+"${root}/scripts/check-device-package" vave-firmware 1 >/dev/null 2>"${work}/usage.txt" || status=$?
+if [[ ${status} -ne 2 ]] || ! grep --quiet '^usage: check-device-package' "${work}/usage.txt"; then
+    printf 'self-test-device-checks: check-device-package with two arguments exited %s without the usage\n' "${status}" >&2
+    exit 1
+fi
 
 release="${images}/vave-firmware.bin"
 test="${images}/vave-firmware-test.bin"
@@ -174,28 +152,78 @@ replace() {
     fi
 }
 
-# Asks the ROM for something else, and leaves out the wait after the hold of the second
-# processor: `r0 = 10` before the call of the wait becomes `r0 = 0`.
-replace '\x40[\x2a]\x80\xea\x9f\x00' '\x40\x20\x80\xea\x9f\x00' "${test}" "${work}/no-wait.bin"
-replace usb_update_mode usb_update_modf "${work}/no-wait.bin" "${work}/text.bin"
-reject_download_mode() {
-    expect_failed_scenarios download-mode "${work}/text.bin"
-}
-if [[ "${part}" == download-mode* ]]; then
-    reject_download_mode
-    finish
-    exit 0
-fi
+# shellcheck source=scripts/device-toolchain.bash
+source "${root}/scripts/device-toolchain.bash"
+use_toolchain
 
-# Lets the recovery core run on the last bytes of the stack of the interrupts from
-# just before it resets the chip: `r4 = 4; r4 += -1; if (r4 == 0) goto 18`, the start
-# of the loop that asks for the reset, becomes `sp = 0x01c77100`.
-replace '\x44\x24\xfc\x3f\x04\x49' '\xee\xff\x00\x71\xc7\x01' "${test}" "${work}/reset-stack.bin"
-reject_reset_stack() {
-    expect_failed_scenarios reset-stack "${work}/reset-stack.bin"
+assemble() {
+    "${toolchain}/llvm/bin/clang" --target=pi32v2 -c -x assembler -o "$1" -
 }
-if [[ "${part}" == reset-stack* ]]; then
-    reject_reset_stack
+
+# Writes the instructions $3 over the start of the function whose symbol ends in $2, in a
+# copy $4 of the image $1. An image starts at 0x02000120.
+replace_function() {
+    local address
+    address="$("${toolchain}/llvm/bin/llvm-nm" "${images}/$1.elf" | awk -v name="$2" \
+        '$2 ~ /^[tT]$/ && $3 !~ /^[.]/ && substr($3, length($3) - length(name) + 1) == name { print $1 }')"
+    if [[ ! "${address}" =~ ^[0-9a-f]{8}$ ]]; then
+        printf 'self-test-device-checks: %s has not one function %s\n' "$1" "$2" >&2
+        exit 1
+    fi
+    assemble "$4.o" <<<"$3"
+    "${toolchain}/llvm/bin/llvm-objcopy" --output-target=binary "$4.o" "$4.code"
+    cp -- "${images}/$1.bin" "$4"
+    dd if="$4.code" of="$4" bs=1 seek="$((16#${address} - 0x02000120))" conv=notrunc status=none
+}
+
+# Changes the test build by one fault, and compares the scenarios that fail.
+expect_failed_scenarios() {
+    replace "$2" "$3" "${test}" "${work}/$1.bin"
+    compare_failures "$1" &
+    cases+=("$!")
+}
+
+# Does the same with the instructions $3 in place of the function whose symbol ends in $2.
+expect_failed_scenarios_without() {
+    replace_function vave-firmware-test "$2" "$3" "${work}/$1.bin"
+    compare_failures "$1" &
+    cases+=("$!")
+}
+
+# Each fault breaks one function of the recovery core or the clock switch.
+reject_recovery_faults() {
+    local report
+    # The core takes a path that has stopped for a healthy one, so it feeds the watchdog on.
+    expect_failed_scenarios watchdog '\x40\x20\x82\x41\x40\x21\x45\x04' '\x40\x21\x82\x41\x40\x21\x45\x04'
+    # The display reports the audio path. The image comes to it only while the blocks are in time,
+    # so the core then feeds the watchdog on after the audio path has stopped.
+    report="$("${toolchain}/llvm/bin/llvm-nm" "${images}/vave-firmware-test.elf" | awk '$3 ~ /13vave_firmware8recovery6report$/ { print $1 }')"
+    expect_failed_scenarios_without audio-reports 7Display5flush \
+        $'[--sp] = rets\nr0 = 1\nr1 = 0x'"${report}"$'\ncall r1\nr0 = 2\npc = [sp++]'
+    # The image hangs right after the interrupt that answers the host has started.
+    expect_failed_scenarios_without start 13vave_firmware10create_app $'1:\ngoto 1b'
+    # The counter of failed starts has no limit within reach: `if (r1 > 2)` becomes 66.
+    expect_failed_scenarios failed-starts '\x31\xec\x02\xc0\x40\x21' '\x31\xec\x42\xc0\x40\x21'
+    # The core expects 0x7c in the message for download mode, and not 0x7d.
+    expect_failed_scenarios message '\x81\xf8\xb3\xfb\x00\x17' '\x81\xf8\xb3\xf9\x00\x17'
+    # The core selects no column of the key matrix when it reads REC.
+    expect_failed_scenarios rec-key '\xc0\xff\x7f\xff\x00\x00' '\xc0\xff\xff\xff\x00\x00'
+    # The write that holds the second processor sets no bit.
+    expect_failed_scenarios hold '\x00\xef\x02\x70\xc0\xef\x08\x70' '\x00\xef\x00\x70\xc0\xef\x08\x70'
+    # The image runs on after a clock switch that failed: `goto -2` becomes `nop`.
+    expect_failed_scenarios clock '\x02\x41\xf7\x9f\x41\x16\x02\x9a' '\x02\x41\x00\x00\x41\x16\x02\x9a'
+    # The core asks the ROM for something else.
+    expect_failed_scenarios request usb_update_mode usb_update_modf
+    # The core leaves out the wait after the hold of the second processor: `r0 = 10` before
+    # the call of the wait becomes `r0 = 0`.
+    expect_failed_scenarios hold-wait '\x40[\x2a]\x80\xea\x9f\x00' '\x40\x20\x80\xea\x9f\x00'
+    # The core runs on the last bytes of the stack of the interrupts from just before it resets
+    # the chip: `r4 = 4; r4 += -1; if (r4 == 0) goto 18`, the start of the loop that asks for
+    # the reset, becomes `sp = 0x01c77100`.
+    expect_failed_scenarios reset-stack '\x44\x24\xfc\x3f\x04\x49' '\xee\xff\x00\x71\xc7\x01'
+}
+if [[ "${part}" == recovery ]]; then
+    reject_recovery_faults
     finish
     exit 0
 fi
@@ -224,28 +252,6 @@ replace '\xe1\x0e\xd0\x0d\x14' '\xe1\x0e\xd0\x0d\x15' "${release}" "${work}/curv
 replace '\x11\x00\x00\x01\x78\xb2' '\x11\x00\x00\x01\x10\xb2' "${release}" "${work}/short-wait.bin"
 replace '\x01\x55\xe7\x01\x00' '\x01\x55\xfa\x01\x00' "${release}" "${work}/programming.bin"
 
-# shellcheck source=scripts/device-toolchain.bash
-source "${root}/scripts/device-toolchain.bash"
-use_toolchain
-assemble() {
-    "${toolchain}/llvm/bin/clang" --target=pi32v2 -c -x assembler -o "$1" -
-}
-
-# Writes the instructions $3 over the start of the function whose symbol ends in $2, in a
-# copy $4 of the image $1. An image starts at 0x02000120.
-replace_function() {
-    local address
-    address="$("${toolchain}/llvm/bin/llvm-nm" "${images}/$1.elf" | awk -v name="$2" \
-        '$2 ~ /^[tT]$/ && $3 !~ /^[.]/ && substr($3, length($3) - length(name) + 1) == name { print $1 }')"
-    if [[ ! "${address}" =~ ^[0-9a-f]{8}$ ]]; then
-        printf 'self-test-device-checks: %s has not one function %s\n' "$1" "$2" >&2
-        exit 1
-    fi
-    assemble "$4.o" <<<"$3"
-    "${toolchain}/llvm/bin/llvm-objcopy" --output-target=binary "$4.o" "$4.code"
-    cp -- "${images}/$1.bin" "$4"
-    dd if="$4.code" of="$4" bs=1 seek="$((16#${address} - 0x02000120))" conv=notrunc status=none
-}
 replace_function vave-prototype 4draw7content "rts" "${work}/blind.bin"
 replace_function vave-prototype 6Device10take_input "rts" "${work}/deaf.bin"
 replace_function vave-prototype 5Buses4fill "rts" "${work}/mute.bin"
@@ -942,6 +948,7 @@ expect_rejection sound "${work}/short-wait.bin" "too early"
 expect_rejection sound "${work}/programming.bin" "expected the command 0xe7"
 
 expect_rejection recovery "${test}" "${release}" "the parameters of their build"
+replace usb_update_mode usb_update_modf "${test}" "${work}/text.bin"
 expect_rejection recovery-block "${release}" "${work}/text.bin" "${core}" "in the test build differs"
 expect_rejection recovery-block "${test}" "${release}" "${core}" "has the parameters"
 expect_rejection recovery-block "${work}/marker-${release##*/}" "${work}/marker-${test##*/}" \
@@ -1335,9 +1342,7 @@ expect_failure "from before the end of the first round" "${table}" "${work}/new-
 expect_failure "holds other cases than probe.rs" "${table}" "${work}/more-times.txt" "${work}/cost.txt"
 expect_failure "does not hold song-busy" "${table}" "${work}/times.txt" "${work}/times.txt"
 
-# They take most places of the queue for a long time, so the short cases go first.
 if [[ "${part}" == all ]]; then
-    reject_download_mode
-    reject_reset_stack
+    reject_recovery_faults
 fi
 finish

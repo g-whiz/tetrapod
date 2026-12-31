@@ -1,0 +1,8 @@
+REC held: the ROM would read "usb_update_modf\x00" and not the request for download mode
+bridge that stays busy: the ROM would read "usb_update_modf\x00" and not the request for download mode
+clock with the crystal as its path: the ROM would read "usb_update_modf\x00" and not the request for download mode
+download message while the second processor runs: Idles: the ROM would read "usb_update_modf\x00" and not the request for download mode
+download message: the ROM would read "usb_update_modf\x00" and not the request for download mode
+no keep-alive message: the ROM would read "usb_update_modf\x00" and not the request for download mode
+record lost over a watchdog reset: the ROM would read "usb_update_modf\x00" and not the request for download mode
+three failed starts: the ROM would read "usb_update_modf\x00" and not the request for download mode

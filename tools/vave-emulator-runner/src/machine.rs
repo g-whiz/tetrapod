@@ -175,7 +175,7 @@ pub fn record(image: &[u8], stop: StopAt<'_>, limit_ms: u64) -> Result<Recording
     let mut board = power_on(image);
     loop {
         let reason = match board.run(INSTRUCTIONS_PER_STEP) {
-            Ok(Stop::Budget) => None,
+            Ok(Stop::Budget | Stop::Waited) => None,
             Ok(Stop::CoreReset { .. } | Stop::ResetDue) => {
                 Some("the image reset the chip".to_owned())
             }

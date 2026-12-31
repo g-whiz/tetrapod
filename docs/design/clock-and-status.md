@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-29 |
+| Date | 2026-12-31 |
 | Applies to | The clock switch and the status message in `vave-firmware`, and their emulator tests |
 
 ## Abstract
@@ -218,9 +218,9 @@ The scenarios join those of `just check-device-recovery`. The runner sets the V1
 | The same with command `10`, command `12`, or the `7D` message | Watchdog reset at the normal time, or download mode with reason 1 |
 | Status request to the test build and to the release build | Bit 5 of `ss` set, and clear |
 | Test build whose windows for code hold only the flash from the time when USB works | No reset, bit 3 of `ss` set, and a dark panel |
-| 8 status requests each millisecond and no keep-alive message for `keep_alive_s` | Download mode with reason 3 at the normal time |
+| 8 status requests each millisecond for 2.5 s, and no keep-alive message for `keep_alive_s` | A feed of the watchdog in the last 300 ms of the flood, and download mode with reason 3 at the normal time |
 | Status requests every 100 ms and no keep-alive message for `keep_alive_s` | Download mode with reason 3 at the normal time, because a status request does not restart that timer |
-| Status 200 s after the start | The seconds, across a wrap of TIMER4 |
+| Status at the start and 10 s later, across a wrap of TIMER4 | The seconds, and a count that has wrapped. The runner lets the count wrap 6 s after its start and not after 179 s, and host tests cover larger numbers of seconds. |
 | Battery counts 0, 127, 128, 564, 565, and 1,023, and each supply flag alone | The count and the flag |
 | ADC that never finishes, from the start or later, and a bridge that is busy for 1 s | `7F 7F` until the ADC works again, and only bit 5 of `ss` |
 | Messages that differ from the request in one byte or in length | No answer |

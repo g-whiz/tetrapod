@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-29 |
+| Date | 2026-12-31 |
 | Applies to | The crates `vave-recovery` and `vave-recovery-core`, their glue in `vave-firmware`, and their emulator tests |
 
 ## Abstract
@@ -287,18 +287,19 @@ A new mode of `tools/vave-emulator-runner`, run by `just check-device`, boots th
 | --- | --- |
 | Cold start with zeroed RAM, and with random retained RAM | Normal start, count 1 |
 | Boot record of another project, or with a wrong check word | Normal start, count 1 |
-| Commands `10`, `12`, `13`, and `14`, one run each, and a processor exception | Watchdog reset within the time of Section 5.3, and the cause in the answer |
-| Commands `10`, `13`, and `14` during the demo song of command `17` | The same, and the audio output holds only zeros before, during, and after the reset |
-| Display that never answers, in both builds, that stops during its start-up, and that stops during the song | No reset, no further late block, the keys work, the status message says that the display is lost, and the `7D` message leads to download mode |
+| Commands `10`, `12`, `13`, and `14`, one run each, and a processor exception | Watchdog reset within the time of Section 5.3, and the cause in the answer. For `12`, no block is late while the feed runs out. For `13`, `14`, and the exception, the audio output also stops within 20 ms and stays off. |
+| Commands `10` and `14` during the demo song of command `17` | The same, and the audio output holds only zeros before, during, and after the reset |
+| Display that never answers the release build, that stops during the start-up of the test build, and that stops during its song | No reset, no further late block, the keys work, the status message says that the display is lost, and the `7D` message leads to download mode |
 | Exception causes set before the start | Normal start, and no cause is set after it |
 | Command `11` | No reset |
 | Command `11` with `14` right behind it | Watchdog reset 2 s later than for `14` alone, because feeding ended during the hold |
-| Commands `15` and `16` | Four watchdog resets, one after the command and one for each failed start, then download mode with reason 2 |
+| Command `15` | Four watchdog resets, one after the command and one for each failed start, then download mode with reason 2 |
+| Command `16` | A watchdog reset, then one more about 13 s later for the start without USB, and count 1 |
 | Record lost over a watchdog reset | Download mode with reason 5 |
 | Writes to the record have no effect | The answer says so, and the first watchdog reset ends in download mode |
 | Write limit over the top of RAM, at the start and again before the `7D` message | Normal start, and download mode with reason 1 |
-| Transfer open and bridge busy at the start, and a watchdog that starts only at the third attempt | Normal start, and command `13` ends in a watchdog reset |
-| First write of the watchdog mode, of the period, or of the enable bit lost, one run each | Normal start, and command `13` ends in a watchdog reset |
+| Transfer open and bridge busy at the start, and a watchdog that starts only at the third attempt | Normal start, and a processor that stops ends in a watchdog reset |
+| First write of the watchdog mode, of the period, or of the enable bit lost, one run each | Normal start, and a processor that stops ends in a watchdog reset |
 | Bridge that stays busy, and bridge that loses every write | Download mode with reason 6 |
 | Bridge with an open transfer for 400 ms | No feed during the transfer, one within 2 ms after it, and no reset |
 | `clear_after_s` passes in a test build, with and without an exchange | Count 0, and count stays 1 |
@@ -310,14 +311,15 @@ A new mode of `tools/vave-emulator-runner`, run by `just check-device`, boots th
 | `7D` message when the first two holds of CPU1 are lost | Download mode with reason 1, and CPU1 held |
 | `7D` message when no hold of CPU1 has an effect | Download mode with reason 1 in the same time, with CPU1 still running |
 | CPU1 runs on through a reset by the watchdog, idle, overwriting the boot record, and keeping the hardware lock | Normal start with count 2 and then download mode with reason 1 on `7D`, or download mode with reason 5 when the record is overwritten, and CPU1 held |
-| CPU1 runs an illegal instruction, and only CPU1 takes the exception | No reset for 10 s, and `7D` leads to download mode with reason 1 |
+| CPU1 runs an illegal instruction, and only CPU1 takes the exception | No reset, a feed of the watchdog more than 2 s later, and `7D` leads to download mode with reason 1 |
 | The same, and CPU0 takes the exception too | Watchdog reset within the time of Section 5.3 |
 | `7D` message when the first write that stops the watchdog is lost | Download mode with reason 1 |
 | `7D` message when neither reset works | The watchdog resets the chip about 8.2 s after the first request |
 | `7F` message, and messages that differ from `7D` in one byte or in length | No reaction |
 | No keep-alive message for `keep_alive_s`, and messages in time | Download mode with reason 3, and only the answer |
 | REC held for 1 s, and REC tapped | Download mode with reason 4, and a normal start |
-| Release build with no host for longer than every time limit, and with a host that sends no keep-alive message | No reset |
+| Release build with no host for longer than every time limit | No reset, and count 0 after 30 s |
+| Release build with a host that sends no keep-alive message, with a short `clear_after_s` | No reset for 12 s, count 0, and no message to the host |
 | Steps 1, 3, and 4 of the test of CPU1, one after the other | Six watchdog resets, and each step passes |
 | A step before the count of starts is cleared, and RAM that is lost over the reset of step 1 | No step, and no pass |
 | CPU1 never answers, stops when its windows are restored, runs on after a hold, or shows no hold, one run each in step 3 | Its own outcome for each, and no pass |
@@ -353,11 +355,21 @@ The image starts CPU1 for the sound at every start (Section 6.1 of `docs/design/
 
 The runner decides about each write to RAM in the two scenarios in which writes to the record can fail. They run without the just-in-time compiler, because compiled code writes to RAM directly.
 
-The scenarios run at the same time, one for each processor of the computer. They write short limits into their copies of the image, and they emulate a processor clock of 240 MHz, at which the image renders its sound in time. Starts that all fail before the main loop run at 24 MHz, and those with blocks that come too late at 60 MHz. The core takes its time from the crystal, so another clock changes only how long the emulation takes. The clock switch measures the speed, so the runner also writes the expected ticks for the emulated clock into the copies (Section 3.4 of `docs/design/clock-and-status.md`). The release build with no host runs with its real parameters.
+The scenarios run at the same time, one for each processor of the computer. They write short limits into their copies of the image. Checks that need no reset share one start.
+
+The runner computes only what a scenario needs. The core takes its time from the crystal, so the speed of the processor changes only how long the emulation takes:
+
+- The emulated clock is 240 MHz, and an image runs at this speed until it has measured its clock. Then each instruction counts as several cycles, so the image has the speed of a processor with 60 MHz. This is enough for its silence. Songs and quick answers get the full speed, and long waits run at 15 MHz.
+- Starts that all fail before the main loop run at 24 MHz.
+- While CPU0 has stopped or stands at a jump to itself, the time moves on to the next event of the chip.
+- A normal start ends after the main loop has answered, every limit for a path has passed, and the core has fed the watchdog once more.
+- The other scenarios that expect no reset end in the same way. After that, no reset can follow from what happened before.
+
+The clock switch measures the speed, so the runner also writes the expected ticks for the emulated clock into the copies (Section 3.4 of `docs/design/clock-and-status.md`). The release build with no host runs with its real parameters.
 
 The emulator accepts one whole SysEx message at a time from its host side. The scenario that splits the `7D` message therefore puts realtime bytes inside the SysEx packets. Host tests of `vave-recovery` cover realtime bytes in packets of their own, with code index number `0xF`.
 
-The runner holds its own copies of the messages, the record layout, and the 16 bytes. A wrong constant in the crate then fails the test. Like the other checks, the mode has self-tests with images that it must reject.
+The runner holds its own copies of the messages, the record layout, and the 16 bytes. A wrong constant in the crate then fails the test. Like the other checks, the mode has self-tests with images that it must reject. Section 8 of `docs/design/device-toolchain.md` lists their faults.
 
 ### 11.2. Block
 

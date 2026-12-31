@@ -16,9 +16,9 @@
 4 1 check-device-flash-code
 2 1 check-device-frame-sizes
 214 1 check-device-log
-731 2 check-device-package-image vave-firmware
-861 4 check-device-package-image vave-firmware-test 1
-761 4 check-device-package-image vave-firmware-test 2
+86 2 check-device-package-image vave-firmware
+220 3 check-device-package-image vave-firmware-test
+55 4 check-device-self-test-images
 2 1 check-device-panic-calls
 12 1 check-device-prototype
 46 1 check-device-ram-code
@@ -34,14 +34,6 @@
 510 2 check-device-scene limit
 664 4 check-device-scene modulation
 419 4 check-device-scene sound
-626 4 check-device-self-test-images download-mode-1
-794 4 check-device-self-test-images download-mode-2
-648 4 check-device-self-test-images reset-stack-1
-760 4 check-device-self-test-images reset-stack-2
-0 1 check-device-self-test-part download-mode-1
-0 1 check-device-self-test-part download-mode-2
-0 1 check-device-self-test-part reset-stack-1
-0 1 check-device-self-test-part reset-stack-2
 118 3 check-device-self-test-rest others
 161 1 check-device-song-times
 129 1 check-device-sound
@@ -99,7 +91,7 @@
 0 1 ram-reader-build
 16 2 ram-timing-build 3
 29 2 ram-timing-build s
-152 4 test-emulator-runner
+61 3 test-emulator-runner
 114 4 test-host
 723 4 test-host-long
 20 4 unit-build
