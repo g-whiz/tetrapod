@@ -235,6 +235,65 @@ fn the_save_after_a_refused_erase_cleans_the_free_places_again() {
     assert_eq!(unit.erased().len(), before + 4, "3 cleaned and 1 written");
 }
 
+/// Zeros that fail over a header count against the place, although the refusal of the erase
+/// after them does not.
+#[test]
+fn failed_zeros_before_a_refused_erase_count_against_the_place() {
+    let mut unit = Unit::new(1);
+    unit.save(0, &named("A")).unwrap();
+    unit.refuse_programs(vec![1]);
+    unit.fail_after(ZEROS + 1, Fault::Refused);
+    let refused = unit.save(0, &named("B"));
+    assert_eq!(refused, Err(SaveError::FlashRefused));
+    unit.clear_fault();
+    unit.refuse_programs(Vec::new());
+    unit.save(0, &named("B")).unwrap();
+    assert_eq!(unit.erased().last(), Some(&2), "place 1 has failed");
+    assert_eq!(state(&unit, 0).0, ready("B"));
+}
+
+/// Zeros that are refused after an erase has failed end the save, and no other write follows.
+#[test]
+fn refused_zeros_after_a_failed_erase_end_the_save() {
+    let mut unit = Unit::new(1);
+    unit.save(0, &named("A")).unwrap();
+    unit.break_places(vec![1]);
+    let writes = unit.writes();
+    unit.fail_after(ZEROS + 2, Fault::Refused);
+    let refused = unit.save(0, &named("B"));
+    assert_eq!(refused, Err(SaveError::FlashRefused));
+    assert_eq!(
+        unit.writes(),
+        writes + 3,
+        "zeros, an erase, and refused zeros"
+    );
+    assert_eq!(state(&unit, 0).0, ready("A"));
+}
+
+/// The bytes of the project are still there, but a load would take them for an interrupted save,
+/// or a newer copy is damaged.
+#[test]
+fn a_copy_that_is_not_sound_or_not_the_newest_is_written_again() {
+    for has_newer_copy in [false, true] {
+        let mut unit = Unit::new(1);
+        unit.save(0, &named("A")).unwrap();
+        if has_newer_copy {
+            let mut image = Image::of(&named("B"));
+            image.sequence = 7;
+            unit.set_place(1, image.bytes());
+            unit.flip(1, 512);
+        } else {
+            let mut bytes = unit.place(0).clone();
+            bytes[256..512].fill(0xff);
+            unit.set_place(0, bytes);
+        }
+        let writes = unit.writes();
+        unit.save(0, &named("A")).unwrap();
+        assert!(unit.writes() > writes);
+        assert_eq!(state(&unit, 0), (ready("A"), false, false));
+    }
+}
+
 /// A wrong header ends the save before the page that confirms it.
 #[test]
 fn no_confirmation_follows_a_header_that_reads_wrong() {

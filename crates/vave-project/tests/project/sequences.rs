@@ -610,6 +610,132 @@ fn an_unreadable_header_does_not_come_back_after_a_save() {
     }
 }
 
+/// The slot is empty and nothing can be written to the free places, so the second deletion tries
+/// to erase them. It leaves the places of the other projects alone.
+#[test]
+fn a_deletion_of_an_empty_slot_erases_no_other_project() {
+    let mut unit = with_projects(&[(1, "B"), (2, "C"), (3, "D")]);
+    unit.protect(vec![0, 1, 2]);
+    unit.kill_places(vec![3, 4]);
+    assert_eq!(unit.delete(0), Err(DeleteError::Flash));
+    assert_eq!(unit.delete(0), Err(DeleteError::NotErased));
+    unit.start();
+    assert_eq!([1, 2, 3].map(|number| name(&unit, number)), ["B", "C", "D"]);
+}
+
+/// Nothing can be written to the free places, which hold old copies of A and B. The second
+/// deletion tries both before the newest copy of A, which then stays.
+#[test]
+fn a_deletion_erases_the_newest_copy_after_those_of_other_projects() {
+    let copies = [
+        (0, 1, "Old"),
+        (1, 1, "Old B"),
+        (1, 2, "B"),
+        (2, 1, "C"),
+        (0, 2, "New"),
+    ];
+    let mut unit = Unit::new(1);
+    for (place, (number, sequence, name)) in (0..).zip(copies) {
+        let mut image = Image::of(&named(name));
+        (image.slot, image.sequence) = (number, sequence);
+        unit.set_place(place, image.bytes());
+    }
+    unit.start();
+    unit.kill_places(vec![0, 1]);
+    unit.protect(vec![2, 3, 4]);
+    assert_eq!(unit.delete(0), Err(DeleteError::Flash));
+    assert_eq!(unit.delete(0), Err(DeleteError::NotErased));
+    unit.start();
+    assert_eq!(
+        [0, 1, 2].map(|number| name(&unit, number)),
+        ["New", "B", "C"]
+    );
+}
+
+/// The header of an old copy cannot be read since the start, and nothing can be written to its
+/// place. The newest copy goes, by an erase or by zeros after a failed erase, but the old one
+/// can still come back.
+#[test]
+fn a_deletion_remembers_that_an_earlier_erase_has_failed() {
+    for is_bad in [false, true] {
+        let mut unit = full_with_old_copy();
+        unit.flip(0, 0);
+        unit.start();
+        unit.kill_places(vec![0]);
+        if is_bad {
+            unit.break_places(vec![4]);
+        }
+        assert_eq!(unit.delete(0), Err(DeleteError::NotErased));
+        assert!(is_empty(&unit, 0));
+        unit.flip(0, 0);
+        unit.start();
+        assert_eq!(name(&unit, 0), "Old");
+    }
+}
+
+/// The header of the newest copy cannot be read for a time, and its place is the only free one.
+/// The deletion of the same project needs no permission to use it.
+#[test]
+fn a_deletion_replaces_the_unreadable_newest_copy_of_its_project() {
+    let mut unit = full_with_old_copy();
+    unit.flip(4, 0);
+    unit.store_mut().rescan();
+    assert_eq!(name(&unit, 0), "Old");
+    unit.protect(vec![0, 1, 2, 3]);
+    unit.delete(0).unwrap();
+    unit.start();
+    assert!(is_empty(&unit, 0));
+}
+
+/// The header of the newest copy of A cannot be read for a time, and an older copy of A can. Its
+/// place is the next in turn for B, whose write has to leave it alone, also if neither copy of A
+/// is confirmed.
+#[test]
+fn a_write_of_another_project_keeps_an_unreadable_newest_copy() {
+    for (is_confirmed, is_deletion) in [(true, false), (true, true), (false, false), (false, true)]
+    {
+        let mut unit = with_projects(&[(0, "First"), (1, "B"), (0, "Second")]);
+        if !is_confirmed {
+            for place in [0, 2] {
+                unit.set_place(place, without_page(unit.place(place), 1));
+            }
+        }
+        unit.start();
+        unit.flip(2, 0);
+        unit.store_mut().rescan();
+        assert_eq!(name(&unit, 0), "First");
+        unit.protect(vec![0, 2]);
+        if is_deletion {
+            unit.delete(1).unwrap();
+        } else {
+            unit.save(1, &named("New B")).unwrap();
+        }
+        unit.flip(2, 0);
+        unit.start();
+        assert_eq!(name(&unit, 0), "Second");
+        if is_deletion {
+            assert!(is_empty(&unit, 1));
+        } else {
+            assert_eq!(name(&unit, 1), "New B");
+        }
+    }
+}
+
+/// The header of the newest copy of A cannot be read for a time, and the next save of A is cut.
+/// The version that was saved last is still there when its header can be read again.
+#[test]
+fn a_cut_save_keeps_the_unreadable_newest_copy_of_its_project() {
+    let mut unit = with_projects(&[(0, "First"), (0, "Second")]);
+    unit.flip(1, 0);
+    unit.store_mut().rescan();
+    assert_eq!(name(&unit, 0), "First");
+    unit.fail_after(HEADER, Fault::CutBefore);
+    unit.save(0, &named("Third")).unwrap_err();
+    unit.flip(1, 0);
+    unit.start();
+    assert_eq!(name(&unit, 0), "Second");
+}
+
 /// A save that is dropped before its last check, so that the store has never read its header.
 /// The header then cannot be read, and its place takes neither an erase nor zeros.
 #[test]
