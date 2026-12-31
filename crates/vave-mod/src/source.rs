@@ -117,6 +117,22 @@ impl VoiceSources {
         self.0.get_mut(usize::from(source.0))
     }
 
+    /// Sets the values of the note that starts in a column, and what it adds to its parameters.
+    pub(crate) fn set_note(
+        &mut self,
+        column: Column,
+        values: [f32; NOTE_VALUES],
+        offsets: [f32; NOTE_VALUES],
+    ) {
+        let place = column.position();
+        for (row, value) in self.0[NOTE..].iter_mut().zip(values) {
+            row[place] = value;
+        }
+        for (row, offset) in self.0[OFFSET..].iter_mut().zip(offsets) {
+            row[place] = offset;
+        }
+    }
+
     pub(crate) fn exchange(&mut self, first: Column, second: Column) {
         exchange(&mut self.0, first, second);
     }

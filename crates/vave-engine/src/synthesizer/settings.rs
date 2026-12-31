@@ -4,7 +4,7 @@ use vave_dsp::{
     filter::{Cutoff, Resonance, Response},
     oscillator::{Shape, Width},
 };
-use vave_mod::{TrackModulation, VOICES, VoiceIndex};
+use vave_mod::{TrackModulation, VoiceIndex, VoiceRow};
 
 use super::Table;
 use crate::context::chosen;
@@ -13,7 +13,9 @@ use crate::context::chosen;
 pub(crate) mod number {
     pub(crate) const MODE: u8 = 14;
     pub(crate) const SHAPES: [u8; 2] = [0, 2];
-    pub(crate) const WIDTHS: [u8; 2] = [1, 3];
+    pub(crate) const WIDTHS: [u8; 2] = [FIRST_WIDTH, SECOND_WIDTH];
+    pub(super) const FIRST_WIDTH: u8 = 1;
+    pub(super) const SECOND_WIDTH: u8 = 3;
     pub(super) const INTERVAL: u8 = 4;
     pub(super) const MIX: u8 = 5;
     pub(super) const PITCH: u8 = 6;
@@ -96,8 +98,8 @@ impl Settings {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Values {
     pub(super) widths: [Width; 2],
-    /// The distances of the oscillators from the pitch of the note, in semitones.
-    pub(super) intervals: [f32; 2],
+    pitch: f32,
+    interval: f32,
     pub(super) mix: f32,
     pub(super) cutoff: Cutoff,
     pub(super) resonance: Resonance,
@@ -105,46 +107,105 @@ pub(super) struct Values {
     pub(super) pan: f32,
 }
 
-/// The parameters of all voices in a tick, before their limits.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct VoiceValues {
-    widths: [[f32; VOICES]; 2],
-    pitch: [f32; VOICES],
-    interval: [f32; VOICES],
-    mix: [f32; VOICES],
-    cutoff: [f32; VOICES],
-    resonance: [f32; VOICES],
-    level: [f32; VOICES],
-    pan: [f32; VOICES],
+impl Values {
+    const NUMBERS: [u8; 9] = [
+        number::FIRST_WIDTH,
+        number::SECOND_WIDTH,
+        number::PITCH,
+        number::INTERVAL,
+        number::MIX,
+        number::CUTOFF,
+        number::RESONANCE,
+        number::LEVEL,
+        number::PAN,
+    ];
+
+    /// Returns the distances of the oscillators from the pitch of the note, in semitones.
+    pub(super) fn intervals(&self) -> [f32; 2] {
+        [self.pitch, self.pitch + self.interval]
+    }
+
+    #[inline]
+    fn set(&mut self, number: u8, value: f32) {
+        let [first_width, second_width] = &mut self.widths;
+        match number {
+            number::FIRST_WIDTH => *first_width = Width::limited(value),
+            number::SECOND_WIDTH => *second_width = Width::limited(value),
+            number::PITCH => self.pitch = value,
+            number::INTERVAL => self.interval = value,
+            number::MIX => self.mix = value,
+            number::CUTOFF => self.cutoff = Cutoff::limited(value),
+            number::RESONANCE => self.resonance = Resonance::limited(value),
+            number::LEVEL => self.level = value,
+            number::PAN => self.pan = value,
+            _ => {}
+        }
+    }
 }
 
-impl VoiceValues {
-    pub(super) fn read(table: &Table, modulation: &TrackModulation) -> Self {
-        let values = |number| table.voice_values(modulation, number);
+/// The parameters of all voices in a tick.
+#[derive(Debug)]
+pub(super) struct VoiceValues<'a> {
+    /// The parameters of the voice that was read last.
+    values: Values,
+    /// The numbers and the values of the parameters that differ between voices. They fill the
+    /// first places.
+    rows: [Option<(u8, VoiceRow<'a>)>; Values::NUMBERS.len()],
+}
+
+impl<'a> VoiceValues<'a> {
+    /// Creates values that are all 0 or at their limit. A constant in place of the function would
+    /// be copied as a whole.
+    #[inline]
+    pub(super) const fn new() -> Self {
         Self {
-            widths: number::WIDTHS.map(values),
-            pitch: values(number::PITCH),
-            interval: values(number::INTERVAL),
-            mix: values(number::MIX),
-            cutoff: values(number::CUTOFF),
-            resonance: values(number::RESONANCE),
-            level: values(number::LEVEL),
-            pan: values(number::PAN),
+            values: Values {
+                widths: [Width::MAX; 2],
+                pitch: 0.0,
+                interval: 0.0,
+                mix: 0.0,
+                cutoff: Cutoff::MIN,
+                resonance: Resonance::MIN,
+                level: 0.0,
+                pan: 0.0,
+            },
+            rows: [None; Values::NUMBERS.len()],
         }
     }
 
-    pub(super) fn of(&self, voice: VoiceIndex) -> Values {
-        let of_voice = |values: &[f32; VOICES]| values[usize::from(voice.number()) % VOICES];
-        let pitch = of_voice(&self.pitch);
-        let [first, second] = &self.widths;
-        Values {
-            widths: [first, second].map(|width| Width::limited(of_voice(width))),
-            intervals: [pitch, pitch + of_voice(&self.interval)],
-            mix: of_voice(&self.mix),
-            cutoff: Cutoff::limited(of_voice(&self.cutoff)),
-            resonance: Resonance::limited(of_voice(&self.resonance)),
-            level: of_voice(&self.level),
-            pan: of_voice(&self.pan),
+    /// Reads the parameters of the track once, and finds those that differ between voices. No
+    /// parameter does so before.
+    ///
+    /// The function stays a call, so that they lie in memory and not in the registers that the
+    /// loop over the voices needs.
+    #[inline(never)]
+    pub(super) fn read(&mut self, table: &Table, modulation: &'a TrackModulation) {
+        let value = |number| table.track_value(modulation, number);
+        self.values = Values {
+            widths: number::WIDTHS.map(|number| Width::limited(value(number))),
+            pitch: value(number::PITCH),
+            interval: value(number::INTERVAL),
+            mix: value(number::MIX),
+            cutoff: Cutoff::limited(value(number::CUTOFF)),
+            resonance: Resonance::limited(value(number::RESONANCE)),
+            level: value(number::LEVEL),
+            pan: value(number::PAN),
+        };
+        let mut free = self.rows.iter_mut();
+        for number in Values::NUMBERS {
+            if let Some(row) = table.voice_row(modulation, number)
+                && let Some(free) = free.next()
+            {
+                *free = Some((number, row));
+            }
         }
+    }
+
+    /// Returns the parameters of a voice. Only those that differ between voices are read again.
+    pub(super) fn of(&mut self, voice: VoiceIndex) -> &Values {
+        for (number, row) in self.rows.iter().map_while(Option::as_ref) {
+            self.values.set(*number, row.of(voice));
+        }
+        &self.values
     }
 }

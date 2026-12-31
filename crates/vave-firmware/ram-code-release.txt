@@ -2,6 +2,7 @@
 # loaded into the instruction cache again and again. Each line fits the mangled names of
 # functions. A star stands for what the compiler can change, such as the hash of a crate.
 11vave_engine11synthesizer4tone*4Tone3set
+11vave_engine11synthesizer8settings*11VoiceValues4read
 11vave_engine5mixer5level*5Level7process
 11vave_engine6insert7add_dry
 11vave_engine7sampler5voice*5Sound3new
@@ -45,12 +46,10 @@
 11vave_engine11synthesizer*11Synthesizer15release_surplus
 8vave_dsp10distortion*10Distortion13process_other
 9vave_demo5cores*10TracksWork3run
-11vave_engine5tempo*5Tempo6follow
 8vave_dsp5drums5snare*5Snare6render
 8vave_dsp5drums4kick*4Kick6render
 8vave_dsp4ramp*5Ramps*10each_frame*4gain14multiply_frame*
 11vave_engine3kit3hit*5Sound5level
-11vave_engine6voices*6Voices13has_more_than
 11vave_engine11synthesizer*11Synthesizer17release_left_over
 8vave_dsp10oscillator*10Oscillator6render
 8vave_dsp6filter9responses*6Filter12process_mono
@@ -111,8 +110,8 @@
 7vave_ui7control*3Key5white
 7vave_ui9interface10modulation*9Interface12is_assigning
 7vave_ui9interface*9Interface7advance
-8vave_dsp4exp24exp2
 11vave_engine4slot*10InsertSlot4play
+8vave_dsp4exp24exp2
 11vave_engine5mixer3sum*5Buses4fill
 11vave_engine5mixer3sum3mix
 8vave_mod5track*15TrackModulation4tick
@@ -121,6 +120,7 @@
 11vave_engine3kit3hit*3Hit3set
 11vave_engine3kit*3Kit14render_squares
 11vave_engine7sampler7stretch*7Stretch6follow
+11vave_engine11synthesizer4tone*4Tone5start
 11vave_engine5mixer5sends*9DelaySend3run
 7vave_ui9interface*9Interface10store_next
 8vave_dsp8envelope*8Envelope7process

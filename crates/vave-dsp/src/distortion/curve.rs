@@ -20,13 +20,11 @@ pub(super) struct Soft;
 impl Curve for Soft {
     #[inline]
     fn at(x: f32) -> f32 {
-        if x > KNEE {
-            1.0
-        } else if x < -KNEE {
-            -1.0
-        } else {
-            x * (1.0 - x * x * (4.0 / 27.0))
+        let mut level = x * (1.0 - x * x * (4.0 / 27.0));
+        if x.abs() > KNEE {
+            level = 1.0_f32.copysign(x);
         }
+        level
     }
 
     #[inline]

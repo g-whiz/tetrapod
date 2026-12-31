@@ -1,7 +1,7 @@
 # The functions of the sound engine that run from RAM, because their code would be
 # loaded into the instruction cache again and again. Each line fits the mangled names of
 # functions. A star stands for what the compiler can change, such as the hash of a crate.
-11vave_engine11synthesizer*11Synthesizer15release_surplus
+11vave_engine11synthesizer8settings*11VoiceValues4read
 11vave_engine3kit8settings*13HitParameters3hat
 11vave_engine3kit8settings*13HitParameters5metal
 11vave_engine4note11note_values
@@ -19,7 +19,7 @@
 8vave_dsp6reverb*4Tank5cross*4Rest*
 8vave_dsp8envelope*8Envelope5scale
 8vave_dsp9half_rate*6Halver7process
-8vave_mod5track*15TrackModulation11next_choice
+8vave_mod5track*15TrackModulation7note_on
 8vave_mod5voice*6Voices8exchange
 11vave_engine5mixer*7SumWork3run
 11vave_engine5mixer*5Mixer3end
@@ -36,8 +36,11 @@
 8vave_dsp10oscillator*4Line3new
 8vave_dsp10oscillator*10Oscillator5plain
 8vave_dsp8playback11interpolate
+11vave_engine6voices*6Voices17let_next_give_way*
 8vave_dsp10distortion*10Distortion13process_plain
-11vave_engine5tempo*5Tempo6follow
+11vave_engine11synthesizer*11Synthesizer15release_surplus
+11vave_engine7sampler*7Sampler7note_on
+11vave_engine3kit*3Kit7note_on
 11vave_engine11synthesizer*11Synthesizer11finish_tick
 8vave_dsp5drums5snare*5Snare6render
 8vave_dsp4gain*10StereoGain14add_to_silence
@@ -52,11 +55,11 @@
 8vave_dsp8playback15silence_surplus
 8vave_dsp8envelope*8Envelope3set
 8vave_dsp6filter5fixedINt*11FixedFilterKb0_E3set*
-11vave_engine7sampler*7Sampler7note_on
-11vave_engine3kit*3Kit7note_on
+11vave_engine5track*5Chain12apply_events
+11vave_engine5track*5Chain10start_note
 11vave_engine5track10instrument*10Instrument8note_off
-11vave_engine11synthesizer*11Synthesizer7note_on
-8vave_mod5track*15TrackModulation7note_on
+11vave_engine11synthesizer*11Synthesizer10start_note
+8vave_mod5track*15TrackModulation11next_choice
 11vave_engine5mixer3sum*3Sum3run
 11vave_engine5mixer6master*6Master3run
 8vave_dsp10oscillator*10Oscillator6render
@@ -68,14 +71,15 @@
 11vave_engine11synthesizer4tone*4Tone8add_part
 11vave_engine3kit*3Kit5start
 11vave_engine4slot*10InsertSlot4play
+11vave_engine11synthesizer*11Synthesizer11start_voice
 11vave_engine5mixer3sum*5Buses4fill
 11vave_engine5mixer3sum3mix
 8vave_mod5track*15TrackModulation4tick
 11vave_engine11synthesizer*11Synthesizer6render
 8vave_dsp5drums5metal*5Metal3new
 11vave_engine3kit3hit*3Hit3set
-11vave_engine5track*5Chain12apply_events
 11vave_engine3kit*3Kit14render_squares
+11vave_engine11synthesizer4tone*4Tone5start
 11vave_engine5mixer5sends*9DelaySend3run
 8vave_dsp8envelope*8Envelope7process
 11vave_engine7sampler*7Sampler8end_chop

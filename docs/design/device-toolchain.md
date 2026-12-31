@@ -234,6 +234,12 @@ The runner uses `fm1-soc`, the library of fm1-emu, with its just-in-time (JIT) c
 | The emulated CPU faults | Failure |
 | Less than 1 KiB of a stack is still unused | Failure |
 
+The checks that run one instruction at a time look at the registers of the chip again only after the image has used one, an event has come, or an exception was raised. This changes no result. Everything that the model of the flash chip answers or takes counts as such a use, and so does each access while it watches the image.
+
+Link-time optimization of the runner saved 7% of a scene but made each build about 40 s longer (both measured by this project on 2026-12-31, on the development computer). Nearly every job of CI builds the runner, so the runner does not use it.
+
+The runner takes no snapshot of a started image, so each scene and each scenario runs its start and its set-up again. The processors and the devices of fm1-emu cannot be copied, and their fields are private. A snapshot therefore needs a patched copy of three of its crates, or a copy of the whole process, which needs unsafe code.
+
 The time limit does not apply to the sound check, the silence check, the check of `vave-prototype`, and the recovery scenarios, which have limits of their own.
 
 The images have one stack for the main code and one for the interrupts directly below it (Section 7.1 of `docs/design/architecture.md`). They replace the two stacks of 8 KiB that the linker script of `fm1` sets [BSP-LD]. If the main code needs more than its stack, the next interrupt overwrites the variables of the function that runs. This gives wrong results without a fault, and only if an interrupt comes at the wrong moment, so an unrelated change to the code can hide or show it. A comparison of results is therefore no reliable test for it.
@@ -266,7 +272,7 @@ The release build of commit `7d7a40aad`, which ends at `0x9D000`, is the first i
 
 The runner accepts an image that keeps the stack pointers it found at power-on, or one whose stacks lie where `crates/vave-firmware/stacks.ld` puts them. It rejects every other place, because it cannot tell which bytes to check there. It checks the stacks in two ways:
 
-- It fills both stacks with a pattern before an image starts. An image that has changed any of the last 1,024 bytes of a stack is rejected. The runner looks at these bytes each time it stops the image, which includes the moment before each reset.
+- It fills both stacks with a pattern before an image starts. An image that has changed any of the last 1,024 bytes of a stack is rejected. The runner looks at these bytes each time it stops the image, which includes the moment before each reset, unless nothing has written to them since the last look. It marks them in the way in which the emulator marks code in RAM, so the emulator counts these writes.
 - It compares the stack pointer with the same limit. In `just device-cost` and `just check-device-cost-table`, which run `vave-dsp-check` one instruction at a time, it does this after every instruction. In all other runs it does this only when the emulator returns from the machine code that it compiled.
 
 A frame that skips the last 1,024 bytes without a write to them is therefore certain to be found only in `vave-dsp-check`, by `just check-device-cost-table`. The other runs may miss it. A function that builds a large value on its way into a static holds one or more copies on the stack, so it must not call the code that renders.
@@ -313,7 +319,7 @@ No source settles how the chip treats CPU1 in some cases, and the unit has answe
 
 CPU1 takes an exception through the vector at `0x01C7FE04`, which both processors share, with its cause in `0x01EEF2D4`. No instruction after the faulting one runs. If the vector is empty, the runner fails. The scenarios of the recovery core use the options.
 
-The runner judges every write of CPU1. A program of the image may write only to the mailbox at `0x01C7F700..0x01C7F708` and `0x01C7F70C..0x01C7F720`. The real worker may also write to its stacks at `0x01C7C100..0x01C7EF00`, to two words behind them, and to the registers that check its stack pointer. Any other write fails the run, among them each write to the flash controller, the clock, the power domain, and the records. The program of the image that waits for work runs compiled. Compiled code writes to RAM directly, so the runner marks each word of RAM outside these places, and a compiled write to a marked word goes through the emulated bus, which judges it. The small programs run without the compiler. Tests of the runner cover each forbidden range and a compiled loop that leaves its place.
+The runner judges every write of CPU1. A program of the image may write only to the mailbox at `0x01C7F700..0x01C7F708` and `0x01C7F70C..0x01C7F720`. The real worker may also write to its stacks at `0x01C7C100..0x01C7EF00`, to two words behind them, and to the registers that check its stack pointer. Any other write fails the run, among them each write to the flash controller, the clock, the power domain, and the records. The program of the image that waits for work runs compiled. Compiled code writes to RAM directly, so the runner marks each word of RAM outside these places, and a compiled write to a marked word goes through the emulated bus, which judges it. It also marks the last 1,024 bytes of the main stack, so that the emulator counts each write there. The small programs run without the compiler. Tests of the runner cover each forbidden range and a compiled loop that leaves its place.
 
 For the image `vave-store-check`, the runner replaces the flash chip, SPI0, the flash controller, and the window of the store (Section 6.2 of `docs/design/flash-storage.md`).
 

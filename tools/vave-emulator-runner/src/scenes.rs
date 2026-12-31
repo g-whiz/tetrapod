@@ -444,7 +444,11 @@ struct ChipScript {
 impl ChipScript {
     /// Starts the image and one scene of its song, and waits until all of its sounds play.
     fn playing(image: &[u8], model: ChipModel, key: u8, setup: SceneSetup) -> Result<Self, String> {
-        let mut script = Script::new(power_on_firmware(image), b"");
+        let mut board = power_on_firmware(image);
+        if let Some(store) = &mut board.bus().store {
+            store.keep_song();
+        }
+        let mut script = Script::new(board, b"");
         script.board.bus().soc.usb_plug();
         let started = script.wait(START_MILLIS);
         let prepared = started.and_then(|_| match setup {
@@ -486,7 +490,7 @@ impl ChipScript {
     /// Lets the time pass, and calls `each` after each instruction.
     fn wait(&mut self, millis: u64, mut each: impl FnMut(&Script)) -> Result<(), String> {
         let end = self.script.board.soc().periph.ms() + millis;
-        while self.script.board.soc().periph.ms() < end {
+        while !self.script.board.has_reached(end) {
             self.script.board.step_in_time(&mut self.time)?;
             self.display.note(self.script.board.soc());
             each(&self.script);

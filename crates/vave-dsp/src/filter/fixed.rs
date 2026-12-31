@@ -97,9 +97,10 @@ impl<const HIGH: bool> FixedFilter<HIGH> {
                 self.current = shape;
             }
             let mut section = self.section;
-            run(done..done + count, &mut section);
+            let end = (done + count).min(frames);
+            run(done..end, &mut section);
             self.section = section;
-            done += count;
+            done = end;
         }
     }
 }

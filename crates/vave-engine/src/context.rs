@@ -5,7 +5,7 @@
 
 use vave_dsp::drums::metal::Loops;
 use vave_mod::{
-    ModuleDescriptor, ParameterIndex, Patch, Place, TrackModulation, VOICES, VoiceIndex,
+    ModuleDescriptor, ParameterIndex, Patch, Place, TrackModulation, VoiceIndex, VoiceRow,
 };
 
 use crate::Recording;
@@ -191,14 +191,17 @@ impl<const COUNT: usize> ParameterTable<COUNT> {
             .map_or(0.0, |parameter| modulation.voice_value(parameter, voice))
     }
 
-    /// Returns the values of a parameter for all voices, or 0 for an undeclared one.
+    /// Returns the values of a parameter that differ between voices, or `None` if every voice
+    /// has the [`track_value`](Self::track_value).
     ///
     /// The function is safe to call in the audio path.
     #[inline]
     #[must_use]
-    pub fn voice_values(&self, modulation: &TrackModulation, number: u8) -> [f32; VOICES] {
-        self.get(number).map_or([0.0; VOICES], |parameter| {
-            modulation.voice_values(parameter)
-        })
+    pub fn voice_row<'a>(
+        &self,
+        modulation: &'a TrackModulation,
+        number: u8,
+    ) -> Option<VoiceRow<'a>> {
+        modulation.voice_row(self.get(number)?)
     }
 }

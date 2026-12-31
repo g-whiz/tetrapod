@@ -246,6 +246,31 @@ fn a_stack_that_is_almost_full_is_a_fault() {
 }
 
 #[test]
+fn a_late_write_to_a_reserve_is_found_after_clean_looks() {
+    /// `1: [r0+0] = r1; if (--r5 != 0) goto 1b; r0 = r2; goto 1b`, whose writes run compiled
+    /// long before they reach the reserve.
+    const STORE_AGAIN: [u8; 10] = [0x81, 0x60, 0x05, 0xea, 0xfd, 0xff, 0x20, 0x16, 0xf7, 0x9b];
+    for (address, name) in [
+        (0x01c7_8000, "the main stack"),
+        (0x01c7_83fc, "the main stack"),
+        (0x01c7_7000, "the stack of the interrupts"),
+        (0x01c7_73fc, "the stack of the interrupts"),
+    ] {
+        let late = |target: u32| {
+            let constants = [(0xc0, 0x01c0_0000), (0xc2, target), (0xc5, 400_000)];
+            let constants = constants.map(|(register, value): (u8, u32)| {
+                [&[register, 0xff][..], &value.to_le_bytes()].concat()
+            });
+            [known_stacks(), constants.concat(), STORE_AGAIN.to_vec()].concat()
+        };
+        let reason = fault_reason(&late(address));
+        assert!(reason.contains(name), "{address:#x}: {reason}");
+        let error = record(&late(0x01c0_0004), StopAt::Frames(1), 20).unwrap_err();
+        assert!(matches!(error, RecordError::Timeout { .. }), "{error}");
+    }
+}
+
+#[test]
 fn a_stack_with_its_reserve_left_is_no_fault() {
     let code = [known_stacks(), store(0x01c7_8400, 0), store(0x01c7_7400, 0)].concat();
     let error = record(&then_loop(code), StopAt::Frames(1), 20).unwrap_err();

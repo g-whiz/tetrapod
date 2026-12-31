@@ -52,16 +52,45 @@ pub(super) struct Tone {
 impl Tone {
     /// Adds the next tick of `tone` to `sum`, in which the note `next` can start.
     ///
-    /// The samples ahead of the gain go to `samples`. `last` holds those of the tick before,
-    /// and it is changed to what fits the gain and the voice after this tick. What `samples`
-    /// and `second` hold before has no effect.
+    /// The samples ahead of the gain go to the second one of `ticks`. The first one holds those of
+    /// the tick before, and it is changed to what fits the gain and the voice after this tick.
+    /// What the second one and `second` hold before has no effect.
     #[expect(
         clippy::too_many_arguments,
         reason = "one caller passes the parts of a voice and of the track"
     )]
+    #[inline]
     pub(super) fn render(
         tone: &mut Option<Self>,
-        next: Option<(NoteStart, Part)>,
+        next: &mut Option<(NoteStart, Part)>,
+        frames: NoteFrames,
+        settings: &Settings,
+        values: &Values,
+        sum: &mut TickSum<'_>,
+        ticks: [&mut TickBuffer; 2],
+        second: &mut TickBuffer,
+    ) {
+        if let Some(starting) = next {
+            Self::start(tone, starting, frames, settings, values, sum, ticks, second);
+            *next = None;
+        } else if let Some(tone) = tone {
+            let [_, samples] = ticks;
+            tone.set(settings, values, TICK);
+            tone.add_part(frames.end().map(usize::from), sum, 0, samples, second);
+        }
+    }
+
+    /// Does what [`render`](Self::render) does in a tick in which a note starts.
+    ///
+    /// The function stays a call, because few ticks have such a note and its code is large.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one caller passes the parts of a voice and of the track"
+    )]
+    #[inline(never)]
+    fn start(
+        tone: &mut Option<Self>,
+        (note, part): &(NoteStart, Part),
         frames: NoteFrames,
         settings: &Settings,
         values: &Values,
@@ -72,28 +101,20 @@ impl Tone {
         let place = |frame: Option<u16>| frame.map(usize::from);
         let start = place(frames.start()).unwrap_or(0).min(TICK);
         let (samples_before, samples) = samples.split_at_mut(start);
-        let tone = match (tone, next) {
-            (Some(tone), None) => {
-                tone.set(settings, values, TICK);
-                tone
-            }
-            (Some(tone), Some((note, part))) => {
-                let end = place(frames.previous_end()).filter(|end| *end < start);
-                tone.add_part(end, sum, 0, samples_before, second);
-                let factor = tone.take_over(note, part, settings, values, TICK - start);
-                if (factor - 1.0).abs() > 0.0 {
-                    for sample in last.iter_mut().chain(samples_before) {
-                        *sample *= factor;
-                    }
+        let tone = if let Some(tone) = tone {
+            let end = place(frames.previous_end()).filter(|end| *end < start);
+            tone.add_part(end, sum, 0, samples_before, second);
+            let factor = tone.take_over(note, *part, settings, values, TICK - start);
+            if (factor - 1.0).abs() > 0.0 {
+                for sample in last.iter_mut().chain(samples_before) {
+                    *sample *= factor;
                 }
-                tone
             }
-            (tone, Some((note, part))) => {
-                last.fill(0.0);
-                samples_before.fill(0.0);
-                tone.insert(Self::new(note, part, settings, values, TICK - start))
-            }
-            (None, None) => return,
+            tone
+        } else {
+            last.fill(0.0);
+            samples_before.fill(0.0);
+            tone.insert(Self::new(note, *part, settings, values, TICK - start))
         };
         let end = place(frames.end()).map(|end| end.saturating_sub(start));
         tone.add_part(end, sum, start, samples, second);
@@ -101,7 +122,7 @@ impl Tone {
 
     /// Starts `note`, of which the tick holds this number of `frames`.
     fn new(
-        note: NoteStart,
+        note: &NoteStart,
         part: Part,
         settings: &Settings,
         values: &Values,
@@ -191,7 +212,7 @@ impl Tone {
     /// one.
     fn take_over(
         &mut self,
-        note: NoteStart,
+        note: &NoteStart,
         part: Part,
         settings: &Settings,
         values: &Values,
@@ -325,14 +346,14 @@ fn shapes(settings: &Settings, values: &Values) -> [Shape; 2] {
 }
 
 /// Returns a seed for the noise of a voice. That of its second oscillator is the next one.
-fn noise_seed(settings: &Settings, note: NoteStart, part: Part) -> u32 {
+fn noise_seed(settings: &Settings, note: &NoteStart, part: Part) -> u32 {
     const PURPOSE: u32 = u32::from_be_bytes(*b"osc ");
     hash(settings.seed, &[PURPOSE, note.count(), part.phase()])
 }
 
 fn pitches(glide: &Glide, settings: &Settings, values: &Values, part: Part) -> [f32; 2] {
     let pitch = glide.semitones() + part.place() * settings.detune;
-    values.intervals.map(|interval| pitch + interval)
+    values.intervals().map(|interval| pitch + interval)
 }
 
 fn frequency(pitch: f32) -> Frequency {
@@ -340,7 +361,7 @@ fn frequency(pitch: f32) -> Frequency {
     Frequency::limited(440.0 * exp2(octaves))
 }
 
-fn gain_of(note: NoteStart, part: Part) -> f32 {
+fn gain_of(note: &NoteStart, part: Part) -> f32 {
     let level = Norm::from(note.level()).to_f32();
     level * level * part.gain()
 }

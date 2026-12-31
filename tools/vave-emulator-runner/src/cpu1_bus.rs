@@ -6,7 +6,7 @@ use fm1_core::{Bus, JitMem};
 use fm1_soc::machine::Core1Bus;
 
 use crate::{
-    bus::{Timer4, is_in_flash},
+    bus::{Place, Timer4, Used, note_and_pass_on},
     unit::{TIMER4_CONTROL, TIMER4_COUNT},
 };
 
@@ -21,11 +21,11 @@ pub(crate) struct WatchedBus<'bus, 'soc> {
     allowed: &'bus [Range<u32>],
     timer4: Timer4,
     forbidden: Option<u32>,
-    has_written: bool,
+    used: Used,
     /// The flags for compiled code, which may not run without them.
     flags: Option<&'bus [u8]>,
     /// The words that were read, if somebody asked for them.
-    reads: Option<Vec<u32>>,
+    reads: Option<&'bus mut Vec<u32>>,
     flash_read: Option<u32>,
 }
 
@@ -45,7 +45,7 @@ pub(crate) fn forbidden_words(start: u32, bytes: usize, allowed: &[Range<u32>]) 
 }
 
 impl<'bus, 'soc> WatchedBus<'bus, 'soc> {
-    pub(crate) const fn new(
+    pub(crate) fn new(
         bus: &'bus mut Core1Bus<'soc>,
         allowed: &'bus [Range<u32>],
         timer4: Timer4,
@@ -55,16 +55,16 @@ impl<'bus, 'soc> WatchedBus<'bus, 'soc> {
             allowed,
             timer4,
             forbidden: None,
-            has_written: false,
+            used: Used::default(),
             flags: None,
             reads: None,
             flash_read: None,
         }
     }
 
-    /// Notes the address of each word that is read from now on.
-    pub(crate) fn note_reads(&mut self) {
-        self.reads = Some(Vec::new());
+    /// Adds the address of each word that is read from now on to `reads`.
+    pub(crate) fn note_reads(&mut self, reads: &'bus mut Vec<u32>) {
+        self.reads = Some(reads);
     }
 
     /// Lets compiled code run. A write that it makes to an allowed place goes unnoticed.
@@ -72,13 +72,13 @@ impl<'bus, 'soc> WatchedBus<'bus, 'soc> {
         self.flags = Some(flags);
     }
 
-    /// Returns the words that were read, or nothing after a write.
-    pub(crate) fn into_silent_reads(self) -> Option<Vec<u32>> {
-        if self.has_written {
-            None
-        } else {
-            Some(self.reads.unwrap_or_default())
-        }
+    pub(crate) const fn has_written(&self) -> bool {
+        self.used.writes
+    }
+
+    /// Returns whether the program has used something else than the RAM and the flash.
+    pub(crate) const fn has_used_devices(&self) -> bool {
+        self.used.devices
     }
 
     /// Returns the last address in flash that was read, apart from the code.
@@ -87,7 +87,7 @@ impl<'bus, 'soc> WatchedBus<'bus, 'soc> {
     }
 
     fn note(&mut self, address: u32) {
-        if is_in_flash(address) {
+        if self.used.note_read(address) == Place::Flash {
             self.flash_read = Some(address);
         }
         if let Some(reads) = &mut self.reads {
@@ -100,7 +100,7 @@ impl<'bus, 'soc> WatchedBus<'bus, 'soc> {
     }
 
     fn allows(&mut self, address: u32) -> bool {
-        self.has_written = true;
+        self.used.note_write(address);
         let is_allowed = self.allowed.iter().any(|place| place.contains(&address));
         if !is_allowed {
             self.forbidden.get_or_insert(address);
@@ -167,27 +167,9 @@ impl Bus for WatchedBus<'_, '_> {
     fn add_ticks(&mut self, ticks: u64) {
         self.bus.add_ticks(ticks);
     }
-    fn hw_lock(&mut self, core: u32, set: bool) -> bool {
-        self.has_written = true;
-        self.bus.hw_lock(core, set)
-    }
-    fn spin(&mut self, core: u32, address: u32) {
-        self.bus.spin(core, address);
-    }
+    note_and_pass_on!(bus);
     fn next_tick_due(&self) -> bool {
         self.bus.next_tick_due()
-    }
-    fn idle(&mut self, core: u32) {
-        self.bus.idle(core);
-    }
-    fn illegal(&mut self, core: u32) -> bool {
-        self.bus.illegal(core)
-    }
-    fn irq_window(&mut self) {
-        self.bus.irq_window();
-    }
-    fn service(&mut self) {
-        self.bus.service();
     }
     fn code_writes(&self) -> Option<u64> {
         self.bus.code_writes()

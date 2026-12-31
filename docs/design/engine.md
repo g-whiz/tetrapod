@@ -1475,7 +1475,7 @@ With the defaults, the distortion computes the same samples as the one without t
 
 ### 7.4. From a Tick to the Kernels
 
-When a module enters the patch, the engine takes the `ParameterIndex` of each of its numbers from `Patch::parameters`, which goes through the table once, and keeps them in an array. The kit and the inserts need no array. The kit takes the values of all its hits with `TrackModulation::track_values` as one slice, once in each tick. A slot does the same for its insert, from the parameter `On` onwards, so the numbers of an insert must start at 0 and have no gaps. The compiler checks this. In a tick, it calls `voice_value` for parameters per voice and `track_value` for all others, and only for modules, voices, and hits that sound. The synthesizer reads its parameters per voice with `voice_values`, which returns the values of all voices at once and looks up the parameter only once.
+When a module enters the patch, the engine takes the `ParameterIndex` of each of its numbers from `Patch::parameters`, which goes through the table once, and keeps them in an array. The kit and the inserts need no array. The kit takes the values of all its hits with `TrackModulation::track_values` as one slice, once in each tick. A slot does the same for its insert, from the parameter `On` onwards, so the numbers of an insert must start at 0 and have no gaps. The compiler checks this. In a tick, it calls `voice_value` for parameters per voice and `track_value` for all others, and only for modules, voices, and hits that sound. The synthesizer reads its parameters per voice with `track_value`, and asks `voice_row` once in each tick whether the values of a parameter differ between voices. Only those are read again for each voice.
 
 - The engine limits each value to `MIN` and `MAX` of the kernel type before it calls the constructor. A curve can end just outside the range through rounding, and a fallback to `MIN` would then turn an open filter into a closed one.
 - A new voice creates its kernels with `new`, so nothing ramps from the values of an earlier note. A sounding voice calls `set`, and the kernels and gains ramp over one tick.
@@ -1554,22 +1554,22 @@ All these figures come from an earlier build. The kernels `insert-*` gave the em
 - Compressor and gate: a moving parameter costs nothing in the kernel, because both compute their settings in each tick in any case.
 - Quiet input: a distortion uses another path for a group of frames in which the driven input changes by less than 0.01 from one frame to the next, and it computes the areas of its curve only for the other groups. The input that costs the most therefore has both kinds of groups. This is noise with a level of 0.003, and it costs a plain distortion 1,900 more than noise with a level of 0.001. A gate takes 180 more, and the others the same (both estimated in an earlier build).
 
-These are the costs of the types and options of the distortion in one block, without the 1,707 of the empty slots. `Drive` and `Level` move in each tick, and the input is noise with a level of 0.003 (estimated with `just device-cost`):
+These are the costs of the types and options of the distortion in one block, without what the kernel `insert-none` takes, which was 7,112. `Drive` and `Level` move in each tick, and the input is noise with a level of 0.003 (estimated with `just device-cost` on 2026-12-31):
 
 | Distortion | Cycles | Beside the plain one |
 | --- | --- | --- |
-| `Soft`, without an option | 22,059 | - |
-| `Tube` | 27,279 | +5,220 |
-| `Hard` | 20,787 | -1,272 |
-| `Fold` | 25,819 | +3,760 |
-| `Sine fold` | 31,037 | +8,978 |
-| `Rectify` | 21,342 | -717 |
-| `Bits` | 10,134 | -11,925 |
-| `Rate` | 7,636 | -14,423 |
-| `Soft` with a resting `Bias` | 30,147 | +8,088 |
-| `Soft` with a resting `Tone` | 31,335 | +9,276 |
-| `Soft` with a resting `Mix` below 1 | 33,327 | +11,268 |
-| `Sine fold` with every parameter moving | 69,107 | +47,048 |
+| `Soft`, without an option | 22,846 | - |
+| `Tube` | 29,163 | +6,317 |
+| `Hard` | 23,403 | +557 |
+| `Fold` | 29,012 | +6,166 |
+| `Sine fold` | 32,868 | +10,022 |
+| `Rectify` | 22,951 | +105 |
+| `Bits` | 11,716 | -11,130 |
+| `Rate` | 9,346 | -13,500 |
+| `Soft` with a resting `Bias` | 31,340 | +8,494 |
+| `Soft` with a resting `Tone` | 32,918 | +10,072 |
+| `Soft` with a resting `Mix` below 1 | 33,062 | +10,216 |
+| `Sine fold` with every parameter moving | 71,740 | +48,894 |
 
 An option costs nothing while it is at its default. The four kernels `song-*` that play the real engine take less than 0.1% more than before the options, although each track has two distortions. The plain curve therefore has loops of its own. For all other cases, one pass applies the drive and the bias, and each curve has a single loop after it. A loop for each combination of curve, bias, and movement was rejected. It saved 2,300 to 5,000 cycles for each of these cases, but its code took about 33 KB in place of 11.5 KB. The release build of that time did not link with it, because the code in RAM lay too low to reach the functions for copying memory at the end of the flash.
 
@@ -2161,24 +2161,24 @@ The table takes a block of each planned load with division A and pressure 0 in w
 
 | Load | Left on CPU0 | Fewer voices | Left on CPU1 | Fewer voices |
 | --- | --- | --- | --- | --- |
-| `song-busy` with a usual patch | 15 | 0 of 5 | 35 | 0 of 8 |
-| `song-busy` with every parameter moving | -16 | 2 of 5 | -33 | 1 of 8 |
-| `song-breaks` | -36 | 2 of 5 | -109 | 3 of 8 |
-| `song-slowest` | -75 | 4 of 8 | -109 | 3 of 8 |
-| `song-synthesizers` | -75 | 4 of 8 | 42 | 0 of 8 |
+| `song-busy` with a usual patch | 14 | 0 of 5 | 35 | 0 of 8 |
+| `song-busy` with every parameter moving | -16 | 2 of 5 | -32 | 1 of 8 |
+| `song-breaks` | -36 | 2 of 5 | -108 | 3 of 8 |
+| `song-slowest` | -75 | 4 of 8 | -108 | 3 of 8 |
+| `song-synthesizers` | -75 | 4 of 8 | 43 | 0 of 8 |
 
 The kernels `song-*` play the real tracks. The table of costs gives more than they take. The sums take the notes that these kernels start (calculated from the table):
 
 | Kernel | By the table, CPU0 | By the kernel, CPU0 | By the table, CPU1 | By the kernel, CPU1 |
 | --- | --- | --- | --- | --- |
-| `song-busy` | 325 | 263 | 636 | 517 |
-| `song-slowest` | 415 | 371 | 774 | 620 |
+| `song-busy` | 321 | 251 | 633 | 508 |
+| `song-slowest` | 412 | 358 | 771 | 607 |
 
 One entry explains a part of the difference on CPU1. `MIXER` includes the EQ and the compressor of the master chain, which take 32 and which the engine does not have yet. The plan can therefore end voices in blocks that would fit by the kernels.
 
 `song-busy` with a usual patch therefore loses no voice, even in the block in which its kit replaces a cymbal and three snares and all other voices start. Four cymbals with a usual patch would take 66 more, which is 31 more than CPU1 has left, so voices would end in that block (calculated from the table).
 
-With 44% of a block for CPU0 in place of 40%, 36 more are left there. On CPU0, `song-busy` with every parameter moving then loses no voice, `song-breaks` 1, and `song-slowest` 2.
+With 44% of a block for CPU0 in place of 40%, 36 more are left there. On CPU0, `song-busy` with every parameter moving and `song-breaks` then lose no voice, and `song-slowest` loses 2.
 
 An ordinary song has fewer voices than `song-busy` and does not start all of them in one block, so the budget should stay silent there. The figures show that the margin is thin on both cores, and `song-busy` with a usual patch is the case that has to prove it. A test plays it for its whole length and fails if one voice ends early. The firmware counts each voice that ends for the budget, so real songs can show it too.
 

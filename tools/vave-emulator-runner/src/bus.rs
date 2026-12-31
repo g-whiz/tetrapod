@@ -3,7 +3,7 @@
 
 use core::ops::Range;
 
-use fm1_core::{Bus, JitMem};
+use fm1_core::{Bus, Cpu, JitMem};
 use fm1_soc::{Soc, p33::P33};
 
 use crate::{
@@ -20,6 +20,8 @@ use crate::{
     store_board::StoreBoard,
     unit::{TIMER4_CONTROL, TIMER4_COUNT},
 };
+
+pub(crate) const RAM: Range<u32> = 0x01c0_0000..0x01c8_0000;
 
 pub(crate) const FLASH_CONTROL: u32 = 0x4_0200;
 const FLASH_CLOCK: u32 = 0x4_0204;
@@ -138,6 +140,91 @@ enum Release {
     Done,
 }
 
+/// What a program finds at an address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Place {
+    Ram,
+    Flash,
+    Device,
+}
+
+impl Place {
+    #[inline]
+    fn of(address: u32) -> Self {
+        if RAM.contains(&address) {
+            Self::Ram
+        } else if is_in_flash(address) {
+            Self::Flash
+        } else {
+            Self::Device
+        }
+    }
+}
+
+/// What a processor has used.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Used {
+    /// Something else than the RAM and the flash. Without it, only the time changes a register.
+    pub(crate) devices: bool,
+    /// Any address for a write, or a lock.
+    pub(crate) writes: bool,
+}
+
+impl Used {
+    #[inline]
+    pub(crate) fn note_read(&mut self, address: u32) -> Place {
+        let place = Place::of(address);
+        self.devices |= place == Place::Device;
+        place
+    }
+
+    /// Notes a write, which counts as the use of a device unless it goes to the RAM.
+    #[inline]
+    pub(crate) fn note_write(&mut self, address: u32) -> Place {
+        let place = Place::of(address);
+        self.devices |= place != Place::Ram;
+        self.writes = true;
+        place
+    }
+
+    pub(crate) const fn note_lock(&mut self) {
+        self.devices = true;
+        self.writes = true;
+    }
+}
+
+/// Defines the methods of a bus that use a device without an address. They note this in
+/// `self.used`, and pass everything on to the field with the given name.
+macro_rules! note_and_pass_on {
+    ($bus:ident) => {
+        fn hw_lock(&mut self, core: u32, set: bool) -> bool {
+            self.used.note_lock();
+            self.$bus.hw_lock(core, set)
+        }
+        fn spin(&mut self, core: u32, address: u32) {
+            self.used.devices = true;
+            self.$bus.spin(core, address);
+        }
+        fn idle(&mut self, core: u32) {
+            self.used.devices = true;
+            self.$bus.idle(core);
+        }
+        fn illegal(&mut self, core: u32) -> bool {
+            self.used.devices = true;
+            self.$bus.illegal(core)
+        }
+        fn irq_window(&mut self) {
+            self.used.devices = true;
+            self.$bus.irq_window();
+        }
+        fn service(&mut self) {
+            self.used.devices = true;
+            self.$bus.service();
+        }
+    };
+}
+pub(crate) use note_and_pass_on;
+
 /// How the count of TIMER4 differs from the one of the emulator, for both processors.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Timer4 {
@@ -207,6 +294,8 @@ pub(crate) struct BoardBus {
     misuse: Option<String>,
     /// The first and the last address of each read of a constant in flash, if wanted.
     pub(crate) flash_reads: Option<Vec<(u32, u32)>>,
+    /// What the image has used since somebody cleared this.
+    pub(crate) used: Used,
     /// How often the first processor has asked which piece of work the second one has finished.
     pub(crate) questions_for_work: u32,
 }
@@ -218,19 +307,40 @@ pub(crate) enum Jack {
     Plugged,
 }
 
+/// Returns the 6 bytes at `address`, the first one lowest, which hold one instruction.
+pub(crate) fn window(bus: &mut impl Bus, address: u32) -> u64 {
+    (0..3).fold(0, |window, place| {
+        let half = bus.read16(address + 2 * place);
+        window | u64::from(half) << (16 * place)
+    })
+}
+
 /// Returns whether an address lies in the window through which programs see the flash.
 pub(crate) const fn is_in_flash(address: u32) -> bool {
     address >= FLASH_WINDOW && address - FLASH_WINDOW < FLASH_WINDOW_BYTES
 }
 
 impl BoardBus {
+    /// Notes a read, and returns whether it reaches only the RAM or the flash.
     #[inline]
-    fn note_flash_read(&mut self, address: u32, bytes: u32) {
-        if let Some(reads) = &mut self.flash_reads
-            && is_in_flash(address)
-        {
-            reads.push((address, address + bytes - 1));
+    fn reads_memory(&mut self, address: u32, bytes: u32) -> bool {
+        let place = self.used.note_read(address);
+        if place == Place::Flash {
+            self.clock.note_read(address);
+            if let Some(reads) = &mut self.flash_reads {
+                reads.push((address, address + bytes - 1));
+            }
         }
+        place != Place::Device
+    }
+
+    /// Notes a write of less than a word, and returns whether it arrives.
+    #[inline]
+    fn allows_narrow_write(&mut self, address: u32) -> bool {
+        if self.used.note_write(address) != Place::Ram {
+            self.clock.note_narrow_write(address);
+        }
+        !self.drops_write(address)
     }
 
     pub(crate) fn new(mut soc: Soc) -> Self {
@@ -265,6 +375,7 @@ impl BoardBus {
             timer4: Timer4::default(),
             misuse: None,
             flash_reads: None,
+            used: Used::default(),
             questions_for_work: 0,
         }
     }
@@ -312,6 +423,22 @@ impl BoardBus {
             .or_else(|| self.store.as_ref().and_then(|store| store.misuse()))
     }
 
+    /// Returns whether an instruction has raised an exception, which an access to the RAM can do.
+    pub(crate) const fn has_raised_fault(&self) -> bool {
+        self.soc.periph.exc_pending || self.soc.dbg_cause != 0
+    }
+
+    /// Returns whether something can stop the image or interrupt it although it uses no device and
+    /// no event comes due.
+    pub(crate) fn may_disturb_soon(&self) -> bool {
+        self.is_watching()
+            || self.soc.periph.any_pending()
+            || self.soc.pc_guard_dirty
+            || self.soc.reset_due()
+            || self.clock.is_switching()
+            || self.wrong_mode_since.is_some()
+    }
+
     /// Returns how many bytes and blocks of memory the image has sent to the display.
     pub(crate) const fn display_transfers(&self) -> u32 {
         self.display_transfers
@@ -356,15 +483,39 @@ impl BoardBus {
         self.store.as_ref().is_some_and(|store| store.is_watching())
     }
 
+    /// Lets the board of the flash chip check the next instruction, and returns whether it watched
+    /// the image before.
+    #[inline]
+    pub(crate) fn check_for_store(&mut self, cpu: &Cpu) -> bool {
+        self.store.as_mut().is_some_and(|store| {
+            let is_watching = store.is_watching();
+            store.check_instruction(&mut self.soc, cpu);
+            is_watching
+        })
+    }
+
+    /// Reads what the board of the flash chip answers. This counts as the use of a device, and so
+    /// does each access while that board watches the image.
+    #[inline]
     fn read_store(&mut self, address: u32, bytes: u32) -> Option<u32> {
         let store = self.store.as_mut()?;
         store.pass_time(&mut self.soc, address);
-        store.read(address, bytes)
+        let answer = store.read(address, bytes);
+        self.used.devices |= answer.is_some() || store.is_watching();
+        answer
     }
 
+    /// Returns whether the board of the flash chip has taken a write. It also counts as the use of
+    /// a device if that board watches the image from then on, which a write to the RAM can cause.
+    #[inline]
     fn write_store(&mut self, address: u32, value: u32) -> bool {
-        let store = self.store.as_mut();
-        store.is_some_and(|store| store.write(&mut self.soc, address, value))
+        let Some(store) = &mut self.store else {
+            return false;
+        };
+        let is_taken = store.write(&mut self.soc, address, value);
+        self.used.devices |= is_taken || store.is_watching();
+        self.used.writes |= is_taken;
+        is_taken
     }
 
     fn watchdog_runs(&self) -> bool {
@@ -567,8 +718,7 @@ impl BoardBus {
             RetainedRam::Works => false,
             RetainedRam::LosesRecord => RECORD.contains(&address),
             RetainedRam::ObeysWriteLimit => {
-                (RECORD_ADDRESS..0x01c8_0000).contains(&address)
-                    && self.soc.read32(WRITE_LIMIT) != 0
+                (RECORD_ADDRESS..RAM.end).contains(&address) && self.soc.read32(WRITE_LIMIT) != 0
             }
         }
     }
@@ -679,41 +829,8 @@ impl BoardBus {
             self.copy_control |= COPY_DONE;
         }
     }
-}
 
-fn usb_crc(data: &[u8]) -> u16 {
-    !data.iter().fold(0xffff, |crc, &byte| {
-        (0..8).fold(crc ^ u16::from(byte), |crc, _| {
-            (crc >> 1) ^ if crc & 1 == 1 { 0xa001 } else { 0 }
-        })
-    })
-}
-
-impl Bus for BoardBus {
-    fn read8(&mut self, address: u32) -> u8 {
-        if let Some(value) = self.read_store(address, 1) {
-            return value.to_le_bytes()[0];
-        }
-        self.clock.note_read(address);
-        self.note_flash_read(address, 1);
-        self.soc.read8(address)
-    }
-    fn read16(&mut self, address: u32) -> u16 {
-        if let Some(value) = self.read_store(address, 2) {
-            let [low, high, ..] = value.to_le_bytes();
-            return u16::from_le_bytes([low, high]);
-        }
-        self.clock.note_read(address);
-        self.note_flash_read(address, 2);
-        self.soc.read16(address)
-    }
-    fn read32(&mut self, address: u32) -> u32 {
-        if let Some(value) = self.read_store(address, 4) {
-            return value;
-        }
-        self.clock.note_read(address);
-        self.note_flash_read(address, 4);
-        self.questions_for_work += u32::from(address == FINISHED_WORK);
+    fn read_register(&mut self, address: u32) -> u32 {
         match address {
             ADC_CONTROL if self.adc_is_stuck => self.soc.read32(address) & !ADC_DONE,
             DISPLAY_CONTROL if self.display_is_stuck() => self.soc.read32(address) & !TRANSFER_DONE,
@@ -723,7 +840,7 @@ impl Bus for BoardBus {
             ACCESS_KEY => self.access_is_open.into(),
             SYSTEM_RESET_CAUSE => self.system_reset_cause.into(),
             TIMER4_COUNT => {
-                let runs = self.soc.read32(TIMER4_CONTROL) != 0;
+                let runs = self.soc.periph.read(TIMER4_CONTROL) != Some(0);
                 self.timer4.shows(runs, self.soc.read32(address))
             }
             FLASH_CONTROL => self.flash_setting[0],
@@ -746,28 +863,8 @@ impl Bus for BoardBus {
             _ => self.soc.read32(address),
         }
     }
-    fn fetch32(&mut self, address: u32) -> u32 {
-        self.soc.fetch32(address)
-    }
-    fn write8(&mut self, address: u32, value: u8) {
-        if !StoreBoard::takes_words_only(address) && self.write_store(address, value.into()) {
-            return;
-        }
-        self.clock.note_narrow_write(address);
-        if !self.drops_write(address) {
-            self.soc.write8(address, value);
-        }
-    }
-    fn write16(&mut self, address: u32, value: u16) {
-        self.clock.note_narrow_write(address);
-        if !self.drops_write(address) {
-            self.soc.write16(address, value);
-        }
-    }
-    fn write32(&mut self, address: u32, value: u32) {
-        if self.write_store(address, value) {
-            return;
-        }
+
+    fn write_register(&mut self, address: u32, value: u32) {
         if self.is_start_gate(address, value) {
             self.soc.write32(address, value);
             return;
@@ -797,6 +894,75 @@ impl Bus for BoardBus {
             _ => self.soc.write32(address, value),
         }
     }
+}
+
+fn usb_crc(data: &[u8]) -> u16 {
+    !data.iter().fold(0xffff, |crc, &byte| {
+        (0..8).fold(crc ^ u16::from(byte), |crc, _| {
+            (crc >> 1) ^ if crc & 1 == 1 { 0xa001 } else { 0 }
+        })
+    })
+}
+
+impl Bus for BoardBus {
+    #[inline]
+    fn read8(&mut self, address: u32) -> u8 {
+        if let Some(value) = self.read_store(address, 1) {
+            return value.to_le_bytes()[0];
+        }
+        self.reads_memory(address, 1);
+        self.soc.read8(address)
+    }
+    #[inline]
+    fn read16(&mut self, address: u32) -> u16 {
+        if let Some(value) = self.read_store(address, 2) {
+            let [low, high, ..] = value.to_le_bytes();
+            return u16::from_le_bytes([low, high]);
+        }
+        self.reads_memory(address, 2);
+        self.soc.read16(address)
+    }
+    #[inline]
+    fn read32(&mut self, address: u32) -> u32 {
+        if let Some(value) = self.read_store(address, 4) {
+            return value;
+        }
+        if self.reads_memory(address, 4) {
+            self.questions_for_work += u32::from(address == FINISHED_WORK);
+            return self.soc.read32(address);
+        }
+        self.read_register(address)
+    }
+    #[inline]
+    fn fetch32(&mut self, address: u32) -> u32 {
+        self.soc.fetch32(address)
+    }
+    #[inline]
+    fn write8(&mut self, address: u32, value: u8) {
+        if !StoreBoard::takes_words_only(address) && self.write_store(address, value.into()) {
+            return;
+        }
+        if self.allows_narrow_write(address) {
+            self.soc.write8(address, value);
+        }
+    }
+    #[inline]
+    fn write16(&mut self, address: u32, value: u16) {
+        if self.allows_narrow_write(address) {
+            self.soc.write16(address, value);
+        }
+    }
+    #[inline]
+    fn write32(&mut self, address: u32, value: u32) {
+        if self.write_store(address, value) {
+            return;
+        }
+        if self.used.note_write(address) != Place::Ram {
+            self.write_register(address, value);
+        } else if !self.drops_write(address) {
+            self.soc.write32(address, value);
+        }
+    }
     fn tick(&mut self) -> bool {
         self.soc.tick() || self.clock.is_switching()
     }
@@ -819,26 +985,9 @@ impl Bus for BoardBus {
     fn add_ticks(&mut self, ticks: u64) {
         self.soc.add_ticks(ticks);
     }
-    fn hw_lock(&mut self, core: u32, set: bool) -> bool {
-        self.soc.hw_lock(core, set)
-    }
-    fn spin(&mut self, core: u32, address: u32) {
-        self.soc.spin(core, address);
-    }
+    note_and_pass_on!(soc);
     fn next_tick_due(&self) -> bool {
         self.soc.next_tick_due()
-    }
-    fn idle(&mut self, core: u32) {
-        self.soc.idle(core);
-    }
-    fn illegal(&mut self, core: u32) -> bool {
-        self.soc.illegal(core)
-    }
-    fn irq_window(&mut self) {
-        self.soc.irq_window();
-    }
-    fn service(&mut self) {
-        self.soc.service();
     }
     fn code_writes(&self) -> Option<u64> {
         self.soc.code_writes()

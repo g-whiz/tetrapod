@@ -54,6 +54,8 @@ mod flash_look;
 mod flash_sector;
 mod hold;
 mod host_reads;
+#[cfg(test)]
+mod image_code;
 mod instrument;
 mod load;
 mod machine;

@@ -107,16 +107,18 @@ impl InsertValues {
         fourth: None,
     };
 
-    /// Takes the values of a module with this number of parameters.
+    /// Reads the values of a module with this number of parameters.
     #[inline]
-    pub(crate) fn read(&mut self, values: &[f32; INSERT_PARAMETERS], count: usize) {
+    pub(crate) fn read(values: &[f32; INSERT_PARAMETERS], count: usize) -> Self {
         let ([first, second, third, fourth], []) = values.as_chunks() else {
-            return;
+            return Self::NONE;
         };
-        self.first = *first;
-        self.second = (count > GROUP).then_some(*second);
-        self.third = (count > 2 * GROUP).then_some(*third);
-        self.fourth = (count > 3 * GROUP).then_some(*fourth);
+        Self {
+            first: *first,
+            second: (count > GROUP).then_some(*second),
+            third: (count > 2 * GROUP).then_some(*third),
+            fourth: (count > 3 * GROUP).then_some(*fourth),
+        }
     }
 
     /// Returns the values of the first parameters, in the order of their numbers.

@@ -1,6 +1,6 @@
 //! The slot for an insert effect, which changes its effect while the track plays.
 
-use core::{array, mem, slice};
+use core::{mem, slice};
 
 use vave_dsp::Crossfade;
 use vave_mod::{
@@ -110,19 +110,31 @@ impl Leaving {
 /// What a slot reads of the patch and of the modulation in a tick.
 #[derive(Clone, Copy, Debug)]
 struct SlotTick {
-    /// The kind of the effect that the patch asks for, or `None` for no effect.
-    wanted: Option<ModuleKind>,
+    /// The kind and the values of the effect that the patch asks for, or `None` for no effect,
+    /// which leaves the memory of the values unwritten.
+    wanted: Option<(ModuleKind, InsertValues)>,
     is_renewed: bool,
-    values: InsertValues,
 }
 
 impl SlotTick {
-    /// No effect.
-    const EMPTY: Self = Self {
-        wanted: None,
-        is_renewed: false,
-        values: InsertValues::NONE,
-    };
+    /// Creates a tick without an effect.
+    #[inline]
+    const fn empty() -> Self {
+        Self {
+            wanted: None,
+            is_renewed: false,
+        }
+    }
+
+    fn kind(&self) -> Option<ModuleKind> {
+        self.wanted.as_ref().map(|(kind, _)| *kind)
+    }
+
+    fn values(&self) -> &InsertValues {
+        self.wanted
+            .as_ref()
+            .map_or(const { &InsertValues::NONE }, |(_, values)| values)
+    }
 }
 
 const _: () = assert!(
@@ -206,7 +218,7 @@ impl InsertSlot {
         left: &mut TickBuffer,
         right: &mut TickBuffer,
     ) {
-        let mut tick = SlotTick::EMPTY;
+        let mut tick = SlotTick::empty();
         self.follow(context.modulation().patch(), report);
         self.read(context.modulation(), &mut tick);
         self.play(&tick, left, right);
@@ -221,30 +233,25 @@ impl InsertSlot {
             && modulation.track_value(switch) < 0.5
             && let Some(values) = modulation.track_values(switch)
         {
-            tick.values.read(values, module.parameters().len());
-            tick.wanted = Some(module.kind());
+            let values = InsertValues::read(values, module.parameters().len());
+            tick.wanted = Some((module.kind(), values));
         }
     }
 
     /// Sends a tick of both channels through the effect.
     fn play(&mut self, tick: &SlotTick, left: &mut TickBuffer, right: &mut TickBuffer) {
-        let SlotTick {
-            wanted,
-            is_renewed,
-            values,
-        } = tick;
+        let wanted = tick.kind();
         if wanted.is_none() && self.leaving.is_none() && self.present.is(None) {
             self.module = Module::Known;
             return;
         }
-        if *is_renewed && self.module != Module::First {
+        if tick.is_renewed && self.module != Module::First {
             self.module = Module::New;
         }
-        let is_same =
-            self.present.is(*wanted) && (wanted.is_none() || self.module == Module::Known);
+        let is_same = self.present.is(wanted) && (wanted.is_none() || self.module == Module::Known);
         if is_same {
             self.module = Module::Known;
-            self.present.set(values);
+            self.present.set(tick.values());
         } else if self.leaving.is_none() {
             self.change(tick, left, right);
         }
@@ -261,7 +268,7 @@ impl InsertSlot {
     /// each tick.
     #[inline(never)]
     fn change(&mut self, tick: &SlotTick, left: &TickBuffer, right: &TickBuffer) {
-        let mut next = Insert::new(tick.wanted, &tick.values);
+        let mut next = Insert::new(tick.kind(), tick.values());
         next.start_from(left, right);
         let warm_up = next.warm_up_ticks();
         let last = mem::replace(&mut self.present, next);
@@ -342,9 +349,7 @@ impl InsertTicks {
     #[inline]
     #[must_use]
     pub fn new() -> Self {
-        Self(array::from_fn(|_| {
-            InsertTick([const { SlotTick::EMPTY }; INSERTS])
-        }))
+        Self([InsertTick([SlotTick::empty(); INSERTS]); TICKS])
     }
 
     /// Returns the ticks in their order.

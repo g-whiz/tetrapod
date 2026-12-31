@@ -772,7 +772,7 @@ A modulator runs once for its track (OD-230). The songs had modulators for each 
 - The full load of Section 5.5 also has modulators of the track now. The modulation takes 141 of its slowest block. Before, the whole block took 30 more.
 - At level 4, `song-slowest` took 968 in place of 1,042, and `song-drums` 864 in place of 893.
 - With the four shapes of the oscillators and their width, the estimates for `song-slowest` and `song-busy` stay about the same. Both songs play saws and pulses. If all voices of the two synthesizers of `song-busy` played sines, they would take about 30 more (calculated from the kernels `synthesizer-sines` and `synthesizer-plain`), which leaves the song below the 1,114 of both cores.
-- `song-slowest` takes the whole 371 that CPU0 may use. With the 3% of Section 5.5 and the work of the other core, it still does not fit there (calculated).
+- In this table, `song-slowest` takes the whole 371 that CPU0 may use. Later features raised its part on CPU0 to 379. On 2026-12-31, cheaper starts of notes, fewer reads of values that all voices share, and a distortion with fewer jumps lowered it to 358, and both cores together to 965 (estimated). With the 3% of Section 5.5, 2 are left on CPU0. The work of the other core takes more than that, so the song still does not fit there (calculated).
 
 #### Limits
 

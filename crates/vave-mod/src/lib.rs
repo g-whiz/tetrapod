@@ -62,4 +62,4 @@ pub use segment::{ClipTime, Interpolation, Keyframe, Segment};
 pub use sum::Sum;
 pub use track::TrackModulation;
 pub use vave_dsp::TICK_FRAMES;
-pub use voice::NoteValues;
+pub use voice::{NoteValues, VoiceRow};

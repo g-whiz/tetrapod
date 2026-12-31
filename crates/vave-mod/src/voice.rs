@@ -88,6 +88,25 @@ impl Column {
     }
 }
 
+/// The values of one parameter that differ between the voices of a track.
+#[derive(Clone, Copy, Debug)]
+pub struct VoiceRow<'a> {
+    pub(crate) values: &'a [f32; VOICES],
+    pub(crate) voices: &'a Voices,
+}
+
+impl VoiceRow<'_> {
+    /// Returns the value for a voice, like
+    /// [`voice_value`](crate::TrackModulation::voice_value).
+    ///
+    /// The function is safe to call in the audio path.
+    #[inline]
+    #[must_use]
+    pub fn of(&self, voice: VoiceIndex) -> f32 {
+        self.values[self.voices.column(voice).position()]
+    }
+}
+
 /// Exchanges two columns of a table.
 pub(crate) fn exchange<T, const ROWS: usize>(
     table: &mut [[T; VOICES]; ROWS],
@@ -139,12 +158,6 @@ impl Voices {
     #[inline]
     pub(crate) fn column(&self, voice: VoiceIndex) -> Column {
         self.columns[voice.position() % VOICES]
-    }
-
-    /// Returns the columns of all voices.
-    #[inline]
-    pub(crate) const fn columns(&self) -> [Column; VOICES] {
-        self.columns
     }
 
     /// Returns the column of a voice if it sounds.

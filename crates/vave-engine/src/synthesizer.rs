@@ -205,7 +205,16 @@ impl Synthesizer {
     ///
     /// A note that the [plan](Self::follow_plan) of the block leaves out is dropped.
     pub fn note_on(&mut self, start: NoteStart, modulation: &mut TrackModulation) -> Placement {
-        if is_silent(start) {
+        self.start_note(&start, modulation)
+    }
+
+    /// Does what [`note_on`](Self::note_on) does, without a copy of the note.
+    pub(crate) fn start_note(
+        &mut self,
+        start: &NoteStart,
+        modulation: &mut TrackModulation,
+    ) -> Placement {
+        if is_silent(*start) {
             return Placement::Silent;
         }
         if self.voices.skips_next() {
@@ -228,19 +237,19 @@ impl Synthesizer {
 
     fn start_voice(
         &mut self,
-        start: NoteStart,
+        start: &NoteStart,
         part: Part,
         limit: u8,
         modulation: &mut TrackModulation,
     ) -> Placement {
         let slots = &self.slots;
         let loudness = loudness_in(slots);
-        let placement = self.voices.start_note(start, limit, loudness);
+        let placement = self.voices.place_note(start, limit, loudness);
         if let Placement::Started { voice, .. } = placement
             && let Some(slot) = self.slots.get_mut(usize::from(voice.number()))
         {
-            slot.next = Some((start, part));
-            modulation.note_on(voice, &note_values(start));
+            slot.next = Some((*start, part));
+            modulation.note_on(voice, &note_values(*start));
         }
         placement
     }
@@ -272,18 +281,18 @@ impl Synthesizer {
             return;
         }
         let settings = Settings::read(&self.table, context.modulation());
-        let values = VoiceValues::read(&self.table, context.modulation());
+        let mut values = VoiceValues::new();
+        values.read(&self.table, context.modulation());
         for (voice, slot) in VoiceIndex::all().zip(&mut self.slots) {
             if self.voices.number(voice).is_some() {
                 let values = values.of(voice);
                 let frames = self.voices.frames(voice);
-                let next = slot.next.take();
                 Tone::render(
                     &mut slot.tone,
-                    next,
+                    &mut slot.next,
                     frames,
                     &settings,
-                    &values,
+                    values,
                     &mut sum,
                     slot.last_ticks.parts_mut(self.older),
                     &mut self.second,

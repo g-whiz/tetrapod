@@ -434,6 +434,11 @@ check-device-scenes: (check-device-scene "sound") (check-device-scene "effects")
 check-device-scene SETUP: (device-build "vave-firmware")
     @scripts/emulator-runner run -- "$1-in-time" target/device/vave-firmware.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
 
+# Run one part of check-device-scenes, or limit, with the release build that saves projects. The emulator gives it an unknown flash chip, so that it keeps its song
+[group('device')]
+check-device-store-scene SETUP: (device-build "vave-firmware-store")
+    @scripts/emulator-runner run -- "$1-in-time" target/device/vave-firmware-store.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
+
 # Check that the kernels give the same results in the emulator as on the host, bit for bit, and that no portable code in them multiplies or divides 64-bit numbers
 [group('device')]
 check-device-dsp: (device-build "vave-dsp-check")
@@ -492,7 +497,7 @@ check-device-wide-math: (device-build "vave-firmware") (device-build "vave-firmw
 # Check that the release build has no more calls that end in a panic than before, because each is a check that takes room and that the compiler leaves out when it sees that nothing can go wrong. The number may only fall
 [group('device')]
 check-device-panic-calls: (device-build "vave-firmware")
-    @scripts/check-panic-calls 85 target/device/vave-firmware.elf
+    @scripts/check-panic-calls 71 target/device/vave-firmware.elf
 
 # Check that neither the release build nor the test build, the two images for the unit, holds the storage routine of the board support crate or a direct constant that reaches the registers of the flash
 [group('device')]
@@ -603,7 +608,7 @@ check-device-store-projects: (device-build "vave-firmware-store") (device-build 
     @scripts/check-clock-code target/device/vave-firmware-store.elf
     @scripts/check-stack-depth target/device/vave-firmware-store.elf
     @scripts/check-wide-math target/device/vave-firmware-store.elf
-    @scripts/check-panic-calls 91 target/device/vave-firmware-store.elf
+    @scripts/check-panic-calls 77 target/device/vave-firmware-store.elf
     @scripts/propose-ram-code room 16384 target/device/vave-firmware-store
     @scripts/emulator-runner run -- saving target/device/vave-firmware-store.bin
 

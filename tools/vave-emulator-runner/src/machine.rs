@@ -148,12 +148,13 @@ pub(crate) fn metered_step(
     limit_ms: u64,
 ) -> Result<(), RecordError> {
     let result = board.step(meter);
+    let is_late = board.has_reached(limit_ms);
     let soc = board.soc();
     if let Err(reason) = result {
         let log = soc.console.clone();
         return Err(RecordError::Fault { reason, log });
     }
-    if soc.periph.ms() >= limit_ms {
+    if is_late {
         let log = soc.console.clone();
         return Err(RecordError::Timeout { limit_ms, log });
     }
