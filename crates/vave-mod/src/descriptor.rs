@@ -65,11 +65,53 @@ impl NoteValue {
     pub(crate) const ALL: [Self; NOTE_VALUES] = [Self::Level, Self::Pan, Self::Engine];
 }
 
+/// The name of a parameter. The device stores none, because its screens show icons in place of
+/// names.
+#[cfg(not(target_os = "none"))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Name(&'static str);
+
+#[cfg(not(target_os = "none"))]
+impl Name {
+    const fn new(text: &'static str) -> Self {
+        Self(text)
+    }
+
+    const fn is_valid(self) -> bool {
+        let mut rest = self.0.as_bytes();
+        if rest.is_empty() || rest.len() > 12 {
+            return false;
+        }
+        while let [first, others @ ..] = rest {
+            if !first.is_ascii_graphic() && *first != b' ' {
+                return false;
+            }
+            rest = others;
+        }
+        true
+    }
+}
+
+#[cfg(target_os = "none")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Name;
+
+#[cfg(target_os = "none")]
+impl Name {
+    const fn new(_text: &'static str) -> Self {
+        Self
+    }
+
+    const fn is_valid(self) -> bool {
+        true
+    }
+}
+
 /// Describes one parameter of a module.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Descriptor {
     number: u8,
-    name: &'static str,
+    name: Name,
     unit: Unit,
     curve: Curve,
     default: Norm,
@@ -95,7 +137,7 @@ impl Descriptor {
     ) -> Self {
         Self {
             number,
-            name,
+            name: Name::new(name),
             unit,
             curve,
             default,
@@ -153,10 +195,14 @@ impl Descriptor {
         self.number
     }
 
-    /// Returns the name for the screen.
+    /// Returns the name.
+    ///
+    /// Only programs on a computer have this function, because the device does not store the
+    /// names.
+    #[cfg(not(target_os = "none"))]
     #[must_use]
     pub const fn name(&self) -> &'static str {
-        self.name
+        self.name.0
     }
 
     /// Returns the unit of the value after the curve.
@@ -201,20 +247,6 @@ impl Descriptor {
     pub const fn is_later(&self) -> bool {
         self.is_later
     }
-
-    const fn has_valid_name(&self) -> bool {
-        let mut rest = self.name.as_bytes();
-        if rest.is_empty() || rest.len() > 12 {
-            return false;
-        }
-        while let [first, others @ ..] = rest {
-            if !first.is_ascii_graphic() && *first != b' ' {
-                return false;
-            }
-            rest = others;
-        }
-        true
-    }
 }
 
 const fn macro_descriptor(number: u8, name: &'static str) -> Descriptor {
@@ -257,7 +289,7 @@ impl ModuleKind {
 pub enum DescriptorError {
     /// The table has more parameters than any module may have.
     TooManyParameters,
-    /// A name is empty, too long, or not ASCII.
+    /// A name is empty, too long, or not ASCII. Only a program on a computer finds this fault.
     Name,
     /// The limits of a curve are not finite or not in order.
     Curve,
@@ -333,7 +365,7 @@ impl ModuleDescriptor {
         }
         let mut rest = parameters;
         while let [first, others @ ..] = rest {
-            if !first.has_valid_name() {
+            if !first.name.is_valid() {
                 return Err(DescriptorError::Name);
             }
             if !first.curve.is_valid() {

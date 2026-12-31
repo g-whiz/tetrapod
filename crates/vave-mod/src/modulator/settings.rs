@@ -4,7 +4,8 @@ use crate::{
     modulator::{
         Polarity, Restart, Shape, SlotValues,
         clock::turn,
-        tables::{DIVISIONS, POLARITIES, RESTARTS, SHAPES, envelope, lfo, random, steps},
+        numbers::{envelope, lfo, random, steps},
+        tables::{DIVISIONS, POLARITIES, RESTARTS, SHAPES},
     },
 };
 

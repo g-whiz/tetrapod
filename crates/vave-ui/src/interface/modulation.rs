@@ -11,7 +11,8 @@ use crate::{
     control::Light,
     live::{Want, Wanted},
     modulators::{
-        self, Connection, Destination, Field, Fields, Part, SelectedConnection, is_movable, sources,
+        self, Connection, Destination, Field, Fields, Part, SelectedConnection, Setting,
+        is_movable, sources,
     },
     pages::{DRAWN_ON_CARDS, Picture},
 };
@@ -306,7 +307,7 @@ impl Interface {
         if number == self.modulation.step {
             Light::Pulse
         } else {
-            Light::solid_if(number <= settings.choice("Length"))
+            Light::solid_if(number <= settings.choice(Setting::Length))
         }
     }
 
@@ -539,7 +540,7 @@ impl Interface {
         let (track, slot) = (self.track, self.modulator());
         let result = match self.modulator_fields(session).get(knob).copied().flatten() {
             None => return,
-            Some(Field::Parameter(name)) => session.turn_modulator(track, slot, name, detents),
+            Some(Field::Setting(setting)) => session.turn_modulator(track, slot, setting, detents),
             Some(Field::Step) => {
                 session.turn_modulator_step(track, slot, self.modulation.step, detents)
             }

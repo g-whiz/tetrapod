@@ -1,47 +1,11 @@
 use crate::{
     Access, Curve, Descriptor, ModuleDescriptor, ModuleKind, Norm, STEPS, Unit,
     cycles::Ratio,
-    modulator::{Polarity, Restart, Shape},
+    modulator::{
+        Polarity, Restart, Shape,
+        numbers::{envelope, lfo, random, steps},
+    },
 };
-
-/// The numbers of the parameters, which are also their places in the tables.
-pub(super) mod lfo {
-    pub(in crate::modulator) const SHAPE: u8 = 0;
-    pub(in crate::modulator) const RATE: u8 = 1;
-    pub(in crate::modulator) const DIVISION: u8 = 2;
-    pub(in crate::modulator) const PHASE: u8 = 3;
-    pub(in crate::modulator) const SKEW: u8 = 4;
-    pub(in crate::modulator) const RESTART: u8 = 5;
-    pub(in crate::modulator) const POLARITY: u8 = 6;
-}
-
-pub(super) mod envelope {
-    pub(in crate::modulator) const ATTACK: u8 = 0;
-    pub(in crate::modulator) const HOLD: u8 = 1;
-    pub(in crate::modulator) const DECAY: u8 = 2;
-    pub(in crate::modulator) const SUSTAIN: u8 = 3;
-    pub(in crate::modulator) const RELEASE: u8 = 4;
-    pub(in crate::modulator) const BEND: u8 = 5;
-}
-
-pub(super) mod steps {
-    pub(in crate::modulator) const LENGTH: u8 = 0;
-    pub(in crate::modulator) const RATE: u8 = 1;
-    pub(in crate::modulator) const DIVISION: u8 = 2;
-    pub(in crate::modulator) const SLEW: u8 = 3;
-    pub(in crate::modulator) const RESTART: u8 = 4;
-}
-
-pub(super) mod random {
-    pub(in crate::modulator) const RATE: u8 = 0;
-    pub(in crate::modulator) const DIVISION: u8 = 1;
-    pub(in crate::modulator) const SMOOTHNESS: u8 = 2;
-    pub(in crate::modulator) const RANGE: u8 = 3;
-    pub(in crate::modulator) const STEP: u8 = 4;
-    pub(in crate::modulator) const RESTART: u8 = 5;
-    pub(in crate::modulator) const POLARITY: u8 = 6;
-    pub(in crate::modulator) const REPEAT: u8 = 7;
-}
 
 /// The name of each entry of a list, and what it selects.
 pub(super) type Choices<T, const COUNT: usize> = [(&'static str, T); COUNT];

@@ -11,8 +11,8 @@ use super::{Session, TrackKind, UndoKey, to_bytes};
 use crate::{
     MixerRow,
     modulators::{
-        Assignment, Destination, Item, Modulation, NoFreeConnection, Part, moved_macro, moved_step,
-        parameter,
+        Assignment, Destination, Item, Modulation, NoFreeConnection, Part, Setting, moved_macro,
+        moved_step, parameter,
     },
     sound,
 };
@@ -141,17 +141,17 @@ impl Session {
         Ok(true)
     }
 
-    /// Turns the parameter of a modulator that has this name.
+    /// Turns a setting of a modulator.
     pub(crate) fn turn_modulator(
         &mut self,
         track: TrackIndex,
         slot: SlotIndex,
-        name: &str,
+        setting: Setting,
         detents: i8,
     ) -> Result<(), HistoryError> {
         let settings = self.modulation.track(track).get(slot);
         let kind = settings.kind();
-        let Some(descriptor) = parameter(kind, name) else {
+        let Some(descriptor) = parameter(kind, setting) else {
             return Ok(());
         };
         let old = settings.value(descriptor);

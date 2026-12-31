@@ -24,7 +24,8 @@ use crate::{
     chop::ChopValue,
     live::Moved,
     modulators::{
-        Connection, Destination, Field, ModulatorSettings, is_movable, pages, parameter, sources,
+        Connection, Destination, Field, ModulatorSettings, Setting, is_movable, pages, parameter,
+        sources,
     },
     pages::MAIN_VALUES,
     shapes,
@@ -82,10 +83,10 @@ impl Plot {
         let movement = match kind {
             ModulatorKind::Envelope => Movement::Stages(ends(settings)),
             ModulatorKind::Lfo => cycles(1),
-            ModulatorKind::Steps => cycles(settings.choice("Length") + 1),
+            ModulatorKind::Steps => cycles(settings.choice(Setting::Length) + 1),
             ModulatorKind::Random => {
                 let (note, cycle) = position.map_or((0, 0), |at| (at.note(), at.cycle()));
-                match settings.choice("Repeat") {
+                match settings.choice(Setting::Repeat) {
                     0 => Movement::Cycles {
                         note,
                         first: cycle - cycle % u32::from(RANDOM_VALUES),
@@ -205,17 +206,17 @@ fn split(cycles: f32) -> (u32, f32) {
 
 /// Returns where the stages of an envelope end. Short times get more room than their share.
 fn ends(settings: &ModulatorSettings) -> [f32; 5] {
-    let width = |name| {
-        let descriptor = parameter(ModulatorKind::Envelope, name);
+    let width = |setting| {
+        let descriptor = parameter(ModulatorKind::Envelope, setting);
         let value = descriptor.map_or(Norm::ZERO, |descriptor| settings.value(descriptor));
         STAGE_WIDTH * root(value.to_f32())
     };
     let widths = [
-        width("Attack"),
-        width("Hold"),
-        width("Decay"),
+        width(Setting::Attack),
+        width(Setting::Hold),
+        width(Setting::Decay),
         SUSTAIN_WIDTH,
-        width("Release"),
+        width(Setting::Release),
     ];
     let mut end = 0.0;
     widths.map(|width| {
@@ -467,23 +468,21 @@ pub(super) fn page(canvas: &mut Canvas<'_>, interface: &Interface, session: &Ses
                     let Some(value) = settings.steps().get(step) else {
                         continue;
                     };
-                    (Some(&shapes::SOUND_LEVEL), percent(*value), "%")
+                    (&shapes::SOUND_LEVEL, percent(*value), "%")
                 }
-                Some(Field::Parameter(name)) => {
-                    let Some(descriptor) = parameter(kind, name) else {
+                Some(Field::Setting(setting)) => {
+                    let Some(descriptor) = parameter(kind, setting) else {
                         continue;
                     };
                     let (label, unit) = value::text(descriptor, settings.value(descriptor));
-                    (icon(name), label, unit)
+                    (icon(setting), label, unit)
                 }
             };
-            let is_synchronized = settings.choice("Division") > 0;
-            let has_effect = field != Some(Field::Parameter("Rate")) || !is_synchronized;
+            let is_synchronized = settings.choice(Setting::Division) > 0;
+            let has_effect = field != Some(Field::Setting(Setting::Rate)) || !is_synchronized;
             let (back, front, text) = colours(colour, has_effect, theme::QUIET_PANEL);
             let area = value_card(canvas, column, back);
-            if let Some(icon) = icon {
-                canvas.icon(icon, (area.x + 16, area.y + 7), front);
-            }
+            canvas.icon(icon, (area.x + 16, area.y + 7), front);
             value_text(canvas, area, (label.as_str(), unit), text);
         }
     }
@@ -491,26 +490,25 @@ pub(super) fn page(canvas: &mut Canvas<'_>, interface: &Interface, session: &Ses
     marks(canvas, number, pages(kind).len());
 }
 
-fn icon(name: &str) -> Option<&'static Icon> {
-    Some(match name {
-        "Shape" => &shapes::TONE,
-        "Rate" | "Division" => &shapes::TIME,
-        "Phase" => &shapes::SPACING,
-        "Skew" => &shapes::WIDTH,
-        "Restart" => &shapes::GLIDE_WHEN,
-        "Attack" => &shapes::ATTACK,
-        "Hold" => &shapes::HOLD,
-        "Decay" => &shapes::DECAY,
-        "Sustain" => &shapes::SUSTAIN,
-        "Release" => &shapes::RELEASE,
-        "Bend" => &shapes::FALL,
-        "Slew" | "Smoothness" => &shapes::GLIDE,
-        "Polarity" => &shapes::POLARITY,
-        "Range" => &shapes::RANGE,
-        "Step" => &shapes::STEP,
-        "Length" | "Repeat" => &shapes::INTERVAL,
-        _ => return None,
-    })
+const fn icon(setting: Setting) -> &'static Icon {
+    match setting {
+        Setting::Shape => &shapes::TONE,
+        Setting::Rate | Setting::Division => &shapes::TIME,
+        Setting::Phase => &shapes::SPACING,
+        Setting::Skew => &shapes::WIDTH,
+        Setting::Restart => &shapes::GLIDE_WHEN,
+        Setting::Attack => &shapes::ATTACK,
+        Setting::Hold => &shapes::HOLD,
+        Setting::Decay => &shapes::DECAY,
+        Setting::Sustain => &shapes::SUSTAIN,
+        Setting::Release => &shapes::RELEASE,
+        Setting::Bend => &shapes::FALL,
+        Setting::Slew | Setting::Smoothness => &shapes::GLIDE,
+        Setting::Polarity => &shapes::POLARITY,
+        Setting::Range => &shapes::RANGE,
+        Setting::Step => &shapes::STEP,
+        Setting::Length | Setting::Repeat => &shapes::INTERVAL,
+    }
 }
 
 /// Writes an amount in percent.

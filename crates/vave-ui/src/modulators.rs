@@ -7,6 +7,7 @@ use vave_mod::{
     Access, Amount, CONNECTIONS, Connection as PatchConnection, ConnectionIndex, Curve, Descriptor,
     InsertIndex, MACROS, MacroIndex, ModulatorKind, Norm, Patch, Place, SLOT_PARAMETERS, SLOTS,
     STEPS, SlotIndex, Source,
+    modulator_numbers::{envelope, lfo, random, steps},
 };
 use vave_seq::{OTHER_BYTES, TRACKS, TrackIndex};
 
@@ -75,9 +76,9 @@ impl ModulatorSettings {
         &self.steps
     }
 
-    /// Returns the entry of a list that the parameter with this name selects, or 0.
-    pub(crate) fn choice(&self, name: &str) -> u8 {
-        parameter(self.kind, name).map_or(0, |descriptor| match descriptor.curve() {
+    /// Returns the entry of a list that a setting selects, or 0 if the kind does not have it.
+    pub(crate) fn choice(&self, setting: Setting) -> u8 {
+        parameter(self.kind, setting).map_or(0, |descriptor| match descriptor.curve() {
             Curve::Choices(names) => {
                 let count = u8::try_from(names.len()).unwrap_or(u8::MAX);
                 self.value(descriptor).choice(count)
@@ -88,8 +89,10 @@ impl ModulatorSettings {
 
     /// Returns the lowest and the highest output.
     fn outputs(&self) -> (f32, f32) {
-        let most = parameter(self.kind, "Range").map_or(1.0, |range| self.value(range).to_f32());
-        let is_unipolar = self.kind == ModulatorKind::Envelope || self.choice("Polarity") == 1;
+        let most =
+            parameter(self.kind, Setting::Range).map_or(1.0, |range| self.value(range).to_f32());
+        let is_unipolar =
+            self.kind == ModulatorKind::Envelope || self.choice(Setting::Polarity) == 1;
         (if is_unipolar { 0.0 } else { -most }, most)
     }
 
@@ -712,11 +715,82 @@ impl Part {
     }
 }
 
+/// What a parameter of a modulator does. Several kinds can have the same setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Setting {
+    Shape,
+    Rate,
+    Division,
+    Phase,
+    Skew,
+    Restart,
+    Polarity,
+    Attack,
+    Hold,
+    Decay,
+    Sustain,
+    Release,
+    Bend,
+    Length,
+    Slew,
+    Smoothness,
+    Range,
+    Step,
+    Repeat,
+}
+
+impl Setting {
+    /// Returns the number of the parameter of a kind, or `None` if the kind does not have the
+    /// setting.
+    const fn number(self, kind: ModulatorKind) -> Option<u8> {
+        Some(match kind {
+            ModulatorKind::Lfo => match self {
+                Self::Shape => lfo::SHAPE,
+                Self::Rate => lfo::RATE,
+                Self::Division => lfo::DIVISION,
+                Self::Phase => lfo::PHASE,
+                Self::Skew => lfo::SKEW,
+                Self::Restart => lfo::RESTART,
+                Self::Polarity => lfo::POLARITY,
+                _ => return None,
+            },
+            ModulatorKind::Envelope => match self {
+                Self::Attack => envelope::ATTACK,
+                Self::Hold => envelope::HOLD,
+                Self::Decay => envelope::DECAY,
+                Self::Sustain => envelope::SUSTAIN,
+                Self::Release => envelope::RELEASE,
+                Self::Bend => envelope::BEND,
+                _ => return None,
+            },
+            ModulatorKind::Steps => match self {
+                Self::Length => steps::LENGTH,
+                Self::Rate => steps::RATE,
+                Self::Division => steps::DIVISION,
+                Self::Slew => steps::SLEW,
+                Self::Restart => steps::RESTART,
+                _ => return None,
+            },
+            ModulatorKind::Random => match self {
+                Self::Rate => random::RATE,
+                Self::Division => random::DIVISION,
+                Self::Smoothness => random::SMOOTHNESS,
+                Self::Range => random::RANGE,
+                Self::Step => random::STEP,
+                Self::Restart => random::RESTART,
+                Self::Polarity => random::POLARITY,
+                Self::Repeat => random::REPEAT,
+                _ => return None,
+            },
+        })
+    }
+}
+
 /// What a knob changes on the page of a modulator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Field {
-    /// The parameter with this name.
-    Parameter(&'static str),
+    /// A parameter of the modulator.
+    Setting(Setting),
     /// The selected step.
     Step,
 }
@@ -727,28 +801,28 @@ pub(crate) type Fields = [Option<Field>; 4];
 pub(crate) const fn pages(kind: ModulatorKind) -> &'static [Fields] {
     const LFO: &[Fields] = &[
         [
-            Some(Field::Parameter("Shape")),
-            Some(Field::Parameter("Rate")),
-            Some(Field::Parameter("Phase")),
-            Some(Field::Parameter("Skew")),
+            Some(Field::Setting(Setting::Shape)),
+            Some(Field::Setting(Setting::Rate)),
+            Some(Field::Setting(Setting::Phase)),
+            Some(Field::Setting(Setting::Skew)),
         ],
         [
-            Some(Field::Parameter("Restart")),
-            Some(Field::Parameter("Polarity")),
-            Some(Field::Parameter("Division")),
+            Some(Field::Setting(Setting::Restart)),
+            Some(Field::Setting(Setting::Polarity)),
+            Some(Field::Setting(Setting::Division)),
             None,
         ],
     ];
     const ENVELOPE: &[Fields] = &[
         [
-            Some(Field::Parameter("Attack")),
-            Some(Field::Parameter("Decay")),
-            Some(Field::Parameter("Sustain")),
-            Some(Field::Parameter("Release")),
+            Some(Field::Setting(Setting::Attack)),
+            Some(Field::Setting(Setting::Decay)),
+            Some(Field::Setting(Setting::Sustain)),
+            Some(Field::Setting(Setting::Release)),
         ],
         [
-            Some(Field::Parameter("Hold")),
-            Some(Field::Parameter("Bend")),
+            Some(Field::Setting(Setting::Hold)),
+            Some(Field::Setting(Setting::Bend)),
             None,
             None,
         ],
@@ -756,29 +830,29 @@ pub(crate) const fn pages(kind: ModulatorKind) -> &'static [Fields] {
     const STEPS: &[Fields] = &[
         [
             Some(Field::Step),
-            Some(Field::Parameter("Length")),
-            Some(Field::Parameter("Rate")),
-            Some(Field::Parameter("Slew")),
+            Some(Field::Setting(Setting::Length)),
+            Some(Field::Setting(Setting::Rate)),
+            Some(Field::Setting(Setting::Slew)),
         ],
         [
-            Some(Field::Parameter("Restart")),
+            Some(Field::Setting(Setting::Restart)),
             None,
-            Some(Field::Parameter("Division")),
+            Some(Field::Setting(Setting::Division)),
             None,
         ],
     ];
     const RANDOM: &[Fields] = &[
         [
-            Some(Field::Parameter("Rate")),
-            Some(Field::Parameter("Smoothness")),
-            Some(Field::Parameter("Range")),
-            Some(Field::Parameter("Step")),
+            Some(Field::Setting(Setting::Rate)),
+            Some(Field::Setting(Setting::Smoothness)),
+            Some(Field::Setting(Setting::Range)),
+            Some(Field::Setting(Setting::Step)),
         ],
         [
-            Some(Field::Parameter("Restart")),
-            Some(Field::Parameter("Polarity")),
-            Some(Field::Parameter("Division")),
-            Some(Field::Parameter("Repeat")),
+            Some(Field::Setting(Setting::Restart)),
+            Some(Field::Setting(Setting::Polarity)),
+            Some(Field::Setting(Setting::Division)),
+            Some(Field::Setting(Setting::Repeat)),
         ],
     ];
     match kind {
@@ -789,22 +863,27 @@ pub(crate) const fn pages(kind: ModulatorKind) -> &'static [Fields] {
     }
 }
 
-/// Finds a parameter of a modulator by its name.
-pub(crate) fn parameter(kind: ModulatorKind, name: &str) -> Option<&'static Descriptor> {
-    let mut parameters = kind.descriptor().parameters().iter();
-    parameters.find(|descriptor| descriptor.name() == name)
+/// Returns the parameter that a setting of a kind changes, if the kind has it.
+pub(crate) fn parameter(kind: ModulatorKind, setting: Setting) -> Option<&'static Descriptor> {
+    let number = setting.number(kind)?;
+    kind.descriptor().parameters().get(usize::from(number))
 }
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
+    use std::format;
+
     use vave_engine::SYNTHESIZER;
     use vave_mod::{
         Amount, MacroIndex, ModulatorKind, Norm, Scope, SlotIndex, Source, VOICE_CONNECTIONS,
     };
 
     use super::{
-        Assignment, Destination, Field, Item, ModulatorSettings, Modulators, Part, code, code_of,
-        is_movable, moved, moved_macro, pages, parameter, percent_of, place_of, source_of, sources,
+        Assignment, Destination, Field, Item, ModulatorSettings, Modulators, Part, Setting, code,
+        code_of, is_movable, moved, moved_macro, pages, parameter, percent_of, place_of, source_of,
+        sources,
     };
     use crate::TrackKind;
 
@@ -812,13 +891,15 @@ mod tests {
     fn the_pages_show_every_parameter() {
         for kind in ModulatorKind::ALL {
             let fields = pages(kind).iter().flatten().flatten();
-            let names = fields.filter_map(|field| match field {
-                Field::Parameter(name) => Some(*name),
+            let shown = fields.filter_map(|field| match field {
+                Field::Setting(setting) => Some((*setting, parameter(kind, *setting).unwrap())),
                 Field::Step => None,
             });
-            assert!(names.clone().all(|name| parameter(kind, name).is_some()));
+            for (setting, descriptor) in shown.clone() {
+                assert_eq!(format!("{setting:?}"), descriptor.name(), "{kind:?}");
+            }
             for descriptor in kind.descriptor().parameters() {
-                let is_shown = names.clone().any(|name| name == descriptor.name());
+                let is_shown = shown.clone().any(|(_, shown)| shown == descriptor);
                 assert!(is_shown, "{descriptor:?}");
             }
         }
@@ -830,12 +911,12 @@ mod tests {
         let slot = SlotIndex::new(0).unwrap();
         let destination = Destination::of_instrument(8);
         let half = Amount::new(Amount::ONE.steps() / 2).unwrap();
-        let mut reach_of = |kind: ModulatorKind, changes: &[(&str, Norm)], amount| {
+        let mut reach_of = |kind: ModulatorKind, changes: &[(Setting, Norm)], amount| {
             let settings = &mut modulators.settings[0];
             *settings = ModulatorSettings::START;
             settings.kind = kind;
-            for (name, value) in changes {
-                let number = parameter(kind, name).unwrap().number();
+            for (setting, value) in changes {
+                let number = parameter(kind, *setting).unwrap().number();
                 settings.values[kind as usize][usize::from(number)] = *value;
             }
             modulators.assignments[0] = Some(Assignment {
@@ -845,17 +926,17 @@ mod tests {
             });
             modulators.reach(destination).unwrap()
         };
-        let up = ("Polarity", Norm::ONE);
+        let up = (Setting::Polarity, Norm::ONE);
         assert_eq!(reach_of(ModulatorKind::Lfo, &[], half), (-0.5, 0.5));
         assert_eq!(reach_of(ModulatorKind::Lfo, &[up], half), (0.0, 0.5));
         assert_eq!(reach_of(ModulatorKind::Envelope, &[], half), (0.0, 0.5));
-        let changes = [("Range", Norm::HALF)];
+        let changes = [(Setting::Range, Norm::HALF)];
         assert_eq!(
             reach_of(ModulatorKind::Random, &changes, half),
             (-0.25, 0.25)
         );
         let down = Amount::new(-half.steps()).unwrap();
-        let changes = [("Range", Norm::HALF), up];
+        let changes = [(Setting::Range, Norm::HALF), up];
         assert_eq!(
             reach_of(ModulatorKind::Random, &changes, down),
             (-0.25, 0.0)

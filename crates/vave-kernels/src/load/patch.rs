@@ -5,7 +5,7 @@ use vave_mod::{
     Amount, Connection, ConnectionIndex, Curve, Descriptor, Interpolation, Lane, LaneIndex,
     MACRO_PARAMETERS, MacroIndex, Modulator, ModulatorKind, ModuleDescriptor, ModuleKind, Norm,
     NoteValue, NoteValues, PatchChange, Place, Scope, Segment, SlotIndex, SongPosition, Source,
-    TrackModulation, Unit, VoiceIndex,
+    TrackModulation, Unit, VoiceIndex, modulator_numbers::random,
 };
 
 /// The part of a quarter note that passes in one control tick at 120 BPM, which is
@@ -140,9 +140,9 @@ pub(super) fn set_up(track: &mut TrackModulation, filling: Filling) {
         apply(track, PatchChange::Slot(slot, Some(modulator)));
         if matches!(filling.slots, Slots::Wandering) {
             for parameter in modulator.kind().descriptor().parameters() {
-                let value = match parameter.name() {
-                    "Rate" | "Smoothness" => Norm::ONE,
-                    "Step" => Norm::ZERO,
+                let value = match parameter.number() {
+                    random::RATE | random::SMOOTHNESS => Norm::ONE,
+                    random::STEP => Norm::ZERO,
                     _ => continue,
                 };
                 let place = Place::Slot(slot);
