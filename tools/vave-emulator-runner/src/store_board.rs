@@ -10,8 +10,10 @@ use crate::{
     bus::FLASH_CONTROL,
     clock::RAM,
     cpu1::{CPU1_CONTROL, EXCEPTION_VECTOR},
+    emulator_package::record,
     machine::{ENTRY_OFFSET, FLASH_WINDOW},
-    unit::TIMER4_CONTROL,
+    package::{AREA_ATTRIBUTE, AREA_NAME, RECORD_BYTES},
+    unit::TIMER4_COUNT,
 };
 use fm1_core::{Bus as _, Cpu};
 use fm1_soc::Soc;
@@ -44,7 +46,6 @@ const SHOWN: Range<u32> = window_address(STORE.start)..window_address(STORE.end)
 const APPLICATION: Range<u32> = FLASH_WINDOW..SHOWN.start;
 const LINE: u32 = 32;
 pub(crate) const CYCLES_PER_MS: u64 = 240_000;
-pub(crate) const TIMER4_COUNT: u32 = TIMER4_CONTROL + 4;
 /// How many cycles pass at each read of the timer while the image waits for nothing, 40 us.
 const HOPELESS_CYCLES: u64 = 9_600;
 /// Longer than the work between two looks at the chip, 5 ms at 240 MHz.
@@ -209,7 +210,7 @@ pub(crate) struct StoreBoard {
     misuse: Option<String>,
 }
 
-fn index(address: u32) -> usize {
+pub(crate) fn index(address: u32) -> usize {
     usize::try_from(address).unwrap_or(usize::MAX)
 }
 
@@ -231,9 +232,8 @@ fn pattern(address: usize) -> u8 {
 pub(crate) fn chip(image: &[u8], size: u32) -> Vec<u8> {
     let mut memory: Vec<u8> = (0..CHIP_BYTES).map(pattern).collect();
     let mut header = [0xff; ENTRY_OFFSET as usize];
-    let words = [FLASH_WINDOW + u32::from(ENTRY_OFFSET), size, 0x83].map(u32::to_le_bytes);
-    header[4..16].copy_from_slice(words.as_flattened());
-    header[16..30].copy_from_slice(b"app_area_head\0");
+    let entry = index(FLASH_WINDOW + u32::from(ENTRY_OFFSET));
+    header[..RECORD_BYTES].copy_from_slice(&record(AREA_NAME, entry, index(size), AREA_ATTRIBUTE));
     let application = &mut memory[APPLICATION_START..];
     application[..header.len()].copy_from_slice(&header);
     application[header.len()..][..image.len()].copy_from_slice(image);
@@ -622,6 +622,18 @@ impl StoreBoard {
         self.control = value;
     }
 
+    /// Returns whether an address lies in a register of the driver that takes whole words only.
+    pub(crate) fn takes_words_only(address: u32) -> bool {
+        matches!(address & !3, FLASH_CONTROL | PLAIN_FIRST | PLAIN_LAST) || SPI.contains(&address)
+    }
+
+    /// Puts bytes on the chip as if it had held them from the beginning.
+    pub(crate) fn hold(&mut self, start: usize, bytes: &[u8]) {
+        for memory in [&mut self.first, &mut self.memory] {
+            memory[start..][..bytes.len()].copy_from_slice(bytes);
+        }
+    }
+
     /// Takes a write, and returns whether the emulator does not need it.
     pub(crate) fn write(&mut self, soc: &mut Soc, address: u32, value: u32) -> bool {
         let now = soc.periph.cycles;
@@ -730,6 +742,7 @@ impl StoreBoard {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::board::Board;
 
     const SPI_CONTROL: u32 = SPI.start;
     const SPI_SPEED: u32 = SPI.start + 4;
@@ -812,6 +825,27 @@ mod tests {
                 let case = format!("{address:#07x} {use_of_chip:?}: {complaint:?}");
                 assert_eq!(complaint.is_none(), passes, "{case}");
             }
+        }
+    }
+
+    #[test]
+    fn a_byte_written_to_a_register_of_whole_words_is_found() {
+        for (register, is_found) in [
+            (FLASH_CONTROL, true),
+            (PLAIN_FIRST + 1, true),
+            (PLAIN_LAST, true),
+            (SPI_CONTROL, true),
+            (SPI_SPEED + 3, true),
+            (DESCRAMBLING, false),
+        ] {
+            let memory = chip(&[], size_of_image(&[]));
+            let port = FlashPort::new(VARIANT, Facts::fm1(0).status);
+            let store = StoreBoard::new(Facts::fm1(0), Use::Saves, port, memory);
+            let mut board = Board::power_on_with_store(&[], 240, store);
+            board.bus().write8(register, 1);
+            let misuse = board.bus().misuse().unwrap_or_default();
+            let found = misuse.contains("a part of the register");
+            assert_eq!(found, is_found, "{register:#07x}: {misuse:?}");
         }
     }
 

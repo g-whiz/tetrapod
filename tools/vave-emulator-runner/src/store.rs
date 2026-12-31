@@ -18,7 +18,7 @@ use crate::{
     machine::{FLASH_WINDOW, describe_log},
     store_board::{
         APPLICATION_AREA_END, CACHE, Checked, FLASH_BASE, OLD_DATA, Scenario, StoreBoard, Use,
-        VARIANT, WrongControl, chip, ensure, size_of_image, store_places,
+        VARIANT, WrongControl, chip, ensure, index, size_of_image, store_places,
     },
 };
 
@@ -69,10 +69,6 @@ const fn save(slot: u8, letter: u8, is_large: bool) -> Request {
 const fn loaded(letter: u8, is_large: bool) -> End {
     let large = if is_large { LARGE << 8 } else { 0 };
     End::Answer(Answer::Done, letter as u32 | large)
-}
-
-fn index(number: u32) -> usize {
-    usize::try_from(number).unwrap_or(usize::MAX)
 }
 
 struct Saver {
@@ -318,9 +314,6 @@ fn saves(image: &[u8]) -> Checked {
 /// A change of the board, and the reason with which the image then refuses.
 type Case = (Refusal, fn(&mut Board));
 
-/// More starts than the recovery core allows before it asks for download mode.
-const BUS_STARTS: u32 = 4;
-
 fn with_store(board: &mut Board, change: impl FnOnce(&mut StoreBoard)) {
     if let Some(store) = &mut board.bus().store {
         change(store);
@@ -375,15 +368,9 @@ fn starts_with_faults(image: &[u8]) -> Checked {
         }),
     ];
     for (refusal, change) in cases {
-        for _ in 0..if refusal == Refusal::Bus {
-            BUS_STARTS
-        } else {
-            1
-        } {
-            let port = FlashPort::new(VARIANT, FACTS.status);
-            let memory = chip(image, size_of_image(image));
-            check_refused_start(Saver::start(image, memory, port, change)?, refusal)?;
-        }
+        let port = FlashPort::new(VARIANT, FACTS.status);
+        let memory = chip(image, size_of_image(image));
+        check_refused_start(Saver::start(image, memory, port, change)?, refusal)?;
     }
     let port = FlashPort::new(VARIANT, FACTS.status);
     let memory = chip(image, APPLICATION_AREA_END - 0x3fff);

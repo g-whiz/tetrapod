@@ -1,7 +1,9 @@
 //! The scenarios in which a build writes one sector of the flash after a command of the host.
 
+use core::num::NonZeroU32;
+
 use vave_hal::{Refusal, simulated::Variant, store_range::TEST_SECTOR};
-use vave_project::crc32;
+use vave_project::{PLACE_BYTES, Project, ProjectSlot, crc32, write_copy};
 use vave_recovery::{SECTOR_MESSAGE, SectorAnswer, SectorState, WRITE_SECTOR_MESSAGE};
 
 use crate::{
@@ -11,6 +13,7 @@ use crate::{
         starts_again,
     },
     store::pairs_of_numbers,
+    store_board::{index, store_places},
     unit::{FULL_BATTERY, LOW_BATTERY, Unit, WATCHDOG_RESET},
 };
 
@@ -74,6 +77,21 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         begin(&mut unit)?;
         unit.expect_no_reset(SOON)?;
         expect_state(&mut unit, SectorState::LowBattery, 0)?;
+        expect_no_operation(&mut unit)?;
+        Ok(unit)
+    }),
+    ("write of one sector of a stored project", |images| {
+        let mut unit = told(images, FULL_BATTERY)?;
+        let mut copy = [0; PLACE_BYTES];
+        let slot = ProjectSlot::new(0).map_err(|error| error.to_string())?;
+        if !write_copy(&Project::new(), slot, NonZeroU32::MIN, &mut copy) {
+            return Err("the project does not fit in a place".to_owned());
+        }
+        let place = store_places().start + index(PLACE) * PLACE_BYTES;
+        store(&mut unit)?.hold(place, &copy);
+        begin(&mut unit)?;
+        unit.expect_no_reset(1_000)?;
+        expect_state(&mut unit, SectorState::Refused, Refusal::Project as u8)?;
         expect_no_operation(&mut unit)?;
         Ok(unit)
     }),

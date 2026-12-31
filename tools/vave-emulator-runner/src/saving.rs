@@ -1,23 +1,19 @@
 //! Saves projects with the firmware, as a user does at the panel.
 
-use core::{
-    num::NonZeroU32,
-    sync::atomic::{AtomicUsize, Ordering},
-};
-use std::{
-    sync::{Mutex, PoisonError},
-    thread,
-};
+use core::num::NonZeroU32;
 
+use fm1_core::Bus as _;
 use vave_hal::{
-    Facts,
+    Facts, Refusal,
     simulated::{Extent, FlashPort, Variant},
 };
+use vave_kernels::fill_largest_project;
 use vave_mod::Patch;
 use vave_project::{
     CATALOGUE, FlashError, FlashPlace, PAGE_BYTES, PLACE_BYTES, PageIndex, Project, ProjectFlash,
     ProjectSlot, SectorIndex, SlotContent, Store, write_copy,
 };
+use vave_recovery::{FlashAnswer, SectorMark};
 use vave_seq::{
     ClipId, ClipIndex, ClipStep, Edit, Note, NoteLength, NoteNumber, Pitch, TrackIndex,
 };
@@ -25,10 +21,12 @@ use vave_seq::{
 use crate::{
     block::{clock_ticks_at, with_clock_ticks},
     board::{Board, Stop},
+    clock::RAM,
     flash_sector::written_byte,
     instrument::LOUD,
     machine::NOMINAL_MHZ,
-    prototype::{CLIP_KEYS, EDIT, FIRST_KEY, HOME, PLAY, SCENE_KEY, SEL, SELECT, Script},
+    pool::failures_of,
+    prototype::{CLIP_KEYS, EDIT, FIRST_KEY, HOME, LIT, PLAY, SCENE_KEY, SEL, SELECT, Script},
     store_board::{
         CYCLES_PER_MS, Checked, OLD_DATA, RECOVERY_CYCLES, Scenario, StoreBoard, Use, chip, ensure,
         size_of_image, store_places, test_places,
@@ -39,8 +37,6 @@ use crate::{
 const SAVE: u8 = 9;
 /// The white keys of two steps, which have no note in an empty project.
 const STEPS: [u8; 2] = [FIRST_KEY, FIRST_KEY + 2];
-/// The part of the time for which a lit light is on at least.
-const LIT: f32 = 0.03;
 /// Longer than the start takes, with its pictures and its looks at the flash.
 const START_MILLIS: u64 = 3_000;
 /// Longer than a small project takes with the slowest chip, with the pauses.
@@ -56,6 +52,8 @@ const VARIANT: Variant = Variant {
     ..Variant::new(CYCLES_PER_MS * 29 / 2, CYCLES_PER_MS * 11 / 5)
 };
 const INSTRUCTIONS_PER_STEP: u32 = 20_000;
+/// Gives a load of the largest project about 28 ms.
+const SLOW_MHZ: u32 = 60;
 
 /// The five places of a chip, which nothing can write.
 struct Places<'a>(&'a [[u8; PLACE_BYTES]]);
@@ -97,9 +95,17 @@ fn project_in(memory: &[u8], slot: u8) -> Checked<Option<u32>> {
     Ok(state.checksum())
 }
 
-/// Returns a chip that holds nothing but a project with as many notes as a song can have, in the
-/// first slot.
-fn with_full_song(image: &[u8]) -> Checked<Vec<u8>> {
+/// Returns a project of the largest size.
+fn largest_project() -> Checked<Project> {
+    let mut project = Project::new();
+    ensure(fill_largest_project(&mut project), || {
+        "the project does not take everything".to_owned()
+    })?;
+    Ok(project)
+}
+
+/// Returns a project with as many notes as a song can have.
+fn full_song() -> Checked<Project> {
     let mut project = Project::new();
     let pitch = NoteNumber::new(60).map(Pitch::Note);
     let pitch = pitch.map_err(|error| error.to_string())?;
@@ -114,10 +120,15 @@ fn with_full_song(image: &[u8]) -> Checked<Vec<u8>> {
             }
         }
     }
+    Ok(project)
+}
+
+/// Returns a chip that holds nothing but a project in the first slot.
+fn chip_with(image: &[u8], project: &Project) -> Checked<Vec<u8>> {
     let slot = ProjectSlot::new(0).map_err(|error| error.to_string())?;
     let mut bytes = [0; PLACE_BYTES];
     ensure(
-        write_copy(&project, slot, NonZeroU32::MIN, &mut bytes),
+        write_copy(project, slot, NonZeroU32::MIN, &mut bytes),
         || "the project does not fit in a place".to_owned(),
     )?;
     let mut memory = chip(image, size_of_image(image));
@@ -135,6 +146,12 @@ struct Pace {
     feed_age: u64,
     /// The longest time between two feeds of the watchdog.
     unfed: u64,
+}
+
+/// Returns the addresses of the words in which the firmware marks an operation.
+fn mark_places() -> [u32; SectorMark::WORDS] {
+    let start = u32::try_from(SectorMark::ADDRESS).unwrap_or(u32::MAX);
+    [start, start + 4]
 }
 
 /// A unit with the firmware that saves projects.
@@ -155,18 +172,51 @@ impl<'a> Unit<'a> {
 
     /// Switches a unit on and lets it write once its first picture shows.
     fn start(image: &'a [u8], port: FlashPort, memory: Vec<u8>) -> Checked<Self> {
+        Self::start_at(image, NOMINAL_MHZ, port, memory)
+    }
+
+    /// Switches a unit on whose processors run at `mhz`, which the image has to expect.
+    fn start_at(image: &'a [u8], mhz: u32, port: FlashPort, memory: Vec<u8>) -> Checked<Self> {
+        let mut unit = Self::switch_on(image, mhz, port, memory);
+        unit.begin()?;
+        Ok(unit)
+    }
+
+    /// Returns a unit that has not run any instruction.
+    fn switch_on(image: &'a [u8], mhz: u32, port: FlashPort, memory: Vec<u8>) -> Self {
         let store = StoreBoard::new(Facts::fm1(0), Use::SavesProjects, port, memory);
-        let mut board = Board::power_on_with_store(image, NOMINAL_MHZ, store);
+        let mut board = Board::power_on_with_store(image, mhz, store);
         board.bus().expect_second_core();
         board.bus().soc.periph.adc_value[BATTERY_CHANNEL] = FULL_BATTERY;
         let script = Script::new(board, b"");
-        let mut unit = Self { image, script };
-        unit.wait(START_MILLIS)?;
-        ensure(unit.operations()? == 0, || {
+        Self { image, script }
+    }
+
+    fn begin(&mut self) -> Checked {
+        self.wait(START_MILLIS)?;
+        ensure(self.operations()? == 0, || {
             "the start erases or programs".to_owned()
         })?;
-        unit.store()?.allow_writes();
-        Ok(unit)
+        self.store()?.allow_writes();
+        Ok(())
+    }
+
+    /// Expects this reason in the answer for the host, which lies in RAM.
+    fn expect_reason(&mut self, refusal: Option<Refusal>) -> Checked {
+        let expected = refusal.map_or(0, |refusal| refusal as u8);
+        let bus = self.script.board.bus();
+        let words: Vec<_> = RAM.step_by(4).map(|address| bus.read32(address)).collect();
+        let found: Vec<_> = words
+            .windows(FlashAnswer::BYTES / 4)
+            .filter_map(|words| {
+                let bytes: Vec<_> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+                FlashAnswer::from_message(bytes.try_into().ok()?)
+            })
+            .map(|answer| answer.refusal)
+            .collect();
+        ensure(found.contains(&expected), || {
+            format!("the answers for the host have the reasons {found:?}, expected {expected}")
+        })
     }
 
     fn store(&mut self) -> Checked<&mut StoreBoard> {
@@ -311,10 +361,19 @@ impl<'a> Unit<'a> {
     }
 
     /// Switches the power off and on again.
-    fn restart(mut self, extent: Extent) -> Checked<Self> {
+    fn restart(self, extent: Extent) -> Checked<Self> {
+        self.restart_with(extent, [0; 2])
+    }
+
+    /// Does the same, and then puts the mark of an operation that a reset has ended into RAM.
+    fn restart_with(mut self, extent: Extent, mark: [u32; SectorMark::WORDS]) -> Checked<Self> {
         let now = self.script.board.soc().periph.cycles;
         let (port, memory) = self.store()?.lose_power(now, VARIANT, extent);
-        let mut unit = Self::start(self.image, port, memory)?;
+        let mut unit = Self::switch_on(self.image, NOMINAL_MHZ, port, memory);
+        for (address, word) in mark_places().into_iter().zip(mark) {
+            unit.script.board.bus().write32(address, word);
+        }
+        unit.begin()?;
         unit.expect_save_light(false, "after a start")?;
         Ok(unit)
     }
@@ -432,10 +491,24 @@ fn saves_while_notes_fade(image: &[u8]) -> Checked {
     })
 }
 
+/// Copies a project of the largest size with a slow processor, which takes longer for the load than
+/// the pause before an operation lasts. The caches of the chip make it that slow.
+fn copies_slowly(image: &[u8]) -> Checked {
+    let image = &*with_clock_ticks(image, clock_ticks_at(SLOW_MHZ));
+    let port = FlashPort::new(VARIANT, Facts::fm1(0).status);
+    let memory = chip_with(image, &largest_project()?)?;
+    let mut unit = Unit::start_at(image, SLOW_MHZ, port, memory)?;
+    unit.copy()?;
+    ensure(
+        unit.project()?.is_some() && unit.project_in(1)?.is_some(),
+        || "the copy or the original is missing".to_owned(),
+    )
+}
+
 /// Copies a project with a full song, and deletes the original.
 fn copies_and_deletes(image: &[u8]) -> Checked {
     let port = FlashPort::new(VARIANT, Facts::fm1(0).status);
-    let mut unit = Unit::start(image, port, with_full_song(image)?)?;
+    let mut unit = Unit::start(image, port, chip_with(image, &full_song()?)?)?;
     let original = unit.project()?;
     ensure(original.is_some() && unit.project_in(1)?.is_none(), || {
         "the chip does not hold one project".to_owned()
@@ -559,7 +632,18 @@ fn loses_no_project(image: &[u8], loss: &Loss) -> Checked {
     start().map_err(|reason| format!("a power cut {}: {reason}", loss.moment))
 }
 
-/// Lets the chip stay busy for ever at an erase. The firmware has to reset the cores.
+/// Lets the second processor never start. Nothing is written then until the next start.
+fn refuses_without_second_processor(image: &[u8]) -> Checked {
+    let port = FlashPort::new(VARIANT, Facts::fm1(0).status);
+    let mut unit = Unit::switch_on(image, NOMINAL_MHZ, port, chip(image, size_of_image(image)));
+    unit.script.board.bus().cpu1_rules.never_starts = true;
+    unit.begin()?;
+    unit.expect_reason(Some(Refusal::SecondProcessor))?;
+    unit.expect_no_write("a second processor that does not start")
+}
+
+/// Lets the chip stay busy for ever at an erase. The firmware has to reset the cores, and the next
+/// start has to tell why.
 fn resets(image: &[u8]) -> Checked {
     let mut unit = Unit::new(image)?;
     unit.change(STEPS[0])?;
@@ -576,25 +660,34 @@ fn resets(image: &[u8]) -> Checked {
                 ensure(!interrupts_enabled, || {
                     "interrupts are enabled at the reset".to_owned()
                 })?;
-                let mut unit = unit.restart(Extent::None)?;
+                let board = &mut unit.script.board;
+                let mark = mark_places().map(|address| board.bus().read32(address));
+                let mut unit = unit.restart_with(Extent::None, mark)?;
+                unit.expect_reason(Some(Refusal::Interrupted))?;
                 ensure(unit.project()?.is_none(), || {
                     "an erase that never ended gives a project".to_owned()
                 })?;
                 unit.change(STEPS[0])?;
-                return unit.await_save().map(|_| ());
+                unit.await_save()?;
+                return unit.expect_reason(None);
             }
         }
     }
     Err("a chip that stays busy leads to no reset".to_owned())
 }
 
-const SCENARIOS: [Scenario; 7] = [
+const SCENARIOS: [Scenario; 9] = [
     ("save and load", saves_and_loads),
     ("old data of other firmware", saves_over_old_data),
     ("save while notes fade", saves_while_notes_fade),
     ("copy and deletion", copies_and_deletes),
+    ("slow copy of the largest project", copies_slowly),
     ("slow chips", saves_with_slow_chips),
     ("refusals", refuses),
+    (
+        "second processor that never starts",
+        refuses_without_second_processor,
+    ),
     ("chip that stays busy", resets),
 ];
 
@@ -627,24 +720,7 @@ pub fn check_saving(image: &[u8]) -> Result<(usize, usize), String> {
     let losses = losses(image)?;
     let scenarios = SCENARIOS.iter().map(Run::Scenario);
     let runs: Vec<_> = scenarios.chain(losses.iter().map(Run::Loss)).collect();
-    let next = AtomicUsize::new(0);
-    let failures = Mutex::new(Vec::new());
-    let workers = thread::available_parallelism().map_or(1, usize::from);
-    thread::scope(|scope| {
-        for _ in 0..workers.min(runs.len()) {
-            scope.spawn(|| {
-                while let Some(run) = runs.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    if let Err(reason) = run.go(image) {
-                        let mut failures = failures.lock().unwrap_or_else(PoisonError::into_inner);
-                        failures.push(reason);
-                    }
-                }
-            });
-        }
-    });
-    let failures = failures
-        .into_inner()
-        .unwrap_or_else(PoisonError::into_inner);
+    let failures = failures_of(&runs, |run| run.go(image));
     if failures.is_empty() {
         Ok((SCENARIOS.len(), losses.len()))
     } else {

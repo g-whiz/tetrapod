@@ -2,7 +2,10 @@
 
 use core::{error::Error, fmt, ops::Range};
 
-use crate::machine::holds_log_register;
+use crate::{
+    machine::holds_log_register,
+    store_board::{APPLICATION_AREA_END, index},
+};
 
 /// The identities that a package may name, which tell the release build from the
 /// test build: the model, and a number that no stock firmware uses.
@@ -22,8 +25,6 @@ pub(crate) const LIST_KEY: u16 = 0xffff;
 
 pub(crate) const SECTOR_BYTES: usize = 0x1000;
 pub(crate) const BOOT_BYTES: usize = 0x4000;
-/// The end of the part of the flash that a build of this project may change.
-const APPLICATION_AREA_END: usize = include!("../../../scripts/application-area-end.txt");
 pub(crate) const ERASED: u8 = 0xff;
 
 const CHIP_KEY: u16 = 0x980f;
@@ -31,7 +32,7 @@ const CHIP_KEY: u16 = 0x980f;
 const LINE_BYTES: usize = 32;
 pub(crate) const RECORD_BYTES: usize = 0x20;
 pub(crate) const AREA_NAME: &[u8] = b"app_area_head";
-const AREA_ATTRIBUTE: u8 = 0x83;
+pub(crate) const AREA_ATTRIBUTE: u8 = 0x83;
 pub(crate) const APPLICATION_NAME: &[u8] = b"app.bin";
 /// The record of the read-only data that a build may keep in sectors of its own.
 const RECORDINGS_NAME: &[u8] = b"assets.bin";
@@ -94,7 +95,7 @@ impl Package {
             .filter(|(_, area)| !area.is_empty())
             .ok_or_else(|| PackageError::new("flash.bin ends before the application area"))?;
         ensure(
-            flash.len() <= APPLICATION_AREA_END,
+            flash.len() <= index(APPLICATION_AREA_END),
             "flash.bin ends beyond the application area",
         )?;
         ensure(
@@ -347,7 +348,7 @@ fn length(record: &[u8; RECORD_BYTES], name: &str) -> Result<usize, PackageError
     let [_, _, _, _, _, _, _, _, a, b, c, d, ..] = *record;
     usize::try_from(u32::from_le_bytes([a, b, c, d]))
         .ok()
-        .filter(|length| *length <= APPLICATION_AREA_END)
+        .filter(|length| *length <= index(APPLICATION_AREA_END))
         .ok_or_else(|| PackageError::new(format!("the record {name} gives an impossible length")))
 }
 

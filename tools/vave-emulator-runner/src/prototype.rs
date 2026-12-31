@@ -48,7 +48,7 @@ const PRESETS: u8 = 6;
 
 /// The matrix lights each of its 11 columns in turn, so a lit LED is on for about 9 % of the
 /// time, and this part of it tells a lit one from a dark one.
-const LIT: f32 = 0.03;
+pub(crate) const LIT: f32 = 0.03;
 
 /// The loudest sample that counts as silence, of 32,768.
 const SILENCE: u16 = 8;

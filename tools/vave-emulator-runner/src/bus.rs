@@ -717,7 +717,7 @@ impl Bus for BoardBus {
         self.soc.fetch32(address)
     }
     fn write8(&mut self, address: u32, value: u8) {
-        if self.write_store(address, value.into()) {
+        if !StoreBoard::takes_words_only(address) && self.write_store(address, value.into()) {
             return;
         }
         self.clock.note_narrow_write(address);

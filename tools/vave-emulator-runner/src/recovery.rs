@@ -2,17 +2,7 @@
 //! ones in which it must leave the firmware alone. They run together with those
 //! of the clock and the status message.
 
-use core::{
-    cell::Cell,
-    error::Error,
-    fmt,
-    ops::RangeInclusive,
-    sync::atomic::{AtomicUsize, Ordering},
-};
-use std::{
-    sync::{Mutex, PoisonError},
-    thread,
-};
+use core::{cell::Cell, error::Error, fmt, ops::RangeInclusive};
 
 use fm1_soc::p33::P33;
 
@@ -27,6 +17,7 @@ use crate::{
     cpu1::Program,
     flash_look, flash_sector,
     instrument::LOUD,
+    pool::failures_of,
     prototype::{FIRST_KEY, SCENE_KEY},
     second_core,
     unit::{Answer, CONNECTION_MS, MHZ, Unit, WATCHDOG_RESET, record_words},
@@ -1258,26 +1249,9 @@ pub fn check_recovery_within(
         return Err(RecoveryError::ClockTicks);
     }
     let scenarios = chosen(test, only, part);
-    let next = AtomicUsize::new(0);
-    let failures = Mutex::new(Vec::new());
-    let workers = thread::available_parallelism().map_or(1, usize::from);
-    thread::scope(|scope| {
-        for _ in 0..workers.min(scenarios.len()) {
-            scope.spawn(|| {
-                while let Some(scenario) = scenarios.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    if let Err(error) = run(release, test, connection_ms, *scenario) {
-                        failures
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .push((scenario.0, error));
-                    }
-                }
-            });
-        }
+    let failures = failures_of(&scenarios, |scenario| {
+        run(release, test, connection_ms, *scenario).map_err(|error| (scenario.0, error))
     });
-    let failures = failures
-        .into_inner()
-        .unwrap_or_else(PoisonError::into_inner);
     if failures.is_empty() {
         Ok(scenarios.len())
     } else {

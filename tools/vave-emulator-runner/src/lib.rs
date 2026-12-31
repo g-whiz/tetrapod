@@ -59,6 +59,7 @@ mod load;
 mod machine;
 mod package;
 mod panel;
+mod pool;
 mod prototype;
 mod ram_reader;
 mod ram_timing;
