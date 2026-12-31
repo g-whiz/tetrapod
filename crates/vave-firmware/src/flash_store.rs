@@ -6,7 +6,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use vave_hal::{Device, Facts, Found, Refusal, Reports, StoreFlash};
 use vave_recovery::FlashAnswer;
 #[cfg(any(feature = "store-sector", feature = "store"))]
-use {crate::panel_lines, fm1::time::cycles, vave_hal::Reporter, vave_recovery::TICKS_PER_MS};
+use {crate::panel_lines, fm1::time::cycles, vave_hal::Reporter};
 
 #[cfg(feature = "store")]
 use {crate::retained, vave_recovery::SectorMark};
@@ -24,21 +24,7 @@ const LOOKS_BESIDE: u32 = 32;
 pub(crate) const BATTERY_LIMIT: u16 = 565;
 /// A pause in which the recovery core feeds the watchdog for sure, and the driver learns of it.
 #[cfg(any(feature = "store-sector", feature = "store"))]
-pub(crate) const PAUSE_TICKS: u32 = 350 * TICKS_PER_MS;
-/// The pause while the last feed is young enough, in which the audio path and USB report.
-#[cfg(feature = "store")]
-const SHORT_PAUSE_TICKS: u32 = 20 * TICKS_PER_MS;
-/// The oldest feed with which a short pause suffices. The driver may still wait for a report for
-/// 100 ms after it, and an operation masks the interrupts from then on.
-#[cfg(feature = "store")]
-const SHORT_PAUSE_FEED_AGE: u32 = Reports::LONGEST_FEED_AGE - 200 * TICKS_PER_MS;
-
-/// The time without masked interrupts after which the recovery core has fed the watchdog. It
-/// feeds every 250 ms, as long as every path makes progress, or a little later when the bridge
-/// to the watchdog is in use.
-#[cfg(any(feature = "store-sector", feature = "store"))]
-const FEED_LAG_TICKS: u32 = 300 * TICKS_PER_MS;
-
+pub(crate) const PAUSE_TICKS: u32 = Reports::LONG_PAUSE;
 static REPORTS: Reports = Reports::new();
 /// When interrupts were last masked for an operation.
 #[cfg(any(feature = "store-sector", feature = "store"))]
@@ -196,16 +182,10 @@ pub(crate) fn note(path: vave_recovery::Path) {
     REPORTS.note(reporter, cycles());
 }
 
-/// Notes for the driver that the recovery core has just run, which does not tell whether it has
-/// fed the watchdog. After an operation, only a tick that comes late enough counts. The time is
-/// then never later than the last feed as long as every path reports, and the driver writes only
-/// then.
+/// Notes for the driver that the recovery core has just run.
 #[cfg(any(feature = "store-sector", feature = "store"))]
 pub(crate) fn note_feed() {
-    let now = cycles();
-    if now.wrapping_sub(LAST_DARK.load(Ordering::Relaxed)) >= FEED_LAG_TICKS {
-        REPORTS.note(Reporter::Watchdog, now.wrapping_sub(FEED_LAG_TICKS));
-    }
+    REPORTS.note_feed(cycles(), LAST_DARK.load(Ordering::Relaxed));
 }
 
 /// Prepares a write if the battery has enough charge.
@@ -217,18 +197,10 @@ pub(crate) fn open(flash: &mut StoreFlash<Device>) -> Result<(), Refusal> {
     flash.open()
 }
 
-/// Returns whether the driver can go on after the last operation, which ended at `last_end`:
-/// every path has reported since then, and the pause is long enough. A short one suffices as
-/// long as the last feed of the watchdog is young.
+/// Returns whether the driver can go on after the last operation, which ended at `last_end`.
 #[cfg(feature = "store")]
 pub(crate) fn has_rested(last_end: u32) -> bool {
-    let pause = cycles().wrapping_sub(last_end);
-    let is_fed = || {
-        let age = REPORTS.feed_age(cycles());
-        age.is_some_and(|age| age <= SHORT_PAUSE_FEED_AGE)
-    };
-    (pause >= PAUSE_TICKS || pause >= SHORT_PAUSE_TICKS && is_fed())
-        && REPORTS.are_fresh(cycles, Some(last_end))
+    REPORTS.has_rested(cycles, last_end)
 }
 
 /// Leaves a mark for the next start while an erase or a page is under way, because a driver that

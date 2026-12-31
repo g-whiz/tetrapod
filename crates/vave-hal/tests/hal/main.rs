@@ -10,6 +10,8 @@ mod faults;
 mod operations;
 #[cfg(test)]
 mod refusals;
+#[cfg(test)]
+mod reports;
 #[cfg(all(test, feature = "flash-sector", not(feature = "flash-store")))]
 mod sector;
 #[cfg(test)]

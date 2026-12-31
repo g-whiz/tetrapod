@@ -4,6 +4,15 @@ use crate::routine::{FEED_AGE, TICKS_PER_MS};
 
 /// The oldest report of a path with which an operation may begin, 250 ms.
 const REPORT_AGE: u32 = 250 * TICKS_PER_MS;
+/// The time without masked interrupts after which the recovery core has fed the watchdog. It
+/// feeds every 250 ms, as long as every path makes progress, or a little later when the bridge
+/// to the watchdog is in use.
+const FEED_LAG: u32 = 300 * TICKS_PER_MS;
+/// The pause while the last feed is young enough, in which the audio path and USB report.
+const SHORT_PAUSE: u32 = 20 * TICKS_PER_MS;
+/// The oldest feed with which a short pause suffices. The driver may still wait for a report for
+/// 100 ms after it, and an operation masks the interrupts from then on.
+const SHORT_PAUSE_FEED_AGE: u32 = FEED_AGE - 200 * TICKS_PER_MS;
 
 /// When each path of the firmware last showed that it runs.
 ///
@@ -35,8 +44,9 @@ pub enum Reporter {
 }
 
 impl Reports {
-    /// The oldest feed of the watchdog, in ticks, with which an operation may begin.
-    pub const LONGEST_FEED_AGE: u32 = FEED_AGE;
+    /// A pause, in ticks, in which the recovery core feeds the watchdog for sure, and
+    /// [`note_feed`](Self::note_feed) learns of it.
+    pub const LONG_PAUSE: u32 = 350 * TICKS_PER_MS;
 
     /// Creates reports of paths that have never run.
     #[must_use]
@@ -63,12 +73,30 @@ impl Reports {
         time.store(now, Ordering::Relaxed);
     }
 
-    /// Returns how many ticks ago the watchdog was fed, or `None` if it never was. No later
-    /// note than `now` may exist.
+    /// Notes that the recovery core has just run, which does not tell whether it has fed the
+    /// watchdog. `last_dark` is the time at which interrupts were last masked for an operation.
+    ///
+    /// After an operation, only a run that comes late enough counts. The noted time is then
+    /// never later than the last feed as long as every path reports, and the driver writes only
+    /// then.
+    pub fn note_feed(&self, now: u32, last_dark: u32) {
+        if now.wrapping_sub(last_dark) >= FEED_LAG {
+            self.note(Reporter::Watchdog, now.wrapping_sub(FEED_LAG));
+        }
+    }
+
+    /// Returns whether the driver can go on after the last operation, which ended at `last_end`:
+    /// every path has reported since then, and the pause is long enough. A short one suffices as
+    /// long as the last feed of the watchdog is young. `ticks` reads the clock.
     #[must_use]
-    pub fn feed_age(&self, now: u32) -> Option<u32> {
-        let fed = self.watchdog.load(Ordering::Relaxed);
-        (fed != 0).then(|| now.wrapping_sub(fed))
+    pub fn has_rested(&self, ticks: impl Fn() -> u32, last_end: u32) -> bool {
+        let pause = ticks().wrapping_sub(last_end);
+        let is_fed = || {
+            let fed = self.watchdog.load(Ordering::Relaxed);
+            fed != 0 && ticks().wrapping_sub(fed) <= SHORT_PAUSE_FEED_AGE
+        };
+        (pause >= Self::LONG_PAUSE || pause >= SHORT_PAUSE && is_fed())
+            && self.are_fresh(ticks, Some(last_end))
     }
 
     /// Returns whether every path runs, and the audio path and USB have reported since the last
@@ -77,8 +105,7 @@ impl Reports {
     ///
     /// `ticks` reads the clock. This happens after the reports are read, because one that an
     /// interrupt makes in between would otherwise lie after the present time and look very old.
-    #[must_use]
-    pub fn are_fresh(&self, ticks: impl FnOnce() -> u32, last_end: Option<u32>) -> bool {
+    pub(crate) fn are_fresh(&self, ticks: impl FnOnce() -> u32, last_end: Option<u32>) -> bool {
         let read = |time: &AtomicU32| time.load(Ordering::Acquire);
         let (main_loop, audio) = (read(&self.main_loop), read(&self.audio));
         let (usb, watchdog) = (read(&self.usb), read(&self.watchdog));
