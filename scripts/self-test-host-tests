@@ -15,8 +15,14 @@ when it cannot tell. Also checks that the source of no crate names a file of ano
 or of scripts/, because host-tests would then leave out a test. Exits 1 on a failure."""
 
 ROOT = Path(__file__).resolve().parent.parent
-EVERYTHING = ["--workspace", "--no-tests=fail"]
+SECTOR = ["--package", "vave-hal", "--features", "flash-sector,simulated-chip", "-E", "test(/^sector::/)", "--no-tests=fail"]
+EVERYTHING = [*SECTOR, "--all-features", "--workspace", "--no-tests=fail"]
 UI = "crates/vave-ui/src/interface.rs"
+# The files for which host-tests has an entry of its own.
+SHARED = re.compile(
+    r"crates/vave-store-check/src/main\.rs names \.\./\.\./vave-firmware/src/\w+\.rs"
+    r"|crates/vave-hal/src/store_range\.rs names (\.\./)+scripts/application-area-end\.txt"
+)
 OUTSIDE = re.compile(r'"((?:\.\./)+[^"]*)"')
 
 
@@ -26,7 +32,8 @@ def git(repository, *arguments):
 
 
 def packages(*names):
-    return [word for name in names for word in ("--package", f"vave-{name}")] + ["--no-tests=pass"]
+    chosen = [word for name in names for word in ("--package", f"vave-{name}")]
+    return [*(SECTOR if "hal" in names else ()), "--all-features", *chosen, "--no-tests=pass"]
 
 
 def create(repository):
@@ -38,7 +45,7 @@ def create(repository):
     (repository / "scripts").mkdir()
     shutil.copy(ROOT / "scripts/host-tests", repository / "scripts/host-tests")
     stand_in = repository / "scripts/host-cargo"
-    stand_in.write_text('#!/bin/sh\nfor word; do echo "$word"; done >calls\n')
+    stand_in.write_text('#!/bin/sh\nfor word; do echo "$word"; done >>calls\n')
     stand_in.chmod(0o755)
     (repository / ".gitignore").write_text("calls\n")
     git(repository, "init", "--quiet", "--initial-branch=main")
@@ -56,7 +63,8 @@ def chosen(repository, *arguments, **environment):
     subprocess.run([program, *arguments], cwd=repository, env={**kept, **environment}, check=True, stderr=subprocess.DEVNULL)
     if not calls.exists():
         return None
-    return calls.read_text().split("default\n", 1)[1].split()
+    words = calls.read_text().split("nextest\nrun\n--profile\ndefault\n")
+    return "".join(words).split()
 
 
 def edit(repository, name):
@@ -68,10 +76,10 @@ def edit(repository, name):
 
 def cases(repository):
     """Yields the name of each case, what host-tests chose, and what it should choose."""
-    of_ui = packages("app", "demo", "firmware", "ui", "web")
+    of_ui = packages("app", "demo", "firmware", "store-check", "ui", "web")
     yield "nothing changed", chosen(repository), None
     yield "all", chosen(repository, "all"), EVERYTHING
-    yield "CI", chosen(repository, CI="true"), ["--locked", *EVERYTHING]
+    yield "CI", chosen(repository, CI="true"), ["--locked", *SECTOR, "--locked", *EVERYTHING[len(SECTOR):]]
     edit(repository, "docs/design/new.md")
     edit(repository, "scripts/new")
     yield "a document and a script", chosen(repository), None
@@ -85,13 +93,16 @@ def cases(repository):
     yield "a new file", chosen(repository), packages("samples")
     git(repository, "clean", "--quiet", "--force", "-d")
     edit(repository, "crates/vave-project/src/store.rs")
-    # Only the tests of vave-demo use vave-project, so vave-web is not affected.
-    yield "a dependency of tests", chosen(repository), packages("app", "demo", "firmware", "kernels", "project", "ram-timing")
+    of_project = packages("app", "demo", "firmware", "hal", "kernels", "project", "ram-timing", "store-check", "web")
+    yield "the project store, with the second build of its driver", chosen(repository), of_project
+    git(repository, "reset", "--quiet", "--hard")
+    edit(repository, "crates/vave-firmware/src/stop.rs")
+    yield "a file that another crate shares", chosen(repository), packages("firmware", "store-check")
     git(repository, "reset", "--quiet", "--hard")
     git(repository, "mv", "crates/vave-unit/src/linux.rs", "crates/vave-samples/src/linux.rs")
     yield "a moved file", chosen(repository), packages("samples", "unit")
     git(repository, "reset", "--quiet", "--hard")
-    for name in ("Cargo.toml", "crates/vave-ui/Cargo.toml", "crates/vave-firmware/build.rs", "assets/new", "crates/new/src/lib.rs"):
+    for name in ("Cargo.toml", "crates/vave-ui/Cargo.toml", "crates/vave-firmware/build.rs", "scripts/application-area-end.txt", "assets/new", "crates/new/src/lib.rs"):
         edit(repository, name)
         yield name, chosen(repository), EVERYTHING
         git(repository, "reset", "--quiet", "--hard")
@@ -110,7 +121,7 @@ def outside_names():
             path = Path(os.path.normpath(source.parent / name))
             if not path.is_relative_to(crate) and not path.is_relative_to(ROOT / "assets"):
                 found.append(f"{source.relative_to(ROOT)} names {name}")
-    return found
+    return [name for name in found if not SHARED.fullmatch(name)]
 
 
 def main(argv):

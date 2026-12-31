@@ -12,14 +12,20 @@ Runs the tests for this computer. Without all, only those of the crates with a c
 since the branch left origin/main, committed or not, and those of every crate that
 depends on one of them, also only in its tests. All tests run in CI, without origin/main,
 and after a change to any file that this script cannot assign, such as a manifest, a
-build script, or an asset. Documents, workflows, scripts, recipes, and the tools with a
-workspace of their own change no test here."""
+build script, or an asset. Documents, workflows, recipes, the tools with a
+workspace of their own, and scripts except application-area-end.txt change no test here.
+
+With vave-hal, the tests of its limit to one sector run too. A second build without the
+feature flash-store holds them, because that feature lifts the limit."""
 
 BASE = "origin/main"
 SOURCE = re.compile(r"crates/([a-z0-9-]+)/(src|tests|examples|benches)/.+")
-WITHOUT_TESTS = re.compile(r"(AGENTS|CLAUDE)\.md|docs/.+|\.github/.+|tools/.+|scripts/.+|justfile")
+WITHOUT_TESTS = re.compile(r"(AGENTS|CLAUDE)\.md|docs/.+|\.github/.+|tools/.+|scripts/(?!application-area-end\.txt).+|justfile")
+# A crate whose source holds files of another one is affected by it like a dependent.
+SHARED = {"vave-firmware": "vave-store-check"}
 CARGO = Path(__file__).resolve().parent / "host-cargo"
-RUN = ("nextest", "run", "--all-features", "--profile", "default")
+RUN = ("nextest", "run", "--profile", "default")
+SECTOR = ("--package", "vave-hal", "--features", "flash-sector,simulated-chip", "-E", "test(/^sector::/)", "--no-tests=fail")
 
 
 class SelectionError(Exception):
@@ -50,6 +56,8 @@ def dependents():
             if dependency["name"] in found:
                 users = found[dependency["name"]]
                 users[package["name"]] = users.get(package["name"], True) and dependency["kind"] == "dev"
+    for owner, user in SHARED.items():
+        found[owner][user] = False
     return found
 
 
@@ -102,7 +110,12 @@ def main(argv):
     locked = ["--locked"] if in_ci else []
     os.environ["CARGO_BUILD_WARNINGS"] = "deny"
     sys.stderr.flush()
-    os.execv(CARGO, [str(CARGO), *RUN, *locked, *packages, f"--no-tests={empty}"])
+    command = [str(CARGO), *RUN, *locked]
+    if packages == ["--workspace"] or "vave-hal" in packages:
+        result = subprocess.run([*command, *SECTOR]).returncode
+        if result:
+            return result
+    os.execv(CARGO, [*command, "--all-features", *packages, f"--no-tests={empty}"])
 
 
 if __name__ == "__main__":
