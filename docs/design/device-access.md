@@ -258,7 +258,7 @@ The gate of Section 8 is therefore the only protection for the calibration and B
 
 ## 7. First Session
 
-This procedure backs up the unit, checks that a backup can be read for a restore, installs M-Bootloader, and tests REC. It is a proposal and starts from stock V15 with the stock bootloader. Sections 4.5 and 4.6 of `docs/research/device-safety.md` hold the results, and Project Status of `AGENTS.md` says which parts are still open.
+This procedure backs up the unit, checks that a backup can be read for a restore, installs M-Bootloader, and tests REC. It is a proposal and starts from stock V15 with the stock bootloader. Sections 4.5 and 4.6 of `docs/research/device-safety.md` hold the results.
 
 Only step 11 writes flash. V15 may write to flash when it starts, in the ranges that it uses for its own data (Section 4.2 of `docs/research/hardware.md`).
 

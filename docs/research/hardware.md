@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Living document |
-| Date | 2026-12-30 |
+| Date | 2026-12-31 |
 | Applies to | The M-VAVE FM-1, for the design of the firmware and of the hardware crates |
 
 ## Abstract
@@ -296,6 +296,8 @@ At about 03:13 UTC on 2026-12-31, the release build of commit `dd77b7a55` was wr
 - The display had 25 pictures per second.
 
 Nobody recorded whether a song played, so these values cannot be compared with the model for a scene either.
+
+The write covered 180 sectors, `0x04000..0xB8000`. By 2026-12-31, no release build had been measured while it played a known scene, and none with the reverb on CPU1 had run on the unit.
 
 ### 2.5. The Sound Engine Compared With the Estimate and With a Model of the Cache
 
