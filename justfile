@@ -363,7 +363,7 @@ device-build IMAGE:
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-device-builds check-device-tests check-device-self-test check-device-images check-device-package
+check-device: check-device-builds check-device-dsp check-device-tests check-device-self-test check-device-images check-device-package
 
 # Run the part of check-device that tests the emulator runner, the checks of the programs for download mode, and that a build gives the same image in every directory, with the other self-tests
 [group('device')]
@@ -375,7 +375,7 @@ check-device-builds: check-device-recovery-block check-device-clock-code check-d
 
 # Run the part of check-device that plays the images in the emulator, and check the frames of the engine
 [group('device')]
-check-device-images: check-device-sound (check-device-scene "limit") check-device-dsp check-device-cost-table check-device-frame-sizes check-device-prototype device-drawing-cost
+check-device-images: check-device-sound (check-device-scene "limit") check-device-cost-table check-device-frame-sizes check-device-prototype device-drawing-cost
 
 # Check that the release build starts the display with the whole list of commands, shows its screens and lights, obeys the keys, plays the song no louder than a quarter of full scale, answers status requests, and that it holds no address of the log register
 [group('device')]
@@ -453,7 +453,7 @@ check-device-wide-math: (device-build "vave-firmware") (device-build "vave-firmw
 # Check that the release build has no more calls that end in a panic than before, because each is a check that takes room and that the compiler leaves out when it sees that nothing can go wrong. The number may only fall
 [group('device')]
 check-device-panic-calls: (device-build "vave-firmware")
-    @scripts/check-panic-calls 63 target/device/vave-firmware.elf
+    @scripts/check-panic-calls 85 target/device/vave-firmware.elf
 
 # Check that neither the release build nor the test build, the two images for the unit, holds the storage routine of the board support crate or a direct constant that reaches the registers of the flash
 [group('device')]

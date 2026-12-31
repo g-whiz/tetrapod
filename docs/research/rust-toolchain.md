@@ -43,6 +43,11 @@ fm1-rust documents this pair as tested, with Cargo 1.100.1 ([RUST-BSP], code, Hi
 - Issue 4 described firmware that hung at start although the compiler reported success. An LLVM bug and an ignored LLVM error caused it. It was closed on 2026-12-17, fixed in 1.100.1-1 [RUST-4].
 - An LLVM change merged on 2026-12-19 fixed 21 bugs in the compiler, assembler, and linker [LLVM-13].
 - LLVM 23.1.8-3 still has a miscompilation that appears only with the flag `-machine-outliner-reruns` [LLVM-FIX]. The flag must stay off.
+- LLVM can turn a right comparison into a wrong branch when it merges the equal ends of blocks. This project found the fault on 2026-12-31 with LLVM 23.1.8-3, in `Reading::go_on` of `vave-project`.
+  - `BranchFolder::mergeCommonTails` marks registers as undefined before the first branch of a block. It looks only at the registers that live on after the block, and not at those that the branch itself reads [LLVM-FOLD]. The branches of pi32v2 compare and jump in one instruction, so they read such registers.
+  - In the printed passes, the result of the comparison was in `r1` before this pass. After it, `$r1 = IMPLICIT_DEF` stood between the comparison and the branch. A later pass then moved the result to `r2`, and the branch still read `r1`.
+  - The machine verifier accepts the code. Release 23.1.8-6 has the same lines.
+  - `-enable-tail-merge=false` turns the merging off (Section 3.3 of `docs/design/device-toolchain.md`).
 - Issue 8 is open. The machine verifier crashes now and then while it builds `core`. The build then fails visibly [RUST-8].
 
 The maintainer recommends the LLVM machine verifier for firmware CI, through `-Cllvm-args=-verify-machineinstrs` [RUST-4]. fm1-rust uses it in its own CI ([RUST-BSP], code, High).
@@ -202,6 +207,7 @@ All pages were read on 2026-12-22. A date in an entry is the date of the source.
 - [ISA-GAPS] pi32v2-isa, `docs/GAPS.md`, main, <https://raw.githubusercontent.com/jvitkauskas/pi32v2-isa/main/docs/GAPS.md>.
 - [ISA-LLVM] pi32v2-isa, `docs/LLVM.md`, main, written for LLVM 23.1.5, <https://raw.githubusercontent.com/jvitkauskas/pi32v2-isa/main/docs/LLVM.md>.
 - [LLVM-13] pi32v2-llvm pull request 13, merged 2026-12-19, <https://api.github.com/repos/jvitkauskas/pi32v2-llvm/issues/13>.
+- [LLVM-FOLD] pi32v2-llvm, `llvm/lib/CodeGen/BranchFolding.cpp` at the tag `pi32v2-23.1.8-6`, <https://github.com/jvitkauskas/pi32v2-llvm/blob/pi32v2-23.1.8-6/llvm/lib/CodeGen/BranchFolding.cpp>. Accessed 2026-12-31.
 - [LLVM-FIX] pi32v2-llvm commit e297f61, 2026-12-22, <https://api.github.com/repos/jvitkauskas/pi32v2-llvm/commits/e297f61>.
 - [LLVM-README] pi32v2-llvm, `README-PI32V2.md`, <https://raw.githubusercontent.com/jvitkauskas/pi32v2-llvm/pi32v2/README-PI32V2.md>.
 - [LLVM-REL] pi32v2-llvm releases, 2026-12-22, <https://github.com/jvitkauskas/pi32v2-llvm/releases>.

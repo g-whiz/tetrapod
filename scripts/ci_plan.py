@@ -32,7 +32,7 @@ class Group:
 
 # The complete set is all of them.
 GROUPS = {
-    QUICK: Group(("check-code", "check-device-builds")),
+    QUICK: Group(("check-code", "check-device-builds", "check-device-dsp")),
     "device": Group(("check-device-images",)),
     "recovery": Group(
         parts=(

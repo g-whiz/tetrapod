@@ -38,6 +38,8 @@ check-code:
     true
 check-device-builds:
     true
+check-device-dsp:
+    true
 check-device-images:
     true
 check-device-package-image PART:

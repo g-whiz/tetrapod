@@ -64,8 +64,8 @@ CASES = [
     (
         "a group without its recipe",
         PLAN,
-        '("check-code", "check-device-builds")',
-        '("check-code", "check-device-builds", "missing")',
+        '("check-code", "check-device-builds", "check-device-dsp")',
+        '("check-code", "check-device-builds", "check-device-dsp", "missing")',
         "the justfile has no recipe missing",
     ),
     (
