@@ -510,6 +510,9 @@ for place in compared:1f:"r4 = 0x35" uncompared:2f:"r4 = 0x35" compared-status:1
     assemble_reads "${work}/sends-${place%%:*}.elf" <<<$'    r3 = [r0+4]\n    '"${place##*:}"$'\n    if (r3 != 0x64) goto '"$(cut -d: -f2 <<<"${place}")"$'\n2:\n    r2 = 0x11ba4\n    r3 += r2\n    [r3+0] = r4\n1:'
 done
 "${root}/scripts/check-flash-code" --store-read "${work}/sends-compared.elf" >/dev/null
+# A register may point to a word of the stack, as long as it stays there.
+assemble_reads "${work}/sends-stacked.elf" <<<$'    r4 = sp + 8\n    [r4+0] = r3\n    r4 += 4\n    [r4+0] = r3\n    [r5+8] = 0x3'
+"${root}/scripts/check-flash-code" --store-read "${work}/sends-stacked.elf" >/dev/null
 assemble_reads "${work}/window-before.elf" "" "" "r1 = [r1+0]" "r1 = 0x2000400" </dev/null
 "${root}/scripts/check-flash-code" --store-read "${work}/window-before.elf" >/dev/null
 assemble_reads "${work}/window-entry.elf" "r1 = 0x2000400" </dev/null
@@ -534,6 +537,9 @@ assemble_reads "${work}/sends-joined.elf" <<<$'    ifs (r4 >= 0) goto 1f\n    r5
 assemble_reads "${work}/sends-increment.elf" <<<$'    r4 = 0x11c08\n    r3 = 0x20\n    [r4++=4] = r3'
 assemble_reads "${work}/sends-spilled.elf" <<<$'    [sp+8] = r5\n    r4 = [sp+8]\n    [r4+8] = 0x20'
 assemble_reads "${work}/sends-shifted.elf" <<<$'    r3 = 2\n    [r5+r3<<2] = r4'
+assemble_reads "${work}/sends-astray.elf" <<<$'    r4 = sp + 8\n    r4 += r3\n    [r4+0] = r2\n    [r5+8] = 0x3'
+assemble_reads "${work}/sends-moved.elf" <<<$'    r4 = sp + 8\n    sp += -8\n    [r4+0] = r2\n    [r5+8] = 0x3\n    sp += 8'
+assemble_reads "${work}/sends-replaced.elf" <<<$'    r2 = 5\n    [sp+8] = r2\n    r4 = sp + 8\n    [r4+0] = r3\n    r2 = [sp+8]\n    [r5+8] = r2'
 assemble "${work}/store-section.elf" <<'EOF'
     .globl other
     .section .vave_write,"ax",@progbits
@@ -1075,7 +1081,9 @@ for file in "permission:sends 0x06" "status:sends 0x01" "behind:sends 0x20" "ret
     "either:neither a command nor a part of an address" "compared-status:sends 0x31" \
     "uncompared:to a register that the check cannot find out" "elsewhere:to a register that the check cannot find out" \
     "base:to a register that the check cannot find out" "joined:to a register that the check cannot find out" \
-    "increment:sends 0x20" "spilled:sends 0x20" "shifted:the check does not know where"; do
+    "increment:sends 0x20" "spilled:sends 0x20" "shifted:the check does not know where" \
+    "astray:to a register that the check cannot find out" "moved:to a register that the check cannot find out" \
+    "replaced:neither a command nor a part of an address"; do
     expect_failure "${file#*:}" "${root}/scripts/check-flash-code" --store-read "${work}/sends-${file%%:*}.elf"
 done
 # Each build of the driver passes only the check of its own step.

@@ -16,7 +16,8 @@ use vave_project::{FlashPlace, PLACE_BYTES};
 use crate::{
     HEADER_WORDS, Hardware, Refusal,
     registers::{RamWord, Register, Registers},
-    routine::{self, Facts, Job, Look},
+    routine::{self, ERASE_SECTOR, Facts, Job, Look, PROGRAM_PAGE, SPI_FINISHED},
+    step::{COMMAND, ON_ITS_WAY},
     store_range::{place_address, window_address},
 };
 
@@ -52,9 +53,58 @@ impl Device {
 /// it.
 struct Direct;
 
+/// Returns the small number that stands for a step in a comparison, whose instruction cannot
+/// hold the word. The numbers are further apart than a byte.
+const fn mark(step: u32) -> i32 {
+    ((step >> 24 & 0xf).cast_signed() - 7) * 300 + 150
+}
+
+/// Returns what turns a step into its [`mark`].
+const fn to_mark(step: u32) -> u32 {
+    mark(step).cast_unsigned().wrapping_sub(step)
+}
+
+const fn closed_gates(setting: u32) -> u32 {
+    assert!(setting & GATES == 0, "the number opens a gate");
+    setting
+}
+
+/// Returns what turns a number that was compared into the address of the data register.
+const fn to_data(compared: i32) -> u32 {
+    DATA_ADDRESS.wrapping_sub(compared.cast_unsigned())
+}
+
+/// Returns what turns a number into the step `next` for a byte that is on its way. A jump may
+/// take it for the control register of SPI0, where it must not show the end of the byte.
+const fn to_next(number: i32, next: u32) -> u32 {
+    let distance = next
+        .wrapping_add(ON_ITS_WAY)
+        .wrapping_sub(number.cast_unsigned());
+    assert!(
+        distance & SPI_FINISHED == 0,
+        "the step behind a byte looks like its end"
+    );
+    distance
+}
+
 impl Registers for Direct {
     #[inline(always)]
     fn read(&mut self, register: Register) -> u32 {
+        if register == Register::TIMER4_COUNT {
+            let count;
+            // SAFETY: The assembly reads the register as below. Each wait thus has its address in
+            // r1, from which a jump to the instruction that sets the gates takes the setting. The
+            // address opens none of them.
+            unsafe {
+                asm!(
+                    "{count} = [r1+0]",
+                    count = out(reg) count,
+                    in("r1") const { closed_gates(Register::TIMER4_COUNT.address()) },
+                    options(nostack),
+                );
+            };
+            return count;
+        }
         let address = with_exposed_provenance::<u32>(register.address() as usize);
         // SAFETY: Each register is an aligned, readable word outside all memory that Rust
         // manages.
@@ -111,10 +161,19 @@ impl Registers for Direct {
     #[inline(always)]
     fn close_gates(&mut self) -> u32 {
         let setting: u32;
-        // SAFETY: The instruction only copies a register.
-        unsafe { asm!("{} = icfg", out(reg) setting, options(nostack)) };
         // SAFETY: Closed gates only delay the interrupts.
-        unsafe { asm!("icfg = {}", "csync", in(reg) setting & !GATES, options(nostack)) };
+        unsafe {
+            asm!(
+                "{setting} = icfg",
+                "r1 = {setting} & {closed}",
+                "icfg = r1",
+                "csync",
+                setting = out(reg) setting,
+                closed = const !GATES,
+                out("r1") _,
+                options(nostack),
+            );
+        };
         setting
     }
 
@@ -122,6 +181,36 @@ impl Registers for Direct {
     fn restore_gates(&mut self, setting: u32) {
         // SAFETY: The setting comes from `close_gates` on the same processor.
         unsafe { asm!("icfg = {}", "csync", in(reg) setting, options(nostack)) };
+    }
+
+    #[inline(always)]
+    fn restore_gates_with_window(&mut self, setting: u32) {
+        // SAFETY: The assembly reads the control of the window and copies its first bit to all
+        // others. The setting comes from `close_gates` on the same processor, and without the
+        // window its gates are closed. They also stay closed after a jump from a wait to any of
+        // these instructions, because r1 then has the address of the timer, and because the
+        // address in r12 is compared after the read.
+        unsafe {
+            asm!(
+                "r12 = {control}",
+                "r1 = [r12+0]",
+                "r1 = r1 << 31",
+                "r1 = r1 >>> 31",
+                "r12 = r12 >> 9",
+                "if (r12 == {block}) goto 1f",
+                "r1 = 0",
+                "1:",
+                "r1 = r1 & {setting}",
+                "icfg = r1",
+                "csync",
+                control = const Register::FLASH_CONTROL.address(),
+                block = const Register::FLASH_CONTROL.address() >> 9,
+                setting = in(reg) setting,
+                out("r12") _,
+                out("r1") _,
+                options(nostack),
+            );
+        };
     }
 
     #[inline(always)]
@@ -210,64 +299,6 @@ impl Registers for Direct {
     }
 
     #[inline(always)]
-    fn send<const HERE: i32, const NEXT: i32, const VALUE: u8>(&mut self, step: u32) -> u32 {
-        let mut step = step;
-        // SAFETY: The assembly writes only the data register of SPI0, as `write` does, and the
-        // word before it, the speed of SPI0, if the processor comes here by itself with the
-        // step of a byte that was just sent.
-        unsafe {
-            asm!(
-                "r11 = {way}",
-                "r12 += r13",
-                "if (r12 != {here}) goto 3f",
-                "r12 += r11",
-                "[r12++=-4] = r13",
-                "r12 -= r11",
-                "r12 = r12 + {on}",
-                "goto 4f",
-                "3:",
-                "r12 = 0",
-                "4:",
-                inout("r12") step,
-                out("r11") _,
-                way = const DATA_ADDRESS.wrapping_sub((HERE + VALUE as i32).cast_unsigned()),
-                in("r13") u32::from(VALUE),
-                here = const HERE + VALUE as i32,
-                on = const NEXT - HERE - VALUE as i32 + 4,
-                options(nostack),
-            );
-        };
-        step
-    }
-
-    #[inline(always)]
-    fn send_any<const HERE: i32>(&mut self, step: u32, byte: u32) -> u32 {
-        let mut step = step;
-        // SAFETY: As in `send`.
-        unsafe {
-            asm!(
-                "r11 = {way}",
-                "if (r12 != {here}) goto 3f",
-                "r12 += r11",
-                "[r12++=-4] = r13",
-                "r12 -= r11",
-                "r12 = r12 + 4",
-                "goto 4f",
-                "3:",
-                "r12 = 0",
-                "4:",
-                inout("r12") step,
-                out("r11") _,
-                way = const DATA_ADDRESS.wrapping_sub(HERE.cast_unsigned()),
-                in("r13") byte,
-                here = const HERE,
-                options(nostack),
-            );
-        };
-        step
-    }
-
-    #[inline(always)]
     fn sector(&mut self, address: u32) -> u32 {
         let sector;
         // SAFETY: The assembly only calculates.
@@ -283,19 +314,217 @@ impl Registers for Direct {
     }
 
     #[inline(always)]
-    fn send_held_counted<const HERE: i32, const NEXT: i32>(
+    fn is_step<const HERE: u32>(&mut self, step: &u32) -> bool {
+        let is_here: u32;
+        // SAFETY: The assembly only reads the word.
+        unsafe {
+            asm!(
+                "r12 = [{step}+0]",
+                "r11 = {to_mark}",
+                "r12 += r11",
+                "r11 = 0",
+                "if (r12 != {here}) goto 3f",
+                "r11 = 1",
+                "3:",
+                "r12 = 0",
+                step = in(reg) step,
+                out("r12") _,
+                out("r11") is_here,
+                to_mark = const to_mark(HERE),
+                here = const mark(HERE),
+                options(nostack),
+            );
+        };
+        is_here != 0
+    }
+
+    #[inline(always)]
+    fn move_step(&mut self, step: &mut u32, distance: u32) {
+        // SAFETY: The assembly changes only the word.
+        unsafe {
+            asm!(
+                "r11 = [{step}+0]",
+                "r11 += r13",
+                "[{step}+0] = r11",
+                "r11 = 0",
+                "r13 = 0",
+                step = in(reg) step,
+                out("r11") _,
+                inout("r13") distance => _,
+                options(nostack),
+            );
+        };
+    }
+
+    #[inline(always)]
+    fn send<const HERE: u32, const NEXT: u32, const VALUE: u8>(&mut self, step: &mut u32) -> bool {
+        let refused: u32;
+        if matches!(VALUE, ERASE_SECTOR | PROGRAM_PAGE) {
+            // SAFETY: Besides the word, the assembly writes only the data register of SPI0, as
+            // `write` does, and the word before it, the speed of SPI0, if the processor comes
+            // here by itself with the address of a byte that was just sent.
+            unsafe {
+                asm!(
+                    "r12 = [{step}+0]",
+                    "r11 = {control}",
+                "r11 = [r11+0]",
+                    "if ((r11 & 0x8000) != 0) goto 3f",
+                    "if ((r11 & 8) == 0) goto 3f",
+                    "r11 = {to_mark}",
+                    "r12 += r11",
+                    "r12 += r13",
+                    "if (r12 != {here}) goto 3f",
+                    "r11 = 0",
+                    "[{step}+0] = r11",
+                    "r11 = {to_data}",
+                    "r12 += r11",
+                    "[r12++=-4] = r13",
+                    "r12 -= r11",
+                    "r11 = {to_next}",
+                    "r12 += r11",
+                    "[{step}+0] = r12",
+                    "r12 = 0",
+                    "r11 = 0",
+                    "3:",
+                    step = in(reg) step,
+                    control = const Register::SPI_CONTROL.address(),
+                    out("r12") refused,
+                    out("r11") _,
+                    in("r13") u32::from(VALUE),
+                    to_mark = const to_mark(HERE),
+                    here = const mark(HERE) + VALUE as i32,
+                    to_data = const to_data(mark(HERE) + VALUE as i32),
+                    to_next = const to_next(mark(HERE) + VALUE as i32 - 4, NEXT),
+                    options(nostack),
+                );
+            };
+        } else {
+            // SAFETY: As above. The instruction itself holds the byte, so that a changed register
+            // cannot make another command of it. A jump back can send it twice, which only an
+            // erase and a program must not do. A jump to another transfer finds it in r13.
+            unsafe {
+                asm!(
+                    "r12 = [{step}+0]",
+                    "r11 = {control}",
+                "r11 = [r11+0]",
+                    "if ((r11 & 0x8000) != 0) goto 3f",
+                    "if ((r11 & 8) == 0) goto 3f",
+                    "r11 = {to_mark}",
+                    "r12 += r11",
+                    "if (r12 != {here}) goto 3f",
+                    "r11 = 0",
+                    "[{step}+0] = r11",
+                    "r11 = {to_data}",
+                    "r12 += r11",
+                    "[r12+0] = {value}",
+                    "r12 -= r11",
+                    "r11 = {to_next}",
+                    "r12 += r11",
+                    "[{step}+0] = r12",
+                    "r12 = 0",
+                    "r11 = 0",
+                    "3:",
+                    step = in(reg) step,
+                    control = const Register::SPI_CONTROL.address(),
+                    out("r12") refused,
+                    out("r11") _,
+                    in("r13") u32::from(VALUE),
+                    value = const VALUE,
+                    to_mark = const to_mark(HERE),
+                    here = const mark(HERE),
+                    to_data = const to_data(mark(HERE)),
+                    to_next = const to_next(mark(HERE), NEXT),
+                    options(nostack),
+                );
+            };
+        }
+        refused == 0
+    }
+
+    #[inline(always)]
+    fn send_any<const HERE: u32>(&mut self, step: &mut u32, byte: u32) -> bool {
+        let refused: u32;
+        // SAFETY: As in `send`.
+        unsafe {
+            asm!(
+                "r12 = [{step}+0]",
+                "r11 = {control}",
+                "r11 = [r11+0]",
+                "if ((r11 & 0x8000) != 0) goto 3f",
+                "if ((r11 & 8) == 0) goto 3f",
+                "r11 = {to_mark}",
+                "r12 += r11",
+                "if (r12 != {here}) goto 3f",
+                "r11 = 0",
+                "[{step}+0] = r11",
+                "r11 = {to_data}",
+                "r12 += r11",
+                "[r12++=-4] = r13",
+                "r12 -= r11",
+                "r11 = {to_next}",
+                "r12 += r11",
+                "[{step}+0] = r12",
+                "r12 = 0",
+                "r11 = 0",
+                "3:",
+                step = in(reg) step,
+                control = const Register::SPI_CONTROL.address(),
+                out("r12") refused,
+                out("r11") _,
+                in("r13") byte,
+                to_mark = const to_mark(HERE),
+                here = const mark(HERE),
+                to_data = const to_data(mark(HERE)),
+                to_next = const to_next(mark(HERE) - 4, HERE),
+                options(nostack),
+            );
+        };
+        refused == 0
+    }
+
+    #[inline(always)]
+    fn take_step(&mut self, step: &u32) -> u32 {
+        let taken: u32;
+        // SAFETY: The assembly only reads the word and the control register of SPI0.
+        unsafe {
+            asm!(
+                "r12 = [{step}+0]",
+                "r11 = {control}",
+                "r11 = [r11+0]",
+                "if ((r11 & 0x8000) != 0) goto 3f",
+                "if ((r11 & 8) != 0) goto 4f",
+                "3:",
+                "r12 = 0",
+                "4:",
+                step = in(reg) step,
+                control = const Register::SPI_CONTROL.address(),
+                out("r12") taken,
+                out("r11") _,
+                options(nostack),
+            );
+        };
+        taken
+    }
+
+    #[inline(always)]
+    fn send_held_counted<const HERE: u32, const NEXT: u32>(
         &mut self,
-        step: u32,
+        step: &mut u32,
+        taken: u32,
         before: u32,
         byte: u32,
-    ) -> u32 {
-        let mut step = step;
+    ) -> bool {
+        let refused: u32;
         // SAFETY: As in `send`, with the note of `send_held`.
         unsafe {
             asm!(
                 "r12 -= r11",
-                "r11 = {way}",
+                "r11 = {to_mark}",
+                "r12 += r11",
                 "if (r12 != {here}) goto 3f",
+                "r11 = 0",
+                "[{step}+0] = r11",
+                "r11 = {to_data}",
                 "r12 += r11",
                 "[r12++=-4] = r13",
                 "1:",
@@ -303,22 +532,179 @@ impl Registers for Direct {
                 ".long 1b, 1",
                 ".popsection",
                 "r12 -= r11",
+                "r11 = {to_next}",
+                "r12 += r11",
                 "r12 += r13",
-                "r12 = r12 + {on}",
-                "goto 4f",
-                "3:",
+                "[{step}+0] = r12",
                 "r12 = 0",
-                "4:",
-                inout("r12") step,
+                "r11 = 0",
+                "3:",
+                step = in(reg) step,
+                inout("r12") taken => refused,
                 inout("r11") before => _,
-                way = const DATA_ADDRESS.wrapping_sub(HERE.cast_unsigned()),
                 in("r13") byte,
-                here = const HERE,
-                on = const NEXT - HERE + 4,
+                to_mark = const to_mark(HERE),
+                here = const mark(HERE),
+                to_data = const to_data(mark(HERE)),
+                to_next = const to_next(mark(HERE) - 4, NEXT),
                 options(nostack),
             );
         };
-        step
+        refused == 0
+    }
+
+    #[inline(always)]
+    fn finish_step(&mut self, step: &mut u32) {
+        // SAFETY: The assembly changes only the word.
+        unsafe {
+            asm!(
+                "r11 = [{step}+0]",
+                "r12 = {control}",
+                "r12 = [r12+0]",
+                "r12 = uextra(r12, p:15, l:1)",
+                "r12 = r12 << 15",
+                "r11 += r12",
+                "r12 = {arrives}",
+                "r11 += r12",
+                "[{step}+0] = r11",
+                "r11 = 0",
+                step = in(reg) step,
+                control = const Register::SPI_CONTROL.address(),
+                out("r12") _,
+                out("r11") _,
+                arrives = const 0_u32.wrapping_sub(ON_ITS_WAY + SPI_FINISHED),
+                options(nostack),
+            );
+        };
+    }
+
+    #[inline(always)]
+    fn forget_byte<const HERE: u32>(&mut self, step: &mut u32) {
+        // SAFETY: The assembly changes only the word.
+        unsafe {
+            asm!(
+                "r11 = [{step}+0]",
+                "r12 = {here}",
+                "r11 -= r12",
+                "r11 = r11 >> 8",
+                "r11 += r12",
+                "[{step}+0] = r11",
+                "r11 = 0",
+                step = in(reg) step,
+                out("r12") _,
+                out("r11") _,
+                here = const HERE,
+                options(nostack),
+            );
+        };
+    }
+
+    #[inline(always)]
+    fn end_command<const HERE: u32>(&mut self, step: &mut u32) {
+        // SAFETY: The assembly changes only the word.
+        unsafe {
+            asm!(
+                "r11 = [{step}+0]",
+                "r12 = {output}",
+                "r12 = [r12+0]",
+                "r12 = uextra(r12, p:0, l:1)",
+                "r11 += r12",
+                "r12 = {to_mark}",
+                "r11 += r12",
+                "if (r11 != {here}) goto 3f",
+                "r12 = {to_command}",
+                "r11 += r12",
+                "[{step}+0] = r11",
+                "3:",
+                "r11 = 0",
+                step = in(reg) step,
+                output = const Register::PORT_D_OUTPUT.address(),
+                out("r12") _,
+                out("r11") _,
+                to_mark = const to_mark(HERE).wrapping_sub(1),
+                here = const mark(HERE),
+                to_command = const COMMAND.wrapping_sub(mark(HERE).cast_unsigned()),
+                options(nostack),
+            );
+        };
+    }
+
+    #[inline(always)]
+    fn read_at<const ADDRESS: u32>(&mut self) -> u32 {
+        let word;
+        // SAFETY: The assembly reads a register, as `read` does.
+        unsafe {
+            asm!(
+                "r13 = {address}",
+                "{word} = [r13+0]",
+                "r13 = 0",
+                address = const ADDRESS,
+                word = out(reg) word,
+                out("r13") _,
+                options(nostack),
+            );
+        };
+        word
+    }
+
+    #[inline(always)]
+    fn write_at<const ADDRESS: u32>(&mut self, word: u32) {
+        // SAFETY: The assembly writes a register, as `write` does.
+        unsafe {
+            asm!(
+                "r11 = {address}",
+                "[r11+0] = {word}",
+                "r11 = 0",
+                address = const ADDRESS,
+                word = in(reg) word,
+                out("r11") _,
+                options(nostack),
+            );
+        };
+    }
+
+    #[inline(always)]
+    fn hide_window(&mut self) {
+        // SAFETY: The assembly writes the control of the window, as `write` does.
+        unsafe {
+            asm!(
+                "r11 = {control}",
+                "[r11+0] = 0",
+                "r11 = 0",
+                control = const Register::FLASH_CONTROL.address(),
+                out("r11") _,
+                options(nostack),
+            );
+        };
+    }
+
+    #[inline(always)]
+    fn show_window<const HERE: u32>(&mut self, step: &u32, setting: u32) {
+        // SAFETY: The assembly writes only the control of the window, as `write` does, or
+        // nothing.
+        unsafe {
+            asm!(
+                "r12 = [{step}+0]",
+                "r11 = {to_mark}",
+                "r12 += r11",
+                "if (r12 != {here}) goto 3f",
+                "r11 = {to_control}",
+                "r12 += r11",
+                "[r12+0] = r13",
+                "3:",
+                "r12 = 0",
+                step = in(reg) step,
+                out("r12") _,
+                out("r11") _,
+                in("r13") setting,
+                to_mark = const to_mark(HERE),
+                here = const mark(HERE),
+                to_control = const Register::FLASH_CONTROL
+                    .address()
+                    .wrapping_sub(mark(HERE).cast_unsigned()),
+                options(nostack),
+            );
+        };
     }
 
     #[inline(always)]

@@ -50,6 +50,7 @@ mod reports;
 mod routine;
 #[cfg(feature = "simulated-chip")]
 pub mod simulated;
+mod step;
 pub mod store_range;
 
 #[cfg(all(not(target_os = "none"), feature = "flash-read"))]

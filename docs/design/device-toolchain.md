@@ -142,7 +142,7 @@ The instruction cache is smaller than the code of the sound engine (Section 5.6 
 
 - `ram-code.txt` for the test build, which times the songs of the engine
 - `ram-code-release.txt` for the release build and `vave-firmware-emulator`, which play the engine through `vave-demo` and draw the interface
-- `ram-code-store-sector.txt` for `vave-firmware-store-sector`. It is the list of the test build without the function that renders the metal sounds, because the routine that writes a sector needs its room. Nothing times the songs in this build.
+- `ram-code-store-sector.txt` for `vave-firmware-store-sector`. It is the list of the test build without the functions that render the metal sounds and the reverb and start a sound of the kit, because the routine that writes a sector needs their room. Nothing times the songs in this build.
 
 These rules apply to all of them:
 

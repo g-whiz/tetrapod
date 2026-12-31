@@ -3,6 +3,7 @@ import re
 import sys
 from functools import partial
 from pathlib import Path
+from typing import NamedTuple
 from runpy import run_path
 
 # Another file in this folder, or a compiled copy, could stand in for a module.
@@ -35,6 +36,8 @@ GROWTH = re.compile(r"(r\d+) \+= (r\d+)")
 COUNTDOWN = re.compile(r"--(r\d+)")
 # Behind a jump that is not taken, the register holds the number.
 DIFFERS = re.compile(rf"if \((r\d+) != ({NUMBER})\) goto .*")
+# A register then points to a word of the stack.
+POINTER = re.compile(rf"(r\d+) = sp(?: \+ ({NUMBER}))?")
 LOAD = re.compile(rf"(r\d+) = \[sp(?:\+({NUMBER}))?\]")
 STORE = re.compile(
     rf"(?P<width>[bhd]?)\[(?:(?P<base>r\d+|sp)(?:\+(?P<offset>{NUMBER}|r\d+))?|\+\+(?P<early>r\d+)=(?P<before>{NUMBER})"
@@ -56,8 +59,17 @@ REGISTER = re.compile(r"\br(\d+)(?:-r(\d+)|_r(\d+))?")
 CONDITIONAL = 4
 
 
+class Stack(NamedTuple):
+    """An address by its distance from the pointer of the stack."""
+
+    distance: int
+
+
 def add(value, number):
     """Returns the sum of what a register holds and a number, or None if nobody knows it."""
+    if isinstance(value, Stack):
+        distance = value.distance + number if number is not None else -1
+        return Stack(distance) if 0 <= distance < LONGEST_ARGUMENT else None
     if value == ARGUMENT:
         return ARGUMENT if number is None or abs(number) < LONGEST_ARGUMENT else None
     return None if value is None or number is None else value + number & 0xFFFFFFFF
@@ -71,7 +83,9 @@ def add_registers(constants, one, other):
         return None
     if ARGUMENT in values:
         values.remove(ARGUMENT)
-        return add(ARGUMENT, values[0])
+        return None if isinstance(values[0], Stack) else add(ARGUMENT, values[0])
+    if any(isinstance(value, Stack) for value in values):
+        return None
     return add(*values)
 
 
@@ -98,12 +112,16 @@ def after_store(text, constants, is_conditional):
         base = target_of(text, constants)[1]
         if base is not None and not is_conditional:
             found[moved] = base
-    if store["base"] != "sp":
-        return found
     offset = store["offset"] or "0"
-    if offset.startswith("r"):
-        return without_stack(found)
-    first = int(offset, 0)
+    if store["base"] == "sp":
+        if offset.startswith("r"):
+            return without_stack(found)
+        first = int(offset, 0)
+    else:
+        address, _ = target_of(text, constants)
+        if not isinstance(address, Stack):
+            return found
+        first = address.distance
     for name in [name for name in found if isinstance(name, int)]:
         if name < first + BYTES[store["width"]] and first < name + 4:
             del found[name]
@@ -114,7 +132,7 @@ def after_store(text, constants, is_conditional):
 
 
 def without_stack(constants):
-    return {name: value for name, value in constants.items() if not isinstance(name, int)}
+    return {name: value for name, value in constants.items() if not isinstance(name, int) and not isinstance(value, Stack)}
 
 
 def changed(text):
@@ -148,6 +166,8 @@ def after(text, constants, is_conditional):
         found[match[1]] = constants[match[2]]
     elif (match := SUM.fullmatch(text)) and match[2] in constants:
         found[match[1]] = add(constants[match[2]], int(match[3], 0))
+    elif match := POINTER.fullmatch(text):
+        found[match[1]] = add(Stack(0), int(match[2] or "0", 0))
     elif match := ANY_SUM.fullmatch(text):
         found[match[1]] = add_registers(constants, match[2], match[3])
     elif match := GROWTH.fullmatch(text):
@@ -215,7 +235,7 @@ def check(name, code, start, marks, may_write, read):
         if address is None:
             raise Rejection(f"{name} writes at {place:#x} to a register that the check cannot find out")
         # What the routine finds goes to an address that it gets.
-        if address == ARGUMENT or not DATA - BYTES[store["width"]] < address < DATA + 4:
+        if isinstance(address, Stack) or address == ARGUMENT or not DATA - BYTES[store["width"]] < address < DATA + 4:
             continue
         value = store["value"]
         if store["width"] or address != DATA or store["operator"] != "=":

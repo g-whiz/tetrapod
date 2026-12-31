@@ -1,8 +1,14 @@
-use vave_hal::{Facts, Refusal, Reporter, StoreFlash, simulated, store_range::STORE};
+use vave_hal::{
+    Facts, Refusal, Reporter, StoreFlash,
+    simulated::{self, Command},
+    store_range::STORE,
+};
 use vave_project::{FlashError, FlashPlace, PageIndex, ProjectFlash as _, SaveError, SectorIndex};
 
 use crate::{
-    device::{FACTS, HeldFault, MILLISECOND, SimulatedDevice, StepFault, USUAL_STATUS, VARIANT},
+    device::{
+        FACTS, HeldFault, MILLISECOND, SimulatedDevice, SpiFault, StepFault, USUAL_STATUS, VARIANT,
+    },
     unit::{Unit, can_change, project},
 };
 
@@ -474,12 +480,12 @@ fn an_address_that_changes_before_a_byte_reaches_no_chip() {
             assert!(device.has_window() && !device.has_reset);
             assert!(device.is_untouched_outside());
             let log = unit.take_log();
-            let [.., cut, end] = &log[..] else {
+            let [.., cut, end, look] = &log[..] else {
                 panic!("the log holds {log:?}");
             };
             assert_eq!((cut.address, cut.has_effect), (None, false));
             assert_eq!(usize::try_from((byte - 1) % 3).unwrap() + 1, cut.bytes);
-            assert_eq!(end.code, 0x04);
+            assert_eq!((end.code, look.code), (0x04, 0x05));
             codes.push(cut.code);
         }
     }
@@ -598,21 +604,119 @@ fn no_address_in_the_place_of_the_right_one_reaches_the_chip() {
     assert!(unit.device().is_untouched_outside());
 }
 
+/// Erases a sector or programs a page with a fault that stops the routine, and returns the
+/// commands. The cores have been reset without the window.
+fn change_until_reset(code: u8, fault: impl FnOnce(&mut SimulatedDevice)) -> Vec<Command> {
+    let mut unit = Unit::new();
+    unit.save(0, &project("A", 0)).unwrap();
+    unit.flash().open().unwrap();
+    unit.take_log();
+    unit.device().transfers = 0;
+    fault(unit.device());
+    let place = FlashPlace::new(2).unwrap();
+    let result = if code == ERASE {
+        unit.flash().erase(place, SectorIndex::new(0).unwrap())
+    } else {
+        unit.flash()
+            .program(place, PageIndex::new(0).unwrap(), &[0; 256])
+    };
+    assert!(result.is_err());
+    let device = unit.device();
+    assert!(device.has_reset && !device.has_window());
+    assert!(!device.port.is_busy(u64::MAX));
+    assert!(device.is_untouched_outside());
+    core::mem::take(&mut device.log)
+}
+
+/// The commands in front of an erase or a program: three that look at the chip, the permission,
+/// and a look at the result.
+const COMMANDS_BEFORE: u32 = 5;
+
 /// The step of the last command stays, as after a jump over its reset. The chip is then not even
 /// selected for the next command.
 #[test]
 fn a_step_that_is_not_the_first_keeps_the_chip_unselected() {
-    for lost in 1..=4 {
-        let mut unit = Unit::new();
-        unit.save(0, &project("A", 0)).unwrap();
-        unit.flash().open().unwrap();
-        unit.take_log();
-        unit.device().step_fault = Some(StepFault::After(lost));
-        let place = FlashPlace::new(2).unwrap();
-        let result = unit.flash().erase(place, SectorIndex::new(0).unwrap());
-        assert_eq!(result, Err(FlashError::Refused), "{lost}");
-        assert_eq!(unit.last_refusal(), Some(Refusal::Bus), "{lost}");
-        assert!(!unit.take_log().iter().any(|command| command.code == ERASE));
+    for code in [ERASE, PROGRAM] {
+        for lost in 1..=COMMANDS_BEFORE {
+            let log = change_until_reset(code, |device| {
+                device.step_fault = Some(StepFault::After(lost));
+            });
+            assert_eq!(log.len(), usize::try_from(lost).unwrap());
+            assert!(log.iter().all(|command| command.code != code));
+        }
+    }
+}
+
+/// Chip select stays low, as after a jump over the end of a command. The next command would
+/// then belong to the one before.
+#[test]
+fn a_chip_that_is_still_selected_gets_no_command() {
+    for code in [ERASE, PROGRAM] {
+        // The first time is the start of the routine, which sets the pin up.
+        for kept in 2..=1 + COMMANDS_BEFORE {
+            let log = change_until_reset(code, |device| device.kept_selected = Some(kept));
+            assert_eq!(log.len(), usize::try_from(kept - 2).unwrap());
+            assert!(log.iter().all(|command| command.code != code));
+        }
+    }
+}
+
+/// SPI0 still shows the end of an earlier byte. A wait for the next one would end at once, so
+/// the chip gets none.
+#[test]
+fn a_byte_waits_until_the_end_of_the_last_one_is_forgotten() {
+    for code in [ERASE, PROGRAM] {
+        let log = change_until_reset(code, |device| device.spi_fault = Some(SpiFault::Finished));
+        assert!(log.iter().all(|command| command.bytes == 0), "{log:?}");
+    }
+}
+
+/// SPI0 is off, so the chip would never get the byte that the routine counts.
+#[test]
+fn a_byte_waits_until_spi0_is_on() {
+    for code in [ERASE, PROGRAM] {
+        let log = change_until_reset(code, |device| device.spi_fault = Some(SpiFault::Off));
+        assert!(log.iter().all(|command| command.bytes == 0), "{log:?}");
+    }
+}
+
+/// The bytes in front of the code of an erase or a program: 4 for the identifier, 2 for each of
+/// two looks at the status, 1 for the permission, and 2 for its result.
+const BYTES_BEFORE: u32 = 4 + 2 + 2 + 1 + 2;
+
+/// The wait for a byte ends while the byte is still on its way, as after a jump over the wait.
+/// No other byte follows, because SPI0 may lose it.
+#[test]
+fn no_byte_follows_one_that_is_on_its_way() {
+    for (code, last) in [(ERASE, 4), (PROGRAM, 8)] {
+        for early in 1..=BYTES_BEFORE + last {
+            let log = change_until_reset(code, |device| {
+                device.spi_fault = Some(SpiFault::EndsAt(early));
+            });
+            let sent: usize = log.iter().map(|command| command.bytes).sum();
+            assert_eq!(sent, usize::try_from(early).unwrap(), "{log:?}");
+        }
+    }
+}
+
+/// A byte that was not sent ends the routine at once. A lost byte of an address is another
+/// case, because the routine then takes the address for the wrong one.
+#[test]
+fn a_transfer_without_its_step_ends_the_routine() {
+    for (code, contents) in [(ERASE, 0), (PROGRAM, 256)] {
+        let address = BYTES_BEFORE + 1..BYTES_BEFORE + 4;
+        let end = address.end + contents;
+        let first = 1..=address.start;
+        let behind = address.end + 1..=address.end + 3;
+        for lost in first.chain(behind).chain(end + 1..=end + 3) {
+            let log = change_until_reset(code, |device| device.lost_transfer = Some(lost));
+            let has_begun = log.iter().any(|command| command.has_effect);
+            assert_eq!(
+                has_begun,
+                lost > address.end + u32::from(contents > 0),
+                "{lost}"
+            );
+        }
     }
 }
 

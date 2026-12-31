@@ -18,6 +18,8 @@ pub const CHIP_BYTES: usize = 1 << 20;
 pub const HAS_RESET: u32 = RESET;
 
 const PAGE: usize = 256;
+/// The chip ignores the bits of an address above these.
+const LAST_ADDRESS: u32 = 0xf_ffff;
 const SECTOR: usize = 4096;
 
 const BUSY: u8 = 1;
@@ -404,6 +406,33 @@ impl FlashPort {
         self.good_bytes = None;
     }
 
+    /// Gives the chip a byte, whatever the settings of SPI0 are.
+    pub fn shift_in(&mut self, byte: u8, now: u64, memory: &mut [u8]) {
+        self.settle(now, memory);
+        let (control, speed) = (self.control, self.speed);
+        (self.control, self.speed) = (MODE, SPEED);
+        let received = self.exchange(byte, now, memory);
+        let has_answer = control & RECEIVES != 0;
+        self.data = if has_answer { received } else { byte }.into();
+        (self.control, self.speed) = (control, speed);
+    }
+
+    /// Shows the end of a byte.
+    pub const fn show_end(&mut self) {
+        self.control |= FINISHED;
+    }
+
+    /// Returns the first byte of the present command and how many the chip has.
+    #[must_use]
+    pub const fn received(&self) -> (u8, usize) {
+        (self.code, self.bytes)
+    }
+
+    /// Ends the present command in the middle of a byte. The chip then ignores it.
+    pub const fn cut_off(&mut self) {
+        self.is_selected = false;
+    }
+
     /// Selects the chip or ends its command, and returns the command that has ended.
     pub fn select(&mut self, is_selected: bool, now: u64, memory: &mut [u8]) -> Option<Command> {
         self.settle(now, memory);
@@ -480,13 +509,13 @@ impl FlashPort {
                 self.status[0] |= MAY_WRITE;
             }
             0x04 if self.bytes == 1 => self.status[0] &= !MAY_WRITE,
-            0x20 if self.bytes == 4 && may_write && !self.protects(self.address) => {
+            0x20 if self.bytes == 4 && may_write && !self.protects(self.address & LAST_ADDRESS) => {
                 self.operation = Some(Operation::Erase(start & !(SECTOR - 1)));
                 self.busy_until = lasts(self.variant.erase_time);
                 self.operations += 1;
                 return true;
             }
-            0x02 if self.bytes > 4 && may_write && !self.protects(self.address) => {
+            0x02 if self.bytes > 4 && may_write && !self.protects(self.address & LAST_ADDRESS) => {
                 self.operation = Some(Operation::Program(start & !(PAGE - 1)));
                 self.busy_until = lasts(self.variant.program_time);
                 self.operations += 1;

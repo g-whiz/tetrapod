@@ -69,7 +69,6 @@
 8vave_dsp10oscillator*7Picture3new
 8vave_mod5curve*5Curve5apply
 11vave_engine11synthesizer4tone*4Tone8add_part
-11vave_engine3kit*3Kit5start
 11vave_engine4slot*10InsertSlot4play
 11vave_engine11synthesizer*11Synthesizer11start_voice
 11vave_engine5mixer3sum*5Buses4fill
@@ -86,7 +85,6 @@
 11vave_engine5mixer5sends*10ReverbSend3run
 8vave_dsp9three_bit*7Decoder14render_samples
 8vave_dsp5delay*5Delay3run
-8vave_dsp6reverb*6Reverb11render_next
 11vave_engine6voices4tail*4Tail3add
 8vave_dsp6reverb*3Way3new
 11vave_engine7sampler*7Sampler6render

@@ -1,3 +1,5 @@
+use crate::step;
+
 /// A word of the chip that the driver may use.
 ///
 /// The constants are the only values.
@@ -46,6 +48,10 @@ impl Register {
     /// The state of the cache of the window.
     pub const CACHE: Self = Self(0x01ee_e008);
 
+    pub(crate) const fn at(address: u32) -> Self {
+        Self(address)
+    }
+
     /// Returns the address.
     #[inline(always)]
     #[must_use]
@@ -90,6 +96,11 @@ pub(crate) const fn is_in_ram(address: u32) -> bool {
 ///
 /// The driver runs with the registers of the device, and its tests run with simulated ones.
 pub trait Registers {
+    /// The step in front of a command.
+    const COMMAND: u32 = step::COMMAND;
+    /// Is added to the next step as long as the byte in front of it is on its way.
+    const ON_ITS_WAY: u32 = step::ON_ITS_WAY;
+
     /// Reads a register.
     fn read(&mut self, register: Register) -> u32;
     /// Writes a register.
@@ -109,6 +120,10 @@ pub trait Registers {
     fn close_gates(&mut self) -> u32;
     /// Brings back a setting that [`close_gates`](Self::close_gates) returned.
     fn restore_gates(&mut self, setting: u32);
+    /// Does the same if [`Register::FLASH_CONTROL`] shows the window. Otherwise the gates stay
+    /// closed, because the handlers need the window. On the device, the setting is calculated
+    /// from that register.
+    fn restore_gates_with_window(&mut self, setting: u32);
     /// Returns the number of this processor.
     fn processor(&mut self) -> u32;
     /// Discards the 32 bytes at an address of the window from the cache.
@@ -121,7 +136,7 @@ pub trait Registers {
     /// of the linked code confirms.
     fn hold(&mut self, address: u32, inverse: u32) -> (u32, u32);
     /// Does the same as [`hold`](Self::hold) with both copies of an address, a byte of it, and
-    /// the step of its transfer.
+    /// what [`take_step`](Self::take_step) returned.
     fn hold_all(&mut self, words: [u32; 4]) -> [u32; 4];
     /// Gives SPI0 a byte of an address that [`hold`](Self::hold) has returned.
     fn send_held(&mut self, byte: u32);
@@ -133,26 +148,65 @@ pub trait Registers {
     fn load(&mut self, word: &u32) -> u32;
     /// Writes a word of the caller to RAM.
     fn store(&mut self, word: &mut u32, value: u32);
-    /// Gives SPI0 the byte `VALUE` if `step` is `HERE`, and returns `NEXT` then. Otherwise it
-    /// sends nothing and returns 0, which is no step.
+    /// Returns whether the step is `HERE`.
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "the word has to stay in RAM"
+    )]
+    fn is_step<const HERE: u32>(&mut self, step: &u32) -> bool;
+    /// Adds a number to the step.
+    fn move_step(&mut self, step: &mut u32, distance: u32);
+    /// Gives SPI0 the byte `VALUE` if the step is `HERE`, SPI0 is on, and it does not show the
+    /// end of an earlier byte. The step is then `NEXT` for a byte that is on its way, and
+    /// otherwise nothing happens. Returns whether the byte was sent.
     ///
-    /// The byte and the step are one instruction on the device, so that neither happens
-    /// without the other, wherever the processor jumps to. Before it, the device compares the
-    /// sum of the step and the byte, because a jump can leave another byte in the register.
-    /// All methods that send have the byte in the same register, so that a jump from one of
-    /// them over the comparison of another one finds its own byte.
-    fn send<const HERE: i32, const NEXT: i32, const VALUE: u8>(&mut self, step: u32) -> u32;
-    /// Does the same with any byte, and leaves the step as it is.
-    fn send_any<const HERE: i32>(&mut self, step: u32, byte: u32) -> u32;
-    /// Does the same as [`send`](Self::send) with a byte of an address that [`hold`](Self::hold) has returned. The step
-    /// has to be the sum of `HERE` and the byte `before`, and the sum of `NEXT` and `byte`
-    /// comes back.
-    fn send_held_counted<const HERE: i32, const NEXT: i32>(
+    /// The device calculates the address of the data register from the step, and the next step
+    /// from that address behind the byte. Neither thus happens without the other, wherever the
+    /// processor jumps to. It compares the sum of the step and the byte, because a jump can
+    /// leave another byte in the register.
+    fn send<const HERE: u32, const NEXT: u32, const VALUE: u8>(&mut self, step: &mut u32) -> bool;
+    /// Does the same with any byte, and `NEXT` is the same as `HERE`.
+    fn send_any<const HERE: u32>(&mut self, step: &mut u32, byte: u32) -> bool;
+    /// Returns the step for [`send_held_counted`](Self::send_held_counted), or 0 if SPI0 is off
+    /// or shows the end of an earlier byte.
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "the word has to stay in RAM"
+    )]
+    fn take_step(&mut self, step: &u32) -> u32;
+    /// Does the same as [`send`](Self::send) with a byte of an address that
+    /// [`hold`](Self::hold) has returned. The step that was `taken` has to be the sum of `HERE`
+    /// and the byte `before`, and `byte` is added to the next one.
+    fn send_held_counted<const HERE: u32, const NEXT: u32>(
         &mut self,
-        step: u32,
+        step: &mut u32,
+        taken: u32,
         before: u32,
         byte: u32,
-    ) -> u32;
+    ) -> bool;
+    /// Notes that the byte on its way has ended, if SPI0 shows it. Otherwise the step fits
+    /// nothing any more.
+    fn finish_step(&mut self, step: &mut u32);
+    /// Takes the last byte of an address out of a step that is the sum of `HERE` and a byte.
+    /// Another step fits nothing any more.
+    fn forget_byte<const HERE: u32>(&mut self, step: &mut u32);
+    /// Changes the step from `HERE` to the one in front of a command, if chip select is high.
+    fn end_command<const HERE: u32>(&mut self, step: &mut u32);
+    /// Reads the register at an address. On the device, the address stays in no register of the
+    /// processor, where a jump could change it or use it for a write.
+    fn read_at<const ADDRESS: u32>(&mut self) -> u32;
+    /// Writes the register at an address, which stays in no register of the processor either.
+    fn write_at<const ADDRESS: u32>(&mut self, word: u32);
+    /// Writes 0 to [`Register::FLASH_CONTROL`]. On the device, no register of the processor holds
+    /// the 0, where a jump could leave another number.
+    fn hide_window(&mut self);
+    /// Writes the setting of [`Register::FLASH_CONTROL`] if the step is `HERE`, and otherwise
+    /// nothing. The device calculates the address of the register from the step.
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "the word has to stay in RAM"
+    )]
+    fn show_window<const HERE: u32>(&mut self, step: &u32, setting: u32);
     /// Waits for the reset of the cores. On the device, the function does not return.
     fn await_reset(&mut self);
 }

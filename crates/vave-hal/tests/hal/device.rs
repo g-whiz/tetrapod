@@ -84,12 +84,39 @@ pub(crate) struct Settings {
 /// What a fault makes of an address and its inverse.
 pub(crate) type HeldFault = fn(u32, u32) -> (u32, u32);
 
+const ENABLE: u32 = 1 << 3;
+const FINISHED: u32 = 1 << 15;
+
+fn register_at(address: u32) -> Register {
+    [
+        Register::FLASH_CONTROL,
+        Register::PORT_D_OUTPUT,
+        Register::SPI_CONTROL,
+        Register::SPI_DATA,
+    ]
+    .into_iter()
+    .find(|register| register.address() == address)
+    .expect("the driver uses only these registers by their addresses")
+}
+
 /// A step that does not return to that in front of a command, as after a jump over its reset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StepFault {
     /// After so many more commands.
     After(u32),
     Lost,
+}
+
+/// What the control register of SPI0 shows wrong.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SpiFault {
+    /// A byte has always ended.
+    Finished,
+    /// SPI0 is always off.
+    Off,
+    /// The transfer with this number, counted from 1, ends at once, but later looks show no end.
+    EndsAt(u32),
+    NeverEnds,
 }
 
 /// A device with a simulated chip, whose time is the count of the crystal.
@@ -148,8 +175,12 @@ pub(crate) struct SimulatedDevice {
     pub(crate) discards: u32,
     /// The end of a command after which the step stays as it is.
     pub(crate) step_fault: Option<StepFault>,
-    /// The step in front of a command, once one has been sent.
-    first_step: Option<u32>,
+    /// The transfer with this number, counted from 1, finds a step that does not fit.
+    pub(crate) lost_transfer: Option<u32>,
+    pub(crate) transfers: u32,
+    pub(crate) spi_fault: Option<SpiFault>,
+    /// The end of a command with this number, counted from 1, leaves the chip selected.
+    pub(crate) kept_selected: Option<u32>,
     /// The bytes since the chip was selected, or nothing if it is not.
     sent: Option<u32>,
     /// The erases and programs that the chip has begun.
@@ -230,7 +261,10 @@ impl SimulatedDevice {
             loses_discards_from: None,
             discards: 0,
             step_fault: None,
-            first_step: None,
+            lost_transfer: None,
+            transfers: 0,
+            spi_fault: None,
+            kept_selected: None,
             sent: None,
             begun: 0,
             reports: Box::leak(Box::default()),
@@ -332,6 +366,29 @@ impl SimulatedDevice {
         (self.control ^ CONTROL) & STABLE == 0
     }
 
+    /// Gives SPI0 a byte if the step that was `taken` is `HERE`.
+    fn send_step<const HERE: u32>(
+        &mut self,
+        step: &mut u32,
+        taken: u32,
+        byte: u32,
+        next: u32,
+    ) -> bool {
+        if self.loses_step() || taken != HERE {
+            return false;
+        }
+        self.sent = self.sent.map(|sent| sent + 1);
+        Registers::write(self, Register::SPI_DATA, byte);
+        *step = next.wrapping_add(Self::ON_ITS_WAY);
+        true
+    }
+
+    /// Counts a transfer, and returns whether a fault takes its step away.
+    fn loses_step(&mut self) -> bool {
+        self.transfers += 1;
+        self.lost_transfer == Some(self.transfers)
+    }
+
     fn run(&mut self, run: impl FnOnce(&mut Self) -> u32) -> u32 {
         assert!(!self.has_reset, "the device goes on after a reset");
         let gates = self.gates;
@@ -381,7 +438,23 @@ impl Registers for SimulatedDevice {
             Register::PORT_D_DIRECTION => self.settings.port_d.1,
             Register::PIN_OWNER => self.owner,
             Register::CORE_RESET => 0x100,
-            Register::SPI_CONTROL | Register::SPI_SPEED | Register::SPI_DATA => {
+            Register::SPI_CONTROL => {
+                let mut word = self.port.read(0);
+                match self.spi_fault {
+                    Some(SpiFault::Finished) => word |= FINISHED,
+                    Some(SpiFault::Off) => word &= !ENABLE,
+                    Some(SpiFault::EndsAt(number))
+                        if number == self.transfers && self.sent.is_some() =>
+                    {
+                        word |= FINISHED;
+                        self.spi_fault = Some(SpiFault::NeverEnds);
+                    }
+                    Some(SpiFault::NeverEnds) if self.sent.is_some() => word &= !FINISHED,
+                    Some(SpiFault::EndsAt(_) | SpiFault::NeverEnds) | None => {}
+                }
+                word
+            }
+            Register::SPI_SPEED | Register::SPI_DATA => {
                 let offset = register.address() - Register::SPI_CONTROL.address();
                 self.port.read(offset)
             }
@@ -418,6 +491,14 @@ impl Registers for SimulatedDevice {
                 }
             }
             Register::PORT_D_OUTPUT => {
+                let value = match &mut self.kept_selected {
+                    Some(0) => value & !1,
+                    Some(ends) => {
+                        *ends -= value & 1;
+                        value & !u32::from(*ends == 0)
+                    }
+                    None => value,
+                };
                 self.settings.port_d.0 = value;
                 let is_selected = (value | self.settings.port_d.1) & 1 == 0;
                 assert!(!is_selected || self.control == 0, "the window is on");
@@ -510,17 +591,6 @@ impl Registers for SimulatedDevice {
     }
 
     fn store(&mut self, word: &mut u32, value: u32) {
-        if self.first_step == Some(value) {
-            assert_eq!(self.sent, None, "the step returns while the chip listens");
-            self.step_fault = match self.step_fault {
-                Some(StepFault::After(1)) => Some(StepFault::Lost),
-                Some(StepFault::After(ends)) => Some(StepFault::After(ends - 1)),
-                Some(StepFault::Lost) | None => None,
-            };
-            if self.step_fault == Some(StepFault::Lost) {
-                return;
-            }
-        }
         *word = value;
     }
 
@@ -528,38 +598,88 @@ impl Registers for SimulatedDevice {
         address >> 12
     }
 
-    fn send_any<const HERE: i32>(&mut self, step: u32, byte: u32) -> u32 {
-        if step != HERE.cast_unsigned() {
-            return 0;
-        }
-        self.sent = self.sent.map(|sent| sent + 1);
-        Registers::write(self, Register::SPI_DATA, byte);
-        step
+    fn is_step<const HERE: u32>(&mut self, step: &u32) -> bool {
+        *step == HERE
     }
 
-    fn send<const HERE: i32, const NEXT: i32, const VALUE: u8>(&mut self, step: u32) -> u32 {
-        if step != HERE.cast_unsigned() {
-            return 0;
-        }
-        if self.sent == Some(0) {
-            self.first_step = Some(step);
-        }
-        self.sent = self.sent.map(|sent| sent + 1);
-        Registers::write(self, Register::SPI_DATA, VALUE.into());
-        NEXT.cast_unsigned()
+    fn move_step(&mut self, step: &mut u32, distance: u32) {
+        *step = step.wrapping_add(distance);
     }
 
-    fn send_held_counted<const HERE: i32, const NEXT: i32>(
+    fn send_any<const HERE: u32>(&mut self, step: &mut u32, byte: u32) -> bool {
+        let taken = self.take_step(step);
+        self.send_step::<HERE>(step, taken, byte, HERE)
+    }
+
+    fn send<const HERE: u32, const NEXT: u32, const VALUE: u8>(&mut self, step: &mut u32) -> bool {
+        let taken = self.take_step(step);
+        self.send_step::<HERE>(step, taken, VALUE.into(), NEXT)
+    }
+
+    fn take_step(&mut self, step: &u32) -> u32 {
+        let control = Registers::read(self, Register::SPI_CONTROL);
+        if control & (ENABLE | FINISHED) == ENABLE {
+            *step
+        } else {
+            0
+        }
+    }
+
+    fn send_held_counted<const HERE: u32, const NEXT: u32>(
         &mut self,
-        step: u32,
+        step: &mut u32,
+        taken: u32,
         before: u32,
         byte: u32,
-    ) -> u32 {
-        if step != HERE.cast_unsigned().wrapping_add(before) {
-            return 0;
+    ) -> bool {
+        let taken = taken.wrapping_sub(before);
+        self.send_step::<HERE>(step, taken, byte, NEXT.wrapping_add(byte))
+    }
+
+    fn finish_step(&mut self, step: &mut u32) {
+        let control = Registers::read(self, Register::SPI_CONTROL);
+        let missing = !control & FINISHED;
+        *step = step.wrapping_sub(Self::ON_ITS_WAY + missing);
+    }
+
+    fn forget_byte<const HERE: u32>(&mut self, step: &mut u32) {
+        *step = (step.wrapping_sub(HERE) >> 8).wrapping_add(HERE);
+    }
+
+    fn end_command<const HERE: u32>(&mut self, step: &mut u32) {
+        if *step != HERE || self.settings.port_d.0 & 1 == 0 {
+            return;
         }
-        Registers::write(self, Register::SPI_DATA, byte);
-        NEXT.cast_unsigned().wrapping_add(byte)
+        assert!(
+            self.sent.is_none(),
+            "the step returns while the chip listens"
+        );
+        self.step_fault = match self.step_fault {
+            Some(StepFault::After(1)) => Some(StepFault::Lost),
+            Some(StepFault::After(ends)) => Some(StepFault::After(ends - 1)),
+            Some(StepFault::Lost) | None => None,
+        };
+        if self.step_fault != Some(StepFault::Lost) {
+            *step = Self::COMMAND;
+        }
+    }
+
+    fn read_at<const ADDRESS: u32>(&mut self) -> u32 {
+        Registers::read(self, register_at(ADDRESS))
+    }
+
+    fn write_at<const ADDRESS: u32>(&mut self, word: u32) {
+        Registers::write(self, register_at(ADDRESS), word);
+    }
+
+    fn hide_window(&mut self) {
+        Registers::write(self, Register::FLASH_CONTROL, 0);
+    }
+
+    fn show_window<const HERE: u32>(&mut self, step: &u32, setting: u32) {
+        if *step == HERE {
+            Registers::write(self, Register::FLASH_CONTROL, setting);
+        }
     }
 
     fn close_gates(&mut self) -> u32 {
@@ -568,6 +688,15 @@ impl Registers for SimulatedDevice {
         }
         self.time += u64::from(self.settings.delay_before_gates);
         core::mem::replace(&mut self.gates, 0)
+    }
+
+    fn restore_gates_with_window(&mut self, setting: u32) {
+        assert_ne!(
+            self.control & 1,
+            0,
+            "the interrupts come back without the window"
+        );
+        self.restore_gates(setting);
     }
 
     fn restore_gates(&mut self, setting: u32) {

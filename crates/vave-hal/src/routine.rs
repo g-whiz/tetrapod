@@ -15,6 +15,7 @@ use vave_project::PAGE_BYTES;
 use crate::{
     Refusal,
     registers::{RamWord, Register, Registers, is_in_ram},
+    step,
     store_range::{self, PROBES, STORE, TEST_SECTOR, Unit, window_address},
 };
 
@@ -62,12 +63,17 @@ const AUDIO_RUNS: u32 = 1 << 11;
 const LONGEST_AUDIO_HALF: u32 = 512;
 const RESET_CORES: u32 = 1 << 4;
 
+const FLASH_CONTROL: u32 = Register::FLASH_CONTROL.address();
+const OUTPUT: u32 = Register::PORT_D_OUTPUT.address();
+const SPI_CONTROL: u32 = Register::SPI_CONTROL.address();
+const SPI_DATA: u32 = Register::SPI_DATA.address();
+
 const SPI_SPEED: u32 = 3;
 const SPI_SETTING: u32 = 0x5029;
 const SPI_ENABLE: u32 = 1 << 3;
 const SPI_RECEIVES: u32 = 1 << 12;
 const SPI_CLEAR: u32 = 1 << 14;
-const SPI_FINISHED: u32 = 1 << 15;
+pub(crate) const SPI_FINISHED: u32 = 1 << 15;
 
 const DESCRAMBLES: u8 = 1;
 const HAS_PLAIN_RANGE: u8 = 1 << 1;
@@ -83,32 +89,10 @@ const READ_SECOND_STATUS: u8 = 0x35;
 const READ: u8 = 0x03;
 const PERMIT_WRITE: u8 = 0x06;
 const FORBID_WRITE: u8 = 0x04;
-const ERASE_SECTOR: u8 = 0x20;
-const PROGRAM_PAGE: u8 = 0x02;
+pub(crate) const ERASE_SECTOR: u8 = 0x20;
+pub(crate) const PROGRAM_PAGE: u8 = 0x02;
 const ENABLE_RESET: u8 = 0x66;
 const RESET_CHIP: u8 = 0x99;
-
-/// Which byte the chip expects next, for the routine that writes.
-///
-/// One word in RAM holds the step while the chip is selected, and each byte moves it on. A
-/// processor that jumps by itself into another transfer thus finds a step that does not fit,
-/// and sends nothing. A command goes out only if the sum of the step and its code fits, too. The
-/// three bytes of an address are added to the step behind them, so that the next transfer sees
-/// whether the chip has the right one.
-///
-/// The steps are further apart than the largest byte, because the difference between two
-/// transfers must not look like a byte. Zero stands for a transfer that has not ended.
-mod step {
-    /// The chip is not selected, or it has no byte yet.
-    pub(super) const COMMAND: i32 = -200;
-    pub(super) const ANSWER: i32 = 100;
-    /// The command is complete.
-    pub(super) const END: i32 = 1_300;
-    pub(super) const CONTENTS: i32 = 1_000;
-    /// The bytes of the address of an erase and of a program.
-    pub(super) const ERASE: [i32; 3] = [-1_400, -1_100, -800];
-    pub(super) const PROGRAM: [i32; 3] = [-500, 700, 400];
-}
 
 /// What the writing routine may change.
 const WRITABLE: Range<u32> = if cfg!(all(feature = "flash-sector", not(feature = "flash-store"))) {
@@ -173,12 +157,12 @@ impl Facts {
     }
 }
 
-/// What the writing routine does.
+/// What the writing routine does. The numbers are none that the routine calculates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub(crate) enum Request {
-    Erase = 1,
-    Program = 2,
+    Erase = 1_443,
+    Program = 1_739,
 }
 
 /// The work of one call of the writing routine.
@@ -220,6 +204,8 @@ enum Trouble {
     Refused(Refusal),
     /// SPI0 does not finish a byte.
     Bus,
+    /// The step does not fit, so nobody knows what the chip does.
+    Lost,
     /// The chip stays busy, or no longer gives its identifier.
     Stuck,
     /// The controller does not take its setting back.
@@ -255,14 +241,14 @@ impl Wait {
 
 /// The flash chip, reached over SPI0 while the window is off.
 ///
-/// With `COUNTS`, each transfer checks its [`step`].
+/// With `COUNTS`, each transfer checks its [step](crate::step).
 struct Chip<'a, R, const COUNTS: bool> {
     registers: &'a mut R,
     /// When the routine began.
     start: u32,
     /// Whether the chip may have begun to change something.
     has_begun: bool,
-    step: u32,
+    step: &'a mut u32,
 }
 
 /// The registers that the routine changes and restores.
@@ -355,6 +341,9 @@ pub(crate) fn check_before_write(
 /// [`RESET`].
 #[inline(always)]
 pub(crate) fn write(registers: &mut impl Registers, job: &Job<'_>) -> u32 {
+    // A jump back into the checks below finds the step of a command that has not ended.
+    let mut step = 0;
+    registers.store(&mut step, step::COMMAND);
     let gates = registers.close_gates();
     let result = if registers.processor() == 0 {
         check_before_write(registers, &job.facts, job.last_feed)
@@ -365,6 +354,7 @@ pub(crate) fn write(registers: &mut impl Registers, job: &Job<'_>) -> u32 {
                     with_chip::<_, true>(
                         registers,
                         &job.facts,
+                        &mut step,
                         #[inline(always)]
                         |chip| chip.carry_out(job),
                     )
@@ -374,7 +364,16 @@ pub(crate) fn write(registers: &mut impl Registers, job: &Job<'_>) -> u32 {
         Err(Trouble::Refused(Refusal::Processor))
     };
     let gates = registers.load(&gates);
-    finish(registers, gates, result)
+    let code = code_of(&result);
+    if code == RESET {
+        return RESET;
+    }
+    if registers.read_at::<FLASH_CONTROL>() & CONTROLLER_ON == 0 {
+        stop::<_, true>(registers);
+        return RESET;
+    }
+    registers.restore_gates_with_window(gates);
+    code
 }
 
 /// Reads what the checks of the start compare, makes the store the plain range of the window,
@@ -396,6 +395,7 @@ pub(crate) fn look(registers: &mut impl Registers, look: &mut Look) -> u32 {
                     with_chip::<_, false>(
                         registers,
                         &facts,
+                        &mut 0,
                         #[inline(always)]
                         |chip| chip.look(look),
                     )
@@ -432,6 +432,7 @@ fn compare(registers: &mut impl Registers, facts: &Facts, look: &mut Look) -> Re
         with_chip::<_, false>(
             registers,
             facts,
+            &mut 0,
             #[inline(always)]
             |chip| {
                 chip.read_page::<{ store_range::APPLICATION.0 }, LAST_PROBE>(address, page)?;
@@ -447,6 +448,7 @@ fn compare(registers: &mut impl Registers, facts: &Facts, look: &mut Look) -> Re
         let result = with_chip::<_, false>(
             registers,
             facts,
+            &mut 0,
             #[inline(always)]
             |chip| {
                 chip.set_plain_range(STORE.start, STORE.end);
@@ -474,13 +476,20 @@ fn compare(registers: &mut impl Registers, facts: &Facts, look: &mut Look) -> Re
 
 #[inline(always)]
 fn finish(registers: &mut impl Registers, gates: u32, result: Result<(), Trouble>) -> u32 {
-    let code = match result {
+    let code = code_of(&result);
+    if code != RESET {
+        registers.restore_gates(gates);
+    }
+    code
+}
+
+#[inline(always)]
+const fn code_of(result: &Result<(), Trouble>) -> u32 {
+    match *result {
         Ok(()) => DONE,
         Err(Trouble::Refused(refusal)) => refusal as u32,
-        Err(Trouble::Bus | Trouble::Stuck | Trouble::Unusable) => return RESET,
-    };
-    registers.restore_gates(gates);
-    code
+        Err(Trouble::Bus | Trouble::Lost | Trouble::Stuck | Trouble::Unusable) => RESET,
+    }
 }
 
 /// Takes the chip from the controller, does `work`, and gives the chip back or resets the
@@ -489,42 +498,77 @@ fn finish(registers: &mut impl Registers, gates: u32, result: Result<(), Trouble
 fn with_chip<R: Registers, const COUNTS: bool>(
     registers: &mut R,
     facts: &Facts,
+    step: &mut u32,
     work: impl FnOnce(&mut Chip<'_, R, COUNTS>) -> Result<(), Trouble>,
 ) -> Result<(), Trouble> {
     let start = registers.read(Register::TIMER4_COUNT);
-    let saved = take(registers, facts).map_err(Trouble::Refused)?;
+    let saved = take::<_, COUNTS>(registers, facts).map_err(Trouble::Refused)?;
     let mut chip = Chip {
         registers,
         start,
         has_begun: false,
-        step: step::COMMAND.cast_unsigned(),
+        step,
     };
     let result = match work(&mut chip) {
         Err(Trouble::Bus) if !chip.has_begun => {
-            chip.deselect();
+            chip.deselect::<{ step::ANSWER.wrapping_add(step::ON_ITS_WAY) }>();
+            chip.registers
+                .end_command::<{ step::END.wrapping_add(step::ON_ITS_WAY) }>(chip.step);
             Err(Trouble::Refused(Refusal::Bus))
         }
         result => result,
     };
-    if let Err(trouble @ (Trouble::Bus | Trouble::Stuck)) = result {
+    let result = if COUNTS && !chip.is_at_rest() {
+        Err(Trouble::Lost)
+    } else {
+        result
+    };
+    if let Err(trouble @ (Trouble::Bus | Trouble::Lost | Trouble::Stuck)) = result {
         chip.give_up(trouble);
         return Err(trouble);
     }
     let saved = if COUNTS {
-        saved.reload(registers)
+        saved.reload(chip.registers)
     } else {
         saved
     };
-    if give_back(registers, facts, &saved) {
+    if give_back::<_, COUNTS>(chip.registers, facts, &saved, chip.step) {
         result
     } else {
-        reset(registers);
+        if COUNTS {
+            chip.give_up(Trouble::Unusable);
+        } else {
+            reset(chip.registers);
+        }
         Err(Trouble::Unusable)
     }
 }
 
+/// Reads the register at an address, which stays in no register of the processor with `COUNTS`.
 #[inline(always)]
-fn take(registers: &mut impl Registers, facts: &Facts) -> Result<Saved, Refusal> {
+fn read_at<R: Registers, const COUNTS: bool, const ADDRESS: u32>(registers: &mut R) -> u32 {
+    if COUNTS {
+        registers.read_at::<ADDRESS>()
+    } else {
+        registers.read(Register::at(ADDRESS))
+    }
+}
+
+/// Writes the register at an address, which stays in no register of the processor with `COUNTS`.
+#[inline(always)]
+fn write_at<R: Registers, const COUNTS: bool, const ADDRESS: u32>(registers: &mut R, word: u32) {
+    if COUNTS {
+        registers.write_at::<ADDRESS>(word);
+    } else {
+        registers.write(Register::at(ADDRESS), word);
+    }
+}
+
+#[inline(always)]
+fn take<R: Registers, const COUNTS: bool>(
+    registers: &mut R,
+    facts: &Facts,
+) -> Result<Saved, Refusal> {
     let mut wait = Wait::new(registers, SHORT_WAIT, SHORT_LOOKS);
     while registers.read(Register::CACHE) & CACHE_IDLE == 0 {
         if wait.is_over(registers) {
@@ -532,12 +576,12 @@ fn take(registers: &mut impl Registers, facts: &Facts) -> Result<Saved, Refusal>
         }
     }
     let mut wait = Wait::new(registers, SHORT_WAIT, SHORT_LOOKS);
-    while registers.read(Register::FLASH_CONTROL) & CONTROLLER_BUSY != 0 {
+    while read_at::<_, COUNTS, FLASH_CONTROL>(registers) & CONTROLLER_BUSY != 0 {
         if wait.is_over(registers) {
             return Err(Refusal::Busy);
         }
     }
-    let control = registers.read(Register::FLASH_CONTROL) & !CONTROLLER_BUSY;
+    let control = read_at::<_, COUNTS, FLASH_CONTROL>(registers) & !CONTROLLER_BUSY;
     let has_known_mode = control & CONTROLLER_ON != 0 && (control >> 8) & 0xf <= 3;
     if !has_known_mode
         || (control ^ facts.control) & facts.stable_control != 0
@@ -548,36 +592,49 @@ fn take(registers: &mut impl Registers, facts: &Facts) -> Result<Saved, Refusal>
     let saved = Saved {
         control,
         owner: registers.read(Register::PIN_OWNER),
-        spi_control: registers.read(Register::SPI_CONTROL),
+        spi_control: read_at::<_, COUNTS, SPI_CONTROL>(registers),
         spi_speed: registers.read(Register::SPI_SPEED),
-        output: registers.read(Register::PORT_D_OUTPUT),
+        output: read_at::<_, COUNTS, OUTPUT>(registers),
         direction: registers.read(Register::PORT_D_DIRECTION),
     };
-    registers.write(Register::PORT_D_OUTPUT, saved.output | CHIP_SELECT);
+    write_at::<_, COUNTS, OUTPUT>(registers, saved.output | CHIP_SELECT);
     registers.write(Register::PORT_D_DIRECTION, saved.direction & !CHIP_SELECT);
     registers.sync();
-    registers.write(Register::FLASH_CONTROL, 0);
+    if COUNTS {
+        registers.hide_window();
+    } else {
+        registers.write(Register::FLASH_CONTROL, 0);
+    }
     registers.write(Register::PIN_OWNER, saved.owner & !PINS_OF_CONTROLLER);
-    registers.write(Register::SPI_CONTROL, 0);
+    write_at::<_, COUNTS, SPI_CONTROL>(registers, 0);
     registers.write(Register::SPI_SPEED, SPI_SPEED);
-    registers.write(Register::SPI_CONTROL, SPI_SETTING);
+    write_at::<_, COUNTS, SPI_CONTROL>(registers, SPI_SETTING);
     registers.sync();
     Ok(saved)
 }
 
 /// Turns the window on again, and returns whether the controller has taken the setting.
 #[inline(always)]
-fn give_back(registers: &mut impl Registers, facts: &Facts, saved: &Saved) -> bool {
-    registers.write(Register::SPI_CONTROL, 0);
+fn give_back<R: Registers, const COUNTS: bool>(
+    registers: &mut R,
+    facts: &Facts,
+    saved: &Saved,
+    step: &u32,
+) -> bool {
+    write_at::<_, COUNTS, SPI_CONTROL>(registers, 0);
     registers.write(Register::SPI_SPEED, saved.spi_speed);
     registers.write(Register::PIN_OWNER, saved.owner);
-    registers.write(Register::SPI_CONTROL, saved.spi_control);
+    write_at::<_, COUNTS, SPI_CONTROL>(registers, saved.spi_control);
     registers.sync();
     let mut tries = 0;
     loop {
-        registers.write(Register::FLASH_CONTROL, saved.control);
+        if COUNTS {
+            registers.show_window::<{ step::COMMAND }>(step, saved.control);
+        } else {
+            registers.write(Register::FLASH_CONTROL, saved.control);
+        }
         registers.sync();
-        let control = registers.read(Register::FLASH_CONTROL);
+        let control = read_at::<_, COUNTS, FLASH_CONTROL>(registers);
         if (control ^ facts.control) & facts.stable_control & !CONTROLLER_BUSY == 0 {
             break;
         }
@@ -586,9 +643,9 @@ fn give_back(registers: &mut impl Registers, facts: &Facts, saved: &Saved) -> bo
             return false;
         }
     }
-    let output = registers.read(Register::PORT_D_OUTPUT);
-    registers.write(
-        Register::PORT_D_OUTPUT,
+    let output = read_at::<_, COUNTS, OUTPUT>(registers);
+    write_at::<_, COUNTS, OUTPUT>(
+        registers,
         (output & !CHIP_SELECT) | (saved.output & CHIP_SELECT),
     );
     let direction = registers.read(Register::PORT_D_DIRECTION);
@@ -598,6 +655,34 @@ fn give_back(registers: &mut impl Registers, facts: &Facts, saved: &Saved) -> bo
     );
     registers.sync();
     true
+}
+
+/// Ends the present command, waits as long as the chip may need for it, and resets the cores.
+#[inline(always)]
+fn stop<R: Registers, const COUNTS: bool>(registers: &mut R) {
+    release::<_, COUNTS>(registers);
+    pause(registers, ERASE_WAIT, LAST_LOOKS);
+    reset(registers);
+}
+
+/// Sets chip select high, which ends a command.
+#[inline(always)]
+fn release<R: Registers, const COUNTS: bool>(registers: &mut R) {
+    let output = read_at::<_, COUNTS, OUTPUT>(registers);
+    set_output::<_, COUNTS>(registers, output | CHIP_SELECT);
+}
+
+#[inline(always)]
+fn set_output<R: Registers, const COUNTS: bool>(registers: &mut R, output: u32) {
+    write_at::<_, COUNTS, OUTPUT>(registers, output);
+    registers.sync();
+    pause(registers, EDGE_WAIT, EDGE_LOOKS);
+}
+
+#[inline(always)]
+fn pause(registers: &mut impl Registers, ticks: u32, looks: u32) {
+    let mut wait = Wait::new(registers, ticks, looks);
+    while !wait.is_over(registers) {}
 }
 
 #[inline(always)]
@@ -611,48 +696,41 @@ fn reset(registers: &mut impl Registers) {
 impl<R: Registers, const COUNTS: bool> Chip<'_, R, COUNTS> {
     #[inline(always)]
     fn select(&mut self) -> Result<(), Trouble> {
-        let output = self.registers.read(Register::PORT_D_OUTPUT);
-        if COUNTS
-            && (output & CHIP_SELECT == 0
-                || self.registers.load(&self.step) != step::COMMAND.cast_unsigned())
-        {
-            return Err(Trouble::Bus);
+        let output = read_at::<_, COUNTS, OUTPUT>(self.registers);
+        if COUNTS && (output & CHIP_SELECT == 0 || !self.is_at_rest()) {
+            return Err(Trouble::Lost);
         }
-        self.set_output(output & !CHIP_SELECT);
+        set_output::<_, COUNTS>(self.registers, output & !CHIP_SELECT);
         Ok(())
     }
 
+    /// Ends a command at the step `HERE`. After another step, the word stays as it is, and the
+    /// routine stops at the next command.
     #[inline(always)]
-    fn deselect(&mut self) {
-        let output = self.registers.read(Register::PORT_D_OUTPUT);
-        self.set_output(output | CHIP_SELECT);
+    fn deselect<const HERE: u32>(&mut self) {
+        release::<_, COUNTS>(self.registers);
         if COUNTS {
-            self.registers
-                .store(&mut self.step, step::COMMAND.cast_unsigned());
+            self.registers.end_command::<HERE>(self.step);
         }
     }
 
+    /// Returns whether the last command has ended as it should.
     #[inline(always)]
-    fn set_output(&mut self, output: u32) {
-        self.registers.write(Register::PORT_D_OUTPUT, output);
-        self.registers.sync();
-        let mut wait = Wait::new(self.registers, EDGE_WAIT, EDGE_LOOKS);
-        while !wait.is_over(self.registers) {}
+    fn is_at_rest(&mut self) -> bool {
+        self.registers.is_step::<{ step::COMMAND }>(self.step)
     }
 
     /// Exchanges a byte. Before anything has begun, all waits together are limited too.
     #[inline(always)]
-    fn exchange<const HERE: i32, const NEXT: i32, const VALUE: u8>(
+    fn exchange<const HERE: u32, const NEXT: u32, const VALUE: u8>(
         &mut self,
         receives: bool,
     ) -> Result<u8, Trouble> {
         self.prepare(receives);
-        if COUNTS {
-            let step = self.take_step();
-            let step = self.registers.send::<HERE, NEXT, VALUE>(step);
-            self.registers.store(&mut self.step, step);
-        } else {
+        if !COUNTS {
             self.registers.write(Register::SPI_DATA, VALUE.into());
+        } else if !self.registers.send::<HERE, NEXT, VALUE>(self.step) {
+            return Err(Trouble::Lost);
         }
         self.finish_byte(receives)
     }
@@ -661,30 +739,24 @@ impl<R: Registers, const COUNTS: bool> Chip<'_, R, COUNTS> {
     #[inline(always)]
     fn send_content(&mut self, byte: u8) -> Result<(), Trouble> {
         self.prepare(false);
-        let step = self.take_step();
-        let step = self
+        if !self
             .registers
-            .send_any::<{ step::CONTENTS }>(step, byte.into());
-        self.registers.store(&mut self.step, step);
+            .send_any::<{ step::CONTENTS }>(self.step, byte.into())
+        {
+            return Err(Trouble::Lost);
+        }
         self.finish_byte(false).map(|_| ())
     }
 
-    /// Returns the step, and leaves none until the transfer has ended.
-    #[inline(always)]
-    fn take_step(&mut self) -> u32 {
-        let step = self.registers.load(&self.step);
-        self.registers.store(&mut self.step, 0);
-        step
-    }
-
-    /// Sets SPI0 up for one byte.
+    /// Sets SPI0 up for one byte. With `COUNTS`, it also forgets the end of an earlier byte.
     #[inline(always)]
     fn prepare(&mut self, receives: bool) {
-        let control = self.registers.read(Register::SPI_CONTROL);
+        let control = read_at::<_, COUNTS, SPI_CONTROL>(self.registers);
         let direction = if receives { SPI_RECEIVES } else { 0 };
-        self.registers.write(
-            Register::SPI_CONTROL,
-            (control & !SPI_RECEIVES) | SPI_ENABLE | direction,
+        let clear = if COUNTS { SPI_CLEAR } else { 0 };
+        write_at::<_, COUNTS, SPI_CONTROL>(
+            self.registers,
+            (control & !SPI_RECEIVES) | SPI_ENABLE | direction | clear,
         );
     }
 
@@ -693,7 +765,7 @@ impl<R: Registers, const COUNTS: bool> Chip<'_, R, COUNTS> {
     fn finish_byte(&mut self, receives: bool) -> Result<u8, Trouble> {
         self.registers.sync();
         let mut wait = Wait::new(self.registers, SHORT_WAIT, SHORT_LOOKS);
-        while self.registers.read(Register::SPI_CONTROL) & SPI_FINISHED == 0 {
+        while read_at::<_, COUNTS, SPI_CONTROL>(self.registers) & SPI_FINISHED == 0 {
             if wait.is_over(self.registers) {
                 return Err(Trouble::Bus);
             }
@@ -705,18 +777,20 @@ impl<R: Registers, const COUNTS: bool> Chip<'_, R, COUNTS> {
             }
         }
         let [answer, ..] = if receives {
-            self.registers.read(Register::SPI_DATA).to_le_bytes()
+            read_at::<_, COUNTS, SPI_DATA>(self.registers).to_le_bytes()
         } else {
             [0; 4]
         };
-        let control = self.registers.read(Register::SPI_CONTROL);
-        self.registers
-            .write(Register::SPI_CONTROL, (control | SPI_CLEAR) & !SPI_ENABLE);
+        if COUNTS {
+            self.registers.finish_step(self.step);
+        }
+        let control = read_at::<_, COUNTS, SPI_CONTROL>(self.registers);
+        write_at::<_, COUNTS, SPI_CONTROL>(self.registers, (control | SPI_CLEAR) & !SPI_ENABLE);
         Ok(answer)
     }
 
     #[inline(always)]
-    fn send_command<const CODE: u8, const NEXT: i32>(&mut self) -> Result<(), Trouble> {
+    fn send_command<const CODE: u8, const NEXT: u32>(&mut self) -> Result<(), Trouble> {
         self.exchange::<{ step::COMMAND }, NEXT, CODE>(false)
             .map(|_| ())
     }
@@ -731,95 +805,92 @@ impl<R: Registers, const COUNTS: bool> Chip<'_, R, COUNTS> {
     fn command<const CODE: u8>(&mut self) -> Result<(), Trouble> {
         self.select()?;
         self.send_command::<CODE, { step::END }>()?;
-        self.deselect();
+        self.deselect::<{ step::END }>();
         Ok(())
     }
 
-    /// Sends the three bytes of an address between `FIRST` and `LAST` that is a multiple of
-    /// `STEP`.
+    /// Sends the three bytes of an address between `FIRST` and `LAST` for a read.
     ///
     /// The compiler may keep the address on the stack while the bus works, where a fault can
     /// change it. Each byte is therefore taken from an address that was checked after its last
     /// load, and the inverse shows a change to another address in the limits. Otherwise the
     /// command ends before the chip has a whole address, so the chip ignores it.
-    ///
-    /// An erase and a program have a `STEP` above 1. For them, the byte itself is compared with
-    /// a second copy of the address too, so that one wrong step of its calculation is seen. The
-    /// bytes before it have to be those of the same address, because a mixture of two addresses
-    /// between the limits can lie outside them.
     #[inline(always)]
-    fn send_address<const FIRST: u32, const LAST: u32, const STEP: u32>(
+    fn send_read_address<const FIRST: u32, const LAST: u32>(
         &mut self,
         address: u32,
         inverse: u32,
     ) -> Result<(), Trouble> {
-        let sent = self.send_part::<FIRST, LAST, STEP, 16>(address, inverse, 0)?;
-        let sent = self.send_part::<FIRST, LAST, STEP, 8>(address, inverse, sent)?;
-        self.send_part::<FIRST, LAST, STEP, 0>(address, inverse, sent)
-            .map(|_| ())
+        self.send_read_part::<FIRST, LAST, 16>(address, inverse)?;
+        self.send_read_part::<FIRST, LAST, 8>(address, inverse)?;
+        self.send_read_part::<FIRST, LAST, 0>(address, inverse)
     }
 
-    /// Sends one byte of an address whose bytes in `sent` the chip already has, and returns them
-    /// with it.
     #[inline(always)]
-    fn send_part<const FIRST: u32, const LAST: u32, const STEP: u32, const SHIFT: u32>(
+    fn send_read_part<const FIRST: u32, const LAST: u32, const SHIFT: u32>(
         &mut self,
         address: u32,
         inverse: u32,
-        sent: u32,
-    ) -> Result<u32, Trouble> {
+    ) -> Result<(), Trouble> {
         self.prepare(false);
-        let mut step = if COUNTS { self.take_step() } else { 0 };
-        let (mut address, mut inverse) = self.registers.hold(address, inverse);
-        let mut byte = address >> SHIFT & 0xff;
-        let mut follows = true;
-        if STEP > 1 {
-            follows = COUNTS || SHIFT == 16 || address >> SHIFT >> 8 == sent;
-            [address, inverse, byte, step] =
-                self.registers.hold_all([address, inverse, byte, step]);
-        }
-        if !follows
-            || address != !inverse
-            || COUNTS && self.is_outside::<FIRST, LAST>(address)
-            || !COUNTS && address < FIRST
-            || !COUNTS && address > LAST
-            || address % STEP != 0
-            || STEP > 1 && byte != !inverse >> SHIFT & 0xff
-        {
-            self.deselect();
+        let (address, inverse) = self.registers.hold(address, inverse);
+        let byte = address >> SHIFT & 0xff;
+        if address != !inverse || address < FIRST || address > LAST {
+            release::<_, COUNTS>(self.registers);
             return Err(Trouble::Refused(Refusal::Address));
         }
-        if COUNTS {
-            // The byte that the chip has got last. In front of the first one, this is the part of
-            // the address that has to be zero.
-            let before = address >> SHIFT >> 8 & 0xff;
-            let step = match (STEP == SECTOR_STEP, SHIFT) {
-                (true, 16) => {
-                    self.send_counted::<{ step::ERASE[0] }, { step::ERASE[1] }>(step, before, byte)
-                }
-                (true, 8) => {
-                    self.send_counted::<{ step::ERASE[1] }, { step::ERASE[2] }>(step, before, byte)
-                }
-                (true, _) => {
-                    self.send_counted::<{ step::ERASE[2] }, { step::END }>(step, before, byte)
-                }
-                (false, 16) => self
-                    .send_counted::<{ step::PROGRAM[0] }, { step::PROGRAM[1] }>(step, before, byte),
-                (false, 8) => self
-                    .send_counted::<{ step::PROGRAM[1] }, { step::PROGRAM[2] }>(step, before, byte),
-                (false, _) => self
-                    .send_counted::<{ step::PROGRAM[2] }, { step::CONTENTS }>(step, before, byte),
-            };
-            self.registers.store(&mut self.step, step);
-            if step == 0 {
-                self.deselect();
-                return Err(Trouble::Refused(Refusal::Address));
-            }
-        } else {
-            self.registers.send_held(byte);
+        self.registers.send_held(byte);
+        self.finish_byte(false).map(|_| ())
+    }
+
+    /// Sends one byte of the address of an erase or a program, which lies in [`WRITABLE`] up to
+    /// `LAST` and is a multiple of `STEP`. The step has to be `HERE` and is `NEXT` then.
+    ///
+    /// The checks are those of a read, and two more. The byte itself is compared with a second
+    /// copy of the address, so that one wrong step of its calculation is seen. The bytes before
+    /// it have to be those of the same address, because a mixture of two addresses between the
+    /// limits can lie outside them. The step holds the last one.
+    #[inline(always)]
+    fn send_write_part<
+        const LAST: u32,
+        const STEP: u32,
+        const SHIFT: u32,
+        const HERE: u32,
+        const NEXT: u32,
+    >(
+        &mut self,
+        address: u32,
+        inverse: u32,
+    ) -> Result<(), Trouble> {
+        self.prepare(false);
+        let taken = self.registers.take_step(self.step);
+        let (address, inverse) = self.registers.hold(address, inverse);
+        let byte = address >> SHIFT & 0xff;
+        let [address, inverse, byte, taken] =
+            self.registers.hold_all([address, inverse, byte, taken]);
+        let is_wrong = address != !inverse
+            || self.is_outside::<{ WRITABLE.start }, LAST>(address)
+            || !address.is_multiple_of(STEP)
+            || byte != !inverse >> SHIFT & 0xff;
+        // The byte that the chip has got last. In front of the first one, this is the part of the
+        // address that has to be zero.
+        let before = address >> SHIFT >> 8 & 0xff;
+        let is_sent = !is_wrong
+            && self
+                .registers
+                .send_held_counted::<HERE, NEXT>(self.step, taken, before, byte);
+        if !is_sent {
+            // The chip ignores the command if it has less than a whole address, which the step
+            // says.
+            self.registers.forget_byte::<HERE>(self.step);
+            self.deselect::<HERE>();
+            return Err(if self.is_at_rest() {
+                Trouble::Refused(Refusal::Address)
+            } else {
+                Trouble::Lost
+            });
         }
-        self.finish_byte(false)?;
-        Ok(if COUNTS { 0 } else { address >> SHIFT })
+        self.finish_byte(false).map(|_| ())
     }
 
     /// Returns whether an address lies outside a range. Both ends of the range lie between two
@@ -831,27 +902,38 @@ impl<R: Registers, const COUNTS: bool> Chip<'_, R, COUNTS> {
         sector.wrapping_sub(FIRST / SECTOR_STEP) > (LAST - FIRST) / SECTOR_STEP
     }
 
+    /// Sends the address of an erase or a program. After a refusal, the chip takes no write, and
+    /// it has to say that it has begun none.
     #[inline(always)]
-    fn send_counted<const HERE: i32, const NEXT: i32>(
-        &mut self,
-        step: u32,
-        before: u32,
-        byte: u32,
-    ) -> u32 {
-        self.registers
-            .send_held_counted::<HERE, NEXT>(step, before, byte)
-    }
-
-    /// Sends the address of an erase or a program. After a refusal, the chip takes no write.
-    #[inline(always)]
-    fn send_write_address<const LAST: u32, const STEP: u32>(
+    fn send_write_address<
+        const LAST: u32,
+        const STEP: u32,
+        const FIRST_BYTE: u32,
+        const SECOND_BYTE: u32,
+        const THIRD_BYTE: u32,
+        const NEXT: u32,
+    >(
         &mut self,
         address: u32,
         inverse: u32,
     ) -> Result<(), Trouble> {
-        let result = self.send_address::<{ WRITABLE.start }, LAST, STEP>(address, inverse);
+        let result = self
+            .send_write_part::<LAST, STEP, 16, FIRST_BYTE, SECOND_BYTE>(address, inverse)
+            .and_then(
+                #[inline(always)]
+                |()| {
+                    self.send_write_part::<LAST, STEP, 8, SECOND_BYTE, THIRD_BYTE>(address, inverse)
+                },
+            )
+            .and_then(
+                #[inline(always)]
+                |()| self.send_write_part::<LAST, STEP, 0, THIRD_BYTE, NEXT>(address, inverse),
+            );
         if let Err(Trouble::Refused(_)) = result {
             self.command::<FORBID_WRITE>()?;
+            if self.read_status::<READ_FIRST_STATUS>()? & CHIP_BUSY != 0 {
+                return Err(Trouble::Lost);
+            }
         }
         result
     }
@@ -861,7 +943,7 @@ impl<R: Registers, const COUNTS: bool> Chip<'_, R, COUNTS> {
         self.select()?;
         self.send_command::<CODE, { step::ANSWER }>()?;
         let status = self.receive()?;
-        self.deselect();
+        self.deselect::<{ step::ANSWER }>();
         Ok(status)
     }
 
@@ -873,7 +955,7 @@ impl<R: Registers, const COUNTS: bool> Chip<'_, R, COUNTS> {
         for byte in &mut identifier {
             *byte = self.receive()?;
         }
-        self.deselect();
+        self.deselect::<{ step::ANSWER }>();
         Ok(identifier)
     }
 
@@ -896,30 +978,23 @@ impl<R: Registers, const COUNTS: bool> Chip<'_, R, COUNTS> {
         Ok(())
     }
 
-    #[inline(always)]
-    fn pause(&mut self, ticks: u32, looks: u32) {
-        let mut wait = Wait::new(self.registers, ticks, looks);
-        while !wait.is_over(self.registers) {}
-    }
-
     /// Ends whatever the chip does, and gives it time to recover.
     #[inline(always)]
     fn reset_chip(&mut self) -> Result<(), Trouble> {
         self.command::<ENABLE_RESET>()?;
         self.command::<RESET_CHIP>()?;
-        self.pause(RESET_WAIT, RESET_LOOKS);
+        pause(self.registers, RESET_WAIT, RESET_LOOKS);
         Ok(())
     }
 
     /// Resets the cores with the window still off, because the chip may be at work.
     #[inline(always)]
     fn give_up(&mut self, trouble: Trouble) {
-        let has_reset = matches!(trouble, Trouble::Stuck) && self.reset_chip().is_ok();
-        if !has_reset {
-            self.deselect();
-            self.pause(ERASE_WAIT, LAST_LOOKS);
+        if matches!(trouble, Trouble::Stuck) && self.reset_chip().is_ok() {
+            reset(self.registers);
+        } else {
+            stop::<_, COUNTS>(self.registers);
         }
-        reset(self.registers);
     }
 
     #[inline(always)]
@@ -953,11 +1028,11 @@ impl<R: Registers, const COUNTS: bool> Chip<'_, R, COUNTS> {
     ) -> Result<(), Trouble> {
         self.select()?;
         self.send_command::<READ, { step::ANSWER }>()?;
-        self.send_address::<FIRST, LAST, 1>(address, black_box(!address))?;
+        self.send_read_address::<FIRST, LAST>(address, black_box(!address))?;
         for byte in page {
             *byte = self.receive()?;
         }
-        self.deselect();
+        self.deselect::<{ step::ANSWER }>();
         Ok(())
     }
 
@@ -995,6 +1070,27 @@ impl<R: Registers, const COUNTS: bool> Chip<'_, R, COUNTS> {
         }
     }
 
+    /// Changes the step to `READY`, but only if the job asks for the `request` and the address, and
+    /// if the window is still off. Any other step sends nothing.
+    #[inline(always)]
+    fn get_ready<const READY: u32>(
+        &mut self,
+        job: &Job<'_>,
+        (request, unit): (Request, Unit),
+        address: u32,
+    ) {
+        let asked = self.registers.load(&job.request);
+        let place = self.registers.load(&job.place);
+        let number = self.registers.load(&job.number);
+        let expected = store_range::address_within(&WRITABLE, place, unit, number).unwrap_or(0);
+        let distance = READY
+            .wrapping_sub(step::COMMAND)
+            .wrapping_add(asked.wrapping_sub(request as u32))
+            .wrapping_add(expected.wrapping_sub(address))
+            .wrapping_add(self.registers.read_at::<FLASH_CONTROL>() & CONTROLLER_ON);
+        self.registers.move_step(self.step, distance);
+    }
+
     /// Erases a sector or programs a page.
     ///
     /// The chip ignores the command for its identifier while it works. A bus that always
@@ -1023,18 +1119,26 @@ impl<R: Registers, const COUNTS: bool> Chip<'_, R, COUNTS> {
         self.select()?;
         match unit {
             Unit::Sector => {
-                self.send_command::<ERASE_SECTOR, { step::ERASE[0] }>()?;
-                self.send_write_address::<LAST_SECTOR, SECTOR_STEP>(address, inverse)?;
-                self.deselect();
+                self.get_ready::<{ step::ERASE_READY }>(job, (Request::Erase, unit), address);
+                self.exchange::<{ step::ERASE_READY }, { step::ERASE[0] }, ERASE_SECTOR>(false)?;
+                self.send_write_address::<LAST_SECTOR, SECTOR_STEP, { step::ERASE[0] }, { step::ERASE[1] }, { step::ERASE[2] }, { step::ERASE_END }>(
+                    address, inverse,
+                )?;
+                self.deselect::<{ step::ERASE_END }>();
                 self.await_ready(ERASE_WAIT, ERASE_LOOKS)?;
             }
             Unit::Page => {
-                self.send_command::<PROGRAM_PAGE, { step::PROGRAM[0] }>()?;
-                self.send_write_address::<LAST_PAGE, PAGE_STEP>(address, inverse)?;
+                self.get_ready::<{ step::PROGRAM_READY }>(job, (Request::Program, unit), address);
+                self.exchange::<{ step::PROGRAM_READY }, { step::PROGRAM[0] }, PROGRAM_PAGE>(
+                    false,
+                )?;
+                self.send_write_address::<LAST_PAGE, PAGE_STEP, { step::PROGRAM[0] }, { step::PROGRAM[1] }, { step::PROGRAM[2] }, { step::CONTENTS }>(
+                    address, inverse,
+                )?;
                 for byte in &job.page {
                     self.send_content(*byte)?;
                 }
-                self.deselect();
+                self.deselect::<{ step::CONTENTS }>();
                 self.await_ready(PROGRAM_WAIT, PROGRAM_LOOKS)?;
             }
         }
