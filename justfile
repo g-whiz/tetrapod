@@ -494,11 +494,11 @@ check-device-store: (device-build "vave-store-check")
     @scripts/check-flash-code --store target/device/vave-store-check.elf
     @scripts/emulator-runner run -- store target/device/vave-store-check.bin
 
-# Check the test build that looks at the flash chip at its start, and which may write nothing, with the checks of a test build, and with a chip and a controller that fail
+# Check the linked code and the record of the test build that looks at the flash chip at its start and may write nothing. check-device-package-image runs its scenarios, also with a chip and a controller that fail
 [group('device')]
 check-device-store-read: (device-build "vave-firmware") (device-build "vave-firmware-store-read") (check-device-store-build "store-read")
 
-# Check the test build that also writes one sector of the project area on request with the same checks, that it writes only this sector, and that it stops when the chip fails
+# Check the same of the test build that also writes one sector of the project area on request. check-device-package-image runs its scenarios, in which it writes only this sector and stops when the chip fails
 [group('device')]
 check-device-store-sector: (device-build "vave-firmware") (device-build "vave-firmware-store-sector") (check-device-store-build "store-sector")
 
