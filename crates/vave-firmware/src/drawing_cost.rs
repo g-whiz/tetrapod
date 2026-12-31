@@ -254,6 +254,28 @@ impl Device {
         }
         name(PART, "full rolls");
         self.show_editors(0);
+        self.show_recording();
+    }
+
+    /// Shows the settings of a recording, and then the sign of a count-in over the first screen
+    /// of a track.
+    fn show_recording(&mut self) {
+        let record = Control::Button(Button::Rec);
+        name(PART, "recording");
+        self.tap(Control::Button(Button::Home));
+        self.open_track(8);
+        let glo = Some(Control::Button(Button::Glo));
+        self.press(glo);
+        self.tap(record);
+        self.release(glo);
+        self.measure("settings");
+        self.tap(Control::Button(Button::Home));
+        self.tap(Control::Button(Button::Play));
+        self.open_track(8);
+        self.tap(record);
+        self.tap(Control::Button(Button::Play));
+        self.play(BLOCKS_BETWEEN);
+        self.measure("count-in");
     }
 
     /// Shows the list with the demo in all four places, and the question of an unsaved
@@ -629,7 +651,7 @@ impl Device {
         self.measure("mixer");
     }
 
-    /// Shows the low battery on the overview, the battery page, and then the page with three bars.
+    /// Shows the low battery on the overview, and then the settings with one bar and with three.
     fn show_battery(&mut self) {
         self.set_battery(540);
         self.measure("overview, low battery");
@@ -637,9 +659,9 @@ impl Device {
         self.press(glo);
         self.tap(Control::Button(Button::Edit));
         self.release(glo);
-        self.measure("battery, one bar");
+        self.measure("settings, one bar");
         self.set_battery(640);
-        self.measure("battery, three bars");
+        self.measure("settings, three bars");
         self.tap(Control::Button(Button::Home));
     }
 

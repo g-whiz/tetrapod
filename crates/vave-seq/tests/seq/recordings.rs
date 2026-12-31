@@ -1418,3 +1418,18 @@ fn a_take_leaves_no_note_waiting_whatever_happens() {
     }
     assert!(answers > 1_000, "{answers}");
 }
+
+#[test]
+fn the_settings_have_a_bit_each_and_come_back_from_them() {
+    for bits in 0..8 {
+        let settings = RecordSettings::from_bits(bits).unwrap();
+        assert_eq!(settings.to_bits(), bits);
+        let snaps = settings.quantization() == RecordQuantization::Step;
+        let parts = [snaps, settings.has_count_in(), settings.has_metronome()];
+        assert_eq!(parts, [1, 2, 4].map(|bit| bits & bit != 0));
+    }
+    for bits in 8..=u8::MAX {
+        assert_eq!(RecordSettings::from_bits(bits), None);
+    }
+    assert_eq!(RecordSettings::DEFAULT.to_bits(), 2);
+}

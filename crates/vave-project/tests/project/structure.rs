@@ -168,7 +168,7 @@ fn section(random: &mut Random, code: u8) -> Section {
         (0, 1) => {
             let mut settings = SETTINGS.to_vec();
             if is_faulty(random) {
-                settings[random.place(10)] = random.byte_below(3);
+                settings[random.place(11)] = random.byte_below(3);
             }
             settings
         }

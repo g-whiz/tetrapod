@@ -21,9 +21,9 @@
 8vave_mod7targets*7Targets14evaluate_track
 9vave_demo5cores*3Job3run
 7vave_ui7picture*7Picture10strip_from
+7vave_ui7picture*7Picture11leave_strip
 7vave_ui7picture6top_of
 7vave_ui7picture12changed_tile
-7vave_ui7picture*7Picture11leave_strip
 9vave_demo5sound*5Sound14apply_to_mixer
 8vave_seq4time*8SongTime8position
 8vave_seq4time*9BlockTime5frame
@@ -83,7 +83,6 @@
 8vave_seq4song8location*4Cell4part
 8vave_seq4song8location*4Cell4lane
 8vave_seq5swing*9SwingGrid6pulses
-8vave_seq4note*5Pitch9from_byte
 8vave_seq6player*9Sequencer11position_on
 7vave_ui4draw10modulators*11MovingPoint14has_same_curve
 7vave_ui9interface*9Interface16shown_breakwater
@@ -118,6 +117,7 @@
 8vave_seq4song*4Song4clip
 7vave_ui7session*7Session3end
 7vave_ui9interface*9Interface10finish_tap
+8vave_seq4note*5Pitch9from_byte
 7vave_ui9interface*9Interface12played_track
 7vave_ui9interface*9Interface10end_replay
 7vave_ui9interface*9Interface7advance

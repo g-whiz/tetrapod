@@ -459,7 +459,7 @@ These calls change a take and the notes that the user still holds. A held note t
 
 If the song is stopped or the track plays no clip, `Record` waits. The take begins when both are there.
 
-`Command::RecordSettings` sets three things, which `Status::record_settings` returns. They stay after a take, a stop, and a `reset`, and a change during a take counts for the next notes and does not divide the take. The project shall store them (proposal).
+`Command::RecordSettings` sets three things, which `Status::record_settings` returns. They stay after a take, a stop, and a `reset`, and a change during a take counts for the next notes and does not divide the take. The project stores them (proposal, Section 5.4 of `docs/design/project-format.md`).
 
 | Setting | Values | Default |
 | --- | --- | --- |
@@ -478,7 +478,7 @@ A start from the stop begins with the count-in if a track is to record (OD-99):
 
 The click is not a note of a track. `BlockOutput::click` returns its frame and whether it is the first beat of a bar, at most once in a block. A click therefore never enters a clip, and no mute, insert, or send of a track reaches it. The metronome uses the same click on each beat of the song while a track is to record, also before it plays a clip.
 
-- The voice of the click belongs at the end of the mixer: after the tracks, the sends, and the level of the mix, and before the safety limiter (proposal). The user then hears it at the same level whatever the mix does, and the limiter still protects the ears. A short sine is enough, with a higher pitch for the accent. The owner has to judge its sound and its level.
+- The voice of the click is at the end of the mixer: after the tracks and the sends, and before the level of the mix and the safety limiter (proposal). No level of a track changes it, but MASTER does, so that a user who turns the volume down also turns the clicks down. It is a sine of 1,000 Hz, or of 1,500 Hz on the first beat of a bar, with a peak of 0.25. It falls to a hundredth of that in 40 ms, and ends after about 68 ms, at 80 dB below full scale (calculated). The owner has to judge its sound and its level.
 - An export has no click. It is a render of the project with a sequencer of its own, and that one never records, so `click` returns nothing there. The export of the notes (Section 6 of `docs/design/roadmap.md`) reads only the project, which knows no clicks.
 - USB audio (OD-20) sends the sound while the user plays. Whether its master holds the click is open, because a computer that records it would record the click as well. The four stereo tracks never hold it.
 
@@ -492,21 +492,37 @@ A take goes through the undo:
 
 No note is lost without a count. `store_recorded` returns the reason if the step, the clip, or the pool is full, and `lost_notes` counts the note. The sequencer holds up to 32 notes that are down or not stored yet, and it also counts those beyond. One call of `store_recorded` for each block is enough for ten fingers.
 
-The button REC needs these parts of the interface (proposal). They hold on every screen but the overview, where REC arms a track and records nothing (OD-204, Section 3.25 of `docs/design/interface.md`):
+The button REC works as follows (proposal). A take begins on the screens of an instrument, in the step editors, and on the slots and the page of an insert effect. On the overview, REC arms a track (OD-204, Section 3.25 of `docs/design/interface.md`). While a take runs or waits, REC ends it on every screen, also on those where it is dark otherwise.
 
 | Control | Meaning |
 | --- | --- |
-| Press REC while the song plays | Begins a take on the shown track, or ends it. If the track plays no clip, the shown clip is launched as well. |
+| Press REC while the song plays | Begins a take on the shown track, or ends it. If the track plays no clip, its last clip is launched as well. In the step editor of this track, the clip in view is launched if another one plays. |
 | Press REC while the song is stopped | Waits for the start, or stops waiting. PLAY then starts the count-in, the song, and the take. |
 | Press REC or PLAY during the count-in | Cancels it. |
 | Hold GLO and press REC | Opens a page with the record quantization, the count-in, and the metronome on three of the four knobs. REC itself is only pressed (OD-217). |
 | Undo | Calls `undo_recorded` in place of `undo`, also when nothing is recorded. |
 | Light of REC | Solid for `RecordStatus::Off` where a take can begin, and otherwise dark. It flashes fast for `Waiting` and `CountIn`, and with the beat for `Recording`. `Status::recording` gives the value and the track. |
-| Screen | The notes appear as they are stored. If `lost_notes` rises, a message gives the reason of the refusal. |
+| Screen | The notes appear as they are stored. During the count-in, a large number over every screen gives the beats until the song begins. If a note finds no place, a red sign with a note names for a second what is full: the step, the clip, the song, or the take, which holds 32 notes that are down or not stored yet. The second begins only when no other sign covers this one. |
+
+A take belongs to one track and goes into the clip that this track plays, whatever screen is open (proposal). These rules follow for the other controls:
+
+| Control | While a take waits for the song | During the count-in | While it runs |
+| --- | --- | --- | --- |
+| HOME, EDIT, SELECT, and every other way to a screen | Nothing changes | Nothing changes | Goes on. A key that is still down gives its note the length so far. |
+| Key of a clip of the same track | Starts the song, the count-in, and the take in this clip | The take goes into this clip. The key of the clip that waits takes its launch back, and the take waits for a clip. | At the next launch, the take moves into this clip. The key of the playing clip stops it, and the take then waits for a clip. |
+| Key of a scene, or of a clip of another track | Starts the song and the take. A track without a chosen clip gets its last one. | Changes what the scene or the clip changes, and the take stays | The same. A scene with a clip for the track moves the take there. |
+| EDIT with the key of a clip | Opens the clip. The song stops, the take waits again, and the clips that were chosen before stay chosen. | Takes the launch back and opens the clip | The same |
+| PLAY | Starts the count-in and the take. In the step editor of the same track, it launches the clip in view, as it does without a take, and the take goes there. In that of another track, the take keeps its clip. | Cancels the take | Stops the song and ends the take, with all notes |
+| REC on an instrument, on any track | Ends the wait | Cancels the take and the start | Ends the take, with all notes. The song goes on. |
+| REC on the overview | The same, and it arms no track | The same | The same |
+| Undo and redo | Change what they change elsewhere. The take waits on. | The same | Take back the take so far. It goes on as a new step. |
+| Another project | The question about unsaved changes comes first, if there are any | The take ends | The take ends, and its notes count as unsaved changes. All of them are in the song before it is saved. |
+
+Notes disappear without a sign only in three cases, which the user asks for: with an undo, with the end of a count-in before the song, and with the answer not to save.
 
 The light of REC follows the meanings of OD-158 (Section 3.20 of `docs/design/interface.md`). Flashing with the beat during a recording is decided. The fast flash during the count-in is the project's reading, because the take then waits for the next bar. PLAY/STOP flashes with the beat at the same time, which tells the count-in from the wait before it.
 
-Because a short press and a hold differ, REC acts when it is released. A key that is pressed before that is not recorded, so the user lets go of REC first and then plays.
+REC acts when it goes down, because nothing is held with it.
 
 These are the costs of a take. They were measured as in Section 12:
 

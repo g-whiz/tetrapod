@@ -7,7 +7,7 @@ use crate::{
     breakwater::{self, Breakwater},
     canvas::{Canvas, ROWS, WIDTH},
     draw::{self, MARKS, MovingMark, MovingPoint},
-    interface::is_wait_on,
+    interface::{Sign, is_wait_on},
     notes::PAGE_STEPS,
     session::NO_SOUND,
 };
@@ -108,6 +108,8 @@ pub struct Shown {
     marks: [Option<MovingMark>; MARKS],
     /// The number of moves of the water on this screen.
     water: u32,
+    /// What shows over the screen for a short time.
+    sign: Option<Sign>,
 }
 
 impl Shown {
@@ -121,6 +123,7 @@ impl Shown {
             moving: Moving::Nothing,
             marks: [None; MARKS],
             water: 0,
+            sign: None,
         }
     }
 
@@ -164,7 +167,8 @@ impl Shown {
             | Screen::Sends
             | Screen::Projects
             | Screen::SaveQuestion
-            | Screen::Settings => Moving::Nothing,
+            | Screen::Settings
+            | Screen::Recording => Moving::Nothing,
         };
         let screen = interface.screen();
         let view = View {
@@ -204,7 +208,8 @@ impl Shown {
                 | Screen::Inserts
                 | Screen::Projects
                 | Screen::SaveQuestion
-                | Screen::Settings => None,
+                | Screen::Settings
+                | Screen::Recording => None,
             }
             .map(|page| (interface.clip().clip(), page)),
         };
@@ -214,6 +219,7 @@ impl Shown {
             moving,
             marks: draw::moving_marks(interface, session),
             water: interface.shown_breakwater().map_or(0, Breakwater::moves),
+            sign: interface.sign(session),
         }
     }
 
@@ -234,7 +240,9 @@ impl Shown {
             }
             (new, old) => new == old,
         };
-        moving && (self.changes, self.view, self.water) == (old.changes, old.view, old.water)
+        moving
+            && (self.changes, self.view, self.water, self.sign)
+                == (old.changes, old.view, old.water, old.sign)
     }
 
     /// Returns the strips in which decoration has moved since `old`.
@@ -253,6 +261,10 @@ impl Shown {
             return Strips::ALL;
         }
         let mut strips = Strips::default();
+        if self.sign != old.sign {
+            let (first, end) = draw::sign_rows();
+            strips.add(Strips::of_rows(first, end));
+        }
         for (new, old) in self.marks.into_iter().zip(old.marks) {
             if new != old {
                 for mark in [new, old].into_iter().flatten() {

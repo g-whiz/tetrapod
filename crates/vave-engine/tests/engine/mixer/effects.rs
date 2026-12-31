@@ -202,6 +202,7 @@ fn both_orders_of_the_effects_give_the_same_bits() {
             sum.dry(),
             delay_send.output(),
             reverb_send.output(),
+            events.click(),
             &mut output,
         );
         assert_eq!(output.left(), expected.left());

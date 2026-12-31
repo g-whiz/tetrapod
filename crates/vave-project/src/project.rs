@@ -2,7 +2,7 @@ use vave_engine::chops::Chops;
 use vave_mod::{Descriptor, ModuleDescriptor, Norm, Patch, PatchChange, PatchError, Place};
 use vave_seq::{
     Changed, Command, Edit, EditError, History, HistoryError, Key, LaunchQuantization, Mode,
-    OTHER_BYTES, Other, Sequencer, Song, TRACKS, Tempo, TrackIndex,
+    OTHER_BYTES, Other, RecordSettings, Sequencer, Song, TRACKS, Tempo, TrackIndex,
 };
 
 use crate::counts::{NAME_BYTES, SHARED_PARAMETERS, SHARED_PLACES};
@@ -105,6 +105,7 @@ pub struct Settings {
     key: Key,
     mode: Mode,
     quantization: LaunchQuantization,
+    recording: RecordSettings,
 }
 
 impl Default for Settings {
@@ -123,6 +124,7 @@ impl Settings {
             key: Key::C,
             mode: Mode::Chromatic,
             quantization: LaunchQuantization::Bar,
+            recording: RecordSettings::DEFAULT,
         }
     }
 
@@ -145,6 +147,12 @@ impl Settings {
             quantization,
             ..self
         }
+    }
+
+    /// Sets how live notes come into a clip.
+    #[must_use]
+    pub const fn with_record_settings(self, recording: RecordSettings) -> Self {
+        Self { recording, ..self }
     }
 
     /// Returns the tempo.
@@ -171,6 +179,26 @@ impl Settings {
         self.quantization
     }
 
+    /// Returns how live notes come into a clip.
+    #[must_use]
+    pub const fn record_settings(self) -> RecordSettings {
+        self.recording
+    }
+
+    /// Returns the settings of a new project after `commands`, which is the way back from
+    /// [`commands`](Self::commands). Commands that set nothing here are left out.
+    #[must_use]
+    pub fn from_commands(commands: impl IntoIterator<Item = Command>) -> Self {
+        let commands = commands.into_iter();
+        commands.fold(Self::new(), |settings, command| match command {
+            Command::Tempo(tempo) => settings.with_tempo(tempo),
+            Command::Mode(key, mode) => settings.with_mode(key, mode),
+            Command::Quantization(quantization) => settings.with_quantization(quantization),
+            Command::RecordSettings(new) => settings.with_record_settings(new),
+            _ => settings,
+        })
+    }
+
     /// Returns the commands that give every setting to a sequencer.
     ///
     /// # Examples
@@ -185,17 +213,19 @@ impl Settings {
     /// }
     /// ```
     #[must_use]
-    pub const fn commands(self) -> [Command; 3] {
+    pub const fn commands(self) -> [Command; 4] {
         let Self {
             tempo,
             key,
             mode,
             quantization,
+            recording,
         } = self;
         [
             Command::Tempo(tempo),
             Command::Mode(key, mode),
             Command::Quantization(quantization),
+            Command::RecordSettings(recording),
         ]
     }
 }

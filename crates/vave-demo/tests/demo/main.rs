@@ -977,3 +977,65 @@ fn many_changes_at_once_arrive_like_changes_one_by_one() {
     assert!(peak(&one_by_one) > 1 << 14);
     assert_eq!(play(0), one_by_one);
 }
+
+/// The mode is not the chromatic one while the key turns, because all keys have the same notes in
+/// that one.
+#[test]
+fn the_key_and_the_mode_of_the_project_change_the_notes_of_a_synthesizer_only() {
+    let play = |track: i8, turns: &[(Knob, i8)]| {
+        play_keys(track, &[0, 1, 2, 3], 0, |send| {
+            send(Event::Press(Control::Button(Button::Glo)));
+            tap(send, Button::Edit);
+            send(Event::Release(Control::Button(Button::Glo)));
+            for (knob, detents) in turns {
+                send(Event::Turn(*knob, *detents));
+            }
+            tap(send, Button::Home);
+        })
+    };
+    let minor = (Knob::Three, 2);
+    for track in [2, 3] {
+        let plain = play(track, &[]);
+        let in_minor = play(track, &[minor]);
+        assert!(in_minor != plain, "mode on track {track}");
+        assert!(
+            play(track, &[minor, (Knob::Two, 1)]) != in_minor,
+            "key on track {track}"
+        );
+    }
+    for track in [0, 1] {
+        let is_same = play(track, &[minor, (Knob::Two, 1)]) == play(track, &[]);
+        assert!(is_same, "track {track}");
+    }
+}
+
+/// Each click is louder than the silence between two of them, and the song has none of its own.
+#[test]
+fn a_count_in_clicks_on_four_beats_and_follows_the_volume() {
+    const BEAT: usize = SECOND / 2;
+    let play = |volume: f32| {
+        let mut sound = sound();
+        sound.set_volume(volume);
+        let mut session = Box::new(Session::new());
+        sound.render(&mut session, &mut vec![[0; 2]; SECOND]);
+        session.command(Command::Record(TrackIndex::new(0).unwrap()));
+        session.command(Command::Start);
+        let mut frames = vec![[0; 2]; 6 * BEAT];
+        sound.render(&mut session, &mut frames);
+        frames
+    };
+    let frames = play(1.0);
+    let of_beats: Vec<(bool, bool)> = frames
+        .chunks(BEAT)
+        .map(|beat| {
+            (
+                peak(&beat[..BEAT / 4]) > 1 << 19,
+                peak(&beat[BEAT / 2..]) > 1 << 12,
+            )
+        })
+        .collect();
+    let click = (true, false);
+    let silence = (false, false);
+    assert_eq!(of_beats, [click, click, click, click, silence, silence]);
+    assert_eq!(peak(&play(0.0)), 0);
+}

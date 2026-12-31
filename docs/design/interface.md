@@ -493,7 +493,9 @@ This table gives the functions that change with the screen. A cell or a part of 
 | Dressing Tetra | - | - | - | Turn through the four wardrobe slots of the page. OCT- and OCT+ turn its 2 pages (Section 5.12). | - |
 | Presets of an instrument, saving a preset, and the seed | - | - | Question 38 in Section 6 | - | - |
 | Sends | - | - | - | - | ALGORITHM changes the effect (Section 5.7). PRESETS: - |
-| Scenes, settings of a clip, and settings of the project and the device | - | - | - | - | - |
+| Settings of the project | - | - | - | Change the tempo, the key, the mode, and the seed (Section 5.18) | - |
+| Settings of a recording | - | - | - | Knobs 1 to 3 change the snap of the notes, the count-in, and the clicks (Section 5.19) | - |
+| Scenes, settings of a clip, and settings of the device | - | - | - | - | - |
 
 The general function of PRESETS is to change the content: a preset, a break, a sample, or the type of a drum hit (OD-220). For a preset, it shows the presets of the instrument for one second and loads another one with each click. This is decided on the overview and on the screens of an instrument other than the drum kit (OD-211, OD-220), and proposed on the other screens with this function. In the step editors, PRESETS turns the pages instead (OD-201, OD-202). The general function of ALGORITHM is to change the kind: the instrument of a track, the engine of a synthesizer or of a drum hit (OD-220), or the type of an effect. While LFO is held on a screen with parameters, ALGORITHM chooses the modulator instead (OD-108).
 
@@ -508,11 +510,11 @@ The name of a button says what it opens, on every screen (OD-157). What this is 
 | LFO | Is only held (assumption, Section 5.17). With EDIT, it opens the view of the four modulators of a track (OD-157, OD-206), from the overview or from inside a track (Section 5.10.2). On a screen with parameters, it assigns a modulator with a knob (OD-108). |
 | FX | Opens the effects of the track (Section 5.10.1). In the mixer, it opens the two sends (OD-157). |
 | ARP | Opens the note effects of the track (OD-157) |
-| GLO | Is only held, on every screen, and does nothing alone. With OCT- it undoes, with OCT+ it redoes, and with EDIT it opens the global values: the tempo, the key, the seed, and the battery, then the settings of the device (OD-218). |
+| GLO | Is only held, on every screen, and does nothing alone. With OCT- it undoes, with OCT+ it redoes, and with EDIT it opens the global values: the tempo, the key, the mode, the seed, and the battery (Section 5.18), then the settings of the device (OD-218). |
 | SAVE | Saves the project (OD-157). On the screens of an instrument, it saves the preset instead (the project's reading of OD-211). It has no second function that only a hold reaches, because the owner objected to that (OD-193). |
 | SEL | Confirms, also in the picker (OD-140). On the overview, it opens the list of presets for the selected track (OD-211). In the list of projects, it opens the selected one (OD-171). In the view of the modulators, it opens the selected one (OD-106). |
 | OCT-, OCT+ | Turn the pages on every screen that has pages (OD-112), except in the step editors. In that of a melody, they change the octave (OD-201). In that of a sampler clip, they change the set of 8 chops, and in that of a drum clip they do nothing (OD-202). In the grid of the sampler, OCT+ opens the sound page (OD-163). On the other screens, they change the octave. While GLO is held, they undo and redo (OD-218). |
-| REC | On the overview, arms the highlighted track or ends this (OD-204). Section 6.4 of `docs/design/sequencer.md` proposes what it does on the other screens. |
+| REC | On the overview, arms the highlighted track or ends this (OD-204). On the screens of a track, it begins a take, and it ends a running or waiting one on every screen (Section 6.4 of `docs/design/sequencer.md`). With GLO, it opens the settings of a recording (Section 5.19). |
 | PLAY/STOP | Starts and stops the song. Section 6.4 of `docs/design/sequencer.md` proposes what it does during a count-in. |
 
 Before OD-217, SEQ, LFO, and HOME had a function for a press and others for a hold (OD-104, OD-106, OD-110, OD-157). Section 5.17 says how the project resolves that.
@@ -1013,9 +1015,7 @@ Section 3.1 of `docs/design/interface-code.md` describes the code, and Section 4
 
 The global values show the battery, and holding GLO and pressing EDIT opens them from every screen (OD-194, OD-218). The rest of this section is a proposal, apart from the statements that cite the owner.
 
-The global values show the indicator in small. It is large on the battery page, which belongs to the settings of the device, and OCT+ leads there from the global values.
-
-So far, the screen that GLO with EDIT opens shows only the large battery, and HOME leads back to the screen before. The other values of the project and the settings of the device are missing there.
+The global values show the indicator in small, in the upper right corner. A page with a large battery is not planned any more, because the small one shows the same bars.
 
 The list of projects also always shows the battery indicator, in small where the four cards meet. The overview shows it in the same place between the tracks, but only when the battery is low. Whether it always shows there is open (question 59 in Section 6). The other screens do not show it, because their shapes leave no free place that is common to all.
 
@@ -1222,7 +1222,36 @@ These rules complete the pattern (proposals, built):
 
 `just interface-map-violations` prints each violation. `just interface-map DIRECTORY` writes the map as a Mermaid flowchart.
 
-`just check-interface-controls` compares the map with the code. A program follows the way to each built screen, and the check compares its answers with the map: the lights of the 14 buttons at rest and while a control is held, where each control leads, and that a control without a function changes nothing, which it sees from the picture and the lights. The keys are also pressed while a button is held. The check does not see the sound, the lights of the keys, or whether a knob changes what the map says. The field `unseen` of the map names the two functions that neither the picture nor the lights show. A function with a condition may be on or off, but its light has to agree. What the interface does until a planned function exists is marked `interim`.
+`just check-interface-controls` compares the map with the code. A program follows the way to each built screen, and the check compares its answers with the map: the lights of the 14 buttons at rest and while a control is held, where each control leads, and that a control without a function changes nothing, which it sees from the picture and the lights. The keys are also pressed while a button is held. The check does not see the sound, the lights of the keys, or whether a knob changes what the map says. The field `unseen` of the map names the one function that neither the picture nor the lights show. A function with a condition may be on or off, but its light has to agree. What the interface does until a planned function exists is marked `interim`.
+
+### 5.18. Global Values
+
+EDIT opens the global values of the project while GLO is held (OD-218). The rest is a proposal, and it is built:
+
+| Knob | Value | Steps | Picture |
+| --- | --- | --- | --- |
+| 1 | Tempo | Whole beats per minute, from 20 to 300 | The number |
+| 2 | Key | The 12 semitones | The name, and a yellow dot on the piano key |
+| 3 | Mode | All modes of `vave-seq` | The name, bars as wide as its steps, and a dot on each of its notes in the octave |
+| 4 | Seed | From 0 to 9999 | The number, and a die that changes with it |
+
+- The undo takes back each value, and it does so on every other screen too.
+- HOME leads back to the screen before.
+- The bass and the pads play the key and the mode, and the drums and the breaks do not. In the chromatic mode, which each project starts with, a change of the key changes nothing that is heard.
+- A turn of knob 4 is a new seed. A screen on which Tetra draws one (Section 5.12) would replace this knob.
+- The settings of the device are to follow with OCT+, and do not exist.
+
+### 5.19. Settings of a Recording
+
+REC opens them while GLO is held, on every screen where REC begins a take (proposal, built). The picture is the bar of the count-in and the first bar of the take after it, as they will be:
+
+| Knob | Value | Picture |
+| --- | --- | --- |
+| 1 | The notes stay as played, or snap to the steps | The notes lie beside the lines of the beats, or on them |
+| 2 | The count-in, on or off | A dot on each beat before the take, or small marks |
+| 3 | The clicks during the take, on or off | The same above the take |
+
+A turn to the right switches a value on, and one to the left switches it off. The undo takes each change back, and HOME leads back to the screen before.
 
 ## 6. Open Questions
 
@@ -1268,7 +1297,7 @@ The owner answers these questions, unless one names another way.
 35. Does the owner agree with the order of the 8 pages of the synthesizer and with the pages of the hits, apart from the parts that Sections 3.16 and 3.21 decide (Sections 5.11.1 and 5.11.4)?
 36. Does the user have to confirm a new type or engine of a hit? At present, it takes effect at once, and the undo brings the old settings back (proposal, Section 3.8 of `docs/design/interface-code.md`).
 37. How does the user swing the notes of a clip (OD-120)? They choose a grid size and an amount, and all notes of the clip move at once (Section 3.2 of `docs/design/sequencer.md`). The form of the screen and its place are open, and the owner wants to think about them later. The settings of a clip (OD-157) are one possible place.
-38. Which controls choose an entry or an icon on the screens of Section 5.12, apart from the list of projects (OD-171)? That list and Section 4.1 use SELECT and SEL. In the global values, how does the user get from the values to the seed?
+38. Which controls choose an entry or an icon on the screens of Section 5.12, apart from the list of projects (OD-171)? That list and Section 4.1 use SELECT and SEL. In the global values, knob 4 turns the seed (Section 5.18). Is a screen of its own for the seed still needed, and how does the user get there?
 39. How long does the screen with the break of a chop stay (Section 5.12)? By OD-69, the editor of a chop itself shows only the start, the end, and the waveform.
 40. Answered by OD-163, OD-164, and OD-169 (Section 5.13).
 41. Where does a tap on HOME lead from a screen that a button opens from several places, such as the settings of the project or the screen for saving a preset? It could lead back to the screen before, or to one fixed screen. Question 21 asks the same for the view of the four modulators.

@@ -717,6 +717,81 @@ fn show_battery(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> 
         device.tap(Control::Button(Button::Home));
         device.save(&format!("battery-projects-{name}"))?;
     }
+    show_settings(device)
+}
+
+/// Shows the settings of the project with values of different widths.
+fn show_settings(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
+    let sound = sound();
+    for (name, turns) in [
+        ("start", [0; 4]),
+        ("bayati", [18, 2, 14, 6]),
+        ("minor", [-30, 9, 2, 57]),
+        ("pentatonic", [-100, 6, 10, 127]),
+    ] {
+        device.session = Session::new();
+        device.interface = Interface::new();
+        sound.set_up(
+            &mut device.session,
+            &mut device.interface,
+            &mut ProjectMemory::new(),
+        )?;
+        device.interface.set_battery(Some(620), false);
+        for _ in 0..5 {
+            device.play(35);
+        }
+        device.tap(Control::Button(Button::Edit));
+        device.event(Event::Press(Control::Button(Button::Glo)));
+        device.tap(Control::Button(Button::Edit));
+        device.event(Event::Release(Control::Button(Button::Glo)));
+        for (knob, detents) in [Knob::One, Knob::Two, Knob::Three, Knob::Four]
+            .into_iter()
+            .zip(turns)
+        {
+            device.event(Event::Turn(knob, detents));
+        }
+        device.save(&format!("settings-{name}"))?;
+    }
+    show_recording(device)
+}
+
+/// Shows the settings of a recording at first, and with each of them changed.
+fn show_recording(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
+    device.tap(Control::Button(Button::Home));
+    device.event(Event::Press(Control::Button(Button::Glo)));
+    device.tap(Control::Button(Button::Rec));
+    device.event(Event::Release(Control::Button(Button::Glo)));
+    device.save("recording-start")?;
+    for (knob, detents) in [(Knob::One, 1), (Knob::Two, -1), (Knob::Three, 1)] {
+        device.event(Event::Turn(knob, detents));
+    }
+    device.save("recording-changed")?;
+    show_take(device)
+}
+
+/// Shows the count-in, and the sign of a note that finds no place on a full step.
+fn show_take(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
+    let clip = ClipId::new(TrackIndex::new(0)?, ClipIndex::new(0)?);
+    device.session.edit(&Edit::Clear(clip))?;
+    for step in 0..16 {
+        for number in 100..108 {
+            let pitch = Pitch::Note(NoteNumber::new(number)?);
+            let note = Note::new(ClipStep::new(step)?, NoteLength::new(10)?, pitch);
+            device.session.edit(&Edit::Note(clip, note))?;
+        }
+    }
+    device.event(Event::Turn(Knob::Two, 1));
+    device.tap(Control::Button(Button::Home));
+    device.tap(Control::Button(Button::Rec));
+    device.tap(Control::Button(Button::Play));
+    device.play(20);
+    device.save("recording-count-in")?;
+    device.play(1_600);
+    device.tap(Control::Key(Key::white(0).ok_or("no such key")?));
+    device.play(300);
+    let now = Time::from_millis(device.now);
+    device.interface.advance(&mut device.session, now);
+    device.save("recording-full")?;
     Ok(())
 }
 

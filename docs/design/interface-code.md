@@ -61,17 +61,17 @@ These controls lead from screen to screen:
 
 | Control | Function |
 | --- | --- |
-| HOME | Goes one level up: from the pages of a note to the step editor, from the editor of a chop, the pages of a sound, the choice of an engine, and the modulators to the first screen of the track, from the pages of a modulator to the four modulators, from the connections of a modulator to its pages, from the page of an insert effect to the slots of the track, from the slots to the first screen of the track, from the delay and the reverb to the mixer, from the question about unsaved changes to the list of projects, and from every other screen to the overview. On the overview, it ends the arming of a track, or else opens the list if the caller has offered one (Section 3.3). From the battery page, it leads back to the screen before. It does nothing on the list. |
+| HOME | Goes one level up: from the pages of a note to the step editor, from the editor of a chop, the pages of a sound, the choice of an engine, and the modulators to the first screen of the track, from the pages of a modulator to the four modulators, from the connections of a modulator to its pages, from the page of an insert effect to the slots of the track, from the slots to the first screen of the track, from the delay and the reverb to the mixer, from the question about unsaved changes to the list of projects, and from every other screen to the overview. On the overview, it ends the arming of a track, or else opens the list if the caller has offered one (Section 3.3). From the global values and the settings of a recording, it leads back to the screen before. It does nothing on the list. |
 | EDIT | Goes one level down, into the clip, chop, or note whose key was held, or else into the selected track, card, hit, chop, insert effect, or modulator. On the pages of a modulator, it opens the connections (OD-111). It does nothing on the other screens. On the list of projects, it is kept for the actions of a project, which do not exist yet. |
 | SEQ, held | Does nothing alone. With EDIT, it opens the step editor of the selected clip, also from the overview, because the screen for the scenes (OD-157) does not exist yet. It works on the overview, on the screens of an instrument, and with the insert effects and the pages of a modulator. In a step editor, it is off, and HOME and then EDIT lead to the first screen of the track. |
 | ENV | Opens the page of the selected sound with the decay of its loudness: page 3 of a synthesizer, the first page of a hit, which for noise shows the decay of the noise, and the third page of a chop, with its mode (OD-157). It works on the overview, on the screens of an instrument, and in the step editors, and is dark on its own page. |
 | FX | Opens the insert slots of the selected track, and in the mixer the delay and the reverb (OD-157, Section 3.6). It works on the same screens as ENV, and in the mixer. |
 | OCT- and OCT+ | Turn the pages of a note, of a sound, of an insert effect, and of the delay and the reverb. Change the octave of a synthesizer on its first screen and in the step editor of a melody. On the overview, change the octave of an armed synthesizer. In the step editor of the sampler, show the first and the second 8 chops (OD-202). In that of the drums, both are dark. On the grid of the sampler, OCT+ opens the first page of the selected chop, and OCT- leads back from there (OD-163). |
-| REC | On the overview, arms the highlighted track in place of any other one, or ends this if it is armed. It does nothing on the other screens. |
+| REC | On the overview, arms the highlighted track in place of any other one, or ends this if it is armed. On the screens of an instrument, in the step editors, and with the insert effects, begins or ends a take. With GLO, it opens the settings of a recording there (Section 3.5). |
 | PRESETS | In a step editor, turns the pages of 16 steps (OD-201, OD-202). While a note is held there, turns between the two pages of its values. In the editor of a chop, takes another break. On the first screen of the drums, changes the type of the selected hit (Section 3.8). |
 | LFO, held | Does nothing alone. With EDIT, it opens the four modulators of the track (assumption of the project). With knobs 1 to 4, it assigns the selected modulator to what the knob changes without it: on the first screen or a page of a synthesizer or of a hit, on the first two pages of a chop, where knob 1 has no value that moves, on the slots of a track, on the page of an insert effect, on the mixer, and on the overview, where the knobs change the levels. With ALGORITHM, it selects a modulator (Section 3.7). |
 | ALGORITHM | Opens the choice of an engine from the first screen of a synthesizer, and moves the frame there. On the slots and on the page of an insert effect, changes the kind of the effect, and on both screens of the modulators that of the selected one. On the first screen of the drums and on the pages of a hit, changes the engine of the hit (Section 3.8). In a melody, it scrolls. |
-| GLO, held | Does nothing alone. With OCT- it undoes a step, and with OCT+ it redoes one (OD-218). With HOME it leads to the overview (proposal), and with EDIT it opens the battery page (Section 3.5). It works on every screen, but the question about unsaved changes knows no undo. |
+| GLO, held | Does nothing alone. With OCT- it undoes a step, and with OCT+ it redoes one (OD-218). With HOME it leads to the overview (proposal), and with EDIT it opens the global values (Section 3.5). It works on every screen, but the question about unsaved changes knows no undo. |
 | SEL | Takes the engine in the frame if it exists, and leads back to the first screen. Opens the selected modulator. Section 3.3 gives its functions for the projects. It does nothing on the other screens. |
 
 Section 5.11 of `docs/design/interface.md` describes the first screens of the drum kit and of a synthesizer, the pages of their sounds, and the choice of an engine. In this code, a synthesizer has 7 pages, by OD-176 and OD-178. The cards on the first screen follow the order of the pages: the waves, the loudness, the filter, and the voices. Knobs 1 to 4 change `Mix`, `Release`, `Cutoff`, and `Detune` there. The place of the output and of the pages after it is a proposal:
@@ -96,16 +96,17 @@ The function `Interface::light` decides for each of the 14 buttons whether it do
 | --- | --- | --- |
 | Solid | - | Each button that works here, and PLAY/STOP while the song is stopped |
 | Slow pulse | On for 1.6 s of every 2 s | GLO, SEQ, and LFO, wherever they work and while they are held. On the list of projects, the white key of the selected one pulses in the same way (Section 3.3), and so do the black keys of the selected row and set in the step editors of drums and chops. |
-| Flash with the beat | On for the first half of each beat | PLAY/STOP while the song plays, and REC on the overview while a track is armed. While the song is stopped, the beat of REC comes from the tempo and the time. |
+| Flash with the beat | On for the first half of each beat | PLAY/STOP while the song plays, and REC during a take and on the overview while a track is armed. While the song is stopped, the beat of REC comes from the tempo and the time. |
+| Fast flash | Twice in each beat | REC while a take waits for the song or its clip, and during the count-in |
 
-The times are proposals. No button flashes fast yet, because SAVE and HOME are solid on the question about unsaved changes (OD-172). These rules complete the table:
+The times are proposals. Only REC flashes fast, before a take. SAVE and HOME are solid on the question about unsaved changes (OD-172). These rules complete the table:
 
 - While GLO, SEQ, or LFO is held, exactly the buttons that work with it are solid, and it pulses itself. OCT- is lit with GLO if there is a step to undo, and OCT+ if there is one to redo. The lights of the keys are off.
 - While the key of a clip is held, only EDIT is lit, and the other buttons do nothing.
 - Only one button can be held at a time. A second one of GLO, SEQ, and LFO is dark while the first is down. A button that opens a screen with a held one ends the hold.
 - A press of a dark button still counts as another control for a held note, which then stays. While GLO or SEQ is held, the knobs do nothing.
 - The button of an open screen is dark: FX with the effects, ENV on the page that it opens, and LFO with the modulators.
-- ARP is dark, because its screens and functions do not exist. REC is dark on every screen but the overview, because no screen records yet.
+- ARP is dark, because its screens and functions do not exist. REC is dark where it neither arms a track nor begins a take, unless one runs or waits. It ends that one on every screen.
 - All 14 are dark while a request for a project waits.
 - PLAY/STOP is green when its light is on, and shows its warm LED when it is off (Section 5 of `docs/design/instrument.md`). The emulator shows only the warm LED, so there the button is lit when its light should be off. `just check-device-prototype` checks which of the other buttons are lit on the overview.
 
@@ -201,7 +202,8 @@ When another screen opens, the drawing starts again at the top. The old screen s
 - The slots of a track and the mixer with 16 connections, while an LFO moves their values.
 - The pages of all six insert effects, the first screen and the pages of a synthesizer, the pages of a chop, and the pages of five hits, while an LFO moves their values. Each of them is drawn again with an LFO that is too fast for the display.
 - The overview with the loudest hits in the water, while nothing else moves, and one move of the water without drawing it.
-- The overview with a low battery, and the battery page with one bar and with three, all with a USB host.
+- The overview with a low battery, and the global values with one bar and with three, all with a USB host.
+- The settings of a recording, and the first screen of a synthesizer under the sign of a count-in.
 - The editor of a chop, also while it scrolls, the list of projects, and the question about unsaved changes.
 - The lights of each step editor, which are no drawing but run between two blocks of audio too (Section 6 of `docs/design/instrument.md`).
 
@@ -209,7 +211,7 @@ Each screen without another rule in this list is drawn four times, 46 ms apart, 
 
 CPU0 has about 928,800 cycles in a block of 128 frames (calculated for 320 MHz). A step may need 20% of them, which is a proposal, because the audio needs most of a block. The recipe fails if any step needs more, and `just check-device` runs it.
 
-The table holds estimates with the firmware profile, each for the dearest scene of the demo. A later picture is the dearest of the three after the first one. The last three columns are the slowest step with full clips, long notes, and full rolls. Since this table was made, the pages for effects, modulators, and chops have come, and the values of the older screens have moved a little. In the build that joins them, the slowest step of all screens needs 18.2% of a block, on a page of a snare whose values move (estimated on 2026-12-30). Higher shares in these tables come from earlier builds:
+The table holds estimates with the firmware profile, each for the dearest scene of the demo. A later picture is the dearest of the three after the first one. The last three columns are the slowest step with full clips, long notes, and full rolls. Since this table was made, the pages for effects, modulators, and chops have come, and the values of the older screens have moved a little. In the build that joins them, the slowest step of all screens needs 18.3% of a block, on a page of a snare whose values move too fast for the display (estimated on 2026-12-30). In a single run with the sign of a count-in over each page whose values move, which no recipe repeats, it was 19.2%. Higher shares in these tables come from earlier builds:
 
 | Screen | Whole picture, million cycles | Later picture, million cycles | Most tiles of a later picture | Slowest step, part of a block | Full clips | Long notes | Full rolls |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -230,8 +232,10 @@ The table holds estimates with the firmware profile, each for the dearest scene 
 | Grid of the sampler | 5.64 | 0.006 | 2 | 10.1% | not measured | not measured | not measured |
 | Editor of a chop | 6.23 | 5.13, while it scrolls | 156 | 12.2% | not measured | not measured | not measured |
 | Projects, with four full demos | 7.84 | 0.005 | 0 | 14.6% | not measured | not measured | not measured |
-| Battery page | 1.71 | 0.005 | 0 | 5.6% | not measured | not measured | not measured |
+| Global values | 3.65 | 0.01 | 0 | 9.6% | not measured | not measured | not measured |
 | Question about unsaved changes | 2.51 | 0.005 | 0 | 10.2% | not measured | not measured | not measured |
+| Settings of a recording | 2.78 | 0.01 | 0 | 11.0% | not measured | not measured | not measured |
+| First screen of a synthesizer under the sign of a count-in | 6.30 | 3.00 | 45 | 16.6% | not measured | not measured | not measured |
 
 For the screens of the sounds, this table also gives the most steps of a later picture, which follows a turn of one knob. The last of these steps looks for decoration that moved (Section 3.4) and finds none:
 
@@ -306,9 +310,9 @@ These points are proposals:
 - The green and the red are `green9` and `red9` of the palette of Radix [RADIX]. The owner agreed to both, although the red is close to the colour of track 1.
 - A change of a note, a chop, a value of a sound, an effect, a modulator, what a modulator moves, or a value of the mixer, including mute and solo, makes a project unsaved. So does an undo, even one that leads back to what was saved. A launch and a throw do not.
 
-The interface does not store anything itself. `Interface::project_request` returns what the keeper of the projects is to do, which is to save the session in a place or to open the project of a place. The keeper takes as many steps as it needs and then calls `Interface::finish_project_request` with a `RequestOutcome`, which is `Done` or `Failed`. After a failed save, the project stays unsaved and no other one opens. After each failed request, a red crossed-out disk covers the middle of any screen for 1 s, or until a later request succeeds (proposal). Until the call, the interface takes no presses and no turns. The song is stopped before each request that opens a project (OD-118).
+The interface does not store anything itself. `Interface::project_request` returns what the keeper of the projects is to do, which is to save the session in a place or to open the project of a place. The keeper takes as many steps as it needs and then calls `Interface::finish_project_request` with a `RequestOutcome`, which is `Done` or `Failed`. After a failed save, the project stays unsaved and no other one opens. After each failed request, a red crossed-out disk covers the middle of any screen for 1 s, or until a later request succeeds (proposal). Until the call, the interface takes no presses and no turns. The song is stopped before each request that opens a project (OD-118). Before each request, all notes of a take go into the song, also those of keys that are down.
 
-`ProjectMemory` is a keeper that holds copies in RAM, about 43.5 KB for four projects, and they are lost at the end of the program. The project store of `vave-project` can take its place. It then has to turn the session into a `Project`, to give the interface a `Miniature` for each place, and to report damaged and refused projects, for which the list has no picture yet (Section 7.8 of `docs/design/project-format.md`). `ProjectMemory` keeps the song, the mixer, the chops, the sounds, the tempo, and the launch quantization. It leaves out the key and the mode, which no screen changes.
+`ProjectMemory` is a keeper that holds copies in RAM, about 43.5 KB for four projects, and they are lost at the end of the program. The project store of `vave-project` can take its place. It then has to turn the session into a `Project`, to give the interface a `Miniature` for each place, and to report damaged and refused projects, for which the list has no picture yet (Section 7.8 of `docs/design/project-format.md`). `ProjectMemory` keeps the song with its seed, the mixer, the chops, the sounds, the effects, the modulators, the tempo, the key, the mode, the launch quantization, and the settings of a recording.
 
 An interface has the list only after a call of `Interface::offer_projects`. An image that cannot save leaves this call out, so that HOME does nothing on the overview while no track is armed, and SAVE does nothing anywhere. That is the setting of the build for the first firmware on the unit. A Cargo feature is not needed for it.
 
@@ -337,15 +341,26 @@ The owner chose waves that show bass, mids, and treble in different ways (OD-222
 
 Only the tiles that differ are sent. Three of the 30 strips hold the water, so a move sends at most 24 tiles, which take 7.7 ms at 12 MHz (calculated). In the demo, a move sends 11 to 13 tiles on average, and one of quiet water about 7 (measured on the host).
 
-### 3.5. The Battery
+### 3.5. The Global Values and the Battery
 
-The module `battery` turns the counts of the battery into the bars of Section 5.14 of `docs/design/interface.md`, and draws the battery indicator in two sizes. The interface reads no hardware. The caller passes the last count, or none, and whether a USB host is connected to `Interface::set_battery`, as often as it likes.
+The module `battery` turns the counts of the battery into the bars of Section 5.14 of `docs/design/interface.md`, and draws the battery indicator. The interface reads no hardware. The caller passes the last count, or none, and whether a USB host is connected to `Interface::set_battery`, as often as it likes.
 
 `Interface::advance` takes a reading of this count every 100 ms, which is about how often `fm1` measures it (Section 8 of `docs/research/hardware.md`). The median of the last three readings leaves out a single wrong one. A reading moves the smoothed count by an eighth of the way to this median, so the count follows a jump with a time constant of about 0.8 s (calculated). The interval, the median, and the eighth are proposals. A bar changes after three readings in a row for which the smoothed count is 4 past the threshold. The warning of a low battery is therefore the same as one bar or none, and needs no limits of its own: the second bar goes below 557 and returns at 565.
 
 The first bars wait for three readings, and use their median without smoothing and without the hysteresis. While a count is missing, the bars stay as they are.
 
-The battery page is the screen `Screen::Settings`, which GLO with EDIT opens from every other one. HOME leads back to the screen before. The other values of the project are to join it.
+The global values are the screen `Screen::Settings`, which GLO with EDIT opens from every other one. HOME leads back to the screen before. Section 5.18 of `docs/design/interface.md` describes its picture and its knobs.
+
+- `Session` changes the four values with commands to the sequencer, and the seed with an edit of the song. It keeps the old value in the history, where the tempo has one key and the key and the mode share one.
+- A knob at its end records no step.
+- `Session::settings` returns the tempo, the key, and the mode as commands for a sequencer, so a project that is opened brings its own back. The seed belongs to the song.
+- A seed above 9999, which only a loaded project can bring, stays until the user turns the knob down.
+
+The settings of a recording are the screen `Screen::Recording`, which GLO with REC opens (Section 5.19 of `docs/design/interface.md`). `Session` changes them with `Command::RecordSettings` and keeps the old ones in the history. `Session::settings` returns them, and `Settings` of `vave-project` has a place for them in the flash.
+
+`Interface::advance` stores one recorded note per call, so a take reaches the clip while it plays. The undo is `undo_recorded`.
+
+`Interface::sign` returns what shows over the screen for a short time: a failed request for a project, the beats of the count-in, or a note without a place. `Shown` holds it, so a new sign draws only its own rows again. The keys record at full level, because the interface reads no strength of a press. Section 6.4 of `docs/design/sequencer.md` says what REC does.
 
 These are the sources of the count:
 

@@ -105,7 +105,13 @@ fn every_order_of_the_tracks_and_of_the_effects_gives_the_same_bits() {
             delay.run(sum.delay(), &stage.events, delay_line);
         }
         let mut output = StereoBlock::SILENT;
-        master.run(sum.dry(), delay.output(), reverb.output(), &mut output);
+        master.run(
+            sum.dry(),
+            delay.output(),
+            reverb.output(),
+            stage.events.click(),
+            &mut output,
+        );
         output
     });
 }
@@ -149,7 +155,7 @@ fn every_division_between_two_cores_gives_the_same_bits() {
         });
         let (delay, reverb) = (delay.output().clone(), reverb.output().clone());
         let mut output = StereoBlock::SILENT;
-        master.run(sum.dry(), &delay, &reverb, &mut output);
+        master.run(sum.dry(), &delay, &reverb, None, &mut output);
         output
     });
 }

@@ -256,8 +256,10 @@ pub(crate) enum Light {
     Solid,
     /// The button is held to work with other controls, or the key belongs to the selected thing.
     Pulse,
-    /// The song plays or a track is armed, and the light follows the beat.
+    /// The song plays, a track is armed, or a take runs, and the light follows the beat.
     Beat,
+    /// A take waits for the song or for its clip, and the light flashes twice in each beat.
+    Fast,
 }
 
 impl Light {
@@ -278,6 +280,7 @@ impl Light {
             Self::Solid => true,
             Self::Pulse => now.0 % Self::PULSE_MILLIS < Self::PULSE_ON_MILLIS,
             Self::Beat => beat < HALF_BEAT,
+            Self::Fast => beat % HALF_BEAT < HALF_BEAT / 2,
         }
     }
 }

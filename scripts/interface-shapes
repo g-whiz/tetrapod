@@ -911,7 +911,6 @@ ICONS = [
     ("DISK", draw_disk, 60, 1),
     ("FORBIDDEN", draw_forbidden, 92, 7),
     ("BOLT", draw_bolt, 14, 1),
-    ("LARGE_BOLT", draw_bolt, 48, 1),
 ]
 
 FONT_DOC = """///

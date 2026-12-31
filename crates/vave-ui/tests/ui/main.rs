@@ -39,9 +39,13 @@ mod pictures;
 mod projects;
 mod random;
 #[cfg(test)]
+mod recording;
+#[cfg(test)]
 mod sampler;
 #[cfg(test)]
 mod schedule;
+#[cfg(test)]
+mod settings;
 #[cfg(test)]
 mod shapes;
 #[cfg(test)]
@@ -50,5 +54,7 @@ mod shaping;
 mod sounds;
 #[cfg(test)]
 mod stage;
+#[cfg(test)]
+mod takes;
 #[cfg(test)]
 mod undo;

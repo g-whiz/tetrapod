@@ -140,7 +140,8 @@ impl Interface {
             | Screen::Sends
             | Screen::Projects
             | Screen::SaveQuestion
-            | Screen::Settings => [None; 4],
+            | Screen::Settings
+            | Screen::Recording => [None; 4],
         }
     }
 

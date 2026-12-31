@@ -8,7 +8,8 @@ use vave_mod::{
 use vave_project::Project;
 use vave_seq::{
     ClipIndex, ClipSettings, Edit, Key, LaneSettings, Launch, LaunchQuantization, MELODIC_EFFECTS,
-    Mode, PhantomStep, SceneIndex, StepCount, StepLength, TrackIndex,
+    Mode, PhantomStep, RecordQuantization, RecordSettings, SceneIndex, StepCount, StepLength,
+    TrackIndex,
 };
 
 use crate::{
@@ -100,6 +101,27 @@ fn quantizations_have_their_codes() {
         *project.settings_mut() = project.settings().with_quantization(quantization);
         assert_eq!(section(&project, 1)[4], code);
     }
+}
+
+#[test]
+fn the_settings_of_a_recording_have_a_bit_each() {
+    let (as_played, on_steps) = (RecordQuantization::Off, RecordQuantization::Step);
+    for (code, quantization, counts_in, clicks) in [
+        (0, as_played, false, false),
+        (1, on_steps, false, false),
+        (2, as_played, true, false),
+        (4, as_played, false, true),
+        (7, on_steps, true, true),
+    ] {
+        let recording = RecordSettings::DEFAULT
+            .with_quantization(quantization)
+            .with_count_in(counts_in)
+            .with_metronome(clicks);
+        let mut project = Project::new();
+        *project.settings_mut() = project.settings().with_record_settings(recording);
+        assert_eq!(section(&project, 1)[10], code);
+    }
+    assert_eq!(section(&Project::new(), 1)[10], 2);
 }
 
 #[test]

@@ -866,7 +866,7 @@ expect_depth_failure "other jumps to an address in a register" register-jump.elf
 expect_depth_failure "other holds the instruction 'sp = r4'" register-stack.elf
 expect_depth_failure "can call itself" recursion.elf
 expect_depth_failure "core::fmt::write at" formatter.elf
-expect_depth_failure "core::fmt::write can call 1 functions through an address, and the list says 8: <Plain as" one-formatter.elf
+expect_depth_failure "core::fmt::write can call 1 functions through an address, and the list says 7: <Plain as" one-formatter.elf
 expect_depth_failure "other leaves with the wrong stack" left-over.elf
 expect_depth_failure "with two depths of the stack" loop.elf
 expect_depth_failure "of the 2048 bytes of the main stack, and 1024 must stay unused" small-main.elf

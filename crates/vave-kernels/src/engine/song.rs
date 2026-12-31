@@ -986,7 +986,13 @@ impl MixWork<'_> {
             emit(Event::StageEnd(Stage::Reverb));
         }
         for _ in 0..times {
-            master.run(sum.dry(), delay.output(), reverb.output(), self.output);
+            master.run(
+                sum.dry(),
+                delay.output(),
+                reverb.output(),
+                None,
+                self.output,
+            );
             emit(Event::StageEnd(Stage::Limiter));
         }
     }

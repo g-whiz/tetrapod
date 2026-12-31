@@ -75,7 +75,8 @@ impl Interface {
             | Screen::Sends
             | Screen::Projects
             | Screen::SaveQuestion
-            | Screen::Settings => None,
+            | Screen::Settings
+            | Screen::Recording => None,
         }
     }
 

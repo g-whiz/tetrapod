@@ -63,6 +63,7 @@ exists = "The selected engine exists."
 playing = "The song plays."
 armed = "A track is armed."
 effect = "The slot holds an effect."
+take = "A take runs, or waits for the song or its clip."
 active-effect = "The slot holds an effect that is on."
 
 [groups.top]
@@ -70,6 +71,7 @@ rest = { GLO = "pulse" }
 controls = [
     { control = "HOME", holding = "GLO", does = "opens", to = "overview", light = "solid", what = "Leads straight to the overview", source = "proposal, in place of holding HOME" },
     { control = "PLAY", does = "starts", light = "solid", what = "Starts the song", source = "OD-158" },
+    { control = "REC", does = "starts", light = "beat", when = "take", what = "Ends a take, and flashes fast until the take begins", source = "proposal" },
     { control = "SAVE", does = "saves", light = "solid", when = "unsaved", what = "Saves the project", source = "OD-157" },
     { control = "EDIT", holding = "GLO", does = "opens", to = "settings-project", light = "solid", what = "Opens the global values with the battery", source = "OD-218" },
 ]
@@ -84,10 +86,10 @@ controls = [
 rest = { LFO = "pulse" }
 controls = [
     { control = "EDIT", holding = "LFO", does = "opens", to = "modulators", light = "solid", what = "Opens the four modulators of the track", source = "assumption" },
-    { control = "REC", holding = "GLO", does = "opens", to = "record-settings", light = "solid", what = "Opens the settings of the recording", source = "proposal", built = false },
+    { control = "REC", holding = "GLO", does = "opens", to = "record-settings", light = "solid", what = "Opens the settings of the recording", source = "proposal" },
     { control = "FX", does = "opens", to = "effects", light = "solid", what = "Opens the effects of the track", source = "OD-157" },
     { control = "ARP", does = "opens", to = "note-effects", light = "solid", what = "Opens the note effects of the track", source = "OD-157", built = false },
-    { control = "REC", does = "starts", light = "solid", what = "Begins or ends a recording", source = "proposal", built = false },
+    { control = "REC", does = "starts", light = "solid", active = "beat", what = "Begins or ends a take, and flashes fast until the take begins", source = "proposal" },
 ]
 
 [groups.track]
@@ -433,16 +435,19 @@ controls = [
 
 [[context]]
 id = "record-settings"
-name = "Settings of the recording while REC is held"
+name = "Settings of a recording"
 level = 4
 parent = "track-synth"
-built = false
-temporary = true
-looks = "Three values over the screen"
+built = true
+looks = "The clicks of the count-in before the first bar of a take"
+try = "EDIT, +GLO, REC, -GLO"
+screen = "Recording"
+use = ["top", "undo"]
 controls = [
-    { control = "KNOB 1", does = "changes", shows = "the value", what = "Sets how notes snap to steps", source = "proposal" },
-    { control = "KNOB 2", does = "changes", shows = "the value", what = "Sets the count-in", source = "proposal" },
-    { control = "KNOB 3", does = "changes", shows = "the value", what = "Sets the clicks", source = "proposal" },
+    { control = "KNOB 1", does = "changes", shows = "the notes on the lines or beside them", what = "Sets whether notes snap to the steps", source = "proposal" },
+    { control = "KNOB 2", does = "changes", shows = "the clicks before the take", what = "Sets the count-in", source = "proposal" },
+    { control = "KNOB 3", does = "changes", shows = "the clicks during the take", what = "Sets the metronome", source = "proposal" },
+    { control = "HOME", does = "opens", to = "?", light = "solid", what = "Leads back to the screen before", source = "code" },
 ]
 
 [[context]]
@@ -1074,9 +1079,6 @@ use = [
     "octave-with-seq",
     "insert",
 ]
-controls = [
-    { control = "KNOB 2", does = "changes", shows = "the value and its picture", unseen = "A small turn, because the screen shows whole milliseconds", what = "Changes the second value", source = "OD-155" },
-]
 
 [[context]]
 id = "ring-modulator"
@@ -1337,16 +1339,15 @@ name = "Settings of the project"
 level = 3
 parent = "overview"
 built = true
-looks = "A large battery, until the values of the project exist"
+looks = "Four values with a picture each, and the battery"
 try = "+GLO, EDIT, -GLO"
 screen = "Settings"
 use = ["top", "undo"]
-undecided = ["SELECT"]
 controls = [
-    { control = "KNOB 1", does = "changes", shows = "the tempo", what = "Changes the tempo", source = "proposal", built = false },
-    { control = "KNOB 2", does = "changes", shows = "the key", what = "Changes the key", source = "proposal", built = false },
-    { control = "KNOB 3", does = "changes", shows = "the mode", what = "Changes the mode", source = "proposal", built = false },
-    { control = "KNOB 4", does = "changes", shows = "the seed", what = "Changes the seed", source = "proposal", built = false },
+    { control = "KNOB 1", does = "changes", shows = "the tempo", what = "Changes the tempo by whole beats per minute", source = "proposal" },
+    { control = "KNOB 2", does = "changes", shows = "the key", what = "Changes the key", source = "proposal" },
+    { control = "KNOB 3", does = "changes", shows = "the mode", what = "Changes the mode", source = "proposal" },
+    { control = "KNOB 4", does = "changes", shows = "the seed", what = "Changes the seed", source = "proposal" },
     { control = "HOME", does = "opens", to = "?", light = "solid", what = "Leads back to the screen before", source = "code" },
     { control = "OCT+", does = "opens", to = "settings-device", light = "solid", what = "Shows the settings of the device", source = "proposal", built = false },
     { control = "EDIT", does = "opens", to = "seed", light = "solid", what = "Opens the seed", source = "proposal", built = false },
@@ -1364,21 +1365,7 @@ use = ["top", "undo"]
 controls = [
     { control = "HOME", does = "opens", to = "?", light = "solid", what = "Leads to the overview or to the screen before", source = "proposal" },
     { control = "OCT-", does = "opens", to = "settings-project", light = "solid", what = "Shows the settings of the project", source = "proposal" },
-    { control = "OCT+", does = "opens", to = "battery", light = "solid", what = "Shows the battery", source = "proposal" },
     { control = "KNOB 1", does = "changes", shows = "the question on or off", what = "Switches the question about unsaved changes", source = "OD-59" },
-]
-
-[[context]]
-id = "battery"
-name = "Battery page"
-level = 3
-parent = "overview"
-built = false
-looks = "A large battery after the settings of the device"
-use = ["top", "undo"]
-controls = [
-    { control = "HOME", does = "opens", to = "?", light = "solid", what = "Leads to the overview or to the screen before", source = "proposal" },
-    { control = "OCT-", does = "opens", to = "settings-device", light = "solid", what = "Shows the settings of the device", source = "proposal" },
 ]
 
 [[context]]
@@ -1509,7 +1496,7 @@ covers = [
     { rule = 5, control = "HOME", contexts = [
         "settings-project",
         "settings-device",
-        "battery",
+        "record-settings",
         "presets",
         "preset-save",
         "mixer",

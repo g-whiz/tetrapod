@@ -930,7 +930,8 @@ pub(crate) fn moving_marks(
         | Screen::Sends
         | Screen::Projects
         | Screen::SaveQuestion
-        | Screen::Settings => return marks,
+        | Screen::Settings
+        | Screen::Recording => return marks,
     };
     for ((column, place), target) in (0..).zip(&mut marks).zip(interface.destinations(session)) {
         let row = if is_kit {

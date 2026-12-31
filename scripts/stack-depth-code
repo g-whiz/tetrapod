@@ -70,7 +70,7 @@ WRITER = r"<.+ as core::fmt::Write>::write_(str|char)"
 # misses one after a change of a name, or that the image has a new one to look at.
 HELD_CALLS = {
     "<vave_app::clock::Clock>::now": (r"fm1::time::cycles", 1),
-    "core::fmt::write": (rf"{WRITER}|<.+ as core::fmt::\w+>::fmt", 8),
+    "core::fmt::write": (rf"{WRITER}|<.+ as core::fmt::\w+>::fmt", 7),
     "<core::fmt::Formatter>::pad_integral": (WRITER, 2),
     "<core::fmt::Formatter>::pad_integral::write_prefix": (WRITER, 2),
     "<core::fmt::Formatter>::padding": (WRITER, 2),

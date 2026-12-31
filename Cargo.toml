@@ -82,8 +82,14 @@ opt-level = "s"
 [profile.firmware.package.vave-ui]
 opt-level = "s"
 
+[profile.test.package.vave-canvas]
+opt-level = 3
+
 [profile.test.package.vave-dsp]
 opt-level = 3
+
+[profile.test.package.vave-ui]
+opt-level = 1
 
 [workspace.lints.rust]
 unsafe_code = "deny"

@@ -459,10 +459,10 @@ In this model, each core takes the time of its own instructions and of its own m
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 41.7% | 54.7% | 57.4% | 58.9% | 3.1% | 13.4% | 21.4% | At least 25 | 41 ms |
-| 2 | 46.0% | 60.4% | 61.5% | 65.8% | 0.1% | 13.5% | 22.4% | At least 25 | 42 ms |
-| 3 | 42.4% | 58.6% | 59.7% | 65.1% | 1.6% | 13.4% | 19.8% | At least 25 | 41 ms |
-| 4 | 43.4% | 58.7% | 65.7% | 64.9% | 0.3% | 13.5% | 21.6% | At least 25 | 41 ms |
+| 1 | 41.5% | 53.6% | 56.9% | 60.0% | 3.1% | 13.3% | 21.9% | At least 25 | 41 ms |
+| 2 | 45.9% | 59.5% | 60.9% | 67.2% | 0.1% | 13.5% | 22.2% | At least 25 | 42 ms |
+| 3 | 42.3% | 57.7% | 58.5% | 64.0% | 1.6% | 13.3% | 19.8% | At least 25 | 41 ms |
+| 4 | 43.2% | 58.1% | 64.7% | 64.1% | 0.3% | 13.5% | 21.2% | At least 25 | 41 ms |
 
 The number of pictures does not show whether the display skips, because it leaves out the water. The check therefore also notes each region that reaches the display, and measures the time between two moves of the water. A transfer to the display takes its real time at 12 MHz in this check. These were the longest gaps and the number of gaps above 60 ms (calculated by the model, on 2026-12-29):
 
@@ -478,7 +478,7 @@ The number of pictures does not show whether the display skips, because it leave
 - Now each round of 40 ms draws one whole move of the water and then the picture (Section 3.4 of `docs/design/interface-code.md`). Behind the picture, a move came later in a round in which the lines of several clips changed.
 - A gap at an edge of the measurement counts too, from its start to the first move and from the last move to its end. Water that stands still from some time on therefore fails the check.
 - The check fails if a gap is longer than 60 ms. This is one and a half rounds. A move that is left out makes a gap of 80 ms, and a move that only waits for a block or for many clips stays below 60 ms. The limit is a proposal.
-- The page of the drum kit is complete 136 to 153 ms after ENV goes down, and up to 298 ms in the most expensive run below. The check fails if it is not complete after 400 ms.
+- The page of the drum kit is complete 138 to 154 ms after ENV goes down, and up to 298 ms in the most expensive run below. The check fails if it is not complete after 400 ms.
 
 - The blocks are those that CPU0 counts, with its waits. They have 256 frames. A job of CPU1 stands for 128 frames, and its share is that of these 128.
 - The breaks are the recorded ones, which the sampler reads from the flash. The interpolation from 8 points (Section 4.2.1 of `docs/design/engine.md`) raises the cost of a chop by about 4,000 cycles in each half of a block, by the costs with which `vave-engine` plans. The list for the code in RAM comes from the scenes with effects and modulators, also with stretched chops. With an earlier list from the scenes without them, the mean of a scene was 38.3% to 42.4%, so this table shows more than the least that is possible.
@@ -489,28 +489,28 @@ The recipe then plays the scenes again with a filter, a distortion, and an equal
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | Slowest block while knobs turn on the pages of the three effects | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 54.9% | 68.1% | 71.2% | 73.0% | 77.7% | 2.4% | 25.5% | 36.8% | At least 25 | 41 ms |
-| 2 | 59.4% | 73.2% | 75.8% | 76.2% | 83.7% | 0.1% | 26.0% | 36.3% | At least 24 | 42 ms |
-| 3 | 55.6% | 72.5% | 72.0% | 77.7% | 78.3% | 1.3% | 25.5% | 33.4% | At least 25 | 42 ms |
-| 4 | 56.9% | 72.9% | 75.3% | 75.5% | 79.2% | 0.5% | 25.9% | 36.0% | At least 25 | 42 ms |
+| 1 | 54.0% | 66.8% | 69.8% | 68.4% | 76.4% | 2.4% | 25.1% | 36.0% | At least 25 | 41 ms |
+| 2 | 58.6% | 72.3% | 74.6% | 79.9% | 82.8% | 0.1% | 25.4% | 35.9% | At least 24 | 42 ms |
+| 3 | 54.8% | 71.0% | 72.9% | 76.6% | 78.9% | 1.3% | 25.1% | 33.1% | At least 25 | 41 ms |
+| 4 | 56.2% | 72.5% | 74.8% | 74.8% | 78.8% | 0.4% | 25.4% | 35.1% | At least 25 | 42 ms |
 
 The modulators give these shares, with one of each kind on each track. Each one moves another value by 25%, and the insert slots are empty. On the sampler, three of them move the pitch, the level, and the pan of all chops (calculated by the same model):
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 42.8% | 55.6% | 65.1% | 57.7% | 4.1% | 14.8% | 23.9% | At least 25 | 41 ms |
-| 2 | 45.6% | 62.3% | 62.9% | 63.1% | 1.0% | 15.0% | 24.2% | At least 25 | 41 ms |
-| 3 | 42.9% | 56.9% | 60.6% | 67.6% | 2.5% | 14.7% | 23.0% | At least 25 | 41 ms |
-| 4 | 43.3% | 57.9% | 63.8% | 64.6% | 1.3% | 14.9% | 23.7% | At least 24 | 41 ms |
+| 1 | 42.6% | 55.1% | 64.7% | 57.7% | 4.2% | 14.7% | 24.2% | At least 25 | 41 ms |
+| 2 | 45.4% | 61.9% | 61.8% | 64.7% | 1.1% | 15.0% | 23.9% | At least 25 | 41 ms |
+| 3 | 42.8% | 56.3% | 59.3% | 65.6% | 2.5% | 14.7% | 23.0% | At least 25 | 41 ms |
+| 4 | 43.1% | 57.4% | 62.6% | 65.5% | 1.4% | 14.9% | 23.3% | At least 24 | 41 ms |
 
 The third run has both. In addition, the four modulators of each track, the sampler included, move four values of its equalizer. An equalizer whose bands move is the most expensive one, so this is close to the largest load that the controls can make (calculated by the same model):
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | Slowest block while knobs turn on the pages of the three effects | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 56.9% | 70.4% | 73.4% | 79.0% | 80.0% | 3.3% | 27.9% | 41.9% | At least 24 | 41 ms |
-| 2 | 60.2% | 76.7% | 76.9% | 83.4% | 84.2% | 0.9% | 28.5% | 40.8% | At least 24 | 42 ms |
-| 3 | 57.5% | 72.4% | 74.7% | 82.6% | 83.1% | 1.9% | 27.8% | 38.6% | At least 25 | 42 ms |
-| 4 | 57.7% | 71.7% | 78.8% | 80.0% | 78.9% | 1.2% | 28.3% | 39.3% | At least 25 | 41 ms |
+| 1 | 56.3% | 69.5% | 73.1% | 76.9% | 78.9% | 3.4% | 27.6% | 41.3% | At least 24 | 41 ms |
+| 2 | 59.6% | 75.5% | 76.1% | 83.4% | 85.1% | 1.0% | 28.3% | 40.1% | At least 23 | 42 ms |
+| 3 | 57.0% | 71.1% | 74.6% | 82.5% | 82.8% | 1.9% | 27.5% | 38.2% | At least 24 | 42 ms |
+| 4 | 57.2% | 70.8% | 79.1% | 79.8% | 80.9% | 1.2% | 28.0% | 39.2% | At least 24 | 41 ms |
 
 Before the modulators could move the equalizers and the sampler, the same run had a mean of 55.7% to 58.2% and a slowest block of 80.1%. An equalizer whose four bands all move needs 40,500 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans. A band that rests beside a moving one costs what it costs at rest.
 
@@ -518,12 +518,12 @@ The last run also chooses the most expensive settings that the controls reach. T
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | Slowest block while knobs turn on the pages of the three effects | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 67.4% | 82.6% | 86.0% | 84.1% | 89.5% | 1.0% | 36.9% | 53.6% | At least 25 | 42 ms |
-| 2 | 71.9% | 87.3% | 87.1% | 94.6% | 91.6% | 0.1% | 37.9% | 51.5% | At least 23 | 42 ms |
-| 3 | 68.1% | 89.0% | 89.3% | 87.2% | 95.1% | 0.4% | 36.9% | 49.1% | At least 23 | 41 ms |
-| 4 | 69.2% | 85.4% | 92.0% | 89.9% | 91.8% | 0.2% | 37.5% | 50.6% | At least 24 | 41 ms |
+| 1 | 66.9% | 81.4% | 85.2% | 83.5% | 88.7% | 1.0% | 36.6% | 53.5% | At least 25 | 42 ms |
+| 2 | 71.6% | 86.8% | 87.0% | 89.3% | 92.1% | 0.1% | 37.7% | 51.2% | At least 23 | 42 ms |
+| 3 | 67.7% | 87.5% | 86.0% | 87.6% | 93.1% | 0.4% | 36.3% | 49.1% | At least 24 | 41 ms |
+| 4 | 68.8% | 85.1% | 91.4% | 90.2% | 92.0% | 0.2% | 37.1% | 50.1% | At least 24 | 42 ms |
 
-- No block is late in this run, and a block with turning knobs needs up to 95.1%. The model was up to 5% too low on CPU0, so the slowest block would then need 99.9% of its length. This is calculated and not measured, and no build with these settings has been timed on the unit.
+- No block is late in this run, and a block with turning knobs needs up to 93.1%. The model was up to 5% too low on CPU0, so the slowest block would then need 97.8% of its length and still be in time. This is calculated and not measured, and no build with these settings has been timed on the unit.
 - The place where the linker puts each function changes these figures. Two images of almost the same earlier code, from two computers, needed 96.9% and 99.1% (inferred).
 - The table after this list shows what made the run cheaper since the effects got their mixes.
 - With the mixes of the filter and the equalizer at 100%, the image before these gains had a mean of up to 71.5%, and up to 94.9% in a block with turning knobs. The build before these two could be mixed had 71.6% and 95.1%, so a mix at 100% costs nothing that this run can show.
@@ -541,9 +541,11 @@ These are the highest shares of all scenes in this run after each change (calcul
 | The interface compares only the changed part of a patch, and the code in RAM is chosen anew | 69.9% | 87.0% | 92.8% |
 | The time-stretch and the new list of the connections joined, and the code in RAM chosen anew (commit `a1612d8ee`, image of the CI) | 69.7% | 86.4% | 92.1% |
 | Every chop is stretched with cycles of 3 ms, a moving equalizer costs less, and the code in RAM is chosen from stretched scenes (commit `22a99c6f2`) | 72.0% | 88.5% | 95.0% |
+| The recording of notes, the global settings, and the lights joined, and the code in RAM chosen anew (commit `8803b968b`) | 74.1% | 88.9% | 95.4% |
 | Every modulator runs once for its track, and the code in RAM has a new order (commit `c90060cb5`) | 71.9% | 89.0% | 95.1% |
+| Both rows above joined, with the code in RAM of the second one (commit `6098909a7`) | 71.6% | 87.5% | 93.1% |
 
-The third row comes from an image whose list for the code in RAM left out two functions of the distortion, because they no longer fitted. No chop was stretched in the rows before the last two, so these two do not show a loss of speed.
+The third row comes from an image whose list for the code in RAM left out two functions of the distortion, because they no longer fitted. No chop was stretched in the rows before the last four, so these four do not show a loss of speed.
 
 The stretch was also compared with the plain playback in an earlier build, whose list for the code in RAM came from scenes without a stretch, and before a moving equalizer cost less. Each chop had `Free` with 150% of its length and a cycle of 3 ms. In the runs with modulators, they moved the pitch, the cycle, and the length of all chops. Two shares in a cell are the lowest and the highest of the four scenes (calculated by the same model, on 2026-12-30):
 
@@ -555,7 +557,7 @@ The stretch was also compared with the plain playback in an earlier build, whose
 | Effects and modulators | 61.7% to 64.7% | 62.3% to 66.9% | 80.2% | 82.8% | 90.7% | 95.3% |
 | The most expensive settings | 70.0% to 73.1% | 71.0% to 75.7% | 87.9% | 90.7% | 95.2% | 99.5% |
 
-- The five tables of the runs come from the CI run of commit `c90060cb5`. Its image had the same SHA-256 as a local build, so the place of the build does not change these figures. Only in the last of these runs are the chops stretched.
+- The five tables of the runs come from one local build of commit `6098909a7`. That was before one commit gave the same image in each directory (Section 3.4 of `docs/design/device-toolchain.md`), so CI gets slightly other figures. Only in the last of these runs are the chops stretched.
 - The check presses OCT+ for the second page of a sound, so the modulators move the sampler, and the last run makes the filters of the synthesizers steep. Earlier versions of the check pressed ARP, and their modulators did not reach the sampler.
 - Scene 2 has the highest mean in every run. CPU0 is the core that decides, because it plays the drums and the breaks and mixes the tracks.
 - The demo song uses two simple synthesizer sounds. The songs of the benchmark load CPU1 much more (Section 5.6 of `docs/design/benchmark.md`).
@@ -588,6 +590,7 @@ What to try:
 - [ ] Black key 2 opens the mixer. SELECT picks the row for the knobs. The four white keys of a track are mute, solo, and the throws into the delay and the reverb.
 - [ ] SELECT chooses a track on the overview, and a tap on EDIT opens it. Play it on the keys, while the song is stopped and while it runs. Does the sound come at once? OCT- and OCT+ shift the keys of the bass and the pads.
 - [ ] REC on the overview arms the selected track (OD-204). All keys then play only this track, also over a running song. REC again or HOME ends it.
+- [ ] Open the bass with EDIT and press REC, then PLAY. Four clicks count in, and then what you play goes into the clip. REC ends the take, and GLO with OCT- takes all of it back. Are the clicks loud enough, and do the notes lie where you played them? GLO with REC opens the settings.
 - [ ] ENV on the bass or the pads, then the knobs. Do you hear each change?
 - [ ] On the first screen of the drums, choose a hit with a key or SELECT. Turn PRESETS for its type and ALGORITHM for its engine. Does each sound come at once, and does it fit its type? Judge the sounds of FM and Noise above all, because nobody has judged them yet. Hold GLO and tap OCT- to bring the old sound back.
 - [ ] On a page of the bass, hold LFO and turn a knob. Does the sound move, and does the picture show it? A turn back to 0 ends it. LFO with EDIT opens the four modulators.
@@ -599,11 +602,12 @@ What to try:
 - [ ] The sampler plays the recorded breaks. Do their kicks still ring?
 - [ ] EDIT on the track of the breaks opens the chop editor. Hold GLO and tap OCT- to undo, or OCT+ to redo.
 - [ ] Is the picture smooth enough while each scene plays? Does the icon of the bass and the pads turn red? CPU1 has then failed, and both stay silent until the next start (Section 6.1). Do the chords of the pads become thinner? A late block takes a voice from them until the next start, so this is a sign of too much load.
-- [ ] HOME leaves each screen, and GLO with HOME leads to the overview. GLO with EDIT shows the battery. A solid light marks a button to press, and one that pulses a button to hold. While you hold it, only the buttons that work with it are lit. Is that clear without this list? GLO with HOME is the only way back where the black keys do nothing, as on the screens of the drums and the breaks.
+- [ ] GLO with EDIT, then the knobs 1 to 4, change the tempo, the key, the mode, and the seed of the song. Choose a mode first, because each key sounds alike in the chromatic one. Do the bass and the pads follow while the song plays? GLO with OCT- takes a turn back.
+- [ ] HOME leaves each screen, and GLO with HOME leads to the overview. GLO with EDIT opens the global values with the battery. A solid light marks a button to press, and one that pulses a button to hold. While you hold it, only the buttons that work with it are lit. Is that clear without this list? GLO with HOME is the only way back where the black keys do nothing, as on the screens of the drums and the breaks.
 
 What does nothing yet:
 
-- SAVE and ARP. The tempo and the key of the song cannot be changed.
+- SAVE and ARP.
 - The screens for performance effects and macros are empty.
 - PRESETS loads no presets, and ALGORITHM finds only one engine for a synthesizer. For a drum hit, both work.
 

@@ -28,6 +28,33 @@ impl Key {
     pub const fn semitones(self) -> u8 {
         self.0
     }
+
+    /// The names of all keys from C on, after one for the key of the project.
+    pub(crate) const CHOICES: [&'static str; 1 + OCTAVE] = [
+        "Project", "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+
+    /// Returns the English name, with a sharp for a black key.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_seq::Key;
+    ///
+    /// assert_eq!(Key::new(10)?.name(), "A#");
+    /// # Ok::<(), vave_seq::RangeError>(())
+    /// ```
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        let [_, names @ ..] = &Self::CHOICES;
+        names[self.0 as usize]
+    }
+
+    /// Returns whether the note is a black key of a piano.
+    #[must_use]
+    pub const fn is_black(self) -> bool {
+        matches!(self.0, 1 | 3 | 6 | 8 | 10)
+    }
 }
 
 /// The semitones from a note to the ones that a mode has.
@@ -95,6 +122,14 @@ macro_rules! modes {
 
             /// The names of all modes, after one for the mode of the project.
             pub(crate) const CHOICES: &'static [&'static str] = &["Project", $($text,)*];
+
+            /// Returns the English name.
+            #[must_use]
+            pub const fn name(self) -> &'static str {
+                match self {
+                    $(Self::$name => $text,)*
+                }
+            }
 
             /// Returns the semitones of the degrees above the key, in ascending
             /// order from 0.

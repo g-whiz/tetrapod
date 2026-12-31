@@ -342,10 +342,10 @@ pub fn check_prototype(image: &[u8]) -> Result<(), PrototypeError> {
     let battery = &mut script.board.bus().soc.periph.adc_value[BATTERY_CHANNEL];
     let full = core::mem::replace(battery, EMPTY_BATTERY);
     script.wait(4_000)?;
-    script.expect_new_screen("an empty battery")?;
+    script.expect_new_value("an empty battery")?;
     script.board.bus().soc.periph.adc_value[BATTERY_CHANNEL] = full;
     script.tap(HOME)?;
-    script.expect_new_screen("HOME from the battery")?;
+    script.expect_new_screen("HOME from the settings")?;
 
     script.tap(CLIP_KEYS[0])?;
     let heard = script.listen(1_500, "a clip of drums")?;

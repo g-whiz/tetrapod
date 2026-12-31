@@ -48,7 +48,7 @@ Section 2 of `docs/design/architecture.md` defines block, control tick, track, i
 | `Track`, 4 times | `TrackModulation`, instrument, inserts, channel, and its output block | Nothing |
 | `Sum` | The gains with which each track goes to the master and to the sends, with mute, solo, and throws | The output of all tracks |
 | `DelaySend`, `ReverbSend` | A kernel, its return level, and its block | The sum |
-| `Master` | Master level, DC blocker, and safety limiter | The sum and both sends |
+| `Master` | The clicks of the metronome, master level, DC blocker, and safety limiter | The sum and both sends, and the click of the block |
 
 `Mixer` holds the last three rows. The crate uses `vave-dsp`, `vave-mod`, and `vave-seq`, because `BlockOutput` and its events belong to `vave-seq`. The rejected alternative was an event type of the engine, which the firmware would have to fill by copying every event.
 
@@ -2378,7 +2378,7 @@ impl ReverbSend {
     pub const fn output(&self) -> &StereoBlock;
 }
 impl Master {
-    pub fn run(&mut self, dry: &StereoBlock, delay: &StereoBlock, reverb: &StereoBlock, output: &mut StereoBlock);
+    pub fn run(&mut self, dry: &StereoBlock, delay: &StereoBlock, reverb: &StereoBlock, click: Option<Click>, output: &mut StereoBlock);
 }
 impl MixerChange {
     pub const fn new(number: u8, value: Norm) -> Self;

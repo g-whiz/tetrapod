@@ -179,7 +179,7 @@ fn render_block(
     emit(Event::StageEnd(Stage::Delay));
     reverb.run(sum.reverb(), lent.line);
     emit(Event::StageEnd(Stage::Reverb));
-    master.run(sum.dry(), delay.output(), reverb.output(), output);
+    master.run(sum.dry(), delay.output(), reverb.output(), None, output);
     emit(Event::StageEnd(Stage::Limiter));
     let mut digest = Digest::new();
     for sample in output.left().iter().chain(output.right()) {

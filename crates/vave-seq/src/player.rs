@@ -416,6 +416,12 @@ impl Sequencer {
         self.clock.tempo()
     }
 
+    /// Returns the key and the mode of the project, or those that a scene has set since.
+    #[must_use]
+    pub const fn mode(&self) -> (Key, Mode) {
+        self.mode
+    }
+
     /// Returns what plays and what waits, as a value that a screen can keep.
     ///
     /// It describes the start of the next block with the clips as the last block
@@ -472,13 +478,17 @@ impl Sequencer {
             waiting_mode: self.waiting_mode.map(|waiting| waiting.scene),
             tempo: self.clock.tempo(),
             quantization: self.quantization,
-            recording: self.record_status(),
+            recording: self.recording(),
             record_settings: self.recorder.settings(),
             is_running: self.is_running(),
         }
     }
 
-    fn record_status(&self) -> RecordStatus {
+    /// Returns what live notes do to the clips, as
+    /// [`Status::recording`](crate::Status::recording) does, without the work for the rest of the
+    /// status.
+    #[must_use]
+    pub fn recording(&self) -> RecordStatus {
         let Some(on) = self.recorder.target() else {
             return RecordStatus::Off;
         };
@@ -488,6 +498,19 @@ impl Sequencer {
             Transport::Playing if has_clip && !self.has_jumped => RecordStatus::Recording(on),
             Transport::Playing | Transport::Stopped => RecordStatus::Waiting(on),
         }
+    }
+
+    /// Returns the settings of the last [`Command::RecordSettings`].
+    #[must_use]
+    pub const fn record_settings(&self) -> RecordSettings {
+        self.recorder.settings()
+    }
+
+    /// Returns whether [`History::undo_recorded`](crate::History::undo_recorded) has notes to
+    /// drop that the song does not have yet.
+    #[must_use]
+    pub fn has_recorded_notes(&self) -> bool {
+        self.recorder.has_notes()
     }
 
     /// Returns the number of beats of the count-in that are not over.

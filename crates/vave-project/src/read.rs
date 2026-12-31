@@ -5,9 +5,9 @@ use vave_mod::{
 };
 use vave_seq::{
     CLIP_NOTES, CLIP_STEPS, ClipId, ClipIndex, ClipSettings, ClipStep, Edit, Key, LANE_PAGES,
-    LaneSettings, NOTE_CHUNKS, NOTES_PER_CHUNK, Note, OCTAVE, PhantomStep, STEP_NOTES,
-    STEPS_PER_PAGE, SceneIndex, StepCount, TRACKS, Tempo, TrackIndex, Tuning, TuningOffset,
-    UserTuningIndex,
+    LaneSettings, NOTE_CHUNKS, NOTES_PER_CHUNK, Note, OCTAVE, PhantomStep, RecordSettings,
+    STEP_NOTES, STEPS_PER_PAGE, SceneIndex, StepCount, TRACKS, Tempo, TrackIndex, Tuning,
+    TuningOffset, UserTuningIndex,
 };
 
 use crate::{
@@ -475,7 +475,10 @@ impl Reader<'_> {
             code::SEED_NEW_AT_START => return Err(input.error(LoadFault::LaterFeature)),
             _ => return Err(input.error(LoadFault::Range)),
         }
-        self.target.set_settings(settings);
+        let recording = RecordSettings::from_bits(input.byte()?);
+        let recording = recording.ok_or_else(|| input.error(LoadFault::LaterFeature))?;
+        self.target
+            .set_settings(settings.with_record_settings(recording));
         self.edit(&Edit::Seed(seed), LoadFault::Range)
     }
 

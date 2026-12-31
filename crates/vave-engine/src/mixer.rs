@@ -6,6 +6,7 @@
 
 mod level;
 mod master;
+mod metronome;
 mod sends;
 mod sum;
 mod values;
@@ -244,6 +245,7 @@ impl Mixer {
             self.sum.dry(),
             self.delay.output(),
             self.reverb.output(),
+            events.click(),
             output,
         );
     }
