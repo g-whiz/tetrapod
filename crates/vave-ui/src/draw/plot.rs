@@ -37,24 +37,31 @@ pub(super) fn curve(
 /// The layers of one edge of the area that a curve crosses.
 pub(super) struct Pass {
     layers: [Layer; 2],
-    count: usize,
+    /// Whether the second layer counts.
+    has_second: bool,
     is_upper: bool,
 }
 
 impl Pass {
     /// Takes one or two layers, or returns `None` for none.
     pub(super) fn new(layers: &[Layer], is_upper: bool) -> Option<Self> {
-        let first = *layers.first()?;
-        let second = layers.get(1).copied().unwrap_or(first);
+        let [first, others @ ..] = layers else {
+            return None;
+        };
+        let second = others.first();
         Some(Self {
-            layers: [first, second],
-            count: layers.len().min(2),
+            layers: [*first, *second.unwrap_or(first)],
+            has_second: second.is_some(),
             is_upper,
         })
     }
 
     fn layers(&self) -> &[Layer] {
-        self.layers.get(..self.count).unwrap_or(&self.layers)
+        if self.has_second {
+            &self.layers
+        } else {
+            &self.layers[..1]
+        }
     }
 }
 

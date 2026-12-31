@@ -230,16 +230,13 @@ impl Eq {
                 target: band.numbers(target),
                 step: band.numbers(step),
             };
-            let run = BandRun {
-                inverse,
-                states,
-                channels: [&mut left[..frames], &mut right[..frames]],
-            };
+            let run = BandRun { inverse, states };
+            let channels = [&mut left[..frames], &mut right[..frames]];
             let moving = if line.moves() { moving } else { 0 };
             match band.kind {
-                Kind::LowShelf => run.process::<Below>(&line, remaining, moving),
-                Kind::Peak => run.process::<Neither>(&line, remaining, moving),
-                Kind::HighShelf => run.process::<Above>(&line, remaining, moving),
+                Kind::LowShelf => run.process::<Below>(channels, &line, remaining, moving),
+                Kind::Peak => run.process::<Neither>(channels, &line, remaining, moving),
+                Kind::HighShelf => run.process::<Above>(channels, &line, remaining, moving),
             }
         }
         self.shape.skip(moving);
@@ -547,25 +544,32 @@ impl Filter {
     }
 }
 
-/// A band with the frames that it filters.
+/// A band and its states.
 struct BandRun<'a> {
     /// The inverse of the angle to which the states belong.
     inverse: &'a mut f32,
     states: &'a mut [State; 2],
-    /// Both have the same length.
-    channels: [&'a mut [f32]; 2],
 }
 
 impl BandRun<'_> {
     /// Filters the first `moving` frames while the band moves, and the others while it rests.
-    /// `remaining` is the number of frames from the start to the end of the way.
+    /// `remaining` is the number of frames from the start to the end of the way. Both channels
+    /// have the same length.
     #[inline]
-    fn process<S: Side>(mut self, line: &BandLine, remaining: u16, moving: usize) {
-        if moving > 0 {
-            self.follow::<S>(line, remaining, moving);
+    fn process<S: Side>(
+        mut self,
+        channels: [&mut [f32]; 2],
+        line: &BandLine,
+        remaining: u16,
+        moving: usize,
+    ) {
+        let [(left, left_rest), (right, right_rest)] =
+            channels.map(|samples| split(samples, moving));
+        if !left.is_empty() {
+            self.follow::<S>([left, right], line, remaining);
         }
-        if moving < self.channels[0].len() {
-            self.rest::<S>(line.target, moving);
+        if !left_rest.is_empty() {
+            self.rest::<S>([left_rest, right_rest], line.target);
         }
     }
 
@@ -575,9 +579,12 @@ impl BandRun<'_> {
     /// The groups count from the end, so a frame has the same coefficients however the frames
     /// are split.
     #[inline(never)]
-    fn follow<S: Side>(&mut self, line: &BandLine, mut remaining: u16, moving: usize) {
-        let [left, right] = &mut self.channels;
-        let (mut left, mut right) = (&mut left[..moving], &mut right[..moving]);
+    fn follow<S: Side>(
+        &mut self,
+        [mut left, mut right]: [&mut [f32]; 2],
+        line: &BandLine,
+        mut remaining: u16,
+    ) {
         let mut last = S::shares(line.before_end(remaining.next_multiple_of(GROUP)));
         while !left.is_empty() {
             let end = remaining.saturating_sub(1) / GROUP * GROUP;
@@ -595,8 +602,8 @@ impl BandRun<'_> {
                 shares = shares.after(step);
             }
             let count = usize::from(remaining - end).min(left.len());
-            let (left_group, left_rest) = left.split_at_mut(count);
-            let (right_group, right_rest) = right.split_at_mut(count);
+            let (left_group, left_rest) = split(left, count);
+            let (right_group, right_rest) = split(right, count);
             let [mut left_state, mut right_state] = *self.states;
             unrolled::each_frame(left_group, right_group, |left, right| {
                 filter.advance::<S>(&mut left_state, left, shares);
@@ -611,17 +618,27 @@ impl BandRun<'_> {
 
     /// Filters one channel after the other, which leaves enough registers for all values.
     #[inline(never)]
-    fn rest<S: Side>(&mut self, numbers: [f32; 3], start: usize) {
+    fn rest<S: Side>(&mut self, channels: [&mut [f32]; 2], numbers: [f32; 3]) {
         let filter = Filter::new(numbers[0], S::damping(numbers), S::shares(numbers));
         filter.turn(self.inverse, self.states);
-        for (state, samples) in self.states.iter_mut().zip(&mut self.channels) {
+        for (state, samples) in self.states.iter_mut().zip(channels) {
             let mut local = *state;
-            unrolled::each(&mut samples[start..], |sample| {
+            unrolled::each(samples, |sample| {
                 filter.advance::<S>(&mut local, sample, filter.shares);
             });
             *state = local.or_silent();
         }
     }
+}
+
+/// Splits off the first `count` samples, of which there have to be that many.
+///
+/// The limit shows the compiler that the split cannot fail, so the firmware needs no code for
+/// that. The tests find a caller that asks for more.
+#[inline]
+fn split(samples: &mut [f32], count: usize) -> (&mut [f32], &mut [f32]) {
+    debug_assert!(count <= samples.len(), "a part ends behind the samples");
+    samples.split_at_mut(count.min(samples.len()))
 }
 
 fn shape(low: Shelf, first: Peak, second: Peak, high: Shelf) -> Shape {

@@ -190,6 +190,7 @@ What changed decides which rows apply. Hard Rule 17 says which long checks the a
 | Unsafe code, a crate, or a feature of the firmware, or the scripts that record a build | `just check-device-build-record`, `just check-device-flash-code`, `just check-device-self-test-others` |
 | Code that the firmware runs, or the sizes of its stacks | `just check-device-stack-depth` |
 | The functions that run from RAM, or their names | `just check-device-ram-code`, and for the gain `just song-times-model` for the test build and `just check-device-scenes` for the release build. `just ram-code-record RECORDING` and `just ram-code-propose RECORDING` propose a new list, which for the release build take `vave-firmware` as their last argument, the second one after a number of bytes. `just ram-code-order IMAGE` prints the present list of that build in the order that leaves its code in the flash the most room to grow. `just ram-code-propose-self-test` checks the programs that choose and order a list. |
+| Code that the firmware runs, for checks that end in a panic | `just check-device-panic-calls`, whose limit in the `justfile` may only fall |
 | Code of the sound engine with large values on the stack | `just check-device-frame-sizes` |
 | The package, its scripts, or its parser | `just check-device-package`, `just test-emulator-runner`, `just check-device-self-test-others` |
 | Rust code, for everything that compiles on the host | `just check-host` |

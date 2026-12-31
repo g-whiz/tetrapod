@@ -26,6 +26,63 @@ pub(crate) const fn divided_up(dividend: u32, divisor: u32) -> u32 {
     dividend.div_ceil(divisor)
 }
 
+/// A number below 4. The compiler knows its range, because the type has no other values, and
+/// leaves out the check of an access to an array of 4 items.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Below4 {
+    N0,
+    N1,
+    N2,
+    N3,
+}
+
+impl Below4 {
+    const COUNT: usize = 4;
+
+    const fn new(number: u8) -> Option<Self> {
+        match number {
+            0 => Some(Self::N0),
+            1 => Some(Self::N1),
+            2 => Some(Self::N2),
+            3 => Some(Self::N3),
+            _ => None,
+        }
+    }
+}
+
+/// Defines the index of an item, of which there are 4.
+macro_rules! index_below_4 {
+    ($(#[$doc:meta])* $name:ident below $count:expr) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub struct $name(Below4);
+
+        const _: () = assert!(Below4::COUNT == $count);
+
+        impl $name {
+            /// Creates an index, counted from 0.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`RangeError`] when there is no such item.
+            pub fn new(index: u8) -> Result<Self, RangeError> {
+                Below4::new(index).map(Self).ok_or(RangeError)
+            }
+
+            /// Returns every index, in ascending order.
+            pub fn all() -> impl Iterator<Item = Self> {
+                (0..=u8::MAX).map_while(|index| Self::new(index).ok())
+            }
+
+            /// Returns the number of the item, counted from 0.
+            #[must_use]
+            pub const fn number(self) -> u8 {
+                self.0 as u8
+            }
+        }
+    };
+}
+
 macro_rules! index {
     ($(#[$doc:meta])* $name:ident below $count:expr) => {
         $(#[$doc])*
@@ -60,22 +117,22 @@ macro_rules! index {
     };
 }
 
-index! {
+index_below_4! {
     /// A track.
     TrackIndex below TRACKS
 }
 
-index! {
+index_below_4! {
     /// The place of a clip in its track.
     ClipIndex below CLIPS
 }
 
-index! {
+index_below_4! {
     /// A scene.
     SceneIndex below SCENES
 }
 
-index! {
+index_below_4! {
     /// The place of a tuning that the user edited.
     UserTuningIndex below USER_TUNINGS
 }
@@ -104,7 +161,7 @@ macro_rules! position {
     ($($name:ident),+) => {
         $(impl $name {
             pub(crate) fn position(self) -> usize {
-                usize::from(self.0)
+                usize::from(self.number())
             }
         })+
     };
@@ -122,11 +179,11 @@ position!(
 const _: () = assert!(ClipStep::BITS as usize + 1 == CLIP_STEPS);
 
 impl TrackIndex {
-    pub(crate) const FIRST: Self = Self(0);
+    pub(crate) const FIRST: Self = Self(Below4::N0);
 }
 
 impl ClipIndex {
-    pub(crate) const FIRST: Self = Self(0);
+    pub(crate) const FIRST: Self = Self(Below4::N0);
 }
 
 impl ClipStep {

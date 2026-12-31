@@ -365,9 +365,9 @@ check-device: check-device-builds check-device-tests check-device-self-test chec
 [group('device')]
 check-device-tests: check-emulator-runner test-emulator-runner check-device-ram-reader-self-test check-device-ram-timing-self-test ram-code-propose-self-test check-device-same-image
 
-# Build both images for the unit, and check their recovery core, clock switch, stacks, code in RAM, direct access to the flash, wide multiplies, crates, and sizes, all without the emulator. CI does this for every change of the code
+# Build both images for the unit, and check their recovery core, clock switch, stacks, code in RAM, direct access to the flash, wide multiplies, calls that end in a panic, crates, and sizes, all without the emulator. CI does this for every change of the code
 [group('device')]
-check-device-builds: check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-ram-code check-device-flash-code check-device-wide-math check-device-build-record device-size
+check-device-builds: check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-ram-code check-device-flash-code check-device-wide-math check-device-panic-calls check-device-build-record device-size
 
 # Run the part of check-device that plays the images in the emulator, and check the frames of the engine
 [group('device')]
@@ -445,6 +445,11 @@ check-device-ram-code: (device-build "vave-firmware") (device-build "vave-firmwa
 [group('device')]
 check-device-wide-math: (device-build "vave-firmware") (device-build "vave-firmware-test")
     @scripts/check-wide-math target/device/vave-firmware.elf target/device/vave-firmware-test.elf
+
+# Check that the release build has no more calls that end in a panic than before, because each is a check that takes room and that the compiler leaves out when it sees that nothing can go wrong. The number may only fall
+[group('device')]
+check-device-panic-calls: (device-build "vave-firmware")
+    @scripts/check-panic-calls 63 target/device/vave-firmware.elf
 
 # Check that neither the release build nor the test build, the two images for the unit, holds the storage routine of the board support crate or a direct constant that reaches the registers of the flash
 [group('device')]

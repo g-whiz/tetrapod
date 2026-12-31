@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-30 |
+| Date | 2026-12-31 |
 | Applies to | The portable crate `vave-seq`: clock, steps, clips, scenes, note effects, and tunings |
 
 ## Abstract
@@ -179,7 +179,7 @@ The clips share a pool of 64 note chunks (8 notes) and a pool of 64 lane pages (
 | History for the undo (Section 6.3) | 256 x 16 + 64 | 4,160 |
 | Total in RAM, 33.9 KiB | | 34,752 |
 
-The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. The open project shares 56 KiB with a second project of 16,008 bytes (Section 7.1 of `docs/design/architecture.md`), so 6.4 KiB stay free. The chops of a sampler, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
+The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. The open project shares 56 KiB with a second project of 15,992 bytes (Section 7.1 of `docs/design/architecture.md`), so 6.4 KiB stay free. The chops of a sampler, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
 
 These are sizes in RAM and not in flash, where a project is stored in another form. `docs/design/project-format.md` specifies that form, its size, and how a save survives a power cut.
 
@@ -310,7 +310,7 @@ Three ways to go back were compared. The RAM is calculated. The cycles come from
 
 | | Old values in a ring | Copy of the affected clip | Copy of the song |
 | --- | --- | --- | --- |
-| RAM for one step | 16 bytes for each changed note or value | 372 bytes for a clip with 16 notes and 2 lanes of 8 values, 2,676 for the largest | 10,384 bytes, and 14,160 with the patches |
+| RAM for one step | 16 bytes for each changed note or value | 372 bytes for a clip with 16 notes and 2 lanes of 8 values, 2,676 for the largest | 10,368 bytes, and 14,224 with the patches |
 | Steps in 4 KiB | 256 with one change each | 11 of the smaller clips, 1 of the largest | None |
 | Time to record | 23,000 cycles for a note in a full clip while the step is short | About 7,000 cycles at the start of a step (estimate) | 25,700 cycles at the start of a step |
 | Time to go back | 4,800 cycles for one note, and 227,000 for the fullest clip | About 7,000 cycles (estimate) | 25,700 cycles |

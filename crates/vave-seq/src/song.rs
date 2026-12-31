@@ -43,7 +43,7 @@ type Pages = Pool<Page, LANE_PAGES>;
 const _: () = {
     assert!(size_of::<[Chunk; NOTE_CHUNKS]>() + size_of::<[Page; LANE_PAGES]>() == 8_192 + 128);
     assert!(size_of::<[[Clip; CLIPS]; TRACKS]>() == 1_856);
-    assert!(size_of::<Song>().next_multiple_of(8) == 8_192 + 128 + 1_856 + 160 + 48);
+    assert!(size_of::<Song>().next_multiple_of(8) == 8_192 + 128 + 1_856 + 160 + 32);
     assert!(CLIP_NOTES <= u8::MAX as usize);
 };
 

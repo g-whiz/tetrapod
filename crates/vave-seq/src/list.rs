@@ -28,16 +28,22 @@ impl<T: Copy, const N: usize> List<T, N> {
         self.count = 0;
     }
 
+    /// Returns the number of items. The limit shows the compiler that a slice of so many
+    /// items needs no check.
+    #[inline]
+    fn len(&self) -> usize {
+        usize::from(self.count).min(N)
+    }
+
     #[inline]
     pub(crate) fn as_slice(&self) -> &[T] {
-        self.items.get(..usize::from(self.count)).unwrap_or(&[])
+        self.items.split_at(self.len()).0
     }
 
     #[inline]
     pub(crate) fn as_mut_slice(&mut self) -> &mut [T] {
-        self.items
-            .get_mut(..usize::from(self.count))
-            .unwrap_or(&mut [])
+        let len = self.len();
+        self.items.split_at_mut(len).0
     }
 
     /// Adds an item at the end, or does nothing when the list is full.

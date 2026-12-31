@@ -289,7 +289,8 @@ impl Filter {
 
     /// Takes the next `frames` frames out of `channels` in groups with one shape each.
     /// `filter` gets the shape, the number of the first frame of the group, and the samples
-    /// and the states of one channel after another.
+    /// and the states of one channel after another. Every channel has at least `frames` frames,
+    /// and the limit shows the compiler that no split can fail.
     #[inline]
     fn each_group<const CHANNELS: usize>(
         &mut self,
@@ -300,6 +301,10 @@ impl Filter {
         let mut done = 0;
         while done < frames {
             let (count, shape) = self.shape.advance_group(frames - done);
+            debug_assert!(channels.iter().all(|channel| channel.len() >= count));
+            let count = channels
+                .iter()
+                .fold(count, |count, channel| count.min(channel.len()));
             for (channel, states) in channels.iter_mut().zip(&mut self.states) {
                 let (samples, rest) = mem::take(channel).split_at_mut(count);
                 *channel = rest;

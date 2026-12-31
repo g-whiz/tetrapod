@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOT'
+usage: check-panic-calls LIMIT FILE.elf
+
+Counts the calls that end in a panic, and exits 1 when there are more than LIMIT. Each
+one is a check that the compiler could not leave out, and it takes room in the flash.
+Lists the functions with such calls in that case.
+
+The calls of one panic function of the core library to another do not count. Neither do
+those in the recovery core, which has no symbols in an image.
+EOT
+}
+
+case "${1:-}" in
+    -h | --help)
+        usage
+        exit 0
+        ;;
+esac
+if [[ $# -ne 2 || ! "$1" =~ ^[0-9]+$ ]]; then
+    usage >&2
+    exit 2
+fi
+limit="$1"
+file="$2"
+
+# shellcheck source=scripts/device-toolchain.bash
+source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
+use_toolchain
+
+panics='^core::(panicking::|([a-z0-9_]+::)*[a-z0-9_]*(panic|fail)[a-z0-9_]*$)'
+listing="$("${toolchain}/llvm/bin/llvm-objdump" --disassemble --demangle --no-show-raw-insn "${file}")"
+found="$(awk -v panics="${panics}" '
+    # A label inside a function does not end it.
+    /^[0-9a-f]+ <.*>:$/ {
+        if ($2 !~ /^<\.L/) {
+            name = substr($0, index($0, "<") + 1)
+            sub(/>:$/, "", name)
+            functions++
+        }
+        next
+    }
+    name !~ panics && match($0, /<core::[^<>+]*>$/) {
+        if (substr($0, RSTART + 1, RLENGTH - 2) ~ panics) {
+            calls[name]++
+            count++
+        }
+    }
+    END {
+        print functions + 0, count + 0
+        for (name in calls) print calls[name] "  " name
+    }
+' <<<"${listing}")"
+read -r functions count <<<"${found%%$'\n'*}"
+((functions > 0)) || die "${file}: rejected, it holds no function"
+if ((count > limit)); then
+    callers="$(tail --lines=+2 <<<"${found}" | sort --key=1,1nr --key=2)"
+    die "${file}: rejected, ${count} calls end in a panic, and at most ${limit} may:"$'\n'"${callers}"
+fi
+printf '%s: %s calls end in a panic, and at most %s may\n' "${file}" "${count}" "${limit}"

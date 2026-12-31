@@ -5,7 +5,7 @@ use crate::{
     RecordStatus, SceneIndex, TRACKS, Tempo, TrackIndex, effects::Scale,
 };
 
-const _: () = assert!(size_of::<Status>() == 124);
+const _: () = assert!(size_of::<Status>() == 108);
 
 /// What a [`Sequencer`](crate::Sequencer) plays and what waits, at the start of
 /// a block.
