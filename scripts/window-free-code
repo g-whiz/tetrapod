@@ -6,8 +6,8 @@ from runpy import run_path
 
 # Another file in this folder, or a compiled copy, could stand in for a module.
 shared = run_path(str(Path(__file__).resolve().parent / "pi32v2_code.py"))
-JUMP, TABLE, Rejection, disassemble, find_routine, table_targets, tool = (
-    shared[name] for name in "JUMP TABLE Rejection disassemble find_routine table_targets tool".split()
+BLOCK, JUMP, TABLE, Rejection, conditional_parts, disassemble, find_routine, read_bytes, table_targets, tool = (
+    shared[name] for name in "BLOCK JUMP TABLE Rejection conditional_parts disassemble find_routine read_bytes table_targets tool".split()
 )
 
 USAGE = """usage: window-free-code TOOLS FILE.elf
@@ -26,7 +26,6 @@ RAM = range(0x01C00000, 0x01C7C000)
 WINDOW = range(0x02000000, 0x02100000)
 ENTRY, WAIT, MAIN = "vave_exception_entry", "vave_wait_in_ram", "vave_second_core_main"
 LONGEST = 0x1000
-WORDS = re.compile(r"^ [0-9a-f]+ ((?:[0-9a-f]+ ){1,4}) ", re.MULTILINE)
 NUMBER = re.compile(r"(?<![\w<+])(-?(?:0x[0-9A-Fa-f]+|\d+))\b")
 CALL = re.compile(r"call (-?\d+)\b.*")
 LEAVES = re.compile(r"\b(call|goto|rti|tb[bh])\b")
@@ -58,13 +57,12 @@ class Code:
         return self.found[place]
 
     def read(self, place, size):
-        text = tool(self.tools, "llvm-objdump", "-s", f"--start-address={place}", f"--stop-address={place + size}", self.elf)
-        return bytes.fromhex("".join(WORDS.findall(text)))
+        return read_bytes(self.elf, place, size)
 
 
 def follow(name, code, starts, end, may_call):
     """Checks every instruction that a path from one of the starts reaches."""
-    waiting, seen = list(starts), set()
+    waiting, seen, ends = list(starts), set(), {}
     while waiting:
         place = waiting.pop()
         if place in seen:
@@ -73,6 +71,7 @@ def follow(name, code, starts, end, may_call):
         if place not in RAM:
             raise Rejection(f"{name} goes on at {place:#x}, which is not in RAM")
         instruction, after = code.at(place)
+        onward = ends.get(place, after)
         plain = instruction.split("<", 1)[0] if LEAVES.search(instruction) else instruction
         if any(int(number, 0) in WINDOW for number in NUMBER.findall(plain)):
             raise Rejection(f"{name} uses the flash window at {place:#x}: {instruction}")
@@ -82,6 +81,12 @@ def follow(name, code, starts, end, may_call):
             waiting.append(after + int(jump[2]))
             if not jump[1]:
                 continue
+        elif BLOCK.fullmatch(instruction):
+            word = int.from_bytes(code.read(place, 4), "little")
+            starts, lasts, behind = conditional_parts(code.at, word, place, after)
+            ends.update(dict.fromkeys(lasts, behind))
+            waiting += starts
+            continue
         elif table := TABLE.fullmatch(instruction):
             targets = table_targets(code.read, after, table[1], after, end, set())
             waiting += [target for _, _, target in targets if target is not None]
@@ -90,7 +95,7 @@ def follow(name, code, starts, end, may_call):
             pass
         elif LEAVES.search(instruction):
             raise Rejection(f"{name} leaves its function at {place:#x}: {instruction}")
-        waiting.append(after)
+        waiting.append(onward)
 
 
 def main():

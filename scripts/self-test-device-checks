@@ -399,6 +399,7 @@ assemble_switch() {
 link_at() {
     "${toolchain}/llvm/bin/ld.lld" --image-base=0 --section-start=.text="$1" --entry=0 -o "$2" "${3:-$2.o}"
 }
+assemble_switch "${work}/many-jumps.elf" 16 48 <<<$'    if (r0 != 0) goto other\n    .rept 2000\n    if (r0 != 0) goto switch_and_measure\n    .endr'
 assemble_switch "${work}/good.elf" 16 48 </dev/null
 "${root}/scripts/check-clock-code" "${work}/good.elf" >/dev/null
 
@@ -460,6 +461,11 @@ assemble_store "${work}/address-unchecked.elf" 0x01c50000 0x01c51000 csync csync
 assemble_store "${work}/address-around.elf" 0x01c50000 0x01c51000 $'if (r4 == 0) goto 8f\n    r3 = [sp+4]\n8:' </dev/null
 assemble_store "${work}/writes-status.elf" 0x01c50000 0x01c51000 <<<$'    r5 = 0x11c00\n    [r5+8] = 0x31'
 assemble_store "${work}/address-behind.elf" 0x01c50000 0x01c51000 $'ifs (r4 >= 0) goto 8f\n    goto 9f\n8:\n    r3 = [sp+4]' </dev/null
+assemble_store "${work}/address-return.elf" 0x01c50000 0x01c51000 $'if (r4 == 2) {\n    rts\n    }\n    r3 = [sp+4]' </dev/null
+assemble_store "${work}/address-leave.elf" 0x01c50000 0x01c51000 $'if (r4 == 2) {\n    goto 9f\n    }\n    r3 = [sp+4]' </dev/null
+# So many jumps fill the pipe between two programs before the second one has read the first jump.
+assemble_store "${work}/store-many-jumps.elf" 0x01c50000 0x01c52000 \
+    <<<$'    if (r0 != 0) goto other\n    .rept 2000\n    if (r0 != 0) goto vave_store_write\n    .endr'
 assemble_store "${work}/address-none.elf" 0x01c50000 0x01c51000 none </dev/null
 # The routine that reads may hold a register, and other code may not.
 for place in other vave_look; do
@@ -498,6 +504,9 @@ assemble_reads "${work}/window-before.elf" "" "" "r1 = [r1+0]" "r1 = 0x2000400" 
 assemble_reads "${work}/window-entry.elf" "r1 = 0x2000400" </dev/null
 assemble_reads "${work}/window-call.elf" "call r1" </dev/null
 assemble_reads "${work}/window-wait.elf" "" "r1 = 0x20fffff" </dev/null
+assemble_reads "${work}/window-entry-block.elf" $'if (r4 == 2) {\n    goto 5f\n    }\n    r1 = 0x2000400' </dev/null
+assemble_reads "${work}/window-wait-block.elf" "" $'if (r4 == 2) {\n    rts\n    }\n    r1 = 0x2000400' </dev/null
+assemble_reads "${work}/window-wait-table.elf" "" $'tbb [r1]\n    .byte 1, 1\n    r1 = 0x2000400' </dev/null
 cpu1=0x01c00000 assemble_reads "${work}/window-jump.elf" "" "if (r1 == 0) goto vave_exception_entry - 0x100" </dev/null
 assemble_reads "${work}/window-after.elf" "" "" "r1 = 0x2000000" </dev/null
 cpu1=0x02003000 assemble_reads "${work}/window-flash.elf" </dev/null
@@ -506,6 +515,8 @@ assemble_reads "${work}/sends-status.elf" <<<$'    r4 = 1\n    r3 = r4\n    [r5+
 assemble_reads "${work}/sends-loaded.elf" <<<$'    r3 = [r4+0]\n    [r5+8] = r3'
 assemble_reads "${work}/sends-either.elf" <<<$'    r3 = 3\n    ifs (r4 >= 0) goto 1f\n    r3 = 6\n1:\n    [r5+8] = r3'
 assemble_reads "${work}/sends-behind.elf" <<<$'    ifs (r4 >= 0) goto 1f\n    rts\n1:\n    [r5+8] = 0x20'
+assemble_reads "${work}/sends-return.elf" <<<$'    if (r4 == 2) {\n    rts\n    }\n    [r5+8] = 0x20'
+assemble_reads "${work}/sends-leave.elf" <<<$'    if (r4 == 2) {\n    goto 1f\n    }\n    [r5+8] = 0x20\n1:'
 assemble_reads "${work}/sends-elsewhere.elf" <<<$'    r5 = [sp+8]\n    [r5+8] = 0x3'
 assemble_reads "${work}/sends-base.elf" <<<$'    r5 = [sp+8]\n    [r5+0] = 0x3'
 assemble_reads "${work}/sends-joined.elf" <<<$'    ifs (r4 >= 0) goto 1f\n    r5 = 0x11c08\n1:\n    [r5+0] = 0x3'
@@ -1034,15 +1045,16 @@ expect_store_failure "holds vave_store_write 0 times" "${images}/vave-firmware.e
 expect_store_failure "calls another function" "${work}/store-call.elf"
 expect_store_failure "jumps out of its function" "${work}/store-jump.elf"
 expect_store_failure "jumps out of its function" "${work}/store-indirect.elf"
+expect_store_failure "jumps out of its function" "${work}/store-many-jumps.elf"
 expect_store_failure "is not in RAM" "${work}/store-flash.elf"
 expect_store_failure "sends 0x31" "${work}/writes-status.elf"
-for change in stack pop unchecked around behind; do
+for change in stack pop unchecked around behind return leave; do
     expect_store_failure "of an address that it has not checked after the last load" "${work}/address-${change}.elf"
     expect_failure "of an address that it has not checked after the last load" \
         "${root}/scripts/check-flash-code" --store-sector "${work}/address-${change}.elf"
 done
 expect_store_failure "vave_store_write marks fewer than three bytes" "${work}/address-none.elf"
-for file in "permission:sends 0x06" "status:sends 0x01" "behind:sends 0x20" "loaded:neither a command nor a part of an address" \
+for file in "permission:sends 0x06" "status:sends 0x01" "behind:sends 0x20" "return:sends 0x20" "leave:sends 0x20" "loaded:neither a command nor a part of an address" \
     "either:neither a command nor a part of an address" "elsewhere:to a register that the check cannot find out" \
     "base:to a register that the check cannot find out" "joined:to a register that the check cannot find out" \
     "increment:sends 0x20" "spilled:sends 0x20" "shifted:the check does not know where"; do
@@ -1052,7 +1064,8 @@ done
 reads="${images}/vave-firmware-store-read.elf"
 writes="${images}/vave-firmware-store-sector.elf"
 for file in "entry:vave_exception_entry uses the flash window" "call:vave_exception_entry leaves its function" \
-    "wait:vave_wait_in_ram uses the flash window" "jump:which is not in RAM" \
+    "entry-block:vave_exception_entry uses the flash window" "wait:vave_wait_in_ram uses the flash window" \
+    "wait-block:vave_wait_in_ram uses the flash window" "wait-table:vave_wait_in_ram uses the flash window" "jump:which is not in RAM" \
     "after:vave_second_core_main uses the flash window" "flash:which is not in RAM"; do
     expect_failure "${file#*:}" "${root}/scripts/check-flash-code" --store-read "${work}/window-${file%%:*}.elf"
 done
@@ -1099,6 +1112,7 @@ expect_failure "holds the clock switch 0 times" "${root}/scripts/check-clock-cod
 expect_failure "calls another function" "${root}/scripts/check-clock-code" "${work}/call.elf"
 expect_failure "jumps out of its function" "${root}/scripts/check-clock-code" "${work}/jump.elf"
 expect_failure "jumps out of its function" "${root}/scripts/check-clock-code" "${work}/indirect.elf"
+expect_failure "jumps out of its function" "${root}/scripts/check-clock-code" "${work}/many-jumps.elf"
 expect_failure "is not in RAM" "${root}/scripts/check-clock-code" "${work}/flash.elf"
 expect_failure "does not consist of additions" "${root}/scripts/check-clock-code" "${work}/filled.elf"
 expect_failure "a timing loop starts at" "${root}/scripts/check-clock-code" "${work}/unaligned.elf"

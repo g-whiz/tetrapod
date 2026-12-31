@@ -1,13 +1,14 @@
 #!/usr/bin/env -S python3 -I
 import re
 import sys
+from functools import partial
 from pathlib import Path
 from runpy import run_path
 
 # Another file in this folder, or a compiled copy, could stand in for a module.
 shared = run_path(str(Path(__file__).resolve().parent / "pi32v2_code.py"))
-JUMP, SPI0, Rejection, SENT, disassemble, find_routine, read_marks = (
-    shared[name] for name in "JUMP SPI0 Rejection SENT disassemble find_routine read_marks".split()
+BLOCK, JUMP, SPI0, Rejection, SENT, conditional_parts, disassemble, find_routine, read_bytes, read_marks = (
+    shared[name] for name in "BLOCK JUMP SPI0 Rejection SENT conditional_parts disassemble find_routine read_bytes read_marks".split()
 )
 
 USAGE = """usage: flash-commands [--writes] TOOLS FILE.elf ROUTINE
@@ -154,8 +155,9 @@ def after(text, constants, is_conditional):
     return {name: value for name, value in found.items() if value is not None}
 
 
-def constants_at(name, code, start):
-    """Returns the constants that the registers hold before each instruction on every path."""
+def constants_at(name, code, start, read):
+    """Returns the constants that the registers hold before each instruction on every path.
+    read returns the bytes at an address."""
     conditional, left = set(), 0
     for place, (text, _) in code.items():
         if left:
@@ -163,21 +165,26 @@ def constants_at(name, code, start):
             left -= 1
         if text.endswith("{"):
             left = CONDITIONAL
-    known, waiting = {start: {"r0": ARGUMENT}}, [start]
+    known, waiting, ends = {start: {"r0": ARGUMENT}}, [start], {}
     while waiting:
         place = waiting.pop()
         if place not in code:
             raise Rejection(f"{name} goes on at {place:#x}, where no instruction begins")
         text, following = code[place]
+        onward = ends.get(place, following)
         constants = known[place]
         if text == "rts":
             continue
         if jump := JUMP.fullmatch(text):
             counted = COUNTDOWN.findall(text)
             constants = {name: value for name, value in constants.items() if name not in counted}
-            targets = [following + int(jump[2])] + ([following] if jump[1] else [])
+            targets = [following + int(jump[2])] + ([onward] if jump[1] else [])
+        elif BLOCK.fullmatch(text):
+            word = int.from_bytes(read(place, 4), "little")
+            targets, lasts, end = conditional_parts(code.__getitem__, word, place, following)
+            ends.update(dict.fromkeys(lasts, end))
         else:
-            constants, targets = after(text, constants, place in conditional), [following]
+            constants, targets = after(text, constants, place in conditional), [onward]
         for target in targets:
             before = known.get(target)
             both = constants if before is None else dict(before.items() & constants.items())
@@ -187,10 +194,10 @@ def constants_at(name, code, start):
     return known
 
 
-def check(name, code, start, marks, may_write):
+def check(name, code, start, marks, may_write, read):
     allowed = READING | WRITING if may_write else READING
     sent = 0
-    for place, constants in constants_at(name, code, start).items():
+    for place, constants in constants_at(name, code, start, read).items():
         text, following = code[place]
         if not STORES.match(text) or PUSH.fullmatch(text) or text.startswith("flushinv "):
             continue
@@ -234,7 +241,7 @@ def main(argv):
             place: (text, following)
             for place, text, following in disassemble(tools, elf, start, end, "--disassemble")
         }
-        check(name, code, start, read_marks(tools, elf), may_write)
+        check(name, code, start, read_marks(tools, elf), may_write, partial(read_bytes, elf))
     except Rejection as rejection:
         print(rejection)
         return 1

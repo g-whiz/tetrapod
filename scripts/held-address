@@ -1,13 +1,14 @@
 #!/usr/bin/env -S python3 -I
 import re
 import sys
+from functools import partial
 from pathlib import Path
 from runpy import run_path
 
 # Another file in this folder, or a compiled copy, could stand in for a module.
 shared = run_path(str(Path(__file__).resolve().parent / "pi32v2_code.py"))
-JUMP, Rejection, SENT, TAKEN, disassemble, find_routine, read_marks = (
-    shared[name] for name in "JUMP Rejection SENT TAKEN disassemble find_routine read_marks".split()
+BLOCK, JUMP, Rejection, SENT, TAKEN, conditional_parts, disassemble, find_routine, read_bytes, read_marks = (
+    shared[name] for name in "BLOCK JUMP Rejection SENT TAKEN conditional_parts disassemble find_routine read_bytes read_marks".split()
 )
 
 USAGE = """usage: held-address TOOLS FILE.elf ROUTINE ...
@@ -24,11 +25,12 @@ a routine has fewer than three bytes, or when a mark lies outside the routines."
 HARMLESS = re.compile(r"csync|r\d+(\.\w+)? (<|[-+|&^]?)= [^\[\]{}]*|\[[^\[\]]*\] [|&]?= [^\[\]]*")
 
 
-def check(name, code, start, marks):
-    """Follows every path from the start of a routine, with what is known of the address."""
+def check(name, code, start, marks, read):
+    """Follows every path from the start of a routine, with what is known of the address. read
+    returns the bytes at an address."""
     if sum(kind == SENT for place, kind in marks.items() if place in code) < 3:
         raise Rejection(f"{name} marks fewer than three bytes of an address")
-    waiting, seen = [(start, "loose")], set()
+    waiting, seen, ends = [(start, "loose")], set(), {}
     while waiting:
         place, state = waiting.pop()
         if place not in code:
@@ -44,6 +46,7 @@ def check(name, code, start, marks):
             continue
         seen.add((place, state))
         instruction, after = code[place]
+        onward = ends.get(place, after)
         if instruction == "rts":
             continue
         if jump := JUMP.fullmatch(instruction):
@@ -52,9 +55,18 @@ def check(name, code, start, marks):
             waiting.append((after + int(jump[2]), state))
             if not jump[1]:
                 continue
+        elif BLOCK.fullmatch(instruction):
+            word = int.from_bytes(read(place, 4), "little")
+            starts, lasts, end = conditional_parts(code.__getitem__, word, place, after)
+            ends.update(dict.fromkeys(lasts, end))
+            waiting += [(start, "loose") for start in starts]
+            continue
         elif not HARMLESS.fullmatch(instruction):
             state = "loose"
-        waiting.append((after, state))
+        waiting.append((onward, state))
+    unseen = {place for place, kind in marks.items() if kind == SENT and place in code} - {place for place, _ in seen}
+    if unseen:
+        raise Rejection(f"{name} sends a byte before {min(unseen):#x}, which no path of the check reaches")
 
 
 def main():
@@ -71,7 +83,7 @@ def main():
                 place: (instruction, after)
                 for place, instruction, after in disassemble(tools, elf, start, end, "--disassemble")
             }
-            check(name, code, start, marks)
+            check(name, code, start, marks, partial(read_bytes, elf))
             outside -= set(code)
         if outside:
             raise Rejection(f"it marks {min(outside):#x}, where none of the routines has an instruction")

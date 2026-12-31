@@ -157,12 +157,13 @@ def findings(disassembly, sections, image, routines=(), moved=()):
     # The image begins with its first section in flash. Those in RAM have lower addresses.
     base = min((start for start, _ in sections if start >= FLASH_WINDOW), default=0)
     for number, (word,) in enumerate(struct.iter_unpack("<I", image[: len(image) & ~3])):
+        # Few words look like a register, and a routine has many instructions to compare with.
+        if not (name := register(word)):
+            continue
         address = base + 4 * number
         if any(place <= address < end for place, end in (*allowed.values(), *stored)):
             continue
-        if any(place <= address and address + 4 <= end for place, end in shown):
-            continue
-        if name := register(word):
+        if not any(place <= address and address + 4 <= end for place, end in shown):
             yield f"a word of the image holds {word:#x}, a register of {name}"
 
 

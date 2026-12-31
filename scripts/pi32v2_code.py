@@ -19,6 +19,9 @@ LABEL = re.compile(r"\s*<[^<>=\s]+>\s*$")
 TABLE = re.compile(r"tb([bh]) \[r\d+\]")
 # A jump, and its condition if it has one. The s stands for a comparison with a sign.
 JUMP = re.compile(r"(ifs? \(.*\) )?goto (-?\d+)\b.*")
+# A condition that covers the next instructions, and a loop over them.
+BLOCK = re.compile(r"if\w* \(.*\) \{")
+REPEAT = re.compile(r"rep (\d+) \S+ \{")
 # The places that a routine of the flash driver marks, and what each mark says: the address is
 # in registers, or SPI0 has a byte of it.
 MARKS = ".vave_address_marks"
@@ -81,6 +84,38 @@ def disassemble(directory, elf, start, end, *options):
         f"--start-address={start}", f"--stop-address={end}", elf,
     )
     return instructions(text, end)
+
+
+def read_bytes(elf, place, size):
+    """Returns the bytes at an address of a 32-bit file. llvm-objdump prints whole sections here,
+    whatever addresses it gets."""
+    file = Path(elf).read_bytes()
+    (table,), (entry, count) = struct.unpack_from("<I", file, 32), struct.unpack_from("<HH", file, 46)
+    for number in range(count):
+        _, kind, flags, address, offset, length = struct.unpack_from("<6I", file, table + number * entry)
+        # Only a section of the program that has bytes in the file.
+        if kind == 1 and flags & 2 and address <= place and place + size <= address + length:
+            return file[offset + place - address :][:size]
+    raise Rejection(f"it holds nothing at {place:#x}")
+
+
+def conditional_parts(decode, word, place, after):
+    """Returns the two places where the code goes on at a condition that covers the next
+    instructions, the last instruction of each part, and the place behind them. The last four
+    bits of the first word hold the numbers of instructions. decode returns the text of an
+    instruction and the address after it."""
+    starts, lasts, end = [], [], after
+    for count in (word >> 30) + 1, word >> 28 & 3:
+        if count:
+            starts.append(end)
+        for _ in range(count):
+            last = end
+            text, end = decode(end)
+            if BLOCK.fullmatch(text) or REPEAT.fullmatch(text):
+                raise Rejection(f"one condition covers another at {place:#x}")
+        if count:
+            lasts.append(last)
+    return [*starts, end][:2], lasts, end
 
 
 def table_targets(read, start, kind, first, end, reached):

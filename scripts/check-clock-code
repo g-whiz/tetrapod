@@ -47,7 +47,9 @@ for file in "$@"; do
     if grep --quiet --word-regexp call <<<"${code}"; then
         die "${file}: rejected, its clock switch calls another function"
     fi
-    if grep --word-regexp goto <<<"${code}" | grep --quiet --invert-match '<[^>]*switch_and_measure[^>]*>'; then
+    # A second grep that stopped early would end the first with a signal, and the jump would pass.
+    other="$(grep --word-regexp goto <<<"${code}" | grep --invert-match '<[^>]*switch_and_measure[^>]*>' || true)"
+    if [[ -n "${other}" ]]; then
         die "${file}: rejected, its clock switch jumps out of its function"
     fi
     loops=()

@@ -97,7 +97,9 @@ check_routine() {
     if grep --quiet --word-regexp call <<<"${code}"; then
         die "${file}: rejected, $1 calls another function"
     fi
-    if grep --word-regexp goto <<<"${code}" | grep --quiet --invert-match "<$1[+>]"; then
+    # A second grep that stopped early would end the first with a signal, and the jump would pass.
+    other="$(grep --word-regexp goto <<<"${code}" | grep --invert-match "<$1[+>]" || true)"
+    if [[ -n "${other}" ]]; then
         die "${file}: rejected, $1 jumps out of its function"
     fi
     count=0

@@ -9,8 +9,8 @@ from runpy import run_path
 
 # Another file in this folder, or a compiled copy, could stand in for a module.
 shared = run_path(str(Path(__file__).resolve().parent / "pi32v2_code.py"))
-LABEL, TABLE, Rejection, disassemble, table_targets, tool = (
-    shared[name] for name in "LABEL TABLE Rejection disassemble table_targets tool".split()
+BLOCK, LABEL, REPEAT, TABLE, Rejection, conditional_parts, disassemble, table_targets, tool = (
+    shared[name] for name in "BLOCK LABEL REPEAT TABLE Rejection conditional_parts disassemble table_targets tool".split()
 )
 
 USAGE = """usage: stack-depth-code [--frames | --ram-code] LLVM_BIN FILE.elf
@@ -133,8 +133,6 @@ RAM_CODE_COPY = "vave_firmware::ram_code::load"
 LOAD_DISTANCE = 8
 
 JUMP = re.compile(r"(if\w* \(.*\) )?(goto|call) (-?\d+|r\d+)")
-BLOCK = re.compile(r"if\w* \(.*\) \{")
-REPEAT = re.compile(r"rep (\d+) \S+ \{")
 PUSH = re.compile(r"\[--sp\] = \{?([^{}]+?)\}?")
 POP = re.compile(r"\{?([^{}]+?)\}? = \[sp\+\+\]")
 MOVE = re.compile(r"sp \+= (-?\d+)")
@@ -442,24 +440,11 @@ class Walk:
             address = after
 
     def block(self, address, after, depth, onward, paths, ends):
-        """Adds both parts of a condition that covers the next instructions. Its last
-        four bits hold their numbers."""
-        word = self.image.word(address)
-        parts, place = [], after
-        for count in ((word >> 30) + 1, word >> 28 & 3):
-            parts.append(place)
-            for _ in range(count):
-                last = place
-                code, place = self.image.decode(place)
-                if BLOCK.fullmatch(code) or REPEAT.fullmatch(code):
-                    raise Rejection(f"one condition covers another at {address:#x}")
-            if len(parts) == 1:
-                last_of_first = last
-        end = place if onward == after else onward
-        ends[last_of_first] = end
-        if place != parts[1]:
-            ends[last] = end
-        paths.extend((start, depth) for start in (parts[0], parts[1] if place != parts[1] else end))
+        """Adds both parts of a condition that covers the next instructions."""
+        starts, lasts, behind = conditional_parts(self.image.decode, self.image.word(address), address, after)
+        end = behind if onward == after else onward
+        ends.update(dict.fromkeys(lasts, end))
+        paths.extend((end if start == behind else start, depth) for start in starts)
 
 
 class Frames(Walk):
