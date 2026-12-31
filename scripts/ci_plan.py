@@ -89,7 +89,7 @@ ALWAYS = ("check-documents", "check-advisories")
 SLOTS = 4
 # What a job may take after its setup, if more jobs can make it shorter, and the most jobs.
 LIMITS = {
-    QUICK: (240, 4),
+    QUICK: (200, 4),
     "device": (480, 3),
     "recovery": (600, 7),
     "self-tests": (600, 2),
@@ -172,21 +172,28 @@ def read_times():
 class Shard:
     checks: list[tuple[str, ...]] = field(default_factory=list)
     needs: list[tuple[str, ...]] = field(default_factory=list)
+    needs_by_check: dict[tuple[str, ...], list[tuple[str, ...]]] = field(default_factory=dict)
 
     def with_check(self, recipes, check):
-        needs = dict.fromkeys([*self.needs, *needs_of(recipes, check)])
-        return Shard([*self.checks, check], list(needs))
+        needs = needs_of(recipes, check)
+        return Shard([*self.checks, check], list(dict.fromkeys([*self.needs, *needs])), {**self.needs_by_check, check: needs})
 
     def seconds(self, times):
-        """Returns the time of the builds, one after the other, and of the checks, which
-        start in their order as soon as enough processors are free."""
+        """Returns the time of the builds, one after the other, and of the checks beside them.
+        A check starts in its turn, when what it needs is built and enough processors are free.
+        A build beside a check takes no place, because its measured time holds the delay."""
+        built, now = {}, 0
+        for need in self.needs:
+            now += times.get(need, UNKNOWN)[0]
+            built[need] = now
         free = [0] * SLOTS
         for check in self.checks:
             seconds, threads = times.get(check, UNKNOWN)
             free.sort()
-            end = free[threads - 1] + seconds
+            ready = max((built[need] for need in self.needs_by_check[check]), default=0)
+            end = max(free[threads - 1], ready) + seconds
             free[:threads] = [end] * threads
-        return max(free) + sum(times.get(need, UNKNOWN)[0] for need in self.needs)
+        return max(now, *free)
 
 
 def split(recipes, checks, times, target, most):
@@ -222,6 +229,7 @@ def plan(names):
                     "seconds": shard.seconds(times),
                     "hidden": list(UNREAD) if name == SCRIPTS_GROUP else [],
                     "needs": [" ".join(need) for need in shard.needs],
+                    "needs_by_check": [[" ".join(need) for need in shard.needs_by_check[check]] for check in shard.checks],
                     "checks": [" ".join(check) for check in shard.checks],
                 }
             )

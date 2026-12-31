@@ -163,8 +163,21 @@ every_bit! {
     no_changed_bit_causes_a_panic_in_part_8: 7;
 }
 
-#[test]
-#[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
-fn many_random_changes_cause_no_panic() {
-    change_randomly(2, 100_000);
+macro_rules! many_random_changes {
+    ($($name:ident: $seed:literal;)*) => {
+        $(
+            #[test]
+            #[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
+            fn $name() {
+                change_randomly($seed, 25_000);
+            }
+        )*
+    };
+}
+
+many_random_changes! {
+    many_random_changes_cause_no_panic_in_part_1: 2;
+    many_random_changes_cause_no_panic_in_part_2: 3;
+    many_random_changes_cause_no_panic_in_part_3: 4;
+    many_random_changes_cause_no_panic_in_part_4: 5;
 }

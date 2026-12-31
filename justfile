@@ -174,7 +174,7 @@ check-workflow-pins-self-test:
 check-ci-jobs:
     @python3 -I scripts/check-ci-jobs
 
-# Check with changed copies of the workflow, the justfile, and the plan that check-ci-jobs finds each check that no job runs
+# Check with changed copies of the workflow, the justfile, and the plan that check-ci-jobs finds each check that no job runs, and with a stand-in for just that a job of CI loses no failure
 [group('checks')]
 check-ci-jobs-self-test:
     @python3 -I scripts/self-test-ci-jobs

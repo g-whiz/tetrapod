@@ -1,4 +1,6 @@
 #!/usr/bin/env -S python3 -I
+import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -7,7 +9,9 @@ from pathlib import Path
 USAGE = """usage: self-test-ci-jobs
 
 Runs check-ci-jobs on changed copies of the workflow, the justfile, and the scripts
-that it reads, and fails unless it reports exactly what each change breaks."""
+that it reads, and fails unless it reports exactly what each change breaks. It also lets
+ci-shard do a job with a stand-in for just, and fails unless a check runs when its own needs
+are built, never without them, and no failure is lost."""
 
 SCRIPTS = Path(__file__).resolve().parent
 WORKFLOW = ".github/workflows/ci.yml"
@@ -205,6 +209,58 @@ def run_case(file, old, new, expected):
     return None if is_right else f"exit status {status}, {findings} {errors}"
 
 
+# The stand-in fails for the call in FAILS. The build of the second image waits until the check of
+# the first one has begun, so it hangs if that check waits for every build.
+JUST = """#!/usr/bin/env bash
+set -euo pipefail
+shift
+printf '%s\\n' "$*" >>calls
+if [[ "$*" == "build two" && -z "${FAILS}" ]]; then
+    timeout 20 bash -c 'until grep -qx "check one" calls; do sleep 0.05; done'
+fi
+[[ "$*" != "${FAILS}" ]]
+"""
+JOB = {
+    "name": "device 1 of 1",
+    "hidden": [],
+    "needs": ["build one", "build two"],
+    "checks": ["check one", "check both", "check none"],
+    "needs_by_check": [["build one"], ["build one", "build two"], []],
+}
+EVERY_CALL = {*JOB["needs"], *JOB["checks"]}
+# The call that fails, and the calls that run then.
+SHARD_CASES = [
+    ("", EVERY_CALL),
+    ("check one", EVERY_CALL),
+    ("check none", EVERY_CALL),
+    ("build two", EVERY_CALL - {"check both"}),
+    ("build one", {"build one", "check none"}),
+]
+
+
+def run_shard(fails, expected):
+    with tempfile.TemporaryDirectory() as work:
+        directory = Path(work)
+        (directory / "scripts").mkdir()
+        (directory / "scripts/ci-times.txt").write_text("1 1 check one\n1 4 check both\n")
+        (directory / "just").write_text(JUST)
+        (directory / "just").chmod(0o755)
+        environment = {
+            **os.environ,
+            "PATH": f"{directory}:{os.environ['PATH']}",
+            "FAILS": fails,
+            "SHARD": json.dumps(JOB),
+            "GITHUB_STEP_SUMMARY": str(directory / "summary"),
+        }
+        result = subprocess.run([sys.executable, "-I", SCRIPTS / "ci-shard", "run"], cwd=directory, env=environment, capture_output=True, text=True)
+        calls = (directory / "calls").read_text().splitlines()
+        missing = {line.removeprefix("ci-shard: did not pass: just ") for line in result.stderr.splitlines()}
+        wrong = EVERY_CALL - expected | ({fails} if fails else set())
+        if sorted(calls) != sorted(expected) or missing != wrong or result.returncode != (1 if fails else 0):
+            return f"exit {result.returncode} after {calls}: {result.stderr}"
+    return None
+
+
 def main(argv):
     if argv:
         print(USAGE, file=sys.stdout if argv in (["-h"], ["--help"]) else sys.stderr)
@@ -216,10 +272,16 @@ def main(argv):
         if problem:
             failed += 1
             print(f"FAIL {name}: {problem}")
+    for fails, expected in SHARD_CASES:
+        problem = run_shard(fails, expected)
+        if problem:
+            failed += 1
+            print(f"FAIL a job in which '{fails}' fails: {problem}")
+    count = len(cases) + len(SHARD_CASES)
     if failed:
-        print(f"check-ci-jobs self-test failed: {failed} of {len(cases)} cases")
+        print(f"check-ci-jobs self-test failed: {failed} of {count} cases")
         return 1
-    print(f"check-ci-jobs self-test passed: {len(cases)} cases")
+    print(f"check-ci-jobs self-test passed: {count} cases")
     return 0
 
 
