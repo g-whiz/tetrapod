@@ -83,6 +83,8 @@ const SPI_ENABLE: u32 = 1 << 3;
 /// The bit of the setting `icfg` without which no interrupt comes.
 const FIRST_GATE: u32 = 1 << 8;
 const FEW: usize = 128;
+/// Among so many jumps, only one may reset the cores while the chip works.
+const JUMPS_PER_EARLY_RESET: usize = 2_000;
 /// The code in front of a transfer and behind it where each jump is tried. In front of it, the
 /// routine loads the step and looks at SPI0.
 const BYTES_BEFORE: u32 = 52;
@@ -307,7 +309,7 @@ impl<'a> Small<'a> {
                 cycles: start.cycles,
                 sending: None,
                 polls: 0,
-                has_interrupts: true,
+                has_interrupts: start.gates & FIRST_GATE != 0,
                 looks: 0,
                 has_reset: false,
                 commands: Vec::new(),
@@ -744,13 +746,6 @@ pub(crate) enum End {
     Unknown(&'static str),
 }
 
-impl End {
-    /// Returns whether a routine that writes must not end like this.
-    pub(crate) const fn is_wrong(self) -> bool {
-        matches!(self, Self::CutOff | Self::ResetWhileBusy)
-    }
-}
-
 /// Where a jump led that made something wrong.
 #[derive(Clone, Debug)]
 pub(crate) struct Hit {
@@ -791,6 +786,15 @@ pub(crate) struct Jumps {
 pub(crate) type ByRule = [Jumps; Early::ALL.len()];
 
 impl Jumps {
+    /// Returns whether a routine that writes may give these ends.
+    ///
+    /// A jump into the calculation of the reset can meet numbers in the registers that give its
+    /// address too early. That is rare, and more of them show that the calculation has changed.
+    pub(crate) fn has_good_ends(&self) -> bool {
+        let early_resets = self.ends.get(&End::ResetWhileBusy).unwrap_or(&0);
+        !self.ends.contains_key(&End::CutOff) && early_resets * JUMPS_PER_EARLY_RESET <= self.tried
+    }
+
     pub(crate) fn add(&mut self, other: Self) {
         self.sources = self.sources.max(other.sources);
         self.movers.extend(other.movers);
@@ -947,7 +951,17 @@ impl Source {
 /// A routine that only reads is tried while the chip is selected. One that writes is tried while
 /// the chip may write, and then until the window is on again: in the wait for the chip, each
 /// place counts once with the chip busy and once with the chip ready.
-pub(crate) fn try_jumps(start: &Start, purpose: Purpose, targets: &[u32]) -> Checked<ByRule> {
+///
+/// Only one of `share` instructions counts, with all of them for 1.
+pub(crate) fn try_jumps(
+    start: &Start,
+    purpose: Purpose,
+    targets: &[u32],
+    share: usize,
+) -> Checked<ByRule> {
+    ensure(purpose.is_none() || start.gates & FIRST_GATE == 0, || {
+        "the routine that writes begins with open interrupts".to_owned()
+    })?;
     let [first_rule, ..] = Early::ALL;
     let mut bus = Small::new(start, first_rule);
     let mut cpu = Cpu::default();
@@ -987,7 +1001,7 @@ pub(crate) fn try_jumps(start: &Start, purpose: Purpose, targets: &[u32]) -> Che
             is_busy,
         );
         let is_source = is_open && cpu.pair_pending.is_none() && bytes <= LAST_BYTES;
-        if is_source && seen.insert(place) {
+        if is_source && seen.insert(place) && seen.len() % share == 0 {
             bus.mark();
             let source = Source {
                 registers: Registers::of(&cpu),
@@ -1021,7 +1035,7 @@ pub(crate) fn try_jumps(start: &Start, purpose: Purpose, targets: &[u32]) -> Che
         "the routine does not wait for the end of a byte without a jump".to_owned()
     })?;
     for jumps in &mut jumps {
-        jumps.sources = seen.len();
+        jumps.sources = seen.len() / share;
         jumps.movers.clone_from(&bus.movers);
     }
     ensure(!seen.is_empty(), || {
@@ -1119,7 +1133,7 @@ pub(crate) fn few_targets<'a>(
     let mut targets = BTreeSet::new();
     for (start, purpose) in starts {
         targets.extend(all_targets(start).into_iter().step_by(FEW));
-        let [jumps, ..] = try_jumps(start, purpose, &[])?;
+        let [jumps, ..] = try_jumps(start, purpose, &[], 1)?;
         for mover in jumps.movers {
             let near = (mover - BYTES_BEFORE..mover + BYTES_BEHIND).step_by(2);
             targets.extend(near.filter(|target| start.code.contains(target)));
@@ -1132,7 +1146,7 @@ pub(crate) fn few_targets<'a>(
 pub(crate) fn try_in_threads(
     start: &Start,
     purpose: Purpose,
-    targets: &[u32],
+    (targets, share): (&[u32], usize),
     threads: usize,
 ) -> Checked<ByRule> {
     std::thread::scope(|scope| {
@@ -1144,7 +1158,7 @@ pub(crate) fn try_in_threads(
                     .skip(first)
                     .step_by(threads)
                     .collect();
-                scope.spawn(move || try_jumps(start, purpose, &part))
+                scope.spawn(move || try_jumps(start, purpose, &part, share))
             })
             .collect();
         let mut all = ByRule::default();

@@ -48,6 +48,9 @@ const LINE: u32 = 32;
 pub(crate) const CYCLES_PER_MS: u64 = 240_000;
 /// How many cycles pass at each read of the timer while the image waits for nothing, 40 us.
 const HOPELESS_CYCLES: u64 = 9_600;
+/// After so many looks at the timer without a write, a routine waits for a reset. Each wait for the
+/// chip ends sooner.
+const LOOKS_OF_A_LONG_WAIT: u32 = 1_000;
 /// Longer than the work between two looks at the chip, 5 ms at 240 MHz.
 const PAUSE_CYCLES: u64 = 1_200_000;
 /// The key of no unit.
@@ -188,6 +191,8 @@ pub(crate) struct StoreBoard {
     pub(crate) has_bus_fault: bool,
     /// How many looks at the second processor find it held, before one finds it running.
     pub(crate) held_looks: Option<u32>,
+    /// How many looks at the timer came since the last write to a register.
+    looks_at_timer: u32,
     shown: Vec<u8>,
     control: u32,
     wrong_reads: u32,
@@ -275,6 +280,7 @@ impl StoreBoard {
             ram_code: 0..0,
             has_bus_fault: false,
             held_looks: None,
+            looks_at_timer: 0,
             shown: vec![0; index(STORE.end - STORE.start)],
             control: facts.control,
             wrong_reads: 0,
@@ -415,14 +421,19 @@ impl StoreBoard {
 
     /// Lets the time pass faster at a read of the timer when the image can only wait for the end
     /// of its limit.
-    pub(crate) fn pass_time(&self, soc: &mut Soc, address: u32) {
-        let is_hopeless = self.port.has_failed()
+    pub(crate) fn pass_time(&mut self, soc: &mut Soc, address: u32) {
+        if address != TIMER4_COUNT || self.control != 0 && self.wrong_control.is_none() {
+            return;
+        }
+        self.looks_at_timer += 1;
+        let is_hopeless = self.looks_at_timer > LOOKS_OF_A_LONG_WAIT
+            || self.port.has_failed()
             || self.port.is_busy(u64::MAX)
             || self
                 .port
                 .stuck_answer()
                 .is_some_and(|answer| answer & 1 != 0);
-        if address == TIMER4_COUNT && self.control == 0 && is_hopeless {
+        if is_hopeless {
             soc.add_ticks(HOPELESS_CYCLES);
         }
     }
@@ -637,6 +648,7 @@ impl StoreBoard {
     /// Takes a write, and returns whether the emulator does not need it.
     pub(crate) fn write(&mut self, soc: &mut Soc, address: u32, value: u32) -> bool {
         let now = soc.periph.cycles;
+        self.looks_at_timer = 0;
         if self.fixed.contains_key(&address) {
             if address != EXCEPTION_VECTOR {
                 self.report(format!("the image writes the register {address:#07x}"));

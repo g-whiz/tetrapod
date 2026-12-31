@@ -998,7 +998,7 @@ fn describe_jumps(name: &str, start: &Start, purpose: Purpose, jumps: &Jumps) ->
 pub fn try_all_jumps(image: &[u8]) -> Result<Vec<String>, StoreError> {
     let threads = std::thread::available_parallelism().map_or(1, |count| count.get().min(8));
     starts(image)
-        .and_then(|starts| jump_everywhere(&starts, all_targets, threads))
+        .and_then(|starts| jump_everywhere(&starts, (all_targets, 1), threads))
         .map_err(|reason| StoreError {
             scenario: "jumps".to_owned(),
             reason,
@@ -1006,28 +1006,31 @@ pub fn try_all_jumps(image: &[u8]) -> Result<Vec<String>, StoreError> {
 }
 
 /// Tries the jumps in the two routines that write to the places where one is most likely to do
-/// harm, and to some others.
+/// harm, and to some others, from a part of the instructions.
 fn few_jumps(image: &[u8]) -> Checked {
+    /// A missing check of a transfer shows after a jump from most instructions, so that a part of
+    /// them finds it.
+    const SHARE: usize = 7;
     let mut starts = starts(image)?;
     starts.retain(|(_, purpose, _)| purpose.is_some_and(|(_, place)| place >= LATER_PLACES));
     let targets = few_targets(starts.iter().map(|(_, purpose, start)| (start, *purpose)))?;
-    jump_everywhere(&starts, |_| targets.clone(), 2).map(|_| ())
+    jump_everywhere(&starts, (|_: &Start| targets.clone(), SHARE), 2).map(|_| ())
 }
 
 fn jump_everywhere(
     starts: &[Begun],
-    targets: impl Fn(&Start) -> Vec<u32>,
+    (targets, share): (impl Fn(&Start) -> Vec<u32>, usize),
     threads: usize,
 ) -> Checked<Vec<String>> {
     let mut lines = Vec::new();
     let mut is_wrong = false;
     for (name, purpose, start) in starts {
         let targets = targets(start);
-        let jumps = try_in_threads(start, *purpose, &targets, threads)?;
+        let jumps = try_in_threads(start, *purpose, (&targets, share), threads)?;
         for (early, jumps) in Early::ALL.into_iter().zip(jumps) {
             is_wrong |= jumps.hits.iter().any(|hit| hit.wrong != Wrong::Foreign);
             if purpose.is_some() {
-                is_wrong |= jumps.ends.keys().any(|end| end.is_wrong());
+                is_wrong |= !jumps.has_good_ends();
                 ensure(jumps.right > 0, || {
                     format!("no jump in the {name} left it whole, so the trial shows nothing")
                 })?;
