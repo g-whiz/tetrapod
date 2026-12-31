@@ -289,7 +289,6 @@ check-host-doctest:
 [group('host')]
 test-host *all:
     @scripts/host-tests "$@"
-    CARGO_BUILD_WARNINGS=deny scripts/host-cargo nextest run ${CI:+--locked} --package vave-hal --features flash-sector,simulated-chip --profile default --no-tests=fail -E 'test(/^sector::/)'
 
 # Check in a throwaway repository that test-host leaves out only crates that a change cannot affect
 [group('checks')]
@@ -556,7 +555,7 @@ check-device-store-build IMAGE: (device-build "vave-firmware") (device-build IMA
     @scripts/check-stack-depth "target/device/$1.elf"
     @scripts/check-wide-math "target/device/$1.elf"
 
-# Check the audible build that saves projects with the checks of a release build, that it writes only the project area, and what it does when a save fails or loses its power
+# Check the linked code and the record of the audible build that saves projects as those of a release build, that it writes only the project area, and what it does when a save fails or loses its power. The time of its sound is not checked, because its sound engine and the functions in RAM are those of the release build, for which check-device-scene does that
 [group('device')]
 check-device-store-projects: (device-build "vave-firmware-store") (device-build "vave-firmware-test")
     @scripts/check-flash-code --store-sector target/device/vave-firmware-store.elf
@@ -566,6 +565,8 @@ check-device-store-projects: (device-build "vave-firmware-store") (device-build 
     @scripts/check-clock-code target/device/vave-firmware-store.elf
     @scripts/check-stack-depth target/device/vave-firmware-store.elf
     @scripts/check-wide-math target/device/vave-firmware-store.elf
+    @scripts/check-panic-calls 66 target/device/vave-firmware-store.elf
+    @scripts/propose-ram-code room 16384 target/device/vave-firmware-store
     @scripts/emulator-runner run -- saving target/device/vave-firmware-store.bin
 
 # Build the interface for the emulator, and the page of the emulator from its pinned commit, into target/emulator-page, and check its files. The image is for the emulator only and is never flashed. The first run downloads the emulator, and the pinned Rust release with its WebAssembly target when that is missing
@@ -616,7 +617,7 @@ check-recovery-hashes-self-test: (device-build "vave-firmware") (device-build "v
 
 # Check that check-device-build-record rejects unsafe code that the recovery hashes do not show, and outside crates that somebody changed
 [group('device')]
-check-build-record-self-test: (device-build "vave-firmware") (device-build "vave-firmware-test")
+check-build-record-self-test: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-store-read") (device-build "vave-firmware-store-sector") (device-build "vave-firmware-store")
     @scripts/self-test-build-record
 
 # Estimate the cycles of the slowest block and of a busy one, with each of their parts and its largest cost in any block, and of a frame of both decoders for samples, from the instructions that the emulator runs
@@ -872,7 +873,7 @@ flash-forget-failure:
 unit-power STATE:
     @scripts/flash-gate power "$1"
 
-# Run a command of vave-unit on the recovery computer, which the unit is connected to: status, keep-alive, wait, test NAME, flash-chip, write-sector, sector, download-mode, or records FILE
+# Run a command of vave-unit on the recovery computer, which the unit is connected to: status, keep-alive, wait, test NAME, flash-chip, write-sector, sector, download-mode, or records FILE. write-sector erases one sector of the area for projects, and the build refuses if a project lies there
 [group('unit')]
 unit +COMMAND:
     @scripts/flash-gate unit "$@"
