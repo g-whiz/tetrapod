@@ -27,9 +27,9 @@ pub(crate) type SlotValues = [f32; SLOT_PARAMETERS];
 pub enum ModulatorKind {
     /// A low-frequency oscillator, which repeats a wave from -1 or from 0 to 1.
     Lfo,
-    /// A rise and fall from 0 to 1 that follows a note.
+    /// A rise and fall from 0 or from -1 to 1 that follows a note.
     Envelope,
-    /// Up to 16 values from -1 to 1 in a row.
+    /// Up to 16 values in a row, all of them between -1 or 0 and 1.
     Steps,
     /// A new random value in each cycle, which can lie anywhere or near the one before.
     /// All of them lie between -1 or 0 and 1.
@@ -80,9 +80,15 @@ pub(crate) enum Restart {
 }
 
 /// Whether a modulator moves a parameter to both sides of its set value or to one.
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "a movement goes to both sides or to one"
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Polarity {
+pub enum Polarity {
+    /// To both sides.
     Bipolar,
+    /// To one side.
     Unipolar,
 }
 
@@ -180,15 +186,12 @@ impl Settings {
                 clock.advance(&inputs.movement(&settings.clock), note.position);
                 settings.output.apply(clock.wave(settings))
             }
-            (Self::Envelope(settings), State::Envelope(envelope)) => envelope.advance(settings),
+            (Self::Envelope(settings), State::Envelope(envelope)) => {
+                settings.output.apply(envelope.advance(settings))
+            }
             (Self::Steps(settings), State::Clock(clock)) => {
                 clock.advance(&inputs.movement(&settings.clock), note.position);
-                clock.step(settings.count, settings.slew, |index| {
-                    let step = usize::try_from(index)
-                        .ok()
-                        .and_then(|index| inputs.steps.get(index));
-                    step.map_or(0.0, |step| step.to_f32())
-                })
+                settings.output_at(*clock, inputs.steps)
             }
             (Self::Random(settings), State::Random(random)) => {
                 random

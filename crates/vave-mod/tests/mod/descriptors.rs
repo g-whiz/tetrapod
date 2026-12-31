@@ -137,6 +137,7 @@ fn projects_can_rely_on_the_numbers_of_the_modulators() {
                     (3, "Sustain"),
                     (4, "Release"),
                     (5, "Bend"),
+                    (6, "Polarity"),
                 ]
             ),
             (
@@ -147,6 +148,7 @@ fn projects_can_rely_on_the_numbers_of_the_modulators() {
                     (2, "Division"),
                     (3, "Slew"),
                     (4, "Restart"),
+                    (5, "Polarity"),
                 ]
             ),
             (
@@ -187,11 +189,12 @@ fn the_choices_of_the_modulators_keep_their_order() {
             (5, "Restart", restarts),
             (6, "Polarity", polarities),
         ],
-        &[],
+        &[(6, "Polarity", polarities)],
         &[
             (0, "Length", &repeats[1..]),
             (2, "Division", divisions),
             (4, "Restart", restarts),
+            (5, "Polarity", polarities),
         ],
         &[
             (1, "Division", divisions),

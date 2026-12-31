@@ -402,6 +402,45 @@ impl TrackModulation {
         self.voices.end(voice);
     }
 
+    /// Starts the random modulators from their first value, except those that restart with a note.
+    ///
+    /// The call belongs to the control tick in which the song begins, which comes after a
+    /// count-in. With the same seed, each playback then gives the same values. The phase of the
+    /// other modulators goes on.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_mod::{
+    ///     Modulator, ModulatorKind, Norm, PatchChange, Place, SlotIndex, SongPosition,
+    ///     TrackModulation, modulator_numbers::random,
+    /// };
+    ///
+    /// let mut track = TrackModulation::new();
+    /// let slot = SlotIndex::new(0)?;
+    /// let modulator = Modulator::new(ModulatorKind::Random);
+    /// track.apply(&PatchChange::Slot(slot, Some(modulator)))?;
+    /// let restart = track.patch().parameter(Place::Slot(slot), random::RESTART);
+    /// let restart = restart.ok_or("a random modulator has no restart")?;
+    /// track.apply(&PatchChange::Base(restart, Norm::for_choice(2, 3)))?;
+    /// for _ in 0..5_000 {
+    ///     track.tick(SongPosition::START);
+    /// }
+    /// assert!(track.modulator_position(slot).is_some_and(|at| at.cycle() > 0));
+    ///
+    /// track.start_song();
+    /// track.tick(SongPosition::START);
+    /// assert!(track.modulator_position(slot).is_some_and(|at| at.cycle() == 0));
+    /// # Ok::<(), Box<dyn core::error::Error>>(())
+    /// ```
+    pub fn start_song(&mut self) {
+        for slot in &mut self.slots {
+            if slot.restart != Restart::Note && matches!(slot.state, State::Random(_)) {
+                slot.state.start();
+            }
+        }
+    }
+
     /// Restarts the modulators that restart with the clip, whose first step lies
     /// at `origin`.
     ///

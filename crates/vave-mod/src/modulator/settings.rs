@@ -1,9 +1,9 @@
 use crate::{
-    ModulatorKind, TICK_SECONDS,
+    Amount, ModulatorKind, STEPS, TICK_SECONDS,
     cycles::Ratio,
     modulator::{
         Polarity, Restart, Shape, SlotValues,
-        clock::turn,
+        clock::{Clock, turn},
         numbers::{envelope, lfo, random, steps},
         tables::{DIVISIONS, POLARITIES, RESTARTS, SHAPES},
     },
@@ -30,7 +30,7 @@ pub(crate) struct LfoSettings {
     pub(crate) output: OutputRange,
 }
 
-/// The values that a wave from -1 to 1 turns into.
+/// The values that a wave from -1 to 1, or the level of an envelope from 0 to 1, turns into.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct OutputRange {
     centre: f32,
@@ -45,6 +45,7 @@ pub(crate) struct EnvelopeSettings {
     pub(crate) sustain: f32,
     pub(crate) release: f32,
     pub(crate) bend: f32,
+    pub(crate) output: OutputRange,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -52,6 +53,7 @@ pub(crate) struct StepSettings {
     pub(crate) clock: ClockSettings,
     pub(crate) count: u32,
     pub(crate) slew: f32,
+    pub(crate) output: OutputRange,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -86,6 +88,10 @@ impl Settings {
         sustain: 0.0,
         release: 0.0,
         bend: 1.0,
+        output: OutputRange {
+            centre: 0.0,
+            reach: 1.0,
+        },
     });
 
     pub(crate) fn new(kind: ModulatorKind, values: &SlotValues) -> Self {
@@ -105,11 +111,13 @@ impl Settings {
                 sustain: value(envelope::SUSTAIN),
                 release: value(envelope::RELEASE),
                 bend: value(envelope::BEND),
+                output: OutputRange::of_level(value(envelope::POLARITY)),
             }),
             ModulatorKind::Steps => Self::Steps(StepSettings {
                 clock: ClockSettings::new(value(steps::RATE), value(steps::DIVISION)),
                 count: u32::from(entry(value(steps::LENGTH))) + 1,
                 slew: value(steps::SLEW),
+                output: OutputRange::new(value(steps::POLARITY), 1.0),
             }),
             ModulatorKind::Random => {
                 let step = value(random::STEP);
@@ -123,6 +131,20 @@ impl Settings {
                 })
             }
         }
+    }
+}
+
+impl StepSettings {
+    /// Returns the output at the place of a clock.
+    #[inline]
+    pub(crate) fn output_at(&self, clock: Clock, steps: &[Amount; STEPS]) -> f32 {
+        let step = clock.step(self.count, self.slew, |index| {
+            let step = usize::try_from(index)
+                .ok()
+                .and_then(|index| steps.get(index));
+            step.map_or(0.0, |step| step.to_f32())
+        });
+        self.output.apply(step)
     }
 }
 
@@ -166,6 +188,15 @@ impl OutputRange {
                 centre: 0.5 * limit,
                 reach: 0.5 * limit,
             },
+        }
+    }
+
+    /// Creates the range for a level from 0 to 1.
+    fn of_level(polarity: f32) -> Self {
+        let Self { centre, reach } = Self::new(polarity, 1.0);
+        Self {
+            centre: centre - reach,
+            reach: 2.0 * reach,
         }
     }
 

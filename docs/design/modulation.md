@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-30 |
+| Date | 2026-12-31 |
 | Applies to | The portable crate `vave-mod`: parameters, modulators, connections, and automation curves |
 
 ## Abstract
@@ -95,8 +95,8 @@ A connection runs per voice if one of its sources is a value of the note and its
 | Source in the first version | Scope and range | Parameters or meaning |
 | --- | --- | --- |
 | LFO | Slot, bipolar or unipolar | Shape (sine, triangle, saw, square), rate or note division, phase, skew, restart, polarity |
-| Envelope | Slot, unipolar | Attack, hold, decay, sustain, release, bend |
-| Steps | Slot, bipolar | Up to 16 values, length, rate or note division, slew, restart |
+| Envelope | Slot, unipolar or bipolar | Attack, hold, decay, sustain, release, bend, polarity |
+| Steps | Slot, bipolar or unipolar | Up to 16 values, length, rate or note division, slew, restart, polarity |
 | Random | Slot, bipolar or unipolar | Rate or note division, smoothness, range, step, restart, polarity, repeat length |
 | Macros 1 to 4 | Track, unipolar | Parameters of the channel |
 | Note level, or velocity | Voice, unipolar | The per-note level |
@@ -132,7 +132,7 @@ The modulators have these parameters. Projects store the place of a value in its
 | Rate | `Exponential`, 0.01 to 40 Hz | 1 Hz |
 | Division | Free, 1/32, 1/16T, 1/16, 1/8T, 1/8, 1/4T, 1/4, 1/2T, 1/2, 1/1, 2/1, 4/1. T is a triplet, and Free uses the rate. | Free |
 | Restart | Note, Clip, Never | Note |
-| Polarity of the LFO and of random | Bipolar from -1 to 1, or Unipolar from 0 to 1 | Bipolar |
+| Polarity | Bipolar from -1 to 1, or Unipolar from 0 to 1 | Unipolar for the envelope, Bipolar for the others |
 | Shape of the LFO | Sine, Triangle, Saw, Square | Sine |
 | Phase of the LFO | 0 to 100% of a cycle | 0% |
 | Skew of the LFO | 1 to 99% of a cycle for the first half of the wave | 50% |
@@ -153,7 +153,13 @@ The two tables above describe the present code. The LFO has no fade-in (OD-205).
 | LFO | Shape, rate, phase, skew, restart, polarity |
 | Random | Rate, smoothness, range, step, restart, polarity, repeat length |
 
-The rate includes the note division, which is a parameter of its own. With it, random fills all 8 places of a slot, and the LFO takes 7. Polarity is the switch between unipolar and bipolar (OD-107).
+The rate includes the note division, which is a parameter of its own. With it, random fills all 8 places of a slot, and the LFO takes 7.
+
+Polarity is the switch between unipolar and bipolar (OD-107), which every kind has. It moves the same shape: a unipolar output is (x + r) / 2 for a bipolar output x, where r is the `Range` of a random modulator, and 1 for the other kinds. These details are proposals:
+
+- A bipolar envelope rests at -1, so without a note it holds its values the whole amount below the set ones. The set value lies in the middle of the rise.
+- A step keeps its stored value when the polarity changes. A step at 0 is therefore the middle of a unipolar pattern, and the lowest step is 0. The rejected alternative was to cut off the steps below 0, which would lose the lower half of a pattern.
+- In the envelope and the steps, the parameter carries the mark `added_later`. Its default leaves a project without it as it is (rule 6 in Section 3.4 of `docs/design/project-format.md`).
 
 The owner wants two kinds of random modulator to choose from (OD-210). By the project's reading, they differ as follows:
 
@@ -181,7 +187,7 @@ Each random value is a 32-bit integer hash of the project's stored seed, the num
 
 - `vave-seq` gives each note its count. For a note of a clip, it makes the count from the clip, the pass, the step, the pitch, and the number of the repeat, so live notes never change the random values of a clip. Live notes have a counter of their own.
 - The count of the note is 0 for a slot that does not restart with each note, because its values would otherwise jump with every note.
-- A free slot that never restarts goes on from its last step instead of repeating its values.
+- Each start of playback starts a random modulator from its first value, unless it restarts with a note. A free one that never restarts would otherwise go on from its last step and play other values after each start. `BlockOutput::starts_song` names the tick for this (Section 3.5 of `docs/design/sequencer.md`), which comes after a count-in. A take and its playback therefore get the same values. A new seed alone changes the values but not the place in their order. The phase of a free LFO goes on, because it is not random.
 - A repeat length r replaces the index i by i mod r, which gives a looping pattern.
 
 The function `hash` is public, because `vave-seq` uses it for its own repeatable values. It never changes after its first release, because a change would alter stored projects.
@@ -343,6 +349,7 @@ impl TrackModulation {
     pub fn note_off(&mut self, voice: VoiceIndex);
     pub fn end_voice(&mut self, voice: VoiceIndex);
     pub fn set_position(&mut self, position: SongPosition);
+    pub fn start_song(&mut self);
     pub fn start_clip(&mut self, origin: SongPosition);
     pub fn set_segment(&mut self, lane: LaneIndex, segment: Option<Segment>);
     pub fn tick(&mut self, position: SongPosition);
@@ -364,7 +371,7 @@ pub fn hash(seed: u32, words: &[u32]) -> u32;
 - It reports each start of a clip with the position of its first step, and it announces each jump with `set_position` before the events of the tick. Start, Continue, and the first position of a new track are jumps too.
 - `declare` is for constants and statics, where an invalid table is a compile error. `vave-engine` declares descriptors that way, chooses voices, calls `tick`, reads the values, and sets its ramps. It ends a voice that has become silent, because only the engine knows when that is.
 - `vave-project` stores identities, `Norm`, `Amount`, slots, connections, and the seed, and builds a `Patch` only through checked functions.
-- The screen reads units and values as text, and the names of the entries of a list. CPU1 returns the effective values of the shown parameters in each block, of which there are at most `SHOWN_PARAMETERS`. A parameter that differs between voices has the value of the voice that started last, while it sounds. The track also returns the position of each modulator, and `ModulatorCurve` gives the output there with the functions of the sound, for the picture of its curve. The position of an envelope carries its output, because a stage that starts on the way does not follow the picture, which rises from 0.
+- The screen reads units and values as text, and the names of the entries of a list. CPU1 returns the effective values of the shown parameters in each block, of which there are at most `SHOWN_PARAMETERS`. A parameter that differs between voices has the value of the voice that started last, while it sounds. The track also returns the position of each modulator, and `ModulatorCurve` gives the output there with the functions of the sound, for the picture of its curve. The position of an envelope carries its level from 0 to 1, to which `ModulatorCurve` applies the polarity, because a stage that starts on the way does not follow the picture, which rises from 0.
 
 CPU0 owns the `Patch`, and changing a module removes the connections and lanes to its parameters. Emptying a slot also removes the connections that read it. CPU1 runs `TrackModulation`, which holds a copy of the `Patch` and applies the same changes in the same order, so both reach the same state. CPU1 receives them as events in the job of a block (Section 6.1 of `docs/design/architecture.md`).
 

@@ -212,11 +212,11 @@ fn every_knob_of_the_pages_changes_one_value_and_undo_brings_it_back() {
         ],
         [
             [Some(0), Some(2), Some(3), Some(4)],
-            [Some(1), Some(5), None, None],
+            [Some(1), Some(5), Some(6), None],
         ],
         [
             [Some(100), Some(0), Some(1), Some(3)],
-            [Some(4), None, Some(2), None],
+            [Some(4), Some(5), Some(2), None],
         ],
         [
             [Some(0), Some(2), Some(3), Some(4)],
@@ -280,6 +280,28 @@ fn the_white_keys_select_the_steps_and_play_on_every_other_page() {
     stage.press(white(0));
     stage.play(20);
     assert_eq!(stage.starts.len(), 1);
+}
+
+/// A detent moves the output by a twentieth, and a unipolar one goes only half as far.
+#[test]
+fn a_detent_moves_the_output_of_a_step_equally_far_with_both_polarities() {
+    let mut stage = first_screen(2);
+    open_modulators(&mut stage);
+    stage.turn(Knob::Algorithm, 2);
+    stage.tap(button(Button::Edit));
+    let turned = |stage: &mut Stage, detents| {
+        stage.turn(Knob::One, detents);
+        settings(stage, 2, 0).steps()[0].steps()
+    };
+    assert_eq!(turned(&mut stage, 1), 819);
+    assert_eq!(turned(&mut stage, -1), 0);
+    stage.tap(button(Button::OctaveUp));
+    stage.turn(Knob::Two, 1);
+    stage.tap(button(Button::OctaveDown));
+    assert_eq!(turned(&mut stage, 1), 1_638);
+    assert_eq!(turned(&mut stage, -1), 0);
+    assert_eq!(turned(&mut stage, -10), -16_380);
+    assert_eq!(turned(&mut stage, -1), -16_384);
 }
 
 #[test]
@@ -423,6 +445,44 @@ fn a_point_that_moves_leaves_the_same_picture_as_a_new_one() {
         }
         assert!(has_moved, "no point has moved on {screen:?}");
         stage.tap(button(Button::Edit));
+    }
+}
+
+/// A bipolar envelope rises from the bottom of the panel through its middle, and only its curve has
+/// a line there.
+#[test]
+fn the_picture_of_an_envelope_shows_its_polarity() {
+    const MIDDLE: usize = 40 + 90 / 2;
+    let mut stage = first_screen(2);
+    open_modulators(&mut stage);
+    stage.turn(Knob::Algorithm, 1);
+    assert_eq!(settings(&stage, 2, 0).kind(), ModulatorKind::Envelope);
+    stage.tap(button(Button::Edit));
+    let row = |stage: &Stage, y: usize| stage.drawn_from(0)[240 * y + 16..][..208].to_vec();
+    let left_and_right = |stage: &Stage| {
+        let row = row(stage, MIDDLE);
+        [row[0], row[207]]
+    };
+    stage.tap(button(Button::OctaveUp));
+    let unipolar = stage.drawn_from(0);
+    let [_, background] = left_and_right(&stage);
+    stage.turn(Knob::Three, -1);
+    assert!(stage.drawn_from(0) != unipolar, "the picture changes");
+    let [_, line] = left_and_right(&stage);
+    assert_ne!(line, background);
+    let lowest = row(&stage, 40 + 90 - 2);
+    assert!(lowest.iter().any(|colour| *colour != background));
+    for number in 0..6_u8 {
+        let place = f32::from(number) / 6.0;
+        let position = ModulatorPosition::new(ModulatorKind::Envelope, 0, number.into(), place);
+        stage
+            .session
+            .set_modulator_positions(track(2), [Some(position), None, None, None]);
+        stage.draw();
+        let moved = stage.display.clone();
+        stage.forget_picture();
+        stage.draw();
+        assert!(moved == stage.display, "at stage {number}");
     }
 }
 

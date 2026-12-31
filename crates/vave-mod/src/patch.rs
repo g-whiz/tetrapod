@@ -144,7 +144,8 @@ pub enum PatchChange {
     /// Sets the seed that every random value of the track depends on.
     ///
     /// A project has one seed. The number of the track makes the tracks differ
-    /// from each other, and each slot differs from the others by itself.
+    /// from each other, and each slot differs from the others by itself. The random
+    /// modulators that do not restart with a note begin again with their first value.
     Seed {
         /// The seed of the project.
         project: u32,

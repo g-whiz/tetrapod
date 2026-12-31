@@ -15,7 +15,7 @@ pub struct ModulatorPosition {
     note: u32,
     cycle: u32,
     place: f32,
-    /// The output of an envelope that runs, which depends on where its stage has started.
+    /// The level of an envelope that runs, which depends on where its stage has started.
     level: Option<f32>,
 }
 
@@ -135,14 +135,15 @@ impl ModulatorCurve {
         }
     }
 
-    /// Returns the output, which is from 0 to 1 for an envelope and for a unipolar LFO or random
-    /// modulator, and from -1 to 1 for the rest.
+    /// Returns the output, which is from 0 to 1 for a unipolar modulator and from -1 to 1 for a
+    /// bipolar one.
     #[must_use]
     #[inline]
     pub fn output(&mut self, position: ModulatorPosition) -> f32 {
-        match position.level {
-            Some(level) => level,
-            None => self.output_at(position.note, position.cycle, position.place),
+        match (position.level, &self.settings) {
+            (Some(level), Settings::Envelope(settings)) => settings.output.apply(level),
+            (Some(level), Settings::Lfo(_) | Settings::Steps(_) | Settings::Random(_)) => level,
+            (None, _) => self.output_at(position.note, position.cycle, position.place),
         }
     }
 
@@ -158,13 +159,11 @@ impl ModulatorCurve {
         });
         match &self.settings {
             Settings::Lfo(settings) => settings.output.apply(clock.wave(settings)),
-            Settings::Envelope(settings) => Envelope::level_at(cycle, place, settings),
-            Settings::Steps(settings) => clock.step(settings.count, settings.slew, |index| {
-                let step = usize::try_from(index)
-                    .ok()
-                    .and_then(|index| self.steps.get(index));
-                step.map_or(0.0, |step| step.to_f32())
-            }),
+            Settings::Envelope(settings) => {
+                let level = Envelope::level_at(cycle, place, settings);
+                settings.output.apply(level)
+            }
+            Settings::Steps(settings) => settings.output_at(clock, &self.steps),
             Settings::Random(settings) => {
                 let stream = self.random.of_note(note);
                 self.random_clock.clock = clock;

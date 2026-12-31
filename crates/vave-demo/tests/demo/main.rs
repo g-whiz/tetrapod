@@ -33,7 +33,7 @@ use vave_mod::{
 };
 use vave_seq::{
     ClipId, ClipIndex, ClipStep, Command, Edit, Launch, Note, NoteLength, NoteNumber, Pitch,
-    TrackIndex,
+    RecordStatus, TrackIndex,
 };
 use vave_ui::{
     Assignment, Button, Control, Event, Interface, Key, Knob, Session, Time, fill_with_demo,
@@ -722,6 +722,82 @@ fn the_screens_draw_the_random_values_that_each_track_plays() {
         assert_eq!(drawn, outputs(&mut played), "{track:?}");
         assert!(!all.contains(&drawn), "two tracks play the same");
         all.push(drawn);
+    }
+}
+
+/// Turns the first modulator of a track into a random one that jumps several times in a second,
+/// and opens its second page.
+fn open_random(send: &mut dyn FnMut(Event), track: i8) {
+    let [lfo, edit] = [Button::Lfo, Button::Edit].map(Control::Button);
+    send(Event::Turn(Knob::Select, track));
+    for event in [
+        Event::Press(lfo),
+        Event::Press(edit),
+        Event::Release(edit),
+        Event::Release(lfo),
+        Event::Turn(Knob::Algorithm, 3),
+    ] {
+        send(event);
+    }
+    tap(send, Button::Edit);
+    send(Event::Turn(Knob::One, 30));
+    tap(send, Button::OctaveUp);
+}
+
+/// A take begins with a count-in, after which the values have to be those of its playback. A start
+/// lies between two blocks, so a value can come one block earlier or later than before.
+#[test]
+fn a_random_modulator_repeats_its_values_after_each_start() {
+    let slot = SlotIndex::new(0).unwrap();
+    let track = TrackIndex::new(2).unwrap();
+    for (restart, division) in [(0, 0), (1, 0), (2, 0), (0, 3), (1, 3), (2, 3)] {
+        let mut sound = sound();
+        let mut session = Box::new(Session::new());
+        fill_with_demo(&mut session).unwrap();
+        let mut interface = Interface::new();
+        let mut send = |event| interface.handle(event, &mut session, Time::from_millis(0));
+        open_random(&mut send, 2);
+        send(Event::Turn(Knob::One, restart));
+        send(Event::Turn(Knob::Three, division));
+        session.command(Command::Launch(
+            track,
+            Launch::Start(ClipIndex::new(0).unwrap()),
+        ));
+        let mut runs = Vec::new();
+        for (pause, is_take) in [(0, false), (101, true), (257, false)] {
+            sound.render(&mut session, &mut vec![[0; 2]; pause * 128]);
+            if is_take {
+                session.command(Command::Record(track));
+            }
+            session.command(Command::Start);
+            if is_take {
+                let mut blocks = 0;
+                while blocks == 0
+                    || matches!(session.status([]).recording(), RecordStatus::CountIn(..))
+                {
+                    sound.render(&mut session, &mut [[0; 2]; 128]);
+                    blocks += 1;
+                }
+                assert!(blocks > 100, "a take begins with a count-in");
+            }
+            let positions = (0..2 * SECOND / 128).map(|_| {
+                sound.render(&mut session, &mut [[0; 2]; 128]);
+                session.modulator_position(track, slot).unwrap()
+            });
+            let mut values: Vec<_> = positions
+                .map(|position| (position.note(), position.cycle()))
+                .collect();
+            values.dedup();
+            runs.push(values);
+            session.command(Command::Stop);
+        }
+        let shortest = runs.iter().map(Vec::len).min().unwrap();
+        assert!(shortest > 3);
+        for run in &runs {
+            assert!(run.len() - shortest <= 1);
+            let values = &run[..shortest];
+            assert_eq!(values, &runs[0][..shortest], "{restart} {division}");
+        }
     }
 }
 

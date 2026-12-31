@@ -722,6 +722,9 @@ fn render_block<I: Instrument>(
         emit(Event::StageEnd(I::STAGE));
     }
     for ((tick, left), right) in TickIndex::all().zip(lefts).zip(rights) {
+        if state.output.starts_song(tick) {
+            modulation.start_song();
+        }
         for event in state.output.events(track, tick) {
             match event {
                 TrackEvent::NoteStart(start) => {

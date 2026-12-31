@@ -96,6 +96,9 @@ impl Parts {
         let mut audio = TrackAudio::SILENT;
         let tempo = *self.tempo.get_or_insert_with(|| tempo(stage));
         for (tick, mut audio) in audio.ticks_mut() {
+            if stage.events.starts_song(tick) {
+                self.modulation.start_song();
+            }
             for event in stage.events.events(track(number), tick) {
                 match event {
                     Event::NoteStart(start) => self.start(start, stage.recordings()),

@@ -174,11 +174,11 @@ impl Session {
         step: u8,
         detents: i8,
     ) -> Result<(), HistoryError> {
-        let steps = self.modulation.track(track).get(slot).steps();
-        let Some(old) = steps.get(usize::from(step)).copied() else {
+        let settings = self.modulation.track(track).get(slot);
+        let Some(old) = settings.steps().get(usize::from(step)).copied() else {
             return Ok(());
         };
-        let new = moved_step(old, detents);
+        let new = moved_step(old, detents, settings.polarity());
         if new == old {
             return Ok(());
         }

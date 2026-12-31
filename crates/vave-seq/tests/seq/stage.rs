@@ -17,7 +17,7 @@ pub(crate) fn clip(number: u8) -> ClipIndex {
 }
 
 /// Returns the number of the tick that contains a frame.
-fn tick_of(frame: Frame) -> u8 {
+pub(crate) fn tick_of(frame: Frame) -> u8 {
     u8::try_from(u16::from(frame.number()) / TICK_FRAMES).unwrap()
 }
 
@@ -38,6 +38,7 @@ pub(crate) struct Played {
     pub(crate) segments: Vec<LaneSegment>,
     pub(crate) clip_starts: Vec<ClipStart>,
     pub(crate) jumps: Vec<SongPosition>,
+    pub(crate) song_starts: Vec<TickIndex>,
     pub(crate) patch_changes: Vec<PatchChange>,
 }
 
@@ -65,6 +66,7 @@ impl Played {
         self.segments.extend(other.segments);
         self.clip_starts.extend(other.clip_starts);
         self.jumps.extend(other.jumps);
+        self.song_starts.extend(other.song_starts);
         self.patch_changes.extend(other.patch_changes);
     }
 }
@@ -187,7 +189,12 @@ impl Stage {
         for tick in TickIndex::all() {
             let mut last = None;
             let events: Vec<Event> = self.output.events(index, tick).collect();
-            assert_eq!(self.output.has_events(index, tick), !events.is_empty());
+            let starts_song = self.output.starts_song(tick);
+            if starts_song {
+                played.song_starts.push(tick);
+            }
+            let has_any = starts_song || !events.is_empty();
+            assert_eq!(self.output.has_events(index, tick), has_any);
             for event in events {
                 let place = match event {
                     Event::Patch(PatchChange::Seed { .. }) => (0, 0, 0),

@@ -433,11 +433,12 @@ Each track has four modulators, and `Modulation` in the session holds their kind
 | Kind | Page 1, knobs 1 to 4 | Page 2, knobs 1 to 4 |
 | --- | --- | --- |
 | LFO | `Shape`, `Rate`, `Phase`, `Skew` | `Restart`, `Polarity`, `Division`, free |
-| Envelope | `Attack`, `Decay`, `Sustain`, `Release` | `Hold`, `Bend`, free, free |
-| Steps | The value of the selected step, `Length`, `Rate`, `Slew` | `Restart`, free, `Division`, free |
+| Envelope | `Attack`, `Decay`, `Sustain`, `Release` | `Hold`, `Bend`, `Polarity`, free |
+| Steps | The value of the selected step, `Length`, `Rate`, `Slew` | `Restart`, `Polarity`, `Division`, free |
 | Random | `Rate`, `Smoothness`, `Range`, `Step` | `Restart`, `Polarity`, `Division`, `Repeat` |
 
 - Each modulator runs once for the track (OD-230). Section 5 of `docs/design/modulation.md` says how an envelope follows the notes.
+- A unipolar step shows its output from 0 to 100%, and a detent changes it by 5%, as for a bipolar step from -100 to 100% (proposal). A bipolar envelope is drawn as a line around the middle, as the other modulators are, and a unipolar one as a filled shape from the bottom.
 - The white keys select a step on page 1 of the steps, and play the instrument on every other page.
 - LFO held alone only lights EDIT. After the first turn of ALGORITHM or of a knob that has a parameter there, the screen shows the curve of the selected modulator and the amounts in place of the values. A knob without one changes nothing.
 - One detent changes an amount by 1%. An amount of 0 removes the connection. A connection that finds no free place is refused.
@@ -466,7 +467,7 @@ Each track has four modulators, and `Modulation` in the session holds their kind
 
 Section 3.9 describes the macros and key tracking, which the user assigns in the same way.
 
-These parts are missing: the switch between one direction and both for the envelope and the steps, an assignment to a single chop, on the delay and the reverb, and on the pages of the modulators, and the values in a stored project.
+These parts are missing: an assignment to a single chop, on the delay and the reverb, and on the pages of the modulators.
 
 ### 3.8. The Type and the Engine of a Hit
 
@@ -513,7 +514,7 @@ Each track has four macros, and a connection can read a macro or the pitch of a 
 - A macro that moves a value of the chops starts no chop. A chop that sounds already follows the turn from its place in the recording.
 - During a take, a knob of the armed track turns its macro and records nothing. The undo takes the turn back before the notes that were played earlier (Section 6.4 of `docs/design/sequencer.md`). The sign of a count-in lies above the strip of the macros, so both show together.
 - The tests in `vave-demo` compare samples. A macro at 0 gives the same samples as no connection, for a value of the synthesizer, a hit, the chops, an effect, and a channel. A chord with key tracking on the cutoff equals the sum of its notes played alone, so each note keeps its own value.
-- A stored project holds the macros and their connections. A test puts the patch of a track into a `Project`, stores it, loads it again, and compares. No screen writes a project into the flash yet.
+- A stored project holds the macros and their connections. A test puts the patch of a track into a `Project`, stores it, loads it again, and compares.
 
 These parts are missing: key tracking for the notes of a drum kit or a sampler (question 6 in Section 11 of `docs/design/modulation.md`), and the automation of a macro (question 70 in Section 6 of `docs/design/interface.md`).
 

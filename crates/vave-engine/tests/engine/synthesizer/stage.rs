@@ -226,6 +226,9 @@ impl Stage {
         self.sequencer
             .next_block(&self.song, &self.patches, &mut self.output);
         for tick in TickIndex::all() {
+            if self.output.starts_song(tick) {
+                self.modulation.start_song();
+            }
             for event in self.output.events(track, tick) {
                 match event {
                     Event::NoteStart(start) => {

@@ -4,7 +4,7 @@ use vave_engine::{
 };
 use vave_mod::{
     Connection, ConnectionIndex, InsertIndex, Interpolation, LaneIndex, Modulator, ModulatorKind,
-    ModuleDescriptor, ParameterIndex, PatchChange, Place, SlotIndex, Source, StepIndex,
+    ModuleDescriptor, Norm, ParameterIndex, PatchChange, Place, SlotIndex, Source, StepIndex,
 };
 use vave_project::{Project, SharedModule};
 use vave_seq::{
@@ -183,10 +183,18 @@ impl Filling<'_> {
         self.set_values(track, place, module);
     }
 
+    /// Gives each parameter of a module a random value.
+    ///
+    /// One that joined the module later gets its largest value and takes no random number, so the
+    /// values of the other parameters do not depend on it.
     fn set_values(&mut self, track: TrackIndex, place: Place, module: &ModuleDescriptor) {
         for descriptor in module.parameters() {
             if let Some(parameter) = self.parameter(track, place, descriptor.number()) {
-                let value = self.random.norm();
+                let value = if descriptor.is_later() {
+                    Norm::ONE
+                } else {
+                    self.random.norm()
+                };
                 self.change(track, &PatchChange::Base(parameter, value));
             }
         }

@@ -7,7 +7,7 @@ use crate::{
 
 const _: () = {
     assert!(size_of::<TrackOutput>() == 920);
-    assert!(size_of::<BlockOutput>() == TRACKS * 920 + 16 + TICKS * size_of::<SongPosition>());
+    assert!(size_of::<BlockOutput>() == TRACKS * 920 + 20 + TICKS * size_of::<SongPosition>());
 };
 
 pub(crate) type Lanes = [Option<Lane>; LANES];
@@ -189,7 +189,7 @@ impl TrackOutput {
 /// What the engine does in the next block.
 ///
 /// [`events`](Self::events) gives the events of a track in the order in which
-/// the engine applies them. The value takes 3,728 bytes.
+/// the engine applies them. The value takes 3,732 bytes.
 ///
 /// # Examples
 ///
@@ -224,6 +224,8 @@ pub struct BlockOutput {
     jump: SongPosition,
     seed: u32,
     click: Option<Click>,
+    /// The tick in which the song starts.
+    song_start: Option<TickIndex>,
     has_jump: bool,
     has_seed: bool,
 }
@@ -247,6 +249,7 @@ impl BlockOutput {
             jump: SongPosition::START,
             seed: 0,
             click: None,
+            song_start: None,
             has_jump: false,
             has_seed: false,
         }
@@ -255,6 +258,7 @@ impl BlockOutput {
     pub(crate) fn clear(&mut self) {
         self.tracks.iter_mut().for_each(TrackOutput::clear);
         self.click = None;
+        self.song_start = None;
         self.has_jump = false;
         self.has_seed = false;
     }
@@ -266,6 +270,10 @@ impl BlockOutput {
 
     pub(crate) const fn set_click(&mut self, click: Click) {
         self.click = Some(click);
+    }
+
+    pub(crate) const fn set_song_start(&mut self, tick: TickIndex) {
+        self.song_start = Some(tick);
     }
 
     pub(crate) const fn set_jump(&mut self, position: SongPosition) {
@@ -291,6 +299,15 @@ impl BlockOutput {
             .get(tick.position())
             .copied()
             .unwrap_or(SongPosition::START)
+    }
+
+    /// Returns whether the song starts in a control tick, which comes after a count-in.
+    ///
+    /// Each track then calls [`TrackModulation::start_song`](vave_mod::TrackModulation::start_song)
+    /// ahead of its [`events`](Self::events). The function is safe to call in the audio path.
+    #[must_use]
+    pub fn starts_song(&self, tick: TickIndex) -> bool {
+        self.song_start == Some(tick)
     }
 
     /// Returns the click of the count-in or of the metronome in this block. Two beats are
@@ -357,7 +374,8 @@ impl BlockOutput {
             .map_or(NoteEvents::NONE, |track| track.notes(tick))
     }
 
-    /// Returns whether [`events`](Self::events) gives anything for a track in a control tick.
+    /// Returns whether [`events`](Self::events) gives anything for a track in a control tick, or
+    /// the song [starts](Self::starts_song) in it.
     ///
     /// Most ticks have no events, and this answer takes far less code than their iterator. The
     /// function is safe to call in the audio path.
@@ -367,13 +385,15 @@ impl BlockOutput {
             || self.track(track).is_some_and(|track| track.has_notes(tick))
     }
 
-    /// Returns whether [`changes`](Self::changes) gives anything for a track in a control tick.
+    /// Returns whether [`changes`](Self::changes) gives anything for a track in a control tick, or
+    /// the song [starts](Self::starts_song) in it.
     ///
     /// The function is safe to call in the audio path.
     #[must_use]
     pub fn has_changes(&self, track: TrackIndex, tick: TickIndex) -> bool {
         let has_shared = tick == TickIndex::FIRST && (self.has_seed || self.has_jump);
         has_shared
+            || self.starts_song(tick)
             || self
                 .track(track)
                 .is_some_and(|track| track.has_changes(tick))

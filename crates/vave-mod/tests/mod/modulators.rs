@@ -207,6 +207,131 @@ fn a_unipolar_oscillator_moves_its_target_to_one_side() {
 }
 
 #[test]
+fn the_polarity_of_an_envelope_and_of_the_steps_moves_the_same_shape_to_one_or_both_sides() {
+    for (kind, number) in [(ModulatorKind::Envelope, 6), (ModulatorKind::Steps, 5)] {
+        let play = |polarity: Option<Norm>| {
+            let (mut track, place, probe) = modulator(kind);
+            if kind == ModulatorKind::Steps {
+                track.set(place, 1, rate(10.0));
+                track.set(place, 3, Norm::HALF);
+                let values = [-16_384, 0, 5_000, 16_384].map(|steps| Amount::new(steps).unwrap());
+                set_steps(&mut track, &values);
+            }
+            if let Some(polarity) = polarity {
+                track.set(place, number, polarity);
+            }
+            track.tick();
+            let rest = track.track_probe(probe);
+            track.note_on(0, 0);
+            let values = (0..1_400).map(|tick| {
+                if tick == 600 {
+                    track.modulation.note_off(voice_index(0));
+                }
+                track.tick();
+                track.track_probe(probe)
+            });
+            let values: Vec<_> = values.collect();
+            (rest, values)
+        };
+        let [bipolar, unipolar] = [Norm::ZERO, UNIPOLAR].map(|polarity| play(Some(polarity)));
+        for (wave, value) in bipolar.1.iter().zip(&unipolar.1) {
+            assert_close(*value, f32::midpoint(*wave, 1.0), 1e-6);
+        }
+        for (values, wanted) in [(&bipolar.1, -1.0), (&unipolar.1, 0.0)] {
+            let lowest = values.iter().copied().fold(f32::INFINITY, f32::min);
+            assert_close(lowest, wanted, 0.02);
+        }
+        let default = if kind == ModulatorKind::Envelope {
+            assert_eq!([bipolar.0, unipolar.0], [-1.0, 0.0], "without a note");
+            unipolar
+        } else {
+            bipolar
+        };
+        assert!(play(None) == default, "{kind:?}");
+    }
+}
+
+#[test]
+fn a_start_of_the_song_repeats_the_random_values_that_belong_to_no_note() {
+    let seed = PatchChange::Seed {
+        project: 7,
+        track: 1,
+    };
+    for (restart, is_started) in [(Norm::ZERO, false), (CLIP, true), (NEVER, true)] {
+        let (mut track, place, probe) = modulator(ModulatorKind::Random);
+        track.set(place, 0, rate(10.0));
+        track.set(place, 5, restart);
+        track.apply(seed);
+        let mut play = |ticks: usize| {
+            let values = (0..ticks).map(|_| {
+                track.tick();
+                track.track_probe(probe)
+            });
+            let values: Vec<_> = values.collect();
+            track.modulation.start_song();
+            values
+        };
+        let first = play(1_000);
+        assert_eq!(play(1_000) == first, is_started);
+        play(777);
+        assert_eq!(play(1_000) == first, is_started);
+    }
+}
+
+/// Returns 1,000 values of a free modulator that never restarts, after 777 ticks and `change`.
+fn values_after(kind: ModulatorKind, change: impl FnOnce(&mut Track)) -> Vec<f32> {
+    let (mut track, place, probe) = modulator(kind);
+    let [number_of_rate, number_of_restart] = match kind {
+        ModulatorKind::Lfo => [1, 5],
+        ModulatorKind::Steps => [1, 4],
+        ModulatorKind::Random => [0, 5],
+        ModulatorKind::Envelope => panic!("an envelope follows the notes"),
+    };
+    track.set(place, number_of_rate, rate(3.0));
+    track.set(place, number_of_restart, NEVER);
+    if kind == ModulatorKind::Steps {
+        set_steps(&mut track, &[[Amount::ONE, Amount::ZERO]; 8].concat());
+    }
+    for _ in 0..777 {
+        track.tick();
+    }
+    change(&mut track);
+    let values = (0..1_000).map(|_| {
+        track.tick();
+        track.track_probe(probe)
+    });
+    values.collect()
+}
+
+#[test]
+fn a_start_of_the_song_leaves_an_lfo_and_the_steps_at_their_phase() {
+    for kind in [ModulatorKind::Lfo, ModulatorKind::Steps] {
+        let still = values_after(kind, |_| {});
+        assert!(still.iter().any(|value| (value - still[0]).abs() > 0.5));
+        let started = values_after(kind, |track| track.modulation.start_song());
+        assert!(started == still, "{kind:?}");
+    }
+}
+
+#[test]
+fn a_seed_changes_the_random_values_and_not_their_place() {
+    let seeded = |project| {
+        let seed = PatchChange::Seed { project, track: 1 };
+        values_after(ModulatorKind::Random, |track| track.apply(seed))
+    };
+    let still = values_after(ModulatorKind::Random, |_| {});
+    let jumps = |values: &[f32]| -> Vec<bool> {
+        let pairs = values.iter().zip(values.iter().skip(1));
+        pairs
+            .map(|(old, new)| old.to_bits() != new.to_bits())
+            .collect()
+    };
+    let new = seeded(7);
+    assert_ne!(new, still);
+    assert_eq!(jumps(&new), jumps(&still));
+}
+
+#[test]
 fn a_new_clip_restarts_what_follows_the_clip() {
     for index in [0, 7] {
         let (mut track, place, probe) = modulator(ModulatorKind::Lfo);

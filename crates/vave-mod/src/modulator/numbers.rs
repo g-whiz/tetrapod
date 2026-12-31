@@ -33,6 +33,8 @@ pub mod envelope {
     pub const RELEASE: u8 = 4;
     /// `Bend`
     pub const BEND: u8 = 5;
+    /// `Polarity`
+    pub const POLARITY: u8 = 6;
 }
 
 /// The parameters of a step sequence.
@@ -47,6 +49,8 @@ pub mod steps {
     pub const SLEW: u8 = 3;
     /// `Restart`
     pub const RESTART: u8 = 4;
+    /// `Polarity`
+    pub const POLARITY: u8 = 5;
 }
 
 /// The parameters of a random source.

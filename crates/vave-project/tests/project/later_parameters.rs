@@ -11,6 +11,8 @@ use vave_project::{
 };
 use vave_seq::TrackIndex;
 
+use crate::raw::stored;
+
 const SHAPES: Curve = Curve::Choices(&["Sine", "Saw", "Square"]);
 const PERCENT: Curve = Curve::Linear { min: 0.0, max: 1.0 };
 
@@ -109,6 +111,23 @@ fn older_firmware_refuses_a_later_parameter_with_another_value() {
             let loaded = load_with(&NEW, project).unwrap();
             assert_eq!(values(&loaded, number), values(project, number));
         }
+    }
+}
+
+/// A parameter that joins the table later then leaves the bytes of the project as they were.
+#[test]
+fn a_project_ends_its_values_after_the_last_one_that_somebody_changed() {
+    static WITHOUT_LAST: ModuleDescriptor = module(&[LEVEL, DRIVE, WIDTH]);
+    for is_changed in [false, true] {
+        let [with_last, without] = [&NEW, &WITHOUT_LAST].map(|module| {
+            let mut project = with(module);
+            if is_changed {
+                set_insert(&mut project, 1, Norm::HALF);
+                project.shared_mut()[0].set(1, Norm::HALF).unwrap();
+            }
+            stored(&project)
+        });
+        assert!(with_last == without, "{is_changed}");
     }
 }
 

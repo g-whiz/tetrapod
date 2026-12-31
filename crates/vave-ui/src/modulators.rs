@@ -5,8 +5,8 @@ use vave_engine::{
 };
 use vave_mod::{
     Access, Amount, CONNECTIONS, Connection as PatchConnection, ConnectionIndex, Curve, Descriptor,
-    InsertIndex, MACROS, MacroIndex, ModulatorKind, Norm, Patch, Place, SLOT_PARAMETERS, SLOTS,
-    STEPS, SlotIndex, Source,
+    InsertIndex, MACROS, MacroIndex, ModulatorKind, Norm, Patch, Place, Polarity, SLOT_PARAMETERS,
+    SLOTS, STEPS, SlotIndex, Source,
     modulator_numbers::{envelope, lfo, random, steps},
 };
 use vave_seq::{OTHER_BYTES, TRACKS, TrackIndex};
@@ -15,7 +15,7 @@ use crate::{MixerRow, Session, TrackKind, chop::ChopValue};
 
 const KINDS: usize = ModulatorKind::ALL.len();
 
-/// The amount that a detent adds to a connection, and to a step.
+/// The amount that a detent adds to a connection, and to a bipolar step.
 const ASSIGNED: i16 = Amount::ONE.steps() / 100;
 const STEP: i16 = Amount::ONE.steps() / 20;
 
@@ -91,9 +91,19 @@ impl ModulatorSettings {
     fn outputs(&self) -> (f32, f32) {
         let most =
             parameter(self.kind, Setting::Range).map_or(1.0, |range| self.value(range).to_f32());
-        let is_unipolar =
-            self.kind == ModulatorKind::Envelope || self.choice(Setting::Polarity) == 1;
-        (if is_unipolar { 0.0 } else { -most }, most)
+        let least = match self.polarity() {
+            Polarity::Bipolar => -most,
+            Polarity::Unipolar => 0.0,
+        };
+        (least, most)
+    }
+
+    pub(crate) fn polarity(&self) -> Polarity {
+        if self.choice(Setting::Polarity) == 1 {
+            Polarity::Unipolar
+        } else {
+            Polarity::Bipolar
+        }
     }
 
     pub(crate) fn value(&self, parameter: &Descriptor) -> Norm {
@@ -511,8 +521,13 @@ pub(crate) fn percent_of(value: Norm) -> i16 {
     i16::try_from(percent).unwrap_or(100)
 }
 
-pub(crate) fn moved_step(amount: Amount, detents: i8) -> Amount {
-    moved(amount, detents, STEP)
+/// Moves the value of a step by a twentieth of the largest output for each detent.
+pub(crate) fn moved_step(amount: Amount, detents: i8, polarity: Polarity) -> Amount {
+    let step = match polarity {
+        Polarity::Bipolar => STEP,
+        Polarity::Unipolar => 2 * STEP,
+    };
+    moved(amount, detents, step)
 }
 
 /// The modulators and the macros of the four tracks of a project.
@@ -761,6 +776,7 @@ impl Setting {
                 Self::Sustain => envelope::SUSTAIN,
                 Self::Release => envelope::RELEASE,
                 Self::Bend => envelope::BEND,
+                Self::Polarity => envelope::POLARITY,
                 _ => return None,
             },
             ModulatorKind::Steps => match self {
@@ -769,6 +785,7 @@ impl Setting {
                 Self::Division => steps::DIVISION,
                 Self::Slew => steps::SLEW,
                 Self::Restart => steps::RESTART,
+                Self::Polarity => steps::POLARITY,
                 _ => return None,
             },
             ModulatorKind::Random => match self {
@@ -823,7 +840,7 @@ pub(crate) const fn pages(kind: ModulatorKind) -> &'static [Fields] {
         [
             Some(Field::Setting(Setting::Hold)),
             Some(Field::Setting(Setting::Bend)),
-            None,
+            Some(Field::Setting(Setting::Polarity)),
             None,
         ],
     ];
@@ -836,7 +853,7 @@ pub(crate) const fn pages(kind: ModulatorKind) -> &'static [Fields] {
         ],
         [
             Some(Field::Setting(Setting::Restart)),
-            None,
+            Some(Field::Setting(Setting::Polarity)),
             Some(Field::Setting(Setting::Division)),
             None,
         ],
@@ -930,6 +947,13 @@ mod tests {
         assert_eq!(reach_of(ModulatorKind::Lfo, &[], half), (-0.5, 0.5));
         assert_eq!(reach_of(ModulatorKind::Lfo, &[up], half), (0.0, 0.5));
         assert_eq!(reach_of(ModulatorKind::Envelope, &[], half), (0.0, 0.5));
+        let both = (Setting::Polarity, Norm::ZERO);
+        assert_eq!(
+            reach_of(ModulatorKind::Envelope, &[both], half),
+            (-0.5, 0.5)
+        );
+        assert_eq!(reach_of(ModulatorKind::Steps, &[], half), (-0.5, 0.5));
+        assert_eq!(reach_of(ModulatorKind::Steps, &[up], half), (0.0, 0.5));
         let changes = [(Setting::Range, Norm::HALF)];
         assert_eq!(
             reach_of(ModulatorKind::Random, &changes, half),

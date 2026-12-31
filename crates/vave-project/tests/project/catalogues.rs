@@ -31,12 +31,12 @@ fn error(lists: ModuleLists) -> CatalogueError {
 
 #[test]
 fn the_largest_body_counts_every_list_at_its_limit() {
-    assert_eq!(CATALOGUE.largest_body(), 14_267);
+    assert_eq!(CATALOGUE.largest_body(), 14_299);
 }
 
 #[test]
 fn the_real_modules_leave_room_in_a_flash_place() {
-    assert_eq!(vave_project::CATALOGUE.largest_body(), 13_528);
+    assert_eq!(vave_project::CATALOGUE.largest_body(), 13_560);
 }
 
 #[test]

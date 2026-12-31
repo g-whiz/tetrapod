@@ -4,7 +4,7 @@ use vave_seq::{
 };
 
 use crate::{
-    stage::{Stage, clip, note, track},
+    stage::{Stage, clip, note, tick_of, track},
     timing::frame,
 };
 
@@ -80,6 +80,29 @@ fn a_bar_of_clicks_comes_before_the_song() {
     assert_eq!(notes, [(at(BAR), 60)]);
     let beats = [0, 960, 1_920, 2_880].map(|pulse| (at(pulse), pulse == 0));
     assert_eq!(stage.clicks, beats);
+}
+
+#[test]
+fn the_song_starts_once_with_the_first_pulse_of_the_clips() {
+    for has_count_in in [false, true] {
+        let mut stage = armed(RecordSettings::DEFAULT.with_count_in(has_count_in));
+        let [stopped, ..] = stage.blocks(100);
+        assert_eq!(stopped.song_starts, []);
+        let start = if has_count_in { at(BAR) } else { 0 };
+        stage.sequencer.command(Command::Start);
+        let [before, ..] = stage.blocks(start / u32::from(BLOCK_FRAMES));
+        assert_eq!(before.song_starts, []);
+        let [first, ..] = stage.block();
+        let [clip_start] = first.clip_starts[..] else {
+            panic!("{:?}", first.clip_starts);
+        };
+        let [tick] = first.song_starts[..] else {
+            panic!("{:?}", first.song_starts);
+        };
+        assert_eq!(tick.number(), tick_of(clip_start.frame()));
+        let [after, ..] = stage.blocks(2_000);
+        assert_eq!(after.song_starts, []);
+    }
 }
 
 #[test]

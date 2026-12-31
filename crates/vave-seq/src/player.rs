@@ -817,6 +817,9 @@ impl Sequencer {
             let is_accented = pulse.time.quarter().is_multiple_of(4);
             playback.output.set_click(Click::new(frame, is_accented));
         }
+        if playback.shared.plays_clips() && pulse.time == SongTime::START {
+            playback.output.set_song_start(frame.tick());
+        }
         for (track, context, output) in playback.tracks(&mut self.tracks) {
             track.play_pulse(&context, pulse, output);
         }

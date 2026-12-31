@@ -92,6 +92,7 @@ For each block, CPU0 fills this output for the job of Section 6.1 of `docs/desig
 
 | Order | Item | Most per block | Bytes |
 | --- | --- | --- | --- |
+| 0 | Start of the song, as the tick of its first pulse, which comes after a count-in. CPU1 calls `TrackModulation::start_song` for each track. | 1 | 1 |
 | 1 | New project seed, in the first tick only. CPU1 applies it to each track as `PatchChange::Seed`, with the number of the track. | 1 | 4 |
 | 2 | Jump to a position, in the first tick only | 1 | 12 |
 | 3 | Lane assignments of a clip, as `PatchChange::Lane`: 8 removals, then the new lanes | 2 sets per track | 34 each |
@@ -102,7 +103,7 @@ For each block, CPU0 fills this output for the job of Section 6.1 of `docs/desig
 | 7 | Position at the end of the tick | 4 | 8 each |
 | - | Click of the count-in or the metronome, for the output of the engine and for no track (Section 6.4) | 1 | 2 |
 
-With counts, a flag, and padding, a track takes 68 + 12 + 320 + 128 + 384 + 8 = 920 bytes, and the output of 4 tracks 4 x 920 + 4 + 12 + 32 = 3,728, where the click takes bytes that were padding.
+With counts, a flag, and padding, a track takes 68 + 12 + 320 + 128 + 384 + 8 = 920 bytes, and the output of 4 tracks 4 x 920 + 4 + 12 + 4 + 32 = 3,732, where the click and the start of the song share 4 bytes with padding.
 
 - The notes of a step that lie on the same pulse start in the order of their stored pitch byte, so fixed notes come before degrees and lower ones first. The order in which the user added them has no effect. It could otherwise change which voice a note gets and which notes are stolen, also through a save, which sorts the notes (Section 5.4 of `docs/design/project-format.md`). If a chord has more notes than its track has voices, the order also decides which ones are lost. On a synthesizer or sampler track these are the higher notes, because no note takes the voice of one that starts in the same tick, so a track with one voice plays the lowest note. On a drum kit they are the hits with the lower numbers, because a hit may replace one of the same tick. OD-117 replaces this rule for a sound with one voice, and question 5 in Section 12 asks the owner about the other cases.
 - Ends and starts have separate lists in the order of their frames. CPU1 merges the two lists of a tick by frame, with ends first in the same frame, so a note shorter than a tick starts before it ends.
@@ -174,10 +175,10 @@ The clips share a pool of 64 note chunks (8 notes) and a pool of 64 lane pages (
 | The note effects at two steps, which the notes of a block share | 4 x 2 x 24 | 192 |
 | The movement that each lane makes, a count of the edits of each clip, and one of the replaced and removed modules of each track | 4 x 8 x 24 + 16 x 2 + 4 x 4 | 816 |
 | Arriving notes, external clock | 32 x 12 + 128 | 512 |
-| Output of a block | Section 3.5 | 3,728 |
+| Output of a block | Section 3.5 | 3,732 |
 | Recorded notes that the clip does not have yet (Section 6.4) | 32 x 48 + 16 | 1,552 |
 | History for the undo (Section 6.3) | 256 x 16 + 64 | 4,160 |
-| Total in RAM, 33.9 KiB | | 34,752 |
+| Total in RAM, 33.9 KiB | | 34,756 |
 
 The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. The open project shares 56 KiB with a second project of 15,992 bytes (Section 7.1 of `docs/design/architecture.md`), so 6.4 KiB stay free. The chops of a sampler, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
 
@@ -652,7 +653,7 @@ impl Sequencer {
 - `Frames` counts from the first frame of the first block, and neither a start nor `reset` changes it. A message that arrived before the one that was passed before it plays with that one.
 - Per block, the firmware passes at most 32 note messages, 16 commands, and 8 clock messages, and keeps the rest in its queue. The crate refuses a note message beyond 32, so the firmware can pass it again and no end is lost. Per track, the crate scans the at most 128 notes of a clip once for each step, at most one step per pulse. An edit and a launch add one scan each. The shortest step lasts 80 pulses and a block at most 14, so an ordinary block scans for one step. A pulse also looks at the 16 sounding notes and their repeats, and a block at 48 waiting and 16 held notes. A clip change, an edit, or a jump also searches 8 lanes of at most 64 steps. Any other block searches only the lanes whose segment ends.
 - The firmware also applies the seed and the lane changes of the output to its own `Patch` of each track, so the copies on both cores stay equal.
-- This design uses three functions that `docs/design/modulation.md` specifies: `hash`, `start_clip` with an origin, and `TrackModulation::modulation`, the sum of the modulation of a parameter without its base value and lane.
+- This design uses four functions that `docs/design/modulation.md` specifies: `hash`, `start_song`, `start_clip` with an origin, and `TrackModulation::modulation`, the sum of the modulation of a parameter without its base value and lane.
 
 ## 11. Host Tests
 

@@ -52,7 +52,8 @@ pub use descriptor::{
 };
 pub use hash::hash;
 pub use modulator::{
-    Modulator, ModulatorCurve, ModulatorKind, ModulatorPosition, numbers as modulator_numbers,
+    Modulator, ModulatorCurve, ModulatorKind, ModulatorPosition, Polarity,
+    numbers as modulator_numbers,
 };
 pub use number::{
     Amount, ConnectionIndex, InsertIndex, LaneIndex, MacroIndex, Norm, ParameterIndex, RangeError,

@@ -533,6 +533,9 @@ impl Chain {
     /// fewer ticks have those.
     #[inline(never)]
     fn apply_changes(&mut self, input: &TrackInput<'_>, tick: TickIndex, report: &mut TrackReport) {
+        if input.events.starts_song(tick) {
+            self.modulation.start_song();
+        }
         let changes = input.events.changes(input.track, tick);
         changes.for_each(|change| self.apply(change, input.recordings, report));
     }

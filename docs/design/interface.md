@@ -784,13 +784,13 @@ The view shows the four modulators of one track (OD-206), as the sketch with fou
 
 Each card shows the shape, a dot at the present position, and the number of connections. ALGORITHM changes the kind of the selected modulator.
 
-The switch between unipolar and bipolar (OD-107) is the knob `Polarity` on the second page of the LFO and of random (Section 3.7 of `docs/design/interface-code.md`). The envelope and the steps have none.
+The switch between unipolar and bipolar (OD-107) is the knob `Polarity` on the second page of each modulator (Section 3.7 of `docs/design/interface-code.md`).
 
 Badges with the numbers 1 to 4 mark the modulators on every screen. They have no colour of their own, because the main colours stand for the tracks (OD-72). A badge is white, and yellow when its modulator is selected.
 
 Section 3.7 of `docs/design/interface-code.md` lists what each knob does on the pages that exist. The LFO has no fade-in (OD-205).
 
-On the page of the steps, the white keys select one of the 16 steps and do not play the instrument. The selected step is yellow, and the playing one is white. The content of the second page of the steps is open.
+On the page of the steps, the white keys select one of the 16 steps and do not play the instrument. The selected step is yellow, and the playing one is white.
 
 #### 5.10.3. Assigning a Modulator
 

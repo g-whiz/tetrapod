@@ -2,7 +2,8 @@
 //! moved values.
 
 use vave_mod::{
-    Amount, ModulatorCurve, ModulatorKind, ModulatorPosition, Norm, Place, SLOTS, SlotIndex, Source,
+    Amount, ModulatorCurve, ModulatorKind, ModulatorPosition, Norm, Place, Polarity, SLOTS,
+    SlotIndex, Source,
 };
 use vave_seq::TrackIndex;
 
@@ -25,7 +26,7 @@ use crate::{
     live::Moved,
     modulators::{
         Connection, Destination, Field, ModulatorSettings, Setting, is_movable, pages, parameter,
-        sources,
+        percent_of, sources,
     },
     pages::MAIN_VALUES,
     shapes,
@@ -64,8 +65,12 @@ enum Movement {
         first: u32,
         count: u8,
     },
-    /// The stages of an envelope, with the places where they end.
-    Stages([f32; 5]),
+    /// The stages of an envelope.
+    Stages {
+        /// The places where they end.
+        ends: [f32; 5],
+        polarity: Polarity,
+    },
 }
 
 impl Plot {
@@ -81,7 +86,10 @@ impl Plot {
             count,
         };
         let movement = match kind {
-            ModulatorKind::Envelope => Movement::Stages(ends(settings)),
+            ModulatorKind::Envelope => Movement::Stages {
+                ends: ends(settings),
+                polarity: settings.polarity(),
+            },
             ModulatorKind::Lfo => cycles(1),
             ModulatorKind::Steps => cycles(settings.choice(Setting::Length) + 1),
             ModulatorKind::Random => {
@@ -112,14 +120,14 @@ impl Plot {
     const fn window(&self) -> (u32, u32) {
         match self.movement {
             Movement::Cycles { note, first, .. } => (note, first),
-            Movement::Stages(_) => (0, 0),
+            Movement::Stages { .. } => (0, 0),
         }
     }
 
     /// Returns the height of the curve at a place, both from 0 to 1.
     fn height(&mut self, place: f32) -> f32 {
         let position = match &self.movement {
-            Movement::Stages(ends) => {
+            Movement::Stages { ends, .. } => {
                 let mut start = 0.0;
                 let mut found = ModulatorPosition::new(self.kind, 0, 5, 0.0);
                 for (stage, end) in (0..).zip(*ends) {
@@ -149,8 +157,11 @@ impl Plot {
     fn height_at(&mut self, position: ModulatorPosition) -> f32 {
         let output = self.curve.output(position);
         match self.movement {
-            Movement::Stages(_) => output,
-            Movement::Cycles { .. } => 0.5 + 0.5 * output,
+            Movement::Stages {
+                polarity: Polarity::Unipolar,
+                ..
+            } => output,
+            Movement::Stages { .. } | Movement::Cycles { .. } => 0.5 + 0.5 * output,
         }
     }
 
@@ -158,7 +169,7 @@ impl Plot {
     fn point(&mut self) -> Option<(f32, f32)> {
         let position = self.position?;
         let place = match &self.movement {
-            Movement::Stages(ends) => {
+            Movement::Stages { ends, .. } => {
                 let stage = usize::try_from(position.cycle()).ok()?;
                 let end = *ends.get(stage)?;
                 let start = stage.checked_sub(1).and_then(|before| ends.get(before));
@@ -176,10 +187,13 @@ impl Plot {
 
     fn draw(&mut self, canvas: &mut Canvas<'_>, area: Area, look: &Look) {
         match self.movement {
-            Movement::Stages(_) => {
+            Movement::Stages {
+                polarity: Polarity::Unipolar,
+                ..
+            } => {
                 curve(canvas, area, 1, &look.filled(), |place| self.height(place));
             }
-            Movement::Cycles { .. } => {
+            Movement::Stages { .. } | Movement::Cycles { .. } => {
                 let middle = area.y + area.height / 2;
                 canvas.fill(Area::new(area.x, middle, area.width, 1), look.guide());
                 curve(canvas, area, 1, &look.line(), |place| self.height(place));
@@ -468,7 +482,11 @@ pub(super) fn page(canvas: &mut Canvas<'_>, interface: &Interface, session: &Ses
                     let Some(value) = settings.steps().get(step) else {
                         continue;
                     };
-                    (&shapes::SOUND_LEVEL, percent(*value), "%")
+                    let label = match settings.polarity() {
+                        Polarity::Bipolar => percent(*value),
+                        Polarity::Unipolar => percent_of_way(*value),
+                    };
+                    (&shapes::SOUND_LEVEL, label, "%")
                 }
                 Some(Field::Setting(setting)) => {
                     let Some(descriptor) = parameter(kind, setting) else {
@@ -519,6 +537,12 @@ fn percent(amount: Amount) -> Label {
     let rounded = i16::try_from(rounded).unwrap_or_default();
     let sign = if rounded > 0 { "+" } else { "" };
     Label::new(format_args!("{sign}{rounded}"))
+}
+
+/// Writes the output of a unipolar step in percent.
+fn percent_of_way(amount: Amount) -> Label {
+    let steps = amount.steps().abs_diff(-Amount::ONE.steps());
+    Label::new(format_args!("{}", percent_of(Norm::saturating(steps))))
 }
 
 /// Draws the selected source, and by how much it moves the value of each knob.
@@ -1036,4 +1060,19 @@ pub(crate) fn moving_marks(
         *place = target.and_then(|target| mark(column, target, row));
     }
     marks
+}
+
+#[cfg(test)]
+mod tests {
+    use vave_mod::Amount;
+
+    use super::percent_of_way;
+
+    #[test]
+    fn a_unipolar_step_shows_its_output_from_the_lowest_to_the_highest() {
+        for (steps, percent) in [(-16_384, "0"), (0, "50"), (1_638, "55"), (16_384, "100")] {
+            let amount = Amount::new(steps).unwrap();
+            assert_eq!(percent_of_way(amount).as_str(), percent);
+        }
+    }
 }

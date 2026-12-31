@@ -179,6 +179,9 @@ fn play(project: &Project, blocks: usize, heard: &[u8]) -> Sound {
                 if !heard.contains(&index.number()) {
                     continue;
                 }
+                if output.starts_song(tick) {
+                    track.modulation.start_song();
+                }
                 for event in output.events(*index, tick) {
                     track.apply(event, &recordings);
                 }

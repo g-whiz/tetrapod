@@ -62,7 +62,7 @@ pub(crate) fn add_module(
     change(project, on, PatchChange::Module(place, Some(module)));
 }
 
-/// Gives every parameter of the tracks and of the shared modules a random value.
+/// Gives every parameter that the modules of version 1 had at first a random value.
 fn set_values(project: &mut Project, random: &mut Random) {
     for on in 0..4 {
         for place in places() {
@@ -70,7 +70,7 @@ fn set_values(project: &mut Project, random: &mut Random) {
             let descriptors = patch
                 .module(place)
                 .map_or(&[][..], |module| module.parameters());
-            for descriptor in descriptors {
+            for descriptor in descriptors.iter().filter(|entry| !entry.is_later()) {
                 let patch = &project.patches()[usize::from(on)];
                 let parameter = patch.parameter(place, descriptor.number()).unwrap();
                 change(project, on, PatchChange::Base(parameter, random.norm()));
@@ -83,6 +83,23 @@ fn set_values(project: &mut Project, random: &mut Random) {
             .map_or(&[][..], |module| module.parameters())
         {
             shared.set(descriptor.number(), random.norm()).unwrap();
+        }
+    }
+}
+
+/// Gives each parameter that joined the modules of the tracks later the next of `values`.
+pub(crate) fn set_later_values(project: &mut Project, mut values: impl FnMut() -> Norm) {
+    for on in 0..4 {
+        for place in places() {
+            let patch = &project.patches()[usize::from(on)];
+            let parameters: Vec<_> = patch
+                .parameters(place)
+                .filter(|(descriptor, _)| descriptor.is_later())
+                .map(|(_, parameter)| parameter)
+                .collect();
+            for parameter in parameters {
+                change(project, on, PatchChange::Base(parameter, values()));
+            }
         }
     }
 }
@@ -496,6 +513,7 @@ pub(crate) fn random(seed: u32) -> Project {
         random_track(&mut project, on, instrument, share, random);
     }
     set_values(&mut project, random);
+    set_later_values(&mut project, || random.norm());
     for on in 0..4 {
         for place in 0..4 {
             if random.chance(share) {

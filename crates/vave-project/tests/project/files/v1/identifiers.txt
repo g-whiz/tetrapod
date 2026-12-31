@@ -1902,6 +1902,11 @@ slot, module 1, parameter 4 Release: takes a connection
 slot, module 1, parameter 5 Bend: Track Exponential { min: 0.0625, octaves: 8.0 }
 slot, module 1, parameter 5 Bend: takes a lane
 slot, module 1, parameter 5 Bend: takes a connection
+slot, module 1, parameter 6 Polarity: Track Choices
+slot, module 1, parameter 6 Polarity: entry 0 Bipolar
+slot, module 1, parameter 6 Polarity: entry 1 Unipolar
+slot, module 1, parameter 6 Polarity: entry 1 by default
+slot, module 1, parameter 6 Polarity: takes a lane
 slot, module 2
 slot, module 2: first parameters 0-4
 slot, module 2, parameter 0 Length: Track Choices
@@ -1947,6 +1952,11 @@ slot, module 2, parameter 4 Restart: Track Choices
 slot, module 2, parameter 4 Restart: entry 0 Note
 slot, module 2, parameter 4 Restart: entry 1 Clip
 slot, module 2, parameter 4 Restart: entry 2 Never
+slot, module 2, parameter 5 Polarity: Track Choices
+slot, module 2, parameter 5 Polarity: entry 0 Bipolar
+slot, module 2, parameter 5 Polarity: entry 1 Unipolar
+slot, module 2, parameter 5 Polarity: entry 0 by default
+slot, module 2, parameter 5 Polarity: takes a lane
 slot, module 3
 slot, module 3: first parameters 0-7
 slot, module 3, parameter 0 Rate: Track Exponential { min: 0.01, octaves: 11.965784 }

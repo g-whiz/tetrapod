@@ -1,6 +1,6 @@
 use vave_mod::{
-    Interpolation, Lane, LaneIndex, Modulator, ModulatorKind, Norm, ParameterIndex, PatchChange,
-    Place, SlotIndex, TICK_FRAMES, TrackModulation,
+    Amount, Connection, ConnectionIndex, Interpolation, Lane, LaneIndex, Modulator, ModulatorKind,
+    Norm, ParameterIndex, PatchChange, Place, SlotIndex, Source, TICK_FRAMES, TrackModulation,
 };
 use vave_seq::{
     BLOCK_FRAMES, BlockOutput, ClipId, ClipSettings, ClipStep, Clock, Command, Degree, Edit, Event,
@@ -92,6 +92,9 @@ impl Engine {
         stage.frame += u32::from(BLOCK_FRAMES);
         TickIndex::all()
             .map(|tick| {
+                if output.starts_song(tick) {
+                    self.modulation.start_song();
+                }
                 for event in output.events(track(0), tick) {
                     match event {
                         Event::Patch(change) => self.modulation.apply(&change).unwrap(),
@@ -619,6 +622,68 @@ fn the_seed_goes_out_at_a_start_and_after_a_change() {
     assert_eq!(seeds(&mut stage), []);
     stage.sequencer.command(Command::Start);
     assert_eq!(seeds(&mut stage), [seed(77)]);
+}
+
+/// A random modulator that never restarts by itself moves the rate of an LFO.
+#[test]
+fn a_take_after_a_count_in_and_its_playback_have_the_same_random_values() {
+    const TICKS_OF_BAR: usize = 2_000;
+    let mut stage = Stage::new();
+    let [slot, moved] = [0, 1].map(|number| SlotIndex::new(number).unwrap());
+    let patch = &mut stage.patches[0];
+    for (slot, kind) in [(slot, ModulatorKind::Random), (moved, ModulatorKind::Lfo)] {
+        let change = PatchChange::Slot(slot, Some(Modulator::new(kind)));
+        patch.apply(&change).unwrap();
+    }
+    let parameter = |place, number| patch.parameter(place, number).unwrap();
+    let [speed, restart] = [0, 5].map(|number| parameter(Place::Slot(slot), number));
+    let rate = parameter(Place::Slot(moved), 1);
+    let connection = Connection::new(Source::Slot(slot), rate, Amount::ONE);
+    for change in [
+        PatchChange::Base(speed, Norm::saturating(28_000)),
+        PatchChange::Base(restart, Norm::for_choice(2, 3)),
+        PatchChange::Connection(ConnectionIndex::new(0).unwrap(), Some(connection)),
+    ] {
+        patch.apply(&change).unwrap();
+    }
+    let mut engine = Engine::new(&stage);
+    engine.load(&mut stage, rate, None);
+    stage.launch(0, 0);
+    let mut play = |is_take: bool, seed: u32| {
+        stage.edit(Edit::Seed(seed));
+        for _ in 0..123 {
+            engine.block(&mut stage, rate);
+        }
+        if is_take {
+            stage.sequencer.command(Command::Record(track(0)));
+        }
+        stage.sequencer.command(Command::Start);
+        let mut values = Vec::new();
+        let mut has_started = false;
+        while values.len() < TICKS_OF_BAR {
+            let block = engine.block(&mut stage, rate);
+            let start = TickIndex::all().position(|tick| engine.output.starts_song(tick));
+            assert!(!has_started || start.is_none());
+            has_started |= start.is_some();
+            if has_started {
+                values.extend_from_slice(&block[start.unwrap_or(0)..]);
+            }
+        }
+        values.truncate(TICKS_OF_BAR);
+        stage.sequencer.command(Command::EndRecording);
+        stage.sequencer.command(Command::Stop);
+        values
+    };
+    let take = play(true, 0);
+    let changes = take
+        .windows(2)
+        .filter(|pair| pair[0].to_bits() != pair[1].to_bits());
+    assert!(changes.count() > 5);
+    assert!(play(false, 0) == take, "the playback of the take");
+    let other = play(true, 77);
+    assert!(other != take, "a new seed gives new values");
+    assert!(play(false, 77) == other, "the playback of the second take");
+    assert!(play(false, 0) == take, "the playback of the take");
 }
 
 #[test]

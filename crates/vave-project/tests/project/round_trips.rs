@@ -1,14 +1,14 @@
 use core::panic::AssertUnwindSafe;
 use std::panic::{catch_unwind, resume_unwind};
 
-use vave_mod::PatchChange;
+use vave_mod::{Norm, PatchChange};
 use vave_project::Project;
 use vave_seq::{Edit, RepeatLevel, Repeats, Swing, SwingGrid};
 
 use crate::{
     compare::assert_same,
     modules::CATALOGUE,
-    projects::{clip, edit, largest, note, random, typical},
+    projects::{clip, edit, largest, note, random, set_later_values, typical},
     raw::{body_of, load, stored},
 };
 
@@ -98,7 +98,9 @@ fn a_typical_project_survives_a_round_trip() {
 
 #[test]
 fn the_largest_project_has_the_calculated_size() {
-    assert_eq!(round_trip(&largest()), CATALOGUE.largest_body());
+    let mut project = largest();
+    set_later_values(&mut project, || Norm::ONE);
+    assert_eq!(round_trip(&project), CATALOGUE.largest_body());
 }
 
 #[test]

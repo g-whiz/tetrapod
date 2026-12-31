@@ -302,21 +302,18 @@ fn shared_module(sink: &mut dyn Sink, place: u8, shared: &SharedModule) {
     }
 }
 
-/// Writes a value for each number up to the highest one of the module.
+/// Writes a value for each number up to the highest one that the project needs.
 ///
 /// A parameter that joined the module later and has its default is written like one that
 /// the module does not have, so an older firmware that does not know it accepts the
-/// project.
+/// project. At the end, it is left out, so an older project keeps its bytes.
 fn values(
     sink: &mut dyn Sink,
     module: &ModuleDescriptor,
     value: &dyn Fn(u8) -> Option<(&'static Descriptor, Norm)>,
 ) {
-    let numbers = module.parameters().iter().map(Descriptor::number);
-    let count = numbers.max().map_or(0, |number| number.saturating_add(1));
-    sink.put(&[count]);
-    for number in 0..count {
-        let stored = value(number).map_or(NO_VALUE, |(descriptor, value)| {
+    let stored = |number| {
+        value(number).map_or(NO_VALUE, |(descriptor, value)| {
             let stored = |value| value::stored(descriptor.curve(), value);
             let is_default = stored(value) == stored(descriptor.default_value());
             if descriptor.is_later() && is_default {
@@ -324,8 +321,14 @@ fn values(
             } else {
                 stored(value)
             }
-        });
-        sink.put(&stored.to_le_bytes());
+        })
+    };
+    let numbers = module.parameters().iter().map(Descriptor::number);
+    let needed = numbers.filter(|number| stored(*number) != NO_VALUE);
+    let count = needed.max().map_or(0, |number| number.saturating_add(1));
+    sink.put(&[count]);
+    for number in 0..count {
+        sink.put(&stored(number).to_le_bytes());
     }
 }
 

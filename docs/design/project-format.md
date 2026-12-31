@@ -166,7 +166,7 @@ The largest body follows from the counts in `vave-seq` and `vave-mod`, with 4 sl
 | Body | | 14,527 | 3,632 |
 | Flash place, with 512 bytes for the pages of the header and the confirmation | | 15,039 | 4,144 |
 
-`Catalogue::new` calculates the largest body for the modules of a catalogue. That of `CATALOGUE` is 13,528 bytes. The slots above count the 8 parameters that a slot may have. The step modulator has the largest record of all kinds and only 5 parameters, so with otherwise full places the calculation gives 14,431 bytes. Only one track can have a sampler (OD-49), so the chops count once. With chops on all 4 tracks, the body would take 15,499 bytes and still fit.
+`Catalogue::new` calculates the largest body for the modules of a catalogue. That of `CATALOGUE` is 13,560 bytes. The slots above count the 8 parameters that a slot may have. The step modulator has the largest record of all kinds and only 6 parameters, so with otherwise full places the calculation gives 14,463 bytes. Only one track can have a sampler (OD-49), so the chops count once. With chops on all 4 tracks, the body would take 15,499 bytes and still fit.
 
 The typical project is an assumption, because no project exists yet. Its modules are those of `docs/design/engine.md`:
 
@@ -295,7 +295,7 @@ Each record starts with its number, and the numbers in a section are strictly as
 - In the step bits of a lane, bit s modulo 8 of byte s / 8 stands for step s. Notes and values after the last step of a clip are stored too, because the `Song` keeps them.
 - The first byte of a note holds two values. Bits 0 to 5 are the step, and bits 6 and 7 say how the level of the repeats goes on: 0 stays, 1 falls, 2 rises. The last byte is the number of repeats less 1, from 0 to 7, so its bits 3 to 7 are 0. No swing is stored (OD-120), and neither are the 2 bits for each note that say whether a swing, an undo, or a redo has just moved it (Section 4.1 of `docs/design/sequencer.md`). They matter only while the clip plays, and a load clears them.
 - The pitch byte holds a note or a scale degree, and the next byte of the note the fine offset, as PROP-13 asks.
-- The count n of a module is its highest parameter number plus 1. The value at place i belongs to parameter number i. A number that the module does not have holds `0xFFFF`, which no value uses. So does a parameter that joined the module later (rule 6 in Section 3.4) and has the stored form of its default. An older firmware therefore accepts the module as long as nobody uses the parameter (Section 8).
+- The count n of a module or a slot is the highest parameter number that has a value in the project, plus 1. The value at place i belongs to parameter number i. A number that the module does not have holds `0xFFFF`, which no value uses. So does a parameter that joined the module later (rule 6 in Section 3.4) and has the stored form of its default. An older firmware therefore accepts the module as long as nobody uses the parameter (Section 8). Such parameters at the end of the table are left out, so a project from before them keeps its bytes.
 - The order of the notes in a clip has no meaning in `Song`, so sorting them loses nothing.
 
 The settings of a chop are the 12 bytes of `ChopSettings::to_bytes` (Section 4.2.9 of `docs/design/engine.md`):
@@ -755,11 +755,11 @@ The firmware holds a second `Project` in RAM. It loads the next project there be
 | Memory | Bytes |
 | --- | --- |
 | Room for both projects, 56 KiB | 57,344 |
-| Song, patches, and state of `vave-seq`, with 4,160 bytes for the history of the undo | 34,752 |
+| Song, patches, and state of `vave-seq`, with 4,160 bytes for the history of the undo | 34,756 |
 | Settings, chops, and shared modules of the open project | 1,768 |
 | Scratch `Patch` of a check | 964 |
 | Second `Project` | 15,992 |
-| Free, for the state of the screen | 3,868 |
+| Free, for the state of the screen | 3,864 |
 
 The sizes are calculated for the device. Section 7.1 of `docs/design/architecture.md` proposes the 56 KiB as one row for both projects. The history belongs to the open project and is emptied by a switch, so it needs no second one.
 

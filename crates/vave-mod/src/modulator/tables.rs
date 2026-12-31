@@ -107,8 +107,9 @@ const fn restart(number: u8) -> Descriptor {
     choice(number, "Restart", RESTART_NAMES, 0).with_access(Access::Fixed)
 }
 
-const fn polarity(number: u8) -> Descriptor {
-    choice(number, "Polarity", POLARITY_NAMES, 0)
+/// `default` is the number of an entry of [`POLARITIES`].
+const fn polarity(number: u8, default: usize) -> Descriptor {
+    choice(number, "Polarity", POLARITY_NAMES, default)
 }
 
 /// From 0.01 to 40 Hz, with 1 Hz as the default.
@@ -170,7 +171,7 @@ pub(super) const LFO: ModuleDescriptor = modulator(
             Norm::HALF,
         ),
         restart(lfo::RESTART),
-        polarity(lfo::POLARITY),
+        polarity(lfo::POLARITY, 0),
     ],
 );
 
@@ -198,6 +199,7 @@ pub(super) const ENVELOPE: ModuleDescriptor = modulator(
             },
             Norm::HALF,
         ),
+        polarity(envelope::POLARITY, 1).added_later(),
     ],
 );
 
@@ -209,6 +211,7 @@ pub(super) const STEP_SEQUENCE: ModuleDescriptor = modulator(
         division(steps::DIVISION),
         share(steps::SLEW, "Slew", Norm::ZERO),
         restart(steps::RESTART),
+        polarity(steps::POLARITY, 0).added_later(),
     ],
 );
 
@@ -230,7 +233,7 @@ pub(super) const RANDOM: ModuleDescriptor = modulator(
             Norm::ONE,
         ),
         restart(random::RESTART),
-        polarity(random::POLARITY),
+        polarity(random::POLARITY, 0),
         choice(random::REPEAT, "Repeat", REPEATS, 0),
     ],
 );

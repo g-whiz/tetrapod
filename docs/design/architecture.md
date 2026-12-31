@@ -476,9 +476,9 @@ The linker script gives static data, code in RAM, and both stacks 496 KiB. This 
 | Loops of the metal oscillators for both drum kits (Section 4.3.3 of `docs/design/engine.md`) | 15 |
 | Reserve | 9 |
 
-Of the 56 KiB for both projects, the open one uses 34,752 bytes so far, with 4,160 bytes for the history of the undo (Section 4 of `docs/design/sequencer.md`). The second project takes 15,992 bytes (Section 7.9 of `docs/design/project-format.md`).
+Of the 56 KiB for both projects, the open one uses 34,756 bytes so far, with 4,160 bytes for the history of the undo (Section 4 of `docs/design/sequencer.md`). The second project takes 15,992 bytes (Section 7.9 of `docs/design/project-format.md`).
 
-Together they take 50,744 bytes, or 49.6 KiB, so 6.4 KiB of the row stay free (calculated). The settings and the chops of the open project and the state of the screen also need room there, and Section 7.9 of `docs/design/project-format.md` counts what is left for the screen.
+Together they take 50,748 bytes, or 49.6 KiB, so 6.4 KiB of the row stay free (calculated). The settings and the chops of the open project and the state of the screen also need room there, and Section 7.9 of `docs/design/project-format.md` counts what is left for the screen.
 
 The main code has a stack of 16 KiB, and the interrupts have one of 4 KiB directly below it. `crates/vave-firmware/stacks.ld` sets both sizes and fails the build if the static data reaches the stacks. The kernels already fill three quarters of a stack of 8 KiB, and rendering on CPU0 (PROP-4) comes on top of the main loop. The interrupts use little, because none of them renders (Section 6.1). `just check-device-stack-depth` reports the use of both stacks (Section 5 of `docs/design/device-toolchain.md`). CPU1 needs a stack of its own, which has to fit into the other 12 KiB of the row.
 
