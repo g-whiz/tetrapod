@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'USAGE'
+usage: self-test-version-number
+
+Runs scripts/version-number in a throwaway repository in a temporary directory, with a
+local bare repository as origin. Exits 1 at the first result that is not as expected.
+USAGE
+}
+
+if [[ $# -gt 0 ]]; then
+    usage
+    [[ "$1" == "-h" || "$1" == "--help" ]] && exit 0
+    exit 2
+fi
+
+scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf -- "${work}"' EXIT
+
+while IFS= read -r variable; do
+    unset "${variable}"
+done < <(compgen -e GIT_ || true)
+export GIT_CONFIG_NOSYSTEM=1
+export GIT_CONFIG_GLOBAL="${work}/gitconfig"
+git config --global user.name Test
+git config --global user.email test@example.com
+git config --global init.defaultBranch main
+
+fail() {
+    printf 'version-number self-test failed: %s\n' "$*" >&2
+    exit 1
+}
+
+same() {
+    [[ "$1" == "$2" ]] || fail "expected '$2', got '$1'"
+}
+
+readonly TIME="2026-01-31 23:59"
+
+tags() {
+    git for-each-ref refs/tags
+    git --git-dir=../origin.git for-each-ref refs/tags
+}
+
+refuses() {
+    local reason="$1" before output status=0
+    shift
+    before="$(tags)"
+    output="$("${scripts}/version-number" "$@" 2>&1)" || status=$?
+    [[ ${status} -ne 0 ]] || fail "accepted: $*"
+    [[ "${output}" == *"${reason}"* ]] || fail "no '${reason}' for '$*' in: ${output}"
+    same "$(tags)" "${before}"
+}
+
+commit() {
+    git add --all
+    git commit --quiet --allow-empty --message "$1"
+    git rev-parse HEAD
+}
+
+crate() {
+    mkdir -p "$1/src"
+    touch "$1/src/lib.rs"
+    printf '[package]\nname = "%s"\n%s\nedition = "2024"\n' "${1##*/}" "$2" >"$1/Cargo.toml"
+}
+
+git init --quiet --bare "${work}/origin.git"
+git init --quiet "${work}/repo"
+cd "${work}/repo"
+git remote add origin ../origin.git
+crate crates/vave-one 'version.workspace = true'
+crate crates/vave-two 'version.workspace = true'
+printf '\n[dependencies]\nvave-one.workspace = true\n' >>crates/vave-two/Cargo.toml
+crate tools/vave-emulator-runner 'version = "0.1.0"'
+printf '\n[workspace]\n\n[dependencies]\nvave-one = { path = "../../crates/vave-one", version = "0.1.0" }\n' \
+    >>tools/vave-emulator-runner/Cargo.toml
+cat >Cargo.toml <<'MANIFEST'
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+
+[workspace.dependencies]
+vave-one = { path = "crates/vave-one", version = "0.1.0" }
+
+[workspace.metadata.other]
+version = "0.1.0"
+MANIFEST
+cargo generate-lockfile --quiet --offline
+cargo generate-lockfile --quiet --offline --manifest-path tools/vave-emulator-runner/Cargo.toml
+first="$(commit "Start")"
+
+for version in 0.2 0.2.0.0 v0.2.0 0.02.0 0.2.0-pre ""; do
+    refuses "is not a version" bump "${version}"
+done
+same "$(git status --porcelain)" ""
+
+"${scripts}/version-number" bump 0.2.0
+same "$(git diff --unified=0 --no-color | grep '^[-+][^-+]' | LC_ALL=C sort | uniq --count | sed 's/^ *//')" \
+    '1 +vave-one = { path = "../../crates/vave-one", version = "0.2.0" }
+1 +vave-one = { path = "crates/vave-one", version = "0.2.0" }
+4 +version = "0.2.0"
+1 -vave-one = { path = "../../crates/vave-one", version = "0.1.0" }
+1 -vave-one = { path = "crates/vave-one", version = "0.1.0" }
+4 -version = "0.1.0"'
+second="$(commit "Bump")"
+third="$(commit "Go on")"
+git push --quiet origin main
+side="$(commit "Stay here")"
+
+for hash in main HEAD "${second:0:6}" "${second}0" "-d"; do
+    refuses "is not the hash of a commit" tag "${hash}" "${TIME}"
+done
+for time in "2026-01-31" "2026-02-30 10:00" "2026-01-31 24:00" "2026-01-31T23:59" "now"; do
+    refuses "is not a time" tag "${second}" "${time}"
+done
+refuses "usage:" tag "${second}"
+refuses "there is no commit" tag 0123456789abcdef "${TIME}"
+refuses "is not on main of origin" tag "${side}" "${TIME}"
+refuses "has the version 0.1.0" tag "${first}" "${TIME}"
+
+printf '#!/usr/bin/env bash\nexit 1\n' >../origin.git/hooks/pre-receive
+chmod +x ../origin.git/hooks/pre-receive
+refuses "cannot push v0.2.0" tag "${second}" "${TIME}"
+rm ../origin.git/hooks/pre-receive
+
+git tag --annotate --message "Not for origin" other
+"${scripts}/version-number" tag "${second:0:12}" "${TIME}"
+for directory in .git ../origin.git; do
+    same "$(git --git-dir="${directory}" for-each-ref --format='%(objecttype) %(*objectname) %(contents)' refs/tags/v0.2.0)" \
+        "tag ${second} Version 0.2.0
+
+Written to the FM-1 on 2026-01-31 at 23:59 UTC."
+done
+same "$(git --git-dir=../origin.git for-each-ref --format='%(refname)' refs/tags)" refs/tags/v0.2.0
+
+refuses "the tag v0.2.0 exists already" tag "${third}" "${TIME}"
+git tag --delete v0.2.0 >/dev/null
+# Another checkout may have set the tag, so the one on origin counts too.
+if output="$("${scripts}/version-number" tag "${third}" "${TIME}" 2>&1)"; then
+    fail "accepted a tag that origin has"
+fi
+[[ "${output}" == *"the tag v0.2.0 exists already"* ]] || fail "unexpected: ${output}"
+git tag --annotate --message "Another version" v0.1.9 "${third}"
+sed --in-place 's/0\.2\.0/0.3.0/' Cargo.toml
+refuses "has the version tag v0.1.9 already" tag "${third}" "${TIME}"
+
+printf 'version-number self-test passed\n'
