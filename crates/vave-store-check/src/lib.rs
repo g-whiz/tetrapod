@@ -64,7 +64,7 @@ pub enum Command {
     Save {
         /// The number of the project slot.
         slot: u8,
-        /// The first letter of the name of the project.
+        /// What tells this project from another one, stored in its seed.
         letter: u8,
         /// Whether the project needs more than one sector.
         is_large: bool,

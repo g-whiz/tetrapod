@@ -334,7 +334,7 @@ coverage:
 toolchain-install:
     @scripts/toolchain-install
 
-# Build one device image into target/device: vave-firmware, vave-firmware-store, vave-firmware-test, vave-firmware-store-read, vave-firmware-store-sector, vave-firmware-emulator, vave-dsp-check, vave-prototype, vave-drawing-cost, or vave-store-check. The last three are for the emulator only
+# Build one device image into target/device: vave-firmware, vave-firmware-store, vave-firmware-test, vave-firmware-store-read, vave-firmware-store-sector, vave-firmware-emulator, vave-dsp-check, vave-prototype, vave-drawing-cost, or vave-store-check. The last five are for the emulator only
 [group('device')]
 device-build IMAGE:
     @scripts/device-build "$@"

@@ -1338,7 +1338,7 @@ These files of the test change the dependency hash. All of them are in `scripts/
 | `crates/vave-firmware/src/small_worker.rs` | The loop in assembly and its copy into retained RAM | 3, 4 |
 | `crates/vave-firmware/src/second_core.rs` | The steps, without unsafe code | 1 to 8 |
 | `crates/vave-firmware/src/second_core/device.rs` | Start and hold of CPU1, and the entry, the stacks, and the jobs of the real worker | 3 to 8 |
-| `crates/vave-firmware/src/vector.rs` | The entry of exceptions for each core | 3 to 8 |
+| `crates/vave-firmware/src/exception_entry.rs`, `vector.rs` | The entry of exceptions for each core, and its place in the vectors | 3 to 8 |
 | `crates/vave-firmware/src/instruction_cases.rs`, `interrupt_times.rs`, `service.rs` | The assembly, and the times of the handler | A |
 | `crates/vave-firmware/src/stall_counters.rs` | `DBG_CON` and the counters | B |
 | `crates/vave-firmware/src/test_commands.rs` | A command for each step | All |

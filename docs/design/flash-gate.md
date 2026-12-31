@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-29 |
+| Date | 2026-12-31 |
 | Applies to | The programs that package a build, check it, write it to the unit, and talk to the unit |
 
 ## Abstract
@@ -127,7 +127,7 @@ On the Raspberry Pi 2, the errors that programs print go to a file of the attemp
 
 For `flash-approved`, a valid stamp stands for the runs of `silence`, `sound`, `recovery-block`, and `recovery` in every row (Section 5.2).
 
-Three rows are weaker than the requirement for now. A test build is silent and the firmware has no USB audio, so `sound` runs on the release build of the same commit instead. The firmware saves nothing, so the flash code check and the unchanged flash replace the test with a known pattern until a build has a store. The toolchain archives are checked when they are unpacked, and nothing checks the unpacked compiler, standard library, LLVM tools, Cargo, and packager again.
+Three rows are weaker than the requirement for now. A test build is silent and the firmware has no USB audio, so `sound` runs on the release build of the same commit instead. The builds without a store save nothing, so for them the flash code check and the unchanged flash replace the test with a known pattern. For `vave-firmware-store`, `just check-device-store-projects` makes this test (Section 6.2 of `docs/design/flash-storage.md`), and the gate does not run it. The toolchain archives are checked when they are unpacked, and nothing checks the unpacked compiler, standard library, LLVM tools, Cargo, and packager again.
 
 The gate shows each line of a check when the check prints it. A check that waits in the queue of the emulator runs (Section 8.2 of `docs/design/device-toolchain.md`) says so at once.
 
@@ -161,7 +161,7 @@ Safe Rust cannot reach a register, except through the safe functions of the crat
 | Recovery core | The core hash covers its bytes. | `recovery-hashes` |
 | Code that runs from RAM | Only functions of the crates of the sound and of the screen. The two lists of them are on no hash (OD-198 in Section 3 of `docs/design/architecture.md`), and the files that limit it are on the dependency list. | `build.rs`, and `check-ram-code`, which `device-build` runs before a build replaces the one of before (Section 3.5 of `docs/design/device-toolchain.md`) |
 
-For the four builds of the firmware that the gate checks, `device-build` writes `target/device/IMAGE.record` from the JSON messages of Cargo. After the build of the image, it lets the compiler check the same code once more with `--force-warn=unsafe_code` and `--force-warn=unstable_features`. The lint `unsafe_code` then reports each place, also below an `#[expect]`, and it covers `global_asm!`, `no_mangle`, and `link_section`. The image itself is built without this option, because the option turns the error for unexpected unsafe code into a warning. The rejected alternative was a search of the source text, which macros and other spellings escape.
+For the five builds of the firmware that the gate checks, `device-build` writes `target/device/IMAGE.record` from the JSON messages of Cargo. After the build of the image, it lets the compiler check the same code once more with `--force-warn=unsafe_code` and `--force-warn=unstable_features`. The lint `unsafe_code` then reports each place, also below an `#[expect]`, and it covers `global_asm!`, `no_mangle`, and `link_section`. The image itself is built without this option, because the option turns the error for unexpected unsafe code into a warning. The rejected alternative was a search of the source text, which macros and other spellings escape.
 
 The lint does not report unsafe code that a macro of an outside crate brings into a file (tried by this project). During the build of the image, `expand-crate` therefore lets the compiler expand the macros of each crate of the workspace with `-Zunpretty=expanded`, with the same variables as for the image. Another run has other ones, and `env!` in an `include!` could name another file there. `expand-crate` looks for `unsafe`, for the attributes and the macro that place code or symbols, and for foreign items. It names the file of the module and the files of all modules around it, and each of them has to be on the dependency list. The expanded text does not show whether a module had a file of its own, so a guess could name the wrong one. It also refuses a `#[path]` that it cannot follow. Two forms do not count, because the derives of the standard library write them, and source text needs a nightly feature for them: the marker `TrivialClone`, and an arm that cannot be reached.
 

@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-29 |
+| Date | 2026-12-31 |
 | Applies to | The crates `vave-app` and `vave-panel`, and the display, the panel, and the main loop of `vave-firmware` |
 
 ## Abstract
@@ -77,7 +77,7 @@ A version of the crate can measure instead of running the interface, without a n
 
 The second test command `17` since the start replaces the instrument with a measurement, until the next reset. `vave-app` then plays silence, takes no input, and leaves the whole panel dark, also PLAY and the test lights of Section 5.1. It draws only for the cases beside a transfer in step 6. The recovery core, USB, and the status message go on as before. Nothing writes to the flash.
 
-Only the test build holds the measurement. The feature `recovery-test` of `vave-firmware` turns on the feature `measurement` of `vave-app`, without which the crate has no dependency on `vave-kernels`. The image names only the features of `vave-firmware`, so `check-build-record` refuses a build in which another crate of the workspace has a feature, apart from this one and those of `vave-hal` in the two builds that use its driver (Section 5.1 of `docs/design/flash-gate.md`). The release build has 445,204 bytes and the test build 565,084, which leaves 20,356 of the 585,440 bytes that the linker script allows. Their static RAM without the code in RAM is 303,552 and 338,084 bytes (measured with `just device-size`). The memory is lent once, so only one `App` of a program can measure.
+Only the test build holds the measurement. The feature `recovery-test` of `vave-firmware` turns on the feature `measurement` of `vave-app`, without which the crate has no dependency on `vave-kernels`. The image names only the features of `vave-firmware`, so `check-build-record` refuses a build in which another crate of the workspace has a feature, apart from this one and those of `vave-hal` in the three builds that use its driver (Section 5.1 of `docs/design/flash-gate.md`). The release build has 445,204 bytes and the test build 565,084, which leaves 20,356 of the 585,440 bytes that the linker script allows. Their static RAM without the code in RAM is 303,552 and 338,084 bytes (measured with `just device-size`). The memory is lent once, so only one `App` of a program can measure.
 
 `SongPlayer` of `vave-kernels` plays the songs `song-busy`, `song-load`, `song-drums`, and `song-slowest` (Section 5.6 of `docs/design/benchmark.md`), one block of 128 frames in each call of `advance`. `Probes` of the same crate runs small cases, of which none uses the engine, so their times stay comparable when the engine changes. The audio output and the messages get their turn between two steps. A round consists of these steps:
 
@@ -403,7 +403,7 @@ The synthesizers stop without a fade, which can click. The limiter still bounds 
 
 Drawing gets the time that is left. CPU0 draws one step of a picture only in a pass of the main loop that played no block. CPU1 is idle then, so the shared code cache serves the drawing alone.
 
-These files on the dependency list of the recovery core differ from those of commit `b549b84f`, so the dependency hash of a build is another one: `build.rs`, `main.rs`, `ram_code.rs`, `retained.rs`, `recovery.rs`, `stop.rs`, `vector.rs`, and `second_core.rs` with `device.rs` and `steps.rs` in `vave-firmware`, `lib.rs` of `vave-app`, and the scripts `check-ram-code` and `device-build`. The code of the recovery core itself stays as it was attested.
+These files on the dependency list of the recovery core differ from those of commit `b549b84f`, so the dependency hash of a build is another one: `build.rs`, `main.rs`, `ram_code.rs`, `retained.rs`, `recovery.rs`, `stop.rs`, `exception_entry.rs`, `vector.rs`, and `second_core.rs` with `device.rs` and `steps.rs` in `vave-firmware`, `lib.rs` of `vave-app`, and the scripts `check-ram-code` and `device-build`. The code of the recovery core itself stays as it was attested.
 
 ## 7. Without a Cable
 

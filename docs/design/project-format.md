@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-29 |
+| Date | 2026-12-31 |
 | Applies to | The portable crate `vave-project`: the stored project, its versions, its validation, and the project store |
 
 ## Abstract
@@ -352,7 +352,7 @@ The alternative of decoding straight into the open project needs no scratch memo
 
 | Item | Checks before use |
 | --- | --- |
-| Header | Section 5.2, a known version, the reserved bytes, each character of the name, and the CRC of the body |
+| Header | Section 5.2, a known version, the reserved bytes, and the CRC of the body |
 | Section | Room for its header, a known identifier in ascending order, a length within the body, and content that ends exactly at that length |
 | Record | Room for each field before it is read, and a number in range and above the last one |
 | Number | The constructor of its type, such as `Tempo::new`, `Norm::new`, `TuningOffset::new`, or `Note::from_bytes`. An unknown code is refused. A field with no meaning, such as the own value of a phantom step that wraps, has to be 0. |
@@ -1026,7 +1026,7 @@ Two sequences have two interruptions and show the gap of Section 7.3. The third 
 1. `counts`, `number`, `code`, `crc`, `header`, and `project` with its catalogue.
 2. The encoder and the decoder, with the round trips, the damaged input, and the example files.
 3. The store with the simulated flash and the power cuts.
-4. The implementation of `ProjectFlash` in `vave-hal`. It exists and has run on the host and in the emulator only (`docs/design/flash-storage.md`). Two test builds link parts of it, and `vave-firmware-store` saves projects with it.
+4. The implementation of `ProjectFlash` in `vave-hal`. It exists (`docs/design/flash-storage.md`). Two test builds link parts of it and have run on the unit, and `vave-firmware-store` saves projects with it, in the emulator only so far.
 
 The first playable version has the list with all 4 projects (proposal). The store supports them from the start, and the choice at power-on (OD-60) needs the list anyway.
 

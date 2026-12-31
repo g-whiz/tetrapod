@@ -3,12 +3,12 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-29 |
+| Date | 2026-12-31 |
 | Applies to | The crate `vave-hal`, which implements the interface `ProjectFlash` of `vave-project`, and the image `vave-store-check`, which tests it in the emulator |
 
 ## Abstract
 
-The project store saves projects through an interface. This document proposes the driver behind it for the real flash: how it erases and programs the flash from which the firmware itself runs, which limits keep it away from the bootloader, the firmware, and the data of the unit, what the emulator tests, and which measurements only the unit can give. It covers saving while playback is stopped. The whole driver has run on the host and in the emulator only. The image `vave-firmware-store-read` holds only its reading half, which has run on the unit on 2026-12-30 with every result as expected. `vave-firmware-store-sector` can write a single sector and has not run there.
+The project store saves projects through an interface. This document proposes the driver behind it for the real flash: how it erases and programs the flash from which the firmware itself runs, which limits keep it away from the bootloader, the firmware, and the data of the unit, what the emulator tests, and which measurements only the unit can give. It covers saving while playback is stopped.
 
 ## 1. Introduction
 
@@ -27,7 +27,9 @@ No source reports that the storage driver of `fm1` has run on an FM-1. Its own d
 - controller: The unit of the chip that serves the window, called SFC in the sources.
 - plain range: The part of the window that the controller does not descramble.
 - raw transfer: A command that the processor sends to the flash chip byte by byte over SPI0, while the controller is off.
-- RAM routine: The one function that sends commands to the flash chip. It is in RAM only during a save.
+- RAM routine: A function that sends commands to the flash chip and is in RAM only while it is needed. There are two of them.
+- writing routine: The RAM routine that erases and programs. It is in RAM only during a save or a deletion.
+- reading routine: The RAM routine that only reads. It is in RAM only during the looks at the start.
 - standstill: The state in which the audio buffers hold only zeros and CPU1 does not use flash.
 - volatile write: A write of the status register of the flash chip after the command `50`. It lasts until the power goes off or the chip is reset.
 
@@ -62,8 +64,8 @@ The times of this unit cover the whole call of the driver, with its checks and t
 
 Two facts affect the function `bytes`, which returns a slice of the window.
 
-- **Descrambling.** The controller descrambles what the processors read through the window with the key of the chip, because packages are stored scrambled. Data that the driver writes as plain bytes would read as noise. The controller has registers for one range that it leaves alone, and felucca-bsp sets them once at the start [BSP-FLASH]. The specification of M-Bootloader says that its boot flow does not need these registers [MBOOT-SPEC], so the firmware has to set them itself.
-- **Cache.** The window is read through the cache, so old lines have to be discarded after a write. felucca-bsp uses the instruction `flushinv` on each 32 bytes [BSP-FLASH]. The assembler of the pinned toolchain accepts the instruction (checked by this project on 2026-12-24).
+- Descrambling: The controller descrambles what the processors read through the window with the key of the chip, because packages are stored scrambled. Data that the driver writes as plain bytes would read as noise. The controller has registers for one range that it leaves alone, and felucca-bsp sets them once at the start [BSP-FLASH]. The specification of M-Bootloader says that its boot flow does not need these registers [MBOOT-SPEC], so the firmware has to set them itself.
+- Cache: The window is read through the cache, so old lines have to be discarded after a write. felucca-bsp uses the instruction `flushinv` on each 32 bytes [BSP-FLASH]. The assembler of the pinned toolchain accepts the instruction (checked by this project on 2026-12-24).
 
 The driver of `fm1` avoids both, because it reads its records back with raw transfers only [RUST-RAM].
 
@@ -77,7 +79,7 @@ USB is polled by the 1 kHz service interrupt, which does not run in that time ei
 
 ### 4.1. Choice
 
-This project writes its own RAM routine. The alternatives were these:
+This project writes its own RAM routines. The alternatives were these:
 
 | Alternative | Why not |
 | --- | --- |
@@ -111,7 +113,7 @@ The image is a package of its own. Cargo joins the features of all crates that i
 
 1. Make the checks of Section 5.3. If one fails, refuse without a command to the chip.
 2. Copy the page to a buffer in RAM, for `program`.
-3. Call the RAM routine through a pointer, because RAM is too far away for a normal call [RUST-RAM].
+3. Call the writing routine through a pointer, because RAM is too far away for a normal call [RUST-RAM].
 4. In the routine, close both gates of the interrupts. Then check again what could have changed since step 1 (Section 5.3).
 5. Wait until the cache and the controller are idle. Save the registers, and compare the saved control word of the controller with the expected one (see below). Turn the controller off, and take the pins.
 6. Calculate the address, and compare it with the range of the store. Read the identifier and both status registers, which have to be the expected ones. Only then send `06`, and read the first status register again. It has to show the permission to write, not busy, and otherwise the usual value. If it is anything else, send `04` and go to step 10 with an error.
@@ -187,7 +189,7 @@ CPU1 waits and is not held, because the ROM starts it only once after a reset of
 
 If the chip stays busy, the driver resets the cores while CPU1 waits. Only a reset by the watchdog is known to stop CPU1 (Section 2.6 of `docs/research/hardware.md`), and nobody has tested a core reset there. If CPU1 went on, it would stay in its loop until the bootloader changes the word in RAM, and the recovery core would hold it at the start of the firmware (inferred). Without a fault of the chip, no save leads to this reset.
 
-The start that writes in step 2 holds CPU1. `vave-firmware-store` first tests at each start whether CPU1 can wait: 32 times, CPU1 waits, the routine that only reads turns the window off and on, and both processors then add up the same 512 words of the application through the window. If a sum differs, or CPU1 does not answer, nothing is written until the next start. This is U11 of Section 7.2 with fewer looks.
+The start that writes in step 2 holds CPU1. `vave-firmware-store` first tests at each start whether CPU1 can wait: 32 times, CPU1 waits, the reading routine turns the window off and on, and both processors then add up the same 512 words of the application through the window. If a sum differs, or CPU1 does not answer, nothing is written until the next start. This is U11 of Section 7.2 with fewer looks.
 
 Between two operations, `flash_projects.rs` waits until 350 ms have passed since the end of the last one. The driver asks for a feed of the watchdog after each operation, and learns of it up to 300 ms late (Section 5.3). Meanwhile the main loop fills the output with zeros, polls the controls, and draws. The interface obeys no press. The service interrupt also runs there and feeds the watchdog.
 
@@ -195,19 +197,19 @@ A small project took 19 operations and 6.6 s in the emulator. Nearly all of this
 
 Loading and scanning only read the window. They need no standstill.
 
-### 4.7. The Routine in RAM
+### 4.7. The Routines in RAM
 
-The routine is linked for an address in RAM, and its bytes are stored in flash. It is in RAM only during a save or a deletion:
+Each RAM routine is linked for an address in RAM, and its bytes are stored in flash. The writing routine is in RAM only during a save or a deletion:
 
 1. After the standstill, the driver copies it to a reserved buffer and compares each word with the original.
 2. It runs, once for each erase or page.
 3. After the last step, or after an error, the driver overwrites the buffer with zeros.
 
-Outside a save, a wild jump therefore finds no code that sends `06`. The checks at the start use a second, smaller routine, which holds only the reading commands and is copied and removed in the same way. felucca-bsp also runs code that it copies to RAM while the firmware runs [BSP-GUARD].
+Outside a save, a wild jump therefore finds no code that sends `06`. The checks at the start use the reading routine, which holds only the reading commands and is copied and removed in the same way. felucca-bsp also runs code that it copies to RAM while the firmware runs [BSP-GUARD].
 
 ### 4.8. Exceptions
 
-While the controller is off, an exception would jump into the window and run whatever the bus returns. In the images with the feature `store-read`, the entry of exceptions in `vector.rs` therefore lies in RAM for good, so vector 1 always points there. In all other images it lies in flash. It stays as it is: it masks interrupts and waits for the watchdog, without a stack. CPU1 needs an entry in RAM for its own exceptions too, because it waits in its loop while the window is gone. In these images, its part of the entry reads the register with the shared causes itself. In all others, it asks the recovery core, which lies in the flash. After such an exception, CPU1 stands still in RAM, the operation ends as usual, and the firmware holds CPU1 when it does not go on afterwards.
+While the controller is off, an exception would jump into the window and run whatever the bus returns. In the images with the feature `store-read`, the entry of exceptions in `exception_entry.rs` therefore lies in RAM for good, so vector 1 always points there. In all other images it lies in flash. It stays as it is: it masks interrupts and waits for the watchdog, without a stack. CPU1 needs an entry in RAM for its own exceptions too, because it waits in its loop while the window is gone. In these images, its part of the entry reads the register with the shared causes itself. In all others, it asks the recovery core, which lies in the flash. After such an exception, CPU1 stands still in RAM, the operation ends as usual, and the firmware holds CPU1 when it does not go on afterwards.
 
 If the exception happens during an erase, the chip finishes the erase while the entry waits. At least 7.5 s remain until the watchdog resets the cores, because the last feed is at most 0.5 s old (calculated).
 
@@ -253,25 +255,25 @@ The raw transfers of checks 1, 4, and 6 stop both cores for a short time, so the
 
 | Check | Where |
 | --- | --- |
-| The checks of the start have passed | Before the RAM routine |
+| The checks of the start have passed | Before the writing routine |
 | The battery count is at least 565 and at most 10 s old (Section 5.6) | Once, before `Store::save` or `Store::delete` |
-| The RAM routine equals its original in flash, word by word | Before the RAM routine, because the original is unreadable later |
-| The main loop, the audio path, and the USB poll have each reported progress in the last 250 ms | Before the RAM routine, after the wait of Section 4.4 |
-| The last feed of the watchdog is at most 0.5 s old | Before the RAM routine, and again in it after the gates are closed |
-| Both halves of the audio buffer hold only zeros | Before the RAM routine, and again in it after the gates are closed, because an interrupt could have written a block between the two |
-| The caller runs on CPU0, both gates are closed, and CPU1 is held or has answered | In the RAM routine |
-| The memory-copy unit is idle | In the RAM routine |
-| Vector 1 points to the entry in RAM | In the RAM routine |
-| The address, calculated in the routine from place and sector or page, lies in the store. An erase begins on a sector, and a program covers one whole page. | In the RAM routine, before `06` |
-| Before each of the three bytes of the address, the address equals the inverse of its inverse, lies in the limits, and begins a sector or a page. Both are first loaded into registers, and the byte goes to SPI0 from there without another load. For an erase and a program, the routine calculates the byte before the comparison, and the byte has to equal that of the second copy. Otherwise the command ends before the chip has a whole address, and the routine sends `04`. | In the RAM routine, after `06` |
-| The control word of the controller is the expected one | In the RAM routine, before the controller goes off |
-| The identifier and both status registers are the expected ones, and after `06` the first one shows the permission to write and an idle chip | In the RAM routine, before the erase or program |
+| The writing routine equals its original in flash, word by word | Before the writing routine, because the original is unreadable later |
+| The main loop, the audio path, and the USB poll have each reported progress in the last 250 ms | Before the writing routine, after the wait of Section 4.4 |
+| The last feed of the watchdog is at most 0.5 s old | Before the writing routine, and again in it after the gates are closed |
+| Both halves of the audio buffer hold only zeros | Before the writing routine, and again in it after the gates are closed, because an interrupt could have written a block between the two |
+| The caller runs on CPU0, both gates are closed, and CPU1 is held or has answered | In the writing routine |
+| The memory-copy unit is idle | In the writing routine |
+| Vector 1 points to the entry in RAM | In the writing routine |
+| The address, calculated in the routine from place and sector or page, lies in the store. An erase begins on a sector, and a program covers one whole page. | In the writing routine, before `06` |
+| Before each of the three bytes of the address, the address equals the inverse of its inverse, lies in the limits, and begins a sector or a page. Both are first loaded into registers, and the byte goes to SPI0 from there without another load. For an erase and a program, the routine calculates the byte before the comparison, and the byte has to equal that of the second copy. Otherwise the command ends before the chip has a whole address, and the routine sends `04`. | In the writing routine, after `06` |
+| The control word of the controller is the expected one | In the writing routine, before the controller goes off |
+| The identifier and both status registers are the expected ones, and after `06` the first one shows the permission to write and an idle chip | In the writing routine, before the erase or program |
 
 The two rows about progress and the watchdog close a gap. The recovery core stops feeding the watchdog when a path has made no progress for 2 s. If the audio path died some seconds ago, the watchdog could otherwise expire in the middle of an erase. The recovery core does not publish the time of its last feed. The firmware therefore notes a time 300 ms before each run of the core. It is never later than the last feed while every path reports, because the core then feeds every 250 ms (Section 5 of `docs/design/recovery-core.md`). The 50 ms more are for a feed that waits for the bridge to the watchdog (a choice of this project).
 
 The bounds of the store are constants inside the instructions of the routine. A table in RAM could be overwritten, and one in flash cannot be read at that moment.
 
-The routine sends only the commands `9F`, `05`, `35`, `03`, `06`, `04`, `20`, `02`, `66`, and `99`. It holds no command that erases more than a sector, and none that writes a status register. The routine that only reads sends `9F`, `05`, `35`, and `03`.
+The writing routine sends only the commands `9F`, `05`, `35`, `03`, `06`, `04`, `20`, `02`, `66`, and `99`. It holds no command that erases more than a sector, and none that writes a status register. The reading routine sends `9F`, `05`, `35`, and `03`.
 
 ### 5.4. Protection Bits of the Chip
 
@@ -312,11 +314,11 @@ The alternatives are protection from the start until the power goes off, and non
 
 ### 5.5. What Remains
 
-- **Other code.** A fault can still write to the registers of SPI0, or jump into the RAM routine behind its check during a save. The debug unit could help, because felucca-bsp uses it to set ranges that CPU0 cannot write [BSP-GUARD]. This project does not plan to use it. Whether a range can cover the registers of SPI0 is unknown, and a test needs a record of the cause of an exception, which the recovery core does not keep.
-- **Resets during an operation.** The checks of Section 5.3 keep the watchdog away for a normal operation. A cut of the power, a voltage drop, or a watchdog whose real period is much shorter than 8 s can still hit one. The period on this unit has not been measured.
-- **The address after its last check.** The routine checks the address before each of its three bytes (Section 5.3). A fault that changes a register of the processor between the comparison and the write to SPI0 stays unseen. So does one that changes the address and its inverse to match each other while the address stays in the limits.
-- **A fault on the bus.** A wrong bit in the address after the comparison goes to the chip unseen. Only the protection of Section 5.4, which is not built, would keep such a command away from the boot area.
-- **The boot area.** The backups, M-Bootloader, and REC at power-on remain the answer to a damaged application. REC does not help if the boot area itself is damaged, and nothing that this project has tried repairs that. The recovery dongle has not been built (question 4).
+- Other code: A fault can still write to the registers of SPI0, or jump into the writing routine behind its check during a save. The debug unit could help, because felucca-bsp uses it to set ranges that CPU0 cannot write [BSP-GUARD]. This project does not plan to use it. Whether a range can cover the registers of SPI0 is unknown, and a test needs a record of the cause of an exception, which the recovery core does not keep.
+- Resets during an operation: The checks of Section 5.3 keep the watchdog away for a normal operation. A cut of the power, a voltage drop, or a watchdog whose real period is much shorter than 8 s can still hit one. The period on this unit has not been measured.
+- The address after its last check: The routine checks the address before each of its three bytes (Section 5.3). A fault that changes a register of the processor between the comparison and the write to SPI0 stays unseen. So does one that changes the address and its inverse to match each other while the address stays in the limits.
+- A fault on the bus: A wrong bit in the address after the comparison goes to the chip unseen. Only the protection of Section 5.4, which is not built, would keep such a command away from the boot area.
+- The boot area: The backups, M-Bootloader, and REC at power-on remain the answer to a damaged application. REC does not help if the boot area itself is damaged, and nothing that this project has tried repairs that. The recovery dongle has not been built (question 4).
 
 ### 5.6. Battery
 
@@ -371,18 +373,18 @@ In each scenario, the runner also makes checks 1, 3, and 4 below, and fails if C
 
 The check of the sound plays the demo song, which this build holds only until it opens a project. It therefore gives the build an unknown chip, so that the driver refuses and the song stays. The four recovery scenarios that need the song of a release build do the same, and all others run with the blank chip.
 
-1. **Commands.** The runner keeps a log of every byte that goes to the flash chip. It fails on a command that Section 5.3 does not name, on an address of an erase or program outside the store, and on an erase or program without the steps of Section 4.3. A build that only reads may send nothing but `9F`, `05`, `35`, and `03`, also `vave-firmware-store-sector` until the host has asked for the write. No image may send `01`, `11`, `31`, or `50`.
-2. **Wrong addresses.** The runner calls the linked RAM routine directly, with every number from 0 to 255 and with single bits as the place, each with some numbers of a sector and a page, and the other way round. It expects no `06` for a value outside the ranges. The host tests all combinations of the calculation.
-3. **Controller off.** From the moment the controller is off, every fetch and read has to come from RAM, and interrupts have to be masked. The check of the clock switch already works in this way. An exception raised at that moment has to end in the entry in RAM.
-4. **Pattern.** The flash outside the store holds a pattern. After every scenario it must be unchanged. This is the row "Only the store is written" of `docs/design/flash-gate.md`.
-5. **Start.** With an unknown chip, another base, a continuous read mode, a set protection bit, a stopped TIMER4, or an application that is too large, the image sends no `06` and still runs. The same holds for an SPI0 that never finishes a byte, over more than 3 starts and without a reset or download mode.
-6. **Refusals.** No `06` follows with sound in the audio buffer, a CPU1 that does not answer, a busy memory-copy unit, a RAM routine with one changed bit, a low or missing battery count, or a vector 1 that points to flash. An interrupt that writes sound into the buffer just before the gates close has to be found too. After each refusal, no place counts as failed, and the next save uses the same place. Old reports lead to a wait and not to a refusal, if new ones follow within 100 ms.
-7. **Dead audio path.** The audio reports stop, and a save is asked for at every multiple of 50 ms after that, until the watchdog expires. No watchdog reset may fall between the start of an operation and the end of it.
-8. **Faults after the start of an operation.** A chip that stays busy leads to `66`, `99`, and the reset. An SPI0 that fails in step 7 or during the status, at a sample of the bytes, leads to chip select high, the wait, and the reset. Neither may lead to a fetch from flash. The waits also have to end with a stopped TIMER4, which only the host tests.
-9. **Routine in RAM.** Before the first step of a save and after the last one, also after an error, the buffer of the routine holds only zeros.
-10. **Wrong answers.** A chip that gives a wrong identifier or status, or always the same byte, gets no erase or program. If it does so after an operation has begun, the cores are reset.
-11. **Control word.** A register that reads another word once, or always, in a stable bit leads to the repetition or the reset. A changed bit that U1 found unstable leads to nothing.
-12. **Whole store.** The firmware saves, deletes, and loads projects over many restarts. The emulator cuts the power at each erase and each program in turn, and the store has to load the old or the new version.
+1. Commands: The runner keeps a log of every byte that goes to the flash chip. It fails on a command that Section 5.3 does not name, on an address of an erase or program outside the store, and on an erase or program without the steps of Section 4.3. A build that only reads may send nothing but `9F`, `05`, `35`, and `03`, also `vave-firmware-store-sector` until the host has asked for the write. No image may send `01`, `11`, `31`, or `50`.
+2. Wrong addresses: The runner calls the linked writing routine directly, with every number from 0 to 255 and with single bits as the place, each with some numbers of a sector and a page, and the other way round. It expects no `06` for a value outside the ranges. The host tests all combinations of the calculation.
+3. Controller off: From the moment the controller is off, every fetch and read has to come from RAM, and interrupts have to be masked. The check of the clock switch already works in this way. An exception raised at that moment has to end in the entry in RAM.
+4. Pattern: The flash outside the store holds a pattern. After every scenario it must be unchanged. This is the row "Only the store is written" of `docs/design/flash-gate.md`.
+5. Start: With an unknown chip, another base, a continuous read mode, a set protection bit, a stopped TIMER4, or an application that is too large, the image sends no `06` and still runs. The same holds for an SPI0 that never finishes a byte, over more than 3 starts and without a reset or download mode.
+6. Refusals: No `06` follows with sound in the audio buffer, a CPU1 that does not answer, a busy memory-copy unit, a writing routine with one changed bit, a low or missing battery count, or a vector 1 that points to flash. An interrupt that writes sound into the buffer just before the gates close has to be found too. After each refusal, no place counts as failed, and the next save uses the same place. Old reports lead to a wait and not to a refusal, if new ones follow within 100 ms.
+7. Dead audio path: The audio reports stop, and a save is asked for at every multiple of 50 ms after that, until the watchdog expires. No watchdog reset may fall between the start of an operation and the end of it.
+8. Faults after the start of an operation: A chip that stays busy leads to `66`, `99`, and the reset. An SPI0 that fails in step 7 or during the status, at a sample of the bytes, leads to chip select high, the wait, and the reset. Neither may lead to a fetch from flash. The waits also have to end with a stopped TIMER4, which only the host tests.
+9. Routine in RAM: Before the first step of a save and after the last one, also after an error, the buffer of the routine holds only zeros.
+10. Wrong answers: A chip that gives a wrong identifier or status, or always the same byte, gets no erase or program. If it does so after an operation has begun, the cores are reset.
+11. Control word: A register that reads another word once, or always, in a stable bit leads to the repetition or the reset. A changed bit that U1 found unstable leads to nothing.
+12. Whole store: The firmware saves, deletes, and loads projects over many restarts. The emulator cuts the power at each erase and each program in turn, and the store has to load the old or the new version.
 
 ### 6.3. What the Emulator Cannot Show
 
@@ -406,23 +408,15 @@ The owner allowed writes to the store on 2026-12-29 in three steps, each flashed
 
 The images of all three steps exist, and those of steps 1 and 2 have run on the unit. Every step follows the rules of `docs/design/device-access.md`: the gate, nothing connected except the USB host, and a charged battery. After steps 1 and 2, M-Flasher reads the whole flash, and everything outside the installed package and the sector of step 2 has to equal the backup.
 
-**Step 1.** At the start, before the second processor and the audio output run, the build makes the checks of Section 5.2 and reads the chip 16 times. The host asks for the result with `just unit flash-chip` (Section 7.3). A refusal turns the looks off, and the build goes on as the normal test build. The number of looks is a choice of this project, so that a start stays short. A restart gives 16 more.
+#### 7.1.1. The Build That Reads
 
-The build of commit `1a2ecd60a` ran on the unit on 2026-12-30 (measured, as the coordinating agent reported it):
+This is step 1. At the start, before the second processor and the audio output run, the build makes the checks of Section 5.2 and reads the chip 16 times. The host asks for the result with `just unit flash-chip` (Section 7.3). A refusal turns the looks off, and the build goes on as the normal test build. The number of looks is a choice of this project, so that a start stays short. A restart gives 16 more.
 
-| Value | Result |
-| --- | --- |
-| Refusal, looks, looks that differ | 0, 16, 0 |
-| Identifier | `0xB36014` |
-| Status registers | `00` and `02`, so no protection bit is set, and quad output is on |
-| `0x40200` | `0x009803B5` in every look, and bit 31 was also 1 in some |
-| Address test, with the addresses `0x04000`, `0x6A5C3`, `0x95A3C`, and the end of the application | All four places match in every look |
-| First pages of the five places | All blank, with the CRC-32 `0x94AF80BC` |
-| Longest look | 41,667 ticks of the 24 MHz crystal, which are 1.74 ms (calculated) |
+The build of commit `1a2ecd60a` ran on the unit on 2026-12-30. Every value was the expected one, and the build changed nothing in the flash but its own package (Section 4.2.1 of `docs/research/hardware.md`).
 
-No block of sound came late after the start. The whole flash was compared afterwards. Between the backup from just before the write and the one of 03:49 UTC, after the build had run, only `0x04000..0xA6000` differs, which is the range of the package. From `0xB1000` on, the flash is the same as in the first backup of 2026-12-22, and `0xC8000..0xDC000` is blank. Step 1 therefore changed nothing but its own package.
+#### 7.1.2. The Build That Writes a Sector
 
-**Step 2.** The build looks at the chip as in step 1. It writes only when the host asks for it:
+This is step 2. The build looks at the chip as in step 1. It writes only when the host asks for it:
 
 1. `just unit write-sector` sends the message for the first time. The build obeys it only while the count of failed starts is 0. It leaves two words in RAM that a reset keeps, and lets the watchdog reset the chip.
 2. The next start clears the words directly after the recovery core has started, and holds CPU1. It is now prepared, but has no order to write. `just unit sector` prints `prepared`.
@@ -438,25 +432,13 @@ During the write, the words hold how many operations have ended. If the unit res
 
 The build writes the sector once for each pair of commands. It does not repeat the erase 20 times, as U7 of Section 7.2 proposes.
 
-The build of commit `d4f163fd6` wrote the sector on the unit on 2026-12-30 (measured, as the coordinating agent reported it). The order went out at 09:13:48 UTC, and the end was seen at 09:14:25:
-
-| Value | Result |
-| --- | --- |
-| Looks before the write | As in step 1, with a longest look of 41,690 ticks |
-| State, refusal, operations | `done`, 0, 17 |
-| CRC-32 of the sector through the window | `0xAFCAEEC3`, which is that of the pattern |
-| Erase | 346,871 ticks of the 24 MHz crystal, which are 14.5 ms (calculated) |
-| Longest page | 51,692 ticks, which are 2.15 ms (calculated) |
-| Late blocks | 1, during the write |
-| Battery count | 621 before and 620 after |
-
-The cause of the late block was not looked for. An operation masks interrupts for longer than a block lasts, so it probably comes from the write (inferred).
-
-The backups of the whole flash from 09:11 UTC, before the write, and from 09:46 UTC, after it, differ only in `0x04000..0xB0000`, the range of the package, and in `0xD5000..0xD6000`. That sector was blank before, and its CRC-32 in the second backup is `0xAFCAEEC3`. Step 2 therefore changed nothing but its package and its sector.
+The build of commit `d4f163fd6` wrote the sector on the unit on 2026-12-30, with the expected CRC, and changed nothing else but its package (Section 4.2.2 of `docs/research/hardware.md`).
 
 The pattern stays in the sector. It is the second sector of the place `0xD4000..0xD8000`, and the store finds a project only by its header in the first page of a place. A test on the host and the check of the full build in the emulator start with the pattern: the place is empty, and it takes projects.
 
-**The address test.** A look at the store proves nothing about the address on the bus if the store is blank. After each look at the start, the routine therefore also reads 256 bytes at each of four addresses of the application, and compares them with what the window shows there: `0x04000`, `0x5E5C3`, `0xA1A3C`, and the last 256 bytes of the application. The coordinating agent allowed these reads on 2026-12-29, because the owner had allowed a build that only reads.
+#### 7.1.3. The Address Test
+
+A look at the store proves nothing about the address on the bus if the store is blank. After each look at the start, the routine therefore also reads 256 bytes at each of four addresses of the application, and compares them with what the window shows there: `0x04000`, `0x5E5C3`, `0xA1A3C`, and the last 256 bytes of the application. The coordinating agent allowed these reads on 2026-12-29, because the owner had allowed a build that only reads.
 
 - The two middle addresses differ in each of the 20 bits that the chip uses. A bit that is lost or stuck, a shift, or bytes in another order therefore reads another place. The function `send_address` sends these addresses and those of an erase and a program.
 - No first byte of the four addresses is a command that permits, begins, or ends a write, for a chip that takes it for a command. The two middle addresses begin with `05` and `0A`, and the first address with `00`. The last one lies behind `0xA1A3C`.
@@ -470,7 +452,9 @@ The pattern stays in the sector. It is the second sector of the place `0xD4000..
 
 The test finds a fault that is there at every read. It cannot exclude one that comes only now and then.
 
-**The sector of step 2.** M-Flasher has already written and restored the sector `0xD0000` on the unit (Section 4.6 of `docs/research/device-safety.md`). It is still the wrong choice for the first erase by this driver. The routine sends an address as three bytes, and the chip has 1 MiB, so it probably ignores the upper four bits of the first byte (inferred). The table shows where an erase of a sector would go (calculated):
+#### 7.1.4. The Sector of Step 2
+
+M-Flasher has already written and restored the sector `0xD0000` on the unit (Section 4.6 of `docs/research/device-safety.md`). It is still the wrong choice for the first erase by this driver. The routine sends an address as three bytes, and the chip has 1 MiB, so it probably ignores the upper four bits of the first byte (inferred). The table shows where an erase of a sector would go (calculated):
 
 | Fault in the address bytes | With `0D 00 00` | With `0D 50 00` |
 | --- | --- | --- |
@@ -483,7 +467,9 @@ The test finds a fault that is there at every read. It cannot exclude one that c
 
 REC can bring back a damaged application, but not the boot area. No sector of the store avoids the last two rows, because the lower four bits of the middle byte are 0 for each sector. The choice of the sector is therefore only one barrier. The others are the address test and the protection of Section 5.4, which does not exist.
 
-**Step 3.** `vave-firmware-store` is the release build with the feature `store`. It takes the place of `vave-firmware`, so it is audible, and the owner has to be present. It is flashed only after steps 1 and 2 have succeeded. The build of step 1 from the same commit should run once more before it, because it also tests that CPU1 can wait (Section 4.6), and it holds no routine that writes. The owner does these tests in this order:
+#### 7.1.5. The Build That Saves
+
+This is step 3. `vave-firmware-store` is the release build with the feature `store`. It takes the place of `vave-firmware`, so it is audible, and the owner has to be present. It is flashed only after steps 1 and 2 have succeeded. The build of step 1 from the same commit should run once more before it, because it also tests that CPU1 can wait (Section 4.6), and it holds no routine that writes. The owner does these tests in this order:
 
 1. Start the unit. The interface shows an empty project, because the store is blank. SAVE is dark. A red sign at the start means that the driver refuses, and the test ends.
 2. Set a note, stop the song, and press SAVE, which is lit. A green sign shows during the save, and SAVE is dark afterwards. A red sign means that nothing was saved.
@@ -495,7 +481,9 @@ REC can bring back a damaged application, but not the boot area. No sector of th
 
 Step 6 is safe for the application only because the driver writes nothing but the store. If the unit does not start after it, REC at power-on leads to download mode, and the application is flashed again.
 
-**Before step 2.** The first point is met, and the owner decided on the other two on 2026-12-30, as the coordinating agent reported:
+#### 7.1.6. Conditions of Step 2
+
+The first of these points is met, and the owner decided on the other two on 2026-12-30, as the coordinating agent reported:
 
 1. The address test had to show four matches on the unit in step 1, and it did.
 2. Step 2 is flashed without the protection of Section 5.4 (question 3).
@@ -503,9 +491,13 @@ Step 6 is safe for the application only because the driver writes nothing but th
 
 The identifier, the status registers, and the control word that step 1 reads have to be those that the driver expects. They were, and the mask of the stable bits of the control word is set from them.
 
-**Hashes.** The driver, `flash_store.rs`, `flash_sector.rs`, and `flash_answer.rs` are on the dependency list, so steps 1 and 2 change the dependency hash and not the core hash. The features `store-read` and `store-sector` are not attested. `just flash` therefore asks the owner at the terminal, and `just flash-approved` needs their approval in the chat (Section 5.2 of `docs/design/device-access.md`).
+#### 7.1.7. Hashes
 
-**Gate.** A build is refused unless its features are exactly those of its name, and unless `vave-hal` has exactly the features that belong to them. A trial on 2026-12-24 had shown that a declared feature could otherwise bring code that erases flash into a build without a change of either hash (Section 5.1 of `docs/design/flash-gate.md`).
+The driver, `flash_store.rs`, `flash_sector.rs`, and `flash_answer.rs` are on the dependency list, so steps 1 and 2 change the dependency hash and not the core hash. The features `store-read` and `store-sector` are not attested. `just flash` therefore asks the owner at the terminal, and `just flash-approved` needs their approval in the chat (Section 5.2 of `docs/design/device-access.md`).
+
+#### 7.1.8. Gate
+
+A build is refused unless its features are exactly those of its name, and unless `vave-hal` has exactly the features that belong to them. A trial on 2026-12-24 had shown that a declared feature could otherwise bring code that erases flash into a build without a change of either hash (Section 5.1 of `docs/design/flash-gate.md`).
 
 ### 7.2. Measurements
 
