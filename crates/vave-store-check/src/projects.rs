@@ -102,14 +102,10 @@ impl<H: Hardware> Projects<H> {
             .store
             .save(slot, None, project, &CATALOGUE, self.scratch);
         let result = match start {
-            Ok(SaveStart::Writing(mut save)) => loop {
+            Ok(SaveStart::Writing(mut save)) => {
                 report();
-                match save.step() {
-                    Ok(Progress::Working) => {}
-                    Ok(Progress::Done) => break Ok(()),
-                    Err(error) => break Err(error),
-                }
-            },
+                Progress::finish(|| save.step(), &mut report)
+            }
             Ok(_) => Ok(()),
             Err(error) => Err(error),
         };
@@ -128,14 +124,8 @@ impl<H: Hardware> Projects<H> {
         }
         let mut result = Ok(());
         if let Some(mut delete) = self.store.delete(slot, None) {
-            result = loop {
-                report();
-                match delete.step() {
-                    Ok(Progress::Working) => {}
-                    Ok(Progress::Done) => break Ok(()),
-                    Err(error) => break Err(error),
-                }
-            };
+            report();
+            result = Progress::finish(|| delete.step(), &mut report);
         }
         self.store.flash_mut().close();
         Some(match result {

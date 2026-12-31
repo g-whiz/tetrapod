@@ -158,6 +158,16 @@ impl<'a, F: ProjectFlash> Keeper<'a, F> {
         }
     }
 
+    /// Returns what a place holds after a write from the memory. The store has just compared the
+    /// flash with it, so only a failure needs another look.
+    fn after_write(&mut self, number: ProjectNumber, is_saved: bool) -> StoredProject {
+        if is_saved {
+            StoredProject::Ready(Miniature::of(self.memory.project.song()))
+        } else {
+            self.look_at(number)
+        }
+    }
+
     /// Does what the interface asks for, while the song is stopped. The caller calls this after
     /// each event.
     ///
@@ -176,14 +186,14 @@ impl<'a, F: ProjectFlash> Keeper<'a, F> {
                 ProjectRequest::Save(number) => {
                     let result = write_project(session, &mut self.memory.project)
                         .and_then(|()| self.save(number, &mut || between(interface, session)));
-                    (result, self.look_at(place))
+                    (result, self.after_write(place, result.is_ok()))
                 }
                 ProjectRequest::Open(number) => self.open(number, session),
                 ProjectRequest::Copy(from, to) => {
                     let result = self
                         .load(from)
                         .and_then(|()| self.save(to, &mut || between(interface, session)));
-                    (result, self.look_at(place))
+                    (result, self.after_write(place, result.is_ok()))
                 }
                 ProjectRequest::Delete(number) => {
                     let result = self.delete(number, &mut || between(interface, session));
@@ -197,13 +207,13 @@ impl<'a, F: ProjectFlash> Keeper<'a, F> {
                 RequestOutcome::Failed
             };
             interface.finish_project_request(session, outcome, &stored);
-            if result.is_err() {
+            if result.is_err() && request.writes() {
                 self.look_at_others(place, interface);
             }
         }
     }
 
-    /// Reads the other places again, because one of them can be the reason of a failure.
+    /// Reads the other places again, because one of them can be the reason why a write failed.
     fn look_at_others(&mut self, place: ProjectNumber, interface: &mut Interface) {
         for number in ProjectNumber::all().filter(|number| *number != place) {
             let stored = self.look_at(number);
@@ -272,7 +282,7 @@ impl<'a, F: ProjectFlash> Keeper<'a, F> {
             .save(slot, replace, project, &CATALOGUE, scratch)?;
         match save {
             SaveStart::AlreadySaved => Ok(()),
-            SaveStart::Writing(mut save) => finish(|| save.step(), between),
+            SaveStart::Writing(mut save) => Progress::finish(|| save.step(), between),
         }
     }
 
@@ -284,21 +294,10 @@ impl<'a, F: ProjectFlash> Keeper<'a, F> {
     ) -> Result<(), KeepError> {
         let slot = slot(number).ok_or(KeepError::NoGoodPlace)?;
         if let Some(mut delete) = self.store.delete(slot, None) {
-            finish(|| delete.step(), between)?;
+            Progress::finish(|| delete.step(), between)?;
         }
         Ok(())
     }
-}
-
-/// Goes through the steps of a write, with `between` only where another step follows.
-fn finish<E>(
-    mut step: impl FnMut() -> Result<Progress, E>,
-    between: &mut impl FnMut(),
-) -> Result<(), E> {
-    while step()? == Progress::Working {
-        between();
-    }
-    Ok(())
 }
 
 fn slot(number: ProjectNumber) -> Option<ProjectSlot> {

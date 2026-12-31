@@ -24,6 +24,39 @@ pub enum Progress {
     Done,
 }
 
+impl Progress {
+    /// Repeats a step until it is done, with `between` only where another step follows.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the first step that fails, after which none follows.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_project::Progress;
+    ///
+    /// let (mut steps, mut pauses) = (0, 0);
+    /// let step = || {
+    ///     steps += 1;
+    ///     let is_done = steps == 3;
+    ///     Ok::<_, ()>(if is_done { Progress::Done } else { Progress::Working })
+    /// };
+    /// Progress::finish(step, &mut || pauses += 1)?;
+    /// assert_eq!((steps, pauses), (3, 2));
+    /// # Ok::<_, ()>(())
+    /// ```
+    pub fn finish<E>(
+        mut step: impl FnMut() -> Result<Self, E>,
+        between: &mut impl FnMut(),
+    ) -> Result<(), E> {
+        while step()? == Self::Working {
+            between();
+        }
+        Ok(())
+    }
+}
+
 /// A save that goes on with each [`step`](Self::step).
 ///
 /// The project cannot change until the save ends:
