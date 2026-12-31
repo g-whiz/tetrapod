@@ -218,6 +218,35 @@ fn a_refused_write_counts_no_place_as_failed() {
     refuse_each_write(None, &DeleteError::FlashRefused, delete);
 }
 
+/// After zeros whose erase was refused, the old header could come back.
+#[test]
+fn the_save_after_a_refused_erase_cleans_the_free_places_again() {
+    let mut unit = Unit::new(1);
+    unit.save(0, &named("A")).unwrap();
+    let before = unit.erased().len();
+    unit.save(0, &named("B")).unwrap();
+    assert_eq!(unit.erased().len(), before + 1, "nothing to clean");
+    unit.fail_after(ZEROS + 1, Fault::Refused);
+    let refused = unit.save(0, &named("C"));
+    assert_eq!(refused, Err(SaveError::FlashRefused));
+    unit.clear_fault();
+    let before = unit.erased().len();
+    unit.save(0, &named("C")).unwrap();
+    assert_eq!(unit.erased().len(), before + 4, "3 cleaned and 1 written");
+}
+
+/// A wrong header ends the save before the page that confirms it.
+#[test]
+fn no_confirmation_follows_a_header_that_reads_wrong() {
+    let mut unit = Unit::new(1);
+    unit.save(0, &named("A")).unwrap();
+    let writes = unit.writes();
+    unit.fail_after(HEADER, Fault::WrongBit);
+    assert_eq!(unit.save(0, &named("B")), Err(SaveError::Verify));
+    assert_eq!(unit.writes(), writes + HEADER + 1);
+    assert_eq!(state(&unit, 0).0, ready("A"));
+}
+
 /// A deletion that has to erase, because no mark can be written, does not begin to erase
 /// after a refusal.
 #[test]
