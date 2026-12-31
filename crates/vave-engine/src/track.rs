@@ -317,6 +317,19 @@ impl Track {
         instrument.drop_voice(modulation)
     }
 
+    /// Lets a synthesizer play at most `count` voices from now on, until its instrument starts
+    /// anew. Other instruments keep their voices.
+    ///
+    /// The caller uses the function between two blocks. It is safe to call in the audio path.
+    pub fn limit_voices(&mut self, count: u8) {
+        let Chain {
+            instrument,
+            modulation,
+            ..
+        } = &mut self.chain;
+        instrument.limit_voices(count, modulation);
+    }
+
     /// Returns the last block after the channel, for the mixer.
     #[must_use]
     pub const fn audio(&self) -> &TrackAudio {

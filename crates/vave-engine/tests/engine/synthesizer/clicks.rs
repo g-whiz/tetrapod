@@ -15,7 +15,9 @@ use crate::{
     random::Random,
 };
 
-use super::stage::{PULSE, Press, Stage, cutoff, down, number, plain, share, up};
+use super::stage::{
+    MONO, PULSE, Press, Stage, cutoff, down, number, plain, seconds, share, unison, up,
+};
 
 const EVENT: u32 = 16_384;
 const TICK: usize = TICK_FRAMES as usize;
@@ -24,7 +26,7 @@ const TICK: usize = TICK_FRAMES as usize;
 fn settings() -> Vec<(u8, Norm)> {
     let mut settings = plain();
     settings.extend([
-        (number::VOICES, Norm::for_choice(0, 4)),
+        MONO,
         (number::CUTOFF, cutoff(40.0)),
         (number::RESONANCE, share((2.0_f64 / 0.5).log2() / 6.321_928)),
     ]);
@@ -82,9 +84,8 @@ fn a_takeover_that_moves_the_voice_to_the_side_clicks_no_more_than_a_release() {
                 settings.push((number::PAN, Norm::HALF));
                 if is_unison {
                     settings.extend([
-                        (number::UNISON, Norm::ONE),
+                        unison(2),
                         (number::SPREAD, Norm::ONE),
-                        (number::VOICES, Norm::for_choice(1, 4)),
                         (number::DETUNE, Norm::ZERO),
                     ]);
                 }
@@ -126,7 +127,7 @@ fn a_voice_that_is_too_many_clicks_no_more_than_a_release() {
             stage.press(&[down(start, 0, number, 128)]);
             stage.run(EVENT);
             if is_limited {
-                stage.synthesizer.limit_voices(0, &mut stage.modulation);
+                stage.limit(0);
             }
             stage.run(EVENT + 2048);
             let middle = usize::try_from(EVENT).unwrap();
@@ -137,6 +138,57 @@ fn a_voice_that_is_too_many_clicks_no_more_than_a_release() {
         };
         let click = click(&play(false), &play(true));
         assert!(click < LIMIT, "{click} dB for {number} from {start}");
+    });
+}
+
+/// The limit for a change of the mode or the unison. It is measured and lies above the one for a
+/// release, because the ends of several voices add up.
+const CHANGE: f64 = -41.0;
+
+/// A change of a setting, and the key of a new note that comes with it.
+type Change = ((u8, Norm), Option<u8>);
+
+#[test]
+fn a_change_of_the_mode_or_the_unison_does_not_click() {
+    let cases: [(u8, u8, Change); 3] = [
+        (1, 2, (MONO, None)),
+        (4, 1, (unison(1), Some(2))),
+        (1, 1, (unison(4), Some(2))),
+    ];
+    for_each_phase(|number, start| {
+        for (count, keys, (setting, next)) in cases {
+            let presses: Vec<_> = (0..keys)
+                .map(|key| down(start, key, number - 5 * key, 128))
+                .collect();
+            let play = |setting: Option<(u8, Norm)>, events: &[Press]| {
+                let mut settings = settings();
+                settings.extend([
+                    (number::MODE, Norm::for_choice(1, 2)),
+                    unison(count),
+                    (number::SPREAD, Norm::ZERO),
+                    (number::ATTACK, seconds(0.05, 10.0)),
+                ]);
+                let mut stage = Stage::new(&settings);
+                stage.press(&presses);
+                stage.run(EVENT);
+                if let Some((number, value)) = setting {
+                    stage.set(number, value);
+                }
+                stage.press(events);
+                stage.run(EVENT + 2048);
+                let middle = usize::try_from(EVENT).unwrap();
+                let part = &stage.audio[0][middle - WINDOW / 2..middle + WINDOW / 2];
+                let part = part.iter().map(|sample| f64::from(*sample));
+                part.collect::<Vec<_>>()
+            };
+            let next = next.map(|key| down(EVENT, key, number, 30));
+            let click = click(&play(None, &[]), &play(Some(setting), next.as_slice()));
+            assert!(click.is_finite());
+            assert!(
+                click < CHANGE,
+                "{click} dB for {number}, {count}, {setting:?}"
+            );
+        }
     });
 }
 

@@ -83,7 +83,7 @@ Section 5.11 of `docs/design/interface.md` describes the first screens of the dr
 | 3 | The envelope of the loudness, with a loudspeaker as its sign | `Attack`, `Decay`, `Sustain`, `Release` | Loudness |
 | 4 | The filter | `Filter`, `Cutoff`, `Resonance`, free until the filter has a parameter for key tracking | Filter |
 | 5 | The output | `Level`, `Pan`, free, free | Loudness |
-| 6 | Unison | `Voices`, `Unison`, `Detune`, `Spread` | Voices |
+| 6 | The notes that can sound at once, and the voices of each | `Mode`, `Unison`, `Detune`, `Spread` | Voices |
 | 7 | The glide, with the pitch and the loudness of two notes | `Glide time`, `Glide curve`, `Glide when`, legato | Voices |
 
 - EDIT opens the first page of the selected card: page 1, 3, 4, or 6. HOME leads back to the card of the page in view.

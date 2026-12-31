@@ -6,8 +6,8 @@ use vave_dsp::{
     reverb::Reverb,
 };
 use vave_engine::{
-    BlockCosts, CorePart, Cores, Division, Fault, OneCore, Recording, ReverbPlace, StereoBlock,
-    Track, TrackAudio,
+    BlockCosts, CorePart, Cores, Division, Fault, OneCore, Recording, ReverbPlace,
+    SYNTHESIZER_VOICES, StereoBlock, Track, TrackAudio,
     mixer::{DELAY_SAMPLES, Echoes, Lines, MixerChange, Performance},
     overload::patch_cost,
 };
@@ -27,7 +27,8 @@ use crate::{
 pub type Frame = [i32; 2];
 
 /// The voices of the pads, which [`Sound::drop_voice`] takes away one by one.
-const PAD_VOICES: u8 = 4;
+#[expect(clippy::cast_possible_truncation, reason = "a track has few voices")]
+const PAD_VOICES: u8 = SYNTHESIZER_VOICES as u8;
 const PADS: u8 = 3;
 
 /// The tracks that one processor can render in time beside the mixer.
@@ -367,7 +368,7 @@ impl Sound {
         let patches = patches(&memory.patches);
         let mut is_set = true;
         for (index, patch) in TrackIndex::all().zip(&mut *patches) {
-            is_set &= changes::set_up(patch, index, screens, PAD_VOICES);
+            is_set &= changes::set_up(patch, index, screens);
         }
         let mut sound = Self {
             parts: Parts {
@@ -522,9 +523,6 @@ impl Sound {
             return;
         }
         self.pad_voices = self.pad_voices.saturating_sub(1).max(1);
-        if let Some(behind) = self.behind.get_mut(usize::from(PADS)) {
-            behind.modules.instrument = true;
-        }
     }
 
     /// Replaces `frames` with the next ones, and moves the song and its meters on.
@@ -576,6 +574,11 @@ impl Sound {
     /// Passes the values of the screens on that have changed.
     fn follow(&mut self, session: &Session) {
         self.changes.iter_mut().for_each(Changes::clear);
+        if self.pad_voices < PAD_VOICES
+            && let Some(pads) = self.parts.tracks.get_mut(usize::from(PADS))
+        {
+            pads.limit_voices(self.pad_voices);
+        }
         if self.mixer != *session.mixer() {
             let old = mem::replace(&mut self.mixer, *session.mixer());
             self.performance = changes::performance(&self.mixer);
@@ -615,18 +618,13 @@ impl Sound {
             if *behind == Behind::NOTHING {
                 continue;
             }
-            let voices = if track.number() == PADS {
-                self.pad_voices
-            } else {
-                PAD_VOICES
-            };
             let wanted = Screens {
                 sounds: &self.sounds,
                 mixer: &self.mixer,
                 effects: self.effects,
                 modulation: session.modulation(),
             };
-            self.has_refused |= !changes::follow(patch, changes, track, wanted, voices, behind);
+            self.has_refused |= !changes::follow(patch, changes, track, wanted, behind);
         }
     }
 

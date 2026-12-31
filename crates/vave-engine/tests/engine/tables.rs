@@ -382,7 +382,7 @@ fn the_synthesizer_has_its_parameters() {
         "Decay",
         "Sustain",
         "Release",
-        "Voices",
+        "Mode",
         "Retrigger",
         "Glide time",
         "Glide curve",
@@ -416,22 +416,22 @@ fn the_synthesizer_has_its_parameters() {
     assert_curve(&SYNTHESIZER, 20, PAN);
     assert_curve(&SYNTHESIZER, 22, [0.0, 1.0, 0.16]);
     assert_curve(&SYNTHESIZER, 23, [0.0, 1.0, 0.5]);
-    assert_eq!(choices(&SYNTHESIZER, 21), ["Off", "On"]);
+    assert_eq!(choices(&SYNTHESIZER, 21), ["1", "2", "3", "4"]);
     let filters = [
         "Low 6", "Low 12", "Low 24", "Band", "High 6", "High 12", "High 24",
     ];
     assert_eq!(choices(&SYNTHESIZER, 7), filters);
-    assert_eq!(choices(&SYNTHESIZER, 14), ["1", "2", "3", "4"]);
+    assert_eq!(choices(&SYNTHESIZER, 14), ["Mono", "Poly"]);
     assert_eq!(choices(&SYNTHESIZER, 15), ["On", "Off"]);
     assert_eq!(choices(&SYNTHESIZER, 17), ["Even", "Settling"]);
     assert_eq!(choices(&SYNTHESIZER, 18), ["Always", "Connected"]);
     for (number, default) in [
         (7, "Low 12"),
-        (14, "4"),
+        (14, "Poly"),
         (15, "On"),
         (17, "Even"),
         (18, "Always"),
-        (21, "Off"),
+        (21, "1"),
     ] {
         assert_choice(&SYNTHESIZER, number, default);
     }

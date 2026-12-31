@@ -70,7 +70,6 @@
 8vave_dsp6filter5fixedINt*11FixedFilterKb0_E3set*
 11vave_engine3kit8settings*13HitParameters3hat
 8vave_mod5track*15TrackModulation11set_segment
-11vave_engine6voices*6Voices8quietest*6oldest*8Sounding15may_be_replaced*
 11vave_engine11synthesizer*11Synthesizer11finish_tick
 8vave_seq5track*7Context4lane
 8vave_seq4span*11PlaceInClip7time_of

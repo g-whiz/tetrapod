@@ -248,7 +248,7 @@ fn make_bass(project: &mut Project) -> Result<()> {
             ("Decay", 0.5),
             ("Sustain", 0.7),
             ("Release", 0.09),
-            ("Voices", 0.0),
+            ("Mode", 0.0),
             ("Glide time", 0.07),
             ("Glide when", 1.0),
             ("Level", decibels_to_gain(-8.0)),

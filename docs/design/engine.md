@@ -94,10 +94,10 @@ fn limit_voices(&mut self, count: u8, modulation: &mut TrackModulation);
 - `Placement` comes from the choice of the voice (Section 5.1) and is `Started`, `Dropped`, or `Silent`. `Started` names the voice and says whether it was free, sounded, or would have started another note in the same tick. In the last case, that other note is lost. `Placement::has_lost_note` covers both ways to lose a note, and the track counts one dropped note for each (proposal).
 - `TickContext` holds the `TrackModulation`, the recordings, and the tempo in quarter notes per frame. `with_loops` adds the loops of Section 4.3.3, without which a hit of `Metal` is silent. `TickBuffer` is `[f32; TICK_FRAMES]`. `render` writes over both buffers.
 - `render` gets the report as an argument of its own, because only the tick shows whether a recording is missing (proposal). It counts one `Fault::SilentRecording` in the first tick of such a note. The sampler already drops a note without a recording in `note_on`, so it counts this fault only if the recording disappears between `note_on` and the tick. The rejected alternative was a report inside `TickContext`, which would make the context mutable for one counter.
-- `limit_voices` serves the case of overload (Section 10). The track is to call it before the events of the first tick of a block, and does not do so yet (step 15 of Section 15). `Kit::end_hit` ends the hit of one voice, in the ring-down, and lowers no limit (Section 4.3.5).
+- `limit_voices` serves the case of overload (Section 10). `Track::limit_voices` passes it on to a synthesizer between two blocks, and `vave-demo` uses this for the pads (Section 4.2.10). `Kit::end_hit` ends the hit of one voice, in the ring-down, and lowers no limit (Section 4.3.5).
 - `note_values` of the module `note` turns a `NoteStart` into the `NoteValues` for `vave-mod`, and `pan_gains` gives the two gains of Section 7.4 for the pan of a voice and of its note. `ParameterTable` of the module `context` holds the places of the parameters of a module. All three instruments use them (proposal).
 - `note_on` chooses the voice before the tick is computed. All other parameters of the sound, and the recordings of the kit, are read afterwards in `render`, so a value that a lane sets on the step of the note already applies to it.
-- The choice of the voice itself needs `Voices` of the synthesizer earlier. `TrackModulation::next_choice` gives the value that this list has after the next tick, with the segments that the events of this tick have set (proposal). It works because no modulator moves a list.
+- The choice of the voice itself needs `Mode` and `Unison` of the synthesizer earlier. `TrackModulation::next_choice` gives the value that a list has after the next tick, with the segments that the events of this tick have set (proposal). It works because no modulator moves a list.
 - A note at level 0 starts nothing, replaces nothing, and is `Silent`. It does not count as dropped, because the pattern asks for silence (proposal). The note of a chop that is not set is `Silent` too. Otherwise the counter of faults would fill up while a user sets the first chops.
 - `note_on` of a note that is dropped or silent leaves the sounding notes alone. A repeat of the same number is different, because the sequencer ends the sounding note of that number first, in the same frame. The old note therefore gets its release, also if the repeat has level 0 or comes too early to start.
 - `Sampler` and `Synthesizer` have the constructor `new(patch: &Patch)`, which finds the places of their parameters in the patch and starts without a sounding voice. The patch holds the module of the instrument, and a parameter that it does not declare counts as 0 (proposal). `Synthesizer::EMPTY` and `Synthesizer::follow` do the same in two steps, for a synthesizer that is made in its place (Section 11). `Kit::new` is `const` and takes no patch, because the parameters of the kit follow each other in the patch, and `render` finds the first one in each tick. `Track::new` stays `const`, because its slots start as `Empty`.
@@ -516,7 +516,7 @@ Two voices fit beside the scenes of Section 8.2 of `docs/design/instrument.md`. 
 The tracks do not use the plan for overload yet (Section 10.1). Until then, a late block has this effect, which is a proposal:
 
 - If two chops sound, `Track::drop_voice` ends the quieter one in the ring-down of Section 5.6, and the pads lose nothing. From then on, the sampler plays one chop at a time, so a new chop ends the sounding one whatever their groups are. The second voice comes back when the instrument starts anew, with a whole new patch or at the next start of the unit.
-- Otherwise the pads lose a voice, down to one.
+- Otherwise the pads lose a voice, down to one. `vave-demo` keeps the number and gives it to `Track::limit_voices` before each block, so the limit also holds after the instrument has started anew. The patch keeps the values of the user.
 
 One block is late before this happens, because only a late block starts it. The rejected alternative was to let the second voice come back with the next note. Each such note could then make another block late, and the song would never settle. The ring-down was chosen in place of the tail, because it reads no samples and costs less. The rule chooses the quieter chop, as a third chop does. By the plan, the older chop would end first.
 
@@ -780,7 +780,7 @@ Each oscillator has a shape and a width. On 2026-12-30, the owner decided on the
 
 The pitch of each oscillator is the pitch of the note after tuning and glide, plus the parameter `Pitch`, plus the interval of the second oscillator. The frequency is 440 x 2^((p - 69) / 12) Hz, limited to the range of `Frequency`.
 
-A synthesizer track has 1 to 4 voices, set by the parameter `Voices`. With 1 voice, the track is monophonic. The maximum of 4 is a proposal. It fits the owner's theme of four of each thing (OD-54), is the proposed answer to question 4 in Section 10 of `docs/design/architecture.md`, and matches the full load of the benchmark.
+A synthesizer track has 4 voices. `Mode` says whether one note sounds at a time (`Mono`) or several (`Poly`), and `Unison` how many voices play each note, from 1 to 4 (OD-239). The part on unison below gives the rules. The number of 4 voices is a proposal. It fits the owner's theme of four of each thing (OD-54), is the proposed answer to question 4 in Section 10 of `docs/design/architecture.md`, and matches the full load of the benchmark.
 
 The module `synthesizer` follows these rules, which are proposals:
 
@@ -865,19 +865,29 @@ The parameters from 24 to 28 raise the synthesizer from 24 to 29 values. In a st
 
 #### Unison
 
-With `Unison` on, one note plays all voices that `Voices` allows, detuned against each other and spread over the stereo field. With 4 voices, a note has 8 saws, and the track plays one note at a time. The whole section is a proposal, and the module implements it.
+`Unison` is the number of voices that play one note, detuned against each other and spread over the stereo field (OD-239). With 4 voices, a note has 8 saws. `Mode` and `Unison` together say how many notes sound at once:
 
-- Voices: `note_on` starts the note on one voice after another, by the table of Section 5.1. While the old note sounds, the new one takes over its voices in the order in which they started, so each voice keeps its place in the note. `Voices` needs no change.
+| `Unison` | Notes in `Mono` | Notes in `Poly` |
+| --- | --- | --- |
+| 1 | 1 | 4 |
+| 2 | 1 | 2 |
+| 3 | 1 | 1 |
+| 4 | 1 | 1 |
+
+In `Poly`, this is the number of voices divided by `Unison`, without the rest. The code calculates it from `SYNTHESIZER_VOICES`, because the owner wants to consider more voices before the release. The parameters and these rules are decided, and the details below are a proposal that the module implements.
+
+- Voices: `note_on` first calls `Voices::give_way`, by which whole notes give way until the new one has room. They go in the order of Section 5.1. The new note then takes over their voices in the order in which they started, so each voice keeps its place in the note. Voices that are left over, for example after a note with more of them, end in the shortest release. No note therefore loses only a part of its voices to another one.
+- Changes: a change of `Unison` applies to new notes, and a sounding note keeps its voices until it ends or gives way. A change to `Mono` ends all notes but one in the shortest release, by the same order. A quiet note on one voice that replaces a note on 4 voices gives at most -41 dB in the measure of Section 12.1 (measured in the host tests), 3.5 dB more than a release may give, because the ends of the voices add up.
 - Note ends: `note_off` releases all voices that hold the note.
-- Limits: `limit_voices` and a lower `Voices` remove the oldest voices of the note first. The rest keep their places, and the note loses power until the next one starts. A second note in the same tick is dropped, and counts as one lost note.
+- Limits: only `limit_voices` and a plan take single voices from a note, the oldest first. The rest keep their places, and the note loses power until the next one starts. A new note plays no more voices than the limit allows. A note for which the notes of the same tick leave no room is dropped, and counts as one lost note.
 - Glide and `Retrigger`: each voice glides by itself with the same times, so the distances stay the same.
 - Modulation: all voices get the same note values and start their modulators in the same tick, so a modulator moves the note as a whole.
 - Detuning: voice k of n lies at `Detune` x (2k / (n - 1) - 1) from the pitch of the note, with k from 0. `Detune` is therefore the distance of the outer voices. `Spread` places the voices in the same way around the pan, so the lowest one is on the left.
 - Start phases: a table gives each voice a start phase for both of its oscillators, with one row for each number of voices. If all voices started at 0, the note would begin with a peak as high as the sum of all saws. If they started at even distances, the fundamental would cancel until the detuning has moved the voices apart. The rows for 2 and 3 voices come from a search for the most even power of the fundamental and of the whole sound in the first 100 ms. The phases are the same for each note that starts on silence. A takeover keeps the phases that it finds, so the start of a note that follows without a rest can still be louder or quieter.
-- Takeover: a voice can get another place in the note, for example after `Voices` or the voice limit has changed. Its pan then moves by up to the whole width. Over one tick, that clicked at -40 to -22 dB (measured). Over 256 frames along a smooth curve, it stays below the limit of a release in Section 12.1. All parts together, this raised the synthesizer by about 1,200 cycles in the slowest block. The same holds for the pan of a note without unison.
+- Takeover: a voice can get another place in the note, for example after `Unison` or the voice limit has changed. Its pan then moves by up to the whole width. Over one tick, that clicked at -40 to -22 dB (measured). Over 256 frames along a smooth curve, it stays below the limit of a release in Section 12.1. All parts together, this raised the synthesizer by about 1,200 cycles in the slowest block. The same holds for the pan of a note without unison.
 - Level: each voice has the gain 1 / sqrt(n). A note that starts on silence with 2 to 4 voices has the power of one voice to within 1.6 dB, and its fundamental to within 2.4 dB. This holds for the first 100 ms and for the first 2 s, with `Mix` at 0 and at 0.5, and with `Detune` from 0.05 to 0.3 (measured in the host tests). The peaks still grow, because the saws meet in phase from time to time.
 
-A note with 4 voices costs what a chord of 4 notes costs. A chord of supersaws would need more saws in each voice. By the calibrated estimate, one saw takes about 610 cycles per voice and tick, and its frequency about 120 more. With 4 voices, each further saw per voice then costs about 11,700 cycles per block, and 7 saws in place of 2 cost about 58,000 (calculated). That is 6% of a block of one core at 320 MHz and adds 45% to the cycles of the synthesizer. The state grows by 28 bytes for each saw. This form is not built, because the full load leaves almost no room for it.
+A note with 4 voices costs what a chord of 4 notes costs. A chord of supersaws with 4 voices for each note would need more saws in each voice. By the calibrated estimate, one saw takes about 610 cycles per voice and tick, and its frequency about 120 more. With 4 voices, each further saw per voice then costs about 11,700 cycles per block, and 7 saws in place of 2 cost about 58,000 (calculated). That is 6% of a block of one core at 320 MHz and adds 45% to the cycles of the synthesizer. The state grows by 28 bytes for each saw. This form is not built, because the full load leaves almost no room for it.
 
 #### Desired Patches
 
@@ -885,11 +895,11 @@ The owner wants five patches (2026-12-24). They are patches of this engine and n
 
 | Patch | Oscillators and filter | Amplitude and notes | Connections | Inserts |
 | --- | --- | --- | --- | --- |
-| Supersaw | Two saws, `Interval` 0.11, `Cutoff` 5,200 Hz, `Resonance` 0.8 | `Unison` on with 4 voices, `Detune` 0.16, `Spread` 0.85, `Release` 0.28 s | Envelope with 0.3 s of decay to `Cutoff`, 0.12 | None |
-| Reese bass | Two saws, `Interval` 0.4, `Cutoff` 420 Hz, `Resonance` 1.8 | 1 voice, `Retrigger` off, `Sustain` 1, `Glide time` 70 ms, `Connected` | LFO at 0.3 Hz that never restarts to `Cutoff`, 0.14 | Distortion, 9 dB |
-| Acid line | One saw, `Mix` 0, `Cutoff` 110 to 660 Hz by hand, `Resonance` 14 | 1 voice, `Retrigger` off, `Decay` 1.2 s to 0, `Glide time` 60 ms, `Settling`, `Connected` | Envelope with 0.25 s of decay to `Cutoff`, 0.26. Note level to `Cutoff`, 0.16, and to `Resonance`, 0.1 | Distortion, 15 dB |
-| Hoover | Saw, and a pulse at `Interval` -12, `Cutoff` 3,800 Hz | `Unison` on with 4 voices, `Detune` 0.25, `Spread` 0.7, `Glide time` 80 ms | Envelope with 0.16 s of decay to `Pitch`, 0.11, which is 7 semitones. LFO at 4.5 Hz to `Osc 2 width`, 0.4 | None |
-| Plucks | Saw and pulse, `Interval` 0.06, `Cutoff` 220 Hz, `Resonance` 2 | 4 voices, `Attack` 1 ms, `Decay` 0.45 s to 0 | Envelope with 0.16 s of decay to `Cutoff`, 0.45. Note level to `Cutoff`, 0.06 | None |
+| Supersaw | Two saws, `Interval` 0.11, `Cutoff` 5,200 Hz, `Resonance` 0.8 | `Mono`, `Unison` 4, `Detune` 0.16, `Spread` 0.85, `Release` 0.28 s | Envelope with 0.3 s of decay to `Cutoff`, 0.12 | None |
+| Reese bass | Two saws, `Interval` 0.4, `Cutoff` 420 Hz, `Resonance` 1.8 | `Mono`, `Retrigger` off, `Sustain` 1, `Glide time` 70 ms, `Connected` | LFO at 0.3 Hz that never restarts to `Cutoff`, 0.14 | Distortion, 9 dB |
+| Acid line | One saw, `Mix` 0, `Cutoff` 110 to 660 Hz by hand, `Resonance` 14 | `Mono`, `Retrigger` off, `Decay` 1.2 s to 0, `Glide time` 60 ms, `Settling`, `Connected` | Envelope with 0.25 s of decay to `Cutoff`, 0.26. Note level to `Cutoff`, 0.16, and to `Resonance`, 0.1 | Distortion, 15 dB |
+| Hoover | Saw, and a pulse at `Interval` -12, `Cutoff` 3,800 Hz | `Mono`, `Unison` 4, `Detune` 0.25, `Spread` 0.7, `Glide time` 80 ms | Envelope with 0.16 s of decay to `Pitch`, 0.11, which is 7 semitones. LFO at 4.5 Hz to `Osc 2 width`, 0.4 | None |
+| Plucks | Saw and pulse, `Interval` 0.06, `Cutoff` 220 Hz, `Resonance` 2 | `Poly`, `Attack` 1 ms, `Decay` 0.45 s to 0 | Envelope with 0.16 s of decay to `Cutoff`, 0.45. Note level to `Cutoff`, 0.06 | None |
 
 What was checked:
 
@@ -904,7 +914,7 @@ What is missing, ordered by the number of patches that it blocks:
 | --- | --- | --- |
 | Sub oscillator beside a saw and a pulse | 1: hoover. A Reese bass gains from it too. | The sub oscillator of OD-179, described above. Until it is built, the second oscillator is both the pulse and the sub. |
 | Chorus | 1: hoover | An insert with a delay line (candidate, see below) |
-| Chords in unison | 1: supersaw | More saws in each voice, as above |
+| Chords with more than 2 voices for each note | 1: supersaw | More voices, or more saws in each voice, as above |
 | Filter that drives itself and oscillates | 1: acid line | The acid filter of the roadmap |
 | Setting for a slide | 1: acid line, for convenience only | A key of the step editor that sets the length of the note |
 
@@ -913,7 +923,7 @@ Every part that the Reese bass, the plucks, and the lead form of the supersaw ne
 These parts stay open proposals, and none of them is built:
 
 - Chorus: an insert that reads a delay line at a time that an LFO moves. The line needs the 3,072 bytes that Section 11 reserves for a slot, which hold 17 ms of stereo sound. The cycles are calculated and not measured. A read with interpolation at a changing place costs about 52 cycles per frame, as a voice of the 4-bit decoder did with a straight line between the samples at `"s"`. With one read for each channel, and about 36 cycles for the writes and the mix, a chorus takes about 18,000 cycles per block. With two reads for each channel, it takes about 31,000. Both are more than the 14,300 of a distortion.
-- Chords in unison, the acid filter, and a slide setting for a step, as the table describes them.
+- Chords with more voices for each note, the acid filter, and a slide setting for a step, as the table describes them.
 
 ### 4.5. Values of a Note
 
@@ -993,10 +1003,10 @@ If the measurement shows room, a cheap warp, such as sync, could also be calcula
 - A new hit first replaces the same hit, even if another voice is free, so a roll on one hit uses one voice. Any hit can be replaced at any time, so no hit is too young. Only a hit that is replaced in the tick in which it would start is dropped (Section 5.6).
 - The loudness of a voice is the present value of its envelope times all its gains, and for a voice in its attack the value that the attack ends at. Without this rule, a voice that has just started would always be the quietest. Between equal voices, the oldest is chosen.
 - The engine finds the voice of a note end by its `NoteId`. An end whose note was dropped or replaced finds none and does nothing. A voice forgets the `NoteId` at the end of its note, because a hit can sound until another note has the same one.
-- Each choice takes the largest number of voices that may sound, for `Voices` of the synthesizer and for a lower limit from outside. A voice counts as free only while fewer sound (proposal).
+- Each choice takes the largest number of voices that may sound, for `Mode` and `Unison` of the synthesizer and for a lower limit from outside. A voice counts as free only while fewer sound (proposal).
 - When the limit falls, the instrument calls `surplus_hit` or `surplus_note` until the result is `None`. Each call names the voice that the table would replace and marks it as leaving. A leaving voice fades out and does not count towards the limit any more (proposal).
 - A new note takes a leaving voice only while fewer voices stay than the limit allows and no voice is free. It takes the quietest one, which then stays. If as many stay as the limit allows, the note replaces one of those by the table, so a lower limit is reached as soon as the leaving voices are silent and is kept from then on (proposal).
-- A note that starts in this tick never leaves. The instrument therefore looks for surplus voices before the events of a tick: in `limit_voices`, and at the end of `finish_tick` for a lower value of `Voices` (proposal).
+- A note that starts in this tick never leaves. The instrument therefore looks for surplus voices before the events of a tick: in `limit_voices`, and at the end of `finish_tick` for a change to `Mono` (proposal).
 - The loudness of a voice is unknown until its note has started. The choice never asks for it: a hit that starts in the same tick gives way only if no other hit stays, and then the one that was placed first does (proposal).
 - `Voices::oldest_first` gives the sounding voices in the order in which their notes were placed, which the choke of the kit needs (Section 4.3).
 - The instrument passes the loudness of its voices as a function, so the choice needs no knowledge of envelopes and gains.
@@ -1363,14 +1373,14 @@ Synthesizer:
 | 10, 11 | `Attack`, `Decay` | `Square`, 0 to 10 s | 5 ms, 0.4 s | Track |
 | 12 | `Sustain` | `Linear`, 0 to 1 | 0.7 | Track |
 | 13 | `Release` | `Square`, 0 to 10 s | 0.2 s | Track |
-| 14 | `Voices` | `1` to `4` | `4` | Choice |
+| 14 | `Mode` | `Mono`, `Poly` | `Poly` | Choice |
 | 15 | `Retrigger` | `On`, `Off` | `On` | Choice |
 | 16 | `Glide time` | `Square`, 0 to 5 s | 0 s | Track |
 | 17 | `Glide curve` | `Even`, `Settling` | `Even` | Choice |
 | 19 | `Level` | `Decibels`, -60 to 0 dB | -12 dB | Voice |
 | 18 | `Glide when` | `Always`, `Connected` | `Always` | Choice |
 | 20 | `Pan` | `Linear`, -1 to 1 | 0 | Voice |
-| 21 | `Unison` | `Off`, `On` | `Off` | Choice |
+| 21 | `Unison` | `1` to `4` | `1` | Choice |
 | 22 | `Detune` | `Square`, 0 to 1 semitone | 0.16 semitones | Track |
 | 23 | `Spread` | `Linear`, 0 to 1 | 0.5 | Track |
 
@@ -1869,7 +1879,7 @@ Two mechanisms work together:
 - The budget acts before a block is late. Each voice has a known cost. If a new note would exceed the budget of its core, older voices end first.
 - The pressure acts after a block took more than its limit. It covers wrong estimates and lowers the budget.
 
-Neither changes the ordinary limits, and `limit_voices` stays for a limit from outside. A fifth drum hit, a fifth note of a synthesizer, and `Voices` keep the rules of Section 5.1.
+Neither changes the ordinary limits, and `limit_voices` stays for a limit from outside. A fifth drum hit, a fifth note of a synthesizer, `Mode`, and `Unison` keep the rules of Section 5.1.
 
 #### Costs
 
@@ -1898,7 +1908,7 @@ Each voice is in one of three states:
 | --- | --- |
 | Held | Its key is down, or it does not listen to the key and has not ended, as a drum hit |
 | Released | Its key is up, and it plays its release |
-| Leaving | A lower limit or `Voices` has already ended it, and it plays the shortest release |
+| Leaving | A lower limit, a change to `Mono`, or a new note has already ended it, and it plays the shortest release |
 
 One voice of each track is protected. It is the most recently triggered held voice. If no voice is held, it is the most recently triggered released one, because that voice is then the only sound of the track that goes on. A leaving voice is never protected. The notes that start in the block count as the newest voices.
 
@@ -2013,7 +2023,7 @@ The plan charges each track for the voices that can sound together after the new
 | --- | --- | --- |
 | `Hits` | Kit | The plan knows the number of each hit. A hit and its repetition (Section 5.1) count once, with the dearer one of both. Of more than 4 different hits, the 4 dearest count. Of the sounding and the new hits, as many end in the ring-down as cannot sound together at the end of the block. If the track says with `with_chokes` that a new hit is in the choke group of another one with a different number, the plan counts the end of every hit but one, because it does not know the groups. This adds at most 1.6 for each hit that does not end, so a voice can end too early in such a block |
 | `Voices` | Synthesizer | The planner cannot know which voice the instrument takes over, because that depends on the loudness. It counts the dearest voices among the sounding and the new ones, as many as may sound. A new note takes over a voice that has to go, so only what is left of these ends in the ring-down. |
-| `Single` | Synthesizer in unison, and a sampler whose chops are all in one group (Section 4.2.10) | A new note replaces all voices but the leaving ones, and the end of these is a part of its cost. The leaving voices count beside it. Without a new note, all voices count. |
+| `Single` | Synthesizer that plays one note on several voices, and a sampler whose chops are all in one group (Section 4.2.10) | A new note replaces all voices but the leaving ones, and the end of these is a part of its cost. The leaving voices count beside it. Without a new note, all voices count. No entry describes several notes with several voices each, as in `Poly` with `Unison` at 2. The firmware does not use plans yet. |
 
 A sampler with several choke groups fits none of these, because a new chop can end one, two, or no other chop. It needs a kind of its own before the tracks use the plan. That kind has to count two chops, and the end of every sounding and new chop but one in the ring-down, because the plan does not know the groups.
 
@@ -2666,7 +2676,7 @@ pub fn patch_cost(patch: &Patch, chops: &Chops) -> Cycles;
 
 `patch_cost` gives what a track costs if all of its voices sound and none starts. It reads only the patch and the chops, and adds up the table of `overload::costs`:
 
-- A synthesizer has the voices of its `Voices`, a sampler one chop, and a kit its 4 dearest hits. If any chop is stretched, the sampler counts as stretched. A second chop is not counted, although one of another choke group can sound beside it, because all chops start in one group (Section 4.2.10). The estimate is then too low by one voice.
+- A synthesizer has as many voices as `Mode` and `Unison` let sound, or all of them if a lane moves one of the two. A limit from outside is not counted. A sampler has one chop, and a kit has its 4 dearest hits. If any chop is stretched, the sampler counts as stretched. A second chop is not counted, although one of another choke group can sound beside it, because all chops start in one group (Section 4.2.10). The estimate is then too low by one voice.
 - A voice has the lower cost of a usual patch only if nothing else moves than what the table names for it. A steep filter or a sine also makes a voice of a synthesizer a dear one.
 - An insert that is switched off costs nothing. A distortion without options counts with half of its cost for noise, because the sound of an instrument takes the short path of its curve more often (estimated from the kernels `song-*`).
 

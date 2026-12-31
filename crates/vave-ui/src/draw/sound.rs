@@ -4,6 +4,7 @@ use vave_dsp::{
     exp2, log2,
     oscillator::{Picture as Wave, Shape},
 };
+use vave_engine::synthesizer::voice_place;
 use vave_mod::{Norm, Place};
 use vave_seq::TrackIndex;
 
@@ -22,7 +23,7 @@ use crate::{
     modulators::Destination,
     pages::{CARDS, MAIN_VALUES, Picture, SynthesizerPicture},
     shapes,
-    sound::{LEGATO, SHAPES, Sounds, SynthesizerSound},
+    sound::{LEGATO, MODE, SHAPES, Sounds, SynthesizerSound, UNISON},
     theme::{self, TrackShades},
 };
 
@@ -228,6 +229,7 @@ fn synthesizer_picture(
         }
         SynthesizerPicture::Unison => {
             voices(canvas, live, Area::new(16, 24, 90, 98), look);
+            note_count(canvas, &live.middle());
             spread(canvas, live, look);
         }
         SynthesizerPicture::Glide => glide(canvas, live, look),
@@ -506,11 +508,6 @@ fn envelope_corners(canvas: &mut Canvas<'_>, live: &Live<SynthesizerSound>, area
     }
 }
 
-/// Returns the number of voices, and whether they all play one note.
-fn voice_count(sound: &SynthesizerSound) -> (u8, bool) {
-    (sound.stored(14).choice(4) + 1, sound.is_on(21))
-}
-
 /// The numbers of the detune and of the width of the voices.
 const DETUNE: u8 = 22;
 const WIDTH: u8 = 23;
@@ -520,56 +517,68 @@ fn detune(sound: &SynthesizerSound) -> f32 {
     0.08 + 0.38 * root(sound.stored(DETUNE).to_f32())
 }
 
-/// Returns the place of a voice among others, from -1 to 1.
-fn voice_place(voice: u8, count: u8) -> f32 {
-    if count < 2 {
-        return 0.0;
-    }
-    f32::from(2 * voice) / f32::from(count - 1) - 1.0
+/// Returns where a voice stands from left to right, and its pitch from low to high, each as a
+/// share of the picture.
+fn voice_point(sound: &SynthesizerSound, voice: u8) -> (f32, f32) {
+    let place = voice_place(voice, sound.unison());
+    let width = sound.stored(WIDTH).to_f32();
+    (0.5 + 0.5 * width * place, 0.5 + detune(sound) * place)
 }
 
 /// Draws a line for each voice. The lines of one note begin together and drift apart by the
-/// detune, and those of several notes run side by side.
+/// detune, and the notes that can sound at once lie above each other.
 fn voices(canvas: &mut Canvas<'_>, live: &Live<SynthesizerSound>, area: Area, look: &Look) {
     let sound = &live.middle();
-    let (count, is_unison) = voice_count(sound);
-    if is_unison && count > 1 && live.is_fast(&[DETUNE]) {
-        let plot = Plot {
-            area,
-            step: 4,
-            layers: &look.line(),
-            ground: Some(look.back),
-            numbers: &[DETUNE],
-        };
-        swept(canvas, &plot, || {
-            let most = live.along().map(|sound| detune(&sound));
-            let most = most.into_iter().fold(0.0, f32::max);
-            move |along| {
-                let drift = most * along * root(along);
-                (0.5 - drift, 0.5 + drift)
-            }
-        });
-        return;
-    }
-    let detune = detune(sound);
-    for voice in 0..count {
-        let place = voice_place(voice, count);
-        let height = |along: f32| {
-            if is_unison {
-                0.5 - detune * place * along * root(along)
-            } else {
-                0.5 - 0.36 * place
-            }
-        };
-        curve(canvas, area, 4, &look.line(), height);
-        canvas.begin_part(0);
-        let end = point(area, 1.0, height(1.0));
-        disc(canvas, end, 4, look.shades.full);
+    let (notes, count) = (sound.notes(), sound.unison());
+    let is_fast = count > 1 && live.is_fast(&[DETUNE]);
+    let share = 1.0 / f32::from(notes.max(1));
+    let detune_of_note = share * detune(sound);
+    for note in 0..notes {
+        let middle = 0.5 - 0.36 * voice_place(note, notes);
+        if is_fast {
+            let plot = Plot {
+                area,
+                step: 4,
+                layers: &look.line(),
+                ground: Some(look.back),
+                numbers: &[DETUNE],
+            };
+            swept(canvas, &plot, || {
+                let most = live.along().map(|sound| share * detune(&sound));
+                let most = most.into_iter().fold(0.0, f32::max);
+                move |along| {
+                    let drift = most * along * root(along);
+                    (middle - drift, middle + drift)
+                }
+            });
+            continue;
+        }
+        for voice in 0..count {
+            let place = voice_place(voice, count);
+            let height = |along: f32| middle - detune_of_note * place * along * root(along);
+            curve(canvas, area, 4, &look.line(), height);
+            canvas.begin_part(0);
+            let end = point(area, 1.0, height(1.0));
+            disc(canvas, end, 4, look.shades.full);
+        }
     }
 }
 
-/// Draws where the voices of one note stand between left and right. Neighbours in pitch
-/// stand on opposite sides, so that neither side sounds higher.
+/// Shows how many notes can sound at once, unless there is only ever one.
+fn note_count(canvas: &mut Canvas<'_>, sound: &SynthesizerSound) {
+    if sound.is_mono() {
+        return;
+    }
+    canvas.begin_part(0);
+    canvas.rounded(Area::new(9, 9, 46, 24), CARD_RADIUS, theme::RAISED);
+    canvas.icon(&shapes::NOTE, (12, 10), theme::QUIET_TEXT);
+    let count = [b'0' + sound.notes()];
+    let count = core::str::from_utf8(&count).unwrap_or_default();
+    text_around(canvas, count, (44, 21), theme::TEXT);
+}
+
+/// Draws where the voices of one note stand between left and right, and which ones are higher.
+/// The lowest is on the left.
 fn spread(canvas: &mut Canvas<'_>, live: &Live<SynthesizerSound>, look: &Look) {
     let area = Area::new(134, 24, 90, 98);
     canvas.begin_part(0);
@@ -578,22 +587,13 @@ fn spread(canvas: &mut Canvas<'_>, live: &Live<SynthesizerSound>, look: &Look) {
         canvas.fill(Area::new(x, area.y, 1, area.height), look.guide());
     }
     let mut draw = |sound: &SynthesizerSound, colour: Colour| {
-        let (count, is_unison) = voice_count(sound);
-        let width = if is_unison {
-            sound.stored(WIDTH).to_f32()
-        } else {
-            0.0
-        };
-        let detune = detune(sound);
-        for voice in 0..count {
-            let place = voice_place(voice, count);
-            let side = if voice % 2 == 0 { place } else { -place };
-            let end = point(area, 0.5 + 0.5 * width * side, 0.5 - detune * place);
-            disc(canvas, end, 6, colour);
+        for voice in 0..sound.unison() {
+            let (side, height) = voice_point(sound, voice);
+            disc(canvas, point(area, side, height), 6, colour);
         }
     };
-    let (count, is_unison) = voice_count(&live.middle());
-    if is_unison && count > 1 && live.is_fast(&[DETUNE, WIDTH]) {
+    let is_unison = live.middle().unison() > 1;
+    if is_unison && live.is_fast(&[DETUNE, WIDTH]) {
         for sound in live.along() {
             draw(&sound, crossed(look.shades.full, look.back));
         }
@@ -746,7 +746,7 @@ fn has_effect(sound: &SynthesizerSound, number: u8) -> bool {
         4 => !matches!(sound.shape(2), Shape::Noise(_)),
         RESONANCE => !matches!(filter_type(sound), (Pass::Low | Pass::High, Slope::Six)),
         17 | 18 => sound.stored(16) > Norm::ZERO,
-        22 | 23 => sound.is_on(21),
+        DETUNE | WIDTH => sound.unison() > 1,
         _ => true,
     }
 }
@@ -795,16 +795,16 @@ fn symbol(number: u8) -> Option<Symbol> {
         11 => &shapes::DECAY,
         12 => &shapes::SUSTAIN,
         13 => &shapes::RELEASE,
-        14 => &shapes::VOICES,
+        MODE => &shapes::VOICES,
         LEGATO => &shapes::LEGATO,
         16 => &shapes::TIME,
         17 => &shapes::GLIDE,
         18 => &shapes::GLIDE_WHEN,
         19 => &shapes::SOUND_LEVEL,
         20 => &shapes::SOUND_PAN,
-        21 => &shapes::UNISON,
-        22 => &shapes::DETUNE,
-        23 => &shapes::SPREAD,
+        UNISON => &shapes::UNISON,
+        DETUNE => &shapes::DETUNE,
+        WIDTH => &shapes::SPREAD,
         _ => return None,
     }))
 }
@@ -945,5 +945,44 @@ pub(super) fn marks(canvas: &mut Canvas<'_>, page: u8, count: usize) {
         };
         canvas.rounded(Area::new(x, MARKS_TOP, width, 5), 2, colour);
         x += width + GAP_OF_MARKS;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use vave_mod::Norm;
+    use vave_seq::TrackIndex;
+
+    use super::{UNISON, WIDTH, voice_point};
+    use crate::sound::Sounds;
+
+    #[test]
+    fn the_voices_stand_evenly_around_the_middle_with_the_lowest_on_the_left() {
+        let sounds = Sounds::default();
+        let mut sound = TrackIndex::all()
+            .find_map(|track| sounds.synthesizer(track))
+            .unwrap()
+            .clone();
+        sound.set(WIDTH, Norm::HALF);
+        for count in 2..=4 {
+            sound.set(UNISON, Norm::for_choice(count - 1, 4));
+            let (lowest, _) = voice_point(&sound, 0);
+            assert!((lowest - 0.25).abs() < 1e-4, "{count} voices from {lowest}");
+            let mut last = (0.0, 0.0);
+            for voice in 0..count {
+                let (side, height) = voice_point(&sound, voice);
+                assert!(side > last.0 && height > last.1, "voice {voice} of {count}");
+                let (other_side, other_height) = voice_point(&sound, count - 1 - voice);
+                assert!(
+                    (side + other_side - 1.0).abs() < 1e-6,
+                    "voice {voice} of {count}"
+                );
+                assert!(
+                    (height + other_height - 1.0).abs() < 1e-6,
+                    "voice {voice} of {count}"
+                );
+                last = (side, height);
+            }
+        }
     }
 }

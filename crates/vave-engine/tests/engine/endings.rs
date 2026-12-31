@@ -27,7 +27,7 @@ const BLOCK: u32 = 4 * TICK_FRAMES as u32;
 
 /// The numbers of the parameters of the synthesizer.
 const RELEASE: u8 = 13;
-const VOICE_COUNT: u8 = 14;
+const MODE: u8 = 14;
 const UNISON: u8 = 21;
 
 /// The highest number of a chop that is set, and the number of notes of the sampler.
@@ -71,7 +71,8 @@ struct Player<'a> {
     pressed: Vec<u16>,
     next_id: u16,
     limit: u8,
-    is_unison: bool,
+    /// The voices of one note.
+    unison: u8,
     block: u32,
 }
 
@@ -119,7 +120,7 @@ impl<'a> Player<'a> {
             pressed: Vec::new(),
             next_id: 0,
             limit: 4,
-            is_unison: false,
+            unison: 1,
             block: 0,
         };
         if !is_sampler {
@@ -161,11 +162,13 @@ impl<'a> Player<'a> {
         let Instrument::Synthesizer(_) = self.instrument else {
             return;
         };
-        let (of_parameter, of_function) = (random.byte_below(4), 1 + random.byte_below(4));
-        self.is_unison = random.below(3) == 0;
-        self.set(VOICE_COUNT, Norm::for_choice(of_parameter, 4));
-        self.set(UNISON, Norm::for_choice(self.is_unison.into(), 2));
-        self.limit = of_function.min(of_parameter + 1);
+        let of_function = 1 + random.byte_below(4);
+        let unison = [1, 1, 1, 2, 3, 4][random.below(6) as usize];
+        self.unison = of_function.min(unison);
+        let is_mono = self.unison > 1 || random.below(4) == 0;
+        self.set(MODE, Norm::for_choice((!is_mono).into(), 2));
+        self.set(UNISON, Norm::for_choice(unison - 1, 4));
+        self.limit = if is_mono { self.unison } else { of_function };
         if let Instrument::Synthesizer(synthesizer) = &mut self.instrument {
             synthesizer.limit_voices(of_function, &mut self.modulation);
         }
@@ -222,14 +225,13 @@ impl<'a> Player<'a> {
 
     fn sharing(&self) -> Sharing {
         match self.instrument {
-            Instrument::Synthesizer(_) if !self.is_unison => Sharing::Voices(self.limit),
+            Instrument::Synthesizer(_) if self.unison == 1 => Sharing::Voices(self.limit),
             Instrument::Synthesizer(_) | Instrument::Sampler(_) => Sharing::Single,
         }
     }
 
     fn cost_of_note(&self) -> VoiceCost {
-        let count = if self.is_unison { self.limit } else { 1 };
-        self.costs().times(count)
+        self.costs().times(self.unison)
     }
 
     fn request(&self, events: Vec<Event>) -> Request {
@@ -430,7 +432,7 @@ impl<'a> Player<'a> {
             });
             let is_started = matches!(placement, Placement::Started { voice, .. }
                 if usize::from(voice.number()) == place);
-            if is_started || self.is_unison && is_new && !was_new {
+            if is_started || self.unison > 1 && is_new && !was_new {
                 self.known[place] = Some(known);
                 let of_start = cost.start().minus(cost.running()).number();
                 spent[place] = spent[place].max(cost.running().number()) + of_start;

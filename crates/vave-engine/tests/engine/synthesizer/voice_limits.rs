@@ -1,6 +1,6 @@
 use vave_mod::{Norm, VOICES};
 
-use super::stage::{Press, Stage, down, number, plain, seconds};
+use super::stage::{MONO, Press, Stage, down, number, plain, seconds};
 
 fn chord(frame: u32) -> Vec<Press> {
     (0..4)
@@ -31,7 +31,7 @@ fn a_lower_limit_leaves_the_newest_notes() {
     let presses = chord(0);
     for limit in 0..=u8::try_from(VOICES).unwrap() {
         for is_parameter in [false, true] {
-            if is_parameter && limit == 0 {
+            if is_parameter && limit != 1 {
                 continue;
             }
             let mut settings = plain();
@@ -40,9 +40,9 @@ fn a_lower_limit_leaves_the_newest_notes() {
             stage.press(&presses);
             stage.run(1024);
             if is_parameter {
-                stage.set(number::VOICES, Norm::for_choice(limit - 1, 4));
+                stage.set(MONO.0, MONO.1);
             } else {
-                stage.synthesizer.limit_voices(limit, &mut stage.modulation);
+                stage.limit(limit);
             }
             stage.run(6400);
             let left = &presses[VOICES - usize::from(limit)..];
@@ -61,7 +61,7 @@ fn the_end_of_a_note_does_not_slow_the_end_of_a_voice_that_is_too_many() {
         let mut stage = Stage::new(&settings);
         stage.press(&[down(0, 0, 45, 128), super::stage::up(end, 0)]);
         stage.run(1024);
-        stage.synthesizer.limit_voices(0, &mut stage.modulation);
+        stage.limit(0);
         stage.run(6400);
         assert!(
             stage.audio[0][1024..1100]
@@ -78,14 +78,14 @@ fn notes_do_not_raise_the_number_of_voices_above_the_limit() {
     let mut stage = Stage::new(&plain());
     stage.press(&chord(0));
     stage.run(1024);
-    stage.synthesizer.limit_voices(1, &mut stage.modulation);
+    stage.limit(1);
     let line: Vec<_> = (0..20)
         .map(|step| down(1024 + 320 * u32::from(step), 10 + step, 45 + step, 128))
         .collect();
     stage.press(&line);
     stage.run(9600);
     let mut mono = plain();
-    mono.push((number::VOICES, Norm::for_choice(0, 4)));
+    mono.push(MONO);
     let alone = Stage::play(&mono, &line[19..], 9600);
     let peak = |samples: &[f32]| super::stage::largest(&samples[9000..]);
     assert!((peak(&stage.audio[0]) - peak(&alone)).abs() < 0.05);
@@ -95,8 +95,8 @@ fn notes_do_not_raise_the_number_of_voices_above_the_limit() {
 #[test]
 fn a_higher_limit_lets_all_voices_sound_again() {
     let mut stage = Stage::new(&plain());
-    stage.synthesizer.limit_voices(1, &mut stage.modulation);
-    stage.synthesizer.limit_voices(4, &mut stage.modulation);
+    stage.limit(1);
+    stage.limit(4);
     stage.press(&chord(0));
     stage.run(4000);
     let expected = sum_of_notes(&plain(), &chord(0), 0, 4000);
@@ -105,23 +105,19 @@ fn a_higher_limit_lets_all_voices_sound_again() {
 
 #[test]
 fn a_chord_that_is_too_large_loses_notes_and_reports_them() {
-    let mut settings = plain();
-    settings.push((number::VOICES, Norm::for_choice(1, 4)));
-    let mut stage = Stage::new(&settings);
+    let mut stage = Stage::new(&plain());
+    stage.limit(2);
     stage.press(&chord(7));
     stage.run(2000);
     assert_eq!(stage.dropped, 2);
-    let expected = sum_of_notes(&settings, &chord(7)[..2], 0, 2000);
+    let expected = sum_of_notes(&plain(), &chord(7)[..2], 0, 2000);
     assert_equal(&stage.audio[0], &expected);
 }
 
 #[test]
 fn a_released_voice_is_taken_over_before_a_held_one() {
     let mut settings = plain();
-    settings.extend([
-        (number::VOICES, Norm::for_choice(1, 4)),
-        (number::RELEASE, seconds(5.0, 10.0)),
-    ]);
+    settings.push((number::RELEASE, seconds(5.0, 10.0)));
     let presses = [
         down(0, 0, 40, 128),
         down(100, 1, 52, 128),
@@ -129,6 +125,7 @@ fn a_released_voice_is_taken_over_before_a_held_one() {
         down(2000, 2, 64, 128),
     ];
     let mut stage = Stage::new(&settings);
+    stage.limit(2);
     stage.press(&presses);
     stage.run(20_000);
     let held = Stage::play(&settings, &presses[..1], 20_000);
@@ -138,7 +135,7 @@ fn a_released_voice_is_taken_over_before_a_held_one() {
         .map(|(all, held)| all - held)
         .collect();
     let mut mono = settings;
-    mono.push((number::VOICES, Norm::for_choice(0, 4)));
+    mono.push(MONO);
     let line = Stage::play(&mono, &presses[1..], 20_000);
     assert_equal(&rest, &line);
 }
@@ -150,8 +147,8 @@ fn a_note_on_a_voice_that_was_too_many_has_its_own_release() {
     let mut stage = Stage::new(&settings);
     stage.press(&chord(0));
     stage.run(1024);
-    stage.synthesizer.limit_voices(0, &mut stage.modulation);
-    stage.synthesizer.limit_voices(4, &mut stage.modulation);
+    stage.limit(0);
+    stage.limit(4);
     stage.press(&[down(1100, 9, 60, 128), super::stage::up(6400, 9)]);
     stage.run(20_000);
     assert!(super::stage::largest(&stage.audio[0][19_000..]) > 0.1);
@@ -161,7 +158,6 @@ fn a_note_on_a_voice_that_was_too_many_has_its_own_release() {
 fn a_connected_note_on_a_released_voice_starts_its_envelope() {
     let mut settings = plain();
     settings.extend([
-        (number::VOICES, Norm::for_choice(1, 4)),
         (number::RETRIGGER, Norm::for_choice(1, 2)),
         (number::RELEASE, seconds(1.0, 10.0)),
     ]);
@@ -171,7 +167,7 @@ fn a_connected_note_on_a_released_voice_starts_its_envelope() {
         super::stage::up(1000, 0),
         down(12_000, 2, 64, 128),
     ];
-    let sound = Stage::play(&settings, &presses, 24_000);
+    let sound = Stage::play_on(2, &settings, &presses, 24_000);
     let held = Stage::play(&settings, &presses[1..2], 24_000);
     let rest: Vec<f32> = sound
         .iter()

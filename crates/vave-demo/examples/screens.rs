@@ -872,6 +872,32 @@ fn show_chop_steps(device: &mut Device) -> Result<(), Box<dyn core::error::Error
     Ok(())
 }
 
+/// Shows the page of the voices with each mode and each number of voices of a note, and its card.
+fn show_voices(device: &mut Device) -> io::Result<()> {
+    let [edit, next, back] =
+        [Button::Edit, Button::OctaveUp, Button::OctaveDown].map(Control::Button);
+    for _ in 0..5 {
+        device.tap(next);
+    }
+    device.event(Event::Turn(Knob::Two, -3));
+    for (mode, detents) in [("mono", -1), ("poly", 1)] {
+        device.event(Event::Turn(Knob::One, detents));
+        for unison in 1..=4 {
+            device.save(&format!("sound-synth-{mode}-{unison}"))?;
+            device.event(Event::Turn(Knob::Two, 1));
+        }
+        device.event(Event::Turn(Knob::Two, -4));
+    }
+    device.event(Event::Turn(Knob::Two, 1));
+    device.tap(Control::Button(Button::Home));
+    device.save("track-synth-poly-2")?;
+    device.tap(edit);
+    for _ in 0..7 {
+        device.tap(back);
+    }
+    Ok(())
+}
+
 /// Shows the kit, and each page of one hit of each kind.
 fn show_kit(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
     let edit = Control::Button(Button::Edit);
@@ -904,9 +930,10 @@ fn show_kit(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
 /// Shows hits of every type and engine, and the pages of the engines without a machine. The kit
 /// is as before afterwards.
 fn show_choices(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
-    let [edit, home, next, back] = [
+    let [edit, home, global, next, back] = [
         Button::Edit,
         Button::Home,
+        Button::Glo,
         Button::OctaveUp,
         Button::OctaveDown,
     ]
@@ -929,11 +956,11 @@ fn show_choices(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> 
         }
         device.tap(home);
     }
-    device.event(Event::Press(edit));
+    device.event(Event::Press(global));
     for _ in 0..2 * choices.len() {
         device.tap(back);
     }
-    device.event(Event::Release(edit));
+    device.event(Event::Release(global));
     Ok(())
 }
 
@@ -945,8 +972,7 @@ fn show_synthesizer(device: &mut Device) -> io::Result<()> {
         device.tap(next);
     }
     for (page, knob, detents) in [
-        (6, Knob::Two, 1),
-        (6, Knob::One, 3),
+        (6, Knob::Two, 3),
         (7, Knob::One, 50),
         (7, Knob::Four, 1),
         (2, Knob::Two, 24),
@@ -963,6 +989,7 @@ fn show_synthesizer(device: &mut Device) -> io::Result<()> {
         device.event(Event::Turn(knob, detents));
         device.save(&format!("sound-synth-{page}-turned"))?;
     }
+    show_voices(device)?;
     for _ in 0..3 {
         device.tap(next);
     }

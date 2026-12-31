@@ -75,12 +75,10 @@ instrument, module 3, parameter 12 Sustain: takes a connection
 instrument, module 3, parameter 13 Release: Track Square { max: 10.0 }
 instrument, module 3, parameter 13 Release: takes a lane
 instrument, module 3, parameter 13 Release: takes a connection
-instrument, module 3, parameter 14 Voices: Track Choices
-instrument, module 3, parameter 14 Voices: entry 0 1
-instrument, module 3, parameter 14 Voices: entry 1 2
-instrument, module 3, parameter 14 Voices: entry 2 3
-instrument, module 3, parameter 14 Voices: entry 3 4
-instrument, module 3, parameter 14 Voices: takes a lane
+instrument, module 3, parameter 14 Mode: Track Choices
+instrument, module 3, parameter 14 Mode: entry 0 Mono
+instrument, module 3, parameter 14 Mode: entry 1 Poly
+instrument, module 3, parameter 14 Mode: takes a lane
 instrument, module 3, parameter 15 Retrigger: Track Choices
 instrument, module 3, parameter 15 Retrigger: entry 0 On
 instrument, module 3, parameter 15 Retrigger: entry 1 Off
@@ -103,8 +101,10 @@ instrument, module 3, parameter 20 Pan: Voice Linear { min: -1.0, max: 1.0 }
 instrument, module 3, parameter 20 Pan: takes a lane
 instrument, module 3, parameter 20 Pan: takes a connection
 instrument, module 3, parameter 21 Unison: Track Choices
-instrument, module 3, parameter 21 Unison: entry 0 Off
-instrument, module 3, parameter 21 Unison: entry 1 On
+instrument, module 3, parameter 21 Unison: entry 0 1
+instrument, module 3, parameter 21 Unison: entry 1 2
+instrument, module 3, parameter 21 Unison: entry 2 3
+instrument, module 3, parameter 21 Unison: entry 3 4
 instrument, module 3, parameter 21 Unison: takes a lane
 instrument, module 3, parameter 22 Detune: Track Square { max: 1.0 }
 instrument, module 3, parameter 22 Detune: takes a lane

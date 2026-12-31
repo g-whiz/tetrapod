@@ -5,7 +5,7 @@ use vave_dsp::{
 };
 use vave_mod::Norm;
 
-use super::stage::{Press, Stage, TICK, down, frames, number, plain, up};
+use super::stage::{MONO, Press, Stage, TICK, down, frames, number, plain, up};
 
 const START: u32 = 4096;
 
@@ -55,7 +55,7 @@ const fn time(steps: f64) -> f64 {
 fn gliding(time: Norm, curve: u8) -> Vec<(u8, Norm)> {
     let mut settings = plain();
     settings.extend([
-        (number::VOICES, Norm::for_choice(0, 4)),
+        MONO,
         (number::RETRIGGER, Norm::for_choice(1, 2)),
         (number::GLIDE_TIME, time),
         (number::GLIDE_CURVE, Norm::for_choice(curve, 2)),

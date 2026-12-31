@@ -46,7 +46,7 @@ fn places(
     stage.press(presses);
     if let Some(frame) = limit_at {
         stage.run(frame);
-        stage.synthesizer.limit_voices(0, &mut stage.modulation);
+        stage.limit(0);
     }
     stage.run(16_384);
     let [left, right] = &stage.audio;

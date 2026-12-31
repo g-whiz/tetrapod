@@ -8,6 +8,8 @@
 #[cfg(test)]
 mod chops;
 #[cfg(test)]
+mod chords;
+#[cfg(test)]
 mod divisions;
 #[cfg(test)]
 mod effects;
@@ -395,7 +397,7 @@ fn every_value_on_the_pages_of_a_synthesizer_is_heard() {
     };
     let all = [
         (0, Knob::One, 1),
-        (5, Knob::One, 3),
+        (5, Knob::One, 1),
         (5, Knob::Two, 1),
         (6, Knob::One, 90),
     ];

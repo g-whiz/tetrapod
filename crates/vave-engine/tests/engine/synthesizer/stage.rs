@@ -29,7 +29,7 @@ pub(super) mod number {
     pub(in super::super) const DECAY: u8 = 11;
     pub(in super::super) const SUSTAIN: u8 = 12;
     pub(in super::super) const RELEASE: u8 = 13;
-    pub(in super::super) const VOICES: u8 = 14;
+    pub(in super::super) const MODE: u8 = 14;
     pub(in super::super) const RETRIGGER: u8 = 15;
     pub(in super::super) const GLIDE_TIME: u8 = 16;
     pub(in super::super) const GLIDE_CURVE: u8 = 17;
@@ -39,6 +39,14 @@ pub(super) mod number {
     pub(in super::super) const UNISON: u8 = 21;
     pub(in super::super) const DETUNE: u8 = 22;
     pub(in super::super) const SPREAD: u8 = 23;
+}
+
+/// The setting with which one note sounds at a time.
+pub(super) const MONO: (u8, Norm) = (number::MODE, Norm::for_choice(0, 2));
+
+/// Returns the setting for a number of voices that play one note.
+pub(super) const fn unison(count: u8) -> (u8, Norm) {
+    (number::UNISON, Norm::for_choice(count - 1, 4))
 }
 
 /// The shapes of an oscillator beside the saw.
@@ -144,11 +152,26 @@ impl Stage {
 
     /// Renders `presses` until `frames` have passed, and returns the left channel.
     pub(super) fn play(settings: &[(u8, Norm)], presses: &[Press], frames: u32) -> Vec<f32> {
+        Self::play_on(4, settings, presses, frames)
+    }
+
+    /// Does the same as [`play`](Self::play) with at most `voices` voices.
+    pub(super) fn play_on(
+        voices: u8,
+        settings: &[(u8, Norm)],
+        presses: &[Press],
+        frames: u32,
+    ) -> Vec<f32> {
         let mut stage = Self::new(settings);
+        stage.limit(voices);
         stage.press(presses);
         stage.run(frames);
         let [left, _] = stage.audio;
         left
+    }
+
+    pub(super) fn limit(&mut self, voices: u8) {
+        self.synthesizer.limit_voices(voices, &mut self.modulation);
     }
 
     pub(super) fn apply(&mut self, change: PatchChange) {

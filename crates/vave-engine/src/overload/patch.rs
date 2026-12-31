@@ -126,10 +126,14 @@ impl Reader<'_> {
         } else {
             (VoiceKind::Synthesizer, costs::SYNTHESIZER_MODULATION)
         };
-        let voices = if self.moves(place, |number| number == synthesizer_number::VOICES) {
+        let counts = [synthesizer_number::MODE, synthesizer_number::UNISON];
+        let unison = self.choice(place, synthesizer_number::UNISON) + 1;
+        let voices = if self.moves(place, |number| counts.contains(&number)) {
             ALL_VOICES
+        } else if self.choice(place, synthesizer_number::MODE) == 0 {
+            unison
         } else {
-            self.choice(place, synthesizer_number::VOICES) + 1
+            ALL_VOICES.checked_div(unison).unwrap_or(0) * unison
         };
         modulation.plus(kind.cost().running().times(voices))
     }
