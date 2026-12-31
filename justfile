@@ -661,10 +661,15 @@ interface-screens DIRECTORY:
 music DIRECTORY:
     @cargo run --quiet --locked --release --package vave-project --example music -- "$1"
 
-# Draw the icons and characters of the interface into crates/vave-ui/src/shapes.rs. The first run downloads Pillow, which it draws with, into target/interface-shapes
+# Draw the icons and characters of the interface and pack them into crates/vave-canvas/src/shapes.rs. The first run downloads Pillow, which it draws with, into target/interface-shapes
 [group('host')]
 interface-shapes:
     @scripts/interface-shapes write
+
+# Fit the model that packs the icons and characters to them, write it to scripts/shape-model.json, and pack them with it. Takes more than a minute, and saves space after many icons have changed
+[group('host')]
+interface-shapes-train:
+    @scripts/interface-shapes train
 
 # Check that the map of what each control does on each screen keeps the rules for the interface, apart from the problems that it lists
 [group('checks')]
@@ -703,7 +708,7 @@ check-breaks:
 check-breaks-self-test:
     @scripts/self-test-breaks-files
 
-# Check that crates/vave-ui/src/shapes.rs holds what interface-shapes draws. The first run downloads Pillow into target/interface-shapes
+# Check that crates/vave-canvas/src/shapes.rs holds what interface-shapes draws and packs. The first run downloads Pillow into target/interface-shapes
 [group('checks')]
 check-interface-shapes:
     @scripts/interface-shapes check

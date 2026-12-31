@@ -322,7 +322,7 @@ The directory `crates/` shows which crates exist. The names of crates that do no
 | `vave-mod` | Portable | Parameters, modulators, and automation curves |
 | `vave-engine` | Portable | Instruments, effects, voices, tracks, mixer, and master chain |
 | `vave-seq` | Portable | Clock, steps, clips, scenes, note effects, and tunings |
-| `vave-canvas` | Portable | The functions that draw shapes, apart from the screens so that they are built for speed |
+| `vave-canvas` | Portable | The packed icons and characters, and the functions that draw shapes, apart from the screens so that they are built for speed |
 | `vave-ui` | Portable | The screens, the meaning of the controls, and the pictures |
 | `vave-demo` | Portable | The sounds of the instrument: the tracks and the mixer of `vave-engine`, driven by the interface |
 | `vave-web` | Host tool, for a browser | The interface and these sounds as a WebAssembly module, and the page that shows them |

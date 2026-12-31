@@ -1,5 +1,6 @@
 #!/usr/bin/env -S python3 -I
 import hashlib
+import json
 import math
 import subprocess
 import sys
@@ -7,20 +8,26 @@ import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
+from runpy import run_path
+from types import SimpleNamespace
 
-USAGE = """usage: interface-shapes write | check
+USAGE = """usage: interface-shapes write | check | train
 
 Draws the icons of the interface, and the characters of assets/rubik/Rubik.ttf,
-as tables with 4 bits of coverage for each pixel.
-  write  write them to crates/vave-ui/src/shapes.rs
+with 4 bits of coverage for each pixel, and packs them with the model in
+scripts/shape-model.json.
+  write  write them to crates/vave-canvas/src/shapes.rs
   check  fail if that file holds something else
+  train  first fit the model to the shapes, which takes a minute or two. An old
+         model still packs new shapes, but in more bytes.
 
 It draws with one version of Pillow, because others contain a version of
 FreeType that gives the characters other widths. The first run downloads it for the present Python into
 target/interface-shapes and compares it with the pinned SHA-256."""
 
 ROOT = Path(__file__).resolve().parent.parent
-TABLES = ROOT / "crates/vave-ui/src/shapes.rs"
+TABLES = ROOT / "crates/vave-canvas/src/shapes.rs"
+MODEL = ROOT / "scripts/shape-model.json"
 RUBIK = ROOT / "assets/rubik/Rubik.ttf"
 RUBIK_SHA256 = "1b3a7437ba2af80e465e773ed60c5036d1ba6ace492d89046dbcf18fb31e4e88"
 
@@ -40,6 +47,8 @@ WHEELS = {
         "93efb0b4de7e340d99057415c749175e24c8864302369e05914682ba642e5d77",
     ),
 }
+
+CODE = SimpleNamespace(**run_path(str(ROOT / "scripts/shape_code.py")))
 
 # How many samples a pixel has in each direction.
 SAMPLES = 16
@@ -782,6 +791,13 @@ def draw_bolt(paper):
     paper.fill([(10, 0.5), (0, 13.5), (7, 13.5), (5, 23.5), (16, 9.5), (8.6, 9.5)])
 
 
+def draw_corner(paper):
+    """Cuts whole pixels off, one more in each row."""
+    for row in range(6):
+        x, y = ((MARGIN + place) * SAMPLES for place in (row, row))
+        paper.paint.rectangle((x, y, (MARGIN + 6) * SAMPLES - 1, y + SAMPLES - 1), fill=255)
+
+
 # The name, and the drawings in the small and in the large size.
 HITS = [
     ("KICK", draw_kick, draw_large_kick),
@@ -904,6 +920,7 @@ ICONS = [
     ("DISK", draw_disk, 60, 1),
     ("FORBIDDEN", draw_forbidden, 92, 7),
     ("BOLT", draw_bolt, 14, 1),
+    ("CORNER", draw_corner, 6, 1),
 ]
 
 FONT_DOC = """///
@@ -919,27 +936,24 @@ FONTS = [
 
 
 def cropped(image, left, top):
-    """Returns the arguments of `Icon::new` for the used part of an image, relative to a point of it."""
+    """Returns the used part of an image: its place relative to a point, and its rows."""
     image = image.point(lambda value: (value * 15 + 127) // 255)
     box = image.getbbox()
     if box is None:
-        return "0, 0, 0, &[]"
+        return 0, 0, []
     x0, y0, x1, y1 = box
-    rows = []
-    for y in range(y0, y1):
-        row = [image.getpixel((x, y)) for x in range(x0, x1)]
-        row += [0] * (len(row) % 2)
-        rows += [f"0x{high << 4 | low:02x}" for high, low in zip(row[::2], row[1::2])]
-    return f"{x0 - left}, {y0 - top}, {x1 - x0}, &[{', '.join(rows)}]"
+    rows = [[image.getpixel((x, y)) for x in range(x0, x1)] for y in range(y0, y1)]
+    return x0 - left, y0 - top, rows
 
 
 def draw_icon(pillow, name, draw, size, width):
     paper = Paper(pillow, size, width)
     draw(paper)
-    return f"pub(crate) static {name}: Icon = Icon::new({paper.coverage()});\n"
+    return (*paper.coverage(), 0)
 
 
 def draw_font(pillow, name, doc, size, weight, characters):
+    """Returns the shape of each character, with the way to the next one."""
     layout = pillow.ImageFont.Layout.BASIC
     font = pillow.ImageFont.truetype(str(RUBIK), size, layout_engine=layout)
     font.set_variation_by_axes([weight])
@@ -950,17 +964,87 @@ def draw_font(pillow, name, doc, size, weight, characters):
     for character in map(chr, characters):
         image = pillow.Image.new("L", (48, 48), 0)
         pillow.ImageDraw.Draw(image).text((left, baseline), character, font=font, fill=255, anchor="ls")
-        glyphs.append(f"Glyph::new({round(font.getlength(character))}, Icon::new({cropped(image, left, middle)}))")
-    first = characters[0]
-    return f"/// {doc}\n{FONT_DOC}\npub static {name}: Font = Font::new({first}, &[{', '.join(glyphs)}]);\n"
+        glyphs.append((*cropped(image, left, middle), round(font.getlength(character))))
+    return glyphs
 
 
-def tables(pillow):
+def checksum(rows):
+    """Returns a checksum of a shape, with which a test compares the unpacked one."""
+    total = len(rows)
+    for pixel in (pixel for row in rows for pixel in row):
+        total = (total * 31 + pixel) & 0xFFFF_FFFF
+    return total
+
+
+def table(attributes, name, kind, values):
+    return f"{attributes}pub(crate) static {name}: {kind} = [{', '.join(map(str, values))}];\n"
+
+
+# The unpacker reads what a pixel adds in this order: to those below, below on the right, below on
+# the left, two further left there, two below, on the right, two further right, and mirrored.
+ORDER = (1, 2, 3, 6, 5, 0, 4, 7)
+
+
+def as_16_bits(value):
+    return (value + 0x8000) % 0x1_0000 - 0x8000
+
+
+def tables(shapes, model):
+    records, lengths, code = CODE.pack(model, shapes)
+    numbers = iter(range(len(shapes)))
+    icons = [f"pub static {name}: Icon = Icon::new({next(numbers)});\n" for name, *_ in ICONS]
+    fonts = []
+    for name, doc, _, _, characters in FONTS:
+        first = next(numbers)
+        for _ in characters[1:]:
+            next(numbers)
+        new = f"Font::new({characters[0]}, {first}, {len(characters)})"
+        fonts.append(f"/// {doc}\n{FONT_DOC}\npub static {name}: Font = {new};\n")
+    pairs = [
+        [empty + 256 * full for empty, full in zip(*parts)]
+        for parts in zip(model["empty"], model["full"], strict=True)
+    ]
+    # An empty pixel adds nothing, and neither does an unknown one across, so what they would add
+    # goes to the kinds, which always count.
+    bases = [part[0] for part in pairs[:-2]] + [pairs[-2][CODE.OUTSIDE]]
+    parts = [[as_16_bits(value - base) for value in part] for part, base in zip(pairs, bases)]
+    *pixels, across = parts
+    sides = [as_16_bits(value + sum(bases)) for value in pairs[-1]]
+    pixels = [list(entries) for entries in zip(*(pixels[number] for number in ORDER))]
+    count = len(shapes)
     parts = [
         "//! The icons and characters of the interface, with 4 bits of coverage for each pixel.\n",
-        "use crate::canvas::{Font, Glyph, Icon};\n",
-        *(draw_icon(pillow, *icon) for icon in ICONS),
-        *(draw_font(pillow, *font) for font in FONTS),
+        '#![expect(missing_docs, reason = "each name says what the icon stands for")]\n',
+        "use crate::canvas::{Font, Icon};\n",
+        *icons,
+        *fonts,
+        table("/// The frame of each shape.\n", "RECORDS", f"[u32; {count}]", (f"{word:#011_x}" for word in records)),
+        table("/// The number of bytes of each shape.\n", "LENGTHS", f"[u8; {count}]", lengths),
+        table("/// The packed pixels of all shapes.\n", "CODE", f"[u8; {len(code)}]", map(hex, code)),
+        table(
+            "/// The chance of a yes in 4,096 parts, for each quarter of the logarithm of its odds, from -8 on.\n",
+            "CHANCES",
+            f"[u16; {len(CODE.CHANCES)}]",
+            CODE.CHANCES,
+        ),
+        table(
+            "/// What a pixel with each coverage, and one outside of the shape, adds to the odds of eight\n"
+            "/// others. The lower byte belongs to the odds that they are empty, and the rest to those that\n"
+            "/// they are full.\n",
+            "PIXELS",
+            "[[i16; 8]; 17]",
+            pixels,
+        ),
+        table("/// The same for the pixel at the same distance from the other end.\n", "ACROSS", "[i16; 17]", across),
+        table("/// The same for the kinds of three pixels together.\n", "SIDES", "[i16; 27]", sides),
+        table("/// The odds that a guess is right.\n", "EQUAL", "[i8; 32]", model["equal"][0]),
+        table("/// The odds of each bit of a pixel.\n", "BITS", "[i8; 144]", model["bits"][0]),
+        table(
+            "/// A checksum of each shape before it was packed.\n#[cfg(test)]\n",
+            "CHECKSUMS",
+            f"[u32; {count}]",
+            (f"{checksum(rows):#011_x}" for _, _, rows, _ in shapes),
+        ),
     ]
     command = ["rustfmt", "--edition", "2024"]
     return subprocess.run(command, input="\n".join(parts).encode(), stdout=subprocess.PIPE, check=True).stdout
@@ -970,7 +1054,7 @@ def main():
     if sys.argv[1:] in (["-h"], ["--help"]):
         print(USAGE)
         return
-    if sys.argv[1:] not in (["write"], ["check"]):
+    if sys.argv[1:] not in (["write"], ["check"], ["train"]):
         print(USAGE, file=sys.stderr)
         sys.exit(2)
     read_checked(RUBIK, RUBIK_SHA256)
@@ -982,8 +1066,14 @@ def main():
         import PIL
         from PIL import Image, ImageDraw, ImageFont
 
-        generated = tables(PIL)
-    if sys.argv[1] == "write":
+        shapes = [draw_icon(PIL, *icon) for icon in ICONS]
+        for font in FONTS:
+            shapes += draw_font(PIL, *font)
+    if sys.argv[1] == "train":
+        model = CODE.train([rows for _, _, rows, _ in shapes])
+        MODEL.write_text(json.dumps(model) + "\n")
+    generated = tables(shapes, json.loads(MODEL.read_text()))
+    if sys.argv[1] != "check":
         TABLES.write_bytes(generated)
     elif TABLES.read_bytes() != generated:
         fail(f"{TABLES.relative_to(ROOT)} differs from the generated tables, run: just interface-shapes")

@@ -1,7 +1,8 @@
 use core::cell::Cell;
 
 use vave_ui::canvas::{
-    Area, Canvas, Colour, Curves, LARGE, Layer, POINTS, Palette, Pixels, ROWS, SMALL, Sprite, WIDTH,
+    Area, Canvas, Colour, Curves, LARGE, Layer, POINTS, Palette, Pixels, ROWS, SMALL, Sprite,
+    Unpacked, WIDTH,
 };
 use vave_ui::{Picture, Shown};
 
@@ -11,9 +12,10 @@ const FRONT: Colour = Colour::new(255, 255, 255);
 /// Draws in strips that begin at `first`, and returns the rows 0 to 63.
 fn drawn(first: i16, draw: impl Fn(&mut Canvas<'_>)) -> Vec<[u16; WIDTH]> {
     let mut rows = Vec::new();
+    let mut shapes = Unpacked::new();
     for top in (first..64).step_by(ROWS) {
         let mut pixels: Pixels = [[0; WIDTH]; ROWS];
-        let mut canvas = Canvas::new(&mut pixels, top);
+        let mut canvas = Canvas::new(&mut pixels, &mut shapes, top);
         canvas.clear(BACK);
         draw(&mut canvas);
         rows.extend(pixels);
@@ -280,8 +282,9 @@ fn a_curve_is_computed_once_until_it_is_forgotten() {
     let (area, computed) = (Area::new(10, 0, 50, 64), Cell::new(0));
     let mut curves = Curves::new();
     let draw = |curves: &mut Curves, top: i16| {
+        let mut shapes = Unpacked::new();
         let mut pixels: Pixels = [[0; WIDTH]; ROWS];
-        let mut canvas = Canvas::new(&mut pixels, top).with_curves(curves);
+        let mut canvas = Canvas::new(&mut pixels, &mut shapes, top).with_curves(curves);
         for (row, colour) in [(12, FRONT), (36, BACK)] {
             canvas.curve(area, &[Layer::Below(colour)], 100, |rows| {
                 computed.set(computed.get() + 1);
@@ -311,8 +314,9 @@ fn a_curve_is_computed_once_until_it_is_forgotten() {
 fn a_canvas_without_a_limit_draws_everything_after_a_long_curve() {
     const LONG: u32 = 1_000_000;
     let mut curves = Curves::new();
+    let mut shapes = Unpacked::new();
     let mut pixels: Pixels = [[0; WIDTH]; ROWS];
-    let mut canvas = Canvas::new(&mut pixels, 0).with_curves(&mut curves);
+    let mut canvas = Canvas::new(&mut pixels, &mut shapes, 0).with_curves(&mut curves);
     canvas.spend(1);
     for x in [0, 100] {
         let area = Area::new(x, 0, 50, 64);

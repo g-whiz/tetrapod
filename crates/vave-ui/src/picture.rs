@@ -1,7 +1,7 @@
 use vave_canvas::{Keys, TILE_WIDTH, TILES};
 
 use crate::{
-    canvas::{Canvas, Curves, Pixels, ROWS, WIDTH},
+    canvas::{Canvas, Curves, Pixels, ROWS, Unpacked, WIDTH},
     shown::{Shown, Strips},
 };
 
@@ -64,6 +64,8 @@ impl<'pixels> Region<'pixels> {
 #[derive(Clone, Debug)]
 pub struct Picture {
     pixels: Pixels,
+    /// The icons and characters that were drawn last.
+    shapes: Unpacked,
     /// The curves of what the last step drew from.
     curves: Curves,
     bytes: [u8; PART * TILE_WIDTH * ROWS * 2],
@@ -106,6 +108,7 @@ impl Picture {
     pub const fn new() -> Self {
         Self {
             pixels: [[0; WIDTH]; ROWS],
+            shapes: const { Unpacked::new() },
             curves: const { Curves::new() },
             bytes: [0; PART * TILE_WIDTH * ROWS * 2],
             keys: [[None; TILES]; STRIPS],
@@ -340,6 +343,7 @@ impl Picture {
         let columns = coordinate(start * TILE_WIDTH)..coordinate(end * TILE_WIDTH);
         let mut canvas = Canvas::part(
             &mut self.pixels,
+            &mut self.shapes,
             top.cast_signed(),
             (columns.start.cast_signed(), columns.end.cast_signed()),
         )

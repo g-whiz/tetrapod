@@ -120,9 +120,9 @@ The interface has no clock. Each call gets the time in milliseconds, so a test c
 
 The memory holds one strip and a checksum for each tile of 30 by 8 pixels, and no whole picture. A shape is drawn once for each strip that it touches, so every function computes a pixel from its place on the display and never from the strip. A test compares pictures drawn with different strips. It also compares the checksums of pictures with stored ones, so a change of what a screen shows needs new checksums, and somebody looks at the new picture first.
 
-All colours are in the module `theme`, with names for their purpose. No other module names a colour value or writes a pixel. Icons and characters are tables with 4 bits of coverage for each pixel. The characters are pictures of Rubik 2.300 in three sizes, under the SIL Open Font License 1.1 [RUBIK].
+All colours are in the module `theme`, with names for their purpose. No other module names a colour value or writes a pixel. Icons and characters have 4 bits of coverage for each pixel, and Section 3.2.1 says how they are packed. The characters are pictures of Rubik 2.300 in three sizes, under the SIL Open Font License 1.1 [RUBIK].
 
-`just interface-shapes` draws these tables from the font in `assets/rubik/`, which the page uses, too. `just check` compares them with the committed ones. The script pins Pillow 11.3.0, because Pillow 12.0.0 and 13.0.0 contain FreeType 2.14, which gives many characters another width (measured).
+`just interface-shapes` draws the icons and characters, the latter from the font in `assets/rubik/`, which the page uses, too. It packs them into `crates/vave-canvas/src/shapes.rs`, and `just check` compares this file with what the recipe would write. The script pins Pillow 11.3.0, because Pillow 12.0.0 and 13.0.0 contain FreeType 2.14, which gives many characters another width (measured).
 
 The palette takes its dark tones, its track colours, and the ends of its pan scale from Tokyo Night (Apache-2.0) [TOKYO], and its yellow, orange, white, grey, green, and red tones from the palette of Radix (MIT) [RADIX].
 
@@ -271,7 +271,7 @@ For the screens of the sounds, this table also gives the most steps of a later p
 | Modulators of a track | 4.51 | 1.99, while all four points move | 25 | 12.9% |
 | Pages of a modulator | 3.75 to 4.45 | 3.75 to 4.45 | 62 | 13.1 to 16.9% |
 
-With one step in each block, a turn of a knob on a page shows within 0.11 s, on a page of a chop within 0.13 s, and a turn in the choice of an engine within 0.13 s (calculated). The slowest turn of the synthesizers is the one that switches the unison, because it changes the whole page. A test limits the steps of a turn on the pages to 38. The mode of a chop changes all four values and the waveform with one turn, so there the limit is 48 steps, or 0.14 s (proposal).
+With one step in each block, a turn of a knob on a page shows within 0.11 s, on a page of a chop within 0.13 s, and a turn in the choice of an engine within 0.13 s (calculated). The slowest turn of the synthesizers is the one that switches the unison, because it changes the whole page. These times leave out characters that are new on the display and have to be unpacked. A test, which includes them, limits the steps of a turn on the pages to 40, or 0.12 s. The mode of a chop changes all four values and the waveform with one turn, so there the limit is 54 steps, or 0.16 s (proposal). In the test, the slowest turns take 39 and 52 steps. The limits were 38 and 48 steps before the characters were packed, and they are higher now because a turn can bring characters that have to be unpacked first, which the smaller image is worth.
 
 A turn of a macro alone draws only the strip of the macros, in 4 steps. With one step in each block of 256 frames, it is drawn within 24 ms (calculated). The 93 steps come from the lines around the playing clips with full rolls, which move at the same time (inferred), and would take 0.54 s in this way (calculated).
 
@@ -298,6 +298,32 @@ The firmware builds `vave-canvas` at `opt-level = 3` and `vave-ui` at `"s"`. The
 | Both | 395,112 | 4.44 | 7.3% |
 
 Level 3 for `vave-ui` saves another million cycles and costs 54 KB of flash, so the firmware does without it.
+
+#### 3.2.1. The Packed Icons and Characters
+
+The 360 icons and characters have 90,386 pixels. With 4 bits for each, the pixels took 46,178 bytes and their index about 6.7 KB. The packed ones take 11,675 bytes. The index adds about 2,050 bytes, and the tables of the model add 664 (counted).
+
+- Each shape is a code of its own, made with a range coder. A static model gives the chance of each decision: whether a pixel is empty, whether it is full, whether it equals one of four neighbours, and at last its value.
+- The model adds up weights of the pixels around it, of the one at the same distance from the other end of the line, and of the one across from it. The weights are in `scripts/shape-model.json`. `just interface-shapes-train` fits them again, which saves space only after many icons have changed.
+- Each shape is packed in the best of its 8 turns and mirror images.
+- A decoder with these inputs cannot draw parts of a shape, because each pixel depends on the ones before it. `Unpacked` therefore keeps the unpacked shapes in 16 KiB of RAM, and a shape is unpacked once for all strips. The fullest screen needs 6,872 bytes. When the memory is full, all shapes leave it.
+- Unpacking takes about 190 to 420 cycles for each pixel, with the start of the shape included, and small icons cost the most for each pixel (estimated). When a step runs out of cycles, the next one goes on with the next line of the same shape.
+- An icon that is unpacked is drawn in 48% to 72% of the cycles that the old tables needed (estimated, for icons from 20 by 20 to 90 by 90 pixels), and it reads no flash.
+
+A strong model that learns while it packs, and that uses the same kinds of neighbours, took about 11,440 bytes for 361 shapes (estimated). The packed ones took 11,785 bytes then, which is 3% more. This is no lower bound for a description of another kind, such as outlines.
+
+This table compares screens with many icons, before and after the change. The first drawing includes the unpacking of every shape that was not there yet. The figures come from a build of `vave-drawing-cost` that draws only these screens (estimated on 2026-12-31):
+
+| Screen | First drawing before, million cycles | After | Slowest step before, part of a block | After |
+| --- | --- | --- | --- | --- |
+| First screen of the drum kit | 5.19 | 9.89 | 12.6% | 15.0% |
+| First screen of a synthesizer | 4.52 | 5.27 | 12.5% | 12.5% |
+| Page 1 of a snare whose values are too fast for the display | 5.24 | 11.41 | 13.5% | 15.7% |
+| Page of an EQ | 4.10 | 4.60 | 18.2% | 18.2% |
+| Question about unsaved changes | 2.79 | 4.91 | 10.7% | 10.1% |
+| Settings of a recording | 2.78 | 3.38 | 11.0% | 12.0% |
+
+The other tables of Section 3.2 were made before the shapes were packed. A first drawing now costs up to 6.2 million cycles more in the measured screens, and the slowest step of these screens is as long as before.
 
 ### 3.3. The Projects
 

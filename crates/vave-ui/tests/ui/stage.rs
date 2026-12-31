@@ -6,7 +6,7 @@ use vave_seq::{
     BLOCK_FRAMES, BlockOutput, ClipId, ClipIndex, Event as Sounding, Note, NoteId, Pitch, TRACKS,
     TickIndex, TrackIndex,
 };
-use vave_ui::canvas::{Canvas, Pixels, ROWS, WIDTH};
+use vave_ui::canvas::{Canvas, Pixels, ROWS, Unpacked, WIDTH};
 use vave_ui::{
     Button, Control, Event, Interface, Key, Knob, Picture, ProjectMemory, Region, Screen, Session,
     Shown, Time,
@@ -276,9 +276,10 @@ impl Stage {
     /// Draws the whole display anew in strips that start at row `first`, from -7 to 0.
     pub(crate) fn drawn_from(&self, first: i16) -> Vec<[u8; 2]> {
         let mut rows = Vec::new();
+        let mut shapes = Unpacked::new();
         for top in (first..240).step_by(ROWS) {
             let mut pixels: Pixels = [[0x5a5a; WIDTH]; ROWS];
-            let canvas = &mut Canvas::new(&mut pixels, top);
+            let canvas = &mut Canvas::new(&mut pixels, &mut shapes, top);
             self.interface.draw(canvas, &self.session, self.time());
             rows.extend(pixels);
         }

@@ -1,6 +1,6 @@
 //! What the screens show: texts, colours, and lengths at their places.
 
-use vave_ui::canvas::{Area, Canvas, Colour, Pixels, ROWS, SMALL, WIDTH};
+use vave_ui::canvas::{Area, Canvas, Colour, Pixels, ROWS, SMALL, Unpacked, WIDTH};
 use vave_ui::{Knob, MixerRow};
 
 use crate::stage::{Stage, black, track, white};
@@ -15,9 +15,10 @@ type Rows = Vec<[u8; 2]>;
 /// Draws something on an empty display.
 fn drawn(draw: impl Fn(&mut Canvas<'_>)) -> Rows {
     let mut rows = Vec::new();
+    let mut shapes = Unpacked::new();
     for top in (0..240).step_by(ROWS) {
         let mut pixels: Pixels = [[0; WIDTH]; ROWS];
-        draw(&mut Canvas::new(&mut pixels, top));
+        draw(&mut Canvas::new(&mut pixels, &mut shapes, top));
         rows.extend(pixels);
     }
     rows.into_iter().flatten().map(u16::to_be_bytes).collect()

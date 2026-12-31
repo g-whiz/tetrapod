@@ -7,8 +7,9 @@ use vave_seq::{ClipId, NOTE_REPEATS, Note, NoteNumbers, Repeats};
 use super::{STEP_WIDTH, column};
 use crate::{
     Session,
-    canvas::{Area, Canvas, Colour, Icon},
+    canvas::{Area, Canvas, Colour},
     notes::{self, Bar, NotePlace, PAGE_STEPS, STEP_PULSES},
+    shapes::CORNER,
     theme,
 };
 
@@ -19,17 +20,6 @@ pub(super) const MARK_HEIGHT: i16 = 3;
 
 /// The estimated cycles to look for the notes of one number, for each note of the clip.
 const SEARCH_CYCLES: u32 = 150;
-
-/// The part that a chance below 100% cuts off.
-pub(super) static CORNER: Icon = Icon::new(
-    0,
-    0,
-    6,
-    &[
-        0xff, 0xff, 0xff, 0x0f, 0xff, 0xff, 0x00, 0xff, 0xff, 0x00, 0x0f, 0xff, 0x00, 0x00, 0xff,
-        0x00, 0x00, 0x0f,
-    ],
-);
 
 /// The place of a note on the page in view.
 #[derive(Clone, Copy, Debug)]
