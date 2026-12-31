@@ -383,7 +383,7 @@ A jump is wrong in one of three ways:
 - Elsewhere: Another place in the store changes, or the right one in another way.
 - Busy: The window comes back while the chip works, or an instruction lets the interrupts through.
 
-The present routine passes with 0 jumps of each of the three kinds, in all three images and under all three rules. The recipe fails otherwise, and it prints how many jumps it made. These were the results of the routine without a step on 2026-12-31, for the place `0xEE000` and without the jumps from the wait:
+The present routine passes with 0 jumps of each of the three kinds under all three rules, in `vave-firmware-store` and in `vave-firmware-store-sector`. In `vave-store-check`, it has the same instructions as in `vave-firmware-store`, and `just check-device-store` tries only a part of the jumps. The recipe fails otherwise, and it prints how many jumps it made. These were the results of the routine without a step on 2026-12-31, for the place `0xEE000` and without the jumps from the wait:
 
 | Operation | Early byte | Jumps | Right place | Outside | Elsewhere | Busy |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -398,7 +398,7 @@ All other jumps change nothing or only the right place. Many of them end with th
 
 - The cores are reset while the chip works. A jump into the calculation of the reset can meet numbers in the registers that give its address too early. The recipe fails if more than 1 of 2,000 jumps does this. No source says what the boot ROM does with a chip that is busy. Switching the unit off and on should help, because the chip then has nothing left to do.
 - The routine returns, or leads to an address outside it, while the window is off. Code in the flash cannot run then, so the processor stops, and the watchdog resets the unit.
-- The routine waits for ever with the window off. This happens when a jump into the wait for the reset loses the place of the time. The watchdog resets the unit after 8 s.
+- The routine waits for ever with the window off. This happens, for example, when a jump into the wait for the reset loses the place of the time. The watchdog resets the unit after 8 s, and an operation that was running has ended by then. A chip that is still selected with a whole command begins its operation at the reset, at the right place, so that the boot ROM meets a busy chip here too.
 - The bytes in the middle of an instruction are no instruction, or one that the emulator does not know, such as a breakpoint. The trial ends there. It does not know what the processor would do, so it proves nothing for these jumps.
 - The routine uses an address that the trial does not know. The trial goes on once with 0 as the answer and once with a word of ones, and both have to be harmless.
 
@@ -476,7 +476,7 @@ The checks of the sound and of its time play the demo song, which this build hol
 9. Routine in RAM: Before the first step of a save and after the last one, also after an error, the buffer of the routine holds only zeros.
 10. Wrong answers: A chip that gives a wrong identifier or status, or always the same byte, gets no erase or program. If it does so after an operation has begun, the cores are reset.
 11. Registers: A register that reads another word once, or always, in a stable bit leads to the repetition or the reset. A changed bit that U1 found unstable leads to nothing. An SPI0 that is off, or that always shows the end of a byte, leads to a reset before the chip gets a byte.
-12. Jumps: The processor jumps from each 7th place that Section 5.7 names to the halfwords around each transfer and to each 128th of the others, under all three rules for an early byte. The full trial takes more than an hour, and this part of it less than 1 minute. No other check finds a transfer that leaves out its step.
+12. Jumps: The processor jumps from each 7th place that Section 5.7 names to the halfwords around each transfer and to each 128th of the others, under all three rules for an early byte. The full trial takes 10 to 30 minutes for each image, and this part of it less than 1 minute. No other check finds a transfer that leaves out its step.
 13. Whole store: The firmware saves, deletes, and loads projects over many restarts. The emulator cuts the power at each erase and each program in turn, and the store has to load the old or the new version.
 
 ### 6.3. What the Emulator Cannot Show
