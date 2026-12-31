@@ -302,7 +302,7 @@ The writing routine sends only the commands `9F`, `05`, `35`, `03`, `06`, `04`, 
 
 The boot area is the one part that REC cannot bring back, because M-Bootloader itself lies there. The UC25HQ80 can refuse writes to it. The setting `BP4` to `BP0` = `11011` with `CMP` = 0 protects exactly `0x00000..0x04000` (Table 6.0 of [UC25HQ80]). The chip then ignores an erase or program there.
 
-Nothing of this section is built, because the owner allowed step 2 without it and has not decided on step 3 (question 3). This document recommends the protection, as a volatile write and only during a save. The steps would be these:
+Nothing of this section is built. The owner allowed step 2 without it, and also step 3 as version 0.12.0 (OD-240). The section describes the protection for the case that the owner wants it later, as a volatile write and only during a save. The steps would be these:
 
 1. Before the first operation of a save, read both status registers. Go on only if they hold the values that U4 found on this unit. The first may also be `6C`, which is left when the cores were reset during a save.
 2. Check that `PD2` and `PD3` are outputs that are driven high, and that the first register shows no permission to write. If a permission is left, send `04` and read again. Without this check, a permission from an earlier `06` could make `01` permanent, because the data sheet does not say which of `50` and `06` wins.
@@ -343,7 +343,7 @@ The alternatives are protection from the start until the power goes off, and non
 - Resets during an operation: The checks of Section 5.3 keep the watchdog away for a normal operation. A cut of the power, a voltage drop, or a watchdog whose real period is much shorter than 8 s can still hit one. The period on this unit has not been measured.
 - The address after its last check: The routine checks the address before each of its three bytes (Section 5.3). A fault that changes a register of the processor between the comparison and the write to SPI0 stays unseen. So does one that changes the address and its inverse to match each other while the address stays in the limits, if it does so for all three bytes.
 - A fault on the bus: A wrong bit in the address after the comparison goes to the chip unseen. Only the protection of Section 5.4, which is not built, would keep such a command away from the boot area.
-- The boot area: The backups, M-Bootloader, and REC at power-on remain the answer to a damaged application. REC does not help if the boot area itself is damaged, and nothing that this project has tried repairs that. The recovery dongle has not been built (question 4).
+- The boot area: The backups, M-Bootloader, and REC at power-on remain the answer to a damaged application. REC does not help if the boot area itself is damaged, and nothing that this project has tried repairs that. The recovery dongle has not been built, and the owner accepted this for version 0.12.0 (OD-240).
 
 ### 5.6. Battery
 
@@ -499,11 +499,11 @@ M-Flasher has already written and restored the sector `0xD0000` on the unit (Sec
 | First two bytes swapped | `0x00000`, the boot area | `0x00000`, the boot area | `0x00000`, the boot area |
 | First byte lost, and a 0 follows | `0x00000`, the boot area | `0x00000`, the boot area | `0x00000`, the boot area |
 
-REC can bring back a damaged application, but not the boot area. No sector of the store avoids the last two rows, because the lower four bits of the middle byte are 0 for each sector. The choice of the sector is therefore only one barrier. The others are the address test and the protection of Section 5.4, which does not exist.
+REC can bring back a damaged application, but not the boot area. No sector of the store avoids the last two rows, because the lower four bits of the middle byte are 0 for each sector. The choice of the sector is therefore only one barrier. The other is the address test. The protection of Section 5.4 would be a third, but it is not built.
 
 #### 7.1.5. The Build That Saves
 
-This is step 3. `vave-firmware-store` is the release build with the feature `store`. It takes the place of `vave-firmware`, so it is audible, and the owner has to be present. It is flashed only after steps 1 and 2 have succeeded, and after the owner has answered questions 3 and 4 of Section 8 for this step: whether the driver protects the boot area with the protection bits of the chip, and whether a recovery dongle is built and tested before. REC cannot bring back a damaged boot area. The build of step 1 from the same commit should run once more before it, because it also tests that CPU1 can wait (Section 4.6), and it holds no routine that writes. The owner does these tests in this order:
+This is step 3. `vave-firmware-store` is the release build with the feature `store`. It takes the place of `vave-firmware`, so it is audible, and the owner has to be present. It is flashed only after steps 1 and 2 have succeeded and all its checks have passed. For version 0.12.0, the owner decided that it needs neither the protection of Section 5.4 nor a tested recovery dongle (OD-240), and accepted that REC cannot bring back a damaged boot area. The build of step 1 from the same commit should run once more before it, because it also tests that CPU1 can wait (Section 4.6), and it holds no routine that writes. The owner does these tests in this order:
 
 1. Start the unit. The interface shows an empty project, because the store holds no project. It holds old data of the stock firmware (Section 7.1.9). SAVE is dark. A red sign at the start means that the driver refuses, and the test ends.
 2. Set a note, stop the song, and press SAVE, which is lit. A green sign shows during the save, and SAVE is dark afterwards. A red sign means that nothing was saved.
@@ -557,7 +557,7 @@ Tests on the host and in the emulator start with noise in the whole store, and w
 | U12 | How long does a whole save take, and its longest step? | Save the usual and the largest project | 3 |
 | U13 | Does a project survive a restart and a watchdog reset between two steps? | Stop the main loop after each step of a save in turn, so that the watchdog resets the cores, and load | 3 |
 | U14 | Does it survive a cut of the power during a write? | The owner switches the unit off during a save. Only the store is being written then. This comes last. | 3 |
-| U15 | Does the volatile protection work, and does one byte leave the second register as it is? | Protect the whole chip with `50`, `01`, and `18`. Read both registers, program a page of the blank test sector, and check that it is still blank. Then set `6C`, read both registers, program the same page, and check that it holds the data. Restore the register, and compare the CRC of the boot area with the one before. A test that a write to the boot area fails is left out, because it would damage the area if the protection did not work. | 2, first, if the owner accepts Section 5.4 |
+| U15 | Does the volatile protection work, and does one byte leave the second register as it is? | Protect the whole chip with `50`, `01`, and `18`. Read both registers, program a page of the blank test sector, and check that it is still blank. Then set `6C`, read both registers, program the same page, and check that it holds the data. Restore the register, and compare the CRC of the boot area with the one before. A test that a write to the boot area fails is left out, because it would damage the area if the protection did not work. | None, because neither step 2 nor version 0.12.0 has the protection. Needed before it is built. |
 | U16 | Does an erase disturb other cells? | A CRC of `0xE0000..0xF0000`, with the unit data in it, and of the store before and after the 20 erases of U7, and again after U12 | 2, 3 |
 
 U7 and U8 decide the times in Section 7.7 of `docs/design/project-format.md`. If U5 or U9 fails, the driver uses the raw reading of Section 4.5, and the interface changes.
@@ -580,8 +580,8 @@ Questions for the owner:
 
 1. Answered on 2026-12-29: the owner allowed the three steps of Section 7.1 (OD-228).
 2. Answered on 2026-12-29: the unit is switched off once during a save, as the last test of step 3 (OD-228).
-3. Answered for step 2 on 2026-12-30: without the protection. Open for step 3: may the driver protect the boot area with the protection bits of the chip while it saves (Section 5.4)? This project recommends it. It is the only barrier that also stops a wrong address on the bus. In return, the firmware writes a register of the chip that also decides how the chip starts. The setting ends at power-off. A mistake in the driver could make it permanent. The unit would then still start, and M-Flasher can clear it through M-Bootloader (inferred from the code of M-Bootloader).
-4. Answered for step 2 on 2026-12-30: without a dongle. Open for step 3: shall a recovery dongle be built and tested before it? Nothing that has been tried so far can repair a damaged boot area. This project recommends it, because step 2 is the first time that code of this project writes flash while it runs.
+3. Answered for step 2 on 2026-12-30, and for step 3 as version 0.12.0 on 2026-12-31 (OD-240): the driver does not protect the boot area with the protection bits of the chip (Section 5.4).
+4. Answered for the same steps on the same days: no recovery dongle is built and tested before them. Nothing that has been tried so far can repair a damaged boot area.
 
 11. Settled on 2026-12-31 by the coordinating agent, within the conditions of a review of 2026-12-30: the driver may make several operations for each feed of the watchdog (Section 4.6). The review asked for four things:
 

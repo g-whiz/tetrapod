@@ -873,7 +873,7 @@ impl DamagedCopy {
 - `Progress` is `Working` or `Done`. The store updates the states of its places with `Done`, in `rescan`, and during the cleaning. Section 7.2 says which copy is current after a `Save` that failed or was dropped.
 - `replace` is `None`, except after a yes to the question of `DamagedCopy`. It then is the value of that error.
 - A `Save` holds the catalogue and the scratch `Patch` until it ends, because its check goes on from step to step. The rejected alternative was to pass both to each step, where a caller could pass another `Patch` or a changed one.
-- `flash_mut` is for what the hardware layer needs before and after a save, such as the start of the protection of the boot area. Nothing is erased or programmed through it, because the store would not know of it.
+- `flash_mut` is for what the hardware layer needs before and after a save. Nothing is erased or programmed through it, because the store would not know of it.
 - `into_flash` gives up what the store has remembered since the start. Only a new `scan` can use the flash again.
 - After a `Save` or a `Delete` has ended, `step` returns the same result again and writes nothing.
 
