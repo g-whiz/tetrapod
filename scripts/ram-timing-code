@@ -86,9 +86,8 @@ WORDS = set(
 )
 # The address and the size of an input section in the map of the linker.
 INPUT = re.compile(r"\s*([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)\s+\d+ {9}\S.*:\(.+\)$")
-# A row of a table that describes parameters, whose first 20 bytes are pointers, a
-# length, and the curve.
-DESCRIPTION = struct.Struct("<20xHBBBBBB")
+# A row of a table that describes parameters, whose first 12 bytes are the curve.
+DESCRIPTION = struct.Struct("<12xHBBBBBB")
 GENERAL = re.compile(r"r(?:\d|1[0-5])(?:_r(?:\d|1[0-5]))?")
 
 
@@ -156,7 +155,7 @@ def described_places(directory, elf, image):
             for row, place in enumerate(rows)
             for default, scope, later, access, note, unit, number in [DESCRIPTION.unpack_from(image, place - START)]
         ):
-            places.update(place + offset for place in rows for offset in (20, 24))
+            places.update(place + offset for place in rows for offset in (12, 16))
     return places
 
 
