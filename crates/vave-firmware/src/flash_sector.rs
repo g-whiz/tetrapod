@@ -21,11 +21,17 @@ use crate::{
 };
 
 /// The sector that the driver lets this build write.
-const PLACE: u8 = 3;
-const SECTOR: u8 = 1;
+const PLACE: FlashPlace = match FlashPlace::new(3) {
+    Ok(place) => place,
+    Err(_) => panic!("there are five places"),
+};
+const SECTOR: SectorIndex = match SectorIndex::new(1) {
+    Ok(sector) => sector,
+    Err(_) => panic!("a place has four sectors"),
+};
 const _: () = assert!(
     matches!(
-        store_range::address(PLACE as u32, Unit::Sector, SECTOR as u32),
+        store_range::address(PLACE.number() as u32, Unit::Sector, SECTOR.number() as u32),
         Some(address) if address == TEST_SECTOR.start
     ),
     "the driver refuses every other sector"
@@ -144,9 +150,6 @@ impl SectorWriter {
     /// Erases the sector first, and then programs one page after the other.
     fn write_next(&mut self) {
         let done = self.answer.operations;
-        let (Ok(place), Ok(sector)) = (FlashPlace::new(PLACE), SectorIndex::new(SECTOR)) else {
-            return;
-        };
         note_begun(done);
         let start = cycles();
         if self.flash.wait().is_err() {
@@ -154,14 +157,15 @@ impl SectorWriter {
             return;
         }
         let result = match done.checked_sub(1) {
-            None => in_the_dark(|| self.flash.erase_now(place, sector)),
+            None => in_the_dark(|| self.flash.erase_now(PLACE, SECTOR)),
             Some(page) => {
-                let Ok(index) = PageIndex::new(SECTOR * PAGES + page) else {
+                let Ok(index) = PageIndex::new(SECTOR.number() * PAGES + page) else {
+                    self.refuse(Refusal::Address);
                     return;
                 };
                 let first = usize::from(page) * PAGE_BYTES;
                 let bytes = core::array::from_fn(|offset| pattern(first + offset));
-                in_the_dark(|| self.flash.program_now(place, index, &bytes))
+                in_the_dark(|| self.flash.program_now(PLACE, index, &bytes))
             }
         };
         self.last_end = cycles();
@@ -179,14 +183,14 @@ impl SectorWriter {
         note_begun(done + 1);
         if done == PAGES {
             self.flash.close();
-            self.compare(place);
+            self.compare();
         }
     }
 
     /// Compares the sector with the pattern, through the window.
-    fn compare(&mut self, place: FlashPlace) {
-        let (sectors, _) = self.flash.bytes(place).as_chunks::<SECTOR_BYTES>();
-        let sector = sectors.get(usize::from(SECTOR));
+    fn compare(&mut self) {
+        let (sectors, _) = self.flash.bytes(PLACE).as_chunks::<SECTOR_BYTES>();
+        let sector = sectors.get(usize::from(SECTOR.number()));
         self.answer.crc = sector.map_or(0, |bytes| crc32(bytes));
         let is_same = sector.is_some_and(|bytes| {
             let mut bytes = bytes.iter().enumerate();
