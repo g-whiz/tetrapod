@@ -423,7 +423,7 @@ fn runs(row: u16) -> impl Iterator<Item = (i16, i16)> {
 fn project_actions(canvas: &mut Canvas<'_>, interface: &Interface) {
     let is_right = interface.is_right();
     let copy = answer(8);
-    let (colour, ink) = if is_right || interface.project_action().is_some() {
+    let (colour, ink) = if interface.can_copy_project() {
         (theme::SAVE, theme::INK)
     } else {
         (theme::QUIET_PANEL, theme::QUIET_TEXT)

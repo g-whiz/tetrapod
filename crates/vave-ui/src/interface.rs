@@ -142,8 +142,14 @@ impl Projects {
     /// project that is open takes its place before it is saved.
     fn action(&self) -> Option<ProjectAction> {
         if self.is_right {
-            return Some(ProjectAction::Delete);
+            Some(ProjectAction::Delete)
+        } else {
+            self.copy_target().map(ProjectAction::Copy)
         }
+    }
+
+    /// Returns the place that a copy of the selected project would get, if there can be one.
+    fn copy_target(&self) -> Option<ProjectNumber> {
         let mut places = ProjectNumber::all();
         let is_free = |place: &ProjectNumber| *self.stored(*place) == StoredProject::Empty;
         let to = places.find(|place| is_free(place) && Some(*place) != self.open)?;
@@ -151,7 +157,7 @@ impl Projects {
             self.stored(self.selected),
             StoredProject::Ready(_) | StoredProject::Older(_)
         );
-        is_ready.then_some(ProjectAction::Copy(to))
+        is_ready.then_some(to)
     }
 }
 
@@ -881,6 +887,12 @@ impl Interface {
     /// possible now.
     pub(crate) fn project_action(&self) -> Option<ProjectAction> {
         self.projects.as_ref()?.action()
+    }
+
+    /// Returns whether the selected project can be copied now, whichever card is selected.
+    pub(crate) fn can_copy_project(&self) -> bool {
+        let projects = self.projects.as_ref();
+        projects.is_some_and(|projects| projects.copy_target().is_some())
     }
 
     pub(crate) fn selected_project(&self) -> Option<ProjectNumber> {

@@ -787,6 +787,27 @@ fn a_copy_goes_to_the_first_empty_place_and_is_selected() {
     assert_eq!(stage.interface.screen(), Screen::ProjectActions);
 }
 
+#[test]
+fn a_copy_that_is_not_possible_stays_dim_beside_the_deletion() {
+    let copy_card = |stage: &Stage| stage.drawn_from(0)[160 * 240 + 100];
+    let mut colours = Vec::new();
+    for free in [StoredProject::Empty, StoredProject::Ready(Miniature::EMPTY)] {
+        let mut stage = Stage::with_projects();
+        let stored = [StoredProject::Ready(Miniature::EMPTY), free, free, free];
+        stage.interface.offer_projects(&stored, Some(place(0)));
+        open_actions(&mut stage, 0);
+        let colour = copy_card(&stage);
+        stage.turn(Knob::Select, 1);
+        assert_eq!(
+            copy_card(&stage),
+            colour,
+            "with {free:?} in the other places"
+        );
+        colours.push(colour);
+    }
+    assert_ne!(colours[0], colours[1], "a possible copy looks different");
+}
+
 /// The undo also works on the screen with the actions, and the list shows the open project.
 #[test]
 fn the_list_shows_the_song_of_an_undo_beside_a_copy() {
