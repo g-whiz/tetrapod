@@ -316,6 +316,11 @@ impl fmt::Debug for RamFlash {
 }
 
 impl RamFlash {
+    /// The start value for a static in an image, where zeros take no room. It holds no project,
+    /// and [`clear`](Self::clear) has to erase it before the first use.
+    #[expect(clippy::large_stack_arrays, reason = "a static holds the value")]
+    pub const ZEROS: Self = Self([[0; PLACE_BYTES]; PLACES]);
+
     /// Creates an erased flash.
     #[expect(
         clippy::large_stack_arrays,
@@ -324,6 +329,11 @@ impl RamFlash {
     #[must_use]
     pub const fn new() -> Self {
         Self([[0xff; PLACE_BYTES]; PLACES])
+    }
+
+    /// Erases all places where they lie.
+    pub fn clear(&mut self) {
+        self.0.as_flattened_mut().fill(0xff);
     }
 
     fn part(&mut self, place: FlashPlace, start: usize, length: usize) -> Option<&mut [u8]> {

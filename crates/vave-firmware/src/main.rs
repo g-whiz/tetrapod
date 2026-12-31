@@ -95,6 +95,13 @@ mod test_commands;
 #[cfg(feature = "recovery-test")]
 mod test_lights;
 mod vector;
+#[cfg_attr(
+    all(feature = "emulator-prototype", not(feature = "store")),
+    expect(
+        dead_code,
+        reason = "only another image of these features keeps projects"
+    )
+)]
 mod zeros;
 
 use fm1::{

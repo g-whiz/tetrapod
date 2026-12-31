@@ -7,7 +7,7 @@
 
 use core::mem;
 
-#[cfg(feature = "store")]
+#[cfg(any(feature = "store", feature = "emulator-prototype"))]
 use vave_app::KeeperMemory;
 use vave_app::{Session, Track};
 
@@ -18,7 +18,7 @@ pub(crate) const SESSION: Session = unsafe { mem::zeroed() };
 #[expect(unsafe_code, reason = "Rust has no safe form of a value of zeros")]
 // SAFETY: As above.
 pub(crate) const TRACK: Track = unsafe { mem::zeroed() };
-#[cfg(feature = "store")]
+#[cfg(any(feature = "store", feature = "emulator-prototype"))]
 #[expect(unsafe_code, reason = "Rust has no safe form of a value of zeros")]
 // SAFETY: As above.
 pub(crate) const KEEPER: KeeperMemory = unsafe { mem::zeroed() };

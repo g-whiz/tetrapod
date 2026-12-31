@@ -21,10 +21,6 @@ mod service;
 mod stop;
 #[path = "../vector.rs"]
 mod vector;
-#[cfg_attr(
-    feature = "store",
-    expect(dead_code, reason = "this image keeps no projects in the flash")
-)]
 #[path = "../zeros.rs"]
 mod zeros;
 
@@ -68,8 +64,8 @@ const NOTICE: [&str; 6] = [
 static STORAGE: Storage = Storage::with(zeros::SESSION, [zeros::TRACK; _]);
 static BREAKS: ComputedBreaks = ComputedBreaks::new();
 static NOTICE_PICTURE: ConstStaticCell<Picture> = ConstStaticCell::new(Picture::new());
-static FLASH: ConstStaticCell<RamFlash> = ConstStaticCell::new(RamFlash::new());
-static KEEPER: ConstStaticCell<KeeperMemory> = ConstStaticCell::new(KeeperMemory::new());
+static FLASH: ConstStaticCell<RamFlash> = ConstStaticCell::new(RamFlash::ZEROS);
+static KEEPER: ConstStaticCell<KeeperMemory> = ConstStaticCell::new(zeros::KEEPER);
 static BLOCK: ConstStaticCell<Block> = ConstStaticCell::new([[0; 2]; BLOCK_FRAMES]);
 
 fn run(board: Board) -> ! {
@@ -82,7 +78,10 @@ fn set_up(board: Board) -> Device {
     vector::enable_exceptions();
     let mut app = App::with_computed_breaks(&STORAGE, &BREAKS, cycles);
     app.set_stereo(true);
-    let mut projects = Keeper::new(FLASH.take(), KEEPER.take());
+    let (flash, memory) = (FLASH.take(), KEEPER.take());
+    flash.clear();
+    memory.clear();
+    let mut projects = Keeper::new(flash, memory);
     if !app.offer_projects(&mut projects) {
         emulator_log::write_line("vave-prototype: the demo song is not saved");
     }
