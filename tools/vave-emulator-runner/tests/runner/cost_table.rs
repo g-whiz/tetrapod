@@ -129,15 +129,35 @@ fn song(name: &'static str, song: PlayedSong) -> KernelCycles {
     }
 }
 
+fn drums() -> [KernelCycles; 12] {
+    use VoiceKind::{
+        Clap, Cowbell, Cymbal, Hat, Kick, LargeRecording, PlainCymbal, PlainSnare, Recording, Snare,
+    };
+    let plain_snares = [PlainCymbal, PlainSnare, PlainSnare, PlainSnare];
+    [
+        kit("kit-models", [Cymbal, Snare, Snare, Snare], Cycles::ZERO),
+        kit("kit-plain", plain_snares, costs::PLAIN_KIT_MODULATION),
+        kit("kit-recordings", [Recording; 4], Cycles::ZERO),
+        kit("kit-recordings-4-bit", [LargeRecording; 4], Cycles::ZERO),
+        one_block(
+            "load-track-drums",
+            &[(Stage::Modulation, number(costs::KIT_MODULATION))],
+        ),
+        one_block("hit-oscillators", &[(Stage::Drums, OSCILLATORS)]),
+        hit("hit-kick-moving", Kick, 0),
+        hit("hit-snare-moving", Snare, 0),
+        hit("hit-hat-moving", Hat, OSCILLATORS),
+        hit("hit-cymbal-moving", Cymbal, OSCILLATORS),
+        hit("hit-cowbell-moving", Cowbell, OSCILLATORS),
+        hit("hit-clap-moving", Clap, 0),
+    ]
+}
+
 /// Returns the costs of an image that the table describes exactly.
 fn exact() -> Vec<KernelCycles> {
-    use VoiceKind::{
-        Chop, Clap, Cowbell, Cymbal, Hat, Kick, LargeRecording, PlainChop, PlainCymbal, PlainSnare,
-        PlainSynthesizer, Recording, ReplacingChop, Snare, StretchedChop, Synthesizer,
-    };
+    use VoiceKind::{Chop, PlainChop, PlainSynthesizer, ReplacingChop, StretchedChop, Synthesizer};
     let chops = [start(Chop), running(ReplacingChop), start(ReplacingChop)];
     let plain_chops = [start(PlainChop), running(PlainChop), start(PlainChop)];
-    let plain_snares = [PlainCymbal, PlainSnare, PlainSnare, PlainSnare];
     let decision = number(costs::DECISION);
     let note = number(costs::DECISION_NOTE);
     let sum = number(costs::EXACT_SUM);
@@ -189,21 +209,6 @@ fn exact() -> Vec<KernelCycles> {
         ),
         endings("sampler-tail", Stage::Sampler, &with_tail),
         endings("synthesizer-endings", Stage::Synthesizer, &of_voices),
-        kit("kit-models", [Cymbal, Snare, Snare, Snare], Cycles::ZERO),
-        kit("kit-plain", plain_snares, costs::PLAIN_KIT_MODULATION),
-        kit("kit-recordings", [Recording; 4], Cycles::ZERO),
-        kit("kit-recordings-4-bit", [LargeRecording; 4], Cycles::ZERO),
-        one_block(
-            "load-track-drums",
-            &[(Stage::Modulation, number(costs::KIT_MODULATION))],
-        ),
-        one_block("hit-oscillators", &[(Stage::Drums, OSCILLATORS)]),
-        hit("hit-kick-moving", Kick, 0),
-        hit("hit-snare-moving", Snare, 0),
-        hit("hit-hat-moving", Hat, OSCILLATORS),
-        hit("hit-cymbal-moving", Cymbal, OSCILLATORS),
-        hit("hit-cowbell-moving", Cowbell, OSCILLATORS),
-        hit("hit-clap-moving", Clap, 0),
         one_block(
             "mixer",
             &[
@@ -231,6 +236,7 @@ fn exact() -> Vec<KernelCycles> {
                 .collect(),
         },
     ];
+    kernels.extend(drums());
     kernels.extend(inserts());
     kernels.extend([
         song("song-busy", PlayedSong::Busy),

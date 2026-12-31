@@ -128,8 +128,8 @@ fn a_kit_counts_its_four_dearest_hits() {
     let mut patch = patch(INSTRUMENT, &KIT);
     let empty = cycles([CHANNEL, EMPTY_KIT, PLAIN_KIT_MODULATION]);
     assert_eq!(cost(&patch), empty.plus(voices(4, VoiceKind::Tone)));
-    // A cymbal, a clap, a cowbell, a snare, a bass drum, and three tones.
-    for (hit, entry) in (0..).zip([77, 79, 78, 70, 66]) {
+    let [cymbal, clap, cowbell, snare, bass_drum] = [77, 79, 78, 70, 66];
+    for (hit, entry) in (0..).zip([cymbal, clap, cowbell, snare, bass_drum]) {
         set(
             &mut patch,
             INSTRUMENT,
