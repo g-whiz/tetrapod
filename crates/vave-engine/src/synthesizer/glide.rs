@@ -15,7 +15,7 @@ pub(super) struct Glide {
 
 impl Glide {
     /// Starts the pitch of `note`. `previous` is that of the voice that the note takes over.
-    pub(super) fn new(note: NoteStart, previous: Option<&Self>, settings: &Settings) -> Self {
+    pub(super) fn new(note: &NoteStart, previous: Option<&Self>, settings: &Settings) -> Self {
         let to = note.pitch();
         let start = note.glide().filter(|glide| {
             settings.glides_after_rest || glide.previous() == PreviousNote::Connected

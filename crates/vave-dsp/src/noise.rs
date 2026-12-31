@@ -104,7 +104,7 @@ impl Noise {
         while !rest.is_empty() {
             let (frames, [angle]) = self.angle.advance_group(rest.len());
             self.gain = gain(angle);
-            let (group, others) = rest.split_at_mut(frames);
+            let (group, others) = rest.split_at_mut(frames.min(rest.len()));
             self.random.fill(group, self.gain);
             rest = others;
         }

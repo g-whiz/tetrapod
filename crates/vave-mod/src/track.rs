@@ -11,7 +11,7 @@ use crate::{
     place::macro_number,
     source::{SourceIndex, Sources},
     targets::{Moved, SoundTargets, Span, Targets},
-    voice::Voices,
+    voice::{VoiceRow, Voices},
 };
 
 const NOTE_STREAM: u8 = u8::MAX;
@@ -298,13 +298,9 @@ impl TrackModulation {
 
         let sounding = self.voices.sounding(voice);
         let column = sounding.unwrap_or_else(|| self.voices.start(voice));
-        let place = column.position();
-        let offsets = SourceIndex::OFFSETS.into_iter().zip(note.offsets());
-        for (source, value) in SourceIndex::NOTE.into_iter().zip(sources).chain(offsets) {
-            if let Some(row) = self.voices.sources.of_mut(source) {
-                row[place] = value;
-            }
-        }
+        self.voices
+            .sources
+            .set_note(column, sources, note.offsets());
         self.moved.notes = true;
         for slot in &mut self.slots {
             if slot.restart == Restart::Note {
@@ -593,22 +589,19 @@ impl TrackModulation {
         }
     }
 
-    /// Returns what [`voice_value`](Self::voice_value) gives for each voice, in the order of
-    /// their numbers.
+    /// Returns the values of a parameter that differ between voices, or `None` if every voice
+    /// has the [`track_value`](Self::track_value).
     ///
     /// An instrument that reads a parameter for several voices finds its place once. The
     /// function is safe to call in the audio path.
     #[must_use]
     #[inline]
-    pub fn voice_values(&self, parameter: ParameterIndex) -> [f32; VOICES] {
-        let row = self.targets.of(parameter).and_then(|target| {
-            let row = target.voice_row.position()?;
-            self.voices.values.get(row)
-        });
-        match row {
-            Some(row) => self.voices.columns().map(|column| row[column.position()]),
-            None => [self.track_value(parameter); VOICES],
-        }
+    pub fn voice_row(&self, parameter: ParameterIndex) -> Option<VoiceRow<'_>> {
+        let row = self.targets.of(parameter)?.voice_row.position()?;
+        Some(VoiceRow {
+            values: self.voices.values.get(row)?,
+            voices: &self.voices,
+        })
     }
 
     /// Returns the entry of a list that a parameter selects after the next

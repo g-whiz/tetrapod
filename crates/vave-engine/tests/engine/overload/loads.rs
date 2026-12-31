@@ -143,7 +143,7 @@ fn the_planned_loads_lose_this_many_voices() {
             "breaks",
             [fast_chop, synthesizer()],
             [kit(), kit()],
-            [2, 3, 1],
+            [2, 3, 0],
         ),
         ("slowest", slow(), [kit(), kit()], [4, 3, 2]),
         ("synthesizers", slow(), slow(), [4, 0, 2]),

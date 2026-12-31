@@ -63,15 +63,15 @@ impl Instrument {
 
     pub(super) fn note_on(
         &mut self,
-        start: NoteStart,
+        start: &NoteStart,
         recordings: &[Recording<'_>],
         modulation: &mut TrackModulation,
     ) -> Placement {
         match self {
             Self::Empty => Placement::Silent,
-            Self::Sampler(sampler) => sampler.note_on(start, recordings, modulation),
-            Self::Kit(kit) => kit.note_on(start, modulation),
-            Self::Synthesizer(synthesizer) => synthesizer.note_on(start, modulation),
+            Self::Sampler(sampler) => sampler.note_on(*start, recordings, modulation),
+            Self::Kit(kit) => kit.note_on(*start, modulation),
+            Self::Synthesizer(synthesizer) => synthesizer.start_note(start, modulation),
         }
     }
 

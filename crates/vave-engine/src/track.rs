@@ -6,7 +6,7 @@ use vave_mod::{
     ModuleDescriptor, ModuleKind, ParameterIndex, Patch, PatchChange, Place, SLOTS, SlotIndex,
     TrackModulation, VoiceIndex,
 };
-use vave_seq::{BlockOutput, Event, NoteStart, TICKS, TickIndex, TrackIndex};
+use vave_seq::{BlockOutput, Event, NoteEnd, NoteEvent, NoteStart, TICKS, TickIndex, TrackIndex};
 
 use crate::{
     Fault, PATCH_CHANGES, Recording, TickAudio, TrackAudio, TrackReport,
@@ -361,7 +361,7 @@ fn kind_of(patch: &Patch) -> Option<ModuleKind> {
 
 fn start_note(
     instrument: &mut Instrument,
-    start: NoteStart,
+    start: &NoteStart,
     recordings: &[Recording<'_>],
     modulation: &mut TrackModulation,
     report: &mut TrackReport,
@@ -440,7 +440,7 @@ impl Chain {
         let (instrument, modulation) = (&mut self.instrument, &mut self.modulation);
         leaving.release_segments(modulation);
         for (start, end) in leaving.notes() {
-            start_note(instrument, start, recordings, modulation, report);
+            start_note(instrument, &start, recordings, modulation, report);
             if let Some(end) = end {
                 instrument.note_off(end, modulation);
             }
@@ -487,8 +487,46 @@ impl Chain {
     /// The function stays a call, because few ticks have events and its code is large.
     #[inline(never)]
     fn apply_events(&mut self, input: &TrackInput<'_>, tick: TickIndex, report: &mut TrackReport) {
-        let events = input.events.events(input.track, tick);
-        events.for_each(|event| self.apply(event, input.recordings, report));
+        if input.events.has_changes(input.track, tick) {
+            self.apply_changes(input, tick, report);
+        }
+        for note in input.events.notes(input.track, tick) {
+            match note {
+                NoteEvent::End(end) => self.end_note(*end),
+                NoteEvent::Start(start) => self.start_note(start, input.recordings, report),
+            }
+        }
+    }
+
+    /// Does what the events ahead of the notes ask for. The function stays a call, because even
+    /// fewer ticks have those.
+    #[inline(never)]
+    fn apply_changes(&mut self, input: &TrackInput<'_>, tick: TickIndex, report: &mut TrackReport) {
+        let changes = input.events.changes(input.track, tick);
+        changes.for_each(|change| self.apply(change, input.recordings, report));
+    }
+
+    fn end_note(&mut self, end: NoteEnd) {
+        let leaving = self.leaving.as_mut();
+        if !leaving.is_some_and(|leaving| leaving.end_note(end)) {
+            self.instrument.note_off(end, &mut self.modulation);
+        }
+    }
+
+    fn start_note(
+        &mut self,
+        start: &NoteStart,
+        recordings: &[Recording<'_>],
+        report: &mut TrackReport,
+    ) {
+        if let Some(leaving) = &mut self.leaving {
+            if !leaving.hold_note(*start) {
+                report.record(Fault::DroppedNote);
+            }
+        } else {
+            let (instrument, modulation) = (&mut self.instrument, &mut self.modulation);
+            start_note(instrument, start, recordings, modulation, report);
+        }
     }
 
     fn apply(&mut self, event: Event, recordings: &[Recording<'_>], report: &mut TrackReport) {
@@ -505,20 +543,8 @@ impl Chain {
                 Some(leaving) => leaving.hold_segment(lane, segment),
                 None => modulation.set_segment(lane, segment),
             },
-            Event::NoteEnd(end) => {
-                let leaving = self.leaving.as_mut();
-                if !leaving.is_some_and(|leaving| leaving.end_note(end)) {
-                    self.instrument.note_off(end, modulation);
-                }
-            }
-            Event::NoteStart(start) => match &mut self.leaving {
-                Some(leaving) => {
-                    if !leaving.hold_note(start) {
-                        report.record(Fault::DroppedNote);
-                    }
-                }
-                None => start_note(&mut self.instrument, start, recordings, modulation, report),
-            },
+            Event::NoteEnd(end) => self.end_note(end),
+            Event::NoteStart(start) => self.start_note(&start, recordings, report),
         }
     }
 

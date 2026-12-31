@@ -155,7 +155,10 @@ macro_rules! index {
 
             /// Returns every index, in ascending order.
             pub fn all() -> impl Iterator<Item = Self> + Clone {
-                (0..=<$number>::MAX).map_while(|index| Self::new(index).ok())
+                #[expect(clippy::cast_possible_truncation, reason = "the number is checked below")]
+                const COUNT: $number = $count as $number;
+                const { assert!(COUNT as usize == $count, "every item has a number") }
+                (0..COUNT).map(Self)
             }
 
             /// Returns the number of the item, counted from 0.

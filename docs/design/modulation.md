@@ -350,7 +350,7 @@ impl TrackModulation {
     pub fn track_values<const COUNT: usize>(&self, first: ParameterIndex) -> Option<&[f32; COUNT]>;
     pub fn modulation(&self, parameter: ParameterIndex) -> f32;
     pub fn voice_value(&self, parameter: ParameterIndex, voice: VoiceIndex) -> f32;
-    pub fn voice_values(&self, parameter: ParameterIndex) -> [f32; VOICES];
+    pub fn voice_row(&self, parameter: ParameterIndex) -> Option<VoiceRow<'_'>>;
     pub fn next_choice(&self, parameter: ParameterIndex) -> Option<u8>;
     pub fn modulator_position(&self, index: SlotIndex) -> Option<ModulatorPosition>;
 }

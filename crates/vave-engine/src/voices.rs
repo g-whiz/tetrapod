@@ -130,9 +130,38 @@ impl Sounding {
         self.frames.start.is_none()
     }
 
+    /// Returns whether the voice neither fades out nor makes room.
+    const fn stays(&self) -> bool {
+        !self.is_leaving && !self.is_giving_way
+    }
+
+    const fn group_bit(&self) -> u32 {
+        1_u32.wrapping_shl(self.group as u32)
+    }
+
     const fn may_be_replaced(&self) -> bool {
         self.has_started() && !self.is_leaving
     }
+}
+
+/// The voices that stay and do not give way. The last three fields have one bit for each voice.
+#[derive(Debug, Default)]
+struct Survey {
+    notes: u8,
+    voices: u8,
+    replaceable: u8,
+    held: u8,
+    given_up: u8,
+}
+
+const _: () = assert!(VOICES <= 8, "each voice has a bit in a survey");
+
+/// What a new note of a synthesizer needs to know of the voices.
+struct Search {
+    /// The oldest voice that gives way.
+    giving_way: Option<VoiceIndex>,
+    /// The group for the voices of the note.
+    group: u8,
 }
 
 /// The voices of an instrument, and the rules by which a note gets one of them.
@@ -273,7 +302,9 @@ impl Voices {
         let voice = ended
             .or_else(|| self.free(limit))
             .or_else(|| self.quietest(&loudness, |sounding| !is_young(sounding)));
-        voice.map_or(Placement::Dropped, |voice| self.start(voice, note, None))
+        voice.map_or(Placement::Dropped, |voice| {
+            self.start(voice, &note, None, 0)
+        })
     }
 
     /// Finds the voice for a drum hit, of which at most `limit` sound at once.
@@ -301,7 +332,9 @@ impl Voices {
             .or_else(|| self.vacant(limit, &loudness))
             .or_else(|| self.quietest(&loudness, Sounding::may_be_replaced))
             .or_else(|| self.oldest(|sounding| !sounding.is_leaving));
-        voice.map_or(Placement::Dropped, |voice| self.start(voice, note, None))
+        voice.map_or(Placement::Dropped, |voice| {
+            self.start(voice, &note, None, 0)
+        })
     }
 
     /// Finds the voice for a note of a synthesizer, of which at most `limit` sound at once.
@@ -323,8 +356,18 @@ impl Voices {
         if is_silent(note) {
             return Placement::Silent;
         }
-        let voice = self
-            .oldest_giving_way()
+        self.place_note(&note, limit, loudness)
+    }
+
+    /// Finds the voice for a note that is not silent, like [`start_note`](Self::start_note).
+    pub(crate) fn place_note(
+        &mut self,
+        note: &NoteStart,
+        limit: u8,
+        loudness: impl Fn(VoiceIndex) -> f32,
+    ) -> Placement {
+        let Search { giving_way, group } = self.search(note.id());
+        let voice = giving_way
             .or_else(|| self.given_up(limit, &loudness))
             .or_else(|| self.vacant(limit, &loudness))
             .or_else(|| self.next_note_to_end(&loudness, Sounding::may_be_replaced));
@@ -332,12 +375,7 @@ impl Voices {
             return Placement::Dropped;
         };
         let previous_end = self.frames(voice).end;
-        let group = self.group_of(note);
-        let placement = self.start(voice, note, previous_end);
-        if let Some(sounding) = self.sounding_mut(voice) {
-            sounding.group = group;
-        }
-        placement
+        self.start(voice, note, previous_end, group)
     }
 
     /// Lets whole notes of a synthesizer give way until at most `notes` of them stay, on at most
@@ -382,8 +420,9 @@ impl Voices {
         voices: u8,
         loudness: impl Fn(VoiceIndex) -> f32,
     ) -> bool {
-        while self.has_more_than(notes, voices) {
-            if !self.let_next_give_way(true, &loudness) {
+        let mut survey = self.survey();
+        while survey.notes > notes || survey.voices > voices {
+            if !self.let_next_give_way(&mut survey, true, &loudness) {
                 return false;
             }
         }
@@ -395,37 +434,46 @@ impl Voices {
     ///
     /// The function is apart from the search for more notes, which runs in each tick.
     #[inline(never)]
-    fn let_next_give_way(&mut self, is_whole: bool, loudness: &impl Fn(VoiceIndex) -> f32) -> bool {
-        let sounding = self
-            .sounding()
-            .filter(|(_, _, sounding)| sounding.may_be_replaced() && !sounding.is_giving_way);
-        let ranked = sounding.map(|(voice, order, sounding)| {
-            let is_held = sounding.held.is_some();
-            let level = if is_held { 0.0 } else { loudness(voice) };
-            (
-                voice,
-                (is_whole && !sounding.is_given_up, is_held),
-                level,
-                order,
-            )
-        });
-        let next = ranked.min_by(
-            |(_, first_rank, first, first_order), (_, rank, level, order)| {
-                let by_rank = first_rank.cmp(rank);
-                by_rank
-                    .then(first.total_cmp(level))
-                    .then(order.cmp(first_order))
-            },
-        );
-        let next = next.map(|(voice, ..)| voice);
-        let group = next.and_then(|voice| Some(self.get(voice)?.group));
+    fn let_next_give_way(
+        &mut self,
+        survey: &mut Survey,
+        is_whole: bool,
+        loudness: &impl Fn(VoiceIndex) -> f32,
+    ) -> bool {
+        let may_be_next = |voices: u8| (voices != 0).then_some(voices);
+        let given_up = if is_whole { survey.given_up } else { 0 };
+        let first = may_be_next(survey.replaceable & given_up).unwrap_or(survey.replaceable);
+        let next = match may_be_next(first & !survey.held) {
+            Some(released) => quietest_of(
+                self.sounding()
+                    .filter(|(voice, ..)| is_among(released, *voice)),
+                loudness,
+            ),
+            None => self.oldest_among(first),
+        };
+        let Some(next) = next else {
+            for sounding in self.states.iter_mut().flatten() {
+                sounding.is_giving_way = false;
+            }
+            return false;
+        };
+        let group = self.get(next).map(|sounding| sounding.group);
+        let mut is_over = true;
         for (voice, sounding) in VoiceIndex::all().zip(&mut self.states) {
             let Some(sounding) = sounding else { continue };
-            let is_of_group = is_whole && group == Some(sounding.group);
-            let is_next = (is_of_group && sounding.may_be_replaced()) || next == Some(voice);
-            sounding.is_giving_way = next.is_some() && (sounding.is_giving_way || is_next);
+            if group != Some(sounding.group) || !sounding.stays() {
+                continue;
+            }
+            if voice == next || is_whole && sounding.has_started() {
+                sounding.is_giving_way = true;
+                survey.voices -= 1;
+                survey.replaceable &= !(1 << voice.number());
+            } else {
+                is_over = false;
+            }
         }
-        next.is_some()
+        survey.notes -= u8::from(is_over);
+        true
     }
 
     /// Makes a voice leave whose note has given way and that the new note did not take over, and
@@ -517,7 +565,7 @@ impl Voices {
         if !self.is_above(limit) {
             return None;
         }
-        self.let_next_give_way(false, &loudness);
+        self.let_next_give_way(&mut self.survey(), false, &loudness);
         self.next_left_over()
     }
 
@@ -754,33 +802,44 @@ impl Voices {
             .count()
     }
 
-    /// Returns whether more notes stay or sound on more voices, without those that give way.
-    #[inline(never)]
-    fn has_more_than(&self, notes: u8, voices: u8) -> bool {
-        let staying = self.states.iter().flatten();
-        let staying = staying.filter(|sounding| !sounding.is_leaving && !sounding.is_giving_way);
-        let (mut groups, mut count) = (0_u32, 0);
-        for sounding in staying {
-            groups |= 1_u32.wrapping_shl(sounding.group.into());
-            count += 1;
+    /// Counts the notes and voices that stay, without those that give way, and says which of the
+    /// voices may be next.
+    fn survey(&self) -> Survey {
+        let mut survey = Survey::default();
+        let mut groups = 0;
+        for (place, sounding) in self.states.iter().enumerate() {
+            let Some(sounding) = sounding else { continue };
+            if !sounding.stays() {
+                continue;
+            }
+            let group = sounding.group_bit();
+            survey.notes += u8::from(groups & group == 0);
+            groups |= group;
+            survey.voices += 1;
+            survey.replaceable |= u8::from(sounding.has_started()) << place;
+            survey.held |= u8::from(sounding.held.is_some()) << place;
+            survey.given_up |= u8::from(sounding.is_given_up) << place;
         }
-        groups.count_ones() > notes.into() || count > voices
+        survey
     }
 
-    /// Returns the group of the voices on which `note` has started in this tick, or a free one.
-    #[inline(never)]
-    fn group_of(&self, note: NoteStart) -> u8 {
-        let mut used = 0_u32;
-        for sounding in self.states.iter().flatten() {
-            if !sounding.has_started() && sounding.held == Some(note.id()) {
-                return sounding.group;
+    /// Looks for the oldest voice that gives way, and for the group of the voices on which the
+    /// note `id` has started in this tick, or a free group.
+    fn search(&self, id: NoteId) -> Search {
+        let (mut giving_way, mut own_group, mut used) = (None, None, 0);
+        let mut oldest = 0;
+        for (voice, order, sounding) in self.sounding() {
+            used |= sounding.group_bit();
+            if !sounding.has_started() && sounding.held == Some(id) {
+                own_group = own_group.or(Some(sounding.group));
             }
-            used |= 1_u32.wrapping_shl(sounding.group.into());
+            if sounding.is_giving_way && order >= oldest {
+                (giving_way, oldest) = (Some(voice), order);
+            }
         }
         #[expect(clippy::cast_possible_truncation, reason = "a word has 32 bits")]
-        {
-            used.trailing_ones() as u8
-        }
+        let group = own_group.unwrap_or(used.trailing_ones() as u8);
+        Search { giving_way, group }
     }
 
     fn is_above(&self, limit: u8) -> bool {
@@ -835,13 +894,15 @@ impl Voices {
         self.quietest(|_| 0.0, may_give_way)
     }
 
-    #[inline(never)]
-    fn oldest_giving_way(&self) -> Option<VoiceIndex> {
-        let sounding = self.sounding();
-        let giving_way = sounding.filter(|(_, _, sounding)| sounding.is_giving_way);
-        giving_way
-            .max_by_key(|(_, order, _)| *order)
-            .map(|(voice, ..)| voice)
+    /// Returns the voice with the oldest note of those with a bit in `voices`.
+    fn oldest_among(&self, voices: u8) -> Option<VoiceIndex> {
+        let (mut found, mut oldest) = (None, 0);
+        for (voice, order) in VoiceIndex::all().zip(self.orders) {
+            if is_among(voices, voice) && order >= oldest {
+                (found, oldest) = (Some(voice), order);
+            }
+        }
+        found
     }
 
     /// Returns the quietest of the voices that `may_give_way`, and the oldest of equal ones.
@@ -850,16 +911,20 @@ impl Voices {
         loudness: impl Fn(VoiceIndex) -> f32,
         may_give_way: impl Fn(&Sounding) -> bool,
     ) -> Option<VoiceIndex> {
-        self.sounding()
-            .filter(|(_, _, sounding)| may_give_way(sounding))
-            .map(|(voice, order, _)| (voice, order, loudness(voice)))
-            .min_by(|(_, first_order, first), (_, second_order, second)| {
-                first.total_cmp(second).then(second_order.cmp(first_order))
-            })
-            .map(|(voice, ..)| voice)
+        let sounding = self.sounding();
+        quietest_of(
+            sounding.filter(|(_, _, sounding)| may_give_way(sounding)),
+            loudness,
+        )
     }
 
-    fn start(&mut self, voice: VoiceIndex, note: NoteStart, previous_end: Option<u8>) -> Placement {
+    fn start(
+        &mut self,
+        voice: VoiceIndex,
+        note: &NoteStart,
+        previous_end: Option<u8>,
+        group: u8,
+    ) -> Placement {
         let place = usize::from(voice.number());
         let (Some(chosen), Some(order)) = (self.states.get_mut(place), self.orders.get_mut(place))
         else {
@@ -882,7 +947,7 @@ impl Voices {
             is_leaving: false,
             is_given_up: false,
             is_giving_way: false,
-            group: 0,
+            group,
         });
         let order = core::mem::replace(order, 0);
         for (index, other) in VoiceIndex::all().zip(&mut self.orders) {
@@ -896,6 +961,23 @@ impl Voices {
 
 pub(crate) fn is_silent(note: NoteStart) -> bool {
     note.level().number() == 0
+}
+
+const fn is_among(voices: u8, voice: VoiceIndex) -> bool {
+    voices >> voice.number() & 1 == 1
+}
+
+/// Returns the quietest of `sounding`, and the oldest of equal ones.
+fn quietest_of<'a>(
+    sounding: impl Iterator<Item = (VoiceIndex, u8, &'a Sounding)>,
+    loudness: impl Fn(VoiceIndex) -> f32,
+) -> Option<VoiceIndex> {
+    sounding
+        .map(|(voice, order, _)| (voice, order, loudness(voice)))
+        .min_by(|(_, first_order, first), (_, second_order, second)| {
+            first.total_cmp(second).then(second_order.cmp(first_order))
+        })
+        .map(|(voice, ..)| voice)
 }
 
 /// Returns the place of a frame of a block in its control tick.

@@ -147,14 +147,15 @@ impl TrackOutput {
         self.segments.iter().map_while(|segment| *segment)
     }
 
-    fn has_events(&self, tick: TickIndex) -> bool {
+    fn has_changes(&self, tick: TickIndex) -> bool {
         let has_lanes = self.lanes.iter().flatten().any(|lanes| lanes.tick == tick);
         let has_clip_start = self.has_clip_start && self.clip_start.frame().tick() == tick;
         let has_segment = |segment: LaneSegment| segment.tick() == tick;
-        has_lanes
-            || has_clip_start
-            || self.segments().any(has_segment)
-            || self.ends().iter().any(|end| end.frame().tick() == tick)
+        has_lanes || has_clip_start || self.segments().any(has_segment)
+    }
+
+    fn has_notes(&self, tick: TickIndex) -> bool {
+        self.ends().iter().any(|end| end.frame().tick() == tick)
             || self
                 .starts()
                 .iter()
@@ -162,7 +163,7 @@ impl TrackOutput {
     }
 
     #[inline]
-    fn events(&self, tick: TickIndex) -> impl Iterator<Item = Event> {
+    fn changes(&self, tick: TickIndex) -> impl Iterator<Item = Event> {
         let lanes = self
             .lane_changes()
             .filter(move |(changed, _)| *changed == tick)
@@ -174,11 +175,14 @@ impl TrackOutput {
             .segments()
             .filter(move |segment| segment.tick() == tick)
             .map(|segment| Event::Segment(segment.lane(), segment.segment()));
-        let notes = NoteEvents {
+        lanes.chain(clip_start).chain(segments)
+    }
+
+    fn notes(&self, tick: TickIndex) -> NoteEvents<'_> {
+        NoteEvents {
             ends: in_tick(self.ends(), tick, NoteEnd::frame),
             starts: in_tick(self.starts(), tick, NoteStart::frame),
-        };
-        lanes.chain(clip_start).chain(segments).chain(notes)
+        }
     }
 }
 
@@ -320,17 +324,37 @@ impl BlockOutput {
     /// same frame. The function is safe to call in the audio path.
     #[inline]
     pub fn events(&self, track: TrackIndex, tick: TickIndex) -> impl Iterator<Item = Event> {
+        let notes = self.notes(track, tick).map(|note| match note {
+            NoteEvent::End(end) => Event::NoteEnd(*end),
+            NoteEvent::Start(start) => Event::NoteStart(*start),
+        });
+        self.changes(track, tick).chain(notes)
+    }
+
+    /// Returns the [`events`](Self::events) of a track in a control tick that come before its
+    /// notes. The function is safe to call in the audio path.
+    #[inline]
+    pub fn changes(&self, track: TrackIndex, tick: TickIndex) -> impl Iterator<Item = Event> {
         let is_first = tick == TickIndex::FIRST;
         let seed = self.seed_change(track).filter(|_| is_first);
         let jump = (is_first && self.has_jump).then_some(self.jump);
-        let events = self
+        let changes = self
             .track(track)
             .into_iter()
-            .flat_map(move |track| track.events(tick));
+            .flat_map(move |track| track.changes(tick));
         seed.map(Event::Patch)
             .into_iter()
             .chain(jump.map(Event::Jump))
-            .chain(events)
+            .chain(changes)
+    }
+
+    /// Returns the ends and the starts of notes of a track in a control tick, in the order of
+    /// [`events`](Self::events), without a copy of them. The function is safe to call in the
+    /// audio path.
+    #[inline]
+    pub fn notes(&self, track: TrackIndex, tick: TickIndex) -> impl Iterator<Item = NoteEvent<'_>> {
+        self.track(track)
+            .map_or(NoteEvents::NONE, |track| track.notes(tick))
     }
 
     /// Returns whether [`events`](Self::events) gives anything for a track in a control tick.
@@ -339,11 +363,20 @@ impl BlockOutput {
     /// function is safe to call in the audio path.
     #[must_use]
     pub fn has_events(&self, track: TrackIndex, tick: TickIndex) -> bool {
+        self.has_changes(track, tick)
+            || self.track(track).is_some_and(|track| track.has_notes(tick))
+    }
+
+    /// Returns whether [`changes`](Self::changes) gives anything for a track in a control tick.
+    ///
+    /// The function is safe to call in the audio path.
+    #[must_use]
+    pub fn has_changes(&self, track: TrackIndex, tick: TickIndex) -> bool {
         let has_shared = tick == TickIndex::FIRST && (self.has_seed || self.has_jump);
         has_shared
             || self
                 .track(track)
-                .is_some_and(|track| track.has_events(tick))
+                .is_some_and(|track| track.has_changes(tick))
     }
 
     fn track(&self, track: TrackIndex) -> Option<&TrackOutput> {
@@ -365,16 +398,37 @@ fn in_tick<T: Copy>(items: &[T], tick: TickIndex, frame: impl Fn(T) -> Frame) ->
     items.get(start..end).unwrap_or(&[])
 }
 
+/// The end or the start of a note in a [`BlockOutput`].
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "an engine that ignores an event plays the song wrongly"
+)]
+#[derive(Clone, Copy, Debug)]
+pub enum NoteEvent<'a> {
+    /// A note ends.
+    End(&'a NoteEnd),
+    /// A note starts.
+    Start(&'a NoteStart),
+}
+
 /// Merges ends and starts by their frames.
 struct NoteEvents<'a> {
     ends: &'a [NoteEnd],
     starts: &'a [NoteStart],
 }
 
-impl Iterator for NoteEvents<'_> {
-    type Item = Event;
+impl NoteEvents<'_> {
+    const NONE: Self = Self {
+        ends: &[],
+        starts: &[],
+    };
+}
 
-    fn next(&mut self) -> Option<Event> {
+impl<'a> Iterator for NoteEvents<'a> {
+    type Item = NoteEvent<'a>;
+
+    #[inline]
+    fn next(&mut self) -> Option<NoteEvent<'a>> {
         let is_end_next = match (self.ends.first(), self.starts.first()) {
             (Some(end), Some(start)) => end.frame() <= start.frame(),
             (end, _) => end.is_some(),
@@ -382,11 +436,11 @@ impl Iterator for NoteEvents<'_> {
         if is_end_next {
             let (end, rest) = self.ends.split_first()?;
             self.ends = rest;
-            Some(Event::NoteEnd(*end))
+            Some(NoteEvent::End(end))
         } else {
             let (start, rest) = self.starts.split_first()?;
             self.starts = rest;
-            Some(Event::NoteStart(*start))
+            Some(NoteEvent::Start(start))
         }
     }
 }

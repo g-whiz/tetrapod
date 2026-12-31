@@ -162,7 +162,7 @@ impl VoiceKind {
             Self::Noise => VoiceCost::thousands(39, 39),
             Self::Kick => VoiceCost::thousands(30, 28),
             Self::Snare => VoiceCost::thousands(33, 32),
-            Self::Hat => VoiceCost::thousands(36, 32),
+            Self::Hat => VoiceCost::thousands(36, 33),
             Self::Cymbal => VoiceCost::thousands(55, 52),
             Self::Cowbell => VoiceCost::thousands(47, 46),
             Self::Clap => VoiceCost::thousands(27, 26),
@@ -190,7 +190,7 @@ pub const TAIL: Cycles = Cycles::thousands(32);
 pub const KIT_RING_DOWN_FIRST: Cycles = Cycles::thousands(6);
 
 /// Each further hit whose end the ring-down of a kit takes in the same block.
-pub const KIT_RING_DOWN_FURTHER: Cycles = Cycles::new(1600);
+pub const KIT_RING_DOWN_FURTHER: Cycles = Cycles::new(1500);
 
 /// Each later block of any ring-down, from the kernel `synthesizer-endings` and a trial with
 /// 4 bass drums.
@@ -233,7 +233,7 @@ impl InsertKind {
     #[must_use]
     pub const fn cost(self) -> Cycles {
         Cycles::new(match self {
-            Self::Filter => 11_200,
+            Self::Filter => 10_900,
             Self::SteepFilter => 21_700,
             Self::Distortion => 22_100,
             Self::DistortionWithOptions => 69_300,
@@ -265,7 +265,7 @@ pub const SUM_AND_DELAY: Cycles = Cycles::thousands(78);
 
 /// An [`InsertKind::Distortion`] with the sound of an instrument, from the kernels `song-*`.
 /// Noise, which the figure of the insert covers, takes about twice as long.
-pub const USUAL_DISTORTION: Cycles = Cycles::thousands(11);
+pub const USUAL_DISTORTION: Cycles = Cycles::new(10_500);
 
 /// The handover of a job to the other core and back, without the wait for its end. It is inferred
 /// from how long the first core waits on the unit when the other one is done before it.
@@ -276,11 +276,11 @@ pub const EXCHANGE: Cycles = Cycles::new(1500);
 pub const SYNTHESIZER_MODULATION: Cycles = Cycles::thousands(23);
 
 /// The same with the patch of the kernel `synthesizer-plain`.
-pub const PLAIN_SYNTHESIZER_MODULATION: Cycles = Cycles::thousands(16);
+pub const PLAIN_SYNTHESIZER_MODULATION: Cycles = Cycles::thousands(17);
 
 /// The modulation of a break track in the block in which a chop starts, from the kernel
 /// `sampler`. The first block of a new patch takes about 19 thousand cycles more.
-pub const SAMPLER_MODULATION: Cycles = Cycles::thousands(23);
+pub const SAMPLER_MODULATION: Cycles = Cycles::thousands(22);
 
 /// The same with the patch of the kernel `sampler-plain`.
 pub const PLAIN_SAMPLER_MODULATION: Cycles = Cycles::thousands(19);

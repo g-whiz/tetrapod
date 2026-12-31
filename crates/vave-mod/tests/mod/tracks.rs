@@ -147,10 +147,11 @@ fn the_values_of_all_voices_are_those_of_each_voice() {
     let check = |track: &mut Track| {
         track.tick();
         for parameter in parameters {
-            let values = track.modulation.voice_values(parameter);
-            for (voice, value) in (0..).zip(values) {
-                let voice = voice_index(voice);
-                assert_close(track.modulation.voice_value(parameter, voice), value, 0.0);
+            let modulation = &track.modulation;
+            let row = modulation.voice_row(parameter);
+            for voice in VoiceIndex::all() {
+                let value = row.map_or(modulation.track_value(parameter), |row| row.of(voice));
+                assert_close(modulation.voice_value(parameter, voice), value, 0.0);
             }
         }
     };
@@ -331,7 +332,8 @@ fn outputs(track: &mut Track, of: [ParameterIndex; 2], seconds: f32) -> Vec<f32>
     let run = (0..ticks(seconds)).map(|_| {
         track.tick();
         let output = track.track_probe(of[1]);
-        for value in track.modulation.voice_values(of[0]) {
+        for voice in VoiceIndex::all() {
+            let value = track.modulation.voice_value(of[0], voice);
             assert_close(2.0 * value - 1.0, output, 0.0);
         }
         output

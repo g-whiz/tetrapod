@@ -492,7 +492,7 @@ check-device-wide-math: (device-build "vave-firmware") (device-build "vave-firmw
 # Check that the release build has no more calls that end in a panic than before, because each is a check that takes room and that the compiler leaves out when it sees that nothing can go wrong. The number may only fall
 [group('device')]
 check-device-panic-calls: (device-build "vave-firmware")
-    @scripts/check-panic-calls 85 target/device/vave-firmware.elf
+    @scripts/check-panic-calls 71 target/device/vave-firmware.elf
 
 # Check that neither the release build nor the test build, the two images for the unit, holds the storage routine of the board support crate or a direct constant that reaches the registers of the flash
 [group('device')]

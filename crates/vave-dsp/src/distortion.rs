@@ -407,7 +407,7 @@ impl Distortion {
         let moving = self.mix.moving_frames(frames);
         for ((samples, sums), gain) in [left, right].into_iter().zip(&sums).zip(gains) {
             let half = 0.5 * gain;
-            let (samples, rest) = samples.split_at_mut(moving);
+            let (samples, rest) = samples.split_at_mut(moving.min(samples.len()));
             let (sums, rest_sums) = sums.as_flattened()[..frames].split_at(moving);
             let mut line = self.mix.line();
             unrolled::each_with(samples, sums, |sample, sum| {
@@ -429,9 +429,11 @@ impl Distortion {
     /// Runs the curve over both channels, and the one before it too while it fades out.
     fn bend_with_fade(&mut self, gains: [f32; 2], left: &mut [f32], right: &mut [f32]) {
         let mut done = 0;
-        while done < left.len() {
+        while let (Some(left @ [_, ..]), Some(right @ [_, ..])) =
+            (left.get_mut(done..), right.get_mut(done..))
+        {
             let kind = self.kind.new;
-            let fading = self.kind.moving_frames(left.len() - done);
+            let fading = self.kind.moving_frames(left.len());
             if self.kind.new != kind {
                 self.old_channels = self.channels;
                 self.channels = self.channels.with_kind(self.kind.new);
@@ -439,12 +441,9 @@ impl Distortion {
                     self.hold.elapsed = 1.0;
                 }
             }
-            let end = if fading > 0 {
-                done + fading
-            } else {
-                left.len()
-            };
-            let (left, right) = (&mut left[done..end], &mut right[done..end]);
+            let frames = if fading > 0 { fading } else { left.len() };
+            let frames = frames.min(left.len()).min(right.len());
+            let (left, right) = (&mut left[..frames], &mut right[..frames]);
             let input = Input {
                 gain: &self.gain,
                 bias: self.is_biased().then_some(&self.bias),
@@ -453,10 +452,12 @@ impl Distortion {
             let new = (self.kind.new, &mut self.channels, &mut self.hold);
             if fading > 0 {
                 let mut old = [[0.0; POINT]; 2];
+                for (old, new) in old.iter_mut().zip([&*left, &*right]) {
+                    unrolled::each_with(old, new, |old, new| *old = new);
+                }
                 let [old_left, old_right] = &mut old;
+                let fading = fading.min(POINT);
                 let (old_left, old_right) = (&mut old_left[..fading], &mut old_right[..fading]);
-                old_left.copy_from_slice(left);
-                old_right.copy_from_slice(right);
                 input.bend_by(new, left, right);
                 let last = (self.kind.old, &mut self.old_channels, &mut self.hold);
                 input.bend_by(last, old_left, old_right);
@@ -471,9 +472,9 @@ impl Distortion {
             } else {
                 input.bend_by(new, left, right);
             }
-            self.gain.skip(end - done);
-            self.bias.skip(end - done);
-            done = end;
+            self.gain.skip(frames);
+            self.bias.skip(frames);
+            done += frames;
         }
     }
 }
@@ -569,7 +570,8 @@ impl Input<'_> {
             let moving = self
                 .gain
                 .moving_frames(frames)
-                .max(bias.moving_frames(frames));
+                .max(bias.moving_frames(frames))
+                .min(frames);
             let (moving, rest) = samples.split_at_mut(moving);
             unrolled::each_in_pairs(moving, |sample| {
                 *sample = *sample * line.advance_or_rest()[0] + biases.advance_or_rest()[0];
@@ -658,32 +660,36 @@ impl Channel {
         for [first, second] in pairs {
             let inputs = [drive(*first), drive(*second)];
             let steps = [inputs[0] - before.input, inputs[1] - inputs[0]];
-            let are_small = steps.map(|step| step.abs() < SMALLEST_STEP);
-            if !are_small[0] && !is_area_known {
-                before = Self::at::<C>(before.input);
-            }
-            let middles = [before.input + 0.5 * steps[0], inputs[0] + 0.5 * steps[1]];
-            let means = if are_small == [true; 2] {
-                middles.map(C::at)
+            let [first_size, second_size] = steps.map(|step| step.abs().to_bits());
+            let means = if first_size.max(second_size) < SMALLEST_STEP.to_bits() {
+                cold_path();
+                let first_mean = C::at(before.input + 0.5 * steps[0]);
+                is_area_known = false;
+                before.input = inputs[1];
+                [first_mean, C::at(inputs[0] + 0.5 * steps[1])]
             } else {
-                let middle = Self::at::<C>(inputs[0]);
-                let mean = if are_small[0] {
+                if !is_area_known {
                     cold_path();
-                    C::at(middles[0])
+                    before = Self::at::<C>(before.input);
+                    is_area_known = true;
+                }
+                let middle = Self::at::<C>(inputs[0]);
+                let first_mean = if first_size < SMALLEST_STEP.to_bits() {
+                    cold_path();
+                    C::at(before.input + 0.5 * steps[0])
                 } else {
                     (middle.area - before.area) / steps[0]
                 };
-                before = middle;
-                if are_small[1] {
+                let end = Self::at::<C>(inputs[1]);
+                before = end;
+                let second_mean = if second_size < SMALLEST_STEP.to_bits() {
                     cold_path();
-                    [mean, C::at(middles[1])]
+                    C::at(inputs[0] + 0.5 * steps[1])
                 } else {
-                    before = Self::at::<C>(inputs[1]);
-                    [mean, (before.area - middle.area) / steps[1]]
-                }
+                    (end.area - middle.area) / steps[1]
+                };
+                [first_mean, second_mean]
             };
-            is_area_known = !are_small[1];
-            before.input = inputs[1];
             [*first, *second] = means.map(&mut finish);
         }
         if !is_area_known {

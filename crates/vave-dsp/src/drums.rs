@@ -103,7 +103,7 @@ impl Segment {
         }
         let frames = u16::try_from(wanted).unwrap_or(u16::MAX).min(self.left);
         self.left -= frames;
-        (frames.into(), starts)
+        (usize::from(frames).min(wanted), starts)
     }
 }
 

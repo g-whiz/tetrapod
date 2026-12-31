@@ -37,7 +37,7 @@ enum Below4 {
 }
 
 impl Below4 {
-    const COUNT: usize = 4;
+    const ALL: [Self; 4] = [Self::N0, Self::N1, Self::N2, Self::N3];
 
     const fn new(number: u8) -> Option<Self> {
         match number {
@@ -57,7 +57,7 @@ macro_rules! index_below_4 {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub struct $name(Below4);
 
-        const _: () = assert!(Below4::COUNT == $count);
+        const _: () = assert!(Below4::ALL.len() == $count);
 
         impl $name {
             /// Creates an index, counted from 0.
@@ -71,7 +71,7 @@ macro_rules! index_below_4 {
 
             /// Returns every index, in ascending order.
             pub fn all() -> impl Iterator<Item = Self> {
-                (0..=u8::MAX).map_while(|index| Self::new(index).ok())
+                Below4::ALL.into_iter().map(Self)
             }
 
             /// Returns the number of the item, counted from 0.
@@ -105,7 +105,10 @@ macro_rules! index {
 
             /// Returns every index, in ascending order.
             pub fn all() -> impl Iterator<Item = Self> {
-                (0..=u8::MAX).map_while(|index| Self::new(index).ok())
+                #[expect(clippy::cast_possible_truncation, reason = "the number is checked below")]
+                const COUNT: u8 = $count as u8;
+                const { assert!(COUNT as usize == $count, "every item has a number") }
+                (0..COUNT).map(Self)
             }
 
             /// Returns the number of the item, counted from 0.
@@ -154,7 +157,7 @@ index! {
 
 index! {
     /// A frame of a block.
-    Frame below usize::from(counts::BLOCK_FRAMES)
+    Frame below counts::BLOCK_FRAMES as usize
 }
 
 macro_rules! position {

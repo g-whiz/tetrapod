@@ -74,7 +74,7 @@ pub use number::{
     ClipIndex, ClipStep, Frame, MidiChannel, RangeError, SceneIndex, StepCount, TickIndex,
     TrackIndex, UserTuningIndex,
 };
-pub use output::{BlockOutput, Event};
+pub use output::{BlockOutput, Event, NoteEvent};
 pub use player::{Command, LaunchQuantization, Sequencer};
 pub use recording::{RecordQuantization, RecordSettings, RecordStatus};
 pub use scene::{Launch, Scene};
