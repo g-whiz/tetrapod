@@ -494,10 +494,10 @@ impl StoreBoard {
             } else {
                 self.ram_code.start.min(cpu.pc)..self.ram_code.end.max(end)
             };
-            let instruction = soc.read16(cpu.pc);
-            if instruction & 0xfff0 == FLUSHINV {
-                self.discard(cpu.regs[usize::from(instruction & 0xf)]);
-            }
+        }
+        let instruction = soc.read16(cpu.pc);
+        if instruction & 0xfff0 == FLUSHINV {
+            self.discard(cpu.regs[usize::from(instruction & 0xf)]);
         }
         if self.control != 0 {
             let has_plain_code = self.descrambling & 2 != 0 && self.plain.start < APPLICATION.end;
