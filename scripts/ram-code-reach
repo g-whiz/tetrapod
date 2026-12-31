@@ -65,7 +65,7 @@ class Image:
         self.slacks = [None] * len(self.functions.all)
         for place, instruction, after in (
             *disassemble(directory, elf, self.ram.start, self.ram.stop, "--disassemble", "--section=.ram_code"),
-            *disassemble(directory, elf, FLASH.start, FLASH.stop, "--disassemble", "--section=.text"),
+            *disassemble(directory, elf, FLASH.start, FLASH.stop, "--disassemble"),
         ):
             match = JUMP.search(instruction)
             if not match or (place not in self.ram and in_flash.at(place) is None):
