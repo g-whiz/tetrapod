@@ -42,7 +42,7 @@ make_repository() {
     mkdir -p "${work}/repository/scripts" "${work}/repository/tools/vave-emulator-runner"
     cd "${work}/repository"
     git init --quiet
-    cp -- "${scripts}"/{flash-gate,flash-confirm,flash-unit,flash-attest,flash-forget-failure,flash-common.bash,device-toolchain.bash,device-pins.bash} scripts/
+    cp -- "${scripts}"/{flash-gate,flash-confirm,flash-unit,flash-attest,flash-forget-failure,flash-common.bash,device-toolchain.bash,device-pins.bash,application-area-end.txt} scripts/
     # The expansions belong to the copies.
     # shellcheck disable=SC2016
     sed -i -E '/^(refuse|fail|wrong_plan|end_session|outcome_unknown)\(\) \{$/ s/$/ printf "%s:%s\\n" "$(basename "${BASH_SOURCE[1]:-flash-unit}")" "${BASH_LINENO[0]}" >>"${FAKE}\/sites";/' \
@@ -1072,7 +1072,7 @@ Installs FM-1_902 (0x04000-0x0FFFF)." "$2"
 
 case_plan_with_a_malformed_count() { plan_writes "Writes some sectors: 0x04000-0x04FFF" "the plan of M-Flasher holds the unknown line: Writes some"; }
 case_plan_with_a_malformed_range() { plan_writes "Writes 1 sectors (4 KiB): 0x4000-0x4FFF" "the plan of M-Flasher holds the unknown line: Writes 1"; }
-case_plan_with_an_unaligned_range() { plan_writes "Writes 1 sectors (4 KiB): 0x04000-0x04FFE" "the package writes outside 0x04000..0xDC000"; }
+case_plan_with_an_unaligned_range() { plan_writes "Writes 1 sectors (4 KiB): 0x04000-0x04FFE" "the package writes outside the application area"; }
 
 case_plan_with_a_wrong_count() {
     plan_refuses plan "Install firmware FM-1_902
@@ -1083,19 +1083,19 @@ Installs FM-1_902 (0x04000-0x0FFFF)." "the plan of M-Flasher counts other sector
 case_plan_in_the_boot_area() {
     plan_refuses plan "Install firmware FM-1_902
 Writes 2 sectors (8 KiB): 0x03000-0x04FFF
-Installs FM-1_902 (0x04000-0x0FFFF)." "the package writes outside 0x04000..0xDC000"
+Installs FM-1_902 (0x04000-0x0FFFF)." "the package writes outside the application area"
 }
 
 case_plan_beyond_the_package() {
     plan_refuses plan "Install firmware FM-1_902
 Writes 1 sectors (4 KiB): 0x10000-0x10FFF
-Installs FM-1_902 (0x04000-0x0FFFF)." "the package writes outside 0x04000..0xDC000"
+Installs FM-1_902 (0x04000-0x0FFFF)." "the package writes outside the application area"
 }
 
 case_plan_for_another_range() {
     plan_refuses plan "Install firmware FM-1_902
 Writes 1 sectors (4 KiB): 0x04000-0x04FFF
-Installs FM-1_902 (0x04000-0x1FFFF)." "the package writes outside 0x04000..0xDC000"
+Installs FM-1_902 (0x04000-0x1FFFF)." "the package writes outside the application area"
 }
 
 case_unit_refuses_when_tmux_cannot_copy() {
@@ -1808,11 +1808,21 @@ case_check_ram_reader_answers() { check_refuses check-ram-reader-run "the answer
 case_check_package() { check_refuses package-fails "flash.bin holds a second entry" "the package check failed"; }
 case_check_package_that_disappears() { check_refuses package-file gone "the package check failed"; }
 case_check_linked_file() { check_refuses linked-file other "the package check failed"; }
-case_check_package_end() { check_refuses package-fails "flash.bin ends beyond the application area" "the package writes outside 0x04000..0xDC000"; }
-case_check_package_range() { check_refuses package-range 0x04000..0xdd000 "the package writes outside 0x04000..0xDC000"; }
-case_check_package_text() { check_refuses package-range "0x04000..?" "the package writes outside 0x04000..0xDC000"; }
+case_check_package_end() { check_refuses package-fails "flash.bin ends beyond the application area" "the package writes outside the application area"; }
+case_check_package_range() { check_refuses package-range 0x04000..0xe9000 "the package writes outside the application area"; }
+case_check_package_that_fills_the_area() {
+    fake package-range 0x04000..0xe8000
+    unattended 0 flash-gate check vave-firmware-test
+    contains output "0x04000..0xE8000"
+}
+case_check_without_the_end_of_the_area() {
+    printf '0xe800\n' >repository/scripts/application-area-end.txt
+    git -C repository commit --quiet --all --message "Another end"
+    refuses_before_contact "the end of the application area cannot be read"
+}
+case_check_package_text() { check_refuses package-range "0x04000..?" "the package writes outside the application area"; }
 case_check_package_of_the_other_build() { check_refuses package-product FM-1_901 "the package names another build"; }
-case_check_package_start() { check_refuses package-range 0x00000..0x10000 "the package writes outside 0x04000..0xDC000"; }
+case_check_package_start() { check_refuses package-range 0x00000..0x10000 "the package writes outside the application area"; }
 case_check_flash_code() { check_refuses check-flash-code broken "the image holds flash code"; }
 case_check_crates() { check_refuses check-crates broken "a crate is not the pinned one"; }
 case_check_build_record() { check_refuses check-build-record broken "the recovery hashes do not cover the build"; }

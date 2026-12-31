@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-30 |
+| Date | 2026-12-31 |
 | Applies to | The firmware as a whole: its features, crates, data flow, and resource budgets |
 
 ## Abstract
@@ -42,7 +42,7 @@ The facts behind this design are in `docs/research/hardware.md` and `docs/resear
 
 ## 3. Owner Decisions
 
-The owner made these decisions on 2026-12-22, unless this paragraph gives another date. OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-32, and OD-43 date from 2026-12-23. OD-66 to OD-83, OD-90 to OD-99, OD-104 to OD-119, OD-121 to OD-123, and the present forms of OD-6, OD-18, OD-48, OD-59, and OD-60 date from 2026-12-24. OD-130 to OD-144 and the present forms of OD-11 and OD-120 date from 2026-12-25. OD-145 to OD-158 and the present form of OD-69 date from 2026-12-26. OD-159 to OD-199 and the present forms of OD-54, OD-61, OD-146, OD-148, and OD-157 date from 2026-12-27. OD-200 to OD-202 and OD-213 date from 2026-12-28. OD-204 to OD-212, OD-214 to OD-227, OD-229 date from 2026-12-29. OD-230, OD-231, OD-233, OD-235, and OD-237 date from 2026-12-30.
+The owner made these decisions on 2026-12-22, unless this paragraph gives another date. OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-32, and OD-43 date from 2026-12-23. OD-66 to OD-83, OD-90 to OD-99, OD-104 to OD-119, OD-121 to OD-123, and the present forms of OD-6, OD-18, OD-48, OD-59, and OD-60 date from 2026-12-24. OD-130 to OD-144 and the present forms of OD-11 and OD-120 date from 2026-12-25. OD-145 to OD-158 and the present form of OD-69 date from 2026-12-26. OD-159 to OD-199 and the present forms of OD-54, OD-61, OD-146, OD-148, and OD-157 date from 2026-12-27. OD-200 to OD-202 and OD-213 date from 2026-12-28. OD-204 to OD-212, OD-214 to OD-227, OD-229 date from 2026-12-29. OD-230, OD-231, OD-233, OD-235, and OD-237 date from 2026-12-30. OD-238 dates from 2026-12-31.
 
 | Decision | Subject | Content |
 | --- | --- | --- |
@@ -262,6 +262,7 @@ The owner made these decisions on 2026-12-22, unless this paragraph gives anothe
 | OD-233 | Macros and key tracking | Each track has 4 macros, as in OD-43. While a track is armed on the overview, knobs 1 to 4 turn the macros of that track. Key tracking is a further choice when the user assigns a modulator (OD-108). Each note uses its own pitch for it, and it takes none of the four modulators. The coordinating agent passed this on. Section 5.10.4 of `docs/design/interface.md` proposes the details. |
 | OD-235 | Measuring both cores without the owner at a terminal | The coordinating agent asked: "May I change the project rule so that I can start the two-core measurement on your FM-1 myself, without the terminal session and the four safety proofs?" The owner answered: "Yes, change the rule and do the test". The coordinating agent passed this on. The permission covers step 8 of the test of CPU1 and no other step. Section 5.2 of `docs/design/device-access.md` gives its limits, which the owner was told before the answer. |
 | OD-237 | Turning the values of a chop | A turned value of a chop does not start the chop again: "can we make adjusting the sample playback params (e.g. like grain length) not retrigger the sample?" The project reads this as all ten values on the three pages of a chop, also while the song is stopped. A chop that sounds already follows the turn. The start and the end of a chop, the choice of its recording, and the choice of a drum sound still play the sound (proposal). Section 3.1 of `docs/design/interface-code.md` gives the details. |
+| OD-238 | Space of the stock firmware | The firmware of this project may use the flash that is reserved for the stock firmware, because the stock firmware is not installed. The coordinating agent asked whether it may flash the unit up to `0xE8000`, and whether the firmware may save projects in `0xEA000..0xFE000`. The owner answered "Yes" on 2026-12-31, and the coordinating agent passed this on. The application area therefore ends at `0xE8000`, and `0xEA000..0xFE000` is the store. The approval covers the writes of the running firmware to this store. An earlier one, OD-228, covered only `0xC8000..0xDC000`. All other conditions for a flash stay. `0xE8000..0xEA000` lies in neither range and stays untouched, and so does `0xFF000..0x100000` (proposal). Both hold data of the unit and not of the firmware. Section 4.12 of `docs/research/device-safety.md` holds the evidence, and Section 7.2 the division. |
 
 The owner was also offered four as the number of connections, inserts, and drum hits, and did not choose it. The 32 connections (OD-43), 3 inserts (OD-6), and 8 configurable hits (OD-12) therefore stay. On 2026-12-24, the owner asked to consider a fourth insert if computing power is left (Section 6 of `docs/design/roadmap.md`).
 
@@ -476,28 +477,39 @@ The main code has a stack of 16 KiB, and the interrupts have one of 4 KiB direct
 
 ### 7.2. Flash
 
-| Use | KiB |
-| --- | --- |
-| Code and tables | 528 |
-| Samples and wavetables | 240 |
-| Presets (proposal) | 16 |
-| Projects | 80 |
-| Total, `0x04000..0xDC000` | 864 |
+This is the division that the project aims for. The owner decided on the end of the application area at `0xE8000` and on the range of the projects (OD-238). The division inside the application area and the use of `0xFE000..0x100000` are proposals.
 
-The figure for samples comes from the owner (OD-21), and since OD-226 the wavetables share it. The figure for projects follows from their number (OD-58). Two C firmwares have images of 492 and 563 KiB (Section 5.1 of `docs/research/feasibility.md`), so code size is a constraint and CI reports the size of each device image.
+| Range | Use | KiB |
+| --- | --- | --- |
+| `0x00000..0x04000` | Boot area | 16 |
+| `0x04000..0xA4000` | Code and tables | 640 |
+| `0xA4000..0xA8000` | Presets | 16 |
+| `0xA8000..0xBC000` | Drum hits and wavetables | 80 |
+| `0xBC000..0xE8000` | Breaks, or samples of the user | 176 |
+| `0xE8000..0xEA000` | Unit data | 8 |
+| `0xEA000..0xFE000` | Projects | 80 |
+| `0xFE000..0xFF000` | Free | 4 |
+| `0xFF000..0x100000` | Unit data | 4 |
 
-The breaks lie behind the code, at the first sector of 4 KiB that is free (proposal). They are a file of their own in the package and no data in a source file, because they are not under the licence of the firmware. The linker script `breaks.ld` of `vave-firmware` places them, so the firmware knows their address without a header (Section 5 of `docs/design/device-toolchain.md`). When the code grows into another sector, they move, and the next flash writes them again. A fixed address would avoid that and would leave a gap that nothing else can use. The link fails if they reach `0xC4000`, where the presets start.
+The four rows from `0x04000` to `0xE8000` are the application area, with 912 KiB. Breaks, drum hits, and wavetables have 256 KiB, which is 16 KiB more than the starting point of the owner for samples (OD-21). The wavetables share this space since OD-226. The figure for projects follows from their number (OD-58).
 
-The projects take the top of the area, `0xC8000..0xDC000` (proposal). It is the only range that the running firmware may write (Section 9.2 of `docs/design/device-access.md`).
+The code of 2026-12-31 ends below `0x8E000`, which leaves 88 KiB for its growth (calculated). Two C firmwares have images of 492 and 563 KiB (Section 5.1 of `docs/research/feasibility.md`), so code size is a constraint and CI reports the size of each device image.
 
-The owner wants the 16 KiB that a fifth project would have taken to be used elsewhere (OD-58). They lie directly below the projects, in `0xC4000..0xC8000`. The proposed samples and wavetables count on them: the split below needs 256 KiB, and the table gives 240 KiB. The 12 presets of OD-150 need them too, in 4 sectors (Section 8.3 of `docs/design/tetra.md`). The table gives them to the presets (proposal). The firmware then writes this range too, so the allow-list has to grow by it before a build saves presets.
+Three steps lead to this division, in this order, and all of them come before the first release:
 
-The decision waits until the size of the image is known (question 15 in Section 10). These are the options:
+1. The projects move to `0xEA000..0xFE000`, before a build that saves projects is merged. Projects that are stored at another place would be lost.
+2. The packager learns to build a package that ends beyond `0xE0000`, where the pinned one stops (Section 4.1 of `docs/design/flash-gate.md`), and one with samples at a fixed place.
+3. The breaks move to `0xBC000` together with step 2, and the limits of the linker scripts change with them.
 
-- Less space for wavetables: it shrinks from 43.5 to 27.5 KiB, which holds 3 tables of 8 KiB in place of 5 (calculated).
-- Fewer breaks, which the owner offered (OD-226): each recording of one bar frees 16.9 to 19.3 KiB, by the table of the recordings below.
-- A smaller limit for the code: it falls from 528 to 512 KiB, and the image has to stay below that. The drawings of Tetra add an estimated 6.9 KB to the code (Section 9 of `docs/design/tetra.md`), and the pictures of the breakwater add about 11 KB (Section 5.15 of `docs/design/interface.md`).
-- Fewer presets: each sector of 4 KiB that is given up removes 4 presets (calculated), so this frees all 16 KiB only if no preset is left. The owner would have to change OD-150.
+None of these steps is done, and their order is a proposal. At present, the breaks lie behind the code, at the first sector of 4 KiB that is free. When the code grows into another sector, they move, and the next flash writes them again. The linker script `breaks.ld` of `vave-firmware` places them, so the firmware knows their address without a header (Section 5 of `docs/design/device-toolchain.md`). Code and data have to end before `0xC4000`, which `breaks.ld`, `table.ld`, and `build.rs` of `vave-firmware` set.
+
+The breaks are a file of their own in the package and no data in a source file, because they are not under the licence of the firmware. They get a fixed place because a later companion app is to replace them with samples of the user, and an update of the firmware must not overwrite those.
+
+An update package then holds only the code and ends at `0xA4000` at the latest, so M-Flasher leaves everything behind it alone. A first installation needs a second kind of package that also holds the breaks. The samples cannot stay a record in the directory of the application, because M-Bootloader refuses to start an application whose record has changed (Section 4.12 of `docs/research/device-safety.md`). They need a header with a checksum of their own, which the firmware checks.
+
+The running firmware may write only the range of the projects (OD-238, Section 9.2 of `docs/design/device-access.md`). Presets, wavetables of the user, and samples of the user each need a range of their own in the allow-list before a build writes them, and the owner has to approve each one.
+
+The presets have 4 sectors for the 12 presets of OD-150 (Section 8.3 of `docs/design/tetra.md`). They use the 16 KiB that a fifth project would have taken (OD-58).
 
 The 36.5 KiB for drum hits hold this set (proposal, sizes calculated for 4-bit blocks of 256 bytes):
 
@@ -509,9 +521,9 @@ The 36.5 KiB for drum hits hold this set (proposal, sizes calculated for 4-bit b
 
 All other sounds of the 808 and 909 come from the drum models (OD-93). Without a synthesized clap and closed hi-hat of the 808, their recordings would take 6,656 bytes, which is more than the 512 free ones.
 
-The wavetables get the 43.5 KiB that were planned for the LinnDrum (OD-226). A table takes 8 KiB (proposal, Section 4.6 of `docs/design/engine.md`), so 5 tables fit (calculated). Copies of the waves that keep high notes free of aliasing are not in this figure. The factory tables and the user slots of OD-227 share this space (proposal). The firmware writes the user slots, so the allow-list has to grow by their range before a build saves tables.
+The wavetables get the 43.5 KiB that were planned for the LinnDrum (OD-226). A table takes 8 KiB (proposal, Section 4.6 of `docs/design/engine.md`), so 5 tables fit (calculated). Copies of the waves that keep high notes free of aliasing are not in this figure. The factory tables and the user slots of OD-227 share this space (proposal).
 
-The proposed split is 176 KiB for breaks, 36.5 KiB for drum hits, and 43.5 KiB for wavetables, which is 16 KiB more than the table gives them (question 15 in Section 10). The bars of OD-65 last 21.7 s. In the 3-bit format, they take 177.6 KiB at 22.05 kHz and 175.9 KiB at a common rate of 21.82 kHz (calculated with `vave-samples`). The rate of each recording differs from this by up to 0.5%, because it fills whole blocks:
+The proposed split is 176 KiB for breaks, 36.5 KiB for drum hits, and 43.5 KiB for wavetables. The bars of OD-65 last 21.7 s. In the 3-bit format, they take 177.6 KiB at 22.05 kHz and 175.9 KiB at a common rate of 21.82 kHz (calculated with `vave-samples`). The rate of each recording differs from this by up to 0.5%, because it fills whole blocks:
 
 | Recording | Seconds | Rate in Hz | KiB |
 | --- | --- | --- | --- |
@@ -580,7 +592,6 @@ Answered questions are removed. The others keep their numbers, because other doc
 - Question 9: How does the interface reach every feature with 27 keys, 14 buttons, and 7 encoders? The planning of OD-48 answers this, and `docs/design/interface.md` holds its results so far.
 - Question 11: How do modulated values reach the note effects, which run on CPU0 while CPU1 evaluates modulation? Section 7.1 of `docs/design/sequencer.md` proposes an answer.
 - Question 14: Which interface modes are there (OD-34, planned as OD-48 states), and which performance effects, if any, does the performance mode have? The owner's example for the effects is "loaf breaker", which no document here describes. On 2026-12-24, the owner said about the effects: "Not sure yet. Let's come back to this later". (Owner)
-- Question 15: What are the free 16 KiB of flash used for (OD-58), which the presets need, and also the proposed samples with the wavetables? The options are less space for wavetables, fewer breaks, a smaller limit for the code, or fewer presets (Section 7.2). The decision waits until the size of the image is known. (Owner)
 - Question 16: How do the breaks lie in flash beside the program? They are not under the licence of the firmware, so they stay a file of their own and no data in a source file. The choice is between a place of their own, which the build puts behind the code and the firmware finds by a fixed address or a small header with a checksum, and a part of the image that the linker includes. The first one leaves the breaks alone when only the code changes. The design of the flash storage answers this, with the limits of the flash gate for what a package may write.
 - Question 17: How large does the reserve of PROP-5 have to be on each core, now that the project aims for the limits of the device (OD-195)? The interrupts take 3.8% of CPU0 on the unit (Section 2.5.11 of `docs/research/hardware.md`). Nobody has measured what the drawing and the sequencer need beside the engine. All of them run on CPU0 (PROP-4), so CPU1 may need a smaller reserve (inferred). Section 5.6 of `docs/design/benchmark.md` compares the measured songs with both budgets and proposes 50% for the rendering on CPU0. Until this is decided, the documents calculate with 80%. (Owner, after a measurement on the unit)
 

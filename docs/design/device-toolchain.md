@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-30 |
+| Date | 2026-12-31 |
 | Applies to | The pinned compiler, the emulator checks, and the crates that they build |
 
 ## Abstract
@@ -225,7 +225,7 @@ The time limit does not apply to the sound check, the silence check, the check o
 
 The images have one stack for the main code and one for the interrupts directly below it (Section 7.1 of `docs/design/architecture.md`). They replace the two stacks of 8 KiB that the linker script of `fm1` sets [BSP-LD]. If the main code needs more than its stack, the next interrupt overwrites the variables of the function that runs. This gives wrong results without a fault, and only if an interrupt comes at the wrong moment, so an unrelated change to the code can hide or show it. A comparison of results is therefore no reliable test for it.
 
-The linker script of `fm1` gives an image at most 585,440 bytes, or 884,448 bytes of the application area if the image sets the symbol `__fm1_assets_xip_end` [BSP-LD]. `vave-dsp-check` and `vave-prototype`, which never leave the emulator, set it to the end of this area. The prototype needs more than the first limit because all of its crates are built for speed. `vave-dsp-check` holds every kernel, and needs more since the sound engine is built at `opt-level = 3`. It takes 785,992 bytes of flash with the kernels of the whole engine. The packager has the first limit only for an application without separate data [CLI-RUN].
+The linker script of `fm1` gives an image at most 585,440 bytes, or 884,448 bytes if the image sets the symbol `__fm1_assets_xip_end` [BSP-LD]. `vave-dsp-check` and `vave-prototype`, which never leave the emulator, set it to `0x020D8000`, which is `0xDC000` in the flash and the most that this script allows. This is 48 KiB before the end of the application area. The prototype needs more than the first limit because all of its crates are built for speed. `vave-dsp-check` holds every kernel, and needs more since the sound engine is built at `opt-level = 3`. It takes 785,992 bytes of flash with the kernels of the whole engine. The packager has the first limit only for an application without separate data [CLI-RUN].
 
 `vave-firmware` sets the symbol to `0x020C0000`, so the code and the data behind it share 786,144 bytes in the release build and in the test build. The release build takes 745,056 bytes of them, of which the breaks are 180,096, and 41,088 bytes are free. The code in RAM can reach 108,612 bytes more of the flash than the present code takes (Section 3.5), so the free flash is the first limit and allows about 40 KiB of further code (calculated from the linked image of 2026-12-31).
 
@@ -245,11 +245,11 @@ The sizes come from the linked images. The costs in cycles were not measured.
 The recorded breaks lie behind the code. `breaks.ld` of `vave-firmware` puts them into the section `.fm1_assets`, which is the documented way of fm1-rust for data in flash [BSP-ASSETS]. These are its properties:
 
 - The section is a read-only segment of its own. It starts at the first sector of 4 KiB behind the last byte that the image loads from flash, which includes the code for RAM. The packager requires this place.
-- The script finds the static with the breaks by its name, so no code needs an attribute with `unsafe`. The link fails if the section does not have the size of `assets/breaks/breaks.bin`, or if it reaches `0x020C0000`, which is `0xC4000` in the flash. The presets and the projects follow there (Section 7.2 of `docs/design/architecture.md`). Code and breaks together may therefore take 786,144 bytes.
+- The script finds the static with the breaks by its name, so no code needs an attribute with `unsafe`. The link fails if the section does not have the size of `assets/breaks/breaks.bin`, or if it reaches `0x020C0000`, which is `0xC4000` in the flash. Section 7.2 of `docs/design/architecture.md` proposes other limits for later. Code and breaks together may therefore take 786,144 bytes.
 - Nothing changes on the chip. The flash controller shows the flash from `0x4000` on at `0x02000000`, without a gap and for all of the application area. The symbol `__fm1_assets_xip_end` changes only the length of a region in the linker script. Code and breaks are read through the same caches as before. The register for the start of the window, `0x4020C`, has to hold `0x4000`, which the driver of `fm1` for the flash checks and never writes (`fm1/src/storage/chip/ram.rs`). The images of this project do not touch it.
 - The package gets a second record, `assets.bin`, beside `app.bin` in the same `flash.bin`. `device-package` leaves out `--app-only` for the release build and for the test build. M-Flasher writes `flash.bin` from `0x4000` to its end and checks the CRC of both records before that. It refuses a package only if it reaches the factory data of the unit from `0xFF000` on, and has no limit for the application at `0x93000` ([FLASHER-32], `src/ops.rs` and `src/formats.rs` at 428481d, code).
 - The test build has no breaks. `table.ld` puts the table of 36,864 bytes that its small cases read into the same section, as the breaks of the release build. The link fails if the table is missing or if it reaches `0x020C0000`. The test build has not run on the unit in this form.
-- `check-package` accepts this second record only directly behind the application, with the right CRC and with erased bytes around it. It still accounts for every byte of the file and still refuses a package that ends beyond `0xDC000`.
+- `check-package` accepts this second record only directly behind the application, with the right CRC and with erased bytes around it. It still accounts for every byte of the file and still refuses a package that ends beyond `0xE8000`.
 
 The release build of commit `7d7a40aad`, which ends at `0x9D000`, is the first image of this project beyond `0x93000` that has run on the unit (observed on 2026-12-29).
 

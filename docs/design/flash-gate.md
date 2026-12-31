@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-30 |
+| Date | 2026-12-31 |
 | Applies to | The programs that package a build, check it, write it to the unit, and talk to the unit |
 
 ## Abstract
@@ -65,7 +65,7 @@ fm1 package /tmp/package/vave-firmware-test.elf --product-id FM-1_902
 
 M-Flasher installs a package only if the identity names the connected model before the underscore [MF-OPS]. The release build has the identity `FM-1_901`, the default of the packager, and the test build has `FM-1_902`. M-Flasher prints the identity in its plan, so the plan shows which build it would write. The SHA-256 of the package stays the check that decides (Section 8.2).
 
-With `--app-only`, the packager refuses an application that reaches beyond physical `0x93000` and a file with separate assets [CLI-RUN]. The script therefore leaves this option out for both builds, because each of them holds data in the section `.fm1_assets` behind the code (Section 5 of `docs/design/device-toolchain.md`). The code of both builds may therefore reach beyond `0x93000` too. Code and data together have to end before `0xC4000`, because the linker gives them no more room. The written range has to end at `0xDC000` at the latest, which `flash-gate` and `check-package` check for both.
+With `--app-only`, the packager refuses an application that reaches beyond physical `0x93000` and a file with separate assets [CLI-RUN]. The script therefore leaves this option out for both builds, because each of them holds data in the section `.fm1_assets` behind the code (Section 5 of `docs/design/device-toolchain.md`). The code of both builds may therefore reach beyond `0x93000` too. Code and data together have to end before `0xC4000`, because the linker gives them no more room. The written range has to end at `0xE8000` at the latest, which `flash-gate` and `check-package` check for both. Both take this limit from `scripts/application-area-end.txt`, so it stands in one place. The pinned packager stops earlier and refuses a file whose code and data end beyond `0xE0000`.
 
 ### 4.2. Content
 
@@ -81,7 +81,7 @@ No vendor code is in the package. The program `fm1` itself embeds the first 16 K
 
 The runner has the check `package PACKAGE OUTPUT`. Its parser shares no code with `fm1-cli`, because an error in the packager would otherwise pass its own check. The parser of fm1-emu does not fit, because it needs a boot area [EMU-FWSC].
 
-The check accepts only the shape of Section 4.2, and it accounts for every byte: a byte belongs to the application, or it has the one value that the format allows there. It refuses a second entry, a further record other than `assets.bin` at the first sector behind the application, a wrong CRC, a boot area with a byte other than `FF`, and an image that ends beyond `0xDC000` or inside a sector. It accepts only the two identities of Section 4.1. It also refuses an application that holds the address of the log register, because only an image for the emulator writes there.
+The check accepts only the shape of Section 4.2, and it accounts for every byte: a byte belongs to the application, or it has the one value that the format allows there. It refuses a second entry, a further record other than `assets.bin` at the first sector behind the application, a wrong CRC, a boot area with a byte other than `FF`, and an image that ends beyond the application area or inside a sector. It accepts only the two identities of Section 4.1. It also refuses an application that holds the address of the log register, because only an image for the emulator writes there.
 
 The check prints the identity and the written range, and it extracts the application. `flash-gate` refuses with `the package names another build` if the identity is not that of the requested image.
 
@@ -110,7 +110,7 @@ The rows are those of Section 8.1 of `docs/design/device-access.md`, in the same
 | Parameters | Dev, runner: `recovery-block` | `the parameters are not those of this build` |
 | Clean commit and toolchain | Dev, `flash-gate` with git and `device-toolchain.bash` | `the worktree has changes`, `the commit cannot be exported`, or `the pinned toolchain cannot be used` |
 | Pinned crates | Dev, `check-crates`, in every mode and before `unit-timing` | `a crate is not the pinned one` |
-| Application area | Dev, runner: `package`. Pi, `flash-unit` with the plan. | `the package writes outside 0x04000..0xDC000` |
+| Application area | Dev, runner: `package`. Pi, `flash-unit` with the plan. | `the package writes outside the application area`, or `the end of the application area cannot be read` |
 | Only the store is written | Dev, runner: `recovery` compares the flash after each scenario | `the image wrote to flash` |
 | Flash routine | Dev, `check-flash-code` | `the image holds flash code` |
 | 320 MHz | Dev, runner: `recovery` and `recovery-block`, and `check-clock-code` | `the clock check failed` |

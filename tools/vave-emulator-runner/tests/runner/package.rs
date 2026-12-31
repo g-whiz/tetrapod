@@ -3,7 +3,7 @@ use vave_kernels::LOG_REGISTER;
 
 const SECTOR: usize = 0x1000;
 const BOOT: usize = 0x4000;
-const LIMIT: usize = 0xdc000;
+const LIMIT: usize = 0xe8000;
 const APPLICATION: usize = 0x120;
 /// Where `flash.bin` starts in the file, after 20 bytes of the identity.
 const FLASH: usize = 0x414;

@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Living document |
-| Date | 2026-12-29 |
+| Date | 2026-12-31 |
 | Applies to | Every action that reads, writes, or restarts an FM-1 |
 
 ## Abstract
@@ -52,7 +52,7 @@ The storage interface of fm1-rust is bounded and ends at `0xDC000`. The low-leve
 
 The host sends the SysEx message `F0 22 24 35 7F F7`. The running application stages an update loader in flash, writes an update record, and resets. A separate loader then runs from RAM and installs the package ([BSP] `chip/ota.c`, code, High).
 
-The path writes flash outside the application area, in ranges that depend on the firmware:
+The path writes flash in ranges that depend on the firmware. They hold samples and projects of this project, or data of the unit:
 
 - Felucca-type firmware erases `0xE0000..0xE5000`, stages the loader there, and writes the record at `0xE4F00`. The message alone causes the erase. If no host answers, the failed update ends with erasing the same sectors ([BSP] `chip/ota.c`, code, High).
 - Felucca's loader may write `0xE0000..0xFC000`. At its end it clears whatever looks like an update record in the last 256 bytes of a sector there, and it erases the sector if clearing fails. A stale record at `0xE8F00` would therefore put the calibration sector at risk ([BSP] `loader/ldr_range.h`, `loader/ldr_core.c`, code, High).
@@ -308,6 +308,51 @@ All five proofs succeeded. `vave-unit prove` measured these times from the trigg
 - The records of step 4 of the session before were still in RAM when the proofs of this session read them. The RAM had therefore kept them over about 12 hours, the write of the new build, and the restarts, so the unit had not lost its power (inferred).
 - The owner then wrote the attestation for this build, with both parts.
 
+### 4.12. Reuse of the Flash Above `0xDC000`
+
+The owner wants to use the space that belongs to the stock firmware (OD-238 in Section 3 of `docs/design/architecture.md`). This project therefore checked on 2026-12-31 which programs read or write flash from `0xDC000` up. No unit took part. "Emulator" means that the released M-Bootloader 3.1 ran in fm1-emu, with a flash model that logs every command. "Test" means that the code of M-Flasher at 428481d ran on images in memory.
+
+| Program | What it does above `0xDC000` | Source |
+| --- | --- | --- |
+| M-Bootloader, REC held | Nothing. It read no flash at all and entered download mode. | Emulator, code |
+| M-Bootloader, normal start | It reads 256 bytes at `0xFFF00`. It writes nothing. | Emulator, code |
+| M-Bootloader, no application directory | It also reads 80 bytes at 256 bytes before the end of each sector, from `0xFEF00` down to `0x01F00`, and looks for an update record. It writes nothing. | Emulator, code |
+| M-Flasher `firmware` | It writes nothing behind the end of the package. It refuses a package that reaches `0xFF000`. It accepts one that covers `0xE8000..0xEA000`. | Test |
+| M-Flasher `restore` | It brings back the whole image of the backup on the same unit | Test |
+| Firmware of this project, with the recovery core | Nothing. It holds no code that erases or programs flash, and it does not act on the `7F` message. | `check-flash-code`, and the comparison of the flash after each scenario |
+
+An update record is a structure of 80 bytes with a fixed mark and checksums. M-Bootloader looks for one in the flash only if the directory of the application at `0x04000` cannot be read. An application with a wrong checksum still has its directory, and M-Bootloader then went to download mode without a search.
+
+The emulator started images with these contents above `0xDC000`: blank, random bytes, and a valid staged update at the place of the Felucca family, of stock V15, or in the last place of the store. The results were:
+
+- With an application, whether its checksum was right or wrong, no planted update ran.
+- With no application directory, each valid planted update ran. One with a single wrong byte was refused, and random bytes were not taken for a record.
+- A valid update in `0xC0000..0xC8000` ran too. The search has always covered the application area, so the reuse adds places to it and no new kind of risk.
+
+M-Bootloader checks every record of the application's directory at each start, and the breaks are the record `assets.bin`. With one changed byte in the breaks, it did not start the application and went to download mode (emulator). Samples that the user can replace must therefore lie outside this directory. Data outside it did not affect the start.
+
+A record in the data of this project would need the mark, the right checksums, and a compressed program with a fixed load address. That does not happen by accident (inferred).
+
+These points remain unproven:
+
+- No source describes every flash access of the mask ROM. The specification of M-Bootloader says that its search was not compared with a dump of the ROM ([MBOOT], Medium).
+- The emulator is not the chip, and it does not run the mask ROM.
+- `0xE0000..0xE8000` and `0xEA000..0xF0000` share a block of 64 KiB with the unit data in `0xE8000..0xEA000`. This project has not checked whether many erases of a sector disturb its neighbours.
+
+#### Way Back to the Stock Firmware
+
+A restore of the unit's own backup brings everything back, with the patches and resources of V15. This route needs nothing else.
+
+An official package alone is not enough. M-Flasher writes the V15 package to `0x04000..0x93000` and nothing above it (test). The rest of the flash then keeps the data of this project. Foreign data in the range of the stock settings can leave V15 with garbled presets ([WIKI-REC], Medium). On one unit, V15 played one note at a time after V16 had run, and factory data of V15 in `0xFA000..0xFC000` fixed it ([OPEN-16], Medium). "Reset Patches" in the menu of V15 repairs garbled presets ([WIKI-REC], Medium). This project has not tried it.
+
+No source says what V15 does if `0xE8000..0xEA000` is blank or foreign, so this range stays untouched. On the related SMK-37, a blank range for user data "has been seen to make it erase the calibration" ([WIKI-OQ], Low for the FM-1).
+
+An installer for other units has to do this (proposal):
+
+1. Read the whole flash twice, compare both copies, and store them before the first write. Without them, the patches and settings of the stock firmware are lost.
+2. Never write `0xE8000..0xEA000` or `0xFF000..0x100000`.
+3. Say that V16 divides the flash differently. It has its configuration at `0xBA000` and its Bluetooth data at `0xEC000` ([WIKI-FLASH] and [OPEN-16], from the flash of one unit, Medium), and no source says where its measured calibration lies. On such a unit, the application area and the store may cover data that only the backup holds.
+
 ## 5. Recovery
 
 | Situation | Path | Confidence |
@@ -402,7 +447,7 @@ The severities are a judgement made from these sources. Flash wear, pin settings
 
 ## 11. References
 
-All pages were read on 2026-12-22. A date in an entry is the date of the source, and "undated" means that it shows none.
+All pages were read on 2026-12-22, unless an entry says otherwise. A date in an entry is the date of the source, and "undated" means that it shows none.
 
 - [BASE] fm1-base, main, <https://github.com/charlesvestal/fm1-base>.
 - [BSP] felucca-bsp, main at c72d40e, <https://github.com/hugelton/felucca-bsp>.
@@ -423,6 +468,7 @@ All pages were read on 2026-12-22. A date in an entry is the date of the source,
 - [MBOOT-REL] M-Bootloader release 3.1, <https://github.com/jvitkauskas/m-bootloader/releases/tag/v3.1>.
 - [MBOOT-STOCK] M-Bootloader, `docs/STOCK-V15-V16.md`, probes of 2026-11-14 and 2026-11-21, <https://github.com/jvitkauskas/m-bootloader/blob/main/docs/STOCK-V15-V16.md>.
 - [OPEN] M-VAVE, FM1 Open SDK, main, <https://github.com/m-vave/fm1_open>.
+- [OPEN-16] Issue 16 of M-VAVE's repository, 2026-11-02, read on 2026-12-31, <https://github.com/m-vave/fm1_open/issues/16>.
 - [OPEN-20] FM1 Open issue 20, 2026-11-05, <https://github.com/m-vave/fm1_open/issues/20>.
 - [RUST-BSP] fm1-rust, `fm1/README.md`, main at d498a7d, <https://github.com/fm1-rust/fm1-rust>.
 - [TRANSPORTER] FM-1 Transporter, undated, <https://github.com/kurogedelic/FM-1-transporter>.
@@ -430,5 +476,6 @@ All pages were read on 2026-12-22. A date in an entry is the date of the source,
 - [UNBRICKER] M-Unbricker, main, <https://github.com/jvitkauskas/m-unbricker>.
 - [WIKI-BOOT] FM-1 wiki, Boot Chain and Bootloaders, 2026, <https://raw.githubusercontent.com/fm1-dev/wiki/master/docs/Boot-Chain-and-Bootloaders.md>.
 - [WIKI-FLASH] FM-1 wiki, Flash Storage, 2026, <https://fm1-dev.github.io/wiki/Flash-Storage.html>.
+- [WIKI-OQ] FM-1 wiki, `docs/Open-Questions.md`, question 35, read on 2026-12-31, <https://github.com/fm1-dev/wiki/blob/HEAD/docs/Open-Questions.md>.
 - [WIKI-REC] FM-1 wiki, Recovery, 2026, <https://raw.githubusercontent.com/fm1-dev/wiki/master/docs/Recovery.md>.
 - [WIKI-UPDATE] FM-1 wiki, Update Protocol and Installers, 2026, <https://raw.githubusercontent.com/fm1-dev/wiki/master/docs/Update-Protocol-and-Installers.md>.

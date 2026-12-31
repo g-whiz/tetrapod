@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-30 |
+| Date | 2026-12-31 |
 | Applies to | The screens of the firmware, and what the keys, buttons, and knobs do on them |
 
 ## Abstract
@@ -727,7 +727,7 @@ Live recording is another way to enter a melody, and it comes later. Section 6 o
 
 The edges of shapes, icons, and text are smoothed. The font is Rubik in two sizes, and in a third one for a name that is too wide for its card.
 
-- Flash: The coverage of the font and the icons takes about 34 KiB with 4 bits for each pixel (calculated from the tables), without the records of their sizes. The large size holds 80 characters. They count towards the 528 KiB for code and tables in Section 7.2 of `docs/design/architecture.md`. So do the outlines of Tetra, with an estimated 6.9 KB (Section 9 of `docs/design/tetra.md`), and the pictures of the breakwater (Section 5.15).
+- Flash: The coverage of the font and the icons takes about 34 KiB with 4 bits for each pixel (calculated from the tables), without the records of their sizes. The large size holds 80 characters. They count towards the 640 KiB for code and tables in Section 7.2 of `docs/design/architecture.md`. So do the outlines of Tetra, with an estimated 6.9 KB (Section 9 of `docs/design/tetra.md`), and the pictures of the breakwater (Section 5.15).
 - RAM: The firmware builds a smoothed tile completely in RAM before it sends the tile to the screen. A tile of 60 x 60 pixels takes 7,200 bytes at 2 bytes for each pixel (calculated). It counts towards the 40 KiB for audio, USB, and screen buffers in Section 7.1 of the same document.
 - Processor: The time for drawing is not measured.
 
@@ -1158,7 +1158,7 @@ The slowest step of drawing the overview with the strip stays below the proposed
 
 The animation at the start does not depend on playback. It waits for the test of the drawing speed and for space in flash.
 
-The pictures of the start take about 10 KB of flash (calculated from the sketch), without the code that computes the scene. Those of the strip take 1,222 bytes, because the rows that the water always covers are left out. Together, this is about 11 KB (calculated). They count towards the 528 KiB for code and tables, because the rows of the flash plan already fill the whole area (Section 7.2 of `docs/design/architecture.md`). Whether they fit there is open until the size of the image is known (question 15 in Section 10 of the same document). If they do not, the strip alone needs only 1.2 KiB for its pictures. With its pictures, its code, and its measurement, the image `vave-drawing-cost` grew by 4,940 bytes.
+The pictures of the start take about 10 KB of flash (calculated from the sketch), without the code that computes the scene. Those of the strip take 1,222 bytes, because the rows that the water always covers are left out. Together, this is about 11 KB (calculated). They count towards the 640 KiB for code and tables in Section 7.2 of `docs/design/architecture.md`, which have 88 KiB free. The strip alone needs only 1.2 KiB for its pictures. With its pictures, its code, and its measurement, the image `vave-drawing-cost` grew by 4,940 bytes.
 
 The sound of the animation is a wish (OD-216). The animation runs on the unit first, and then a measurement shows whether there is budget for sound. The project proposes:
 

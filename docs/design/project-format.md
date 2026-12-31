@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-30 |
+| Date | 2026-12-31 |
 | Applies to | The portable crate `vave-project`: the stored project, its versions, its validation, and the project store |
 
 ## Abstract
@@ -180,7 +180,7 @@ The drum kit is the largest module of the first version. Its numbers go up to 12
 
 A flash place has 4 sectors, which is 16,384 bytes, so its body can take 15,872. The largest body leaves 1,505 bytes. The name is in the header page and takes none of them. A flash place of 3 sectors would be too small, because its body could take only 11,776 bytes.
 
-The store has 5 flash places, for 4 projects (OD-58) and 1 free place. That is 20 sectors, or 80 KiB. A typical project fits in one sector. Section 7.2 of `docs/design/architecture.md` proposes a use for the other 16 KiB of the 96 KiB that were planned before.
+The store has 5 flash places, for 4 projects (OD-58) and 1 free place. That is 20 sectors, or 80 KiB. A typical project fits in one sector. Section 7.2 of `docs/design/architecture.md` gives the place of the store, and uses the other 16 KiB of the 96 KiB that were planned before for presets.
 
 If later counts exceed 15,872 bytes, these are the options, in the order in which this document recommends them:
 
@@ -697,7 +697,7 @@ The trait has no addresses. `FlashPlace` runs from 0 to 4, `SectorIndex` from 0 
 
 The hardware layer has these duties:
 
-- It maps the places to the store that Section 9.2 of `docs/design/device-access.md` proposes, `0xC8000..0xDC000`, and to nothing else. Place p, sector s, and page g start at `0xC8000` + p x `0x4000`, plus s x `0x1000` or g x `0x100`.
+- It maps the places to the store of Section 9.2 of `docs/design/device-access.md`, `0xEA000..0xFE000`, and to nothing else. Place p, sector s, and page g start at `0xEA000` + p x `0x4000`, plus s x `0x1000` or g x `0x100`.
 - Its lowest-level routine still checks each address against the allow-list (SAFE-19).
 - `erase` and `program` return only when the chip has finished or a timeout has passed, and their code and data are in RAM (HW-3 and HW-5 in Section 9 of `docs/rust-coding-standards.md`).
 - After a write, `bytes` returns what the flash holds, and not stale cache lines. The slice may point into the window through which the chip reads flash. No slice lives during a write, because `erase` and `program` borrow the flash as mutable.
@@ -1105,7 +1105,7 @@ The crate has no Cargo features and supports the host and the device.
 | Refused project | The open project stays, and the screen shows the fault | A firmware that knows the content |
 | Failed save | The stored project is the old or the new one (Section 7.2), and the project stays open in RAM | Save again, which uses another free place if there is one |
 
-Projects survive the flashing of a new build only if its package stays below `0xC8000`. The gate allows a package up to `0xDC000` (Section 8.1 of `docs/design/device-access.md`), so a package that reaches into the store would overwrite projects without a warning. A check for this belongs in the gate before the first build that saves (proposal). If the presets are stored directly below the projects, as proposed, the limit for a package becomes `0xC4000` (Section 8.3 of `docs/design/tetra.md`).
+Projects survive the flashing of a new build, because a package ends at `0xE8000` at the latest (Section 8.1 of `docs/design/device-access.md`) and M-Flasher writes nothing behind the end of a package. They do not survive a restore of a backup, which writes the whole flash.
 
 Before the first save, the store may hold data of an earlier firmware. Without a valid header, its places count as free.
 

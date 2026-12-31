@@ -23,7 +23,7 @@ pub(crate) const LIST_KEY: u16 = 0xffff;
 pub(crate) const SECTOR_BYTES: usize = 0x1000;
 pub(crate) const BOOT_BYTES: usize = 0x4000;
 /// The end of the part of the flash that a build of this project may change.
-const APPLICATION_AREA_END: usize = 0xdc000;
+const APPLICATION_AREA_END: usize = include!("../../../scripts/application-area-end.txt");
 pub(crate) const ERASED: u8 = 0xff;
 
 const CHIP_KEY: u16 = 0x980f;

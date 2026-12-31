@@ -625,7 +625,7 @@ check_plan() {
                     start=$((BASH_REMATCH[1]))
                     end=$((BASH_REMATCH[2] + 1))
                     ((start >= 0x4000 && start < end && end <= limit && start % 4096 == 0 && end % 4096 == 0)) \
-                        || refuse "the package writes outside 0x04000..0xDC000"
+                        || refuse "the package writes outside the application area"
                     counted=$((counted + (end - start) / 4096))
                 done
                 ((10#${sectors} == counted)) || wrong_plan "counts other sectors than it lists"
@@ -633,7 +633,7 @@ check_plan() {
                 ;;
             question:"Installs "* | complete:"Installs "*)
                 [[ "${line}" == "Installs ${product} (0x04000-${last})." ]] \
-                    || refuse "the package writes outside 0x04000..0xDC000"
+                    || refuse "the package writes outside the application area"
                 installs=yes
                 ;;
             question:"WARNING: The installed firmware ("*") keeps its data in other places than ${product}; "* | \
