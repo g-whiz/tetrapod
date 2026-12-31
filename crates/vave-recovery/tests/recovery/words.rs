@@ -26,7 +26,7 @@ fn the_messages_keep_their_bytes() {
         ..SecondCoreAnswer::default()
     };
     let head = |bytes: [u8; 6]| [[0xf0, 0x7d, 0x56, 0x42].as_slice(), &bytes].concat();
-    let sector_words = [[0; 11].as_slice(), &[15, 9, 13, 10, 103], &[0; 17], &[0xf7]];
+    let sector_words = [[0; 10].as_slice(), &[15, 9, 13, 10, 103], &[0; 17], &[0xf7]];
     let expected = [head([13, 1, 0, 0, 68, 0]), vec![7], sector_words.concat()].concat();
     assert_eq!(sector.to_message().as_slice(), expected);
     let flash_words = [
