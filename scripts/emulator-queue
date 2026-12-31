@@ -64,6 +64,7 @@ THREADS = {
     "recovery-functions": (2, 4),
     "saving": (4, 8),
     "store": (4, 8),
+    "store-jumps": (4, 8),
     "tests": (4, 8),
 }
 # The least and the most places of the runs in the line for builds, or None for host, which

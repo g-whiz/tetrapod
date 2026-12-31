@@ -18,7 +18,7 @@ use crate::{
     board::{Board, Call, Stop},
     bus::{AUDIO_MEMORY, COPY_CONTROL, DOWNLOAD_MODE, FLASH_CONTROL},
     cpu1::{CPU1_CONTROL, EXCEPTION_VECTOR},
-    jumps::{Jumps, Purpose, Start, all_targets, few_targets, try_in_threads},
+    jumps::{self, Early, Jumps, Purpose, Start, Wrong, all_targets, few_targets, try_in_threads},
     machine::{FLASH_WINDOW, describe_log},
     store_board::{
         APPLICATION_AREA_END, CACHE, Checked, FLASH_BASE, OLD_DATA, Scenario, StoreBoard, Use,
@@ -56,6 +56,9 @@ enum End {
     Reset,
 }
 
+/// The numbers with which the driver asks its routine for an erase and for a program.
+const ERASE_REQUEST: u32 = 1_443;
+const PROGRAM_REQUEST: u32 = 1_739;
 const DONE: End = End::Answer(Answer::Done, 0);
 
 const fn refused(refusal: Refusal) -> End {
@@ -82,6 +85,18 @@ struct Saver {
 }
 
 impl Saver {
+    /// Switches a unit on whose flash holds `memory`, and stops before its first instruction.
+    fn power_on(image: &[u8], memory: Vec<u8>, port: FlashPort) -> Self {
+        let first = memory.clone();
+        let mut store = StoreBoard::new(FACTS, Use::Saves, port, memory);
+        store.fixed.insert(CPU1_CONTROL, HOLDS_CPU1);
+        Self {
+            image: image.to_vec(),
+            board: Board::power_on_with_store(image, MHZ, store),
+            first,
+        }
+    }
+
     /// Switches a unit on whose flash holds `memory`, after a change, and waits until the image
     /// has looked at the store.
     fn start(
@@ -90,15 +105,7 @@ impl Saver {
         port: FlashPort,
         change: impl FnOnce(&mut Board),
     ) -> Checked<(Self, End)> {
-        let first = memory.clone();
-        let mut store = StoreBoard::new(FACTS, Use::Saves, port, memory);
-        store.fixed.insert(CPU1_CONTROL, HOLDS_CPU1);
-        let board = Board::power_on_with_store(image, MHZ, store);
-        let mut unit = Self {
-            image: image.to_vec(),
-            board,
-            first,
-        };
+        let mut unit = Self::power_on(image, memory, port);
         change(&mut unit.board);
         let end = unit.await_answer()?;
         Ok((unit, end))
@@ -500,8 +507,8 @@ fn wrong_numbers(image: &[u8]) -> Checked {
         let job = call.registers[0];
         let words = [0, 4, 8].map(|offset| unit.word(job + offset));
         let kind = match words[0] {
-            1 => Unit::Sector,
-            2 => Unit::Page,
+            ERASE_REQUEST => Unit::Sector,
+            PROGRAM_REQUEST => Unit::Page,
             _ => continue,
         };
         if kinds.contains(&words[0]) {
@@ -821,17 +828,16 @@ fn next_start(unit: &mut Saver) -> Checked<Start> {
     for _ in 0..MOST_INSTRUCTIONS {
         let is_in_ram = unit.board.cpu().pc < FLASH_WINDOW;
         if is_in_ram && !was_in_ram {
-            let store = unit.store()?;
-            let port = store.port.clone();
-            start = Some(Start::take(unit.board.cpu(), port, Vec::new()));
+            let port = unit.store()?.port.clone();
+            start = Some(Start::take(unit.board.cpu(), port));
         }
         was_in_ram = is_in_ram;
         if unit.store()?.is_window_off() {
-            let mut start = start.ok_or_else(|| "no routine in RAM".to_owned())?;
-            start.memory.clone_from(&unit.store()?.memory);
+            let start = start.ok_or_else(|| "no routine in RAM".to_owned())?;
+            let memory = unit.store()?.memory.clone();
             let cycles = unit.board.soc().periph.cycles;
-            let image = core::mem::take(&mut unit.image);
-            return start.read(unit.board.bus(), &image, cycles, FACTS.control);
+            let bus = unit.board.bus();
+            return start.read(bus, &unit.image, &memory, cycles, FACTS.control);
         }
         unit.step()?;
     }
@@ -842,24 +848,18 @@ fn next_start(unit: &mut Saver) -> Checked<Start> {
 type Begun = (&'static str, Purpose, Start);
 
 /// Returns the starts of the routine that reads, of an erase, and of a program.
+///
+/// A save in an empty store erases nothing, so the first of two makes the second one, which
+/// takes the next place, erase a sector.
 fn starts(image: &[u8]) -> Checked<Vec<Begun>> {
-    let mut store = StoreBoard::new(
-        FACTS,
-        Use::Saves,
-        FlashPort::new(VARIANT, FACTS.status),
-        chip(image, size_of_image(image)),
-    );
-    store.fixed.insert(CPU1_CONTROL, HOLDS_CPU1);
-    let mut unit = Saver {
-        image: image.to_vec(),
-        board: Board::power_on_with_store(image, MHZ, store),
-        first: Vec::new(),
-    };
+    let port = FlashPort::new(VARIANT, FACTS.status);
+    let mut unit = Saver::power_on(image, chip(image, size_of_image(image)), port);
     let mut starts = vec![("look", None, next_start(&mut unit)?)];
-    for (name, request, unit_of_change) in [("erase", 1, Unit::Sector), ("program", 2, Unit::Page)]
-    {
+    for (name, request, unit_of_change) in [
+        ("erase", ERASE_REQUEST, Unit::Sector),
+        ("program", PROGRAM_REQUEST, Unit::Page),
+    ] {
         let mut unit = Saver::new(image)?;
-        // A save in an empty store erases nothing, and the second one takes the next place.
         unit.expect(save(0, b'A', false), DONE)?;
         unit.begin(save(0, b'B', false));
         loop {
@@ -872,7 +872,6 @@ fn starts(image: &[u8]) -> Checked<Vec<Begun>> {
                 starts.push((name, Some((unit_of_change, place)), start));
                 break;
             }
-            unit.image = image.to_vec();
             while !unit.store()?.has_window() {
                 unit.step()?;
             }
@@ -882,28 +881,40 @@ fn starts(image: &[u8]) -> Checked<Vec<Begun>> {
 }
 
 fn describe_jumps(name: &str, start: &Start, purpose: Purpose, jumps: &Jumps) -> String {
+    let mut wrong = BTreeMap::new();
     let mut places = BTreeMap::new();
     for hit in &jumps.hits {
-        let command = &hit.command;
-        let bytes = command.bytes.min(5);
-        let key = (hit.has_changed, command.code, command.address, bytes);
-        places.entry(key).or_insert_with(|| (hit.clone(), 0)).1 += 1;
+        *wrong.entry(hit.wrong).or_insert(0) += 1;
+        let command = hit.command;
+        let command = command.map(|it| (it.code, it.address, it.bytes.min(5)));
+        let place = places.entry((hit.wrong, command));
+        place.or_insert_with(|| (hit.jump, 0)).1 += 1;
     }
     let place = purpose.map_or_else(String::new, |(_, place)| format!(" at {place:#07x}"));
     let mut lines = vec![format!(
-        "{name}{place}: {} jumps from {} places in {} bytes, {} to the right place, {} to another in the store, {} wrong",
+        "{name}{place}: {} jumps from {} places in {} bytes, {} to the right place, {} with an early byte, {} wrong",
         jumps.tried,
         jumps.sources,
         start.code.len(),
         jumps.right,
-        jumps.elsewhere,
+        jumps.early,
         jumps.hits.len(),
     )];
-    for ((has_changed, code, address, bytes), (hit, count)) in places {
-        let effect = if has_changed { "a change" } else { "no change" };
+    let ends = jumps.ends.iter();
+    lines.extend(ends.map(|(end, count)| format!("  {count} ended with {end:?}")));
+    let wrong = wrong.iter();
+    lines.extend(wrong.map(|(wrong, count)| format!("  {count} with {}", wrong.text())));
+    for ((wrong, command), (jump, count)) in places {
+        let command = command.map_or_else(
+            || "no command".to_owned(),
+            |(code, address, bytes)| format!("{code:#04x} and {bytes} bytes at {address:x?}"),
+        );
         lines.push(format!(
-            "  {count} with {effect} by {code:#04x} and {bytes} bytes at {address:x?}, first from {:#x} after {} bytes to {:#x}",
-            hit.from, hit.bytes, hit.to
+            "    {count} with {}, {command}, first from {:#x} after {} bytes to {:#x}",
+            wrong.text(),
+            jump.from,
+            jump.bytes,
+            jump.to
         ));
     }
     lines.join("\n")
@@ -914,7 +925,9 @@ fn describe_jumps(name: &str, start: &Start, purpose: Purpose, jumps: &Jumps) ->
 ///
 /// # Errors
 ///
-/// Returns a [`StoreError`] if a jump erases or programs outside the store.
+/// Returns a [`StoreError`] if a jump changes another place than the right one or gives the window
+/// or the interrupts back while the chip is at work, or if the emulator does not know an
+/// instruction.
 pub fn try_all_jumps(image: &[u8]) -> Result<Vec<String>, StoreError> {
     let threads = std::thread::available_parallelism().map_or(1, |count| count.get().min(8));
     starts(image)
@@ -942,12 +955,18 @@ fn jump_everywhere(
     let mut lines = Vec::new();
     let mut is_wrong = false;
     for (name, purpose, start) in starts {
-        let jumps = try_in_threads(start, *purpose, &targets(start), threads)?;
-        is_wrong |= jumps.hits.iter().any(|hit| hit.has_changed);
-        ensure(purpose.is_none() || jumps.right > 0, || {
-            format!("no jump in the {name} left it whole")
-        })?;
-        lines.push(describe_jumps(name, start, *purpose, &jumps));
+        let targets = targets(start);
+        let jumps = try_in_threads(start, *purpose, &targets, threads)?;
+        for (early, jumps) in Early::ALL.into_iter().zip(jumps) {
+            is_wrong |= jumps.hits.iter().any(|hit| hit.wrong != Wrong::Foreign);
+            is_wrong |= purpose.is_some() && jumps.right == 0;
+            is_wrong |= jumps
+                .ends
+                .keys()
+                .any(|end| matches!(end, jumps::End::Unknown(_)));
+            let text = describe_jumps(name, start, *purpose, &jumps);
+            lines.push(format!("early byte {early:?}, {text}"));
+        }
     }
     ensure(!is_wrong, || lines.join("\n"))?;
     Ok(lines)

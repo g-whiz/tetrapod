@@ -42,7 +42,7 @@ const ROM_REQUEST_ADDRESS: u32 = 0x01c7_fd80;
 /// The text that makes the ROM enter download mode.
 pub(crate) const DOWNLOAD_MODE: &[u8; 16] = b"usb_update_mode\0";
 
-const CORE_RESET: u32 = 0x1_0000;
+pub(crate) const CORE_RESET: u32 = 0x1_0000;
 const RESET_CORES: u32 = 1 << 4;
 
 const USB_CONTROL: u32 = 0x1_1800;
@@ -50,10 +50,10 @@ const USB_ENABLE: u32 = 1;
 const USB_PADS: u32 = 0x5_1000;
 const USB_PULL_UP: u32 = 1 << 6;
 
-const AUDIO_CONTROL: u32 = 0x1_2e00;
+pub(crate) const AUDIO_CONTROL: u32 = 0x1_2e00;
 const AUDIO_RUN: u32 = 1 << 11;
 pub(crate) const AUDIO_MEMORY: u32 = 0x1_2e1c;
-const AUDIO_HALF_WORDS: u32 = 0x1_2e20;
+pub(crate) const AUDIO_HALF_WORDS: u32 = 0x1_2e20;
 
 const WATCHDOG_ENABLE: u8 = 1 << 4;
 /// The register in the power domain that holds what the expiry of the watchdog

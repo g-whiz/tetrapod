@@ -28,17 +28,17 @@ use vave_hal::{
 
 pub(crate) const FLASH_BASE: u32 = 0x4_020c;
 pub(crate) const CACHE: u32 = 0x01ee_e008;
-const DESCRAMBLING: u32 = 0x4_0300;
+pub(crate) const DESCRAMBLING: u32 = 0x4_0300;
 const PLAIN_LAST: u32 = 0x4_0308;
 const PLAIN_FIRST: u32 = 0x4_030c;
-const SPI: Range<u32> = 0x1_1c00..0x1_1c0c;
+pub(crate) const SPI: Range<u32> = 0x1_1c00..0x1_1c0c;
 pub(crate) const PORT_D_OUTPUT: u32 = 0x5_00c0;
 
 const CACHE_IDLE: u32 = 1 << 14;
 /// The bit of the control word of SPI0 that shows the end of a byte.
 const BYTE_IS_SENT: u32 = 1 << 15;
 /// How long SPI0 takes for a byte at 13.3 MHz, 0.6 us.
-const BYTE_CYCLES: u64 = CYCLES_PER_MS * 6 / 10_000;
+pub(crate) const BYTE_CYCLES: u64 = CYCLES_PER_MS * 6 / 10_000;
 
 const WINDOW: Range<u32> = FLASH_WINDOW..FLASH_WINDOW + 0x0100_0000;
 const SHOWN: Range<u32> = window_address(STORE.start)..window_address(STORE.end);
@@ -85,10 +85,10 @@ pub(crate) struct WrongControl {
 
 /// The only commands of a build that reads: the bytes at an address, both status registers, and
 /// the identifier.
-const READING_COMMANDS: [u8; 4] = [READ, 0x05, 0x35, 0x9f];
+pub(crate) const READING_COMMANDS: [u8; 4] = [READ, 0x05, 0x35, 0x9f];
 /// The only further commands of a build while it may write: the permission and its end, the
 /// erase of a sector, the program of a page, and the two that reset the chip.
-const WRITING_COMMANDS: [u8; 6] = [0x02, 0x04, 0x06, 0x20, 0x66, 0x99];
+pub(crate) const WRITING_COMMANDS: [u8; 6] = [0x02, 0x04, 0x06, 0x20, 0x66, 0x99];
 
 const READ: u8 = 0x03;
 /// The bytes of the command itself and of its address.
