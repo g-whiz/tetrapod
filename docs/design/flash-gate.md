@@ -190,7 +190,7 @@ These programs of the gate are on no hash, so a change to one of them needs no n
 
 ### 5.2. Stamp of a Passed Check
 
-The coordinating agent runs `just flash-check IMAGE`, and then `just flash-approved` with the SHA-256 that it printed. Both ran the same emulator scenarios on the same bytes. The owner decided on 2026-12-30 that `flash-approved` may leave the second run out (OD-231 in Section 3 of `docs/design/architecture.md`).
+The coordinating agent runs `just flash-check IMAGE`, and then `just flash-approved` with the SHA-256 that it printed. Both ran the same emulator scenarios on the same bytes. The owner decided on 2026-12-30 that `flash-approved` may leave the second run out (OD-231 in Section 3 of `docs/design/architecture.md`). For a new playable version, `just version-bump` comes before `flash-check` (Hard Rule 11 in `AGENTS.md`).
 
 After every check has passed, `flash-check` writes `target/flash/passed-IMAGE`. This file is the stamp. It holds:
 
@@ -527,7 +527,7 @@ The polling ends after 20 minutes, which is far longer than a write takes (a cho
 
 The write has succeeded when M-Flasher exits with status 0 and a line of its text starts with `Done: everything written` or `Nothing to write:`. Status 0 alone is not enough, because M-Flasher also exits with 0 after `Nothing written.`, when its question was declined. With `--yes`, it exits with 0 only after it has verified every range [MF-OPS].
 
-After a successful write the script removes the marker, runs `m-flasher restart`, and stores the result. In bootstrap mode it first deletes the proofs of the session before and records that the unit holds the build of this one. This depends on the verified write alone, so it also holds if the restart fails. The proofs of Section 7.2 are needed in either case.
+After a successful write the script removes the marker, runs `m-flasher restart`, and stores the result. In bootstrap mode it first deletes the proofs of the session before and records that the unit holds the build of this one. This depends on the verified write alone, so it also holds if the restart fails. The proofs of Section 7.2 are needed in either case. After the verified write of a new playable version, the coordinating agent runs `just version-tag` (Hard Rule 11 in `AGENTS.md`).
 
 After every write, whether it succeeded or not, the script waits 3 s and reads the kernel log again. The wait is needed because the driver looks at the supply only every 2 s [RPI-HWMON]. If the write failed, an undervoltage event goes into the write marker. A log that cannot be read, or that does not reach back to the start of the write, counts as an event. If the write was verified, the event is only a warning.
 

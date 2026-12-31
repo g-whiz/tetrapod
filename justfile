@@ -28,7 +28,7 @@ check-self-tests: check-device-tests (check-device-self-test-rest "others") (che
 
 # Run the self-tests of scripts that work in a throwaway repository and read no crate. CI runs them only when something other than a crate has changed
 [group('checks')]
-check-script-tests: merge-branch-self-test flash-gate-self-test emulator-queue-self-test
+check-script-tests: merge-branch-self-test version-number-self-test flash-gate-self-test emulator-queue-self-test
 
 # Run the checks that take long and find a fault that can wait for a day. CI runs them when it runs check-self-tests
 [group('checks')]
@@ -222,6 +222,21 @@ worktree-prune:
 [group('git')]
 merge-branch-self-test:
     @scripts/once tree scripts/self-test-merge-branch
+
+# Set the version in both workspaces and their Cargo.lock files to VERSION, such as 0.12.0, for the next build that is written to the unit
+[group('git')]
+version-bump VERSION:
+    @scripts/version-number bump "$@"
+
+# Put the annotated tag of the version in Cargo.toml on COMMIT, a hash, which was written to the unit at TIME in UTC, such as "2026-01-31 23:59", and push only this tag
+[group('git')]
+version-tag COMMIT TIME:
+    @scripts/version-number tag "$@"
+
+# Check in a throwaway repository that version-bump changes only the version, and that version-tag refuses what it must and pushes nothing else
+[group('git')]
+version-number-self-test:
+    @scripts/once tree scripts/self-test-version-number
 
 # Format the Rust code of the workspace, every Rust file that git tracks or does not ignore, which includes the files that a crate pulls in with include!, and every TOML file
 [group('rust')]
