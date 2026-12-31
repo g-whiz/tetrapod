@@ -974,16 +974,16 @@ The test normalizes the sequence numbers and the order of the project slots, so 
 
 The searches with 4 project slots begin with a stored project in each, so one place is free. The others begin with empty slots.
 
-The searches of the first two rows run in CI, so they cover the present `Save` and `Delete`. The large ones do not run in CI, and they have to run again after each change to the order of the writes or to what the store remembers. They ran on 2026-12-25 with an earlier form of the store, in which a write could fail but not be refused (Section 7.7), and have to run again. These are the results of the earlier form:
+The searches of the first two rows run in CI, so they cover the present `Save` and `Delete`. The large ones do not run in CI, and they have to run again after each change to the order of the writes or to what the store remembers. They ran on 2026-12-31 with the present form of the store, in 2 hours and 20 minutes on one thread of a busy computer. These are the results:
 
 | Project slots | Fault | States | Result |
 | --- | --- | --- | --- |
 | 3 | An interruption | 1,679,699 | All visited, every property holds |
-| 3 | Damage | 3,221,602 | The same |
+| 3 | Damage | 3,237,373 | The same |
 | 3 | A bad place | 550,991 | The same |
 | 3 | A bad place and an interruption together | 9,304,835 | The same |
 | 4 | An interruption | 2,350,835 | The same |
-| 4 | Damage | 1,323,330 | The same |
+| 4 | Damage | 1,324,410 | The same |
 | 4 | A bad place | 186,925 | The same |
 | 4 | A bad place and an interruption together | 8,086,337 | All that sequences of up to 8 operations reach, every property holds |
 
