@@ -12,7 +12,7 @@ The project store saves projects through an interface. This document proposes th
 
 ## 1. Introduction
 
-Everything here is a proposal, except where it cites an owner decision. The owner decided that the firmware saves only on request and only while playback is stopped (OD-59 in Section 3 of `docs/design/architecture.md`). On 2026-12-29 the owner allowed the firmware to write to the store, in three steps (OD-228, Section 7.1).
+Everything here is a proposal, except where it cites an owner decision. The owner decided that the firmware saves only on request and only while playback is stopped (OD-59 in Section 3 of `docs/design/architecture.md`). On 2026-12-29 the owner allowed the firmware to write to the store, in three steps (OD-228, Section 7.1). The store lay at `0xC8000..0xDC000` then, and lies at `0xEA000..0xFE000` since OD-238.
 
 `docs/design/project-format.md` specifies what is stored, the order of the writes, and the interface. Its Section 7.7 lists the duties of the hardware layer. This document says how the driver meets them.
 
@@ -22,7 +22,7 @@ No source reports that the storage driver of `fm1` has run on an FM-1. Its own d
 
 ## 2. Terminology
 
-- store: Flash `0xC8000..0xDC000`, the only range that the running firmware may erase or program (Section 9.2 of `docs/design/device-access.md`). It holds 5 flash places of 16 KiB.
+- store: Flash `0xEA000..0xFE000`, the only range that the running firmware may erase or program (Section 9.2 of `docs/design/device-access.md`). It holds 5 flash places of 16 KiB.
 - window: The addresses from `0x02000000`, through which the processors read flash. Flash address `a` appears at `0x02000000 + a - 0x4000`.
 - controller: The unit of the chip that serves the window, called SFC in the sources.
 - plain range: The part of the window that the controller does not descramble.
@@ -236,11 +236,11 @@ A wrong address must never reach the boot area, the firmware, or the unit data. 
 
 | Check | Stops |
 | --- | --- |
-| Constant assertions: the store begins and ends on a sector, lies inside `0x04000..0xDC000`, has exactly 5 places of 16 KiB, and does not touch the boot area, `0xE0000..0xE5000`, `0xE8000..0xEA000`, or `0xFF000..0x100000` | A wrong constant |
+| Constant assertions: the store begins and ends on a sector, lies behind the application area, has exactly 5 places of 16 KiB, and does not touch the boot area, `0xE8000..0xEA000`, or `0xFF000..0x100000`. The end of the application area comes from `scripts/application-area-end.txt`, which the gate reads too. | A wrong constant |
 | The interface knows only a place, a sector, and a page, each a type with a fixed range. No function takes an address. | A wrong caller |
 | `store.ld` in `crates/vave-hal/` gives each RAM routine a section and an address of its own. The name does not begin with `.data`, because the pattern for the initial values would then take the routine in. | A routine that is in RAM all the time |
-| The linker refuses an image if the initial values of the data, the routines of the driver, the code that runs from RAM, or the assets reach to `0xC8000` or beyond. `store.ld` states this for each of them. | Firmware or samples that reach into the store |
-| `check-package` and the gate each refuse a package that ends above `0xC8000` | A flash that overwrites projects |
+| The linker refuses an image if the initial values of the data, the routines of the driver, the code that runs from RAM, or the assets reach beyond `0xE0000`, where the pinned packager stops. `store.ld` states this for each of them. | Firmware or samples that reach into the unit data or the store |
+| `check-package` and the gate each refuse a package that ends above `0xE8000` | A flash that overwrites unit data or projects |
 | `check-flash-code` refuses the routines of this driver, also the one that reads, and that of `fm1`. With `--store-read` it asks for the reading routine, exactly once, and still refuses the writing one. With `--store`, for the image `vave-store-check`, it asks for both, exactly once each. | A second way to the flash |
 | With `--store-read`, the reading routine is also the only function that may hold the address of a register of the flash controller or of SPI0. The one exception is `read_flash_setting` of the test build, which reads two registers of the controller for the test of CPU1. | A build that reaches the flash beside the routine |
 | `check-flash-code --store` reads both linked routines and refuses a call, a jump to other code, or an instruction outside RAM. `store.ld` lets the linker refuse any use of code, constants, or initial values of the rest of the image. | Code that the compiler moved to flash |
@@ -248,7 +248,7 @@ A wrong address must never reach the boot area, the firmware, or the unit data. 
 | `held-address`, which `check-flash-code` runs for each routine of the driver, follows every path through the linked routine. It refuses a load or a missing comparison between the place where the address is in registers and the place where SPI0 has its byte. | A compiler that keeps the checked address on the stack and loads it again |
 | `window-free-code`, which `check-flash-code` runs for the images of all three steps, follows every path through the entry of exceptions, the wait of CPU1, and what CPU1 does after the wait. It refuses an address of the window in any of them, and in the first two also a call or a place outside RAM. | An exception or a CPU1 that uses the window while it is off |
 | A build that only reads the flash leaves the writing commands out by conditional compilation. The log of commands in the emulator shows that it sends none (Section 6.2). | A step 1 that could write |
-| With the feature `flash-sector` and without `flash-store`, the constants of the writing routine cover only `0xD5000..0xD6000` | A step 2 that writes outside its sector |
+| With the feature `flash-sector` and without `flash-store`, the constants of the writing routine cover only `0xF7000..0xF8000` | A step 2 that writes outside its sector |
 | `check-flash-code --store-sector` asks for both routines under the rules of `--store-read`, and the images of steps 2 and 3 are checked with it | Another way to the flash |
 
 Two obvious checks are missing here, because they cannot be built. A search of the linked code for the numbers `06`, `20`, and `02` finds them in many other places, as lengths and offsets. A search for every store to SPI0 fails because an address can be calculated while the firmware runs.
@@ -259,7 +259,7 @@ These checks run once. They only read. If one fails, the firmware goes on withou
 
 1. The identifier of the flash chip is the one in the attestation, `0xB36014` for this unit. The builds of the steps in Section 7.1 accept no other. Whether later builds also accept `0x856014` is decided when a unit with that chip has been measured.
 2. The controller is on, its read mode is one of 0 to 3, and its base is `0x4000`. In a continuous read mode, the chip could take a command for an address [RUST-RAM].
-3. The header of the installed application gives a size that ends below `0xC8000`. `fm1` makes the same check for its own partition [RUST-PARTITION].
+3. The header of the installed application gives a size that ends at `0xE8000` at the latest. `fm1` makes the same check for its own partition [RUST-PARTITION].
 4. The status registers hold the values that U4 found, so no protection bit covers the store. The chip would ignore an erase without an error (note 2 of Table 6.1 in [UC25HQ80]). A permission to write may be left over from a reset between `06` and the operation.
 5. TIMER4 counts, because every time limit depends on it.
 6. The first page of each place reads the same through the window as with raw transfers. This finds a wrong plain range, a wrong base, and a wrong cache state at once.
@@ -361,9 +361,9 @@ The builds of steps 2 and 3 also refuse without a reading. It takes the last cou
 
 The runner rejects every write of the other images to `0x40200`, because it is on its list of clock and power registers. In this image it allows the writes of code in RAM, and only those.
 
-`just check-device-package-image vave-firmware-store-read` runs this build through all recovery scenarios that boot a test build, with the chip, SPI0, the controller, and the window of the store from this section. It adds seven scenarios: a look that finds everything right, seven faults of the chip and the controller at the look, eight faults of the address on the bus, a bus that fails after 0 to 3,000 bytes, a chip that changes after the first look, an exception while the window is off, and one of CPU1 then. It also fails if `03` reads outside `0x04000..0xDC000`. The runner also fails if code in flash runs while a part of the application is not descrambled. After each fault, the build goes on, answers the host, and does not reset. In every scenario, the runner also fails if the build sends a command other than `9F`, `05`, `35`, and `03`, or uses the driver after its looks. A test of the runner tries all 256 codes, among them the erase of the chip and of a block.
+`just check-device-package-image vave-firmware-store-read` runs this build through all recovery scenarios that boot a test build, with the chip, SPI0, the controller, and the window of the store from this section. It adds seven scenarios: a look that finds everything right, seven faults of the chip and the controller at the look, eight faults of the address on the bus, a bus that fails after 0 to 3,000 bytes, a chip that changes after the first look, an exception while the window is off, and one of CPU1 then. It also fails if `03` reads outside `0x04000..0xE8000` and the store. The runner also fails if code in flash runs while a part of the application is not descrambled. After each fault, the build goes on, answers the host, and does not reset. In every scenario, the runner also fails if the build sends a command other than `9F`, `05`, `35`, and `03`, or uses the driver after its looks. A test of the runner tries all 256 codes, among them the erase of the chip and of a block.
 
-`just check-device-store-read` and `just check-device-store-sector` run the static checks of a test build on the two images. `just check-device-package-image` with the name of the image runs the scenarios, on the application from its package. The times of the songs and of both cores are left out, because those checks run on the normal test build. For `vave-firmware-store-sector`, the runner allows changing commands only after the host has asked for the write and until the next reset, and only in `0xD5000..0xD6000`. After each scenario, the rest of the chip has to be unchanged. This build also runs the first six scenarios above. The one with the exception of CPU1 is left out, because this build never turns the window off while CPU1 runs. The other scenarios are these:
+`just check-device-store-read` and `just check-device-store-sector` run the static checks of a test build on the two images. `just check-device-package-image` with the name of the image runs the scenarios, on the application from its package. The times of the songs and of both cores are left out, because those checks run on the normal test build. For `vave-firmware-store-sector`, the runner allows changing commands only after the host has asked for the write and until the next reset, and only in `0xF7000..0xF8000`. After each scenario, the rest of the chip has to be unchanged. This build also runs the first six scenarios above. The one with the exception of CPU1 is left out, because this build never turns the window off while CPU1 runs. The other scenarios are these:
 
 - Two writes, each with one erase and 16 pages in order, and a sector that holds the pattern afterwards.
 - A chip whose erase takes 400 ms. The build goes on and does not take the pause for a lost interrupt.
@@ -382,6 +382,7 @@ The checks of `just check-device-store` are these. Check 7, the battery count in
 - SAVE is dark after the start, lit after a new note, and dark after the save. After a restart, the list shows, the project opens and plays, and the chip holds the same project.
 - A battery count of 564, with which SAVE is dark, and lit again at 620. A chip with another identifier, with which SAVE stays lit. No erase and no page follow in either case.
 - A first save, a save of a changed project over it, and a deletion, with the power cut at each erase and page of the three in turn, with no part of the operation done, with the first half of its bytes, and with all of it. The end of one operation leaves the chip as it is before the next one, so the check runs each content of the chip once. After the restart, the old or the new project loads without a fault and plays. Without a project, which is the state before the first save and after the deletion, an empty one opens and SAVE lights up after a change.
+- A first save over old data, once with noise in the whole store and once with an update of other firmware in it (Section 7.1.9). The start writes nothing, each slot is empty, and the project loads after a restart.
 - A save right after the song was stopped, while its last notes fade.
 - A copy of a project with a full song, and the deletion of the original. The copy and both slots are checked.
 - A chip that needs 400 ms and one that needs 1.9 s for each erase, and 45 ms for a page, just below the limits of the driver. The watchdog does not expire, and the project is saved.
@@ -423,10 +424,10 @@ The owner allowed writes to the store on 2026-12-29 in three steps, each flashed
 | Step | Build | Writes flash |
 | --- | --- | --- |
 | 1 | `vave-firmware-store-read`, a silent test build whose routine holds only the reading commands, by conditional compilation (Section 5.1) | No |
-| 2 | `vave-firmware-store-sector`, a silent test build whose store is the single sector `0xD5000..0xD6000` | One sector |
+| 2 | `vave-firmware-store-sector`, a silent test build whose store is the single sector `0xF7000..0xF8000` | One sector |
 | 3 | An audible build with the whole driver and the project store. As the last test, the owner switches the unit off once during a save. | The store |
 
-The images of all three steps exist, and those of steps 1 and 2 have run on the unit. Every step follows the rules of `docs/design/device-access.md`: the gate, nothing connected except the USB host, and a charged battery. After steps 1 and 2, M-Flasher reads the whole flash, and everything outside the installed package and the sector of step 2 has to equal the backup.
+The images of all three steps exist. Those of steps 1 and 2 have run on the unit with the store at its former place, and step 2 wrote `0xD5000..0xD6000` there. No build has read or written the store at its present place on the unit. Every step follows the rules of `docs/design/device-access.md`: the gate, nothing connected except the USB host, and a charged battery. After steps 1 and 2, M-Flasher reads the whole flash, and everything outside the installed package and the sector of step 2 has to equal the backup.
 
 #### 7.1.1. The Build That Reads
 
@@ -454,7 +455,7 @@ The build writes the sector once for each pair of commands. It does not repeat t
 
 The build of commit `d4f163fd6` wrote the sector on the unit on 2026-12-30, with the expected CRC, and changed nothing else but its package (Section 4.2.2 of `docs/research/hardware.md`).
 
-The pattern stays in the sector. It is the second sector of the place `0xD4000..0xD8000`, and the store finds a project only by its header in the first page of a place. A test on the host and the check of the full build in the emulator start with the pattern: the place is empty, and it takes projects.
+That sector was `0xD5000..0xD6000`, which no longer belongs to the store. The build now writes `0xF7000..0xF8000`, the second sector of the place `0xF6000..0xFA000`. The pattern stays in the sector, and the store finds a project only by its header in the first page of a place. A test on the host and the check of the full build in the emulator start with the pattern: the place is empty, and it takes projects.
 
 #### 7.1.3. The Address Test
 
@@ -467,7 +468,7 @@ A look at the store proves nothing about the address on the bus if the store is 
 - The chip holds the application scrambled, so the plain range covers one or two sectors of it during the comparison. The routine runs from RAM with interrupts closed, and puts the range back on the store and discards the lines before any code in flash runs. If it cannot do that, it resets the cores.
 - The routine keeps the 256 bytes that the window showed before the comparison. Once the range is back and the lines are discarded, it reads them through the window again. If one differs, code in flash would not run correctly, so the routine resets the cores.
 - The routine reads no page and no address if the identifier or a status register is not the expected one. The answer then holds the identifier and both registers, and the CRC of the pages is 0.
-- The routine refuses an address below `0x04000` or one that reaches into the store. The answer to the host holds only which places match, not what they hold.
+- The routine refuses an address below `0x04000` or one that reaches beyond the application area. The answer to the host holds only which places match, not what they hold.
 - If one place does not match, the driver refuses every operation until the next start, with the refusal 19. A fault that also moves the addresses of the store is found before that, if the store or the wrong place holds data. The look then ends with the refusal 17.
 
 The test finds a fault that is there at every read. It cannot exclude one that comes only now and then.
@@ -476,14 +477,14 @@ The test finds a fault that is there at every read. It cannot exclude one that c
 
 M-Flasher has already written and restored the sector `0xD0000` on the unit (Section 4.6 of `docs/research/device-safety.md`). It is still the wrong choice for the first erase by this driver. The routine sends an address as three bytes, and the chip has 1 MiB, so it probably ignores the upper four bits of the first byte (inferred). The table shows where an erase of a sector would go (calculated):
 
-| Fault in the address bytes | With `0D 00 00` | With `0D 50 00` |
-| --- | --- | --- |
-| None | `0xD0000` | `0xD5000` |
-| Order reversed | `0x00000`, the boot area | `0x05000`, the application |
-| First byte sent as 0 | `0x00000`, the boot area | `0x05000`, the application |
-| Middle byte sent as 0 | `0xD0000` | `0xD0000`, in the store |
-| First two bytes swapped | `0x00000`, the boot area | `0x00000`, the boot area |
-| First byte lost, and a 0 follows | `0x00000`, the boot area | `0x00000`, the boot area |
+| Fault in the address bytes | With `0D 00 00` | With `0D 50 00`, as in the run | With `0F 70 00`, as at present |
+| --- | --- | --- | --- |
+| None | `0xD0000` | `0xD5000` | `0xF7000` |
+| Order reversed | `0x00000`, the boot area | `0x05000`, the application | `0x07000`, the application |
+| First byte sent as 0 | `0x00000`, the boot area | `0x05000`, the application | `0x07000`, the application |
+| Middle byte sent as 0 | `0xD0000` | `0xD0000`, in the former store | `0xF0000`, in the store |
+| First two bytes swapped | `0x00000`, the boot area | `0x00000`, the boot area | `0x00000`, the boot area |
+| First byte lost, and a 0 follows | `0x00000`, the boot area | `0x00000`, the boot area | `0x00000`, the boot area |
 
 REC can bring back a damaged application, but not the boot area. No sector of the store avoids the last two rows, because the lower four bits of the middle byte are 0 for each sector. The choice of the sector is therefore only one barrier. The others are the address test and the protection of Section 5.4, which does not exist.
 
@@ -491,7 +492,7 @@ REC can bring back a damaged application, but not the boot area. No sector of th
 
 This is step 3. `vave-firmware-store` is the release build with the feature `store`. It takes the place of `vave-firmware`, so it is audible, and the owner has to be present. It is flashed only after steps 1 and 2 have succeeded. The build of step 1 from the same commit should run once more before it, because it also tests that CPU1 can wait (Section 4.6), and it holds no routine that writes. The owner does these tests in this order:
 
-1. Start the unit. The interface shows an empty project, because the store is blank. SAVE is dark. A red sign at the start means that the driver refuses, and the test ends.
+1. Start the unit. The interface shows an empty project, because the store holds no project. It holds old data of the stock firmware (Section 7.1.9). SAVE is dark. A red sign at the start means that the driver refuses, and the test ends.
 2. Set a note, stop the song, and press SAVE, which is lit. A green sign shows during the save, and SAVE is dark afterwards. A red sign means that nothing was saved.
 3. Switch the unit off and on. The list shows the project. Open it and play it.
 4. Change it, save it, and save copies in the other places. Delete one of them. Restart the unit and look at the list again.
@@ -519,6 +520,12 @@ The driver, `flash_store.rs`, `flash_sector.rs`, and `flash_answer.rs` are on th
 
 A build is refused unless its features are exactly those of its name, and unless `vave-hal` has exactly the features that belong to them. A trial on 2026-12-24 had shown that a declared feature could otherwise bring code that erases flash into a build without a change of either hash (Section 5.1 of `docs/design/flash-gate.md`).
 
+#### 7.1.9. Old Data in the Store
+
+On the unit, `0xEA000..0xF2000` and `0xFA000..0xFE000` hold data of the stock firmware (Section 4.2 of `docs/research/hardware.md`). These are the places 0, 1, and 4. A place counts as free unless its first page holds the header of a project with the right mark and checksum (Section 7.4 of `docs/design/project-format.md`), so the first save erases the first sector of each of these places.
+
+Tests on the host and in the emulator start with noise in the whole store, and with an update of other firmware: each sector begins with the record of a file, and 256 bytes before its end lies a request to run the update, both with right checksums. The test on the host also fills only the two ranges. In each case the start changes nothing and shows no project, and saves, restarts, and a deletion work.
+
 ### 7.2. Measurements
 
 | Number | Question | Measurement | Step |
@@ -538,11 +545,11 @@ A build is refused unless its features are exactly those of its name, and unless
 | U13 | Does a project survive a restart and a watchdog reset between two steps? | Stop the main loop after each step of a save in turn, so that the watchdog resets the cores, and load | 3 |
 | U14 | Does it survive a cut of the power during a write? | The owner switches the unit off during a save. Only the store is being written then. This comes last. | 3 |
 | U15 | Does the volatile protection work, and does one byte leave the second register as it is? | Protect the whole chip with `50`, `01`, and `18`. Read both registers, program a page of the blank test sector, and check that it is still blank. Then set `6C`, read both registers, program the same page, and check that it holds the data. Restore the register, and compare the CRC of the boot area with the one before. A test that a write to the boot area fails is left out, because it would damage the area if the protection did not work. | 2, first, if the owner accepts Section 5.4 |
-| U16 | Does an erase disturb other cells? | A CRC of `0xC0000..0xD0000` and of the store before and after the 20 erases of U7, and again after U12 | 2, 3 |
+| U16 | Does an erase disturb other cells? | A CRC of `0xE0000..0xF0000`, with the unit data in it, and of the store before and after the 20 erases of U7, and again after U12 | 2, 3 |
 
 U7 and U8 decide the times in Section 7.7 of `docs/design/project-format.md`. If U5 or U9 fails, the driver uses the raw reading of Section 4.5, and the interface changes.
 
-U16 matters because the store begins at `0xC8000`, inside the block of 64 KiB at `0xC0000`. The end of a large application lies in the same block. Whether many erases of one sector can change cells elsewhere in its block is not stated in the data sheet of the UC25HQ80. A damaged application can be brought back with REC. Until U16 has a result, an application should end below `0xC0000` (proposal).
+U16 matters because the store begins at `0xEA000`, inside the block of 64 KiB at `0xE0000`. The unit data in `0xE8000..0xEA000` and the end of a large application lie in the same block. Whether many erases of one sector can change cells elsewhere in its block is not stated in the data sheet of the UC25HQ80. A damaged application can be brought back with REC. The unit data can be brought back only from a backup of this unit.
 
 ### 7.3. Messages
 
@@ -616,7 +623,7 @@ The threat is a fault in this firmware, not an attacker. A crafted project canno
 
 ## 11. Operational Considerations
 
-The device part supports only the FM-1. Three Cargo features are off by default. `flash-read` links the routine that only reads. `flash-sector` adds the writing routine, limited to `0xD5000..0xD6000`. `flash-store` lets it write the whole store. Images without them hold no code of the driver. `vave-firmware-store-read` turns `flash-read` on, `vave-firmware-store-sector` also `flash-sector`, and `vave-firmware-store` and `vave-store-check` turn on all three.
+The device part supports only the FM-1. Three Cargo features are off by default. `flash-read` links the routine that only reads. `flash-sector` adds the writing routine, limited to `0xF7000..0xF8000`. `flash-store` lets it write the whole store. Images without them hold no code of the driver. `vave-firmware-store-read` turns `flash-read` on, `vave-firmware-store-sector` also `flash-sector`, and `vave-firmware-store` and `vave-store-check` turn on all three.
 
 | Failure | Result | Recovery |
 | --- | --- | --- |

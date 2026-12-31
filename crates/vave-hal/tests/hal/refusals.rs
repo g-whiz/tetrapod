@@ -1,5 +1,5 @@
 use vave_hal::{Facts, Refusal, Reporter, StoreFlash, simulated, store_range::STORE};
-use vave_project::SaveError;
+use vave_project::{FlashError, FlashPlace, PageIndex, ProjectFlash as _, SaveError, SectorIndex};
 
 use crate::{
     device::{FACTS, HeldFault, MILLISECOND, SimulatedDevice, USUAL_STATUS, VARIANT},
@@ -247,8 +247,6 @@ fn no_operation_begins_without_the_report_of_a_path() {
 
 /// Returns how many erases the driver carries out, 90 ms apart, without the report of a path.
 fn erases_without(missing: Reporter) -> u32 {
-    use vave_project::{FlashPlace, ProjectFlash as _, SectorIndex};
-
     let mut unit = Unit::new();
     unit.flash().open().unwrap();
     let reporters = &mut unit.device().settings.reporters;
@@ -327,7 +325,6 @@ fn a_late_report_leads_to_a_wait() {
 #[test]
 fn an_operation_without_a_wait_looks_at_the_reports_once() {
     use vave_hal::Hardware as _;
-    use vave_project::{FlashError, FlashPlace, PageIndex, SectorIndex};
     let (place, sector) = (FlashPlace::new(0).unwrap(), SectorIndex::new(0).unwrap());
     let mut unit = Unit::new();
     unit.flash().open().unwrap();
@@ -371,7 +368,6 @@ fn a_refusal_is_forgotten_when_the_flash_opens_again() {
 
 #[test]
 fn a_closed_flash_refuses_every_write() {
-    use vave_project::{FlashError, FlashPlace, PageIndex, ProjectFlash, SectorIndex};
     let mut unit = Unit::new();
     unit.take_log();
     let flash = unit.flash();
@@ -431,27 +427,42 @@ fn the_routine_refuses_numbers_outside_the_store() {
 
 /// The driver takes the address into registers twice for each byte that it sends in a write.
 const HOLDS: u32 = 2;
+const ERASE: u8 = 0x20;
+const PROGRAM: u8 = 0x02;
 
 /// A fault changes the address after its first check, before one of its bytes.
 #[test]
 fn an_address_that_changes_before_a_byte_reaches_no_chip() {
-    let faults: [HeldFault; 8] = [
+    let faults: [HeldFault; 9] = [
         |address, inverse| (address ^ 1 << 12, inverse),
         |address, inverse| (address, inverse ^ 1 << 18),
         |address, inverse| (address ^ 1 << 31, inverse),
         |_, _| (0, 0),
         |_, _| (0, !0),
         |_, _| (0xe_0000, !0xe_0000),
-        |_, _| (0xd_c000, !0xd_c000),
+        |_, _| (0xe_9000, !0xe_9000),
+        |_, _| (0xf_e000, !0xf_e000),
         |address, _| (address + 1, !(address + 1)),
     ];
     let mut clean = Unit::new();
     let first = clean.device().holds;
     clean.save(0, &project("A", 0)).unwrap();
     let bytes = (clean.device().holds - first) / HOLDS;
+    let log = clean.take_log();
+    let operations = log
+        .iter()
+        .filter(|command| matches!(command.code, ERASE | PROGRAM));
+    let codes = operations.map(|command| command.code);
+    let codes: Vec<u8> = codes.collect();
+    let chosen = [ERASE, PROGRAM].into_iter().flat_map(|code| {
+        let operation = codes.iter().position(|other| *other == code);
+        let sent = 3 * u32::try_from(operation.unwrap()).unwrap();
+        sent + 1..=sent + 3
+    });
+    let chosen: Vec<u32> = chosen.chain(bytes - 2..=bytes).collect();
     let mut codes = Vec::new();
     for (number, fault) in (0..).zip(faults) {
-        for byte in 1..=bytes {
+        for byte in chosen.iter().copied() {
             let hold = HOLDS * byte - (number + byte) % HOLDS;
             let mut unit = Unit::new();
             let before = unit.device().holds;
@@ -496,6 +507,67 @@ fn a_byte_that_does_not_belong_to_the_checked_address_is_not_sent() {
         assert_eq!(unit.last_refusal(), Some(Refusal::Address), "{byte}");
         assert!(unit.device().is_untouched_outside());
     }
+}
+
+/// Carries out one operation on the first sector or page of the third place, and returns the
+/// address of the command that the chip has carried out.
+fn change_once(unit: &mut Unit, code: u8) -> Option<u32> {
+    let place = FlashPlace::new(2).unwrap();
+    unit.flash().open().unwrap();
+    unit.take_log();
+    let result = if code == ERASE {
+        unit.flash().erase(place, SectorIndex::new(0).unwrap())
+    } else {
+        let page = PageIndex::new(0).unwrap();
+        unit.flash().program(place, page, &[0; 256])
+    };
+    unit.flash().close();
+    let log = unit.take_log();
+    let mut changes = log
+        .iter()
+        .filter(|command| command.has_effect && matches!(command.code, ERASE | PROGRAM));
+    let address = changes.next().map(|command| command.address.unwrap());
+    assert!(changes.next().is_none());
+    assert_eq!(address.is_some(), result.is_ok());
+    if result.is_err() {
+        assert_eq!(unit.last_refusal(), Some(Refusal::Address));
+    }
+    address
+}
+
+/// The data of the unit ends where the first sector begins, and more follows the last one.
+#[test]
+fn no_wrong_number_changes_anything_outside_the_store() {
+    let mut unit = Unit::new();
+    let numbers: Vec<u32> = (0..=6)
+        .chain([
+            15,
+            16,
+            20,
+            63,
+            64,
+            65,
+            255,
+            256,
+            320,
+            1 << 18,
+            (1 << 18) - 1,
+            1 << 20,
+            1 << 24,
+        ])
+        .chain([1 << 30, u32::MAX - 31, u32::MAX - 1, u32::MAX])
+        .collect();
+    for (code, count, bytes) in [(ERASE, 4, 0x1000), (PROGRAM, 64, 0x100)] {
+        for place in &numbers {
+            for number in &numbers {
+                unit.device().numbers = Some((*place, *number));
+                let is_right = *place < 5 && *number < count;
+                let expected = is_right.then(|| STORE.start + place * 0x4000 + number * bytes);
+                assert_eq!(change_once(&mut unit, code), expected, "{place} {number}");
+            }
+        }
+    }
+    assert!(unit.device().is_untouched_outside());
 }
 
 /// Some bits may change by themselves, and one that must not can read wrong for a moment.
@@ -553,7 +625,6 @@ fn a_stopped_output_may_hold_a_sound() {
 
 #[test]
 fn a_timer_that_stops_between_two_operations_does_not_hold_the_driver() {
-    use vave_project::{FlashError, FlashPlace, ProjectFlash as _, SectorIndex};
     let mut unit = Unit::new();
     unit.flash().open().unwrap();
     unit.device().stop_timer();

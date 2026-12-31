@@ -8,7 +8,7 @@ use crate::{
     Refusal,
     reports::Reports,
     routine::{self, DONE, Facts, Job, Look, Request},
-    store_range::{self, PROBES, STORE},
+    store_range::{self, PROBES},
 };
 
 /// How long the driver waits for new reports before an operation, 100 ms.
@@ -29,8 +29,6 @@ const HEADER_NAME: [u32; 3] = [
 ];
 const HEADER_NAME_END: u32 = u32::from_le_bytes(*b"d\0\0\0");
 const HEADER_BYTES: u32 = 0x120;
-/// The flash address of the header.
-const APPLICATION_START: u32 = 0x4000;
 
 /// The device below the driver, or a simulated one.
 ///
@@ -277,7 +275,10 @@ impl<H: Hardware> StoreFlash<H> {
             && kind & 0xff == HEADER_KIND
             && name == HEADER_NAME
             && name_end & 0xffff == HEADER_NAME_END;
-        if !is_header || size <= HEADER_BYTES || size > STORE.start - APPLICATION_START {
+        if !is_header
+            || size <= HEADER_BYTES
+            || size > store_range::APPLICATION.1 - store_range::APPLICATION.0
+        {
             return Err(Refusal::Application);
         }
         let mut look = self.empty_look();

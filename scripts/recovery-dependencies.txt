@@ -5,6 +5,7 @@
 scripts/recovery-dependencies.txt
 scripts/recovery-hashes
 scripts/recovery-build-inputs
+scripts/application-area-end.txt
 scripts/device-pins.bash
 scripts/device-toolchain.bash
 scripts/toolchain-install

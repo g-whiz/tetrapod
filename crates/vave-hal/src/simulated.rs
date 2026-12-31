@@ -32,6 +32,50 @@ const FINISHED: u32 = 1 << 15;
 const MODE: u32 = 0x21;
 const SPEED: u32 = 3;
 
+/// Fills a part of the flash with numbers that follow no rule, as compressed code looks.
+pub fn fill_with_noise(part: &mut [u8]) {
+    let mut state = 0x2545_f491_u32;
+    for byte in part {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        [*byte, ..] = state.to_le_bytes();
+    }
+}
+
+/// Fills a part of the flash as an update of other firmware leaves it: each sector begins with
+/// the record of a file and holds noise, and 256 bytes before its end lies a request to run the
+/// update. Both have right checksums.
+pub fn fill_with_an_old_update(part: &mut [u8]) {
+    const REQUEST: usize = SECTOR - PAGE;
+    fill_with_noise(part);
+    let (sectors, _) = part.as_chunks_mut::<SECTOR>();
+    for sector in sectors {
+        let mut file = [0; 32];
+        file[4..8].copy_from_slice(&0x000e_a000_u32.to_le_bytes());
+        file[8..12].copy_from_slice(&0x4e01_u32.to_le_bytes());
+        file[16..23].copy_from_slice(b"ota.bin");
+        let mut request = [0; 80];
+        request[2..8].copy_from_slice(&[0x0d, 0x5a, 0x01, 0x5a, 0x41, 0x54]);
+        request[8..15].copy_from_slice(b"ota.bin");
+        request[72..76].copy_from_slice(&0x000e_a000_u32.to_le_bytes());
+        for (start, record) in [(0, &mut file[..]), (REQUEST, &mut request[..])] {
+            let crc = crc16(&record[2..]);
+            record[..2].copy_from_slice(&crc.to_le_bytes());
+            sector[start..][..record.len()].copy_from_slice(record);
+        }
+    }
+}
+
+/// CRC16/XMODEM, which these records use.
+fn crc16(bytes: &[u8]) -> u16 {
+    bytes.iter().fold(0, |crc, byte| {
+        (0..8).fold(crc ^ u16::from(*byte) << 8, |crc, _| {
+            crc << 1 ^ if crc >> 15 == 1 { 0x1021 } else { 0 }
+        })
+    })
+}
+
 /// Runs the reading routine with simulated registers, and returns its code.
 pub fn look(registers: &mut impl Registers, look: &mut Look) -> u32 {
     routine::look(registers, look)

@@ -1,7 +1,9 @@
 use vave_hal::{
     Refusal,
     simulated::{Command, Extent, find_misuse},
+    store_range::place_address,
 };
+use vave_project::FlashPlace;
 
 use crate::{
     device::{CONTROL, FACTS, SimulatedDevice, USUAL_STATUS},
@@ -21,7 +23,8 @@ fn the_start_only_reads() {
 fn a_look_tells_what_the_chip_holds() {
     let mut device = SimulatedDevice::new();
     let digits = b"123456789".iter().chain([0xff; 247].iter());
-    for (byte, digit) in device.memory[0xd_0000..].iter_mut().zip(digits) {
+    let place = usize::try_from(place_address(FlashPlace::new(2).unwrap())).unwrap();
+    for (byte, digit) in device.memory[place..].iter_mut().zip(digits) {
         *byte = *digit;
     }
     let mut unit = Unit::start(device.restart(Extent::Full));

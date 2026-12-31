@@ -30,7 +30,7 @@ use crate::{
     machine::NOMINAL_MHZ,
     prototype::{CLIP_KEYS, EDIT, FIRST_KEY, HOME, PLAY, SCENE_KEY, SEL, SELECT, Script},
     store_board::{
-        CYCLES_PER_MS, Checked, RECOVERY_CYCLES, Scenario, StoreBoard, Use, chip, ensure,
+        CYCLES_PER_MS, Checked, OLD_DATA, RECOVERY_CYCLES, Scenario, StoreBoard, Use, chip, ensure,
         size_of_image, store_places, test_places,
     },
     unit::{BATTERY_CHANNEL, FULL_BATTERY, LOW_BATTERY},
@@ -369,6 +369,32 @@ fn saves_and_loads(image: &[u8]) -> Checked {
     })
 }
 
+/// Saves the first project on a unit whose flash still holds data of other firmware.
+fn saves_over_old_data(image: &[u8]) -> Checked {
+    for fill in OLD_DATA {
+        let mut memory = chip(image, size_of_image(image));
+        fill(&mut memory[store_places()]);
+        let port = FlashPort::new(VARIANT, Facts::fm1(0).status);
+        let mut unit = Unit::start(image, port, memory)?;
+        for slot in 0..4 {
+            ensure(unit.project_in(slot)?.is_none(), || {
+                format!("the old data counts as project {slot}")
+            })?;
+        }
+        unit.expect_save_light(false, "before any change")?;
+        unit.change(STEPS[0])?;
+        unit.await_save()?;
+        let saved = unit.project()?;
+        ensure(saved.is_some(), || "no project is saved".to_owned())?;
+        let mut unit = unit.restart(Extent::Full)?;
+        unit.open_and_play()?;
+        ensure(unit.project()? == saved, || {
+            "the project has changed without a save".to_owned()
+        })?;
+    }
+    Ok(())
+}
+
 fn refuses(image: &[u8]) -> Checked {
     let mut unit = Unit::new(image)?;
     unit.change(STEPS[0])?;
@@ -562,8 +588,9 @@ fn resets(image: &[u8]) -> Checked {
     Err("a chip that stays busy leads to no reset".to_owned())
 }
 
-const SCENARIOS: [Scenario; 6] = [
+const SCENARIOS: [Scenario; 7] = [
     ("save and load", saves_and_loads),
+    ("old data of other firmware", saves_over_old_data),
     ("save while notes fade", saves_while_notes_fade),
     ("copy and deletion", copies_and_deletes),
     ("slow chips", saves_with_slow_chips),

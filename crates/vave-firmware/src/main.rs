@@ -52,8 +52,8 @@
 //!   of exceptions then lies in RAM. The image holds no routine that writes flash, unless
 //!   the next feature is on. Off by default.
 //! - `store-sector`: Turns on `store-read`, and writes a pattern to the flash
-//!   `0xD5000..0xD6000` and to no other place, after two messages of the host. Off by default.
-//! - `store`: Saves the projects in the flash `0xC8000..0xDC000`, and writes no other place. It
+//!   `0xF7000..0xF8000` and to no other place, after two messages of the host. Off by default.
+//! - `store`: Saves the projects in the flash `0xEA000..0xFE000`, and writes no other place. It
 //!   plays sound, so it does not go with `recovery-test`. The image reads the flash chip at the
 //!   start as with `store-read`, and starts with the list of the saved projects. Off by default.
 

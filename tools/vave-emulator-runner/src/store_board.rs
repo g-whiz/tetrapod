@@ -17,7 +17,10 @@ use fm1_core::{Bus as _, Cpu};
 use fm1_soc::Soc;
 use vave_hal::{
     Facts,
-    simulated::{CHIP_BYTES, Command, Extent, FlashPort, Variant, find_misuse},
+    simulated::{
+        CHIP_BYTES, Command, Extent, FlashPort, Variant, fill_with_an_old_update, fill_with_noise,
+        find_misuse,
+    },
     store_range::{STORE, TEST_SECTOR, window_address},
 };
 
@@ -37,7 +40,7 @@ const BYTE_CYCLES: u64 = CYCLES_PER_MS * 6 / 10_000;
 
 const WINDOW: Range<u32> = FLASH_WINDOW..FLASH_WINDOW + 0x0100_0000;
 const SHOWN: Range<u32> = window_address(STORE.start)..window_address(STORE.end);
-/// The part of the window with the application.
+/// The part of the window in front of the store, with the application and the data of the unit.
 const APPLICATION: Range<u32> = FLASH_WINDOW..SHOWN.start;
 const LINE: u32 = 32;
 pub(crate) const CYCLES_PER_MS: u64 = 240_000;
@@ -89,14 +92,21 @@ const WRITING_COMMANDS: [u8; 6] = [0x02, 0x04, 0x06, 0x20, 0x66, 0x99];
 const READ: u8 = 0x03;
 /// The bytes of the command itself and of its address.
 const COMMAND_BYTES: usize = 4;
-/// The only part of the chip that an image may read without the window.
-const READABLE: Range<usize> = APPLICATION_START..0xd_c000;
+/// What other firmware may have left in the store: nothing in order, or an update.
+pub(crate) const OLD_DATA: [fn(&mut [u8]); 2] = [fill_with_noise, fill_with_an_old_update];
+/// The end of the application area.
+pub(crate) const APPLICATION_AREA_END: u32 = include!("../../../scripts/application-area-end.txt");
 
-/// Returns whether a read with so many bytes stays in the application area.
+/// Returns whether a read with so many bytes stays in the application area or in the store.
 fn is_readable(address: u32, bytes: usize) -> bool {
     let start = index(address);
     let end = start + bytes.saturating_sub(COMMAND_BYTES);
-    READABLE.contains(&start) && end <= READABLE.end
+    [
+        APPLICATION_START..index(APPLICATION_AREA_END),
+        store_places(),
+    ]
+    .into_iter()
+    .any(|part| part.contains(&start) && end <= part.end)
 }
 
 /// What an image may do with the flash chip.
@@ -783,15 +793,19 @@ mod tests {
     }
 
     #[test]
-    fn a_read_outside_the_application_area_is_found() {
+    fn a_read_outside_the_application_area_and_the_store_is_found() {
         for (address, bytes, passes) in [
             (0x0_0000, 256, false),
             (0x0_3fff, 256, false),
             (0x0_4000, 256, true),
-            (0xd_bf00, 256, true),
-            (0xd_bf01, 256, false),
-            (0xd_c000, 1, false),
-            (0xe_8000, 256, false),
+            (APPLICATION_AREA_END - 0x100, 256, true),
+            (APPLICATION_AREA_END - 0xff, 256, false),
+            (APPLICATION_AREA_END, 1, false),
+            (STORE.start - 1, 1, false),
+            (STORE.start, 256, true),
+            (STORE.end - 0x100, 256, true),
+            (STORE.end - 0xff, 256, false),
+            (STORE.end, 1, false),
         ] {
             for use_of_chip in [Use::ReadsAtStart, Use::WritesSector, Use::SavesProjects] {
                 let complaint = complaint_at(use_of_chip, false, READ, (address, bytes));

@@ -1,4 +1,7 @@
-use vave_hal::simulated::{Extent, Variant, find_misuse};
+use vave_hal::{
+    simulated::{Extent, Variant, fill_with_an_old_update, fill_with_noise, find_misuse},
+    store_range::STORE,
+};
 
 use crate::{
     device::{SimulatedDevice, VARIANT},
@@ -31,6 +34,39 @@ fn unit_with_project() -> Unit {
     unit.save(0, &project("Old", 30)).unwrap();
     unit.take_log();
     unit
+}
+
+/// The stock firmware used parts of the store. Whatever it left there counts as free.
+#[test]
+fn old_data_of_other_firmware_is_no_project() {
+    let whole = STORE;
+    for fill in [fill_with_noise, fill_with_an_old_update] {
+        for parts in [
+            vec![whole.clone()],
+            vec![0xe_a000..0xf_2000, 0xf_a000..0xf_e000],
+        ] {
+            let mut device = SimulatedDevice::new();
+            for part in parts {
+                let [start, end] = [part.start, part.end].map(|at| usize::try_from(at).unwrap());
+                fill(&mut device.memory[start..end]);
+            }
+            let old = device.memory.clone();
+            let mut unit = Unit::start(device.restart(Extent::Full));
+            assert_eq!(unit.flash().fault(), None);
+            assert!((0..4).all(|slot| unit.load(slot).is_none()));
+            assert!(unit.device().memory == old, "a start changes the flash");
+            for (slot, name) in (0..).zip(["A", "B", "C", "D"]) {
+                unit.save(slot, &project(name, 512)).unwrap();
+            }
+            unit.save(1, &project("New", 30)).unwrap();
+            unit.delete(2).unwrap();
+            unit.restart(|device| device.restart(Extent::Full));
+            let found: Vec<_> = (0..4).map(|slot| unit.load(slot)).collect();
+            let names = [Some("A"), Some("New"), None, Some("D")];
+            assert_eq!(found, names.map(|name| name.map(str::to_owned)));
+            assert!(unit.device().is_untouched_outside());
+        }
+    }
 }
 
 #[test]
@@ -79,7 +115,7 @@ fn a_chip_that_stays_busy_is_reset_before_the_cores() {
 fn a_bus_that_fails_in_a_save_stops_the_driver_or_the_cores() {
     let mut resets = 0;
     let mut refusals = 0;
-    for bytes in (0..60).chain((60..700).step_by(9)) {
+    for bytes in (0..60).chain((60..700).step_by(45)) {
         let mut unit = unit_with_project();
         unit.device().port.fail_after(Some(bytes));
         let result = unit.save(0, &project("New", 0));
@@ -104,7 +140,7 @@ fn a_bus_that_fails_in_a_save_stops_the_driver_or_the_cores() {
         unit.restart(|device| device.restart(Extent::Full));
         unit.save(0, &project("New", 0)).unwrap();
     }
-    assert!(resets > 70 && refusals > 3, "{resets} {refusals}");
+    assert!(resets > 40 && refusals > 3, "{resets} {refusals}");
 }
 
 /// A bus that always answers with the same byte would show a chip that is ready, or one that

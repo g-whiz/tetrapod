@@ -8,16 +8,19 @@ pub const STORE: core::ops::Range<u32> = START..END;
 /// The only sector that an image with the feature `flash-sector` and without `flash-store` may
 /// write. The three bytes of its address differ, so an address whose bytes are in another
 /// order leads elsewhere.
-pub const TEST_SECTOR: core::ops::Range<u32> = 0xd_5000..0xd_6000;
+pub const TEST_SECTOR: core::ops::Range<u32> = 0xf_7000..0xf_8000;
 
-const START: u32 = 0xc_8000;
-const END: u32 = 0xd_c000;
-/// What a flash write to the application may cover.
-pub(crate) const APPLICATION: (u32, u32) = (0x0_4000, 0xd_c000);
-/// The boot area, the two ranges of the unit data, and the end of the flash.
-const FORBIDDEN: [(u32, u32); 4] = [
+const START: u32 = 0xe_a000;
+const END: u32 = 0xf_e000;
+/// What a package may write, which the gate takes from the same file.
+pub(crate) const APPLICATION: (u32, u32) = (
+    0x0_4000,
+    include!("../../../scripts/application-area-end.txt"),
+);
+/// The boot area, and the two ranges with data of the unit. The first of these ends where the
+/// store begins.
+const FORBIDDEN: [(u32, u32); 3] = [
     (0x0_0000, 0x0_4000),
-    (0xe_0000, 0xe_5000),
     (0xe_8000, 0xe_a000),
     (0xf_f000, 0x10_0000),
 ];
@@ -45,22 +48,21 @@ pub(crate) const fn probes(application_bytes: u32) -> Option<[u32; PROBES]> {
     const MIDDLE: [u32; 2] = [0x5_e5c3, 0xa_1a3c];
     const _: () = assert!(MIDDLE[0] ^ MIDDLE[1] == 0xf_ffff);
     let last = WINDOW_START + application_bytes - PAGE;
-    if last <= MIDDLE[1] || last > START - PAGE {
+    if last <= MIDDLE[1] || last > APPLICATION.1 - PAGE {
         return None;
     }
     Some([APPLICATION.0, MIDDLE[0], MIDDLE[1], last])
 }
 
-/// Returns whether 256 bytes from an address on lie in front of the store and behind the boot
-/// area.
+/// Returns whether 256 bytes from an address on lie in the application area.
 #[inline(always)]
 pub(crate) const fn is_probe(address: u32) -> bool {
-    APPLICATION.0 <= address && address <= START - PAGE
+    APPLICATION.0 <= address && address <= APPLICATION.1 - PAGE
 }
 
 const _: () = {
     assert!(START.is_multiple_of(SECTOR) && END.is_multiple_of(SECTOR));
-    assert!(APPLICATION.0 <= START && START < END && END <= APPLICATION.1);
+    assert!(APPLICATION.0 < APPLICATION.1 && APPLICATION.1 <= START && START < END);
     assert!(END - START == PLACE_COUNT * PLACE);
     let mut index = 0;
     while index < FORBIDDEN.len() {

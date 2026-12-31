@@ -535,9 +535,9 @@ These functions do not cover a build that hangs before the core starts. M-Bootlo
 
 The lowest-level erase and program routine holds a fixed list of writable ranges, set when the firmware is compiled. No caller can pass a different range. The list contains the store and nothing else, so the routine refuses the boot area, the application area, unit data, and `0xFE000..0xFF000`.
 
-The proposed store is `0xEA000..0xFE000`, the 80 KiB for projects in Section 7.2 of `docs/design/architecture.md` (calculated). A build that saves nothing has an empty list and links no code that erases or programs flash. The gate refuses unsafe code in any file that the hashes do not cover, and a search for direct constants is a further net (Section 5.1 of `docs/design/flash-gate.md`).
+The store is `0xEA000..0xFE000` (OD-238), the 80 KiB for projects in Section 7.2 of `docs/design/architecture.md` (calculated). A build that saves nothing has an empty list and links no code that erases or programs flash. The gate refuses unsafe code in any file that the hashes do not cover, and a search for direct constants is a further net (Section 5.1 of `docs/design/flash-gate.md`).
 
-The store starts directly behind the unit data in `0xE8000..0xEA000`. The first sector of the store and the last sector of the unit data are neighbours, so the routine MUST compare the whole range of an erase with the list, and not only its first address (proposal). No running firmware has written `0xEA000..0xFE000` on the unit. The first write there needs the owner's approval, because it erases what stock V15 left there.
+The store starts directly behind the unit data in `0xE8000..0xEA000`. The first sector of the store and the last sector of the unit data are neighbours, so the routine MUST compare the whole range of an erase with the list, and not only its first address. No running firmware has written `0xEA000..0xFE000` on the unit. The first write there erases what stock V15 left.
 
 M-Bootloader does not stop an application that erases the boot area. Such a build would remove the way back through REC, so this check and the allow-list protect M-Bootloader too.
 

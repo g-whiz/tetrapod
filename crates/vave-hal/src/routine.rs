@@ -99,9 +99,10 @@ const SECTOR_STEP: u32 = Unit::Sector.bytes();
 const PAGE_STEP: u32 = Unit::Page.bytes();
 const LAST_SECTOR: u32 = WRITABLE.end - SECTOR_STEP;
 const LAST_PAGE: u32 = WRITABLE.end - PAGE_STEP;
-/// The routines read the application and the store.
-const FIRST_READ: u32 = store_range::APPLICATION.0;
-const LAST_READ: u32 = STORE.end - PAGE_STEP;
+/// The last page of the application and of the store. The routines read nothing between the two,
+/// where the data of the unit lies.
+const LAST_PROBE: u32 = store_range::APPLICATION.1 - PAGE_STEP;
+const LAST_STORED: u32 = STORE.end - PAGE_STEP;
 
 /// What is known about the flash of one device.
 #[expect(
@@ -387,7 +388,7 @@ fn compare(registers: &mut impl Registers, facts: &Facts, look: &mut Look) -> Re
             facts,
             #[inline(always)]
             |chip| {
-                chip.read_page(address, page)?;
+                chip.read_page::<{ store_range::APPLICATION.0 }, LAST_PROBE>(address, page)?;
                 chip.set_plain_range(start, end);
                 chip.discard(start, end - start);
                 Ok(())
@@ -678,7 +679,8 @@ impl<R: Registers> Chip<'_, R> {
             return Err(Trouble::Refused(Refusal::Address));
         }
         self.registers.send_held(byte);
-        self.finish_byte(false).map(|_| ())
+        self.finish_byte(false)?;
+        Ok(())
     }
 
     /// Sends the address of an erase or a program. After a refusal, the chip takes no write.
@@ -777,7 +779,7 @@ impl<R: Registers> Chip<'_, R> {
         for (place, page) in (0..).zip(&mut look.pages) {
             let address = store_range::address(place, Unit::Page, 0);
             let address = address.ok_or(Trouble::Refused(Refusal::Address))?;
-            self.read_page(address, page)?;
+            self.read_page::<{ STORE.start }, LAST_STORED>(address, page)?;
         }
         self.set_plain_range(STORE.start, STORE.end);
         self.discard(STORE.start, STORE.end - STORE.start);
@@ -785,10 +787,14 @@ impl<R: Registers> Chip<'_, R> {
     }
 
     #[inline(always)]
-    fn read_page(&mut self, address: u32, page: &mut [u8; PAGE_BYTES]) -> Result<(), Trouble> {
+    fn read_page<const FIRST: u32, const LAST: u32>(
+        &mut self,
+        address: u32,
+        page: &mut [u8; PAGE_BYTES],
+    ) -> Result<(), Trouble> {
         self.select(true);
         self.send(READ)?;
-        self.send_address::<FIRST_READ, LAST_READ, 1>(address, black_box(!address))?;
+        self.send_address::<FIRST, LAST, 1>(address, black_box(!address))?;
         for byte in page {
             *byte = self.receive()?;
         }

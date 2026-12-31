@@ -13,7 +13,7 @@ fn sectors_and_pages_cover_the_store_once() {
         assert!(addresses.eq(STORE.step_by(bytes)), "{unit:?}");
     }
     let places: Vec<u32> = FlashPlace::all().map(place_address).collect();
-    assert_eq!(places, [0xc_8000, 0xc_c000, 0xd_0000, 0xd_4000, 0xd_8000]);
+    assert_eq!(places, [0xe_a000, 0xe_e000, 0xf_2000, 0xf_6000, 0xf_a000]);
 }
 
 /// The routine calculates with plain numbers, which a fault may have changed.
@@ -39,6 +39,6 @@ fn numbers_without_a_place_give_no_address() {
 
 #[test]
 fn the_window_shows_the_store_after_the_boot_area() {
-    assert_eq!(window_address(STORE.start), 0x020c_4000);
-    assert_eq!(window_address(STORE.end), 0x020d_8000);
+    assert_eq!(window_address(STORE.start), 0x020e_6000);
+    assert_eq!(window_address(STORE.end), 0x020f_a000);
 }

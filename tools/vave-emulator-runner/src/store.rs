@@ -4,7 +4,7 @@ use fm1_core::Bus as _;
 use vave_hal::{
     Refusal,
     simulated::{CHIP_BYTES, Command, Extent, FlashPort, Variant},
-    store_range::{STORE, Unit, address},
+    store_range::{Unit, address},
 };
 use vave_store_check::{
     ANSWER, AUDIO_STOPS, Answer, Command as Request, DETAIL, FACTS, FEED_STOPS, FLAGS, LARGE,
@@ -17,8 +17,8 @@ use crate::{
     cpu1::{CPU1_CONTROL, EXCEPTION_VECTOR},
     machine::{FLASH_WINDOW, describe_log},
     store_board::{
-        CACHE, Checked, FLASH_BASE, Scenario, StoreBoard, Use, VARIANT, WrongControl, chip, ensure,
-        size_of_image, store_places,
+        APPLICATION_AREA_END, CACHE, Checked, FLASH_BASE, OLD_DATA, Scenario, StoreBoard, Use,
+        VARIANT, WrongControl, chip, ensure, size_of_image, store_places,
     },
 };
 
@@ -262,6 +262,30 @@ const WRITES: [u8; 2] = [0x02, 0x20];
 /// The commands that let the chip change something.
 const CHANGING_COMMANDS: [u8; 7] = [0x01, 0x02, 0x06, 0x11, 0x20, 0x31, 0x50];
 
+/// Starts with what other firmware has left in the store, and saves there.
+fn old_data(image: &[u8]) -> Checked {
+    for fill in OLD_DATA {
+        let mut memory = chip(image, size_of_image(image));
+        fill(&mut memory[store_places()]);
+        let port = FlashPort::new(VARIANT, FACTS.status);
+        let (mut unit, end) = Saver::start(image, memory.clone(), port, |_| ())?;
+        ensure(end == DONE && unit.store()?.memory == memory, || {
+            format!("the start ended with {end:?}, or changed the flash")
+        })?;
+        for slot in 0..4 {
+            unit.expect(Request::Load(slot), End::Answer(Answer::Empty, 0))?;
+        }
+        for slot in 0..4 {
+            unit.expect(save(slot, b'A' + slot, slot == 1), DONE)?;
+        }
+        unit = unit.restart(Extent::Full)?;
+        for slot in 0..4 {
+            unit.expect(Request::Load(slot), loaded(b'A' + slot, slot == 1))?;
+        }
+    }
+    Ok(())
+}
+
 fn saves(image: &[u8]) -> Checked {
     let mut unit = Saver::new(image)?;
     let log = unit.check(DONE)?;
@@ -362,7 +386,7 @@ fn starts_with_faults(image: &[u8]) -> Checked {
         }
     }
     let port = FlashPort::new(VARIANT, FACTS.status);
-    let memory = chip(image, STORE.start - 0x3fff);
+    let memory = chip(image, APPLICATION_AREA_END - 0x3fff);
     let start = Saver::start(image, memory, port, |_| ())?;
     check_refused_start(start, Refusal::Application)
 }
@@ -810,8 +834,9 @@ fn interruptions(image: &[u8], interrupt: impl Fn(Saver, u32) -> Checked<Saver>)
 ///
 /// Returns the first [`StoreError`] of the scenarios.
 pub fn check_store(image: &[u8]) -> Result<(), StoreError> {
-    let scenarios: [Scenario; 13] = [
+    let scenarios: [Scenario; 14] = [
         ("saves, deletions, and restarts", saves),
+        ("old data in the store", old_data),
         ("faults at the start", starts_with_faults),
         ("refusals", refusals),
         ("wrong numbers", wrong_numbers),
