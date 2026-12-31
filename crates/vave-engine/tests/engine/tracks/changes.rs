@@ -4,7 +4,7 @@ use vave_engine::{
 };
 use vave_mod::{
     Amount, Connection, ConnectionIndex, InsertIndex, Modulator, ModulatorKind, Norm, PatchChange,
-    Place, Scope, SlotIndex, Source,
+    Place, SlotIndex, Source,
 };
 use vave_seq::{BlockOutput, Frames, NoteSource};
 
@@ -184,13 +184,10 @@ fn a_track_shows_the_value_of_the_newest_voice() {
     let mut stage = Stage::new(&material);
     stage.equip(0, &SYNTHESIZER);
     stage.set(0, Place::Instrument, CUTOFF, Norm::ZERO);
-    let slot = SlotIndex::all().next().unwrap();
-    let envelope = Modulator::new(ModulatorKind::Envelope, Scope::Voice);
-    stage.change(0, PatchChange::Slot(slot, Some(envelope)));
     let cutoff = stage.patches[0]
         .parameter(Place::Instrument, CUTOFF)
         .unwrap();
-    let connection = Connection::new(Source::Slot(slot), cutoff, Amount::ONE);
+    let connection = Connection::new(Source::NoteLevel, cutoff, Amount::ONE);
     let place = ConnectionIndex::all().next().unwrap();
     stage.change(0, PatchChange::Connection(place, Some(connection)));
     let mut track = Track::new();
@@ -207,40 +204,36 @@ fn a_track_shows_the_value_of_the_newest_voice() {
 }
 
 #[test]
-fn a_new_instrument_ends_what_the_notes_of_the_old_one_move() {
+fn a_new_instrument_releases_what_the_notes_of_the_old_one_hold() {
+    const ENVELOPE: [(u8, Norm); 3] = [(0, Norm::ZERO), (3, Norm::ONE), (4, Norm::ZERO)];
     let mut material = Material::new();
     let material = material.lend();
     let mut stage = Stage::new(&material);
     stage.equip(0, &SYNTHESIZER);
     let slot = SlotIndex::all().next().unwrap();
-    let lfo = Modulator::new(ModulatorKind::Lfo, Scope::Voice);
-    stage.change(0, PatchChange::Slot(slot, Some(lfo)));
-    let connect = |stage: &mut Stage<'_>| {
-        let pan = stage.patches[0].parameter(Place::Channel, 5).unwrap();
-        let connection = Connection::new(Source::Slot(slot), pan, Amount::new(9_000).unwrap());
-        let place = ConnectionIndex::all().next().unwrap();
-        stage.change(0, PatchChange::Connection(place, Some(connection)));
-        pan
-    };
-    let pan = connect(&mut stage);
+    let envelope = Modulator::new(ModulatorKind::Envelope);
+    stage.change(0, PatchChange::Slot(slot, Some(envelope)));
+    for (number, value) in ENVELOPE {
+        stage.set(0, Place::Slot(slot), number, value);
+    }
+    let pan = stage.patches[0].parameter(Place::Channel, 5).unwrap();
+    let connection = Connection::new(Source::Slot(slot), pan, Amount::new(9_000).unwrap());
+    let place = ConnectionIndex::all().next().unwrap();
+    stage.change(0, PatchChange::Connection(place, Some(connection)));
     let mut track = Track::new();
-    stage.press(0, 0, 0, (40, 128));
-    let mut pans = |stage: &mut Stage<'_>, pan, blocks| {
-        let values = (0..blocks).map(|_| {
+    let mut last_pan = |stage: &mut Stage<'_>, blocks| {
+        for _ in 0..blocks {
             stage.next_block();
             track.render(&stage.input(0).with_shown(&[pan]));
             stage.finish_block();
-            track.report().shown()[0].to_bits()
-        });
-        let mut values: Vec<_> = values.collect();
-        values.dedup();
-        values.len()
+        }
+        track.report().shown()[0]
     };
-    assert!(pans(&mut stage, pan, 20) > 10);
+    let still = last_pan(&mut stage, 2);
+    stage.press(0, 0, 0, (40, 128));
+    assert!(last_pan(&mut stage, 20) > still + 0.5);
     stage.change(0, PatchChange::Module(Place::Instrument, Some(&KIT)));
-    let pan = connect(&mut stage);
-    pans(&mut stage, pan, FADE);
-    assert_eq!(pans(&mut stage, pan, 20), 1);
+    assert_eq!(last_pan(&mut stage, FADE + 20), still);
 }
 
 #[test]

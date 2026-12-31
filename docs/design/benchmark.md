@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-29 |
+| Date | 2026-12-31 |
 | Applies to | Milestone M4: the first DSP code of `vave-dsp`, the benchmark image, and the decisions that its results settle |
 
 ## Abstract
@@ -58,7 +58,8 @@ These functions save a copy, a buffer, or a second pass over the samples, and gi
 
 | Function | What it saves |
 | --- | --- |
-| `Delay::render` and `Reverb::render`, `render(&mut self, input: [&[f32]; 2], left: &mut [f32], right: &mut [f32], line: &mut [i16])` | A copy of the input, which they read from its own slices |
+| `Delay::render`, `render(&mut self, input: [&[f32]; 2], left: &mut [f32], right: &mut [f32], line: &mut [i16])` | A copy of the input, which it reads from its own slices |
+| `Reverb::render_next`, `render_next(&mut self, last: Option<[&[f32; 128]; 2]>, decay: Decay, left: &mut [f32; 128], right: &mut [f32; 128], line: &mut [i16; 16_384])` | The wait for the input. It feeds what was sent in the last block and gives the echoes of the next one, with the same bits as `process` in every block. |
 | `Oscillator::blend(&mut self, shape: Shape, amount: f32, output: &mut [f32])` | The buffer of a second oscillator whose share rests |
 | `Distortion::process_with_level(&mut self, level: &mut StereoGain, left: &mut [f32], right: &mut [f32])` | A second pass for the level while it rests |
 
@@ -411,7 +412,7 @@ Depth of sound design comes first (OD-5). If 4 tracks do not fit, the full load 
 
 ### 5.4. Modulation
 
-Section 6 of `docs/design/modulation.md` gives the counted instructions of each item, which are not measured cycles. With its 13 voices, the slowest load has 52 modulators, 272 connections, 419 targets and lanes, and 16 common phases per control tick, and 4 control ticks per block. With the measured average costs m, c, t, and p and the cost e of an empty track, a block takes 4 x (52m + 272c + 419t + 16p + 4e) cycles. A slot whose parameters move costs more than m, because `vave-mod` then computes its settings again, and no case has such a slot. Cases of their own time each modulator type and an exponential target.
+Section 6 of `docs/design/modulation.md` gives the counted instructions of each item, which are not measured cycles. With its 13 voices, the slowest load has 16 modulators, 272 connections, and 419 targets and lanes per control tick, and 4 control ticks per block. With the measured average costs m, c, and t and the cost e of an empty track, a block takes 4 x (16m + 272c + 419t + 4e) cycles. A slot whose parameters move costs more than m, because `vave-mod` then computes its settings again, and no case has such a slot. Cases of their own time each modulator type and an exponential target.
 
 One more case times the first control tick after a change to modules, slots, or connections, which also prepares the targets and connections. It reports the largest time for a track with all 35 targets and 8 lanes active, and `docs/design/modulation.md` gets the result.
 
@@ -419,14 +420,14 @@ A scene can change the clips of all 4 tracks (OD-37, OD-38) in one tick, which p
 
 | Voices | Change | Counted instructions per block | Estimated cycles per block (Section 5.5) | Part of a block |
 | --- | --- | --- | --- | --- |
-| 13, as in the slowest load | None | 68,972 | 155,000 | 17% |
-| 13, as in the slowest load | New clips | 103,412 | 256,000 | 28% |
-| 4 on each of 4 tracks | None | 73,973 | 166,000 | 18% |
-| 4 on each of 4 tracks | New clips | 108,413 | 267,000 | 29% |
+| 13, as in the slowest load | None | 51,055 | 106,000 | 11% |
+| 13, as in the slowest load | New clips | 69,219 | 159,000 | 17% |
+| 4 on each of 4 tracks | None | 54,631 | 113,000 | 12% |
+| 4 on each of 4 tracks | New clips | 72,795 | 166,000 | 18% |
 
-The estimates are calibrated values of the kernels `mod-load`, `mod-load-scene`, `mod-dense`, and `mod-dense-scene` at `opt-level = "s"`. They leave out the start of notes in that tick. At `opt-level = 3`, the four estimates are 14 to 28% lower.
+The estimates are calibrated values of the kernels `mod-load`, `mod-load-scene`, `mod-dense`, and `mod-dense-scene` at `opt-level = 3` on 2026-12-30. They leave out the start of notes in that tick.
 
-The kernel `mod-patch` loads a whole patch on one track and starts 4 notes in every block. A block of it took 204,000 cycles by the calibrated estimate at `"s"` and 115,000 at 3. Without the change and the notes, the same track takes 42,000 and 36,000. The load therefore added 79,000 to 162,000 cycles. With the smaller loops of Section 5.6, a block takes 98,000 at 3. In a trial with a module in every place and 8 new segments, a reviewer of this project found 77,000 to 169,000. The upper figure is 18% of a block at `"s"`, which is why the firmware loads one track per block (Section 9 of `docs/design/engine.md`).
+The kernel `mod-patch` loads a whole patch on one track and starts 4 notes in every block. In an earlier build with modulators for each voice, a block of it took 204,000 cycles by the calibrated estimate at `"s"` and 115,000 at 3. Without the change and the notes, the same track took 42,000 and 36,000. The load therefore added 79,000 to 162,000 cycles. With the smaller loops of Section 5.6, a block took 98,000 at 3. With modulators of the track, it takes 89,000, and 29,000 without the change and the notes. In a trial with a module in every place and 8 new segments, a reviewer of this project found 77,000 to 169,000. The upper figure is 18% of a block at `"s"`, which is why the firmware loads one track per block (Section 9 of `docs/design/engine.md`).
 
 An earlier version of this rule allowed the modulation 225,000 cycles, which is 1 cycle for each instruction. The sources show that this is too low, so the rule now judges the modulation only as a part of the full load:
 
@@ -485,14 +486,14 @@ This is a proposal for `just device-cost`:
 
 The high value takes 10 cycles for each conditional branch that is taken. The low value takes 7.5 for a forward branch and 6.3 for a backward one, which is what regular loops on an FM-1 pay for each pass [MATRYOSHKA]. A regular loop is therefore not nearly free. The unit gave 6 cycles for each pass of the shortest loop. A branch that changes its direction irregularly costs no more than a regular one (Section 2.2.2 of `docs/research/hardware.md`).
 
-The tables of the loads in this section come from an image whose decoders still interpolated with a straight line. With the filter of 8 points, the present image takes this much at 3, in thousands of cycles:
+The tables of the loads in this section come from an image whose decoders still interpolated with a straight line. With the filter of 8 points and with modulators of the track, the image of 2026-12-30 takes this much at 3, in thousands of cycles:
 
 | Case at 3 | Both cores | CPU1 | CPU0 | Left on CPU1 | Other core, on CPU1 | Left on CPU0 | Other core, on CPU0 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Slowest load | 1,025 | 682 | 349 | 39 | 38 | 12 | 19 |
-| Busy load | 930 | 606 | 330 | 118 | 33 | 31 | 17 |
+| Slowest load | 972 | 654 | 324 | 68 | 36 | 37 | 18 |
+| Busy load | 876 | 576 | 306 | 148 | 32 | 56 | 16 |
 
-The filter adds 67 to the slowest load, which plays 8 drum hits with recordings and 2 slices. By the estimate, this load therefore just fits on CPU1 and lacks 7 on CPU0 with the work of the other core, and the busy load still fits. The songs with real patches change little (Section 5.6). The other rows and the conclusions below were not calculated again.
+The filter adds 67 to the slowest load, which plays 8 drum hits with recordings and 2 slices. By the estimate, both loads fit on each core, also with the work of the other core. The songs with real patches change little (Section 5.6). The other rows and the conclusions below were not calculated again.
 
 The tables show the slowest block of each load in thousands of cycles, with the whole image at `opt-level = "s"`, and with `opt-level = 3` for the sound engine. The profile of the firmware uses the second setting, as the end of this section explains. CPU1 may use 742, CPU0 371, and both together 1,114. "Left" is the limit less the calibrated value plus 3%, so a negative number is over the limit. "Other core" is what the work of the other core adds, at 0.1 cycle for each instruction [MATRYOSHKA-EMU]. The instructions are counted by `just device-cost`:
 
@@ -595,7 +596,7 @@ The kernels `kit-*` time the kit of `vave-engine`. Four hits start in the same b
 | `kit-recordings-4-bit` | Four with a recording of 4 bits and a tone | 8 | 205, with a straight line between the samples | 187 |
 | Hand-made hits of the loads | Four with a recording and a tone | - | 110 | 106 |
 
-- The modulation of the track takes 28 at `"s"` and 30 at 3 with 8 settings per hit, and 14 and 14 with 2. Its modulators are LFOs that belong to the track. Modulators of a voice cost more. The loads count their own modulation.
+- The modulation of the track takes 24 at 3 with 8 settings per hit, and 10 with 2. An earlier build took 30 and 14, and 28 and 14 at `"s"`. Its modulators are LFOs. The loads count their own modulation.
 - The kernels alone, with moving settings and with level and pan, add up to 144 at `"s"` and 124 at 3 for the cymbal and the three snares (calculated). The kit adds the reading and conversion of its settings, the starts, the ring-down, and the buffers.
 - A cymbal and three snares take 30 less at 3 than four recordings of 3 bits with their tones. In the trial of Section 4.3.5 of `docs/design/engine.md`, four cymbals took 232. The build of that trial took 168 for a cymbal and three snares, and four cymbals were not timed again. The recordings themselves are only a part of what their hits take, because each hit also has an FM pair, two envelopes, and the conversion of 8 settings.
 - Section 4.3.5 of `docs/design/engine.md` holds the cost of each kind of hit.
@@ -707,7 +708,7 @@ The profile of the firmware builds the sound engine at `opt-level = 3` and the c
 - Recovery core: its bytes and the core hash stay the same. The dependency hash changes, because it covers the profile. The change came before the first bootstrap session, so it cost no extra session.
 - Stack: the largest depths of the release build and the test build stay the same.
 - 64-bit multiplies: at 3, the compiler turns a division by a constant into a multiplication with a result of 64 bits, which can fail on the chip (Section 9 of `docs/research/hardware.md`). `just check-device-dsp` found this in the delay and in the decoders. They now hide the divisor or do without the division, and new code has to do the same. Division by a power of 2 is not affected.
-- Flash: at 3, `vave-dsp-check` exceeds the first limit of the linker script of `fm1`, so it uses the whole application area (Section 5 of `docs/design/device-toolchain.md`). The static memory of its kernels starts empty, because one that held a kernel would take 158 KB more of the flash.
+- Flash: at 3, `vave-dsp-check` exceeds the first limit of the linker script of `fm1`, so it uses the second one, which ends at `0xDC000` in the flash (Section 5 of `docs/design/device-toolchain.md`). The static memory of its kernels starts empty, because one that held a kernel would take 158 KB more of the flash.
 - Cache: whether the larger code costs more in the cache than it saves is still open, and only the unit can show it. If it does, the best mix above is the next to measure.
 
 ### 5.6. Load From the Real Parts
@@ -757,6 +758,22 @@ With the same hits, the sum of separate kernels is 1,270 for the slowest load an
 - Both sums take 57 for three hand-made inserts of a track, among them the EQ of that time, which was the dearest one. The three real inserts took 46 with loud input and 50 with quiet input in the same build.
 - Without the master chain and with the real inserts, the sum for the slowest load is 1,198, and the kernel would take 1,148 with loud notes (both calculated). The separate kernels are therefore a good guide, and 4% too high.
 - The sum for the busy load takes the break track with every parameter moving, which is 167. With a usual patch, it takes 107.
+
+#### Songs With Modulators of the Track
+
+A modulator runs once for its track (OD-230). The songs had modulators for each voice until 2026-12-30, because `vave-mod` could run them. This raised their cost above that of any project. They now have modulators of the track, and `vave-mod` can no longer run others (Section 6 of `docs/design/modulation.md`). These are the slowest blocks in thousands of cycles, estimated with the engine of that day. "Before" is the same engine with modulators for each voice:
+
+| Song | CPU0, before | CPU0 | CPU1, before | CPU1 | Both, before | Both | Difference for both |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `song-busy` | 272 | 263 | 530 | 517 | 802 | 781 | -2.6% |
+| `song-load` | - | - | - | - | 804 | 783 | -2.7% |
+| `song-drums`, at level 64 | - | 299 | - | 588 | 916 | 887 | -3.2% |
+| `song-slowest`, at level 128 | 411 | 371 | 654 | 620 | 1,065 | 991 | -7.0% |
+
+- All other figures of the songs in this section and in `docs/research/hardware.md` belong to modulators for each voice. This includes every time of a song on the unit up to 2026-12-29. A comparison of a new image with those times has to take off the differences of this table first. The unit has not run the songs in their new form.
+- The full load of Section 5.5 also has modulators of the track now. The modulation takes 141 of its slowest block. Before, the whole block took 30 more.
+- At level 4, `song-slowest` took 968 in place of 1,042, and `song-drums` 864 in place of 893.
+- `song-slowest` takes the whole 371 that CPU0 may use. With the 3% of Section 5.5 and the work of the other core, it still does not fit there (calculated).
 
 #### Limits
 
@@ -896,10 +913,10 @@ The misses that stay were traced in the slowest block of `song-busy`, line by li
 
 #### Division Between the Cores
 
-CPU0 renders its two tracks first, and CPU1 its own two and then the mixer. The kits stay on CPU1, because CPU0 has half the cycles. These alternatives were rejected:
+This section is about the songs of the benchmark. The firmware divides the work in another way (Section 6.1 of `docs/design/instrument.md`). In the songs, CPU0 renders its two tracks first, and CPU1 its own two and then the mixer. The kits stay on CPU1, because CPU0 has half the cycles. These alternatives were rejected:
 
 - CPU1 runs the last insert and the channel of the tracks of CPU0. This moves about 25 for each track (calculated). `song-slowest` then has only 1 left on CPU0, and the 23 left on CPU1 are less than the work of the other core, so it fits on neither. The insert needs the parameter values of all 4 ticks of the block, so CPU0 would have to hand them over together with the sound, and the rest of the track could not run on CPU1 before CPU0 has finished it.
-- The sends run on CPU0. The reverb can start only after all tracks and their sum, so CPU0 would wait. A send that plays one block later would avoid the wait and add 2.9 ms to the effect.
+- The sends run on CPU0. The delay can start only after all tracks and their sum, so CPU0 would wait. The reverb does not have to wait (Section 14.1 of `docs/design/engine.md`), but CPU0 has no time left for it in `song-slowest`.
 - The voices of a track are divided. The cores would have to exchange data within each tick (Section 14.1 of `docs/design/engine.md`).
 
 On the unit, both cores together took these times for the slowest block, in thousands of cycles. The times are measured (Section 2.5.13 of `docs/research/hardware.md`), and the parts are calculated. The time of CPU1 is that of the whole block on both cores, because CPU1 finishes last:
@@ -1013,7 +1030,8 @@ The steps have run on the unit, and Sections 4.10 and 4.11 of `docs/research/dev
 | Do the unit and the `7D` message work beside a CPU1 that never ends its job? | Yes | 2.6 |
 | Which core takes the exception for an illegal instruction on CPU1? | CPU1 alone | 2.6 |
 | How long do the songs take on both cores? | 0.59 to 0.72 of a block for the slowest one | 2.5.13 |
-| Does CPU1 read shared RAM wrongly? | Not in 20 rounds of the songs. The exchange run of 60 minutes (Section 5.2) has to show it for a longer time. | 2.5.13 |
+| Does CPU1 read shared RAM wrongly? | Not in two runs of 20 rounds of the songs. The exchange run of 60 minutes (Section 5.2) has to show it for a longer time. | 2.5.13, 2.5.14 |
+| Does the reverb on CPU1 save the time that the model expects? | Yes, 8.4% to 9.7% of a block in the slowest block of each song, and no track becomes slower | 2.5.14 |
 | Do both cores share the caches? | The one for code yes, the one for constants probably (inferred) | 2.5.13 |
 | What do the instructions, the interrupt, and the counters of stalls show? | Cases A and B | 2.5.12 |
 
@@ -1065,7 +1083,7 @@ The order is 1, 3, 4, 5 with 6, 8, and 7. Each step has a command and a start of
 | 5 | The real worker gets a job that never ends. CPU0 gives up after 100 ms, reports it, and goes on without a hold. | The unit answers for 14 s, the uptime never goes back, the fill pattern of the stacks is intact, and the counter still moves at the end | One of these is not true |
 | 6 | The same command of the host sends `7D` while the job runs. In download mode, it reads the records, and the counter of the job twice, 2 s apart. | Reason 1, a hold bit that was clear before the hold and set after it, and two equal values | Anything else |
 | 7, after 8 | The real worker runs an illegal instruction | CPU0 goes on and reports the fault, or the watchdog resets the chip and the next start reports it | No stored fault. If the fourth value is 1, the watchdog has reset the chip, so CPU0 alone took the exception. That answers the question of this step and needs no new build. |
-| 8 | The songs on one core and on both, and then the test of the shared cache | All 20 reports arrive, without a finding of the last column | A wrong result or a job after its deadline, after which the host still collects the 20 reports. Also a damaged fill pattern, or other settings of the flash controller or the supplies |
+| 8 | The songs on one core and on both, and then the test of the shared cache | All 44 reports arrive, without a finding of the last column | A wrong result or a job after its deadline, after which the host still collects the 44 reports. Also a damaged fill pattern, or other settings of the flash controller or the supplies |
 | 9 | With the 5 V of the USB ports off, the owner switches the unit off for at least 10 s and on again | P33 register `0x12` names power-on, the count is 1, and neither the marker of the mailbox nor a result is left | Any other start |
 
 No step has the number 2. Step 3 reports a failure of the hold before any reset. Each of steps 1, 3, and 4 needs two resets by the watchdog, the first of which begins the step.
@@ -1096,6 +1114,7 @@ All steps start only by a command of the host, and only in a test build. A build
 #### Rules for the Host
 
 - `just unit-step NUMBER` carries out one step, and `just unit-step-unattended NUMBER` does so without the owner. Both keep the order and refuse a step before its predecessor has passed (Section 7.3 of `docs/design/flash-gate.md`).
+- `just unit-measure-cores` carries out step 8 alone, outside a session, with nobody at a terminal (OD-235, Section 7.5 of `docs/design/flash-gate.md`). The firmware needs only a count of starts of 0 for this step. The recipe does not check that the proofs or the steps before it have passed with the build on the unit.
 - A step waits until the count of starts is 0. Then the host sends the command and prints the result. The firmware refuses the command while the count is not 0, because a planned reset would add to earlier ones, and the third one ends in download mode. The `7D` message of step 6 needs no count, so step 6 follows at once.
 - The command sends keep-alive messages while it runs. Between two steps, less than 300 s may pass, or the core enters download mode. With the owner, the next step then refuses without a stop, and `just unit-restart` starts the unit again.
 - One rule holds for every step after its command. If no answer comes for 60 s, or the unit is in download mode without a request, the step is stopped and undecided. The host sends nothing more, and it leaves a stop that refuses every later write, restart, and step. The owner switches the unit off for at least 10 s and starts it with REC held. The command prints this.
@@ -1224,9 +1243,18 @@ The limits of the program counter do not reduce this risk. The sources show only
 
 #### Songs on Both Cores
 
-Step 8 plays the four songs of Section 5.8 twice in each of 20 rounds: on CPU0 alone, and with the first two tracks on CPU0 and the other two and the mixer on CPU1. The mixer waits for the tracks of both cores. For each song, the report holds the times of the whole block both ways, of both shares, and of the mixer. A digest of each block has to be the same both ways, so a wrong read of shared RAM shows up as a wrong block.
+Step 8 plays the four songs of Section 5.8 in four ways in each of 20 rounds. A digest of each block has to be the same in all of them, so a wrong read of shared RAM shows up as a wrong block:
 
-`just core-times FILE` prints the table from the output of the step.
+| Way | CPU0 | CPU1 | Times in the report |
+| --- | --- | --- | --- |
+| One core | Everything | Nothing | The block |
+| Both cores | The first two tracks | The other two, and then the mixer, which waits for the tracks of both cores | The block, both shares, and the mixer |
+| Reverb on CPU0 | The drums and the sampler, the reverb, and then the rest of the mixer | The synthesizers | The block, the tracks of each core, the reverb, and the wait of CPU0 |
+| Reverb on CPU1 | The drums and the sampler, and then the rest of the mixer | The synthesizers, and then the reverb | The same |
+
+The last way is that of the firmware (Section 6.1 of `docs/design/instrument.md`), and it differs from the third one only in the place of the reverb. The third way is not that of the firmware before PROP-20, in which CPU0 ran the reverb after the wait for CPU1 and the sum. If the shared cache for code costs time, the reverb or the tracks of CPU0 take longer in the last way than in the third one. The emulator cannot show this, because its time counts instructions. The unit showed no such cost on 2026-12-30 with the test build of commit `504e81346`: the tracks of CPU0 took the same time to within 0.4%, and the slowest block of each song became 78 to 90 thousand cycles shorter (measured, Section 2.5.14 of `docs/research/hardware.md`).
+
+`just core-times FILE` prints the table from the output of the step. `just unit-measure-cores` prints it at its end.
 
 #### Test of the Shared Cache
 

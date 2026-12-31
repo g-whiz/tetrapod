@@ -4,7 +4,7 @@ use vave_engine::{
     mixer::{DELAY_SAMPLES, Lines, Mixer, MixerChange, Performance},
 };
 use vave_mod::{Norm, Patch};
-use vave_seq::{BlockOutput, Command, Sequencer, Song, TRACKS, Tempo, TrackIndex};
+use vave_seq::{BlockOutput, Click, Command, Sequencer, Song, TRACKS, Tempo, TrackIndex};
 
 pub(super) const BLOCK: usize = vave_seq::BLOCK_FRAMES as usize;
 
@@ -77,6 +77,11 @@ impl Stage {
             &mut self.output,
         );
         &self.output
+    }
+
+    /// Returns the click of the last block.
+    pub(super) fn click(&self) -> Option<Click> {
+        self.events.click()
     }
 
     /// Renders until the output has risen to its full level.

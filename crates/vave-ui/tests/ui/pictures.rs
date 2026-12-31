@@ -1,7 +1,8 @@
 use core::cell::Cell;
 
 use vave_seq::{
-    ClipSettings, ClipStep, Edit, Note, NoteLength, NoteNumber, Pitch, StepCount, StepLength,
+    ClipSettings, ClipStep, Command, Edit, EditError, Note, NoteLength, NoteNumber, Pitch,
+    RecordSettings, StepCount, StepLength,
 };
 use vave_ui::canvas::{Area, Canvas, Colour, Layer, Palette, Pixels, ROWS, SMALL, Sprite, WIDTH};
 use vave_ui::{Button, Knob, Picture, ProjectNumber, Screen, Shown, StoredProject};
@@ -118,7 +119,7 @@ fn charge(stage: &mut Stage, count: u16, is_host_connected: bool) {
     }
 }
 
-const VIEWS: [View; 59] = [
+const VIEWS: [View; 63] = [
     ("overview with a low battery and a host", |stage| {
         charge(stage, 540, true);
         stage.turn(Knob::Select, 1);
@@ -130,12 +131,61 @@ const VIEWS: [View; 59] = [
             .offer_projects(&[StoredProject::Empty; 4], Some(ProjectNumber::default()));
         stage.tap(button(Button::Home));
     }),
-    ("battery with a host", |stage| {
+    ("settings with a host", |stage| {
         charge(stage, 620, true);
         stage.chord(button(Button::Glo), button(Button::Edit));
     }),
-    ("battery before a reading", |stage| {
+    ("settings before a reading, in F sharp minor", |stage| {
         stage.chord(button(Button::Glo), button(Button::Edit));
+        for (knob, detents) in [(Knob::Two, 6), (Knob::Three, 2), (Knob::Four, 5)] {
+            stage.turn(knob, detents);
+        }
+    }),
+    ("settings of a recording, with everything on", |stage| {
+        stage.tap(button(Button::Edit));
+        stage.chord(button(Button::Glo), button(Button::Rec));
+        stage.turn(Knob::One, 1);
+        stage.turn(Knob::Three, 1);
+    }),
+    ("settings of a recording, with everything off", |stage| {
+        stage.tap(button(Button::Edit));
+        stage.chord(button(Button::Glo), button(Button::Rec));
+        stage.turn(Knob::Two, -1);
+    }),
+    ("count-in", |stage| {
+        stage.tap(button(Button::Edit));
+        stage.tap(button(Button::Rec));
+        stage.tap(button(Button::Play));
+        stage.play(600);
+    }),
+    ("a lost note", |stage| {
+        let settings = ClipSettings::new(StepCount::new(16).unwrap(), StepLength::Sixteenth);
+        let clip = clip(2, 3);
+        stage.session.edit(&Edit::Settings(clip, settings)).unwrap();
+        for step in 0..16 {
+            for number in 100..108 {
+                let pitch = Pitch::Note(NoteNumber::new(number).unwrap());
+                let step = ClipStep::new(step).unwrap();
+                let note = Note::new(step, NoteLength::new(10).unwrap(), pitch);
+                let added = stage.session.edit(&Edit::Note(clip, note));
+                assert!(matches!(added, Ok(()) | Err(EditError::StepFull)));
+            }
+        }
+        let settings = RecordSettings::DEFAULT.with_count_in(false);
+        stage.session.command(Command::RecordSettings(settings));
+        stage.open(2, 3);
+        stage.tap(button(Button::Rec));
+        stage.tap(button(Button::Play));
+        stage.play(100);
+        stage.tap(button(Button::Home));
+        stage.turn(Knob::Select, 0);
+        stage.tap(button(Button::Edit));
+        stage.press(white(0));
+        stage.play(100);
+        stage.release(white(0));
+        for _ in 0..20 {
+            stage.play(10);
+        }
     }),
     ("overview with a loud hit", |stage| {
         for _ in 0..20 {
@@ -379,8 +429,12 @@ const VIEWS: [View; 59] = [
 const CHECKSUMS: [u32; VIEWS.len()] = [
     0x4e6d_ad81,
     0x59b3_e5f4,
-    0xc54d_47bc,
-    0xc642_60bd,
+    0x1f2d_4a35,
+    0xefc9_a1be,
+    0x1b9e_5968,
+    0xa68b_a04b,
+    0xfb08_231c,
+    0x87dd_d8e1,
     0x21e5_16db,
     0x07b9_51f3,
     0x2543_5b6a,

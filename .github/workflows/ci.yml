@@ -176,7 +176,8 @@ jobs:
         recipe:
           - check-device-images
           - check-device-package-image vave-firmware
-          - check-device-package-image vave-firmware-test
+          - check-device-package-image vave-firmware-test 1
+          - check-device-package-image vave-firmware-test 2
           - check-device-package-image vave-firmware-store
           - check-device-package-image vave-firmware-store-read
           - check-device-package-image vave-firmware-store-sector
@@ -185,8 +186,10 @@ jobs:
           - check-device-scene modulation
           - check-device-scene everything
           - check-device-scene costliest
-          - check-device-self-test-images download-mode
-          - check-device-self-test-images reset-stack
+          - check-device-self-test-images download-mode-1
+          - check-device-self-test-images download-mode-2
+          - check-device-self-test-images reset-stack-1
+          - check-device-self-test-images reset-stack-2
           - check-device-self-test-others
           - check-device-store-projects
           - check-device-store-read
@@ -215,7 +218,10 @@ jobs:
           RECIPE: ${{ matrix.recipe }}
         run: |
           read -ra recipe <<<"${RECIPE}"
-          just "${recipe[@]}"
+          just "${recipe[@]}" | tee "${RUNNER_TEMP}/recipe.txt"
+      - name: Report the load of the scenes
+        if: startsWith(matrix.recipe, 'check-device-scene ')
+        run: grep '^  scene ' "${RUNNER_TEMP}/recipe.txt" | sed 's/^  scene /- Scene /' >>"${GITHUB_STEP_SUMMARY}"
       - name: Build the page of the emulator and check its files
         if: matrix.recipe == 'check-device-images'
         run: just emulator-page-build

@@ -1,15 +1,16 @@
 use vave_engine::chops::{Chop, ChopSettings, Chops};
 use vave_mod::{
     Access, Connection, ConnectionIndex, InsertIndex, Interpolation, LaneIndex, MacroIndex,
-    Modulator, ModulatorKind, ModuleDescriptor, Norm, PatchChange, Place, Scope, SlotIndex, Source,
+    Modulator, ModulatorKind, ModuleDescriptor, Norm, PatchChange, Place, SlotIndex, Source,
     StepIndex,
 };
 use vave_project::{Project, Settings, SharedModule};
 use vave_seq::{
     Balance, Chance, ClipId, ClipIndex, ClipSettings, ClipStep, Condition, Degree, Edit,
     FineOffset, Key, LaneSettings, Launch, LaunchQuantization, Level, MELODIC_EFFECTS, Mode, Note,
-    NoteLength, NoteNumber, PassCycle, PhantomStep, Pitch, RepeatLevel, Repeats, SceneIndex,
-    StepCount, StepLength, Tempo, TrackIndex, Tuning, TuningOffset, UserTuningIndex,
+    NoteLength, NoteNumber, PassCycle, PhantomStep, Pitch, RecordQuantization, RecordSettings,
+    RepeatLevel, Repeats, SceneIndex, StepCount, StepLength, Tempo, TrackIndex, Tuning,
+    TuningOffset, UserTuningIndex,
 };
 
 use crate::{
@@ -153,7 +154,7 @@ pub(crate) fn largest() -> Project {
         add_module(&mut project, on, Place::NoteEffects, &RHYTHM);
         add_module(&mut project, on, Place::Channel, &CHANNEL);
         for number in 0..4 {
-            let steps = Modulator::new(ModulatorKind::Steps, Scope::Voice);
+            let steps = Modulator::new(ModulatorKind::Steps);
             change(
                 &mut project,
                 on,
@@ -222,7 +223,8 @@ pub(crate) fn typical() -> Project {
     *project.settings_mut() = Settings::new()
         .with_tempo(Tempo::new(9_050).unwrap())
         .with_mode(Key::new(2).unwrap(), Mode::Bayati)
-        .with_quantization(LaunchQuantization::TwoBars);
+        .with_quantization(LaunchQuantization::TwoBars)
+        .with_record_settings(RecordSettings::DEFAULT.with_quantization(RecordQuantization::Step));
     project.shared_mut()[0] = SharedModule::new(&MIXER).unwrap();
     edit(&mut project, Edit::Seed(0x1234_5678));
     let last = UserTuningIndex::new(3).unwrap();
@@ -233,7 +235,7 @@ pub(crate) fn typical() -> Project {
         add_module(&mut project, on, insert(2), &MUTE);
         add_module(&mut project, on, Place::Channel, &CHANNEL);
         for (number, kind) in (0..).zip(ModulatorKind::ALL) {
-            let modulator = Modulator::new(kind, Scope::Track);
+            let modulator = Modulator::new(kind);
             change(
                 &mut project,
                 on,
@@ -303,7 +305,12 @@ pub(crate) fn varied() -> Project {
     let random = &mut Random::new(5);
     *project.settings_mut() = Settings::new()
         .with_mode(Key::new(11).unwrap(), Mode::Phrygian)
-        .with_quantization(LaunchQuantization::Sixteenth);
+        .with_quantization(LaunchQuantization::Sixteenth)
+        .with_record_settings(
+            RecordSettings::DEFAULT
+                .with_count_in(false)
+                .with_metronome(true),
+        );
     project.shared_mut()[7] = SharedModule::new(&MUTE).unwrap();
     let instruments = [&SYNTHESIZER, &KIT, &SAMPLER, &KIT];
     for (on, instrument) in (0..).zip(instruments) {
@@ -314,8 +321,7 @@ pub(crate) fn varied() -> Project {
         add_module(&mut project, on, Place::NoteEffects, &MELODIC_EFFECTS);
         add_module(&mut project, on, Place::Channel, &CHANNEL);
         for (number, kind) in (0..).zip(ModulatorKind::ALL) {
-            let scope = [Scope::Voice, Scope::Track][usize::from(number + on) % 2];
-            let modulator = PatchChange::Slot(slot(number), Some(Modulator::new(kind, scope)));
+            let modulator = PatchChange::Slot(slot(number), Some(Modulator::new(kind)));
             change(&mut project, on, modulator);
         }
         set_steps(&mut project, on, 2, random);
@@ -460,6 +466,11 @@ pub(crate) fn random(seed: u32) -> Project {
             LaunchQuantization::FourBars,
         ]));
     edit(&mut project, Edit::Seed(random.word()));
+    let recording = RecordSettings::DEFAULT
+        .with_quantization(random.item(&[RecordQuantization::Off, RecordQuantization::Step]))
+        .with_count_in(random.chance(50))
+        .with_metronome(random.chance(50));
+    *project.settings_mut() = project.settings().with_record_settings(recording);
     for shared in project.shared_mut() {
         if random.chance(share) {
             *shared = SharedModule::new(random.item(&[&MIXER, &MUTE])).unwrap();
@@ -532,7 +543,7 @@ fn random_track(
     for number in 0..4 {
         if random.chance(share) {
             let kind = random.item(&ModulatorKind::ALL);
-            let modulator = Modulator::new(kind, random.item(&[Scope::Track, Scope::Voice]));
+            let modulator = Modulator::new(kind);
             change(
                 project,
                 on,

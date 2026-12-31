@@ -1,12 +1,12 @@
-//! The modulators of the tracks and what they move, and the pages that show them.
+//! The modulators and the macros of the tracks and what they move, and the pages that show them.
 
 use vave_engine::{
     SAMPLER_CYCLE, SAMPLER_LENGTH, SAMPLER_LEVEL, SAMPLER_PAN, SAMPLER_PITCH, chops::ChopSettings,
 };
 use vave_mod::{
     Access, Amount, CONNECTIONS, Connection as PatchConnection, ConnectionIndex, Curve, Descriptor,
-    InsertIndex, MACRO_PARAMETERS, ModulatorKind, Norm, Patch, Place, SLOT_PARAMETERS, SLOTS,
-    STEPS, Scope, SlotIndex, Source, VOICE_CONNECTIONS,
+    InsertIndex, MACROS, MacroIndex, ModulatorKind, Norm, Patch, Place, SLOT_PARAMETERS, SLOTS,
+    STEPS, SlotIndex, Source,
 };
 use vave_seq::{OTHER_BYTES, TRACKS, TrackIndex};
 
@@ -58,14 +58,6 @@ impl ModulatorSettings {
         self.kind
     }
 
-    /// Returns whether the modulator runs for each voice, which only an envelope does.
-    ///
-    /// The function is safe to call in the audio path.
-    #[must_use]
-    pub const fn scope(&self) -> Scope {
-        scope(self.kind)
-    }
-
     /// Returns the values of the parameters of its kind, in the order of their table.
     ///
     /// The function is safe to call in the audio path.
@@ -107,13 +99,6 @@ impl ModulatorSettings {
     }
 }
 
-const fn scope(kind: ModulatorKind) -> Scope {
-    match kind {
-        ModulatorKind::Envelope => Scope::Voice,
-        ModulatorKind::Lfo | ModulatorKind::Steps | ModulatorKind::Random => Scope::Track,
-    }
-}
-
 /// A parameter in the patch of a track.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Destination {
@@ -135,12 +120,6 @@ impl Destination {
             place: Place::Channel,
             number: row.number(),
         }
-    }
-
-    /// Returns whether an envelope moves the parameter for each voice. An effect and the channel
-    /// play all voices together, and there it follows the last note.
-    fn is_per_voice(self) -> bool {
-        self.place == Place::Instrument
     }
 
     /// Returns the parameter that a modulator moves on the card of a value in the sound of a
@@ -179,21 +158,35 @@ pub(crate) fn is_movable(parameter: &Descriptor) -> bool {
     parameter.access() == Access::Modulated && !matches!(parameter.curve(), Curve::Choices(_))
 }
 
-/// The movement of a parameter by a modulator.
+/// Returns what the user can assign on a track, in the order in which a knob passes it: the
+/// modulators, the macros, and the key tracking.
+///
+/// Only a synthesizer has key tracking, because the number of a note on the other tracks chooses a
+/// hit or a chop and is no pitch.
+pub(crate) fn sources(kind: TrackKind) -> impl Iterator<Item = Source> + Clone {
+    let of_note = (kind == TrackKind::Synthesizer).then_some(Source::KeyTracking);
+    let macros = MacroIndex::all().map(Source::Macro);
+    SlotIndex::all()
+        .map(Source::Slot)
+        .chain(macros)
+        .chain(of_note)
+}
+
+/// The movement of a parameter by a modulator, a macro, or the key tracking.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Assignment {
-    slot: SlotIndex,
+    source: Source,
     destination: Destination,
     amount: Amount,
 }
 
 impl Assignment {
-    /// Returns the modulator.
+    /// Returns what moves the parameter.
     ///
     /// The function is safe to call in the audio path.
     #[must_use]
-    pub const fn slot(self) -> SlotIndex {
-        self.slot
+    pub const fn source(self) -> Source {
+        self.source
     }
 
     /// Returns the place of the module whose parameter moves, and the number of the parameter.
@@ -212,18 +205,17 @@ impl Assignment {
         self.amount
     }
 
-    /// Returns what a connection of a patch does, or `None` for one that no screen shows.
-    fn read(connection: PatchConnection, patch: &Patch) -> Option<Self> {
-        let Source::Slot(slot) = connection.source() else {
-            return None;
-        };
+    /// Returns what a connection in the patch of a track does, or `None` for one that no screen
+    /// shows.
+    fn read(connection: PatchConnection, kind: TrackKind, patch: &Patch) -> Option<Self> {
+        let source = sources(kind).find(|source| *source == connection.source())?;
         let target = connection.target();
         let destination = Destination {
             place: Place::of(target),
             number: patch.descriptor(target)?.number(),
         };
         connection.scaling().is_none().then_some(Self {
-            slot,
+            source,
             destination,
             amount: connection.amount(),
         })
@@ -232,17 +224,17 @@ impl Assignment {
     pub(crate) fn to_bytes(self) -> [u8; OTHER_BYTES] {
         let [low, high] = self.amount.steps().to_le_bytes();
         let mut bytes = [0; OTHER_BYTES];
-        [bytes[0], bytes[1], bytes[2]] = [1, self.slot.number(), code(self.destination.place)];
+        [bytes[0], bytes[1], bytes[2]] = [1, code_of(self.source), code(self.destination.place)];
         [bytes[3], bytes[4], bytes[5]] = [self.destination.number, low, high];
         bytes
     }
 
     fn from_bytes(bytes: [u8; OTHER_BYTES]) -> Option<Self> {
-        let [1, slot, place, number, low, high, ..] = bytes else {
+        let [1, source, place, number, low, high, ..] = bytes else {
             return None;
         };
         Some(Self {
-            slot: SlotIndex::new(slot).ok()?,
+            source: source_of(source)?,
             destination: Destination {
                 place: place_of(place)?,
                 number,
@@ -250,6 +242,32 @@ impl Assignment {
             amount: Amount::new(i16::from_le_bytes([low, high])).ok()?,
         })
     }
+}
+
+const FIRST_MACRO: u8 = 4;
+const KEY_TRACKING: u8 = 8;
+const NOTE_LEVEL: u8 = 9;
+const NOTE_RANDOM: u8 = 10;
+
+const fn code_of(source: Source) -> u8 {
+    match source {
+        Source::Slot(slot) => slot.number(),
+        Source::Macro(number) => FIRST_MACRO + number.number(),
+        Source::KeyTracking => KEY_TRACKING,
+        Source::NoteLevel => NOTE_LEVEL,
+        Source::NoteRandom => NOTE_RANDOM,
+    }
+}
+
+fn source_of(code: u8) -> Option<Source> {
+    Some(match code {
+        0..FIRST_MACRO => Source::Slot(SlotIndex::new(code).ok()?),
+        FIRST_MACRO..KEY_TRACKING => Source::Macro(MacroIndex::new(code - FIRST_MACRO).ok()?),
+        KEY_TRACKING => Source::KeyTracking,
+        NOTE_LEVEL => Source::NoteLevel,
+        NOTE_RANDOM => Source::NoteRandom,
+        _ => return None,
+    })
 }
 
 const FIRST_INSERT: u8 = 3;
@@ -275,7 +293,7 @@ fn place_of(code: u8) -> Option<Place> {
     })
 }
 
-/// A connection in the list of a modulator.
+/// A connection in the list of what a source moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Connection {
     /// The place among the assignments of the track.
@@ -284,36 +302,33 @@ pub(crate) struct Connection {
     pub(crate) amount: Amount,
 }
 
-/// The connection that the list of a modulator selects.
+/// The connection that the list of what a source moves selects.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SelectedConnection {
-    /// The place among the assignments of the track. If the modulator has no connection there, the
-    /// next one is selected.
+    /// The place among the assignments of the track. If the source has no connection there, the next
+    /// one is selected.
     pub(crate) index: u8,
     /// What the connection moved before a turn to 0 removed it. It stays in the list, so that a
     /// turn that goes on changes no other one.
     pub(crate) removed: Option<Destination>,
 }
 
-/// The connections that a change of a modulator has no room for.
+/// The track has no free connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Limit {
-    /// Those that run for each voice.
-    OfVoices,
-    /// Those of the whole track.
-    OfTrack,
-}
+pub(crate) struct NoFreeConnection;
 
-/// The four modulators of a track and what they move.
+/// The four modulators and the four macros of a track, and what they and the notes move.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Modulators {
     settings: [ModulatorSettings; SLOTS],
+    macros: [Norm; MACROS],
     assignments: [Option<Assignment>; CONNECTIONS],
 }
 
 impl Modulators {
     const START: Self = Self {
         settings: [ModulatorSettings::START; SLOTS],
+        macros: [Norm::ZERO; MACROS],
         assignments: [None; CONNECTIONS],
     };
 
@@ -326,7 +341,21 @@ impl Modulators {
         settings.unwrap_or(&self.settings[0])
     }
 
-    /// Returns what the modulators move, in the order of the connections in a patch.
+    /// Returns the values of the macros.
+    ///
+    /// The function is safe to call in the audio path.
+    #[must_use]
+    pub const fn macros(&self) -> &[Norm; MACROS] {
+        &self.macros
+    }
+
+    /// Returns the value of a macro.
+    pub(crate) fn macro_value(&self, number: MacroIndex) -> Norm {
+        let value = self.macros.get(usize::from(number.number()));
+        value.copied().unwrap_or_default()
+    }
+
+    /// Returns what moves the parameters, in the order of the connections in a patch.
     ///
     /// The function is safe to call in the audio path.
     #[must_use]
@@ -334,34 +363,34 @@ impl Modulators {
         &self.assignments
     }
 
-    /// Returns the amount by which a modulator moves a parameter, which is 0 without an
+    /// Returns the amount by which a source moves a parameter, which is 0 without an
     /// assignment.
-    pub(crate) fn amount(&self, slot: SlotIndex, destination: Destination) -> Amount {
-        let found = self.place(slot, destination);
+    pub(crate) fn amount(&self, source: Source, destination: Destination) -> Amount {
+        let found = self.place(source, destination);
         found.map_or(Amount::ZERO, |(_, assignment)| assignment.amount)
     }
 
-    fn place(&self, slot: SlotIndex, destination: Destination) -> Option<(u8, Assignment)> {
+    fn place(&self, source: Source, destination: Destination) -> Option<(u8, Assignment)> {
         let mut assignments = (0..).zip(self.assignments);
         assignments.find_map(|(index, assignment)| {
             let assignment = assignment?;
-            let is_same = (assignment.slot, assignment.destination) == (slot, destination);
+            let is_same = (assignment.source, assignment.destination) == (source, destination);
             is_same.then_some((index, assignment))
         })
     }
 
-    /// Returns the connections of a modulator for its list, with the selected one also after its
+    /// Returns the connections of a source for its list, with the selected one also after its
     /// removal.
     pub(crate) fn connections(
         &self,
-        slot: SlotIndex,
+        source: Source,
         selected: SelectedConnection,
     ) -> impl Iterator<Item = Connection> {
         (0..)
             .zip(self.assignments)
             .filter_map(move |(index, assignment)| {
                 let (destination, amount) = match assignment {
-                    Some(assignment) if assignment.slot == slot => {
+                    Some(assignment) if assignment.source == source => {
                         (assignment.destination, assignment.amount)
                     }
                     None if index == selected.index => (selected.removed?, Amount::ZERO),
@@ -375,15 +404,24 @@ impl Modulators {
             })
     }
 
-    /// Returns how many parameters a modulator moves.
-    pub(crate) fn count(&self, slot: SlotIndex) -> usize {
+    /// Returns how many parameters a source moves.
+    pub(crate) fn count(&self, source: Source) -> usize {
         let assignments = self.assignments.iter().flatten();
         assignments
-            .filter(|assignment| assignment.slot == slot)
+            .filter(|assignment| assignment.source == source)
             .count()
     }
 
-    /// Returns how far below and above its value all modulators together can move a parameter,
+    /// Returns the lowest and the highest value of a source.
+    fn outputs(&self, source: Source) -> (f32, f32) {
+        match source {
+            Source::Slot(slot) => self.get(slot).outputs(),
+            Source::Macro(_) | Source::NoteLevel => (0.0, 1.0),
+            Source::KeyTracking | Source::NoteRandom => (-1.0, 1.0),
+        }
+    }
+
+    /// Returns how far below and above its value all sources together can move a parameter,
     /// or `None` if nothing moves it.
     pub(crate) fn reach(&self, destination: Destination) -> Option<(f32, f32)> {
         let assignments = self.assignments.iter().flatten();
@@ -391,18 +429,10 @@ impl Modulators {
             .filter(|assignment| assignment.destination == destination)
             .fold(None, |reach, assignment| {
                 let (low, high) = reach.unwrap_or_default();
-                let (least, most) = self.get(assignment.slot).outputs();
+                let (least, most) = self.outputs(assignment.source);
                 let ends = [least, most].map(|output| assignment.amount.to_f32() * output);
                 Some((low + ends[0].min(ends[1]), high + ends[0].max(ends[1])))
             })
-    }
-
-    /// Returns how many parameters of voices a modulator moves.
-    fn voice_count(&self, slot: SlotIndex) -> usize {
-        let assignments = self.assignments.iter().flatten();
-        assignments
-            .filter(|assignment| assignment.slot == slot && assignment.destination.is_per_voice())
-            .count()
     }
 
     /// Returns the assignments to a module, each with its place.
@@ -413,43 +443,16 @@ impl Modulators {
             .filter(move |(_, assignment)| assignment.destination.place == place)
     }
 
-    /// Returns how many assignments run for each voice if the modulator in `slot` has this kind.
-    fn voice_assignments(&self, slot: SlotIndex, kind: ModulatorKind) -> usize {
-        SlotIndex::all()
-            .filter(|other| {
-                let kind = if *other == slot {
-                    kind
-                } else {
-                    self.get(*other).kind
-                };
-                scope(kind) == Scope::Voice
-            })
-            .map(|other| self.voice_count(other))
-            .sum()
-    }
-
-    /// Returns whether a modulator uses up connections of this limit. The one in `turned` asked
-    /// for more of them.
-    pub(crate) fn fills(&self, slot: SlotIndex, limit: Limit, turned: SlotIndex) -> bool {
-        match limit {
-            Limit::OfVoices => {
-                let runs = slot == turned || self.get(slot).scope() == Scope::Voice;
-                runs && self.voice_count(slot) > 0
-            }
-            Limit::OfTrack => self.count(slot) > 0,
-        }
-    }
-
     /// Returns the place of an assignment and what it holds after a turn, or `None` if nothing
     /// changes. A new one takes the place `wanted` if that is free.
     pub(crate) fn assigned(
         &self,
-        slot: SlotIndex,
+        source: Source,
         destination: Destination,
         wanted: Option<u8>,
         detents: i8,
-    ) -> Result<Option<(u8, Option<Assignment>)>, Limit> {
-        let found = self.place(slot, destination);
+    ) -> Result<Option<(u8, Option<Assignment>)>, NoFreeConnection> {
+        let found = self.place(source, destination);
         let old = found.map_or(Amount::ZERO, |(_, assignment)| assignment.amount);
         let amount = moved(old, detents, ASSIGNED);
         if amount == old {
@@ -458,22 +461,15 @@ impl Modulators {
         let index = if let Some((index, _)) = found {
             index
         } else {
-            let kind = self.get(slot).kind;
-            if destination.is_per_voice()
-                && scope(kind) == Scope::Voice
-                && self.voice_assignments(slot, kind) >= VOICE_CONNECTIONS
-            {
-                return Err(Limit::OfVoices);
-            }
             let free = (0..).zip(&self.assignments);
             let mut free = free.filter(|(_, other)| other.is_none());
-            let first = free.clone().next().ok_or(Limit::OfTrack)?;
+            let first = free.clone().next().ok_or(NoFreeConnection)?;
             free.find(|(index, _)| Some(*index) == wanted)
                 .unwrap_or(first)
                 .0
         };
         let assignment = Assignment {
-            slot,
+            source,
             destination,
             amount,
         };
@@ -481,28 +477,6 @@ impl Modulators {
             index,
             (amount != Amount::ZERO).then_some(assignment),
         )))
-    }
-
-    /// Returns the kind after a turn. A kind without room for the assignments is skipped, and
-    /// the limit then tells why.
-    pub(crate) fn turned_kind(
-        &self,
-        slot: SlotIndex,
-        detents: i8,
-    ) -> (ModulatorKind, Option<Limit>) {
-        let old = self.get(slot).kind;
-        let mut place = (old as usize)
-            .saturating_add_signed(detents.into())
-            .min(KINDS - 1);
-        let mut limit = None;
-        while let Some(kind) = ModulatorKind::ALL.get(place).copied() {
-            if kind == old || self.voice_assignments(slot, kind) <= VOICE_CONNECTIONS {
-                return (kind, limit);
-            }
-            limit = Some(Limit::OfVoices);
-            place = place.wrapping_add_signed(detents.signum().into());
-        }
-        (old, limit)
     }
 }
 
@@ -520,11 +494,25 @@ pub(crate) fn moved(amount: Amount, detents: i8, step: i16) -> Amount {
     i16::try_from(new).map_or(amount, |steps| Amount::new(steps).unwrap_or(amount))
 }
 
+/// Moves a macro by whole percent.
+pub(crate) fn moved_macro(value: Norm, detents: i8) -> Norm {
+    let percent = i32::from(percent_of(value) + i16::from(detents)).clamp(0, 100);
+    let steps = (percent * i32::from(Norm::ONE.steps()) + 50) / 100;
+    u16::try_from(steps).map_or(value, Norm::saturating)
+}
+
+/// Returns a value in whole percent.
+pub(crate) fn percent_of(value: Norm) -> i16 {
+    let one = i32::from(Norm::ONE.steps());
+    let percent = (i32::from(value.steps()) * 100 + one / 2) / one;
+    i16::try_from(percent).unwrap_or(100)
+}
+
 pub(crate) fn moved_step(amount: Amount, detents: i8) -> Amount {
     moved(amount, detents, STEP)
 }
 
-/// The modulators of the four tracks of a project.
+/// The modulators and the macros of the four tracks of a project.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Modulation([Modulators; TRACKS]);
 
@@ -535,7 +523,7 @@ impl Default for Modulation {
 }
 
 impl Modulation {
-    /// Creates four LFOs for each track, which move nothing.
+    /// Creates four LFOs and four macros at 0 for each track, which move nothing.
     ///
     /// A constant or a static holds the result without a temporary copy on the stack.
     #[must_use]
@@ -559,32 +547,27 @@ impl Modulation {
             .unwrap_or(&self.0[0])
     }
 
-    /// Returns whether the screens show every modulator of a patch, and all that they move.
-    ///
-    /// No screen has the macros yet, so a patch with the value of one is refused.
-    pub(crate) fn can_read(patch: &Patch) -> bool {
-        let has_macros = MACRO_PARAMETERS.iter().any(|descriptor| {
-            let parameter = patch.parameter(Place::Channel, descriptor.number());
-            parameter.is_some_and(|parameter| patch.base(parameter) != Norm::ZERO)
-        });
-        !has_macros
-            && SlotIndex::all().all(|slot| {
-                let modulator = patch.slot(slot);
-                modulator.is_some_and(|modulator| modulator.scope() == scope(modulator.kind()))
-            })
-            && ConnectionIndex::all().all(|index| {
-                let connection = patch.connection(index);
-                connection.is_none_or(|connection| Assignment::read(connection, patch).is_some())
-            })
+    /// Returns whether the screens show every modulator in the patch of a track, and all that
+    /// the modulators, the macros, and the notes move.
+    pub(crate) fn can_read(track: TrackIndex, patch: &Patch) -> bool {
+        let kind = Session::kind(track);
+        let mut connections = ConnectionIndex::all().filter_map(|index| patch.connection(index));
+        SlotIndex::all().all(|slot| patch.slot(slot).is_some())
+            && connections.all(|connection| Assignment::read(connection, kind, patch).is_some())
     }
 
-    /// Takes the modulators of a track from its patch, and what they move. The kinds that are
-    /// not in use get their defaults.
+    /// Takes the modulators and the macros of a track from its patch, and what moves its
+    /// parameters. The kinds of modulators that are not in use get their defaults.
     pub(crate) fn read(&mut self, track: TrackIndex, patch: &Patch) {
         let Some(modulators) = self.0.get_mut(usize::from(track.number())) else {
             return;
         };
         modulators.clone_from(const { &Modulators::START });
+        for (number, value) in (0..).zip(&mut modulators.macros) {
+            if let Some(parameter) = patch.parameter(Place::Channel, number) {
+                *value = patch.base(parameter);
+            }
+        }
         for (slot, settings) in SlotIndex::all().zip(&mut modulators.settings) {
             if let Some(modulator) = patch.slot(slot) {
                 settings.kind = modulator.kind();
@@ -599,9 +582,10 @@ impl Modulation {
                 settings.steps = *patch.steps(slot);
             }
         }
+        let kind = Session::kind(track);
         for (index, entry) in ConnectionIndex::all().zip(&mut modulators.assignments) {
             let connection = patch.connection(index);
-            *entry = connection.and_then(|connection| Assignment::read(connection, patch));
+            *entry = connection.and_then(|connection| Assignment::read(connection, kind, patch));
         }
     }
 
@@ -630,6 +614,11 @@ impl Modulation {
                 let old = core::mem::replace(entry, Assignment::from_bytes(value));
                 return Some(old.map_or([0; OTHER_BYTES], Assignment::to_bytes));
             }
+            Part::Macro(index) => {
+                let entry = track.macros.get_mut(usize::from(index.number()))?;
+                let old = core::mem::replace(entry, Norm::saturating(number));
+                return Some(bytes_of(old.steps().to_le_bytes()));
+            }
             Part::Item(slot, item) => (slot, item),
         };
         let settings = track.settings.get_mut(usize::from(slot.number()))?;
@@ -650,10 +639,15 @@ impl Modulation {
                 core::mem::replace(entry, new).steps().to_le_bytes()
             }
         };
-        let mut bytes = [0; OTHER_BYTES];
-        [bytes[0], bytes[1]] = old;
-        Some(bytes)
+        Some(bytes_of(old))
     }
+}
+
+/// Returns the bytes of an entry of the undo that needs only two of them.
+pub(crate) fn bytes_of(value: [u8; 2]) -> [u8; OTHER_BYTES] {
+    let mut bytes = [0; OTHER_BYTES];
+    [bytes[0], bytes[1]] = value;
+    bytes
 }
 
 /// A part of the modulators of a track that changes as a whole.
@@ -661,6 +655,7 @@ impl Modulation {
 pub(crate) enum Part {
     /// The assignment at this place.
     Assignment(u8),
+    Macro(MacroIndex),
     Item(SlotIndex, Item),
 }
 
@@ -683,10 +678,12 @@ impl Part {
 
     const FIRST_STEP: u8 = (KINDS * SLOT_PARAMETERS) as u8;
     const KIND: u8 = Self::FIRST_STEP + STEPS as u8;
+    const FIRST_MACRO: u8 = CONNECTIONS as u8;
 
     pub(crate) const fn to_bytes(self) -> [u8; 2] {
         match self {
             Self::Assignment(index) => [SLOTS as u8, index],
+            Self::Macro(index) => [SLOTS as u8, Self::FIRST_MACRO + index.number()],
             Self::Item(slot, item) => {
                 let item = match item {
                     Item::Value(kind, number) => kind * SLOT_PARAMETERS as u8 + number,
@@ -700,7 +697,10 @@ impl Part {
 
     pub(crate) fn from_bytes([slot, item]: [u8; 2]) -> Option<Self> {
         if usize::from(slot) == SLOTS {
-            return Some(Self::Assignment(item));
+            return Some(match item.checked_sub(Self::FIRST_MACRO) {
+                None => Self::Assignment(item),
+                Some(index) => Self::Macro(MacroIndex::new(index).ok()?),
+            });
         }
         let parameters = SLOT_PARAMETERS as u8;
         let item = match item.checked_sub(Self::FIRST_STEP) {
@@ -797,12 +797,16 @@ pub(crate) fn parameter(kind: ModulatorKind, name: &str) -> Option<&'static Desc
 
 #[cfg(test)]
 mod tests {
-    use vave_mod::{Amount, ModulatorKind, Norm, SlotIndex};
+    use vave_engine::SYNTHESIZER;
+    use vave_mod::{
+        Amount, MacroIndex, ModulatorKind, Norm, Scope, SlotIndex, Source, VOICE_CONNECTIONS,
+    };
 
     use super::{
-        Assignment, Destination, Field, Item, ModulatorSettings, Modulators, Part, code, moved,
-        pages, parameter, place_of,
+        Assignment, Destination, Field, Item, ModulatorSettings, Modulators, Part, code, code_of,
+        is_movable, moved, moved_macro, pages, parameter, percent_of, place_of, source_of, sources,
     };
+    use crate::TrackKind;
 
     #[test]
     fn the_pages_show_every_parameter() {
@@ -835,7 +839,7 @@ mod tests {
                 settings.values[kind as usize][usize::from(number)] = *value;
             }
             modulators.assignments[0] = Some(Assignment {
-                slot,
+                source: Source::Slot(slot),
                 destination,
                 amount,
             });
@@ -859,6 +863,38 @@ mod tests {
     }
 
     #[test]
+    fn a_macro_reaches_in_one_direction_and_key_tracking_in_both() {
+        let mut modulators = Modulators::START;
+        let destination = Destination::of_instrument(8);
+        let macro_source = Source::Macro(MacroIndex::new(2).unwrap());
+        let amount = Amount::new(-Amount::ONE.steps() / 2).unwrap();
+        for (source, reach) in [
+            (macro_source, (-0.5, 0.0)),
+            (Source::KeyTracking, (-0.5, 0.5)),
+        ] {
+            modulators.assignments[0] = Some(Assignment {
+                source,
+                destination,
+                amount,
+            });
+            assert_eq!(modulators.reach(destination), Some(reach));
+        }
+    }
+
+    #[test]
+    fn key_tracking_never_needs_more_connections_for_each_voice_than_a_patch_has() {
+        let parameters = SYNTHESIZER.parameters().iter();
+        let of_voices = parameters
+            .filter(|parameter| is_movable(parameter) && parameter.scope() == Scope::Voice);
+        assert!((1..=VOICE_CONNECTIONS).contains(&of_voices.count()));
+        for kind in [TrackKind::Drums, TrackKind::Sampler] {
+            assert!(sources(kind).all(|source| source != Source::KeyTracking));
+            assert_eq!(sources(kind).count(), 8);
+        }
+        assert_eq!(sources(TrackKind::Synthesizer).count(), 9);
+    }
+
+    #[test]
     fn an_amount_stops_at_zero_and_at_its_ends() {
         let amount = |steps| Amount::new(steps).unwrap();
         assert_eq!(moved(amount(163), -1, 163), Amount::ZERO);
@@ -866,6 +902,19 @@ mod tests {
         assert_eq!(moved(Amount::ZERO, -1, 163), amount(-163));
         assert_eq!(moved(amount(16_300), 1, 163), Amount::ONE);
         assert_eq!(moved(amount(-16_300), -9, 163), amount(-16_384));
+    }
+
+    #[test]
+    fn a_macro_reaches_each_percent_and_both_ends() {
+        let mut value = Norm::ZERO;
+        for percent in 1..=100 {
+            value = moved_macro(value, 1);
+            assert_eq!(percent_of(value), percent);
+        }
+        assert_eq!(value, Norm::ONE);
+        assert_eq!(moved_macro(value, 1), Norm::ONE);
+        assert_eq!(percent_of(moved_macro(value, -40)), 60);
+        assert_eq!(moved_macro(value, -120), Norm::ZERO);
     }
 
     #[test]
@@ -877,8 +926,16 @@ mod tests {
                 assert_eq!(Part::from_bytes(part.to_bytes()), Some(part));
             }
         }
-        let part = Part::Assignment(31);
-        assert_eq!(Part::from_bytes(part.to_bytes()), Some(part));
+        let macros = MacroIndex::all().map(Part::Macro);
+        for part in macros.chain([Part::Assignment(0), Part::Assignment(31)]) {
+            assert_eq!(Part::from_bytes(part.to_bytes()), Some(part));
+        }
+        let mut count = 0;
+        for (code, source) in (0..32).filter_map(|code| Some((code, source_of(code)?))) {
+            assert_eq!(code_of(source), code);
+            count += 1;
+        }
+        assert_eq!(count, 11);
         let places = (0..12).filter_map(|number| Some((number, place_of(number)?)));
         let mut count = 0;
         for (number, place) in places {

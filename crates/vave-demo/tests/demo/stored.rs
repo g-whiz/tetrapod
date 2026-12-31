@@ -6,13 +6,15 @@ use vave_demo::{Frame, KeepError, Keeper, KeeperMemory, RamFlash, open_project, 
 use vave_engine::{CHANNEL, KIT, MIXER, chops::Chop};
 use vave_mod::{
     Amount, Connection, ConnectionIndex, Curve, MacroIndex, Modulator, ModulatorKind, Norm, Patch,
-    PatchChange, Place, Scope, SlotIndex, Source,
+    PatchChange, Place, SlotIndex, Source,
 };
 use vave_project::{
     FlashError, FlashPlace, PAGE_BYTES, PLACE_BYTES, PageIndex, Progress, Project, ProjectFlash,
     ProjectSlot, SectorIndex, SharedModule, Store, write_copy,
 };
-use vave_seq::{ClipIndex, Command, Key as MusicalKey, Launch, Mode, TRACKS, TrackIndex};
+use vave_seq::{
+    ClipIndex, Command, Key as MusicalKey, Launch, Mode, RecordSettings, TRACKS, TrackIndex,
+};
 use vave_ui::canvas::{Canvas, Colour, Pixels, ROWS, WIDTH};
 use vave_ui::{
     Button, Control, Event, Interface, Key, Knob, Screen, Session, Time, fill_with_demo,
@@ -747,24 +749,26 @@ fn parameters(patch: &Patch) -> Vec<(Place, u8, Curve)> {
 }
 
 #[test]
-fn a_project_with_the_value_of_a_macro_is_refused() {
+fn the_values_of_the_macros_come_back() {
     let mut session = Box::new(Session::new());
     fill_with_demo(&mut session).unwrap();
-    for track in TrackIndex::all() {
+    let mut project = project_of(&session);
+    let value = |track: TrackIndex, number: u8| {
+        Norm::saturating(100 * u16::from(track.number()) + u16::from(number) + 1)
+    };
+    for (track, patch) in TrackIndex::all().zip(project.parts_mut().1) {
         for number in 0..4 {
-            let mut project = project_of(&session);
-            let patch = &mut project.parts_mut().1[usize::from(track.number())];
             let parameter = patch.parameter(Place::Channel, number).unwrap();
-            patch
-                .apply(&PatchChange::Base(parameter, Norm::HALF))
-                .unwrap();
-            assert_eq!(
-                is_refused_or_kept(&project),
-                (true, true),
-                "macro {number} of {track:?}"
-            );
+            let change = PatchChange::Base(parameter, value(track, number));
+            patch.apply(&change).unwrap();
         }
     }
+    open_project(&project, &mut session).unwrap();
+    for track in TrackIndex::all() {
+        let expected = [0, 1, 2, 3].map(|number| value(track, number));
+        assert_eq!(session.modulation().track(track).macros(), &expected);
+    }
+    assert!(stored(&session) == bytes_of(&project));
 }
 
 /// Returns a change of a patch after which no screen shows all of it.
@@ -910,23 +914,27 @@ fn no_value_of_a_project_that_opens_is_lost_at_the_next_save() {
             );
         }
         for kind in ModulatorKind::ALL {
-            for scope in [Scope::Track, Scope::Voice] {
-                let mut project = project_of(&device.session);
-                let patch = &mut project.parts_mut().1[track];
-                for index in ConnectionIndex::all() {
-                    let change = PatchChange::Connection(index, None);
-                    patch.apply(&change).unwrap();
-                }
-                let modulator = Some(Modulator::new(kind, scope));
-                patch.apply(&PatchChange::Slot(slot, modulator)).unwrap();
-                check(&project, format!("{modulator:?} on track {track}"));
+            let mut project = project_of(&device.session);
+            let patch = &mut project.parts_mut().1[track];
+            for index in ConnectionIndex::all() {
+                let change = PatchChange::Connection(index, None);
+                patch.apply(&change).unwrap();
             }
+            let modulator = Some(Modulator::new(kind));
+            patch.apply(&PatchChange::Slot(slot, modulator)).unwrap();
+            check(&project, format!("{modulator:?} on track {track}"));
         }
     }
     let mut project = project_of(&device.session);
     let settings = project.settings_mut();
     *settings = settings.with_mode(MusicalKey::new(2).unwrap(), Mode::Dorian);
     check(&project, "the key and the mode".to_owned());
+    let mut project = project_of(&device.session);
+    for bits in 0..8 {
+        let settings = project.settings_mut();
+        *settings = settings.with_record_settings(RecordSettings::from_bits(bits).unwrap());
+        check(&project, format!("the settings {bits} of a recording"));
+    }
     assert!(lost.is_empty(), "lost: {lost:#?}");
     assert!(kept > 350, "only {kept} values are kept");
 }

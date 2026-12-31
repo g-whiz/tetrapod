@@ -64,13 +64,17 @@ exists = "The selected engine exists."
 playing = "The song plays."
 armed = "A track is armed."
 effect = "The slot holds an effect."
+take = "A take runs, or waits for the song or its clip."
 active-effect = "The slot holds an effect that is on."
+assigned-macro = "The macro moves something."
+movable = "The chosen source can move the value of the knob, which is no choice and no switch."
 
 [groups.top]
 rest = { GLO = "pulse" }
 controls = [
     { control = "HOME", holding = "GLO", does = "opens", to = "overview", light = "solid", what = "Leads straight to the overview", source = "proposal, in place of holding HOME" },
     { control = "PLAY", does = "starts", light = "solid", what = "Starts the song", source = "OD-158" },
+    { control = "REC", does = "starts", light = "beat", when = "take", what = "Ends a take, and flashes fast until the take begins", source = "proposal" },
     { control = "SAVE", does = "saves", light = "solid", when = "unsaved", what = "Saves the project", source = "OD-157" },
     { control = "EDIT", holding = "GLO", does = "opens", to = "settings-project", light = "solid", what = "Opens the global values with the battery", source = "OD-218" },
 ]
@@ -84,11 +88,14 @@ controls = [
 [groups.of-track]
 rest = { LFO = "pulse" }
 controls = [
-    { control = "EDIT", holding = "LFO", does = "opens", to = "modulators", light = "solid", what = "Opens the four modulators of the track", source = "assumption" },
-    { control = "REC", holding = "GLO", does = "opens", to = "record-settings", light = "solid", what = "Opens the settings of the recording", source = "proposal", built = false },
+    { control = "EDIT", holding = "LFO", does = "opens", to = [
+        "modulators",
+        "connections-other",
+    ], light = "solid", what = "Opens the four modulators of the track, or the list of what the chosen macro or the key tracking moves", source = "assumption, and proposal for the list" },
+    { control = "REC", holding = "GLO", does = "opens", to = "record-settings", light = "solid", what = "Opens the settings of the recording", source = "proposal" },
     { control = "FX", does = "opens", to = "effects", light = "solid", what = "Opens the effects of the track", source = "OD-157" },
     { control = "ARP", does = "opens", to = "note-effects", light = "solid", what = "Opens the note effects of the track", source = "OD-157", built = false },
-    { control = "REC", does = "starts", light = "solid", what = "Begins or ends a recording", source = "proposal", built = false },
+    { control = "REC", does = "starts", light = "solid", active = "beat", what = "Begins or ends a take, and flashes fast until the take begins", source = "proposal" },
 ]
 
 [groups.track]
@@ -104,11 +111,11 @@ controls = [
 [groups.assign]
 rest = { LFO = "pulse" }
 controls = [
-    { control = "KNOB 1", holding = "LFO", does = "changes", feature = "assign", shows = "an arrow at the value", what = "Assigns the chosen modulator to the value of the knob, and sets the amount", source = "OD-108" },
-    { control = "KNOB 2", holding = "LFO", does = "changes", feature = "assign", shows = "an arrow at the value", what = "As knob 1", source = "OD-108" },
-    { control = "KNOB 3", holding = "LFO", does = "changes", feature = "assign", shows = "an arrow at the value", what = "As knob 1", source = "OD-108" },
-    { control = "KNOB 4", holding = "LFO", does = "changes", feature = "assign", shows = "an arrow at the value", what = "As knob 1", source = "OD-108" },
-    { control = "ALGORITHM", holding = "LFO", does = "selects", feature = "assign", shows = "the badge of the modulator", what = "Chooses the modulator to assign", source = "OD-108" },
+    { control = "KNOB 1", holding = "LFO", does = "changes", feature = "assign", when = "movable", shows = "an arrow at the value", what = "Assigns the chosen modulator, macro, or key tracking to the value of the knob, and sets the amount", source = "OD-108" },
+    { control = "KNOB 2", holding = "LFO", does = "changes", feature = "assign", when = "movable", shows = "an arrow at the value", what = "As knob 1", source = "OD-108" },
+    { control = "KNOB 3", holding = "LFO", does = "changes", feature = "assign", when = "movable", shows = "an arrow at the value", what = "As knob 1", source = "OD-108" },
+    { control = "KNOB 4", holding = "LFO", does = "changes", feature = "assign", when = "movable", shows = "an arrow at the value", what = "As knob 1", source = "OD-108" },
+    { control = "ALGORITHM", holding = "LFO", does = "selects", feature = "assign", shows = "the badge of the source", what = "Chooses the modulator, the macro, or the key tracking to assign", source = "OD-108, OD-233" },
 ]
 
 [groups.sound]
@@ -198,7 +205,6 @@ controls = [
     ], what = "Show the screen until the release", source = "OD-77" },
     { control = "BLACK 3-6", does = "opens", to = [
         "performance-effects",
-        "macros",
         "free",
     ], what = "Switch to screens that are empty so far", source = "proposal" },
     { control = "BLACK 7-10", does = "starts", feature = "start a scene", light = "off", active = "beat", what = "Start scenes 1 to 4", source = "proposal" },
@@ -300,7 +306,10 @@ controls = [
         "steps-sampler",
         "steps-melody",
     ], light = "solid", what = "Opens the steps of the last clip of the track, until the scenes exist", source = "code", interim = true },
-    { control = "EDIT", holding = "LFO", does = "opens", to = "modulators", light = "solid", what = "Opens the four modulators of the selected track", source = "assumption" },
+    { control = "EDIT", holding = "LFO", does = "opens", to = [
+        "modulators",
+        "connections-other",
+    ], light = "solid", what = "Opens the four modulators of the selected track, or the list of what the chosen macro or the key tracking moves", source = "assumption, and proposal for the list" },
     { control = "WHITE 1-16", holding = "GLO", does = "opens", to = "clip-settings", light = "solid", what = "Opens the settings of the clip and launches nothing", source = "proposal", built = false },
     { control = "HOME", does = "opens", to = "projects", light = "solid", when = "projects", what = "Opens the list of projects", source = "OD-110" },
     { control = "PLAY", does = "starts", to = "overview-playing", light = "solid", what = "Starts the song", source = "OD-158" },
@@ -379,20 +388,31 @@ base = "overview"
 level = 2
 parent = "projects"
 built = true
-looks = "The icon of the armed track on a white square"
-try = "REC"
+looks = "The icon of the armed track on a white square, and four macros"
+try = [
+    "REC",
+    "SELECT 2, EDIT, +LFO, ALGORITHM 4, KNOB 1 5, ALGORITHM 1, KNOB 1 5, ALGORITHM 1, KNOB 1 5, ALGORITHM 1, KNOB 1 5, -LFO, HOME, REC, KNOB 1 50, KNOB 2 50, KNOB 3 50, KNOB 4 50",
+]
 screen = "Overview"
 controls = [
     { control = "HOME", does = "changes", to = "overview", light = "solid", what = "Ends the arming", means = "ends the arming", source = "OD-204" },
     { control = "REC", does = "changes", to = "overview", light = "beat", what = "Ends the arming, or arms the selected track instead", means = "arms a track", source = "OD-204, OD-219" },
-    { control = "OCT-", does = "changes", feature = "octave", light = "solid", when = "previous", what = "Moves the keys of a synthesizer down by an octave", means = "octave", source = "proposal" },
-    { control = "OCT+", does = "changes", feature = "octave", light = "solid", when = "next", what = "Moves the keys of a synthesizer up by an octave", means = "octave", source = "proposal" },
+    { control = "OCT-", does = "changes", feature = "octave", unseen = "The octave, which only the sound of the keys tells", light = "solid", when = "previous", what = "Moves the keys of a synthesizer down by an octave", means = "octave", source = "proposal" },
+    { control = "OCT+", does = "changes", feature = "octave", unseen = "The octave, which only the sound of the keys tells", light = "solid", when = "next", what = "Moves the keys of a synthesizer up by an octave", means = "octave", source = "proposal" },
     { control = "WHITE 1-16", does = "plays", sign = "The key lights while it sounds, and the clip lights go out", what = "Play the armed track", source = "OD-204" },
     { control = "BLACK 1-2", does = "plays", sign = "The key lights while it sounds", what = "Play the armed track", source = "OD-204" },
     { control = "BLACK 1-2", gesture = "preview", does = "nothing", what = "Nothing more", source = "OD-204" },
     { control = "BLACK 3-6", does = "plays", sign = "The key lights while it sounds", what = "Play the armed track", source = "OD-204" },
     { control = "BLACK 7-10", does = "plays", sign = "The key lights while it sounds", what = "Play the armed track", source = "OD-204" },
     { control = "BLACK 11", does = "plays", sign = "The key lights while it sounds", what = "Plays the armed track", source = "OD-204" },
+    { control = "KNOB 1", does = "changes", when = "assigned-macro", shows = "the badge and the value of the macro, and what it moves", what = "Changes macro 1 of the armed track", source = "OD-233" },
+    { control = "KNOB 2", does = "changes", when = "assigned-macro", shows = "the badge and the value of the macro, and what it moves", what = "Changes macro 2 of the armed track", source = "OD-233" },
+    { control = "KNOB 3", does = "changes", when = "assigned-macro", shows = "the badge and the value of the macro, and what it moves", what = "Changes macro 3 of the armed track", source = "OD-233" },
+    { control = "KNOB 4", does = "changes", when = "assigned-macro", shows = "the badge and the value of the macro, and what it moves", what = "Changes macro 4 of the armed track", source = "OD-233" },
+    { control = "KNOB 1", holding = "LFO", does = "nothing", what = "Nothing, because no source moves a macro", source = "proposal" },
+    { control = "KNOB 2", holding = "LFO", does = "nothing", what = "Nothing, because no source moves a macro", source = "proposal" },
+    { control = "KNOB 3", holding = "LFO", does = "nothing", what = "Nothing, because no source moves a macro", source = "proposal" },
+    { control = "KNOB 4", holding = "LFO", does = "nothing", what = "Nothing, because no source moves a macro", source = "proposal" },
     { control = "EDIT", holding = "WHITE 1-16", does = "nothing", what = "Nothing more than without the key", source = "proposal" },
     { control = "WHITE 1-16", holding = "GLO", does = "nothing", what = "Nothing, because the keys play the armed track", source = "proposal" },
 ]
@@ -424,16 +444,19 @@ controls = [
 
 [[context]]
 id = "record-settings"
-name = "Settings of the recording while REC is held"
+name = "Settings of a recording"
 level = 4
 parent = "track-synth"
-built = false
-temporary = true
-looks = "Three values over the screen"
+built = true
+looks = "The clicks of the count-in before the first bar of a take"
+try = "EDIT, +GLO, REC, -GLO"
+screen = "Recording"
+use = ["top", "undo"]
 controls = [
-    { control = "KNOB 1", does = "changes", shows = "the value", what = "Sets how notes snap to steps", source = "proposal" },
-    { control = "KNOB 2", does = "changes", shows = "the value", what = "Sets the count-in", source = "proposal" },
-    { control = "KNOB 3", does = "changes", shows = "the value", what = "Sets the clicks", source = "proposal" },
+    { control = "KNOB 1", does = "changes", shows = "the notes on the lines or beside them", what = "Sets whether notes snap to the steps", source = "proposal" },
+    { control = "KNOB 2", does = "changes", shows = "the clicks before the take", what = "Sets the count-in", source = "proposal" },
+    { control = "KNOB 3", does = "changes", shows = "the clicks during the take", what = "Sets the metronome", source = "proposal" },
+    { control = "HOME", does = "opens", to = "?", light = "solid", what = "Leads back to the screen before", source = "code" },
 ]
 
 [[context]]
@@ -447,7 +470,10 @@ try = "BLACK 2"
 screen = "Mixer"
 use = ["top", "undo", "assign", "screen-keys"]
 controls = [
-    { control = "EDIT", holding = "LFO", does = "opens", to = "modulators", light = "solid", what = "Opens the four modulators of the selected track", source = "assumption" },
+    { control = "EDIT", holding = "LFO", does = "opens", to = [
+        "modulators",
+        "connections-other",
+    ], light = "solid", what = "Opens the four modulators of the selected track, or the list of what the chosen macro or the key tracking moves", source = "assumption, and proposal for the list" },
     { control = "HOME", does = "opens", to = "overview", light = "solid", what = "Leads to the overview", source = "code" },
     { control = "FX", does = "opens", to = "sends", light = "solid", what = "Opens the effects of the two sends", source = "OD-157" },
     { control = "SELECT", does = "selects", shows = "the yellow row", what = "Selects the row", source = "proposal" },
@@ -481,30 +507,15 @@ controls = [
 ]
 
 [[context]]
-id = "macros"
-name = "Macros, empty so far"
+id = "free"
+name = "Three screens without a use"
 level = 3
 parent = "overview"
 built = true
 empty = true
 looks = "An empty panel"
 try = "BLACK 4"
-screen = "Macros"
-use = ["top", "undo", "screen-keys"]
-controls = [
-    { control = "HOME", does = "opens", to = "overview", light = "solid", what = "Leads to the overview", source = "code" },
-]
-
-[[context]]
-id = "free"
-name = "Two screens without a use"
-level = 3
-parent = "overview"
-built = true
-empty = true
-looks = "An empty panel"
-try = "BLACK 5"
-screen = ["FirstFree", "SecondFree"]
+screen = ["FirstFree", "SecondFree", "ThirdFree"]
 use = ["top", "undo", "screen-keys"]
 controls = [
     { control = "HOME", does = "opens", to = "overview", light = "solid", what = "Leads to the overview", source = "code" },
@@ -942,9 +953,9 @@ controls = [
     { control = "KNOB 2", does = "changes", when = "active-effect", shows = "the value, and the brightness of the two ways of the sound", what = "Changes the mix of the effect in slot 2", source = "a wish of the owner of 2026-12-29" },
     { control = "KNOB 3", does = "changes", when = "active-effect", shows = "the value, and the brightness of the two ways of the sound", what = "Changes the mix of the effect in slot 3", source = "a wish of the owner of 2026-12-29" },
     { control = "KNOB 4", does = "changes", when = "effect", shows = "the line through or past the slot", what = "Switches the effect in the selected slot on or off", source = "OD-215, and a proposal for the knob" },
-    { control = "KNOB 1", holding = "LFO", does = "changes", feature = "assign", when = "active-effect", shows = "an arrow at the value", what = "Assigns the chosen modulator to the mix of slot 1, and sets the amount", source = "OD-108" },
-    { control = "KNOB 2", holding = "LFO", does = "changes", feature = "assign", when = "active-effect", shows = "an arrow at the value", what = "Assigns the chosen modulator to the mix of slot 2, and sets the amount", source = "OD-108" },
-    { control = "KNOB 3", holding = "LFO", does = "changes", feature = "assign", when = "active-effect", shows = "an arrow at the value", what = "Assigns the chosen modulator to the mix of slot 3, and sets the amount", source = "OD-108" },
+    { control = "KNOB 1", holding = "LFO", does = "changes", feature = "assign", when = "active-effect", shows = "an arrow at the value", what = "Assigns the chosen source to the mix of slot 1, and sets the amount", source = "OD-108" },
+    { control = "KNOB 2", holding = "LFO", does = "changes", feature = "assign", when = "active-effect", shows = "an arrow at the value", what = "Assigns the chosen source to the mix of slot 2, and sets the amount", source = "OD-108" },
+    { control = "KNOB 3", holding = "LFO", does = "changes", feature = "assign", when = "active-effect", shows = "an arrow at the value", what = "Assigns the chosen source to the mix of slot 3, and sets the amount", source = "OD-108" },
     { control = "KNOB 4", holding = "LFO", does = "nothing", what = "Nothing, because no modulator moves the switch", source = "code" },
     { control = "ALGORITHM", does = "changes", shows = "the icon of the effect", what = "Changes the kind of the effect", replaces = "the effect with its settings", safe = "undo", source = "proposal" },
     { control = "WHITE 1-16", does = "plays", sign = "The keys play the instrument on every screen of a track", what = "Play the instrument", source = "proposal" },
@@ -1064,9 +1075,6 @@ use = [
     "pages",
     "octave-with-seq",
     "insert",
-]
-controls = [
-    { control = "KNOB 2", does = "changes", shows = "the value and its picture", unseen = "A small turn, because the screen shows whole milliseconds", what = "Changes the second value", source = "OD-155" },
 ]
 
 [[context]]
@@ -1237,6 +1245,20 @@ controls = [
 ]
 
 [[context]]
+id = "connections-other"
+name = "Connections of a macro or of the key tracking"
+base = "connections"
+level = 5
+parent = "modulators"
+built = true
+looks = "A list of targets with amounts"
+try = "SELECT 2, EDIT, +LFO, ALGORITHM 4, KNOB 1 5, KNOB 2 5, EDIT, -LFO"
+screen = "Connections"
+controls = [
+    { control = "HOME", does = "opens", to = "modulators", light = "solid", what = "Leads to the four modulators", source = "proposal" },
+]
+
+[[context]]
 id = "sends"
 name = "Effects of the two sends"
 level = 3
@@ -1328,16 +1350,15 @@ name = "Settings of the project"
 level = 3
 parent = "overview"
 built = true
-looks = "A large battery, until the values of the project exist"
+looks = "Four values with a picture each, and the battery"
 try = "+GLO, EDIT, -GLO"
 screen = "Settings"
 use = ["top", "undo"]
-undecided = ["SELECT"]
 controls = [
-    { control = "KNOB 1", does = "changes", shows = "the tempo", what = "Changes the tempo", source = "proposal", built = false },
-    { control = "KNOB 2", does = "changes", shows = "the key", what = "Changes the key", source = "proposal", built = false },
-    { control = "KNOB 3", does = "changes", shows = "the mode", what = "Changes the mode", source = "proposal", built = false },
-    { control = "KNOB 4", does = "changes", shows = "the seed", what = "Changes the seed", source = "proposal", built = false },
+    { control = "KNOB 1", does = "changes", shows = "the tempo", what = "Changes the tempo by whole beats per minute", source = "proposal" },
+    { control = "KNOB 2", does = "changes", shows = "the key", what = "Changes the key", source = "proposal" },
+    { control = "KNOB 3", does = "changes", shows = "the mode", what = "Changes the mode", source = "proposal" },
+    { control = "KNOB 4", does = "changes", shows = "the seed", what = "Changes the seed", source = "proposal" },
     { control = "HOME", does = "opens", to = "?", light = "solid", what = "Leads back to the screen before", source = "code" },
     { control = "OCT+", does = "opens", to = "settings-device", light = "solid", what = "Shows the settings of the device", source = "proposal", built = false },
     { control = "EDIT", does = "opens", to = "seed", light = "solid", what = "Opens the seed", source = "proposal", built = false },
@@ -1355,21 +1376,7 @@ use = ["top", "undo"]
 controls = [
     { control = "HOME", does = "opens", to = "?", light = "solid", what = "Leads to the overview or to the screen before", source = "proposal" },
     { control = "OCT-", does = "opens", to = "settings-project", light = "solid", what = "Shows the settings of the project", source = "proposal" },
-    { control = "OCT+", does = "opens", to = "battery", light = "solid", what = "Shows the battery", source = "proposal" },
     { control = "KNOB 1", does = "changes", shows = "the question on or off", what = "Switches the question about unsaved changes", source = "OD-59" },
-]
-
-[[context]]
-id = "battery"
-name = "Battery page"
-level = 3
-parent = "overview"
-built = false
-looks = "A large battery after the settings of the device"
-use = ["top", "undo"]
-controls = [
-    { control = "HOME", does = "opens", to = "?", light = "solid", what = "Leads to the overview or to the screen before", source = "proposal" },
-    { control = "OCT-", does = "opens", to = "settings-device", light = "solid", what = "Shows the settings of the device", source = "proposal" },
 ]
 
 [[context]]
@@ -1476,7 +1483,7 @@ covers = [
         "WHITE 7-8",
         "WHITE 11-12",
         "WHITE 15-16",
-    ], detail = "press", count = 19 },
+    ], detail = "press", count = 16 },
     { rule = 3, control = "-", contexts = [
         "mixer",
         "sends",
@@ -1500,7 +1507,7 @@ covers = [
     { rule = 5, control = "HOME", contexts = [
         "settings-project",
         "settings-device",
-        "battery",
+        "record-settings",
         "presets",
         "preset-save",
         "mixer",
@@ -1520,13 +1527,12 @@ decided = "proposal"
 reason = "Four dark black keys lead to panels that look alike and hold nothing."
 solution = "The keys do nothing until their screens exist."
 covers = [
-    { rule = 3, control = "BLACK 3-6", count = 5 },
+    { rule = 3, control = "BLACK 3-6", count = 4 },
     { rule = 3, control = "-", contexts = [
         "performance-effects",
-        "macros",
         "free",
-    ], count = 3 },
-    { rule = 8, control = "-", count = 6 },
+    ], count = 2 },
+    { rule = 8, control = "-", count = 4 },
 ]
 
 [[known]]

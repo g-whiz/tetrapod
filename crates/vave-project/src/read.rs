@@ -5,9 +5,9 @@ use vave_mod::{
 };
 use vave_seq::{
     CLIP_NOTES, CLIP_STEPS, ClipId, ClipIndex, ClipSettings, ClipStep, Edit, Key, LANE_PAGES,
-    LaneSettings, NOTE_CHUNKS, NOTES_PER_CHUNK, Note, OCTAVE, PhantomStep, STEP_NOTES,
-    STEPS_PER_PAGE, SceneIndex, StepCount, TRACKS, Tempo, TrackIndex, Tuning, TuningOffset,
-    UserTuningIndex,
+    LaneSettings, NOTE_CHUNKS, NOTES_PER_CHUNK, Note, OCTAVE, PhantomStep, RecordSettings,
+    STEP_NOTES, STEPS_PER_PAGE, SceneIndex, StepCount, TRACKS, Tempo, TrackIndex, Tuning,
+    TuningOffset, UserTuningIndex,
 };
 
 use crate::{
@@ -475,7 +475,10 @@ impl Reader<'_> {
             code::SEED_NEW_AT_START => return Err(input.error(LoadFault::LaterFeature)),
             _ => return Err(input.error(LoadFault::Range)),
         }
-        self.target.set_settings(settings);
+        let recording = RecordSettings::from_bits(input.byte()?);
+        let recording = recording.ok_or_else(|| input.error(LoadFault::LaterFeature))?;
+        self.target
+            .set_settings(settings.with_record_settings(recording));
         self.edit(&Edit::Seed(seed), LoadFault::Range)
     }
 
@@ -589,7 +592,9 @@ impl Reader<'_> {
             let mut kinds = ModulatorKind::ALL.into_iter();
             let kind = kinds.find(|entry| entry.descriptor().kind().number() == kind);
             let kind = kind.ok_or_else(|| self.input.error(LoadFault::UnknownModule))?;
-            let modulator = Modulator::new(kind, self.input.code(code::scope)?);
+            self.input
+                .code(|scope| (scope == code::TRACK_SCOPE).then_some(()))?;
+            let modulator = Modulator::new(kind);
             self.change(&PatchChange::Slot(slot, Some(modulator)), LoadFault::Range)?;
             self.patch_values(Place::Slot(slot))?;
             if kind == ModulatorKind::Steps {

@@ -15,16 +15,12 @@ const TUNING: u8 = 3;
 /// The number of parameters that the crate reads itself.
 const PARAMETERS: usize = 4;
 
-const KEYS: &[&str] = &[
-    "Project", "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-];
 const RULES: &[&str] = &["Nearest", "Up", "Drop"];
 const TUNINGS: &[&str] = &[
     "Off", "Rast", "Bayati", "Sikah", "Huzam", "Saba", "User 1", "User 2", "User 3", "User 4",
 ];
 
 const _: () = {
-    assert!(KEYS.len() == 1 + OCTAVE);
     assert!(TUNINGS.len() == 1 + BuiltInTuning::ALL.len() + crate::USER_TUNINGS);
 };
 
@@ -51,7 +47,7 @@ pub static MELODIC_EFFECTS: ModuleDescriptor = ModuleDescriptor::declare(KIND, &
 const KIND: ModuleKind = ModuleKind::new(0);
 
 static DESCRIPTORS: [Descriptor; PARAMETERS] = [
-    choice(KEY, "Key", KEYS),
+    choice(KEY, "Key", &Key::CHOICES),
     choice(MODE, "Mode", Mode::CHOICES),
     choice(RULE, "Out of mode", RULES),
     choice(TUNING, "Tuning", TUNINGS),
@@ -213,7 +209,7 @@ impl Scale {
         if !has_effects(patch) {
             return Self::CHROMATIC;
         }
-        let key = entry(patch, automation, KEY, KEYS)
+        let key = entry(patch, automation, KEY, &Key::CHOICES)
             .checked_sub(1)
             .and_then(|key| Key::new(key).ok());
         let mode = entry(patch, automation, MODE, Mode::CHOICES)

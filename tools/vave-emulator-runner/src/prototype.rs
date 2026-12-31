@@ -36,7 +36,7 @@ pub(crate) const ENV: u8 = 4;
 pub(crate) const LFO: u8 = 5;
 pub(crate) const GLO: u8 = 7;
 const SEQ: u8 = 11;
-const REC: u8 = 13;
+pub(crate) const REC: u8 = 13;
 /// The buttons that work on the overview of a song that is stopped and saved, without PLAY. The
 /// green light of PLAY is on then, and the emulator shows only its other light.
 const LIT_BUTTONS: [u8; 8] = [FX, ENV, LFO, EDIT, GLO, HOME, SEQ, REC];
@@ -342,10 +342,10 @@ pub fn check_prototype(image: &[u8]) -> Result<(), PrototypeError> {
     let battery = &mut script.board.bus().soc.periph.adc_value[BATTERY_CHANNEL];
     let full = core::mem::replace(battery, EMPTY_BATTERY);
     script.wait(4_000)?;
-    script.expect_new_screen("an empty battery")?;
+    script.expect_new_value("an empty battery")?;
     script.board.bus().soc.periph.adc_value[BATTERY_CHANNEL] = full;
     script.tap(HOME)?;
-    script.expect_new_screen("HOME from the battery")?;
+    script.expect_new_screen("HOME from the settings")?;
 
     script.tap(CLIP_KEYS[0])?;
     let heard = script.listen(1_500, "a clip of drums")?;

@@ -181,7 +181,7 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     device.event(Event::Turn(Knob::Four, 12));
     device.save("mixer-mute")?;
     device.tap(white(4)?);
-    for (number, name) in [(2, "effects"), (3, "macros"), (4, "free")] {
+    for (number, name) in [(2, "effects"), (3, "free")] {
         device.tap(black(number)?);
         device.save(name)?;
     }
@@ -367,7 +367,68 @@ fn show_modulators(device: &mut Device, sound: &Sound) -> Result<(), Box<dyn cor
         device.tap(Control::Button(Button::Home));
         device.tap(Control::Button(Button::Home));
     }
-    show_moved_effects(device)
+    show_moved_effects(device)?;
+    show_macros(device, sound)
+}
+
+/// Shows the assignment of the macros and of the key tracking to a synthesizer, and the overview while
+/// this track is armed.
+fn show_macros(device: &mut Device, sound: &Sound) -> Result<(), Box<dyn core::error::Error>> {
+    let [home, edit, lfo, next, arm] = [
+        Button::Home,
+        Button::Edit,
+        Button::Lfo,
+        Button::OctaveUp,
+        Button::Rec,
+    ]
+    .map(Control::Button);
+    device.session = Session::new();
+    device.interface = Interface::new();
+    let mut projects = new_projects();
+    sound.set_up(&mut device.session, &mut device.interface, &mut projects)?;
+    device.event(Event::Turn(Knob::Select, 2));
+    device.tap(edit);
+    device.event(Event::Press(lfo));
+    device.event(Event::Turn(Knob::Algorithm, 4));
+    device.event(Event::Turn(Knob::Three, 60));
+    device.event(Event::Turn(Knob::Two, -25));
+    device.save("assign-macro")?;
+    device.event(Event::Turn(Knob::Algorithm, 1));
+    device.event(Event::Turn(Knob::Three, -40));
+    device.event(Event::Release(lfo));
+    device.tap(edit);
+    for detents in [20, -30, 40] {
+        device.event(Event::Press(lfo));
+        for knob in [Knob::One, Knob::Two, Knob::Three, Knob::Four] {
+            device.event(Event::Turn(knob, detents));
+        }
+        device.event(Event::Release(lfo));
+        device.tap(next);
+    }
+    device.tap(home);
+    device.event(Event::Press(lfo));
+    device.event(Event::Turn(Knob::Algorithm, 9));
+    device.event(Event::Turn(Knob::Three, 35));
+    device.save("assign-key-tracking")?;
+    device.tap(edit);
+    device.event(Event::Release(lfo));
+    device.save("connections-key-tracking")?;
+    device.tap(home);
+    device.tap(home);
+    device.tap(home);
+    device.tap(arm);
+    device.tap(Control::Button(Button::Play));
+    device.play(340);
+    device.save("macros-start")?;
+    device.event(Event::Turn(Knob::One, 62));
+    device.save("macros-turned")?;
+    device.event(Event::Turn(Knob::Two, 25));
+    device.save("macros-turned-many")?;
+    device.event(Event::Turn(Knob::Three, 100));
+    device.play(400);
+    device.save("macros")?;
+    device.tap(home);
+    Ok(())
 }
 
 /// Shows the assignment to an equalizer and to the channels in the mixer.
@@ -717,6 +778,81 @@ fn show_battery(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> 
         device.tap(Control::Button(Button::Home));
         device.save(&format!("battery-projects-{name}"))?;
     }
+    show_settings(device)
+}
+
+/// Shows the settings of the project with values of different widths.
+fn show_settings(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
+    let sound = sound();
+    for (name, turns) in [
+        ("start", [0; 4]),
+        ("bayati", [18, 2, 14, 6]),
+        ("minor", [-30, 9, 2, 57]),
+        ("pentatonic", [-100, 6, 10, 127]),
+    ] {
+        device.session = Session::new();
+        device.interface = Interface::new();
+        sound.set_up(
+            &mut device.session,
+            &mut device.interface,
+            &mut new_projects(),
+        )?;
+        device.interface.set_battery(Some(620), false);
+        for _ in 0..5 {
+            device.play(35);
+        }
+        device.tap(Control::Button(Button::Edit));
+        device.event(Event::Press(Control::Button(Button::Glo)));
+        device.tap(Control::Button(Button::Edit));
+        device.event(Event::Release(Control::Button(Button::Glo)));
+        for (knob, detents) in [Knob::One, Knob::Two, Knob::Three, Knob::Four]
+            .into_iter()
+            .zip(turns)
+        {
+            device.event(Event::Turn(knob, detents));
+        }
+        device.save(&format!("settings-{name}"))?;
+    }
+    show_recording(device)
+}
+
+/// Shows the settings of a recording at first, and with each of them changed.
+fn show_recording(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
+    device.tap(Control::Button(Button::Home));
+    device.event(Event::Press(Control::Button(Button::Glo)));
+    device.tap(Control::Button(Button::Rec));
+    device.event(Event::Release(Control::Button(Button::Glo)));
+    device.save("recording-start")?;
+    for (knob, detents) in [(Knob::One, 1), (Knob::Two, -1), (Knob::Three, 1)] {
+        device.event(Event::Turn(knob, detents));
+    }
+    device.save("recording-changed")?;
+    show_take(device)
+}
+
+/// Shows the count-in, and the sign of a note that finds no place on a full step.
+fn show_take(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
+    let clip = ClipId::new(TrackIndex::new(0)?, ClipIndex::new(0)?);
+    device.session.edit(&Edit::Clear(clip))?;
+    for step in 0..16 {
+        for number in 100..108 {
+            let pitch = Pitch::Note(NoteNumber::new(number)?);
+            let note = Note::new(ClipStep::new(step)?, NoteLength::new(10)?, pitch);
+            device.session.edit(&Edit::Note(clip, note))?;
+        }
+    }
+    device.event(Event::Turn(Knob::Two, 1));
+    device.tap(Control::Button(Button::Home));
+    device.tap(Control::Button(Button::Rec));
+    device.tap(Control::Button(Button::Play));
+    device.play(20);
+    device.save("recording-count-in")?;
+    device.play(1_600);
+    device.tap(Control::Key(Key::white(0).ok_or("no such key")?));
+    device.play(300);
+    let now = Time::from_millis(device.now);
+    device.interface.advance(&mut device.session, now);
+    device.save("recording-full")?;
     Ok(())
 }
 

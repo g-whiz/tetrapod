@@ -1,6 +1,6 @@
 use core::hint::black_box;
 
-use vave_mod::{ModulatorKind, Place, Scope, VoiceIndex};
+use vave_mod::{ModulatorKind, Place, VoiceIndex};
 
 use super::{
     Cores, FullLoad, Lines, LoadKernel, Stage, StagedProcess, TICK_FRAMES,
@@ -43,50 +43,37 @@ macro_rules! kernels {
 }
 
 const fn track(kind: ModulatorKind) -> Slots {
-    Slots::Same(kind, Scope::Track, 4)
+    Slots::Same(kind, 4)
 }
 
-const fn voice(kind: ModulatorKind) -> Slots {
-    Slots::Same(kind, Scope::Voice, 4)
-}
-
-const ONE_LFO: Slots = Slots::Same(ModulatorKind::Lfo, Scope::Track, 1);
-const ONE_VOICE_LFO: Slots = Slots::Same(ModulatorKind::Lfo, Scope::Voice, 1);
+const ONE_LFO: Slots = Slots::Same(ModulatorKind::Lfo, 1);
 
 kernels! {
     "mod-empty": &[0], Slots::Empty, Wires::Empty, false, Event::Nothing, (24, 0x456f_3723_9bcc_d9d5);
     "mod-voices": &[4], Slots::Empty, Wires::Empty, false, Event::Nothing, (24, 0x003d_61dd_91ea_1b45);
     "mod-lfo-track": &[0], track(ModulatorKind::Lfo), Wires::Empty, false, Event::Nothing, (24, 0x456f_3723_9bcc_d9d5);
-    "mod-lfo-common": &[0], voice(ModulatorKind::Lfo), Wires::Empty, false, Event::Nothing, (24, 0x456f_3723_9bcc_d9d5);
-    "mod-lfo-voices": &[4], voice(ModulatorKind::Lfo), Wires::Empty, false, Event::Nothing, (24, 0x003d_61dd_91ea_1b45);
     "mod-envelope-track": &[0], track(ModulatorKind::Envelope), Wires::Empty, false, Event::Nothing, (24, 0x456f_3723_9bcc_d9d5);
-    "mod-envelope-common": &[0], voice(ModulatorKind::Envelope), Wires::Empty, false, Event::Nothing, (24, 0x456f_3723_9bcc_d9d5);
-    "mod-envelope-voices": &[4], voice(ModulatorKind::Envelope), Wires::Empty, false, Event::Nothing, (24, 0x003d_61dd_91ea_1b45);
     "mod-steps-track": &[0], track(ModulatorKind::Steps), Wires::Empty, false, Event::Nothing, (24, 0x456f_3723_9bcc_d9d5);
-    "mod-steps-common": &[0], voice(ModulatorKind::Steps), Wires::Empty, false, Event::Nothing, (24, 0x456f_3723_9bcc_d9d5);
-    "mod-steps-voices": &[4], voice(ModulatorKind::Steps), Wires::Empty, false, Event::Nothing, (24, 0x003d_61dd_91ea_1b45);
     "mod-random-track": &[0], track(ModulatorKind::Random), Wires::Empty, false, Event::Nothing, (24, 0x456f_3723_9bcc_d9d5);
-    "mod-random-common": &[0], voice(ModulatorKind::Random), Wires::Empty, false, Event::Nothing, (24, 0x456f_3723_9bcc_d9d5);
-    "mod-random-voices": &[4], voice(ModulatorKind::Random), Wires::Empty, false, Event::Nothing, (24, 0x003d_61dd_91ea_1b45);
     "mod-random-wandering": &[4], Slots::Wandering, Wires::Empty, false, Event::Nothing, (24, 0x003d_61dd_91ea_1b45);
     "mod-track-1-connection": &[0], ONE_LFO, Wires::Same(1, 1, 0), false, Event::Nothing, (24, 0x8fdb_e057_a28f_ac48);
     "mod-track-13-connections": &[0], ONE_LFO, Wires::Same(13, 1, 0), false, Event::Nothing, (24, 0x9962_ea01_aff6_88d0);
     "mod-track-13-linear": &[0], ONE_LFO, Wires::Same(13, 1, 4), false, Event::Nothing, (24, 0xdd37_6dc4_8e3d_fb9b);
     "mod-track-13-exponential": &[0], ONE_LFO, Wires::Same(13, 0, 4), false, Event::Nothing, (24, 0xdb03_236e_ceea_60de);
-    "mod-voice-1-connection": &[4], ONE_VOICE_LFO, Wires::Same(1, 65, 0), false, Event::Nothing, (24, 0xd488_721d_36a3_1003);
-    "mod-voice-13-connections": &[4], ONE_VOICE_LFO, Wires::Same(13, 65, 0), false, Event::Nothing, (24, 0x77a9_67ab_da3b_8cc6);
-    "mod-voice-13-linear": &[4], ONE_VOICE_LFO, Wires::Same(13, 65, 4), false, Event::Nothing, (24, 0x0501_1ba3_fd08_bddd);
-    "mod-voice-13-exponential": &[4], ONE_VOICE_LFO, Wires::Same(13, 64, 4), false, Event::Nothing, (24, 0x4f34_1f74_a05a_3a21);
+    "mod-voice-1-connection": &[4], ONE_LFO, Wires::Same(1, 65, 0), false, Event::Nothing, (24, 0x57b1_ef64_e9de_2d1f);
+    "mod-voice-13-connections": &[4], ONE_LFO, Wires::Same(13, 65, 0), false, Event::Nothing, (24, 0xad80_94b8_8842_6db2);
+    "mod-voice-13-linear": &[4], ONE_LFO, Wires::Same(13, 65, 4), false, Event::Nothing, (24, 0x3581_e2a4_8d6a_30ed);
+    "mod-voice-13-exponential": &[4], ONE_LFO, Wires::Same(13, 64, 4), false, Event::Nothing, (24, 0x2dff_418a_3005_0501);
     "mod-lanes": &[0], Slots::Empty, Wires::Empty, true, Event::Nothing, (24, 0xe9a1_43fe_e612_1bae);
-    "mod-full-0": &[0], Slots::Full, Wires::Full, true, Event::Nothing, (24, 0xd298_f163_5e16_9cfc);
-    "mod-full-4": &[4], Slots::Full, Wires::Full, true, Event::Nothing, (24, 0x689f_cbac_4212_e5da);
-    "mod-two-tracks": &[4, 4], Slots::Full, Wires::Full, true, Event::Nothing, (24, 0x5b84_f53b_ee72_7481);
-    "mod-change": &[4], Slots::Full, Wires::Full, true, Event::PatchChange, (24, 0x689f_cbac_4212_e5da);
-    "mod-patch": &[4], Slots::Full, Wires::Full, true, Event::Load, (24, 0xd85f_f0fe_badc_8925);
-    "mod-load": LOAD, Slots::Full, Wires::Full, true, Event::Nothing, (24, 0xebf0_2ba1_f479_a49d);
-    "mod-load-scene": LOAD, Slots::Full, Wires::Full, true, Event::Scene, (24, 0xa9d9_0a3a_0b9d_4699);
-    "mod-dense": &[4; 4], Slots::Full, Wires::Full, true, Event::Nothing, (24, 0x5de1_6809_d838_4192);
-    "mod-dense-scene": &[4; 4], Slots::Full, Wires::Full, true, Event::Scene, (24, 0x711b_10d9_58c0_14ad);
+    "mod-full-0": &[0], Slots::Full, Wires::Full, true, Event::Nothing, (24, 0xdf4f_9b0d_fe40_9b4c);
+    "mod-full-4": &[4], Slots::Full, Wires::Full, true, Event::Nothing, (24, 0x0f6d_89ce_1a32_005a);
+    "mod-two-tracks": &[4, 4], Slots::Full, Wires::Full, true, Event::Nothing, (24, 0x5902_ac70_8e59_3475);
+    "mod-change": &[4], Slots::Full, Wires::Full, true, Event::PatchChange, (24, 0x0f6d_89ce_1a32_005a);
+    "mod-patch": &[4], Slots::Full, Wires::Full, true, Event::Load, (24, 0xc5c7_1acc_5ab2_d275);
+    "mod-load": LOAD, Slots::Full, Wires::Full, true, Event::Nothing, (24, 0x79ec_eb6c_a160_17a0);
+    "mod-load-scene": LOAD, Slots::Full, Wires::Full, true, Event::Scene, (24, 0x5226_58ec_261f_a3c4);
+    "mod-dense": &[4; 4], Slots::Full, Wires::Full, true, Event::Nothing, (24, 0x90cf_54b6_24cb_1954);
+    "mod-dense-scene": &[4; 4], Slots::Full, Wires::Full, true, Event::Scene, (24, 0x4c5f_764d_df26_5edd);
 }
 
 /// Hands on the modulation of one track for each entry of `voices`. A block writes

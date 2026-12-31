@@ -96,6 +96,11 @@ impl Envelope {
         }
     }
 
+    /// Returns the output of the last tick, or the level from which a start goes on.
+    pub(crate) const fn level(&self) -> f32 {
+        self.level
+    }
+
     /// Returns the number of the stage and the part of it that has passed.
     pub(crate) const fn position(&self) -> (u32, f32) {
         (self.stage as u32, self.progress)

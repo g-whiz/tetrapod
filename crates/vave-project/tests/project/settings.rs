@@ -1,7 +1,8 @@
 use vave_mod::{Patch, PatchChange, Place};
 use vave_project::Settings;
 use vave_seq::{
-    Key, LaunchQuantization, MELODIC_EFFECTS, Mode, Sequencer, Status, TRACKS, Tempo, TrackIndex,
+    Key, LaunchQuantization, MELODIC_EFFECTS, Mode, RecordSettings, Sequencer, Status, TRACKS,
+    Tempo, TrackIndex,
 };
 
 /// Returns the status with the patches of melodic tracks, which follow the key and the mode of
@@ -17,6 +18,7 @@ fn status(sequencer: &Sequencer) -> Status {
 fn assert_in_force(settings: Settings, status: &Status) {
     assert_eq!(status.tempo(), settings.tempo());
     assert_eq!(status.quantization(), settings.quantization());
+    assert_eq!(status.record_settings(), settings.record_settings());
     for track in TrackIndex::all() {
         let track = status.track(track);
         assert_eq!(
@@ -37,7 +39,9 @@ fn the_commands_bring_every_setting_into_force() {
     let settings = Settings::new()
         .with_tempo(Tempo::new(9_050).unwrap())
         .with_mode(Key::new(9).unwrap(), Mode::Blues)
-        .with_quantization(LaunchQuantization::Quarter);
+        .with_quantization(LaunchQuantization::Quarter)
+        .with_record_settings(RecordSettings::DEFAULT.with_metronome(true));
+    assert_eq!(Settings::from_commands(settings.commands()), settings);
     let mut sequencer = Sequencer::new();
     for command in settings.commands() {
         sequencer.command(command);

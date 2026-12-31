@@ -9,7 +9,7 @@ use vave_engine::{
     sampler::Sampler,
     voices::Placement,
 };
-use vave_mod::{CONNECTIONS, ModulatorKind, Norm, Scope, TrackModulation};
+use vave_mod::{CONNECTIONS, ModulatorKind, Norm, TrackModulation};
 use vave_seq::{
     BLOCK_FRAMES, Frames, Level, LiveNote, NoteEnd, NoteNumber, NoteSource, NoteStart, Pitch,
     TrackIndex,
@@ -46,13 +46,10 @@ const SET_UP: SetUp = SetUp {
     settings: &[],
 };
 
-/// A usual patch: an LFO of the track moves the pan, and an envelope for each chop its level.
+/// A usual patch: an LFO moves the pan, and an envelope the level.
 const PLAIN: SetUp = SetUp {
     module: &SAMPLER,
-    modulators: &[
-        (ModulatorKind::Lfo, Scope::Track),
-        (ModulatorKind::Envelope, Scope::Voice),
-    ],
+    modulators: &[ModulatorKind::Lfo, ModulatorKind::Envelope],
     connections: 2,
     voice_parameters: &[2, 0],
     track_parameters: &[],

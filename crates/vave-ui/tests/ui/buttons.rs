@@ -1,9 +1,16 @@
 //! What each button does on each screen, and what its light says about it.
 
-use vave_seq::{ClipSettings, Command, Edit, StepCount, StepLength, Tempo};
-use vave_ui::{Button, Control, Key, Knob, RequestOutcome, Screen};
+use vave_engine::chops::Chops;
+use vave_seq::{ClipSettings, Command, Edit, Note, Status, StepCount, StepLength, Tempo};
+use vave_ui::{
+    Button, Control, Effects, Key, Knob, Mixer, Modulation, ProjectRequest, RequestOutcome, Screen,
+    Sounds,
+};
 
 use crate::stage::{Stage, black, button, clip, white};
+
+/// The number of screens of the interface that the states of the tests show.
+const SCREENS: usize = 22;
 
 const KNOBS: [Knob; 7] = [
     Knob::Select,
@@ -33,6 +40,28 @@ fn lights_over_time(stage: &Stage) -> [u32; 2] {
     seen
 }
 
+/// Returns how often each light goes on within the two seconds of a pulse, while the song is
+/// stopped and nobody touches a control.
+fn all_starts(stage: &Stage) -> [u32; 64] {
+    let mut stage = stage.fork();
+    let mut lights = || {
+        let lights = stage.interface.lights(&stage.session, stage.time());
+        let [low, high] = lights.by_number().map(u64::from);
+        stage.now += 5;
+        high << 32 | low
+    };
+    let mut starts = [0; 64];
+    let mut before = lights();
+    for _ in 0..400 {
+        let now = lights();
+        for (number, count) in starts.iter_mut().enumerate() {
+            *count += u32::from((now & !before) >> number & 1 == 1);
+        }
+        before = now;
+    }
+    starts
+}
+
 /// Returns the lights now and after a while.
 fn lights(stage: &Stage) -> [[u32; 2]; 2] {
     let mut stage = stage.fork();
@@ -43,36 +72,49 @@ fn lights(stage: &Stage) -> [[u32; 2]; 2] {
     })
 }
 
-/// Returns the screen, the project, and what plays, now and after a while. Leaves out the
-/// picture, which takes long to draw.
-fn state(stage: &Stage) -> Vec<String> {
-    let mut seen = Vec::new();
-    if stage.interface.screen() == Screen::Track {
+/// The project, what plays, and what the interface asks for at one moment.
+#[derive(Debug, PartialEq)]
+struct Moment {
+    screen: Screen,
+    request: Option<ProjectRequest>,
+    status: Status,
+    mixer: Mixer,
+    chops: Chops,
+    sounds: Sounds,
+    modulation: Modulation,
+    effects: Effects,
+    notes: Vec<Vec<Note>>,
+}
+
+/// Returns the screen, the project, and what plays, now and after a while, and what a key
+/// starts on the first screen of a track. Leaves out the picture, which takes long to draw.
+fn state(stage: &Stage) -> (Option<Vec<(u8, u8)>>, [Moment; 2]) {
+    let starts = (stage.interface.screen() == Screen::Track).then(|| {
         let mut stage = stage.fork();
         stage.release(white(15));
         stage.press(white(15));
-        seen.push(format!("{:?}", stage.starts_within(10)));
-    }
+        stage.starts_within(10)
+    });
     let mut stage = stage.fork();
-    for millis in [0, 400] {
+    let moments = [0, 400].map(|millis| {
         stage.wait(millis);
         let session = &stage.session;
         let clips = (0..4).flat_map(|on| (0..4).map(move |place| (on, place)));
-        let notes: Vec<_> = clips
-            .map(|(on, place)| stage.raw_notes(on, place))
-            .collect();
-        seen.push(format!(
-            "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {notes:?}",
-            stage.interface.screen(),
-            session.status(&stage.patches),
-            stage.interface.project_request(),
-            session.mixer(),
-            session.chops(),
-            session.sounds(),
-            (session.modulation(), session.effects()),
-        ));
-    }
-    seen
+        Moment {
+            screen: stage.interface.screen(),
+            request: stage.interface.project_request(),
+            status: session.status(&stage.patches),
+            mixer: *session.mixer(),
+            chops: session.chops().clone(),
+            sounds: session.sounds().clone(),
+            modulation: session.modulation().clone(),
+            effects: *session.effects(),
+            notes: clips
+                .map(|(on, place)| stage.raw_notes(on, place))
+                .collect(),
+        }
+    });
+    (starts, moments)
 }
 
 /// The buttons that are held to work with others. A press of them alone does nothing.
@@ -88,6 +130,7 @@ fn check_buttons(stage: &Stage, name: &str) {
     untouched.wait(50);
     let before = (state(&untouched), lights(&untouched));
     let picture = untouched.drawn_from(0);
+    let starts = (!stage.session.is_running()).then(|| all_starts(stage));
     for (number, control) in (Key::COUNT..).zip(Button::all().map(button)) {
         if stage.held.contains(&control) {
             continue;
@@ -104,9 +147,9 @@ fn check_buttons(stage: &Stage, name: &str) {
         } else {
             assert_eq!(is_lit, changes, "{control:?} on {screen:?}, {name}");
         }
-        if is_lit && !stage.session.is_running() {
-            let (starts, _) = rhythm(&mut stage.fork(), control, 2_000);
-            assert_eq!(starts == 1, is_held, "{control:?} on {screen:?}, {name}");
+        if let Some(starts) = starts.as_ref().filter(|_| is_lit) {
+            let is_pulse = starts[usize::from(number)] == 1;
+            assert_eq!(is_pulse, is_held, "{control:?} on {screen:?}, {name}");
         }
     }
 }
@@ -212,42 +255,70 @@ fn screens() -> Vec<Stage> {
     let mut settings = device();
     settings.chord(button(Button::Glo), button(Button::Edit));
     stages.push(settings);
+    let mut recording = on_track(2);
+    recording.chord(button(Button::Glo), button(Button::Rec));
+    stages.push(recording);
     stages
 }
 
 #[test]
-fn a_light_tells_what_a_button_does_on_every_screen() {
-    type Way = (&'static str, fn(&mut Stage));
-    let ways: [Way; 7] = [
-        ("new", |_| {}),
-        ("playing", |stage| {
-            stage.tap(button(Button::Play));
-            stage.play(30);
-        }),
-        ("unsaved", |stage| {
-            stage.session.edit(&Edit::Clear(clip(1, 3))).unwrap();
-        }),
-        ("a key is down", |stage| stage.press(white(1))),
-        ("GLO is down", |stage| stage.press(button(Button::Glo))),
-        ("SEQ is down", |stage| stage.press(button(Button::Seq))),
-        ("LFO is down", |stage| stage.press(button(Button::Lfo))),
-    ];
-    let screens = screens();
+fn the_states_of_the_tests_show_every_screen() {
     let mut seen: Vec<Screen> = Vec::new();
-    for stage in &screens {
+    for stage in screens() {
         let screen = stage.interface.screen();
         if !seen.contains(&screen) {
             seen.push(screen);
         }
     }
-    assert_eq!(seen.len(), 21, "{seen:?}");
-    for (name, way) in ways {
-        for stage in &screens {
-            let mut stage = stage.fork();
-            way(&mut stage);
-            check_buttons(&stage, name);
-        }
+    assert_eq!(seen.len(), SCREENS, "{seen:?}");
+}
+
+/// Checks each light in every state of [`screens`] after `way`.
+fn check_every_screen(name: &str, way: fn(&mut Stage)) {
+    for mut stage in screens() {
+        way(&mut stage);
+        check_buttons(&stage, name);
     }
+}
+
+#[test]
+fn a_light_tells_what_a_button_does_on_every_screen() {
+    check_every_screen("new", |_| {});
+}
+
+#[test]
+fn a_light_tells_what_a_button_does_on_every_screen_while_the_song_plays() {
+    check_every_screen("playing", |stage| {
+        stage.tap(button(Button::Play));
+        stage.play(30);
+    });
+}
+
+#[test]
+fn a_light_tells_what_a_button_does_on_every_screen_of_an_unsaved_project() {
+    check_every_screen("unsaved", |stage| {
+        stage.session.edit(&Edit::Clear(clip(1, 3))).unwrap();
+    });
+}
+
+#[test]
+fn a_light_tells_what_a_button_does_on_every_screen_while_a_key_is_down() {
+    check_every_screen("a key is down", |stage| stage.press(white(1)));
+}
+
+#[test]
+fn a_light_tells_what_a_button_does_on_every_screen_while_glo_is_down() {
+    check_every_screen("GLO is down", |stage| stage.press(button(Button::Glo)));
+}
+
+#[test]
+fn a_light_tells_what_a_button_does_on_every_screen_while_seq_is_down() {
+    check_every_screen("SEQ is down", |stage| stage.press(button(Button::Seq)));
+}
+
+#[test]
+fn a_light_tells_what_a_button_does_on_every_screen_while_lfo_is_down() {
+    check_every_screen("LFO is down", |stage| stage.press(button(Button::Lfo)));
 }
 
 #[test]

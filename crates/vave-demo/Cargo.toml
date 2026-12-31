@@ -18,5 +18,8 @@ vave-project.workspace = true
 vave-seq.workspace = true
 vave-ui.workspace = true
 
+[dev-dependencies]
+vave-project.workspace = true
+
 [lints]
 workspace = true

@@ -57,6 +57,18 @@ case "${command}" in
             exit 255
         fi
         ;;
+    *" measure-cores "*)
+        case "$(value ssh-measure good)" in
+            elsewhere)
+                printf 'answers = /elsewhere/step.txt\n'
+                exit 0
+                ;;
+            loses-the-output)
+                bash -c "${command}" 2>&1 | : || true
+                exit 255
+                ;;
+        esac
+        ;;
     *" timing "*)
         case "$(value ssh-timing good)" in
             elsewhere)

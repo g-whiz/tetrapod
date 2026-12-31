@@ -1,6 +1,7 @@
 //! The list of projects, the question before another one opens, and the memory that keeps
 //! them.
 
+use vave_mod::Norm;
 use vave_ui::{
     Button, Control, Event, Knob, Miniature, Modulation, ProjectMemory, ProjectNumber,
     ProjectRequest, RequestOutcome, Screen, Session, StoredProject,
@@ -208,6 +209,35 @@ fn an_empty_place_opens_an_empty_project_and_the_first_one_comes_back() {
     assert_eq!(*stage.session.modulation(), modulation);
     assert!(has_changed(&stage, changes));
     assert!(effects != *Session::new().effects() && modulation != Modulation::new());
+}
+
+#[test]
+fn a_macro_makes_the_project_unsaved_and_comes_back_with_it() {
+    let mut stage = Stage::with_projects();
+    let [save, lfo] = [Button::Save, Button::Lfo].map(button);
+    stage.turn(Knob::Select, 3);
+    stage.tap(button(Button::Edit));
+    stage.press(lfo);
+    stage.turn(Knob::Algorithm, 4);
+    stage.turn(Knob::Three, 30);
+    stage.turn(Knob::Algorithm, 4);
+    stage.turn(Knob::Three, 20);
+    stage.release(lfo);
+    stage.tap(home());
+    stage.tap(button(Button::Rec));
+    stage.tap(save);
+    assert!(!stage.is_lit(save));
+    stage.turn(Knob::One, 55);
+    assert!(stage.is_lit(save));
+    let modulation = stage.session.modulation().clone();
+    assert!(modulation.track(track(3)).macros()[0] > Norm::HALF);
+    stage.tap(home());
+    stage.tap(home());
+    choose(&mut stage, 2);
+    assert_eq!(*stage.session.modulation(), Modulation::new());
+    stage.tap(home());
+    choose(&mut stage, 0);
+    assert_eq!(*stage.session.modulation(), modulation);
 }
 
 #[test]

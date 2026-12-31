@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Living document |
-| Date | 2026-12-22 |
+| Date | 2026-12-31 |
 | Applies to | All Rust code in this repository |
 
 ## Abstract
@@ -12,7 +12,7 @@ This standard defines how Rust is written for the firmware. Tools enforce what t
 
 ## 1. Introduction
 
-An agent reads the sections for its change before it writes code. A reviewer checks each change against the rules and cites their identifiers.
+An agent reads the sections for its change before it writes code. A reviewer checks each change against the rules and cites their identifiers. "Workflow" in `AGENTS.md` decides when this review happens.
 
 | Change | Sections |
 | --- | --- |
@@ -30,7 +30,7 @@ Best Current Practice (BCP) 14 defines the key words in this section.
 
 The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all capitals, as shown here.
 
-The rules in the tables are written as statements. A change that breaks one is not merged until it is fixed or the reviewer accepts a stated reason.
+The rules in the tables are written as statements. A change that breaks one is fixed, unless the reviewer accepts a stated reason. The time of the review (Section 1) decides whether this happens before the merge.
 
 ### 2.1. Terminology
 
@@ -137,7 +137,7 @@ A block lasts 2.9 ms, and a late block is an audible fault. The slowest block ma
 | HW-1 | Hardware access stays in hardware crates, behind safe functions. |
 | HW-2 | A register address or a bit has a source, which the design document of the crate names. An address that no source describes is not written. |
 | HW-3 | Each wait on hardware has a timeout. |
-| HW-4 | Every flash write goes through one function that checks the address against the application area. |
+| HW-4 | Every erase and write of the flash goes through one function that checks the whole range of addresses against the allow-list of the store. |
 | HW-5 | Code that runs during a flash erase or write, and the data it uses, is in RAM. |
 | HW-6 | Data for the other core carries a job number and a check word. |
 | HW-7 | Memory order between the cores is not established by any source, so an exchange uses the one reviewed mailbox. |

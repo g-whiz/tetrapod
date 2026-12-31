@@ -3,12 +3,13 @@
 
 use vave_mod::{
     Amount, Connection, ConnectionIndex, InsertIndex, Interpolation, LaneIndex, MacroIndex,
-    Modulator, ModulatorKind, PatchChange, Place, Scope, Source,
+    Modulator, ModulatorKind, PatchChange, Place, Source,
 };
 use vave_project::Project;
 use vave_seq::{
     ClipIndex, ClipSettings, Edit, Key, LaneSettings, Launch, LaunchQuantization, MELODIC_EFFECTS,
-    Mode, PhantomStep, SceneIndex, StepCount, StepLength, TrackIndex,
+    Mode, PhantomStep, RecordQuantization, RecordSettings, SceneIndex, StepCount, StepLength,
+    TrackIndex,
 };
 
 use crate::{
@@ -42,7 +43,7 @@ fn full_track() -> Project {
     add_module(&mut project, 0, Place::NoteEffects, &MELODIC_EFFECTS);
     add_module(&mut project, 0, Place::Channel, &CHANNEL);
     for number in 0..4 {
-        let lfo = Modulator::new(ModulatorKind::Lfo, Scope::Track);
+        let lfo = Modulator::new(ModulatorKind::Lfo);
         change(&mut project, 0, PatchChange::Slot(slot(number), Some(lfo)));
     }
     project
@@ -100,6 +101,27 @@ fn quantizations_have_their_codes() {
         *project.settings_mut() = project.settings().with_quantization(quantization);
         assert_eq!(section(&project, 1)[4], code);
     }
+}
+
+#[test]
+fn the_settings_of_a_recording_have_a_bit_each() {
+    let (as_played, on_steps) = (RecordQuantization::Off, RecordQuantization::Step);
+    for (code, quantization, counts_in, clicks) in [
+        (0, as_played, false, false),
+        (1, on_steps, false, false),
+        (2, as_played, true, false),
+        (4, as_played, false, true),
+        (7, on_steps, true, true),
+    ] {
+        let recording = RecordSettings::DEFAULT
+            .with_quantization(quantization)
+            .with_count_in(counts_in)
+            .with_metronome(clicks);
+        let mut project = Project::new();
+        *project.settings_mut() = project.settings().with_record_settings(recording);
+        assert_eq!(section(&project, 1)[10], code);
+    }
+    assert_eq!(section(&Project::new(), 1)[10], 2);
 }
 
 #[test]
@@ -231,7 +253,7 @@ fn modules_have_the_codes_of_their_places() {
 }
 
 #[test]
-fn modulators_and_scopes_have_their_codes() {
+fn modulators_have_their_codes_and_belong_to_the_track() {
     let kinds = [
         ModulatorKind::Lfo,
         ModulatorKind::Envelope,
@@ -239,11 +261,9 @@ fn modulators_and_scopes_have_their_codes() {
         ModulatorKind::Random,
     ];
     for (code, kind) in (0..).zip(kinds) {
-        for (scope_code, scope) in [(0, Scope::Track), (1, Scope::Voice)] {
-            let mut project = Project::new();
-            let modulator = Some(Modulator::new(kind, scope));
-            change(&mut project, 0, PatchChange::Slot(slot(3), modulator));
-            assert_eq!(section(&project, 0x12)[..3], [3, code, scope_code]);
-        }
+        let mut project = Project::new();
+        let modulator = Some(Modulator::new(kind));
+        change(&mut project, 0, PatchChange::Slot(slot(3), modulator));
+        assert_eq!(section(&project, 0x12)[..3], [3, code, 0]);
     }
 }

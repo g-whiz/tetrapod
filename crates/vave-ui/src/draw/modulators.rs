@@ -1,7 +1,8 @@
-//! The screens of the modulators, and the marks of what they move.
+//! The screens of the modulators and of the lists of what the sources move, and the marks of the
+//! moved values.
 
 use vave_mod::{
-    Amount, ModulatorCurve, ModulatorKind, ModulatorPosition, Norm, Place, SLOTS, SlotIndex,
+    Amount, ModulatorCurve, ModulatorKind, ModulatorPosition, Norm, Place, SLOTS, SlotIndex, Source,
 };
 use vave_seq::TrackIndex;
 
@@ -22,7 +23,9 @@ use crate::{
     canvas::{Area, Canvas, Colour, Icon},
     chop::ChopValue,
     live::Moved,
-    modulators::{Connection, Destination, Field, ModulatorSettings, is_movable, pages, parameter},
+    modulators::{
+        Connection, Destination, Field, ModulatorSettings, is_movable, pages, parameter, sources,
+    },
     pages::MAIN_VALUES,
     shapes,
     sound::KIT_PITCH,
@@ -40,6 +43,9 @@ const RANDOM_VALUES: u8 = 8;
 /// The width of the longest stage of an envelope, and that of its sustain.
 const STAGE_WIDTH: f32 = 0.21;
 const SUSTAIN_WIDTH: f32 = 0.16;
+/// The cycles that the reach of the modulators around one value takes beside its shapes, as a rough
+/// estimate.
+const VALUE_CYCLES: u32 = 10_000;
 
 /// A modulator as a picture shows it.
 struct Plot {
@@ -249,7 +255,7 @@ pub(crate) fn moving_points(
     let is_list = interface.screen() == Screen::Modulators;
     for (moving, slot) in points.iter_mut().zip(SlotIndex::all()) {
         let area = if is_list { small(slot) } else { LARGE };
-        if is_list || slot == interface.modulator() {
+        if is_list || Source::Slot(slot) == interface.source() {
             let mut plot = Plot::new(session, interface.track(), slot);
             *moving = plot.point().map(|(place, height)| MovingPoint {
                 place: point(area, place, height),
@@ -286,15 +292,16 @@ pub(super) fn list(canvas: &mut Canvas<'_>, interface: &Interface, session: &Ses
         };
         canvas.begin_part(0);
         card(canvas, area, PANEL_RADIUS, is_selected, back);
-        let is_full = interface.is_full(session, slot);
+        let source = Source::Slot(slot);
+        let is_full = interface.is_full(session, source);
         badge(
             canvas,
             (x + 9, y + 9),
-            slot,
+            source,
             badge_colour(is_selected, is_full),
         );
         let dots = if is_full { theme::FULL } else { theme::TEXT };
-        let count = modulators.count(slot);
+        let count = modulators.count(source);
         if count > MOST_DOTS {
             let number = Label::new(format_args!("{count}"));
             text_before(canvas, number.as_str(), (x + 104, y + 18), dots);
@@ -313,7 +320,7 @@ pub(super) fn list(canvas: &mut Canvas<'_>, interface: &Interface, session: &Ses
     }
 }
 
-/// Returns the colour behind the number of a modulator.
+/// Returns the colour of the badge of a source.
 const fn badge_colour(is_selected: bool, is_full: bool) -> Colour {
     if is_full {
         theme::FULL
@@ -324,24 +331,59 @@ const fn badge_colour(is_selected: bool, is_full: bool) -> Colour {
     }
 }
 
-/// Draws the number of a modulator.
-fn badge(canvas: &mut Canvas<'_>, (x, y): (i16, i16), slot: SlotIndex, back: Colour) {
-    canvas.rounded(Area::new(x, y, 20, 18), 6, back);
-    let number = Label::new(format_args!("{}", slot.number() + 1));
+/// Draws the badge of a source: a round one with the number of a modulator, a square one with that
+/// of a macro, or some keys for the key tracking.
+pub(super) fn badge(canvas: &mut Canvas<'_>, (x, y): (i16, i16), source: Source, back: Colour) {
+    let (number, radius) = match source {
+        Source::Slot(slot) => (slot.number(), 9),
+        Source::Macro(number) => (number.number(), 1),
+        Source::KeyTracking | Source::NoteLevel | Source::NoteRandom => {
+            canvas.rounded(Area::new(x, y, 20, 18), 2, back);
+            for column in [6, 13] {
+                canvas.fill(Area::new(x + column, y, 1, 18), theme::INK);
+                canvas.fill(Area::new(x + column - 2, y, 5, 11), theme::INK);
+            }
+            return;
+        }
+    };
+    canvas.rounded(Area::new(x, y, 20, 18), radius, back);
+    let number = Label::new(format_args!("{}", number + 1));
     text_around(canvas, number.as_str(), (x + 10, y + 9), theme::INK);
 }
 
-/// Draws the numbers of all four modulators in a row.
-fn badges(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, y: i16) {
-    for slot in SlotIndex::all() {
-        let x = 14 + 25 * i16::from(slot.number());
-        let is_full = interface.is_full(session, slot);
-        let back = badge_colour(slot == interface.modulator(), is_full);
-        badge(canvas, (x, y), slot, back);
+/// Draws the badges of some sources in a row, with a gap between the kinds.
+fn badges(
+    canvas: &mut Canvas<'_>,
+    interface: &Interface,
+    session: &Session,
+    y: i16,
+    shown: impl Iterator<Item = Source>,
+) {
+    let mut x = 14;
+    let mut before = None;
+    for source in shown {
+        let kind = core::mem::discriminant(&source);
+        if before.replace(kind).is_some_and(|before| before != kind) {
+            x += 4;
+        }
+        let is_full = interface.is_full(session, source);
+        let back = badge_colour(source == interface.source(), is_full);
+        badge(canvas, (x, y), source, back);
+        x += 23;
     }
 }
 
-/// Draws the panel with the selected modulator, and the numbers of all four.
+/// Returns the sources of a track that the badges show together with the selected one: all while
+/// the user assigns, and otherwise either the modulators or the others.
+fn beside(interface: &Interface) -> impl Iterator<Item = Source> {
+    let is_slot = |source| matches!(source, Source::Slot(_));
+    let is_assigning = interface.is_assigning();
+    let shows_slots = is_slot(interface.source());
+    sources(Session::kind(interface.track()))
+        .filter(move |source| is_assigning || is_slot(*source) == shows_slots)
+}
+
+/// Draws the panel with the selected source, and the badges of those beside it.
 fn panel(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     if !canvas.shows(PANEL.y, PANEL.height) {
         return;
@@ -351,7 +393,11 @@ fn panel(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
         back: theme::PANEL,
     };
     canvas.rounded(PANEL, PANEL_RADIUS, look.back);
-    badges(canvas, interface, session, 12);
+    badges(canvas, interface, session, 12, beside(interface));
+    match interface.source() {
+        Source::Slot(_) => {}
+        source => return other_source(canvas, session, interface.track(), source, &look),
+    }
     let mut plot = Plot::new(session, interface.track(), interface.modulator());
     if let Movement::Cycles { count, .. } = plot.movement
         && interface.selects_steps(session)
@@ -366,6 +412,39 @@ fn panel(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
         }
     }
     plot.draw(canvas, LARGE, &look);
+}
+
+/// Draws the value that a macro or a value of a note has for each place of its knob or its note. A
+/// macro has a dot at its present value.
+fn other_source(
+    canvas: &mut Canvas<'_>,
+    session: &Session,
+    track: TrackIndex,
+    source: Source,
+    look: &Look,
+) {
+    /// The octaves from the lowest to the highest value of the key tracking.
+    const OCTAVES: u8 = 10;
+    let Source::Macro(number) = source else {
+        for octave in 0..=OCTAVES {
+            let place = f32::from(octave) / f32::from(OCTAVES);
+            let (x, y) = point(LARGE, place, 0.5);
+            let height = if octave == OCTAVES / 2 { 6 } else { 2 };
+            canvas.fill(Area::new(x, y - height, 1, 2 * height + 1), look.guide());
+        }
+        let middle = LARGE.y + LARGE.height / 2;
+        canvas.fill(Area::new(LARGE.x, middle, LARGE.width, 1), look.guide());
+        curve(canvas, LARGE, 1, &look.line(), |place| place);
+        return;
+    };
+    curve(canvas, LARGE, 1, &look.filled(), |place| place);
+    let value = session.modulation().track(track).macro_value(number);
+    canvas.begin_part(0);
+    dot(
+        canvas,
+        point(LARGE, value.to_f32(), value.to_f32()),
+        look.back,
+    );
 }
 
 /// Draws the page of the selected modulator that is in view.
@@ -444,14 +523,16 @@ fn percent(amount: Amount) -> Label {
     Label::new(format_args!("{sign}{rounded}"))
 }
 
-/// Draws the selected modulator, and by how much it moves the value of each knob.
+/// Draws the selected source, and by how much it moves the value of each knob.
 pub(super) fn assignments(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     panel(canvas, interface, session);
     if !canvas.shows(VALUES_TOP, VALUES_HEIGHT) {
         return;
     }
-    canvas.begin_part(0);
     for (column, destination) in (0..).zip(interface.destinations(session)) {
+        if !canvas.begin_part(VALUE_CYCLES) {
+            continue;
+        }
         let parameter = destination.and_then(|(track, destination)| {
             Some((track, destination, session.parameter(track, destination)?))
         });
@@ -459,7 +540,7 @@ pub(super) fn assignments(canvas: &mut Canvas<'_>, interface: &Interface, sessio
             empty_card(canvas, value_area(column));
             continue;
         };
-        let is_movable = is_movable(&descriptor);
+        let is_movable = is_movable(&descriptor) && interface.can_assign(track);
         let (back, front, text) = colours(theme::track(track).full, is_movable, theme::QUIET_PANEL);
         let area = value_card(canvas, column, back);
         let number = chop_value(interface, session, column).unwrap_or(destination.number);
@@ -473,7 +554,7 @@ pub(super) fn assignments(canvas: &mut Canvas<'_>, interface: &Interface, sessio
         }
         if is_movable {
             let modulators = session.modulation().track(track);
-            let amount = modulators.amount(interface.modulator(), destination);
+            let amount = modulators.amount(interface.source(), destination);
             value_text(canvas, area, (percent(amount).as_str(), "%"), text);
             if let Some(stored) = stored(interface, session, column, (track, destination)) {
                 let target = (destination, stored);
@@ -535,6 +616,25 @@ fn symbol_of(session: &Session, track: TrackIndex, place: Place, number: u8) -> 
     }
 }
 
+/// Returns the icon of a parameter that a source moves. A value of the sampler has the icon of the
+/// value of a chop that it moves for all chops.
+pub(super) fn icon_of(
+    session: &Session,
+    track: TrackIndex,
+    destination: Destination,
+) -> Option<&'static Icon> {
+    let of_chop = destination
+        .setting_of_chop()
+        .filter(|_| destination.place == Place::Instrument)
+        .filter(|_| Session::kind(track) == TrackKind::Sampler)
+        .map(|setting| ChopValue { chop: 0, setting }.number());
+    let number = of_chop.unwrap_or(destination.number);
+    match symbol_of(session, track, destination.place, number)? {
+        Symbol::Icon(icon) => Some(icon),
+        Symbol::Wave => None,
+    }
+}
+
 /// The first row of the list of connections, the height of a row, and the distance to the next one.
 const LIST_TOP: i16 = 36;
 const ROW_HEIGHT: i16 = 47;
@@ -542,14 +642,14 @@ const ROW_DISTANCE: i16 = 50;
 /// The number of connections that the list shows at once.
 const ROWS_IN_VIEW: usize = 4;
 
-/// Draws what the selected modulator moves, a row for each connection. The selected one stays in
+/// Draws what the selected source moves, a row for each connection. The selected one stays in
 /// view, and its place in the list stands above.
 pub(super) fn connections(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     let (selected, count) = interface.connection_row(session);
     let selected = selected.min(count.saturating_sub(1));
     if canvas.shows(8, 18) {
         canvas.begin_part(0);
-        badges(canvas, interface, session, 8);
+        badges(canvas, interface, session, 8, beside(interface));
         if count > 0 {
             let place = Label::new(format_args!("{}/{count}", selected + 1));
             text_before(canvas, place.as_str(), (226, 17), theme::QUIET_TEXT);
@@ -606,13 +706,7 @@ fn connection_card(
         (area.x, area.y),
         colour,
     );
-    let of_chop = destination
-        .setting_of_chop()
-        .filter(|_| destination.place == Place::Instrument)
-        .filter(|_| Session::kind(track) == TrackKind::Sampler)
-        .map(|setting| ChopValue { chop: 0, setting }.number());
-    let number = of_chop.unwrap_or(destination.number);
-    if let Some(Symbol::Icon(icon)) = symbol_of(session, track, destination.place, number) {
+    if let Some(icon) = icon_of(session, track, destination) {
         let is_small =
             destination.place == Place::Channel && destination.number != MixerRow::Level.number();
         let (x, y) = if is_small { (53, 16) } else { (50, 12) };
@@ -917,9 +1011,9 @@ pub(crate) fn moving_marks(
         Screen::Overview
         | Screen::Mixer
         | Screen::Effects
-        | Screen::Macros
         | Screen::FirstFree
         | Screen::SecondFree
+        | Screen::ThirdFree
         | Screen::Steps
         | Screen::Note
         | Screen::Chop
@@ -932,7 +1026,8 @@ pub(crate) fn moving_marks(
         | Screen::ProjectActions
         | Screen::DeleteQuestion
         | Screen::SaveQuestion
-        | Screen::Settings => return marks,
+        | Screen::Settings
+        | Screen::Recording => return marks,
     };
     for ((column, place), target) in (0..).zip(&mut marks).zip(interface.destinations(session)) {
         let row = if is_kit {

@@ -1,6 +1,6 @@
 //! An armed track, which the keys play on the overview.
 
-use vave_seq::{ClipIndex, Command, Launch};
+use vave_seq::{ClipIndex, Command, Launch, RecordStatus};
 use vave_ui::{Button, Control, Knob, Screen};
 
 use crate::stage::{Stage, black, button, clip, track, white};
@@ -273,7 +273,7 @@ fn glo_with_home_leaves_the_track_armed() {
 }
 
 #[test]
-fn a_track_stays_armed_while_another_screen_is_open_and_does_nothing_there() {
+fn a_track_stays_armed_while_another_screen_is_open_and_its_keys_do_not_play_it() {
     type Way = (Screen, fn(&mut Stage));
     let ways: [Way; 3] = [
         (Screen::Track, |stage| stage.tap(button(Button::Edit))),
@@ -287,8 +287,7 @@ fn a_track_stays_armed_while_another_screen_is_open_and_does_nothing_there() {
         stage.turn(Knob::Select, -3);
         way(&mut stage);
         assert_eq!(stage.interface.screen(), screen);
-        assert_eq!(rec_light(&stage), (false, false), "{screen:?}");
-        stage.tap(REC);
+        assert_eq!(rec_light(&stage), (true, true), "{screen:?}");
         stage.press(white(0));
         assert_eq!(stage.starts_within(10), [(0, 0)], "{screen:?}");
         stage.release(white(0));
@@ -297,6 +296,21 @@ fn a_track_stays_armed_while_another_screen_is_open_and_does_nothing_there() {
         }
         assert_eq!((played(&stage), marked(&stage)), (Some(3), vec![3]));
     }
+}
+
+#[test]
+fn rec_on_another_screen_begins_a_take_and_leaves_the_track_armed() {
+    let mut stage = armed(3);
+    stage.turn(Knob::Select, -3);
+    stage.tap(button(Button::Edit));
+    stage.tap(REC);
+    let recording = stage.session.status(&stage.patches).recording();
+    assert_eq!(recording, RecordStatus::Waiting(track(0)));
+    stage.tap(REC);
+    let recording = stage.session.status(&stage.patches).recording();
+    assert_eq!(recording, RecordStatus::Off);
+    stage.tap(HOME);
+    assert_eq!((played(&stage), marked(&stage)), (Some(3), vec![3]));
 }
 
 #[test]

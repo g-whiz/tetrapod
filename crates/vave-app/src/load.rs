@@ -17,7 +17,7 @@ pub(crate) enum Fault {
     /// An instrument has refused a setting of the song.
     Setting = 1,
     /// The second processor did not start, or did not finish its part of a block, so the
-    /// synthesizers are silent.
+    /// synthesizers and the reverb are silent.
     Processor = 2,
 }
 

@@ -1,6 +1,6 @@
 use vave_engine::{Recording, SampleFormat};
 use vave_mod::{
-    Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange, Place, Scope,
+    Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange, Place,
     SlotIndex, Source,
 };
 
@@ -76,7 +76,7 @@ fn every_sound_with_values_at_their_ends_is_finite() {
 fn move_everything(stage: &mut Stage<'_>, random: &mut Random) {
     let kinds = [ModulatorKind::Lfo, ModulatorKind::Random];
     for (slot, kind) in SlotIndex::all().zip(kinds.into_iter().cycle()) {
-        let modulator = Modulator::new(kind, Scope::Track);
+        let modulator = Modulator::new(kind);
         stage.apply(PatchChange::Slot(slot, Some(modulator)));
         let rate = stage.modulation.patch().parameter(Place::Slot(slot), 1);
         stage.apply(PatchChange::Base(rate.unwrap(), Norm::ONE));

@@ -46,6 +46,10 @@ pub struct RecordSettings {
 }
 
 impl RecordSettings {
+    const SNAPS: u8 = 1;
+    const COUNTS_IN: u8 = 1 << 1;
+    const CLICKS: u8 = 1 << 2;
+
     /// Notes exactly as they were played, a count-in, and no metronome after it.
     pub const DEFAULT: Self = Self {
         quantization: RecordQuantization::Off,
@@ -92,6 +96,41 @@ impl RecordSettings {
     #[must_use]
     pub const fn has_metronome(self) -> bool {
         self.has_metronome
+    }
+
+    /// Returns the settings as bits, which projects store. Bit 0 stands for
+    /// [`RecordQuantization::Step`], bit 1 for the count-in, and bit 2 for the metronome.
+    #[must_use]
+    pub const fn to_bits(self) -> u8 {
+        let snaps = match self.quantization {
+            RecordQuantization::Off => 0,
+            RecordQuantization::Step => Self::SNAPS,
+        };
+        let counts_in = if self.has_count_in {
+            Self::COUNTS_IN
+        } else {
+            0
+        };
+        let clicks = if self.has_metronome { Self::CLICKS } else { 0 };
+        snaps | counts_in | clicks
+    }
+
+    /// Returns the settings of [`to_bits`](Self::to_bits), or `None` if a bit without a meaning
+    /// is set.
+    #[must_use]
+    pub const fn from_bits(bits: u8) -> Option<Self> {
+        if bits & !(Self::SNAPS | Self::COUNTS_IN | Self::CLICKS) != 0 {
+            return None;
+        }
+        Some(Self {
+            quantization: if bits & Self::SNAPS == 0 {
+                RecordQuantization::Off
+            } else {
+                RecordQuantization::Step
+            },
+            has_count_in: bits & Self::COUNTS_IN != 0,
+            has_metronome: bits & Self::CLICKS != 0,
+        })
     }
 }
 
@@ -264,6 +303,11 @@ impl Recorder {
     /// Returns whether the user holds a recorded note.
     pub(crate) const fn has_held_notes(&self) -> bool {
         self.held > 0
+    }
+
+    /// Returns whether the song does not have all recorded notes yet.
+    pub(crate) fn has_notes(&self) -> bool {
+        !self.notes.as_slice().is_empty()
     }
 
     pub(crate) const fn target(&self) -> Option<TrackIndex> {

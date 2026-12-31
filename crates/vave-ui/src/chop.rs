@@ -240,9 +240,9 @@ pub(crate) fn replace(chops: &mut Chops, place: ChopValue, value: Norm) -> Optio
     Some(settings.value(setting))
 }
 
-/// Returns a chop whose bars last as long as those of the song.
-pub(crate) fn in_time(chop: Chop) -> Chop {
-    chop.with_settings(chop.settings().with_speed(ChopSpeed::Tempo))
+/// Returns the same chop with another speed.
+pub(crate) const fn with_speed(chop: Chop, speed: ChopSpeed) -> Chop {
+    chop.with_settings(chop.settings().with_speed(speed))
 }
 
 /// Returns the part of its recording that a chop plays.

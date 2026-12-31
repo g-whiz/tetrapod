@@ -2,7 +2,7 @@ use vave_engine::chops::Chops;
 use vave_mod::Patch;
 use vave_seq::{Command, Edit, Song, TRACKS, TrackIndex};
 
-use super::{NO_SOUND, Playback, Session};
+use super::{ChopSpeed, Session};
 use crate::{Effects, Mixer, Modulation, Sounds};
 
 /// The parts of a stored project that a [`Session`] opens.
@@ -23,8 +23,9 @@ pub struct SessionParts<'a> {
     /// The effects of which only the values of the delay and the reverb count. The patches
     /// hold those in the slots of the tracks.
     pub sends: Effects,
-    /// The tempo, the key and the mode, and the time for which launches wait.
-    pub settings: [Command; 3],
+    /// The tempo, the key and the mode, the time for which launches wait, and the settings of a
+    /// recording.
+    pub settings: [Command; 4],
 }
 
 /// A stored project has something that no screen shows, so the next save would lose it.
@@ -44,35 +45,19 @@ impl core::fmt::Display for NotShown {
 impl core::error::Error for NotShown {}
 
 impl Session {
-    /// Returns the commands that give a sequencer the tempo of the session, the key and the
-    /// mode of its project, and the time for which its launches wait.
-    #[must_use]
-    pub fn settings(&self) -> [Command; 3] {
-        self.playback().commands()
-    }
-
-    pub(super) fn playback(&self) -> Playback {
-        let status = self.status(NO_SOUND);
-        Playback {
-            tempo: status.tempo(),
-            mode: self.mode,
-            quantization: status.quantization(),
-        }
-    }
-
     /// Stops playback and replaces the project by a stored one. The breaks stay.
     ///
     /// # Errors
     ///
     /// Returns [`NotShown`] and changes nothing if a patch has something that no screen shows,
-    /// such as another instrument or the value of a macro.
+    /// such as another instrument.
     #[inline(never)]
     pub fn open_parts(&mut self, parts: &SessionParts<'_>) -> Result<(), NotShown> {
         let tracks = || TrackIndex::all().zip(parts.patches);
         let can_read = tracks().all(|(track, patch)| {
             Sounds::can_read(track, patch)
                 && Effects::can_read(patch)
-                && Modulation::can_read(patch)
+                && Modulation::can_read(track, patch)
         });
         if !can_read {
             return Err(NotShown);
@@ -105,7 +90,7 @@ impl Session {
         self.sounds.clone_from(const { &Sounds::new() });
         self.modulation.copy_from(const { &Modulation::new() });
         self.effects = Effects::START;
-        if !self.place_bars() {
+        if !self.place_bars(ChopSpeed::Tempo) {
             self.cut_first_break();
         }
     }
@@ -113,24 +98,10 @@ impl Session {
     /// Gives the sequencer the settings of a project that is there apart from them.
     pub(super) fn finish_opening(&mut self, settings: impl IntoIterator<Item = Command>) {
         for setting in settings {
-            if let Command::Mode(key, mode) = setting {
-                self.mode = (key, mode);
-            }
             self.sequencer.command(setting);
         }
         self.changes = self.changes.wrapping_add(1);
         self.count_modulation_changes();
         self.is_unsaved = false;
-    }
-}
-
-impl Playback {
-    pub(super) const fn commands(self) -> [Command; 3] {
-        let (key, mode) = self.mode;
-        [
-            Command::Tempo(self.tempo),
-            Command::Mode(key, mode),
-            Command::Quantization(self.quantization),
-        ]
     }
 }

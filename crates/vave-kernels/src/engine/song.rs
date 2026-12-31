@@ -9,11 +9,11 @@ use vave_engine::{
     SampleFormat, StereoBlock, Track, TrackInput,
     chops::{Chop, Chops},
     kit::model_descriptor,
-    mixer::{DELAY_SAMPLES, Mixer, MixerChange, Performance},
+    mixer::{DELAY_SAMPLES, Echoes, Mixer, MixerChange, Performance, ReverbWork},
 };
 use vave_mod::{
     Amount, Connection, ConnectionIndex, InsertIndex, Modulator, ModulatorKind, ModuleDescriptor,
-    Norm, Patch, PatchChange, Place, SLOTS, Scope, SlotIndex, Source,
+    Norm, Patch, PatchChange, Place, SLOTS, SlotIndex, Source,
 };
 use vave_seq::{
     BLOCK_FRAMES, BlockOutput, Event as TrackEvent, Frames, Level, LiveNote, NoteNumber,
@@ -64,7 +64,7 @@ pub(super) struct Song {
 /// What a track plays.
 struct Sound {
     module: &'static ModuleDescriptor,
-    modulators: &'static [(ModulatorKind, Scope)],
+    modulators: &'static [ModulatorKind],
     settings: &'static [(u8, Norm)],
     /// What the modulators move, one after another.
     moved: &'static [(Part, u8)],
@@ -127,24 +127,21 @@ const FULL_KIT: Sound = Sound {
     plays: true,
 };
 
-/// The chords of a usual patch: an LFO of the track moves the width of the pulse, and an
-/// envelope for each voice opens the filter.
+/// The chords of a usual patch: an LFO moves the width of the pulse, and an
+/// envelope opens the filter.
 const PLAIN_SYNTHESIZER: Sound = Sound {
     module: &SYNTHESIZER,
-    modulators: &[
-        (ModulatorKind::Lfo, Scope::Track),
-        (ModulatorKind::Envelope, Scope::Voice),
-    ],
+    modulators: &[ModulatorKind::Lfo, ModulatorKind::Envelope],
     settings: &[(2, Norm::ONE), (9, Norm::saturating(12_000))],
     moved: &[(Part::Instrument, 3), (Part::Instrument, 8)],
     has_inserts: true,
     plays: true,
 };
 
-/// The brightness and the decay of each hit move with LFOs of the track.
+/// The brightness and the decay of each hit move with LFOs.
 const PLAIN_KIT: Sound = Sound {
     module: &KIT,
-    modulators: &[(ModulatorKind::Lfo, Scope::Track); SLOTS],
+    modulators: &[ModulatorKind::Lfo; SLOTS],
     settings: &[],
     moved: &[
         (Part::Instrument, 2),
@@ -160,13 +157,10 @@ const PLAIN_KIT: Sound = Sound {
     plays: true,
 };
 
-/// An LFO of the track moves the pitch, and an envelope of the voice the level.
+/// An LFO moves the pitch, and an envelope the level.
 const PLAIN_SAMPLER: Sound = Sound {
     module: &SAMPLER,
-    modulators: &[
-        (ModulatorKind::Lfo, Scope::Track),
-        (ModulatorKind::Envelope, Scope::Voice),
-    ],
+    modulators: &[ModulatorKind::Lfo, ModulatorKind::Envelope],
     settings: &[],
     moved: &[(Part::Instrument, 1), (Part::Instrument, 0)],
     has_inserts: true,
@@ -434,8 +428,8 @@ fn set_up(patch: &mut Patch, sound: &Sound) {
             &PatchChange::Module(Place::Insert(index), Some(module)),
         );
     }
-    for (slot, (kind, scope)) in SlotIndex::all().zip(sound.modulators) {
-        let modulator = Modulator::new(*kind, *scope);
+    for (slot, kind) in SlotIndex::all().zip(sound.modulators) {
+        let modulator = Modulator::new(*kind);
         change(patch, &PatchChange::Slot(slot, Some(modulator)));
     }
     if sound.module == &KIT {
@@ -818,14 +812,7 @@ impl<'a> SongPlayer<'a> {
         let loads = self.prepare(song.song(), sequencer, number);
         let start = now();
         let mut here = 0;
-        let shared = Shared {
-            events: self.events,
-            patches: &self.state.patches,
-            chops: &self.state.chops,
-            recording: self.recording,
-            loops: self.loops,
-            loads,
-        };
+        let shared = Shared::new(self.events, self.state, (self.recording, self.loops), loads);
         let [first, second, third, fourth] = &mut self.tracks;
         let mut there = Job::new(Work::Tracks(TracksWork {
             tracks: [third, fourth],
@@ -854,6 +841,81 @@ impl<'a> SongPlayer<'a> {
         })
     }
 
+    /// Plays the block `number` of `song` as the firmware does, with the drums and the sampler
+    /// here and the synthesizers on the second processor. The reverb runs behind the
+    /// synthesizers, or behind the drums and the sampler, so its time beside other work can be
+    /// compared. The result is the same as that of [`play_block`](Self::play_block). Returns
+    /// nothing when the second processor does not finish.
+    pub fn play_divided_block(
+        &mut self,
+        song: PlayedSong,
+        sequencer: SongSequencer<'_>,
+        number: u32,
+        reverb: ReverbPlace,
+        cores: &mut impl for<'job> Cores<Job<'job>>,
+        now: &mut impl FnMut() -> u32,
+    ) -> Option<DividedTimes> {
+        let song = song.song();
+        let loads = self.prepare(song, sequencer, number);
+        let start = now();
+        let shared = Shared::new(self.events, self.state, (self.recording, self.loops), loads);
+        let is_there = song
+            .tracks
+            .map(|sound| sound.module.kind() == SYNTHESIZER.kind());
+        let work = self.mixer.reverb_work(self.lines.1);
+        let [mut here, mut there] = [const { [const { None }; TRACKS] }; 2];
+        let places = here.iter_mut().zip(&mut there).zip(is_there);
+        for ((number, track), ((here, there), is_there)) in
+            self.tracks.iter_mut().enumerate().zip(places)
+        {
+            *(if is_there { there } else { here }) = Some((number, &mut **track));
+        }
+        let (mut own, lent) = match reverb {
+            ReverbPlace::First => (Some(work), None),
+            ReverbPlace::Second => (None, Some(work)),
+        };
+        let mut job = Job::new(Work::Divided(DividedWork {
+            tracks: there,
+            shared,
+            reverb: lent,
+            tracks_end: 0,
+        }));
+        let (mut first, mut ready) = (0, 0);
+        let render_here = || {
+            for (number, track) in here.iter_mut().flatten() {
+                shared.render(*number, track, 1, &mut |_| {});
+            }
+            first = now().wrapping_sub(start);
+            if let Some(work) = &mut own {
+                work.run();
+            }
+            ready = now().wrapping_sub(start);
+        };
+        if !cores.join(render_here, &mut job) {
+            return None;
+        }
+        let joined = now().wrapping_sub(start);
+        let (job_ticks, second) = job.divided_ticks();
+        let audio = self.tracks.each_ref().map(|track| track.audio());
+        let (events, line) = (&*self.events, &mut *self.lines.0);
+        let output = &mut self.state.output;
+        let echoes = Echoes::Rendered;
+        self.mixer
+            .finish(audio, &Performance::NONE, events, line, echoes, output);
+        let total = now().wrapping_sub(start);
+        Some(DividedTimes {
+            total,
+            here: first,
+            there: second,
+            reverb: match reverb {
+                ReverbPlace::First => ready - first,
+                ReverbPlace::Second => job_ticks - second,
+            },
+            wait: joined - ready,
+            digest: self.digest(),
+        })
+    }
+
     fn render_tracks(
         &mut self,
         wanted: Range<usize>,
@@ -861,14 +923,7 @@ impl<'a> SongPlayer<'a> {
         times: usize,
         emit: &mut (impl FnMut(Event) + ?Sized),
     ) {
-        let shared = Shared {
-            events: self.events,
-            patches: &self.state.patches,
-            chops: &self.state.chops,
-            recording: self.recording,
-            loops: self.loops,
-            loads,
-        };
+        let shared = Shared::new(self.events, self.state, (self.recording, self.loops), loads);
         for (number, track) in self.tracks.iter_mut().enumerate() {
             if wanted.contains(&number) {
                 shared.render(number, track, times, emit);
@@ -913,6 +968,34 @@ pub struct SplitTimes {
     pub digest: u32,
 }
 
+/// Where [`play_divided_block`](SongPlayer::play_divided_block) renders the reverb.
+#[expect(clippy::exhaustive_enums, reason = "the chip has two processors")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReverbPlace {
+    /// On the first processor, after the drums and the sampler.
+    First,
+    /// On the second processor, after the synthesizers.
+    Second,
+}
+
+/// The times of a block that both processors render as the firmware does.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub struct DividedTimes {
+    /// From the start of the block to the end of the mixer.
+    pub total: u32,
+    /// The drums and the sampler.
+    pub here: u32,
+    /// The synthesizers, on the second processor.
+    pub there: u32,
+    /// The reverb, on its processor.
+    pub reverb: u32,
+    /// The time in which the first processor waits for the second one.
+    pub wait: u32,
+    /// The digest of the output.
+    pub digest: u32,
+}
+
 /// What every track of a block reads and none changes.
 #[derive(Clone, Copy)]
 struct Shared<'a> {
@@ -924,7 +1007,24 @@ struct Shared<'a> {
     loads: [bool; TRACKS],
 }
 
-impl Shared<'_> {
+impl<'a> Shared<'a> {
+    #[inline]
+    const fn new(
+        events: &'a BlockOutput,
+        state: &'a SongState,
+        (recording, loops): (Recording<'static>, Loops<'a>),
+        loads: [bool; TRACKS],
+    ) -> Self {
+        Self {
+            events,
+            patches: &state.patches,
+            chops: &state.chops,
+            recording,
+            loops,
+            loads,
+        }
+    }
+
     fn render(
         &self,
         number: usize,
@@ -966,6 +1066,31 @@ impl TracksWork<'_> {
     }
 }
 
+/// The part of the second processor in a block that is divided as in the firmware.
+pub(crate) struct DividedWork<'a> {
+    tracks: [Option<(usize, &'a mut Track)>; TRACKS],
+    shared: Shared<'a>,
+    reverb: Option<ReverbWork<'a>>,
+    /// The ticks from the start of the work to the end of the tracks.
+    tracks_end: u32,
+}
+
+impl DividedWork<'_> {
+    pub(crate) fn run(&mut self, start: u32, now: impl Fn() -> u32) {
+        for (number, track) in self.tracks.iter_mut().flatten() {
+            self.shared.render(*number, track, 1, &mut |_| {});
+        }
+        self.tracks_end = now().wrapping_sub(start);
+        if let Some(reverb) = &mut self.reverb {
+            reverb.run();
+        }
+    }
+
+    pub(crate) const fn tracks_end(&self) -> u32 {
+        self.tracks_end
+    }
+}
+
 /// The whole mixer with its effects.
 pub(crate) struct MixWork<'a> {
     tracks: [&'a Track; TRACKS],
@@ -980,6 +1105,10 @@ impl MixWork<'_> {
         let (sum, delay, reverb, master) = self.mixer.split();
         let (delay_line, reverb_line) = &mut self.lines;
         for _ in 0..times {
+            reverb.run(sum.reverb(), reverb_line);
+            emit(Event::StageEnd(Stage::Reverb));
+        }
+        for _ in 0..times {
             sum.run(self.tracks.map(Track::audio), &Performance::NONE);
             emit(Event::StageEnd(Stage::Mix));
         }
@@ -988,11 +1117,13 @@ impl MixWork<'_> {
             emit(Event::StageEnd(Stage::Delay));
         }
         for _ in 0..times {
-            reverb.run(sum.reverb(), reverb_line);
-            emit(Event::StageEnd(Stage::Reverb));
-        }
-        for _ in 0..times {
-            master.run(sum.dry(), delay.output(), reverb.output(), self.output);
+            master.run(
+                sum.dry(),
+                delay.output(),
+                reverb.output(),
+                None,
+                self.output,
+            );
             emit(Event::StageEnd(Stage::Limiter));
         }
     }

@@ -14,7 +14,7 @@ The flash gate turns a linked build into a package, checks that package, and wri
 
 Everything in this document is a proposal, except where it cites an owner decision. `docs/design/device-access.md` holds the requirements: Section 5 the conditions, Section 6 the permissions, Section 8 the checks, and Section 9 the recovery functions. This document says how the programs of Section 3 meet them.
 
-One run builds, checks, and writes. It exports the current commit with `git archive` into the directory `target/flash/run/`, which it empties first and which only one run can use at a time. The path is always the same, because Cargo puts it into the names of the symbols, and the order of the functions follows from these names. Two runs of one worktree on one commit therefore give the same package, and a run in another directory gives another one (measured on 2026-12-28). Everything is built there with empty target directories, and the scripts of the export run the checks, so a stale result cannot let a package through. A run shares these things with earlier ones: the pinned device toolchain, the crates that `toolchain-install` fetched (Section 5.1), the Rust release and the Cargo settings of the user, which build `vave-unit` and the emulator runner, a recent battery count, and for `flash-approved` the stamp of Section 5.2.
+One run builds, checks, and writes. It exports the current commit with `git archive` into the directory `target/flash/run/`, which it empties first and which only one run can use at a time. One commit gives the same image there, in each worktree, and in CI, so the checks of the other two hold for the image that is flashed (Section 3.4 of `docs/design/device-toolchain.md`). Everything is built there with empty target directories, and the scripts of the export run the checks, so a stale result cannot let a package through. A run shares these things with earlier ones: the pinned device toolchain, the crates that `toolchain-install` fetched (Section 5.1), the Rust release and the Cargo settings of the user, which build `vave-unit` and the emulator runner, a recent battery count, and for `flash-approved` the stamp of Section 5.2.
 
 This needs about 1.5 minutes more than a build in the worktree. A build there is not safe, because Cargo compares the times of files and keeps two target directories for the image and for the lint. This project tried it on 2026-12-24: flash code in `tone.rs`, a build that was interrupted before the lint, and the old file put back with its old time. The next build in the worktree kept the image with the flash code, and its record showed none.
 
@@ -40,12 +40,12 @@ Section 3 of `docs/design/device-access.md` defines the unit, download mode, the
 | `scripts/flash-confirm` | Shell | Development computer | Asks the owner at the keyboard (Section 7) |
 | `scripts/flash-attest` | Shell | Development computer | Writes the attestation from the results on the Raspberry Pi 2 and the owner's answers (Section 6.2) |
 | `scripts/flash-forget-failure` | Shell | Development computer | Clears a stored failure of a recovery function, or the stop of a session, for the owner (Sections 7.2 and 7.3) |
-| `scripts/flash-unit` | Shell | Raspberry Pi 2 | Checks that computer, runs M-Flasher (Section 8), proves the recovery functions (Section 7.2), carries out the steps of the test of CPU1 (Section 7.3), and runs the timing program (Section 8 of `docs/design/ram-timing.md`) |
+| `scripts/flash-unit` | Shell | Raspberry Pi 2 | Checks that computer, runs M-Flasher (Section 8), proves the recovery functions (Section 7.2), carries out the steps of the test of CPU1 (Sections 7.3 and 7.5), and runs the timing program (Section 8 of `docs/design/ram-timing.md`) |
 | Check `package` of `tools/vave-emulator-runner` | Rust | Development computer | Parses the package and extracts the application |
 | `crates/vave-unit` | Rust | Raspberry Pi 2 | Sends messages, and decodes answers and records (Section 9) |
 | `tools/ram-reader/` | Assembly | The unit, from RAM | Answers reads of the records (Section 10) |
 
-`scripts/flash-common.bash` holds what `flash-gate`, `flash-confirm`, `flash-attest`, and `flash-forget-failure` share. The scripts call the Raspberry Pi 2 the recovery computer. The recipes are `flash-check IMAGE`, `flash IMAGE`, `flash-approved IMAGE PACKAGE_SHA256`, `flash-bootstrap`, `flash-bootstrap-unattended PACKAGE_SHA256`, `flash-repeat`, `flash-attest`, `flash-forget-failure`, `unit-power on|off`, `unit COMMAND`, `unit-restart`, `unit-prove NAME`, `unit-step NUMBER`, `unit-step-unattended NUMBER`, and `unit-timing LEVEL`.
+`scripts/flash-common.bash` holds what `flash-gate`, `flash-confirm`, `flash-attest`, and `flash-forget-failure` share. The scripts call the Raspberry Pi 2 the recovery computer. The recipes are `flash-check IMAGE`, `flash IMAGE`, `flash-approved IMAGE PACKAGE_SHA256`, `flash-bootstrap`, `flash-bootstrap-unattended PACKAGE_SHA256`, `flash-repeat`, `flash-attest`, `flash-forget-failure`, `unit-power on|off`, `unit COMMAND`, `unit-restart`, `unit-prove NAME`, `unit-step NUMBER`, `unit-step-unattended NUMBER`, `unit-measure-cores`, and `unit-timing LEVEL`.
 
 `flash-check` makes only the checks of the build and the package, and it prints the two hashes of the recovery core and the features. It contacts neither the Raspberry Pi 2 nor the unit, and it reads neither the settings nor the attestation, so that it also works before a bootstrap session. After a complete success it writes the stamp of Section 5.2.
 
@@ -163,7 +163,7 @@ Safe Rust cannot reach a register, except through the safe functions of the crat
 
 For the five builds of the firmware that the gate checks, `device-build` writes `target/device/IMAGE.record` from the JSON messages of Cargo. After the build of the image, it lets the compiler check the same code once more with `--force-warn=unsafe_code` and `--force-warn=unstable_features`. The lint `unsafe_code` then reports each place, also below an `#[expect]`, and it covers `global_asm!`, `no_mangle`, and `link_section`. The image itself is built without this option, because the option turns the error for unexpected unsafe code into a warning. The rejected alternative was a search of the source text, which macros and other spellings escape.
 
-The lint does not report unsafe code that a macro of an outside crate brings into a file (tried by this project). During the build of the image, `expand-crate` therefore lets the compiler expand the macros of each crate of the workspace with `-Zunpretty=expanded`, with the same variables as for the image. Another run has other ones, and `env!` in an `include!` could name another file there. `expand-crate` looks for `unsafe`, for the attributes and the macro that place code or symbols, and for foreign items. It names the file of the module and the files of all modules around it, and each of them has to be on the dependency list. The expanded text does not show whether a module had a file of its own, so a guess could name the wrong one. It also refuses a `#[path]` that it cannot follow. Two forms do not count, because the derives of the standard library write them, and source text needs a nightly feature for them: the marker `TrivialClone`, and an arm that cannot be reached.
+The lint does not report unsafe code that a macro of an outside crate brings into a file (tried by this project). During the build of the image, `expand-crate` therefore lets the compiler expand the macros of each crate of the workspace with `-Zunpretty=expanded`, with the same variables as for the image. Another run has other ones, and `env!` in an `include!` could name another file there. `expand-crate` looks for `unsafe`, for the attributes and the macro that place code or symbols, and for foreign items. Cargo keeps its answers and repeats them for a crate that it does not compile again, also in a copy of the checkout, so the names are relative to the root of the workspace. After a change to `expand-crate`, `device-build` empties the target directory, because Cargo would repeat the old answers. It names the file of the module and the files of all modules around it, and each of them has to be on the dependency list. The expanded text does not show whether a module had a file of its own, so a guess could name the wrong one. It also refuses a `#[path]` that it cannot follow. Two forms do not count, because the derives of the standard library write them, and source text needs a nightly feature for them: the marker `TrivialClone`, and an arm that cannot be reached.
 
 `check-crates` compares each file of an outside crate. For a crate of the registry, the archive must have the checksum of the lock file, and the unpacked files must be those of the archive. For a git checkout, each file must have the hash that the pinned revision names. An added file counts as a change, because Cargo would run a new `build.rs`.
 
@@ -402,7 +402,7 @@ The recovery computer runs the `flash-unit` of the calling worktree, and an olde
 - After step 5, the same command carries out step 6. `vave-unit` sends the `7D` message while CPU1 works. `flash-unit` then reads the records, and reads the counter at `0x01C7F700` twice, 2 s apart. If the records cannot be read, it tries once more. The step passes only with reason 1, a CPU1 that ran before the hold, no failed hold, and two equal readings. After that, the command restarts the unit.
 - Step 9 sends no command. The recipe switches the 5 V of the USB ports off, because the RAM was seen to lose its contents only without it. The owner switches the unit off for at least 10 s when the program asks for it, and the program checks the next start.
 - If the unit does not answer for 60 s, or is in download mode without a request, the step is stopped and undecided. An error of the computer or a lost device counts as no answer, and every other error after the command as undecided. The command sends nothing more and prints what the owner has to do.
-- After step 8, `vave-unit` collects the 20 reports by their numbers, with at most 60 requests. It also does so when both cores computed something else than one core, or when CPU1 was late, and the step then fails with status 15. If some are still missing, it ends with status 17. The step has then passed and leaves no stop, but its result is not stored, so the same command carries it out again.
+- After step 8, `vave-unit` collects the 44 reports by their numbers, with at most 132 requests. It also does so when both cores computed something else than one core, or when CPU1 was late, and the step then fails with status 15. If some are still missing, it ends with status 17. The step has then passed and leaves no stop, but its result is not stored, so the same command carries it out again.
 - After a stop, the owner starts a new session with these steps. The gate accepts the unit while it runs and in download mode:
   1. Run `just flash-forget-failure` beside the unit, type the code of the entry with `name = session`, and then `yes`. Step 9 lifts a stop too, but only while the firmware runs, and it takes longer.
   2. If the unit is in download mode, run `just unit-restart`. This gives a battery count for the next flash, but it is not necessary.
@@ -462,6 +462,42 @@ just unit-step-unattended 7
 ```
 
 The owner ends the session with `just unit-prove rec`, `just unit-step 9`, and `just flash-attest`, in this order. An agent writes no attestation, and until then no later build is flashed unattended.
+
+### 7.5. Measurement of Both Cores With Nobody at a Terminal
+
+`just unit-measure-cores` carries out step 8 of Section 7.3 alone. Section 5.2 of `docs/design/device-access.md` gives the permission and its limits (OD-235). The recipe takes no argument, so it can start no other step. It needs neither the four proofs nor the steps before it, because the firmware does not ask for them.
+
+The answers of the unit name no build (Section 12, question 3). `flash-unit` therefore finds the last write by the files that each write leaves in `runs` on the Raspberry Pi 2: `expected`, `started`, and `result`. A write from any worktree and of an earlier version of the gate leaves them too. The last write is the one whose `started` has the latest time. The record shows whether the owner approved the write, and only the session of the approval cannot be checked. Before the command reaches the unit, `flash-unit` refuses in these cases, and leaves no stop:
+
+| Case | Reason |
+| --- | --- |
+| Another session uses the unit, a write is incomplete, or a stop exists | As for every step |
+| No write has begun from this computer, or the result of the last one does not start with `done:` | Nobody knows which build runs. A write that was verified but whose unit did not answer afterwards counts here too. |
+| The last write was not that of the test build | Only the test build is silent and knows the step |
+| The record of the last write holds neither `owner = chat` nor `owner = yes` | The permission needs the owner's approval of the write. `just flash` stores `owner = no` for an attested test build that nobody approved, and so does its repetition without answers. |
+| The last write belongs to a bootstrap session, or the file `bootstrap` exists | Its steps have an order, and only `just unit-step` and `just unit-step-unattended` keep it |
+| The unit is in download mode, does not answer, or does not say `test_build = yes` | The record and the unit do not agree |
+| The uptime is longer than the time since the last write began | The unit then did not start after that write |
+| The battery count is below 565, or the unit does not tell it | As for a write. No answer replaces the count. |
+| `vave-unit` ends with a status from 3 to 10 before it has sent the command | Nothing has started, so the stop that was stored for the command goes too |
+| Another program than the `tmux` session `vave-keep-alive` sends keep-alive messages | Two programs cannot read the answers at the same time |
+
+These checks do not find a write from another computer to the same unit. If such a write installed another test build, the recipe would name the wrong commit.
+
+`flash-unit` then ends the `tmux` session `vave-keep-alive`, stores the stop of Section 7.3, and runs `vave-unit step 8` with the program that came with the build. The firmware begins the step with one planned reset by the watchdog, about 11 s after the command, as every step does. The unit therefore leaves USB and starts again once in each measurement. `vave-unit` sends the keep-alive messages meanwhile. It stops waiting after 60 s without an answer, or after 20 minutes in all. The recipe does not switch the 5 V.
+
+If the step passes, `flash-unit` removes the stop, and starts the `tmux` session again if it ran before. `flash-gate` copies `step.txt` to `target/cores/` in the worktree and prints the table of `just core-times`. CPU1 is held until the next start of the unit, so the test build then renders on CPU0 alone. After any other end, the session does not start again, and `flash-unit` says so if it had ended it.
+
+These other ends exist:
+
+| End | State of the unit | What follows |
+| --- | --- | --- |
+| `refused:` | It got at most requests, and it runs or is in download mode, as the message says | The agent may remove the reason and run the recipe again |
+| `failed:` with a status of `vave-unit` | The message says it: the unit answers, it reports a fault from before the start, or nobody knows | The stop stays, and no message reaches the unit. Only the owner lifts it (Section 7.3). |
+| `failed: the connection failed or ended` | Unknown. A measurement that has begun goes on alone. | Nobody repeats it before reading `messages`, `errors.txt`, and `step.txt` on the Raspberry Pi 2. A directory from before the call says nothing about it. |
+| `failed: the measurement has passed, but` | The unit answers | No stop exists. The answers are in the place that the message names. |
+
+Status 17, with which some times are missing, leaves a stop here, unlike in Section 7.3. Nobody is at the unit, and the recipe repeats nothing by itself.
 
 ## 8. Write
 
@@ -566,7 +602,7 @@ Each line of the output has the form `name = value`, and errors go to the standa
 | `wait` | `state` (`running` or `download-mode`), and after `running` also the lines of `status` |
 | `prove NAME` | `moment = before` and the lines of a keep-alive answer, `sent`, `waiting`, or `action`, the times `answered_after_ms`, `left_after_ms`, or `arrived_after_ms`, and at the end `state = download-mode`, or for `watchdog` `moment = after` and the lines of the new answer |
 | `test NAME`, `download-mode` | `sent`, with the name of the test or `download-mode` |
-| `step NUMBER` | `sent`, the lines of `second_core_record` and `step_record` at the end, and for step 8 also 45 answers with the lines of `status` |
+| `step NUMBER` | `sent`, the lines of `second_core_record` and `step_record` at the end, and for step 8 also 44 to 132 answers with the lines of `status` |
 | `records FILE` | `boot_record`, `clock_record`, `code_record`, `second_core_record`, `test_record`, and `step_record` (`valid` or `unknown`), each followed by its content if it is valid, and `step_mark`. That of `boot_record` includes `boot_hold_failed` and `boot_found_cpu1_running`. That of `code_record` is `code_in_ram`, `code_window_0`, `code_window_1`, and `code_allowed`. That of `second_core_record` is `second_core_control`, `second_core_held`, `second_core_counter`, and `timer4_before`. That of `step_record` is `step`, `step_outcome`, `step_outcome_text`, and `step_values`. |
 
 `status` replaces the file `vave-breaker/status` below `XDG_STATE_HOME`, or below `~/.local/state` if that variable holds no absolute path. The file has the same lines as the output. A failed request leaves the old file, so a script compares its `time` with the clock.
@@ -647,6 +683,7 @@ A flash write in the same session should work afterwards, because the loader ins
 - `flash-forget-failure` has to delete the failure and every proof of its build, and nothing of another build. Without a terminal, inside `tmux` or `herdr`, with a wrong code, without the `yes`, or during a check it has to change nothing.
 - A step has to refuse without the four proofs, out of order, with a stored failure, and while a stop exists. A step that does not pass has to leave the stop, and then no write, restart, proof, or message may reach the unit. Times that are incomplete leave none.
 - `flash-bootstrap-unattended` has to refuse a wrong SHA-256, a missing, old, or low battery count, an audible build, and a second session. A failed proof has to end the session, and after a stop every further command has to refuse.
+- `unit-measure-cores` has to send exactly one step, number 8, after a write of `flash-approved`, and to print the table. It has to refuse in each case that Section 7.5 lists, and then no step may reach the unit. A measurement that fails or ends early has to leave a stop, after which it and `unit test` refuse without any message to the unit. A failure to copy the answers or to print the table has to leave none.
 - `unit-timing` has to run only a program that passed its checks, and never the command `firmware` of M-Flasher. It has to refuse while the unit holds the build of a bootstrap session, and while a failure of a recovery function is stored. After a hang it has to ask for the power switch, and otherwise the unit has to run its firmware again. Keep-alive messages that were sent before have to go on.
 - Keep-alive messages have to end after 3 restarts, also for a build that is back on USB before the next message.
 - `flash-confirm` has to refuse with no terminal, inside `tmux`, with piped answers, and with a wrong digit. A pseudo-terminal supplies the good case.

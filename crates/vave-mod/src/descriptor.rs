@@ -108,8 +108,8 @@ impl Descriptor {
 
     /// Gives each voice a value of its own.
     ///
-    /// The scope of a modulator parameter is that of its slot, whatever its
-    /// descriptor says.
+    /// The parameters of modulators have no use for it, because a modulator runs once for
+    /// its track.
     #[must_use]
     pub const fn per_voice(self) -> Self {
         Self {

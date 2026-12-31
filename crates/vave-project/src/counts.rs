@@ -54,7 +54,7 @@ const _: () = assert!(
 );
 
 pub(crate) const SECTION_HEADER: usize = 4;
-pub(crate) const SETTINGS: usize = 10;
+pub(crate) const SETTINGS: usize = 11;
 pub(crate) const MODULE_RECORD: usize = 3;
 pub(crate) const VALUE: usize = 2;
 const TUNING_RECORD: usize = 1 + OCTAVE * VALUE;
@@ -94,7 +94,7 @@ const _: () = {
     let slots = FORMAT_SLOTS * (SLOT_RECORD + SLOT_PARAMETERS * VALUE + STEP_VALUES);
     let shared = SHARED_PLACES * module_record(SHARED_PARAMETERS);
     let largest = FULL_LISTS + TRACKS * (modules + slots) + shared + CHOPS;
-    assert!(largest == 14_526, "the largest body has another size");
+    assert!(largest == 14_527, "the largest body has another size");
     assert!(largest <= BODY_BYTES, "the largest body does not fit");
     assert!(
         TRACKS == 4 && CLIPS == 4 && SCENES == 4,

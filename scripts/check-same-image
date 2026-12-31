@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOT'
+usage: check-same-image
+
+Builds vave-firmware and vave-firmware-test once more, from a copy of this checkout in
+another directory and with a copy of the toolchain there, and compares both images and
+the recovery core with those in target/device, which must be built. Exits 1 when one
+differs, because then the image of a flash is not the one that other checks ran on.
+Prints the SHA-256 of each file, so that the results of two computers can be compared.
+The copy takes what is in the checkout, also without a commit.
+EOT
+}
+
+case "$#:${1:-}" in
+    0:) ;;
+    1:-h | 1:--help)
+        usage
+        exit 0
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
+
+# shellcheck source=scripts/device-toolchain.bash
+source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
+use_toolchain
+
+work="$(mktemp -d "${root}/target/same-image.XXXXXX")"
+trap 'rm -rf -- "${work:?}"' EXIT
+copy="${work}/a/longer/path"
+mkdir -p -- "${copy}/.toolchain"
+git init --quiet "${copy}"
+git -C "${root}" ls-files -z --cached --others --exclude-standard \
+    | while IFS= read -r -d '' file; do
+        [[ ! -e "${root}/${file}" && ! -L "${root}/${file}" ]] || printf '%s\0' "${file}"
+    done \
+    | tar --create --directory="${root}" --null --files-from=- | tar --extract --directory="${copy}"
+# toolchain-install changes files there under this lock.
+exec 8<"${toolchains}/lock"
+flock --shared 8
+cp --archive --reflink=auto -- "${toolchain}" "${cargo_home}" "${copy}/.toolchain/"
+exec 8<&-
+# Cargo creates it again. Builds in other worktrees write to it without the lock, so the
+# copy can be damaged.
+rm -f -- "${copy}/.toolchain/cargo"/.global-cache*
+
+names=(vave-firmware vave-firmware-test)
+for name in "${names[@]}"; do
+    "${copy}/scripts/device-build" "${name}"
+done
+
+status=0
+for name in "${names[@]}" vave-recovery-core; do
+    here="$(sha256sum <"${root}/target/device/${name}.bin")"
+    there="$(sha256sum <"${copy}/target/device/${name}.bin")"
+    if [[ "${here}" == "${there}" ]]; then
+        printf '%s: the same in two directories, SHA-256 %s\n' "${name}" "${here%% *}"
+    else
+        printf '%s: %s in this directory and %s in another one\n' "${name}" "${here%% *}" "${there%% *}" >&2
+        status=1
+    fi
+done
+exit "${status}"

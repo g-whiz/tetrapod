@@ -8,7 +8,7 @@
 
 ## Abstract
 
-A project is stored as a header of fixed layout and a body of tagged sections, each with its length. The body of the largest project takes 14,526 bytes, so 4 projects and one free place fit in 80 KiB. The firmware saves when the user asks for it and, by default, before another project opens. A save writes to a free place, then programs the header, and then confirms it on a page of its own, so a power cut leaves the old project or the new one. A load checks every byte before it changes the open project, and refuses a project as a whole.
+A project is stored as a header of fixed layout and a body of tagged sections, each with its length. The body of the largest project takes 14,527 bytes, so 4 projects and one free place fit in 80 KiB. The firmware saves when the user asks for it and, by default, before another project opens. A save writes to a free place, then programs the header, and then confirms it on a page of its own, so a power cut leaves the old project or the new one. A load checks every byte before it changes the open project, and refuses a project as a whole.
 
 ## 1. Introduction
 
@@ -48,12 +48,12 @@ The type `Project` holds everything that a save writes and a load fills:
 | Clips, scenes, user tunings, seed | `Song` of `vave-seq` | 16 clips with their notes and lanes, 4 scenes, 4 user tunings, and the seed |
 | Sound of each track | 4 x `Patch` of `vave-mod` | The modules in their places (instrument, 3 inserts, note effects, and channel) with the base value of each parameter, 4 slots, and 32 connections. The channel holds the mixer settings, the send levels, and the 4 macros. The note effects hold the tuning, the key, and the mode of the track. |
 | Chops of each track | 4 x `Chops` of `vave-engine` | 16 chops, each with a recording, a start, an end, and its settings, or not set |
-| Settings | `Settings`, new | Tempo, key and mode of the project, and launch quantization |
+| Settings | `Settings`, new | Tempo, key and mode of the project, launch quantization, and the settings of a recording |
 | Shared modules | 8 x `SharedModule`, new | The mixer with the send effects, and later the master chain, as modules with up to 12 parameters each |
 
 The chops lie beside the `Patch`, because they are no parameters (Section 4.2.2 of `docs/design/engine.md`). Every track has room for them, although only a sampler plays them, so that the type needs no rule about instruments. Each choice of an instrument for a track empties its chops, as it removes the lanes of the old one. This is so even if the same sampler is chosen again.
 
-`Settings` is needed because `Song` does not hold these values. `Sequencer` takes them as commands, and its status returns the tempo and the launch quantization, but the key and mode only as they apply to a track. `Session` of `vave-ui` therefore keeps the key and mode of the project itself. After a load, the firmware calls `Sequencer::reset` and then sends the commands of `Settings::commands`, so that no caller can leave one out.
+`Settings` is needed because `Song` does not hold these values. `Sequencer` takes them as commands, and its status returns the tempo, the launch quantization, and the settings of a recording, but the key and mode only as they apply to a track. `Session` of `vave-ui` therefore keeps the last commands for these settings. After a load, the firmware calls `Sequencer::reset` and then sends the commands of `Settings::commands`, so that no caller can leave one out. `Settings::from_commands` is the way back, for a save of a session that plays.
 
 `Patch` describes one track and has no place for a send effect or the master chain. `SharedModule` therefore holds a `ModuleDescriptor` and 12 values. It moves to `vave-engine` if that crate needs the same type.
 
@@ -85,7 +85,6 @@ A project whose recording is missing still loads (proposal). This crate does not
 | Other note effects (OD-25, OD-26, OD-33) | New parameter numbers in the note effects of the track, or a new kind for drums and breaks |
 | Adjustable glide curve (OD-47), sidechain source (OD-9, OD-44) | New parameter numbers |
 | The other sampler engines and features (OD-144) | New parameter numbers for the values of the track, which need no new format version (Section 8). The choice of the sampler engine is a field of the chop, together with the speed (Section 5.4). |
-| Settings of a recording (Section 6.4 of `docs/design/sequencer.md`) | Open. Fields of the settings while version 1 is not fixed, or a new section later (Section 8) |
 | Direction and loop of each chop (OD-144) | Bits that the record of a chop reserves (Section 5.4) |
 | Wavetable engine (OD-224), other inserts and filters (OD-7, OD-8) | New kinds in the catalogue |
 | Envelope follower (OD-44) and other modulators | A new `ModulatorKind` with its number |
@@ -94,7 +93,7 @@ A project whose recording is missing still loads (proposal). This crate does not
 | More chops, or more than 64 recordings | Their numbers have room in the record of a chop. The size has to be calculated again. |
 | Interface modes, performance effects (OD-34) | A new section |
 
-Tracks, clips, and scenes have no names (OD-61). The screen shows the instrument of a track and the number of a clip or a scene.
+Tracks, clips, scenes, and macros have no names (OD-61, for macros a proposal). The screen shows the instrument of a track and the number of a clip or a scene.
 
 ### 3.4. The Catalogue
 
@@ -126,13 +125,32 @@ The file `tests/project/files/v1/identifiers.txt` records these rules as facts, 
 
 A new format version gets a file of its own. Until version 1 is fixed, a change may replace the file.
 
+### 3.5. Macros and Key Tracking
+
+Version 1 of the format already holds everything that OD-233 needs, so it needs no new field, record, section, or version:
+
+| Item | Place in the format |
+| --- | --- |
+| The values of the 4 macros | Parameters 0 to 3 of the channel, in the modules section of the track. A save always writes them. `Catalogue::new` does not look for them, but a load refuses a channel without them (Section 6). |
+| What a macro or key tracking moves | A connection of the track with the source `0x10` to `0x13` or `0x02` (Section 5.5) |
+| Note level and note random, if they become choices | The sources `0x01` and `0x03` |
+| A macro that scales the amount of another source | The scaling source in the record of a connection. No screen offers it. |
+| The automation of a macro | A lane with the place of the channel and the number of the macro |
+| A name or a picture for each macro, if the owner wants one | A new section, which needs no new version (Section 8) |
+
+The sizes in Section 4 count the 4 values and all 32 connections, so they stay as they are.
+
+`vave-ui` keeps the 4 values and the connections of the macros and, for the synthesizers, those of key tracking. It refuses the other items of the table that a connection can hold, because no screen shows them and the next save would delete them (Section 3.3 of `docs/design/interface-code.md`).
+
+The meaning of a source code is fixed together with version 1 (Section 8). This matters for key tracking, whose centre is note 60 and whose range is 60 semitones to each side. Another centre, or another pitch on the tracks of chops and drum hits, takes a new source code, which an older firmware refuses with `Range`.
+
 ## 4. Sizes
 
 The largest body follows from the counts in `vave-seq` and `vave-mod`, with 4 slots per track (OD-55), and from the records of Section 5.4. It assumes that every slot holds the step modulator, and that every module stores as many values as its place allows parameters. The second assumption holds while each parameter number is below that count, as in all tables of `docs/design/engine.md`. `Catalogue::new` calculates the size from the actual numbers.
 
 | Part | Arithmetic | Largest | Typical |
 | --- | --- | --- | --- |
-| Settings | 10 | 10 | 10 |
+| Settings | 11 | 11 | 11 |
 | Shared modules | 8 x (3 + 12 x 2) | 216 | 27 |
 | User tunings | 4 x (1 + 12 x 2) | 100 | 0 |
 | Scenes | 4 x 7 | 28 | 28 |
@@ -145,10 +163,10 @@ The largest body follows from the counts in `vave-seq` and `vave-mod`, with 4 sl
 | Lane values | 64 x 16 x 2 | 2,048 | 256 |
 | Chops | 16 x 20 | 320 | 320 |
 | Section headers | 21 x 4 | 84 | 80 |
-| Body | | 14,526 | 3,631 |
-| Flash place, with 512 bytes for the pages of the header and the confirmation | | 15,038 | 4,143 |
+| Body | | 14,527 | 3,632 |
+| Flash place, with 512 bytes for the pages of the header and the confirmation | | 15,039 | 4,144 |
 
-`Catalogue::new` calculates the largest body for the modules of a catalogue. That of `CATALOGUE` is 13,431 bytes. The slots above count the 8 parameters that a slot may have. The step modulator has the largest record of all kinds and only 5 parameters, so with otherwise full places the calculation gives 14,430 bytes. Only one track can have a sampler (OD-49), so the chops count once. With chops on all 4 tracks, the body would take 15,498 bytes and still fit.
+`Catalogue::new` calculates the largest body for the modules of a catalogue. That of `CATALOGUE` is 13,432 bytes. The slots above count the 8 parameters that a slot may have. The step modulator has the largest record of all kinds and only 5 parameters, so with otherwise full places the calculation gives 14,431 bytes. Only one track can have a sampler (OD-49), so the chops count once. With chops on all 4 tracks, the body would take 15,499 bytes and still fit.
 
 The typical project is an assumption, because no project exists yet. Its modules are those of `docs/design/engine.md`:
 
@@ -159,9 +177,9 @@ The typical project is an assumption, because no project exists yet. Its modules
 
 The drum kit is the largest module of the first version. Its numbers go up to 126 and have 6 gaps, so its record takes 3 + 127 x 2 = 257 bytes for 121 parameters.
 
-A flash place has 4 sectors, which is 16,384 bytes, so its body can take 15,872. The largest body leaves 1,410 bytes. A flash place of 3 sectors would be too small, because its body could take only 11,776 bytes.
+A flash place has 4 sectors, which is 16,384 bytes, so its body can take 15,872. The largest body leaves 1,409 bytes. A flash place of 3 sectors would be too small, because its body could take only 11,776 bytes.
 
-The store has 5 flash places, for 4 projects (OD-58) and 1 free place. That is 20 sectors, or 80 KiB. A typical project fits in one sector. Section 7.2 of `docs/design/architecture.md` proposes a use for the other 16 KiB of the 96 KiB that were planned before.
+The store has 5 flash places, for 4 projects (OD-58) and 1 free place. That is 20 sectors, or 80 KiB. A typical project fits in one sector. Section 7.2 of `docs/design/architecture.md` gives the place of the store, and uses the other 16 KiB of the 96 KiB that were planned before for presets.
 
 If later counts exceed 15,872 bytes, these are the options, in the order in which this document recommends them:
 
@@ -258,18 +276,19 @@ Each record starts with its number, and the numbers in a section are strictly as
 
 | Section | Record | Bytes |
 | --- | --- | --- |
-| Settings | One record without a number: tempo in 0.01 BPM (2), key (1), mode (1), launch quantization (1), seed (4), seed mode (1) | 10 |
+| Settings | One record without a number: tempo in 0.01 BPM (2), key (1), mode (1), launch quantization (1), seed (4), seed mode (1), settings of a recording (1) | 11 |
 | Shared modules | Shared place 0 to 7 (1), kind (1), count n (1), n values (2 each) | 3 + 2 n |
 | User tunings | Number 0 to 3 (1), 12 offsets in 0.1 cent (2 each) | 25 |
 | Scenes | Number 0 to 3 (1), a launch per track (4), key plus 1 or 0 for none (1), mode or 0 without a key (1) | 7 |
 | Modules | Place (1), kind (1), count n (1), n values (2 each) | 3 + 2 n |
-| Slots | Slot 0 to 3 (1), kind (1), scope (1), count n (1), n values (2 each). The step modulator adds the number of steps, 16 (1), and an amount per step (2 each). | 4 + 2 n, or 37 + 2 n |
+| Slots | Slot 0 to 3 (1), kind (1), scope, which is always 0 (1), count n (1), n values (2 each). The step modulator adds the number of steps, 16 (1), and an amount per step (2 each). | 4 + 2 n, or 37 + 2 n |
 | Connections | Number 0 to 31 (1), source (1), scaling source or 0 (1), place of the target (1), parameter number of the target (1), amount (2) | 7 |
 | Chops | Number 0 to 15 (1), recording (1), start (3), end (3), settings (12) | 20 |
 | Clips | Clip 0 to 3 (1), steps (1), step length (1), number of notes (1), number of lanes (1), then the notes and the lanes | 5 + notes + lanes |
 | Note, in a clip | The 12 bytes of `Note::to_bytes`, in ascending order of step and then pitch byte | 12 |
 | Lane, in a clip | Lane 0 to 7 (1), place (1), parameter number (1), interpolation (1), phantom step (1), its own value or 0 (2), a bit per step (8), a value for each set bit in ascending order (2 each) | 15 + 2 per value |
 
+- The settings of a recording have one bit each (Section 6.4 of `docs/design/sequencer.md`): bit 0 for notes that snap to the steps, bit 1 for the count-in, and bit 2 for the clicks during a take. A new project has the value 2. The other bits have to be 0, and a load refuses them with `LaterFeature`.
 - The start and the end of a chop count samples of its recording. The end is the sample after the last one.
 - A clip that is missing has 16 steps of a sixteenth note and is empty, as after `Edit::Clear`.
 - A tuning in equal temperament and a scene that changes nothing are empty items.
@@ -300,9 +319,9 @@ Shot mode uses the fade-out, and a chop with an envelope uses the attack and the
 
 | Record | Bytes | Largest body, of 15,872 allowed |
 | --- | --- | --- |
-| Without the cycle, the length, and a reserve | 16 | 15,242 |
-| Without a reserve | 18 | 15,370 |
-| As built | 20 | 15,498 |
+| Without the cycle, the length, and a reserve | 16 | 15,243 |
+| Without a reserve | 18 | 15,371 |
+| As built | 20 | 15,499 |
 
 In a preset, records of 20 bytes can exceed the 896 bytes that a sector with a header and a confirmation leaves (Section 8.2 of `docs/design/tetra.md`): the largest sampler takes 905 bytes without note effects and 980 with those of the largest size. A preset has a format of its own, so it can store the chops more tightly. Each new parameter of the sampler takes 2 more bytes.
 
@@ -315,7 +334,7 @@ A fourth insert and a time signature, which Section 6 of `docs/design/roadmap.md
 | Place | `0x00` instrument, `0x01` to `0x03` inserts, `0x04` note effects, `0x05` channel, `0x20` to `0x23` slots. The modules section allows only `0x00` to `0x05`. |
 | Source | `0x01` note level, `0x02` key tracking, `0x03` note random, `0x10` to `0x13` macros, `0x20` to `0x23` slots |
 | Kind of a slot | The number of the `ModuleKind` of its table: 0 LFO, 1 envelope, 2 steps, 3 random |
-| Scope | 0 track, 1 voice |
+| Scope of a slot | 0, which stands for the track. A load refuses any other value with `LoadFault::Range`, and a save always writes 0, so a project cannot bring back a modulator for each voice (OD-230). The rejected alternative was to leave the byte out. The sizes in Section 4 would then change for 16 bytes of the largest project. |
 | Launch | 0 keep, 1 stop, `0x10` to `0x13` start of clip 0 to 3 |
 | Step length | 0 quarter, 1 eighth, 2 eighth triplet, 3 sixteenth, 4 sixteenth triplet, 5 thirty-second, 6 thirty-second triplet |
 | Interpolation | 0 hold, 1 linear, 2 smooth |
@@ -795,7 +814,8 @@ impl Project {
     pub const fn shared_mut(&mut self) -> &mut [SharedModule; SHARED_PLACES];
 }
 impl Settings {
-    pub const fn commands(self) -> [Command; 3];
+    pub fn from_commands(commands: impl IntoIterator<Item = Command>) -> Self;
+    pub const fn commands(self) -> [Command; 4];
 }
 impl Catalogue {
     pub const fn new(modules: ModuleLists) -> Result<Self, CatalogueError>;
@@ -880,7 +900,7 @@ The kernels `store-usual` and `store-largest` save, check, and load a project of
 | `Store::delete` | 2,000 | | |
 | `Delete::step` | 2,376 | | |
 
-- The largest project has the size that `Catalogue::new` calculates (Section 4). The usual one is the typical project of Section 4, and its body takes 3,631 bytes. The table comes from a version of 3,238 bytes with a synthesizer in place of the drum kit and without the time-stretch of the chops, and from a largest project without drum kits. The other 4 places hold copies of the same size, so every reading of the states takes as long as it can.
+- The largest project has the size that `Catalogue::new` calculates (Section 4). The usual one is the typical project of Section 4, and its body takes 3,632 bytes. The table comes from a version of 3,238 bytes with a synthesizer in place of the drum kit without the time-stretch of the chops and the settings of a recording, and from a largest project without drum kits. The other 4 places hold copies of the same size, so every reading of the states takes as long as it can.
 - At 320 MHz, a load takes 5.3 ms for the usual project and 20.3 ms for the largest one (calculated). A whole save takes 25 and 98 ms, and its longest step 1.4 and 4.7 ms, without the time of the flash.
 - No step reads the states of all places more than once, also after a write that failed. With the usual project, the longest step of a save with faults takes 1.4 ms, and that of a deletion 1.7 ms (estimated from `store-faults`). When each place holds the largest project, one reading takes 3.8 ms.
 - The longest call for the largest project is the `Store::save` that returns `AlreadySaved`, with 22.0 ms. It writes nothing and compares the whole project with flash.

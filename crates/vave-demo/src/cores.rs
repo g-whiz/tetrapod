@@ -1,5 +1,5 @@
 use vave_dsp::drums::metal::Loops;
-use vave_engine::{Recording, Track, TrackInput, Work, chops::Chops};
+use vave_engine::{Recording, Track, TrackInput, Work, chops::Chops, mixer::ReverbWork};
 use vave_mod::Patch;
 use vave_seq::{BlockOutput, TRACKS, TrackIndex};
 use vave_ui::{Session, TrackKind};
@@ -16,7 +16,8 @@ const _: () = assert!(
     "the recordings go to another track than the one with the sampler"
 );
 
-/// The part of a block that another processor can render, which is both synthesizers.
+/// The part of a block that another processor can render, which is both synthesizers and the
+/// reverb.
 ///
 /// It borrows everything that it changes, so no other code can use this meanwhile. It holds no
 /// function that is only known at run time, so a check of the stack can follow all of it.
@@ -24,6 +25,7 @@ const _: () = assert!(
 pub struct Job<'a> {
     pub(crate) tracks: [&'a mut Track; TRACKS - FIRST_TRACKS],
     pub(crate) shared: Shared<'a>,
+    pub(crate) reverb: ReverbWork<'a>,
 }
 
 impl Job<'_> {
@@ -33,6 +35,7 @@ impl Job<'_> {
         for (number, track) in (FIRST_TRACKS..).zip(&mut self.tracks) {
             self.shared.render(number, track);
         }
+        self.reverb.run();
     }
 }
 

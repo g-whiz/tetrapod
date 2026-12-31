@@ -28,7 +28,7 @@ const MEASUREMENT_LIMIT: Duration = Duration::from_mins(20);
 const WATCH_TIME: Duration = Duration::from_secs(14);
 const ARRIVAL_LIMIT: Duration = Duration::from_secs(20);
 /// The reports of the measurement. Each status answer holds the next one.
-const REPORTS: usize = 20;
+const REPORTS: usize = 44;
 /// The status answers after which the reports count as lost.
 const REPORT_ANSWERS: usize = 3 * REPORTS;
 /// The time after the measurement in which the unit times its last four cases alone.

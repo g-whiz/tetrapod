@@ -8,7 +8,7 @@ use vave_engine::{
 };
 use vave_mod::{
     Amount, Connection, ConnectionIndex, Interpolation, Lane, LaneIndex, MacroIndex, Modulator,
-    ModulatorKind, Norm, NoteValues, ParameterIndex, PatchChange, Place, Scope, Segment, SlotIndex,
+    ModulatorKind, Norm, NoteValues, ParameterIndex, PatchChange, Place, Segment, SlotIndex,
     SongPosition, Source, TrackModulation, VoiceIndex,
 };
 
@@ -208,7 +208,7 @@ fn a_modulated_level_takes_a_tick_and_does_not_shorten_a_turn_of_the_pan() {
     let [modulated, resting] = [Amount::new(-Amount::ONE.steps()).unwrap(), Amount::ZERO];
     for (amount, end) in [(modulated, 224), (resting, 320)] {
         let mut modulation = modulation();
-        let change = Modulator::new(ModulatorKind::Steps, Scope::Track);
+        let change = Modulator::new(ModulatorKind::Steps);
         let change = PatchChange::Slot(SlotIndex::new(0).unwrap(), Some(change));
         modulation.apply(&change).unwrap();
         let level = parameter(&modulation, LEVEL);
@@ -237,7 +237,7 @@ fn a_modulated_level_takes_a_tick_and_does_not_shorten_a_turn_of_the_pan() {
 fn a_modulated_pan_takes_a_tick() {
     let mut modulation = modulation();
     let slot = SlotIndex::new(0).unwrap();
-    let steps = Modulator::new(ModulatorKind::Steps, Scope::Track);
+    let steps = Modulator::new(ModulatorKind::Steps);
     modulation
         .apply(&PatchChange::Slot(slot, Some(steps)))
         .unwrap();
@@ -432,7 +432,7 @@ fn a_turned_send_moves_over_a_block_and_a_modulated_one_in_a_tick() {
     for (place, number) in SENDS.into_iter().enumerate() {
         for (source, end) in sources {
             let mut modulation = modulation();
-            let steps = Modulator::new(ModulatorKind::Steps, Scope::Track);
+            let steps = Modulator::new(ModulatorKind::Steps);
             let change = PatchChange::Slot(slot, Some(steps));
             modulation.apply(&change).unwrap();
             set_base(&mut modulation, LEVEL, Norm::ONE);

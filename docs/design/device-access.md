@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-29 |
+| Date | 2026-12-31 |
 | Applies to | Every agent and person that connects to, reads, or flashes the unit |
 
 ## Abstract
@@ -46,7 +46,7 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 ## 4. Safety Rules
 
-SAFE-1 to SAFE-7 are owner decisions of 2026-12-22, except for the additions that SAFE-5 and SAFE-6 mark. Those additions and SAFE-8 to SAFE-21 are proposals, except that the owner decided on 2026-12-29 what SAFE-16 says about a flash with their answers (OD-221) or their approval in the chat (OD-223). The addition to SAFE-6 and SAFE-8 to SAFE-21 bind agents until the owner decides on them, and they narrow what SAFE-2 allows. The owner decided on 2026-12-31 that the space of the stock firmware may be used (OD-238). The ranges that follow from it are a proposal.
+SAFE-1 to SAFE-7 are owner decisions of 2026-12-22, except for the additions that SAFE-5 and SAFE-6 mark. Those additions and SAFE-8 to SAFE-21 are proposals, except that the owner decided on 2026-12-29 what SAFE-16 says about a flash with their answers (OD-221) or their approval in the chat (OD-223). The addition to SAFE-6 and SAFE-8 to SAFE-21 bind agents until the owner decides on them, and they narrow what SAFE-2 allows. The owner decided on 2026-12-31 on the end of the application area at `0xE8000` and on the range of the store, which SAFE-2 and SAFE-8 use (OD-238).
 
 | Rule | Requirement | Reason |
 | --- | --- | --- |
@@ -98,6 +98,17 @@ The owner also decided on 2026-12-29 that the coordinating agent writes builds w
 - The owner is present for an audible build (SAFE-20). REC at power-on needs a person at the unit.
 - After a failed or interrupted write, the agent stops, does not restart the unit, and tells the owner (Section 5.3). The repetition needs the owner's answers at the terminal.
 - The agent MUST NOT use a pseudo-terminal, and it never answers the questions of another recipe.
+
+The owner decided on 2026-12-30 that the coordinating agent may start the measurement of the songs on both cores itself (OD-235 in Section 3 of `docs/design/architecture.md`). It uses `just unit-measure-cores`, which carries out step 8 of the test of CPU1 with nobody at a terminal, without the four proofs, and without the steps before it. The owner was told these limits, and the permission does not go beyond them:
+
+- It works only with the silent test build, after the owner has approved the flash of it in the chat of the current session.
+- It only starts the measurement of the test songs, and writes nothing to the flash.
+- The watchdog stays on.
+- The steps in which CPU1 is made to hang or stop on purpose stay with the owner.
+
+The owner was also told that the measurement takes less than about a minute, which was an estimate. The first run on the unit took 66 s (measured on 2026-12-30). It begins with one planned reset by the watchdog, as Section 7.5 of `docs/design/flash-gate.md` describes.
+
+Only the coordinating agent MAY run the recipe. The recipe refuses if the record of the last write names no approval of the owner. It cannot check that the approval belongs to the current session, so the agent has to know that. If the recipe ends with `failed:`, the agent MUST NOT send anything more to the unit, and it tells the owner, because CPU1 may still run. Section 7.5 of `docs/design/flash-gate.md` describes the checks and the ends of the recipe.
 
 The rest of this section is a proposal for unattended flashing. Nobody can hold REC then, so the way back rests on the recovery functions. Only the unit can show that they work. Agents flash a build unattended only if a bootstrap session has proven its recovery core. A new session is needed for that in these cases:
 
@@ -192,6 +203,7 @@ Repeating a failed or interrupted write (Section 5.3) is also a write. After an 
 | Flash a test build that passes the gate of Section 8 to the application area | Allowed if the attestation names its two hashes and its features |
 | Flash an audible build | Approval, and the owner at the unit. They answer at the terminal, or the coordinating agent uses `just flash-approved` (Section 5.2). |
 | Restart the unit through its own firmware, or with `m-flasher restart` when no write is incomplete | Allowed |
+| Measure the songs on both cores with `just unit-measure-cores` | The coordinating agent, after the owner has approved the flash of the test build in the chat of the current session (OD-235, Section 5.2) |
 | Enter download mode and read the flash | Allowed after the first session |
 | Run the RAM reader of Section 10 of `docs/design/flash-gate.md` in download mode | Allowed (proposal), because it only reads and is gone after a restart |
 | Run the timing program of `docs/design/ram-timing.md` in download mode with `just unit-timing` | Allowed by the owner on 2026-12-23, as described below |
@@ -228,7 +240,7 @@ An agent sends only these messages:
 | `F0 7D 56 42 01 F7`, the keep-alive message (proposal, Section 7.2 of `docs/design/recovery-core.md`) | Builds of this project |
 | `F0 7D 56 42 03 F7`, the status request (proposal, Section 4 of `docs/design/clock-and-status.md`) | Builds of this project |
 | `F0 7D 56 42 10 F7` to `F0 7D 56 42 17 F7` and `F0 7D 56 42 1E F7`, the test commands (proposal, Section 10 of `docs/design/recovery-core.md`) | Test builds of this project |
-| `F0 7D 56 42 18 F7` to `F0 7D 56 42 1D F7`, the steps of the test of CPU1 (Section 5.9 of `docs/design/benchmark.md`) | Test builds of this project, only through `just unit-step`, which the owner runs beside the unit, or through `just unit-step-unattended` in the session without the owner (Section 5.2) |
+| `F0 7D 56 42 18 F7` to `F0 7D 56 42 1D F7`, the steps of the test of CPU1 (Section 5.9 of `docs/design/benchmark.md`) | Test builds of this project, only through `just unit-step`, which the owner runs beside the unit, or through `just unit-step-unattended` in the session without the owner (Section 5.2). The coordinating agent may also send `F0 7D 56 42 1D F7`, which starts step 8, through `just unit-measure-cores` (OD-235, Section 5.2). |
 | `F0 7D 56 42 05 F7` and `F0 7D 56 42 07 F7`, the requests for the result of a step | Test builds of this project |
 | `F0 7D 56 42 09 F7`, the request for what a build has found when it looked at the flash chip (Section 7.3 of `docs/design/flash-storage.md`) | Builds of this project |
 | `F0 7D 56 42 0B F7`, which tells a build to write the sector `0xD5000..0xD6000`, only in step 2 of that document, and `F0 7D 56 42 0C F7`, the request for the result | `vave-firmware-store-sector` |
@@ -535,9 +547,9 @@ These functions do not cover a build that hangs before the core starts. M-Bootlo
 
 The lowest-level erase and program routine holds a fixed list of writable ranges, set when the firmware is compiled. No caller can pass a different range. The list contains the store and nothing else, so the routine refuses the boot area, the application area, unit data, and `0xFE000..0xFF000`.
 
-The store is `0xEA000..0xFE000` (OD-238), the 80 KiB for projects in Section 7.2 of `docs/design/architecture.md` (calculated). A build that saves nothing has an empty list and links no code that erases or programs flash. The gate refuses unsafe code in any file that the hashes do not cover, and a search for direct constants is a further net (Section 5.1 of `docs/design/flash-gate.md`).
+The store is `0xEA000..0xFE000`, the 80 KiB for projects in Section 7.2 of `docs/design/architecture.md` (calculated). A build that saves nothing has an empty list and links no code that erases or programs flash. The gate refuses unsafe code in any file that the hashes do not cover, and a search for direct constants is a further net (Section 5.1 of `docs/design/flash-gate.md`).
 
-The store starts directly behind the unit data in `0xE8000..0xEA000`. The first sector of the store and the last sector of the unit data are neighbours, so the routine MUST compare the whole range of an erase with the list, and not only its first address. No running firmware has written `0xEA000..0xFE000` on the unit. The first write there erases what stock V15 left.
+The store starts directly behind the unit data in `0xE8000..0xEA000`. The first sector of the store and the last sector of the unit data are neighbours, so the routine MUST compare the whole range of an erase with the list, and not only its first address (proposal). The owner allowed the running firmware to write the store on 2026-12-31 (OD-238). No running firmware has written there on the unit yet. The first write erases what stock V15 left there, which only the backups then hold.
 
 M-Bootloader does not stop an application that erases the boot area. Such a build would remove the way back through REC, so this check and the allow-list protect M-Bootloader too.
 

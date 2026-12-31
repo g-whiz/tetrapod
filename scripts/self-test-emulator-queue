@@ -1,8 +1,11 @@
 #!/usr/bin/env -S python3 -I
 import contextlib
+import fcntl
 import hashlib
+import json
 import os
 import re
+import resource
 import signal
 import subprocess
 import sys
@@ -14,7 +17,7 @@ USAGE = """usage: self-test-emulator-queue
 
 Runs emulator-queue with small programs in place of the emulator, in a directory of
 its own and on 4 processors, of which 3 are places and 1 is for builds. Checks the
-order, the limit, killed runs, that a flash goes first, that a run keeps the files that
+order, the limit, who may overtake, killed runs, damaged files, that a flash goes first, that a run keeps the files that
 it waited with, and how emulator-runner calls the queue. Exits 1 on a failure. With
 fewer than 4 processors, it only says so, except in CI, where it exits 2."""
 
@@ -107,22 +110,132 @@ class Case:
 def starts_in_order(case):
     case.run("first", "sound-in-time")
     # Each run needs so many places that only one of two neighbours can run at a time.
-    names = ["one", "all", "other", "last"]
-    for name, check in zip(names, ["sound", "sound-in-time", "silence", "effects-in-time"]):
+    names = ["one", "all", "pair", "last"]
+    for name, check in zip(names, ["sound", "sound-in-time", "recovery-release", "effects-in-time"]):
         case.wait_in_queue(name, check)
     case.end("first")
     case.expect_start("one")
-    # Two places are free, and all needs three. Nobody may overtake it.
-    case.expect_no_start("all", "other", "last")
+    # Two places are free, and all needs three. A run of two places may not overtake it.
+    case.expect_no_start("all", "pair", "last")
     case.end("one")
     case.expect_start("all")
-    case.expect_no_start("other", "last")
+    case.expect_no_start("pair", "last")
     case.end("all")
-    case.expect_start("other")
+    case.expect_start("pair")
     case.expect_no_start("last")
-    case.end("other")
+    case.end("pair")
     case.expect_start("last")
     expect(case.starts() == ["first", *names], f"the order was {case.starts()}")
+
+
+def one_place_overtakes_until_the_limit(case):
+    limit = int(re.search(r"^OVERTAKING_LIMIT = (\d+)$", QUEUE.read_text(), re.MULTILINE).group(1))
+    case.run("holder")
+    case.wait_in_queue("all", "sound-in-time")
+    case.wait_in_queue("behind", "effects-in-time")
+    for number in range(limit):
+        case.run(f"small-{number}", "silence")
+        case.end(f"small-{number}")
+    # Two places are free, but both waiting runs have been overtaken often enough.
+    case.wait_in_queue("late", "silence")
+    case.expect_no_start("all", "behind", "late")
+    # The one behind counts them too, and is now the first.
+    case.kill("all")
+    case.expect_no_start("behind", "late")
+    case.end("holder")
+    case.expect_start("behind")
+    case.expect_no_start("late")
+    case.end("behind")
+    case.expect_start("late")
+
+
+def small_runs_keep_their_order(case):
+    for name in ("one", "two", "three"):
+        case.run(name)
+    case.wait_in_queue("all", "sound-in-time")
+    with ticket_of_a_run_that_never_looks(case, index=1, number=2, least=1, overtaken=0):
+        case.wait_in_queue("late", "silence")
+        case.end("one")
+        case.expect_no_start("all", "late")
+    case.expect_start("late")
+    case.expect_no_start("all")
+
+
+@contextlib.contextmanager
+def held_file(case, name, text):
+    path = case.directory / "vave-emulator-queue" / name
+    with open(path, "w") as file:
+        fcntl.flock(file, fcntl.LOCK_EX)
+        file.write(text)
+        file.flush()
+        yield path
+
+
+# A run of an earlier version of the queue, unless more gives it the fields of this one.
+OTHER_RUN = {"check": "sound-in-time", "first": False, "pid": os.getpid(), "directory": "/tmp", "since": 0, "number": 1}
+
+
+def ticket_of_a_run_that_never_looks(case, index=0, **more):
+    return held_file(case, f"ticket-{index:03}", json.dumps({**OTHER_RUN, "ticket": index, **more}))
+
+
+def nobody_takes_what_the_first_can_use(case):
+    case.run("holder", "sound-in-time")
+    with ticket_of_a_run_that_never_looks(case, least=3, overtaken=0):
+        case.wait_in_queue("small", "silence")
+        case.end("holder")
+        case.expect_no_start("small")
+    case.expect_start("small")
+
+
+def nobody_overtakes_a_flash(case):
+    for name in ("one", "two"):
+        case.run(name)
+    # Of the 4 processors, two are free, and this one needs all.
+    case.wait_in_queue("flash", "recovery", "--first")
+    case.wait_in_queue("small", "silence")
+    case.expect_no_start("flash", "small")
+    case.end("one")
+    case.expect_no_start("small")
+    case.end("two")
+    case.expect_start("flash")
+    case.end("flash")
+    case.expect_start("small")
+
+
+def nobody_overtakes_an_earlier_version(case):
+    for name in ("one", "two"):
+        case.run(name)
+    with ticket_of_a_run_that_never_looks(case):
+        case.wait_in_queue("small", "silence")
+        case.expect_no_start("small")
+    case.expect_start("small")
+
+
+def a_failed_count_keeps_the_ticket(case):
+    for name in ("one", "two", "three"):
+        case.run(name)
+    with ticket_of_a_run_that_never_looks(case, least=3, overtaken=0) as ticket:
+        before = ticket.read_text()
+        case.wait_in_queue("small", "silence")
+        # Every write of this run now fails, as on a full disk, but it can still empty a file.
+        resource.prlimit(case.processes["small"].pid, resource.RLIMIT_FSIZE, (0, 0))
+        case.end("one")
+        expect(case.processes["small"].wait(LIMIT_S) != 0, "the run started without its count")
+        expect(ticket.read_text() == before, f"the ticket of another run now holds '{ticket.read_text()}'")
+        case.run("next", "silence")
+        expect(json.loads(ticket.read_text())["overtaken"] == 1, f"the ticket holds {ticket.read_text()}")
+
+
+def a_damaged_file_stops_nobody(case):
+    case.run("holder", "sound-in-time")
+    with held_file(case, "ticket-000", ""):
+        case.wait_in_queue("small", "silence")
+        case.expect_no_start("small")
+        expect(case.log("small").count("ticket-000 is damaged") == 1, f"the log holds: {case.log('small')}")
+        case.end("holder")
+        case.expect_start("small")
+        expect("1 threads run" in case.show() and "0 runs wait" in case.show(), case.show())
 
 
 def counts_threads(case):
@@ -159,13 +272,13 @@ def killed_waiter(case):
     expect("dead" not in case.starts(), "the dead run started")
 
 
-def killed_waiter_with_places(case):
+def killed_waiter_for_several_places(case):
     for name in ("one", "two"):
         case.run(name)
-    # This one holds the third place while it waits for the others.
     case.wait_in_queue("dead", "sound-in-time")
-    case.wait_in_queue("next")
-    case.expect_no_start("next")
+    case.wait_in_queue("next", "recovery-release")
+    case.end("one")
+    case.expect_no_start("dead", "next")
     case.kill("dead")
     case.expect_start("next")
 
@@ -191,9 +304,8 @@ def flash_uses_places_for_builds(case):
 def flash_goes_first(case):
     for name in ("one", "two"):
         case.run(name)
-    # The waiter already holds the third place, and has to give it back.
     case.wait_in_queue("waiter", "sound-in-time")
-    case.wait_in_queue("later")
+    case.wait_in_queue("later", "recovery-release")
     case.wait_in_queue("flash", "recovery", "--first")
     expect("at position 1 of the queue" in case.log("flash"), case.log("flash"))
     case.end("one")
@@ -221,16 +333,27 @@ def tells_the_wait_once(case):
     expect("silence starts with 1 threads after it waited" in case.log("waiter"), case.log("waiter"))
 
 
-def collected_places_are_not_running(case):
+def waiting_runs_are_not_running(case):
     for name in ("one", "two"):
         case.run(name)
-    # This one collects the third place.
-    case.wait_in_queue("collects", "sound-in-time")
-    case.expect_no_start("collects")
-    case.wait_in_queue("later", "silence")
+    case.wait_in_queue("waits", "sound-in-time")
+    case.expect_no_start("waits")
+    case.wait_in_queue("later", "recovery-release")
     shown = case.show()
     expect("2 threads run" in shown and shown.count("sound-in-time") == 1, f"show counts a run that waits: {shown}")
     expect("sound-in-time" not in case.log("later"), f"a run that waits is told as running: {case.log('later')}")
+
+
+def collected_places_are_not_running(case):
+    for name in ("one", "two"):
+        case.run(name)
+    # A run of an earlier version keeps the places that it has while it waits for more.
+    place = f"place-{sorted(os.sched_getaffinity(0))[2]:03}"
+    with ticket_of_a_run_that_never_looks(case), held_file(case, place, json.dumps(OTHER_RUN)):
+        case.wait_in_queue("later", "silence")
+        shown = case.show()
+        expect("2 threads run" in shown and shown.count("sound-in-time") == 1, f"show counts a run that waits: {shown}")
+        expect("sound-in-time" not in case.log("later"), f"a run that waits is told as running: {case.log('later')}")
 
 
 def blocked_output_stops_nobody(case):
@@ -251,7 +374,7 @@ def blocked_output_stops_nobody(case):
         start_new_session=True,
     )
     until(lambda: "sound-in-time" in case.show(), "the ticket of the run with the blocked output")
-    case.wait_in_queue("later", "silence")
+    case.wait_in_queue("later", "recovery-release")
     case.end("holder")
     case.end("second")
     case.expect_start("blocked")
@@ -478,15 +601,23 @@ def refuses_an_open_directory(case):
 
 CASES = [
     starts_in_order,
+    one_place_overtakes_until_the_limit,
+    small_runs_keep_their_order,
+    nobody_takes_what_the_first_can_use,
+    nobody_overtakes_a_flash,
+    nobody_overtakes_an_earlier_version,
+    a_failed_count_keeps_the_ticket,
+    a_damaged_file_stops_nobody,
     counts_threads,
     takes_what_is_free,
     killed_holder,
     killed_waiter,
-    killed_waiter_with_places,
+    killed_waiter_for_several_places,
     test_process_keeps_its_place,
     flash_uses_places_for_builds,
     flash_goes_first,
     tells_the_wait_once,
+    waiting_runs_are_not_running,
     collected_places_are_not_running,
     blocked_output_stops_nobody,
     keeps_the_files_that_it_waited_with,

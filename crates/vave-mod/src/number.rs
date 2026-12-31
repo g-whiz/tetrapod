@@ -154,7 +154,7 @@ macro_rules! index {
             }
 
             /// Returns every index, in ascending order.
-            pub fn all() -> impl Iterator<Item = Self> {
+            pub fn all() -> impl Iterator<Item = Self> + Clone {
                 (0..=<$number>::MAX).map_while(|index| Self::new(index).ok())
             }
 
@@ -216,11 +216,4 @@ index! {
 
 impl ParameterIndex {
     pub(crate) const FIRST: Self = Self(0);
-
-    /// Returns the position among the parameters of a slot, for a parameter of a
-    /// slot.
-    #[expect(clippy::cast_possible_truncation, reason = "a slot has 8 parameters")]
-    pub(crate) const fn slot_offset(self) -> u8 {
-        (self.0 as usize % crate::SLOT_PARAMETERS) as u8
-    }
 }

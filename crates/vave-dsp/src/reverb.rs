@@ -194,6 +194,8 @@ pub struct Reverb {
     is_second: bool,
     decay: Decay,
     gains: Ramps<20, 256>,
+    /// The frames by which the gains moved in the last pass.
+    moved: u16,
     tank: Tank,
 }
 
@@ -208,6 +210,9 @@ impl Reverb {
     /// 32 KiB.
     pub const LINE_SAMPLES: usize = 16_384;
 
+    /// The number of frames in each block of [`render_next`](Self::render_next).
+    pub const BLOCK_FRAMES: usize = 2 * PASS;
+
     /// Creates a reverb that has heard nothing yet.
     #[must_use]
     pub fn new(decay: Decay) -> Self {
@@ -217,6 +222,7 @@ impl Reverb {
             is_second: false,
             decay,
             gains: Ramps::new(gains(decay)),
+            moved: 0,
             tank: Tank {
                 damped: [0.0; 2],
                 position: 0,
@@ -249,19 +255,58 @@ impl Reverb {
         self.run(left, right, line);
     }
 
-    /// Writes the echoes of `input` over `left` and `right`.
+    /// Writes the echoes of the next block over `left` and `right`, before anything is sent to
+    /// the reverb in that block.
     ///
-    /// All slices have the same length. Apart from the place of the input, the function does
-    /// the same as [`process`](Self::process). It is safe to call in the audio path.
-    pub fn render(
+    /// `last` holds what was sent in the block before, or nothing at the first call. All
+    /// echoes lie further back than a block, so blocks in a row have the same bits as with
+    /// [`set`](Self::set) and [`process`](Self::process). A reverb that renders this way does
+    /// so in every block, and `line` is the same memory each time.
+    ///
+    /// The function is safe to call in the audio path.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_dsp::reverb::{Decay, Reverb};
+    ///
+    /// let decay = Decay::new(1.5)?;
+    /// let mut reverb = Reverb::new(decay);
+    /// let mut line = [0; Reverb::LINE_SAMPLES];
+    /// let [mut left, mut right] = [[0.0; Reverb::BLOCK_FRAMES]; 2];
+    /// reverb.render_next(None, decay, &mut left, &mut right, &mut line);
+    /// assert_eq!(left, [0.0; Reverb::BLOCK_FRAMES]);
+    ///
+    /// let sent = [1.0; Reverb::BLOCK_FRAMES];
+    /// for _ in 0..8 {
+    ///     reverb.render_next(Some([&sent, &sent]), decay, &mut left, &mut right, &mut line);
+    /// }
+    /// assert_ne!(left, [0.0; Reverb::BLOCK_FRAMES]);
+    /// # Ok::<(), vave_dsp::RangeError>(())
+    /// ```
+    #[inline(never)]
+    pub fn render_next(
         &mut self,
-        input: [&[f32]; 2],
-        left: &mut [f32],
-        right: &mut [f32],
-        line: &mut [i16],
+        last: Option<[&[f32; Self::BLOCK_FRAMES]; 2]>,
+        decay: Decay,
+        left: &mut [f32; Self::BLOCK_FRAMES],
+        right: &mut [f32; Self::BLOCK_FRAMES],
+        line: &mut [i16; Self::LINE_SAMPLES],
     ) {
-        each_with_both(left, input, |sum, first, second| *sum = first + second);
-        self.run(left, right, line);
+        let cells = Cell::from_mut(line).as_array_of_cells();
+        let mut samples = [[0.0; PASS]; 2];
+        if let Some([first, second]) = last {
+            each_with_both(left, [first, second], |sum, first, second| {
+                *sum = first + second;
+            });
+            let [input, other] = &mut samples;
+            self.halver.process(self.is_second, 0.25, left, input);
+            self.feed(input, other, cells);
+        }
+        self.set(decay);
+        let [first, second] = &mut samples;
+        self.echo([&mut *first, second], cells);
+        self.double([&*first, second], [left, right]);
     }
 
     /// Replaces the sum of both channels in `left` with the echoes, and writes those of the
@@ -276,46 +321,81 @@ impl Reverb {
         let cells = Cell::from_mut(line).as_array_of_cells();
         for (left, right) in left.chunks_mut(2 * PASS).zip(right.chunks_mut(2 * PASS)) {
             let count = pairs(self.is_second, left.len());
+            let mut input = [0.0; PASS];
             let mut samples = [[0.0; PASS]; 2];
-            self.halver
-                .process(self.is_second, 0.25, left, &mut samples[0]);
-            self.exchange(count, &mut samples, cells);
-            for ((doubler, samples), output) in self
-                .doublers
-                .iter_mut()
-                .zip(&samples)
-                .zip([&mut *left, right])
-            {
-                doubler.process(self.is_second, samples, output);
-            }
-            self.is_second ^= left.len() % 2 == 1;
+            self.halver.process(self.is_second, 0.25, left, &mut input);
+            let [first, second] = &mut samples;
+            let (Some(input), Some(first), Some(second)) = (
+                input.get_mut(..count),
+                first.get_mut(..count),
+                second.get_mut(..count),
+            ) else {
+                return;
+            };
+            self.echo([&mut *first, second], cells);
+            let odd = left.len() % 2 == 1;
+            self.double([&*first, second], [left, right]);
+            self.feed(input, first, cells);
+            self.is_second ^= odd;
         }
     }
 
-    /// Feeds the first `count` samples of the first channel to the tank and
-    /// replaces them with the echoes of both channels.
-    fn exchange(
+    /// Brings the echoes of both channels to the full sample rate.
+    #[inline]
+    fn double(&mut self, samples: [&[f32]; 2], outputs: [&mut [f32]; 2]) {
+        for ((doubler, samples), output) in self.doublers.iter_mut().zip(samples).zip(outputs) {
+            doubler.process(self.is_second, samples, output);
+        }
+    }
+
+    /// Writes the echoes of the next pass over both channels, and moves the gains on.
+    #[inline]
+    fn echo(&mut self, channels: [&mut [f32]; 2], line: &[Cell<i16>; Reverb::LINE_SAMPLES]) {
+        let [left, _] = &channels;
+        let count = left.len();
+        let (start, before) = (self.gains.values(), self.gains.remaining());
+        self.gains.skip(count);
+        self.moved = before - self.gains.remaining();
+        match Way::new(start, self.gains.values(), count) {
+            Way::Rest(gains) => self.tank.echo(channels, &gains, line),
+            Way::Glide(gains) => self.tank.echo(channels, &gains, line),
+        }
+    }
+
+    /// Feeds `input` to the tank as the pass whose echoes came last. Uses `input` and `other`
+    /// for its own values.
+    #[inline]
+    fn feed(
         &mut self,
-        count: usize,
-        [left, right]: &mut [[f32; PASS]; 2],
+        input: &mut [f32],
+        other: &mut [f32],
         line: &[Cell<i16>; Reverb::LINE_SAMPLES],
     ) {
-        let (Some(left), Some(right)) = (left.get_mut(..count), right.get_mut(..count)) else {
-            return;
-        };
-        let start = self.gains.values();
-        self.gains.skip(count);
-        let end = self.gains.values();
-        if start.map(f32::to_bits) == end.map(f32::to_bits) {
-            self.tank.exchange(left, right, &end.map(Rest), line);
-        } else {
-            let part = 1.0 / as_f32(count.max(1));
-            let gains = array::from_fn(|place| Glide {
-                value: start[place],
-                step: (end[place] - start[place]) * part,
-            });
-            self.tank.exchange(left, right, &gains, line);
+        let start = self.gains.values_before(self.moved);
+        match Way::new(start, self.gains.values(), input.len()) {
+            Way::Rest(gains) => self.tank.feed(input, other, &gains, line),
+            Way::Glide(gains) => self.tank.feed(input, other, &gains, line),
         }
+    }
+}
+
+/// The gains in one pass.
+enum Way {
+    Rest([Rest; 20]),
+    Glide([Glide; 20]),
+}
+
+impl Way {
+    #[inline]
+    fn new(start: Gains, end: Gains, count: usize) -> Self {
+        if start.map(f32::to_bits) == end.map(f32::to_bits) {
+            return Self::Rest(end.map(Rest));
+        }
+        let part = 1.0 / as_f32(count.max(1));
+        Self::Glide(array::from_fn(|place| Glide {
+            value: start[place],
+            step: (end[place] - start[place]) * part,
+        }))
     }
 }
 
@@ -351,12 +431,12 @@ impl Gain for Glide {
 }
 
 impl Tank {
-    /// Feeds `input` to the tank, which is the mean of both channels, and
-    /// replaces it and `other` with the echoes of the left and the right channel.
+    /// Feeds `input` to the tank, which is the mean of both channels. Uses it and
+    /// `other` for the values between the steps.
     ///
     /// Each step runs over all samples before the next one starts, so its loop is
     /// short and keeps its numbers in registers.
-    fn exchange<G: Gain>(
+    fn feed<G: Gain>(
         &mut self,
         input: &mut [f32],
         other: &mut [f32],
@@ -370,13 +450,10 @@ impl Tank {
             first,
             diffuser,
             second,
-            taps @ ..,
+            ..,
         ] = *gains;
         let halves = [moving, first, diffuser];
-        let line = Line {
-            samples: line,
-            position: self.position.wrapping_sub(1),
-        };
+        let line = self.line(line);
         line.read(RIGHT[SECOND], RIGHT[SECOND].length, other, Taken(second));
         for (place, span) in INPUT.into_iter().enumerate() {
             let pair = place / 2;
@@ -394,10 +471,29 @@ impl Tank {
         line.read(LEFT[SECOND], LEFT[SECOND].length, input, Added(second));
         self.cross(1, halves, &line, input);
         self.position = self.position.wrapping_sub(input.len());
+    }
 
-        let (channels, _) = taps.as_chunks();
-        for ((echoes, places), gains) in [input, other].into_iter().zip(&TAPS).zip(channels) {
+    /// Writes the echoes of the next pass over the left and the right channel. They come from
+    /// earlier passes, so it does not matter whether this pass is fed before or after.
+    fn echo<G: Gain>(
+        &self,
+        channels: [&mut [f32]; 2],
+        gains: &[G; 20],
+        line: &[Cell<i16>; Reverb::LINE_SAMPLES],
+    ) {
+        let [_, _, _, _, _, _, taps @ ..] = gains;
+        let line = self.line(line);
+        let (gains, _) = taps.as_chunks();
+        for ((echoes, places), gains) in channels.into_iter().zip(&TAPS).zip(gains) {
             line.tap(places, gains, echoes);
+        }
+    }
+
+    /// Returns the line at the next pass that is fed.
+    const fn line<'a>(&self, samples: &'a [Cell<i16>; Reverb::LINE_SAMPLES]) -> Line<'a> {
+        Line {
+            samples,
+            position: self.position.wrapping_sub(1),
         }
     }
 

@@ -32,7 +32,7 @@ Each term keeps this meaning in every document:
 
 - agent: A coding agent that reads these documents to plan and implement changes.
 - author: Any person or agent that writes or edits a document or API documentation.
-- reviewer: Any person or agent that checks a change before it is merged.
+- reviewer: Any person or agent that checks a change, at the time that "Workflow" in `AGENTS.md` decides.
 - owner: The person who owns the repository and the FM-1 used for development.
 - owner decision: A statement that the owner made. A document marks it as such, with its date.
 - proposal: A statement that the owner has not decided.

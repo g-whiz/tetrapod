@@ -28,16 +28,17 @@ fn above_the_water(stage: &mut Stage) -> Vec<[u8; 2]> {
     stage.display[..216 * 240].to_vec()
 }
 
-/// Returns the number of shapes that the middle row of the display crosses.
+/// Returns the number of shapes that a row through the battery crosses in the corner of the
+/// settings.
 fn shapes(stage: &mut Stage) -> usize {
     stage.draw();
-    let row = &stage.display[120 * 240..121 * 240];
+    let row = &stage.display[24 * 240 + 180..24 * 240 + 236];
     let edges = row.windows(2).filter(|pair| pair[0] != pair[1]);
     let background = row[0];
     edges.filter(|pair| pair[0] == background).count()
 }
 
-/// Returns the number of bars on the page, which a border surrounds.
+/// Returns the number of bars in the settings, which a border surrounds.
 fn bars(stage: &mut Stage) -> usize {
     shapes(stage) - 2
 }
@@ -203,7 +204,7 @@ fn glo_alone_only_lights_its_partners() {
 }
 
 #[test]
-fn keys_and_knobs_do_nothing_on_the_settings() {
+fn the_keys_and_the_other_knobs_do_nothing_on_the_settings() {
     let mut stage = Stage::with_projects();
     open_settings(&mut stage);
     for key in [white(0), white(9), black(1), black(6)] {
@@ -211,7 +212,7 @@ fn keys_and_knobs_do_nothing_on_the_settings() {
         assert_eq!(stage.lit_keys(), (vec![], vec![]));
         stage.release(key);
     }
-    for knob in [Knob::Select, Knob::One, Knob::Four] {
+    for knob in [Knob::Select, Knob::Presets, Knob::Algorithm] {
         stage.turn(knob, 3);
     }
     stage.play(100);

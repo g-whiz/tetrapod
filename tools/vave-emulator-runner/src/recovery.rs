@@ -105,6 +105,16 @@ pub enum Build {
     Test,
 }
 
+/// One of the two parts of the scenarios, which take about the same time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Part {
+    /// The first part.
+    First,
+    /// The second part.
+    Second,
+}
+
 /// The builds that a scenario boots.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Boots {
@@ -177,6 +187,52 @@ const BOOT_THE_RELEASE_BUILD: &[&str] = &[
 ];
 /// The scenarios that boot one build after the other.
 const BOOT_BOTH_BUILDS: &[&str] = &["kind of the build in the status"];
+
+/// The slowest scenarios with the part of each one. They start first, so that none of them runs
+/// alone at the end. The names of the others decide their part.
+const SLOWEST: &[(&str, Part)] = &[
+    ("endless work without a download message", Part::Second),
+    ("status after more than two minutes", Part::Second),
+    (
+        "download message beside endless work of the second processor",
+        Part::First,
+    ),
+    (
+        "second processor that runs on although its hold reads back",
+        Part::First,
+    ),
+    ("steps 1 to 4 with the second processor", Part::First),
+    ("second processor that runs on through step 4", Part::First),
+    (
+        "second processor that the bootloader holds after step 4",
+        Part::First,
+    ),
+    (
+        "second processor that runs on through a watchdog reset",
+        Part::Second,
+    ),
+    ("three starts without a USB device", Part::Second),
+    (
+        "second processor that the restored windows stop",
+        Part::Second,
+    ),
+    ("release build without a host", Part::First),
+    (
+        "clock found at 320 MHz and slower than expected",
+        Part::First,
+    ),
+    ("display that never answers a release build", Part::First),
+    ("display that stops during its start-up", Part::Second),
+    ("display that stops during the song", Part::First),
+    ("display that never answers", Part::Second),
+    ("fault of the second processor alone", Part::First),
+    (
+        "panic of the first processor beside endless work",
+        Part::Second,
+    ),
+    ("writes to the boot record have no effect", Part::First),
+    ("songs on both processors", Part::Second),
+];
 
 pub(crate) struct Images<'a> {
     release: &'a [u8],
@@ -1100,8 +1156,65 @@ fn run(
     boots.get().expect_those_of(name)
 }
 
+/// Returns the scenarios for a test build. One that uses the driver of the flash has more.
+fn all_scenarios(test: &[u8]) -> Vec<Scenario> {
+    let [looks, beside, writes]: [&[Scenario]; 3] = if names_feature(test, "store-sector") {
+        [flash_look::SCENARIOS, &[], flash_sector::SCENARIOS]
+    } else if names_feature(test, "store-read") {
+        [flash_look::SCENARIOS, flash_look::BESIDE_SCENARIOS, &[]]
+    } else {
+        [&[]; 3]
+    };
+    [
+        SCENARIOS,
+        clock_and_status::SCENARIOS,
+        second_core::SCENARIOS,
+        both_cores::SCENARIOS,
+        looks,
+        beside,
+        writes,
+    ]
+    .concat()
+}
+
+/// Returns the part of a scenario that is not among the slowest. It follows from the name
+/// alone, by the hash FNV-1a, so a new scenario moves no other one to the other part.
+fn part_of(name: &str) -> Part {
+    let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    if hash.count_ones() % 2 == 0 {
+        Part::First
+    } else {
+        Part::Second
+    }
+}
+
+/// Returns the scenarios that boot the build `only`, or all, and of these the ones in
+/// `part`, or all, in the order in which they start.
+fn chosen(test: &[u8], only: Option<Build>, part: Option<Part>) -> Vec<Scenario> {
+    let all = all_scenarios(test);
+    let is_slow = |name| SLOWEST.iter().any(|(slow, _)| *slow == name);
+    let slowest = SLOWEST.iter().flat_map(|(slow, part)| {
+        all.iter()
+            .filter(move |(name, _)| name == slow)
+            .map(|scenario| (*part, scenario))
+    });
+    let others = all
+        .iter()
+        .filter(|(name, _)| !is_slow(*name))
+        .map(|scenario| (part_of(scenario.0), scenario));
+    slowest
+        .chain(others)
+        .filter(|(its, _)| part.is_none_or(|part| part == *its))
+        .map(|(_, scenario)| *scenario)
+        .filter(|(name, _)| only.is_none_or(|build| Boots::of(name).include(build)))
+        .collect()
+}
+
 /// Runs the scenarios on a release build and a test build, and returns how
-/// many ran. With `only`, leaves out those that do not boot that build.
+/// many ran. With `only`, leaves out those that do not boot that build, and with `part`
+/// those of the other part.
 ///
 /// Scenarios run at the same time, one for each processor of the host. They
 /// write shorter limits into their own copy of an image.
@@ -1115,8 +1228,9 @@ pub fn check_recovery(
     release: &[u8],
     test: &[u8],
     only: Option<Build>,
+    part: Option<Part>,
 ) -> Result<usize, RecoveryError> {
-    check_recovery_within(release, test, only, CONNECTION_MS)
+    check_recovery_within(release, test, only, part, CONNECTION_MS)
 }
 
 /// Does the same as [`check_recovery`], but lets the host look for the USB device only for
@@ -1132,6 +1246,7 @@ pub fn check_recovery_within(
     release: &[u8],
     test: &[u8],
     only: Option<Build>,
+    part: Option<Part>,
     connection_ms: u64,
 ) -> Result<usize, RecoveryError> {
     if parameter_words(release) != Some(RELEASE_PARAMETERS.words())
@@ -1142,29 +1257,7 @@ pub fn check_recovery_within(
     if clock_ticks(release) != Some(CLOCK_TICKS) || clock_ticks(test) != Some(CLOCK_TICKS) {
         return Err(RecoveryError::ClockTicks);
     }
-    let looks = if names_feature(test, "store-read") {
-        flash_look::SCENARIOS
-    } else {
-        &[]
-    };
-    let (beside, writes): (&[Scenario], _) = if names_feature(test, "store-sector") {
-        (&[], flash_sector::SCENARIOS)
-    } else if looks.is_empty() {
-        (&[], &[][..])
-    } else {
-        (flash_look::BESIDE_SCENARIOS, &[][..])
-    };
-    let mut scenarios: Vec<Scenario> = [
-        SCENARIOS,
-        clock_and_status::SCENARIOS,
-        second_core::SCENARIOS,
-        both_cores::SCENARIOS,
-        looks,
-        beside,
-        writes,
-    ]
-    .concat();
-    scenarios.retain(|(name, _)| only.is_none_or(|build| Boots::of(name).include(build)));
+    let scenarios = chosen(test, only, part);
     let next = AtomicUsize::new(0);
     let failures = Mutex::new(Vec::new());
     let workers = thread::available_parallelism().map_or(1, usize::from);
@@ -1197,9 +1290,47 @@ mod tests {
     use core::cell::Cell;
 
     use super::{
-        BOOT_BOTH_BUILDS, BOOT_THE_RELEASE_BUILD, Boots, Images, RELEASE_PARAMETERS,
-        TEST_PARAMETERS,
+        BOOT_BOTH_BUILDS, BOOT_THE_RELEASE_BUILD, Boots, Build, Images, Part, RELEASE_PARAMETERS,
+        SLOWEST, TEST_PARAMETERS, all_scenarios, chosen,
     };
+
+    fn sorted_names(only: Option<Build>, part: Option<Part>) -> Vec<&'static str> {
+        let mut names: Vec<_> = chosen(&[], only, part)
+            .iter()
+            .map(|(name, _)| *name)
+            .collect();
+        names.sort_unstable();
+        names
+    }
+
+    #[test]
+    fn both_parts_together_hold_each_scenario_once() {
+        let mut all: Vec<_> = all_scenarios(&[]).iter().map(|(name, _)| *name).collect();
+        all.sort_unstable();
+        assert!(all.is_sorted_by(|one, next| one < next), "{all:?}");
+        assert_eq!(sorted_names(None, None), all);
+        for only in [None, Some(Build::Release), Some(Build::Test)] {
+            let mut both = [Part::First, Part::Second]
+                .map(|part| sorted_names(only, Some(part)))
+                .concat();
+            both.sort_unstable();
+            assert_eq!(
+                both,
+                sorted_names(only, None),
+                "a scenario is missing or in both parts"
+            );
+        }
+    }
+
+    #[test]
+    fn the_slowest_scenarios_exist_and_start_first() {
+        let slowest: Vec<_> = SLOWEST.iter().map(|(name, _)| *name).collect();
+        let started: Vec<_> = chosen(&[], None, None)
+            .iter()
+            .map(|(name, _)| *name)
+            .collect();
+        assert_eq!(started.get(..slowest.len()), Some(slowest.as_slice()));
+    }
 
     #[test]
     fn a_scenario_in_the_wrong_list_fails() {

@@ -8,7 +8,7 @@ use vave_engine::{
 };
 use vave_mod::{
     Amount, Connection, ConnectionIndex, Curve, Modulator, ModulatorKind, Norm, PatchChange, Place,
-    SLOTS, Scope, SlotIndex, SongPosition, Source, TrackModulation,
+    SLOTS, SlotIndex, SongPosition, Source, TrackModulation,
 };
 use vave_seq::{FineOffset, Frame, Key, NoteId, NoteNumber, NoteStart, TICKS, Tuning};
 
@@ -130,7 +130,7 @@ fn set_up(modulation: &mut TrackModulation, sounds: [u8; HITS], moved: &[u8]) {
         PatchChange::Module(Place::Instrument, Some(&KIT)),
     );
     for slot in SlotIndex::all() {
-        let modulator = Modulator::new(ModulatorKind::Lfo, Scope::Track);
+        let modulator = Modulator::new(ModulatorKind::Lfo);
         change(modulation, PatchChange::Slot(slot, Some(modulator)));
     }
     for (hit, sound) in (0..).zip(sounds) {

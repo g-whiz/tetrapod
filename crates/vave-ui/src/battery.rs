@@ -2,7 +2,7 @@
 
 use crate::{
     Time,
-    canvas::{Area, Canvas, Colour, Icon},
+    canvas::{Area, Canvas, Colour},
     shapes, theme,
 };
 
@@ -161,86 +161,54 @@ fn bars_of(count: i32, bars: u8, hysteresis: i32) -> u8 {
     })
 }
 
-/// The measures of the battery indicator in pixels.
-struct Size {
-    body: (i16, i16),
-    radius: i16,
-    border: i16,
-    /// The distance from the edge of the body to the bars.
-    inset: i16,
-    bar_width: i16,
-    bar_gap: i16,
-    bar_radius: i16,
-    /// The contact at the right end.
-    contact: (i16, i16),
-    /// The bolt, its width with the distance from the battery, and its height.
-    bolt: (&'static Icon, i16, i16),
-}
+/// The size of the body of the battery indicator, the radius of its corners, and the width of its
+/// border.
+const BODY: (i16, i16) = (24, 14);
+const RADIUS: i16 = 4;
+const BORDER: i16 = 2;
+/// The distance from the edge of the body to the bars, the width and the gap of these, and the
+/// radius of their corners.
+const INSET: i16 = 4;
+const BAR_WIDTH: i16 = 4;
+const BAR_GAP: i16 = 2;
+const BAR_RADIUS: i16 = 1;
+/// The size of the contact at the right end.
+const CONTACT: (i16, i16) = (2, 6);
+/// The width of the bolt with its distance from the battery, and its height.
+const BOLT: (i16, i16) = (13, 14);
 
-static SMALL: Size = Size {
-    body: (24, 14),
-    radius: 4,
-    border: 2,
-    inset: 4,
-    bar_width: 4,
-    bar_gap: 2,
-    bar_radius: 1,
-    contact: (2, 6),
-    bolt: (&shapes::BOLT, 13, 14),
-};
-
-static LARGE: Size = Size {
-    body: (132, 72),
-    radius: 14,
-    border: 6,
-    inset: 12,
-    bar_width: 32,
-    bar_gap: 6,
-    bar_radius: 4,
-    contact: (8, 28),
-    bolt: (&shapes::LARGE_BOLT, 44, 48),
-};
-
-/// Draws the small battery indicator around a point, in front of what is there. Nothing shows
+/// Draws the battery indicator around a point, in front of what is there. Nothing shows
 /// before the first bars are known.
-pub(crate) fn draw_small(canvas: &mut Canvas<'_>, (x, y): (i16, i16), charge: Charge) {
+pub(crate) fn draw_in_front(canvas: &mut Canvas<'_>, (x, y): (i16, i16), charge: Charge) {
     const FREE: i16 = 2;
-    let width = width(&SMALL, charge) + 2 * (FREE + 2);
-    let height = SMALL.body.1 + 2 * FREE;
+    let width = width(charge) + 2 * (FREE + 2);
+    let height = BODY.1 + 2 * FREE;
     let area = Area::new(x - width / 2, y - height / 2, width, height);
     if charge.bars.is_none() || !canvas.touches(area) {
         return;
     }
-    canvas.rounded(area, SMALL.radius + FREE, theme::BACKGROUND);
-    indicator(canvas, &SMALL, (x, y), charge);
+    canvas.rounded(area, RADIUS + FREE, theme::BACKGROUND);
+    draw(canvas, (x, y), charge);
 }
 
-/// Draws the battery page.
-pub(crate) fn draw_page(canvas: &mut Canvas<'_>, charge: Charge) {
-    indicator(canvas, &LARGE, (120, 120), charge);
+const fn width(charge: Charge) -> i16 {
+    let bolt = if charge.is_host_connected { BOLT.0 } else { 0 };
+    bolt + BODY.0 + CONTACT.0
 }
 
-const fn width(size: &Size, charge: Charge) -> i16 {
-    let bolt = if charge.is_host_connected {
-        size.bolt.1
-    } else {
-        0
-    };
-    bolt + size.body.0 + size.contact.0
-}
-
-fn indicator(canvas: &mut Canvas<'_>, size: &Size, (x, y): (i16, i16), charge: Charge) {
-    let mut left = x - width(size, charge) / 2;
+/// Draws the battery indicator around a point of a panel.
+pub(crate) fn draw(canvas: &mut Canvas<'_>, (x, y): (i16, i16), charge: Charge) {
+    let mut left = x - width(charge) / 2;
     if charge.is_host_connected {
-        let (icon, width, height) = size.bolt;
-        canvas.icon(icon, (left, y - height / 2), theme::TEXT);
+        let (width, height) = BOLT;
+        canvas.icon(&shapes::BOLT, (left, y - height / 2), theme::TEXT);
         left += width;
     }
     let colour = colour(charge.bars);
-    let (width, height) = size.body;
+    let (width, height) = BODY;
     let body = Area::new(left, y - height / 2, width, height);
-    canvas.frame(body, size.radius, size.border, colour);
-    let (contact_width, contact_height) = size.contact;
+    canvas.frame(body, RADIUS, BORDER, colour);
+    let (contact_width, contact_height) = CONTACT;
     let contact = Area::new(
         left + width,
         y - contact_height / 2,
@@ -248,11 +216,11 @@ fn indicator(canvas: &mut Canvas<'_>, size: &Size, (x, y): (i16, i16), charge: C
         contact_height,
     );
     canvas.fill(contact, colour);
-    let inside = body.inset(size.inset);
+    let inside = body.inset(INSET);
     for bar in 0..i16::from(charge.bars.unwrap_or(0)) {
-        let x = inside.x + bar * (size.bar_width + size.bar_gap);
-        let area = Area::new(x, inside.y, size.bar_width, inside.height);
-        canvas.rounded(area, size.bar_radius, colour);
+        let x = inside.x + bar * (BAR_WIDTH + BAR_GAP);
+        let area = Area::new(x, inside.y, BAR_WIDTH, inside.height);
+        canvas.rounded(area, BAR_RADIUS, colour);
     }
 }
 

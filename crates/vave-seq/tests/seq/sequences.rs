@@ -1,6 +1,6 @@
 use vave_mod::{
     Interpolation, LaneIndex, Modulator, ModulatorKind, PARAMETERS, ParameterIndex, PatchChange,
-    Place, Scope, SlotIndex,
+    Place, SlotIndex,
 };
 use vave_seq::{
     CLIPS, ClipId, ClipSettings, ClipStep, Command, Condition, Degree, Edit, Key, LaneSettings,
@@ -150,7 +150,7 @@ fn change_patch(random: &mut Random, stage: &mut Stage) {
     } else {
         let slot = SlotIndex::new(random.byte_below(4)).unwrap();
         let kind = random.item(&[ModulatorKind::Lfo, ModulatorKind::Steps]);
-        PatchChange::Slot(slot, Some(Modulator::new(kind, Scope::Track)))
+        PatchChange::Slot(slot, Some(Modulator::new(kind)))
     };
     let patch = &mut stage.patches[usize::from(on)];
     stage.song.change_patch(track(on), patch, &change).unwrap();

@@ -3,7 +3,7 @@
 use vave_engine::MIXER;
 use vave_mod::{Norm, Patch, Place};
 use vave_project::{Project, SHARED_PLACES, SharedModule};
-use vave_seq::{Command, TRACKS, TrackIndex};
+use vave_seq::{TRACKS, TrackIndex};
 use vave_ui::{Effects, Mixer, Session, SessionParts, Strip, TrackKind};
 
 use crate::{
@@ -47,16 +47,7 @@ pub fn write_project(session: &Session, project: &mut Project) -> Result<(), Kee
             *chops = vave_engine::chops::Chops::new();
         }
     }
-    let settings = project.settings_mut();
-    *settings = vave_project::Settings::new();
-    for command in session.settings() {
-        *settings = match command {
-            Command::Tempo(tempo) => settings.with_tempo(tempo),
-            Command::Mode(key, mode) => settings.with_mode(key, mode),
-            Command::Quantization(quantization) => settings.with_quantization(quantization),
-            _ => *settings,
-        };
-    }
+    *project.settings_mut() = vave_project::Settings::from_commands(session.settings());
     let shared = project.shared_mut();
     *shared = [SharedModule::EMPTY; SHARED_PLACES];
     if is_whole & write_mixer(session, &mut shared[MIXER_PLACE]) {

@@ -1,7 +1,7 @@
 //! The screens of the modulators, and LFO held on the screens with parameters.
 
 use vave_mod::{
-    InsertIndex, ModulatorKind, ModulatorPosition, Place, SLOTS, STEPS, SlotIndex,
+    CONNECTIONS, InsertIndex, ModulatorKind, ModulatorPosition, Place, STEPS, SlotIndex, Source,
     VOICE_CONNECTIONS,
 };
 use vave_seq::HistoryError;
@@ -36,9 +36,16 @@ fn assignments(stage: &Stage, on: u8) -> Vec<(u8, u8, i16)> {
         .map(|assignment: &Assignment| {
             let (place, number) = assignment.target();
             assert_eq!(place, Place::Instrument);
-            (assignment.slot().number(), number, percent(*assignment))
+            (slot_of(*assignment), number, percent(*assignment))
         })
         .collect()
+}
+
+fn slot_of(assignment: Assignment) -> u8 {
+    match assignment.source() {
+        Source::Slot(slot) => slot.number(),
+        other => panic!("{other:?} is no modulator"),
+    }
 }
 
 fn percent(assignment: Assignment) -> i16 {
@@ -276,24 +283,38 @@ fn the_white_keys_select_the_steps_and_play_on_every_other_page() {
 }
 
 #[test]
-fn envelopes_stop_at_the_connections_that_voices_have_room_for() {
+fn a_connection_beyond_the_last_free_one_is_refused_and_turns_the_modulators_red() {
     let mut stage = first_screen(0);
     open_modulators(&mut stage);
-    for _ in 0..SLOTS {
-        stage.turn(Knob::Algorithm, 1);
-        stage.turn(Knob::Select, 1);
-    }
+    stage.turn(Knob::Algorithm, 1);
     stage.tap(button(Button::Home));
     for hit in 0..8 {
         stage.tap(white(hit));
-        let turns = KNOBS.map(|knob| (knob, 3));
-        assign(&mut stage, &turns);
+        assign(&mut stage, &KNOBS.map(|knob| (knob, 3)));
     }
-    assert_eq!(assignments(&stage, 0).len(), VOICE_CONNECTIONS);
+    stage.turn(Knob::Algorithm, 0);
+    stage.press(button(LFO));
+    stage.turn(Knob::Algorithm, 1);
+    for hit in 0..8 {
+        stage.tap(white(hit));
+        for knob in KNOBS {
+            stage.turn(knob, 3);
+        }
+    }
+    let full = assignments(&stage, 0);
+    assert_eq!(full.len(), CONNECTIONS);
+    assert!(full.iter().filter(|(slot, ..)| *slot == 0).count() > VOICE_CONNECTIONS);
+    stage.turn(Knob::Algorithm, 1);
+    let before = stage.drawn_from(0);
+    stage.turn(Knob::One, 3);
+    assert_eq!(assignments(&stage, 0), full);
+    assert!(before != stage.drawn_from(0), "the numbers turn red");
+    stage.turn(Knob::Algorithm, 0);
+    assert!(before == stage.drawn_from(0), "the red is gone");
 }
 
 #[test]
-fn a_kind_without_room_is_skipped_and_the_envelopes_turn_red() {
+fn every_kind_keeps_all_that_a_modulator_moves() {
     let mut stage = first_screen(0);
     for hit in 0..8 {
         stage.tap(white(hit));
@@ -302,43 +323,15 @@ fn a_kind_without_room_is_skipped_and_the_envelopes_turn_red() {
     let moved = assignments(&stage, 0);
     assert!(moved.len() > VOICE_CONNECTIONS, "{moved:?}");
     open_modulators(&mut stage);
-    let before = stage.drawn_from(0);
-    let kind = |stage: &Stage| settings(stage, 0, 0).kind();
-    stage.turn(Knob::Algorithm, 1);
-    assert_eq!(
-        kind(&stage),
-        ModulatorKind::Steps,
-        "the envelope is skipped"
-    );
-    let red = stage.drawn_from(0);
-    stage.turn(Knob::Algorithm, 0);
-    assert!(
-        red != stage.drawn_from(0),
-        "the next turn takes the red away"
-    );
-    stage.turn(Knob::Algorithm, -1);
-    assert_eq!(kind(&stage), ModulatorKind::Lfo);
-    stage.turn(Knob::Algorithm, 0);
-    assert!(before == stage.drawn_from(0), "the red is gone");
-    assert_eq!(assignments(&stage, 0), moved);
-}
-
-#[test]
-fn an_envelope_can_take_all_connections_of_the_voices() {
-    let mut stage = first_screen(0);
-    for hit in 0..8 {
-        stage.tap(white(hit));
-        assign(
-            &mut stage,
-            &[Knob::Two, Knob::Three, Knob::Four].map(|knob| (knob, 3)),
-        );
+    for kind in &ModulatorKind::ALL[1..] {
+        stage.turn(Knob::Algorithm, 1);
+        assert_eq!(settings(&stage, 0, 0).kind(), *kind);
+        assert_eq!(assignments(&stage, 0), moved);
     }
-    let moved = assignments(&stage, 0);
-    assert_eq!(moved.len(), VOICE_CONNECTIONS);
-    open_modulators(&mut stage);
-    stage.turn(Knob::Algorithm, 1);
-    assert_eq!(settings(&stage, 0, 0).kind(), ModulatorKind::Envelope);
-    assert_eq!(assignments(&stage, 0), moved);
+    stage.turn(Knob::Algorithm, 5);
+    assert_eq!(settings(&stage, 0, 0).kind(), ModulatorKind::Random);
+    stage.turn(Knob::Algorithm, -5);
+    assert_eq!(settings(&stage, 0, 0).kind(), ModulatorKind::Lfo);
 }
 
 #[test]
@@ -440,12 +433,7 @@ fn targets(stage: &Stage, on: u8) -> Vec<(u8, Place, u8, i16)> {
     assignments
         .map(|assignment| {
             let (place, number) = assignment.target();
-            (
-                assignment.slot().number(),
-                place,
-                number,
-                percent(*assignment),
-            )
+            (slot_of(*assignment), place, number, percent(*assignment))
         })
         .collect()
 }
@@ -587,25 +575,6 @@ fn lfo_assigns_to_the_row_of_the_mixer_and_to_the_levels_on_the_overview() {
         );
     }
     assert_eq!(*stage.session.mixer(), mixer, "the values stay");
-}
-
-#[test]
-fn envelopes_on_effects_and_channels_need_no_connection_of_the_voices() {
-    let mut stage = first_screen(0);
-    open_modulators(&mut stage);
-    stage.turn(Knob::Algorithm, 1);
-    stage.tap(button(Button::Home));
-    for hit in 0..8 {
-        stage.tap(white(hit));
-        assign(&mut stage, &KNOBS.map(|knob| (knob, 3)));
-    }
-    assert_eq!(targets(&stage, 0).len(), VOICE_CONNECTIONS);
-    stage.tap(button(Button::Fx));
-    stage.turn(Knob::Algorithm, 1);
-    stage.tap(button(Button::Edit));
-    assign(&mut stage, &[(Knob::Two, 10)]);
-    let place = Place::Insert(InsertIndex::new(0).unwrap());
-    assert_eq!(targets(&stage, 0).last(), Some(&(0, place, 2, 10)));
 }
 
 /// Reports the values that the screen shows of a track, and draws the next picture. The places

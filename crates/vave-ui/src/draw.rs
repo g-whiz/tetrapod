@@ -6,11 +6,15 @@ mod effects;
 mod engines;
 mod large;
 mod live;
+mod macros;
 mod modulators;
 mod note;
 mod note_page;
 mod plot;
+mod recording;
 mod rows;
+mod settings;
+mod sign;
 mod sound;
 mod value;
 
@@ -23,8 +27,8 @@ use vave_engine::{
 };
 use vave_mod::Norm;
 use vave_seq::{
-    ClipId, ClipIndex, ClipPosition, Condition, Launch, Level, Note, NoteNumber, RepeatLevel,
-    TrackIndex, TrackStatus,
+    ClipId, ClipIndex, ClipPosition, Condition, Key as Root, Launch, Level, Note, NoteNumber,
+    RepeatLevel, TrackIndex, TrackStatus,
 };
 
 use self::{
@@ -36,6 +40,7 @@ use self::{
 pub(crate) use self::{
     modulators::{MARKS, MovingMark, MovingPoint, moving_marks, moving_points},
     plot::fall,
+    sign::sign_rows,
 };
 use crate::{
     HitIndex, Interface, KitSound, Miniature, MixerRow, ProjectNumber, Screen, Send, Session,
@@ -151,10 +156,8 @@ impl fmt::Write for Label {
 pub(crate) fn screen(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, now: Time) {
     canvas.clear(theme::BACKGROUND);
     content(canvas, interface, session, now);
-    if interface.shows_write() {
-        sign(canvas, theme::SAVE);
-    } else if interface.shows_failure() {
-        sign(canvas, theme::DISCARD);
+    if let Some(sign) = interface.sign(session) {
+        sign::draw(canvas, sign);
     }
 }
 
@@ -167,8 +170,7 @@ fn content(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, no
         Screen::Overview => overview(canvas, interface, session, now),
         Screen::Mixer => mixer(canvas, interface, session),
         Screen::Effects => placeholder(canvas, Some(&shapes::EFFECTS)),
-        Screen::Macros => placeholder(canvas, Some(&shapes::MACROS)),
-        Screen::FirstFree | Screen::SecondFree => placeholder(canvas, None),
+        Screen::FirstFree | Screen::SecondFree | Screen::ThirdFree => placeholder(canvas, None),
         Screen::Track => track(canvas, interface, session),
         Screen::Chop => chop(canvas, interface, session),
         Screen::Sound => sound::page(canvas, interface, session),
@@ -187,7 +189,8 @@ fn content(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, no
             bin(canvas, button, theme::INK);
         }
         Screen::SaveQuestion => save_question(canvas, interface.is_right()),
-        Screen::Settings => battery::draw_page(canvas, interface.charge()),
+        Screen::Settings => settings::page(canvas, interface, session),
+        Screen::Recording => recording::page(canvas, session),
         Screen::Steps => match Session::kind(interface.track()) {
             TrackKind::Synthesizer => melody(canvas, interface, session),
             kind => hits(canvas, interface, session, kind),
@@ -260,6 +263,8 @@ fn overview(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, n
     const STATUS_CYCLES: u32 = 8_000;
     if let Some(breakwater) = interface.shown_breakwater() {
         breakwater::draw(canvas, breakwater);
+    } else if let Some(track) = interface.armed() {
+        macros::draw(canvas, interface, session, track);
     }
     let mut status = None;
     for track in TrackIndex::all() {
@@ -313,7 +318,7 @@ fn overview(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, n
     }
     if interface.charge().is_on_overview() {
         let middle = (GAP + TRACK_SIZE.0 + GAP / 2, GAP + TRACK_SIZE.1 + GAP / 2);
-        battery::draw_small(canvas, middle, interface.charge());
+        battery::draw_in_front(canvas, middle, interface.charge());
     }
 }
 
@@ -360,7 +365,7 @@ fn projects(canvas: &mut Canvas<'_>, interface: &Interface) {
         text_around(canvas, label.as_str(), (x + middle, y + 100), colour);
     }
     let middle = GAP + CARD_SIZE + GAP / 2;
-    battery::draw_small(canvas, (middle, middle), interface.charge());
+    battery::draw_in_front(canvas, (middle, middle), interface.charge());
 }
 
 /// Draws a red exclamation mark for a damaged version of a project.
@@ -468,20 +473,6 @@ fn crossed_disk(canvas: &mut Canvas<'_>, button: Area) {
     disk(canvas, button);
     let place = (button.x + 8, button.y + 8);
     canvas.icon(&shapes::FORBIDDEN, place, theme::TEXT);
-}
-
-/// Draws a button of the question over a screen: the green one while the flash is written, and
-/// the red one as the sign that a project was not saved or not opened.
-fn sign(canvas: &mut Canvas<'_>, colour: Colour) {
-    let area = answer(66);
-    canvas.begin_part(0);
-    canvas.rounded(area.inset(-4), PANEL_RADIUS + 4, theme::BACKGROUND);
-    canvas.rounded(area, PANEL_RADIUS, colour);
-    if colour == theme::DISCARD {
-        crossed_disk(canvas, area);
-    } else {
-        disk(canvas, area);
-    }
 }
 
 /// Draws a value as the filled part of a horizontal line.
@@ -1336,7 +1327,7 @@ impl Editor for Melody<'_> {
     fn row(&self, canvas: &mut Canvas<'_>, &Row { lane, y, height }: &Row, played: Option<u8>) {
         let number = lane.number();
         let is_lit = lane.bars().any(|bar| self.is_in_front(&bar));
-        let is_black = matches!(number % 12, 1 | 3 | 6 | 8 | 10);
+        let is_black = root_of(number).is_black();
         let (lowest, highest) = self.interface.key_range();
         let key = match (is_lit, (lowest..=highest).contains(&number)) {
             (true, _) => theme::SELECTED,
@@ -1386,12 +1377,14 @@ impl Editor for Melody<'_> {
     }
 }
 
+/// Returns the note in the lowest octave with the name of this one.
+fn root_of(number: u8) -> Root {
+    Root::new(number % 12).unwrap_or(Root::C)
+}
+
 fn note_name(number: u8) -> Label {
-    const NAMES: [&str; 12] = [
-        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-    ];
-    let name = NAMES.get(usize::from(number % 12)).unwrap_or(&"");
-    Label::new(format_args!("{name}{}", i16::from(number / 12) - 1))
+    let octave = i16::from(number / 12) - 1;
+    Label::new(format_args!("{}{octave}", root_of(number).name()))
 }
 
 /// Writes the values of a note that knobs 1 to 4 change, each from one of the columns

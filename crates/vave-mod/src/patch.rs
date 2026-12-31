@@ -25,6 +25,15 @@ pub enum Source {
     NoteRandom,
 }
 
+impl Source {
+    const fn belongs_to_note(self) -> bool {
+        match self {
+            Self::NoteLevel | Self::KeyTracking | Self::NoteRandom => true,
+            Self::Slot(_) | Self::Macro(_) => false,
+        }
+    }
+}
+
 /// Carries a source to a parameter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Connection {
@@ -203,12 +212,12 @@ impl core::error::Error for PatchError {}
 /// ```
 /// use vave_mod::{
 ///     Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Patch, PatchChange, Place,
-///     Scope, SlotIndex, Source,
+///     SlotIndex, Source,
 /// };
 ///
 /// let mut patch = Patch::new();
 /// let [first, second] = [SlotIndex::new(0)?, SlotIndex::new(1)?];
-/// let lfo = Modulator::new(ModulatorKind::Lfo, Scope::Track);
+/// let lfo = Modulator::new(ModulatorKind::Lfo);
 /// patch.apply(&PatchChange::Slot(first, Some(lfo)))?;
 /// patch.apply(&PatchChange::Slot(second, Some(lfo)))?;
 ///
@@ -450,26 +459,19 @@ impl Patch {
         self.seed
     }
 
-    /// Returns whether a parameter exists once per track or once per voice,
-    /// which for a parameter of a modulator is the scope of its slot.
+    /// Returns whether a parameter exists once per track or once per voice. A
+    /// parameter of a modulator exists once per track.
     #[must_use]
     pub fn scope(&self, parameter: ParameterIndex) -> Scope {
-        let scope = match Place::of(parameter) {
-            Place::Slot(slot) => self.slot(slot).map(Modulator::scope),
-            Place::Instrument | Place::Insert(_) | Place::NoteEffects | Place::Channel => {
-                self.descriptor(parameter).map(Descriptor::scope)
-            }
-        };
-        scope.unwrap_or(Scope::Track)
+        self.descriptor(parameter)
+            .map_or(Scope::Track, Descriptor::scope)
     }
 
     /// Returns whether a connection runs once per voice, which it does when it
-    /// reads a voice and moves a parameter of a voice.
+    /// reads a value of a note and moves a parameter of a voice.
     #[must_use]
     pub fn runs_per_voice(&self, connection: Connection) -> bool {
-        connection
-            .sources()
-            .any(|source| self.source_scope(source) == Scope::Voice)
+        connection.sources().any(Source::belongs_to_note)
             && self.scope(connection.target) == Scope::Voice
     }
 
@@ -511,14 +513,6 @@ impl Patch {
     fn known(&self, parameter: ParameterIndex) -> Result<&'static Descriptor, PatchError> {
         self.descriptor(parameter)
             .ok_or(PatchError::UnknownParameter)
-    }
-
-    fn source_scope(&self, source: Source) -> Scope {
-        match source {
-            Source::Slot(slot) => self.slot(slot).map_or(Scope::Track, Modulator::scope),
-            Source::Macro(_) => Scope::Track,
-            Source::NoteLevel | Source::KeyTracking | Source::NoteRandom => Scope::Voice,
-        }
     }
 
     fn check_connection(
@@ -611,28 +605,12 @@ impl Patch {
         modulator: Option<Modulator>,
     ) -> Result<(), PatchError> {
         let place = Place::Slot(slot);
-        let previous = self.slot(slot);
-        let keeps_parameters = previous.map(Modulator::kind) == modulator.map(Modulator::kind);
+        let kind = self.slot(slot).map(Modulator::kind);
+        let keeps_parameters = kind == modulator.map(Modulator::kind);
         let Some(entry) = self.slots.get_mut(slot.position()) else {
             return Err(PatchError::EmptySlot);
         };
         *entry = modulator;
-
-        let voice_connections = self
-            .connections
-            .iter()
-            .flatten()
-            .copied()
-            .filter(|connection| keeps_parameters || !place.contains(connection.target))
-            .filter(|connection| self.runs_per_voice(*connection))
-            .count();
-        if voice_connections > VOICE_CONNECTIONS {
-            if let Some(entry) = self.slots.get_mut(slot.position()) {
-                *entry = previous;
-            }
-            return Err(PatchError::TooManyVoiceConnections);
-        }
-
         if !keeps_parameters {
             self.reset_parameters(place);
             if let Some(steps) = self.steps.get_mut(slot.position()) {

@@ -1,7 +1,6 @@
 use crate::{
-    Amount, ModulatorKind, Norm, SLOTS, VOICES, VoiceIndex,
+    Amount, Norm, VOICES, VoiceIndex,
     counts::{NOTE_VALUES, VOICE_TARGETS},
-    modulator::{NoteStart, State},
     source::VoiceSources,
 };
 
@@ -108,9 +107,7 @@ pub(crate) fn exchange<T, const ROWS: usize>(
 pub(crate) struct Voices {
     count: u8,
     columns: [Column; VOICES],
-    pub(crate) notes: [NoteStart; VOICES],
     pub(crate) sources: VoiceSources,
-    pub(crate) states: [[State; VOICES]; SLOTS],
     pub(crate) values: [[f32; VOICES]; VOICE_TARGETS],
 }
 
@@ -128,9 +125,7 @@ impl Voices {
         Self {
             count: 0,
             columns,
-            notes: [NoteStart::NONE; VOICES],
             sources: VoiceSources::INITIAL,
-            states: [[State::new(ModulatorKind::Lfo); VOICES]; SLOTS],
             values: [[0.0; VOICES]; VOICE_TARGETS],
         }
     };
@@ -191,9 +186,7 @@ impl Voices {
                 *column = first;
             }
         }
-        self.notes.swap(first.position(), second.position());
         self.sources.exchange(first, second);
-        exchange(&mut self.states, first, second);
         exchange(&mut self.values, first, second);
     }
 }

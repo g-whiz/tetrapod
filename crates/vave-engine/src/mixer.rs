@@ -1,11 +1,13 @@
 //! The mixer, which adds the tracks, runs the shared delay and reverb, and limits the output.
 //!
-//! Its four parts [`Sum`], [`DelaySend`], [`ReverbSend`], and [`Master`] run in this order,
-//! and the two in the middle in any order or at the same time. [`Mixer::mix`] runs all of
-//! them, and [`Mixer::split`] lends them to a caller that spreads them over two cores.
+//! Its four parts [`ReverbSend`], [`Sum`], [`DelaySend`], and [`Master`] run in this order.
+//! The reverb needs only what the tracks sent in the last block, so it can also run beside the
+//! tracks. [`Mixer::mix`] runs all parts. [`Mixer::reverb_work`] and [`Mixer::finish`] do the
+//! same on two cores, and [`Mixer::split`] lends the parts to a caller that times each one.
 
 mod level;
 mod master;
+mod metronome;
 mod sends;
 mod sum;
 mod values;
@@ -145,6 +147,49 @@ impl<'a> Lines<'a> {
     }
 }
 
+/// The reverb of a block, which another core may render beside the tracks.
+///
+/// It borrows the whole mixer, so nothing else can use the mixer before the work is over:
+///
+/// ```compile_fail,E0499
+/// use vave_dsp::reverb::Reverb;
+/// use vave_engine::mixer::{Mixer, MixerChange};
+/// use vave_mod::Norm;
+///
+/// let mut line = [0; Reverb::LINE_SAMPLES];
+/// let mut mixer = Mixer::new();
+/// let mut work = mixer.reverb_work(&mut line);
+/// let _ = mixer.apply(MixerChange::new(5, Norm::ZERO));
+/// work.run();
+/// ```
+#[derive(Debug)]
+pub struct ReverbWork<'a> {
+    last: &'a StereoBlock,
+    send: &'a mut ReverbSend,
+    line: &'a mut [i16; Reverb::LINE_SAMPLES],
+}
+
+impl ReverbWork<'_> {
+    /// Renders the echoes, once for each block. The function is safe to call in the audio path.
+    pub fn run(&mut self) {
+        self.send.run(self.last, self.line);
+    }
+}
+
+/// What became of the [`ReverbWork`] of a block.
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the work of a block is either done or lost"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Echoes {
+    /// The echoes are those of this block.
+    Rendered,
+    /// The core with the work was lost, so its echoes may be half written. The mix leaves them
+    /// out.
+    Lost,
+}
+
 /// What all tracks share: their sum, the delay, the reverb, and the end of the output.
 ///
 /// # Examples
@@ -237,13 +282,77 @@ impl Mixer {
         lines: &mut Lines<'_>,
         output: &mut StereoBlock,
     ) {
+        self.reverb_work(lines.reverb).run();
+        let echoes = Echoes::Rendered;
+        self.finish(tracks, performance, events, lines.delay, echoes, output);
+    }
+
+    /// Lends the reverb of the next block, whose echoes [`finish`](Self::finish) then mixes.
+    ///
+    /// `line` holds zeros before the first block, and the same memory afterwards. The function
+    /// is safe to call in the audio path.
+    pub const fn reverb_work<'a>(
+        &'a mut self,
+        line: &'a mut [i16; Reverb::LINE_SAMPLES],
+    ) -> ReverbWork<'a> {
+        ReverbWork {
+            last: self.sum.reverb(),
+            send: &mut self.reverb,
+            line,
+        }
+    }
+
+    /// Writes the mix of a block over `output`, after its reverb.
+    ///
+    /// `line` is the memory of the delay, which holds zeros before the first block. Once echoes
+    /// were lost, they are lost in every later block too. The function is safe to call in the
+    /// audio path.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_dsp::reverb::Reverb;
+    /// use vave_engine::{
+    ///     StereoBlock, TrackAudio,
+    ///     mixer::{DELAY_SAMPLES, Echoes, Mixer, Performance},
+    /// };
+    /// use vave_seq::BlockOutput;
+    ///
+    /// let (mut delay, mut reverb) = (vec![0; DELAY_SAMPLES], vec![0; Reverb::LINE_SAMPLES]);
+    /// let mut mixer = Mixer::new();
+    /// let mut work = mixer.reverb_work(reverb.as_mut_slice().try_into()?);
+    /// // Another core can do this while the tracks render.
+    /// work.run();
+    ///
+    /// let tracks = [&TrackAudio::SILENT; 4];
+    /// let (events, mut output) = (BlockOutput::new(), StereoBlock::SILENT);
+    /// let line = delay.as_mut_slice().try_into()?;
+    /// mixer.finish(tracks, &Performance::NONE, &events, line, Echoes::Rendered, &mut output);
+    /// assert!(output.left().iter().all(|sample| *sample == 0.0));
+    /// # Ok::<(), Box<dyn core::error::Error>>(())
+    /// ```
+    pub fn finish(
+        &mut self,
+        tracks: [&TrackAudio; TRACKS],
+        performance: &Performance,
+        events: &BlockOutput,
+        line: &mut [i16; DELAY_SAMPLES],
+        echoes: Echoes,
+        output: &mut StereoBlock,
+    ) {
+        static SILENT: StereoBlock = StereoBlock::SILENT;
+
         self.sum.run(tracks, performance);
-        self.delay.run(self.sum.delay(), events, lines.delay);
-        self.reverb.run(self.sum.reverb(), lines.reverb);
+        self.delay.run(self.sum.delay(), events, line);
+        let echoes = match echoes {
+            Echoes::Rendered => self.reverb.output(),
+            Echoes::Lost => &SILENT,
+        };
         self.master.run(
             self.sum.dry(),
             self.delay.output(),
-            self.reverb.output(),
+            echoes,
+            events.click(),
             output,
         );
     }

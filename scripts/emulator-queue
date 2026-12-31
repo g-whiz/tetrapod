@@ -23,8 +23,10 @@ these processors only.
 run waits until CHECK has its places, and then becomes COMMAND, so the place is free
 once that process and the test processes that it started have ended, however they end.
 CHECK is a check of the emulator runner, or tests for its tests. The runs start in the
-order in which they came. With --first, a run goes before all others that wait and may
-also use the places for builds, as a flash does. A run that has to wait says so once.
+order in which they came. While the first one waits for more places than are free, a run
+of one place may take one of them, but at most three runs overtake the same one. With
+--first, a run goes before all others that wait, nobody overtakes it, and it may also use
+the places for builds, as a flash does. A run that has to wait says so once.
 With --pin, COMMAND is the runner with CHECK and its files, and run copies the runner
 and the files that it reads into DIRECTORY before it waits, under the SHA-256 of their
 contents. It is an error if one of them is missing. The copies run, so nothing that is
@@ -35,9 +37,10 @@ The places and the tickets of the waiting runs are files that their process lock
 flock. They lie in one directory for each user, in XDG_RUNTIME_DIR, /run/user, or
 /tmp. Nothing deletes them, because another process may be about to lock one."""
 
-# The least and the most threads of each check with more than one. The scenarios
-# of recovery wait for a thread, and those of store share the processors, so these checks
-# can do with any number.
+# The least and the most threads of each check with more than one. The rest of the
+# recovery scenarios wait for a thread, and those of store share the processors, so these
+# checks can do with any number. One scenario of the release build takes longer than all
+# others together, so two threads are enough.
 THREADS = {
     "sound-in-time": (4, 4),
     "effects-in-time": (4, 4),
@@ -50,8 +53,12 @@ THREADS = {
     "ram-timing-executed": (5, 5),
     "ram-timing-report": (5, 5),
     "recovery": (4, 8),
-    "recovery-release": (4, 8),
+    "recovery-release": (2, 2),
     "recovery-test": (4, 8),
+    "recovery-1": (4, 8),
+    "recovery-2": (4, 8),
+    "recovery-test-1": (4, 8),
+    "recovery-test-2": (4, 8),
     "saving": (4, 8),
     "store": (4, 8),
     "tests": (4, 8),
@@ -75,6 +82,8 @@ ONE_FILE = (
     "costliest-in-time",
 )
 POLL_S = 0.5
+# How many runs may overtake the same one. Without a limit, it could wait forever.
+OVERTAKING_LIMIT = 3
 MESSAGE_LIMIT_S = 1
 ENTRY = re.compile(r"[0-9a-f]{64}")
 
@@ -121,6 +130,7 @@ class Queue:
 
     def __init__(self):
         self.directory = shared_directory()
+        self.damaged = set()
 
     @contextlib.contextmanager
     def guard(self):
@@ -135,14 +145,20 @@ class Queue:
         return self.directory / f"place-{processor:03}"
 
     def held(self, pattern):
-        """Returns the records of the files that a living process holds."""
+        """Returns the records of the files that a living process holds. Names a file without a
+        record once and goes on, because its process still works and frees it at its end."""
         records = []
         for path in sorted(self.directory.glob(pattern)):
             descriptor = lock(path)
-            if descriptor is None:
-                records.append(json.loads(path.read_text()))
-            else:
+            if descriptor is not None:
                 os.close(descriptor)
+                continue
+            try:
+                records.append(json.loads(path.read_text()))
+            except ValueError:
+                if path not in self.damaged:
+                    self.damaged.add(path)
+                    say_aside(f"{path} is damaged, so the run that holds it is left out")
         return records
 
     def waiting(self):
@@ -153,12 +169,37 @@ class Queue:
         index = 0
         while (ticket := lock(self.directory / f"ticket-{index:03}")) is None:
             index += 1
+        record["ticket"] = index
         write(ticket, record)
         return ticket
+
+    def take(self, places, most):
+        """Takes up to that many of the free places, and returns their descriptors."""
+        held = {}
+        for processor in places:
+            if len(held) < most and (descriptor := lock(self.place(processor))) is not None:
+                held[processor] = descriptor
+        return held
+
+    def count_overtaking(self, records):
+        """Writes over the tickets of other runs in one step each. A run that dies in between
+        must not leave one empty, and a ticket never gets shorter by a larger count."""
+        for record in records:
+            descriptor = os.open(self.directory / f"ticket-{record['ticket']:03}", os.O_WRONLY | os.O_CLOEXEC)
+            os.pwrite(descriptor, json.dumps({**record, "overtaken": record["overtaken"] + 1}).encode(), 0)
+            os.close(descriptor)
 
 
 def order(record):
     return not record["first"], record["number"]
+
+
+def may_overtake(record, ahead):
+    """Tells whether a run may take a place that the first one cannot use yet. A ticket of an
+    earlier version of this script has no least number, and nobody overtakes it."""
+    return record["least"] == 1 and all(
+        not other["first"] and other.get("least", 1) > 1 and other["overtaken"] < OVERTAKING_LIMIT for other in ahead
+    )
 
 
 def usual_places(processors):
@@ -219,7 +260,8 @@ def minutes(record):
 
 
 def started(places, waiting):
-    """Leaves out the places that a run collects while it waits for more of them."""
+    """Leaves out the places that a run of an earlier version of this script collects while it
+    waits for more of them."""
     processes = {record["pid"] for record in waiting}
     return [record for record in places if record["pid"] not in processes]
 
@@ -240,30 +282,40 @@ def wait_for_places(check, is_first):
     if is_first:
         places = processors
     least, most = (min(threads, len(places)) for threads in THREADS.get(check, (1, 1)))
-    record = {"check": check, "first": is_first, "pid": os.getpid(), "directory": os.getcwd(), "since": time.time()}
+    record = {
+        "check": check,
+        "first": is_first,
+        "least": least,
+        "overtaken": 0,
+        "pid": os.getpid(),
+        "directory": os.getcwd(),
+        "since": time.time(),
+    }
     queue = Queue()
     with queue.guard():
         ticket = queue.draw(record)
-    held = {}
     message = None
     while True:
         with queue.guard():
             waiting = queue.waiting()
             ahead = [other for other in waiting if order(other) < order(record)]
-            if ahead:
-                # A flash came while this run collected its places.
-                for descriptor in held.values():
-                    os.close(descriptor)
-                held = {}
-            for processor in [] if ahead else places:
-                if processor not in held and len(held) < most:
-                    descriptor = lock(queue.place(processor))
-                    if descriptor is not None:
-                        held[processor] = descriptor
-                        write(descriptor, {**record, "since": time.time()})
+            held = {}
+            if not ahead:
+                held = queue.take(places, most)
+            elif may_overtake(record, ahead):
+                held = queue.take(places, ahead[0]["least"])
+                # So many free places are enough for the first run, which takes them soon.
+                kept = 0 if len(held) == ahead[0]["least"] else 1
+                for processor in list(held)[kept:]:
+                    os.close(held.pop(processor))
             if len(held) >= least:
+                queue.count_overtaking(ahead)
+                for descriptor in held.values():
+                    write(descriptor, {**record, "since": time.time()})
                 os.close(ticket)
                 break
+            for descriptor in held.values():
+                os.close(descriptor)
             if not message:
                 now = "; ".join(running(started(queue.held("place-*"), waiting))) or "nothing"
                 text = (

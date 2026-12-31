@@ -183,7 +183,7 @@ fn a_new_mixer_has_the_defaults_of_the_table() {
 }
 
 #[test]
-fn both_orders_of_the_effects_give_the_same_bits() {
+fn the_parts_of_the_mixer_give_the_same_bits_as_all_at_once() {
     let input = audio(|frame| (0.1 * to_f32(frame)).sin(), [0.5, 0.5]);
     let mut whole = Stage::new();
     let events = vave_seq::BlockOutput::new();
@@ -195,13 +195,14 @@ fn both_orders_of_the_effects_give_the_same_bits() {
     for _ in 0..200 {
         let expected = whole.render([&input; TRACKS]).clone();
         let (sum, delay_send, reverb_send, master) = mixer.split();
-        sum.run([&input; TRACKS], &whole.performance);
         reverb_send.run(sum.reverb(), &mut reverb);
+        sum.run([&input; TRACKS], &whole.performance);
         delay_send.run(sum.delay(), &events, &mut delay);
         master.run(
             sum.dry(),
             delay_send.output(),
             reverb_send.output(),
+            events.click(),
             &mut output,
         );
         assert_eq!(output.left(), expected.left());

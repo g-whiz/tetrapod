@@ -3,19 +3,19 @@ use core::hint::black_box;
 use vave_mod::{
     Amount, Connection, ConnectionIndex, Curve, Descriptor, Interpolation, Lane, LaneIndex,
     MACRO_PARAMETERS, MacroIndex, Modulator, ModulatorKind, ModuleDescriptor, ModuleKind, Norm,
-    NoteValue, NoteValues, ParameterIndex, PatchChange, Place, Scope, Segment, SlotIndex,
-    SongPosition, Source, StepIndex, TrackModulation, Unit, VoiceIndex,
+    NoteValue, NoteValues, ParameterIndex, PatchChange, Place, Segment, SlotIndex, SongPosition,
+    Source, StepIndex, TrackModulation, Unit, VoiceIndex,
 };
 
 use crate::{Digest, Event, Memory, bits, random::Random};
 
 const TICKS: u32 = 300;
 
-const SLOTS: [(ModulatorKind, Scope); vave_mod::SLOTS] = [
-    (ModulatorKind::Lfo, Scope::Voice),
-    (ModulatorKind::Envelope, Scope::Voice),
-    (ModulatorKind::Steps, Scope::Track),
-    (ModulatorKind::Random, Scope::Track),
+const SLOTS: [ModulatorKind; vave_mod::SLOTS] = [
+    ModulatorKind::Lfo,
+    ModulatorKind::Envelope,
+    ModulatorKind::Steps,
+    ModulatorKind::Random,
 ];
 
 /// Instrument parameters that cover every curve but that of a choice, and every
@@ -87,8 +87,8 @@ fn set_up(track: &mut TrackModulation, random: &mut Random, emit: &mut dyn FnMut
             }
         }
     }
-    for (slot, (kind, scope)) in SlotIndex::all().zip(SLOTS) {
-        let modulator = Modulator::new(kind, scope);
+    for (slot, kind) in SlotIndex::all().zip(SLOTS) {
+        let modulator = Modulator::new(kind);
         apply(track, PatchChange::Slot(slot, Some(modulator)));
         for number in 0..8 {
             if let Some(parameter) = track.patch().parameter(Place::Slot(slot), number) {

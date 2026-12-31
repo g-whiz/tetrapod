@@ -108,6 +108,57 @@ fn a_sine_of_1000_hz_at_minus_40_dbfs_decays_in_the_set_time() {
 }
 
 #[test]
+fn a_block_ahead_of_its_input_has_the_same_bits() {
+    const BLOCK: usize = Reverb::BLOCK_FRAMES;
+    let first = decay(1.5);
+    let mut reverbs = [Reverb::new(first), Reverb::new(first)];
+    let [behind, ahead] = &mut reverbs;
+    let [mut behind_line, mut ahead_line] = [line(), line()];
+    let mut state = 1_u32;
+    let mut random = || {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        f32::from(u16::try_from(state >> 16).unwrap()) / 32_768.0 - 1.0
+    };
+    let mut last = None;
+    let mut setting = first;
+    let mut is_heard = false;
+    for block in 0..6000 {
+        if block % 37 == 5 || block % 111 == 6 {
+            setting = decay(0.2 + 9.0 * (random() + 1.0));
+        }
+        let level = if block % 700 < 400 { 0.8 } else { 0.0 };
+        let input = [(); 2].map(|()| [(); BLOCK].map(|()| level * random()));
+        let [mut left, mut right] = input;
+        behind.set(setting);
+        behind.process(&mut left, &mut right, &mut behind_line);
+        let [mut early_left, mut early_right] = [[1.0; BLOCK]; 2];
+        let sent = last
+            .as_ref()
+            .map(|[left, right]: &[[f32; BLOCK]; 2]| [left, right]);
+        ahead.render_next(
+            sent,
+            setting,
+            &mut early_left,
+            &mut early_right,
+            ahead_line.first_chunk_mut().unwrap(),
+        );
+        assert_eq!(
+            left.map(f32::to_bits),
+            early_left.map(f32::to_bits),
+            "{block}"
+        );
+        assert_eq!(
+            right.map(f32::to_bits),
+            early_right.map(f32::to_bits),
+            "{block}"
+        );
+        is_heard |= left.iter().any(|sample| sample.abs() > 0.1);
+        last = Some(input);
+    }
+    assert!(is_heard);
+}
+
+#[test]
 fn an_impulse_on_one_channel_spreads_over_both() {
     let (mut left, mut right) = (vec![0.0; 8820], vec![0.0; 8820]);
     left[0] = 1.0;
@@ -206,27 +257,5 @@ fn an_extreme_input_is_forgotten() {
         left[0] = 1.0;
         reverb.process(&mut left, &mut right, &mut line);
         assert!(left.iter().any(|sample| *sample != 0.0));
-    }
-}
-
-#[test]
-fn echoes_of_a_separate_input_are_the_same() {
-    let input = [
-        interrupted_sine(0.5, 3000, 6000),
-        interrupted_sine(0.2, 5000, 4000),
-    ];
-    let [mut left, mut right] = input.clone();
-    let mut in_place = Reverb::new(decay(2.0));
-    let mut separate = in_place;
-    let (mut line, mut other_line) = (line(), line());
-    for start in (0..9000).step_by(150) {
-        let part = start..start + 150;
-        let (left, right) = (&mut left[part.clone()], &mut right[part.clone()]);
-        let mut outputs = [[f32::NAN; 150]; 2];
-        let [first, second] = &mut outputs;
-        let inputs = input.each_ref().map(|input| &input[part.clone()]);
-        separate.render(inputs, first, second, &mut other_line);
-        in_place.process(left, right, &mut line);
-        assert_eq!([first, second], [left, right]);
     }
 }

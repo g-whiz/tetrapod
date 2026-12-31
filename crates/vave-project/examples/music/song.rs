@@ -2,9 +2,7 @@ use core::fmt::Write as _;
 
 use vave_dsp::decibels_to_gain;
 use vave_engine::{CHANNEL, DISTORTION, FILTER, KIT, MIXER, SYNTHESIZER};
-use vave_mod::{
-    InsertIndex, Interpolation, LaneIndex, ModulatorKind, Place, Scope, SlotIndex, Source,
-};
+use vave_mod::{InsertIndex, Interpolation, LaneIndex, ModulatorKind, Place, SlotIndex, Source};
 use vave_project::{Project, SharedModule};
 use vave_seq::{
     Balance, Chance, ClipId, ClipIndex, ClipSettings, ClipStep, Command, Condition, Edit, Key,
@@ -259,7 +257,6 @@ fn make_bass(project: &mut Project) -> Result<()> {
     sound.modulator(
         envelope,
         ModulatorKind::Envelope,
-        Scope::Voice,
         &[("Attack", 0.002), ("Decay", 0.28), ("Sustain", 0.1)],
     )?;
     let cutoff = (Place::Instrument, "Cutoff");
@@ -299,7 +296,6 @@ fn make_pads(project: &mut Project) -> Result<()> {
     sound.modulator(
         drift,
         ModulatorKind::Lfo,
-        Scope::Voice,
         &[("Rate", 0.31), ("Restart", 0.0)],
     )?;
     sound.connect(
@@ -311,7 +307,6 @@ fn make_pads(project: &mut Project) -> Result<()> {
     sound.modulator(
         sweep,
         ModulatorKind::Lfo,
-        Scope::Track,
         &[("Division", 9.0), ("Restart", 2.0)],
     )?;
     sound.module(
@@ -355,19 +350,16 @@ fn make_plucks(project: &mut Project) -> Result<()> {
     sound.modulator(
         envelope,
         ModulatorKind::Envelope,
-        Scope::Voice,
         &[("Attack", 0.001), ("Decay", 0.3), ("Sustain", 0.0)],
     )?;
     sound.modulator(
         random,
         ModulatorKind::Random,
-        Scope::Track,
         &[("Division", 5.0), ("Smoothness", 0.5), ("Restart", 2.0)],
     )?;
     sound.modulator(
         pan,
         ModulatorKind::Lfo,
-        Scope::Track,
         &[("Division", 10.0), ("Restart", 2.0)],
     )?;
     let cutoff = (Place::Instrument, "Cutoff");

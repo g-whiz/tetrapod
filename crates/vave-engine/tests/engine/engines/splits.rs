@@ -3,9 +3,9 @@ use std::thread;
 use vave_dsp::TICK_FRAMES;
 use vave_engine::{
     Engine, KIT, SAMPLER, SYNTHESIZER, StereoBlock, Track,
-    mixer::{MixerChange, Performance},
+    mixer::{Echoes, MixerChange, Performance},
 };
-use vave_mod::{Norm, PatchChange, Place, Scope, SlotIndex};
+use vave_mod::{Norm, PatchChange, Place, SlotIndex};
 use vave_seq::{ClipIndex, Command, Launch, TRACKS};
 
 use crate::{
@@ -84,34 +84,33 @@ fn order(mut number: usize) -> [usize; TRACKS] {
 }
 
 #[test]
-fn every_order_of_the_tracks_and_of_the_effects_gives_the_same_bits() {
+fn every_order_of_the_tracks_and_the_reverb_gives_the_same_bits() {
     let mut orders: Vec<_> = (0..24).map(order).collect();
     orders.sort_unstable();
     orders.dedup();
     assert_eq!(orders.len(), 24);
-    compare(48 * 12, |block, engine, stage, effects, performance| {
+    compare(24 * 5 * 5, |block, engine, stage, effects, performance| {
         let (tracks, mixer) = engine.split();
-        for number in order(block / 2) {
+        let (delay_line, reverb_line) = effects.split();
+        for (place, number) in order(block / 5 % 24).into_iter().enumerate() {
+            if place == block % 5 {
+                mixer.reverb_work(reverb_line).run();
+            }
             tracks[number].render(&stage.input(number));
         }
-        let (sum, delay, reverb, master) = mixer.split();
-        sum.run(tracks.each_ref().map(Track::audio), performance);
-        let (delay_line, reverb_line) = effects.split();
-        if block % 2 == 0 {
-            delay.run(sum.delay(), &stage.events, delay_line);
-            reverb.run(sum.reverb(), reverb_line);
-        } else {
-            reverb.run(sum.reverb(), reverb_line);
-            delay.run(sum.delay(), &stage.events, delay_line);
+        if block % 5 == TRACKS {
+            mixer.reverb_work(reverb_line).run();
         }
+        let audio = tracks.each_ref().map(Track::audio);
+        let (events, echoes) = (&stage.events, Echoes::Rendered);
         let mut output = StereoBlock::SILENT;
-        master.run(sum.dry(), delay.output(), reverb.output(), &mut output);
+        mixer.finish(audio, performance, events, delay_line, echoes, &mut output);
         output
     });
 }
 
 /// Each block uses another one of the 16 divisions of the tracks, and copies what goes from
-/// one thread to the other.
+/// one thread to the other. The other thread renders the reverb after its tracks.
 #[test]
 fn every_division_between_two_cores_gives_the_same_bits() {
     compare(16 * 24, |block, engine, stage, effects, performance| {
@@ -132,24 +131,23 @@ fn every_division_between_two_cores_gives_the_same_bits() {
             });
             audio.collect::<Vec<_>>()
         };
+        let (delay_line, reverb_line) = effects.split();
+        let mut reverb = mixer.reverb_work(reverb_line);
         let mut audio = thread::scope(|scope| {
-            let other = scope.spawn(|| run(there));
+            let other = scope.spawn(|| {
+                let audio = run(there);
+                reverb.run();
+                audio
+            });
             let mut audio = run(here);
             audio.extend(other.join().unwrap());
             audio
         });
         audio.sort_by_key(|(number, _)| *number);
-        let (sum, delay, reverb, master) = mixer.split();
-        sum.run(core::array::from_fn(|number| &audio[number].1), performance);
-        let (delay_line, reverb_line) = effects.split();
-        let (delay_input, reverb_input) = (sum.delay().clone(), sum.reverb().clone());
-        thread::scope(|scope| {
-            scope.spawn(|| delay.run(&delay_input, &stage.events, delay_line));
-            reverb.run(&reverb_input, reverb_line);
-        });
-        let (delay, reverb) = (delay.output().clone(), reverb.output().clone());
+        let audio = core::array::from_fn(|number| &audio[number].1);
+        let (events, echoes) = (&stage.events, Echoes::Rendered);
         let mut output = StereoBlock::SILENT;
-        master.run(sum.dry(), &delay, &reverb, &mut output);
+        mixer.finish(audio, performance, events, delay_line, echoes, &mut output);
         output
     });
 }
@@ -158,7 +156,7 @@ fn every_division_between_two_cores_gives_the_same_bits() {
 /// mix from there.
 ///
 /// It leaves out what moves with the time since the start and not with the notes: the echoes
-/// of the reverb, and the modulators that all voices share.
+/// of the reverb, and the modulators.
 fn play(material: &mut Material, seed: u32, shift: usize) -> Vec<u32> {
     let material = material.lend();
     let mut random = Random::new(seed);
@@ -172,10 +170,7 @@ fn play(material: &mut Material, seed: u32, shift: usize) -> Vec<u32> {
             stage.set(number, Place::Channel, send, Norm::saturating(25_000));
         }
         for slot in SlotIndex::all() {
-            let modulator = stage.patches[number].slot(slot);
-            if modulator.is_some_and(|modulator| modulator.scope() == Scope::Track) {
-                stage.change(number, PatchChange::Slot(slot, None));
-            }
+            stage.change(number, PatchChange::Slot(slot, None));
         }
         stage.load(number);
     }

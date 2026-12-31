@@ -1,6 +1,6 @@
 use vave_mod::{
     Amount, ClipTime, Connection, ConnectionIndex, Curve, Descriptor, Interpolation, Keyframe,
-    Lane, ModulatorKind, Norm, NoteValues, ParameterIndex, Patch, PatchChange, Place, SLOTS, Scope,
+    Lane, ModulatorKind, Norm, NoteValues, ParameterIndex, Patch, PatchChange, Place, SLOTS,
     Segment, SlotIndex, SongPosition, Source, StepIndex, Sum, TICK_SECONDS, Unit, VOICES,
     VoiceIndex,
 };
@@ -9,7 +9,7 @@ use crate::{
     random::Random,
     setup::{
         ENGINE, FIRST_VOICE_PARAMETER, LEVEL, PAN, Track, assert_close, lane_index, leaked,
-        macro_source, slot, voice_index,
+        macro_source, slot, ticks, voice_index,
     },
 };
 
@@ -74,7 +74,7 @@ fn a_lane_replaces_the_base_value() {
 #[test]
 fn a_lane_on_a_choice_holds_its_value() {
     let mut track = Track::new();
-    let place = track.set_slot(0, ModulatorKind::Lfo, Scope::Track);
+    let place = track.set_slot(0, ModulatorKind::Lfo);
     let shape = track.parameter(place, 0);
     track.automate(0, shape);
     let segment = Segment::new(Norm::ZERO, Norm::ONE, Interpolation::Linear, 0, 1 << 30);
@@ -228,45 +228,74 @@ fn a_voice_keeps_its_values_when_others_start_and_end() {
 
 #[test]
 fn a_modulator_follows_each_change_of_its_parameters() {
-    for scope in [Scope::Track, Scope::Voice] {
-        let mut track = Track::new();
-        let place = track.set_slot(0, ModulatorKind::Envelope, scope);
-        for number in [0, 2] {
-            track.set(place, number, Norm::ZERO);
-        }
-        let sustain = track.parameter(place, 3);
-        let output = track.probe(slot(0), FIRST_VOICE_PARAMETER);
-        track.note_on(0, 0);
-        let check = |track: &mut Track, expected| {
-            for _ in 0..2 {
-                track.tick();
-                assert_close(track.voice_probe(output, 0), expected, 1e-6);
-            }
-        };
-        check(&mut track, 0.5);
-        track.apply(PatchChange::Base(sustain, norm(8192)));
-        check(&mut track, 0.25);
-        track.automate(0, sustain);
-        let segment = Some(constant(norm(24_576)));
-        track.modulation.set_segment(lane_index(0), segment);
-        check(&mut track, 0.75);
-        track.apply(PatchChange::Lane(lane_index(0), None));
-        check(&mut track, 0.25);
-        let connection = Connection::new(macro_source(0), sustain, Amount::ONE);
-        let index = track.connect(connection);
-        let number = track.parameter(Place::Channel, 0);
-        track.apply(PatchChange::Base(number, norm(16_384)));
-        check(&mut track, 0.75);
-        track.apply(PatchChange::Connection(index, None));
-        check(&mut track, 0.25);
+    let mut track = Track::new();
+    let place = track.set_slot(0, ModulatorKind::Envelope);
+    for number in [0, 2] {
+        track.set(place, number, Norm::ZERO);
     }
+    let sustain = track.parameter(place, 3);
+    let output = track.probe(slot(0), FIRST_VOICE_PARAMETER);
+    track.note_on(0, 0);
+    let check = |track: &mut Track, expected| {
+        for _ in 0..2 {
+            track.tick();
+            assert_close(track.voice_probe(output, 0), expected, 1e-6);
+        }
+    };
+    check(&mut track, 0.5);
+    track.apply(PatchChange::Base(sustain, norm(8192)));
+    check(&mut track, 0.25);
+    track.automate(0, sustain);
+    let segment = Some(constant(norm(24_576)));
+    track.modulation.set_segment(lane_index(0), segment);
+    check(&mut track, 0.75);
+    track.apply(PatchChange::Lane(lane_index(0), None));
+    check(&mut track, 0.25);
+    let connection = Connection::new(macro_source(0), sustain, Amount::ONE);
+    let index = track.connect(connection);
+    let number = track.parameter(Place::Channel, 0);
+    track.apply(PatchChange::Base(number, norm(16_384)));
+    check(&mut track, 0.75);
+    track.apply(PatchChange::Connection(index, None));
+    check(&mut track, 0.25);
+}
+
+#[test]
+fn the_newest_value_is_that_of_the_last_voice_until_it_ends() {
+    let mut track = Track::new();
+    let probe = track.probe(Source::KeyTracking, FIRST_VOICE_PARAMETER);
+    let play = |track: &mut Track, voice, pitch| {
+        let note = NoteValues::new(0, pitch, Norm::ONE);
+        track.modulation.note_on(voice_index(voice), &note);
+        track.tick();
+    };
+    let value = |track: &Track| track.modulation.newest_value(probe).to_bits();
+    let of_voice = |track: &Track, voice| {
+        track
+            .modulation
+            .voice_value(probe, voice_index(voice))
+            .to_bits()
+    };
+    let at_rest = value(&track);
+    play(&mut track, 0, 72.0);
+    assert_eq!(value(&track), of_voice(&track, 0));
+    play(&mut track, 1, 84.0);
+    assert_eq!(value(&track), of_voice(&track, 1));
+    assert_ne!(value(&track), of_voice(&track, 0));
+    track.modulation.end_voice(voice_index(1));
+    track.tick();
+    assert_eq!(
+        value(&track),
+        at_rest,
+        "the older voice does not take its place"
+    );
 }
 
 #[test]
 fn a_target_of_the_track_follows_the_last_voice_and_keeps_its_value() {
     let mut track = Track::new();
     let level = track.probe(Source::NoteLevel, 0);
-    let place = track.set_slot(0, ModulatorKind::Envelope, Scope::Voice);
+    let place = track.set_slot(0, ModulatorKind::Envelope);
     track.set(place, 0, Norm::ZERO);
     track.set(place, 3, Norm::ONE);
     let output = track.probe(slot(0), 1);
@@ -278,23 +307,131 @@ fn a_target_of_the_track_follows_the_last_voice_and_keeps_its_value() {
         assert_close(track.track_probe(output), 1.0, 1e-6);
     }
     track.modulation.end_voice(voice_index(1));
-    track.modulation.note_off(voice_index(3));
     track.run(2.0);
     assert_close(track.track_probe(level), 0.5, 1e-6);
     assert_close(track.track_probe(output), 1.0, 1e-6);
 }
 
+/// Returns a track whose envelope takes 2.5 s to rise, to fall to the middle, and to end, with
+/// a parameter of the voices and one of the track that it moves.
+fn track_with_envelope() -> (Track, [ParameterIndex; 2]) {
+    let mut track = Track::new();
+    let place = track.set_slot(0, ModulatorKind::Envelope);
+    for number in [0, 2, 4] {
+        track.set(place, number, Norm::HALF);
+    }
+    let of_voices = track.probe(slot(0), FIRST_VOICE_PARAMETER);
+    let of_track = track.probe(slot(0), 1);
+    (track, [of_voices, of_track])
+}
+
+/// Runs a track with one of these envelopes, and returns its output after each tick. All voices
+/// have to get the same one.
+fn outputs(track: &mut Track, of: [ParameterIndex; 2], seconds: f32) -> Vec<f32> {
+    let run = (0..ticks(seconds)).map(|_| {
+        track.tick();
+        let output = track.track_probe(of[1]);
+        for value in track.modulation.voice_values(of[0]) {
+            assert_close(2.0 * value - 1.0, output, 0.0);
+        }
+        output
+    });
+    run.collect()
+}
+
+#[test]
+fn an_envelope_of_the_track_moves_all_notes_of_a_chord_alike() {
+    let (mut track, of) = track_with_envelope();
+    for voice in 0..4 {
+        track.note_on(voice, voice.into());
+        let rise = outputs(&mut track, of, 0.3);
+        assert!(rise.is_sorted(), "a new note of the chord lowers it");
+    }
+    for voice in 0..3 {
+        track.modulation.note_off(voice_index(voice));
+        track.modulation.end_voice(voice_index(voice));
+        let rise = outputs(&mut track, of, 0.3);
+        assert!(rise.is_sorted(), "the end of an inner note lowers it");
+    }
+}
+
+#[test]
+fn a_new_note_starts_an_envelope_of_the_track_again_without_a_jump() {
+    let (mut track, of) = track_with_envelope();
+    let mut last = 0.0;
+    let mut starts_above = 0;
+    for (count, ends) in (0..12_u8).zip([false, true, false].into_iter().cycle()) {
+        track.note_on(count % 4, count.into());
+        starts_above += u32::from(last > 0.1);
+        let after = outputs(&mut track, of, 0.7);
+        for output in after {
+            assert_close(output, last, 0.002);
+            last = output;
+        }
+        if ends {
+            for voice in 0..4 {
+                track.modulation.end_voice(voice_index(voice));
+            }
+            let fall = outputs(&mut track, of, 0.5);
+            assert_close(fall[0], last, 0.002);
+            assert!(fall.is_sorted_by(|before, after| before >= after));
+            last = fall[fall.len() - 1];
+            assert!(last > 0.0, "the next note comes before the end");
+        }
+    }
+    assert!(starts_above > 5, "few notes start above the bottom");
+}
+
+#[test]
+fn an_envelope_of_the_track_is_released_with_the_last_held_note() {
+    for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0]] {
+        let (mut track, of) = track_with_envelope();
+        for number in [0, 2] {
+            track.set(Place::Slot(SlotIndex::new(0).unwrap()), number, Norm::ZERO);
+        }
+        for voice in 0..3 {
+            track.note_on(voice, voice.into());
+        }
+        let [first, second, last] = order;
+        for voice in [first, second] {
+            track.modulation.note_off(voice_index(voice));
+            let held = outputs(&mut track, of, 0.2);
+            assert!(held.iter().all(|output| (output - 0.5).abs() < 1e-6));
+        }
+        track.modulation.note_off(voice_index(first));
+        track.modulation.end_voice(voice_index(second));
+        assert_close(outputs(&mut track, of, 0.1)[0], 0.5, 1e-6);
+        track.modulation.note_off(voice_index(last));
+        let released = outputs(&mut track, of, 3.0);
+        assert!(released.is_sorted_by(|before, after| before >= after));
+        assert_close(released[released.len() - 1], 0.0, 1e-6);
+    }
+}
+
+#[test]
+fn a_loaded_patch_holds_no_note_of_the_one_before() {
+    let (mut track, of) = track_with_envelope();
+    track.note_on(0, 0);
+    let patch = track.modulation.patch().clone();
+    track.modulation.load(&patch);
+    track.note_on(1, 1);
+    outputs(&mut track, of, 0.5);
+    track.modulation.note_off(voice_index(1));
+    let released = outputs(&mut track, of, 0.5);
+    assert!(released[released.len() - 1] < released[0]);
+}
+
 #[test]
 fn a_slot_reads_lower_slots_in_the_same_tick() {
     let mut track = Track::new();
-    let steps = track.set_slot(0, ModulatorKind::Steps, Scope::Track);
+    let steps = track.set_slot(0, ModulatorKind::Steps);
     let change = |value| {
         let step = StepIndex::new(0).unwrap();
         PatchChange::Step(SlotIndex::new(0).unwrap(), step, value)
     };
     track.apply(change(Amount::ONE));
     track.set(steps, 0, Norm::ZERO);
-    let envelope = track.set_slot(1, ModulatorKind::Envelope, Scope::Voice);
+    let envelope = track.set_slot(1, ModulatorKind::Envelope);
     for number in [0, 2] {
         track.set(envelope, number, Norm::ZERO);
     }
@@ -356,9 +493,13 @@ fn a_voice_plays_on_when_an_earlier_one_ends() {
     let play = |others: bool| {
         let mut track = Track::new();
         for (index, kind) in (0..).zip(KINDS) {
-            let place = track.set_slot(index, kind, Scope::Voice);
-            track.probe(slot(index), FIRST_VOICE_PARAMETER + index);
-            if kind != ModulatorKind::Envelope {
+            let place = track.set_slot(index, kind);
+            let target = track.instrument(FIRST_VOICE_PARAMETER + index);
+            let connection = Connection::new(slot(index), target, amount(8192));
+            track.connect(connection.scaled_by(Source::KeyTracking));
+            if kind == ModulatorKind::Envelope {
+                track.set(place, 0, Norm::ZERO);
+            } else {
                 let division = if kind == ModulatorKind::Lfo || kind == ModulatorKind::Steps {
                     2
                 } else {
@@ -426,7 +567,7 @@ fn a_new_seed_changes_the_random_values_of_a_slot_that_runs() {
         if early {
             track.apply(seed);
         }
-        track.set_slot(0, ModulatorKind::Random, Scope::Track);
+        track.set_slot(0, ModulatorKind::Random);
         let target = track.probe(slot(0), 3);
         track.tick();
         track.tick();
@@ -455,7 +596,7 @@ fn a_voice_that_starts_later_reads_a_macro_that_has_not_moved() {
 #[test]
 fn a_note_that_ends_before_the_next_tick_leaves_the_targets_of_the_track_alone() {
     let mut track = Track::new();
-    let place = track.set_slot(0, ModulatorKind::Envelope, Scope::Voice);
+    let place = track.set_slot(0, ModulatorKind::Envelope);
     track.set(place, 0, Norm::ZERO);
     track.set(place, 3, Norm::ONE);
     let output = track.probe(slot(0), 1);
@@ -484,12 +625,7 @@ fn fill(track: &mut Track, random: &mut Random) {
     });
     for slot in SlotIndex::all() {
         let index = slot.number();
-        let scope = if random.below(2) == 0 {
-            Scope::Track
-        } else {
-            Scope::Voice
-        };
-        let place = track.set_slot(index, KINDS[usize::from(random.byte_below(4))], scope);
+        let place = track.set_slot(index, KINDS[usize::from(random.byte_below(4))]);
         for descriptor in place_parameters(track.modulation.patch(), place) {
             track.set(place, descriptor, random.norm());
         }
@@ -699,8 +835,13 @@ fn a_voice_that_starts_again_has_forgotten_its_last_note() {
     for kind in KINDS {
         for voice in 0..4 {
             let mut track = Track::new();
-            track.set_slot(0, kind, Scope::Voice);
-            let sound = track.probe(slot(0), FIRST_VOICE_PARAMETER);
+            let place = track.set_slot(0, kind);
+            if kind == ModulatorKind::Envelope {
+                track.set(place, 0, Norm::ZERO);
+            }
+            let sound = track.instrument(FIRST_VOICE_PARAMETER);
+            let connection = Connection::new(slot(0), sound, amount(8192));
+            track.connect(connection.scaled_by(Source::NoteLevel));
             let start = |track: &mut Track| {
                 track.note_on(voice, 0);
                 [(); 20].map(|()| {
@@ -765,7 +906,7 @@ fn random_connections_match_a_sum_in_f64() {
 #[test]
 fn a_connection_ends_with_its_source() {
     let mut track = Track::new();
-    let place = track.set_slot(0, ModulatorKind::Lfo, Scope::Track);
+    let place = track.set_slot(0, ModulatorKind::Lfo);
     track.set(place, 0, Norm::ONE);
     let sound = track.probe(slot(0), 0);
     track.tick();
@@ -1244,7 +1385,7 @@ fn a_parameter_counts_as_moved_by_modulators_lanes_and_the_first_tick_of_a_note(
         for is_second_link in [false, true] {
             let mut track = Track::new();
             for index in 0..4 {
-                track.set_slot(index, ModulatorKind::Lfo, Scope::Track);
+                track.set_slot(index, ModulatorKind::Lfo);
             }
             let (target, other) = (track.instrument(3), track.instrument(4));
             if is_second_link {

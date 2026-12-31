@@ -1,42 +1,72 @@
-//! The screens of the modulators, and what the knobs do while LFO is held.
+//! The screens of the modulators, what the knobs do while LFO is held, and the macros of an armed
+//! track.
 
 use vave_engine::{SAMPLER_LEVEL, SHOWN_PARAMETERS};
-use vave_mod::{Amount, ModulatorKind, Place, SlotIndex};
+use vave_mod::{Amount, MacroIndex, ModulatorKind, Place, SlotIndex, Source};
 use vave_seq::{HistoryError, TRACKS, TrackIndex};
 
-use super::{Interface, Screen, moved};
+use super::{Interface, MACRO_MILLIS, Screen, moved};
 use crate::{
-    HitIndex, Knob, MixerRow, Session, TrackKind,
+    HitIndex, Knob, MixerRow, Session, Time, TrackKind,
     control::Light,
     live::{Want, Wanted},
     modulators::{
-        self, Connection, Destination, Field, Fields, Limit, Part, SelectedConnection, is_movable,
+        self, Connection, Destination, Field, Fields, Part, SelectedConnection, is_movable, sources,
     },
     pages::{DRAWN_ON_CARDS, Picture},
 };
 
-/// The selected modulator, and what its page shows.
+/// The selected modulator or other source, and what its page shows.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ModulationView {
     slot: SlotIndex,
+    /// The macro or the value of a note that is selected in place of the modulator.
+    other: Option<Source>,
     page: u8,
     step: u8,
     connection: SelectedConnection,
     /// Whether LFO is held and a knob has turned since.
     is_assigning: bool,
-    /// The limit that the last turn has met.
-    limit: Option<Limit>,
+    /// Whether the track had no free connection for the last turn.
+    is_refused: bool,
+    turned_macro: Option<TurnedMacro>,
+    macro_changes: [u32; 2],
+    macro_draws: u32,
+}
+
+/// A macro that a knob has turned a moment ago.
+#[derive(Clone, Copy, Debug)]
+struct TurnedMacro {
+    track: TrackIndex,
+    number: MacroIndex,
+    since: Time,
 }
 
 impl ModulationView {
     pub(super) fn new() -> Self {
         Self {
             slot: Self::slot(0),
+            other: None,
             page: 0,
             step: 0,
             connection: SelectedConnection::default(),
             is_assigning: false,
-            limit: None,
+            is_refused: false,
+            turned_macro: None,
+            macro_changes: [0; 2],
+            macro_draws: 0,
+        }
+    }
+
+    fn select(&mut self, source: Source) {
+        if let Source::Slot(slot) = source {
+            if slot != self.slot {
+                self.page = 0;
+            }
+            self.slot = slot;
+            self.other = None;
+        } else {
+            self.other = Some(source);
         }
     }
 
@@ -49,8 +79,8 @@ impl ModulationView {
         *self = Self::new();
     }
 
-    pub(super) const fn forget_limit(&mut self) {
-        self.limit = None;
+    pub(super) const fn forget_refusal(&mut self) {
+        self.is_refused = false;
     }
 
     pub(super) const fn end_assignment(&mut self) {
@@ -64,16 +94,26 @@ impl Interface {
         self.modulation.slot
     }
 
-    /// Returns whether a modulator uses up the connections that the last turn asked for.
-    pub(crate) fn is_full(&self, session: &Session, slot: SlotIndex) -> bool {
-        let modulators = session.modulation().track(self.track);
-        let limit = self.modulation.limit;
-        limit.is_some_and(|limit| modulators.fills(slot, limit, self.modulator()))
+    /// Returns what the knobs assign, which is the selected modulator or something else.
+    pub(crate) fn source(&self) -> Source {
+        self.modulation
+            .other
+            .unwrap_or(Source::Slot(self.modulator()))
     }
 
-    fn note_limit(&mut self, result: Result<Option<Limit>, HistoryError>) {
-        let limit = result.as_ref().ok().copied().flatten();
-        self.modulation.limit = limit;
+    /// Returns whether the selected source can move something on a track.
+    pub(crate) fn can_assign(&self, track: TrackIndex) -> bool {
+        sources(Session::kind(track)).any(|source| source == self.source())
+    }
+
+    /// Returns whether a source uses up the connections that the last turn asked for.
+    pub(crate) fn is_full(&self, session: &Session, source: Source) -> bool {
+        self.modulation.is_refused && session.modulation().track(self.track).count(source) > 0
+    }
+
+    /// Keeps whether a turn of an assignment was refused, and the error that it gave.
+    fn note_assignment(&mut self, result: Result<bool, HistoryError>) {
+        self.modulation.is_refused = result == Ok(true);
         self.note(result.map(drop));
     }
 
@@ -82,13 +122,13 @@ impl Interface {
         self.modulation.step
     }
 
-    /// Returns whether the screen shows what the selected modulator moves, in place of the
+    /// Returns whether the screen shows what the selected source moves, in place of the
     /// values themselves.
     pub(crate) fn is_assigning(&self) -> bool {
         self.modulation.is_assigning && self.shows_parameters()
     }
 
-    /// Returns whether knobs 1 to 4 change something that a modulator can move.
+    /// Returns whether the knobs assign on this screen while LFO is held.
     pub(super) fn shows_parameters(&self) -> bool {
         !self.shows_chops()
             && matches!(
@@ -103,10 +143,12 @@ impl Interface {
     }
 
     /// Returns the parameters that knobs 1 to 4 change on the present screen, each with its
-    /// track. A modulator can be assigned to each of them that it can move.
+    /// track. A modulator can be assigned to each of them that it can move. The macros of an armed
+    /// track are none of them, because nothing moves a macro.
     pub(crate) fn destinations(&self, session: &Session) -> [Option<(TrackIndex, Destination)>; 4] {
         let of_track = |destination| (self.track, destination);
         match self.screen {
+            Screen::Overview if self.armed.is_some() => [None; 4],
             Screen::Overview => channels(MixerRow::Level),
             Screen::Mixer => channels(self.mixer_row()),
             Screen::Track | Screen::Sound => {
@@ -129,9 +171,9 @@ impl Interface {
                 })
             }
             Screen::Effects
-            | Screen::Macros
             | Screen::FirstFree
             | Screen::SecondFree
+            | Screen::ThirdFree
             | Screen::Steps
             | Screen::Note
             | Screen::Chop
@@ -144,7 +186,8 @@ impl Interface {
             | Screen::ProjectActions
             | Screen::DeleteQuestion
             | Screen::SaveQuestion
-            | Screen::Settings => [None; 4],
+            | Screen::Settings
+            | Screen::Recording => [None; 4],
         }
     }
 
@@ -272,7 +315,7 @@ impl Interface {
     }
 
     /// Does what a knob does while LFO is held. A knob of another track also selects that track,
-    /// whose modulator the screen then shows.
+    /// whose modulator the screen then shows, unless the selected source cannot move its value.
     pub(super) fn turn_with_lfo(&mut self, knob: Knob, detents: i8, session: &mut Session) {
         if !self.shows_parameters() {
             return;
@@ -280,7 +323,7 @@ impl Interface {
         let number = match knob {
             Knob::Algorithm => {
                 self.modulation.is_assigning = true;
-                return self.turn_modulator(detents);
+                return self.turn_source(detents);
             }
             Knob::One => 0,
             Knob::Two => 1,
@@ -292,27 +335,122 @@ impl Interface {
         let Some((track, destination)) = destinations.get(number).copied().flatten() else {
             return;
         };
+        let parameter = session.parameter(track, destination);
+        let is_movable = parameter.is_some_and(|(descriptor, _)| is_movable(&descriptor));
+        if !is_movable || !self.can_assign(track) {
+            return;
+        }
         self.modulation.is_assigning = true;
         self.track = track;
-        let parameter = session.parameter(self.track, destination);
-        if parameter.is_some_and(|(descriptor, _)| is_movable(&descriptor)) {
-            let slot = self.modulator();
-            let result = session.turn_assignment(self.track, slot, (destination, None), detents);
-            self.note_limit(result);
+        let result = session.turn_assignment(track, self.source(), (destination, None), detents);
+        self.note_assignment(result);
+    }
+
+    /// Selects another source to assign, of those that the track has.
+    fn turn_source(&mut self, detents: i8) {
+        let mut sources = sources(Session::kind(self.track));
+        let count = sources.clone().count();
+        let place = sources.clone().position(|source| source == self.source());
+        let place = u8::try_from(place.unwrap_or(count)).unwrap_or(u8::MAX);
+        if let Some(source) = sources.nth(moved(place, detents, count).into()) {
+            self.modulation.select(source);
         }
     }
 
     /// Selects another modulator.
     pub(super) fn turn_modulator(&mut self, detents: i8) {
         let slot = moved(self.modulation.slot.number(), detents, vave_mod::SLOTS);
-        self.modulation.slot = ModulationView::slot(slot);
-        self.modulation.page = 0;
+        let slot = ModulationView::slot(slot);
+        self.modulation.select(Source::Slot(slot));
+    }
+
+    /// Opens the four modulators, or the list of what the selected source moves if it is another
+    /// one that the track has.
+    pub(super) fn open_modulators(&mut self, session: &mut Session) {
+        if self.modulation.other.is_some() && self.can_assign(self.track) {
+            self.open_connections(session);
+        } else {
+            self.modulation.other = None;
+            self.show(Screen::Modulators, session);
+        }
+    }
+
+    /// Selects the modulator that the screens show, and returns the screen above the list of
+    /// connections.
+    pub(super) const fn leave_connections(&mut self) -> Screen {
+        if self.modulation.other.take().is_some() {
+            Screen::Modulators
+        } else {
+            Screen::Modulator
+        }
+    }
+
+    /// Turns a macro of the armed track.
+    pub(super) fn turn_macro(
+        &mut self,
+        track: TrackIndex,
+        number: u8,
+        detents: i8,
+        session: &mut Session,
+        now: Time,
+    ) {
+        let Ok(number) = MacroIndex::new(number) else {
+            return;
+        };
+        let old = session.changes();
+        let result = session.turn_macro(track, number, detents);
+        if result == Ok(false) {
+            return;
+        }
+        self.note(result.map(drop));
+        let [events, changes] = &mut self.modulation.macro_changes;
+        *events = events.wrapping_add(1);
+        *changes = changes.wrapping_add(session.changes().wrapping_sub(old));
+        self.modulation.macro_draws = self.modulation.macro_draws.wrapping_add(1);
+        self.modulation.turned_macro = Some(TurnedMacro {
+            track,
+            number,
+            since: now,
+        });
+    }
+
+    /// Forgets the last turn of a macro after a second.
+    pub(super) fn forget_turned_macro(&mut self, now: Time) {
+        let is_over = |turned: &mut TurnedMacro| now.millis_since(turned.since) >= MACRO_MILLIS;
+        if self.modulation.turned_macro.take_if(is_over).is_some() {
+            self.modulation.macro_draws = self.modulation.macro_draws.wrapping_add(1);
+        }
+    }
+
+    /// Returns the numbers of events and of changes of the session that changed only the macros on
+    /// the overview.
+    pub(super) const fn macro_changes(&self) -> [u32; 2] {
+        self.modulation.macro_changes
+    }
+
+    /// Returns a number that changes with each change of only the macros on the overview.
+    pub(crate) const fn macro_draws(&self) -> u32 {
+        self.modulation.macro_draws
+    }
+
+    /// Returns the macro of the armed track that a knob has turned a moment ago.
+    pub(crate) fn turned_macro(&self) -> Option<MacroIndex> {
+        let turned = self.modulation.turned_macro?;
+        (self.played_track() == Some(turned.track)).then_some(turned.number)
     }
 
     pub(super) fn turn_modulator_kind(&mut self, detents: i8, session: &mut Session) {
-        let result = session.turn_modulator_kind(self.track, self.modulator(), detents);
+        let place = moved(
+            self.modulator_kind(session) as u8,
+            detents,
+            ModulatorKind::ALL.len(),
+        );
+        let Some(kind) = ModulatorKind::ALL.get(usize::from(place)) else {
+            return;
+        };
+        let result = session.set_modulator_kind(self.track, self.modulator(), *kind);
         self.modulation.page = 0;
-        self.note_limit(result);
+        self.note(result);
     }
 
     /// Opens the pages of the selected modulator.
@@ -321,16 +459,16 @@ impl Interface {
         self.show(Screen::Modulator, session);
     }
 
-    /// Opens the list of what the selected modulator moves.
+    /// Opens the list of what the selected source moves.
     pub(super) fn open_connections(&mut self, session: &mut Session) {
         self.modulation.connection = SelectedConnection::default();
         self.show(Screen::Connections, session);
     }
 
-    /// Returns the connections of the selected modulator in the order of their list.
+    /// Returns the connections of the selected source in the order of their list.
     pub(crate) fn connections(&self, session: &Session) -> impl Iterator<Item = Connection> {
         let modulators = session.modulation().track(self.track);
-        modulators.connections(self.modulator(), self.modulation.connection)
+        modulators.connections(self.source(), self.modulation.connection)
     }
 
     /// Returns the row of the selected connection in the list, and the number of rows.
@@ -379,9 +517,10 @@ impl Interface {
             index,
             removed: Some(destination),
         };
-        let slot = self.modulator();
-        let result = session.turn_assignment(self.track, slot, (destination, Some(index)), detents);
-        self.note_limit(result);
+        let source = self.source();
+        let target = (destination, Some(index));
+        let result = session.turn_assignment(self.track, source, target, detents);
+        self.note_assignment(result);
     }
 
     /// Returns the page of the modulator that an octave button leads to, if there is one.
@@ -418,7 +557,7 @@ impl Interface {
             (Part::Assignment(index), Screen::Connections) => {
                 let assignments = session.modulation().track(self.track).assignments();
                 if let Some(assignment) = assignments.get(usize::from(index)).copied().flatten() {
-                    self.modulation.slot = assignment.slot();
+                    self.modulation.select(assignment.source());
                 }
                 self.modulation.connection = SelectedConnection {
                     index,

@@ -106,6 +106,14 @@ mkdir -p "${output}"
 exec 9>"${output}/lock"
 flock 9
 
+# Cargo repeats what expand-crate said about a crate that it does not compile again, and
+# does not notice that expand-crate has changed.
+expander="$(sha256sum <"${scripts}/expand-crate")"
+if [[ "$(cat -- "${output}/expand-crate.sha256" 2>/dev/null || true)" != "${expander}" ]]; then
+    rm -rf -- "${output:?}/cargo"
+    printf '%s\n' "${expander}" >"${output}/expand-crate.sha256"
+fi
+
 built="${output}/cargo/pi32v2-none/firmware"
 record="${output}/${image}.record.part"
 run_cargo() {
@@ -144,7 +152,9 @@ if [[ "${image}" =~ ^vave-firmware(-test|-store|-store-read|-store-sector)?$ ]];
     list_unsafe_code --package vave-firmware "${selection[@]}"
     # Expands each crate in the same run that compiles it. Another run has other variables,
     # and `env!` could make the source include another file there.
-    RUSTC_WORKSPACE_WRAPPER="${scripts}/expand-crate" build --package vave-firmware "${selection[@]}"
+    # Cargo mixes the path of a wrapper into the names of all symbols, and the linker sorts
+    # by them. A plain name gives the same image in every directory.
+    PATH="${scripts}:${PATH}" RUSTC_WORKSPACE_WRAPPER=expand-crate build --package vave-firmware "${selection[@]}"
     recorded=yes
 else
     build --package "${package}" "${selection[@]}"

@@ -7,7 +7,7 @@ use crate::{
 };
 
 /// 120 BPM, a share of 50, C chromatic, and quantization to a bar.
-pub(crate) const SETTINGS: [u8; 10] = [0xe0, 0x2e, 0, 0, 3, 0, 0, 0, 0, 0];
+pub(crate) const SETTINGS: [u8; 11] = [0xe0, 0x2e, 0, 0, 3, 0, 0, 0, 0, 0, 2];
 
 /// The settings, and then one more section.
 fn with(code: u8, content: &[u8]) -> Vec<Section> {
@@ -22,7 +22,7 @@ fn error(sections: &[Section]) -> LoadError {
 /// content.
 fn assert_fault(code: u8, content: &[u8], fault: LoadFault, offset: usize) {
     let error = error(&with(code, content));
-    let place = (code, u16::try_from(18 + offset).unwrap());
+    let place = (code, u16::try_from(19 + offset).unwrap());
     assert_eq!((error.fault(), error.position()), (fault, Some(place)));
 }
 
@@ -33,7 +33,7 @@ fn settings_fault(offset: usize, byte: u8) -> LoadFault {
     let error = error(&[(1, settings.to_vec())]);
     let (section, place) = error.position().unwrap();
     assert_eq!(section, 1);
-    assert!((4..14).contains(&place));
+    assert!((4..15).contains(&place));
     error.fault()
 }
 
@@ -138,7 +138,7 @@ fn sections_and_records_that_end_early_are_truncated() {
     let whole = body(&with(3, &[0; 25]));
     for length in 1..whole.len() {
         let result = load(&Image::new(whole[..length].to_vec()).bytes());
-        if length == 14 {
+        if length == 15 {
             assert!(result.is_ok());
         } else {
             assert_eq!(
@@ -162,7 +162,7 @@ fn content_after_the_settings_is_refused() {
     let mut settings = SETTINGS.to_vec();
     settings.push(0);
     let error = error(&[(1, settings)]);
-    let expected = (LoadFault::TrailingBytes, Some((1, 14)));
+    let expected = (LoadFault::TrailingBytes, Some((1, 15)));
     assert_eq!((error.fault(), error.position()), expected);
 }
 
@@ -170,7 +170,7 @@ fn content_after_the_settings_is_refused() {
 fn sections_that_no_version_1_has_are_refused() {
     for code in [0, 5, 0x0f, 0x10, 0x16, 0x46, 0x51, 0xf4, 0xff] {
         let error = error(&with(code, &[]));
-        let expected = (LoadFault::UnknownSection, Some((code, 14)));
+        let expected = (LoadFault::UnknownSection, Some((code, 15)));
         assert_eq!((error.fault(), error.position()), expected);
     }
 }
@@ -220,11 +220,12 @@ fn settings_outside_their_ranges_are_refused() {
         assert_eq!(settings_fault(offset, byte), LoadFault::Range, "{offset}");
     }
     assert_eq!(settings_fault(9, 1), LoadFault::LaterFeature);
+    assert_eq!(settings_fault(10, 8), LoadFault::LaterFeature);
 }
 
 #[test]
 fn codes_outside_their_ranges_are_refused() {
-    let cases: [(u8, &[u8], usize); 14] = [
+    let cases: [(u8, &[u8], usize); 16] = [
         (2, &[8, 4, 0], 0),
         (3, &[4; 25], 0),
         (4, &[4, 0, 0, 0, 0, 0, 0], 0),
@@ -236,6 +237,8 @@ fn codes_outside_their_ranges_are_refused() {
         (0x11, &[6, 0, 0], 0),
         (0x11, &[0x20, 0, 0], 0),
         (0x12, &[4, 0, 0, 0], 0),
+        (0x12, &[0, 0, 1, 0], 2),
+        (0x12, &[0, 1, 1, 0], 2),
         (0x12, &[0, 0, 2, 0], 2),
         (0x12, &[0, 2, 0, 0, 15], 4),
         (0x13, &[32, 1, 0, 1, 0, 0, 0], 0),
@@ -334,7 +337,7 @@ fn chops(content: &[u8]) -> Result<(), (LoadFault, usize)> {
     result.map(|_| ()).map_err(|error| {
         let (section, offset) = error.position().unwrap();
         assert_eq!(section, 0x15);
-        (error.fault(), usize::from(offset) - 25)
+        (error.fault(), usize::from(offset) - 26)
     })
 }
 
@@ -376,7 +379,7 @@ fn chops_outside_their_limits_are_refused() {
 fn chops_on_a_track_without_a_sampler_are_refused() {
     let chop = [&[0, 0, 0, 0, 0, 0, 1, 0][..], &PLAIN_CHOP].concat();
     let without_modules = error(&with(0x15, &chop));
-    let expected = (LoadFault::RefusedChops, Some((0x15, 14)));
+    let expected = (LoadFault::RefusedChops, Some((0x15, 15)));
     assert_eq!(
         (without_modules.fault(), without_modules.position()),
         expected

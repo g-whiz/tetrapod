@@ -343,9 +343,9 @@ device-build IMAGE:
 [group('device')]
 check-device: check-device-tests check-device-self-test check-device-images check-device-package check-device-scenes check-device-store-read check-device-store-sector check-device-store-projects
 
-# Run the part of check-device that tests the emulator runner and the checks of the programs for download mode, which CI runs beside the other parts
+# Run the part of check-device that tests the emulator runner, the checks of the programs for download mode, and that a build gives the same image in every directory, which CI runs beside the other parts
 [group('device')]
-check-device-tests: check-emulator-runner test-emulator-runner check-device-ram-reader-self-test check-device-ram-timing-self-test ram-code-propose-self-test
+check-device-tests: check-emulator-runner test-emulator-runner check-device-ram-reader-self-test check-device-ram-timing-self-test ram-code-propose-self-test check-device-same-image
 
 # Run the part of check-device that checks the images, the RAM reader, and the timing program, and reports the image sizes
 [group('device')]
@@ -357,7 +357,7 @@ check-device-sound: (device-build "vave-firmware") (device-build "vave-firmware-
     @scripts/emulator-runner run -- sound target/device/vave-firmware.bin
     @scripts/emulator-runner run -- sound-with-log target/device/vave-firmware-emulator.bin
 
-# Check that each scene of the song in the release build plays without a late block and with at least 15 pictures a second and with moving water in the time that the chip needs by the model of its caches, also with three insert effects on each track, and with four modulators on each track, and with both, where the modulators also move an equalizer on each track, and with stretched chops, steep filters, and the distortion that needs the most time as well
+# Check that each scene of the song in the release build plays without a late block and with at least 15 pictures a second and with moving water in the time that the chip needs by the model of its caches, also with three insert effects on each track, and with four modulators on each track, and with both, where the modulators also move an equalizer on each track, and with stretched chops, steep filters, the distortion that needs the most time, and a macro that turns as well
 [group('device')]
 check-device-scenes: (check-device-scene "sound") (check-device-scene "effects") (check-device-scene "modulation") (check-device-scene "everything") (check-device-scene "costliest")
 
@@ -408,11 +408,12 @@ check-device-stack-depth: (device-build "vave-firmware") (device-build "vave-fir
 check-device-frame-sizes: (device-build "vave-dsp-check")
     @scripts/check-frame-sizes target/device/vave-dsp-check.elf
 
-# Check that the section for code in RAM holds the functions of crates/vave-firmware/ram-code.txt in the test build, and those of ram-code-release.txt in the release build, and no others, and that nothing calls them before they are copied
+# Check that the section for code in RAM holds the functions of crates/vave-firmware/ram-code.txt in the test build, and those of ram-code-release.txt in the release build, and no others, that nothing calls them before they are copied, and that the code in the flash may grow by 16 KiB before a call between it and the RAM reaches too far
 [group('device')]
 check-device-ram-code: (device-build "vave-firmware") (device-build "vave-firmware-test")
     @scripts/check-ram-code crates/vave-firmware/ram-code-release.txt target/device/vave-firmware.elf
     @scripts/check-ram-code crates/vave-firmware/ram-code.txt target/device/vave-firmware-test.elf
+    @scripts/propose-ram-code room 16384 target/device/vave-firmware target/device/vave-firmware-test
 
 # Check that no function of the release build or the test build multiplies or divides 64-bit numbers, apart from the measurements of the test build and the recovery core, which the check does not see
 [group('device')]
@@ -423,6 +424,11 @@ check-device-wide-math: (device-build "vave-firmware") (device-build "vave-firmw
 [group('device')]
 check-device-flash-code: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-prototype")
     @scripts/check-flash-code target/device/vave-firmware.elf target/device/vave-firmware-test.elf target/device/vave-firmware-emulator.elf target/device/vave-prototype.elf
+
+# Build both images of the firmware once more in another directory with a copy of the toolchain, and check that they are the same byte for byte
+[group('device')]
+check-device-same-image: (device-build "vave-firmware") (device-build "vave-firmware-test")
+    @scripts/check-same-image
 
 # Check that the recovery hashes cover the unsafe code and the outside crates of the release build and the test build, and that the files of these crates are the pinned ones, and print the features of both
 [group('device')]
@@ -476,12 +482,12 @@ device-package IMAGE: (device-build IMAGE)
 
 # Check that the packages of the five images for the unit hold their application and nothing else, and run the checks in the emulator on what they hold
 [group('device')]
-check-device-package: (check-device-package-image "vave-firmware") (check-device-package-image "vave-firmware-test") (check-device-package-image "vave-firmware-store") (check-device-package-image "vave-firmware-store-read") (check-device-package-image "vave-firmware-store-sector")
+check-device-package: (check-device-package-image "vave-firmware") (check-device-package-image "vave-firmware-test" "1") (check-device-package-image "vave-firmware-test" "2") (check-device-package-image "vave-firmware-store") (check-device-package-image "vave-firmware-store-read") (check-device-package-image "vave-firmware-store-sector")
 
-# Pack one of the five images for the unit, check the package, and run the check of its audio output and every recovery scenario that boots it on what the package holds
+# Pack one of the five images for the unit, check the package, and run the check of its audio output and every recovery scenario that boots it on what the package holds, or with 1 or 2 after vave-firmware-test one part of these scenarios
 [group('device')]
-check-device-package-image IMAGE: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build IMAGE)
-    @scripts/check-device-package "$1"
+check-device-package-image IMAGE *PART: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build IMAGE)
+    @scripts/check-device-package "$@"
 
 # Check that the image that shows the interface in the emulator starts, answers its keys on the screens, plays its song without a late block of audio, and leaves room on both stacks
 [group('device')]
@@ -544,14 +550,19 @@ recovery-inputs:
 [group('device')]
 check-device-self-test: (check-device-self-test-rest "all")
 
-# Run the device checks on one image that they must reject after a run of every recovery scenario: download-mode or reset-stack, which CI runs beside the others
+# Run the device checks on one image that they must reject after a run of every recovery scenario: download-mode or reset-stack, or one part of it with -1 or -2 at the end, which CI runs beside the others
 [group('device')]
 check-device-self-test-images PART: (check-device-self-test-part PART) (device-build "vave-firmware") (device-build "vave-firmware-test")
     @scripts/self-test-device-checks "$1"
 
 [private]
 check-device-self-test-part PART:
-    @[[ "$1" == download-mode || "$1" == reset-stack ]] || { printf 'check-device-self-test-images takes download-mode or reset-stack, and just check-device-self-test-others builds the images for the rest\n' >&2; exit 2; }
+    @[[ "$1" =~ ^(download-mode|reset-stack)(-[12])?$ ]] || { printf 'the images are download-mode or reset-stack, also with -1 or -2, and just check-device-self-test-others builds the images for the rest\n' >&2; exit 2; }
+
+# Print which recovery scenarios fail on an image that check-device-self-test-images takes, and why, in the form of the lists in scripts/fixtures/recovery-failures/, for a person to compare. It writes none of them
+[group('device')]
+recovery-failures PART: (check-device-self-test-part PART) (device-build "vave-firmware") (device-build "vave-firmware-test")
+    @scripts/self-test-device-checks --print "$1"
 
 # Run the parts of check-device-self-test that need no run of every recovery scenario, which CI runs beside the others
 [group('device')]
@@ -578,10 +589,16 @@ ram-code-record RECORDING IMAGE="vave-firmware-test": (device-build IMAGE)
 ram-code-propose RECORDING BYTES="92916" IMAGE="vave-firmware-test": (device-build IMAGE)
     @scripts/propose-ram-code list "target/device/$3" "$1" "$2"
 
-# Check that the choice of the functions for RAM saves the most, stays within its limit, names nothing outside the crates that may run from RAM, and refuses recordings and builds that it cannot read
+# Print crates/vave-firmware/ram-code.txt, or ram-code-release.txt for the IMAGE vave-firmware, in the order that leaves the code in the flash the most room to grow. The IMAGE has to link with the present order
+[group('device')]
+ram-code-order IMAGE="vave-firmware-test": (device-build IMAGE)
+    @scripts/propose-ram-code order "target/device/$1"
+
+# Check that the choice of the functions for RAM saves the most, stays within its limit, names nothing outside the crates that may run from RAM, and refuses recordings and builds that it cannot read, and that the order of these functions leaves the code in the flash the most room
 [group('device')]
 ram-code-propose-self-test: (device-build "vave-firmware-test")
     @scripts/self-test-ram-code-choice
+    @scripts/self-test-ram-code-reach
 
 # Let the test build time the songs of the real engine in the emulator, collect its reports as the host does, and check that the instructions of each song are within 3 % of those of device-cost
 [group('device')]
@@ -829,6 +846,11 @@ unit-step NUMBER:
 [group('unit')]
 unit-step-unattended NUMBER:
     @scripts/flash-gate step-unattended "$1"
+
+# Time the songs of the test build on both processors, with nobody at a terminal, and print the table of core-times. Only the coordinating agent runs it, after a flash of vave-firmware-test that the owner has approved in the chat of the current session. It carries out only step 8 of the test of the second processor, writes no flash, and restarts the unit once through its watchdog. It refuses after any other write, after one whose record names no approval, after a stop, and below a battery count of 565. After an end that starts with failed, nobody sends anything more to the unit, and the owner is told
+[group('unit')]
+unit-measure-cores:
+    @scripts/flash-gate measure-cores
 
 # Build and check the timing program with the optimization level s or 3 from a clean commit, run it in the RAM of the unit in download mode, start the firmware of the unit again, and print each measured cost beside the published one and the estimate. It writes no flash. If the unit hangs, a person has to switch it off and on
 [group('unit')]

@@ -62,9 +62,9 @@ impl Interface {
                 Some(Screen::Inserts)
             }
             Screen::Effects
-            | Screen::Macros
             | Screen::FirstFree
             | Screen::SecondFree
+            | Screen::ThirdFree
             | Screen::Note
             | Screen::Engines
             | Screen::Modulators
@@ -77,7 +77,8 @@ impl Interface {
             | Screen::ProjectActions
             | Screen::DeleteQuestion
             | Screen::SaveQuestion
-            | Screen::Settings => None,
+            | Screen::Settings
+            | Screen::Recording => None,
         }
     }
 

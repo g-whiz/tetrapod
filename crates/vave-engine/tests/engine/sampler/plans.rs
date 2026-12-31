@@ -3,11 +3,11 @@ use vave_engine::{
     voices::Placement,
 };
 use vave_mod::{
-    Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, PatchChange, Place, Scope,
+    Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange, Place,
     SlotIndex, Source,
 };
 
-use super::stage::{PLAIN, Stage, chop, down, noise, number, recording};
+use super::stage::{ENVELOPE_RELEASE, PLAIN, Stage, chop, down, noise, number, recording};
 use crate::model::note;
 
 const COST: Cycles = Cycles::new(30_000);
@@ -78,18 +78,22 @@ fn a_chop_that_ends_during_its_last_fade_goes_on_from_the_gain_of_the_fade() {
     assert!((next - last).abs() < 0.05 * before, "{next} after {last}");
 }
 
-/// An envelope starts from the level that it has on a voice that still sounds.
+/// An envelope without a release is at 0 again as soon as no note is held.
 #[test]
-fn a_chop_that_a_plan_ends_is_free_for_its_modulators_too() {
+fn a_chop_that_a_plan_ends_releases_the_envelopes() {
     let data = noise(48);
     let recordings = [recording(&data, 24_000, 1)];
     let play = |has_first: bool| {
         let mut stage = Stage::new(&recordings, &[chop(0, 0, 24_000)], &PLAIN);
         let slot = SlotIndex::new(0).unwrap();
-        let envelope = Modulator::new(ModulatorKind::Envelope, Scope::Voice);
+        let envelope = Modulator::new(ModulatorKind::Envelope);
         stage.apply(PatchChange::Slot(slot, Some(envelope)));
         let patch = stage.modulation.patch();
         let pan = patch.parameter(Place::Instrument, number::PAN).unwrap();
+        let release = patch
+            .parameter(Place::Slot(slot), ENVELOPE_RELEASE)
+            .unwrap();
+        stage.apply(PatchChange::Base(release, Norm::ZERO));
         let connection = Connection::new(Source::Slot(slot), pan, Amount::new(16_384).unwrap());
         let place = ConnectionIndex::new(0).unwrap();
         stage.apply(PatchChange::Connection(place, Some(connection)));

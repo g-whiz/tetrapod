@@ -14,6 +14,7 @@ WORKFLOW = ".github/workflows/ci.yml"
 JUSTFILE = "justfile"
 PARTS = "scripts/self-test-device-checks"
 PACKAGE = "scripts/device-package"
+PACKAGE_PARTS = "scripts/check-device-package"
 SCOPE_CONDITION = "if: ${{ !cancelled() && needs.scope.outputs.code != 'skip' }}"
 
 # A name, the file, the old and the new text of its first place, and what to report, or the
@@ -30,9 +31,9 @@ CASES = [
     (
         "a part of the self-test in no job",
         WORKFLOW,
-        "          - check-device-self-test-images reset-stack\n",
+        "          - check-device-self-test-images reset-stack-2\n",
         "",
-        ["no job runs: just check-device-self-test-images reset-stack"],
+        ["no job runs: just check-device-self-test-images reset-stack-2"],
     ),
     (
         "a job outside the list of recipes",
@@ -44,9 +45,16 @@ CASES = [
     (
         "an image whose recovery scenarios are in no job",
         WORKFLOW,
-        "          - check-device-package-image vave-firmware-test\n",
+        "          - check-device-package-image vave-firmware\n",
         "",
-        ["no job runs: just check-device-package-image vave-firmware-test"],
+        ["no job runs: just check-device-package-image vave-firmware"],
+    ),
+    (
+        "a part of the scenarios of an image in no job",
+        WORKFLOW,
+        "          - check-device-package-image vave-firmware-test 2\n",
+        "",
+        ["no job runs: just check-device-package-image vave-firmware-test 2"],
     ),
     (
         "a new image for the unit without recovery scenarios",
@@ -197,7 +205,7 @@ def check(directory):
 
 def run_case(file, old, new, expected):
     with tempfile.TemporaryDirectory(prefix="ci-jobs-") as work:
-        for name in (WORKFLOW, JUSTFILE, PARTS, PACKAGE):
+        for name in (WORKFLOW, JUSTFILE, PARTS, PACKAGE, PACKAGE_PARTS):
             text = (SCRIPTS.parent / name).read_text(encoding="utf-8")
             if name == file:
                 if old not in text:

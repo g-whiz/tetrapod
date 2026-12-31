@@ -249,13 +249,17 @@ impl Song {
 
 /// Three late blocks at the start raise the pressure to its highest level. Two notes in every
 /// half second then exceed the threshold of that level, because the last note of each track
-/// always starts. The blocks of the first song take up to 4% more than their plan, and those of
-/// the second one up to 3%. With 1% more, a full block of the song would be late.
+/// always starts. The blocks take up to 8% more than their plan.
 ///
-/// Each track has an equalizer that moves and a filter.
+/// Each track has an equalizer that moves, a filter, and a distortion.
 #[test]
 fn a_song_whose_last_notes_exceed_the_budget_leaves_the_highest_level() {
-    let channel = cycles([CHANNEL, InsertKind::Eq.cost(), InsertKind::Filter.cost()]);
+    let channel = cycles([
+        CHANNEL,
+        InsertKind::Eq.cost(),
+        InsertKind::Filter.cost(),
+        InsertKind::Distortion.cost(),
+    ]);
     let synthesizer = channel.plus(SYNTHESIZER_MODULATION);
     let sampler = channel.plus(SAMPLER_MODULATION);
     let songs = [
@@ -263,17 +267,15 @@ fn a_song_whose_last_notes_exceed_the_budget_leaves_the_highest_level() {
             [Kind::Notes, Kind::Notes],
             [VoiceKind::Synthesizer; 2],
             [synthesizer; 2],
-            1040,
         ),
         (
             [Kind::Chops, Kind::Notes],
             [VoiceKind::ReplacingChop, VoiceKind::Synthesizer],
             [sampler, synthesizer],
-            1030,
         ),
     ];
-    let songs = songs.into_iter().flat_map(|(kinds, costs, fixed, most)| {
-        [1000, most].map(|permille| (kinds, costs, fixed, permille))
+    let songs = songs.into_iter().flat_map(|(kinds, costs, fixed)| {
+        [1000, 1080].map(|permille| (kinds, costs, fixed, permille))
     });
     for (kinds, costs, fixed, permille) in songs {
         let mut random = Random::new(5);

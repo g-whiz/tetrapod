@@ -1,10 +1,15 @@
 use vave_dsp::{RingDown, StereoGain};
 use vave_engine::voices::{Placement, Previous};
-use vave_mod::{Norm, SongPosition, VoiceIndex};
+use vave_mod::{
+    Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange, Place,
+    SlotIndex, Source, VoiceIndex,
+};
 
 use super::stage::{
-    CYMBAL, Hit, KICK_808, NOISE, Stage, TICK, decay, hit, largest, memory, number, render, sound,
+    CYMBAL, Hit, KICK_808, NOISE, PITCH, Stage, TICK, decay, hit, largest, memory, number, render,
+    sound,
 };
+use crate::envelopes::{ENVELOPE_ATTACK, assert_goes_on, places_of_replacement};
 
 /// The sounds that a test replaces: a tone, noise, and two drum models.
 const ENTRIES: [u8; 4] = [0, NOISE, KICK_808, CYMBAL];
@@ -229,35 +234,41 @@ fn a_limit_of_no_hits_silences_the_kit() {
     assert_eq!(largest(&stage.audio[0][640 + 1280..]), 0.0);
 }
 
-#[test]
-fn a_replaced_hit_ends_its_modulation() {
-    use vave_mod::{
-        Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, PatchChange, Place, Scope,
-        SlotIndex, Source,
-    };
+/// Returns the values of `Pitch` after each tick, which an envelope with a slow attack
+/// moves. A hit starts in each of the given ticks.
+fn pitch_with_envelope(starts: &[usize]) -> Vec<f32> {
     let mut memory = memory();
     let mut stage = Stage::new(&mut memory);
     long(&mut stage);
     let slot = SlotIndex::new(0).unwrap();
-    let envelope = Modulator::new(ModulatorKind::Envelope, Scope::Voice);
+    let envelope = Modulator::new(ModulatorKind::Envelope);
     stage.apply(PatchChange::Slot(slot, Some(envelope)));
-    let pitch = stage
-        .modulation
-        .patch()
-        .parameter(Place::Instrument, 15)
-        .unwrap();
-    let connection = Connection::new(Source::Slot(slot), pitch, Amount::ONE);
+    let patch = stage.modulation.patch();
+    let attack = patch.parameter(Place::Slot(slot), ENVELOPE_ATTACK).unwrap();
+    let moved = patch.parameter(Place::Instrument, PITCH).unwrap();
+    stage.apply(PatchChange::Base(attack, Norm::saturating(8192)));
+    let connection = Connection::new(Source::Slot(slot), moved, Amount::new(4096).unwrap());
     let place = ConnectionIndex::new(0).unwrap();
     stage.apply(PatchChange::Connection(place, Some(connection)));
-    let pitch_after_a_tick = |stage: &mut Stage<'_>, frame| {
-        stage.play(&[hit(frame, 0)]);
-        stage.run(frame + TICK);
-        stage
-            .modulation
-            .voice_value(pitch, VoiceIndex::new(0).unwrap())
-    };
-    let first = pitch_after_a_tick(&mut stage, 0);
-    stage.run(320);
-    assert_eq!(pitch_after_a_tick(&mut stage, 320), first);
-    stage.modulation.tick(SongPosition::START);
+    let hits: Vec<_> = starts.iter().map(|start| hit(start * TICK, 0)).collect();
+    stage.play(&hits);
+    let values = (0..2000).map(|_| {
+        stage.tick();
+        let voice = VoiceIndex::new(0).unwrap();
+        stage.modulation.voice_value(moved, voice)
+    });
+    let values = values.collect();
+    let replaced = stage.placements.iter().skip(1).all(|placement| {
+        matches!(placement, Placement::Started { previous, .. } if *previous == Previous::Sounding)
+    });
+    assert!(replaced);
+    values
+}
+
+#[test]
+fn a_replaced_hit_lets_the_envelope_rise_from_its_present_level() {
+    let alone = pitch_with_envelope(&[0]);
+    for start in places_of_replacement(&alone) {
+        assert_goes_on(&pitch_with_envelope(&[0, start]), &alone, start);
+    }
 }

@@ -66,13 +66,12 @@ static PARAMETERS: [Descriptor; 128] = {
 pub(super) enum Slots {
     /// None.
     Empty,
-    /// This number of the same modulator in the same scope.
-    Same(ModulatorKind, Scope, u8),
-    /// Random modulators per voice in every slot, whose values change at the highest rate, by
+    /// This number of the same modulator.
+    Same(ModulatorKind, u8),
+    /// Random modulators in every slot, whose values change at the highest rate, by
     /// the smallest step, and all the time.
     Wandering,
-    /// One of each kind, all of them per voice. 4 oscillators per voice cost 2 to 3%
-    /// more, but do not reach every kind.
+    /// One of each kind.
     Full,
 }
 
@@ -82,11 +81,12 @@ pub(super) enum Wires {
     /// None.
     Empty,
     /// This number from the first slot, to parameters that lie this far apart and
-    /// start at this one.
+    /// start at this one. Key tracking scales those to parameters of a voice, so they run
+    /// for each voice.
     Same(u8, u8, u8),
-    /// 16 from the slots to parameters of a voice, and 16 from the slots and the
-    /// macros to parameters of the track. Each kind of
-    /// modulator reaches each kind of curve.
+    /// 16 from the slots to parameters of a voice, scaled by key tracking, and 16 from the
+    /// slots and the macros to parameters of the track. Each kind of modulator reaches each
+    /// kind of curve.
     Full,
 }
 
@@ -132,10 +132,10 @@ pub(super) fn set_up(track: &mut TrackModulation, filling: Filling) {
     for slot in SlotIndex::all() {
         let number = slot.number();
         let modulator = match filling.slots {
-            Slots::Same(kind, scope, count) if number < count => Modulator::new(kind, scope),
+            Slots::Same(kind, count) if number < count => Modulator::new(kind),
             Slots::Empty | Slots::Same(..) => continue,
-            Slots::Wandering => Modulator::new(ModulatorKind::Random, Scope::Voice),
-            Slots::Full => Modulator::new(KINDS[usize::from(number % 4)], Scope::Voice),
+            Slots::Wandering => Modulator::new(ModulatorKind::Random),
+            Slots::Full => Modulator::new(KINDS[usize::from(number % 4)]),
         };
         apply(track, PatchChange::Slot(slot, Some(modulator)));
         if matches!(filling.slots, Slots::Wandering) {
@@ -184,6 +184,11 @@ fn connect(track: &mut TrackModulation, place: ConnectionIndex, source: Source, 
         Amount::new(black_box(3000)),
     ) {
         let connection = Connection::new(source, target, amount);
+        let connection = if track.patch().scope(target) == Scope::Voice {
+            connection.scaled_by(black_box(Source::KeyTracking))
+        } else {
+            connection
+        };
         apply(track, PatchChange::Connection(place, Some(connection)));
     }
 }

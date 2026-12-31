@@ -15,7 +15,7 @@ use vave_engine::{
 };
 use vave_mod::{
     Amount, CONNECTIONS, Connection, ConnectionIndex, Modulator, ModulatorKind, ModuleDescriptor,
-    Norm, PatchChange, Place, SLOTS, Scope, SlotIndex, Source, TrackModulation,
+    Norm, PatchChange, Place, SLOTS, SlotIndex, Source, TrackModulation,
 };
 use vave_seq::{
     BLOCK_FRAMES, Event as TrackEvent, Frames, Level, LiveNote, MELODIC_EFFECTS, NoteEnd,
@@ -32,7 +32,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
     Kernel::from_state(
         "synthesizer",
         |memory, emit| run(memory, &SET_UP, VOICES, emit),
-        (80, 0x66a5_08ee_7618_0a20),
+        (80, 0x0e62_b483_024a_3f99),
     ),
     Kernel::from_state(
         "synthesizer-unison",
@@ -64,7 +64,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
         endings::run,
         (162, 0x59be_26f8_6357_a471),
     ),
-    Kernel::from_state("sampler", sampler::run, (80, 0x7d72_2f34_99ec_9a6b)),
+    Kernel::from_state("sampler", sampler::run, (80, 0xd96d_56cc_1686_e13d)),
     Kernel::from_state(
         "sampler-plain",
         sampler::run_plain,
@@ -73,7 +73,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
     Kernel::from_state(
         "sampler-tail",
         sampler::run_tail,
-        (80, 0xc349_5622_4ebc_e9ba),
+        (80, 0x41d5_38c0_5b7f_d92e),
     ),
     Kernel::from_state(
         "sampler-ending",
@@ -83,7 +83,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
     Kernel::from_state(
         "sampler-stretch",
         sampler::run_stretch,
-        (80, 0x24c8_60d5_7a11_87b3),
+        (80, 0xf397_009f_0c29_4aac),
     ),
     Kernel::from_state(
         "sampler-stretch-plain",
@@ -224,52 +224,52 @@ pub(crate) const KERNELS: &[Kernel] = &[
         kit::run_four_bit,
         (82, 0xcd54_c056_34b9_cc97),
     ),
-    Kernel::from_state("voice-plan", plan::run, (48, 0xc803_32e8_6609_0b81)),
+    Kernel::from_state("voice-plan", plan::run, (48, 0x4e5b_7ed1_1324_9ebc)),
     Kernel::from_state(
         "voice-plan-quiet",
         plan::run_quiet,
         (48, 0x9fb9_7756_a260_4775),
     ),
-    Kernel::from_state("mixer", mixer::run, (336, 0xc515_eb12_2b0b_e5cf)),
+    Kernel::from_state("mixer", mixer::run, (336, 0x86b2_7dd3_aa37_3e6f)),
     Kernel::from_state(
         "song-slowest",
         |memory, emit| song::run(memory, &song::SLOWEST, Share::Both, emit),
-        (80, 0x7f3f_be6d_77ef_b4bd),
+        (80, 0x6e51_c158_2620_403f),
     ),
     Kernel::from_state(
         "song-slowest-cpu0",
         |memory, emit| song::run(memory, &song::SLOWEST, Share::Cpu0, emit),
-        (32, 0x5bf7_bdcd_32c1_7f44),
+        (32, 0x9be5_d26f_e3ee_9fe5),
     ),
     Kernel::from_state(
         "song-slowest-cpu1",
         |memory, emit| song::run(memory, &song::SLOWEST, Share::Cpu1, emit),
-        (64, 0x8a26_75a9_bf6a_d59d),
+        (64, 0x7dde_e79f_c8bd_165f),
     ),
     Kernel::from_state(
         "song-busy",
         |memory, emit| song::run(memory, &song::BUSY, Share::Both, emit),
-        (80, 0xe5eb_2bab_2bd7_4e0a),
+        (80, 0x4f4f_5419_c37e_8b15),
     ),
     Kernel::from_state(
         "song-busy-cpu0",
         |memory, emit| song::run(memory, &song::BUSY, Share::Cpu0, emit),
-        (32, 0xd42f_4034_c8fc_b61d),
+        (32, 0x558d_2cd6_ba9f_724f),
     ),
     Kernel::from_state(
         "song-busy-cpu1",
         |memory, emit| song::run(memory, &song::BUSY, Share::Cpu1, emit),
-        (64, 0xdb96_5074_daf1_3266),
+        (64, 0x5387_753f_7cb4_5c59),
     ),
     Kernel::from_state(
         "song-load",
         |memory, emit| song::run(memory, &song::LOAD, Share::Both, emit),
-        (80, 0x0d67_142f_8424_f3bc),
+        (80, 0x086f_826a_fd6a_e270),
     ),
     Kernel::from_state(
         "song-drums",
         |memory, emit| song::run(memory, &song::DRUMS, Share::Both, emit),
-        (80, 0xecb3_fc6a_0b8b_8830),
+        (80, 0x9263_9649_ba0a_4790),
     ),
     Kernel::from_state(
         "song-drums-cpu0",
@@ -279,7 +279,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
     Kernel::from_state(
         "song-drums-cpu1",
         |memory, emit| song::run(memory, &song::DRUMS, Share::Cpu1, emit),
-        (64, 0xbcc1_b83c_cb58_f070),
+        (64, 0x87a6_5fbc_ab39_dd90),
     ),
 ];
 
@@ -298,7 +298,7 @@ const BLOCK: usize = BLOCK_FRAMES as usize;
 /// What a kernel sets in the patch of its track.
 struct SetUp {
     module: &'static ModuleDescriptor,
-    modulators: &'static [(ModulatorKind, Scope)],
+    modulators: &'static [ModulatorKind],
     /// The number of connections. They use one slot after another.
     connections: usize,
     /// The parameters with a value for each voice.
@@ -309,12 +309,12 @@ struct SetUp {
     settings: &'static [(u8, Norm)],
 }
 
-/// Every slot with a modulator for each voice.
-const EVERY_MODULATOR: [(ModulatorKind, Scope); SLOTS] = [
-    (ModulatorKind::Lfo, Scope::Voice),
-    (ModulatorKind::Envelope, Scope::Voice),
-    (ModulatorKind::Steps, Scope::Voice),
-    (ModulatorKind::Random, Scope::Voice),
+/// A modulator of each kind.
+const EVERY_MODULATOR: [ModulatorKind; SLOTS] = [
+    ModulatorKind::Lfo,
+    ModulatorKind::Envelope,
+    ModulatorKind::Steps,
+    ModulatorKind::Random,
 ];
 
 /// A pulse beside the saw, and a long glide that settles. The parameters of the track are
@@ -333,14 +333,11 @@ const SET_UP: SetUp = SetUp {
     ],
 };
 
-/// The chords of a usual patch: an LFO of the track moves the width of the pulse, and an
-/// envelope for each voice opens the filter.
+/// The chords of a usual patch: an LFO moves the width of the pulse, and an
+/// envelope opens the filter.
 const PLAIN: SetUp = SetUp {
     module: &SYNTHESIZER,
-    modulators: &[
-        (ModulatorKind::Lfo, Scope::Track),
-        (ModulatorKind::Envelope, Scope::Voice),
-    ],
+    modulators: &[ModulatorKind::Lfo, ModulatorKind::Envelope],
     connections: 2,
     voice_parameters: &[3, 8],
     track_parameters: &[],
@@ -528,8 +525,8 @@ fn set_up(set_up: &SetUp, modulation: &mut TrackModulation, state: &mut sequence
         Some(&MELODIC_EFFECTS),
     ));
     apply(PatchChange::Module(Place::Instrument, Some(set_up.module)));
-    for (slot, (kind, scope)) in SlotIndex::all().zip(set_up.modulators) {
-        apply(PatchChange::Slot(slot, Some(Modulator::new(*kind, *scope))));
+    for (slot, kind) in SlotIndex::all().zip(set_up.modulators) {
+        apply(PatchChange::Slot(slot, Some(Modulator::new(*kind))));
     }
     for (number, value) in set_up.settings {
         if let Some(parameter) = modulation.patch().parameter(Place::Instrument, *number) {

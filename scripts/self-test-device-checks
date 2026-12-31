@@ -2,15 +2,25 @@
 set -euo pipefail
 
 usage() {
-    printf '%s\n' "usage: self-test-device-checks PART" "       self-test-device-checks --parts" "" \
+    printf '%s\n' "usage: self-test-device-checks PART" "       self-test-device-checks --parts" \
+        "       self-test-device-checks --print PART" "" \
         "Runs each device check on images that it must reject, and exits 1 when it" \
         "accepts one or fails for another reason. The images must be built. PART is" \
         "download-mode or reset-stack, for one image that takes a run of every recovery" \
-        "scenario, others, for the rest, or all, which runs the parts at the same time." \
-        "--parts prints the names of all parts but all."
+        "scenario, the same with -1 or -2 for one part of the scenarios, others, for the" \
+        "rest, or all, which runs the parts at the same time. The scenarios that fail have" \
+        "to be exactly those in fixtures/recovery-failures/, each for the reason there." \
+        "--parts prints the names of the parts that together are all. --print prints for" \
+        "download-mode or reset-stack, or one part of it, which scenarios fail and why, in" \
+        "the form of these files, for a person to compare. It writes none of them."
 }
 
-parts=(download-mode reset-stack others)
+parts=(download-mode-1 download-mode-2 reset-stack-1 reset-stack-2 others)
+is_printing=false
+if [[ $# -eq 2 && "$1" == --print && "$2" =~ ^(download-mode|reset-stack)(-[12])?$ ]]; then
+    is_printing=true
+    shift
+fi
 case "$#:${1:-}" in
     1:-h | 1:--help)
         usage
@@ -20,7 +30,7 @@ case "$#:${1:-}" in
         printf '%s\n' "${parts[@]}"
         exit 0
         ;;
-    1:download-mode | 1:reset-stack | 1:others | 1:all) part="$1" ;;
+    1:download-mode | 1:download-mode-[12] | 1:reset-stack | 1:reset-stack-[12] | 1:others | 1:all) part="$1" ;;
     *)
         usage >&2
         exit 2
@@ -51,19 +61,16 @@ clean_up() {
 }
 trap clean_up EXIT
 
-# Runs a command that must reject its files for the given reason, or for each one if there
-# is one in each line.
+# Runs a command that must reject its files for the given reason.
 reject() {
-    local reason reasons="$1" status=0 output
+    local reason="$1" status=0 output
     shift
     output="$("$@" 2>&1)" || status=$?
-    while IFS= read -r reason; do
-        if [[ ${status} -ne 1 || "${output}" != *"rejected, "*"${reason}"* ]]; then
-            printf 'self-test-device-checks: %s exited %s, expected a rejection with "%s":\n%s\n' \
-                "$*" "${status}" "${reason}" "${output}" >&2
-            exit 1
-        fi
-    done <<<"${reasons}"
+    if [[ ${status} -ne 1 || "${output}" != *"rejected, "*"${reason}"* ]]; then
+        printf 'self-test-device-checks: %s exited %s, expected a rejection with "%s":\n%s\n' \
+            "$*" "${status}" "${reason}" "${output}" >&2
+        exit 1
+    fi
 }
 
 # The cases run at the same time, and the end of the script waits for each one.
@@ -77,6 +84,40 @@ expect_rejection() {
     expect_failure "${reason}" "${root}/scripts/emulator-runner" run -- "${check}" "${@:2:$#-2}"
 }
 
+# Runs one part of the recovery scenarios on an image. A line of the file NAME-PART.txt is
+# the name of a scenario that has to fail, and its reason.
+compare_failures() {
+    local name="$1" half="$2" image="$3" status=0 output expected found
+    local list="scripts/fixtures/recovery-failures/${name}-${half}.txt"
+    output="$("${root}/scripts/emulator-runner" run -- "recovery-${half}" "${release}" "${image}" 2>&1)" || status=$?
+    found="$(sed '0,/: rejected, [0-9]* recovery scenarios went wrong$/d' <<<"${output}" | LC_ALL=C sort)"
+    if "${is_printing}"; then
+        if [[ ${status} -ne 1 || -z "${found}" ]]; then
+            printf 'self-test-device-checks: part %s of the scenarios on %s exited %s without a list of failures:\n%s\n' \
+                "${half}" "${name}" "${status}" "${output}" >&2
+            exit 1
+        fi
+        printf '%s:\n%s\n' "${list}" "${found}" >"${work}/failures-${half}.txt"
+        return
+    fi
+    expected="$(<"${root}/${list}")"
+    if [[ ${status} -ne 1 || "${found}" != "${expected}" ]]; then
+        printf 'self-test-device-checks: part %s of the scenarios on %s exited %s, and other scenarios fail than expected:\n%s\n' \
+            "${half}" "${name}" "${status}" "$(diff <(printf '%s\n' "${expected}") <(printf '%s\n' "${found:-"${output}"}"))" >&2
+        exit 1
+    fi
+}
+
+# Compares both parts, or only the one at the end of the name of this part.
+expect_failed_scenarios() {
+    local half
+    for half in 1 2; do
+        [[ "${part}" != "$1"-[12] || "${part}" == "$1-${half}" ]] || continue
+        compare_failures "$1" "${half}" "$2" &
+        cases+=("$!")
+    done
+}
+
 # Waits for the cases, and ends the script if one failed.
 finish() {
     local case status=0 count="${#cases[@]}"
@@ -84,6 +125,10 @@ finish() {
         wait "${case}" || status=1
     done
     cases=()
+    if "${is_printing}"; then
+        find "${work}" -name 'failures-[12].txt' -print0 | sort --zero-terminated | xargs --null --no-run-if-empty cat --
+        exit "${status}"
+    fi
     [[ ${status} -eq 0 ]] || exit 1
     printf 'self-test-device-checks: %s passed (%s cases)\n' "${part}" "${count}"
 }
@@ -97,6 +142,17 @@ for arguments in "song-times" "record-songs ${BASH_SOURCE[0]} two" "cost" "ram-t
     "${root}/scripts/emulator-runner" run -- "${words[@]}" >/dev/null 2>"${work}/usage.txt" || status=$?
     if [[ ${status} -ne 2 ]] || ! grep --quiet '^usage: vave-emulator-runner' "${work}/usage.txt"; then
         printf 'self-test-device-checks: %s exited %s without the usage\n' "${arguments}" "${status}" >&2
+        exit 1
+    fi
+done
+
+# Only the test build has parts, and there are two.
+for arguments in "vave-firmware 1" "vave-firmware-test 3"; do
+    status=0
+    read -ra words <<<"${arguments}"
+    "${root}/scripts/check-device-package" "${words[@]}" >/dev/null 2>"${work}/usage.txt" || status=$?
+    if [[ ${status} -ne 2 ]] || ! grep --quiet '^usage: check-device-package' "${work}/usage.txt"; then
+        printf 'self-test-device-checks: check-device-package %s exited %s without the usage\n' "${arguments}" "${status}" >&2
         exit 1
     fi
 done
@@ -123,10 +179,9 @@ replace() {
 replace '\x40[\x2a]\x80\xea\x9f\x00' '\x40\x20\x80\xea\x9f\x00' "${test}" "${work}/no-wait.bin"
 replace usb_update_mode usb_update_modf "${work}/no-wait.bin" "${work}/text.bin"
 reject_download_mode() {
-    expect_rejection recovery "${release}" "${work}/text.bin" \
-        $'the ROM would read\nthe image did not wait for the hold to take effect'
+    expect_failed_scenarios download-mode "${work}/text.bin"
 }
-if [[ "${part}" == download-mode ]]; then
+if [[ "${part}" == download-mode* ]]; then
     reject_download_mode
     finish
     exit 0
@@ -137,10 +192,9 @@ fi
 # of the loop that asks for the reset, becomes `sp = 0x01c77100`.
 replace '\x44\x24\xfc\x3f\x04\x49' '\xee\xff\x00\x71\xc7\x01' "${test}" "${work}/reset-stack.bin"
 reject_reset_stack() {
-    expect_rejection recovery "${release}" "${work}/reset-stack.bin" \
-        "keep-alive messages in time: the stack of the interrupts has fewer than 1024 bytes left"
+    expect_failed_scenarios reset-stack "${work}/reset-stack.bin"
 }
-if [[ "${part}" == reset-stack ]]; then
+if [[ "${part}" == reset-stack* ]]; then
     reject_reset_stack
     finish
     exit 0
@@ -1007,7 +1061,7 @@ expect_depth_failure "other jumps to an address in a register" register-jump.elf
 expect_depth_failure "other holds the instruction 'sp = r4'" register-stack.elf
 expect_depth_failure "can call itself" recursion.elf
 expect_depth_failure "core::fmt::write at" formatter.elf
-expect_depth_failure "core::fmt::write can call 1 functions through an address, and the list says 8: <Plain as" one-formatter.elf
+expect_depth_failure "core::fmt::write can call 1 functions through an address, and the list says 7: <Plain as" one-formatter.elf
 expect_depth_failure "other leaves with the wrong stack" left-over.elf
 expect_depth_failure "with two depths of the stack" loop.elf
 expect_depth_failure "of the 2048 bytes of the main stack, and 1024 must stay unused" small-main.elf
@@ -1053,7 +1107,7 @@ SONGS = {
     "drums": ("Synthesizer", "Synthesizer", "Drums", "Drums"),
     "slowest": ("Synthesizer", "Synthesizer", "Drums", "Drums"),
 }
-MIXER = "Mix", "Delay", "Reverb", "Limiter"
+MIXER = "Reverb", "Mix", "Delay", "Limiter"
 NET = {("drums", "CPU0"): 1.02, ("drums", "CPU1"): 0.99}
 work = Path(sys.argv[1])
 groups, costs = [], []
@@ -1127,9 +1181,9 @@ def write_steps(name, count, unit, wrong_place):
     write(f"wrong-{name}.txt", [*values, *padding])
 
 
-# Of the values for both cores, the last one is the number of wrong blocks. The wrong results
+# Of the values for both cores, the 97th one is the number of wrong blocks. The wrong results
 # of the instructions follow their nine times.
-write_steps("cores", 97, 12_288, 96)
+write_steps("cores", 217, 12_288, 96)
 write_steps("instructions", 32, 384, 9)
 
 
@@ -1167,8 +1221,8 @@ expect_lines "${work}/table.txt" \
     "drums CPU0 48.4 48.8 52.0 57.2 1.07 1.02 371 0.14 0.06" \
     "drums CPU1 93.1 90.9 97.0 106.7 1.04 0.99 742 0.13 0.10" \
     "drums Drums 3+4 67.5 66.6 71.0 78.1 1.05 1.00" \
-    "busy Delay 5.7 5.6 6.0 6.6 1.05 1.00" \
-    "Reverb 70.0 52.5 35.0 0.50" \
+    "busy Mix 5.7 5.6 6.0 6.6 1.05 1.00" \
+    "Delay 70.0 52.5 35.0 0.50" \
     "code again code(40) 50.01 49.51" \
     "tracks last kit, no hits 10.12"
 "${table}" "${work}/times.txt" "${work}/cost.txt" >"${work}/table.txt"
@@ -1183,7 +1237,7 @@ cmp "${work}/plain-table.txt" "${work}/table.txt"
 "${table}" --model "${work}/times.txt" "${work}/slower-times.txt" >"${work}/table.txt"
 expect_lines "${work}/table.txt" \
     "busy CPU0 66.67 73.33 +10.0%" \
-    "run 2 Mix 50.00 55.00 +10.0%" \
+    "run 2 Reverb 50.00 55.00 +10.0%" \
     "code again code(40) smallest 66.01 72.61 +10.0%" \
     "tracks last kit, no hits 13.50 14.85 +10.0%"
 "${table}" --cores "${work}/cores.txt" >"${work}/table.txt"
@@ -1192,6 +1246,8 @@ expect_lines "${work}/table.txt" \
     "busy one core 10.2 20.5 491.5 0.02" \
     "busy both cores 41.0 51.2 983.0 0.06 0.40" \
     "drums CPU1 409.6 419.8 6881.3 0.45" \
+    "busy block 1003.5 1157.1 1013.8 1167.4 1.09 1.26 1.15" \
+    "drums reverb 1710.1 1863.7 1720.3 1873.9 1.85 2.02 1.09" \
     "constants 12 KiB held 61.44 0.00 1.00" \
     "constants 12 KiB other 58.24 4416.00 0.95"
 "${table}" --instructions "${work}/instructions.txt" >"${work}/table.txt"
@@ -1207,7 +1263,7 @@ expect_lines "${work}/table.txt" \
     "128 lines of code 11136 11520 11904 12288"
 expect_failure "both cores computed 3 blocks in another way than one" "${table}" --cores "${work}/wrong-cores.txt"
 expect_failure "3 results are wrong" "${table}" --instructions "${work}/wrong-instructions.txt"
-expect_failure "lacks the reports [18, 19]" "${table}" --cores "${work}/short-cores.txt"
+expect_failure "lacks the reports [42, 43]" "${table}" --cores "${work}/short-cores.txt"
 expect_failure "lacks the reports [5, 6]" "${table}" --instructions "${work}/short-instructions.txt"
 sed '/^song-busy-cpu1 /d' "${work}/cost.txt" >"${work}/one-core.txt"
 sed '/^song-busy-cpu1 /,/^song/{/^  Drums /d}' "${work}/cost.txt" >"${work}/no-stage.txt"

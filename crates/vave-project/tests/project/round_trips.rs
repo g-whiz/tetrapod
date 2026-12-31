@@ -44,7 +44,7 @@ fn many_random_projects_survive_a_round_trip() {
 
 #[test]
 fn an_empty_project_holds_only_its_settings() {
-    assert_eq!(round_trip(&Project::new()), 14);
+    assert_eq!(round_trip(&Project::new()), 15);
 }
 
 #[test]

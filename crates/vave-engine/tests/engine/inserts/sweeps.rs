@@ -1,7 +1,7 @@
 use vave_engine::{COMPRESSOR, DISTORTION, EQ, FILTER};
 use vave_mod::{
     Access, Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, ModuleDescriptor, Norm,
-    PatchChange, Place, Scope, SlotIndex, Source,
+    PatchChange, Place, SlotIndex, Source,
 };
 
 use super::{ALL, Rack, TICK, tone};
@@ -20,7 +20,7 @@ const TICKS: usize = 5_513;
 /// Moves a parameter of the effect with an LFO of the track. `shape` is one of its 4 shapes.
 fn sweep(rack: &mut Rack, number: u8, depth: Amount, [shape, rate, skew]: [Norm; 3]) {
     let slot = SlotIndex::all().next().unwrap();
-    let lfo = Modulator::new(ModulatorKind::Lfo, Scope::Track);
+    let lfo = Modulator::new(ModulatorKind::Lfo);
     let change = PatchChange::Slot(slot, Some(lfo));
     rack.modulation.apply(&change).unwrap();
     for (number, value) in [(SHAPE, shape), (RATE, rate), (SKEW, skew)] {

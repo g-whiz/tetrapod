@@ -6,7 +6,7 @@ use vave_engine::{
     mixer::{Mixer, MixerChange, Performance},
 };
 use vave_mod::{
-    Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange, Place, Scope,
+    Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange, Place,
     SlotIndex, Source, TrackModulation,
 };
 use vave_seq::{TRACKS, TrackIndex};
@@ -67,7 +67,7 @@ fn set_up(modulation: &mut TrackModulation) {
         debug_assert!(result.is_ok(), "{change:?} gave {result:?}");
     };
     apply(PatchChange::Module(Place::Channel, Some(&CHANNEL)));
-    let lfo = Modulator::new(ModulatorKind::Lfo, Scope::Track);
+    let lfo = Modulator::new(ModulatorKind::Lfo);
     let slot = SlotIndex::all().next();
     if let Some(slot) = slot {
         apply(PatchChange::Slot(slot, Some(lfo)));
@@ -173,13 +173,13 @@ fn render_block(
         emit(Event::StageEnd(Stage::Channel));
     }
     let (sum, delay, reverb, master) = mixer.split();
+    reverb.run(sum.reverb(), lent.line);
+    emit(Event::StageEnd(Stage::Reverb));
     sum.run(tracks.each_ref(), performance);
     emit(Event::StageEnd(Stage::Mix));
     delay.run(sum.delay(), events, lent.delay);
     emit(Event::StageEnd(Stage::Delay));
-    reverb.run(sum.reverb(), lent.line);
-    emit(Event::StageEnd(Stage::Reverb));
-    master.run(sum.dry(), delay.output(), reverb.output(), output);
+    master.run(sum.dry(), delay.output(), reverb.output(), None, output);
     emit(Event::StageEnd(Stage::Limiter));
     let mut digest = Digest::new();
     for sample in output.left().iter().chain(output.right()) {

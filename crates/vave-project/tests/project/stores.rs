@@ -447,21 +447,25 @@ fn oversized(last: &'static ModuleDescriptor) -> Project {
         }
     }
     add_module(&mut project, 0, insert(0), last);
-    for (place, count) in [(0, 128), (1, 128), (2, 128), (3, 79)] {
+    for (place, count) in [(0, 128), (1, 128), (2, 128), (3, 78)] {
         for number in 0..count {
             let note = note(number / 8, number % 8);
             edit(&mut project, Edit::Note(clip(0, place), note));
         }
     }
+    let parameter = project.patches()[0].parameter(insert(1), 254).unwrap();
+    let lane = LaneSettings::new(parameter, Interpolation::Hold, PhantomStep::Wrap);
+    let lane = Edit::Lane(clip(0, 0), LaneIndex::new(0).unwrap(), Some(lane));
+    edit(&mut project, lane);
     project
 }
 
 #[test]
 fn a_body_of_more_than_15_872_bytes_is_too_large() {
     static FITTING: ModuleDescriptor =
-        ModuleDescriptor::declare(ModuleKind::new(97), &one_parameter(253));
+        ModuleDescriptor::declare(ModuleKind::new(97), &one_parameter(251));
     static TOO_LONG: ModuleDescriptor =
-        ModuleDescriptor::declare(ModuleKind::new(97), &one_parameter(254));
+        ModuleDescriptor::declare(ModuleKind::new(97), &one_parameter(252));
     let fitting = oversized(&FITTING);
     assert_eq!(body_of(&stored(&fitting)).len(), 15_872);
     let mut unit = Unit::new(1);

@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Living document |
-| Date | 2026-12-29 |
+| Date | 2026-12-31 |
 | Applies to | Every action that reads, writes, or restarts an FM-1 |
 
 ## Abstract
@@ -52,7 +52,7 @@ The storage interface of fm1-rust is bounded and ends at `0xDC000`. The low-leve
 
 The host sends the SysEx message `F0 22 24 35 7F F7`. The running application stages an update loader in flash, writes an update record, and resets. A separate loader then runs from RAM and installs the package ([BSP] `chip/ota.c`, code, High).
 
-The path writes flash outside the application area, in ranges that depend on the firmware:
+The path writes flash in ranges that depend on the firmware. They hold samples and projects of this project, or data of the unit:
 
 - Felucca-type firmware erases `0xE0000..0xE5000`, stages the loader there, and writes the record at `0xE4F00`. The message alone causes the erase. If no host answers, the failed update ends with erasing the same sectors ([BSP] `chip/ota.c`, code, High).
 - Felucca's loader may write `0xE0000..0xFC000`. At its end it clears whatever looks like an update record in the last 256 bytes of a sector there, and it erases the sector if clearing fails. A stale record at `0xE8F00` would therefore put the calibration sector at risk ([BSP] `loader/ldr_range.h`, `loader/ldr_core.c`, code, High).
@@ -323,7 +323,7 @@ The owner wants to use the space that belongs to the stock firmware (OD-238 in S
 
 An update record is a structure of 80 bytes with a fixed mark and checksums. M-Bootloader looks for one in the flash only if the directory of the application at `0x04000` cannot be read. An application with a wrong checksum still has its directory, and M-Bootloader then went to download mode without a search.
 
-The emulator started images with these contents above `0xDC000`: blank, random bytes, and a valid staged update at the place of the Felucca family, of stock V15, or in the last place of the proposed store. The results were:
+The emulator started images with these contents above `0xDC000`: blank, random bytes, and a valid staged update at the place of the Felucca family, of stock V15, or in the last place of the store. The results were:
 
 - With an application, whether its checksum was right or wrong, no planted update ran.
 - With no application directory, each valid planted update ran. One with a single wrong byte was refused, and random bytes were not taken for a record.
@@ -343,7 +343,7 @@ These points remain unproven:
 
 A restore of the unit's own backup brings everything back, with the patches and resources of V15. This route needs nothing else.
 
-An official package alone is not enough. M-Flasher writes the V15 package to `0x04000..0x93000` and nothing above it (test). The rest of the flash then keeps the data of this project. The wiki and one issue report that foreign data in `0xEA000..0xFC000` can leave V15 with garbled or missing presets, or with one note at a time, and that a copy of that range from a V15 unit fixed the last fault ([OPEN-16], Medium). "Reset Patches" in the menu of V15 may repair the presets. This project has not tried it.
+An official package alone is not enough. M-Flasher writes the V15 package to `0x04000..0x93000` and nothing above it (test). The rest of the flash then keeps the data of this project. Foreign data in the range of the stock settings can leave V15 with garbled presets ([WIKI-REC], Medium). On one unit, V15 played one note at a time after V16 had run, and factory data of V15 in `0xFA000..0xFC000` fixed it ([OPEN-16], Medium). "Reset Patches" in the menu of V15 repairs garbled presets ([WIKI-REC], Medium). This project has not tried it.
 
 No source says what V15 does if `0xE8000..0xEA000` is blank or foreign, so this range stays untouched. On the related SMK-37, a blank range for user data "has been seen to make it erase the calibration" ([WIKI-OQ], Low for the FM-1).
 
@@ -351,7 +351,7 @@ An installer for other units has to do this (proposal):
 
 1. Read the whole flash twice, compare both copies, and store them before the first write. Without them, the patches and settings of the stock firmware are lost.
 2. Never write `0xE8000..0xEA000` or `0xFF000..0x100000`.
-3. Say that V16 divides the flash differently. It declares its configuration at `0xBA000` and its Bluetooth data at `0xEC000`, and no source says where its measured calibration lies. On such a unit, the application area and the store may cover data that only the backup holds.
+3. Say that V16 divides the flash differently. It has its configuration at `0xBA000` and its Bluetooth data at `0xEC000` ([WIKI-FLASH] and [OPEN-16], from the flash of one unit, Medium), and no source says where its measured calibration lies. On such a unit, the application area and the store may cover data that only the backup holds.
 
 ## 5. Recovery
 

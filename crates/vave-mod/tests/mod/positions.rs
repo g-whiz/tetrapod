@@ -2,10 +2,10 @@
 
 use vave_mod::{
     Amount, ModulatorCurve, ModulatorKind, ModulatorPosition, Norm, ParameterIndex, PatchChange,
-    Place, SLOT_PARAMETERS, Scope, SlotIndex, StepIndex,
+    Place, SLOT_PARAMETERS, SlotIndex, StepIndex,
 };
 
-use crate::setup::{FIRST_VOICE_PARAMETER, Track, assert_close, slot, voice_index};
+use crate::setup::{Track, assert_close, slot, voice_index};
 
 const VALUES: [Norm; 4] = [
     Norm::HALF,
@@ -23,14 +23,10 @@ fn position(track: &Track) -> Option<ModulatorPosition> {
 }
 
 /// Returns a track with one modulator, and the parameter that it moves.
-fn track_with(kind: ModulatorKind, scope: Scope) -> (Track, ParameterIndex) {
+fn track_with(kind: ModulatorKind) -> (Track, ParameterIndex) {
     let mut track = Track::new();
-    let place = track.set_slot(0, kind, scope);
-    let number = match scope {
-        Scope::Track => 0,
-        Scope::Voice => FIRST_VOICE_PARAMETER,
-    };
-    let probe = track.probe(slot(0), number);
+    let place = track.set_slot(0, kind);
+    let probe = track.probe(slot(0), 0);
     for parameter in kind.descriptor().parameters() {
         if parameter.name() == "Fade-in" {
             track.set(place, parameter.number(), Norm::ZERO);
@@ -62,7 +58,7 @@ fn set_steps(track: &mut Track) {
 fn the_curve_of_each_kind_shows_what_the_track_plays() {
     for kind in ModulatorKind::ALL {
         for (setting, value) in (0..8).flat_map(|setting| VALUES.map(|value| (setting, value))) {
-            let (mut track, probe) = track_with(kind, Scope::Track);
+            let (mut track, probe) = track_with(kind);
             let settings = kind.descriptor().parameters();
             if let Some(parameter) = settings.get(setting)
                 && parameter.name() != "Fade-in"
@@ -90,63 +86,51 @@ fn the_curve_of_each_kind_shows_what_the_track_plays() {
 }
 
 #[test]
-fn an_envelope_has_the_position_of_the_last_voice_that_sounds() {
-    let (mut track, _) = track_with(ModulatorKind::Envelope, Scope::Voice);
+fn the_position_of_an_envelope_gives_its_output_also_after_a_restart_on_the_way() {
+    let (mut track, probe) = track_with(ModulatorKind::Envelope);
+    for number in [0, 2, 4] {
+        track.set(Place::Slot(first()), number, Norm::HALF);
+    }
+    let mut curve = curve(&track, ModulatorKind::Envelope);
+    let mut check = |track: &mut Track, stage| {
+        track.run(0.4);
+        let position = position(track).unwrap();
+        assert_eq!(position.cycle(), stage);
+        assert_close(track.track_probe(probe), curve.output(position), 1e-6);
+    };
+    track.note_on(0, 0);
+    check(&mut track, 0);
+    track.modulation.note_off(voice_index(0));
+    check(&mut track, 4);
+    track.note_on(1, 1);
+    check(&mut track, 0);
+}
+
+#[test]
+fn an_envelope_has_a_position_before_a_note_and_after_the_last_voice() {
+    let (mut track, _) = track_with(ModulatorKind::Envelope);
     let place = Place::Slot(first());
     for number in [0, 1, 2, 4] {
         track.set(place, number, Norm::HALF);
     }
-    assert_eq!(position(&track), None);
+    assert!(position(&track).is_some());
     track.note_on(0, 0);
     track.run(1.0);
-    let of_first = position(&track).unwrap();
-    assert_eq!(of_first.cycle(), 0, "the attack of 2.5 s goes on");
-    assert_close(of_first.place(), 0.4, 1e-2);
-    track.note_on(1, 1);
-    track.run(0.5);
-    assert_close(position(&track).unwrap().place(), 0.2, 1e-2);
-    track.run(2.5);
-    let of_second = position(&track).unwrap();
-    assert_eq!(of_second.cycle(), 1, "the hold follows the attack");
-    assert_close(of_second.place(), 0.2, 1e-2);
-    track.modulation.end_voice(voice_index(1));
+    let attack = position(&track).unwrap();
+    assert_eq!(attack.cycle(), 0, "the attack of 2.5 s goes on");
+    assert_close(attack.place(), 0.4, 1e-2);
+    track.run(2.0);
+    let hold = position(&track).unwrap();
+    assert_eq!(hold.cycle(), 1, "the hold follows the attack");
+    assert_close(hold.place(), 0.2, 1e-2);
     track.modulation.end_voice(voice_index(0));
-    assert_eq!(position(&track), None);
-}
-
-#[test]
-fn the_newest_value_is_that_of_the_last_voice_until_it_ends() {
-    let (mut track, probe) = track_with(ModulatorKind::Envelope, Scope::Voice);
-    for number in [0, 1, 2, 4] {
-        track.set(Place::Slot(first()), number, Norm::HALF);
-    }
-    let value = |track: &Track| track.modulation.newest_value(probe).to_bits();
-    let of_voice = |track: &Track, voice| {
-        track
-            .modulation
-            .voice_value(probe, voice_index(voice))
-            .to_bits()
-    };
-    let at_rest = value(&track);
-    track.note_on(0, 0);
-    track.run(1.0);
-    assert_eq!(value(&track), of_voice(&track, 0));
-    track.note_on(1, 1);
     track.run(0.5);
-    assert_eq!(value(&track), of_voice(&track, 1));
-    assert_ne!(value(&track), of_voice(&track, 0));
-    track.modulation.end_voice(voice_index(1));
-    track.tick();
-    assert_eq!(
-        value(&track),
-        at_rest,
-        "the older voice does not take its place"
-    );
+    assert_eq!(position(&track).unwrap().cycle(), 4);
 }
 
 #[test]
 fn a_random_modulator_that_restarts_with_the_notes_counts_them() {
-    let (mut track, _) = track_with(ModulatorKind::Random, Scope::Track);
+    let (mut track, _) = track_with(ModulatorKind::Random);
     let settings = ModulatorKind::Random.descriptor().parameters();
     let restart = settings.iter().find(|setting| setting.name() == "Restart");
     let number = restart.unwrap().number();

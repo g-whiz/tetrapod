@@ -28,6 +28,9 @@ pub(super) mod number {
     pub(in super::super) const PAN: u8 = 2;
 }
 
+/// The number of the release time among the parameters of an envelope modulator.
+pub(super) const ENVELOPE_RELEASE: u8 = 4;
+
 /// The settings of a chop with the shortest attack and release.
 pub(super) const PLAIN: [(u8, Norm); 3] = [
     (ChopSettings::MODE, Norm::ONE),

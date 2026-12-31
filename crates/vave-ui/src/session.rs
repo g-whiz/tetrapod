@@ -6,24 +6,26 @@ pub use parts::{NotShown, SessionParts};
 
 use vave_engine::{
     Recording,
-    chops::{Chop, ChopLength, Chops},
+    chops::{Chop, ChopLength, ChopSpeed, Chops},
     kit::{HitEngine, HitType, choice_of},
 };
 use vave_mod::{Descriptor, InsertIndex, ModulatorPosition, Norm, Patch, Place, SLOTS};
 use vave_seq::{
     BLOCK_FRAMES, BlockOutput, Changed, ClipId, ClipIndex, ClipPosition, ClipView, Command, Edit,
-    EditError, Frames, History, HistoryError, Key as MusicalKey, Launch, LaunchQuantization, Level,
+    EditError, Frames, History, HistoryError, Key as Root, Launch, LaunchQuantization, Level,
     LiveNote, Mode, NoteNumber, NoteSource, OTHER_BYTES, Other, PULSES_PER_QUARTER, Pitch,
-    Sequencer, Song, Status, TRACKS, Tempo, TrackIndex,
+    RecordQuantization, RecordSettings, RecordStatus, Sequencer, Song, Status, TRACKS, Tempo,
+    TrackIndex,
 };
 
 use crate::{
     Effects, Key, Mixer, Modulation, Sounds, Strip,
     chop::{self, ChopValue},
     effects::{Effect, EffectPart, Third},
+    interface::moved,
     live::Live,
     mixer::FULL,
-    modulators::Part,
+    modulators::{Part, bytes_of},
     notes,
     sound::{self, HitIndex, PART_VALUES, SoundPart},
 };
@@ -59,8 +61,7 @@ impl TrackKind {
     }
 }
 
-/// What a project keeps of a [`Session`]. No screen changes its key and mode yet, so
-/// these are not a part of it.
+/// What a project keeps of a [`Session`].
 #[derive(Clone, Debug)]
 pub(crate) struct Content {
     pub(crate) song: Song,
@@ -69,25 +70,17 @@ pub(crate) struct Content {
     sounds: Sounds,
     modulation: Modulation,
     effects: Effects,
-    playback: Playback,
+    /// The commands that give a sequencer the settings of the project.
+    settings: [Command; 4],
 }
 
-/// How a project plays.
-#[derive(Clone, Copy, Debug)]
-struct Playback {
-    tempo: Tempo,
-    mode: (MusicalKey, Mode),
-    quantization: LaunchQuantization,
-}
-
-impl Playback {
-    /// The settings of a new sequencer.
-    const START: Self = Self {
-        tempo: Tempo::DEFAULT,
-        mode: (MusicalKey::C, Mode::Chromatic),
-        quantization: LaunchQuantization::Bar,
-    };
-}
+/// The commands for the settings of a new sequencer.
+const NEW_SETTINGS: [Command; 4] = [
+    Command::Tempo(Tempo::DEFAULT),
+    Command::Mode(Root::C, Mode::Chromatic),
+    Command::Quantization(LaunchQuantization::Bar),
+    Command::RecordSettings(RecordSettings::DEFAULT),
+];
 
 impl Content {
     /// Creates an empty project with the settings of a new sequencer.
@@ -99,7 +92,7 @@ impl Content {
             sounds: Sounds::new(),
             modulation: Modulation::new(),
             effects: Effects::START,
-            playback: Playback::START,
+            settings: NEW_SETTINGS,
         }
     }
 }
@@ -110,8 +103,6 @@ pub struct Session {
     song: Song,
     history: History,
     sequencer: Sequencer,
-    /// The key and the mode of the project. A scene can change those of the sequencer.
-    mode: (MusicalKey, Mode),
     mixer: Mixer,
     /// The recordings of the device, which belong to every project.
     ///
@@ -164,7 +155,6 @@ impl Session {
             song: Song::new(),
             history: History::new(),
             sequencer: Sequencer::new(),
-            mode: Playback::START.mode,
             mixer: Mixer::START,
             breaks: None,
             chops: Chops::new(),
@@ -191,7 +181,6 @@ impl Session {
             song,
             history,
             sequencer,
-            mode,
             mixer,
             breaks,
             chops,
@@ -211,7 +200,6 @@ impl Session {
         song.start_anew();
         history.start_anew();
         sequencer.start_anew();
-        *mode = Playback::START.mode;
         *mixer = Mixer::START;
         *breaks = None;
         *chops = Chops::new();
@@ -289,6 +277,116 @@ impl Session {
         effects.set_slot(track, slot, effect);
         let replaced = is_other.then_some((track, Place::Insert(slot)));
         self.change_effects(&effects, &EffectPart::of_slot(track, slot), replaced)
+    }
+
+    /// Turns the tempo by whole quarter notes per minute.
+    pub(crate) fn turn_tempo(&mut self, detents: i8) -> Result<(), HistoryError> {
+        const STEP: i32 = 100;
+        let old = self.tempo();
+        let whole = (i32::from(old.hundredths()) + STEP / 2) / STEP;
+        let new = ((whole + i32::from(detents)) * STEP).clamp(
+            Tempo::MIN.hundredths().into(),
+            Tempo::MAX.hundredths().into(),
+        );
+        let new = u16::try_from(new).ok().and_then(|new| Tempo::new(new).ok());
+        self.set(Setting::Tempo, new.map(Command::Tempo))
+    }
+
+    /// Turns the key by semitones.
+    pub(crate) fn turn_key(&mut self, detents: i8) -> Result<(), HistoryError> {
+        let (key, mode) = self.sequencer.mode();
+        let key = Root::new(moved(key.semitones(), detents, 12)).ok();
+        self.set(Setting::Mode, key.map(|key| Command::Mode(key, mode)))
+    }
+
+    /// Chooses another mode.
+    pub(crate) fn turn_mode(&mut self, detents: i8) -> Result<(), HistoryError> {
+        let (key, mode) = self.sequencer.mode();
+        let mode = Mode::ALL.get(usize::from(moved(mode as u8, detents, Mode::ALL.len())));
+        self.set(Setting::Mode, mode.map(|mode| Command::Mode(key, *mode)))
+    }
+
+    /// Turns the seed of all random values. Neighbouring seeds give unrelated values.
+    pub(crate) fn turn_seed(&mut self, detents: i8) -> Result<(), HistoryError> {
+        const LAST_SEED: u32 = 9_999;
+        let old = self.song.seed();
+        let new = old
+            .saturating_add_signed(detents.into())
+            .min(LAST_SEED.max(old));
+        if new == old {
+            return Ok(());
+        }
+        self.change(&Edit::Seed(new))
+    }
+
+    /// Turns one of the three settings of a recording: where the notes go, the count-in, and the
+    /// clicks during a take.
+    pub(crate) fn turn_recording(&mut self, knob: u8, detents: i8) -> Result<(), HistoryError> {
+        let old = self.record_settings();
+        let is_on = detents > 0;
+        let new = match knob {
+            0 if is_on => old.with_quantization(RecordQuantization::Step),
+            0 => old.with_quantization(RecordQuantization::Off),
+            1 => old.with_count_in(is_on),
+            2 => old.with_metronome(is_on),
+            _ => old,
+        };
+        self.set(Setting::Recording, Some(Command::RecordSettings(new)))
+    }
+
+    /// Returns how a take puts live notes into a clip.
+    pub(crate) const fn record_settings(&self) -> RecordSettings {
+        self.sequencer.record_settings()
+    }
+
+    /// Returns what live notes do to the clips.
+    pub(crate) fn recording(&self) -> RecordStatus {
+        self.sequencer.recording()
+    }
+
+    /// Returns how many recorded notes have found no place.
+    pub(crate) const fn lost_notes(&self) -> u32 {
+        self.sequencer.lost_notes()
+    }
+
+    /// Puts the next note of a take that is ready into its clip. Returns why the clip has no
+    /// room for it, or `None` if no note is ready.
+    pub(crate) fn store_recorded(&mut self) -> Option<Result<(), HistoryError>> {
+        let stored = self
+            .history
+            .store_recorded(&mut self.song, &mut self.sequencer);
+        if stored == Some(Ok(())) {
+            self.is_unsaved = true;
+            self.changes = self.changes.wrapping_add(1);
+        }
+        stored
+    }
+
+    fn set(&mut self, setting: Setting, command: Option<Command>) -> Result<(), HistoryError> {
+        let is_new = match command {
+            Some(Command::Tempo(tempo)) => tempo != self.tempo(),
+            Some(Command::Mode(key, mode)) => (key, mode) != self.mode(),
+            Some(Command::RecordSettings(settings)) => settings != self.record_settings(),
+            _ => false,
+        };
+        if let Some(command) = command.filter(|_| is_new) {
+            self.record(
+                UndoKey::Setting(setting),
+                Settings::of(&self.sequencer).to_bytes(setting),
+            )?;
+            self.sequencer.command(command);
+        }
+        Ok(())
+    }
+
+    /// Returns the key and the mode that play.
+    pub(crate) const fn mode(&self) -> (Root, Mode) {
+        self.sequencer.mode()
+    }
+
+    /// Returns the seed of all random values.
+    pub(crate) const fn seed(&self) -> u32 {
+        self.song.seed()
     }
 
     /// Turns a value of the delay or the reverb by a number of detents.
@@ -429,7 +527,8 @@ impl Session {
             let divided = self.chops.divide(0, first, ChopLength::Eighth);
             debug_assert!(divided.is_ok(), "a break has eighths that are long enough");
             for number in (0..=u8::MAX).take(Chops::COUNT) {
-                let chop = self.chops.get(number).map(chop::in_time);
+                let chop = self.chops.get(number);
+                let chop = chop.map(|chop| chop::with_speed(chop, ChopSpeed::Tempo));
                 let set = self.chops.set(number, chop);
                 debug_assert!(set.is_ok(), "the number is that of a chop");
             }
@@ -437,9 +536,9 @@ impl Session {
     }
 
     /// Puts one bar of the breaks on each of the first 11 places, the quarters of the first
-    /// bar on the next 4, and its first half on the last one. Returns `false` and changes
-    /// nothing if the breaks have another number of bars.
-    pub(crate) fn place_bars(&mut self) -> bool {
+    /// bar on the next 4, and its first half on the last one, each with this speed. Returns `false`
+    /// and changes nothing if the breaks have another number of bars.
+    pub(crate) fn place_bars(&mut self, speed: ChopSpeed) -> bool {
         const BARS: usize = 11;
         let part = |recording: u8, samples: u32, (first, end, count): (u32, u32, u32)| {
             Chop::new(recording, samples / count * first, samples / count * end)
@@ -457,7 +556,7 @@ impl Session {
         let parts = parts.map(|(start, end)| part(0, first.samples(), (start, end, quarters)));
         let mut chops = Chops::new();
         for (number, chop) in (0..).zip(bars.chain(parts)) {
-            let set = chop.and_then(|chop| chops.set(number, Some(chop::in_time(chop))));
+            let set = chop.and_then(|chop| chops.set(number, Some(chop::with_speed(chop, speed))));
             debug_assert!(set.is_ok(), "a quarter of a bar is long enough");
         }
         self.chops = chops;
@@ -465,6 +564,20 @@ impl Session {
         self.changes = self.changes.wrapping_add(1);
         self.is_unsaved = true;
         true
+    }
+
+    /// Returns the commands that give a sequencer the tempo, the key and the mode, the time for
+    /// which launches wait, and the settings of a recording.
+    #[must_use]
+    pub fn settings(&self) -> [Command; 4] {
+        let status = self.status(NO_SOUND);
+        let (key, mode) = self.sequencer.mode();
+        [
+            Command::Tempo(status.tempo()),
+            Command::Mode(key, mode),
+            Command::Quantization(status.quantization()),
+            Command::RecordSettings(status.record_settings()),
+        ]
     }
 
     /// Writes the project to `content`. Its temporary values leave the stack before the
@@ -477,7 +590,7 @@ impl Session {
         content.sounds.clone_from(&self.sounds);
         content.modulation.copy_from(&self.modulation);
         content.effects = self.effects;
-        content.playback = self.playback();
+        content.settings = self.settings();
     }
 
     /// Stops playback and replaces the project, by an empty one if there is no content.
@@ -486,25 +599,25 @@ impl Session {
     pub(crate) fn open(&mut self, content: Option<&Content>) {
         self.sequencer.reset();
         self.history.clear();
-        let playback = if let Some(content) = content {
+        let settings = if let Some(content) = content {
             self.song.clone_from(&content.song);
             self.mixer = content.mixer;
             self.chops.clone_from(&content.chops);
             self.sounds.clone_from(&content.sounds);
             self.modulation.copy_from(&content.modulation);
             self.effects = content.effects;
-            content.playback
+            content.settings
         } else {
             self.clear_project();
-            Playback::START
+            NEW_SETTINGS
         };
-        self.finish_opening(playback.commands());
+        self.finish_opening(settings);
     }
 
     /// Returns whether the project differs from what was saved or opened last. An undo
-    /// counts as another change.
-    pub(crate) const fn is_unsaved(&self) -> bool {
-        self.is_unsaved
+    /// counts as another change, and so does a recorded note that the song does not have yet.
+    pub(crate) fn is_unsaved(&self) -> bool {
+        self.is_unsaved || self.sequencer.has_recorded_notes()
     }
 
     /// Takes the present state as the saved one, of which no change is lost.
@@ -551,12 +664,13 @@ impl Session {
         if is_redo {
             self.history.can_redo(&self.song)
         } else {
-            self.history.can_undo(&self.song)
+            self.history.can_undo(&self.song) || self.sequencer.has_recorded_notes()
         }
     }
 
-    /// Takes back the last step. Returns what it changed, or `None` if there is none.
-    pub(crate) fn undo(&mut self) -> Option<Changed> {
+    /// Takes back the last step, or does the last one again that was taken back. Returns what it
+    /// changed, or `None` if there is none.
+    pub(crate) fn go_back(&mut self, is_redo: bool) -> Option<Changed> {
         self.changes = self.changes.wrapping_add(1);
         let Self {
             history,
@@ -565,35 +679,25 @@ impl Session {
             sounds,
             effects,
             modulation,
+            sequencer,
             restored,
             ..
         } = self;
         *restored = None;
-        let changed = history.undo(song, |other| {
-            exchange((chops, sounds, effects, modulation), other, restored)
-        });
-        self.count_modulation_changes();
-        self.is_unsaved |= changed.is_some();
-        changed
-    }
-
-    /// Does the last step again that was taken back.
-    pub(crate) fn redo(&mut self) -> Option<Changed> {
-        self.changes = self.changes.wrapping_add(1);
-        let Self {
-            history,
-            song,
+        let mut parts = Parts {
             chops,
             sounds,
             effects,
             modulation,
+            settings: Settings::of(sequencer),
             restored,
-            ..
-        } = self;
-        *restored = None;
-        let changed = history.redo(song, |other| {
-            exchange((chops, sounds, effects, modulation), other, restored)
-        });
+        };
+        let changed = if is_redo {
+            history.redo(song, |other| parts.exchange(other))
+        } else {
+            history.undo_recorded(song, sequencer, |other| parts.exchange(other))
+        };
+        parts.settings.restore(sequencer);
         self.count_modulation_changes();
         self.is_unsaved |= changed.is_some();
         changed
@@ -785,16 +889,29 @@ pub(crate) enum UndoKey {
     /// A part of what the sound of a hit of a drum track sets.
     Hit(TrackIndex, HitIndex, SoundPart),
     Effect(EffectPart),
+    Setting(Setting),
     /// A part of the modulators of a track.
     Modulation(TrackIndex, Part),
 }
 
+/// A setting of the project that the song does not hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Setting {
+    Tempo,
+    /// The key and the mode.
+    Mode,
+    /// The settings of a recording.
+    Recording,
+}
+
 /// The first half of the keys of what belongs to the chops, to the sound of the first track, to
-/// its insert effects, to the delay and the reverb, and to the modulators of the first track.
+/// its insert effects, to the delay and the reverb, to the settings, and to the modulators of the first
+/// track.
 const CHOP_KEYS: u8 = 0;
 const SOUND_KEYS: u8 = 1;
 const INSERT_KEYS: u8 = 5;
 const SEND_KEYS: u8 = 9;
+const SETTING_KEYS: u8 = 10;
 const MODULATION_KEYS: u8 = 128;
 
 /// The first key of the hits among those of a drum kit, whose sound has fewer values, and the
@@ -825,6 +942,9 @@ impl UndoKey {
                 slot.number() * SLOT_KEYS + 1 + third as u8,
             ],
             Self::Effect(EffectPart::Sends) => [SEND_KEYS, 0],
+            Self::Setting(Setting::Tempo) => [SETTING_KEYS, 0],
+            Self::Setting(Setting::Mode) => [SETTING_KEYS, 1],
+            Self::Setting(Setting::Recording) => [SETTING_KEYS, 2],
             Self::Modulation(track, part) => {
                 let [first, second] = part.to_bytes();
                 [
@@ -862,6 +982,12 @@ impl UndoKey {
                 })
             }
             SEND_KEYS => Self::Effect(EffectPart::Sends),
+            SETTING_KEYS => Self::Setting(match number {
+                0 => Setting::Tempo,
+                1 => Setting::Mode,
+                2 => Setting::Recording,
+                _ => return None,
+            }),
             MODULATION_KEYS.. => {
                 let code = group - MODULATION_KEYS;
                 let track = TrackIndex::new(code / Part::CODES).ok()?;
@@ -872,10 +998,70 @@ impl UndoKey {
     }
 }
 
+/// The settings of the sequencer that the undo restores.
+#[derive(Clone, Copy, Debug)]
+struct Settings {
+    tempo: Tempo,
+    mode: (Root, Mode),
+    recording: RecordSettings,
+}
+
+impl Settings {
+    const fn of(sequencer: &Sequencer) -> Self {
+        Self {
+            tempo: sequencer.tempo(),
+            mode: sequencer.mode(),
+            recording: sequencer.record_settings(),
+        }
+    }
+
+    fn restore(self, sequencer: &mut Sequencer) {
+        sequencer.command(Command::Tempo(self.tempo));
+        sequencer.command(Command::Mode(self.mode.0, self.mode.1));
+        sequencer.command(Command::RecordSettings(self.recording));
+    }
+
+    fn to_bytes(self, setting: Setting) -> [u8; OTHER_BYTES] {
+        let mut bytes = [0; OTHER_BYTES];
+        [bytes[0], bytes[1], bytes[2]] = match setting {
+            Setting::Tempo => {
+                let [low, high] = self.tempo.hundredths().to_le_bytes();
+                [low, high, 0]
+            }
+            Setting::Mode => [self.mode.0.semitones(), self.mode.1 as u8, 0],
+            Setting::Recording => [self.recording.to_bits(), 0, 0],
+        };
+        bytes
+    }
+
+    /// Takes an old value, and returns the present one.
+    fn exchange(&mut self, setting: Setting, bytes: [u8; OTHER_BYTES]) -> [u8; OTHER_BYTES] {
+        let present = self.to_bytes(setting);
+        let [first, second, ..] = bytes;
+        match setting {
+            Setting::Tempo => {
+                let tempo = Tempo::new(u16::from_le_bytes([first, second]));
+                self.tempo = tempo.unwrap_or(self.tempo);
+            }
+            Setting::Mode => {
+                let mode = Mode::ALL.get(usize::from(second)).copied();
+                self.mode = Root::new(first).ok().zip(mode).unwrap_or(self.mode);
+            }
+            Setting::Recording => {
+                self.recording = RecordSettings::from_bits(first).unwrap_or(self.recording);
+            }
+        }
+        debug_assert_eq!(
+            self.to_bytes(setting),
+            bytes,
+            "the undo keeps only what existed"
+        );
+        present
+    }
+}
+
 fn to_bytes(value: Norm) -> [u8; OTHER_BYTES] {
-    let mut bytes = [0; OTHER_BYTES];
-    [bytes[0], bytes[1]] = value.steps().to_le_bytes();
-    bytes
+    bytes_of(value.steps().to_le_bytes())
 }
 
 fn part_to_bytes(values: [Norm; PART_VALUES]) -> [u8; OTHER_BYTES] {
@@ -908,45 +1094,58 @@ fn replace_value(
     }
 }
 
-/// Puts back what the undo kept, and returns what it replaces. `restored` keeps the first value
-/// of a drum hit that this changes.
-fn exchange(
-    (chops, sounds, effects, modulation): (&mut Chops, &mut Sounds, &mut Effects, &mut Modulation),
-    other: Other,
-    restored: &mut Option<u8>,
-) -> [u8; OTHER_BYTES] {
-    let old = match UndoKey::from_number(other.key()) {
-        Some(UndoKey::Chop(number)) => {
-            let present = chops.get(number);
-            let old = chop::from_bytes(other.value());
-            let old = old.zip(present);
-            let old = old.map(|(old, present)| old.with_settings(present.settings()));
-            let set = chops.set(number, old);
-            present.map(chop::to_bytes).filter(|_| set.is_ok())
-        }
-        Some(UndoKey::Sound(track, number)) => {
-            let [low, high, ..] = other.value();
-            let value = Norm::saturating(u16::from_le_bytes([low, high]));
-            replace_value((chops, sounds), track, number, value).map(to_bytes)
-        }
-        Some(UndoKey::Hit(_, hit, part)) => {
-            let values = part_from_bytes(other.value());
-            let old = sounds.kit_mut().replace_part((hit, part), values);
-            *restored = restored.or_else(|| part.first_change(hit, old, values));
-            Some(part_to_bytes(old))
-        }
-        Some(UndoKey::Modulation(track, part)) => modulation.exchange((track, part), other.value()),
-        Some(UndoKey::Effect(part)) => Some(effects.exchange(part, other.value())),
-        None => None,
-    };
-    debug_assert!(old.is_some(), "the undo keeps only what existed");
-    old.unwrap_or(other.value())
+/// What the undo restores beside the song.
+struct Parts<'a> {
+    chops: &'a mut Chops,
+    sounds: &'a mut Sounds,
+    effects: &'a mut Effects,
+    modulation: &'a mut Modulation,
+    settings: Settings,
+    /// The first value of a drum hit that a step has changed.
+    restored: &'a mut Option<u8>,
+}
+
+impl Parts<'_> {
+    /// Puts back what the undo kept, and returns what it replaces.
+    fn exchange(&mut self, other: Other) -> [u8; OTHER_BYTES] {
+        let old = match UndoKey::from_number(other.key()) {
+            Some(UndoKey::Chop(number)) => {
+                let present = self.chops.get(number);
+                let old = chop::from_bytes(other.value());
+                let old = old.zip(present);
+                let old = old.map(|(old, present)| old.with_settings(present.settings()));
+                let set = self.chops.set(number, old);
+                present.map(chop::to_bytes).filter(|_| set.is_ok())
+            }
+            Some(UndoKey::Sound(track, number)) => {
+                let [low, high, ..] = other.value();
+                let value = Norm::saturating(u16::from_le_bytes([low, high]));
+                replace_value((self.chops, self.sounds), track, number, value).map(to_bytes)
+            }
+            Some(UndoKey::Hit(_, hit, part)) => {
+                let values = part_from_bytes(other.value());
+                let old = self.sounds.kit_mut().replace_part((hit, part), values);
+                *self.restored = self
+                    .restored
+                    .or_else(|| part.first_change(hit, old, values));
+                Some(part_to_bytes(old))
+            }
+            Some(UndoKey::Modulation(track, part)) => {
+                self.modulation.exchange((track, part), other.value())
+            }
+            Some(UndoKey::Setting(setting)) => Some(self.settings.exchange(setting, other.value())),
+            Some(UndoKey::Effect(part)) => Some(self.effects.exchange(part, other.value())),
+            None => None,
+        };
+        debug_assert!(old.is_some(), "the undo keeps only what existed");
+        old.unwrap_or(other.value())
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use vave_mod::{InsertIndex, SlotIndex};
-    use vave_seq::TrackIndex;
+    use vave_mod::{InsertIndex, MacroIndex, ModulatorKind, SlotIndex, Source};
+    use vave_seq::{Key as Root, Mode, RecordSettings, Tempo, TrackIndex};
 
     use super::{Chops, Effects, Modulation, Session, Sounds};
     use crate::{
@@ -960,11 +1159,18 @@ mod tests {
         let [track, slot] = [number % 4, number / 4 % 4];
         let track = TrackIndex::new(track).unwrap();
         let of_modulator = SlotIndex::new(slot).unwrap();
+        let of_macro = MacroIndex::new(slot).unwrap();
         let slot = InsertIndex::new(slot % 3).unwrap();
         let [drums, sampler, .., synthesizer] =
             [0, 1, 2, 3].map(|track| TrackIndex::new(track).unwrap());
         let hit = HitIndex::new(number % 2).unwrap();
-        match what % 10 {
+        let sources = [
+            Source::Slot(of_modulator),
+            Source::Macro(of_macro),
+            Source::KeyTracking,
+        ];
+        let source = sources[usize::from(what / 16 % 3)];
+        match what % 13 {
             0 | 1 => session.turn_sound(drums, value % 32, detents),
             2 => session
                 .choose_sound(drums, hit, |present| with_engine(present, detents))
@@ -978,14 +1184,23 @@ mod tests {
                 session.set_effect(track, slot, Effect::new(kind))
             }
             6 => session.turn_send(value % 6, detents),
-            7 => session
-                .turn_modulator_kind(track, of_modulator, detents)
-                .map(|_| ()),
+            7 => {
+                let kind = ModulatorKind::ALL[usize::from(value) % ModulatorKind::ALL.len()];
+                session.set_modulator_kind(track, of_modulator, kind)
+            }
             8 => session.turn_sound(sampler, value, detents),
+            9 => session.turn_tempo(detents),
+            10 => match number % 4 {
+                3 => session.turn_recording(value % 3, detents),
+                0 => session.turn_key(detents),
+                1 => session.turn_mode(detents),
+                _ => session.turn_seed(detents),
+            },
+            11 => session.turn_macro(track, of_macro, detents).map(|_| ()),
             _ => session
                 .turn_assignment(
                     track,
-                    of_modulator,
+                    source,
                     (Destination::of_instrument(value % 40), None),
                     detents,
                 )
@@ -994,12 +1209,20 @@ mod tests {
         .unwrap();
     }
 
-    fn state(session: &Session) -> (Sounds, Chops, Effects, Modulation) {
+    type Values = (Tempo, (Root, Mode), RecordSettings, u32);
+
+    fn state(session: &Session) -> (Sounds, Chops, Effects, Modulation, Values) {
         (
             session.sounds.clone(),
             session.chops.clone(),
             session.effects,
             session.modulation.clone(),
+            (
+                session.tempo(),
+                session.mode(),
+                session.record_settings(),
+                session.seed(),
+            ),
         )
     }
 
@@ -1019,11 +1242,11 @@ mod tests {
                 *next = state(&session);
             }
             for expected in states.iter().rev().skip(1) {
-                session.undo();
+                session.go_back(false);
                 assert!(state(&session) == *expected, "undo");
             }
             for expected in states.iter().skip(1) {
-                session.redo();
+                session.go_back(true);
                 assert!(state(&session) == *expected, "redo");
             }
         }

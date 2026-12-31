@@ -58,7 +58,9 @@ mod two_cores;
 
 pub use blocks::{BLOCK_FRAMES, BlockKernel, LINE_SAMPLES, Process};
 pub use digest::Digest;
-pub use engine::song::{PlayedSong, SongPlayer, SongSequencer, SongState, SplitTimes};
+pub use engine::song::{
+    DividedTimes, PlayedSong, ReverbPlace, SongPlayer, SongSequencer, SongState, SplitTimes,
+};
 pub use memory::{EngineMemory, Memory};
 pub use probe::{Beside, Misses, Probes};
 pub use two_cores::Job;
@@ -178,18 +180,18 @@ const GENERAL: &[Kernel] = &[
     Kernel::new("exp2", filters::exp2_sweep, (1005, 0x5229_f4da_0149_3070)),
     Kernel::new("tan", filters::tan_sweep, (1005, 0x18f0_1c44_7574_0434)),
     Kernel::new("log2", filters::log2_sweep, (1005, 0x838c_3938_1dfa_9786)),
-    Kernel::from_state("modulation", modulation::run, (433, 0x76b5_9fbd_b19c_8ac4)),
+    Kernel::from_state("modulation", modulation::run, (433, 0x2142_1136_5dc0_6325)),
     Kernel::from_state("sequencer", sequencer::run, (2509, 0x0b9b_af66_92ae_0eed)),
-    Kernel::from_state("project", project::run, (107, 0xf601_de90_384e_6667)),
+    Kernel::from_state("project", project::run, (107, 0xb629_5de4_5d7f_37fa)),
     Kernel::from_state(
         "store-usual",
         project::run_usual,
-        (61, 0x3bff_a293_fbd1_ded9),
+        (61, 0x5050_ed97_402f_1f68),
     ),
     Kernel::from_state(
         "store-largest",
         project::run_largest,
-        (127, 0xf98f_13a7_ce9c_d1c7),
+        (127, 0x7ae9_f80d_0303_f460),
     ),
     Kernel::from_state(
         "store-faults",

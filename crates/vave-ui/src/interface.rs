@@ -9,8 +9,9 @@ use vave_engine::{
     kit::{HitEngine, HitType},
 };
 use vave_seq::{
-    CLIP_STEPS, CLIPS, Changed, ClipId, ClipIndex, ClipStep, Command, Edit, HistoryError, Launch,
-    NoteNumber, PULSES_PER_QUARTER, Pitch, SceneIndex, Status, TRACKS, TrackIndex, TrackStatus,
+    CLIP_STEPS, CLIPS, Changed, ClipId, ClipIndex, ClipStep, Command, Edit, EditError,
+    HistoryError, Launch, NoteNumber, PULSES_PER_QUARTER, Pitch, RecordStatus, SceneIndex, Status,
+    TRACKS, TrackIndex, TrackStatus,
 };
 
 use crate::{
@@ -54,6 +55,9 @@ const WRITE_SIGN_MILLIS: u32 = 200;
 /// How long the sign of a failed request for a project shows, in milliseconds.
 const FAILURE_MILLIS: u32 = 1_000;
 
+/// How long the overview names a macro after its last turn, in milliseconds.
+const MACRO_MILLIS: u32 = 1_000;
+
 /// While an edge of a chop moves, the chop plays again at most this often, in
 /// milliseconds.
 const REPLAY_MILLIS: u32 = 100;
@@ -78,12 +82,12 @@ pub enum Screen {
     Mixer,
     /// The place of the performance effects, which do not exist yet.
     Effects,
-    /// The place of the macros, which do not exist yet.
-    Macros,
-    /// The first of two places without a use yet.
+    /// The first of three places without a use yet.
     FirstFree,
-    /// The second of two places without a use yet.
+    /// The second of three places without a use yet.
     SecondFree,
+    /// The third of three places without a use yet.
+    ThirdFree,
     /// The instrument of the selected track.
     Track,
     /// The step editor of a clip.
@@ -100,7 +104,7 @@ pub enum Screen {
     Modulators,
     /// The pages with the values of a modulator.
     Modulator,
-    /// The list of what a modulator moves.
+    /// The list of what a modulator, a macro, or the key tracking moves.
     Connections,
     /// The three slots of the selected track for insert effects.
     Inserts,
@@ -116,8 +120,10 @@ pub enum Screen {
     DeleteQuestion,
     /// The question whether to save before another project opens.
     SaveQuestion,
-    /// The values of the whole project, so far only with the battery.
+    /// The values of the whole project, with the battery.
     Settings,
+    /// The settings of a recording.
+    Recording,
 }
 
 impl Projects {
@@ -175,12 +181,13 @@ impl Screen {
             }
             Self::Mixer
             | Self::Effects
-            | Self::Macros
             | Self::FirstFree
             | Self::SecondFree
+            | Self::ThirdFree
             | Self::Track
             | Self::Steps
-            | Self::Settings => Self::Overview,
+            | Self::Settings
+            | Self::Recording => Self::Overview,
         }
     }
 
@@ -189,9 +196,9 @@ impl Screen {
         Self::Overview,
         Self::Mixer,
         Self::Effects,
-        Self::Macros,
         Self::FirstFree,
         Self::SecondFree,
+        Self::ThirdFree,
     ];
 
     fn is_for_performing(self) -> bool {
@@ -208,6 +215,7 @@ enum HeldAction {
     },
     Overview,
     Settings,
+    Recording,
     Steps,
     Modulators,
 }
@@ -233,8 +241,9 @@ enum Undo {
     Nothing,
     /// The first launch waits in place of the second one.
     Replace(Launch, Launch),
-    /// The launch also started playback.
-    Stop,
+    /// The launch also started playback. Before it, this launch waited, and the start would have
+    /// played this clip.
+    Stop(Launch, Option<ClipIndex>),
 }
 
 /// A note whose key is down.
@@ -319,6 +328,28 @@ struct Failure {
     since: Option<Time>,
 }
 
+/// A recorded note that the song did not take.
+#[derive(Clone, Copy, Debug)]
+struct LostNote {
+    /// The time from which the sign shows. Another sign in front of it begins the time anew.
+    since: Option<Time>,
+    /// What is full.
+    full: &'static str,
+}
+
+/// What shows over the screen for a short time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Sign {
+    /// The flash is written.
+    Write,
+    /// A request for a project failed.
+    Failure,
+    /// The song begins after this number of beats.
+    CountIn(u8),
+    /// A recorded note has no place, because this is full.
+    Lost(&'static str),
+}
+
 /// The present screen, and what the user selected and holds.
 ///
 /// The caller passes every event with its time to [`handle`](Self::handle), and
@@ -385,6 +416,9 @@ pub struct Interface {
     refusal: Option<HistoryError>,
     projects: Option<Projects>,
     failure: Option<Failure>,
+    lost_note: Option<LostNote>,
+    /// How many recorded notes were lost at the last look.
+    lost_notes: u32,
     /// Whether the interface asks before it opens another project over unsaved changes.
     asks_to_save: bool,
     /// The number of events, each of which can change what the display shows.
@@ -467,7 +501,7 @@ impl Interface {
             chop_view: View::default(),
             edge: Edge::Start,
             replay: None,
-            waves: Waves::new(),
+            waves: const { Waves::new() },
             holds: [None; Key::COUNT as usize],
             tapped: None,
             held: None,
@@ -476,10 +510,12 @@ impl Interface {
             refusal: None,
             projects: None,
             failure: None,
+            lost_note: None,
+            lost_notes: 0,
             asks_to_save: false,
             events: 0,
             wanted_for: None,
-            breakwater: Breakwater::new(),
+            breakwater: const { Breakwater::new() },
             battery: Battery::default(),
             lost: [false; TRACKS],
         }
@@ -674,10 +710,12 @@ impl Interface {
             self.failure = None;
             self.events = self.events.wrapping_add(1);
         }
+        self.forget_turned_macro(now);
         if self.project_request().is_some() {
             self.show_write(now);
             return;
         }
+        self.store_recorded(session, now);
         let played = self.played_track();
         let is_over = |tapped: &mut TappedNote| now.millis_since(tapped.since) >= DOUBLE_TAP_MILLIS;
         if self.tapped.as_mut().is_some_and(is_over) {
@@ -763,7 +801,7 @@ impl Interface {
             self.end_replay(session);
         }
         if !matches!(event, Event::Release(_)) {
-            self.modulation.forget_limit();
+            self.modulation.forget_refusal();
         }
         match event {
             Event::Press(Control::Key(key)) => self.press_key(key, session, now),
@@ -792,7 +830,10 @@ impl Interface {
     /// Returns what stands for the picture that [`draw`](Self::draw) would draw now.
     #[must_use]
     pub fn shown(&self, session: &Session, now: Time) -> Shown {
-        Shown::new(self, session, now, [self.events, session.changes()])
+        let [events, changes] = self.macro_changes();
+        let events = self.events.wrapping_sub(events);
+        let changes = session.changes().wrapping_sub(changes);
+        Shown::new(self, session, now, [events, changes])
     }
 
     /// Tells the session which values the screen needs.
@@ -804,9 +845,11 @@ impl Interface {
         }
     }
 
-    /// Returns the breakwater if the present screen shows it.
+    /// Returns the breakwater if the present screen shows it. The macros of an armed track take its
+    /// place.
     pub(crate) fn shown_breakwater(&self) -> Option<&Breakwater> {
-        let is_shown = self.screen == Screen::Overview && !self.is_assigning();
+        let is_shown =
+            self.screen == Screen::Overview && self.armed.is_none() && !self.is_assigning();
         is_shown.then_some(&self.breakwater)
     }
 
@@ -851,15 +894,19 @@ impl Interface {
             .is_some_and(|projects| projects.is_right)
     }
 
-    /// Returns whether the sign of a write shows.
-    pub(crate) fn shows_write(&self) -> bool {
+    /// Returns what shows over the screen now.
+    pub(crate) fn sign(&self, session: &Session) -> Option<Sign> {
         let projects = self.projects.as_ref();
-        projects.is_some_and(|projects| projects.shows_write)
-    }
-
-    /// Returns whether the sign of a failed request shows.
-    pub(crate) const fn shows_failure(&self) -> bool {
-        self.failure.is_some()
+        if projects.is_some_and(|projects| projects.shows_write) {
+            return Some(Sign::Write);
+        }
+        if self.failure.is_some() {
+            return Some(Sign::Failure);
+        }
+        if let RecordStatus::CountIn(_, beats) = session.recording() {
+            return Some(Sign::CountIn(beats));
+        }
+        self.lost_note.map(|note| Sign::Lost(note.full))
     }
 
     pub(crate) const fn track(&self) -> TrackIndex {
@@ -1053,9 +1100,9 @@ impl Interface {
                 Screen::Projects => false,
                 Screen::Mixer
                 | Screen::Effects
-                | Screen::Macros
                 | Screen::FirstFree
                 | Screen::SecondFree
+                | Screen::ThirdFree
                 | Screen::Track
                 | Screen::Steps
                 | Screen::Note
@@ -1071,7 +1118,8 @@ impl Interface {
                 | Screen::ProjectActions
                 | Screen::DeleteQuestion
                 | Screen::SaveQuestion
-                | Screen::Settings => true,
+                | Screen::Settings
+                | Screen::Recording => true,
             }),
             Button::Save => Light::solid_if(
                 can_write
@@ -1091,14 +1139,19 @@ impl Interface {
                 let direction = if button == Button::OctaveUp { 1 } else { -1 };
                 Light::solid_if(self.octave_move(direction, session).is_some())
             }
-            Button::Rec if self.screen == Screen::Overview => match self.armed {
-                None => Light::Solid,
-                Some(_) => Light::Beat,
+            Button::Rec => match session.recording() {
+                RecordStatus::Waiting(_) | RecordStatus::CountIn(..) => Light::Fast,
+                RecordStatus::Recording(_) => Light::Beat,
+                RecordStatus::Off if self.screen != Screen::Overview => {
+                    Light::solid_if(self.can_record())
+                }
+                RecordStatus::Off if self.armed.is_some() => Light::Beat,
+                RecordStatus::Off => Light::Solid,
             },
             Button::Glo => Light::Pulse,
             Button::Lfo if self.can_open_modulators() => Light::Pulse,
             Button::Fx => Light::solid_if(self.effects_target().is_some()),
-            Button::Seq | Button::Lfo | Button::Arp | Button::Rec => Light::Off,
+            Button::Seq | Button::Lfo | Button::Arp => Light::Off,
         }
     }
 
@@ -1120,9 +1173,9 @@ impl Interface {
             Screen::Overview
             | Screen::Mixer
             | Screen::Effects
-            | Screen::Macros
             | Screen::FirstFree
             | Screen::SecondFree
+            | Screen::ThirdFree
             | Screen::Track
             | Screen::Steps
             | Screen::Note
@@ -1133,7 +1186,8 @@ impl Interface {
             | Screen::Inserts
             | Screen::Insert
             | Screen::Sends
-            | Screen::Settings => false,
+            | Screen::Settings
+            | Screen::Recording => false,
         }
     }
 
@@ -1144,9 +1198,9 @@ impl Interface {
             Screen::Overview | Screen::Track | Screen::Steps | Screen::Chop | Screen::Sound => true,
             Screen::Mixer
             | Screen::Effects
-            | Screen::Macros
             | Screen::FirstFree
             | Screen::SecondFree
+            | Screen::ThirdFree
             | Screen::Note
             | Screen::Engines
             | Screen::Modulators
@@ -1159,8 +1213,23 @@ impl Interface {
             | Screen::ProjectActions
             | Screen::DeleteQuestion
             | Screen::SaveQuestion
-            | Screen::Settings => false,
+            | Screen::Settings
+            | Screen::Recording => false,
         }
+    }
+
+    /// Returns whether REC begins a take on the track of the screen. On the overview, it arms a
+    /// track instead.
+    const fn can_record(&self) -> bool {
+        matches!(
+            self.screen,
+            Screen::Track
+                | Screen::Steps
+                | Screen::Chop
+                | Screen::Sound
+                | Screen::Inserts
+                | Screen::Insert
+        )
     }
 
     /// Returns whether SEQ with EDIT opens the step editor. HOME leads to it from the pages of
@@ -1177,9 +1246,9 @@ impl Interface {
             | Screen::Insert => true,
             Screen::Mixer
             | Screen::Effects
-            | Screen::Macros
             | Screen::FirstFree
             | Screen::SecondFree
+            | Screen::ThirdFree
             | Screen::Steps
             | Screen::Note
             | Screen::Engines
@@ -1189,7 +1258,8 @@ impl Interface {
             | Screen::ProjectActions
             | Screen::DeleteQuestion
             | Screen::SaveQuestion
-            | Screen::Settings => false,
+            | Screen::Settings
+            | Screen::Recording => false,
         }
     }
 
@@ -1205,9 +1275,9 @@ impl Interface {
             | Screen::Inserts
             | Screen::Insert => true,
             Screen::Effects
-            | Screen::Macros
             | Screen::FirstFree
             | Screen::SecondFree
+            | Screen::ThirdFree
             | Screen::Note
             | Screen::Engines
             | Screen::Modulators
@@ -1218,7 +1288,8 @@ impl Interface {
             | Screen::ProjectActions
             | Screen::DeleteQuestion
             | Screen::SaveQuestion
-            | Screen::Settings => false,
+            | Screen::Settings
+            | Screen::Recording => false,
         }
     }
 
@@ -1232,6 +1303,7 @@ impl Interface {
             }
             (Button::Glo, Button::Home) => (HeldAction::Overview, self.screen != Screen::Overview),
             (Button::Glo, Button::Edit) => (HeldAction::Settings, self.screen != Screen::Settings),
+            (Button::Glo, Button::Rec) => (HeldAction::Recording, self.can_record()),
             (Button::Seq, Button::Edit) => (HeldAction::Steps, true),
             (Button::Lfo, Button::Edit) => (HeldAction::Modulators, true),
             _ => return None,
@@ -1355,15 +1427,15 @@ impl Interface {
             (_, Screen::Steps) => {
                 is_marked || is_down && Session::kind(self.track) == TrackKind::Synthesizer
             }
-            (_, Screen::Note | Screen::Settings) => false,
+            (_, Screen::Note | Screen::Settings | Screen::Recording) => false,
             (
                 _,
                 Screen::Overview
                 | Screen::Mixer
                 | Screen::Effects
-                | Screen::Macros
                 | Screen::FirstFree
                 | Screen::SecondFree
+                | Screen::ThirdFree
                 | Screen::Engines
                 | Screen::Sends
                 | Screen::Projects
@@ -1487,9 +1559,9 @@ impl Interface {
                 Screen::Overview
                 | Screen::Mixer
                 | Screen::Effects
-                | Screen::Macros
                 | Screen::FirstFree
                 | Screen::SecondFree
+                | Screen::ThirdFree
                 | Screen::Track
                 | Screen::Note
                 | Screen::Chop
@@ -1505,7 +1577,8 @@ impl Interface {
                 | Screen::ProjectActions
                 | Screen::DeleteQuestion
                 | Screen::SaveQuestion
-                | Screen::Settings,
+                | Screen::Settings
+                | Screen::Recording,
             ) => Action::Nothing,
         };
         self.hold_key(key, action, now);
@@ -1527,9 +1600,9 @@ impl Interface {
             Screen::Overview
             | Screen::Mixer
             | Screen::Effects
-            | Screen::Macros
             | Screen::FirstFree
             | Screen::SecondFree
+            | Screen::ThirdFree
             | Screen::Steps
             | Screen::Note
             | Screen::Engines
@@ -1538,7 +1611,8 @@ impl Interface {
             | Screen::SaveQuestion
             | Screen::Settings
             | Screen::ProjectActions
-            | Screen::DeleteQuestion => false,
+            | Screen::DeleteQuestion
+            | Screen::Recording => false,
         }
     }
 
@@ -1665,9 +1739,9 @@ impl Interface {
                 Screen::Overview
                 | Screen::Mixer
                 | Screen::Effects
-                | Screen::Macros
                 | Screen::FirstFree
                 | Screen::SecondFree
+                | Screen::ThirdFree
                 | Screen::Track
                 | Screen::Steps
                 | Screen::Note
@@ -1678,13 +1752,14 @@ impl Interface {
                 | Screen::Inserts
                 | Screen::Insert
                 | Screen::Sends
-                | Screen::Settings => {}
+                | Screen::Settings
+                | Screen::Recording => {}
             },
             Button::Save if self.screen == Screen::SaveQuestion => {
                 self.leave_project(true, session);
             }
             Button::Save => self.save(session),
-            Button::Rec => self.armed = (self.armed != Some(self.track)).then_some(self.track),
+            Button::Rec => self.press_record(session),
             Button::Fx => {
                 if let Some(screen) = self.effects_target() {
                     self.show(screen, session);
@@ -1703,13 +1778,45 @@ impl Interface {
         match action {
             HeldAction::GoBack { is_redo } => self.go_back(is_redo, session),
             HeldAction::Overview => self.show(Screen::Overview, session),
-            HeldAction::Settings => {
-                let before = self.screen;
-                self.show(Screen::Settings, session);
-                self.before_settings = before;
-            }
+            HeldAction::Settings => self.open_settings(Screen::Settings, session),
+            HeldAction::Recording => self.open_settings(Screen::Recording, session),
             HeldAction::Steps => self.open_steps(self.clip(), session),
-            HeldAction::Modulators => self.show(Screen::Modulators, session),
+            HeldAction::Modulators => self.open_modulators(session),
+        }
+    }
+
+    /// Opens settings from which HOME leads back to the present screen.
+    fn open_settings(&mut self, settings: Screen, session: &mut Session) {
+        self.let_go();
+        let before = if matches!(self.screen, Screen::Settings | Screen::Recording) {
+            self.before_settings
+        } else {
+            self.screen
+        };
+        self.show(settings, session);
+        self.before_settings = before;
+    }
+
+    /// Ends a take, on every screen, or lets one begin on the track of the screen. On the
+    /// overview, arms the selected track instead, or ends this.
+    ///
+    /// In a running song, the last clip of the track starts if it plays none, and in a step editor
+    /// the one that is open.
+    fn press_record(&mut self, session: &mut Session) {
+        if session.recording() != RecordStatus::Off {
+            session.command(Command::EndRecording);
+        } else if self.screen == Screen::Overview {
+            self.armed = (self.armed != Some(self.track)).then_some(self.track);
+        } else if self.can_record() {
+            session.command(Command::Record(self.track));
+            let clip = self.clip();
+            let chosen = session.chosen(self.track);
+            let is_in_view = self.screen == Screen::Steps;
+            if session.is_running()
+                && (chosen.is_none() || is_in_view && chosen != Some(clip.clip()))
+            {
+                let_wait(session, self.track, Launch::Start(clip.clip()));
+            }
         }
     }
 
@@ -1767,7 +1874,16 @@ impl Interface {
                         let_wait(session, clip.track(), before);
                     }
                 }
-                Undo::Stop => session.command(Command::Stop),
+                Undo::Stop(before, chosen) => {
+                    stop_and_keep_take(session);
+                    let track = clip.track();
+                    let_wait(session, track, before);
+                    if let Some(chosen) = chosen
+                        && session.chosen(track) != Some(chosen)
+                    {
+                        let_wait(session, track, Launch::Start(chosen));
+                    }
+                }
             }
         }
         if let Some(target) = target {
@@ -1871,8 +1987,10 @@ impl Interface {
     }
 
     fn go_up(&mut self, session: &mut Session) {
-        let above = if self.screen == Screen::Settings {
+        let above = if matches!(self.screen, Screen::Settings | Screen::Recording) {
             self.before_settings
+        } else if self.screen == Screen::Connections {
+            self.leave_connections()
         } else {
             self.screen.above()
         };
@@ -1934,6 +2052,7 @@ impl Interface {
     /// user wants it.
     fn leave_project(&mut self, saves: bool, session: &mut Session) {
         self.finish_notes(session);
+        self.finish_take(session);
         let Some(projects) = &mut self.projects else {
             return;
         };
@@ -1975,6 +2094,7 @@ impl Interface {
     /// Asks to save the project, which needs a song that is stopped.
     fn save(&mut self, session: &mut Session) {
         self.finish_notes(session);
+        self.finish_take(session);
         if let Some(projects) = &mut self.projects {
             projects.request = projects.open.map(ProjectRequest::Save);
         }
@@ -2045,12 +2165,13 @@ impl Interface {
                 | Screen::DeleteQuestion
                 | Screen::SaveQuestion
                 | Screen::Settings
+                | Screen::Recording
                 | Screen::Overview
                 | Screen::Mixer
                 | Screen::Effects
-                | Screen::Macros
                 | Screen::FirstFree
-                | Screen::SecondFree,
+                | Screen::SecondFree
+                | Screen::ThirdFree,
                 _,
             ) => None,
         }
@@ -2083,23 +2204,16 @@ impl Interface {
         }
     }
 
-    /// Changes the value of the sound that a knob has on the present screen.
-    /// A stopped song lets the user hear a changed chop. A chop that plays changes at once.
-    fn turn_sound(&mut self, knob: usize, detents: i8, session: &mut Session, now: Time) {
+    /// Changes the value of the sound that a knob has on the present screen. What sounds already
+    /// follows it, and nothing starts.
+    fn turn_sound(&mut self, knob: usize, detents: i8, session: &mut Session) {
         let knobs = self.sound_knobs(session);
         let Some(Some(number)) = knobs.and_then(|knobs| knobs.get(knob).copied()) else {
             return;
         };
         if Sounds::can_turn(self.track, number) {
-            let before = session.value(self.track, number);
             let result = session.turn_sound(self.track, number, detents);
             self.note(result);
-            if self.shows_chop_pages()
-                && !session.is_running()
-                && session.value(self.track, number) != before
-            {
-                self.let_hear(session, now);
-            }
         }
     }
 
@@ -2148,29 +2262,47 @@ impl Interface {
             Knob::Four => 3,
         };
         match self.screen {
-            Screen::Overview => change_strip(number, MixerRow::Level, detents, session),
+            Screen::Overview => match self.armed {
+                Some(track) => self.turn_macro(track, number, detents, session, now),
+                None => change_strip(number, MixerRow::Level, detents, session),
+            },
             Screen::Mixer => change_strip(number, self.mixer_row, detents, session),
             Screen::Steps | Screen::Note => self.change_notes(number, detents, session),
             Screen::Chop => self.turn_chop(number, detents, session, now),
-            Screen::Track | Screen::Sound => self.turn_sound(number.into(), detents, session, now),
+            Screen::Track | Screen::Sound => self.turn_sound(number.into(), detents, session),
             Screen::Modulator => self.turn_field(number.into(), detents, session),
             Screen::Connections if number == 0 => self.turn_connection(detents, session),
             Screen::Inserts | Screen::Insert | Screen::Sends => {
                 self.turn_effect(number, detents, session);
             }
             Screen::Effects
-            | Screen::Macros
             | Screen::FirstFree
             | Screen::SecondFree
+            | Screen::ThirdFree
             | Screen::Engines
             | Screen::Modulators
             | Screen::Connections
             | Screen::Projects
             | Screen::ProjectActions
             | Screen::DeleteQuestion
-            | Screen::SaveQuestion
-            | Screen::Settings => {}
+            | Screen::SaveQuestion => {}
+            Screen::Settings => self.turn_setting(number, detents, session),
+            Screen::Recording => {
+                let result = session.turn_recording(number, detents);
+                self.note(result);
+            }
         }
+    }
+
+    /// Does what a knob from 0 to 3 does on the page of the settings.
+    fn turn_setting(&mut self, knob: u8, detents: i8, session: &mut Session) {
+        let result = match knob {
+            0 => session.turn_tempo(detents),
+            1 => session.turn_key(detents),
+            2 => session.turn_mode(detents),
+            _ => session.turn_seed(detents),
+        };
+        self.note(result);
     }
 
     fn turn_algorithm(&mut self, detents: i8, session: &mut Session, now: Time) {
@@ -2191,9 +2323,9 @@ impl Interface {
             Screen::Overview
             | Screen::Mixer
             | Screen::Effects
-            | Screen::Macros
             | Screen::FirstFree
             | Screen::SecondFree
+            | Screen::ThirdFree
             | Screen::Steps
             | Screen::Note
             | Screen::Chop
@@ -2203,7 +2335,8 @@ impl Interface {
             | Screen::ProjectActions
             | Screen::DeleteQuestion
             | Screen::SaveQuestion
-            | Screen::Settings => {}
+            | Screen::Settings
+            | Screen::Recording => {}
         }
     }
 
@@ -2317,16 +2450,17 @@ impl Interface {
             (Screen::Track, TrackKind::Sampler)
             | (
                 Screen::Effects
-                | Screen::Macros
                 | Screen::FirstFree
                 | Screen::SecondFree
+                | Screen::ThirdFree
                 | Screen::Note
                 | Screen::Sound
                 | Screen::Modulator
                 | Screen::Engines
                 | Screen::Sends
                 | Screen::DeleteQuestion
-                | Screen::Settings,
+                | Screen::Settings
+                | Screen::Recording,
                 _,
             ) => {}
         }
@@ -2414,9 +2548,10 @@ impl Interface {
             return Action::Clip(clip, Undo::Nothing);
         }
         if !session.is_running() {
+            let chosen = session.chosen(track);
             let_wait(session, track, start);
-            session.command(Command::Start);
-            return Action::Clip(clip, Undo::Stop);
+            self.start_song(session);
+            return Action::Clip(clip, Undo::Stop(before, chosen));
         }
         let next = match before {
             Launch::Stop | Launch::Start(_) if is_playing => Launch::Keep,
@@ -2445,14 +2580,18 @@ impl Interface {
         };
         self.launch_scene(scene, session);
         if !session.is_running() {
-            session.command(Command::Start);
+            self.start_song(session);
         }
         Action::Nothing
     }
 
     /// Starts playback with the clips that played last, or with the first scene. In a
     /// step editor, its clip plays too.
+    ///
+    /// The first scene does not choose the clip of a waiting take, because the user has not
+    /// chosen the scene.
     fn start(&mut self, session: &mut Session) {
+        let last = self.clip_for_take(session);
         if matches!(self.screen, Screen::Steps | Screen::Note) {
             let clip = self.clip();
             session.command(Command::Launch(clip.track(), Launch::Start(clip.clip())));
@@ -2461,7 +2600,28 @@ impl Interface {
         {
             self.launch_scene(scene, session);
         }
+        if let Some(clip) = last {
+            self.remember(clip);
+            let_wait(session, clip.track(), Launch::Start(clip.clip()));
+        }
+        self.start_song(session);
+    }
+
+    /// Starts playback, with a clip for a waiting take.
+    fn start_song(&self, session: &mut Session) {
+        if let Some(clip) = self.clip_for_take(session) {
+            let_wait(session, clip.track(), Launch::Start(clip.clip()));
+        }
         session.command(Command::Start);
+    }
+
+    /// Returns the last clip of the track of a waiting take if the track would play none.
+    fn clip_for_take(&self, session: &Session) -> Option<ClipId> {
+        let RecordStatus::Waiting(track) = session.recording() else {
+            return None;
+        };
+        let is_free = session.chosen(track).is_none();
+        is_free.then(|| ClipId::new(track, self.clip_of(track)))
     }
 
     /// Plays a track with a key, and selects the hit or the chop of the key there.
@@ -2753,6 +2913,48 @@ impl Interface {
         }
     }
 
+    /// Puts the next recorded note into its clip, and notices notes that found no place.
+    fn store_recorded(&mut self, session: &mut Session, now: Time) {
+        self.store_next(session);
+        let is_hidden =
+            self.failure.is_some() || matches!(session.recording(), RecordStatus::CountIn(..));
+        if let Some(note) = &mut self.lost_note {
+            if is_hidden {
+                note.since = None;
+            } else if now.millis_since(*note.since.get_or_insert(now)) >= FAILURE_MILLIS {
+                self.lost_note = None;
+            }
+        }
+    }
+
+    /// Returns whether a recorded note was ready for its clip.
+    fn store_next(&mut self, session: &mut Session) -> bool {
+        let stored = session.store_recorded();
+        let result = stored.unwrap_or(Ok(()));
+        self.note(result);
+        let lost = session.lost_notes();
+        if lost > self.lost_notes {
+            let full = match result {
+                Err(HistoryError::Edit(EditError::StepFull)) => "Step",
+                Err(HistoryError::Edit(EditError::ClipFull)) => "Clip",
+                Err(HistoryError::Edit(EditError::NotePoolFull)) => "Song",
+                _ => "Take",
+            };
+            self.lost_note = Some(LostNote { since: None, full });
+        }
+        self.lost_notes = lost;
+        stored.is_some()
+    }
+
+    /// Stops playback and puts every recorded note into its clip, so that the song has all of
+    /// them when it is saved.
+    fn finish_take(&mut self, session: &mut Session) {
+        if session.is_running() {
+            session.command(Command::Stop);
+        }
+        while self.store_next(session) {}
+    }
+
     const fn note(&mut self, result: Result<(), HistoryError>) {
         if let Err(error) = result {
             self.refusal = Some(error);
@@ -2794,18 +2996,14 @@ impl Interface {
         self.finish_tap(session);
         self.let_go_of_notes(session);
         let before = *session.effects();
-        let changed = if is_redo {
-            session.redo()
-        } else {
-            session.undo()
-        };
+        let changed = session.go_back(is_redo);
         if let Some(Changed::Other(key)) = changed
             && let Some(UndoKey::Modulation(track, part)) = UndoKey::from_number(key)
             && track == self.track
         {
             self.show_changed_modulator(part, session);
         }
-        if self.screen == Screen::Settings
+        if matches!(self.screen, Screen::Settings | Screen::Recording)
             && self.before_settings == Screen::Chop
             && let Some(Changed::Other(key)) = changed
             && let Some(UndoKey::Chop(number)) = UndoKey::from_number(key)
@@ -2845,9 +3043,9 @@ impl Interface {
                 Screen::Overview
                 | Screen::Mixer
                 | Screen::Effects
-                | Screen::Macros
                 | Screen::FirstFree
                 | Screen::SecondFree
+                | Screen::ThirdFree
                 | Screen::Track
                 | Screen::Steps
                 | Screen::Note
@@ -2864,7 +3062,8 @@ impl Interface {
                 | Screen::ProjectActions
                 | Screen::DeleteQuestion
                 | Screen::SaveQuestion
-                | Screen::Settings,
+                | Screen::Settings
+                | Screen::Recording,
             ) => {}
         }
         self.show_changed_effects(&before, session);
@@ -2993,7 +3192,7 @@ impl Interface {
 }
 
 /// Returns a number moved by `detents` within `0..count`.
-fn moved(number: u8, detents: i8, count: usize) -> u8 {
+pub(crate) fn moved(number: u8, detents: i8, count: usize) -> u8 {
     let last = u8::try_from(count.saturating_sub(1)).unwrap_or(u8::MAX);
     number.saturating_add_signed(detents).min(last)
 }
@@ -3007,6 +3206,20 @@ fn clip_of_key(number: u8) -> Option<ClipId> {
 fn clips_of_scene(scene: SceneIndex) -> impl Iterator<Item = ClipId> {
     let clip = ClipIndex::new(scene.number()).ok();
     TrackIndex::all().filter_map(move |track| Some(ClipId::new(track, clip?)))
+}
+
+/// Stops playback. A take of the song then waits for the next start, as it did before this one.
+fn stop_and_keep_take(session: &mut Session) {
+    let take = match session.recording() {
+        RecordStatus::Off => None,
+        RecordStatus::Waiting(track)
+        | RecordStatus::CountIn(track, _)
+        | RecordStatus::Recording(track) => Some(track),
+    };
+    session.command(Command::Stop);
+    if let Some(track) = take {
+        session.command(Command::Record(track));
+    }
 }
 
 /// Lets a launch wait on a track in place of any other one.

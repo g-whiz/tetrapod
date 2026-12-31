@@ -1,6 +1,6 @@
 use vave_mod::{
     Interpolation, Lane, LaneIndex, Modulator, ModulatorKind, Norm, ParameterIndex, PatchChange,
-    Place, Scope, SlotIndex, TICK_FRAMES, TrackModulation,
+    Place, SlotIndex, TICK_FRAMES, TrackModulation,
 };
 use vave_seq::{
     BLOCK_FRAMES, BlockOutput, ClipId, ClipSettings, ClipStep, Clock, Command, Degree, Edit, Event,
@@ -21,7 +21,7 @@ fn lane(number: u8) -> LaneIndex {
 /// second one has choices.
 fn lfo(stage: &mut Stage) -> [ParameterIndex; 2] {
     let slot = SlotIndex::new(0).unwrap();
-    let modulator = Modulator::new(ModulatorKind::Lfo, Scope::Track);
+    let modulator = Modulator::new(ModulatorKind::Lfo);
     let patch = &mut stage.patches[0];
     patch
         .apply(&PatchChange::Slot(slot, Some(modulator)))
@@ -568,7 +568,7 @@ fn a_new_module_takes_its_lanes_along_in_every_clip_of_the_track() {
             .song
             .change_patch(track(0), &mut stage.patches[0], &change)
     };
-    let voices = Modulator::new(ModulatorKind::Lfo, Scope::Voice);
+    let voices = Modulator::new(ModulatorKind::Lfo);
     change(Some(voices)).unwrap();
     let refused = PatchChange::Module(Place::Slot(slot), None);
     assert!(
@@ -579,7 +579,7 @@ fn a_new_module_takes_its_lanes_along_in_every_clip_of_the_track() {
     );
     assert_eq!(stage.song.free_lane_pages(), used);
 
-    let steps = Modulator::new(ModulatorKind::Steps, Scope::Track);
+    let steps = Modulator::new(ModulatorKind::Steps);
     let change = PatchChange::Slot(slot, Some(steps));
     stage
         .song

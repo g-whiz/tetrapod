@@ -23,7 +23,7 @@ const BREAKS: &str = "../../assets/breaks/breaks.bin";
 const TEST_RAM_CODE: &str = "ram-code.txt";
 const RELEASE_RAM_CODE: &str = "ram-code-release.txt";
 /// The most bytes that these functions may take.
-const RAM_CODE_BYTES: u32 = 93 * 1024;
+const RAM_CODE_BYTES: u32 = 92 * 1024;
 /// What they have to leave free below the stacks of the first core.
 const RESERVED_BYTES: u32 = 4 * 1024;
 /// The crates whose functions may run from RAM, as their names appear in those of
@@ -60,9 +60,7 @@ fn features() -> String {
 /// constants to others.
 ///
 /// The section lies as high as its largest size allows, because a call reaches 4 MiB and the
-/// flash begins 3.5 to 4 MiB above the RAM. Higher code reaches more of the flash. The last
-/// line of the list comes first, because the synthesizer at its beginning calls functions of
-/// the compiler, which lie at the end of the code in flash.
+/// flash begins 3.5 to 4 MiB above the RAM. Higher code reaches more of the flash.
 ///
 /// The section is not part of what the start-up code of `fm1` copies, because the watchdog
 /// does not run yet at that time. The firmware copies it from `__ram_code_load` on to
@@ -81,7 +79,7 @@ fn ram_code_script(list: &str, names: &str, has_driver: bool) -> Result<String, 
     let mut script = format!(
         "SECTIONS {{\n  .ram_code MAX(ALIGN(__data_end, 4), __interrupt_stack_end - {most}) : {load}ALIGN(4) {{\n"
     );
-    for name in names.lines().rev().filter(|line| !line.starts_with('#')) {
+    for name in names.lines().filter(|line| !line.starts_with('#')) {
         let is_known = RAM_CODE_CRATES.iter().any(|start| name.starts_with(start));
         let is_plain = |letter: char| letter.is_ascii_alphanumeric() || "_*".contains(letter);
         if !is_known || !name.chars().all(is_plain) {

@@ -6,9 +6,13 @@
 )]
 
 #[cfg(test)]
+mod chops;
+#[cfg(test)]
 mod effects;
 #[cfg(test)]
 mod hits;
+#[cfg(test)]
+mod macros;
 #[cfg(test)]
 mod moved_hits;
 #[cfg(test)]
@@ -18,7 +22,7 @@ use vave_demo::{
     Breaks, ComputedBreaks, Frame, Job, Keeper, KeeperMemory, Memory, RamFlash, Sound,
 };
 use vave_dsp::{decoder::Speed, three_bit::Decoder};
-use vave_engine::{Cores, OneCore, Recording};
+use vave_engine::{Cores, OneCore, Recording, chops::ChopSpeed};
 use vave_mod::{
     Connection, Modulator, ModulatorCurve, ModulatorKind, ModulatorPosition, Patch, Place,
     SlotIndex, Source,
@@ -265,9 +269,15 @@ fn each_project_has_its_own_chops() {
         send(&tap(sel));
         send(&tap(sel))
     };
+    let mut at_the_tempo = first.clone();
+    for (number, chop) in (0..16).map(|number| (number, first.get(number).unwrap())) {
+        let settings = chop.settings().with_speed(ChopSpeed::Tempo);
+        let chop = chop.with_settings(settings);
+        at_the_tempo.set(number, Some(chop)).unwrap();
+    }
     assert_eq!(
         open(1),
-        first,
+        at_the_tempo,
         "an empty project has the chops of the breaks"
     );
     assert_eq!(open(-1), changed, "the first project is as it was saved");
@@ -473,6 +483,19 @@ impl Cores<Job<'_>> for Swapped {
     }
 }
 
+/// Loses the second processor after its work, before it reports the end.
+struct Unreported(Swapped);
+
+impl Cores<Job<'_>> for Unreported {
+    fn join(&mut self, here: impl FnOnce(), there: &mut Job<'_>) -> bool {
+        if !self.0.join(here, there) {
+            there.run();
+            return false;
+        }
+        true
+    }
+}
+
 /// Plays tracks of the demo song, and returns its frames and whether the second processor was
 /// lost.
 fn play_on(
@@ -480,11 +503,23 @@ fn play_on(
     tracks: impl IntoIterator<Item = u8>,
     seconds: usize,
 ) -> (Vec<Frame>, bool) {
+    play_changed_on(cores, tracks, seconds, |_| {})
+}
+
+/// Does what [`play_on`] does after `change`, which starts on the first screen.
+fn play_changed_on(
+    cores: &mut impl for<'a> Cores<Job<'a>>,
+    tracks: impl IntoIterator<Item = u8>,
+    seconds: usize,
+    change: impl FnOnce(&mut dyn FnMut(Event)),
+) -> (Vec<Frame>, bool) {
     let mut session = Box::new(Session::new());
     let memory = Box::leak(Box::new(Memory::new()));
     let breaks = Breaks::Computed(Box::leak(Box::new(ComputedBreaks::new())));
     let (mut sound, filled) = Sound::with_demo(memory, breaks, &mut session);
     filled.unwrap();
+    let mut interface = Interface::new();
+    change(&mut |event| interface.handle(event, &mut session, Time::from_millis(0)));
     for track in tracks {
         let launch = Launch::Start(ClipIndex::new(0).unwrap());
         session.command(Command::Launch(TrackIndex::new(track).unwrap(), launch));
@@ -631,8 +666,11 @@ fn connection_of(patch: &Patch, assignment: Option<Assignment>) -> Option<Connec
     let assignment = assignment?;
     let (place, number) = assignment.target();
     let target = patch.parameter(place, number).unwrap();
-    let source = Source::Slot(assignment.slot());
-    Some(Connection::new(source, target, assignment.amount()))
+    Some(Connection::new(
+        assignment.source(),
+        target,
+        assignment.amount(),
+    ))
 }
 
 #[test]
@@ -652,7 +690,7 @@ fn the_patch_follows_the_kind_the_values_and_the_steps_of_a_modulator() {
         let modulators = session.modulation().track(drums);
         for slot in SlotIndex::all() {
             let settings = modulators.get(slot);
-            let modulator = Modulator::new(settings.kind(), settings.scope());
+            let modulator = Modulator::new(settings.kind());
             assert_eq!(patch.slot(slot), Some(modulator), "{events:?}");
             for parameter in settings.kind().descriptor().parameters() {
                 let number = parameter.number();
@@ -685,7 +723,9 @@ fn the_patch_follows_the_kind_the_values_and_the_steps_of_a_modulator() {
         let assignments = session.modulation().track(drums).assignments();
         let slot = SlotIndex::new(slot).unwrap();
         let assignments = assignments.iter().flatten();
-        assignments.filter(|other| other.slot() == slot).count()
+        assignments
+            .filter(|other| other.source() == Source::Slot(slot))
+            .count()
     };
     assert_eq!([count(&session, 0), count(&session, 1)], [16, 16]);
     follow(&mut session, &[Event::Press(lfo)]);
@@ -748,11 +788,53 @@ fn the_patches_accept_every_connection_that_the_screens_offer() {
 }
 
 #[test]
-fn a_lost_processor_leaves_only_the_echoes_of_the_synthesizers() {
+fn a_lost_processor_leaves_only_the_repeats_of_the_synthesizers() {
     let (frames, is_alone) = play_on(&mut Swapped::new(344), 2..4, 12);
     assert!(is_alone);
     assert!(peak(&frames[..SECOND]) > 1 << 14);
     assert_eq!(peak(&frames[11 * SECOND..]), 0);
+}
+
+#[test]
+fn a_lost_processor_takes_the_reverb_and_nothing_else_from_the_drums_and_the_sampler() {
+    const LOSS: usize = 344;
+    let throw = |send: &mut dyn FnMut(Event)| {
+        press(send, Key::black(1).unwrap());
+        for track in 0..2 {
+            send(Event::Press(Control::Key(mixer_key(track, 3))));
+        }
+    };
+    let (whole, _) = play_changed_on(&mut OneCore, 0..2, 6, throw);
+    let (lost, is_alone) = play_changed_on(&mut Swapped::new(LOSS), 0..2, 6, throw);
+    let (without, _) = play_changed_on(&mut Swapped::new(0), 0..2, 6, throw);
+    assert!(is_alone);
+    let before = LOSS * 128;
+    assert!(
+        first_difference(&lost[..before], &whole[..before]).is_none(),
+        "the loss changes what came before"
+    );
+    assert!(
+        difference(&lost[..before], &without[..before]) > 1 << 12,
+        "the reverb was never heard"
+    );
+    let settled = before + SECOND;
+    assert!(peak(&lost[settled..]) > 1 << 16);
+    let rest = difference(&lost[settled..], &without[settled..]);
+    assert!(rest <= 8, "the outputs differ by {rest}");
+    let mut unreported = Unreported(Swapped::new(LOSS));
+    let (written, _) = play_changed_on(&mut unreported, 0..2, 6, throw);
+    assert!(
+        first_difference(&written, &lost).is_none(),
+        "echoes of a lost processor are heard"
+    );
+}
+
+fn difference(one: &[Frame], other: &[Frame]) -> u32 {
+    let pairs = one.iter().flatten().zip(other.iter().flatten());
+    pairs
+        .map(|(one, other)| one.abs_diff(*other))
+        .max()
+        .unwrap_or(0)
 }
 
 /// Plays one track of the demo song for a second and a half after `change`, which starts on the
@@ -980,4 +1062,66 @@ fn many_changes_at_once_arrive_like_changes_one_by_one() {
     let one_by_one = play(1);
     assert!(peak(&one_by_one) > 1 << 14);
     assert_eq!(play(0), one_by_one);
+}
+
+/// The mode is not the chromatic one while the key turns, because all keys have the same notes in
+/// that one.
+#[test]
+fn the_key_and_the_mode_of_the_project_change_the_notes_of_a_synthesizer_only() {
+    let play = |track: i8, turns: &[(Knob, i8)]| {
+        play_keys(track, &[0, 1, 2, 3], 0, |send| {
+            send(Event::Press(Control::Button(Button::Glo)));
+            tap(send, Button::Edit);
+            send(Event::Release(Control::Button(Button::Glo)));
+            for (knob, detents) in turns {
+                send(Event::Turn(*knob, *detents));
+            }
+            tap(send, Button::Home);
+        })
+    };
+    let minor = (Knob::Three, 2);
+    for track in [2, 3] {
+        let plain = play(track, &[]);
+        let in_minor = play(track, &[minor]);
+        assert!(in_minor != plain, "mode on track {track}");
+        assert!(
+            play(track, &[minor, (Knob::Two, 1)]) != in_minor,
+            "key on track {track}"
+        );
+    }
+    for track in [0, 1] {
+        let is_same = play(track, &[minor, (Knob::Two, 1)]) == play(track, &[]);
+        assert!(is_same, "track {track}");
+    }
+}
+
+/// Each click is louder than the silence between two of them, and the song has none of its own.
+#[test]
+fn a_count_in_clicks_on_four_beats_and_follows_the_volume() {
+    const BEAT: usize = SECOND / 2;
+    let play = |volume: f32| {
+        let mut sound = sound();
+        sound.set_volume(volume);
+        let mut session = Box::new(Session::new());
+        sound.render(&mut session, &mut vec![[0; 2]; SECOND]);
+        session.command(Command::Record(TrackIndex::new(0).unwrap()));
+        session.command(Command::Start);
+        let mut frames = vec![[0; 2]; 6 * BEAT];
+        sound.render(&mut session, &mut frames);
+        frames
+    };
+    let frames = play(1.0);
+    let of_beats: Vec<(bool, bool)> = frames
+        .chunks(BEAT)
+        .map(|beat| {
+            (
+                peak(&beat[..BEAT / 4]) > 1 << 19,
+                peak(&beat[BEAT / 2..]) > 1 << 12,
+            )
+        })
+        .collect();
+    let click = (true, false);
+    let silence = (false, false);
+    assert_eq!(of_beats, [click, click, click, click, silence, silence]);
+    assert_eq!(peak(&play(0.0)), 0);
 }

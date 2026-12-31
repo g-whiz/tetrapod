@@ -4467,6 +4467,315 @@ case_unattended_step_refuses_beside_another_sender_of_keep_alive_messages() {
     exec 8>&-
 }
 
+# The unit holds the test build of a write that the owner approved in the chat.
+measure_is_ready() {
+    stop="${FAKE_DIRECTORY}/stopped"
+    unattended 0 flash-gate check vave-firmware-test
+    approved="$(sed -n 's/^ *package SHA-256 *\([0-9a-f]\{64\}\)$/\1/p' output)"
+    unattended 0 flash-gate approved vave-firmware-test "${approved}"
+    : >fake/commands
+}
+
+measure_refuses() {
+    unattended 1 flash-gate measure-cores
+    contains output "refused: $1"
+    lacks output "failed: "
+    same "$(count 'vave-unit step')" 0
+    [[ ! -e "${stop}" ]] || fail "a stop is stored"
+}
+
+case_measure_cores_after_an_approved_write() {
+    measure_is_ready
+    unattended 0 flash-gate measure-cores
+    contains output "the last write was that of the test build of commit $(git -C repository rev-parse HEAD)"
+    contains output "its package has the SHA-256 ${approved}"
+    contains output "the measurement has passed"
+    contains output "keep-alive messages are sent in the tmux session"
+    contains output "the table of both cores"
+    in_order "vave-unit status" "tmux kill-session -t =vave-keep-alive" "vave-unit step 8" "tmux new-session -d -s vave-keep-alive" \
+        "song-times-table --cores sent = second-core-8"
+    same "$(count 'vave-unit step')" 1
+    same "$(count 'm-flasher')" 0
+    same "$(count 'uhubctl')" 0
+    same "$(count 'vave-unit download-mode')" 0
+    contains "$(find repository/target/cores -name '*.txt')" "sent = second-core-8"
+    same "$(find "${FAKE_DIRECTORY}" -maxdepth 1 -name stopped -o -maxdepth 1 -name write-marker -o -maxdepth 1 -name 'step-*')" ""
+}
+
+case_measure_cores_takes_no_number() {
+    local number
+    for number in 1 3 4 5 7 8 9; do
+        unattended 2 flash-gate measure-cores "${number}"
+    done
+    same "$(count 'ssh ')" 0
+}
+
+case_measure_cores_without_earlier_keep_alive_messages() {
+    measure_is_ready
+    tmux kill-session -t =vave-keep-alive
+    unattended 0 flash-gate measure-cores
+    contains output "nothing sends keep-alive messages, so the unit enters download mode 300 s after the last one"
+    same "$(count 'tmux new-session')" 0
+}
+
+case_measure_cores_needs_a_write() {
+    stop="${FAKE_DIRECTORY}/stopped"
+    measure_refuses "no write has begun from this computer"
+    same "$(count 'vave-unit')" 0
+}
+
+case_measure_cores_needs_the_test_build() {
+    measure_is_ready
+    unattended 0 flash-gate check vave-firmware
+    approved="$(sed -n 's/^ *package SHA-256 *\([0-9a-f]\{64\}\)$/\1/p' output)"
+    printf 'FM-1_901\n' >fake/product
+    unattended 0 flash-gate approved vave-firmware "${approved}"
+    : >fake/commands
+    measure_refuses "the last write was not that of the silent test build"
+    same "$(count 'vave-unit status')" 0
+}
+
+case_measure_cores_needs_the_approval_of_the_owner() {
+    stop="${FAKE_DIRECTORY}/stopped"
+    unattended 0 flash-gate flash vave-firmware-test
+    contains "$(find "${FAKE_DIRECTORY}/runs" -name expected)" "owner = no"
+    : >fake/commands
+    measure_refuses "the record of the last write names no approval of the owner"
+    same "$(count 'vave-unit status')" 0
+    sed -i '/^owner = /d' "$(find "${FAKE_DIRECTORY}/runs" -name expected)"
+    measure_refuses "the record of the last write names no approval of the owner"
+}
+
+case_measure_cores_after_answers_at_a_terminal() {
+    attest core_hash "$(hash_of unit/first.bin)"
+    attended 0 @digits yes yes -- flash-gate flash vave-firmware-test
+    contains "$(find "${FAKE_DIRECTORY}/runs" -name expected)" "owner = yes"
+    unattended 0 flash-gate measure-cores
+    contains output "the table of both cores"
+}
+
+case_measure_cores_after_a_repetition() {
+    local old new
+    stop="${FAKE_DIRECTORY}/stopped"
+    unattended 0 flash-gate check vave-firmware-test
+    approved="$(sed -n 's/^ *package SHA-256 *\([0-9a-f]\{64\}\)$/\1/p' output)"
+    fake write failed
+    unattended 1 flash-gate approved vave-firmware-test "${approved}"
+    fake write good
+    attended 0 @digits yes yes -- flash-gate repeat
+    unattended 0 flash-gate measure-cores
+    contains output "the table of both cores"
+    old="$(find "${FAKE_DIRECTORY}/runs" -path '*/write/started')"
+    new="$(find "${FAKE_DIRECTORY}/runs" -path '*/repeat-*/started')"
+    : >fake/commands
+    touch --reference="${new}" --date='+1 second' "${old}"
+    measure_refuses "the last write did not end well"
+}
+
+case_measure_cores_takes_the_newest_write() {
+    local name write
+    measure_is_ready
+    write="$(dirname "$(find "${FAKE_DIRECTORY}/runs" -name started)")"
+    # Runs whose names come before and after every other one.
+    for name in 0 zzzzzzzzzzz; do
+        mkdir -p "${FAKE_DIRECTORY}/runs/${name}"
+        cp -R -- "${write}" "${FAKE_DIRECTORY}/runs/${name}/write"
+        sed -i 's/^kind = .*/kind = audible/' "${FAKE_DIRECTORY}/runs/${name}/write/expected"
+        touch --date='1 hour ago' "${FAKE_DIRECTORY}/runs/${name}/write/started"
+    done
+    unattended 0 flash-gate measure-cores
+    : >fake/commands
+    for name in 0 zzzzzzzzzzz; do
+        touch --date='1 minute' "${FAKE_DIRECTORY}/runs/${name}/write/started"
+        measure_refuses "the last write was not that of the silent test build"
+        touch --date='1 hour ago' "${FAKE_DIRECTORY}/runs/${name}/write/started"
+    done
+}
+
+case_measure_cores_needs_a_write_that_ended_well() {
+    stop="${FAKE_DIRECTORY}/stopped"
+    fake after-restart gone
+    unattended 1 flash-gate flash vave-firmware-test
+    printf 'running\n' >fake/unit
+    measure_refuses "the last write did not end well"
+    rm "$(find "${FAKE_DIRECTORY}/runs" -name result)"
+    measure_refuses "the last write did not end well"
+}
+
+case_measure_cores_leaves_an_incomplete_write_alone() {
+    stop="${FAKE_DIRECTORY}/stopped"
+    write_fails failed "failed: the write is not verified"
+    measure_refuses "a write is incomplete, so the unit gets no message that restarts it"
+}
+
+case_measure_cores_leaves_a_bootstrap_session_alone() {
+    local expected
+    measure_is_ready
+    attended 0 @digits yes yes -- flash-gate bootstrap
+    measure_refuses "the unit holds the build of a bootstrap session"
+    # The clock of the recovery computer can be wrong, and the session shows without it.
+    expected="$(find "${FAKE_DIRECTORY}/runs" -name expected -exec grep -l '^mode = normal$' {} +)"
+    touch --date='1 minute' "${expected%/*}/started"
+    measure_refuses "the unit holds the build of a bootstrap session"
+}
+
+case_measure_cores_needs_the_build_of_the_last_write() {
+    measure_is_ready
+    fake uptime 100000
+    measure_refuses "the unit has run for longer than since the last write, so it does not hold that build"
+    fake uptime unknown
+    measure_refuses "the unit has run for longer than since the last write"
+    rm fake/set/uptime
+    fake test-build no
+    measure_refuses "the unit does not say that it runs a silent test build"
+    fake test-build unknown
+    measure_refuses "the unit does not say that it runs a silent test build"
+}
+
+case_measure_cores_compares_the_uptime_with_the_age_of_the_write() {
+    measure_is_ready
+    stop_clock
+    touch --date="@$(($(<fake/set/now) - 600))" "$(find "${FAKE_DIRECTORY}/runs" -name started)"
+    fake uptime 601
+    measure_refuses "the unit has run for longer than since the last write"
+    fake uptime 600
+    unattended 0 flash-gate measure-cores
+}
+
+case_measure_cores_needs_a_unit_that_answers() {
+    local status
+    measure_is_ready
+    for status in 3 4 5 6 8 9; do
+        fake status-exit "${status}"
+        measure_refuses "the unit does not answer as a build of this project, and vave-unit ended with status ${status}"
+    done
+    rm fake/set/status-exit
+    printf 'download\n' >fake/unit
+    measure_refuses "the unit is in download mode, so the measurement was not started"
+    same "$(count 'm-flasher')" 0
+}
+
+case_measure_cores_needs_a_charged_battery() {
+    measure_is_ready
+    fake battery 564
+    measure_refuses "the battery count is below 565"
+    fake battery unknown
+    measure_refuses "no battery count from the last 10 minutes"
+    fake battery 565
+    unattended 0 flash-gate measure-cores
+}
+
+case_measure_cores_refuses_beside_others() {
+    measure_is_ready
+    exec 9>>"${FAKE_DIRECTORY}/lock"
+    flock 9
+    measure_refuses "another session uses the unit"
+    exec 9>&-
+    tmux kill-session -t =vave-keep-alive
+    exec 8>>"${FAKE_DIRECTORY}/keep-alive-lock"
+    flock 8
+    measure_refuses "another program sends keep-alive messages, so end it first"
+    exec 8>&-
+}
+
+case_measure_cores_that_finds_download_mode() {
+    measure_is_ready
+    fake step-exit 10
+    fake step-sends no
+    unattended 1 flash-gate measure-cores
+    contains output "refused: the unit has entered download mode, so the measurement was not started. To start the unit: just unit-restart"
+    lacks output "nothing sends keep-alive messages any more"
+    [[ ! -e "${stop}" ]] || fail "a stop is stored"
+}
+
+measure_fails() {
+    measure_is_ready
+    fake step-exit "$1"
+    fake step-sends "$2"
+    unattended 1 flash-gate measure-cores
+    contains output "failed: $3"
+    contains output "vave-unit ended with status $1"
+    contains output "Send nothing more to the unit"
+    contains output "nothing sends keep-alive messages any more"
+    [[ -e "${stop}" ]] || fail "no stop is stored"
+    same "$(count 'vave-unit step')" 1
+    same "$(count 'm-flasher')" 0
+    same "$(count 'tmux new-session')" 0
+    same "$(count 'song-times-table')" 0
+    : >fake/commands
+    unattended 1 flash-gate measure-cores
+    contains output "refused: the session has stopped"
+    build_unit_tool
+    unattended 1 flash-gate unit test play-demo
+    contains output "refused: the session has stopped"
+    same "$(count 'vave-unit ')" 0
+}
+
+case_measure_cores_with_a_wrong_result() { measure_fails 15 yes "the unit answers, but the measurement did not pass"; }
+case_measure_cores_without_an_answer() { measure_fails 16 yes "nobody knows what the unit does now. If its firmware hangs"; }
+case_measure_cores_with_missing_times() { measure_fails 17 yes "the unit answers and the measurement has passed, but some of its times did not arrive"; }
+case_measure_cores_with_a_fault_before_the_start() { measure_fails 15 no "the measurement was not started, because the unit reports a fault"; }
+case_measure_cores_that_ends_in_an_unknown_way() { measure_fails 1 no "nobody knows whether the measurement was started and what the unit does now"; }
+case_measure_cores_that_loses_the_unit_after_the_start() { measure_fails 3 yes "nobody knows whether the measurement was started and what the unit does now"; }
+
+case_measure_cores_that_does_not_start() {
+    local status
+    measure_is_ready
+    fake step-sends no
+    for status in 3 5 6 9; do
+        fake step-exit "${status}"
+        unattended 1 flash-gate measure-cores
+        contains output "refused: the measurement was not started, and the unit got only requests. vave-unit ended with status ${status}"
+        [[ ! -e "${stop}" ]] || fail "a stop is stored"
+    done
+    fake step-exit 0
+    unattended 0 flash-gate measure-cores
+}
+
+case_measure_cores_without_room_for_the_stop() {
+    measure_is_ready
+    mkdir "${stop}.part"
+    unattended 1 flash-gate measure-cores
+    contains output "refused: a stop could not be stored, so nothing was sent to the unit"
+    contains output "nothing sends keep-alive messages any more"
+    same "$(count 'vave-unit step')" 0
+}
+
+case_measure_cores_that_is_killed() {
+    measure_is_ready
+    fake step-kills yes
+    unattended 1 flash-gate measure-cores
+    contains "${stop}" "reason = the command ended early"
+    unattended 1 flash-gate measure-cores
+    contains output "refused: the session has stopped"
+    same "$(count 'vave-unit step')" 1
+}
+
+case_measure_cores_goes_on_without_the_connection() {
+    measure_is_ready
+    fake ssh-measure loses-the-output
+    unattended 1 flash-gate measure-cores
+    contains output "failed: the connection failed or ended, so nobody knows whether the measurement runs"
+    contains "$(find "${FAKE_DIRECTORY}/runs" -path '*/measure-cores-*/step.txt')" "sent = second-core-8"
+    [[ ! -e "${stop}" ]] || fail "a stop is stored"
+}
+
+case_measure_cores_without_answers_here() {
+    measure_is_ready
+    fake ssh-measure elsewhere
+    unattended 1 flash-gate measure-cores
+    contains output "failed: the measurement has passed, but the recovery computer named no answers"
+    fake ssh-measure good
+    fake ssh-cat broken
+    unattended 1 flash-gate measure-cores
+    contains output "failed: the measurement has passed, but its answers could not be copied. They are in ${FAKE_DIRECTORY}/runs/measure-cores-"
+    same "$(find repository/target/cores -type f)" ""
+    fake ssh-cat good
+    fake song-times-table broken
+    unattended 1 flash-gate measure-cores
+    contains output "failed: the measurement has passed, but its table could not be made"
+}
+
 if [[ $# -gt 0 ]]; then
     cases=("$@")
 else

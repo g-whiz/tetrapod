@@ -202,7 +202,7 @@ fn several_looks_return_to_the_first_screen() {
     stage.press(black(3));
     stage.release(black(2));
     stage.wait(400);
-    assert_eq!(stage.interface.screen(), Screen::Macros);
+    assert_eq!(stage.interface.screen(), Screen::FirstFree);
     stage.release(black(3));
     assert_eq!(stage.interface.screen(), Screen::Mixer);
 }

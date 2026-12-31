@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-30 |
+| Date | 2026-12-31 |
 | Applies to | The screens of the firmware, and what the keys, buttons, and knobs do on them |
 
 ## Abstract
@@ -216,7 +216,7 @@ On its own screen, a modulator can be switched between two ways of moving a para
 - Unipolar: It moves the parameter from the set value by the chosen amount in one direction, which is positive or negative.
 - Bipolar: The set value is the midpoint, and the parameter moves in both directions.
 
-A modulator is assigned on the screen that shows the parameter. The user holds LFO and turns the knob of the parameter, which is one of knobs 1 to 4. While LFO is held, ALGORITHM chooses which of the four modulators of the track is assigned (OD-108).
+A modulator is assigned on the screen that shows the parameter. The user holds LFO and turns the knob of the parameter, which is one of knobs 1 to 4. While LFO is held, ALGORITHM chooses which of the four modulators of the track is assigned (OD-108). Key tracking is a further choice there, in which each note uses its own pitch and which takes none of the four modulators (OD-233).
 
 By OD-217, LFO cannot have both the tap and the hold on one screen, and a hold alone shows nothing. The project assumes that LFO is only held, and that EDIT opens the view then (Section 5.17). The interface works this way, so the table above no longer describes it.
 
@@ -352,6 +352,7 @@ The user can arm one track on the overview, to try sounds and to play live. It d
 - While a track is armed, the keys only play the notes, chops, or hits of that track.
 - REC with the armed track highlighted ends this. With another track highlighted, REC arms that one instead.
 - HOME on the overview ends it too.
+- Knobs 1 to 4 turn the four macros of the armed track (OD-233). Without an armed track, they set the levels of the tracks as before.
 
 Section 5.16 proposes the rest.
 
@@ -465,7 +466,7 @@ This table gives the functions that change with the screen. A cell or a part of 
 
 | Screen | White keys | Black keys | SELECT | Knobs 1 to 4 | PRESETS and ALGORITHM |
 | --- | --- | --- | --- | --- | --- |
-| Overview | Launch the 16 clips or stop a playing one (OD-131), take a launch back (OD-180, OD-181), and select an empty slot (OD-182), four keys for each track. The lights show the state of each clip (OD-130, OD-132, OD-180). While a track is armed, they play it instead (OD-204, Section 5.16). | Section 5.6 | Selects the track (OD-73) | Set the mixer levels of tracks 1 to 4 | ALGORITHM chooses the instrument of the selected track (OD-157). PRESETS loads another preset for the selected track (OD-211). |
+| Overview | Launch the 16 clips or stop a playing one (OD-131), take a launch back (OD-180, OD-181), and select an empty slot (OD-182), four keys for each track. The lights show the state of each clip (OD-130, OD-132, OD-180). While a track is armed, they play it instead (OD-204, Section 5.16). | Section 5.6 | Selects the track (OD-73) | Set the mixer levels of tracks 1 to 4. While a track is armed, they turn its macros (OD-233). | ALGORITHM chooses the instrument of the selected track (OD-157). PRESETS loads another preset for the selected track (OD-211). |
 | Mixer | Four keys for each track (Section 5.7) | Section 5.6 | Chooses the row | Change the value of the row for tracks 1 to 4 | General function |
 | First screen of a synthesizer track | Play the instrument | Play notes (Section 5.6) | Chooses the card, and EDIT opens it (OD-109) | Change the main values of the four cards (Section 5.11.1) | ALGORITHM opens the picker (OD-140). PRESETS has its general function. |
 | Pages of a synthesizer | Play the instrument | Play notes (Section 5.6) | - | Change the values of the page (Section 5.11.1) | General function of PRESETS. ALGORITHM: - |
@@ -493,7 +494,9 @@ This table gives the functions that change with the screen. A cell or a part of 
 | Dressing Tetra | - | - | - | Turn through the four wardrobe slots of the page. OCT- and OCT+ turn its 2 pages (Section 5.12). | - |
 | Presets of an instrument, saving a preset, and the seed | - | - | Question 38 in Section 6 | - | - |
 | Sends | - | - | - | - | ALGORITHM changes the effect (Section 5.7). PRESETS: - |
-| Scenes, settings of a clip, and settings of the project and the device | - | - | - | - | - |
+| Settings of the project | - | - | - | Change the tempo, the key, the mode, and the seed (Section 5.18) | - |
+| Settings of a recording | - | - | - | Knobs 1 to 3 change the snap of the notes, the count-in, and the clicks (Section 5.19) | - |
+| Scenes, settings of a clip, and settings of the device | - | - | - | - | - |
 
 The general function of PRESETS is to change the content: a preset, a break, a sample, or the type of a drum hit (OD-220). For a preset, it shows the presets of the instrument for one second and loads another one with each click. This is decided on the overview and on the screens of an instrument other than the drum kit (OD-211, OD-220), and proposed on the other screens with this function. In the step editors, PRESETS turns the pages instead (OD-201, OD-202). The general function of ALGORITHM is to change the kind: the instrument of a track, the engine of a synthesizer or of a drum hit (OD-220), or the type of an effect. While LFO is held on a screen with parameters, ALGORITHM chooses the modulator instead (OD-108).
 
@@ -508,11 +511,11 @@ The name of a button says what it opens, on every screen (OD-157). What this is 
 | LFO | Is only held (assumption, Section 5.17). With EDIT, it opens the view of the four modulators of a track (OD-157, OD-206), from the overview or from inside a track (Section 5.10.2). On a screen with parameters, it assigns a modulator with a knob (OD-108). |
 | FX | Opens the effects of the track (Section 5.10.1). In the mixer, it opens the two sends (OD-157). |
 | ARP | Opens the note effects of the track (OD-157) |
-| GLO | Is only held, on every screen, and does nothing alone. With OCT- it undoes, with OCT+ it redoes, and with EDIT it opens the global values: the tempo, the key, the seed, and the battery, then the settings of the device (OD-218). |
+| GLO | Is only held, on every screen, and does nothing alone. With OCT- it undoes, with OCT+ it redoes, and with EDIT it opens the global values: the tempo, the key, the mode, the seed, and the battery (Section 5.18), then the settings of the device (OD-218). |
 | SAVE | Saves the project (OD-157). On the screens of an instrument, it saves the preset instead (the project's reading of OD-211). It has no second function that only a hold reaches, because the owner objected to that (OD-193). |
 | SEL | Confirms, also in the picker (OD-140). On the overview, it opens the list of presets for the selected track (OD-211). In the list of projects, it opens the selected one (OD-171). In the view of the modulators, it opens the selected one (OD-106). |
 | OCT-, OCT+ | Turn the pages on every screen that has pages (OD-112), except in the step editors. In that of a melody, they change the octave (OD-201). In that of a sampler clip, they change the set of 8 chops, and in that of a drum clip they do nothing (OD-202). In the grid of the sampler, OCT+ opens the sound page (OD-163). On the other screens, they change the octave. While GLO is held, they undo and redo (OD-218). |
-| REC | On the overview, arms the highlighted track or ends this (OD-204). Section 6.4 of `docs/design/sequencer.md` proposes what it does on the other screens. |
+| REC | On the overview, arms the highlighted track or ends this (OD-204). On the screens of a track, it begins a take, and it ends a running or waiting one on every screen (Section 6.4 of `docs/design/sequencer.md`). With GLO, it opens the settings of a recording (Section 5.19). |
 | PLAY/STOP | Starts and stops the song. Section 6.4 of `docs/design/sequencer.md` proposes what it does during a count-in. |
 
 Before OD-217, SEQ, LFO, and HOME had a function for a press and others for a hold (OD-104, OD-106, OD-110, OD-157). Section 5.17 says how the project resolves that.
@@ -634,7 +637,7 @@ The general functions are the same on every screen that has them:
 
 | Black keys, from the left | Function |
 | --- | --- |
-| 1 to 6 | The screen keys (OD-77): the overview with its clips, the mixer, the performance effects, the macros, and two that are free. Only the first two screens are decided. |
+| 1 to 6 | The screen keys (OD-77): the overview with its clips, the mixer, the performance effects, and three that are free. Only the first two screens are decided. Each of the other four keys is dark and opens an empty screen. |
 | 7 to 10 | Start scenes 1 to 4 |
 | 11 | Fill, while the key is held |
 
@@ -724,7 +727,7 @@ Live recording is another way to enter a melody, and it comes later. Section 6 o
 
 The edges of shapes, icons, and text are smoothed. The font is Rubik in two sizes, and in a third one for a name that is too wide for its card.
 
-- Flash: The coverage of the font and the icons takes about 34 KiB with 4 bits for each pixel (calculated from the tables), without the records of their sizes. The large size holds 80 characters. They count towards the 528 KiB for code and tables in Section 7.2 of `docs/design/architecture.md`. So do the outlines of Tetra, with an estimated 6.9 KB (Section 9 of `docs/design/tetra.md`), and the pictures of the breakwater (Section 5.15).
+- Flash: The coverage of the font and the icons takes about 34 KiB with 4 bits for each pixel (calculated from the tables), without the records of their sizes. The large size holds 80 characters. They count towards the 640 KiB for code and tables in Section 7.2 of `docs/design/architecture.md`. So do the outlines of Tetra, with an estimated 6.9 KB (Section 9 of `docs/design/tetra.md`), and the pictures of the breakwater (Section 5.15).
 - RAM: The firmware builds a smoothed tile completely in RAM before it sends the tile to the screen. A tile of 60 x 60 pixels takes 7,200 bytes at 2 bytes for each pixel (calculated). It counts towards the 40 KiB for audio, USB, and screen buffers in Section 7.1 of the same document.
 - Processor: The time for drawing is not measured.
 
@@ -795,11 +798,39 @@ Section 3.12 describes the decided way: hold LFO, choose the modulator with ALGO
 - Turning the knob of a parameter that cannot be modulated does nothing. Such parameters are choices, on and off, and the macros (Section 3 of `docs/design/modulation.md`).
 - LFO with EDIT opens the view of the four modulators (assumption, Section 5.17).
 
-On the overview and the mixer, knobs 1 to 4 belong to different tracks. Each knob assigns a modulator of its own track there, as OD-108 names no exception. The selected number stands for the modulator with this number in each track (proposal).
+On the mixer, and on the overview without an armed track, knobs 1 to 4 belong to different tracks. Section 5.10.4 describes the overview with an armed track. Each knob assigns a modulator of its own track there, as OD-108 names no exception. The selected number stands for the modulator with this number in each track (proposal).
 
 While LFO is held, each parameter shows its set value, its present position, and an arrow for each modulator that moves it, with the badge below. More than two modulators on one parameter do not fit yet.
 
 The page with the connections of one modulator (OD-111) is a list, with the target and the amount of each. SELECT chooses a row, and knob 1 changes the amount. All modulators and macros of a track share at most 32 connections (OD-43), so the list has to scroll.
+
+#### 5.10.4. Macros and Key Tracking
+
+OD-233 decides that knobs 1 to 4 turn the macros of the armed track, and that key tracking is a choice when the user assigns. The rest of this section is a proposal, the look of the macros included. It is built except for what another instrument on the track does, because no screen can change the instrument yet.
+
+The user assigns a macro as a modulator, on the same screens:
+
+- While LFO is held, ALGORITHM goes through modulators 1 to 4, macros 1 to 4, and key tracking, in this order, and stops at both ends. Further choices, such as the level or a random value of a note, would follow at the end (question 5 in Section 11 of `docs/design/modulation.md`).
+- The knob of a value sets the amount, and an amount of 0 removes the connection.
+- A macro has a badge with its number, as a modulator has. The badge of a modulator is round, and that of a macro is square. Key tracking has a badge with a piano key. The shapes differ, so nobody needs a colour to tell them apart.
+- Key tracking is a choice only for a synthesizer (Section 5 of `docs/design/modulation.md`). On the other tracks, ALGORITHM stops at macro 4. If key tracking is selected and the knob belongs to a drum track or a sampler, as on the mixer, the knob does nothing, and the selected track stays.
+- A track has at most 32 connections. If the last turn found no room, the badges of the sources that use up the connections are red, as for the modulators today.
+- LFO with EDIT opens the four modulators, as before. If a macro is selected, or key tracking on a synthesizer, it opens the list of what this source moves, because such a source has no page. HOME leads from there to the four modulators, and the modulator in the frame is then the selected source again. EDIT stays a press and LFO a hold, so the rule of OD-217 holds.
+
+While a track is armed, the overview shows its macros:
+
+- Four bars take the place of the strip of tetrapods, one above each knob. They show the value of each macro all the time, because the knobs no longer set the levels (rule 7 in Section 5.17).
+- One detent changes a macro by 1%, from 0 to 100%.
+- While a macro turns, and for 1 s after that, the bars give way to its badge, its value, and an icon for each value that it moves, with an arrow up or down for the sign of the amount. Up to four icons fit. With more values, three icons and the number of the others appear.
+- A macro that moves nothing is free. Its place has only an outline and a plus, as an empty slot has, and its knob does nothing. It keeps its value, so a macro whose last connection is removed and made again stands where it was.
+- LFO with one of knobs 1 to 4 does nothing there, because no source can move a macro. ALGORITHM and EDIT work while LFO is held. The levels of the tracks can be assigned on the mixer, or after the arming has ended.
+- No button changes its function or its light. The knobs have no lights, so the bars are the sign that they now turn macros.
+
+A turn of a macro makes the project unsaved, and the undo takes it back. The project stores the values and the connections (Section 3.5 of `docs/design/project-format.md`), but not which track is armed. Another instrument on the track is to remove the connections to the old one and to keep the values of the macros.
+
+The strip is 21 rows high, and the badge, the value, and the icons of a turning macro fit into it, so they cover no clip. The project also drew a panel of about 60 rows that rises over the lower clips while a macro turns. It has larger icons and also shows the bar, but it hides clips for that time, so the project did not build it.
+
+The overview has no screen of its own for the macros, because it shows them already. The fourth screen key is free.
 
 ### 5.11. Synthesizer and Drum Kit
 
@@ -919,7 +950,7 @@ These details are proposals:
 - If the type changes, the engine stays if it has a sound for the new type. Otherwise the hit gets the first engine in the table below that has one.
 - ALGORITHM stops only at engines that have a sound for the type. If there is only one, it does nothing.
 - The new sound starts with its default values. `Level`, `Pan`, and `Choke` stay.
-- While the song is stopped, the hit plays once with each change. While it plays, the clip lets the user hear the change.
+- While the song is stopped, the hit plays once with each change. While it plays, the clip lets the user hear the change. OD-237 leaves this as it is (proposal).
 - Undo takes back a whole turn in one step, with all values that the change replaced. A turn ends one second after its last click, or when the user uses another control.
 
 The next table shows which engine has a sound for which type. The names of the types and their order are proposals:
@@ -1005,7 +1036,8 @@ OD-163, OD-164, and OD-169 decide which values these pages hold, and that the va
 - All pages act on the highlighted chop. A white key highlights and plays another one (proposal).
 - OCT- leads from the sound page back to the grid (proposal).
 - The envelope page shows the waveform of the chop, shaped by the values in use (proposal). In shot mode, attack and release are dim. With an envelope, the fade-out is dim (OD-169).
-- The stretch page has the values of the time-stretch (OD-229). The cycle and the length are dim if the speed does not use them.
+- A turn on these pages does not start the chop, and a chop that sounds already follows it (OD-237).
+- The stretch page has the values of the time-stretch (OD-229). The cycle and the length are dim if the speed does not use them. The cycle is also dim with `Free` while the length is 100%, the pitch is 0, and no modulator moves either, because a turn then changes nothing (Section 3.1 of `docs/design/interface-code.md`).
 
 Section 3.1 of `docs/design/interface-code.md` describes the code, and Section 4.2.9 of `docs/design/engine.md` the values.
 
@@ -1013,9 +1045,7 @@ Section 3.1 of `docs/design/interface-code.md` describes the code, and Section 4
 
 The global values show the battery, and holding GLO and pressing EDIT opens them from every screen (OD-194, OD-218). The rest of this section is a proposal, apart from the statements that cite the owner.
 
-The global values show the indicator in small. It is large on the battery page, which belongs to the settings of the device, and OCT+ leads there from the global values.
-
-So far, the screen that GLO with EDIT opens shows only the large battery, and HOME leads back to the screen before. The other values of the project and the settings of the device are missing there.
+The global values show the indicator in small, in the upper right corner. A page with a large battery is not planned any more, because the small one shows the same bars.
 
 The list of projects also always shows the battery indicator, in small where the four cards meet. The overview shows it in the same place between the tracks, but only when the battery is low. Whether it always shows there is open (question 59 in Section 6). The other screens do not show it, because their shapes leave no free place that is common to all.
 
@@ -1134,7 +1164,7 @@ The slowest step of drawing the overview with the strip stays below the proposed
 
 The animation at the start does not depend on playback. It waits for the test of the drawing speed and for space in flash.
 
-The pictures of the start take about 10 KB of flash (calculated from the sketch), without the code that computes the scene. Those of the strip take 1,222 bytes, because the rows that the water always covers are left out. Together, this is about 11 KB (calculated). They count towards the 528 KiB for code and tables, because the rows of the flash plan already fill the whole area (Section 7.2 of `docs/design/architecture.md`). Whether they fit there is open until the size of the image is known (question 15 in Section 10 of the same document). If they do not, the strip alone needs only 1.2 KiB for its pictures. With its pictures, its code, and its measurement, the image `vave-drawing-cost` grew by 4,940 bytes.
+The pictures of the start take about 10 KB of flash (calculated from the sketch), without the code that computes the scene. Those of the strip take 1,222 bytes, because the rows that the water always covers are left out. Together, this is about 11 KB (calculated). They count towards the 640 KiB for code and tables in Section 7.2 of `docs/design/architecture.md`, which have 88 KiB free. The strip alone needs only 1.2 KiB for its pictures. With its pictures, its code, and its measurement, the image `vave-drawing-cost` grew by 4,940 bytes.
 
 The sound of the animation is a wish (OD-216). The animation runs on the unit first, and then a measurement shows whether there is budget for sound. The project proposes:
 
@@ -1151,7 +1181,7 @@ Section 3.25 gives what the owner decided. The rest is proposed:
 - A key also selects its hit or its chop on the armed track, as on the first screen.
 - OCT- and OCT+ change the octave of an armed synthesizer. For drums and the sampler, they are dark.
 - Clips that play go on, and PLAY/STOP works, so the user can play over a running song.
-- SELECT moves only the highlight. The knobs 1 to 4 and the other buttons work as without an armed track, and EDIT, SEQ with EDIT, and ENV open the highlighted track. EDIT opens it also while a key is held, because a held note has no function for EDIT.
+- SELECT moves only the highlight. Knobs 1 to 4 turn the macros of the armed track, also while another track is highlighted (OD-233, Section 5.10.4). The other buttons work as without an armed track, and EDIT, SEQ with EDIT, and ENV open the highlighted track. EDIT opens it also while a key is held, because a held note has no function for EDIT.
 - A tap on HOME only ends the arming and opens nothing. The next one opens the list of projects. GLO with HOME does nothing there, because the overview shows already.
 - The track stays armed while another screen is open, but its keys have their usual functions there. The screen keys do not work on the overview while a track is armed, so the way to the mixer is to end the arming first. There is one exception: if the user holds the screen key of the overview on the mixer and arms a track meanwhile, letting go of the key leads back to the mixer.
 - A held note ends at once when the user arms a track, ends this, or opens another screen from the overview. A note that was held on another screen ends when the overview with an armed track opens.
@@ -1212,7 +1242,7 @@ The solutions follow one pattern, which the interface has: GLO, SEQ, and LFO are
 | --- | --- |
 | GLO | OCT- and OCT+ undo and redo, and EDIT opens the global values (OD-218). HOME leads straight to the overview, REC opens the settings of the recording, and on the overview the key of a clip opens the settings of the clip without a launch (proposals). |
 | SEQ | EDIT opens the steps (assumption). On the overview, it is to open the scenes, and it opens the steps of the last clip until that screen exists. Knobs 1 to 4 are to open the curve of a value (OD-191), and OCT- and OCT+ to move the keys on screens with pages (proposal). |
-| LFO | Knobs 1 to 4 assign, and ALGORITHM chooses the modulator (OD-108). EDIT opens the four modulators (assumption). |
+| LFO | Knobs 1 to 4 assign, and ALGORITHM chooses the modulator (OD-108), or a macro or key tracking (OD-233). EDIT opens the four modulators (assumption), or what the chosen macro moves (proposal, Section 5.10.4). |
 
 These points are assumptions of the project. The owner was asked about them on 2026-12-29 and did not answer:
 
@@ -1228,7 +1258,36 @@ These rules complete the pattern (proposals, built):
 
 `just interface-map-violations` prints each violation. `just interface-map DIRECTORY` writes the map as a Mermaid flowchart.
 
-`just check-interface-controls` compares the map with the code. A program follows the way to each built screen, and the check compares its answers with the map: the lights of the 14 buttons at rest and while a control is held, where each control leads, and that a control without a function changes nothing, which it sees from the picture and the lights. The keys are also pressed while a button is held. The check does not see the sound, the lights of the keys, or whether a knob changes what the map says. The field `unseen` of the map names the two functions that neither the picture nor the lights show. A function with a condition may be on or off, but its light has to agree. What the interface does until a planned function exists is marked `interim`.
+`just check-interface-controls` compares the map with the code. A program follows the way to each built screen, and the check compares its answers with the map: the lights of the 14 buttons at rest and while a control is held, where each control leads, and that a control without a function changes nothing, which it sees from the picture and the lights. The keys are also pressed while a button is held. The check does not see the sound, the lights of the keys, or whether a knob changes what the map says. The field `unseen` of the map names the one function that neither the picture nor the lights show. A function with a condition may be on or off, but its light has to agree. What the interface does until a planned function exists is marked `interim`.
+
+### 5.18. Global Values
+
+EDIT opens the global values of the project while GLO is held (OD-218). The rest is a proposal, and it is built:
+
+| Knob | Value | Steps | Picture |
+| --- | --- | --- | --- |
+| 1 | Tempo | Whole beats per minute, from 20 to 300 | The number |
+| 2 | Key | The 12 semitones | The name, and a yellow dot on the piano key |
+| 3 | Mode | All modes of `vave-seq` | The name, bars as wide as its steps, and a dot on each of its notes in the octave |
+| 4 | Seed | From 0 to 9999 | The number, and a die that changes with it |
+
+- The undo takes back each value, and it does so on every other screen too.
+- HOME leads back to the screen before.
+- The bass and the pads play the key and the mode, and the drums and the breaks do not. In the chromatic mode, which each project starts with, a change of the key changes nothing that is heard.
+- A turn of knob 4 is a new seed. A screen on which Tetra draws one (Section 5.12) would replace this knob.
+- The settings of the device are to follow with OCT+, and do not exist.
+
+### 5.19. Settings of a Recording
+
+REC opens them while GLO is held, on every screen where REC begins a take (proposal, built). The picture is the bar of the count-in and the first bar of the take after it, as they will be:
+
+| Knob | Value | Picture |
+| --- | --- | --- |
+| 1 | The notes stay as played, or snap to the steps | The notes lie beside the lines of the beats, or on them |
+| 2 | The count-in, on or off | A dot on each beat before the take, or small marks |
+| 3 | The clicks during the take, on or off | The same above the take |
+
+A turn to the right switches a value on, and one to the left switches it off. The undo takes each change back, and HOME leads back to the screen before.
 
 ## 6. Open Questions
 
@@ -1236,7 +1295,7 @@ The owner answers these questions, unless one names another way.
 
 1. Does holding SEQ and pressing OCT- or OCT+ also change the octave on the other screens with pages where the keys play the instrument, as Section 5.4 proposes? OD-186 and OD-201 answer this for the step editor of a melody.
 2. Answered by OD-54 (Section 3.23). Question 61 asks about the animation at the start.
-3. Which screens do the screen keys open besides the overview and the mixer? Section 5.6 proposes two more and leaves two free.
+3. Which screens do the screen keys open besides the overview and the mixer? Section 5.6 proposes one more and leaves three free.
 4. Do the black keys have their general functions in the grid of the sampler and on its three pages, as Section 5.6 proposes? OD-184 and OD-185 answer this for the step editors.
 5. How many changes does the undo take back (OD-218)? Today `vave-seq` holds up to 256 entries in 4 KiB of RAM (Section 6.3 of `docs/design/sequencer.md`), and the oldest ones make room for new ones.
 6. Which controls edit a scene? SEQ on the overview opens the scenes (OD-157), and Section 5.6 proposes how to start one.
@@ -1274,7 +1333,7 @@ The owner answers these questions, unless one names another way.
 35. Does the owner agree with the order of the 8 pages of the synthesizer and with the pages of the hits, apart from the parts that Sections 3.16 and 3.21 decide (Sections 5.11.1 and 5.11.4)?
 36. Does the user have to confirm a new type or engine of a hit? At present, it takes effect at once, and the undo brings the old settings back (proposal, Section 3.8 of `docs/design/interface-code.md`).
 37. How does the user swing the notes of a clip (OD-120)? They choose a grid size and an amount, and all notes of the clip move at once (Section 3.2 of `docs/design/sequencer.md`). The form of the screen and its place are open, and the owner wants to think about them later. The settings of a clip (OD-157) are one possible place.
-38. Which controls choose an entry or an icon on the screens of Section 5.12, apart from the list of projects (OD-171)? That list and Section 4.1 use SELECT and SEL, and so do the project actions of the present version. In the global values, how does the user get from the values to the seed?
+38. Which controls choose an entry or an icon on the screens of Section 5.12, apart from the list of projects (OD-171)? That list and Section 4.1 use SELECT and SEL. In the global values, knob 4 turns the seed (Section 5.18). Is a screen of its own for the seed still needed, and how does the user get there?
 39. How long does the screen with the break of a chop stay (Section 5.12)? By OD-69, the editor of a chop itself shows only the start, the end, and the waveform.
 40. Answered by OD-163, OD-164, and OD-169 (Section 5.13).
 41. Where does a tap on HOME lead from a screen that a button opens from several places, such as the settings of the project or the screen for saving a preset? It could lead back to the screen before, or to one fixed screen. Question 21 asks the same for the view of the four modulators.
@@ -1305,6 +1364,10 @@ The owner answers these questions, unless one names another way.
 67. Do the details of the armed track suit the owner (Section 5.16)? Should the keys that play something be lit while nobody presses them? Should the user reach the mixer without ending the arming?
 68. Are SEQ and LFO only held, with EDIT to open their screens, and do the keys of empty steps and slots stay dark? The project assumes both (Section 5.17). Does the owner accept the other solutions in `docs/design/interface-map.toml` and the proposed rules of Section 5.17? The solutions would change OD-104, OD-106, OD-110, OD-157, OD-185, and OD-186.
 69. Do the types of a drum hit, their order, and the other proposals of Section 5.11.5 suit the owner? What does knob 1 on the last page of a hit do, now that it is free?
+70. Do the details of the macros and of key tracking suit the owner (Section 5.10.4)? Is it right that the bars of the macros cover the strip of tetrapods while a track is armed, and that macros have no names? Should holding SEQ and turning a macro automate it in the playing clip?
+71. Should one action give the present value of a knob to all chops of the track (Section 5.13)? The project recommends this, because a turn changes one chop only, which is hard to hear while the song plays. The action needs a control that has no other function on these pages (OD-217 to OD-219).
+72. What should a turn of the cycle do on a chop that is not stretched (Section 5.13)? It could change the speed to `Stretch`, or the screen could say why the turn changes nothing. At present, the value moves and stays dim.
+73. Should the waveform on the stretch page show the cycles? At present, the picture does not change with the speed or the cycle, apart from an envelope.
 
 ## 7. Security Considerations
 

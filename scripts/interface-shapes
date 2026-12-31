@@ -421,12 +421,6 @@ def draw_effects(paper):
             paper.dot(x, y, 0.45)
 
 
-def draw_macros(paper):
-    paper.ring(12, 12, 9.5, 9.5, start=-230, end=50)
-    paper.line((12, 12), (16.8, 7.2))
-    paper.dot(12, 12, 1.7)
-
-
 def wave(height, count=45, step=0.5):
     """Returns points from the left to the right, whose rows `height` computes from their number."""
     return [(1 + number * step, height(number)) for number in range(count)]
@@ -907,11 +901,9 @@ ICONS = [
     ("SMALL_LOUDNESS", draw_loudness, 16, 1.6),
     ("PLAY", draw_play, 24, 2),
     ("EFFECTS", draw_effects, 48, 3),
-    ("MACROS", draw_macros, 48, 3.4),
     ("DISK", draw_disk, 60, 1),
     ("FORBIDDEN", draw_forbidden, 92, 7),
     ("BOLT", draw_bolt, 14, 1),
-    ("LARGE_BOLT", draw_bolt, 48, 1),
 ]
 
 FONT_DOC = """///

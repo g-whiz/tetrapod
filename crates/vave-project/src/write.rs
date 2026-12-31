@@ -290,7 +290,7 @@ fn settings(sink: &mut dyn Sink, project: &Project) {
         code::quantization_code(settings.quantization()),
     ]);
     sink.put(&project.song().seed().to_le_bytes());
-    sink.put(&[code::SEED_FROZEN]);
+    sink.put(&[code::SEED_FROZEN, settings.record_settings().to_bits()]);
 }
 
 fn shared_module(sink: &mut dyn Sink, place: u8, shared: &SharedModule) {
@@ -380,8 +380,7 @@ fn slots(sink: &mut dyn Sink, patch: &Patch) {
             continue;
         };
         let module = modulator.kind().descriptor();
-        let scope = code::scope_code(modulator.scope());
-        sink.put(&[slot.number(), module.kind().number(), scope]);
+        sink.put(&[slot.number(), module.kind().number(), code::TRACK_SCOPE]);
         patch_values(sink, patch, Place::Slot(slot), module);
         if modulator.kind() == ModulatorKind::Steps {
             let steps = patch.steps(slot);

@@ -1,7 +1,7 @@
 use vave_engine::{Recording, SampleFormat};
 use vave_mod::{
     Amount, Connection, ConnectionIndex, Lane, LaneIndex, Modulator, ModulatorKind, Norm,
-    ParameterIndex, PatchChange, Place, Scope, SlotIndex, Source, VoiceIndex,
+    ParameterIndex, PatchChange, Place, SlotIndex, Source, VoiceIndex,
 };
 
 use super::stage::{
@@ -46,7 +46,6 @@ fn every_hit_ends_when_it_is_inaudible() {
                 connect_by(
                     &mut stage,
                     ModulatorKind::Lfo,
-                    Scope::Track,
                     number::TONE_LEVEL,
                     Amount::ZERO,
                 );
@@ -139,19 +138,13 @@ fn parameter(stage: &Stage<'_>, number: u8) -> ParameterIndex {
 }
 
 /// Connects a new modulator to a parameter at the full amount.
-fn connect(stage: &mut Stage<'_>, kind: ModulatorKind, scope: Scope, number: u8) {
-    connect_by(stage, kind, scope, number, Amount::ONE);
+fn connect(stage: &mut Stage<'_>, kind: ModulatorKind, number: u8) {
+    connect_by(stage, kind, number, Amount::ONE);
 }
 
-fn connect_by(
-    stage: &mut Stage<'_>,
-    kind: ModulatorKind,
-    scope: Scope,
-    number: u8,
-    amount: Amount,
-) {
+fn connect_by(stage: &mut Stage<'_>, kind: ModulatorKind, number: u8, amount: Amount) {
     let slot = SlotIndex::new(0).unwrap();
-    stage.apply(PatchChange::Slot(slot, Some(Modulator::new(kind, scope))));
+    stage.apply(PatchChange::Slot(slot, Some(Modulator::new(kind))));
     let target = parameter(stage, number);
     let connection = Connection::new(Source::Slot(slot), target, amount);
     let place = ConnectionIndex::new(0).unwrap();
@@ -172,8 +165,7 @@ fn a_silent_hit_ends_only_if_nothing_can_raise_it() {
         run_until_silent(&mut stage)
     };
     let own = |number| 16 * 2 + number;
-    let connected =
-        |number| end(&move |stage| connect(stage, ModulatorKind::Steps, Scope::Track, number));
+    let connected = |number| end(&move |stage| connect(stage, ModulatorKind::Steps, number));
     let automated = |number| {
         end(&move |stage| {
             let lane = Lane::new(parameter(stage, number));
@@ -229,7 +221,7 @@ fn an_lfo_on_the_balance_ends_no_audible_hit() {
     stage.select(0, CLAVES);
     stage.set(0, number::DECAY, decay(1.0));
     stage.set(0, number::INDEX, Norm::ONE);
-    connect(&mut stage, ModulatorKind::Lfo, Scope::Voice, number::INDEX);
+    connect(&mut stage, ModulatorKind::Lfo, number::INDEX);
     stage.play(&[hit(0, 0)]);
     stage.tick();
     let end = run_until_silent(&mut stage);
@@ -269,7 +261,7 @@ fn the_end_of_a_note_releases_its_modulators() {
         let mut memory = memory();
         let mut stage = Stage::new(&mut memory);
         stage.set(0, number::DECAY, decay(4.0));
-        connect(&mut stage, ModulatorKind::Envelope, Scope::Voice, PITCH);
+        connect(&mut stage, ModulatorKind::Envelope, PITCH);
         let slot = Place::Slot(SlotIndex::new(0).unwrap());
         let parameters = ModulatorKind::Envelope.descriptor().parameters();
         let sustain = parameters
@@ -291,13 +283,17 @@ fn the_end_of_a_note_releases_its_modulators() {
 }
 
 /// The voice of a hit that dies away, that another one chokes, or that the caller ends. Its
-/// modulators stand still from then on.
+/// values stand still from then on.
 #[test]
-fn the_modulators_of_a_voice_end_with_its_hit() {
+fn the_values_of_a_voice_end_with_its_hit() {
     for ending in 0..3 {
         let mut memory = memory();
         let mut stage = Stage::new(&mut memory);
-        connect(&mut stage, ModulatorKind::Lfo, Scope::Voice, PITCH);
+        connect(&mut stage, ModulatorKind::Lfo, PITCH);
+        let place = ConnectionIndex::new(0).unwrap();
+        let connection = stage.modulation.patch().connection(place).unwrap();
+        let of_voice = connection.scaled_by(Source::NoteLevel);
+        stage.apply(PatchChange::Connection(place, Some(of_voice)));
         for own in 0..2 {
             stage.set(own, number::CHOKE, choke(1));
         }

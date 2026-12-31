@@ -1,6 +1,6 @@
 use vave_dsp::{SAMPLE_RATE, TICK_FRAMES};
 
-/// The number of modulator slots of a track. Each of them can run once per voice.
+/// The number of modulator slots of a track. Each of them runs once for the track.
 pub const SLOTS: usize = 4;
 
 /// The number of connections of a track.

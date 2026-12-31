@@ -1,0 +1,148 @@
+#!/usr/bin/env -S python3 -I
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+USAGE = """usage: self-test-ram-code-reach
+
+Gives ram-code-reach small programs that do not exist, and fails unless it finds how much
+larger their code in the flash may become, in calls from the RAM and into it, and orders
+the functions for the most room. Lists that do not fit the program must be refused.
+The present test build, target/device/vave-firmware-test, must have calls that limit it."""
+
+SCRIPTS = Path(__file__).resolve().parent
+SCRIPT = SCRIPTS / "ram-code-reach"
+IMAGE = SCRIPTS.parent / "target/device/vave-firmware-test"
+LIST = SCRIPTS.parent / "crates/vave-firmware/ram-code.txt"
+REACH = 4 * 1024 * 1024
+RAM = 0x1C5F000
+FLASH = 0x2001400
+CALL = 4
+COPY = "memcpy"
+RUN = "_RNvNtCs1_8vave_dsp4tone3run"
+ADD = "_RNvNtCs1_8vave_dsp4tone3add"
+REST = "_RNvNtCs1_8vave_dsp4tone4rest"
+MAIN = "_RNvCs2_13vave_firmware3run"
+# The functions in the RAM and in the flash, with their places in the section and sizes.
+IN_RAM = {RUN: (0, 0x1000), ADD: (0x1000, 0x2000), REST: (0x3000, 0x100)}
+IN_FLASH = {MAIN: (0, 0x100), COPY: (0x5D000, 4)}
+PATTERNS = ["8vave_dsp4tone3add", "8vave_dsp4tone3run", "8vave_dsp4tone4rest"]
+# The first function copies memory with the last of its instructions.
+CALLS = [((RUN, 0xFFC), (COPY, 0))]
+
+
+def address(place):
+    name, offset = place
+    start = RAM + IN_RAM[name][0] if name in IN_RAM else FLASH + IN_FLASH[name][0]
+    return start + offset
+
+
+def room(first, second):
+    return REACH - abs(address(first) - address(second))
+
+
+class Trial:
+    def __init__(self, work):
+        self.work = work
+        self.count = 0
+
+    def tool(self, name, text):
+        file = self.work / name
+        file.write_text(f"#!/usr/bin/env bash\ncat <<'EOT'\n{text}\nEOT\n", encoding="utf-8")
+        file.chmod(0o755)
+
+    def run(self, *arguments, calls=CALLS, patterns=None, size=0x3100, nameless=(), jump="call", copy="", broken=None):
+        self.tool("llvm-readelf", f"  [10] .ram_code  PROGBITS  {RAM:08x} 087000 {size:06x} 00  AX  0   0  4")
+        sizes = {**IN_RAM, **IN_FLASH}
+        lines = [f"{name}{copy if name in IN_RAM else ''} t {address((name, 0)):x} {sizes[name][1]:x}" for name in sizes if name not in nameless]
+        self.tool("llvm-nm", "\n".join([*lines, f".Ltable t {FLASH + 0x90000:x} 100", "__data_end T 1c54f0c"]))
+        code = {}
+        for source, target in calls:
+            start = address(source)
+            code[start] = f"{jump} {address(target) - start - CALL} <{target[0]}>"
+            code.setdefault(start + CALL, "nop")
+        for name in (".ram_code", ".text"):
+            places = RAM if name == ".ram_code" else FLASH
+            inside = [f" {place:x}:\t{text}" for place, text in sorted(code.items()) if 0 <= place - places < 0x100000]
+            (self.work / name).write_text("\n".join(inside) + "\n", encoding="utf-8")
+        objdump = self.work / "llvm-objdump"
+        objdump.write_text(
+            "#!/usr/bin/env bash\n"
+            'for option in "$@"; do\n'
+            '    [[ "${option}" != --section=* ]] || cat "$(dirname "$0")/${option#--section=}"\n'
+            "done\n",
+            encoding="utf-8",
+        )
+        objdump.chmod(0o755)
+        if broken:
+            (self.work / broken).write_text("#!/usr/bin/env bash\necho 'no such file' >&2\nexit 1\n", encoding="utf-8")
+        command = [SCRIPT, *arguments, self.work, "program.elf"]
+        if patterns is not None:
+            file = self.work / "list"
+            file.write_text("\n".join(["# A comment.", *patterns]) + "\n", encoding="utf-8")
+            command.append(file)
+        self.count += 1
+        return subprocess.run(command, capture_output=True, text=True, check=False)
+
+    def expect(self, name, wanted, *arguments, **changes):
+        result = self.run(*arguments, **changes)
+        if result.returncode or wanted not in result.stdout:
+            sys.exit(f"self-test-ram-code-reach: {name}: expected {wanted!r}, found\n{result.stdout}{result.stderr}")
+
+    def refuse(self, name, reason, *arguments, **changes):
+        result = self.run(*arguments, **changes)
+        if result.returncode != 1 or reason not in result.stderr or result.stdout:
+            sys.exit(f"self-test-ram-code-reach: {name}: expected {reason!r}, found\n{result.stdout}{result.stderr}")
+
+
+def main(argv):
+    if argv:
+        print(USAGE)
+        return 0 if argv[0] in ("-h", "--help") else 2
+    with tempfile.TemporaryDirectory() as directory:
+        trial = Trial(Path(directory))
+        least = room(*CALLS[0])
+        trial.expect("a call out of the RAM", f"may grow by {least} bytes", "--least", str(least))
+        trial.refuse("too little room", f"by only {least} bytes, and {least + 1} are needed", "--least", str(least + 1))
+        into = [((MAIN, 0x80), (REST, 0))]
+        trial.expect("a call into the RAM", f"may grow by {room(*into[0])} bytes", "--least", "1", calls=into)
+        trial.expect("no call between both", "no call connects", "--least", "1", calls=[((RUN, 0), (ADD, 0))])
+        trial.expect("no call in the constants", "no call connects", "--least", "1", calls=[((MAIN, 0x90010), (RUN, 0))])
+        trial.expect("no call outside the functions", "no call connects", "--least", "1", calls=[((MAIN, 0x8F000), (RUN, 0))])
+        trial.expect("a jump", f"may grow by {least} bytes", "--least", "1", jump="goto")
+        near, far = ((RUN, 0x10), (MAIN, 0)), ((RUN, 0), (COPY, 0))
+        trial.expect("two calls of a function", f"may grow by {room(*far)} bytes", "--least", "1", calls=[far, near])
+        other = ((ADD, 0), (MAIN, 0))
+        trial.expect("calls of two functions", f"may grow by {room(*far)} bytes", "--least", "1", calls=[far, other])
+        # The one that copies memory comes last, and the one without a call to the flash first.
+        both = [*CALLS, ((ADD, 0), (MAIN, 0))]
+        rest, add, run = PATTERNS[2], PATTERNS[0], PATTERNS[1]
+        trial.expect("the best order", f"# A comment.\n{rest}\n{add}\n{run}\n", patterns=PATTERNS, calls=both)
+        trial.expect("the same from another order", f"# A comment.\n{rest}\n{add}\n{run}\n", patterns=[add, rest, run], calls=both)
+        trial.expect("a star", f"# A comment.\n{rest}\n8vave_dsp*3add\n{run}\n", patterns=["8vave_dsp*3add", run, rest], calls=both)
+        trial.expect("copies of the compiler", f"# A comment.\n{rest}\n{add}\n{run}\n", patterns=PATTERNS, calls=both, copy=".641")
+        # Of the two functions of one line, the one with less room decides.
+        two, between = "8vave_dsp4tone3*", ((REST, 0x80), (COPY, 0))
+        for name, calls in (("two functions of a line", [far, other, between]), ("one of them without a call", [far, between])):
+            trial.expect(name, f"# A comment.\n{rest}\n{two}\n", patterns=[two, rest], calls=calls)
+        for patterns in ([add, rest, run], [rest, run, add]):
+            trial.expect("lines with the same room", f"# A comment.\n{add}\n{rest}\n{run}\n", patterns=patterns)
+        trial.refuse("a line too few", f"no pattern names {REST}", patterns=PATTERNS[:2])
+        trial.refuse("a line too many", "it holds no function for 8vave_dsp3tan", patterns=[*PATTERNS, "8vave_dsp3tan"])
+        trial.refuse("a call of no function", "no function in RAM holds the address", "--least", "1", nameless=(RUN,))
+        trial.refuse("no code in RAM", "it has no code in RAM", "--least", "1", size=0)
+        trial.refuse("a tool that fails", "program.elf: no such file", "--least", "1", broken="llvm-readelf")
+        trial.refuse("a tool for the names that fails", "program.elf: no such file", "--least", "1", broken="llvm-nm")
+    order = subprocess.run([SCRIPTS / "propose-ram-code", "order", IMAGE], capture_output=True, text=True, check=False)
+    if sorted(order.stdout.splitlines()) != sorted(LIST.read_text(encoding="utf-8").splitlines()):
+        sys.exit(f"self-test-ram-code-reach: the order of the present test build: found\n{order.stdout}{order.stderr}")
+    present = subprocess.run([SCRIPTS / "propose-ram-code", "room", str(REACH), IMAGE], capture_output=True, text=True, check=False)
+    if present.returncode != 1 or "may grow by only" not in present.stderr:
+        sys.exit(f"self-test-ram-code-reach: the room of the present test build: found\n{present.stdout}{present.stderr}")
+    print(f"ram-code-reach self-test passed: {trial.count + 2} cases")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

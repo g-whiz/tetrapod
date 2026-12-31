@@ -1,9 +1,9 @@
 use core::array;
 
 use vave_dsp::{TICK_FRAMES, dc_blocker::DcBlocker, limiter::Limiter};
-use vave_seq::BLOCK_FRAMES;
+use vave_seq::{BLOCK_FRAMES, Click};
 
-use super::{level::Level, values::Values};
+use super::{level::Level, metronome::Metronome, values::Values};
 use crate::StereoBlock;
 
 const FRAMES: usize = BLOCK_FRAMES as usize;
@@ -25,6 +25,7 @@ pub struct Master {
     rise: f32,
     /// The level of the mix, or `None` before the first block.
     level: Option<Level>,
+    metronome: Metronome,
     blocker: DcBlocker,
     limiter: Limiter,
 }
@@ -35,13 +36,14 @@ impl Master {
             values: Values::new(),
             rise: 0.0,
             level: None,
+            metronome: Metronome::new(),
             blocker: DcBlocker::new(),
             limiter: Limiter::new(),
         }
     }
 
-    /// Writes the sum of the three inputs over `output`, at the level of the mix, without
-    /// a DC offset, and within the ceiling.
+    /// Writes the sum of the three inputs and of a click over `output`, at the level of the mix,
+    /// without a DC offset, and within the ceiling.
     ///
     /// The function is safe to call in the audio path.
     #[inline(never)]
@@ -50,12 +52,14 @@ impl Master {
         dry: &StereoBlock,
         delay: &StereoBlock,
         reverb: &StereoBlock,
+        click: Option<Click>,
         output: &mut StereoBlock,
     ) {
         let [level] = self.values.get();
         let StereoBlock { left, right } = output;
         add([&dry.left, &delay.left, &reverb.left], left);
         add([&dry.right, &delay.right, &reverb.right], right);
+        self.metronome.run(click, left, right);
         let rises = array::from_fn(|_| {
             self.rise = (self.rise + RISE_PER_TICK).min(1.0);
             self.rise
