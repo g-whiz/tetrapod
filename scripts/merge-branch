@@ -28,7 +28,8 @@ Refuses in these cases:
 Then, only once main holds the squash commit, does these steps in order: pushes
 main to origin, removes the branch's worktree with git worktree remove, deletes
 the branch, and deletes BRANCH on origin when its tip there is part of the
-squash. The worktree and the branch are removed only while the branch still
+squash. It then cancels the runs of CI for BRANCH that have not ended, if gh is
+there, because main has its own run. The worktree and the branch are removed only while the branch still
 points at the squashed commit and main still holds the squash. With --no-push,
 or without an origin remote, the two steps on origin are skipped. When a step
 after the commit fails, prints the steps that remain and exits 1. Those steps
@@ -121,6 +122,25 @@ worktree_left=false
 branch_left=true
 remote_left=false
 remote_tip=""
+is_gone_on_origin=false
+
+# A run that goes on takes places from the run of main. The merge is done whatever happens here.
+cancel_runs() {
+    local runs run
+    command -v gh >/dev/null || return 0
+    if ! runs="$(timeout 10 gh run list --branch "${branch}" --limit 50 --json databaseId,status \
+        --jq '.[] | select(.status != "completed") | .databaseId' 2>/dev/null)"; then
+        warn "cannot read the runs of CI for ${branch}, so none is cancelled"
+        return 0
+    fi
+    for run in ${runs}; do
+        if timeout 10 gh run cancel "${run}" >/dev/null 2>&1; then
+            say "cancelled the run ${run} of ${branch}"
+        else
+            warn "cannot cancel the run ${run} of ${branch}"
+        fi
+    done
+}
 
 print_remaining() {
     local state
@@ -311,11 +331,13 @@ if [[ "${push}" == true ]]; then
         # Without the subshell, a trap that runs meanwhile would lose its messages too.
         if [[ -z "${remote_tip}" ]]; then
             remote_left=false
+            is_gone_on_origin=true
         elif ! (git merge-base --is-ancestor "${remote_tip}" "${tip}" 2>/dev/null); then
             remote_left=false
             warn "origin/${branch} has commits that were not squashed, so it is left in place"
         elif git push --force-with-lease="refs/heads/${branch}:${remote_tip}" origin --delete "refs/heads/${branch}"; then
             remote_left=false
+            is_gone_on_origin=true
         else
             failed=true
             warn "deleting ${branch} on origin failed"
@@ -324,3 +346,4 @@ if [[ "${push}" == true ]]; then
 fi
 [[ "${failed}" == false ]] || exit 1
 finished=true
+[[ "${is_gone_on_origin}" == false ]] || cancel_runs

@@ -63,17 +63,17 @@ KEYS = {
     RESULT_JOB: {"if": "${{ !cancelled() }}"},
     SHARDS_JOB: {"name": "${{ matrix.shard.name }}"},
 }
-OUTPUTS = {name: f"${{{{ steps.decide.outputs.{name} }}}}" for name in (*STAGES, "counted")}
+OUTPUTS = {name: f"${{{{ steps.decide.outputs.{name} }}}}" for name in (*STAGES, "places", "left_out")}
 MATRIX = "shard: ${{ fromJSON(inputs.shards) }}"
 # The lines of a step after its name. A condition or another command in it could let a
 # run pass that did not do every check.
 STEPS = {
-    SCOPE_JOB: [("id: decide", "env:", "GH_TOKEN: ${{ github.token }}", "run: just ci-scope decide")],
+    SCOPE_JOB: [("id: decide", "env:", "GH_TOKEN: ${{ github.token }}", "ASKED: ${{ inputs.groups }}", "run: just ci-scope decide")],
     SHARDS_JOB: [
         ("run: just ci-scope hide-documents",),
         ("env:", "SHARD: ${{ matrix.shard.work }}", "run: just ci-shard run"),
     ],
-    RESULT_JOB: [("env:", "NEEDS: ${{ toJSON(needs) }}", "run: just ci-scope report")],
+    RESULT_JOB: [("env:", "GH_TOKEN: ${{ github.token }}", "NEEDS: ${{ toJSON(needs) }}", "run: just ci-scope report")],
 }
 WORD = r"[A-Za-z0-9_-]+"
 RUN = re.compile(rf"^just ({WORD}(?: {WORD})*)$")

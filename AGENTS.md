@@ -49,7 +49,7 @@ There is one FM-1, called the unit, and no spare. An agent MUST read `docs/desig
 10. The only documents are `AGENTS.md`, `CLAUDE.md`, and the `docs/` tree, which also holds the map of the interface as a TOML file. The agent writes no README until the owner asks for one.
 11. Files change only in a git worktree under `.worktrees/`, on a branch named `feature/<short-description>`. Publishing follows these limits:
     - Without asking, an agent may commit, push a branch, open a draft pull request, squash-merge locally with `just merge BRANCH`, and push `main` after that merge.
-    - A branch is merged when its quick checks have passed, without waiting for the complete CI run. Step 5 of "Workflow" lists the code that also needs a full review before the merge, and the part of it that waits for the complete CI run. The owner decided this on 2026-12-31.
+    - A branch is merged when its quick checks have passed, without waiting for the complete CI run. Step 5 of "Workflow" lists the code that also needs a full review and the complete CI run before the merge. The owner decided this on 2026-12-31.
     - If the complete CI run on `main` fails, its repair goes before all other work, and nothing else is merged until then.
     - Nothing is flashed to the unit from a commit without a complete successful CI run. `just flash-check` is still needed.
     - The owner's go-ahead in the current session is needed to open a pull request that is ready for review, mark a draft ready, post a comment or a review, resolve a thread, and create a release or a tag.
@@ -141,8 +141,8 @@ The GitHub issues of `g-whiz/tetrapod` and their milestones hold the status and 
 3. Run the quick checks that the next section names, within the limits of Hard Rule 17, or leave them to CI. Fix what they report.
 4. Commit in small commits. The subject is in the imperative mood, and the body says why.
 5. Review the change. What it touches decides how:
-   - Code that could damage the unit or lose projects gets a full code review with several agents before the merge. Fix every important finding before the merge, and list the smaller ones in the report. This code is:
-     - the recovery core and its glue, and the clock switch, which also wait for a successful complete CI run before the merge, because its long checks prove their safety
+   - Code that could damage the unit or lose projects gets a full code review with several agents before the merge, and waits for a successful complete CI run. CI starts that run by itself for such files. Fix every important finding before the merge, and list the smaller ones in the report. This code is:
+     - the recovery core and its glue, and the clock switch
      - anything that writes or erases flash
      - the project store and the stored format
      - the flash gate and its scripts
@@ -166,7 +166,7 @@ What changed decides which rows apply. Hard Rule 17 says which long checks the a
 | --- | --- |
 | Quick checks of a change of code, locally before the push or in CI, about 5 minutes | `just device-build vave-firmware`, `just device-build vave-firmware-test`, `just check-device-dsp`, `just test-host`, `just check-host-clippy`, and the short checks in the rows below for what changed, and no others |
 | Quick checks of a change of documents only | `just check-documents` |
-| Before every merge | A successful CI run of the branch. It holds the quick checks, and also the complete set if the branch changed more than the harmless files in `scripts/ci_plan.py`. For all other branches, that set follows on `main`. |
+| Before every merge | A successful CI run of the branch. It holds the quick checks, and also the complete set if the branch changed code that step 5 of "Workflow" lists, or a file that `scripts/ci_plan.py` does not know. For all other branches, that set follows on `main`. |
 | Once per clone, and after `scripts/device-pins.bash` or either `Cargo.lock` changes | `just toolchain-install`, which each `check-device-*` recipe needs |
 | The recovery core, its glue, the clock switch, the status message, or their scenarios | `just check-device-recovery`, `just check-device-recovery-block`, `just check-device-clock-code`. `just recovery-inputs` shows why the dependency hash changed. |
 | A new, renamed, or changed recovery scenario | `just check-device-self-test-images` with `download-mode` and `reset-stack`. `just recovery-failures` with the same names prints the lists in `scripts/fixtures/recovery-failures/` from a run, for a person to compare. |
@@ -216,7 +216,7 @@ What changed decides which rows apply. Hard Rule 17 says which long checks the a
 
 `just test-host` runs only the tests of the crates that differ from `origin/main` and of those that depend on them. `just test-host all` runs every test, as CI does.
 
-`just check` needs network access for the advisory database, and its first run for Pillow. CI also runs `just check-self-tests` and `just check-long`, which `just check` leaves out. `just ci-shard plan` prints every job of CI. No run holds `test-host-store-search`.
+`just check` needs network access for the advisory database, and its first run for Pillow. CI also runs `just check-self-tests` and `just check-long`, which `just check` leaves out, and once a day `just check-daily`, if `main` has changed. `just ci-shard plan` prints every job of CI. No run holds `test-host-store-search`.
 
 ## References
 

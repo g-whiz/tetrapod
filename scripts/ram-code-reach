@@ -20,8 +20,9 @@ from RAM so that this room is as large as possible.
 
 A call reaches 4 MiB in each direction. The flash begins less than that above the RAM, so a
 function high in the RAM reaches more of the flash than a low one. The functions lie in the
-RAM in the order of the list. Those that fill and copy memory come last in the flash, so
-the functions that call them have to come last in the list.
+RAM in the order of the list. Those that fill and copy memory lie behind all other code in
+the flash that calls connect with the RAM, so the functions that call them have to come last
+in the list. All sections with code in the flash count.
 
 BIN is the directory of the tools of LLVM, and FILE the ELF file of a build. The room counts
 as if all code in the flash moved up by the same distance.

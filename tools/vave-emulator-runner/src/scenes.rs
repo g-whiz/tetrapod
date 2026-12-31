@@ -31,7 +31,6 @@ const PAGE_MILLIS: u64 = 300;
 /// The time in which the sounds of a scene come in.
 const LAUNCH_MILLIS: u64 = 1_700;
 /// The image counts its pictures in each second, so each of these looks takes a bit longer.
-const LOOKS: usize = 2;
 const LOOK_MILLIS: u64 = 1_050;
 /// The 128 frames that a piece of work of the second processor stands for, at 44,100 frames in a
 /// second and 240 emulated cycles in a microsecond.
@@ -42,7 +41,6 @@ const ANSWER_MILLIS: u64 = 30;
 const VALUE_KNOBS: [u8; 4] = [2, 3, 4, 5];
 /// The time between two turns of a knob, which is faster than a hand turns one.
 const TURN_MILLIS: u64 = 20;
-const TURNS: usize = 24;
 /// A macro has 100 values, so each of these turns changes it.
 const MACRO_TURNS: usize = 100;
 /// The parts of a recording. The first one only fills the simulated cache.
@@ -96,10 +94,30 @@ const NO_CHOKE: i32 = -1;
 /// The turns that let a modulator move the cycle over a quarter of the range of its parameter.
 const HALF_CYCLES: i32 = 25;
 
-/// The scenes of the demo song, by their numbers.
-pub const ALL_SCENES: &[usize] = &[1, 2, 3, 4];
+/// How much of the demo song a check plays.
+#[derive(Clone, Copy, Debug)]
+pub struct SceneExtent {
+    /// The scenes, by their numbers.
+    scenes: &'static [usize],
+    /// The looks at each scene without a turning knob.
+    looks: usize,
+    /// The turns of the value knobs on each screen.
+    turns: usize,
+}
+
+const NUMBERS: &[usize] = &[1, 2, 3, 4];
+/// Every scene, for as long as the figures need.
+pub const ALL_SCENES: SceneExtent = SceneExtent {
+    scenes: NUMBERS,
+    looks: 3,
+    turns: 50,
+};
 /// The scenes whose slowest block takes the most time of all with the costliest setup.
-pub const SLOWEST_SCENES: &[usize] = &[2, 3];
+pub const SLOWEST_SCENES: SceneExtent = SceneExtent {
+    scenes: &[2, 3],
+    looks: 2,
+    turns: 24,
+};
 
 /// What the controls of the front panel do before a scene plays.
 #[expect(clippy::exhaustive_enums, reason = "a check measures only these cases")]
@@ -482,9 +500,14 @@ impl ChipScript {
     }
 
     /// Turns the knobs one after the other on the present screen, and returns the slowest block.
-    fn turn_knobs(&mut self, scene: usize) -> Result<u16, String> {
+    fn turn_knobs(&mut self, scene: usize, extent: SceneExtent) -> Result<u16, String> {
         self.load()?;
-        for (turn, enc) in VALUE_KNOBS.into_iter().cycle().take(TURNS).enumerate() {
+        for (turn, enc) in VALUE_KNOBS
+            .into_iter()
+            .cycle()
+            .take(extent.turns)
+            .enumerate()
+        {
             let clicks = if (turn / VALUE_KNOBS.len()).is_multiple_of(2) {
                 -1
             } else {
@@ -547,8 +570,13 @@ impl ChipScript {
 
     /// Turns the knobs on the overview, on the first page of the drum kit, and on the page of
     /// each of its effects, and a macro of an armed track. Notes the slowest blocks, and how long the first page takes to open.
-    fn turn_all_knobs(&mut self, result: &mut SceneLoad, setup: SceneSetup) -> Result<(), String> {
-        let overview = self.turn_knobs(result.scene)?;
+    fn turn_all_knobs(
+        &mut self,
+        result: &mut SceneLoad,
+        setup: SceneSetup,
+        extent: SceneExtent,
+    ) -> Result<(), String> {
+        let overview = self.turn_knobs(result.scene, extent)?;
         self.display.forget();
         let start = self.script.board.soc().periph.ms();
         self.tap(ENV)?;
@@ -559,7 +587,7 @@ impl ChipScript {
                 result.scene
             )
         })?;
-        result.turning = [overview, self.turn_knobs(result.scene)?];
+        result.turning = [overview, self.turn_knobs(result.scene, extent)?];
         if !setup.has_effects() {
             return Ok(());
         }
@@ -570,7 +598,7 @@ impl ChipScript {
             let clicks = if slot == 0 { -LAST_SLOT } else { 1 };
             self.turn(SELECT, clicks, PRESS_MILLIS)?;
             self.tap(EDIT)?;
-            *slowest = self.turn_knobs(result.scene)?;
+            *slowest = self.turn_knobs(result.scene, extent)?;
             self.tap(HOME)?;
         }
         result.effects = Some(slowest);
@@ -582,7 +610,12 @@ impl ChipScript {
         Ok(())
     }
 
-    fn measure(&mut self, scene: usize, setup: SceneSetup) -> Result<SceneLoad, String> {
+    fn measure(
+        &mut self,
+        scene: usize,
+        setup: SceneSetup,
+        extent: SceneExtent,
+    ) -> Result<SceneLoad, String> {
         self.load()?;
         let first = self.script.board.soc().periph.audio.len();
         let mut result = SceneLoad {
@@ -604,7 +637,7 @@ impl ChipScript {
         self.display.forget();
         let start = self.script.board.soc().periph.ms();
         self.time.take_work();
-        for _ in 0..LOOKS {
+        for _ in 0..extent.looks {
             self.wait(LOOK_MILLIS, |_| ())?;
             let load = self.load()?;
             if load.late > 0 {
@@ -626,7 +659,7 @@ impl ChipScript {
         }
         let long = gaps.iter().filter(|gap| gap.millis > LONGEST_GAP_MILLIS);
         result.gaps = long.count();
-        self.turn_all_knobs(&mut result, setup)?;
+        self.turn_all_knobs(&mut result, setup, extent)?;
         let samples = &self.script.board.soc().periph.audio;
         let loudest = Heard::of(samples.get(first..).unwrap_or_default()).loudest();
         if loudest < LEAST_LEVEL {
@@ -705,10 +738,10 @@ pub fn check_scenes(
     image: &[u8],
     model: ChipModel,
     setup: SceneSetup,
-    scenes: &[usize],
+    extent: SceneExtent,
 ) -> Result<Vec<SceneLoad>, String> {
-    for_each_scene(scenes, |scene, key| {
-        ChipScript::playing(image, model, key, setup)?.measure(scene, setup)
+    for_each_scene(extent.scenes, |scene, key| {
+        ChipScript::playing(image, model, key, setup)?.measure(scene, setup, extent)
     })
 }
 
@@ -725,7 +758,7 @@ pub fn check_scenes(
 pub fn record_scenes(image: &[u8], model: ChipModel) -> Result<Vec<u32>, String> {
     let mut scenes = Vec::new();
     for setup in [SceneSetup::Everything, SceneSetup::Costliest] {
-        scenes.extend(for_each_scene(ALL_SCENES, |_, key| {
+        scenes.extend(for_each_scene(NUMBERS, |_, key| {
             let mut script = ChipScript::playing(image, model, key, setup)?;
             let [first, second] = RECORDED_MILLIS;
             Ok([script.record(first)?, script.record(second)?])

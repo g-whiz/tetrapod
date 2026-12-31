@@ -31,9 +31,9 @@ FILES = (
     "scripts/workflow_lines.py",
 )
 STEP = "needs a step with a name and then exactly:"
-DECIDE_STEP = f"the job scope {STEP} id: decide | env: | GH_TOKEN: ${{{{ github.token }}}} | run: just ci-scope decide"
+DECIDE_STEP = f"the job scope {STEP} id: decide | env: | GH_TOKEN: ${{{{ github.token }}}} | ASKED: ${{{{ inputs.groups }}}} | run: just ci-scope decide"
 SHARD_STEP = f"the job checks {STEP} env: | SHARD: ${{{{ matrix.shard.work }}}} | run: just ci-shard run"
-REPORT_STEP = f"the job result {STEP} env: | NEEDS: ${{{{ toJSON(needs) }}}} | run: just ci-scope report"
+REPORT_STEP = f"the job result {STEP} env: | GH_TOKEN: ${{{{ github.token }}}} | NEEDS: ${{{{ toJSON(needs) }}}} | run: just ci-scope report"
 COMPLETE_CONDITION = "if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.complete != '[]' }}"
 MATRIX = "shard: ${{ fromJSON(inputs.shards) }}"
 
@@ -64,8 +64,8 @@ CASES = [
     (
         "a group without its recipe",
         PLAN,
-        '("check-code", "check-device-builds", "check-device-dsp")',
-        '("check-code", "check-device-builds", "check-device-dsp", "missing")',
+        '("check-code", "check-device-builds", "check-device-short")',
+        '("check-code", "check-device-builds", "missing")',
         "the justfile has no recipe missing",
     ),
     (
