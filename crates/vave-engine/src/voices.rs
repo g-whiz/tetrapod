@@ -119,6 +119,10 @@ struct Sounding {
     is_leaving: bool,
     /// Whether the plan of the block ends the voice. It sounds until a new note takes it over.
     is_given_up: bool,
+    /// Whether the note of the voice makes room for a new one.
+    is_giving_way: bool,
+    /// The number that the voices of one note share, and that no other sounding note has.
+    group: u8,
 }
 
 impl Sounding {
@@ -144,6 +148,10 @@ impl Sounding {
 ///
 /// If a [plan](crate::overload::plan) ends voices so that a block is not late, the caller
 /// passes it to [`follow`](Self::follow) before the first tick of the block.
+///
+/// A synthesizer can play one note on several voices, for which it calls
+/// [`start_note`](Self::start_note) once for each. [`give_way`](Self::give_way) makes room
+/// for all of them first, so that no other note loses only a part of its voices.
 ///
 /// # Examples
 ///
@@ -303,8 +311,9 @@ impl Voices {
     /// voices stay, it takes over the quietest one of them whose note has ended, or else
     /// the one with the oldest note. A note that starts in this tick is not taken over.
     ///
-    /// A voice that the [plan](Self::follow) of the block ends comes before all of these, by
-    /// the same rule. The function is safe to call in the audio path.
+    /// A voice that [gives way](Self::give_way) comes before all others, and then one that the
+    /// [plan](Self::follow) of the block ends, by the same rule. The function is safe to call in
+    /// the audio path.
     pub fn start_note(
         &mut self,
         note: NoteStart,
@@ -315,14 +324,123 @@ impl Voices {
             return Placement::Silent;
         }
         let voice = self
-            .given_up(limit, &loudness)
+            .oldest_giving_way()
+            .or_else(|| self.given_up(limit, &loudness))
             .or_else(|| self.vacant(limit, &loudness))
             .or_else(|| self.next_note_to_end(&loudness, Sounding::may_be_replaced));
         let Some(voice) = voice else {
             return Placement::Dropped;
         };
         let previous_end = self.frames(voice).end;
-        self.start(voice, note, previous_end)
+        let group = self.group_of(note);
+        let placement = self.start(voice, note, previous_end);
+        if let Some(sounding) = self.sounding_mut(voice) {
+            sounding.group = group;
+        }
+        placement
+    }
+
+    /// Lets whole notes of a synthesizer give way until at most `notes` of them stay, on at most
+    /// `voices` voices. Returns `false`, and changes nothing, if the notes that start in this tick
+    /// are too many for that.
+    ///
+    /// The notes go in the order in which [`start_note`](Self::start_note) takes them over. The
+    /// caller then starts the new note on each of its voices, and calls
+    /// [`next_left_over`](Self::next_left_over) until the result is `None`. The function is safe
+    /// to call in the audio path.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_engine::voices::Voices;
+    /// use vave_seq::{FineOffset, Frame, Key, NoteId, NoteNumber, NoteStart, Tuning};
+    ///
+    /// let mut voices = Voices::new();
+    /// let note = |id| -> Result<_, Box<dyn core::error::Error>> {
+    ///     let number = NoteNumber::new(60)?;
+    ///     let pitch = Tuning::EQUAL.pitch(number, FineOffset::ZERO, Key::C);
+    ///     Ok(NoteStart::new(Frame::new(0)?, NoteId::new(id), number, pitch, 0))
+    /// };
+    /// for _ in 0..3 {
+    ///     voices.start_note(note(0)?, 4, |_| 1.0);
+    /// }
+    /// voices.finish_tick();
+    ///
+    /// assert!(voices.give_way(0, 3, |_| 1.0));
+    /// voices.start_note(note(1)?, 4, |_| 1.0);
+    /// let mut left_over = 0;
+    /// while let Some(voice) = voices.next_left_over() {
+    ///     assert!(voices.is_leaving(voice));
+    ///     left_over += 1;
+    /// }
+    /// assert_eq!(left_over, 2);
+    /// # Ok::<(), Box<dyn core::error::Error>>(())
+    /// ```
+    pub fn give_way(
+        &mut self,
+        notes: u8,
+        voices: u8,
+        loudness: impl Fn(VoiceIndex) -> f32,
+    ) -> bool {
+        while self.has_more_than(notes, voices) {
+            if !self.let_next_give_way(true, &loudness) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Lets one note give way, or none and also not the ones before if every note starts in this
+    /// tick. If it `is_whole`, all its voices do, and a note that the plan ends comes first.
+    ///
+    /// The function is apart from the search for more notes, which runs in each tick.
+    #[inline(never)]
+    fn let_next_give_way(&mut self, is_whole: bool, loudness: &impl Fn(VoiceIndex) -> f32) -> bool {
+        let sounding = self
+            .sounding()
+            .filter(|(_, _, sounding)| sounding.may_be_replaced() && !sounding.is_giving_way);
+        let ranked = sounding.map(|(voice, order, sounding)| {
+            let is_held = sounding.held.is_some();
+            let level = if is_held { 0.0 } else { loudness(voice) };
+            (
+                voice,
+                (is_whole && !sounding.is_given_up, is_held),
+                level,
+                order,
+            )
+        });
+        let next = ranked.min_by(
+            |(_, first_rank, first, first_order), (_, rank, level, order)| {
+                let by_rank = first_rank.cmp(rank);
+                by_rank
+                    .then(first.total_cmp(level))
+                    .then(order.cmp(first_order))
+            },
+        );
+        let next = next.map(|(voice, ..)| voice);
+        let group = next.and_then(|voice| Some(self.get(voice)?.group));
+        for (voice, sounding) in VoiceIndex::all().zip(&mut self.states) {
+            let Some(sounding) = sounding else { continue };
+            let is_of_group = is_whole && group == Some(sounding.group);
+            let is_next = (is_of_group && sounding.may_be_replaced()) || next == Some(voice);
+            sounding.is_giving_way = next.is_some() && (sounding.is_giving_way || is_next);
+        }
+        next.is_some()
+    }
+
+    /// Makes a voice leave whose note has given way and that the new note did not take over, and
+    /// returns it.
+    ///
+    /// The caller uses the function like [`surplus_note`](Self::surplus_note). It is safe to call
+    /// in the audio path.
+    pub fn next_left_over(&mut self) -> Option<VoiceIndex> {
+        let mut voices = VoiceIndex::all().zip(&mut self.states);
+        voices.find_map(|(index, voice)| {
+            let sounding = voice.as_mut().filter(|sounding| sounding.is_giving_way)?;
+            sounding.is_giving_way = false;
+            sounding.is_leaving = true;
+            Some(index)
+        })
     }
 
     /// Frees the voice of the quietest chop if more than `limit` sound, and returns it.
@@ -399,9 +517,8 @@ impl Voices {
         if !self.is_above(limit) {
             return None;
         }
-        let voice = self.next_note_to_end(loudness, Sounding::may_be_replaced)?;
-        self.sounding_mut(voice)?.is_leaving = true;
-        Some(voice)
+        self.let_next_give_way(false, &loudness);
+        self.next_left_over()
     }
 
     /// Takes the plan for the next block, in place of the one before.
@@ -637,6 +754,35 @@ impl Voices {
             .count()
     }
 
+    /// Returns whether more notes stay or sound on more voices, without those that give way.
+    #[inline(never)]
+    fn has_more_than(&self, notes: u8, voices: u8) -> bool {
+        let staying = self.states.iter().flatten();
+        let staying = staying.filter(|sounding| !sounding.is_leaving && !sounding.is_giving_way);
+        let (mut groups, mut count) = (0_u32, 0);
+        for sounding in staying {
+            groups |= 1_u32.wrapping_shl(sounding.group.into());
+            count += 1;
+        }
+        groups.count_ones() > notes.into() || count > voices
+    }
+
+    /// Returns the group of the voices on which `note` has started in this tick, or a free one.
+    #[inline(never)]
+    fn group_of(&self, note: NoteStart) -> u8 {
+        let mut used = 0_u32;
+        for sounding in self.states.iter().flatten() {
+            if !sounding.has_started() && sounding.held == Some(note.id()) {
+                return sounding.group;
+            }
+            used |= 1_u32.wrapping_shl(sounding.group.into());
+        }
+        #[expect(clippy::cast_possible_truncation, reason = "a word has 32 bits")]
+        {
+            used.trailing_ones() as u8
+        }
+    }
+
     fn is_above(&self, limit: u8) -> bool {
         self.staying() > usize::from(limit)
     }
@@ -689,6 +835,15 @@ impl Voices {
         self.quietest(|_| 0.0, may_give_way)
     }
 
+    #[inline(never)]
+    fn oldest_giving_way(&self) -> Option<VoiceIndex> {
+        let sounding = self.sounding();
+        let giving_way = sounding.filter(|(_, _, sounding)| sounding.is_giving_way);
+        giving_way
+            .max_by_key(|(_, order, _)| *order)
+            .map(|(voice, ..)| voice)
+    }
+
     /// Returns the quietest of the voices that `may_give_way`, and the oldest of equal ones.
     fn quietest(
         &self,
@@ -726,6 +881,8 @@ impl Voices {
             },
             is_leaving: false,
             is_given_up: false,
+            is_giving_way: false,
+            group: 0,
         });
         let order = core::mem::replace(order, 0);
         for (index, other) in VoiceIndex::all().zip(&mut self.orders) {

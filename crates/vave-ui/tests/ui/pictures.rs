@@ -226,7 +226,7 @@ const VIEWS: [View; 64] = [
     }),
     ("unison", |stage| {
         open_page(stage, 6);
-        stage.turn(Knob::One, 3);
+        stage.turn(Knob::One, 1);
         stage.turn(Knob::Two, 1);
     }),
     ("glide", |stage| {
@@ -453,10 +453,10 @@ const CHECKSUMS: [u32; VIEWS.len()] = [
     0x8ffa_a5ef,
     0xbbfb_e1dd,
     0x1961_8221,
-    0x0b04_ce8b,
+    0xe379_4b74,
     0xddf4_4006,
     0xabbc_2a7a,
-    0xf2e2_aa61,
+    0xa1a1_a988,
     0x3665_5ac2,
     0x471d_2da7,
     0x16c0_702d,

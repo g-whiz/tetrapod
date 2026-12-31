@@ -111,6 +111,13 @@ impl Instrument {
         }
     }
 
+    /// Limits the voices of a synthesizer. Other instruments keep theirs.
+    pub(super) fn limit_voices(&mut self, count: u8, modulation: &mut TrackModulation) {
+        if let Self::Synthesizer(synthesizer) = self {
+            synthesizer.limit_voices(count, modulation);
+        }
+    }
+
     pub(super) fn finish_tick(&mut self, modulation: &mut TrackModulation) {
         match self {
             Self::Empty => {}

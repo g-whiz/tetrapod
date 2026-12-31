@@ -773,6 +773,42 @@ fn the_values_of_the_macros_come_back() {
     assert!(is_same);
 }
 
+#[test]
+fn each_mode_and_unison_of_a_synthesizer_comes_back() {
+    let mut session = Box::new(Session::new());
+    fill_with_demo(&mut session).unwrap();
+    let mut tracks = 0;
+    for track in TrackIndex::all() {
+        if session.sounds().synthesizer(track).is_none() {
+            continue;
+        }
+        tracks += 1;
+        for (mode, unison) in (0..2).flat_map(|mode| (0..4).map(move |unison| (mode, unison))) {
+            let wanted = [
+                (14, Norm::for_choice(mode, 2)),
+                (21, Norm::for_choice(unison, 4)),
+            ];
+            let mut project = project_of(&session);
+            let patch = &mut project.parts_mut().1[usize::from(track.number())];
+            for (number, value) in wanted {
+                let parameter = patch.parameter(Place::Instrument, number).unwrap();
+                patch.apply(&PatchChange::Base(parameter, value)).unwrap();
+            }
+            open_project(&project, &mut session).unwrap();
+            let sound = session.sounds().synthesizer(track).unwrap();
+            assert_eq!(
+                wanted.map(|(number, _)| sound.stored(number)),
+                wanted.map(|(_, value)| value)
+            );
+            assert!(
+                stored(&session) == bytes_of(&project),
+                "{track:?} {mode} {unison}"
+            );
+        }
+    }
+    assert!(tracks > 1, "{tracks} synthesizers");
+}
+
 /// Returns a change of a patch after which no screen shows all of it.
 type Change = fn(&Patch) -> PatchChange;
 

@@ -861,11 +861,12 @@ EDIT opens the first page of the selected card. OCT+ and OCT- then turn through 
 | 4 | Loudness | The envelope of the loudness, with its icon | `Attack` | `Decay` | `Sustain` | `Release` |
 | 5 | Filter | The filter | `Filter`, which is its type | `Cutoff` | `Resonance` | `Key track` |
 | 6 | Loudness | The output | `Level` | `Pan` | Free | Free |
-| 7 | Voices | Unison | `Voices` | `Unison` | `Detune` | `Spread` |
+| 7 | Voices | The notes and the voices of each | `Mode` | `Unison` | `Detune` | `Spread` |
 | 8 | Voices | The glide | `Glide time` | `Glide curve` | `Glide when` | `Legato`, at present `Retrigger` |
 
-The present code changes `Mix`, `Release`, `Cutoff`, and `Detune` with knobs 1 to 4 on the first screen. A value that has no effect at present is dim, such as `Detune` while `Unison` is off. The value `Connected` of `Glide when` is too wide for its card in the small characters, so the card shows it in narrower ones.
+The present code changes `Mix`, `Release`, `Cutoff`, and `Detune` with knobs 1 to 4 on the first screen. A value that has no effect at present is dim, such as `Detune` while `Unison` is 1. The value `Connected` of `Glide when` is too wide for its card in the small characters, so the card shows it in narrower ones.
 
+- `Mode` and `Unison` are decided (OD-239). The left half of page 7 draws a line for each voice. The lines of one note begin together and drift apart, and the notes that can sound at once lie above each other. With `Poly`, a note symbol with a number says how many these are: 4, 2, 1, and 1 for a `Unison` from 1 to 4. The user thus sees why a chord gets thinner. The right half shows where the voices of one note stand between left and right. The card of the voices has the same lines without the number (proposal).
 - The filter also has a choice of its slope (OD-208). Knob 1 of the page of the filter chooses the type and the slope together, as in "Low 6, Low 12, Low 24, Band...".
 - `Key track` and the four values of the sub oscillator do not exist yet. Their names and details are proposals in Section 4.4 of `docs/design/engine.md`.
 - While `Sub level` is 0, the other three values of page 3 have no effect and are dim (proposal).

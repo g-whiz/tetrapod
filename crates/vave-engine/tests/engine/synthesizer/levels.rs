@@ -3,7 +3,7 @@ use vave_seq::{Balance, ClipStep, Note, NoteLength, NoteNumber, Pitch, RepeatLev
 
 use super::{
     pitches::{hertz, size_of_tone},
-    stage::{Press, Stage, down, frames, largest, number, plain, seconds, share, up},
+    stage::{MONO, Press, Stage, down, frames, largest, number, plain, seconds, share, up},
 };
 
 /// Returns the level of the envelope for each frame, or `None` where the tone is too near
@@ -90,7 +90,7 @@ fn the_pan_moves_the_voice_with_the_same_power() {
 fn the_pan_of_a_note_moves_its_voice_also_in_a_takeover() {
     let mut settings = plain();
     settings.push((number::PAN, Norm::HALF));
-    settings.push((number::VOICES, Norm::for_choice(0, 4)));
+    settings.push(MONO);
     let mut stage = Stage::new(&settings);
     stage.note_pan = Balance::new(-64).unwrap();
     stage.press(&[down(0, 0, 45, 128)]);
@@ -106,7 +106,6 @@ fn the_pan_of_a_note_moves_its_voice_also_in_a_takeover() {
 #[test]
 fn a_note_takes_over_the_quieter_of_two_released_voices() {
     let mut settings = plain();
-    settings.push((number::VOICES, Norm::for_choice(1, 4)));
     settings.push((number::RELEASE, Norm::ONE));
     let presses = [
         down(0, 0, 40, 128),
@@ -115,7 +114,7 @@ fn a_note_takes_over_the_quieter_of_two_released_voices() {
         up(1000, 1),
         down(2000, 2, 64, 128),
     ];
-    let sound = Stage::play(&settings, &presses, 24_000);
+    let sound = Stage::play_on(2, &settings, &presses, 24_000);
     let loud = Stage::play(&settings, &[presses[0], presses[2]], 24_000);
     let size = |samples: &[f32]| size_of_tone(&samples[8000..], hertz(40.0));
     assert!((size(&sound) / size(&loud) - 1.0).abs() < 0.05);
@@ -149,7 +148,6 @@ fn a_decay_to_silence_frees_the_voice_of_a_held_note() {
     settings.extend([
         (number::SUSTAIN, Norm::ZERO),
         (number::DECAY, seconds(0.05, 10.0)),
-        (number::VOICES, Norm::for_choice(1, 4)),
     ]);
     let presses = [
         down(0, 0, 40, 128),
@@ -157,6 +155,7 @@ fn a_decay_to_silence_frees_the_voice_of_a_held_note() {
         down(8000, 2, 60, 128),
     ];
     let mut stage = Stage::new(&settings);
+    stage.limit(2);
     stage.press(&presses);
     stage.run(8000);
     assert!(
@@ -174,7 +173,7 @@ fn a_connected_note_keeps_the_envelope_only_without_a_retrigger() {
         for (end, is_connected) in [(8040, true), (8000, true), (7900, false)] {
             let mut settings = plain();
             settings.extend([
-                (number::VOICES, Norm::for_choice(0, 4)),
+                MONO,
                 (number::RETRIGGER, Norm::for_choice(choice, 2)),
                 (number::ATTACK, seconds(0.05, 10.0)),
                 (number::DECAY, seconds(0.05, 10.0)),
@@ -198,14 +197,14 @@ fn every_repeat_of_a_note_starts_the_envelope_again() {
     let length = NoteLength::new(960).unwrap();
     let note = Note::new(ClipStep::new(0).unwrap(), length, pitch)
         .with_repeats(Repeats::new(4, RepeatLevel::Stays).unwrap());
-    for (voices, retrigger) in [(0, 0), (0, 1), (3, 0), (3, 1)] {
+    for (mode, retrigger) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
         let play = |sustain| {
             let mut settings = plain();
             settings.extend([
                 (number::ATTACK, seconds(0.002, 10.0)),
                 (number::DECAY, seconds(0.06, 10.0)),
                 (number::SUSTAIN, sustain),
-                (number::VOICES, Norm::for_choice(voices, 4)),
+                (number::MODE, Norm::for_choice(mode, 2)),
                 (number::RETRIGGER, Norm::for_choice(retrigger, 2)),
             ]);
             let mut stage = Stage::new(&settings);
@@ -223,11 +222,11 @@ fn every_repeat_of_a_note_starts_the_envelope_again() {
             parts.collect::<Vec<_>>()
         };
         for (attack, before_next) in parts(&play(Norm::ZERO)) {
-            assert!(attack > 0.4, "{voices} {retrigger}: {attack}");
-            assert!(before_next < 0.01, "{voices} {retrigger}: {before_next}");
+            assert!(attack > 0.4, "{mode} {retrigger}: {attack}");
+            assert!(before_next < 0.01, "{mode} {retrigger}: {before_next}");
         }
         for (_, before_next) in parts(&play(Norm::ONE)) {
-            assert!(before_next > 0.4, "{voices} {retrigger}: {before_next}");
+            assert!(before_next > 0.4, "{mode} {retrigger}: {before_next}");
         }
     }
 }

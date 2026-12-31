@@ -9,7 +9,6 @@ use vave_ui::{Effects, Mixer, Session, SessionParts, Strip, TrackKind};
 use crate::{
     KeepError,
     changes::{self, MASTER_LEVEL, Screens},
-    sound::PAD_VOICES,
 };
 
 /// The shared place of the mixer.
@@ -37,7 +36,7 @@ pub fn write_project(session: &Session, project: &mut Project) -> Result<(), Kee
     let mut is_whole = true;
     for (track, patch) in TrackIndex::all().zip(patches) {
         patch.clone_from(const { &Patch::new() });
-        is_whole &= changes::set_up(patch, track, screens, PAD_VOICES);
+        is_whole &= changes::set_up(patch, track, screens);
     }
     for track in TrackIndex::all() {
         let chops = project.chops_mut(track);

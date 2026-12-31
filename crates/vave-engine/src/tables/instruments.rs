@@ -96,14 +96,14 @@ static SYNTHESIZER_PARAMETERS: [Descriptor; 24] = [
         Norm::saturating(22_938),
     ),
     time(13, "Release", 10.0, Norm::saturating(4634)),
-    choice(14, "Voices", VOICE_COUNTS, 3),
+    choice(14, "Mode", &["Mono", "Poly"], 1),
     choice(15, "Retrigger", ON_OFF, 0),
     time(16, "Glide time", 5.0, Norm::ZERO),
     choice(17, "Glide curve", &["Even", "Settling"], 0),
     choice(18, "Glide when", &["Always", "Connected"], 0),
     level(19, "Level", Norm::saturating(26_214)).per_voice(),
     pan(20, "Pan").per_voice(),
-    choice(21, "Unison", &["Off", "On"], 0),
+    choice(21, "Unison", UNISON_COUNTS, 0),
     Descriptor::new(
         22,
         "Detune",
@@ -119,15 +119,16 @@ const SHAPES: &[&str] = &["Sine", "Saw", "Pulse", "Noise"];
 const FILTERS: &[&str] = &[
     "Low 6", "Low 12", "Low 24", "Band", "High 6", "High 12", "High 24",
 ];
-const VOICE_COUNTS: &[&str] = &["1", "2", "3", "4"];
+/// The number of voices that play one note.
+const UNISON_COUNTS: &[&str] = &["1", "2", "3", "4"];
 const INTERVAL: Curve = Curve::Linear {
     min: -24.0,
     max: 24.0,
 };
 
 const _: () = assert!(
-    VOICE_COUNTS.len() == SYNTHESIZER_VOICES,
-    "a synthesizer has a voice for each choice"
+    UNISON_COUNTS.len() <= SYNTHESIZER_VOICES,
+    "a synthesizer has enough voices for one note"
 );
 
 /// Describes the width of an oscillator, whose default makes the saw rise through the whole

@@ -179,7 +179,7 @@ fn a_division_by_the_patches_changes_no_bit_while_the_song_changes() {
 /// Which tracks the second processor had shows when it is lost.
 #[test]
 fn a_division_by_the_patches_follows_a_change_of_a_patch() {
-    let divide = |lost_voices| {
+    let divide = |is_changed| {
         let mut stage = Stage::new();
         stage.dividing = Some(Dividing::ByPatches);
         let mut cores = Order {
@@ -187,8 +187,13 @@ fn a_division_by_the_patches_follows_a_change_of_a_patch() {
             jobs: 0,
         };
         for block in 0..10 {
-            if block == 5 {
-                (0..lost_voices).for_each(|_| stage.sound.drop_voice());
+            if block == 5 && is_changed {
+                let mut send = |event| stage.send(event);
+                tap(&mut send, Button::Home);
+                send(Event::Turn(Knob::Select, 3));
+                (0..2).for_each(|_| tap(&mut send, Button::Edit));
+                (0..5).for_each(|_| tap(&mut send, Button::OctaveUp));
+                send(Event::Turn(Knob::One, -1));
             }
             let _: [Frame; BLOCK] = stage.render(&mut cores);
         }
@@ -206,7 +211,7 @@ fn a_division_by_the_patches_follows_a_change_of_a_patch() {
         }
         best
     };
-    assert_ne!(divide(0), divide(3));
+    assert_ne!(divide(false), divide(true));
 }
 
 /// The jobs of a new sound are those of the fixed division: one for each block, which has the

@@ -56,7 +56,6 @@
 11vave_engine3kit*3Kit7note_on
 11vave_engine5track10instrument*10Instrument8note_off
 11vave_engine11synthesizer*11Synthesizer7note_on
-11vave_engine6voices*6Voices8quietest*6oldest*8Sounding15may_be_replaced*
 8vave_mod5track*15TrackModulation7note_on
 11vave_engine5mixer3sum*3Sum3run
 11vave_engine5mixer6master*6Master3run

@@ -104,7 +104,7 @@ fn full_modulation_and_random_changes_give_finite_sound() {
             stage.set(number, value);
             if random.below(8) == 0 {
                 let count = random.byte_below(5);
-                stage.synthesizer.limit_voices(count, &mut stage.modulation);
+                stage.limit(count);
             }
             stage.run((block + 1) * 128);
         }

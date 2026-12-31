@@ -136,7 +136,9 @@ mod tests {
             (20, 16_384, ("C", "")),
             (20, 24_576, ("R50", "")),
             (22, 32_768, ("100", "ct")),
-            (21, 32_768, ("On", "")),
+            (14, 0, ("Mono", "")),
+            (14, 32_768, ("Poly", "")),
+            (21, 32_768, ("4", "")),
         ];
         for (number, value, expected) in cases {
             let parameter = SYNTHESIZER.parameters()[number];

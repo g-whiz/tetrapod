@@ -23,10 +23,6 @@ const _: () = assert!(
     "an insert effect arrives with all of its values"
 );
 
-/// The number of the parameter of a synthesizer that sets how many voices it has.
-const VOICES: u8 = 14;
-const VOICE_COUNTS: u8 = 4;
-
 /// The number of the parameter of the mixer that sets the level of the whole mix.
 pub(crate) const MASTER_LEVEL: u8 = 6;
 /// The range of the level of a track, which has the number 4 in its channel.
@@ -35,10 +31,6 @@ const LEVEL_RANGE: f32 = decibels(&CHANNEL, 4);
 const FIRST_MUTE: u8 = 8;
 
 const _: () = {
-    assert!(
-        matches!(curve(&SYNTHESIZER, VOICES), Some(Curve::Choices(counts)) if counts.len() == VOICE_COUNTS as usize),
-        "another parameter has the number of the voices"
-    );
     assert!(
         decibels(&MIXER, MASTER_LEVEL) == LEVEL_RANGE,
         "the volume has another range than the levels"
@@ -200,12 +192,7 @@ impl Modules {
 /// Gives a new track its modules and the values of the session. Returns whether the patch
 /// accepts all of them.
 #[inline(never)]
-pub(crate) fn set_up(
-    patch: &mut Patch,
-    track: TrackIndex,
-    screens: Screens<'_>,
-    voices: u8,
-) -> bool {
+pub(crate) fn set_up(patch: &mut Patch, track: TrackIndex, screens: Screens<'_>) -> bool {
     let modules: &[(Place, &'static ModuleDescriptor)] =
         match Session::KINDS.get(usize::from(track.number())) {
             Some(TrackKind::Drums) => &[(Place::Instrument, &KIT)],
@@ -221,7 +208,7 @@ pub(crate) fn set_up(
         let change = PatchChange::Module(*place, Some(module));
         is_accepted &= patch.apply(&change).is_ok();
     }
-    for setting in wanted(patch, track, screens, voices, Modules::ALL) {
+    for setting in wanted(patch, track, screens, Modules::ALL) {
         if let Some(change) = setting.missing_in(patch) {
             is_accepted &= patch.apply(&change).is_ok();
         }
@@ -245,11 +232,10 @@ pub(crate) fn follow(
     changes: &mut Changes,
     track: TrackIndex,
     screens: Screens<'_>,
-    voices: u8,
     behind: &mut Behind,
 ) -> bool {
     let mut is_accepted = true;
-    for setting in wanted(patch, track, screens, voices, behind.modules) {
+    for setting in wanted(patch, track, screens, behind.modules) {
         let Some(change) = setting.missing_in(patch) else {
             continue;
         };
@@ -279,7 +265,6 @@ fn wanted<'a>(
     patch: &Patch,
     track: TrackIndex,
     screens: Screens<'a>,
-    voices: u8,
     modules: Modules,
 ) -> impl Iterator<Item = Setting> + use<'a> {
     let Screens {
@@ -291,7 +276,6 @@ fn wanted<'a>(
     let kind = Session::KINDS.get(usize::from(track.number()));
     let kit = (kind == Some(&TrackKind::Drums)).then(|| sounds.kit());
     let synthesizer = sounds.synthesizer(track);
-    let most = Norm::for_choice(voices.saturating_sub(1), VOICE_COUNTS);
     let of_instrument = modules.instrument.then(|| {
         patch
             .parameters(Place::Instrument)
@@ -299,7 +283,6 @@ fn wanted<'a>(
                 let number = descriptor.number();
                 let value = match (kit, synthesizer) {
                     (Some(kit), _) => kit.stored(number),
-                    (None, Some(sound)) if number == VOICES => sound.stored(number).min(most),
                     (None, Some(sound)) => sound.stored(number),
                     (None, None) => return None,
                 };

@@ -21,6 +21,8 @@ use settings::{Settings, VoiceValues};
 use tone::Tone;
 use unison::Part;
 
+pub use unison::voice_place;
+
 type Table = ParameterTable<{ table_size(&SYNTHESIZER) }>;
 
 /// The state of a synthesizer with the parameters of [`SYNTHESIZER`].
@@ -96,6 +98,7 @@ impl Slot {
         self.next = None;
     }
 
+    #[inline(never)]
     fn loudness(&self) -> f32 {
         self.tone.as_ref().map_or(0.0, Tone::loudness)
     }
@@ -194,9 +197,11 @@ impl Synthesizer {
     ///
     /// The note takes a free voice, or takes over one that sounds. The voice then keeps its
     /// phase, its filter, and its loudness, and it moves to the pan of the new note within
-    /// 256 frames, so that the takeover does not click more than a release. With the
-    /// parameter `Unison`, the note takes all voices that may sound, and the result is that
-    /// of the first one.
+    /// 256 frames, so that the takeover does not click more than a release.
+    ///
+    /// The note plays as many voices as the parameter `Unison` says, and the result is that of
+    /// the first one. With the parameter `Mode` at `Mono`, it replaces the note before. With
+    /// `Poly`, as many whole notes sound as fit into the voices.
     ///
     /// A note that the [plan](Self::follow_plan) of the block leaves out is dropped.
     pub fn note_on(&mut self, start: NoteStart, modulation: &mut TrackModulation) -> Placement {
@@ -206,14 +211,18 @@ impl Synthesizer {
         if self.voices.skips_next() {
             return Placement::Dropped;
         }
-        let limit = self.voice_limit(modulation);
-        let unison = self.table.get(number::UNISON);
-        let unison = unison.and_then(|parameter| modulation.next_choice(parameter));
-        let count = if unison == Some(1) { limit } else { 1 };
+        let Sharing { notes, count } = self.sharing(modulation);
+        let limit = notes * count;
+        let slots = &self.slots;
+        let loudness = loudness_in(slots);
+        if limit == 0 || !self.voices.give_way(notes - 1, limit - count, loudness) {
+            return Placement::Dropped;
+        }
         let placement = self.start_voice(start, Part::new(0, count), limit, modulation);
         for index in 1..count {
             self.start_voice(start, Part::new(index, count), limit, modulation);
         }
+        self.release_left_over(modulation);
         placement
     }
 
@@ -225,7 +234,7 @@ impl Synthesizer {
         modulation: &mut TrackModulation,
     ) -> Placement {
         let slots = &self.slots;
-        let loudness = |voice| loudness(slots, voice);
+        let loudness = loudness_in(slots);
         let placement = self.voices.start_note(start, limit, loudness);
         if let Placement::Started { voice, .. } = placement
             && let Some(slot) = self.slots.get_mut(usize::from(voice.number()))
@@ -301,13 +310,13 @@ impl Synthesizer {
         self.release_surplus(modulation);
     }
 
-    /// Lets at most `count` voices sound from now on, or fewer if the parameter `Voices`
-    /// says so.
+    /// Lets at most `count` voices sound from now on. A new note plays no more of them, whatever
+    /// the parameter `Unison` says.
     ///
     /// Voices that are too many end in the shortest release. The caller uses the function
     /// before the notes of a tick.
     pub fn limit_voices(&mut self, count: u8, modulation: &mut TrackModulation) {
-        self.limit = count;
+        self.limit = count.min(ALL_VOICES);
         self.release_surplus(modulation);
     }
 
@@ -320,10 +329,11 @@ impl Synthesizer {
     /// order of the calls of [`note_on`](Self::note_on), without those of level 0.
     pub fn follow_plan(&mut self, plan: TrackPlan, modulation: &mut TrackModulation) {
         self.voices.follow(plan);
-        let limit = self.voice_limit(modulation);
+        let Sharing { notes, count } = self.sharing(modulation);
+        let limit = notes * count;
         loop {
             let slots = &self.slots;
-            let loudness = |voice| loudness(slots, voice);
+            let loudness = loudness_in(slots);
             let Some(voice) = self.voices.next_to_end(limit, loudness) else {
                 return;
             };
@@ -349,33 +359,73 @@ impl Synthesizer {
 
     #[inline(never)]
     fn release_surplus(&mut self, modulation: &mut TrackModulation) {
-        let limit = self.voice_limit(modulation);
+        if self.is_mono(modulation) {
+            let slots = &self.slots;
+            self.voices.give_way(1, ALL_VOICES, loudness_in(slots));
+            self.release_left_over(modulation);
+        }
         loop {
             let slots = &self.slots;
-            let loudness = |voice| loudness(slots, voice);
-            let Some(voice) = self.voices.surplus_note(limit, loudness) else {
+            let loudness = loudness_in(slots);
+            let Some(voice) = self.voices.surplus_note(self.limit, loudness) else {
                 return;
             };
-            if let Some(slot) = self.slots.get_mut(usize::from(voice.number()))
-                && let Some(tone) = &mut slot.tone
-            {
-                tone.leave();
-            }
-            modulation.note_off(voice);
+            self.release_voice(voice, modulation);
         }
     }
 
-    fn voice_limit(&self, modulation: &TrackModulation) -> u8 {
-        let parameter = self.table.get(number::VOICES);
-        let choice = parameter.and_then(|parameter| modulation.next_choice(parameter));
-        choice
-            .map_or(ALL_VOICES, |choice| choice + 1)
-            .min(self.limit)
+    /// Lets the voices leave whose note has given way and that no new note has taken over.
+    #[inline(never)]
+    fn release_left_over(&mut self, modulation: &mut TrackModulation) {
+        while let Some(voice) = self.voices.next_left_over() {
+            self.release_voice(voice, modulation);
+        }
+    }
+
+    #[inline(never)]
+    fn release_voice(&mut self, voice: VoiceIndex, modulation: &mut TrackModulation) {
+        if let Some(slot) = self.slots.get_mut(usize::from(voice.number()))
+            && let Some(tone) = &mut slot.tone
+        {
+            tone.leave();
+        }
+        modulation.note_off(voice);
+    }
+
+    fn is_mono(&self, modulation: &TrackModulation) -> bool {
+        self.next_choice(number::MODE, modulation) == Some(0)
+    }
+
+    #[inline(never)]
+    fn sharing(&self, modulation: &TrackModulation) -> Sharing {
+        let unison = self.next_choice(number::UNISON, modulation).unwrap_or(0);
+        let count = self.limit.min(unison + 1);
+        let notes = if self.is_mono(modulation) {
+            1
+        } else {
+            self.limit.checked_div(count).unwrap_or(0)
+        };
+        Sharing { notes, count }
+    }
+
+    fn next_choice(&self, number: u8, modulation: &TrackModulation) -> Option<u8> {
+        modulation.next_choice(self.table.get(number)?)
     }
 }
 
-fn loudness(slots: &[Slot; SYNTHESIZER_VOICES], voice: VoiceIndex) -> f32 {
-    slots
-        .get(usize::from(voice.number()))
-        .map_or(0.0, Slot::loudness)
+/// How the notes share the voices.
+#[derive(Clone, Copy, Debug)]
+struct Sharing {
+    /// The notes that sound at once.
+    notes: u8,
+    /// The voices of each of them.
+    count: u8,
+}
+
+/// Returns the function that tells the voices how loud each one is.
+fn loudness_in(slots: &[Slot; SYNTHESIZER_VOICES]) -> impl Fn(VoiceIndex) -> f32 {
+    |voice| {
+        let slot = slots.get(usize::from(voice.number()));
+        slot.map_or(0.0, Slot::loudness)
+    }
 }

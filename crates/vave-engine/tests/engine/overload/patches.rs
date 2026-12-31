@@ -70,8 +70,13 @@ fn a_synthesizer_counts_all_of_its_voices() {
     connect(&mut patch, INSTRUMENT, 3);
     connect(&mut patch, INSTRUMENT, 8);
     assert_eq!(cost(&patch), usual(4));
-    set(&mut patch, INSTRUMENT, 14, Norm::for_choice(1, 4));
-    assert_eq!(cost(&patch), usual(2));
+    for (unison, in_poly) in [(1, 4), (2, 4), (3, 3), (4, 4)] {
+        set(&mut patch, INSTRUMENT, 21, Norm::for_choice(unison - 1, 4));
+        for (mode, count) in [(0, unison.into()), (1, in_poly)] {
+            set(&mut patch, INSTRUMENT, 14, Norm::for_choice(mode, 2));
+            assert_eq!(cost(&patch), usual(count));
+        }
+    }
 }
 
 #[test]

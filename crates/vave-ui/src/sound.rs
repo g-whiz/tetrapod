@@ -2,7 +2,7 @@
 
 use vave_dsp::oscillator::{Shape, Width};
 use vave_engine::{
-    KIT, SAMPLER, SYNTHESIZER,
+    KIT, SAMPLER, SYNTHESIZER, SYNTHESIZER_VOICES,
     kit::{HitEngine, HitType, choice_of, entry_of, model_descriptor},
 };
 use vave_mod::{Curve, Descriptor, ModuleDescriptor, Norm, Patch, Place, Unit};
@@ -13,6 +13,20 @@ use crate::{Session, TrackKind};
 const PARAMETERS: usize = SYNTHESIZER.parameters().len();
 /// The number of the parameter `Retrigger`, which the screens show as its opposite.
 pub(crate) const LEGATO: u8 = 15;
+/// The numbers of the parameters `Mode` and `Unison`.
+pub(crate) const MODE: u8 = 14;
+pub(crate) const UNISON: u8 = 21;
+/// The most voices that play one note.
+const UNISON_COUNTS: u8 = match SYNTHESIZER.parameters()[UNISON as usize].curve() {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a list has at most 128 entries"
+    )]
+    Curve::Choices(names) => names.len() as u8,
+    _ => panic!("the number of voices comes from a list"),
+};
+#[expect(clippy::cast_possible_truncation, reason = "a track has few voices")]
+const VOICES: u8 = SYNTHESIZER_VOICES as u8;
 
 /// The number of hits in a kit.
 pub(crate) const HITS: u8 = 8;
@@ -131,6 +145,25 @@ impl SynthesizerSound {
         })
     }
 
+    /// Returns whether one note sounds at a time.
+    pub(crate) fn is_mono(&self) -> bool {
+        self.stored(MODE).choice(2) == 0
+    }
+
+    /// Returns the number of voices that play one note.
+    pub(crate) fn unison(&self) -> u8 {
+        self.stored(UNISON).choice(UNISON_COUNTS) + 1
+    }
+
+    /// Returns the number of notes that can sound at once.
+    pub(crate) fn notes(&self) -> u8 {
+        if self.is_mono() {
+            1
+        } else {
+            VOICES / self.unison()
+        }
+    }
+
     pub(crate) fn is_on(&self, number: u8) -> bool {
         self.stored(number).choice(2) == 1
     }
@@ -161,7 +194,7 @@ impl SynthesizerSound {
         second: (u8, Norm, u16),
         [cutoff, resonance]: [u16; 2],
         [attack, decay, sustain, release]: [u16; 4],
-        voices: u8,
+        mode: u8,
         level: u16,
     ) -> Self {
         Self::new(&[
@@ -174,7 +207,7 @@ impl SynthesizerSound {
             (11, Norm::saturating(decay)),
             (12, Norm::saturating(sustain)),
             (13, Norm::saturating(release)),
-            (14, Norm::for_choice(voices - 1, 4)),
+            (MODE, Norm::for_choice(mode, 2)),
             (19, Norm::saturating(level)),
         ])
     }
@@ -184,7 +217,7 @@ impl SynthesizerSound {
         (2, Norm::HALF, 8192),
         [16_866, 8217],
         [463, 6130, 19_661, 2538],
-        1,
+        0,
         28_399,
     );
     /// Two saws that are slightly apart, with a slow attack, through a filter at 1,800 Hz.
@@ -192,7 +225,7 @@ impl SynthesizerSound {
         (1, Norm::ONE, 16_439),
         [21_345, 2516],
         [5181, 10_362, 26_214, 9268],
-        4,
+        1,
         24_030,
     );
 }

@@ -1,16 +1,41 @@
-use vave_mod::VOICES;
+/// The most voices that play a note together.
+const MOST: usize = 4;
 
 /// Where the oscillators of each voice start in their cycle, for 1 to 4 voices of a note.
 ///
 /// Phases that are spread evenly would cancel the lowest harmonics until the detuning has
 /// moved them apart. These keep the power of the fundamental and that of the whole sound
 /// near the power that the voices have apart.
-const PHASES: [[u32; VOICES]; VOICES] = [
-    [0; VOICES],
+const PHASES: [[u32; MOST]; MOST] = [
+    [0; MOST],
     [0, 0xb092_8d3f, 0, 0],
     [0, 0x3b95_a785, 0xe02d_489e, 0],
     [0, 0x7642_1a26, 0x62e6_6d42, 0x2796_8f2f],
 ];
+
+/// Returns the place of the voice `index` among `count` that play a note together, from -1 for
+/// the lowest and leftmost one to 1. A single voice is in the middle, at 0.
+///
+/// The function is safe to call in the audio path.
+///
+/// # Examples
+///
+/// ```
+/// use vave_engine::synthesizer::voice_place;
+///
+/// let places = [0, 1, 2].map(|index| voice_place(index, 3));
+/// assert_eq!(places, [-1.0, 0.0, 1.0]);
+/// assert_eq!(voice_place(0, 1), 0.0);
+/// ```
+#[must_use]
+pub fn voice_place(index: u8, count: u8) -> f32 {
+    let last = f32::from(count.saturating_sub(1));
+    if last > 0.0 {
+        2.0 * f32::from(index) / last - 1.0
+    } else {
+        0.0
+    }
+}
 
 /// What one of the voices that play a note together has to itself.
 #[derive(Clone, Copy, Debug)]
@@ -24,18 +49,13 @@ pub(super) struct Part {
 impl Part {
     /// Describes the voice `index` of `count`, which is at least 1.
     pub(super) fn new(index: u8, count: u8) -> Self {
-        let last = f32::from(count.saturating_sub(1));
         Self {
             phase: PHASES
                 .get(usize::from(count.saturating_sub(1)))
                 .and_then(|phases| phases.get(usize::from(index)))
                 .copied()
                 .unwrap_or(0),
-            place: if last > 0.0 {
-                2.0 * f32::from(index) / last - 1.0
-            } else {
-                0.0
-            },
+            place: voice_place(index, count),
             gain: match count {
                 0 | 1 => 1.0,
                 2 => 0.707_106_77,

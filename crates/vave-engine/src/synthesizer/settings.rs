@@ -11,7 +11,7 @@ use crate::context::chosen;
 
 /// The numbers of the parameters.
 pub(crate) mod number {
-    pub(crate) const VOICES: u8 = 14;
+    pub(crate) const MODE: u8 = 14;
     pub(crate) const SHAPES: [u8; 2] = [0, 2];
     pub(crate) const WIDTHS: [u8; 2] = [1, 3];
     pub(super) const INTERVAL: u8 = 4;
@@ -24,7 +24,7 @@ pub(crate) mod number {
     pub(super) const DECAY: u8 = 11;
     pub(super) const SUSTAIN: u8 = 12;
     pub(super) const RELEASE: u8 = 13;
-    pub(in super::super) const UNISON: u8 = 21;
+    pub(crate) const UNISON: u8 = 21;
     pub(super) const RETRIGGER: u8 = 15;
     pub(super) const GLIDE_TIME: u8 = 16;
     pub(super) const GLIDE_CURVE: u8 = 17;
