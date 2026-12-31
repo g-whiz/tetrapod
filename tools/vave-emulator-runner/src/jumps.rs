@@ -690,8 +690,8 @@ impl Registers {
         }
         let mut after = *self;
         for place in moving {
-            let moved = step.wrapping_mul(rounds.cast_signed());
-            after.general[place] = self.general[place].wrapping_add_signed(moved);
+            let shifted = step.wrapping_mul(rounds.cast_signed());
+            after.general[place] = self.general[place].wrapping_add_signed(shifted);
         }
         Round::Counts(after, cycles * u64::from(rounds))
     }

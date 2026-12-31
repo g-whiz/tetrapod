@@ -1082,6 +1082,10 @@ impl<R: Registers, const COUNTS: bool> Chip<'_, R, COUNTS> {
     fn give_up(&mut self, trouble: Trouble) {
         if COUNTS {
             if matches!(trouble, Trouble::Stuck) {
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "the cores are reset whether the chip takes the commands or not"
+                )]
                 let _ = self.reset_chip();
             }
             stop(self.registers, self.since);

@@ -70,6 +70,10 @@ impl Register {
     ];
 
     /// Returns the register at an address, and fails while compiling if there is none.
+    #[expect(
+        clippy::panic,
+        reason = "each caller is a constant, so the panic is an error of the compiler"
+    )]
     pub(crate) const fn at(address: u32) -> Self {
         let mut rest: &[Self] = &Self::ALL;
         while let [register, others @ ..] = rest {
@@ -124,6 +128,10 @@ pub(crate) const fn is_in_ram(address: u32) -> bool {
 /// A time of TIMER4 with its inverse. Zeros and other words of RAM are none.
 #[derive(Debug)]
 #[repr(C)]
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "a simulated device reads both words"
+)]
 pub struct Since {
     /// The count.
     pub count: u32,
