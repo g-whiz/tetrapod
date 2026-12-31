@@ -338,12 +338,21 @@ The alternatives are protection from the start until the power goes off, and non
 ### 5.5. What Remains
 
 - Other code: A fault can still write to the registers of SPI0, or jump into the writing routine behind its check during a save. The debug unit could help, because felucca-bsp uses it to set ranges that CPU0 cannot write [BSP-GUARD]. This project does not plan to use it. Whether a range can cover the registers of SPI0 is unknown, and a test needs a record of the cause of an exception, which the recovery core does not keep.
-- A jump within the routine: The chip already has the command and the first byte of the address, `0E` or `0F`, before the other two are sent. If the processor jumps by itself at that moment to the code that reads a status or an answer, the bytes `05`, `35`, or `FF` become the rest of the address. In trials with the linked routine and one random jump in each, 90 of 5,775 erases at `0xEE000` and 21 of 4,316 at `0xF6000` went to a sector outside the store. They reached `0xE0000`, `0xE3000`, `0xE4000`, and `0xFF000`, and never the boot area or `0xE8000..0xEA000`. REC brings back the first three, which belong to the application. Only a backup of this unit brings back `0xFF000`. No way is known in which the software makes such a jump.
-- Another order against such a jump: Preparing and checking the whole address before the command byte would not help, because the chip still gets the bytes one after the other, and the jump can come between any two. Raising chip select at the start of each reading function would catch only the jumps to that start, and not those behind it. Both would change the routine that wrote on the unit, so it stays as it is.
+- A jump during an erase: The chip already has the command and the first byte of the address, `0E` or `0F`, before the other two are sent. If the processor jumps by itself at that moment to the code that reads a status or an answer, the bytes `05`, `35`, or `FF` become the rest of the address. In trials with the linked routine and one random jump in each, 90 of 5,775 erases at `0xEE000` and 21 of 4,316 at `0xF6000` went to a sector outside the store. These erases reached `0xE0000`, `0xE3000`, `0xE4000`, and `0xFF000`, and none of them reached the boot area or `0xE8000..0xEA000`. REC brings back the first three, which belong to the application. Only a backup of this unit brings back `0xFF000`. No way is known in which the software makes such a jump.
+- A jump during a program: This one can reach the boot area. Once the chip has the command `02` and no byte of the address, a jump into the loop that sends the page makes bytes of the page the address. The loop then has no pointer to the page yet, so it reads them from the code. A jump to the place before the command sends a second `02`, which becomes the first byte of the address. On 2026-12-31, 4,344 pages at `0xF2000` and `0xF2200` were programmed in the emulator, each with one random jump around the command, by the linked routine, which is the same byte for byte in `vave-firmware-store`. In 41 runs, bytes outside the store changed:
+
+  | Address | Runs |
+  | --- | --- |
+  | `0x00000`, the boot area, with 252 changed bytes | 6 |
+  | `0x1000B`, the application | 7 |
+  | `0x20000`, `0x20F20`, and `0x20F22`, the application | 28 |
+
+  About 20 more runs programmed one byte at `0xFFFFF`, which changed nothing there. The jumps were chosen to hit this moment, so the numbers are no probability for the unit. No way is known in which the software makes such a jump. REC does not bring back the boot area.
+- Another order against these jumps: Preparing and checking the whole address before the command byte would not help, because the chip still gets the bytes one after the other, and the jump can come between any two. Raising chip select at the start of each reading function would catch only the jumps to that start, and not those behind it. Both would change the routine that wrote on the unit, so it stays as it is.
 - Resets during an operation: The checks of Section 5.3 keep the watchdog away for a normal operation. A cut of the power, a voltage drop, or a watchdog whose real period is much shorter than 8 s can still hit one. The period on this unit has not been measured.
 - The address after its last check: The routine checks the address before each of its three bytes (Section 5.3). A fault that changes a register of the processor between the comparison and the write to SPI0 stays unseen. So does one that changes the address and its inverse to match each other while the address stays in the limits, if it does so for all three bytes.
 - A fault on the bus: A wrong bit in the address after the comparison goes to the chip unseen. Only the protection of Section 5.4, which is not built, would keep such a command away from the boot area.
-- The boot area: The backups, M-Bootloader, and REC at power-on remain the answer to a damaged application. REC does not help if the boot area itself is damaged, and nothing that this project has tried repairs that. The recovery dongle has not been built, and the owner accepted this for version 0.12.0 (OD-240).
+- The boot area: The backups, M-Bootloader, and REC at power-on remain the answer to a damaged application. REC does not help if the boot area itself is damaged, and nothing that this project has tried repairs that. The recovery dongle has not been built, and the owner accepted this for version 0.12.0 before the trials of a program were known (OD-240).
 
 ### 5.6. Battery
 
@@ -503,7 +512,7 @@ REC can bring back a damaged application, but not the boot area. No sector of th
 
 #### 7.1.5. The Build That Saves
 
-This is step 3. `vave-firmware-store` is the release build with the feature `store`. It takes the place of `vave-firmware`, so it is audible, and the owner has to be present. It is flashed only after steps 1 and 2 have succeeded and all its checks have passed. For version 0.12.0, the owner decided that it needs neither the protection of Section 5.4 nor a tested recovery dongle (OD-240), and accepted that REC cannot bring back a damaged boot area. The build of step 1 from the same commit should run once more before it, because it also tests that CPU1 can wait (Section 4.6), and it holds no routine that writes. The owner does these tests in this order:
+This is step 3. `vave-firmware-store` is the release build with the feature `store`. It takes the place of `vave-firmware`, so it is audible, and the owner has to be present. It is flashed only after steps 1 and 2 have succeeded and all its checks have passed. For version 0.12.0, the owner decided that it needs neither the protection of Section 5.4 nor a tested recovery dongle (OD-240), and accepted that REC cannot bring back a damaged boot area. New trials changed what the owner had been told, so version 0.12.0 also waits for the new answer to questions 3 and 4 in Section 8. The build of step 1 from the same commit should run once more before it, because it also tests that CPU1 can wait (Section 4.6), and it holds no routine that writes. The owner does these tests in this order:
 
 1. Start the unit. The interface shows an empty project, because the store holds no project. It holds old data of the stock firmware (Section 7.1.9). SAVE is dark. A red sign at the start means that the driver refuses, and the test ends.
 2. Set a note, stop the song, and press SAVE, which is lit. A green sign shows during the save, and SAVE is dark afterwards. A red sign means that nothing was saved.
@@ -580,8 +589,10 @@ Questions for the owner:
 
 1. Answered on 2026-12-29: the owner allowed the three steps of Section 7.1 (OD-228).
 2. Answered on 2026-12-29: the unit is switched off once during a save, as the last test of step 3 (OD-228).
-3. Answered for step 2 on 2026-12-30, and for step 3 as version 0.12.0 on 2026-12-31 (OD-240): the driver does not protect the boot area with the protection bits of the chip (Section 5.4).
-4. Answered for the same steps on the same days: no recovery dongle is built and tested before them. Nothing that has been tried so far can repair a damaged boot area.
+3. Answered for step 2 on 2026-12-30: the driver does not protect the boot area with the protection bits of the chip (Section 5.4). The owner gave the same answer for step 3 as version 0.12.0 on 2026-12-31 (OD-240), before the trials of a program in Section 5.5 were known. The question for version 0.12.0 is therefore asked again.
+4. Answered for the same steps on the same days: no recovery dongle is built and tested before them. For version 0.12.0, this question is asked again for the same reason. Nothing that has been tried so far can repair a damaged boot area.
+
+   New answer to questions 3 and 4 for version 0.12.0: open.
 
 11. Settled on 2026-12-31 by the coordinating agent, within the conditions of a review of 2026-12-30: the driver may make several operations for each feed of the watchdog (Section 4.6). The review asked for four things:
 
