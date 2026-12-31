@@ -89,7 +89,7 @@ A project whose recording is missing still loads (proposal). This crate does not
 | Wavetable engine (OD-224), other inserts and filters (OD-7, OD-8) | New kinds in the catalogue |
 | Envelope follower (OD-44) and other modulators | A new `ModulatorKind` with its number |
 | More clips or scenes (OD-37) | Their numbers have room in the records. The size has to be calculated again. |
-| Wavetables, and other data of an instrument | The reserved section of each track, `0x16` to `0x46`. The largest body leaves 1,410 bytes for all four tracks (Section 4), so a table itself has no room in a project. A project would name a table by its number and keep a checksum of it, so that another table under the same number is noticed (proposal). User tables need flash of their own. |
+| Wavetables, and other data of an instrument | The reserved section of each track, `0x16` to `0x46`. The largest body leaves too little room for a table on four tracks (Section 4), so a table itself has no room in a project. A project would name a table by its number and keep a checksum of it, so that another table under the same number is noticed (proposal). User tables need flash of their own. |
 | More chops, or more than 64 recordings | Their numbers have room in the record of a chop. The size has to be calculated again. |
 | Interface modes, performance effects (OD-34) | A new section |
 
@@ -177,7 +177,7 @@ The typical project is an assumption, because no project exists yet. Its modules
 
 The drum kit is the largest module of the first version. Its numbers go up to 126 and have 6 gaps, so its record takes 3 + 127 x 2 = 257 bytes for 121 parameters.
 
-A flash place has 4 sectors, which is 16,384 bytes, so its body can take 15,872. The largest body leaves 1,409 bytes. A flash place of 3 sectors would be too small, because its body could take only 11,776 bytes.
+A flash place has 4 sectors, which is 16,384 bytes, so its body can take 15,872. The largest body leaves 1,345 bytes. A flash place of 3 sectors would be too small, because its body could take only 11,776 bytes.
 
 The store has 5 flash places, for 4 projects (OD-58) and 1 free place. That is 20 sectors, or 80 KiB. A typical project fits in one sector. Section 7.2 of `docs/design/architecture.md` gives the place of the store, and uses the other 16 KiB of the 96 KiB that were planned before for presets.
 
@@ -911,7 +911,7 @@ The kernels `store-usual` and `store-largest` save, check, and load a project of
 - The stack counts from the caller down, with everything that the function calls, and is the largest value of three kernels. The third one, `store-faults`, runs saves, deletions, checks, and loads while erases or programs fail, a page gets a wrong bit, copies are damaged, or the flash changes during a load. None of these paths goes deeper than the others, except that a failed deletion needs the 2,376 bytes of the table.
 - No function of this crate has a frame above 2 KiB (measured in the linked image). The encoder has the largest one.
 
-`just check-device-store-projects` checks the depth of the stacks with the paths for saving (Section 5 of `docs/design/device-toolchain.md`). The main stack takes at most 12,924 of its 16,384 bytes there (calculated from the linked image). `scripts/stack-depth-code` lists the calls through a pointer in the encoder and the decoder.
+`just check-device-store-projects` checks the depth of the stacks with the paths for saving (Section 5 of `docs/design/device-toolchain.md`). It prints the depth of each stack and fails if less than 1,024 bytes of one stay unused. `scripts/stack-depth-code` lists the calls through a pointer in the encoder and the decoder.
 
 | Module | Content |
 | --- | --- |
@@ -1049,7 +1049,7 @@ Two sequences have two interruptions and show the gap of Section 7.3. The third 
 1. `counts`, `number`, `code`, `crc`, `header`, and `project` with its catalogue.
 2. The encoder and the decoder, with the round trips, the damaged input, and the example files.
 3. The store with the simulated flash and the power cuts.
-4. The implementation of `ProjectFlash` in `vave-hal`. It exists (`docs/design/flash-storage.md`). Two test builds link parts of it and have run on the unit, and `vave-firmware-store` saves projects with it, in the emulator only so far.
+4. The implementation of `ProjectFlash` in `vave-hal`. It exists (`docs/design/flash-storage.md`). Two test builds link parts of it, and `vave-firmware-store` saves projects with it.
 
 The first playable version has the list with all 4 projects (proposal). The store supports them from the start, and the choice at power-on (OD-60) needs the list anyway.
 

@@ -2199,7 +2199,7 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 | Channel with its parameter indices, and report | 512 | 2 bytes for each number, up to the largest one of the module. An instrument holds its own indices, and an insert finds its parameters by the first one. |
 | Reserved for the delay lines of inserts | 9,216 | 768 stereo frames of 16 bits, or 17 ms, in each of 3 slots |
 | Reserved for a rendered wavetable | 8,192 | One table in 8 bits (Section 4.6) |
-| Reserve | 384 | |
+| Reserve | 448 | |
 | Total | 32,768 | |
 
 These sizes hold for a target with addresses of 32 bits. They were measured with `size_of`, except the calculated ones:

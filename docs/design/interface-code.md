@@ -658,7 +658,7 @@ These conditions hold for every page that is published:
 ## 6. Open Questions
 
 1. How much of one core the interface needs on the unit is not known. The emulator counts one cycle for each instruction, and the chip needs more. In a first test on the unit, the simple sounds that `vave-demo` had until 2026-12-28 took 2.1 to 2.4 times this plain count. They left nearly no time for drawing while a song played (Section 2.4 of `docs/research/hardware.md`).
-2. The names of projects, deleting them, recordings for the hits of the drum kit, and three of the four engines of a synthesizer are planned and not built.
+2. Recordings for the hits of the drum kit, and three of the four engines of a synthesizer are planned and not built.
 3. The speed of the simulation on a real phone is not measured.
 
 ## 7. Changes for the Real Firmware

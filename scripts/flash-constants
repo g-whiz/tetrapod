@@ -50,8 +50,8 @@ SECTION = re.compile(r"\s*\d+ \S+\s+([0-9a-f]{8}) ([0-9a-f]{8})(?: ([0-9a-f]{8})
 READER = re.compile(r"_RNvNt(?:Cs\w+_)13vave_firmware13flash_reading18read_flash_setting")
 READ = (0x40200, 0x40204)
 FLASH_WINDOW = 0x02000000
-# The label of a table of the targets of a jump.
 HALFWORD_JUMP = re.compile(r"tbh \[r\d+\]")
+# The label of a table of the targets of a jump.
 TABLE = re.compile(r"\.Ljta\d+")
 CONSTANT = re.compile(r"(r\d+) = (\d+|0x[0-9A-Fa-f]+)")
 
