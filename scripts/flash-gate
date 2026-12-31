@@ -54,7 +54,8 @@ Each takes the place of vave-firmware-test or of vave-firmware in all checks.
   unit       run a command of vave-unit there: status, keep-alive, wait, test
              NAME, flash-chip, write-sector, sector, download-mode,
              or records FILE, where FILE is a path on that
-             computer.
+             computer. write-sector erases one sector of the area for
+             projects, and the build refuses if a project lies there.
              The recipe unit-build must have built it. Exits with its status.
   restart    restart the unit from download mode and wait until it answers. The
              recipes unit-build and ram-reader-build must have run.

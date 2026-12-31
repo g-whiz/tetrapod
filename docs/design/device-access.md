@@ -245,7 +245,7 @@ An agent sends only these messages:
 | `F0 7D 56 42 18 F7` to `F0 7D 56 42 1D F7`, the steps of the test of CPU1 (Section 5.9 of `docs/design/benchmark.md`) | Test builds of this project, only through `just unit-step`, which the owner runs beside the unit, or through `just unit-step-unattended` in the session without the owner (Section 5.2). The coordinating agent may also send `F0 7D 56 42 1D F7`, which starts step 8, through `just unit-measure-cores` (OD-235, Section 5.2). |
 | `F0 7D 56 42 05 F7` and `F0 7D 56 42 07 F7`, the requests for the result of a step | Test builds of this project |
 | `F0 7D 56 42 09 F7`, the request for what a build has found when it looked at the flash chip (Section 7.3 of `docs/design/flash-storage.md`) | Builds of this project |
-| `F0 7D 56 42 0B F7`, which tells a build to write the sector `0xD5000..0xD6000`, only in step 2 of that document, and `F0 7D 56 42 0C F7`, the request for the result | `vave-firmware-store-sector` |
+| `F0 7D 56 42 0B F7`, which tells a build to write the sector `0xF7000..0xF8000`, only in step 2 of that document, and `F0 7D 56 42 0C F7`, the request for the result | `vave-firmware-store-sector` |
 
 Every other message that starts with `F0 00 32` is forbidden. On some stock versions one of those commands erases a flash sector with no check, and it differs from a read command by one bit. The tool that sends messages holds this list and refuses everything else. It sends a test command only after the status of the unit has named a test build. An agent does not build these messages from data.
 

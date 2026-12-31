@@ -189,12 +189,16 @@ CPU1 waits and is not held, because the ROM starts it only once after a reset of
 
 If the chip stays busy, the driver resets the cores while CPU1 waits. Only a reset by the watchdog is known to stop CPU1 (Section 2.6 of `docs/research/hardware.md`), and nobody has tested a core reset there. If CPU1 went on, it would stay in its loop until the bootloader changes the word in RAM, and the recovery core would hold it at the start of the firmware (inferred). Without a fault of the chip, no save leads to this reset.
 
-The start that writes in step 2 holds CPU1. `vave-firmware-store` first tests at each start whether CPU1 can wait: 32 times, CPU1 waits, the reading routine turns the window off and on, and both processors then add up the same 512 words of the application through the window. If a sum differs, or CPU1 does not answer, nothing is written until the next start. This is U11 of Section 7.2 with fewer looks.
+`vave-firmware-store` leaves a mark in RAM that a reset keeps while an operation is under way. If the next start finds it, the answer to `just unit flash-chip` names the reset during a write, unless the driver has found a fault of its own at that start. The mark orders nothing, and the store finds out by itself what the chip holds.
+
+The start that writes in step 2 holds CPU1. `vave-firmware-store` first tests at each start whether CPU1 can wait: 32 times, CPU1 waits, the reading routine turns the window off and on, and both processors then add up the same 512 words of the application through the window. If a sum differs, or CPU1 does not answer, nothing is written until the next start. The same holds if CPU1 has not started at all, and SAVE then ends with the sign of a failure. This is U11 of Section 7.2 with fewer looks.
 
 Between two operations, `flash_projects.rs` leaves the interrupts open for one of two times:
 
 - The short pause lasts 20 ms. It follows while the last feed that the firmware has noted is at most 0.8 s old.
 - The long pause lasts 350 ms. It follows when the last feed is older. The recovery core feeds every 250 ms, so the driver knows of a new feed at its end, and the count begins again.
+
+A pause ends only when the main loop, the audio path, and the USB poll have also reported since the end of the last operation. The work between two operations can take longer than the pause itself, and the output gets no new block during that work. Without this rule, the driver would then refuse because of an old report. If a path does not report within 350 ms, the pause ends, and the driver refuses.
 
 The limit of 0.8 s is 0.2 s below that of Section 5.3, so the short pause and the checks before the operation do not lead to a refusal. The age counts real time, which holds the masked times and the pauses. After an operation that takes unusually long, the last feed is too old, so a long pause follows at once. Meanwhile the main loop fills the output with zeros, polls the controls, and draws. The interface obeys no press.
 
@@ -263,6 +267,8 @@ These checks run once. They only read. If one fails, the firmware goes on withou
 4. The status registers hold the values that U4 found, so no protection bit covers the store. The chip would ignore an erase without an error (note 2 of Table 6.1 in [UC25HQ80]). A permission to write may be left over from a reset between `06` and the operation.
 5. TIMER4 counts, because every time limit depends on it.
 6. The first page of each place reads the same through the window as with raw transfers. This finds a wrong plain range, a wrong base, and a wrong cache state at once.
+
+The two silent test builds make checks 1, 4, and 6 16 times and count the differences. `vave-firmware-store` makes them once.
 
 The raw transfers of checks 1, 4, and 6 stop both cores for a short time, so they run before CPU1 and the audio start. An error in them turns the storage off and does not reset the cores. The exception is a control word that stays wrong (Section 4.3).
 
@@ -373,6 +379,7 @@ The runner rejects every write of the other images to `0x40200`, because it is o
 - A start that is prepared and gets no second command, also after its count of starts is 0. It does not write, and the start after it is not prepared.
 - REC held in the start after the first command, so that this start ends in download mode. The start after it does not write.
 - A battery count of 564, a chip with another identifier, and a wrong address on the bus. The build refuses and sends no erase.
+- A stored project in the place of the sector. The build refuses, sends no erase, and the project stays as it was.
 - The linked routine, called with about 4,000 wrong pairs of a place and a number for the erase and as many for a page. It refuses each one before any command that writes. A test on the host tries every sector and page of the store.
 - A chip that keeps its old bytes, which ends as different, and a chip with another identifier after three operations, which ends as refused.
 - A chip that stays busy, and an exception while the chip erases. The unit resets. The next start says that the write was interrupted, and it does not write.
@@ -388,7 +395,9 @@ The checks of `just check-device-store` are these. Check 7, the battery count in
 - A save right after the song was stopped, while its last notes fade.
 - A copy of a project with a full song, and the deletion of the original. The copy and both slots are checked.
 - A chip that needs 400 ms and one that needs 1.9 s for each erase, and 45 ms for a page, just below the limits of the driver. The watchdog does not expire, and the project is saved.
-- A chip that stays busy at an erase. The firmware resets the cores, and the next start can save.
+- A chip that stays busy at an erase. The firmware resets the cores, and the next start says so to the host and can save.
+- A copy of the largest project at 60 MHz. The emulator needs about one cycle for each instruction, so only a slow clock makes the work between two operations longer than the short pause.
+- A second processor that never starts. SAVE ends with a failure, the host gets the reason, and nothing is written.
 
 The first save, the copy, and the deletion also have a limit on their time and on their number of operations, and no operation may begin more than 1 s after a feed of the watchdog. The model of the bus needs 0.6 us for a byte, as SPI0 does at 13.3 MHz.
 
@@ -429,7 +438,7 @@ The owner allowed writes to the store on 2026-12-29 in three steps, each flashed
 | 2 | `vave-firmware-store-sector`, a silent test build whose store is the single sector `0xF7000..0xF8000` | One sector |
 | 3 | An audible build with the whole driver and the project store. As the last test, the owner switches the unit off once during a save. | The store |
 
-The images of all three steps exist. Those of steps 1 and 2 have run on the unit with the store at its former place, and step 2 wrote `0xD5000..0xD6000` there. No build has read or written the store at its present place on the unit. Every step follows the rules of `docs/design/device-access.md`: the gate, nothing connected except the USB host, and a charged battery. After steps 1 and 2, M-Flasher reads the whole flash, and everything outside the installed package and the sector of step 2 has to equal the backup.
+Sections 4.2.1 and 4.2.2 of `docs/research/hardware.md` give the results of steps 1 and 2 with the store at its former place, `0xC8000..0xDC000`. Every step follows the rules of `docs/design/device-access.md`: the gate, nothing connected except the USB host, and a charged battery. After steps 1 and 2, M-Flasher reads the whole flash, and everything outside the installed package and the sector of step 2 has to equal the backup.
 
 #### 7.1.1. The Build That Reads
 
@@ -444,7 +453,7 @@ This is step 2. The build looks at the chip as in step 1. It writes only when th
 1. `just unit write-sector` sends the message for the first time. The build obeys it only while the count of failed starts is 0. It leaves two words in RAM that a reset keeps, and lets the watchdog reset the chip.
 2. The next start clears the words directly after the recovery core has started, and holds CPU1. It is now prepared, but has no order to write. `just unit sector` prints `prepared`.
 3. `just unit write-sector` sends the message again, which orders the write. The command sends no keep-alive message. The background sender of the flash gate does, at the latest 60 s after the restart, and the count of failed starts is 0 once the build has run for 30 s and has received one. Before that, `just unit sector` prints `waiting`, which can last for more than a minute, and the build does not write, so that a fault in the write counts as a first failed start.
-4. The build needs a battery count of at least 565. It then erases the sector and programs its 16 pages with a pattern, one operation at a time and at least 350 ms apart, so that the recovery core can feed the watchdog in between.
+4. The build needs a battery count of at least 565, and a place without a project. It reads the header of the place `0xF6000..0xFA000` 8 times, and one read that shows a copy of a project is enough for a refusal, because the sector can hold a part of that copy. `just unit sector` then prints `project in the way`, and the chip gets no command that writes. Otherwise the build erases the sector and programs its 16 pages with a pattern, one operation at a time and at least 350 ms apart, so that the recovery core can feed the watchdog in between.
 5. It compares the sector with the pattern through the window. `just unit sector` prints how far it has come, the times, and the CRC.
 
 The words in RAM never order a write, because they can outlive the start that they were meant for. M-Bootloader reads REC before the firmware runs, so a start can end in download mode without the build noticing it. An order exists only in the variables of the start that got the second message, and it ends with that start. The words count only in a start whose count of failed starts is 1.
@@ -492,7 +501,7 @@ REC can bring back a damaged application, but not the boot area. No sector of th
 
 #### 7.1.5. The Build That Saves
 
-This is step 3. `vave-firmware-store` is the release build with the feature `store`. It takes the place of `vave-firmware`, so it is audible, and the owner has to be present. It is flashed only after steps 1 and 2 have succeeded. The build of step 1 from the same commit should run once more before it, because it also tests that CPU1 can wait (Section 4.6), and it holds no routine that writes. The owner does these tests in this order:
+This is step 3. `vave-firmware-store` is the release build with the feature `store`. It takes the place of `vave-firmware`, so it is audible, and the owner has to be present. It is flashed only after steps 1 and 2 have succeeded, and after the owner has answered questions 3 and 4 of Section 8 for this step: whether the driver protects the boot area with the protection bits of the chip, and whether a recovery dongle is built and tested before. REC cannot bring back a damaged boot area. The build of step 1 from the same commit should run once more before it, because it also tests that CPU1 can wait (Section 4.6), and it holds no routine that writes. The owner does these tests in this order:
 
 1. Start the unit. The interface shows an empty project, because the store holds no project. It holds old data of the stock firmware (Section 7.1.9). SAVE is dark. A red sign at the start means that the driver refuses, and the test ends.
 2. Set a note, stop the song, and press SAVE, which is lit. A green sign shows during the save, and SAVE is dark afterwards. A red sign means that nothing was saved.
@@ -561,7 +570,7 @@ U16 matters because the store begins at `0xEA000`, inside the block of 64 KiB at
 | `F0 7D 56 42 0B F7` | The first one prepares the next start and restarts the unit, and one in a prepared start orders the write (Section 7.1). It gives no answer. | `vave-firmware-store-sector` |
 | `F0 7D 56 42 0C F7` | Asks how far the write has come. The answer starts with `F0 7D 56 42 0D`. | `vave-firmware-store-sector` |
 
-Both answers have 44 bytes. In the first one, after the command come the version 1 and seven numbers of 32 bits, each in 5 bytes of 7 bits with the higher ones first: the refusal, the looks, the looks that differ, and the blank places, one byte each, then the identifier, both status registers with the four bits of the address test, the bits of `0x40200` that were 1 in every look and those that were 1 in some look, the CRC-32 of the first pages of all places, and the ticks of the longest look. In `vave-firmware-store`, each save, copy, deletion, and load replaces the refusal by the reason why it failed, or by 0. A number below 64 is a refusal of the driver, and one from 64 on is the number of a `KeepError` of `vave-demo`, such as 66 for a project that cannot be read or 70 when every place has failed. `vave-recovery` holds the type `FlashAnswer`, and `vave-unit flash-chip` prints it. The second one has the same form. Its numbers are the state, the code of a refusal, and the count of finished operations, one byte each, then the ticks of the erase, those of the longest page, and the CRC-32 of the sector, followed by three zeros. Its type is `SectorAnswer`. No message carries an address, a length, or data.
+Both answers have 44 bytes. In the first one, after the command come the version 1 and seven numbers of 32 bits, each in 5 bytes of 7 bits with the higher ones first: the refusal, the looks, the looks that differ, and the blank places, one byte each, then the identifier, both status registers with the four bits of the address test, the bits of `0x40200` that were 1 in every look and those that were 1 in some look, the CRC-32 of the first pages of all places, and the ticks of the longest look. In `vave-firmware-store`, each save, copy, deletion, and load replaces the refusal by the reason why it failed, or by 0. Before the first request, it can also name a reset during a write (Section 4.6). A number below 64 is a refusal of the driver, and one from 64 on is the number of a `KeepError` of `vave-demo`, such as 66 for a project that cannot be read or 70 when every place has failed. `vave-recovery` holds the type `FlashAnswer`, and `vave-unit flash-chip` prints it. The second one has the same form. Its numbers are the state, the code of a refusal, and the count of finished operations, one byte each, then the ticks of the erase, those of the longest page, and the CRC-32 of the sector, followed by three zeros. Its type is `SectorAnswer`. No message carries an address, a length, or data.
 
 ## 8. Open Questions
 

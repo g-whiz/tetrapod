@@ -21,7 +21,7 @@ pub(crate) const STEP_MARK: Words<{ StepMark::WORDS }> = Words(StepMark::ADDRESS
 #[cfg(feature = "recovery-test")]
 pub(crate) const STEP_REPORT: Words<{ StepReport::WORDS }> = Words(StepReport::ADDRESS);
 
-#[cfg(feature = "store-sector")]
+#[cfg(any(feature = "store-sector", feature = "store"))]
 pub(crate) const SECTOR_MARK: Words<{ vave_recovery::SectorMark::WORDS }> =
     Words(vave_recovery::SectorMark::ADDRESS);
 

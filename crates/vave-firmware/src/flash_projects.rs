@@ -24,7 +24,7 @@ use vave_recovery::Path;
 
 use crate::{
     LIGHTS_MILLIS, end_step,
-    flash_store::{self, BATTERY_LIMIT, has_rested, in_the_dark},
+    flash_store::{self, BATTERY_LIMIT, PAUSE_TICKS, has_rested, in_the_dark, mark_operation},
     now, recovery, scanner,
     second_core::Player,
     send, zeros,
@@ -62,11 +62,7 @@ impl ProjectFlash for DarkFlash {
     }
 
     fn erase(&mut self, place: FlashPlace, sector: SectorIndex) -> Result<(), FlashError> {
-        self.output.rest(|| ());
-        self.flash.wait()?;
-        let result = in_the_dark(|| self.flash.erase_now(place, sector));
-        note_end();
-        result
+        self.operate(|flash| flash.erase_now(place, sector))
     }
 
     fn program(
@@ -75,9 +71,18 @@ impl ProjectFlash for DarkFlash {
         page: PageIndex,
         bytes: &[u8; PAGE_BYTES],
     ) -> Result<(), FlashError> {
+        self.operate(|flash| flash.program_now(place, page, bytes))
+    }
+}
+
+impl DarkFlash {
+    fn operate(
+        &mut self,
+        operation: impl FnOnce(&mut StoreFlash<Device>) -> Result<(), FlashError>,
+    ) -> Result<(), FlashError> {
         self.output.rest(|| ());
         self.flash.wait()?;
-        let result = in_the_dark(|| self.flash.program_now(place, page, bytes));
+        let result = mark_operation(|| in_the_dark(|| operation(&mut self.flash)));
         note_end();
         result
     }
@@ -169,10 +174,7 @@ impl Projects {
     }
 
     fn open(&mut self) -> Result<(), Refusal> {
-        if scanner::battery().is_none_or(|count| count < BATTERY_LIMIT) {
-            return Err(Refusal::Battery);
-        }
-        let result = self.0.flash_mut().flash.open();
+        let result = flash_store::open(&mut self.0.flash_mut().flash);
         note_end();
         result
     }
@@ -181,13 +183,14 @@ impl Projects {
 impl Output {
     /// Waits until the driver accepts the next operation. The output gets silent blocks, because
     /// the driver looks at its buffers and at the reports of every path. `work` runs again and
-    /// again, and takes no longer than a block.
+    /// again, and takes no longer than a block. If a path does not report, the wait ends, and the
+    /// driver then refuses the operation.
     fn rest(self, mut work: impl FnMut()) {
         let Some(mut stream) = self.stream.take() else {
             return;
         };
-        let pause = || cycles().wrapping_sub(LAST_END.load(Ordering::Relaxed));
-        while !has_rested(pause()) {
+        let (start, last_end) = (cycles(), LAST_END.load(Ordering::Relaxed));
+        while !has_rested(last_end) && cycles().wrapping_sub(start) <= PAUSE_TICKS {
             recovery::report(Path::MainLoop);
             if stream.try_write_with_interval(|_| self.silence) == Refill::WouldBlock {
                 work();

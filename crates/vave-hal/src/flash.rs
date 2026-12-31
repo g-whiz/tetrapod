@@ -7,12 +7,12 @@ use vave_project::{
 use crate::{
     Refusal,
     reports::Reports,
-    routine::{self, DONE, Facts, Job, Look, Request},
+    routine::{self, DONE, Facts, Job, Look, Request, TICKS_PER_MS},
     store_range::{self, PROBES},
 };
 
 /// How long the driver waits for new reports before an operation, 100 ms.
-const REPORT_WAIT: u32 = 100 * 24_000;
+const REPORT_WAIT: u32 = 100 * TICKS_PER_MS;
 /// How often it looks for them if the timer stands still.
 const REPORT_LOOKS: u32 = 3_000_000;
 /// How often the check of the timer looks for a change.

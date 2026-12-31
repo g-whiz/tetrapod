@@ -468,10 +468,12 @@ fn write_sector_is_not_sent_to_a_unit_that_would_ignore_it() {
 #[test]
 fn a_damaged_answer_about_the_sector_is_refused() {
     let mut other_state = SectorAnswer::default().to_message();
-    other_state[6] = 0x7f;
+    other_state[10] = 9;
+    let mut other_form = SectorAnswer::default().to_message();
+    other_form[6] = 0x7f;
     let mut short = SectorAnswer::default().to_message().to_vec();
     short.remove(10);
-    for answer in [other_state.to_vec(), short] {
+    for answer in [other_state.to_vec(), other_form.to_vec(), short] {
         assert_eq!(answering(vec![answer]).fail(&["sector"]), 6);
     }
 }

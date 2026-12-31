@@ -26,6 +26,13 @@ const LENGTH: usize = 12;
 const BODY_CRC: usize = 16;
 const HEADER_CRC: usize = 36;
 
+/// Fills an empty project until its copy has the largest size that a copy can have. Returns
+/// whether the project took everything.
+#[must_use]
+pub fn fill_largest_project(project: &mut Project) -> bool {
+    fill(project, &LARGEST, &mut Random::new()) == 0
+}
+
 /// A project and the bytes of its copy.
 #[derive(Clone, Debug)]
 pub(crate) struct State {

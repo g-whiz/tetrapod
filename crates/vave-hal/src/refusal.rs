@@ -71,6 +71,12 @@ refusals! {
     /// The caller has found no count of the battery or one that is too low. The driver itself
     /// does not know it.
     Battery = 20, "battery low";
+    /// A caller that writes one sector has found a project in its place. The driver itself does
+    /// not look for one.
+    Project = 21, "project in the way";
+    /// A reset has ended the last erase or page before the chip had finished it. The caller
+    /// learns that at the start, and the driver itself does not know it.
+    Interrupted = 22, "reset during a write";
 }
 
 impl core::error::Error for Refusal {}

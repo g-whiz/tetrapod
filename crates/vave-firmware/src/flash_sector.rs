@@ -11,13 +11,15 @@ use vave_hal::{
     Device, Refusal, StoreFlash,
     store_range::{self, TEST_SECTOR, Unit},
 };
-use vave_project::{FlashPlace, PAGE_BYTES, PageIndex, ProjectFlash as _, SectorIndex, crc32};
+use vave_project::{
+    FlashPlace, PAGE_BYTES, PageIndex, ProjectFlash as _, SectorIndex, StoredCopy, crc32,
+};
 use vave_recovery::{Record, SectorAnswer, SectorMark, SectorState};
 
 use crate::{
-    flash_store::{BATTERY_LIMIT, PAUSE_TICKS, in_the_dark},
+    flash_store::{self, PAUSE_TICKS, in_the_dark},
     recovery::hold_second_core,
-    retained, scanner, stop,
+    retained, stop,
 };
 
 /// The sector that the driver lets this build write.
@@ -37,6 +39,8 @@ const _: () = assert!(
     "the driver refuses every other sector"
 );
 const PAGES: u8 = 16;
+/// How often the header of a project is read before its place counts as free.
+const PROJECT_READS: u8 = 8;
 const SECTOR_BYTES: usize = PAGES as usize * PAGE_BYTES;
 
 /// Returns what the last start has left, and clears it, so that no later start finds it.
@@ -130,15 +134,26 @@ impl SectorWriter {
     }
 
     fn open(&mut self) {
-        if scanner::battery().is_none_or(|count| count < BATTERY_LIMIT) {
-            self.answer.state = SectorState::LowBattery;
-            return;
-        }
-        match self.flash.open() {
+        let result = if self.holds_project() {
+            Err(Refusal::Project)
+        } else {
+            flash_store::open(&mut self.flash)
+        };
+        match result {
             Ok(()) => self.answer.state = SectorState::Writing,
+            Err(Refusal::Battery) => self.answer.state = SectorState::LowBattery,
             Err(refusal) => self.refuse(refusal),
         }
         self.last_end = cycles();
+    }
+
+    /// Returns whether the place of the sector holds a copy of a project. One that can be read
+    /// only now and then counts too.
+    fn holds_project(&mut self) -> bool {
+        (0..PROJECT_READS).any(|_| {
+            self.flash.refresh(PLACE);
+            StoredCopy::read(self.flash.bytes(PLACE)).is_some()
+        })
     }
 
     fn refuse(&mut self, refusal: Refusal) {

@@ -63,6 +63,7 @@ pub use engine::song::{
 };
 pub use memory::{EngineMemory, Memory};
 pub use probe::{Beside, Misses, Probes};
+pub use project::fill_largest_project;
 pub use two_cores::Job;
 pub use vave_engine::{Track, mixer::Mixer};
 pub use vave_seq::BlockOutput;

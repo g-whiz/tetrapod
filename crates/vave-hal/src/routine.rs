@@ -25,7 +25,7 @@ pub(crate) const RESET: u32 = u32::MAX;
 
 pub(crate) const PLACES: usize = vave_project::PLACES;
 
-const TICKS_PER_MS: u32 = 24_000;
+pub(crate) const TICKS_PER_MS: u32 = 24_000;
 /// The time for the chip at each edge of the signal that selects it, a quarter of 1 us.
 const EDGE_WAIT: u32 = 6;
 /// How long the cache, the controller, or a byte may take.

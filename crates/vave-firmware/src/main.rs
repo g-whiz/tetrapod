@@ -153,9 +153,12 @@ fn run() -> ! {
     #[cfg(feature = "recovery-test")]
     let without_usb = test_commands::fail_start_if_told();
     // SAFETY: This is the first processor, and no DMA and no other unit is in use yet. The
-    // entry lies in RAM and only stops the image.
+    // audio output, the display, and USB later read only buffers in RAM, and the second
+    // processor starts no unit. The entry lies in RAM and only stops the image.
     #[cfg(any(feature = "store-read", feature = "store"))]
     let mut flash = unsafe { flash_store::look(vector::enable_exceptions()) };
+    #[cfg(feature = "store")]
+    flash_store::note_interruption(&flash);
     #[cfg(feature = "recovery-test")]
     let is_told = second_core::is_told();
     #[cfg(feature = "store-sector")]

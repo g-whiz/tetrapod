@@ -8,10 +8,14 @@ use vave_recovery::FlashAnswer;
 #[cfg(any(feature = "store-sector", feature = "store"))]
 use {crate::panel_lines, fm1::time::cycles, vave_hal::Reporter, vave_recovery::TICKS_PER_MS};
 
+#[cfg(feature = "store")]
+use {crate::retained, vave_recovery::SectorMark};
+
 use crate::second_core::{PARKING, Player, forget_parking};
 
-/// How often the chip is read. A byte that goes wrong only now and then shows as a difference.
-const LOOKS: u8 = 16;
+/// How often the chip is read. A byte that goes wrong only now and then shows as a difference,
+/// which only the silent builds measure.
+const LOOKS: u8 = if cfg!(feature = "store") { 1 } else { 16 };
 /// How often it is read again while the second processor waits in RAM.
 const LOOKS_BESIDE: u32 = 32;
 
@@ -49,6 +53,8 @@ static ANSWER: [AtomicU32; FlashAnswer::BYTES / 4] =
 ///
 /// - The function runs once, on the first processor, before the second one starts and before
 ///   anything uses the memory-copy unit or a DMA.
+/// - As long as the driver exists, no DMA reads from the window of the flash, and only the first
+///   processor starts the memory-copy unit.
 /// - `exception_entry` is the address of an entry of exceptions in RAM that uses no stack and
 ///   nothing in flash, and does not return.
 #[expect(unsafe_code, reason = "the driver takes the flash controller over")]
@@ -127,12 +133,20 @@ pub(crate) fn note_reason(refusal: u8) {
 
 /// Reads the chip with the window off while the second processor waits in RAM, and lets both
 /// processors read the application through the window after each time. If one of them goes
-/// wrong, nothing is written until the next start.
+/// wrong, or the second one has not started, nothing is written until the next start.
 ///
 /// It runs at the start, before anything uses the memory-copy unit or a DMA.
 #[inline(never)]
 pub(crate) fn look_beside(flash: &mut StoreFlash<Device>, player: &mut Player) {
-    if cfg!(feature = "store-sector") || !player.is_running() {
+    if cfg!(feature = "store-sector") {
+        return;
+    }
+    if !player.is_running() {
+        // A test build may leave it out on purpose, and never writes.
+        if cfg!(feature = "store") {
+            flash.turn_off(Refusal::SecondProcessor);
+            note_reason(Refusal::SecondProcessor as u8);
+        }
         return;
     }
     for part in 0..LOOKS_BESIDE {
@@ -194,15 +208,48 @@ pub(crate) fn note_feed() {
     }
 }
 
-/// Returns whether the driver can go on after this many ticks without an operation. They are a
-/// short pause as long as the last feed of the watchdog is young, and a long one otherwise.
+/// Prepares a write if the battery has enough charge.
+#[cfg(any(feature = "store-sector", feature = "store"))]
+pub(crate) fn open(flash: &mut StoreFlash<Device>) -> Result<(), Refusal> {
+    if crate::scanner::battery().is_none_or(|count| count < BATTERY_LIMIT) {
+        return Err(Refusal::Battery);
+    }
+    flash.open()
+}
+
+/// Returns whether the driver can go on after the last operation, which ended at `last_end`:
+/// every path has reported since then, and the pause is long enough. A short one suffices as
+/// long as the last feed of the watchdog is young.
 #[cfg(feature = "store")]
-pub(crate) fn has_rested(pause: u32) -> bool {
+pub(crate) fn has_rested(last_end: u32) -> bool {
+    let pause = cycles().wrapping_sub(last_end);
     let is_fed = || {
         let age = REPORTS.feed_age(cycles());
         age.is_some_and(|age| age <= SHORT_PAUSE_FEED_AGE)
     };
-    pause >= PAUSE_TICKS || pause >= SHORT_PAUSE_TICKS && is_fed()
+    (pause >= PAUSE_TICKS || pause >= SHORT_PAUSE_TICKS && is_fed())
+        && REPORTS.are_fresh(cycles, Some(last_end))
+}
+
+/// Leaves a mark for the next start while an erase or a page is under way, because a driver that
+/// gets no answer from the chip resets the cores.
+#[cfg(feature = "store")]
+pub(crate) fn mark_operation<T>(work: impl FnOnce() -> T) -> T {
+    retained::SECTOR_MARK.write(SectorMark::Begun { operations: 0 }.to_words());
+    let result = work();
+    retained::SECTOR_MARK.write([0; _]);
+    result
+}
+
+/// Tells the host if a reset has ended an operation of the start before. A fault that keeps the
+/// driver off comes first.
+#[cfg(feature = "store")]
+pub(crate) fn note_interruption(flash: &StoreFlash<Device>) {
+    let mark = SectorMark::from_words(retained::SECTOR_MARK.read());
+    retained::SECTOR_MARK.write([0; _]);
+    if mark.is_some() && flash.fault().is_none() {
+        note_reason(Refusal::Interrupted as u8);
+    }
 }
 
 /// Does the work with interrupts masked and all lights off. The service interrupt switches a

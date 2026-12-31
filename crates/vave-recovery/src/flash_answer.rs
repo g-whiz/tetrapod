@@ -30,7 +30,9 @@ const VERSION: u8 = 1;
 )]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FlashAnswer {
-    /// The code of the refusal that ended the looks, or 0 if every one has passed.
+    /// The code of the refusal that ended the looks, or 0 if every one has passed. A build that
+    /// saves projects replaces it after each request with the reason why the request has failed,
+    /// or with 0. A code from 64 on comes from the layer above the driver.
     pub refusal: u8,
     /// How many looks have passed.
     pub looks: u8,
@@ -259,9 +261,9 @@ impl SectorAnswer {
 pub enum SectorMark {
     /// The next start holds the second processor, and is prepared for a write.
     Prepare,
-    /// A write has begun.
+    /// A write has begun, or one erase or page of a saved project.
     Begun {
-        /// The erase and the pages that have ended.
+        /// The erase and the pages that have ended, or 0 for a project.
         operations: u8,
     },
 }

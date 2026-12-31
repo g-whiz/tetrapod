@@ -74,7 +74,9 @@ Talks to the FM-1 that is connected to this computer over USB MIDI.
                  and send it the command. The first one restarts the unit, which
                  is then prepared, and the count of starts has to be 0. The second
                  one orders the write, which begins once the count is 0 again.
-                 That takes 30 s and a keep-alive message
+                 That takes 30 s and a keep-alive message. The sector lies in
+                 the area for projects. The build erases nothing and answers with
+                 a refusal if a project lies in its place
   sector         ask such a build how far it has come, and print the answer
   download-mode  send the message that asks for download mode
   records FILE   decode the 332 bytes of RAM from 0x01C7F000 in FILE

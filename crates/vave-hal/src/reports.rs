@@ -1,9 +1,9 @@
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use crate::routine::FEED_AGE;
+use crate::routine::{FEED_AGE, TICKS_PER_MS};
 
 /// The oldest report of a path with which an operation may begin, 250 ms.
-const REPORT_AGE: u32 = 250 * 24_000;
+const REPORT_AGE: u32 = 250 * TICKS_PER_MS;
 
 /// When each path of the firmware last showed that it runs.
 ///
@@ -77,7 +77,8 @@ impl Reports {
     ///
     /// `ticks` reads the clock. This happens after the reports are read, because one that an
     /// interrupt makes in between would otherwise lie after the present time and look very old.
-    pub(crate) fn are_fresh(&self, ticks: impl FnOnce() -> u32, last_end: Option<u32>) -> bool {
+    #[must_use]
+    pub fn are_fresh(&self, ticks: impl FnOnce() -> u32, last_end: Option<u32>) -> bool {
         let read = |time: &AtomicU32| time.load(Ordering::Acquire);
         let (main_loop, audio) = (read(&self.main_loop), read(&self.audio));
         let (usb, watchdog) = (read(&self.usb), read(&self.watchdog));
