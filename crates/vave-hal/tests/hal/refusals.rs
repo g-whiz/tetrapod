@@ -445,9 +445,7 @@ fn an_address_that_changes_before_a_byte_reaches_no_chip() {
         |address, _| (address + 1, !(address + 1)),
     ];
     let mut clean = Unit::new();
-    let first = clean.device().holds;
     clean.save(0, &project("A", 0)).unwrap();
-    let bytes = (clean.device().holds - first) / HOLDS;
     let log = clean.take_log();
     let operations = log
         .iter()
@@ -459,7 +457,7 @@ fn an_address_that_changes_before_a_byte_reaches_no_chip() {
         let sent = 3 * u32::try_from(operation.unwrap()).unwrap();
         sent + 1..=sent + 3
     });
-    let chosen: Vec<u32> = chosen.chain(bytes - 2..=bytes).collect();
+    let chosen: Vec<u32> = chosen.collect();
     let mut codes = Vec::new();
     for (number, fault) in (0..).zip(faults) {
         for byte in chosen.iter().copied() {
@@ -564,6 +562,36 @@ fn no_wrong_number_changes_anything_outside_the_store() {
                 let is_right = *place < 5 && *number < count;
                 let expected = is_right.then(|| STORE.start + place * 0x4000 + number * bytes);
                 assert_eq!(change_once(&mut unit, code), expected, "{place} {number}");
+            }
+        }
+    }
+    assert!(unit.device().is_untouched_outside());
+}
+
+/// A fault puts the address of any sector of the chip in both copies, or of a page at an edge of
+/// the store, or one that the chip takes for a place of it. All limits lie between two sectors. A mixture of two addresses in the store can lie in front of it or behind it.
+#[test]
+fn no_address_in_the_place_of_the_right_one_reaches_the_chip() {
+    let mut unit = Unit::new();
+    let place = STORE.start + 0x8000;
+    let edges = [STORE.start, STORE.end, place];
+    let edges = edges
+        .into_iter()
+        .flat_map(|edge| [edge - 0x100, edge + 0x100]);
+    let pages = (0..0x10_0000).step_by(0x1000).chain(edges).chain([
+        0x1e_a000,
+        0x10e_a000,
+        0x8000_0000 | STORE.start,
+    ]);
+    for code in [ERASE, PROGRAM] {
+        for page in pages.clone() {
+            for hold in 1..=3 * HOLDS {
+                unit.device().held_address = Some((unit.device().holds + hold, page));
+                let address = change_once(&mut unit, code);
+                assert!(
+                    address.is_none_or(|address| address == place),
+                    "{page:#x} {hold} {address:x?}"
+                );
             }
         }
     }

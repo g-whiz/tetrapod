@@ -133,6 +133,8 @@ pub(crate) struct SimulatedDevice {
     /// The number of the time when a fault changes the address, counted from 1, and what it
     /// makes of both copies.
     pub(crate) held_fault: Option<(u32, HeldFault)>,
+    /// The number of the time when a fault puts another address in both copies.
+    pub(crate) held_address: Option<(u32, u32)>,
     /// The cache keeps every line from the discard with this number on, counted from 0.
     pub(crate) loses_discards_from: Option<u32>,
     pub(crate) discards: u32,
@@ -209,6 +211,7 @@ impl SimulatedDevice {
             stops_timer_in: None,
             stopped_at: None,
             holds: 0,
+            held_address: None,
             held_fault: None,
             loses_discards_from: None,
             discards: 0,
@@ -462,6 +465,11 @@ impl Registers for SimulatedDevice {
 
     fn hold(&mut self, address: u32, inverse: u32) -> (u32, u32) {
         self.holds += 1;
+        if let Some((hold, address)) = self.held_address
+            && hold == self.holds
+        {
+            return (address, !address);
+        }
         match self.held_fault {
             Some((hold, fault)) if hold == self.holds => fault(address, inverse),
             _ => (address, inverse),

@@ -645,31 +645,40 @@ impl<R: Registers> Chip<'_, R> {
     /// command ends before the chip has a whole address, so the chip ignores it.
     ///
     /// An erase and a program have a `STEP` above 1. For them, the byte itself is compared with
-    /// a second copy of the address too, so that one wrong step of its calculation is seen.
+    /// a second copy of the address too, so that one wrong step of its calculation is seen. The
+    /// bytes before it have to be those of the same address, because a mixture of two addresses
+    /// between the limits can lie outside them.
     #[inline(always)]
     fn send_address<const FIRST: u32, const LAST: u32, const STEP: u32>(
         &mut self,
         address: u32,
         inverse: u32,
     ) -> Result<(), Trouble> {
-        self.send_part::<FIRST, LAST, STEP, 16>(address, inverse)?;
-        self.send_part::<FIRST, LAST, STEP, 8>(address, inverse)?;
-        self.send_part::<FIRST, LAST, STEP, 0>(address, inverse)
+        let sent = self.send_part::<FIRST, LAST, STEP, 16>(address, inverse, 0)?;
+        let sent = self.send_part::<FIRST, LAST, STEP, 8>(address, inverse, sent)?;
+        self.send_part::<FIRST, LAST, STEP, 0>(address, inverse, sent)
+            .map(|_| ())
     }
 
+    /// Sends one byte of an address whose bytes in `sent` the chip already has, and returns them
+    /// with it.
     #[inline(always)]
     fn send_part<const FIRST: u32, const LAST: u32, const STEP: u32, const SHIFT: u32>(
         &mut self,
         address: u32,
         inverse: u32,
-    ) -> Result<(), Trouble> {
+        sent: u32,
+    ) -> Result<u32, Trouble> {
         self.prepare(false);
         let (mut address, mut inverse) = self.registers.hold(address, inverse);
         let byte = address >> SHIFT & 0xff;
+        let mut follows = true;
         if STEP > 1 {
+            follows = SHIFT == 16 || address >> SHIFT >> 8 == sent;
             (address, inverse) = self.registers.hold(address, inverse);
         }
-        if address != !inverse
+        if !follows
+            || address != !inverse
             || address < FIRST
             || address > LAST
             || address % STEP != 0
@@ -680,7 +689,7 @@ impl<R: Registers> Chip<'_, R> {
         }
         self.registers.send_held(byte);
         self.finish_byte(false)?;
-        Ok(())
+        Ok(address >> SHIFT)
     }
 
     /// Sends the address of an erase or a program. After a refusal, the chip takes no write.
