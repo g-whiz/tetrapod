@@ -50,11 +50,12 @@ pub(crate) struct HoldWatch {
 }
 
 impl HoldWatch {
-    /// Notes a read of the control register. The first one that shows a processor
-    /// that is not held begins the hold, which has to restore what it finds then. After a hold
-    /// without an effect, such a read can begin another one.
+    /// Notes a read of the control register. The last one that shows a processor that is not
+    /// held, before the first write, begins the hold, which has to restore what it finds then.
+    /// An image can also only look whether the processor runs. After a hold without an effect,
+    /// such a read can begin another one.
     pub(crate) fn note_read(&mut self, soc: &mut Soc, access_is_open: bool) {
-        let is_idle = matches!(self.step, Step::None | Step::Done);
+        let is_idle = matches!(self.step, Step::None | Step::Begun | Step::Done);
         if is_idle && visible_control(soc) & CPU1_HOLD == 0 {
             self.has_ended |= self.step == Step::Done;
             self.step = Step::Begun;
@@ -177,11 +178,11 @@ impl HoldWatch {
     }
 
     /// Checks at the request for a reset that the hold has come to its end, if it
-    /// has begun.
-    pub(crate) fn expect_end(&self) -> Result<(), String> {
+    /// has begun. A processor that waits in RAM is not held, and the image only reads that.
+    pub(crate) fn expect_end(&self, is_waiting: bool) -> Result<(), String> {
         match self.step {
             Step::None | Step::Done => Ok(()),
-            Step::Begun if self.has_ended => Ok(()),
+            Step::Begun if self.has_ended || is_waiting => Ok(()),
             step => Err(format!(
                 "the hold of the second processor ended after {step:?}"
             )),
@@ -250,7 +251,7 @@ mod tests {
                 Act::Wait(us) => soc.periph.cycles += soc.periph.hz / 1_000_000 * us,
             }
         }
-        watch.expect_end()
+        watch.expect_end(false)
     }
 
     /// Checks the reason for the hold with one act replaced.

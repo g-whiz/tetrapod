@@ -57,7 +57,7 @@ Section 3 of `docs/design/device-access.md` defines the unit, download mode, the
 
 `flash-check` makes only the checks of the build and the package, and it prints the two hashes of the recovery core and the features. It contacts neither the Raspberry Pi 2 nor the unit, and it reads neither the settings nor the attestation, so that it also works before a bootstrap session. After a complete success it writes the stamp of Section 5.2.
 
-`IMAGE` is `vave-firmware-test` or `vave-firmware`. The gate refuses every other image, because the emulator log writes to a register that reports faults on the chip.
+`IMAGE` is `vave-firmware-test`, `vave-firmware-store-read`, `vave-firmware-store-sector`, `vave-firmware-store`, or `vave-firmware`. The second one is the test build that also reads the flash chip, and the third one can also write one sector of the project area (Section 7.1 of `docs/design/flash-storage.md`). Each of the two takes the place of the test build in every check of the gate, also in those with two builds. The fourth one is audible, saves projects, and takes the place of the release build. The gate refuses every other image, because the emulator log writes to a register that reports faults on the chip.
 
 ## 4. Package
 
@@ -71,9 +71,9 @@ The only input is the linked file `target/device/IMAGE.elf`. The packager writes
 fm1 package /tmp/package/vave-firmware-test.elf --product-id FM-1_902
 ```
 
-M-Flasher installs a package only if the identity names the connected model before the underscore [MF-OPS]. The release build has the identity `FM-1_901`, the default of the packager, and the test build has `FM-1_902`. M-Flasher prints the identity in its plan, so the plan shows which build it would write. The SHA-256 of the package stays the check that decides (Section 8.2).
+M-Flasher installs a package only if the identity names the connected model before the underscore [MF-OPS]. The release build has the identity `FM-1_901`, the default of the packager, and the three test builds have `FM-1_902`. M-Flasher prints the identity in its plan, so the plan shows which build it would write. The SHA-256 of the package stays the check that decides (Section 8.2).
 
-With `--app-only`, the packager refuses an application that reaches beyond physical `0x93000` and a file with separate assets [CLI-RUN]. The script therefore leaves this option out for both builds, because each of them holds data in the section `.fm1_assets` behind the code (Section 5 of `docs/design/device-toolchain.md`). The code of both builds may therefore reach beyond `0x93000` too. Code and data together have to end before `0xC4000`, because the linker gives them no more room. The written range has to end at `0xE8000` at the latest, which `flash-gate` and `check-package` check for both. Both take this limit from `scripts/application-area-end.txt`, so it stands in one place. The pinned packager stops earlier and refuses a file whose code and data end beyond `0xE0000`.
+With `--app-only`, the packager refuses an application that reaches beyond physical `0x93000` and a file with separate assets [CLI-RUN]. The script therefore leaves this option out for every build, because each of them holds data in the section `.fm1_assets` behind the code (Section 5 of `docs/design/device-toolchain.md`). The code of each build may therefore reach beyond `0x93000` too. Code and data together have to end before `0xC4000`, because the linker gives them no more room. The written range has to end at `0xE8000` at the latest, which `flash-gate` and `check-package` check for every build. Both take this limit from `scripts/application-area-end.txt`, so it stands in one place. The pinned packager stops earlier and refuses a file whose code and data end beyond `0xE0000`.
 
 ### 4.2. Content
 
@@ -97,13 +97,13 @@ The check prints the identity and the written range, and it extracts the applica
 
 The script extracts the linked file twice, with `0x00` and with `0xFF` in the gaps. It refuses an application of another length or with a byte that differs from both extracts. Each byte of a section must then be equal, and a byte in a gap is one of the two fill values. The checks that read the linked file therefore hold for the package too.
 
-`just device-package IMAGE` builds, packs, and checks one image. It leaves the package and its application in `target/device/package/` only if the check passes, and it removes an earlier package of either image first.
+`just device-package IMAGE` builds, packs, and checks one image. It leaves the package and its application in `target/device/package/` only if the check passes, and it removes an earlier package of any image first.
 
 The gate then runs every emulator check on the extracted application, with all recovery and clock scenarios, unless a stamp stands for them (Section 5.2). `just check-device-package-image` leaves out the scenarios that do not boot this application. The scenarios need a release build and a test build. The one that is not packaged takes part as a raw image, so no second package exists that someone could flash by mistake.
 
 ## 5. Checks
 
-The rows are those of Section 8.1 of `docs/design/device-access.md`, in the same order, with one more for the pinned crates and one for the code in RAM. "Dev" is the development computer, and "Pi" is the Raspberry Pi 2. Each message follows `refused: `, and the program then exits with status 1. A check also refuses if its program is missing or fails for another reason.
+The rows are those of Section 8.1 of `docs/design/device-access.md`, in the same order, with one more each for the pinned crates, the code in RAM, and the saved projects. "Dev" is the development computer, and "Pi" is the Raspberry Pi 2. Each message follows `refused: `, and the program then exits with status 1. A check also refuses if its program is missing or fails for another reason.
 
 | Check | Where, and which program | Message |
 | --- | --- | --- |
@@ -118,8 +118,9 @@ The rows are those of Section 8.1 of `docs/design/device-access.md`, in the same
 | Parameters | Dev, runner: `recovery-block` | `the parameters are not those of this build` |
 | Clean commit and toolchain | Dev, `flash-gate` with git and `device-toolchain.bash` | `the worktree has changes`, `the commit cannot be exported`, or `the pinned toolchain cannot be used` |
 | Pinned crates | Dev, `check-crates`, in every mode and before `unit-timing` | `a crate is not the pinned one` |
-| Application area | Dev, runner: `package`. Pi, `flash-unit` with the plan. | `the package writes outside the application area`, or `the end of the application area cannot be read` |
+| Application area | Dev, runner: `package`. Pi, `flash-unit` with the plan. | `the package check failed`, `the package writes outside the application area`, or `the end of the application area cannot be read` |
 | Only the store is written | Dev, runner: `recovery` compares the flash after each scenario | `the image wrote to flash` |
+| Saved projects, only for `vave-firmware-store` | Dev, runner: `saving` | `the emulator check saving failed`, or `the emulator check saving did not say that it passed` |
 | Flash routine | Dev, `check-flash-code` | `the image holds flash code` |
 | 320 MHz | Dev, runner: `recovery` and `recovery-block`, and `check-clock-code` | `the clock check failed` |
 | Code in RAM of both builds | Dev, `check-ram-code` with the lists of the exported commit, in every mode that builds the firmware | `the check of the code in RAM failed` |
@@ -132,9 +133,9 @@ The rows are those of Section 8.1 of `docs/design/device-access.md`, in the same
 
 On the Raspberry Pi 2, the errors that programs print go to a file of the attempt. A refusal there shows the last five lines of that file and the directory of the attempt. If the unit is in download mode, it also shows the next step, `just unit-restart`.
 
-For `flash-approved`, a valid stamp stands for the runs of `silence`, `sound`, `recovery-block`, and `recovery` in every row (Section 5.2).
+For `flash-approved`, a valid stamp stands for the runs of `silence`, `sound`, `recovery-block`, and `recovery` in every row, and for that of `saving` with `vave-firmware-store` (Section 5.2).
 
-Three rows are weaker than the requirement for now. A test build is silent and the firmware has no USB audio, so `sound` runs on the release build of the same commit instead. The firmware saves nothing, so the flash code check and the unchanged flash replace the test with a known pattern until a build has a store. The toolchain archives are checked when they are unpacked, and nothing checks the unpacked compiler, standard library, LLVM tools, Cargo, and packager again.
+Three rows are weaker than the requirement for now. A test build is silent and the firmware has no USB audio, so `sound` runs on the release build of the same commit instead. The builds without a store save nothing, so for them the flash code check and the unchanged flash replace the test with a known pattern. For `vave-firmware-store`, the check `saving` makes this test. The toolchain archives are checked when they are unpacked, and nothing checks the unpacked compiler, standard library, LLVM tools, Cargo, and packager again.
 
 The gate shows each line of a check when the check prints it. A check that waits in the queue of the emulator runs (Section 8.2 of `docs/design/device-toolchain.md`) says so at once.
 
@@ -164,11 +165,11 @@ Safe Rust cannot reach a register, except through the safe functions of the crat
 | Settings of Cargo | `CARGO_HOME` of the toolchain and `/.cargo` hold no `config` or `config.toml`, which could name other crates or another profile. Cargo runs in `/`, so it reads no such file of the repository. | `device-toolchain.bash`, for every build |
 | Access to the crates below `fm1`, such as `wl82-pac` | No crate of the workspace names one as its own dependency, and only `vave-firmware` names `fm1`. | `recovery-build-inputs`, which gives no hash otherwise |
 | Build scripts and procedural macros of the workspace | A build script is on the dependency list, and there is no procedural macro. | `check-build-record` |
-| Features | The image names those of `vave-firmware` that Cargo turned on, and the attestation names each one. No other crate of the workspace has a feature turned on, except `measurement` of `vave-app`, which a build has exactly when it has `recovery-test`. | `check-build-record` and `flash-gate` |
+| Features | The image names those of `vave-firmware` that Cargo turned on, and the attestation names each one. No other crate of the workspace has a feature turned on, except `measurement` of `vave-app`, which a build has exactly when it has `recovery-test`, and those of `vave-hal`: a build has `flash-read` exactly when it has `store-read`, and `flash-sector` exactly when it has `store-sector`. A build with `store` has all three features of the driver. The three images with the driver of the flash have exactly the features that belong to their names, and every other image has none that begins with `store`. | `check-build-record` and `flash-gate` |
 | Recovery core | The core hash covers its bytes. | `recovery-hashes` |
 | Code that runs from RAM | Only functions of the crates of the sound and of the screen. The two lists of them are on no hash (OD-198 in Section 3 of `docs/design/architecture.md`), and the files that limit it are on the dependency list. | `build.rs`, and `check-ram-code`, which `device-build` runs before a build replaces the one of before (Section 3.5 of `docs/design/device-toolchain.md`) |
 
-For the two builds of the firmware that the gate checks, `device-build` writes `target/device/IMAGE.record` from the JSON messages of Cargo. During the build of the image, it lets the compiler check the same code once more, in another target directory, with `--force-warn=unsafe_code` and `--force-warn=unstable_features`. The lint `unsafe_code` then reports each place, also below an `#[expect]`, and it covers `global_asm!`, `no_mangle`, and `link_section`. The image itself is built without this option, because the option turns the error for unexpected unsafe code into a warning. The rejected alternative was a search of the source text, which macros and other spellings escape.
+For the five builds of the firmware that the gate checks, `device-build` writes `target/device/IMAGE.record` from the JSON messages of Cargo. During the build of the image, it lets the compiler check the same code once more, in another target directory, with `--force-warn=unsafe_code` and `--force-warn=unstable_features`. The lint `unsafe_code` then reports each place, also below an `#[expect]`, and it covers `global_asm!`, `no_mangle`, and `link_section`. The image itself is built without this option, because the option turns the error for unexpected unsafe code into a warning. The rejected alternative was a search of the source text, which macros and other spellings escape.
 
 The lint does not report unsafe code that a macro of an outside crate brings into a file (tried by this project). During the build of the image, `expand-crate` therefore lets the compiler expand the macros of each crate of the workspace with `-Zunpretty=expanded`, with the same variables as for the image. Another run has other ones, and `env!` in an `include!` could name another file there. `expand-crate` looks for `unsafe`, for the attributes and the macro that place code or symbols, and for foreign items. Cargo keeps its answers and repeats them for a crate that it does not compile again, also in a copy of the checkout, so the names are relative to the root of the workspace. After a change to `expand-crate`, `device-build` empties the target directory, because Cargo would repeat the old answers. It names the file of the module and the files of all modules around it, and each of them has to be on the dependency list. The expanded text does not show whether a module had a file of its own, so a guess could name the wrong one. It also refuses a `#[path]` that it cannot follow. Two forms do not count, because the derives of the standard library write them, and source text needs a nightly feature for them: the marker `TrivialClone`, and an arm that cannot be reached.
 
@@ -176,7 +177,7 @@ The lint does not report unsafe code that a macro of an outside crate brings int
 
 The build script of `vave-firmware` writes the names of the features into the image, as `VBFL` and up to 92 characters from `0x02000320` on. `check-build-record` compares them with the record. Because the package holds the bytes of the linked file (Section 4.3), a package tells its features too.
 
-`check-flash-code` is a further net and no proof. Section 5.9 of `docs/design/benchmark.md` gives the one exception for registers: `read_flash_setting` of the test build may load `0x40200` and `0x40204`. The check finds the storage routine of `fm1` and direct constants: an address of a register of SPI0 (`0x11C00..0x11D00`) or of the flash controller (`0x40200..0x40400`) in an instruction or in an aligned word, if it is divisible by 4, and a direct call or jump out of the image. It does not find an address that code computes, also not from a base and an offset. The table of a jump can hold such a word by chance, as the disassembly of a build of `vave-prototype` showed. The leading words of such a table that are addresses in the image therefore do not count as instructions. No source gives the addresses of the functions of the ROM that write flash, so it cannot look for them, and it finds only a direct call.
+`check-flash-code` is a further net and no proof. In `vave-firmware-store-read`, it asks for the reading routine of `vave-hal` exactly once, allows the addresses of the registers only in it, and still refuses the routine that writes. In `vave-firmware-store-sector`, and in `vave-firmware-store`, it asks for both routines under the same rules (Section 5.1 of `docs/design/flash-storage.md`). Section 5.9 of `docs/design/benchmark.md` gives the one exception for registers: `read_flash_setting` of the test build may load `0x40200` and `0x40204`. The check finds the storage routine of `fm1` and direct constants: an address of a register of SPI0 (`0x11C00..0x11D00`) or of the flash controller (`0x40200..0x40400`) in an instruction or in an aligned word, if it is divisible by 4, and a direct call or jump out of the image. It does not find an address that code computes, also not from a base and an offset. The table of a jump can hold such a word by chance, as the disassembly of a build of `vave-prototype` showed. The leading words of such a table that are addresses in the image therefore do not count as instructions. Two entries of a table of halfwords, which follows the instruction `tbh`, can look like an address too, as in a build of the test firmware on 2026-12-30. Such a table ends where its lowest target begins, and a word that lies whole in one does not count. No source gives the addresses of the functions of the ROM that write flash, so it cannot look for them, and it finds only a direct call.
 
 These gaps remain:
 
@@ -188,7 +189,7 @@ These gaps remain:
 These programs of the gate are on no hash, so a change to one of them needs no new attestation, and a review has to look at it:
 
 - `flash-gate` with `flash-common.bash`, which decides which checks run.
-- `check-flash-code` and `flash-constants`.
+- `check-flash-code`, `flash-constants`, `flash-commands`, and `held-address`.
 - The emulator runner in `tools/vave-emulator-runner/` with the script `emulator-runner`.
 - `check-clock-code`, `device-package`, and `check-package`.
 - What runs on the Raspberry Pi 2, and `flash-confirm`, `flash-attest`, and `flash-forget-failure`.
@@ -209,16 +210,16 @@ After every check has passed, `flash-check` writes `target/flash/passed-IMAGE`. 
 | `runner_sha256` | The built emulator runner |
 | `source_sha256` | All files of the exported commit with their names, among them every script |
 | `toolchain_sha256` | The file with the toolchain pins |
-| `checks` | `silence`, `sound`, `recovery-block`, and `recovery`, which are the checks that a stamp can replace |
+| `checks` | `silence`, `sound`, `recovery-block`, and `recovery`, which are the checks that a stamp can replace, and for `vave-firmware-store` also `saving` |
 | `checked_at` | The time |
 
-`flash-approved` still builds everything again in its own copy of the commit, and calculates every value again from what it built. It leaves out the four checks only if all values are equal and the stamp is at most 24 hours old. Otherwise, all four run, and the output names the first reason, for example `every emulator check runs, because the stamp has another value runner_sha256`. A stamp that is missing, incomplete, or from the future counts as different.
+`flash-approved` still builds everything again in its own copy of the commit, and calculates every value again from what it built. It leaves out these checks only if all values are equal and the stamp is at most 24 hours old. Otherwise, all of them run, and the output names the first reason, for example `every emulator check runs, because the stamp has another value runner_sha256`. A stamp that is missing, incomplete, or from the future counts as different.
 
 - All other checks run in every case. These are the checks of the package, the crates, the build record, the flash code, the clock code, the code in RAM, and the RAM reader.
 - The backups, the battery limit, the limits of the addresses, and the comparison after the write do not change.
 - `flash`, `flash-bootstrap`, `flash-bootstrap-unattended`, and `flash-repeat` do not read the stamp.
-- `flash-check` runs the four checks each time, also with a valid stamp.
-- Each run that builds deletes the stamps of both images before it does anything that can fail. A run that fails therefore leaves none, and only the image of the last `flash-check` has one. `flash-approved` reads its own stamp first, so a stamp serves one write or one attempt.
+- `flash-check` runs these checks each time, also with a valid stamp.
+- Each run that builds deletes the stamps of all images before it does anything that can fail. A run that fails therefore leaves none, and only the image of the last `flash-check` has one. `flash-approved` reads its own stamp first, so a stamp serves one write or one attempt.
 - No value of the stamp shows the environment. The gate therefore removes every variable that could change what a check does. These are `FM1_*`, which the emulator reads, `CI`, and `CARGO_TARGET_*_RUNNER`. `scripts/emulator-runner` removes `FM1_*` for every other run too.
 - The stamp appears in one step, because the gate writes another file and renames it.
 - It lies in `target/` of one worktree, so another worktree does not see it, and git ignores it.
@@ -684,7 +685,7 @@ A flash write in the same session should work afterwards, because the loader ins
 - One case runs the whole session of Section 7.2, from the first attestation to the first unattended write. `unit-prove` must store a proof only with the exit status of `vave-unit` and the reason in the boot record. A failure or an unclear end must block the rest of the session, the attestation, and another write of that recovery core, and a check that could not be made must store nothing. Two starts without REC must store nothing either, and the third must count as a failure. For `rec`, only an unchanged or lost boot record may give a proof. Other programs in the worktree must have no effect, and a changed program of the session must refuse. A check has to go on after its connection has ended, and it must trigger nothing if the failure cannot be stored.
 - `flash` has to write an audible build and a test build with foreign hashes or features only after the owner's answers, also with the first part of the attestation alone. With one foreign hash, it has to refuse without a terminal, with piped answers, with variables that name the owner, inside `tmux`, and after each wrong answer. With a stored failure, it has to refuse in each case, also if the failure cannot be read.
 - `flash-approved` has to write an audible build and a test build with foreign hashes, and to record `owner = chat`. It has to refuse a wrong SHA-256, a missing, old, or low battery count, a worktree with changes, a failed check, a stored failure, and an incomplete write. The repetition of its write has to refuse without the owner.
-- A valid stamp of `flash-check` has to leave out exactly the four checks of Section 5.2, and only for `flash-approved`. All four have to run after a stamp that is missing, too old, from the future, incomplete, or half written, and after one from another commit, package, image, or program. A run that fails or is killed has to leave no stamp of either image. No variable of the emulator may reach a check, and a check that succeeds without its success text has to count as failed.
+- A valid stamp of `flash-check` has to leave out exactly the checks of Section 5.2, and only for `flash-approved`. All of them have to run after a stamp that is missing, too old, from the future, incomplete, or half written, and after one from another commit, package, image, or program. A run that fails or is killed has to leave no stamp of either image. No variable of the emulator may reach a check, and a check that succeeds without its success text has to count as failed.
 - A refusal has to stop the builds and the emulator checks that still run and to wait for none of them, and a signal has to stop the checks. A program that ignores the end has to be killed and named. A check that fails later than the others has to count.
 - A line that a check prints has to appear before the check ends.
 - `flash-attest` has to write the file only after the last `yes`, and to replace one only after another. Without a terminal, inside `tmux`, with two different backups, with a missing proof, with proofs of another build, or with a wrong value it has to refuse.

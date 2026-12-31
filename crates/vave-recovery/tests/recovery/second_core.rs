@@ -1,7 +1,7 @@
 use vave_recovery::{
     CodeWindows, FailingStarts, LastPass, Mailbox, Phase, Record, SecondCoreAnswer,
-    SecondCoreStart, Step, StepMark, StepOutcome, StepReport, interface::BOOT_RECORD_ADDRESS,
-    judge_hold, judge_reset,
+    SecondCoreStart, SectorMark, Step, StepMark, StepOutcome, StepReport,
+    interface::BOOT_RECORD_ADDRESS, judge_hold, judge_reset,
 };
 
 const HELD: u32 = 0x0100_0002;
@@ -72,6 +72,7 @@ fn the_records_lie_one_after_another() {
         (FailingStarts::ADDRESS, FailingStarts::WORDS),
         (StepMark::ADDRESS, StepMark::WORDS),
         (StepReport::ADDRESS, StepReport::WORDS),
+        (SectorMark::ADDRESS, SectorMark::WORDS),
         (Mailbox::CODE, 64),
         (Mailbox::COUNTER, 3),
         (Mailbox::END, 0),

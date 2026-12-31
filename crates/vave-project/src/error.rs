@@ -12,8 +12,6 @@ pub enum LoadFault {
     NewerVersion,
     /// A reserved byte is not 0.
     Header,
-    /// The name breaks the rules of a [`ProjectName`](crate::ProjectName).
-    Name,
     /// A section or a record ends too early.
     Truncated,
     /// A section is longer than its records.
@@ -57,7 +55,6 @@ impl core::fmt::Display for LoadFault {
             Self::Damaged => "damaged project",
             Self::NewerVersion => "project of a newer firmware",
             Self::Header => "reserved byte in use",
-            Self::Name => "invalid name",
             Self::Truncated => "content ends too early",
             Self::TrailingBytes => "content after the last record",
             Self::UnknownSection => "unknown section",
@@ -181,6 +178,9 @@ pub enum SaveError {
     /// The slot has no higher number for a new copy. A deletion of its project
     /// makes room.
     SequenceExhausted,
+    /// The flash refused a write, which says nothing against the place. The steps before it
+    /// leave what an interrupted save can leave. Another save can succeed.
+    FlashRefused,
 }
 
 impl core::fmt::Display for SaveError {
@@ -193,6 +193,7 @@ impl core::fmt::Display for SaveError {
             Self::Refused(error) => write!(formatter, "refused project: {error}"),
             Self::TooLarge => formatter.write_str("project too large"),
             Self::SequenceExhausted => formatter.write_str("no sequence number left"),
+            Self::FlashRefused => formatter.write_str("flash operation refused"),
         }
     }
 }
@@ -215,6 +216,9 @@ pub enum DeleteError {
     /// project, the project is still there. Otherwise it may come back after a restart.
     /// [`Store::slot`](crate::Store::slot) shows whether the project is there now.
     NotErased,
+    /// The flash refused a write, which says nothing against the place. The project is still
+    /// there or it is deleted. Another deletion can succeed.
+    FlashRefused,
 }
 
 impl core::fmt::Display for DeleteError {
@@ -224,6 +228,7 @@ impl core::fmt::Display for DeleteError {
             Self::Verify => formatter.write_str("flash holds other bytes than were written"),
             Self::DamagedCopy(copy) => write_damaged_copy(formatter, copy.slot),
             Self::NotErased => formatter.write_str("old copy could not be erased"),
+            Self::FlashRefused => formatter.write_str("flash operation refused"),
         }
     }
 }

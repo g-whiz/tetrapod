@@ -31,7 +31,7 @@ pub(crate) const MIXER_KEY: u8 = FIRST_KEY + 3;
 pub(crate) const SCENE_KEY: u8 = FIRST_KEY + 15;
 pub(crate) const OCTAVE_UP: u8 = 1;
 pub(crate) const FX: u8 = 2;
-const SEL: u8 = 3;
+pub(crate) const SEL: u8 = 3;
 pub(crate) const ENV: u8 = 4;
 pub(crate) const LFO: u8 = 5;
 pub(crate) const GLO: u8 = 7;
@@ -48,7 +48,7 @@ const PRESETS: u8 = 6;
 
 /// The matrix lights each of its 11 columns in turn, so a lit LED is on for about 9 % of the
 /// time, and this part of it tells a lit one from a dark one.
-const LIT: f32 = 0.03;
+pub(crate) const LIT: f32 = 0.03;
 
 /// The loudest sample that counts as silence, of 32,768.
 const SILENCE: u16 = 8;
@@ -83,7 +83,7 @@ pub enum PrototypeError {
 impl fmt::Display for PrototypeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Fault(reason) => write!(f, "the processor faulted: {reason}"),
+            Self::Fault(reason) => write!(f, "the run ended early: {reason}"),
             Self::Log(log) => write!(f, "expected only the line of the start, {log}"),
             Self::SameScreen(step) => write!(f, "the screen stays the same after: {step}"),
             Self::Lights(lit) => write!(f, "the lit buttons on the overview are {lit:?}"),

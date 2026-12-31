@@ -6,10 +6,11 @@ usage() {
 usage: check-device-package IMAGE
        check-device-package --parts
 
-Packs vave-firmware or vave-firmware-test, checks the package, and runs the check of
-its audio output, the check of its recovery core, and each recovery scenario that
-boots it on the application in the package.
-A few scenarios boot both builds, and the other build then takes part as it was linked.
+Packs a firmware image, checks the package, and runs the check of its audio output,
+the check of its recovery core, and each recovery scenario that boots it on the
+application in the package.
+A few scenarios boot a release build and a test build, and vave-firmware-test or
+vave-firmware then takes part as it was linked.
 Deletes the package at the end, so that nobody can flash it by mistake. Both images must
 be built.
 
@@ -23,11 +24,14 @@ case "$#:${1:-}" in
         exit 0
         ;;
     1:--parts)
-        printf '%s\n' vave-firmware vave-firmware-test
+        printf '%s\n' vave-firmware vave-firmware-test \
+            vave-firmware-store vave-firmware-store-read vave-firmware-store-sector
         exit 0
         ;;
-    1:vave-firmware) audio=sound scenarios=recovery-release ;;
-    1:vave-firmware-test) audio=silence scenarios=recovery-test ;;
+    1:vave-firmware | 1:vave-firmware-store) audio=sound scenarios=recovery-release ;;
+    1:vave-firmware-test | 1:vave-firmware-store-read | 1:vave-firmware-store-sector)
+        audio=silence scenarios=recovery-test
+        ;;
     *)
         usage >&2
         exit 2
@@ -42,7 +46,7 @@ trap 'rm -rf -- "${work:?}"' EXIT
 
 "${root}/scripts/device-package" "${image}" "${work}"
 packed="${work}/${image}.bin"
-if [[ "${image}" == vave-firmware ]]; then
+if [[ "${audio}" == sound ]]; then
     release="${packed}" test="${images}/vave-firmware-test.bin"
 else
     release="${images}/vave-firmware.bin" test="${packed}"

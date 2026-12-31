@@ -8,17 +8,23 @@ use fm1_soc::{
     machine::{Machine, Options, cpu0_between},
 };
 
+use vave_hal::{Facts, simulated::FlashPort};
+
 use crate::{
+    block::names_feature,
     bus::{BoardBus, RAM, State, is_in_flash, window},
     chip_model::ChipTime,
     cost::Meter,
     cpu1::{Cpu1, Program},
     machine::{ENTRY_OFFSET, FLASH_WINDOW},
     special,
+    store_board::{KEY, StoreBoard, Use, VARIANT, chip, size_of_image},
     unit::TIMER4_COUNT,
 };
 
 const ERASED: u8 = 0xff;
+/// Where the window starts in the flash chip.
+pub(crate) const APPLICATION_START: usize = 0x4000;
 /// How far the first processor may run ahead of the second one.
 const INSTRUCTIONS_PER_TURN: u32 = 128;
 /// The same while the second processor only waits, so that it notices new work up to
@@ -178,6 +184,15 @@ pub(crate) enum Stop {
     ResetDue,
 }
 
+/// The state of the processor at the first instruction of a routine.
+pub(crate) struct Call {
+    entry: u32,
+    /// The arguments come first.
+    pub(crate) registers: [u32; 16],
+    stack: u32,
+    back: u32,
+}
+
 /// An emulated FM-1 with one device image.
 pub(crate) struct Board {
     cpu: Cpu,
@@ -207,7 +222,28 @@ impl Board {
     /// Creates a board that has just been switched on, with `image` in its flash
     /// window and a processor clock of `mhz`.
     pub(crate) fn power_on(image: &[u8], mhz: u32) -> Self {
-        let mut window = vec![ERASED; usize::from(ENTRY_OFFSET)];
+        let saves = names_feature(image, "store");
+        if saves || names_feature(image, "store-read") {
+            let facts = Facts::fm1(0);
+            let port = FlashPort::new(VARIANT, facts.status);
+            let memory = chip(image, size_of_image(image));
+            let use_of_chip = if saves {
+                Use::SavesProjects
+            } else if names_feature(image, "store-sector") {
+                Use::WritesSector
+            } else {
+                Use::ReadsAtStart
+            };
+            let store = StoreBoard::new(facts, use_of_chip, port, memory);
+            return Self::power_on_with_store(image, mhz, store);
+        }
+        Self::power_on_with_header(&[ERASED; ENTRY_OFFSET as usize], image, mhz)
+    }
+
+    /// Creates a board as [`power_on`](Self::power_on) does, with other bytes than erased ones
+    /// before the image.
+    fn power_on_with_header(header: &[u8; ENTRY_OFFSET as usize], image: &[u8], mhz: u32) -> Self {
+        let mut window = header.to_vec();
         window.extend_from_slice(image);
         let options = Options {
             jit: true,
@@ -237,6 +273,23 @@ impl Board {
         }
     }
 
+    /// Creates a board whose flash chip the image may write. The window shows the header
+    /// and the image from `store`.
+    pub(crate) fn power_on_with_store(image: &[u8], mhz: u32, mut store: StoreBoard) -> Self {
+        let mut header = [ERASED; ENTRY_OFFSET as usize];
+        for (byte, stored) in header.iter_mut().zip(&store.memory[APPLICATION_START..]) {
+            *byte = *stored ^ KEY;
+        }
+        let mut board = Self::power_on_with_header(&header, image, mhz);
+        store.set_up(&mut board.bus.soc);
+        board.bus.store = Some(Box::new(store));
+        board
+    }
+
+    pub(crate) const fn cpu(&mut self) -> &mut Cpu {
+        &mut self.cpu
+    }
+
     pub(crate) const fn soc(&self) -> &Soc {
         &self.bus.soc
     }
@@ -259,9 +312,26 @@ impl Board {
         self.cpu1 = Some(self.bus.start_cpu1(program));
     }
 
-    /// Returns whether the image has erased or programmed flash.
-    pub(crate) fn flash_has_changed(&self) -> bool {
+    /// Sends the second processor to its exception entry. Returns `false` if none runs.
+    pub(crate) fn crash_cpu1(&mut self) -> bool {
+        let Self { cpu1, bus, .. } = self;
+        cpu1.as_mut().is_some_and(|cpu1| cpu1.crash(&mut bus.soc))
+    }
+
+    /// Returns whether the flash of the emulator has changed, which the store board stands in
+    /// for.
+    pub(crate) fn emulator_flash_has_changed(&self) -> bool {
         self.soc().flash.revision != 0 || self.soc().flash.mem != self.flash
+    }
+
+    /// Returns whether the image has erased or programmed flash that it may not.
+    pub(crate) fn flash_has_changed(&self) -> bool {
+        self.emulator_flash_has_changed()
+            || self
+                .bus
+                .store
+                .as_ref()
+                .is_some_and(|store| store.has_changed())
     }
 
     /// Runs `instructions` instructions, or fewer when a reset comes due or the first processor
@@ -316,6 +386,7 @@ impl Board {
                 cpu0_between(cpu, &mut bus.soc);
                 bus.clock.check_instruction(&mut bus.soc, cpu);
             }
+            let is_watching = bus.check_for_store(cpu);
             let fault = |error, pc: u32, bus: &BoardBus| {
                 let fault = format!("{error:?} at pc {pc:#010x}");
                 match bus.misuse() {
@@ -323,7 +394,8 @@ impl Board {
                     None => fault,
                 }
             };
-            let (mut ran, due) = if *mode != Mode::Blocks || bus.clock.is_switching() {
+            let must_step = *mode != Mode::Blocks || is_watching;
+            let (mut ran, due) = if must_step || bus.clock.is_switching() {
                 (0, false)
             } else {
                 let turn = match cpu1 {
@@ -368,10 +440,8 @@ impl Board {
             {
                 *cpu1 = Some(Cpu1::at(&mut bus.soc, entry, bus.cpu1_rules));
             }
-            if *mode != Mode::Apart
-                && let Some(cpu1) = Self::beside(cpu1, bus)
-            {
-                cpu1.run(&mut bus.soc, ran, bus.cpu1_rules)?;
+            if *mode != Mode::Apart {
+                Self::run_beside(cpu1, bus, ran)?;
             }
             if core::mem::take(&mut bus.used.devices) {
                 *second = Second::Unknown;
@@ -379,6 +449,19 @@ impl Board {
             *is_undisturbed = is_alone && !bus.may_disturb_soon();
         }
         Ok(Stop::Budget)
+    }
+
+    /// Runs the second processor for as many instructions as the first one has just run. It may
+    /// not use the flash while the window is off.
+    fn run_beside(cpu1: &mut Option<Cpu1>, bus: &mut BoardBus, ran: u32) -> Result<(), String> {
+        let is_window_off = bus.is_window_off();
+        let Some(cpu1) = Self::beside(cpu1, bus) else {
+            return Ok(());
+        };
+        cpu1.watches_flash = is_window_off;
+        cpu1.run(&mut bus.soc, ran, bus.cpu1_rules)?;
+        let use_of_flash = is_window_off.then(|| cpu1.use_of_flash(&mut bus.soc));
+        use_of_flash.flatten().map_or(Ok(()), Err)
     }
 
     /// Returns the second processor for its next turn, in which it sees TIMER4 as the first one
@@ -390,12 +473,14 @@ impl Board {
     }
 
     /// Returns whether the first processor changes nothing until the next event of the chip,
-    /// because it has stopped or stands at a jump to itself with no interrupt to take.
+    /// because it has stopped or stands at a jump to itself with no interrupt to take. While the
+    /// flash window is off, it never counts as waiting, because each step of the second processor
+    /// is checked then.
     fn waits_for_time(cpu: &Cpu, bus: &mut BoardBus) -> bool {
         if bus.clock.processor_is_halted() || bus.clock.is_switching() {
             return bus.clock.processor_is_halted();
         }
-        !(cpu.ie && bus.soc.irq_pending())
+        !(bus.is_window_off() || cpu.ie && bus.soc.irq_pending())
             && cpu.pair_pending.is_none()
             && cpu.pred_skips.is_empty()
             && cpu.rep_end == 0
@@ -415,7 +500,7 @@ impl Board {
     }
 
     /// Finds a write to a reserve that no check of the stack pointer has seen.
-    fn check_reserves(&mut self) -> Result<(), String> {
+    pub(crate) fn check_reserves(&mut self) -> Result<(), String> {
         if !self.found.are_replaced(&self.cpu)? {
             return Ok(());
         }
@@ -468,6 +553,38 @@ impl Board {
         match stop {
             Stop::Budget | Stop::Waited => Ok(self.stepped),
             Stop::CoreReset { .. } | Stop::ResetDue => Err("the image reset the chip".to_owned()),
+        }
+    }
+
+    /// Returns the call of a routine whose first instruction comes next.
+    pub(crate) fn this_call(&self) -> Call {
+        Call {
+            entry: self.cpu.pc,
+            registers: self.cpu.regs,
+            stack: self.cpu.sp,
+            back: self.cpu.rets,
+        }
+    }
+
+    /// Runs a routine from its first instruction to its end, and returns its result.
+    pub(crate) fn call(&mut self, call: &Call) -> Result<u32, String> {
+        self.cpu.pc = call.entry;
+        self.cpu.regs = call.registers;
+        self.cpu.sp = call.stack;
+        self.cpu.rets = call.back;
+        while self.cpu.pc != call.back {
+            self.next_instruction()?;
+        }
+        self.check_reserves()?;
+        Ok(self.cpu.regs[0])
+    }
+
+    /// Runs one instruction while the runner watches a store. It checks only the stack pointer,
+    /// so the caller checks the reserves of the stacks at the end.
+    pub(crate) fn next_instruction(&mut self) -> Result<(), String> {
+        match self.advance(1)? {
+            Stop::Budget => Ok(()),
+            stop => Err(format!("the routine ends with {stop:?}")),
         }
     }
 
@@ -569,6 +686,10 @@ impl Board {
         let count = self.bus.read32(TIMER4_COUNT);
         self.bus.soc.chip_reset(&mut self.cpu);
         self.bus.reset(count);
+        let BoardBus { soc, store, .. } = &mut self.bus;
+        if let Some(store) = store {
+            store.reset(soc);
+        }
         if runs_on {
             Cpu1::run_on(&mut self.bus.soc);
             let rules = self.bus.cpu1_rules;
@@ -589,16 +710,22 @@ impl Board {
 
 #[cfg(test)]
 mod tests {
+    use core::hash::Hasher as _;
+    use std::hash::DefaultHasher;
+
     use fm1_core::Bus as _;
     use fm1_soc::p33::P33;
 
-    use super::{Board, Second};
+    use vave_hal::{Facts, simulated::FlashPort, store_range::STORE};
+
+    use super::{Board, Mode, Second};
     use crate::{
-        bus::{ACCESS_TOGGLE, INTERRUPT_CONFIGURATION},
+        bus::{ACCESS_TOGGLE, FLASH_CONTROL, INTERRUPT_CONFIGURATION},
         cost::Meter,
-        cpu1::{CPU1_CONTROL, FINISHED_WORK, REQUESTED_WORK, Rules},
+        cpu1::{CPU1_CONTROL, EXCEPTION_VECTOR, FINISHED_WORK, REQUESTED_WORK, Rules},
         image_code::{DIVIDERS, ENDLESS_LOOP, HELD, chip_time, constant, start_writes, store},
         machine::{ENTRY_OFFSET, FLASH_WINDOW, NOMINAL_MHZ},
+        store_board::{PORT_D_OUTPUT, StoreBoard, Use, VARIANT, chip, size_of_image},
         unit::{TIMER4_CONTROL, TIMER4_COUNT},
     };
 
@@ -861,6 +988,100 @@ mod tests {
             .iter()
             .position(|(place, _)| *place == Some(address_after(&code) - 2));
         assert_eq!(trace.steps[raised.unwrap() + 1].0, Some(handler));
+    }
+
+    /// The commands of an erase, as the driver sends them from RAM, between two parts in which it
+    /// uses no device.
+    fn erase() -> Vec<u8> {
+        const SPI: u32 = 0x1_1c00;
+        let send = |bytes: &[u8]| {
+            let sent = bytes.iter().flat_map(|byte| {
+                [
+                    store(SPI, 1 << 14 | 1 << 3 | 0x21),
+                    store(SPI + 8, u32::from(*byte)),
+                ]
+            });
+            let sent = sent.collect::<Vec<_>>().concat();
+            [
+                store(PORT_D_OUTPUT, 0b1100),
+                sent,
+                store(PORT_D_OUTPUT, 0b1101),
+            ]
+            .concat()
+        };
+        let [low, middle, high, _] = STORE.start.to_le_bytes();
+        [
+            store(FLASH_CONTROL, 0),
+            store(SPI + 4, 3),
+            moves(5),
+            send(&[0x06]),
+            moves(5),
+            send(&[0x20, high, middle, low]),
+            moves(5),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn a_use_of_the_flash_chip_ends_what_is_known() {
+        /// `r2 = [r0+0]`
+        const READ: [u8; 2] = [0x02, 0x60];
+        /// `flushinv [r0]`
+        const DISCARD: [u8; 2] = [0x30, 0x02];
+        const ROUTINE: u32 = 0x01c5_0000;
+        let set_exception_entry = store(EXCEPTION_VECTOR, ROUTINE);
+        let look_at_second = [constant(0, CPU1_CONTROL), READ.to_vec()].concat();
+        for begin in [set_exception_entry, look_at_second] {
+            let discard = [constant(0, 0), DISCARD.to_vec()].concat();
+            for work in [Vec::new(), erase()] {
+                let erases = !work.is_empty();
+                let routine = [&moves(10)[..], &begin, &moves(5), &work, &discard].concat();
+                let run = |checks_all: bool| {
+                    let facts = Facts::fm1(0);
+                    let port = FlashPort::new(VARIANT, facts.status);
+                    let image = [ENDLESS_LOOP; 2].concat();
+                    let memory = chip(&image, size_of_image(&image));
+                    let mut chip = StoreBoard::new(facts, Use::SavesProjects, port, memory);
+                    chip.allow_writes();
+                    chip.cut_in = Some(1);
+                    let mut board = Board::power_on_with_store(&image, NOMINAL_MHZ, chip);
+                    for (place, byte) in (ROUTINE..).zip(&routine) {
+                        board.bus().soc.write8(place, *byte);
+                    }
+                    board.cpu.pc = ROUTINE;
+                    board.mode = Mode::Single;
+                    let mut quiet_steps = 0;
+                    let fault = loop {
+                        if checks_all {
+                            board.bus();
+                        }
+                        quiet_steps += u32::from(board.is_undisturbed);
+                        if let Err(fault) = board.advance(1) {
+                            break fault;
+                        }
+                    };
+                    assert_eq!(quiet_steps > 5, !checks_all, "{quiet_steps}");
+                    let place = board.stepped;
+                    let store = board.bus().store.as_mut().unwrap();
+                    let cut = store.cut.take().map(|(_, memory, cycle)| {
+                        let mut hasher = DefaultHasher::new();
+                        hasher.write(&memory);
+                        (hasher.finish(), cycle)
+                    });
+                    assert_eq!(cut.is_some(), erases);
+                    (fault, place, store.begun_at.clone(), cut)
+                };
+                let found = run(false);
+                assert!(
+                    found.0.contains("discards the line 0x00000000"),
+                    "{}",
+                    found.0
+                );
+                let last = ROUTINE + u32::try_from(routine.len()).unwrap() - 2;
+                assert_eq!(found.1, Some(last));
+                assert_eq!(found, run(true));
+            }
+        }
     }
 
     /// The code of the second processor lies here, outside its cache.

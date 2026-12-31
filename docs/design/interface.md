@@ -451,7 +451,7 @@ A tap on HOME leads from each screen to the one above it (OD-110). What it does 
 
 After switch-on, the animation with the large breakwater plays first (OD-54). Section 5.15 proposes how it ends.
 
-With saved projects, the list of projects appears after switch-on (OD-60). The last project is already selected, and one press of SEL or of its white key opens it.
+With saved projects, the list of projects appears after switch-on (OD-60). The last project is already selected, and one press of SEL or of its white key opens it. At present the first one is selected, because nothing stores which project was the last.
 
 Without a saved project, the unit opens the empty project (Section 3.8) inside its first track. Every track of that project has an instrument, so the keys play at once, as the owner wished (Section 4.3). HOME leads to the overview, where the keys are silent as long as the clips are empty and no track is armed (Section 3.25).
 
@@ -491,7 +491,7 @@ This table gives the functions that change with the screen. A cell or a part of 
 | Connections of a modulator | Play the instrument | Section 5.6 | Chooses the connection | 1 changes the amount | - |
 | Pages of a note | - | - | - | Change the values of the page (Section 5.8) | - |
 | List of projects | The first four select a project, and a second press opens it (OD-171) | - | Chooses a project, and SEL opens it (OD-171) | - | - |
-| Project actions | - | - | Question 38 in Section 6 | - | - |
+| Project actions | - | - | Chooses a card, and SEL confirms it (proposal) | - | - |
 | Dressing Tetra | - | - | - | Turn through the four wardrobe slots of the page. OCT- and OCT+ turn its 2 pages (Section 5.12). | - |
 | Presets of an instrument, saving a preset, and the seed | - | - | Question 38 in Section 6 | - | - |
 | Sends | - | - | - | - | ALGORITHM changes the effect (Section 5.7). PRESETS: - |
@@ -1008,7 +1008,7 @@ The content and the controls of the list of projects are decided (Section 3.5), 
 | --- | --- |
 | Dressing | Tetra, and the four wardrobe slots of the present page. Knobs 1 to 4 each turn through the items of one of them, and OCT- and OCT+ turn the 2 pages. |
 | List of projects | The 4 projects as cards. Each shows the 16 clips in small, a row for each track, and the number of the project (OD-170). Section 7.8 of `docs/design/project-format.md` lists what an entry shows in each state. |
-| Project actions | Icons to copy the selected project into an empty place and to delete it. Deleting asks for a confirmation first. |
+| Project actions | Two cards, to copy the selected project into the first empty place and to delete it. SELECT chooses one and SEL confirms it. Deleting asks for a confirmation first. Section 3.3 of `docs/design/interface-code.md` describes what was built. |
 | Presets of an instrument | The factory presets with a grey, dressed Tetra (OD-152) and a grey ring, and the 4 user presets with a ring in the colour of the instrument and a white pointer |
 | Saving a preset | Tetra with a random look, and three icons: dice for another random look, a hanger to dress it, and a tick to save |
 | Break of a chop | The Tetra of the break above its waveform, while the user changes the break of a chop in the sampler (OD-69) |
@@ -1072,17 +1072,23 @@ The bolt shows a computer and not the charging, because the chip cannot see the 
 - The bolt also appears with a host whose 5 V is off, as during the tests of this project, although the unit then runs on its battery.
 - While the unit charges, the count reads up to about 8 counts too high, so the indicator can show one bar too many.
 
-A save must not be refused without a warning. The falling count therefore passes three limits in this order, each after three readings below it:
+The firmware refuses to save below a count that it gives to the interface, and this is the only limit for a save. `vave-firmware-store` uses 565, the limit of the gate for a flash, until a measurement gives another one (Section 5.6 of `docs/design/flash-storage.md`). Below it:
+
+- No save, no copy, and no deletion starts, and SAVE is dark (Section 5.4). They work again after three readings from 565 on. A save that has already started goes on.
+- If the open project has unsaved changes and the user opens another one, the question about them always appears, with the red card selected. SEL then discards the changes. SEL on the green card and SAVE are dark.
+- Two bars still show at this limit, and no warning comes before it. The unit therefore stops saving earlier than the plan below wants it to.
+
+A save must not be refused without a warning. The plan for a finished firmware is therefore that the falling count passes three limits in this order, each after three readings below it. Only the first one is built:
 
 | Below | What happens |
 | --- | --- |
 | 557 | The warning of a low battery appears |
 | 541 | If the project has unsaved changes, the unit asks once whether to save now. SAVE saves, which stops playback, and HOME closes the question. The music goes on until the user saves. |
-| 527 | No save starts, and no deletion. SAVE is dark (Section 5.4). No bar is left. Saving works again when the first bar returns, at 535. A save that has already started goes on. |
+| 527 | The limit for a save, in place of 565. No bar is left. |
 
 - The limits 541 and 527 are this project's choice, and no measurement shows that a save is safe at 527. On the unit of fm1-base, the reading stopped falling below 522, so a limit under that count might never take effect.
 - At the 5 counts per hour of Section 8 of `docs/research/hardware.md`, each step takes about 3 hours (calculated). That figure was measured between 597 and 578, so the time can be shorter at low counts.
-- The limit of 565 for a flash concerns updates by an agent and is independent of these three (Section 8.1 of `docs/design/device-access.md`).
+- The limit of 565 for a flash comes from the rules for updates by an agent (Section 8.1 of `docs/design/device-access.md`). The limit for a save has the same value only until it is measured.
 
 The project takes over only the numbers of other projects, as facts, and copies no code from them.
 
@@ -1346,7 +1352,7 @@ The owner answers these questions, unless one names another way.
 49. Answered by OD-187 (Section 3.9).
 50. Answered by OD-178 (Section 3.21).
 51. Answered by OD-179 (Section 3.21). Question 21 in Section 16 of `docs/design/engine.md` asks about its details.
-52. Did the owner mean the way to the project actions with "edit/home" (OD-173)? Are copying and deleting the right actions (Section 5.12), and what does EDIT do on an empty place?
+52. Did the owner mean the way to the project actions with "edit/home" (OD-173)? Are copying and deleting the right actions (Section 5.12)? EDIT does nothing on an empty place in the present version.
 53. Answered by OD-171 (Section 3.5).
 54. Answered by OD-211 (Section 3.18). Question 64 asks about the readings of that decision.
 55. Do the black keys in the step editors of drums and chops also play the hit or the chop that they choose? Does their order from the left suit the owner (Section 5.6)?

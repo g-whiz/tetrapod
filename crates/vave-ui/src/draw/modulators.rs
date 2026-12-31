@@ -1023,6 +1023,8 @@ pub(crate) fn moving_marks(
         | Screen::Connections
         | Screen::Sends
         | Screen::Projects
+        | Screen::ProjectActions
+        | Screen::DeleteQuestion
         | Screen::SaveQuestion
         | Screen::Settings
         | Screen::Recording => return marks,

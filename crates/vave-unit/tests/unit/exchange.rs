@@ -1,10 +1,14 @@
 use core::time::Duration;
 use std::io::ErrorKind;
 
+use vave_recovery::{
+    FLASH_MESSAGE, FlashAnswer, SECTOR_MESSAGE, SectorAnswer, SectorState, WRITE_SECTOR_MESSAGE,
+};
 use vave_unit::Outcome;
 
 use crate::fake::{
-    Fake, LOAD_TEXT, START_TIME, STATUS, STATUS_REQUEST, STATUS_TEXT, STATUS_WITH_LOAD, Task, World,
+    ALIVE, Fake, KEEP_ALIVE, LOAD_TEXT, START_TIME, STATUS, STATUS_REQUEST, STATUS_TEXT,
+    STATUS_WITH_LOAD, TEST_STATUS, Task, World,
 };
 
 const DOWNLOAD_MODE: [u8; 6] = [0xf0, 0x22, 0x24, 0x35, 0x7d, 0xf7];
@@ -336,4 +340,165 @@ fn a_test_command_is_not_sent_without_an_answer() {
     let fake = Fake::new("vave-breaker", |_, _| {});
     assert_eq!(fake.fail(&["test", "panic"]), 5);
     assert_eq!(fake.sent(), [STATUS_REQUEST]);
+}
+
+#[test]
+fn flash_chip_prints_what_the_look_at_the_start_has_found() {
+    let answer = FlashAnswer {
+        refusal: 0,
+        looks: 16,
+        differences: 1,
+        blank_places: 0b1_0110,
+        identifier: [0xb3, 0x60, 0x14],
+        status: [0x00, 0x02],
+        controls: [0x0098_03b5, 0x8098_03b5],
+        pages_crc: 0x94af_80bc,
+        longest_ticks: 4321,
+        address_matches: 0b1011,
+    };
+    let fake = answering(vec![answer.to_message().to_vec()]);
+    let (result, output) = fake.run(&["flash-chip"]);
+    result.expect("the unit answers");
+    assert_eq!(
+        output,
+        "refusal = 0
+looks = 16
+differences = 1
+identifier = 0xB36014
+status = 0x00 0x02
+control_always = 0x009803b5
+control_sometimes = 0x809803b5
+blank_places = 0b10110
+address_matches = 0b1011
+pages_crc = 0x94af80bc
+longest_ticks = 4321
+"
+    );
+    assert_eq!(fake.sent(), [FLASH_MESSAGE.to_vec()]);
+}
+
+#[test]
+fn a_damaged_answer_about_the_flash_chip_is_refused() {
+    let mut other_version = FlashAnswer::default().to_message();
+    other_version[5] = 2;
+    let mut short = FlashAnswer::default().to_message().to_vec();
+    short.remove(10);
+    for answer in [other_version.to_vec(), short] {
+        assert_eq!(answering(vec![answer]).fail(&["flash-chip"]), 6);
+    }
+}
+
+#[test]
+fn sector_prints_how_far_the_write_has_come() {
+    let answer = SectorAnswer {
+        state: SectorState::Done,
+        refusal: 0,
+        operations: 17,
+        erase_ticks: 480_000,
+        longest_page_ticks: 72_000,
+        crc: 0x1234_abcd,
+    };
+    let fake = answering(vec![answer.to_message().to_vec()]);
+    let (result, output) = fake.run(&["sector"]);
+    result.expect("the unit answers");
+    assert_eq!(
+        output,
+        "state = done
+refusal = 0
+operations = 17
+erase_ticks = 480000
+longest_page_ticks = 72000
+crc = 0x1234abcd
+"
+    );
+    assert_eq!(fake.sent(), [SECTOR_MESSAGE.to_vec()]);
+}
+
+/// Creates a test build that knows the sector, with a state and a count of starts.
+fn sector_build(state: SectorState, count: u8) -> Fake {
+    let answer = SectorAnswer {
+        state,
+        ..SectorAnswer::default()
+    };
+    let mut alive = ALIVE;
+    alive[8] = count;
+    Fake::new("vave-breaker", move |world: &mut World, message| {
+        if message == STATUS_REQUEST {
+            world.answer_after(3, &TEST_STATUS);
+        } else if message == KEEP_ALIVE {
+            world.answer_after(3, &alive);
+        } else if message == SECTOR_MESSAGE {
+            world.answer_after(3, &answer.to_message());
+        }
+    })
+}
+
+#[test]
+fn write_sector_prints_the_state_before_the_command() {
+    for (state, count, name) in [
+        (SectorState::Untold, 0, "untold"),
+        (SectorState::Interrupted, 0, "interrupted"),
+        (SectorState::Prepared, 1, "prepared"),
+        (SectorState::Prepared, 0, "prepared"),
+    ] {
+        let fake = sector_build(state, count);
+        let (result, output) = fake.run(&["write-sector"]);
+        result.expect("the unit takes it");
+        assert!(output.starts_with(&format!("state = {name}\n")), "{output}");
+        assert!(output.ends_with("\nsent = write-sector\n"), "{output}");
+        assert_eq!(fake.sent().last(), Some(&WRITE_SECTOR_MESSAGE.to_vec()));
+    }
+}
+
+#[test]
+fn write_sector_is_not_sent_to_a_unit_that_would_ignore_it() {
+    let release = Fake::healthy();
+    assert_eq!(release.fail(&["write-sector"]), 8);
+    assert_eq!(release.sent(), [STATUS_REQUEST]);
+
+    let without_sector = Fake::test_build();
+    assert_eq!(without_sector.fail(&["write-sector"]), 8);
+    let starting = sector_build(SectorState::Untold, 1);
+    assert_eq!(starting.fail(&["write-sector"]), 18);
+    for fake in [without_sector, starting] {
+        assert!(!fake.sent().contains(&WRITE_SECTOR_MESSAGE.to_vec()));
+    }
+}
+
+#[test]
+fn a_damaged_answer_about_the_sector_is_refused() {
+    let mut other_state = SectorAnswer::default().to_message();
+    other_state[10] = 9;
+    let mut other_form = SectorAnswer::default().to_message();
+    other_form[6] = 0x7f;
+    let mut short = SectorAnswer::default().to_message().to_vec();
+    short.remove(10);
+    for answer in [other_state.to_vec(), other_form.to_vec(), short] {
+        assert_eq!(answering(vec![answer]).fail(&["sector"]), 6);
+    }
+}
+
+#[test]
+fn sector_names_every_state() {
+    let names = SectorState::ALL.map(|state| {
+        let answer = SectorAnswer {
+            state,
+            ..SectorAnswer::default()
+        };
+        let (result, output) = answering(vec![answer.to_message().to_vec()]).run(&["sector"]);
+        result.expect("the unit answers");
+        output.lines().next().unwrap_or_default().to_owned()
+    });
+    let expected = [
+        "untold",
+        "prepared",
+        "waiting",
+        "low-battery",
+        "writing",
+        "refused",
+        "different",
+        "done",
+        "interrupted",
+    ];
+    assert_eq!(names, expected.map(|name| format!("state = {name}")));
 }

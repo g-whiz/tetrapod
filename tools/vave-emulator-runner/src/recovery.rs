@@ -2,30 +2,22 @@
 //! ones in which it must leave the firmware alone. They run together with those
 //! of the clock and the status message.
 
-use core::{
-    cell::Cell,
-    error::Error,
-    fmt,
-    ops::RangeInclusive,
-    sync::atomic::{AtomicUsize, Ordering},
-};
-use std::{
-    sync::{Mutex, PoisonError},
-    thread,
-};
+use core::{cell::Cell, error::Error, fmt, ops::RangeInclusive};
 
 use fm1_soc::p33::P33;
 
 use crate::{
     block::{
         CLOCK_TICKS, Parameters, RELEASE_PARAMETERS, TEST_PARAMETERS, clock_ticks, clock_ticks_at,
-        parameter_words, with_clock_ticks, with_parameters,
+        names_feature, parameter_words, with_clock_ticks, with_parameters,
     },
     both_cores,
     bus::{EXPIRY_KEEPS_RUNNING, RetainedRam, SYSTEM_POWER_ON, SYSTEM_RESET, WATCHDOG_MODE, Words},
     clock_and_status,
     cpu1::Program,
+    flash_look, flash_sector,
     instrument::LOUD,
+    pool::failures_of,
     prototype::{FIRST_KEY, SCENE_KEY},
     second_core,
     unit::{Answer, CONNECTION_MS, MHZ, Unit, WATCHDOG_RESET, record_words},
@@ -37,7 +29,7 @@ pub(crate) const NO_REASON: u32 = 0;
 pub(crate) const MESSAGE: u32 = 1;
 pub(crate) const FAILED_STARTS: u32 = 2;
 pub(crate) const KEEP_ALIVE: u32 = 3;
-const REC: u32 = 4;
+pub(crate) const REC: u32 = 4;
 const LOST_RECORD: u32 = 5;
 const NO_WATCHDOG: u32 = 6;
 /// The time by which the image has tried to start the second processor and has held it.
@@ -271,6 +263,15 @@ impl<'a> Images<'a> {
             .with_connection_limit(self.connection_ms)
     }
 
+    /// Returns a release build that can play its demo song, also if it saves projects.
+    pub(crate) fn release_with_song(&self, parameters: Parameters) -> Unit {
+        let mut unit = self.release(parameters);
+        if let Some(store) = &mut unit.bus().store {
+            store.keep_song();
+        }
+        unit
+    }
+
     pub(crate) fn test(&self, parameters: Parameters) -> Unit {
         let mut unit = Unit::new(&with_parameters(self.test_image(), parameters))
             .with_connection_limit(self.connection_ms)
@@ -306,6 +307,15 @@ impl<'a> Images<'a> {
         let mut unit = self.test(parameters);
         unit.connect()?;
         Ok(unit)
+    }
+
+    /// Returns the most milliseconds that the recovery core misses in a start, because the test
+    /// build looks at the flash chip again and again beside the second processor, with interrupts
+    /// masked. The core counts its limits without this time.
+    pub(crate) fn masked_ms(&self) -> u64 {
+        let looks_beside =
+            names_feature(self.test, "store-read") && !names_feature(self.test, "store-sector");
+        if looks_beside { 50 } else { 0 }
     }
 
     /// Returns a unit that has run for a while, so that every path has reported.
@@ -418,7 +428,7 @@ const SCENARIOS: &[Scenario] = &[
         |images| stays_silent(images, STOP_MAIN_LOOP, AFTER_STOPPING),
     ),
     ("display that never answers a release build", |images| {
-        let unit = plays_without_display(images.release(PATIENT), Some(0))?;
+        let unit = plays_without_display(images.release_with_song(PATIENT), Some(0))?;
         unit.expect_sound(LOUD)?;
         ends_in_download_mode(unit)
     }),
@@ -439,7 +449,7 @@ const SCENARIOS: &[Scenario] = &[
     (
         "audio output of a release build after a processor exception",
         |images| {
-            let mut unit = images.release(PATIENT);
+            let mut unit = images.release_with_song(PATIENT);
             unit.connect()?;
             unit.reach_main_loop()?;
             unit.run_in_time();
@@ -653,7 +663,7 @@ const SCENARIOS: &[Scenario] = &[
     }),
     ("download message with TIMER4 stopped", |images| {
         let mut unit = images.connected(PATIENT)?;
-        unit.stop_timer4();
+        unit.stop_timer4()?;
         unit.send_download();
         enters_download_mode(unit, MESSAGE)
     }),
@@ -798,7 +808,8 @@ const SCENARIOS: &[Scenario] = &[
     }),
     ("no keep-alive message", |images| {
         let mut unit = images.test(QUICK_KEEP_ALIVE);
-        unit.expect_download_mode(1_000..=1_100, Some(KEEP_ALIVE))?;
+        unit.run_in_time();
+        unit.expect_download_mode(1_000..=1_100 + images.masked_ms(), Some(KEEP_ALIVE))?;
         starts_again(unit, KEEP_ALIVE)
     }),
     ("keep-alive messages in time", |images| {
@@ -1108,23 +1119,34 @@ fn run(
     boots.get().expect_those_of(name)
 }
 
-fn all_scenarios() -> Vec<Scenario> {
+/// Returns the scenarios for a test build. One that uses the driver of the flash has more.
+fn all_scenarios(test: &[u8]) -> Vec<Scenario> {
+    let [looks, beside, writes]: [&[Scenario]; 3] = if names_feature(test, "store-sector") {
+        [flash_look::SCENARIOS, &[], flash_sector::SCENARIOS]
+    } else if names_feature(test, "store-read") {
+        [flash_look::SCENARIOS, flash_look::BESIDE_SCENARIOS, &[]]
+    } else {
+        [&[]; 3]
+    };
     [
         SCENARIOS,
         clock_and_status::SCENARIOS,
         second_core::SCENARIOS,
         both_cores::SCENARIOS,
+        looks,
+        beside,
+        writes,
     ]
     .concat()
 }
 
-fn chosen(selection: Selection) -> Vec<Scenario> {
+fn chosen(test: &[u8], selection: Selection) -> Vec<Scenario> {
     let is_chosen = |name| match selection {
         Selection::All => true,
         Selection::Booting(build) => Boots::of(name).include(build),
         Selection::OnePerFunction => ONE_PER_FUNCTION.contains(&name),
     };
-    all_scenarios()
+    all_scenarios(test)
         .into_iter()
         .filter(|(name, _)| is_chosen(name))
         .collect()
@@ -1172,27 +1194,10 @@ pub fn check_recovery_within(
     if clock_ticks(release) != Some(CLOCK_TICKS) || clock_ticks(test) != Some(CLOCK_TICKS) {
         return Err(RecoveryError::ClockTicks);
     }
-    let scenarios = chosen(selection);
-    let next = AtomicUsize::new(0);
-    let failures = Mutex::new(Vec::new());
-    let workers = thread::available_parallelism().map_or(1, usize::from);
-    thread::scope(|scope| {
-        for _ in 0..workers.min(scenarios.len()) {
-            scope.spawn(|| {
-                while let Some(scenario) = scenarios.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    if let Err(error) = run(release, test, connection_ms, *scenario) {
-                        failures
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .push((scenario.0, error));
-                    }
-                }
-            });
-        }
+    let scenarios = chosen(test, selection);
+    let failures = failures_of(&scenarios, |scenario| {
+        run(release, test, connection_ms, *scenario).map_err(|error| (scenario.0, error))
     });
-    let failures = failures
-        .into_inner()
-        .unwrap_or_else(PoisonError::into_inner);
     if failures.is_empty() {
         Ok(scenarios.len())
     } else {
@@ -1210,7 +1215,10 @@ mod tests {
     };
 
     fn names(selection: Selection) -> Vec<&'static str> {
-        let mut names: Vec<_> = chosen(selection).iter().map(|(name, _)| *name).collect();
+        let mut names: Vec<_> = chosen(&[], selection)
+            .iter()
+            .map(|(name, _)| *name)
+            .collect();
         names.sort_unstable();
         names
     }
@@ -1219,7 +1227,7 @@ mod tests {
     fn each_scenario_has_a_name_of_its_own() {
         let all = names(Selection::All);
         assert!(all.is_sorted_by(|one, next| one < next), "{all:?}");
-        assert_eq!(all.len(), all_scenarios().len());
+        assert_eq!(all.len(), all_scenarios(&[]).len());
     }
 
     #[test]

@@ -12,13 +12,15 @@ use vave_engine::{
     overload::patch_cost,
 };
 use vave_mod::{Patch, SLOTS};
+use vave_project::ProjectFlash;
 use vave_seq::{BLOCK_FRAMES, BlockOutput, EditError, TRACKS, TrackIndex};
-use vave_ui::{Effects, Interface, Mixer, Modulation, ProjectMemory, Session, Sounds};
+use vave_ui::{Effects, Interface, Mixer, Modulation, Session, Sounds};
 
 use crate::{
     breaks,
     changes::{self, Behind, Changes, Screens},
     cores::{Job, Shared, TracksWork},
+    keeper::Keeper,
     recorded,
     shown::ShownParameters,
 };
@@ -104,12 +106,12 @@ impl Losses {
 /// Everything that a [`Sound`] keeps outside of the stack.
 ///
 /// A program holds it in a static and lends it to one [`Sound`]. All of its bytes are zero at
-/// first, so an image does not store them.
+/// first, apart from the tracks, so an image does not store them.
 pub struct Memory {
     mixer: StaticCell<vave_engine::mixer::Mixer>,
     patches: StaticCell<[Patch; TRACKS]>,
     changes: StaticCell<[Changes; TRACKS]>,
-    tracks: [StaticCell<Track>; TRACKS],
+    tracks: [ConstStaticCell<Track>; TRACKS],
     events: StaticCell<BlockOutput>,
     effects: StaticCell<Effects>,
     mixed: ConstStaticCell<StereoBlock>,
@@ -133,17 +135,36 @@ impl Default for Memory {
 
 impl Memory {
     /// Creates the memory, which a constant or a static holds without a temporary
-    /// copy on the stack.
+    /// copy on the stack. A static with it takes the whole size of the tracks in an image.
     #[expect(
         clippy::large_stack_arrays,
         reason = "a constant or a static holds the value without a copy on the stack"
     )]
     #[must_use]
     pub const fn new() -> Self {
+        Self::with([const { Track::new() }; TRACKS])
+    }
+
+    /// Creates the memory with these values in the place of the tracks, for a program that
+    /// wants a static of zeros, which takes no room in its image.
+    ///
+    /// A [`Sound`] makes the tracks new before it reads them, so the values have no other effect.
+    #[expect(
+        clippy::large_stack_arrays,
+        reason = "a constant or a static holds the value without a copy on the stack"
+    )]
+    #[must_use]
+    pub const fn with(tracks: [Track; TRACKS]) -> Self {
+        let [first, second, third, fourth] = tracks;
         Self {
             patches: StaticCell::new(),
             changes: StaticCell::new(),
-            tracks: [const { StaticCell::new() }; TRACKS],
+            tracks: [
+                ConstStaticCell::new(first),
+                ConstStaticCell::new(second),
+                ConstStaticCell::new(third),
+                ConstStaticCell::new(fourth),
+            ],
             mixer: StaticCell::new(),
             events: StaticCell::new(),
             effects: StaticCell::new(),
@@ -226,10 +247,11 @@ fn changes(cell: &'static StaticCell<[Changes; TRACKS]>) -> &'static mut [Change
     cell.init_with(|| [Changes::NONE; TRACKS])
 }
 
-/// Copies the start value from a constant, because no stack of the device can hold it.
 #[inline(never)]
-fn track(cell: &'static StaticCell<Track>) -> &'static mut Track {
-    cell.init_with(|| const { Track::new() })
+fn track(cell: &'static ConstStaticCell<Track>) -> &'static mut Track {
+    let track = cell.take();
+    track.start_anew();
+    track
 }
 
 #[inline(never)]
@@ -441,35 +463,38 @@ impl Sound {
     }
 
     /// Fills a new session with the demo as the first of four projects, whose changes are
-    /// not lost without a question.
+    /// not lost without a question. The flash of `projects` is erased.
     ///
     /// # Examples
     ///
     /// ```
-    /// use vave_demo::{Breaks, ComputedBreaks, Memory, Sound};
-    /// use vave_ui::{Interface, ProjectMemory, Session};
+    /// use vave_demo::{Breaks, ComputedBreaks, Keeper, KeeperMemory, Memory, RamFlash, Sound};
+    /// use vave_ui::{Interface, Session};
     ///
     /// static MEMORY: Memory = Memory::new();
     /// static BREAKS: ComputedBreaks = ComputedBreaks::new();
     /// let sound = Sound::new(&MEMORY, Breaks::Computed(&BREAKS));
     /// let mut session = Session::new();
-    /// let (mut interface, mut projects) = (Interface::new(), ProjectMemory::new());
-    /// sound.set_up(&mut session, &mut interface, &mut projects)?;
+    /// let mut interface = Interface::new();
+    /// let (mut flash, mut memory) = (Box::new(RamFlash::new()), Box::new(KeeperMemory::new()));
+    /// let mut keeper = Keeper::new(&mut *flash, &mut memory);
+    /// sound.set_up(&mut session, &mut interface, &mut keeper)?;
     /// # Ok::<(), Box<dyn core::error::Error>>(())
     /// ```
     ///
     /// # Errors
     ///
     /// Returns [`EditError`] if the demo does not fit into a song.
-    pub fn set_up(
+    pub fn set_up<F: ProjectFlash>(
         &self,
         session: &mut Session,
         interface: &mut Interface,
-        projects: &mut ProjectMemory,
+        projects: &mut Keeper<'_, F>,
     ) -> Result<(), EditError> {
         session.set_breaks(self.breaks);
         vave_ui::fill_with_demo(session)?;
-        projects.offer(interface, session);
+        let saved = projects.offer_as_first(interface, session);
+        debug_assert!(saved.is_ok(), "the demo fits into a project");
         interface.set_asks_to_save(true);
         Ok(())
     }
@@ -582,8 +607,8 @@ impl Sound {
         if self.mixer != *session.mixer() {
             let old = mem::replace(&mut self.mixer, *session.mixer());
             self.performance = changes::performance(&self.mixer);
-            for change in changes::mutes(&self.mixer) {
-                self.apply_to_mixer(change);
+            for (number, value) in changes::mutes(session.mixer()) {
+                self.apply_to_mixer(MixerChange::new(number, value));
             }
             for (track, behind) in TrackIndex::all().zip(&mut self.behind) {
                 behind.modules.channel |= old.strip(track) != self.mixer.strip(track);

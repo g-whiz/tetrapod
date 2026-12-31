@@ -29,7 +29,7 @@ pub const INSERTS: usize = 3;
 pub const INSTRUMENT_PARAMETERS: usize = 128;
 
 /// The largest number of parameters of an insert effect.
-pub const INSERT_PARAMETERS: usize = 12;
+pub const INSERT_PARAMETERS: usize = 16;
 
 /// The largest number of parameters of the note effects together.
 pub const NOTE_EFFECT_PARAMETERS: usize = 36;

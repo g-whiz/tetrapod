@@ -3,7 +3,7 @@
 
 use core::ops::Range;
 
-use fm1_core::{Bus, JitMem};
+use fm1_core::{Bus, Cpu, JitMem};
 use fm1_soc::{Soc, p33::P33};
 
 use crate::{
@@ -17,14 +17,15 @@ use crate::{
     host_reads::{ENDPOINT_ACCESS, HostReads},
     machine::{FLASH_WINDOW, FLASH_WINDOW_BYTES},
     panel::{MemoryPart, PanelLog, Transfer},
+    store_board::StoreBoard,
     unit::{TIMER4_CONTROL, TIMER4_COUNT},
 };
 
 pub(crate) const RAM: Range<u32> = 0x01c0_0000..0x01c8_0000;
 
-const FLASH_CONTROL: u32 = 0x4_0200;
+pub(crate) const FLASH_CONTROL: u32 = 0x4_0200;
 const FLASH_CLOCK: u32 = 0x4_0204;
-const COPY_CONTROL: u32 = 0x4_1300;
+pub(crate) const COPY_CONTROL: u32 = 0x4_1300;
 const COPY_TASK: u32 = 0x4_1304;
 const COPY_START: u32 = 1 << 1;
 const COPY_CLEAR_DONE: u32 = 1 << 6;
@@ -51,7 +52,7 @@ const USB_PULL_UP: u32 = 1 << 6;
 
 const AUDIO_CONTROL: u32 = 0x1_2e00;
 const AUDIO_RUN: u32 = 1 << 11;
-const AUDIO_MEMORY: u32 = 0x1_2e1c;
+pub(crate) const AUDIO_MEMORY: u32 = 0x1_2e1c;
 const AUDIO_HALF_WORDS: u32 = 0x1_2e20;
 
 const WATCHDOG_ENABLE: u8 = 1 << 4;
@@ -274,9 +275,11 @@ pub(crate) struct BoardBus {
     pub(crate) lost_holds: u32,
     /// The control register and the clock register of the flash controller, which the emulator
     /// leaves out.
-    pub(crate) flash_setting: [u32; 2],
+    flash_setting: [u32; 2],
     pub(crate) cpu1_rules: Rules,
     cpu1_release: Release,
+    /// The flash of an image that saves projects.
+    pub(crate) store: Option<Box<StoreBoard>>,
     hold: HoldWatch,
     received_bytes: usize,
     copy_control: u32,
@@ -357,6 +360,7 @@ impl BoardBus {
             flash_setting: [0x0090_0300, 1],
             cpu1_rules: Rules::default(),
             cpu1_release: Release::default(),
+            store: None,
             hold: HoldWatch::default(),
             bridge: Bridge::default(),
             retained_ram: RetainedRam::default(),
@@ -416,6 +420,7 @@ impl BoardBus {
             .or_else(|| self.bridge.forbidden_write())
             .or_else(|| self.clock.misuse())
             .or_else(|| self.panel.misuse())
+            .or_else(|| self.store.as_ref().and_then(|store| store.misuse()))
     }
 
     /// Returns whether an instruction has raised an exception, which an access to the RAM can do.
@@ -426,7 +431,8 @@ impl BoardBus {
     /// Returns whether something can stop the image or interrupt it although it uses no device and
     /// no event comes due.
     pub(crate) fn may_disturb_soon(&self) -> bool {
-        self.soc.periph.any_pending()
+        self.is_watching()
+            || self.soc.periph.any_pending()
             || self.soc.pc_guard_dirty
             || self.soc.reset_due()
             || self.clock.is_switching()
@@ -454,6 +460,62 @@ impl BoardBus {
         let addresses = self.audio_memory.clone().step_by(4);
         let words = addresses.map(|address| self.soc.read32(address));
         words.map(|word| word.cast_signed().unsigned_abs()).max()
+    }
+
+    /// Lets the flash controller have another control word and divider from now on, also after
+    /// a reset.
+    pub(crate) fn set_flash_controller(&mut self, setting: [u32; 2]) {
+        self.flash_setting = setting;
+        if let Some(store) = &mut self.store {
+            store.set_control(setting[0]);
+        }
+    }
+
+    /// Returns whether the image has turned the flash window off.
+    pub(crate) fn is_window_off(&self) -> bool {
+        self.store
+            .as_ref()
+            .is_some_and(|store| store.is_window_off())
+    }
+
+    /// Returns whether the image can use the flash chip now.
+    pub(crate) fn is_watching(&self) -> bool {
+        self.store.as_ref().is_some_and(|store| store.is_watching())
+    }
+
+    /// Lets the board of the flash chip check the next instruction, and returns whether it watched
+    /// the image before.
+    #[inline]
+    pub(crate) fn check_for_store(&mut self, cpu: &Cpu) -> bool {
+        self.store.as_mut().is_some_and(|store| {
+            let is_watching = store.is_watching();
+            store.check_instruction(&mut self.soc, cpu);
+            is_watching
+        })
+    }
+
+    /// Reads what the board of the flash chip answers. This counts as the use of a device, and so
+    /// does each access while that board watches the image.
+    #[inline]
+    fn read_store(&mut self, address: u32, bytes: u32) -> Option<u32> {
+        let store = self.store.as_mut()?;
+        store.pass_time(&mut self.soc, address);
+        let answer = store.read(address, bytes);
+        self.used.devices |= answer.is_some() || store.is_watching();
+        answer
+    }
+
+    /// Returns whether the board of the flash chip has taken a write. It also counts as the use of
+    /// a device if that board watches the image from then on, which a write to the RAM can cause.
+    #[inline]
+    fn write_store(&mut self, address: u32, value: u32) -> bool {
+        let Some(store) = &mut self.store else {
+            return false;
+        };
+        let is_taken = store.write(&mut self.soc, address, value);
+        self.used.devices |= is_taken || store.is_watching();
+        self.used.writes |= is_taken;
+        is_taken
     }
 
     fn watchdog_runs(&self) -> bool {
@@ -537,11 +599,20 @@ impl BoardBus {
         Some(entry)
     }
 
+    /// Returns the flash chip with its bus.
+    pub(crate) fn store_board(&mut self) -> Result<&mut StoreBoard, String> {
+        let store = self.store.as_deref_mut();
+        store.ok_or_else(|| "the build does not look at the flash chip".to_owned())
+    }
+
     /// Lets the image start the second processor. Time then passes evenly also while the first
     /// one waits for it, which the emulator would otherwise shorten.
     pub(crate) fn expect_second_core(&mut self) {
         self.cpu1_rules = Rules::FIRMWARE;
         self.soc.periph.skip_idle = false;
+        if let Some(store) = &mut self.store {
+            store.keep_time();
+        }
     }
 
     /// Returns whether the image has started the second processor since the last reset and held
@@ -698,12 +769,18 @@ impl BoardBus {
     }
 
     fn write_core_reset(&mut self, value: u32) {
-        if let Err(misuse) = self.hold.expect_end() {
+        let store = self.store.as_ref();
+        let is_waiting = store.is_some_and(|store| store.lets_second_processor_wait());
+        if let Err(misuse) = self.hold.expect_end(is_waiting) {
             self.misuse.get_or_insert(misuse);
         }
         let changed = value ^ self.soc.read32(CORE_RESET);
         if changed == RESET_CORES {
             self.core_reset = Some(self.state());
+            let now = self.soc.periph.cycles;
+            if let Some(store) = &mut self.store {
+                store.note_core_reset(now);
+            }
         } else {
             self.misuse = Some(format!(
                 "the image changed the bits {changed:#x} of the core reset register"
@@ -830,16 +907,26 @@ fn usb_crc(data: &[u8]) -> u16 {
 impl Bus for BoardBus {
     #[inline]
     fn read8(&mut self, address: u32) -> u8 {
+        if let Some(value) = self.read_store(address, 1) {
+            return value.to_le_bytes()[0];
+        }
         self.reads_memory(address, 1);
         self.soc.read8(address)
     }
     #[inline]
     fn read16(&mut self, address: u32) -> u16 {
+        if let Some(value) = self.read_store(address, 2) {
+            let [low, high, ..] = value.to_le_bytes();
+            return u16::from_le_bytes([low, high]);
+        }
         self.reads_memory(address, 2);
         self.soc.read16(address)
     }
     #[inline]
     fn read32(&mut self, address: u32) -> u32 {
+        if let Some(value) = self.read_store(address, 4) {
+            return value;
+        }
         if self.reads_memory(address, 4) {
             self.questions_for_work += u32::from(address == FINISHED_WORK);
             return self.soc.read32(address);
@@ -852,6 +939,9 @@ impl Bus for BoardBus {
     }
     #[inline]
     fn write8(&mut self, address: u32, value: u8) {
+        if !StoreBoard::takes_words_only(address) && self.write_store(address, value.into()) {
+            return;
+        }
         if self.allows_narrow_write(address) {
             self.soc.write8(address, value);
         }
@@ -864,6 +954,9 @@ impl Bus for BoardBus {
     }
     #[inline]
     fn write32(&mut self, address: u32, value: u32) {
+        if self.write_store(address, value) {
+            return;
+        }
         if self.used.note_write(address) != Place::Ram {
             self.write_register(address, value);
         } else if !self.drops_write(address) {
@@ -877,7 +970,10 @@ impl Bus for BoardBus {
         self.soc.irq_pending()
     }
     fn jit_mem(&mut self) -> Option<JitMem> {
-        if self.retained_ram == RetainedRam::Works && !self.clock.may_switch(&self.soc) {
+        if self.retained_ram == RetainedRam::Works
+            && !self.is_watching()
+            && !self.clock.may_switch(&self.soc)
+        {
             self.soc.jit_mem()
         } else {
             None

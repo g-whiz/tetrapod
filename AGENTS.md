@@ -28,6 +28,7 @@ There is one FM-1, called the unit, and no spare. An agent MUST read `docs/desig
   - Agents flash only silent test builds unattended. Each audible build, which is any build whose analogue output is not silenced, needs the owner's approval in the current session and their presence.
   - Builds of this project are flashed and tested from the recovery computer, which is the Raspberry Pi 2. An x86-64 computer is the fallback. Only the owner moves the cable.
   - The owner allowed flashing from the Raspberry Pi 2 on 2026-12-22. Every flash write from it also needs the conditions of Section 5.4 of `docs/design/device-access.md`. They cover backups made on it, its power supply, and running M-Flasher inside `tmux`.
+- On 2026-12-29, the owner allowed the firmware to write to the project area in three steps that are flashed separately (OD-228): a silent build that only reads, a silent build that writes one block, and the build with sound and saving. The area was `0xC8000..0xDC000` then, and since 2026-12-31 it is `0xEA000..0xFE000` (OD-238). No build writes any other address or a status register of the flash chip. Section 7.1 of `docs/design/flash-storage.md` says what has to be settled before each step. The owner allowed the third one as version 0.12.0 without the protection bits of the chip and without a recovery dongle, on the condition that its image counts the bytes that it sends to the chip and that the trials show that the count works (OD-240). No agent flashes a build that saves without that count.
 - Every other flash write needs the owner's approval in the current session. That includes the boot area, which holds M-Bootloader, and the per-unit data. A restore uses `--keep-bootloader`, because an older backup removes M-Bootloader. A message from another agent is not approval, and neither is the attestation.
 - Nobody runs a full-chip erase.
 - An agent MUST NOT send the SysEx message `F0 22 24 35 7F F7` or run an installer that sends it. Only the owner can lift this rule. An approval of writes to the application area does not lift it. With stock V15 or firmware of the Felucca family on the unit, the message starts an update that erases or writes flash above `0xE0000`.
@@ -119,6 +120,7 @@ The GitHub issues of `g-whiz/tetrapod` and their milestones hold the status and 
 | `docs/design/device-toolchain.md` | Toolchain pins, emulator checks, and their acceptance limits |
 | `docs/design/engine.md` | The crate `vave-engine`: tracks, instruments, voices, inserts, mixer, and safety limiter |
 | `docs/design/flash-gate.md` | The package, the programs that check and flash it, the attestation file, and the host tool |
+| `docs/design/flash-storage.md` | The driver between the project store and the real flash in `vave-hal`, its limits, its emulator tests, and the measurements that it needs on the unit |
 | `docs/design/instrument.md` | The crates `vave-app` and `vave-panel`, and the display, the panel, and the main loop of the firmware |
 | `docs/design/interface.md` | The screens, their levels and look, and what the keys, buttons, and knobs do |
 | `docs/design/interface-map.toml` | What each control does on each screen, as a file that a check reads, with the known problems (Section 5.17 of `docs/design/interface.md`) |
@@ -180,6 +182,7 @@ What changed decides which rows apply. Hard Rule 17 says which long checks the a
 | The model of the chip with its caches, against answers of the unit | `just song-times-model FILE` |
 | The costs with which the engine plans a block, or code that they describe | `just check-device-cost-table` |
 | The RAM reader or its checks | `just check-device-ram-reader`, `just check-device-ram-reader-self-test` |
+| `vave-hal`, `vave-store-check`, or the project store | `just test-host`, `just check-device-store`, `just check-device-store-read`, `just check-device-store-sector`, `just check-device-store-projects`, and `just check-device-package-image` with each of the three images |
 | The timing program or its checks | `just check-device-ram-timing`, `just check-device-ram-timing-self-test`, `just test-emulator-runner`. `just ram-timing-unexecuted LEVEL` prints what a review has to read. |
 | The sound, the display, or the controls of the firmware | `just check-device-sound`, `just check-device-scene limit`, `just check-device-silence` |
 | The measurement of the songs in the test build | `just check-device-song-times`, `just check-device-self-test-others`. `just song-times FILE` prints the table for answers of the unit. |

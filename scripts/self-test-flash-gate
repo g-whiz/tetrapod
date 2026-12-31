@@ -1832,6 +1832,109 @@ case_check_package_start() { check_refuses package-range 0x00000..0x10000 "the p
 case_check_flash_code() { check_refuses check-flash-code broken "the image holds flash code"; }
 case_check_crates() { check_refuses check-crates broken "a crate is not the pinned one"; }
 case_check_build_record() { check_refuses check-build-record broken "the recovery hashes do not cover the build"; }
+case_check_features_for_the_flash_chip() {
+    local features
+    for features in recovery-test,store-read recovery-test,store-sector; do
+        fake features "features = ${features}"
+        unattended 1 flash-gate check vave-firmware-test
+        contains output "refused: the features are not those of vave-firmware-test"
+        unattended 1 flash-gate check vave-firmware
+        contains output "refused: the features are not those of vave-firmware"
+    done
+    fake features "features = store-read"
+    unattended 1 flash-gate check vave-firmware
+    contains output "refused: the features are not those of vave-firmware"
+    for features in recovery-test store-read recovery-test,store-sector recovery-test,store-read,store-sector; do
+        fake features "features = ${features}"
+        unattended 1 flash-gate check vave-firmware-store-read
+        contains output "refused: the features are not those of vave-firmware-store-read"
+    done
+    for features in recovery-test store-read,store-sector recovery-test,store-read recovery-test,flash-store,store-read,store-sector; do
+        fake features "features = ${features}"
+        unattended 1 flash-gate check vave-firmware-store-sector
+        contains output "refused: the features are not those of vave-firmware-store-sector"
+    done
+    for features in none recovery-test,store store-read store-sector emulator-log,store; do
+        fake features "features = ${features}"
+        unattended 1 flash-gate check vave-firmware-store
+        contains output "refused: the features are not those of vave-firmware-store"
+    done
+    fake features "features = store"
+    unattended 1 flash-gate check vave-firmware
+    contains output "refused: the features are not those of vave-firmware"
+    same "$(count check-package)" 0
+}
+case_check_the_build_that_reads_the_flash_chip() {
+    unattended 0 flash-gate check vave-firmware-store-read
+    in_order "check-crates record of vave-firmware,record of vave-firmware-store-read," \
+        "check-build-record record of vave-firmware-store-read raw vave-firmware-store-read" \
+        "check-flash-code --store-read linked vave-firmware-store-read" "check-ram-code linked vave-firmware-store-read"
+    emulates "raw vave-firmware," "application of vave-firmware-store-read,"
+    same "$(count "vave-firmware-test")" 0
+    unattended 0 flash-gate check vave-firmware-test
+    contains fake/commands "check-flash-code linked vave-firmware-test"
+}
+case_check_the_build_that_writes_one_sector() {
+    unattended 0 flash-gate check vave-firmware-store-sector
+    in_order "check-build-record record of vave-firmware-store-sector raw vave-firmware-store-sector" \
+        "check-flash-code --store-sector linked vave-firmware-store-sector"
+    emulates "raw vave-firmware," "application of vave-firmware-store-sector,"
+    same "$(count "vave-firmware-test")" 0
+}
+case_check_the_build_that_saves_projects() {
+    unattended 0 flash-gate check vave-firmware-store
+    in_order "check-crates record of vave-firmware-store,record of vave-firmware-test," \
+        "check-build-record record of vave-firmware-store raw vave-firmware-store" \
+        "check-flash-code --store-sector linked vave-firmware-store"
+    emulates "application of vave-firmware-store," "raw vave-firmware-test,"
+    contains fake/commands "check saving application of vave-firmware-store,"
+    contains output "audible"
+    contains "${stamp}-store" "checks = silence sound recovery-block recovery saving"
+}
+case_check_projects_that_are_not_saved() {
+    fake check-saving "the project on the chip is another one"
+    unattended 1 flash-gate check vave-firmware-store
+    contains output "refused: the emulator check saving failed"
+    no_stamp_stays
+}
+case_check_saving_that_does_not_say_that_it_passed() {
+    fake text-saving ""
+    unattended 1 flash-gate check vave-firmware-store
+    contains output "refused: the emulator check saving did not say that it passed"
+    no_stamp_stays
+}
+case_check_saving_only_with_the_build_that_saves() {
+    local image
+    for image in vave-firmware vave-firmware-test vave-firmware-store-read vave-firmware-store-sector; do
+        unattended 0 flash-gate check "${image}"
+    done
+    same "$(count "check saving")" 0
+}
+case_approved_leaves_out_the_saving_that_passed() {
+    approve vave-firmware-store
+    : >fake/commands
+    unattended 0 flash-gate approved vave-firmware-store "${approved}"
+    contains output "the emulator checks silence sound recovery-block recovery saving do not run again"
+    scenarios_run 0
+    # A stamp without the check does not stand for it.
+    approve vave-firmware-store
+    sed -i "s/^checks = .*/checks = silence sound recovery-block recovery/" "${stamp}-store"
+    : >fake/commands
+    rm -f fake/restarted
+    unattended 0 flash-gate approved vave-firmware-store "${approved}"
+    contains output "every emulator check runs, because the stamp has another value checks"
+    scenarios_run 5
+}
+case_build_with_the_driver_is_not_attested() {
+    local image
+    unattended 1 flash-gate flash vave-firmware-store
+    contains output "the feature store"
+    for image in vave-firmware-store-read vave-firmware-store-sector; do
+        unattended 1 flash-gate flash "${image}"
+        contains output "the feature store-read"
+    done
+    same "$(count m-flasher)" 0
+}
 case_check_unreadable_features() { check_refuses features nothing "the features of the build cannot be read"; }
 case_check_clock_code() { check_refuses check-clock-code broken "the clock check failed"; }
 case_check_ram_code() { check_refuses check-ram-code broken "the check of the code in RAM failed"; }
@@ -1983,7 +2086,10 @@ case_unit_command_leaves_an_incomplete_write_alone() {
     unattended 1 flash-gate unit test panic
     contains output "refused: a write is incomplete, so the unit gets no message that restarts it"
     unattended 1 flash-gate unit download-mode
+    unattended 1 flash-gate unit write-sector
+    contains output "refused: a write is incomplete, so the unit gets no message that restarts it"
     same "$(count 'vave-unit test')" 0
+    same "$(count 'vave-unit write-sector')" 0
 }
 
 case_unit_command_waits_for_no_session() {
@@ -3431,7 +3537,7 @@ case_approved_refuses_a_worktree_with_changes() {
 
 # The checks that a write leaves out after a stamp that stands.
 scenarios_run() {
-    same "$(grep --count --extended-regexp '^check (silence|sound|recovery-block|recovery) ' fake/commands || true)" "$1"
+    same "$(grep --count --extended-regexp '^check (silence|sound|recovery-block|recovery|saving) ' fake/commands || true)" "$1"
 }
 
 # After a stamp with the change that the caller made, everything runs, for the reason $1.
@@ -3742,7 +3848,7 @@ case_silent_success_of_a_check_is_a_failure() {
 case_success_texts_are_those_of_the_runner() {
     local text texts
     texts="$(sed -n '/^declare -A success_texts=/,/^)/s/^ .*="\(.*\)"$/\1/p' "${scripts}/flash-gate")"
-    same "$(wc -l <<<"${texts}")" 6
+    same "$(wc -l <<<"${texts}")" 7
     while IFS= read -r text; do
         grep --quiet --fixed-strings -- "${text}" "${scripts}"/../tools/vave-emulator-runner/src/{main,instrument}.rs \
             || fail "the runner does not print '${text}'"
@@ -4385,13 +4491,28 @@ case_messages_wait_for_the_lock_before_they_look_for_a_stop() {
     contains output "refused: another session uses the unit"
     unattended 1 flash-gate unit download-mode
     contains output "refused: another session uses the unit"
+    unattended 1 flash-gate unit write-sector
+    contains output "refused: another session uses the unit"
     unattended 1 flash-gate unit keep-alive
     contains output "refused: another program sends keep-alive messages already"
     exec 9>&- 8>&-
     unattended 1 flash-gate unit test play-demo
     contains output "refused: the session has stopped"
+    unattended 1 flash-gate unit write-sector
+    contains output "refused: the session has stopped"
     unattended 1 flash-gate unit keep-alive
     contains output "refused: the session has stopped"
+    same "$(count 'vave-unit write-sector')" 0
+}
+
+case_unit_commands_of_the_flash_reach_the_unit() {
+    build_unit_tool
+    unattended 0 flash-gate unit flash-chip
+    contains output "refusal = 0"
+    unattended 0 flash-gate unit sector
+    contains output "state = untold"
+    unattended 0 flash-gate unit write-sector
+    contains output "sent = write-sector"
 }
 
 case_refusal_without_the_connection_keeps_its_reason() {

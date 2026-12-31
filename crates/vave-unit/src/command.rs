@@ -6,12 +6,12 @@ use std::{
     path::Path,
 };
 
-use vave_recovery::{DOWNLOAD_MESSAGE, StatusReport, TestCommand};
+use vave_recovery::{DOWNLOAD_MESSAGE, StatusReport, TestCommand, WRITE_SECTOR_MESSAGE};
 
 use crate::{
     Computer, Error,
     connection::{Connection, Firmware},
-    message::{KeepAlive, Status, test_command, test_command_name},
+    message::{FlashChip, KeepAlive, Sector, Status, test_command, test_command_name},
     prove::{Proof, prove},
     records::{DUMP_BYTES, Records},
     step::{self, Task},
@@ -64,6 +64,20 @@ Talks to the FM-1 that is connected to this computer over USB MIDI.
                  Step 8 takes some minutes and prints its times as answers to
                  status requests. Step 9 waits until a person has switched the
                  unit off for at least 10 s and on again
+  flash-chip     ask a build that has looked at the flash chip at its start what
+                 it has found, and print the answer. The refusal is 0 when
+                 every look has passed, or the number of a refusal of vave-hal.
+                 In a build that saves projects, it is the reason why the last
+                 request for a project has failed, and from 64 on that is the
+                 number of a KeepError of vave-demo
+  write-sector   print the state of a build that may write one sector of the flash,
+                 and send it the command. The first one restarts the unit, which
+                 is then prepared, and the count of starts has to be 0. The second
+                 one orders the write, which begins once the count is 0 again.
+                 That takes 30 s and a keep-alive message. The sector lies in
+                 the area for projects. The build erases nothing and answers with
+                 a refusal if a project lies in its place
+  sector         ask such a build how far it has come, and print the answer
   download-mode  send the message that asks for download mode
   records FILE   decode the 332 bytes of RAM from 0x01C7F000 in FILE
 
@@ -80,7 +94,7 @@ Exit status:
   7   the unit disappeared during the command, or started again during keep-alive
   8   the unit runs other firmware than vave-breaker, or for test, prove, and
       step, no test build that says so in its status, or for step, one that
-      has no steps
+      has no steps, or for write-sector, one that writes no sector
   9   another program uses the unit
   10  the unit is in download mode, for wait, prove, and step
   11  prove did not see what the unit must do. Except for 13, every other
@@ -94,6 +108,7 @@ Exit status:
       request, or the computer failed after the command. The message says what
       to do
   17  step 8 passed, but not all of its times arrived, so it can be repeated
+  18  the count of starts is not 0 yet, so the unit would ignore write-sector
 ";
 
 /// How a command that worked ended.
@@ -165,6 +180,18 @@ pub fn run<C: Computer>(
                 .ok_or(Error::Usage)?;
             step::carry_out(task, computer, output)?;
         }
+        ("flash-chip", []) => {
+            let answer: FlashChip = Connection::open(computer, Firmware::Own)?.ask()?;
+            print(output, answer)?;
+        }
+        ("write-sector", []) => {
+            let state = write_sector(computer)?;
+            print(output, format_args!("{state}sent = write-sector\n"))?;
+        }
+        ("sector", []) => {
+            let answer: Sector = Connection::open(computer, Firmware::Own)?.ask()?;
+            print(output, answer)?;
+        }
         ("download-mode", []) => {
             Connection::open(computer, Firmware::Any)?.send(DOWNLOAD_MESSAGE)?;
             print(output, "sent = download-mode\n")?;
@@ -194,6 +221,23 @@ fn test<C: Computer>(
         output,
         format_args!("sent = {}\n", test_command_name(command)),
     )
+}
+
+/// Sends the command to write the sector, and returns what the unit has told before it.
+///
+/// A build that cannot write ignores the command, and so does one whose count of starts is
+/// not 0, unless it is prepared already. The unit has no answer that would show that.
+fn write_sector<C: Computer>(computer: &C) -> Result<Sector, Error> {
+    let mut connection = Connection::open_test_build(computer)?;
+    let state: Sector = connection.ask().map_err(|error| match error {
+        Error::NoAnswer => Error::NoSector,
+        error => error,
+    })?;
+    if !state.is_prepared() && connection.ask::<KeepAlive>()?.boot_count != 0 {
+        return Err(Error::CountsStarts);
+    }
+    connection.send(WRITE_SECTOR_MESSAGE)?;
+    Ok(state)
 }
 
 fn time<C: Computer>(computer: &C) -> Result<u64, Error> {

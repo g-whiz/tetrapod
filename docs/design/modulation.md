@@ -201,7 +201,7 @@ A jump takes no time. These rules keep the phases of synchronized modulators def
 | --- | --- | --- |
 | Slots | 4 | OD-55. Each of them runs once per track (OD-230). |
 | Connections | 32, of which 16 per voice | OD-43. The part per voice is a proposal. |
-| Parameters | 240 | Instrument 128 (16 for each of 8 drum hits), inserts 3 x 12, note effects 36, channel 8, slots 4 x 8 |
+| Parameters | 252 | Instrument 128 (16 for each of 8 drum hits), inserts 3 x 16, note effects 36, channel 8, slots 4 x 8 |
 | Active targets | 35, of which 19 per voice | One for each connection and each of the 3 note values. Per voice, the 16 connections and the 3 note values. A parameter that only a lane moves is no target. |
 | Active lanes | At most 8 | Assumption |
 | Voices | At most 4 | A drum track uses 4 (OD-50) and a sampler track 2 (OD-234), because a chop that fades out reads no parameters. A synthesizer uses at most 4 by the proposal in Section 4.4 of `docs/design/engine.md`. Question 4 in Section 10 of `docs/design/architecture.md` asks the owner about it. |
@@ -212,20 +212,20 @@ The sizes in this table are those that the pinned compiler gives for the device:
 
 | Memory per track | Arithmetic | Bytes |
 | --- | --- | --- |
-| Base values, values after the curve, map to targets | 240 x (2 + 4 + 1) | 1,680 |
+| Base values, values after the curve, map to targets | 252 x (2 + 4 + 1) | 1,764 |
 | Values per voice | 19 x 4 x 4 | 304 |
 | Step values, slots, connections, lanes, segments | 4 x (32 + 1) + 32 x 8 + 8 x (4 + 16) | 548 |
 | Active targets with their curves, starts, and first connections, the sources of each, targets per voice, other connections, prepared lanes | 35 x 32 + 35 x 2 + 19 x 32 + 32 x 8 + 8 x 20 | 2,214 |
 | Prepared slots with the state of each modulator | 4 x 76 | 304 |
 | Source values of the track, source and note values of 4 voices | 16 x 4 + 19 x 4 x 4 | 368 |
 | Modules, the start of the last note, lists of targets, places of the voices, times, the seed, and what has changed | 40 + 82 | 122 |
-| `TrackModulation` | 17% of the 32 KiB of a track | 5,540 |
+| `TrackModulation` | 17% of the 32 KiB of a track | 5,624 |
 | Ramps of the engine for the values per voice | 19 x 4 x 12 | 912 |
-| Total | 20% of the 32 KiB of a track | 6,452 |
+| Total | 20% of the 32 KiB of a track | 6,536 |
 
 The ramps belong to `vave-engine` and are not part of `TrackModulation`, but they use the same 32 KiB. The table leaves out the ramps for the parameters of the inserts and the channel, because their number is known only with those effects.
 
-The `Patch` of CPU0 takes 940 more bytes per track, in the memory of the open project. A `TrackModulation` belongs in a static. A function that creates one at run time also puts temporary copies of its parts on the stack, and a single copy already exceeds the largest frame that Section 11.1 of `docs/design/engine.md` allows.
+The `Patch` of CPU0 takes 964 more bytes per track, in the memory of the open project. A `TrackModulation` belongs in a static. A function that creates one at run time also puts temporary copies of its parts on the stack, and a single copy already exceeds the largest frame that Section 11.1 of `docs/design/engine.md` allows.
 
 The figures below are counted instructions and not measured cycles. They come from the image `vave-dsp-check` with the sound engine at `opt-level = 3`, as in the firmware (2026-12-30), which `just device-cost` runs in the emulator of `docs/design/device-toolchain.md` one instruction at a time.
 

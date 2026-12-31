@@ -527,6 +527,7 @@ CASES = {
     "a changed document": changed({"AGENTS.md": "b", "docs/one.md": None, "docs/design/new.md": "b"}, *ALL),
     "a changed screen": changed({"crates/vave-ui/src/lib.rs": "b", "docs/one.md": "b"}, *COMPLETE),
     "a changed project store": changed({"crates/vave-project/src/lib.rs": "b"}, "scripts"),
+    "a changed file of a harmless crate that saves projects": changed({"crates/vave-demo/src/keeper.rs": "b"}, "scripts"),
     "a new file of a screen": changed({"crates/vave-ui/src/new.rs": "b"}, *COMPLETE),
     "a new build script of the same crate": changed({"crates/vave-ui/build.rs": "b"}, "scripts"),
     "a new crate": changed({"crates/vave-new/src/lib.rs": "b"}, "scripts"),

@@ -1,7 +1,7 @@
-use vave_demo::{Frame, Memory, Sound};
+use vave_demo::{Frame, Keeper, KeeperMemory, Memory, RamFlash, Sound};
 use vave_ui::{
-    Control, Event, Interface, Knob, Picture, ProjectMemory, Region, SIZE, Schedule, Session, Time,
-    Turn, canvas::Canvas,
+    Control, Event, Interface, Knob, Picture, Region, SIZE, Schedule, Session, Time, Turn,
+    canvas::Canvas,
 };
 
 /// The number of frames in a block of sound.
@@ -38,7 +38,7 @@ const BATTERY: u16 = 640;
 pub struct Device {
     session: Box<Session>,
     interface: Interface,
-    projects: Box<ProjectMemory>,
+    projects: Keeper<'static, &'static mut RamFlash>,
     sound: Sound,
     frames: u64,
     samples: [[f32; FRAMES]; 2],
@@ -65,7 +65,8 @@ impl Device {
         let mut session = Box::new(Session::new());
         let mut interface = Interface::new();
         interface.set_battery(Some(BATTERY), false);
-        let mut projects = Box::new(ProjectMemory::new());
+        let memory = Box::leak(Box::new(KeeperMemory::new()));
+        let mut projects = Keeper::new(Box::leak(Box::new(RamFlash::new())), memory);
         let is_filled = sound.set_up(&mut session, &mut interface, &mut projects);
         debug_assert!(is_filled.is_ok(), "the demo project fits into a song");
         Self {
@@ -158,7 +159,8 @@ impl Device {
     fn handle(&mut self, event: Event) {
         let now = self.now();
         self.interface.handle(event, &mut self.session, now);
-        self.projects.serve(&mut self.interface, &mut self.session);
+        self.projects
+            .serve(&mut self.interface, &mut self.session, |_, _| ());
     }
 
     fn now(&self) -> Time {

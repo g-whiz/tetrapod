@@ -75,6 +75,9 @@ impl Flash {
         weak: Option<Copy>,
         is_bad: bool,
     ) -> Result<(), FlashError> {
+        if self.search.has_refusal && self.script.choose(2) == 1 {
+            return Err(FlashError::Refused);
+        }
         self.writes += 1;
         let can_fail = self.search.has_interruption && !self.state.is_spent;
         if can_fail && self.script.is_new() {
@@ -101,7 +104,7 @@ impl Flash {
             choice - 1
         };
         *self.copy(place) = readings[usize::from(reading)];
-        Err(FlashError::new())
+        Err(FlashError::Failed)
     }
 
     pub(super) fn bytes(&self, place: FlashPlace) -> &'static [u8; PLACE_BYTES] {
@@ -120,9 +123,9 @@ impl Flash {
         let is_bad = self.state.bad_place == Some(place.number());
         let weak = self.copy(place).map(Copy::weaken);
         let number = usize::from(place.number());
-        self.has_failed_erase[number] = true;
-        self.write(place, weak, is_bad)?;
-        self.has_failed_erase[number] = false;
+        let result = self.write(place, weak, is_bad);
+        self.has_failed_erase[number] = result == Err(FlashError::Failed);
+        result?;
         *self.copy(place) = None;
         self.zeroed[usize::from(place.number())] = false;
         Ok(())
@@ -137,8 +140,8 @@ impl Flash {
         let before = *self.copy(place);
         if bytes == &[0; PAGE_BYTES] {
             let result = self.write(place, before.map(Copy::weaken), false);
-            self.have_zeros_failed |=
-                result.is_err() && self.has_failed_erase[usize::from(place.number())];
+            self.have_zeros_failed |= result == Err(FlashError::Failed)
+                && self.has_failed_erase[usize::from(place.number())];
             result?;
             self.zeroed[usize::from(place.number())] |= page.number() == 0;
             *self.copy(place) = before.and_then(|copy| match page.number() {

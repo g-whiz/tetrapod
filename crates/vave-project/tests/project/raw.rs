@@ -2,9 +2,7 @@ use core::num::NonZeroU32;
 use std::sync::LazyLock;
 
 use vave_mod::Patch;
-use vave_project::{
-    LoadError, PLACE_BYTES, Project, ProjectName, ProjectSlot, StoredCopy, write_copy,
-};
+use vave_project::{LoadError, PLACE_BYTES, Project, ProjectSlot, StoredCopy, write_copy};
 use vave_seq::Edit;
 
 use crate::{
@@ -49,9 +47,8 @@ pub(crate) struct Image {
     pub(crate) magic: [u8; 4],
     pub(crate) version: u16,
     pub(crate) slot: u8,
-    pub(crate) reserved: [u8; 5],
+    pub(crate) reserved: [u8; 17],
     pub(crate) sequence: u32,
-    pub(crate) name: [u8; 12],
     pub(crate) body: Vec<u8>,
 }
 
@@ -61,9 +58,8 @@ impl Image {
             magic: *b"VBPJ",
             version: 1,
             slot: 0,
-            reserved: [0; 5],
+            reserved: [0; 17],
             sequence: 1,
-            name: [0; 12],
             body,
         }
     }
@@ -80,7 +76,6 @@ impl Image {
         header.extend(self.sequence.to_le_bytes());
         header.extend(u32::try_from(self.body.len()).unwrap().to_le_bytes());
         header.extend(crc(&self.body).to_le_bytes());
-        header.extend(self.name);
         header.extend(&self.reserved[1..]);
         let header_crc = crc(&header).to_le_bytes();
         header.extend(header_crc);
@@ -133,7 +128,6 @@ pub(crate) static FULL: LazyLock<Box<Project>> = LazyLock::new(|| {
 /// An open project that compares fast, for tests with very many loads.
 pub(crate) static SMALL: LazyLock<Box<Project>> = LazyLock::new(|| {
     let mut open = Box::new(Project::new());
-    open.set_name(ProjectName::new("Open").unwrap());
     open.edit_song(&Edit::Seed(99)).unwrap();
     open
 });

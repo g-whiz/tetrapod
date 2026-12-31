@@ -8,6 +8,8 @@ use crate::machine::place_in_image;
 /// The place of the recovery core in the flash window.
 pub(crate) const CORE_ADDRESSES: Range<u32> = 0x0200_0400..0x0200_1400;
 const PARAMETER_ADDRESSES: Range<u32> = 0x0200_0300..0x0200_030c;
+/// The marker and the names of the features that were on, separated by commas.
+const FEATURE_ADDRESSES: Range<u32> = 0x0200_0320..0x0200_0380;
 const CLOCK_TICKS_ADDRESSES: Range<u32> = 0x0200_0310..0x0200_0314;
 
 /// The ticks of the 24 MHz crystal in which a processor at 320 MHz makes 32,768
@@ -128,6 +130,17 @@ fn words<const N: usize>(bytes: &[u8]) -> Option<[u32; N]> {
 
 pub(crate) fn parameter_words(image: &[u8]) -> Option<[u32; 3]> {
     words(image.get(place_in_image(PARAMETER_ADDRESSES))?)
+}
+
+/// Returns whether an image says that a feature was on.
+pub(crate) fn names_feature(image: &[u8], feature: &str) -> bool {
+    let place = image.get(place_in_image(FEATURE_ADDRESSES));
+    let names = place.and_then(|place| place.strip_prefix(b"VBFL"));
+    names.is_some_and(|names| {
+        names
+            .split(|byte| matches!(byte, b',' | 0))
+            .any(|name| name == feature.as_bytes())
+    })
 }
 
 /// Returns `image` with other parameters.

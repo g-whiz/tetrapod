@@ -84,7 +84,14 @@ fn with_identity(image: &[u8]) -> Vec<u8> {
     file
 }
 
-fn record(name: &[u8], offset: usize, length: usize, attribute: u8) -> [u8; RECORD_BYTES] {
+/// Returns a record of the application area. A record of the application itself has the address
+/// of its first instruction in the place of the offset.
+pub(crate) fn record(
+    name: &[u8],
+    offset: usize,
+    length: usize,
+    attribute: u8,
+) -> [u8; RECORD_BYTES] {
     let mut record = [0; RECORD_BYTES];
     record[4..8].copy_from_slice(&bytes_of(offset));
     record[8..12].copy_from_slice(&bytes_of(length));

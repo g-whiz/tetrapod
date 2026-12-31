@@ -1433,7 +1433,7 @@ The kinds are 1 for the filter, 2 for the distortion, 3 for the EQ, 4 for the co
 - A new insert leaves a sound almost as it is, so it changes the sound only when a knob turns. The compressor already turns peaks above -3 dBFS down a little, because of its knee, and the gate closes below -80 dBFS.
 - `Floor` is the gain of the closed gate. The gate opens at the threshold and closes 6 dB below it, once the hold time has passed. This distance is fixed. A hold of half a period keeps the gate open for a low tone, which is 13 ms for 40 Hz.
 - The time constants are those of the gain. After this time, 63% of the change has taken effect.
-- The EQ uses all 12 places that `INSERT_PARAMETERS` allows.
+- The EQ uses 12 of the 16 places that `INSERT_PARAMETERS` allows.
 - `Mix` is the share of the changed signal, and the rest is the input. The owner asked for it in every effect on 2026-12-29. Its default is 1, so a new effect sounds as it did without this value. That of the ring modulator is 0 (proposal), because it would otherwise bend every sound at once. A new ring modulator is therefore not heard until its `Mix` turns up.
 - Decibels that are no level have a `Linear` curve and no unit in their descriptor, as `Drive` does.
 
@@ -2216,7 +2216,7 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 
 | Part | Limit in bytes | Basis |
 | --- | --- | --- |
-| `TrackModulation` | 6,144 | 5,540 with 4 voices (Section 6 of `docs/design/modulation.md`) |
+| `TrackModulation` | 6,144 | 5,624 with 4 voices (Section 6 of `docs/design/modulation.md`) |
 | Two instruments | 5,632 | 2 x 2,816. The kit is the largest one, as described below. |
 | Three insert slots, two states each | 1,536 | 6 x 256. The EQ, the largest kernel, has 204. |
 | Output block with the send levels | 1,088 | 2 x 128 x 4, and 2 levels per tick |
@@ -2230,9 +2230,9 @@ These sizes hold for a target with addresses of 32 bits. They were measured with
 
 | Type | Bytes |
 | --- | --- |
-| `Engine` | 53,388 |
-| `Track` | 11,872, of the 15,360 that the limits allow without the reserved rows |
-| `TrackModulation` | 5,540 |
+| `Engine` | 52,864 |
+| `Track` | 11,480, of the 15,360 that the limits allow without the reserved rows |
+| `TrackModulation` | 5,624 |
 | `Kit`, `Synthesizer`, `Sampler` | 2,796, 2,620, and 1,304 |
 | `InsertSlot` | 476 |
 | `TrackAudio` | 1,056 |

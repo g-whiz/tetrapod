@@ -169,6 +169,8 @@ impl Shown {
             | Screen::Connections
             | Screen::Sends
             | Screen::Projects
+            | Screen::ProjectActions
+            | Screen::DeleteQuestion
             | Screen::SaveQuestion
             | Screen::Settings
             | Screen::Recording => Moving::Nothing,
@@ -210,6 +212,8 @@ impl Shown {
                 | Screen::Connections
                 | Screen::Inserts
                 | Screen::Projects
+                | Screen::ProjectActions
+                | Screen::DeleteQuestion
                 | Screen::SaveQuestion
                 | Screen::Settings
                 | Screen::Recording => None,

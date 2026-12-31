@@ -943,11 +943,21 @@ No source shows this unit doing audio processing on the FM-1. fm1-tona drives it
 | Chip identifiers | `0x856014` (Puya P25Q80) or `0xB36014` (UC25HQ80, on newer units) | [BSP] `chip/fm1_flash.h` | Code | High |
 | Execution | Code runs in place from a window at `0x02000000`, through the cache | [WIKI-MEM] [OPEN] | Web | High |
 | Cache miss | 473 to 746 cycles at 320 MHz on this unit, or 1.5 to 2.3 us (Section 2.5.9). Other projects: about 1.29 us for a 64-byte line, or roughly 50 MB/s (derived). Another project cites about 480 cycles for 64 bytes of sequential code, which is 1.33 us at 360 MHz (calculated). | [EMU] [MATRYOSHKA-EMU] | Code | Medium |
-| Sector erase | 4 KiB in 17 to 18 ms with interrupts off | [WIKI-FLASH] | Web | High |
-| Page program | 1.70 ms with interrupts off | [WIKI-FLASH] | Web | Medium |
+| Sector erase | 4 KiB in 17 to 18 ms with interrupts off. On this unit, one erase took 14.5 ms (Section 4.2.2). | [WIKI-FLASH], and measured by this project | Web | High |
+| Page program | 1.70 ms with interrupts off. On this unit, the longest of 16 pages took 2.15 ms (Section 4.2.2). | [WIKI-FLASH], and measured by this project | Web | Medium |
 | Sliced erase | 21 to 25 ms per sector, with interrupts off for at most about 1 ms at a time | [WIKI-FLASH] | Web | Medium |
 
-The flash controller has its registers from `0x40200` on. No firmware of this project writes them. The test build reads `SFC_CON` and `SFC_BAUD` in the test of CPU1 (Section 5.9 of `docs/design/benchmark.md`). On this unit, `SFC_CON` read `0x809803B5` and `SFC_BAUD` read 1 on 2026-12-28 (measured by this project). That is quad output, a pause field of 9, and the smallest divider. Sources state this:
+The flash controller has its registers from `0x40200` on. The driver of the project store writes some of them (`docs/design/flash-storage.md`). Its half that reads ran on the unit on 2026-12-30, in the test build `vave-firmware-store-read` of commit `1a2ecd60a`. It turned the controller off, read the chip through SPI0, and turned the controller on again, many times in 16 looks. Its half that writes erased and programmed one sector on the same day, in the test build `vave-firmware-store-sector` of commit `d4f163fd6`. The test build reads `SFC_CON` and `SFC_BAUD` in the test of CPU1 (Section 5.9 of `docs/design/benchmark.md`). On this unit, `SFC_CON` read `0x809803B5` and `SFC_BAUD` read 1 on 2026-12-28 (measured by this project). That is quad output, a pause field of 9, and the smallest divider.
+
+The looks of 2026-12-30 showed this (measured by this project, with the whole result in Section 4.2.1):
+
+- `SFC_CON` read `0x009803B5` or `0x809803B5`. Bit 31 is 1 while the controller moves data ([BSP] `chip/fm1_flash.h`, code, High). Every other bit was the same in all 16 looks, also after the driver had written the word back.
+- The chip gave the identifier `0xB36014` and the status registers `00` and `02` each time. No protection bit is set.
+- SPI0 read the same bytes as the window at four places of the application, once the window showed them without descrambling. It read them at the clock setting of the driver, after the switch to 320 MHz.
+- A look with the identifier, both status registers, and 5 pages of 256 bytes took at most 41,667 ticks of the 24 MHz crystal, or 1.74 ms (calculated). Both cores have no flash in that time.
+- The store for projects as it was then, `0xC8000..0xDC000`, is blank. The looks found that for the first page of each of its five places, and a backup made after them for the whole range.
+
+Sources state this about both registers:
 
 - `SFC_CON` at `0x40200` holds the read mode in bits 11 to 8, and `SFC_BAUD` at `0x40204` the divider ([BSP] `chip/fm1_flash.h`, code, High). M-Bootloader writes the mode words `0x00280381` for quad output, `0x00260581` for quad input and output, and `0x00260781` for the continuous form ([MBOOT] section 3.6, web, Medium). It says that the stock configuration reads with quad output and that the other modes are not verified on hardware.
 - Skiff sets `SFC_BAUD` to 1 for its switch to 320 MHz, which gives 80 MHz. It also sets bits 23 to 20 of `SFC_CON` to 9, for a chip select that is high for 45 ns ([SKIFF-CLOCK], code, High). The switch of this project changes neither register. If the divider was 2 before, the flash clock fell from 90 to 80 MHz with it (inferred).
@@ -989,6 +999,40 @@ The unit works with `key_mac` blank. No source that was read says whether that i
 - The stock package holds only `FF` for this sector ([BASE-BLE] Section 1).
 - With no factory address there, stock V15 makes a Bluetooth address at its first start and stores it at `0xE9000`. The fm1-base project saw this in an emulator ([BASE-BLE] Section 11).
 - M-Unbricker describes the sector as the factory Bluetooth address "where present" ([UNBRICKER] `rescue/README.md`).
+
+#### 4.2.1. The Chip Read Beside the Running Firmware
+
+The build of commit `1a2ecd60a` ran on the unit on 2026-12-30 (measured, as the coordinating agent reported it):
+
+| Value | Result |
+| --- | --- |
+| Refusal, looks, looks that differ | 0, 16, 0 |
+| Identifier | `0xB36014` |
+| Status registers | `00` and `02`, so no protection bit is set, and quad output is on |
+| `0x40200` | `0x009803B5` in every look, and bit 31 was also 1 in some |
+| Address test, with the addresses `0x04000`, `0x6A5C3`, `0x95A3C`, and the end of the application | All four places match in every look |
+| First pages of the five places | All blank, with the CRC-32 `0x94AF80BC` |
+| Longest look | 41,667 ticks of the 24 MHz crystal, which are 1.74 ms (calculated) |
+
+No block of sound came late after the start. The whole flash was compared afterwards. Between the backup from just before the write and the one of 03:49 UTC, after the build had run, only `0x04000..0xA6000` differs, which is the range of the package. From `0xB1000` on, the flash is the same as in the first backup of 2026-12-22, and `0xC8000..0xDC000` is blank. The build therefore changed nothing but its own package.
+
+#### 4.2.2. The First Sector Written by the Firmware
+
+The build of commit `d4f163fd6` wrote the sector on the unit on 2026-12-30 (measured, as the coordinating agent reported it). The order went out at 09:13:48 UTC, and the end was seen at 09:14:25:
+
+| Value | Result |
+| --- | --- |
+| Looks before the write | As in Section 4.2.1, with a longest look of 41,690 ticks |
+| State, refusal, operations | `done`, 0, 17 |
+| CRC-32 of the sector through the window | `0xAFCAEEC3`, which is that of the pattern |
+| Erase | 346,871 ticks of the 24 MHz crystal, which are 14.5 ms (calculated) |
+| Longest page | 51,692 ticks, which are 2.15 ms (calculated) |
+| Late blocks | 1, during the write |
+| Battery count | 621 before and 620 after |
+
+The cause of the late block was not looked for. An operation masks interrupts for longer than a block lasts, so it probably comes from the write (inferred).
+
+The backups of the whole flash from 09:11 UTC, before the write, and from 09:46 UTC, after it, differ only in `0x04000..0xB0000`, the range of the package, and in `0xD5000..0xD6000`. That sector was blank before, and its CRC-32 in the second backup is `0xAFCAEEC3`. The build therefore changed nothing but its package and its sector.
 
 ## 5. Audio Output
 

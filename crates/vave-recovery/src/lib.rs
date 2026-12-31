@@ -8,8 +8,8 @@
 //! firmware runs, [`StartDecision`] the one at a start, and [`RecHold`] reads the
 //! key. The module [`interface`] holds what the recovery core and the firmware
 //! that embeds it must agree on. The messages, [`StatusReport`], [`LoadReport`], [`ClockRecord`],
-//! [`CodeWindows`], [`FailingStarts`], [`SecondCoreStart`], [`StepReport`], and
-//! [`SecondCoreAnswer`] are what the firmware and a host must agree on.
+//! [`CodeWindows`], [`FailingStarts`], [`SecondCoreStart`], [`StepReport`],
+//! [`SecondCoreAnswer`], and [`FlashAnswer`] are what the firmware and a host must agree on.
 //!
 //! ```
 //! use vave_recovery::{Parameters, Reason, Record, Supervisor};
@@ -33,6 +33,7 @@ mod clock_record;
 mod code_windows;
 mod connection;
 mod failing_starts;
+mod flash_answer;
 pub mod interface;
 mod load_report;
 mod message;
@@ -45,11 +46,16 @@ mod second_core;
 mod second_core_answer;
 mod supervisor;
 mod sysex;
+mod words;
 
 pub use clock_record::{ClockRecord, ClockResult};
 pub use code_windows::CodeWindows;
 pub use connection::Connection;
 pub use failing_starts::{FailingStarts, StartFailure};
+pub use flash_answer::{
+    FLASH_ANSWER, FLASH_MESSAGE, FlashAnswer, SECTOR_ANSWER, SECTOR_MESSAGE, SectorAnswer,
+    SectorMark, SectorState, WRITE_SECTOR_MESSAGE,
+};
 pub use load_report::LoadReport;
 pub use message::{
     DOWNLOAD_MESSAGE, KEEP_ALIVE_ANSWER, KEEP_ALIVE_MESSAGE, STATUS_ANSWER, STATUS_BYTES,

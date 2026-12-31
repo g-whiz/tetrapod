@@ -13,6 +13,8 @@ use core::{
 };
 
 use vave_app::Job;
+#[cfg(any(feature = "store-read", feature = "store"))]
+use vave_hal::Facts;
 use vave_recovery::{Mailbox, StepOutcome, TICKS_PER_MS};
 
 use super::{has_fault, wait};
@@ -32,6 +34,9 @@ const SUPERVISOR_STACK_END: usize = 0x01c7_ef00;
 /// The lowest bytes of the stack, which a check of CPU1 protects. CPU0 looks at them too.
 const GUARD_BYTES: usize = 256;
 const FILL: u32 = 0x4331_5354;
+/// The word in which CPU1 says that it waits in RAM.
+#[cfg(any(feature = "store-read", feature = "store"))]
+pub(crate) const PARKING: u32 = SUPERVISOR_STACK_END as u32 + 40;
 
 const START_TICKS: u32 = 20 * TICKS_PER_MS;
 
@@ -48,6 +53,15 @@ impl Word {
     /// Only CPU1 writes these, except that CPU0 empties them before the start.
     const READY: Self = Self(SUPERVISOR_STACK_END + 32);
     const DONE: Self = Self(SUPERVISOR_STACK_END + 36);
+    /// Holds [`Facts::PARKED`] while CPU1 waits in RAM.
+    #[cfg(any(feature = "store-read", feature = "store"))]
+    const PARKED: Self = Self(PARKING as usize);
+    /// The sum of the words that CPU1 has read last.
+    #[cfg(any(feature = "store-read", feature = "store"))]
+    const SUM: Self = Self(SUPERVISOR_STACK_END + 44);
+    /// Anything but 0 keeps a CPU1 that waits there. Only CPU0 writes it.
+    #[cfg(any(feature = "store-read", feature = "store"))]
+    const STAY: Self = Self(SUPERVISOR_STACK_END + 16);
 
     const TIMER4_COUNT: Self = Self(0x1_0804);
     const BUS_DIVIDERS: Self = Self(0x1_0008);
@@ -183,6 +197,23 @@ pub(super) fn hold_beside_interrupts() -> bool {
     is_held
 }
 
+/// Holds CPU1 as [`hold_beside_interrupts`] does, also at the start, where interrupts are masked
+/// and stay so.
+#[cfg(any(feature = "store-read", feature = "store"))]
+pub(super) fn hold_at_any_time() {
+    /// Both gates of the interrupts.
+    const GATES: u32 = 0x300;
+
+    let setting: u32;
+    // SAFETY: The instruction only copies a register.
+    unsafe { asm!("{} = icfg", out(reg) setting) };
+    // SAFETY: Closed gates only delay the interrupts.
+    unsafe { asm!("icfg = {}", "csync", in(reg) setting & !GATES) };
+    hold_second_core();
+    // SAFETY: The setting is the one from above, on the same processor.
+    unsafe { asm!("icfg = {}", "csync", in(reg) setting) };
+}
+
 // The ROM jumps here on CPU1 with unknown stacks. The return from an interrupt is the way
 // to the mode in which the image itself runs, with the other stack pointer. The whole path
 // is in the section that the start-up code copies into RAM.
@@ -250,6 +281,47 @@ pub(super) enum Work {
     Endless,
     #[cfg(feature = "recovery-test")]
     Fault,
+    /// Waits in RAM until [`release_parked`].
+    #[cfg(any(feature = "store-read", feature = "store"))]
+    Park,
+    /// Adds up some words of the flash window from this address on.
+    #[cfg(any(feature = "store-read", feature = "store"))]
+    Sum(FlashWords),
+}
+
+/// Some words of the application in the flash window.
+#[cfg(any(feature = "store-read", feature = "store"))]
+#[derive(Clone, Copy)]
+pub(super) struct FlashWords(u32);
+
+#[cfg(any(feature = "store-read", feature = "store"))]
+impl FlashWords {
+    /// The first address behind the header of the application, which every image fills for
+    /// longer than all parts take.
+    const START: u32 = 0x0200_0120;
+    const COUNT: u32 = 512;
+    const PARTS: u32 = 64;
+
+    /// Returns one of the places, which follow each other from the start of the application on.
+    pub(super) const fn part(number: u32) -> Self {
+        Self(Self::START + number % Self::PARTS * Self::COUNT * 4)
+    }
+
+    /// Returns the sum, as it is read through the window.
+    #[expect(
+        clippy::inline_always,
+        reason = "the program of CPU1 must not call flash"
+    )]
+    #[inline(always)]
+    pub(super) fn sum(self) -> u32 {
+        let mut sum = 0_u32;
+        let mut index = 0;
+        while index < Self::COUNT {
+            sum = sum.rotate_left(1) ^ Word((self.0 + 4 * index) as usize).read();
+            index += 1;
+        }
+        sum
+    }
 }
 
 /// More than the program takes, which lies behind one of the two addresses.
@@ -261,6 +333,10 @@ const ENDLESS: u32 = 2;
 #[cfg(feature = "recovery-test")]
 const FAULT: u32 = 3;
 const JOB: u32 = 4;
+#[cfg(any(feature = "store-read", feature = "store"))]
+const PARK: u32 = 5;
+#[cfg(any(feature = "store-read", feature = "store"))]
+const SUM: u32 = 6;
 
 #[expect(
     clippy::inline_always,
@@ -297,14 +373,49 @@ pub(super) fn is_ready() -> bool {
 
 /// Hands a piece of work over. [`finished`] returns `request` once it is done.
 pub(super) fn submit(request: u32, work: Work) {
-    let kind = match work {
-        Work::Nothing => NOTHING,
+    let (kind, place) = match work {
+        Work::Nothing => (NOTHING, 0),
         #[cfg(feature = "recovery-test")]
-        Work::Endless => ENDLESS,
+        Work::Endless => (ENDLESS, 0),
         #[cfg(feature = "recovery-test")]
-        Work::Fault => FAULT,
+        Work::Fault => (FAULT, 0),
+        #[cfg(any(feature = "store-read", feature = "store"))]
+        Work::Park => {
+            Word::STAY.write(1);
+            (PARK, 0)
+        }
+        #[cfg(any(feature = "store-read", feature = "store"))]
+        Work::Sum(words) => (SUM, words.0),
     };
-    write_request(request, kind, 0);
+    write_request(request, kind, place);
+}
+
+/// Returns whether CPU1 waits in RAM.
+#[cfg(any(feature = "store-read", feature = "store"))]
+pub(super) fn is_parked() -> bool {
+    synchronize();
+    Word::PARKED.read() == Facts::PARKED
+}
+
+/// Empties the word in which CPU1 says that it waits, before CPU1 runs.
+#[cfg(any(feature = "store-read", feature = "store"))]
+pub(crate) fn forget_parking() {
+    Word::PARKED.write(0);
+    synchronize();
+}
+
+/// Lets a CPU1 that waits in RAM go on. [`finished`] shows that it does.
+#[cfg(any(feature = "store-read", feature = "store"))]
+pub(super) fn release_parked() {
+    Word::STAY.write(0);
+    synchronize();
+}
+
+/// Returns the last sum of CPU1.
+#[cfg(any(feature = "store-read", feature = "store"))]
+pub(super) fn last_sum() -> u32 {
+    synchronize();
+    Word::SUM.read()
 }
 
 /// Runs `here` on CPU0 and `job` on CPU1. Returns only when CPU1 no longer uses what the
@@ -332,7 +443,8 @@ pub(super) fn run_beside(
     false
 }
 
-/// Only [`run_beside`] may name a job, because it waits for the end of the borrow.
+/// Only [`run_beside`] may name a job, because it waits for the end of the borrow. The place of a
+/// sum borrows nothing.
 fn write_request(request: u32, kind: u32, job: u32) {
     Word::KIND.write(kind);
     Word::JOB.write(job);
@@ -392,6 +504,10 @@ extern "C" fn vave_second_core_main() -> ! {
                 // job may go to another processor.
                 unsafe { &mut *job }.run(cycles);
             }
+            #[cfg(any(feature = "store-read", feature = "store"))]
+            PARK => vave_wait_in_ram(),
+            #[cfg(any(feature = "store-read", feature = "store"))]
+            SUM => Word::SUM.write(FlashWords(job).sum()),
             _ => {}
         }
         synchronize();
@@ -402,6 +518,23 @@ extern "C" fn vave_second_core_main() -> ! {
 
 fn cycles() -> u32 {
     Word::TIMER4_COUNT.read()
+}
+
+/// Waits while CPU0 turns the flash window off. CPU1 takes no interrupts, and a word that it
+/// reads wrong only leads it to the loop that waits for work, which lies in RAM too.
+/// `check-flash-code` finds it by its name.
+#[unsafe(no_mangle)]
+#[unsafe(link_section = ".cpu1.text.vave_wait_in_ram")]
+#[inline(never)]
+#[cfg(any(feature = "store-read", feature = "store"))]
+extern "C" fn vave_wait_in_ram() {
+    synchronize();
+    Word::PARKED.write(Facts::PARKED);
+    synchronize();
+    while Word::STAY.read() != 0 {
+        synchronize();
+    }
+    Word::PARKED.write(0);
 }
 
 #[expect(

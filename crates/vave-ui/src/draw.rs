@@ -43,8 +43,8 @@ pub(crate) use self::{
     sign::sign_rows,
 };
 use crate::{
-    HitIndex, Interface, KitSound, Miniature, MixerRow, ProjectNumber, Screen, Send, Session, Time,
-    TrackKind, battery, breakwater,
+    HitIndex, Interface, KitSound, Miniature, MixerRow, ProjectNumber, Screen, Send, Session,
+    StoredProject, Time, TrackKind, battery, breakwater,
     canvas::{Area, Canvas, Colour, Icon, SMALL},
     chop::Edge,
     interface::{MELODY_ROWS, SOUNDS_IN_VIEW, is_wait_on},
@@ -182,7 +182,13 @@ fn content(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, no
         Screen::Insert => effects::insert_page(canvas, interface, session),
         Screen::Sends => effects::send_page(canvas, interface, session),
         Screen::Projects => projects(canvas, interface),
-        Screen::SaveQuestion => save_question(canvas, interface.discards()),
+        Screen::ProjectActions => project_actions(canvas, interface),
+        Screen::DeleteQuestion => {
+            let button = answer(66);
+            card(canvas, button, PANEL_RADIUS, true, theme::DISCARD);
+            bin(canvas, button, theme::INK);
+        }
+        Screen::SaveQuestion => save_question(canvas, interface.is_right()),
         Screen::Settings => settings::page(canvas, interface, session),
         Screen::Recording => recording::page(canvas, session),
         Screen::Steps => match Session::kind(interface.track()) {
@@ -322,30 +328,51 @@ fn projects(canvas: &mut Canvas<'_>, interface: &Interface) {
         if !canvas.touches(Area::new(x - 2, y - 2, CARD_SIZE + 4, CARD_SIZE + 4)) {
             continue;
         }
-        let (miniature, is_open) = interface.project(number);
+        let (project, is_open) = interface.project(number);
         let is_selected = interface.selected_project() == Some(number);
-        let colour = miniature.map_or(theme::QUIET_PANEL, |_| theme::PANEL);
+        let colour = match project {
+            StoredProject::Empty => theme::QUIET_PANEL,
+            StoredProject::Ready(_) | StoredProject::Older(_) | StoredProject::Unreadable => {
+                theme::PANEL
+            }
+        };
         let area = Area::new(x, y, CARD_SIZE, CARD_SIZE);
         card(canvas, area, PANEL_RADIUS, is_selected, colour);
-        if let Some(miniature) = miniature {
-            small_clips(canvas, miniature, (x + 6, y + 8));
-            let colour = if is_open {
-                theme::TEXT
-            } else {
-                theme::QUIET_TEXT
-            };
-            let label = Label::new(format_args!("{}", number.number() + 1));
-            text_around(canvas, label.as_str(), (x + CARD_SIZE / 2, y + 100), colour);
-        } else {
-            let middle = CARD_SIZE / 2;
-            for (width, height) in [(28, 6), (6, 28)] {
-                let (x, y) = (x + middle - width / 2, y + middle - height / 2);
-                canvas.rounded(Area::new(x, y, width, height), 2, theme::QUIET_TEXT);
+        let middle = CARD_SIZE / 2;
+        match project {
+            StoredProject::Empty => {
+                for (width, height) in [(28, 6), (6, 28)] {
+                    let (x, y) = (x + middle - width / 2, y + middle - height / 2);
+                    canvas.rounded(Area::new(x, y, width, height), 2, theme::QUIET_TEXT);
+                }
+                continue;
+            }
+            StoredProject::Ready(miniature) => small_clips(canvas, &miniature, (x + 6, y + 8)),
+            StoredProject::Older(miniature) => {
+                small_clips(canvas, &miniature, (x + 6, y + 8));
+                damaged_version(canvas, (x + CARD_SIZE - 20, y + 91));
+            }
+            StoredProject::Unreadable => {
+                canvas.icon(&shapes::FORBIDDEN, (x + middle - 46, y + 1), theme::DISCARD);
             }
         }
+        let colour = if is_open {
+            theme::TEXT
+        } else {
+            theme::QUIET_TEXT
+        };
+        let label = Label::new(format_args!("{}", number.number() + 1));
+        text_around(canvas, label.as_str(), (x + middle, y + 100), colour);
     }
     let middle = GAP + CARD_SIZE + GAP / 2;
     battery::draw_in_front(canvas, (middle, middle), interface.charge());
+}
+
+/// Draws a red exclamation mark for a damaged version of a project.
+fn damaged_version(canvas: &mut Canvas<'_>, (x, y): (i16, i16)) {
+    for (top, height) in [(0, 11), (14, 5)] {
+        canvas.rounded(Area::new(x, y + top, 5, height), 2, theme::DISCARD);
+    }
 }
 
 /// Draws the clips of a project, a row for each track.
@@ -389,6 +416,38 @@ fn runs(row: u16) -> impl Iterator<Item = (i16, i16)> {
             let columns = (first..PICTURE_COLUMNS).take_while(|column| is_set(*column));
             (i16::from(first), columns.fold(0, |count, _| count + 1))
         })
+}
+
+/// Draws a card to copy the selected project and one to delete it. A copy that is not possible
+/// is dim.
+fn project_actions(canvas: &mut Canvas<'_>, interface: &Interface) {
+    let is_right = interface.is_right();
+    let copy = answer(8);
+    let (colour, ink) = if interface.can_copy_project() {
+        (theme::SAVE, theme::INK)
+    } else {
+        (theme::QUIET_PANEL, theme::QUIET_TEXT)
+    };
+    card(canvas, copy, PANEL_RADIUS, !is_right, colour);
+    let sheet = Area::new(copy.x + 26, copy.y + 20, 40, 50);
+    canvas.rounded(sheet, 6, ink);
+    let front = Area::new(sheet.x + 16, sheet.y + 18, sheet.width, sheet.height);
+    canvas.rounded(front.inset(-5), 10, colour);
+    canvas.rounded(front, 6, ink);
+    let delete = answer(124);
+    card(canvas, delete, PANEL_RADIUS, is_right, theme::DISCARD);
+    bin(canvas, delete, theme::INK);
+}
+
+fn bin(canvas: &mut Canvas<'_>, button: Area, ink: Colour) {
+    let (x, y) = (button.x, button.y);
+    for (area, radius) in [
+        (Area::new(x + 45, y + 20, 18, 10), 3),
+        (Area::new(x + 28, y + 27, 52, 8), 3),
+        (Area::new(x + 34, y + 40, 40, 48), 6),
+    ] {
+        canvas.rounded(area, radius, ink);
+    }
 }
 
 fn save_question(canvas: &mut Canvas<'_>, discards: bool) {

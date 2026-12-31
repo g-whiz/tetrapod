@@ -12,7 +12,7 @@ DOCUMENTS = r"(AGENTS|CLAUDE)\.md|docs/.+\.md"
 # What a branch may change and still be merged after the quick checks alone, because it can
 # neither damage the unit nor lose a project. Every other file, also a new one, asks for the
 # complete set before the merge. The list of the code in RAM is left out for its memory layout,
-# vave-project for the store, and the scripts and the parts of the runner with which the flash
+# vave-project for the store, the files of vave-demo that save and open a project in it, and the scripts and the parts of the runner with which the flash
 # gate checks an image for that gate. Three programs of vave-firmware run only in the emulator. The recipes only call the scripts.
 HARMLESS = (
     rf"{DOCUMENTS}"
@@ -26,7 +26,7 @@ HARMLESS = (
     r"|rust_lexer\.py|serve-page|shape-model\.json|song-times-table|version-number|workflow_lines\.py|worktree-prune|worktrees\.bash)"
     r"|tools/vave-emulator-runner/src/(cost|cost_table|display_watch|drawing|lib|prototype|scenes|song_times|step_times)\.rs"
     r"|tools/vave-emulator-runner/tests/.+"
-    r"|crates/vave-(canvas|demo|dsp|engine|kernels|mod|samples|seq|ui|web)/(src|tests|examples|benches)/.+"
+    r"|(?!crates/vave-demo/src/(keeper|stored)\.rs)crates/vave-(canvas|demo|dsp|engine|kernels|mod|samples|seq|ui|web)/(src|tests|examples|benches)/.+"
     r"|crates/vave-firmware/src/(drawing_cost\.rs|dsp_check\.rs|prototype/.+)"
     r"|docs/design/interface-map\.toml|assets/.+|tools/emulator-page/.+"
 )

@@ -19,8 +19,9 @@ const CODE_ENDS: [(&str, u32); 3] = [
 const BREAKS: &str = "../../assets/breaks/breaks.bin";
 
 /// The names of the functions that run from RAM in the test build, which can also start the
-/// songs of the sound engine, and in every other build.
+/// songs of the sound engine, in the one that writes a sector, and in every other build.
 const TEST_RAM_CODE: &str = "ram-code.txt";
+const SECTOR_RAM_CODE: &str = "ram-code-store-sector.txt";
 const RELEASE_RAM_CODE: &str = "ram-code-release.txt";
 /// The most bytes that these functions may take.
 const RAM_CODE_BYTES: u32 = 92 * 1024;
@@ -65,10 +66,23 @@ fn features() -> String {
 /// The section is not part of what the start-up code of `fm1` copies, because the watchdog
 /// does not run yet at that time. The firmware copies it from `__ram_code_load` on to
 /// `__ram_code_start`. A name that fits no function stops the link.
-fn ram_code_script(list: &str, names: &str) -> Result<String, String> {
+///
+/// The routines of the flash driver come before the section in both memories. In RAM, the section
+/// moves up behind them if they need the room, and a free word keeps the mark of their end out of
+/// it. Without an address of its own in the flash, it would keep their distance in RAM also there.
+fn ram_code_script(list: &str, names: &str, has_driver: bool) -> Result<String, String> {
+    let (below, load, region) = if has_driver {
+        (
+            "ADDR(.vave_write) + SIZEOF(.vave_write) + 4",
+            "AT(ALIGN(LOADADDR(.vave_write) + SIZEOF(.vave_write), 4)) ",
+            "ram",
+        )
+    } else {
+        ("__data_end", "", "ram AT> flash")
+    };
     let most = RAM_CODE_BYTES + RESERVED_BYTES;
     let mut script = format!(
-        "SECTIONS {{\n  .ram_code MAX(ALIGN(__data_end, 4), __interrupt_stack_end - {most}) : ALIGN(4) {{\n"
+        "SECTIONS {{\n  .ram_code MAX(ALIGN({below}, 4), __interrupt_stack_end - {most}) : {load}ALIGN(4) {{\n"
     );
     for name in names.lines().filter(|line| !line.starts_with('#')) {
         let is_known = RAM_CODE_CRATES.iter().any(|start| name.starts_with(start));
@@ -87,7 +101,7 @@ fn ram_code_script(list: &str, names: &str) -> Result<String, String> {
     write!(
         script,
         "    . = ALIGN(4);
-  }} > ram AT> flash
+  }} > {region}
 }} INSERT AFTER .data;
 __ram_code_start = ADDR(.ram_code);
 __ram_code_end = ADDR(.ram_code) + SIZEOF(.ram_code);
@@ -109,7 +123,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo::rustc-env=BUILD_FEATURES={}", features());
     let directory = env!("CARGO_MANIFEST_DIR");
     println!("cargo::rerun-if-changed=stacks.ld");
-    let ram_code = if env::var_os("CARGO_FEATURE_RECOVERY_TEST").is_some() {
+    let ram_code = if env::var_os("CARGO_FEATURE_STORE_SECTOR").is_some() {
+        SECTOR_RAM_CODE
+    } else if env::var_os("CARGO_FEATURE_RECOVERY_TEST").is_some() {
         TEST_RAM_CODE
     } else {
         RELEASE_RAM_CODE
@@ -121,9 +137,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     if fs::symlink_metadata(&list).is_ok_and(|file| !file.is_file()) {
         return Err(format!("{} is no regular file", list.display()).into());
     }
+    let driver = ["CARGO_FEATURE_STORE", "CARGO_FEATURE_STORE_READ"];
+    let has_driver = driver.map(env::var_os).iter().any(Option::is_some);
     let names = fs::read_to_string(&list)
         .map_err(|error| format!("cannot read {}: {error}", list.display()))?;
-    fs::write(&script, ram_code_script(ram_code, &names)?)
+    fs::write(&script, ram_code_script(ram_code, &names, has_driver)?)
         .map_err(|error| format!("cannot write {}: {error}", script.display()))?;
     // The first script that names a section gets it, so this one comes before that of `fm1`.
     println!(
@@ -144,6 +162,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!("cargo::rustc-link-arg-bin=vave-firmware=-T{directory}/table.ld");
     }
     println!("cargo::rustc-link-arg-bins=-Tfm1.ld");
+    if has_driver {
+        println!("cargo::rerun-if-changed=../vave-hal/store.ld");
+        println!("cargo::rustc-link-arg-bin=vave-firmware=-T{directory}/../vave-hal/store.ld");
+    }
     println!("cargo::rustc-link-arg-bins=-T{directory}/stacks.ld");
     for (image, end) in CODE_ENDS {
         println!("cargo::rustc-link-arg-bin={image}=--defsym=__fm1_assets_xip_end={end:#x}");

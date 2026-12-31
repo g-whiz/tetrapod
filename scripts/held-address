@@ -1,0 +1,96 @@
+#!/usr/bin/env -S python3 -I
+import re
+import sys
+from functools import partial
+from pathlib import Path
+from runpy import run_path
+
+# Another file in this folder, or a compiled copy, could stand in for a module.
+shared = run_path(str(Path(__file__).resolve().parent / "pi32v2_code.py"))
+BLOCK, JUMP, Rejection, SENT, TAKEN, conditional_parts, disassemble, find_routine, read_bytes, read_marks = (
+    shared[name] for name in "BLOCK JUMP Rejection SENT TAKEN conditional_parts disassemble find_routine read_bytes read_marks".split()
+)
+
+USAGE = """usage: held-address TOOLS FILE.elf ROUTINE ...
+
+Checks that each routine sends the flash chip only bytes of an address that it has checked
+in the registers of the processor. A build notes two places in the section
+.vave_address_marks: where the routine has taken the address into registers, and where it
+has given SPI0 a byte of it. On every path to a place of the second kind, the last place of
+the first kind has to be followed by a comparison and by no load. TOOLS is the directory
+with the programs of LLVM. Prints the first other path and exits 1 when there is one, when
+a routine has fewer than three bytes, or when a mark lies outside the routines."""
+
+# Instructions that change registers or memory without a load into a register.
+HARMLESS = re.compile(r"csync|r\d+(\.\w+)? (<|[-+|&^]?)= [^\[\]{}]*|\[[^\[\]]*\] [|&]?= [^\[\]]*")
+
+
+def check(name, code, start, marks, read):
+    """Follows every path from the start of a routine, with what is known of the address. read
+    returns the bytes at an address."""
+    if sum(kind == SENT for place, kind in marks.items() if place in code) < 3:
+        raise Rejection(f"{name} marks fewer than three bytes of an address")
+    waiting, seen, ends = [(start, "loose")], set(), {}
+    while waiting:
+        place, state = waiting.pop()
+        if place not in code:
+            raise Rejection(f"{name} goes on at {place:#x}, where no instruction begins")
+        kind = marks.get(place)
+        if kind == SENT:
+            if state != "checked":
+                raise Rejection(f"{name} sends a byte before {place:#x} of an address that it has not checked after the last load")
+            state = "loose"
+        elif kind == TAKEN:
+            state = "taken"
+        if (place, state) in seen:
+            continue
+        seen.add((place, state))
+        instruction, after = code[place]
+        onward = ends.get(place, after)
+        if instruction == "rts":
+            continue
+        if jump := JUMP.fullmatch(instruction):
+            if jump[1] and state == "taken":
+                state = "checked"
+            waiting.append((after + int(jump[2]), state))
+            if not jump[1]:
+                continue
+        elif BLOCK.fullmatch(instruction):
+            word = int.from_bytes(read(place, 4), "little")
+            starts, lasts, end = conditional_parts(code.__getitem__, word, place, after)
+            ends.update(dict.fromkeys(lasts, end))
+            waiting += [(start, "loose") for start in starts]
+            continue
+        elif not HARMLESS.fullmatch(instruction):
+            state = "loose"
+        waiting.append((onward, state))
+    unseen = {place for place, kind in marks.items() if kind == SENT and place in code} - {place for place, _ in seen}
+    if unseen:
+        raise Rejection(f"{name} sends a byte before {min(unseen):#x}, which no path of the check reaches")
+
+
+def main():
+    if len(sys.argv) < 4:
+        print(USAGE, file=sys.stderr)
+        return 2
+    tools, elf, *names = sys.argv[1:]
+    try:
+        marks = read_marks(tools, elf)
+        outside = set(marks)
+        for name in names:
+            start, end = find_routine(tools, elf, name)
+            code = {
+                place: (instruction, after)
+                for place, instruction, after in disassemble(tools, elf, start, end, "--disassemble")
+            }
+            check(name, code, start, marks, partial(read_bytes, elf))
+            outside -= set(code)
+        if outside:
+            raise Rejection(f"it marks {min(outside):#x}, where none of the routines has an instruction")
+    except Rejection as rejection:
+        print(rejection)
+        return 1
+    return 0
+
+
+sys.exit(main())

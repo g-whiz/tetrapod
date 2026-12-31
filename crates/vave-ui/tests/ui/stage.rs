@@ -8,8 +8,8 @@ use vave_seq::{
 };
 use vave_ui::canvas::{Canvas, Pixels, ROWS, Unpacked, WIDTH};
 use vave_ui::{
-    Button, Control, Event, Interface, Key, Knob, Picture, ProjectMemory, Region, Screen, Session,
-    Shown, Time,
+    Button, Control, Event, Interface, Key, Knob, Miniature, Picture, ProjectMemory,
+    ProjectRequest, Region, RequestOutcome, Screen, Session, Shown, StoredProject, Time,
 };
 
 /// The step, the length in sixteenths of a step, the number, and the level of a note.
@@ -132,6 +132,21 @@ impl Stage {
         memory.offer(&mut stage.interface, &mut stage.session);
         stage.memory = Some(memory);
         stage
+    }
+
+    /// Ends the present request, and reports of its place what fits this outcome.
+    pub(crate) fn finish_request(&mut self, outcome: RequestOutcome) {
+        let request = self.interface.project_request().unwrap();
+        let stored = match (request, outcome) {
+            (ProjectRequest::Open(_), _) | (ProjectRequest::Delete(_), RequestOutcome::Done) => {
+                StoredProject::Empty
+            }
+            (ProjectRequest::Save(_) | ProjectRequest::Copy(..) | ProjectRequest::Delete(_), _) => {
+                StoredProject::Ready(Miniature::of(self.session.song()))
+            }
+        };
+        self.interface
+            .finish_project_request(&mut self.session, outcome, &stored);
     }
 
     pub(crate) fn forget_picture(&mut self) {

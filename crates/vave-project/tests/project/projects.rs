@@ -4,7 +4,7 @@ use vave_mod::{
     Modulator, ModulatorKind, ModuleDescriptor, Norm, PatchChange, Place, SlotIndex, Source,
     StepIndex,
 };
-use vave_project::{Project, ProjectName, Settings, SharedModule};
+use vave_project::{Project, Settings, SharedModule};
 use vave_seq::{
     Balance, Chance, ClipId, ClipIndex, ClipSettings, ClipStep, Condition, Degree, Edit,
     FineOffset, Key, LaneSettings, Launch, LaunchQuantization, Level, MELODIC_EFFECTS, Mode, Note,
@@ -135,7 +135,6 @@ fn random_tuning(random: &mut Random) -> Tuning {
 pub(crate) fn largest() -> Project {
     let mut project = Project::new();
     let random = &mut Random::new(3);
-    project.set_name(ProjectName::new("Largest of 4").unwrap());
     project
         .shared_mut()
         .fill(SharedModule::new(&MIXER).unwrap());
@@ -221,7 +220,6 @@ fn fill_clip(project: &mut Project, id: ClipId, random: &mut Random) {
 pub(crate) fn typical() -> Project {
     let mut project = Project::new();
     let random = &mut Random::new(4);
-    project.set_name(ProjectName::new("Harbour").unwrap());
     *project.settings_mut() = Settings::new()
         .with_tempo(Tempo::new(9_050).unwrap())
         .with_mode(Key::new(2).unwrap(), Mode::Bayati)
@@ -305,7 +303,6 @@ fn add_lane(project: &mut Project, id: ClipId, random: &mut Random) {
 pub(crate) fn varied() -> Project {
     let mut project = Project::new();
     let random = &mut Random::new(5);
-    project.set_name(ProjectName::new("~ Varied ! 1").unwrap());
     *project.settings_mut() = Settings::new()
         .with_mode(Key::new(11).unwrap(), Mode::Phrygian)
         .with_quantization(LaunchQuantization::Sixteenth)
@@ -457,11 +454,6 @@ pub(crate) fn random(seed: u32) -> Project {
     let random = &mut Random::new(seed);
     let mut project = Project::new();
     let share = random.below(101);
-    let length = random.place(13);
-    let name: String = (0..length)
-        .map(|_| char::from(33 + random.byte_below(94)))
-        .collect();
-    project.set_name(ProjectName::new(&name).unwrap());
     *project.settings_mut() = Settings::new()
         .with_tempo(Tempo::new(2_000 + u16::from(random.byte()) * 109).unwrap())
         .with_mode(random_key(random), random.item(Mode::ALL))

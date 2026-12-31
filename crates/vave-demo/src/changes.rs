@@ -17,14 +17,14 @@ use vave_ui::{
 use crate::modulators;
 
 /// The most changes that a track gets in a block. The rest follows in the next ones.
-const CHANGES: usize = 16;
+const CHANGES: usize = 20;
 const _: () = assert!(
     CHANGES > INSERT_PARAMETERS,
     "an insert effect arrives with all of its values"
 );
 
 /// The number of the parameter of the mixer that sets the level of the whole mix.
-const MASTER_LEVEL: u8 = 6;
+pub(crate) const MASTER_LEVEL: u8 = 6;
 /// The range of the level of a track, which has the number 4 in its channel.
 const LEVEL_RANGE: f32 = decibels(&CHANNEL, 4);
 /// The number of the parameter that mutes the first track.
@@ -314,22 +314,23 @@ fn wanted<'a>(
     of_instrument.chain(of_channel).chain(of_inserts)
 }
 
+/// Returns the number of the parameter that mutes a track.
+pub(crate) const fn mute(track: TrackIndex) -> u8 {
+    FIRST_MUTE + track.number()
+}
+
 /// Returns the changes that set the delay and the reverb as the session does.
 pub(crate) fn sends(effects: &Effects) -> impl Iterator<Item = MixerChange> {
     let values = effects.sends();
     values.map(|(number, value)| MixerChange::new(number, value))
 }
 
-/// Returns the changes that mute the tracks as the session does.
-pub(crate) fn mutes(mixer: &Mixer) -> [MixerChange; TRACKS] {
-    let mut numbers = FIRST_MUTE..;
-    let mut tracks = TrackIndex::all();
-    [(); TRACKS].map(|()| {
-        let is_muted = tracks
-            .next()
-            .is_some_and(|track| mixer.strip(track).is_muted());
-        let value = Norm::for_choice(is_muted.into(), 2);
-        MixerChange::new(numbers.next().unwrap_or(FIRST_MUTE), value)
+/// Returns the numbers and the values of the parameters of the mixer that mute the tracks as the
+/// session does.
+pub(crate) fn mutes(mixer: &Mixer) -> impl Iterator<Item = (u8, Norm)> {
+    TrackIndex::all().map(|track| {
+        let is_muted = mixer.strip(track).is_muted();
+        (mute(track), Norm::for_choice(is_muted.into(), 2))
     })
 }
 

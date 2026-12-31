@@ -49,6 +49,19 @@ impl<T: Copy, const N: usize> Pool<T, N> {
         self.free |= 1 << index.position();
     }
 
+    /// Takes the items of `other`, without a pool on the stack.
+    pub(crate) fn copy_from(&mut self, other: &Self) {
+        let Self { items, free } = self;
+        items.copy_from_slice(&other.items);
+        *free = other.free;
+    }
+
+    /// Frees every item, and gives each the value of a new pool.
+    pub(crate) fn start_anew(&mut self, item: T) {
+        self.items.fill(item);
+        self.release_all();
+    }
+
     pub(crate) const fn release_all(&mut self) {
         self.free = Self::ALL_FREE;
     }

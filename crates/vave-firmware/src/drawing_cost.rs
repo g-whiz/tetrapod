@@ -16,6 +16,8 @@ mod panel_lines {
 #[cfg(target_os = "none")]
 #[path = "no_recovery.rs"]
 mod recovery;
+#[expect(dead_code, reason = "this image keeps no projects")]
+mod zeros;
 
 use core::hint::black_box;
 
@@ -29,7 +31,7 @@ use vave_seq::{
 };
 use vave_ui::{
     Button, Control, Event, Interface, Key, Knob, Miniature, Picture, ProjectNumber, Region,
-    Session, Time,
+    Session, StoredProject, Time,
     canvas::{Canvas, TILE_WIDTH},
 };
 
@@ -149,13 +151,13 @@ const TURNS: [(Knob, i8); 4] = [
     (Knob::Four, 12),
 ];
 
-static SESSION: ConstStaticCell<Session> = ConstStaticCell::new(Session::new());
+static SESSION: ConstStaticCell<Session> = ConstStaticCell::new(zeros::SESSION);
 static DRAWING: ConstStaticCell<Picture> = ConstStaticCell::new(Picture::new());
 static OUTPUT: ConstStaticCell<BlockOutput> = ConstStaticCell::new(BlockOutput::new());
 static INTERFACE: StaticCell<Interface> = StaticCell::new();
 /// The interface after the list of projects, which the first one keeps offering.
 static LATER_INTERFACE: StaticCell<Interface> = StaticCell::new();
-static MEMORY: Memory = Memory::new();
+static MEMORY: Memory = Memory::with([zeros::TRACK; _]);
 static BREAKS: ComputedBreaks = ComputedBreaks::new();
 static BLOCK: ConstStaticCell<[Frame; FRAMES]> = ConstStaticCell::new([[0; 2]; FRAMES]);
 
@@ -171,6 +173,7 @@ struct Device {
 
 fn run(_: Board) -> ! {
     let session = SESSION.take();
+    session.start_anew();
     let (sound, filled) = Sound::with_demo(&MEMORY, Breaks::Computed(&BREAKS), session);
     if filled.is_err() {
         write_line("the demo does not fit");
@@ -331,9 +334,9 @@ impl Device {
     /// Shows the list with the demo in all four places, and the question of an unsaved
     /// change.
     fn show_projects(&mut self) {
-        let demo = Some(Miniature::of(self.session.song()));
+        let demo = StoredProject::Ready(Miniature::of(self.session.song()));
         self.interface
-            .offer_projects(&[demo; 4], ProjectNumber::default());
+            .offer_projects(&[demo; 4], Some(ProjectNumber::default()));
         self.interface.set_asks_to_save(true);
         self.turn(Knob::One, -1);
         self.tap(Control::Button(Button::Home));

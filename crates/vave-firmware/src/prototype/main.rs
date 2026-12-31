@@ -9,6 +9,9 @@
 
 #[path = "../emulator_log.rs"]
 mod emulator_log;
+#[cfg(target_os = "none")]
+#[path = "../exception_entry.rs"]
+mod exception_entry;
 #[path = "../panel_lines.rs"]
 mod panel_lines;
 #[path = "../scanner.rs"]
@@ -18,6 +21,8 @@ mod service;
 mod stop;
 #[path = "../vector.rs"]
 mod vector;
+#[path = "../zeros.rs"]
+mod zeros;
 
 #[cfg(target_os = "none")]
 #[path = "../no_recovery.rs"]
@@ -31,10 +36,13 @@ use fm1::{
     time::cycles,
 };
 use static_cell::ConstStaticCell;
-use vave_app::{App, BLOCK_FRAMES, Block, Input, OneCore, REGION_HEIGHT, Region, Storage, Time};
+use vave_app::{
+    App, BLOCK_FRAMES, Block, Input, Keeper, KeeperMemory, OneCore, REGION_HEIGHT, RamFlash,
+    Region, Storage, Time,
+};
 use vave_demo::ComputedBreaks;
 use vave_ui::{
-    Picture, ProjectMemory, Shown,
+    Picture, Shown,
     canvas::{Canvas, Colour, SMALL},
 };
 
@@ -53,10 +61,11 @@ const NOTICE: [&str; 6] = [
     "Press any key",
 ];
 
-static STORAGE: Storage = Storage::new();
+static STORAGE: Storage = Storage::with(zeros::SESSION, [zeros::TRACK; _]);
 static BREAKS: ComputedBreaks = ComputedBreaks::new();
 static NOTICE_PICTURE: ConstStaticCell<Picture> = ConstStaticCell::new(Picture::new());
-static PROJECTS: ConstStaticCell<ProjectMemory> = ConstStaticCell::new(ProjectMemory::new());
+static FLASH: ConstStaticCell<RamFlash> = ConstStaticCell::new(RamFlash::ZEROS);
+static KEEPER: ConstStaticCell<KeeperMemory> = ConstStaticCell::new(zeros::KEEPER);
 static BLOCK: ConstStaticCell<Block> = ConstStaticCell::new([[0; 2]; BLOCK_FRAMES]);
 
 fn run(board: Board) -> ! {
@@ -69,8 +78,13 @@ fn set_up(board: Board) -> Device {
     vector::enable_exceptions();
     let mut app = App::with_computed_breaks(&STORAGE, &BREAKS, cycles);
     app.set_stereo(true);
-    let projects = PROJECTS.take();
-    app.offer_projects(projects);
+    let (flash, memory) = (FLASH.take(), KEEPER.take());
+    flash.clear();
+    memory.clear();
+    let mut projects = Keeper::new(flash, memory);
+    if !app.offer_projects(&mut projects) {
+        emulator_log::write_line("vave-prototype: the demo song is not saved");
+    }
     if !app.has_whole_demo() {
         emulator_log::write_line("vave-prototype: the demo song does not fit");
     }
@@ -93,12 +107,13 @@ fn set_up(board: Board) -> Device {
         notice: Some(NOTICE_PICTURE.take()),
         last_advance: now(),
         last_lights: now(),
+        has_paused: false,
     }
 }
 
 struct Device {
     app: App,
-    projects: &'static mut ProjectMemory,
+    projects: Keeper<'static, &'static mut RamFlash>,
     block: &'static mut Block,
     /// The display, unless it has failed. Its driver then refuses everything.
     display: Option<Display>,
@@ -107,6 +122,8 @@ struct Device {
     notice: Option<&'static mut Picture>,
     last_advance: Time,
     last_lights: Time,
+    /// Whether a request for a project has kept the silent output waiting.
+    has_paused: bool,
 }
 
 impl Device {
@@ -122,12 +139,14 @@ impl Device {
             });
             if refill == Refill::WouldBlock {
                 self.take_inputs();
+                self.has_paused |= self.app.serve_projects(&mut self.projects, |_| ());
                 if !self.draw() {
                     sleep();
                 }
                 continue;
             }
-            if is_late || refill == Refill::Late {
+            let has_paused = core::mem::take(&mut self.has_paused);
+            if (is_late || refill == Refill::Late) && !has_paused {
                 emulator_log::write_line("vave-prototype: late audio");
                 self.app.give_way();
             }
@@ -165,7 +184,6 @@ impl Device {
     #[inline(never)]
     fn take_input(&mut self, input: Input, now: Time) {
         self.app.take(input, now);
-        self.app.serve_projects(self.projects);
     }
 
     /// Draws the next part of the notice or of the picture. Returns whether there was

@@ -12,8 +12,9 @@ The core hash covers the linked recovery core in target/device, which must be
 built. The dependency hash covers the build inputs: the hash of each file that
 scripts/recovery-dependencies.txt names, and the parts of the Cargo manifests
 and of Cargo.lock that scripts/recovery-build-inputs selects. It is an error if
-the list leaves out a source file of vave-recovery, a build script, a linker
-script, or a module of vave-firmware that a listed file other than main.rs uses.
+the list leaves out a source file of vave-recovery or of the flash driver vave-hal, a
+build script, a linker script, or a module of vave-firmware that a listed file other
+than main.rs uses.
 
 With --inputs, prints the build inputs instead, so that two versions can be
 compared to find out why the dependency hash differs.
@@ -43,8 +44,10 @@ mapfile -t files < <(grep --invert-match '^#' scripts/recovery-dependencies.txt)
 
 # The linked core shows a change of its own sources, but not one of the portable
 # crate that the firmware compiles too, or of a build script or linker script.
-sources="$(find crates/vave-recovery/src -type f
-    find crates/vave-recovery crates/vave-recovery-core crates/vave-firmware -maxdepth 1 -type f \
+# Two files of the driver stand in for the chip on a host and are in no image.
+sources="$(find crates/vave-recovery/src crates/vave-hal/src -type f \
+        ! -path crates/vave-hal/src/absent.rs ! -path crates/vave-hal/src/simulated.rs
+    find crates/vave-recovery crates/vave-recovery-core crates/vave-firmware crates/vave-hal -maxdepth 1 -type f \
         \( -name build.rs -o -name '*.ld' \))"
 unlisted="$(LC_ALL=C comm -13 <(printf '%s\n' "${files[@]}" | LC_ALL=C sort) <(LC_ALL=C sort <<<"${sources}"))"
 [[ -z "${unlisted}" ]] \
@@ -72,7 +75,7 @@ tree() {
     (cd / && "${toolchain}/cargo/bin/cargo" tree --quiet --locked --manifest-path "${root}/Cargo.toml" \
         --package vave-firmware "$@" --target all --edges normal,build --prefix none --no-dedupe --format '{p}|{f}')
 }
-trees="$(tree && tree --features recovery-test)"
+trees="$(tree && tree --features recovery-test && tree --features recovery-test,store-read,store-sector && tree --features store)"
 hashes="$(sha256sum -- "${files[@]}")"
 build="$(scripts/recovery-build-inputs "${root}" <<<"${trees}")"
 inputs="${hashes}"$'\n'"${build}"

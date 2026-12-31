@@ -108,6 +108,8 @@ case "$1" in
                 ;;
             held) wait_for_release ;;
         esac
+        # A second restart must not find the mark of the first one.
+        rm -f -- "${FAKE}/restarted"
         # vave-unit starts to look at the unit as soon as it reads the line about the restart.
         if [[ "$(value restart-effect some)" != none ]]; then
             value sg-late-after-restart 0 >"${FAKE}/set/sg-late"

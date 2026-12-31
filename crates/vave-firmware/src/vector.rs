@@ -1,5 +1,7 @@
-//! The entries of the service interrupt and of processor exceptions, the registers
-//! that lead to them, and the cell for the data of the handler.
+//! The entry of the service interrupt, the registers that lead to it and to the entry of
+//! processor exceptions, and the cell for the data of the handler.
+//!
+//! Each image has its own `exception_entry.rs` and its own `handle_service`.
 
 use core::cell::UnsafeCell;
 
@@ -7,7 +9,9 @@ use core::cell::UnsafeCell;
 pub(crate) use device::{enable_exceptions, enable_service};
 
 #[cfg(not(target_os = "none"))]
-pub(crate) const fn enable_exceptions() {}
+pub(crate) const fn enable_exceptions() -> u32 {
+    0
+}
 
 /// Checks on the host that the handler has the type that the entry calls.
 #[cfg(not(target_os = "none"))]
@@ -76,21 +80,9 @@ mod device {
         ptr::with_exposed_provenance_mut,
     };
 
-    use vave_recovery::{Mailbox, interface::Table};
-
-    use crate::{
-        panel_lines::{PORT_A_ADDRESS, PORT_A_LIGHTS, PORT_H_ADDRESS, PORT_H_LIGHTS},
-        stop::{AUDIO_CONTROL_ADDRESS, AUDIO_RUN},
-    };
-
     const VECTORS: usize = 0x01c7_fe00;
     const CONFIGURATION: usize = 0x01ee_f100;
     const EXCEPTION_CAUSES: usize = 0x01ee_f0d4;
-    /// The same causes of the second processor.
-    const SECOND_CAUSES: usize = 0x01ee_f2d4;
-    /// The place in the table of the recovery core of the function that returns the causes
-    /// that both processors share.
-    const SHARED_FAULTS: usize = core::mem::offset_of!(Table, shared_faults);
 
     // The return from an interrupt differs from the return of a function, and
     // the interrupted code expects the registers that a function may change to
@@ -109,70 +101,6 @@ mod device {
         "csync",
         "rti",
         handle = sym crate::handle_service,
-    );
-
-    // An exception may come from a bad stack pointer, so its entry uses no
-    // stack. Nothing feeds the watchdog any more, so it resets the chip. The
-    // lights go off first, because a lit one would get its full current until then, and the
-    // audio output, which would repeat its last two blocks.
-    // The second processor stores what it knows and stops, and the first one goes on.
-    global_asm!(
-        ".section .text.vave_exception_entry,\"ax\",@progbits",
-        ".p2align 1",
-        ".globl vave_exception_entry",
-        "vave_exception_entry:",
-        "cli",
-        "csync",
-        ".if {starts_second_core}",
-        "r0 = cnum",
-        "if (r0 == 0) goto 2f",
-        "r0 = {fault}",
-        "r1 = {causes}",
-        "r1 = [r1+0]",
-        "[r0+4] = r1",
-        "r1 = reti",
-        "[r0+8] = r1",
-        "r1 = __recovery_core",
-        "r1 = [r1+{shared_faults}]",
-        "call r1",
-        "r1 = {fault}",
-        "[r1+12] = r0",
-        "r0 = r1",
-        "csync",
-        "r1 = {marker}",
-        "[r0+0] = r1",
-        "csync",
-        "3: goto 3b",
-        "2:",
-        ".endif",
-        "r0 = {port_a}",
-        "r1 = [r0+0]",
-        "r2 = {dark_a}",
-        "r1 = r1 & r2",
-        "[r0+0] = r1",
-        "r0 = {port_h}",
-        "r1 = [r0+0]",
-        "r2 = {dark_h}",
-        "r1 = r1 & r2",
-        "[r0+0] = r1",
-        "r0 = {audio_control}",
-        "r1 = [r0+0]",
-        "r2 = {audio_stopped}",
-        "r1 = r1 & r2",
-        "[r0+0] = r1",
-        "csync",
-        "1: goto 1b",
-        starts_second_core = const crate::recovery::STARTS_SECOND_CORE as u32,
-        fault = const Mailbox::FAULT,
-        causes = const SECOND_CAUSES,
-        shared_faults = const SHARED_FAULTS,
-        marker = const Mailbox::FAULT_MARKER,
-        port_a = const PORT_A_ADDRESS,
-        dark_a = const !PORT_A_LIGHTS,
-        port_h = const PORT_H_ADDRESS,
-        dark_h = const !PORT_H_LIGHTS,
-        audio_control = const AUDIO_CONTROL_ADDRESS,
-        audio_stopped = const !AUDIO_RUN,
     );
 
     unsafe extern "C" {
@@ -203,7 +131,7 @@ mod device {
     const EXCEPTION_AND_TIMER2: u32 = EXCEPTION_ONLY | 0b0011 << (4 * TIMER2.number);
 
     impl Source {
-        fn set_vector(&self) {
+        fn set_vector(&self) -> u32 {
             let entry = (self.entry as *const ()).expose_provenance() as u32;
             let vector = with_exposed_provenance_mut::<u32>(VECTORS + 4 * self.number);
             // SAFETY: The word is the vector of this source, above all memory
@@ -212,6 +140,7 @@ mod device {
             unsafe { vector.write_volatile(entry) };
             // SAFETY: The instruction only orders the write before the next one.
             unsafe { asm!("csync") };
+            entry
         }
     }
 
@@ -226,14 +155,15 @@ mod device {
         unsafe { configuration.write_volatile(sources) };
     }
 
-    /// Lets a processor exception stop the image for good.
-    pub(crate) fn enable_exceptions() {
+    /// Lets a processor exception stop the image for good, and returns the address of the entry.
+    pub(crate) fn enable_exceptions() -> u32 {
         let causes = with_exposed_provenance_mut::<u32>(EXCEPTION_CAUSES);
         // SAFETY: Each bit written as 1 forgets one cause of an exception. One
         // that the bootloader left behind would stop every start.
         unsafe { causes.write_volatile(u32::MAX) };
-        EXCEPTION.set_vector();
+        let entry = EXCEPTION.set_vector();
         configure(EXCEPTION_ONLY);
+        entry
     }
 
     /// Lets TIMER2 interrupt the main loop.

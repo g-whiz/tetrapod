@@ -349,9 +349,7 @@ fn glo_goes_up_during_a_request_for_a_project() {
     assert!(stage.interface.project_request().is_some());
     stage.press(button(Button::Glo));
     stage.release(button(Button::Glo));
-    stage
-        .interface
-        .finish_project_request(&mut stage.session, RequestOutcome::Done);
+    stage.finish_request(RequestOutcome::Done);
     stage.tap(button(Button::Edit));
     assert_eq!(stage.interface.screen(), Screen::Track);
 }

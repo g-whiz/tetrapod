@@ -1,5 +1,8 @@
 mod live;
 mod modulation;
+mod parts;
+
+pub use parts::{NotShown, SessionParts};
 
 use vave_engine::{
     Recording,
@@ -18,7 +21,7 @@ use vave_seq::{
 use crate::{
     Effects, Key, Mixer, Modulation, Sounds, Strip,
     chop::{self, ChopValue},
-    effects::{Effect, EffectPart, Half},
+    effects::{Effect, EffectPart, Third},
     interface::moved,
     live::Live,
     mixer::FULL,
@@ -102,7 +105,10 @@ pub struct Session {
     sequencer: Sequencer,
     mixer: Mixer,
     /// The recordings of the device, which belong to every project.
-    breaks: &'static [Recording<'static>],
+    ///
+    /// A session without them has nothing here, and no empty list, so that its memory can be zeros
+    /// before [`start_anew`](Self::start_anew).
+    breaks: Option<&'static [Recording<'static>]>,
     chops: Chops,
     sounds: Sounds,
     modulation: Modulation,
@@ -150,7 +156,7 @@ impl Session {
             history: History::new(),
             sequencer: Sequencer::new(),
             mixer: Mixer::START,
-            breaks: &[],
+            breaks: None,
             chops: Chops::new(),
             sounds: Sounds::new(),
             modulation: Modulation::new(),
@@ -165,6 +171,50 @@ impl Session {
             changes: 0,
             is_unsaved: false,
         }
+    }
+
+    /// Makes the session like a [new](Self::new) one where it lies, whatever it held. A new one
+    /// would take more than the stack of the device.
+    #[inline(never)]
+    pub fn start_anew(&mut self) {
+        let Self {
+            song,
+            history,
+            sequencer,
+            mixer,
+            breaks,
+            chops,
+            sounds,
+            modulation,
+            modulation_changes,
+            modulator_positions,
+            live,
+            effects,
+            block_start,
+            peaks,
+            loudness,
+            restored,
+            changes,
+            is_unsaved,
+        } = self;
+        song.start_anew();
+        history.start_anew();
+        sequencer.start_anew();
+        *mixer = Mixer::START;
+        *breaks = None;
+        *chops = Chops::new();
+        sounds.clone_from(const { &Sounds::new() });
+        modulation.copy_from(const { &Modulation::new() });
+        *modulation_changes = [0; TRACKS];
+        *modulator_positions = [[None; SLOTS]; TRACKS];
+        live.start_anew();
+        *effects = Effects::START;
+        *block_start = 0;
+        *peaks = [0; TRACKS];
+        *loudness = [0; TRACKS];
+        *restored = None;
+        *changes = 0;
+        *is_unsaved = false;
     }
 
     /// Computes the events of the next block. The function is safe to call in the
@@ -465,7 +515,7 @@ impl Session {
     ///
     /// The caller does this once for each session, before the first picture.
     pub fn set_breaks(&mut self, breaks: &'static [Recording<'static>]) {
-        self.breaks = breaks;
+        self.breaks = Some(breaks);
         self.history.clear();
         self.changes = self.changes.wrapping_add(1);
         self.cut_first_break();
@@ -473,7 +523,7 @@ impl Session {
 
     fn cut_first_break(&mut self) {
         self.chops = Chops::new();
-        if let Some(first) = self.breaks.first() {
+        if let Some(first) = self.breaks().first() {
             let divided = self.chops.divide(0, first, ChopLength::Eighth);
             debug_assert!(divided.is_ok(), "a break has eighths that are long enough");
             for number in (0..=u8::MAX).take(Chops::COUNT) {
@@ -493,7 +543,7 @@ impl Session {
         let part = |recording: u8, samples: u32, (first, end, count): (u32, u32, u32)| {
             Chop::new(recording, samples / count * first, samples / count * end)
         };
-        let breaks = self.breaks;
+        let breaks = self.breaks();
         let bars = (0..).zip(breaks).flat_map(|(recording, of)| {
             let count = u32::from(of.bars());
             (0..count).map(move |bar| part(recording, of.samples(), (bar, bar + 1, count)))
@@ -558,23 +608,10 @@ impl Session {
             self.effects = content.effects;
             content.settings
         } else {
-            let reset = self.song.apply(&Edit::Reset);
-            debug_assert!(reset.is_ok(), "a song can always be emptied");
-            self.mixer = Mixer::START;
-            self.sounds = Sounds::new();
-            self.modulation.copy_from(const { &Modulation::new() });
-            self.effects = Effects::START;
-            if !self.place_bars(ChopSpeed::Tempo) {
-                self.cut_first_break();
-            }
+            self.clear_project();
             NEW_SETTINGS
         };
-        for setting in settings {
-            self.sequencer.command(setting);
-        }
-        self.changes = self.changes.wrapping_add(1);
-        self.count_modulation_changes();
-        self.is_unsaved = false;
+        self.finish_opening(settings);
     }
 
     /// Returns whether the project differs from what was saved or opened last. An undo
@@ -583,12 +620,21 @@ impl Session {
         self.is_unsaved || self.sequencer.has_recorded_notes()
     }
 
-    pub(crate) const fn set_saved(&mut self) {
+    /// Takes the present state as the saved one, of which no change is lost.
+    pub const fn set_saved(&mut self) {
         self.is_unsaved = false;
     }
 
+    /// Lets SAVE save the present state although it has not changed.
+    pub(crate) const fn set_unsaved(&mut self) {
+        self.is_unsaved = true;
+    }
+
     pub(crate) const fn breaks(&self) -> &'static [Recording<'static>] {
-        self.breaks
+        match self.breaks {
+            Some(breaks) => breaks,
+            None => &[],
+        }
     }
 
     pub(crate) fn set_chop(&mut self, number: u8, chop: Chop) -> Result<(), HistoryError> {
@@ -873,7 +919,7 @@ const MODULATION_KEYS: u8 = 128;
 const FIRST_HIT: u8 = 128;
 const HIT_KEYS: u8 = 2;
 
-/// The keys of an insert slot: one for its kind, and one for each half of its values.
+/// The keys of an insert slot: one for its kind, and one for each third of its values.
 const SLOT_KEYS: u8 = 4;
 
 impl UndoKey {
@@ -891,9 +937,9 @@ impl UndoKey {
             Self::Effect(EffectPart::Kind(track, slot)) => {
                 [INSERT_KEYS + track.number(), slot.number() * SLOT_KEYS]
             }
-            Self::Effect(EffectPart::Values(track, slot, half)) => [
+            Self::Effect(EffectPart::Values(track, slot, third)) => [
                 INSERT_KEYS + track.number(),
-                slot.number() * SLOT_KEYS + 1 + half as u8,
+                slot.number() * SLOT_KEYS + 1 + third as u8,
             ],
             Self::Effect(EffectPart::Sends) => [SEND_KEYS, 0],
             Self::Setting(Setting::Tempo) => [SETTING_KEYS, 0],
@@ -930,9 +976,9 @@ impl UndoKey {
                 let slot = InsertIndex::new(number / SLOT_KEYS).ok()?;
                 Self::Effect(match number % SLOT_KEYS {
                     0 => EffectPart::Kind(track, slot),
-                    1 => EffectPart::Values(track, slot, Half::First),
-                    2 => EffectPart::Values(track, slot, Half::Second),
-                    _ => return None,
+                    1 => EffectPart::Values(track, slot, Third::First),
+                    2 => EffectPart::Values(track, slot, Third::Second),
+                    _ => EffectPart::Values(track, slot, Third::Last),
                 })
             }
             SEND_KEYS => Self::Effect(EffectPart::Sends),

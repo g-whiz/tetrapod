@@ -14,7 +14,7 @@ use std::{
     io::{self, Write},
 };
 
-use vave_demo::{Breaks, ComputedBreaks, Memory, Sound};
+use vave_demo::{Breaks, ComputedBreaks, Keeper, KeeperMemory, Memory, RamFlash, Sound};
 use vave_mod::Patch;
 use vave_seq::{BlockOutput, TRACKS};
 use vave_ui::{
@@ -172,11 +172,13 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
         projects: ProjectMemory::new(),
         blocks: 0,
     };
-    sound.set_up(
-        &mut device.session,
-        &mut device.interface,
-        &mut device.projects,
-    )?;
+    let mut flash = RamFlash::new();
+    let mut memory = Box::new(KeeperMemory::new());
+    let mut keeper = Keeper::new(&mut flash, &mut memory);
+    sound.set_up(&mut device.session, &mut device.interface, &mut keeper)?;
+    device
+        .projects
+        .offer(&mut device.interface, &mut device.session);
     let mut output = io::stdout().lock();
     for line in io::stdin().lines() {
         let line = line?;

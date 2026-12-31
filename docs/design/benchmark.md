@@ -1049,7 +1049,7 @@ A worker with its stack or its mailbox in `.bss` could therefore write into M-Bo
 | Small | 3 and 4 | Code at `0x01C7F600`, mailbox at `0x01C7F700`, both in RAM that no program of the table uses | A loop in assembly without a stack, a call, or an interrupt. Each pass raises a counter and stores it, the present count of TIMER4, and then the control register of TIMER4 into the mailbox. |
 | Real | 5 to 8 | Code in `.cpu1.text`, which `fm1.ld` places in `.data` [BSP-CPU1]. Stacks at `0x01C7C000..0x01C7EF00` and its hand-over words directly behind them. | The loop that waits, and the jobs |
 
-The linker assigns no RAM from `0x01C7C000` up, and the records of the project end at `0x01C7F14C`. The RAM reader answers only `0x01C7F000..0x01C7F800`. The small worker lies in this window, so the reader needs no change. An address from `0x01C7F800` up would need one.
+The linker assigns no RAM from `0x01C7C000` up, and the records of the project end at `0x01C7F188`. The RAM reader answers only `0x01C7F000..0x01C7F800`. The small worker lies in this window, so the reader needs no change. An address from `0x01C7F800` up would need one.
 
 On another FM-1 under M-Bootloader 1.2, every sampled word of `0x01C7F000..0x01C7F800` survived a core reset ([ISA-APP], measured by others). Step 1 shows first that the place of the small worker survives a reset by the watchdog. On this unit it did (Section 2.6 of `docs/research/hardware.md`).
 
@@ -1367,7 +1367,7 @@ These files of the test change the dependency hash. All of them are in `scripts/
 | `crates/vave-firmware/src/small_worker.rs` | The loop in assembly and its copy into retained RAM | 3, 4 |
 | `crates/vave-firmware/src/second_core.rs` | The steps, without unsafe code | 1 to 8 |
 | `crates/vave-firmware/src/second_core/device.rs` | Start and hold of CPU1, and the entry, the stacks, and the jobs of the real worker | 3 to 8 |
-| `crates/vave-firmware/src/vector.rs` | The entry of exceptions for each core | 3 to 8 |
+| `crates/vave-firmware/src/exception_entry.rs`, `vector.rs` | The entry of exceptions for each core, and its place in the vectors | 3 to 8 |
 | `crates/vave-firmware/src/instruction_cases.rs`, `interrupt_times.rs`, `service.rs` | The assembly, and the times of the handler | A |
 | `crates/vave-firmware/src/stall_counters.rs` | `DBG_CON` and the counters | B |
 | `crates/vave-firmware/src/test_commands.rs` | A command for each step | All |

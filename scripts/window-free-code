@@ -1,0 +1,133 @@
+#!/usr/bin/env -S python3 -I
+import re
+import sys
+from pathlib import Path
+from runpy import run_path
+
+# Another file in this folder, or a compiled copy, could stand in for a module.
+shared = run_path(str(Path(__file__).resolve().parent / "pi32v2_code.py"))
+BLOCK, JUMP, TABLE, Rejection, conditional_parts, disassemble, find_routine, read_bytes, table_targets, tool = (
+    shared[name] for name in "BLOCK JUMP TABLE Rejection conditional_parts disassemble find_routine read_bytes table_targets tool".split()
+)
+
+USAGE = """usage: window-free-code TOOLS FILE.elf
+
+Checks the code that can run while the flash window is off: the entry of exceptions
+vave_exception_entry, the wait of the second processor vave_wait_in_ram, and the program of
+that processor vave_second_core_main from the return of the wait on. The first two have to
+stay in RAM, call nothing, and jump only to fixed places, and none of the three may hold an
+address of the window. TOOLS is the directory with the programs of LLVM. Prints the first
+instruction that breaks a rule and exits 1 when there is one.
+
+Does not follow an address that the program has read from RAM, such as that of a job, and
+does not look at the job itself. Nobody gives the processor one while the window is off."""
+
+RAM = range(0x01C00000, 0x01C7C000)
+WINDOW = range(0x02000000, 0x02100000)
+ENTRY, WAIT, MAIN = "vave_exception_entry", "vave_wait_in_ram", "vave_second_core_main"
+LONGEST = 0x1000
+NUMBER = re.compile(r"(?<![\w<+])(-?(?:0x[0-9A-Fa-f]+|\d+))\b")
+CALL = re.compile(r"call (-?\d+)\b.*")
+LEAVES = re.compile(r"\b(call|goto|rti|tb[bh])\b")
+
+
+def find(symbols, name):
+    places = {int(start, 16) for start, _, symbol in symbols if symbol == name}
+    if len(places) != 1:
+        raise Rejection(f"it holds {name} {len(places)} times")
+    return places.pop()
+
+
+class Code:
+    """The instructions of a file, decoded from each place that a path reaches."""
+
+    def __init__(self, tools, elf):
+        self.tools, self.elf, self.found = tools, elf, {}
+        rows = [line.split() for line in tool(tools, "llvm-size", "--format=sysv", elf).splitlines()]
+        self.sections = [range(int(row[2]), int(row[2]) + int(row[1])) for row in rows if len(row) == 3 and row[1].isdigit()]
+
+    def at(self, place):
+        if place not in self.found:
+            # The last instruction ends with its section.
+            end = min((section.stop for section in self.sections if place in section), default=place)
+            for address, instruction, after in disassemble(self.tools, self.elf, place, min(end, place + LONGEST), "-d"):
+                self.found.setdefault(address, (instruction, after))
+        if place not in self.found:
+            raise Rejection(f"no instruction is at {place:#x}")
+        return self.found[place]
+
+    def read(self, place, size):
+        return read_bytes(self.elf, place, size)
+
+
+def follow(name, code, starts, end, may_call):
+    """Checks every instruction that a path from one of the starts reaches."""
+    waiting, seen, ends = list(starts), set(), {}
+    while waiting:
+        place = waiting.pop()
+        if place in seen:
+            continue
+        seen.add(place)
+        if place not in RAM:
+            raise Rejection(f"{name} goes on at {place:#x}, which is not in RAM")
+        instruction, after = code.at(place)
+        onward = ends.get(place, after)
+        plain = instruction.split("<", 1)[0] if LEAVES.search(instruction) else instruction
+        if any(int(number, 0) in WINDOW for number in NUMBER.findall(plain)):
+            raise Rejection(f"{name} uses the flash window at {place:#x}: {instruction}")
+        if instruction == "rts" or instruction.startswith("{pc"):
+            continue
+        if jump := JUMP.fullmatch(instruction):
+            waiting.append(after + int(jump[2]))
+            if not jump[1]:
+                continue
+        elif BLOCK.fullmatch(instruction):
+            word = int.from_bytes(code.read(place, 4), "little")
+            starts, lasts, behind = conditional_parts(code.at, word, place, after)
+            ends.update(dict.fromkeys(lasts, behind))
+            waiting += starts
+            continue
+        elif table := TABLE.fullmatch(instruction):
+            targets = table_targets(code.read, after, table[1], after, end, set())
+            waiting += [target for _, _, target in targets if target is not None]
+            continue
+        elif may_call and CALL.fullmatch(instruction):
+            pass
+        elif LEAVES.search(instruction):
+            raise Rejection(f"{name} leaves its function at {place:#x}: {instruction}")
+        waiting.append(onward)
+
+
+def main():
+    if "-h" in sys.argv or "--help" in sys.argv:
+        print(USAGE)
+        return 0
+    if len(sys.argv) != 3:
+        print(USAGE, file=sys.stderr)
+        return 2
+    _, tools, elf = sys.argv
+    try:
+        symbols = [line.split() for line in tool(tools, "llvm-nm", elf).splitlines() if len(line.split()) == 3]
+        code = Code(tools, elf)
+        for name in (ENTRY, WAIT):
+            start = find(symbols, name)
+            follow(name, code, [start], start + LONGEST, may_call=False)
+        wait = find(symbols, WAIT)
+        start, end = find_routine(tools, elf, MAIN)
+        code.at(start)
+        returns = [
+            after
+            for place, (instruction, after) in code.found.items()
+            if start <= place < end and (call := CALL.fullmatch(instruction)) and after + int(call[1]) == wait
+        ]
+        if not returns:
+            raise Rejection(f"nothing calls {WAIT} directly")
+        follow(MAIN, code, returns, end, may_call=True)
+    except Rejection as rejection:
+        print(rejection)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

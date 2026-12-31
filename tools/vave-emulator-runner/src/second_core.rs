@@ -258,7 +258,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         |images| {
             let mut unit = prepared(images, Rules::FIRMWARE)?;
             for setting in [[0x0080_0300, 1], [0x0090_0000, 1], [0x0090_0300, 2]] {
-                unit.bus().flash_setting = setting;
+                unit.bus().set_flash_controller(setting);
                 let report = carry_out(&mut unit, Step::BothCores, 1)?;
                 expect(report, Step::BothCores, WRONG_SETTING)?;
             }

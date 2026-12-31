@@ -21,7 +21,7 @@ use vave_mod::Patch;
 use vave_project::{PLACES, PROJECTS, SlotContent, Store};
 
 use self::{
-    copies::name,
+    copies::checksum,
     follow::expand,
     memory::{Current, memory_of, store_with, use_blank, use_contents},
     seen::{Report, Seen},
@@ -30,6 +30,10 @@ use self::{
 use crate::flash::slot;
 
 /// What a search covers.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each one turns on a kind of fault, and they are independent"
+)]
 #[derive(Clone, Copy, Debug)]
 struct Search {
     /// The project slots in use. They have one more flash place than their number,
@@ -41,6 +45,8 @@ struct Search {
     has_bad_place: bool,
     /// Whether one part of one sound copy may become unreliable.
     has_damage: bool,
+    /// Whether the flash may refuse each erase and each program.
+    has_refusal: bool,
     /// The largest number of operations in a sequence, which are the saves, the
     /// deletions, the starts, and the faults that hit between them.
     operations: usize,
@@ -157,14 +163,14 @@ fn fault(
     if search.has_damage && state.damaged == Some(number) {
         return None;
     }
-    match store.slot(slot(number)).content() {
-        SlotContent::Ready(Some(shown)) => {
-            let is_kept = shown == name(Label::Kept);
+    let shown = store.slot(slot(number));
+    match shown.content() {
+        SlotContent::Ready => {
+            let is_kept = shown.checksum() == Some(checksum(Label::Kept));
             (!is_kept).then_some("an older version or a deleted project comes back")
         }
-        SlotContent::Ready(None) => Some("a name is wrong"),
         SlotContent::Empty => (!can_be_empty).then_some("a project is lost"),
-        SlotContent::Damaged(_) => (!can_be_empty).then_some("a project is damaged"),
+        SlotContent::Damaged => (!can_be_empty).then_some("a project is damaged"),
     }
 }
 
@@ -173,6 +179,7 @@ const NOTHING: Search = Search {
     has_interruption: false,
     has_bad_place: false,
     has_damage: false,
+    has_refusal: false,
     operations: usize::MAX,
     states: 200_000_000,
 };
@@ -197,6 +204,16 @@ const BAD_PLACE_AND_INTERRUPTION: Search = Search {
     ..BAD_PLACE
 };
 
+const REFUSAL: Search = Search {
+    has_refusal: true,
+    ..NOTHING
+};
+
+const REFUSAL_AND_FAULTS: Search = Search {
+    has_refusal: true,
+    ..BAD_PLACE_AND_INTERRUPTION
+};
+
 macro_rules! searches {
     ($($(#[$attribute:meta])* $name:ident: $slots:literal, $search:expr;)*) => {
         $(
@@ -215,9 +232,15 @@ searches! {
     one_slot_with_damage: 1, DAMAGE;
     #[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
     one_slot_with_a_bad_place_and_an_interruption: 1, BAD_PLACE_AND_INTERRUPTION;
+    #[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
+    one_slot_with_refusals_a_bad_place_and_an_interruption: 1, REFUSAL_AND_FAULTS;
     one_slot_with_a_bad_place: 1, BAD_PLACE;
     #[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
     two_slots_without_a_fault: 2, NOTHING;
+    #[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
+    two_slots_with_refusals: 2, REFUSAL;
+    #[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
+    two_slots_with_refusals_a_bad_place_and_an_interruption: 2, REFUSAL_AND_FAULTS;
     #[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
     two_slots_with_an_interruption: 2, INTERRUPTION;
     #[ignore = "takes minutes without optimization, and a recipe of its own runs it"]

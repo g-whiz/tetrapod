@@ -57,7 +57,8 @@ const fn channel() -> [Descriptor; 8] {
 static FULL_PARAMETERS: [Descriptor; 128] = parameters::<128, 1>();
 static GAP_PARAMETERS: [Descriptor; 16] = parameters::<16, 3>();
 static KIT_PARAMETERS: [Descriptor; 121] = kit();
-static INSERT_PARAMETERS: [Descriptor; 12] = parameters::<12, 1>();
+static INSERT_PARAMETERS: [Descriptor; 16] = parameters::<16, 1>();
+static SHARED_PARAMETERS: [Descriptor; 12] = parameters::<12, 1>();
 static NOTE_PARAMETERS: [Descriptor; 36] = parameters::<36, 1>();
 static CHANNEL_PARAMETERS: [Descriptor; 8] = channel();
 
@@ -80,7 +81,7 @@ pub(crate) static RHYTHM: ModuleDescriptor = module(1, &NOTE_PARAMETERS);
 /// The channel of a track.
 pub(crate) static CHANNEL: ModuleDescriptor = module(0, &CHANNEL_PARAMETERS);
 /// A module that all tracks share.
-pub(crate) static MIXER: ModuleDescriptor = module(9, &INSERT_PARAMETERS);
+pub(crate) static MIXER: ModuleDescriptor = module(9, &SHARED_PARAMETERS);
 
 const INSTRUMENTS: &[Instrument] = &[
     Instrument::new(&SYNTHESIZER, 4),

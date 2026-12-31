@@ -143,6 +143,25 @@ impl Status {
         }
     }
 
+    /// Answers a request for what the look at the flash chip has found.
+    #[cfg(any(feature = "store-read", feature = "store"))]
+    pub(crate) fn take_flash(message: [u8; MESSAGE_BYTES]) {
+        if message == vave_recovery::FLASH_MESSAGE && !ANSWER.is_full() {
+            ANSWER.put(crate::flash_store::answer());
+        }
+    }
+
+    /// Answers a request for how far the write of the sector has come.
+    #[cfg(feature = "store-sector")]
+    pub(crate) fn take_sector(
+        message: [u8; MESSAGE_BYTES],
+        sector: &crate::flash_sector::SectorWriter,
+    ) {
+        if message == vave_recovery::SECTOR_MESSAGE && !ANSWER.is_full() {
+            ANSWER.put(sector.answer());
+        }
+    }
+
     fn report(&self) -> StatusReport {
         StatusReport {
             has_switched_clock: self.clock.switched,

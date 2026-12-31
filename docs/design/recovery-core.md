@@ -59,7 +59,7 @@ The block starts with a table: a marker, the interface version, the size of the 
 | `answer_sent` | Service interrupt | Notes that the USB driver has accepted the whole answer |
 | `hold_second_core` | The steps of the test of CPU1, with interrupts masked | Holds CPU1 as step 2 of Section 8 does, and returns whether the hold bit reads back |
 | `set_debug_access` | The start of CPU1 and the counters of stalls, with interrupts masked | Opens or closes the access to the debug registers, and returns whether it was open |
-| `shared_faults` | The start of CPU1, and the exception handler on CPU1 | Returns the faults that both cores share, without a stack |
+| `shared_faults` | The start of CPU1, and the exception handler on CPU1 in builds that never turn the flash window off | Returns the faults that both cores share, without a stack |
 | `clear_shared_faults` | The start of CPU1 | Clears these faults |
 
 The last four take no state. They are in the block because the emulator writes its log at `0x01EEE244`, where the chip holds the shared faults. The search of Section 5 of `docs/design/device-toolchain.md` therefore refuses an image that holds an address in the 16 bytes from `0x01EEE240` outside the block. The firmware reaches these registers only through the block, and it has no second version of the hold.
@@ -141,6 +141,8 @@ The device uses the identifier `1209:0001` and the product name `vave-breaker` f
 For the first 5 s after the first `tick`, paths that have not begun do not count. After that all three count, whether they have begun or not.
 
 USB progress means that a USB device exists and that its poll has returned. It does not mean that a host has answered, because the unit must also work with no computer attached. The driver panics when it finds its buffers damaged or a copy failed (Section 9). It also counts register accesses that time out, but these are normal with no active bus [BSP-USB0], so they do not stop the reports.
+
+The driver waits for TIMER4 without a limit during a transfer (`wait_cycles` in [BSP-TIME]). If TIMER4 stops at such a moment, the service interrupt never ends. No message then arrives, so `7D` does not lead to download mode, and the watchdog resets the chip. In the emulator this took 7.8 s after the timer had stopped (measured with `vave-firmware-store-sector`). The next start has a running timer again.
 
 A hang resets the chip after about 10 s: 2 s until feeding stops, and 8 s until the watchdog expires.
 
@@ -267,7 +269,9 @@ The firmware has a third record of 8 words at `0x01C7F0C0..0x01C7F0E0`, which it
 
 The core itself writes a record of 8 words at `0x01C7F0E0..0x01C7F100`, with the marker `VBSC` and a check word. It holds the control register of CPU1 at `0x01EEE004` and the counter of the mailbox at `0x01C7F700`, both read twice with 1 ms between, and the control and count of TIMER4 from before the core started it. The core takes these values before its own hold at a start, so they show what the reset before that start did to CPU1 (Section 8 says how to read the register).
 
-The test of CPU1 has two more records. The mark of 3 words at `0x01C7F110..0x01C7F11C` tells the next start which step to carry out, and that start removes it before it acts. The result of 11 words at `0x01C7F120..0x01C7F14C` holds the step, its outcome, 8 values, and a check word. Of all these records, the core reads only the boot record.
+The test of CPU1 has two more records. The mark of 3 words at `0x01C7F110..0x01C7F11C` tells the next start which step to carry out, and that start removes it before it acts. The result of 11 words at `0x01C7F120..0x01C7F14C` holds the step, its outcome, 8 values, and a check word.
+
+The build `vave-firmware-store-sector` keeps a mark of 2 words at `0x01C7F180..0x01C7F188`, the second one the complement of the first (Section 7.1 of `docs/design/flash-storage.md`). Of all these records, the core reads only the boot record.
 
 A test build answers the requests `05` and `07` with the commands `06` and `08`. Each answer is as long as the status message. Together they hold the record of the core, the result of the last step, whether the marker of the mailbox is there, and whether a hold has failed.
 
@@ -301,7 +305,7 @@ A new mode of `tools/vave-emulator-runner`, run by `just check-device`, boots th
 | `clear_after_s` passes in a test build, with and without an exchange | Count 0, and count stays 1 |
 | `clear_after_s` passes in a release build with no exchange | Count 0 |
 | `7D` message whole, split over packets with realtime bytes between, and with the main loop stopped | Download mode with reason 1 |
-| `7D` message during an open transfer, and with TIMER4 stopped | Download mode with reason 1 |
+| `7D` message during an open transfer, and with TIMER4 stopped outside an interrupt | Download mode with reason 1 |
 | CPU1 runs before a `7D` message, a missing keep-alive message, REC held, a lost record, and a bridge that stays busy. Each runs with CPU1 idle, overwriting the boot record, and keeping the hardware lock. | Download mode with the reason of each, an intact record, and CPU1 held |
 | CPU1 keeps the hardware lock at a start after three failed starts | Download mode with reason 2, and CPU1 held |
 | `7D` message when the first two holds of CPU1 are lost | Download mode with reason 1, and CPU1 held |
@@ -375,9 +379,9 @@ A second check compares the block in the test build with the one in the release 
 
 ### 11.3. Flash Code
 
-The firmware saves nothing yet, so no image links code that erases or programs flash. The features `flash-storage` and `firmware-update` of `fm1` stay off. `scripts/check-flash-code` fails if the linked file contains the symbol `fm1_storage_ram_transfer` or a non-empty section `.fm1_storage_ram`, which hold the flash routine of `fm1` [BSP-RAM]. It also fails on a direct constant that reaches the registers of the flash. Other code could compute the address, so the proof lies in the check of the unsafe code, and Section 5.1 of `docs/design/flash-gate.md` says what each check covers. The self-test runs on files that contain these things.
+Of the images that can be flashed, `vave-firmware-store-sector` and `vave-firmware-store` link code that erases or programs flash. The features `flash-storage` and `firmware-update` of `fm1` stay off. `scripts/check-flash-code` fails if the linked file contains the symbol `fm1_storage_ram_transfer` or a non-empty section `.fm1_storage_ram`, which hold the flash routine of `fm1` [BSP-RAM], or the symbol `vave_store_write` or a non-empty section `.vave_write`, which hold that of `vave-hal`. It also fails on a direct constant that reaches the registers of the flash. Other code could compute the address, so the proof lies in the check of the unsafe code, and Section 5.1 of `docs/design/flash-gate.md` says what each check covers. The self-test runs on files that contain these things.
 
-The allow-list routine comes with the store. The flash routine of `fm1` checks no address and is an exported symbol [BSP-RAM], so the project then needs its own driver or a fork.
+The flash routine of `fm1` checks no address and is an exported symbol [BSP-RAM], so the project has its own driver (`docs/design/flash-storage.md`). The image `vave-store-check` links the whole driver, and it runs in the emulator only. The test build `vave-firmware-store-read` links the routine that reads, and `vave-firmware-store-sector` also the one that writes, limited to one sector. The audible build `vave-firmware-store` links both for the whole store.
 
 ### 11.4. What the Emulator Cannot Show
 
@@ -445,7 +449,7 @@ The remaining risk is a hang before `main`, or a fault in the core itself. M-Boo
 
 ## 15. Operational Considerations
 
-The two recovery crates have no Cargo features. The glue has one, `recovery-test` of `vave-firmware`, which is off by default (Section 10). `vave-recovery` builds for the host and for `pi32v2-none`. `vave-recovery-core` runs only on `pi32v2-none`, and the build links it before the firmware that embeds it.
+The two recovery crates have no Cargo features. The glue has `recovery-test` of `vave-firmware`, which is off by default (Section 10), and `store-read`, `store-sector`, and `store` for the three builds of Section 11.3. `vave-recovery` builds for the host and for `pi32v2-none`. `vave-recovery-core` runs only on `pi32v2-none`, and the build links it before the firmware that embeds it.
 
 | Failure | Recovery |
 | --- | --- |

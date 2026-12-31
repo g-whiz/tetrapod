@@ -63,6 +63,7 @@ pub use engine::song::{
 };
 pub use memory::{EngineMemory, Memory};
 pub use probe::{Beside, Misses, Probes};
+pub use project::fill_largest_project;
 pub use two_cores::Job;
 pub use vave_engine::{Track, mixer::Mixer};
 pub use vave_seq::BlockOutput;
@@ -181,22 +182,22 @@ const GENERAL: &[Kernel] = &[
     Kernel::new("tan", filters::tan_sweep, (1005, 0x18f0_1c44_7574_0434)),
     Kernel::new("log2", filters::log2_sweep, (1005, 0x838c_3938_1dfa_9786)),
     Kernel::from_state("modulation", modulation::run, (433, 0x2142_1136_5dc0_6325)),
-    Kernel::from_state("sequencer", sequencer::run, (2509, 0x4a46_e0ec_a7bc_4eb9)),
-    Kernel::from_state("project", project::run, (107, 0xba20_2fc0_606a_8c76)),
+    Kernel::from_state("sequencer", sequencer::run, (2509, 0x0b9b_af66_92ae_0eed)),
+    Kernel::from_state("project", project::run, (107, 0xfd42_3ce6_5988_be0e)),
     Kernel::from_state(
         "store-usual",
         project::run_usual,
-        (57, 0x17f1_1a6f_256e_8a4c),
+        (61, 0x2300_482a_4675_7b5a),
     ),
     Kernel::from_state(
         "store-largest",
         project::run_largest,
-        (123, 0x78f3_08ec_ed11_e30a),
+        (127, 0x29f1_8df4_6443_165e),
     ),
     Kernel::from_state(
         "store-faults",
         project::run_faults,
-        (779, 0x4401_5686_2780_7b45),
+        (814, 0x96b5_f5e7_fa52_5907),
     ),
     Kernel::new(
         "saturating",

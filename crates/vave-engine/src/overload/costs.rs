@@ -235,13 +235,13 @@ impl InsertKind {
         Cycles::new(match self {
             Self::Filter => 10_900,
             Self::SteepFilter => 21_700,
-            Self::Distortion => 22_100,
+            Self::Distortion => 22_200,
             Self::DistortionWithOptions => 69_300,
             Self::EqAtRest => 28_800,
             Self::Eq => 40_500,
-            Self::Compressor => 9_700,
+            Self::Compressor => 9_800,
             Self::RingModulator => 9_400,
-            Self::Gate => 6_500,
+            Self::Gate => 6_600,
         })
     }
 }

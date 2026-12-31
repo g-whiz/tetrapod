@@ -1,9 +1,10 @@
 use core::fmt::{self, Display, Formatter};
 
 use vave_recovery::{
-    KEEP_ALIVE_ANSWER, KEEP_ALIVE_MESSAGE, LoadReport, MESSAGE_BYTES, MESSAGE_HEADER, Reason,
-    Record, SECOND_CORE_ANSWERS, SECOND_CORE_MESSAGES, STATUS_ANSWER, STATUS_MESSAGE,
-    STATUS_VERSION, SecondCoreAnswer, StatusReport, Step, SupplyFlags, TestCommand, interface,
+    FLASH_ANSWER, FLASH_MESSAGE, FlashAnswer, KEEP_ALIVE_ANSWER, KEEP_ALIVE_MESSAGE, LoadReport,
+    MESSAGE_BYTES, MESSAGE_HEADER, Reason, Record, SECOND_CORE_ANSWERS, SECOND_CORE_MESSAGES,
+    SECTOR_ANSWER, SECTOR_MESSAGE, STATUS_ANSWER, STATUS_MESSAGE, STATUS_VERSION, SecondCoreAnswer,
+    SectorAnswer, SectorState, StatusReport, Step, SupplyFlags, TestCommand, interface,
 };
 
 const KEEP_ALIVE_VERSION: u8 = interface::ANSWER_VERSION.to_le_bytes()[0];
@@ -168,6 +169,94 @@ impl Display for Status {
         writeln!(formatter, "blocks = {}", load.blocks)?;
         let [first, second, third, fourth] = load.values;
         writeln!(formatter, "values = {first} {second} {third} {fourth}")
+    }
+}
+
+/// What a build has found when it looked at the flash chip.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FlashChip(FlashAnswer);
+
+impl Answer for FlashChip {
+    const REQUEST: [u8; MESSAGE_BYTES] = FLASH_MESSAGE;
+
+    fn read(message: &[u8]) -> Option<Result<Self, Damaged>> {
+        body(message, FLASH_ANSWER)?;
+        let answer = message.try_into().ok().and_then(FlashAnswer::from_message);
+        Some(answer.map(Self).ok_or(Damaged))
+    }
+}
+
+impl Display for FlashChip {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        let answer = self.0;
+        let [first, second, third] = answer.identifier;
+        let [status, second_status] = answer.status;
+        let [always, sometimes] = answer.controls;
+        writeln!(formatter, "refusal = {}", answer.refusal)?;
+        writeln!(formatter, "looks = {}", answer.looks)?;
+        writeln!(formatter, "differences = {}", answer.differences)?;
+        writeln!(
+            formatter,
+            "identifier = 0x{first:02X}{second:02X}{third:02X}"
+        )?;
+        writeln!(formatter, "status = 0x{status:02x} 0x{second_status:02x}")?;
+        writeln!(formatter, "control_always = 0x{always:08x}")?;
+        writeln!(formatter, "control_sometimes = 0x{sometimes:08x}")?;
+        writeln!(formatter, "blank_places = 0b{:05b}", answer.blank_places)?;
+        writeln!(
+            formatter,
+            "address_matches = 0b{:04b}",
+            answer.address_matches
+        )?;
+        writeln!(formatter, "pages_crc = 0x{:08x}", answer.pages_crc)?;
+        writeln!(formatter, "longest_ticks = {}", answer.longest_ticks)
+    }
+}
+
+/// How far the write of one sector has come.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Sector(SectorAnswer);
+
+impl Sector {
+    pub(crate) fn is_prepared(self) -> bool {
+        self.0.state == SectorState::Prepared
+    }
+}
+
+impl Answer for Sector {
+    const REQUEST: [u8; MESSAGE_BYTES] = SECTOR_MESSAGE;
+
+    fn read(message: &[u8]) -> Option<Result<Self, Damaged>> {
+        body(message, SECTOR_ANSWER)?;
+        let answer = message.try_into().ok().and_then(SectorAnswer::from_message);
+        Some(answer.map(Self).ok_or(Damaged))
+    }
+}
+
+impl Display for Sector {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        let answer = self.0;
+        let state = match answer.state {
+            SectorState::Untold => "untold",
+            SectorState::Prepared => "prepared",
+            SectorState::Waiting => "waiting",
+            SectorState::LowBattery => "low-battery",
+            SectorState::Writing => "writing",
+            SectorState::Refused => "refused",
+            SectorState::Different => "different",
+            SectorState::Done => "done",
+            SectorState::Interrupted => "interrupted",
+        };
+        writeln!(formatter, "state = {state}")?;
+        writeln!(formatter, "refusal = {}", answer.refusal)?;
+        writeln!(formatter, "operations = {}", answer.operations)?;
+        writeln!(formatter, "erase_ticks = {}", answer.erase_ticks)?;
+        writeln!(
+            formatter,
+            "longest_page_ticks = {}",
+            answer.longest_page_ticks
+        )?;
+        writeln!(formatter, "crc = 0x{:08x}", answer.crc)
     }
 }
 

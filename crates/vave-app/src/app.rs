@@ -1,4 +1,6 @@
 mod output;
+mod pause;
+mod silence;
 #[cfg(not(feature = "measurement"))]
 #[path = "app/no_timing.rs"]
 mod timing;
@@ -7,12 +9,14 @@ mod timing;
 
 use core::{fmt, mem};
 
-use static_cell::StaticCell;
-use vave_demo::{Breaks, ComputedBreaks, Memory, Sound};
+use static_cell::{ConstStaticCell, StaticCell};
+use vave_demo::{Breaks, ComputedBreaks, Keeper, Memory, Sound, TRACKS};
 use vave_engine::Cores;
+use vave_engine::Track;
+use vave_project::ProjectFlash;
 use vave_recovery::LoadReport;
 use vave_ui::{
-    Control, Event, Interface, Picture, ProjectMemory, Region, Schedule, Session, Time, Turn,
+    Control, Event, Interface, Picture, ProjectRequest, Region, Schedule, Session, Time, Turn,
     canvas::Canvas,
 };
 
@@ -23,6 +27,9 @@ use crate::{
     load::{Fault, LoadMeter},
 };
 use output::Output;
+pub use pause::Pause;
+use pause::draw_step;
+use silence::Silence;
 use timing::SongTimer;
 #[cfg(feature = "measurement")]
 use timing::{Demo, SplitTimer};
@@ -49,7 +56,7 @@ const DEMO_SCENE_KEY: u8 = 15;
 ///
 /// A program holds it in a static and lends it to one [`App`].
 pub struct Storage {
-    session: StaticCell<Session>,
+    session: ConstStaticCell<Session>,
     picture: StaticCell<Picture>,
     interface: StaticCell<Interface>,
     sounds: Memory,
@@ -64,14 +71,28 @@ impl fmt::Debug for Storage {
 }
 
 impl Storage {
-    /// Creates the storage.
+    /// Creates the storage. A static with it takes the whole size of a session and of the
+    /// tracks in an image.
+    #[expect(
+        clippy::large_stack_arrays,
+        reason = "a constant or a static holds the value without a copy on the stack"
+    )]
     #[must_use]
     pub const fn new() -> Self {
+        Self::with(Session::new(), [const { Track::new() }; TRACKS])
+    }
+
+    /// Creates the storage with these values in the place of the session and of the tracks, for a program that wants
+    /// a static of zeros, which takes no room in its image.
+    ///
+    /// The [`App`] makes them new before it reads them, so the values have no other effect.
+    #[must_use]
+    pub const fn with(session: Session, tracks: [Track; TRACKS]) -> Self {
         Self {
-            session: StaticCell::new(),
+            session: ConstStaticCell::new(session),
             picture: StaticCell::new(),
             interface: StaticCell::new(),
-            sounds: Memory::new(),
+            sounds: Memory::with(tracks),
             #[cfg(feature = "measurement")]
             breaks: ComputedBreaks::new(),
         }
@@ -84,10 +105,11 @@ impl Default for Storage {
     }
 }
 
-/// Copies the start value from a constant, because no stack of the device can hold it.
 #[inline(never)]
-fn session(cell: &'static StaticCell<Session>) -> &'static mut Session {
-    cell.init_with(|| const { Session::new() })
+fn session(cell: &'static ConstStaticCell<Session>) -> &'static mut Session {
+    let session = cell.take();
+    session.start_anew();
+    session
 }
 
 /// Returns before the next part is set up, so that its temporary copy leaves the stack.
@@ -126,6 +148,7 @@ pub struct App {
     /// Nothing once a measurement has taken the engine.
     sound: Option<Sound>,
     output: Output,
+    silence: Silence,
     schedule: Schedule,
     /// Whether the last step prepared a waveform.
     has_prepared: bool,
@@ -218,6 +241,7 @@ impl App {
             interface: interface(&storage.interface),
             sound: Some(sound),
             output: Output::new(),
+            silence: Silence::new(),
             schedule: Schedule::new(),
             has_prepared: false,
             load,
@@ -304,16 +328,73 @@ impl App {
         self.interface.set_battery(count, is_host_connected);
     }
 
-    /// Saves the song as the first of the `projects`, which the interface offers from then on.
-    pub fn offer_projects(&mut self, projects: &mut ProjectMemory) {
-        projects.offer(self.interface, self.session);
-        self.interface.set_asks_to_save(true);
+    /// Sets the count of the battery below which the caller refuses to write a project.
+    pub fn set_write_limit(&mut self, count: u16) {
+        self.interface.set_write_limit(count);
     }
 
-    /// Saves and opens the projects that the interface asks for. A caller that has offered
-    /// `projects` calls this after each input.
-    pub fn serve_projects(&mut self, projects: &mut ProjectMemory) {
-        projects.serve(self.interface, self.session);
+    /// Saves the song as the first of the `projects`, whose flash is erased. The interface
+    /// offers them from then on. Returns whether the song could be saved.
+    pub fn offer_projects<F: ProjectFlash>(&mut self, projects: &mut Keeper<'_, F>) -> bool {
+        self.interface.set_asks_to_save(true);
+        let saved = projects.offer_as_first(self.interface, self.session);
+        saved.is_ok()
+    }
+
+    /// Lets the user choose one of the saved `projects`, or starts with an empty one if there
+    /// is none. The demo song goes. A load of every project comes before the first picture.
+    pub fn choose_project<F: ProjectFlash>(&mut self, projects: &mut Keeper<'_, F>) {
+        self.session.open_empty();
+        projects.offer(self.interface);
+    }
+
+    /// Saves, opens, copies, and deletes the projects as the interface asks for it, with the
+    /// song stopped. A caller that has offered `projects` calls this between two blocks.
+    /// Returns whether it did anything, which takes longer than a block.
+    ///
+    /// Nothing happens before [`App::due_request`] returns a request.
+    ///
+    /// `between` runs after each step of a write, for what cannot wait for its end. It passes
+    /// the [`Pause`] what the panel tells, and lets it draw.
+    pub fn serve_projects<F: ProjectFlash>(
+        &mut self,
+        projects: &mut Keeper<'_, F>,
+        mut between: impl FnMut(&mut Pause<'_>),
+    ) -> bool {
+        if self.due_request().is_none() {
+            return false;
+        }
+        let (picture, schedule) = (&mut *self.picture, &mut self.schedule);
+        projects.serve(self.interface, self.session, |interface, session| {
+            between(&mut Pause {
+                interface,
+                session,
+                picture,
+                schedule,
+            });
+        });
+        true
+    }
+
+    /// Returns the request for a project that [`App::serve_projects`] would carry out now.
+    ///
+    /// The output fades out first, so there is none until [`App::render`] has given some
+    /// silent blocks. The caller has passed on all but the last of them by then, so an output
+    /// that repeats its two buffers is silent.
+    #[must_use]
+    pub fn due_request(&self) -> Option<ProjectRequest> {
+        let request = self.interface.project_request();
+        request.filter(|_| self.silence.is_reached())
+    }
+
+    /// Shows for a second that projects cannot be saved until the next start.
+    pub const fn show_missing_storage(&mut self) {
+        self.interface.show_failure();
+    }
+
+    /// Ends the present request for a project as failed, when the caller cannot carry it out.
+    pub fn refuse_request<F: ProjectFlash>(&mut self, projects: &mut Keeper<'_, F>) {
+        projects.refuse(self.interface, self.session);
     }
 
     /// Starts a scene of the demo song, as its key on the first screen does.
@@ -371,6 +452,8 @@ impl App {
             }
         }
         self.output.apply(block);
+        let is_waiting = self.interface.project_request().is_some();
+        self.silence.apply(block, is_waiting);
     }
 
     /// Chooses what [`App::render`] writes: the left and the right channel, or half their sum
@@ -442,10 +525,7 @@ impl App {
     /// of them has the brightness of a pulse yet.
     #[must_use]
     pub fn lights(&self, now: Time) -> Option<PanelLights> {
-        (!self.is_measuring()).then(|| PanelLights {
-            on: self.interface.lights(self.session, now).by_number(),
-            pulsing: [0; 2],
-        })
+        (!self.is_measuring()).then(|| pause::lights(self.interface, self.session, now))
     }
 
     /// Prepares the next part of a waveform, or draws the next part of the picture when it
@@ -489,7 +569,13 @@ impl App {
             if turn == Turn::Nothing {
                 return false;
             }
-            self.draw_step(now, show);
+            if self.schedule.begins_round(now) {
+                self.session.sample_values();
+            }
+            let parts = (&mut *self.picture, &mut self.schedule);
+            if draw_step(self.interface, self.session, parts, now, show) {
+                self.load.add_picture();
+            }
         }
         self.load.add_drawing(self.clock.since(start));
         true
@@ -498,26 +584,6 @@ impl App {
     fn time_beside_transfer(&mut self) {
         if let Some(measurement) = &mut self.measurement {
             measurement.step_beside_transfer();
-        }
-    }
-
-    fn draw_step(&mut self, now: Time, show: impl FnMut(Region<'_>)) {
-        if self.schedule.begins_round(now) {
-            self.session.sample_values();
-        }
-        if self.schedule.is_late(now) {
-            self.interface
-                .move_water(self.session, self.schedule.round());
-        }
-        let shown = self.interface.shown(self.session, now);
-        let draw = |canvas: &mut Canvas<'_>| {
-            self.interface.draw(canvas, self.session, now);
-        };
-        let picture = &mut *self.picture;
-        if self.schedule.step(now, picture, shown, draw, show) {
-            self.load.add_picture();
-            self.interface
-                .move_water(self.session, self.schedule.round());
         }
     }
 

@@ -4,20 +4,59 @@ set -euo pipefail
 usage() {
     cat <<'EOT'
 usage: check-flash-code FILE.elf ...
+       check-flash-code --store-read FILE.elf
+       check-flash-code --store-sector FILE.elf
+       check-flash-code --store FILE.elf
 
-Checks that no linked file holds the routine of the board support crate that
-erases and programs flash. Its symbol is fm1_storage_ram_transfer, and its code
-lies in the section .fm1_storage_ram. Also looks for direct constants that reach
-the registers of the flash with scripts/flash-constants, which is a further net and
-no proof. Exits 1 when a file holds the symbol or such a constant, when the section
-is not empty, or when a file has no symbols to look at.
+Checks that no linked file holds a routine that erases and programs flash. There
+are two of them. That of the board support crate has the symbol
+fm1_storage_ram_transfer and the section .fm1_storage_ram, and that of this
+project has the symbol vave_store_write and the section .vave_write. Also looks for
+direct constants that reach the registers of the flash with scripts/flash-constants,
+which is a further net and no proof. Without an option, the routine that only reads,
+with the symbol vave_store_look and the section .vave_look, is rejected too. Exits 1 when a file holds one of the symbols or
+such a constant, when one of the sections is not empty, or when a file has no symbols
+to look at.
+
+With --store-read, FILE.elf is a build that only reads the flash chip. It has to hold
+the reading routine vave_store_look exactly once, in the section .vave_look, which has
+to lie in RAM and must not call or jump to other code. Only this routine may hold the
+direct constants, apart from the function of the test build that reads the settings of
+the controller. Everything else is checked as above, so the routine that writes is
+still rejected.
+
+In each routine that a build holds, scripts/held-address has to find that every byte of an
+address goes to the chip straight from a comparison in the registers of the processor, and
+scripts/flash-commands that every other byte is a command which the routine may send.
+
+The entry of exceptions and the function in which the second processor waits run while the
+flash window is off. In a build with one of the three options for a routine, scripts/window-free-code
+has to find that neither of them, nor what the second processor does after its wait, uses
+the window.
+
+With --store-sector, the same holds for a build that writes one sector or whole
+projects, and it also has to hold vave_store_write, under the same rules.
+
+With --store, FILE.elf is the image for the emulator that saves projects. It has
+to hold the routine of this project exactly once. That one, and the reading
+routine vave_store_look, have to lie in RAM, and neither may call or jump to other
+code. The first routine is still rejected.
 EOT
 }
 
+mode=none
 case "${1:-}" in
     -h | --help)
         usage
         exit 0
+        ;;
+    --store | --store-read | --store-sector)
+        mode="${1#--}"
+        shift
+        [[ $# -eq 1 ]] || {
+            usage >&2
+            exit 2
+        }
         ;;
     "")
         usage >&2
@@ -32,19 +71,108 @@ tools="${toolchain}/llvm/bin"
 work="$(mktemp -d)"
 trap 'rm -rf -- "${work}"' EXIT
 
+# The RAM that the linker assigns to an image.
+ram_start="$((0x01c00000))"
+ram_end="$((0x01c7c000))"
+line_pattern='^ *([0-9a-f]+):'
+
+# Rejects the file when it holds the symbol $1 or something in the section $2.
+reject_routine() {
+    if grep --quiet --line-regexp "$1" <<<"${symbols}"; then
+        die "${file}: rejected, it holds the symbol $1"
+    fi
+    local size
+    size="$(awk -v name="$2" '$1 == name { total += $2 } END { print total + 0 }' <<<"${sections}")"
+    [[ "${size}" -eq 0 ]] || die "${file}: rejected, its section $2 has ${size} bytes"
+}
+
+# Checks that the function $1 is alone in the section $2 and stays in RAM.
+check_routine() {
+    local code count line address other
+    count="$(grep --count --line-regexp "$1" <<<"${symbols}" || true)"
+    [[ "${count}" -eq 1 ]] || die "${file}: rejected, it holds $1 ${count} times"
+    code="$("${toolchain}/llvm/bin/llvm-objdump" --disassemble-all --section="$2" "${work}/plain.elf")"
+    other="$(sed -n 's/^[0-9a-f]* <\(.*\)>:$/\1/p' <<<"${code}" | grep --invert-match --line-regexp -e "$1" -e '__vave_[a-z_]*' || true)"
+    [[ -z "${other}" ]] || die "${file}: rejected, $2 also holds ${other//$'\n'/, }"
+    if grep --quiet --word-regexp call <<<"${code}"; then
+        die "${file}: rejected, $1 calls another function"
+    fi
+    # A second grep that stopped early would end the first with a signal, and the jump would pass.
+    other="$(grep --word-regexp goto <<<"${code}" | grep --invert-match "<$1[+>]" || true)"
+    if [[ -n "${other}" ]]; then
+        die "${file}: rejected, $1 jumps out of its function"
+    fi
+    count=0
+    while IFS= read -r line; do
+        [[ "${line}" =~ ${line_pattern} ]] || continue
+        address="$((16#${BASH_REMATCH[1]}))"
+        [[ "${address}" -ge "${ram_start}" && "${address}" -lt "${ram_end}" ]] ||
+            die "${file}: rejected, $1 is not in RAM"
+        count="$((count + 1))"
+    done <<<"${code}"
+    [[ "${count}" -gt 0 ]] || die "${file}: rejected, $1 holds no code"
+}
+
+# Checks that the routines $@ send only addresses that they have just checked, and only
+# their own commands.
+check_bytes() {
+    local found name
+    local -a writes
+    found="$("${scripts}/held-address" "${tools}" "${file}" "$@")" ||
+        die "${file}: rejected, ${found:-the search for addresses failed}"
+    for name in "$@"; do
+        writes=()
+        [[ "${name}" != vave_store_write ]] || writes=(--writes)
+        found="$("${scripts}/flash-commands" "${writes[@]}" "${tools}" "${file}" "${name}")" ||
+            die "${file}: rejected, ${found:-the search for commands failed}"
+    done
+}
+
 for file in "$@"; do
     symbols="$("${tools}/llvm-nm" --format=just-symbols "${file}")"
     [[ -n "${symbols}" ]] || die "${file}: rejected, it has no symbols"
-    if grep --quiet --line-regexp fm1_storage_ram_transfer <<<"${symbols}"; then
-        die "${file}: rejected, it holds the symbol fm1_storage_ram_transfer"
-    fi
     sections="$("${tools}/llvm-size" --format=sysv "${file}")"
-    size="$(awk '$1 == ".fm1_storage_ram" { total += $2 } END { print total + 0 }' <<<"${sections}")"
-    [[ "${size}" -eq 0 ]] || die "${file}: rejected, its section .fm1_storage_ram has ${size} bytes"
-    "${tools}/llvm-objdump" -d "${file}" >"${work}/disassembly"
+    # The labels of the assembler inside a routine would pass for further functions.
+    "${tools}/llvm-objcopy" --discard-locals "${file}" "${work}/plain.elf"
+    reject_routine fm1_storage_ram_transfer .fm1_storage_ram
+    if [[ "${mode}" == store ]]; then
+        check_routine vave_store_write .vave_write
+        check_routine vave_store_look .vave_look
+        check_bytes vave_store_write vave_store_look
+        printf '%s: only the store writes flash, from RAM\n' "${file}"
+        continue
+    fi
+    routines=()
+    if [[ "${mode}" == store-sector ]]; then
+        check_routine vave_store_write .vave_write
+        routines+=(--routine vave_store_write)
+    else
+        reject_routine vave_store_write .vave_write
+    fi
+    if [[ "${mode}" == none ]]; then
+        reject_routine vave_store_look .vave_look
+    else
+        check_routine vave_store_look .vave_look
+        routines+=(--routine vave_store_look)
+    fi
+    if [[ "${mode}" != none ]]; then
+        found="$("${scripts}/window-free-code" "${tools}" "${file}")" ||
+            die "${file}: rejected, ${found:-the search for uses of the flash window failed}"
+    fi
+    case "${mode}" in
+        store-sector) check_bytes vave_store_write vave_store_look ;;
+        store-read) check_bytes vave_store_look ;;
+    esac
+    # The labels of jump tables stay, because flash-constants needs them.
+    "${tools}/llvm-objcopy" --wildcard --strip-symbol='.Ltmp*' "${file}" "${work}/labels.elf"
+    "${tools}/llvm-objdump" -d "${work}/labels.elf" >"${work}/disassembly"
     "${tools}/llvm-objdump" -h "${file}" >"${work}/sections"
     "${tools}/llvm-objcopy" --output-target=binary "${file}" "${work}/image.bin"
-    found="$("${scripts}/flash-constants" "${work}"/{disassembly,sections,image.bin})" \
+    found="$("${scripts}/flash-constants" "${routines[@]}" "${work}"/{disassembly,sections,image.bin})" \
         || die "${file}: rejected, ${found:-the search for constants failed}"
-    printf '%s: no storage routine of the board support crate, and no direct constant that reaches the flash\n' "${file}"
+    case "${mode}" in
+        store-sector) printf '%s: only the driver of the store reaches the flash, from RAM\n' "${file}" ;;
+        store-read) printf '%s: only the routine that reads reaches the flash, from RAM, and it sends the chip only commands that read\n' "${file}" ;;
+        *) printf '%s: no routine that erases or programs flash, and no direct constant that reaches the flash\n' "${file}" ;;
+    esac
 done

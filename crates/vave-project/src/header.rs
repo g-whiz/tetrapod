@@ -1,6 +1,6 @@
 use crate::{
-    ProjectName, ProjectSlot,
-    counts::{BODY_BYTES, NAME_BYTES, PAGE_BYTES},
+    ProjectSlot,
+    counts::{BODY_BYTES, PAGE_BYTES},
     crc::Crc,
 };
 
@@ -12,6 +12,8 @@ const CONFIRMATION_MAGIC: [u8; 4] = *b"VBPC";
 
 /// The bytes of the header that its CRC covers.
 const COVERED: usize = 36;
+/// The number of bytes without a meaning at the end of those.
+const RESERVED: usize = 16;
 
 /// The beginning of a flash place, which says what the place holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -21,8 +23,8 @@ pub(crate) struct Header {
     pub(crate) sequence: u32,
     pub(crate) length: u16,
     pub(crate) body_crc: u32,
-    pub(crate) name: [u8; NAME_BYTES],
-    pub(crate) reserved: [u8; 5],
+    /// Whether the bytes without a meaning are 0, as this crate writes them.
+    pub(crate) is_reserved_zero: bool,
     /// The CRC of the header itself.
     pub(crate) crc: u32,
 }
@@ -33,7 +35,6 @@ impl Header {
         slot: ProjectSlot,
         sequence: u32,
         (length, body_crc): (u16, u32),
-        name: &ProjectName,
     ) -> Self {
         let mut header = Self {
             version: FORMAT_VERSION,
@@ -41,8 +42,7 @@ impl Header {
             sequence,
             length,
             body_crc,
-            name: *name.bytes(),
-            reserved: [0; 5],
+            is_reserved_zero: true,
             crc: 0,
         };
         header.crc = Crc::of(&header.covered());
@@ -68,24 +68,20 @@ impl Header {
             return None;
         }
         let [_, _, _, _, v0, v1, slot, r0, rest @ ..] = *covered;
-        let [s0, s1, s2, s3, l0, l1, l2, l3, c0, c1, c2, c3, rest @ ..] = rest;
         let [
-            n0,
-            n1,
-            n2,
-            n3,
-            n4,
-            n5,
-            n6,
-            n7,
-            n8,
-            n9,
-            n10,
-            n11,
-            r1,
-            r2,
-            r3,
-            r4,
+            s0,
+            s1,
+            s2,
+            s3,
+            l0,
+            l1,
+            l2,
+            l3,
+            c0,
+            c1,
+            c2,
+            c3,
+            reserved @ ..,
         ] = rest;
         let header = Self {
             version: u16::from_le_bytes([v0, v1]),
@@ -93,8 +89,7 @@ impl Header {
             sequence: u32::from_le_bytes([s0, s1, s2, s3]),
             length: u16::try_from(u32::from_le_bytes([l0, l1, l2, l3])).ok()?,
             body_crc: u32::from_le_bytes([c0, c1, c2, c3]),
-            name: [n0, n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11],
-            reserved: [r0, r1, r2, r3, r4],
+            is_reserved_zero: r0 == 0 && reserved == [0; RESERVED],
             crc,
         };
         let is_valid =
@@ -133,8 +128,6 @@ impl Header {
         let [s0, s1, s2, s3] = self.sequence.to_le_bytes();
         let [l0, l1] = self.length.to_le_bytes();
         let [c0, c1, c2, c3] = self.body_crc.to_le_bytes();
-        let [n0, n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11] = self.name;
-        let [r0, r1, r2, r3, r4] = self.reserved;
         [
             m0,
             m1,
@@ -143,7 +136,7 @@ impl Header {
             v0,
             v1,
             self.slot.number(),
-            r0,
+            0,
             s0,
             s1,
             s2,
@@ -156,22 +149,22 @@ impl Header {
             c1,
             c2,
             c3,
-            n0,
-            n1,
-            n2,
-            n3,
-            n4,
-            n5,
-            n6,
-            n7,
-            n8,
-            n9,
-            n10,
-            n11,
-            r1,
-            r2,
-            r3,
-            r4,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
         ]
     }
 }

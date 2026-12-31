@@ -33,7 +33,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
     (
         "second processor that never starts for the sound of a release build",
         |images| {
-            let mut unit = images.release(PATIENT);
+            let mut unit = images.release_with_song(PATIENT);
             unit.bus().cpu1_rules.never_starts = true;
             let mut unit = playing(unit)?;
             unit.soc().periph.audio.clear();
@@ -53,7 +53,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
     (
         "second processor that stops during the sound of a release build",
         |images| {
-            let mut unit = playing(images.release(PATIENT))?;
+            let mut unit = playing(images.release_with_song(PATIENT))?;
             unit.bus().cpu1_rules.stops_after = Some(0);
             unit.expect_no_reset(100)?;
             unit.soc().periph.audio.clear();

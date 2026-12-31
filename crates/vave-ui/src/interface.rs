@@ -25,7 +25,7 @@ use crate::{
     draw,
     notes::{self, NotePlace, PAGE_STEPS, PAGES, ValuePage},
     pages::{self, CARDS, Knobs, Page},
-    projects::{PROJECTS, RequestOutcome},
+    projects::{PROJECTS, RequestOutcome, StoredProject},
     session::{NO_SOUND, UndoKey},
     sound::{HIT_NUMBERS, HITS, HitIndex, KIT_PITCH, Sounds, place, with_engine, with_type},
     waves::{self, Part, Progress, Waves},
@@ -49,6 +49,9 @@ const DOUBLE_TAP_MILLIS: u32 = 250;
 /// After this many milliseconds without a turn, the next one is another step of the undo.
 const PAUSE_MILLIS: u32 = 1_000;
 
+/// How long a write of a project lasts until its sign shows, in milliseconds. One in RAM ends
+/// before.
+const WRITE_SIGN_MILLIS: u32 = 200;
 /// How long the sign of a failed request for a project shows, in milliseconds.
 const FAILURE_MILLIS: u32 = 1_000;
 
@@ -111,12 +114,59 @@ pub enum Screen {
     Sends,
     /// The list of projects.
     Projects,
+    /// What the user can do with the selected project: copy it or delete it.
+    ProjectActions,
+    /// The question whether to delete the selected project.
+    DeleteQuestion,
     /// The question whether to save before another project opens.
     SaveQuestion,
     /// The values of the whole project, with the battery.
     Settings,
     /// The settings of a recording.
     Recording,
+}
+
+impl Projects {
+    fn stored(&self, number: ProjectNumber) -> &StoredProject {
+        let stored = self.stored.get(number.index());
+        stored.unwrap_or(&StoredProject::Empty)
+    }
+
+    fn set_stored(&mut self, number: ProjectNumber, project: &StoredProject) {
+        if let Some(stored) = self.stored.get_mut(number.index()) {
+            *stored = *project;
+        }
+    }
+
+    /// Returns what the selected action does, or `None` if it is not possible now. A new
+    /// project that is open takes its place before it is saved.
+    fn action(&self) -> Option<ProjectAction> {
+        if self.is_right {
+            Some(ProjectAction::Delete)
+        } else {
+            self.copy_target().map(ProjectAction::Copy)
+        }
+    }
+
+    /// Returns the place that a copy of the selected project would get, if there can be one.
+    fn copy_target(&self) -> Option<ProjectNumber> {
+        let mut places = ProjectNumber::all();
+        let is_free = |place: &ProjectNumber| *self.stored(*place) == StoredProject::Empty;
+        let to = places.find(|place| is_free(place) && Some(*place) != self.open)?;
+        let is_ready = matches!(
+            self.stored(self.selected),
+            StoredProject::Ready(_) | StoredProject::Older(_)
+        );
+        is_ready.then_some(to)
+    }
+}
+
+/// Something that the user can do with a saved project.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProjectAction {
+    /// Copy it to this place.
+    Copy(ProjectNumber),
+    Delete,
 }
 
 impl Screen {
@@ -131,7 +181,10 @@ impl Screen {
             Self::Modulator => Self::Modulators,
             Self::Connections => Self::Modulator,
             Self::Note => Self::Steps,
-            Self::Overview | Self::Projects | Self::SaveQuestion => Self::Projects,
+            Self::DeleteQuestion => Self::ProjectActions,
+            Self::Overview | Self::Projects | Self::ProjectActions | Self::SaveQuestion => {
+                Self::Projects
+            }
             Self::Mixer
             | Self::Effects
             | Self::FirstFree
@@ -257,16 +310,21 @@ struct Replay {
 /// The list of projects, and what the user does with it.
 #[derive(Clone, Debug)]
 struct Projects {
-    stored: [Option<Miniature>; PROJECTS],
-    /// The project that is open, and what it looked like when the list opened.
-    open: ProjectNumber,
+    stored: [StoredProject; PROJECTS],
+    /// The project that is open, and what it looked like when the list opened. Before the
+    /// first choice of a project, none is.
+    open: Option<ProjectNumber>,
     present: Miniature,
     selected: ProjectNumber,
-    /// Whether the question has the choice that does not save.
-    discards: bool,
+    /// Whether the right one of two cards is selected: not to save, or to delete.
+    is_right: bool,
     request: Option<ProjectRequest>,
     /// The project that opens after the request to save.
     next: Option<ProjectNumber>,
+    /// Since when the present request writes, as far as the interface has learned of it.
+    writes_since: Option<Time>,
+    /// Whether the sign of a write shows.
+    shows_write: bool,
 }
 
 /// The sign that a request for a project failed.
@@ -288,6 +346,8 @@ struct LostNote {
 /// What shows over the screen for a short time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Sign {
+    /// The flash is written.
+    Write,
     /// A request for a project failed.
     Failure,
     /// The song begins after this number of beats.
@@ -499,6 +559,13 @@ impl Interface {
         self.lost.get(usize::from(track.number())) == Some(&true)
     }
 
+    /// Sets the count below which the device writes no project. SAVE, a copy, and a deletion
+    /// are then off, also without a count, until three readings in a row have reached it.
+    /// Without this call, they need no battery.
+    pub fn set_write_limit(&mut self, count: u16) {
+        self.battery.set_write_limit(count);
+    }
+
     /// Returns why the song refused a change since the last call, if it did.
     pub const fn take_refusal(&mut self) -> Option<HistoryError> {
         self.refusal.take()
@@ -507,23 +574,33 @@ impl Interface {
     /// Lets a tap on HOME open the list of projects from the overview, and SAVE save.
     ///
     /// `stored` holds what the places of the projects show, and `open` is the place of
-    /// the session. A device that cannot save leaves this call out, and then neither HOME
+    /// the session. Without one, the list shows now, and nothing else does until the user has
+    /// chosen a project. A device that cannot save leaves this call out, and then neither HOME
     /// nor SAVE does this.
-    pub fn offer_projects(&mut self, stored: &[Option<Miniature>; 4], open: ProjectNumber) {
+    pub fn offer_projects(&mut self, stored: &[StoredProject; 4], open: Option<ProjectNumber>) {
+        let mut places = ProjectNumber::all().zip(stored);
+        let saved = places.find(|(_, stored)| **stored != StoredProject::Empty);
+        let first = saved.map_or(ProjectNumber::default(), |(number, _)| number);
         self.projects = Some(Projects {
             stored: *stored,
             open,
             present: Miniature::EMPTY,
-            selected: open,
-            discards: false,
+            selected: open.unwrap_or(first),
+            is_right: false,
             request: None,
             next: None,
+            writes_since: None,
+            shows_write: false,
         });
+        if open.is_none() {
+            self.screen = Screen::Projects;
+        }
         self.events = self.events.wrapping_add(1);
     }
 
     /// Sets whether the interface asks before it opens another project while the present
-    /// one has unsaved changes. At first, it saves them without a question.
+    /// one has unsaved changes. At first, it saves them without a question. It always asks while
+    /// the battery is too low for a save, because the changes are lost then.
     pub const fn set_asks_to_save(&mut self, asks: bool) {
         self.asks_to_save = asks;
     }
@@ -540,10 +617,19 @@ impl Interface {
 
     /// Ends the present request. After this, the caller asks for the next one.
     ///
+    /// `stored` is what the place of the request holds now, read from where the projects are
+    /// kept, also after a failure. For a copy, this is the place of the new project. After a failed
+    /// deletion of the open project, SAVE saves the session, which may be all that is left of it.
+    ///
     /// After a failure, a red sign shows for a second over the present screen, and the list
     /// of projects shows in place of the question. A failed save leaves the project unsaved,
     /// and a project that was to open after it does not open.
-    pub fn finish_project_request(&mut self, session: &mut Session, outcome: RequestOutcome) {
+    pub fn finish_project_request(
+        &mut self,
+        session: &mut Session,
+        outcome: RequestOutcome,
+        stored: &StoredProject,
+    ) {
         self.events = self.events.wrapping_add(1);
         let Some(projects) = &mut self.projects else {
             return;
@@ -551,36 +637,73 @@ impl Interface {
         let Some(request) = projects.request.take() else {
             return;
         };
+        projects.writes_since = None;
+        projects.shows_write = false;
+        projects.set_stored(request.place(), stored);
         let next = projects.next.take();
         self.failure = match outcome {
             RequestOutcome::Done => None,
             RequestOutcome::Failed => Some(Failure { since: None }),
         };
         match (request, outcome) {
-            (ProjectRequest::Save(number), RequestOutcome::Done) => {
+            (ProjectRequest::Save(_), RequestOutcome::Done) => {
                 projects.present = Miniature::of(session.song());
-                if let Some(stored) = projects.stored.get_mut(number.index()) {
-                    *stored = Some(projects.present);
-                }
                 projects.request = next.map(ProjectRequest::Open);
                 session.set_saved();
             }
             (ProjectRequest::Open(number), RequestOutcome::Done) => {
-                projects.open = number;
+                projects.open = Some(number);
                 self.look_from_start();
             }
-            (ProjectRequest::Save(_) | ProjectRequest::Open(_), RequestOutcome::Failed) => {
-                if self.screen == Screen::SaveQuestion {
+            (ProjectRequest::Copy(_, to), RequestOutcome::Done) => {
+                projects.selected = to;
+                self.show(Screen::Projects, session);
+                self.look_at_project(session);
+            }
+            (ProjectRequest::Delete(number), RequestOutcome::Done) => {
+                if projects.open == Some(number) {
+                    session.open_empty();
+                    self.look_from_start();
+                }
+                self.show(Screen::Projects, session);
+                self.look_at_project(session);
+            }
+            (_, RequestOutcome::Failed) => {
+                if projects.open.map(ProjectRequest::Delete) == Some(request) {
+                    session.set_unsaved();
+                }
+                if matches!(
+                    self.screen,
+                    Screen::SaveQuestion | Screen::ProjectActions | Screen::DeleteQuestion
+                ) {
                     self.show(Screen::Projects, session);
+                    self.look_at_project(session);
                 }
             }
         }
     }
 
+    /// Sets what a place holds that no request has named, when the keeper of the projects has
+    /// looked at it again.
+    pub fn set_stored_project(&mut self, number: ProjectNumber, stored: &StoredProject) {
+        if let Some(projects) = &mut self.projects {
+            projects.set_stored(number, stored);
+            self.events = self.events.wrapping_add(1);
+        }
+    }
+
+    /// Shows the sign of a failed request for a second, for example because the device cannot
+    /// store projects at all.
+    pub const fn show_failure(&mut self) {
+        self.failure = Some(Failure { since: None });
+        self.events = self.events.wrapping_add(1);
+    }
+
     /// Lets the taps take effect that wait for a second one, reads the count of the battery, and
     /// lets the values follow that the modulators move.
     ///
-    /// Nothing does while a request for a project waits. Also takes the sign of a failed
+    /// Nothing does while a request for a project waits, except that a disk shows over the
+    /// screen once a write takes a fifth of a second. Also takes the sign of a failed
     /// request away after a second, even during such a request.
     pub fn advance(&mut self, session: &mut Session, now: Time) {
         self.follow_values(session);
@@ -595,6 +718,7 @@ impl Interface {
         }
         self.forget_turned_macro(now);
         if self.project_request().is_some() {
+            self.show_write(now);
             return;
         }
         self.store_recorded(session, now);
@@ -610,6 +734,21 @@ impl Interface {
             self.replay_sound(session, now);
         }
         self.end_sounds_of_others(played, session);
+    }
+
+    /// Shows the sign of a write once the present request has written for a while.
+    fn show_write(&mut self, now: Time) {
+        let Some(projects) = &mut self.projects else {
+            return;
+        };
+        if projects.shows_write || !projects.request.is_some_and(ProjectRequest::writes) {
+            return;
+        }
+        let since = *projects.writes_since.get_or_insert(now);
+        if now.millis_since(since) >= WRITE_SIGN_MILLIS {
+            projects.shows_write = true;
+            self.events = self.events.wrapping_add(1);
+        }
     }
 
     /// Moves the water on the overview, at most every 40 ms. The caller calls it once after each
@@ -724,35 +863,55 @@ impl Interface {
         self.battery.charge()
     }
 
-    /// Returns whether a place of the list holds a project, its picture, and whether it is
-    /// the open one.
-    pub(crate) fn project(&self, number: ProjectNumber) -> (Option<&Miniature>, bool) {
+    /// Returns what a place of the list shows, and whether it is the open one.
+    pub(crate) fn project(&self, number: ProjectNumber) -> (StoredProject, bool) {
         let Some(projects) = &self.projects else {
-            return (None, false);
+            return (StoredProject::Empty, false);
         };
-        let is_open = number == projects.open;
-        let stored = projects.stored.get(number.index()).and_then(Option::as_ref);
-        let picture = if is_open {
-            Some(&projects.present)
-        } else {
-            stored
+        let is_open = projects.open == Some(number);
+        let project = match *projects.stored(number) {
+            StoredProject::Older(_) if is_open => StoredProject::Older(projects.present),
+            _ if is_open => StoredProject::Ready(projects.present),
+            stored => stored,
         };
-        (picture, is_open)
+        (project, is_open)
+    }
+
+    /// Returns whether the user still has to choose the first project.
+    fn is_choosing_first(&self) -> bool {
+        let projects = self.projects.as_ref();
+        projects.is_some_and(|projects| projects.open.is_none())
+    }
+
+    /// Returns what the selected card of the project actions does, or `None` if it is not
+    /// possible now.
+    pub(crate) fn project_action(&self) -> Option<ProjectAction> {
+        self.projects.as_ref()?.action()
+    }
+
+    /// Returns whether the selected project can be copied now, whichever card is selected.
+    pub(crate) fn can_copy_project(&self) -> bool {
+        let projects = self.projects.as_ref();
+        projects.is_some_and(|projects| projects.copy_target().is_some())
     }
 
     pub(crate) fn selected_project(&self) -> Option<ProjectNumber> {
         Some(self.projects.as_ref()?.selected)
     }
 
-    /// Returns whether the question has the choice that does not save.
-    pub(crate) fn discards(&self) -> bool {
+    /// Returns whether the right one of the two cards on the screen is selected.
+    pub(crate) fn is_right(&self) -> bool {
         self.projects
             .as_ref()
-            .is_some_and(|projects| projects.discards)
+            .is_some_and(|projects| projects.is_right)
     }
 
     /// Returns what shows over the screen now.
     pub(crate) fn sign(&self, session: &Session) -> Option<Sign> {
+        let projects = self.projects.as_ref();
+        if projects.is_some_and(|projects| projects.shows_write) {
+            return Some(Sign::Write);
+        }
         if self.failure.is_some() {
             return Some(Sign::Failure);
         }
@@ -941,7 +1100,11 @@ impl Interface {
         if self.held_clip().is_some() && button != Button::Edit {
             return Light::Off;
         }
-        let is_question = self.screen == Screen::SaveQuestion;
+        if self.is_choosing_first() && !matches!(button, Button::Sel | Button::Edit | Button::Home)
+        {
+            return Light::Off;
+        }
+        let can_write = self.battery.can_write();
         match button {
             Button::Play if session.is_running() => Light::Beat,
             Button::Home => Light::solid_if(match self.screen {
@@ -964,36 +1127,22 @@ impl Interface {
                 | Screen::Inserts
                 | Screen::Insert
                 | Screen::Sends
+                | Screen::ProjectActions
+                | Screen::DeleteQuestion
                 | Screen::SaveQuestion
                 | Screen::Settings
                 | Screen::Recording => true,
             }),
             Button::Save => Light::solid_if(
-                is_question
-                    || self.projects.is_some() && session.is_unsaved() && !session.is_running(),
+                can_write
+                    && (self.screen == Screen::SaveQuestion
+                        || !self.is_question()
+                            && self.screen != Screen::ProjectActions
+                            && self.projects.is_some()
+                            && session.is_unsaved()
+                            && !session.is_running()),
             ),
-            Button::Sel => Light::solid_if(match self.screen {
-                Screen::Projects | Screen::SaveQuestion | Screen::Modulators => true,
-                Screen::Engines => self.engine == ENGINE_IN_USE,
-                Screen::Overview
-                | Screen::Mixer
-                | Screen::Effects
-                | Screen::FirstFree
-                | Screen::SecondFree
-                | Screen::ThirdFree
-                | Screen::Track
-                | Screen::Steps
-                | Screen::Note
-                | Screen::Chop
-                | Screen::Modulator
-                | Screen::Connections
-                | Screen::Sound
-                | Screen::Inserts
-                | Screen::Insert
-                | Screen::Sends
-                | Screen::Settings
-                | Screen::Recording => false,
-            }),
+            Button::Sel => Light::solid_if(self.can_select()),
             Button::Edit => Light::solid_if(self.edit_target(session).is_some()),
             Button::Seq if self.can_open_steps() => Light::Pulse,
             Button::Play => Light::Solid,
@@ -1018,6 +1167,42 @@ impl Interface {
         }
     }
 
+    /// Returns whether the screen asks a question about a project, so that nothing else may change
+    /// the song before the answer.
+    const fn is_question(&self) -> bool {
+        matches!(self.screen, Screen::DeleteQuestion | Screen::SaveQuestion)
+    }
+
+    /// Returns whether SEL has a function on the present screen.
+    fn can_select(&self) -> bool {
+        let can_write = self.battery.can_write();
+        match self.screen {
+            Screen::Projects | Screen::Modulators => true,
+            Screen::SaveQuestion => can_write || self.is_right(),
+            Screen::ProjectActions => can_write && self.project_action().is_some(),
+            Screen::DeleteQuestion => can_write,
+            Screen::Engines => self.engine == ENGINE_IN_USE,
+            Screen::Overview
+            | Screen::Mixer
+            | Screen::Effects
+            | Screen::FirstFree
+            | Screen::SecondFree
+            | Screen::ThirdFree
+            | Screen::Track
+            | Screen::Steps
+            | Screen::Note
+            | Screen::Chop
+            | Screen::Modulator
+            | Screen::Connections
+            | Screen::Sound
+            | Screen::Inserts
+            | Screen::Insert
+            | Screen::Sends
+            | Screen::Settings
+            | Screen::Recording => false,
+        }
+    }
+
     /// Returns whether the screen belongs to a track or lets the user select one, so that the
     /// buttons lead to the envelope, the effects, and the modulators of this track.
     const fn shows_one_track(&self) -> bool {
@@ -1037,6 +1222,8 @@ impl Interface {
             | Screen::Insert
             | Screen::Sends
             | Screen::Projects
+            | Screen::ProjectActions
+            | Screen::DeleteQuestion
             | Screen::SaveQuestion
             | Screen::Settings
             | Screen::Recording => false,
@@ -1080,6 +1267,8 @@ impl Interface {
             | Screen::Modulators
             | Screen::Sends
             | Screen::Projects
+            | Screen::ProjectActions
+            | Screen::DeleteQuestion
             | Screen::SaveQuestion
             | Screen::Settings
             | Screen::Recording => false,
@@ -1108,6 +1297,8 @@ impl Interface {
             | Screen::Connections
             | Screen::Sends
             | Screen::Projects
+            | Screen::ProjectActions
+            | Screen::DeleteQuestion
             | Screen::SaveQuestion
             | Screen::Settings
             | Screen::Recording => false,
@@ -1119,8 +1310,7 @@ impl Interface {
         let (action, works) = match (held, button) {
             (Button::Glo, Button::OctaveDown | Button::OctaveUp) => {
                 let is_redo = button == Button::OctaveUp;
-                let works =
-                    self.screen != Screen::SaveQuestion && self.can_go_back(is_redo, session);
+                let works = !self.is_question() && self.can_go_back(is_redo, session);
                 (HeldAction::GoBack { is_redo }, works)
             }
             (Button::Glo, Button::Home) => (HeldAction::Overview, self.screen != Screen::Overview),
@@ -1261,6 +1451,8 @@ impl Interface {
                 | Screen::Engines
                 | Screen::Sends
                 | Screen::Projects
+                | Screen::ProjectActions
+                | Screen::DeleteQuestion
                 | Screen::SaveQuestion,
             ) => is_down,
         }
@@ -1394,6 +1586,8 @@ impl Interface {
                 | Screen::Insert
                 | Screen::Sends
                 | Screen::Projects
+                | Screen::ProjectActions
+                | Screen::DeleteQuestion
                 | Screen::SaveQuestion
                 | Screen::Settings
                 | Screen::Recording,
@@ -1428,6 +1622,8 @@ impl Interface {
             | Screen::Projects
             | Screen::SaveQuestion
             | Screen::Settings
+            | Screen::ProjectActions
+            | Screen::DeleteQuestion
             | Screen::Recording => false,
         }
     }
@@ -1547,7 +1743,9 @@ impl Interface {
             Button::OctaveUp => self.press_octave(1, session),
             Button::Sel => match self.screen {
                 Screen::Projects => self.choose_project(session),
-                Screen::SaveQuestion => self.leave_project(!self.discards(), session),
+                Screen::ProjectActions => self.choose_action(session),
+                Screen::DeleteQuestion => self.delete_project(session),
+                Screen::SaveQuestion => self.leave_project(!self.is_right(), session),
                 Screen::Engines => self.show(Screen::Track, session),
                 Screen::Modulators => self.open_modulator(session),
                 Screen::Overview
@@ -1668,8 +1866,12 @@ impl Interface {
         });
         let is_overview = self.screen == Screen::Overview;
         let shows_effect = self.screen == Screen::Inserts && self.effect(session).kind().is_some();
+        let is_saved = self.screen == Screen::Projects
+            && self.projects.as_ref().is_some_and(|projects| {
+                *projects.stored(projects.selected) != StoredProject::Empty
+            });
         let shows_modulator = matches!(self.screen, Screen::Modulators | Screen::Modulator);
-        let is_sound = self.shows_sound() || shows_effect || shows_modulator;
+        let is_sound = self.shows_sound() || shows_effect || is_saved || shows_modulator;
         (is_sound || is_free && (is_overview || self.shows_chops())).then_some(Target::Selection)
     }
 
@@ -1759,6 +1961,12 @@ impl Interface {
             Target::Selection if self.screen == Screen::Modulators => self.open_modulator(session),
             Target::Selection if self.screen == Screen::Modulator => self.open_connections(session),
             Target::Selection if self.screen == Screen::Inserts => self.open_effect(session),
+            Target::Selection if self.screen == Screen::Projects => {
+                if let Some(projects) = &mut self.projects {
+                    projects.is_right = false;
+                }
+                self.show(Screen::ProjectActions, session);
+            }
             Target::Selection if self.shows_chops() => self.open_chop(session),
             Target::Selection if self.shows_sound() => {
                 self.sound_page = match Session::kind(self.track) {
@@ -1805,7 +2013,7 @@ impl Interface {
             let Some(projects) = &mut self.projects else {
                 return;
             };
-            projects.selected = projects.open;
+            projects.selected = projects.open.unwrap_or(projects.selected);
         }
         self.show(above, session);
         self.leave_what_is_gone(session);
@@ -1838,31 +2046,60 @@ impl Interface {
     /// or the interface asks.
     fn choose_project(&mut self, session: &mut Session) {
         self.finish_notes(session);
+        let can_write = self.battery.can_write();
         let Some(projects) = &mut self.projects else {
             return;
         };
-        if projects.selected == projects.open {
+        if projects.open == Some(projects.selected) {
             self.show(Screen::Overview, session);
-        } else if session.is_unsaved() && self.asks_to_save {
-            projects.discards = false;
+        } else if session.is_unsaved() && (self.asks_to_save || !can_write) {
+            projects.is_right = !can_write;
             self.show(Screen::SaveQuestion, session);
         } else {
             self.leave_project(session.is_unsaved(), session);
         }
     }
 
-    /// Stops playback and asks for the selected project.
+    /// Stops playback and asks for the selected project, after a save of the present one if the
+    /// user wants it.
     fn leave_project(&mut self, saves: bool, session: &mut Session) {
         self.finish_notes(session);
         self.finish_take(session);
         let Some(projects) = &mut self.projects else {
             return;
         };
-        if saves {
-            projects.request = Some(ProjectRequest::Save(projects.open));
-            projects.next = Some(projects.selected);
-        } else {
-            projects.request = Some(ProjectRequest::Open(projects.selected));
+        let open = projects.open.filter(|_| saves);
+        let selected = projects.selected;
+        projects.next = open.map(|_| selected);
+        let request = open.map_or(ProjectRequest::Open(selected), ProjectRequest::Save);
+        self.request_project(request, session);
+    }
+
+    /// Stops playback and asks the keeper of the projects for something.
+    fn request_project(&mut self, request: ProjectRequest, session: &mut Session) {
+        if session.is_running() {
+            session.command(Command::Stop);
+        }
+        if let Some(projects) = &mut self.projects {
+            projects.request = Some(request);
+        }
+    }
+
+    /// Copies the selected project, or asks whether to delete it.
+    fn choose_action(&mut self, session: &mut Session) {
+        let from = self.selected_project();
+        match (self.project_action(), from) {
+            (Some(ProjectAction::Copy(to)), Some(from)) => {
+                self.request_project(ProjectRequest::Copy(from, to), session);
+            }
+            (Some(ProjectAction::Delete), _) => self.show(Screen::DeleteQuestion, session),
+            (None, _) | (_, None) => {}
+        }
+    }
+
+    fn delete_project(&mut self, session: &mut Session) {
+        if let Some(number) = self.selected_project() {
+            self.request_project(ProjectRequest::Delete(number), session);
         }
     }
 
@@ -1871,7 +2108,7 @@ impl Interface {
         self.finish_notes(session);
         self.finish_take(session);
         if let Some(projects) = &mut self.projects {
-            projects.request = Some(ProjectRequest::Save(projects.open));
+            projects.request = projects.open.map(ProjectRequest::Save);
         }
     }
 
@@ -1936,6 +2173,8 @@ impl Interface {
                 | Screen::Connections
                 | Screen::Inserts
                 | Screen::Projects
+                | Screen::ProjectActions
+                | Screen::DeleteQuestion
                 | Screen::SaveQuestion
                 | Screen::Settings
                 | Screen::Recording
@@ -2056,6 +2295,8 @@ impl Interface {
             | Screen::Modulators
             | Screen::Connections
             | Screen::Projects
+            | Screen::ProjectActions
+            | Screen::DeleteQuestion
             | Screen::SaveQuestion => {}
             Screen::Settings => self.turn_setting(number, detents, session),
             Screen::Recording => {
@@ -2103,6 +2344,8 @@ impl Interface {
             | Screen::Connections
             | Screen::Sends
             | Screen::Projects
+            | Screen::ProjectActions
+            | Screen::DeleteQuestion
             | Screen::SaveQuestion
             | Screen::Settings
             | Screen::Recording => {}
@@ -2196,9 +2439,9 @@ impl Interface {
                     projects.selected = projects.selected.moved(detents);
                 }
             }
-            (Screen::SaveQuestion, _) => {
+            (Screen::SaveQuestion | Screen::ProjectActions, _) => {
                 if let Some(projects) = &mut self.projects {
-                    projects.discards = detents > 0;
+                    projects.is_right = detents > 0;
                 }
             }
             (Screen::Chop, _) => {
@@ -2227,6 +2470,7 @@ impl Interface {
                 | Screen::Modulator
                 | Screen::Engines
                 | Screen::Sends
+                | Screen::DeleteQuestion
                 | Screen::Settings
                 | Screen::Recording,
                 _,
@@ -2827,6 +3071,8 @@ impl Interface {
                 | Screen::Insert
                 | Screen::Sends
                 | Screen::Projects
+                | Screen::ProjectActions
+                | Screen::DeleteQuestion
                 | Screen::SaveQuestion
                 | Screen::Settings
                 | Screen::Recording,

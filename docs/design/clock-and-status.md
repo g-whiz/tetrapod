@@ -140,7 +140,7 @@ The code writes the record with the result `0x03` before it changes anything, an
 The address is chosen for these reasons:
 
 - `0x01C7F000..0x01C7F800` kept every sampled word over a core reset, the entry into download mode, and the upload of a program that reads RAM. This was measured on one FM-1 with M-Bootloader 1.2 [ISA-APP]. On this unit, with M-Bootloader 3.1, the first 268 bytes kept their contents over a restart into V15 and a second entry into download mode (Section 4.7 of `docs/research/device-safety.md`).
-- The boot record ends at `0x01C7F014`, and the other records of the core and of the test build lie in `0x01C7F0C0..0x01C7F14C` (Sections 6 and 10 of `docs/design/recovery-core.md`).
+- The boot record ends at `0x01C7F014`, and the other records of the core and of the test build lie in `0x01C7F0C0..0x01C7F188` (Sections 6 and 10 of `docs/design/recovery-core.md`).
 - The linker assigns no RAM from `0x01C7C000` upwards [BSP-LD]. The request for download mode and the data that M-Bootloader keeps start at `0x01C7FD80` [MBOOT-SPEC].
 - M-Bootloader works in `0x01C02000..0x01C0A800`. It unpacks its second stage and staged updates from `0x01C0A800`, and the images that it links there end by `0x01C16800` [MBOOT-SPEC] [MBOOT-MAKE]. The two slots of the flash loader end at `0x01C30000`.
 

@@ -19,8 +19,10 @@ recovery-hashes cover everything in the image that can reach the hardware:
     is a procedural macro.
   - The features that the image names are those that Cargo turned on.
   - No other crate of the workspace has a feature turned on, because the image names
-    only those of the firmware. The one exception is the measurement of vave-app,
-    which a test build has and no other build may have.
+    only those of the firmware. The exceptions are the measurement of vave-app, which a
+    test build has and no other build may have, and those of vave-hal, which has
+    flash-read exactly with store-read, also flash-sector exactly with store-sector, and
+    all three of its features for writing exactly with store.
   - Each crate of the workspace has the edition of the workspace. In an older one, some
     unsafe code needs no word for it.
   - No Python file in scripts/ has the name of a module of the standard library, and
@@ -72,8 +74,16 @@ def named_features(image):
 def features_of(crate, enabled):
     """Returns the features that a crate of the workspace has beside the firmware with the
     features `enabled`."""
-    is_test_build = any("recovery-test" in names.split(",") for names in enabled)
-    return ["measurement"] if crate == "vave-app" and is_test_build else []
+    enabled = {name for names in enabled for name in names.split(",")}
+    if crate == "vave-app" and "recovery-test" in enabled:
+        return ["measurement"]
+    if crate == "vave-hal" and "store" in enabled:
+        return ["flash-read", "flash-sector", "flash-store"]
+    if crate == "vave-hal" and "store-sector" in enabled:
+        return ["flash-read", "flash-sector"]
+    if crate == "vave-hal" and "store-read" in enabled:
+        return ["flash-read"]
+    return []
 
 
 def check(entries, image, edition, files, crates):

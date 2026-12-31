@@ -1,6 +1,6 @@
 use vave_project::{PLACES, PROJECTS};
 
-use super::memory::{Notes, notes_of, with_notes};
+use super::memory::{Note, Notes, notes_of, with_notes};
 
 /// What a copy is worth to the user. The label of a deletion mark says nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -234,7 +234,7 @@ impl State {
         };
         let first_note = |slot: u8| {
             let mut notes = notes.iter().zip(is_used);
-            notes.position(|(note, is_used)| is_used && note.is_some_and(|(own, _)| own == slot))
+            notes.position(|(note, is_used)| is_used && note.is_some_and(|note| note.slot == slot))
         };
         let mut order: Vec<u8> = (0..slots).collect();
         order.sort_by_key(|slot| {
@@ -258,8 +258,8 @@ impl State {
         for copy in self.contents.iter_mut().flatten() {
             copy.slot = renamed(copy.slot);
         }
-        for (slot, _) in used(&mut notes, is_used) {
-            *slot = renamed(*slot);
+        for note in used(&mut notes, is_used) {
+            note.slot = renamed(note.slot);
         }
         self.damaged = self.damaged.map(renamed);
         self.memory = with_notes(self.memory, notes);
@@ -294,8 +294,8 @@ impl State {
         for copy in copies() {
             is_present[usize::from(copy.sequence)] = true;
         }
-        for (owner, sequence) in used(notes, is_used) {
-            is_present[usize::from(*sequence)] |= *owner == slot;
+        for note in used(notes, is_used) {
+            is_present[usize::from(note.sequence)] |= note.slot == slot;
         }
         let mut numbers = [0; HIGHEST as usize + 1];
         let (mut last, mut lowered) = (0, 0);
@@ -315,9 +315,9 @@ impl State {
                 copy.sequence = numbers[usize::from(copy.sequence)];
             }
         }
-        for (owner, sequence) in used(notes, is_used) {
-            if *owner == slot {
-                *sequence = numbers[usize::from(*sequence)];
+        for note in used(notes, is_used) {
+            if note.slot == slot {
+                note.sequence = numbers[usize::from(note.sequence)];
             }
         }
     }
@@ -325,7 +325,7 @@ impl State {
 
 /// Returns the notes of the places without a valid header. The store replaces the others
 /// before it uses them.
-fn used(notes: &mut Notes, is_used: [bool; PLACES]) -> impl Iterator<Item = &mut (u8, u8)> {
+fn used(notes: &mut Notes, is_used: [bool; PLACES]) -> impl Iterator<Item = &mut Note> {
     let notes = notes.iter_mut().zip(is_used);
     notes.filter_map(|(note, is_used)| note.as_mut().filter(|_| is_used))
 }

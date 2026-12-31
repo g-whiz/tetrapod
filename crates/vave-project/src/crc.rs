@@ -20,6 +20,18 @@ const TABLE: [u32; 16] = {
     table
 };
 
+/// Returns the CRC-32 of ISO-HDLC, with which the store protects its bytes.
+///
+/// # Examples
+///
+/// ```
+/// assert_eq!(vave_project::crc32(b"123456789"), 0xcbf4_3926);
+/// ```
+#[must_use]
+pub const fn crc32(bytes: &[u8]) -> u32 {
+    Crc::of(bytes)
+}
+
 /// Computes the CRC-32 with the reflected polynomial 0xEDB88320.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Crc(u32);

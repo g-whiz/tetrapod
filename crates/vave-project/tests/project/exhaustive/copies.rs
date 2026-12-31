@@ -1,9 +1,12 @@
 use std::sync::LazyLock;
 
-use vave_project::{PLACE_BYTES, PROJECTS, Project, ProjectName};
+use vave_project::{PLACE_BYTES, PROJECTS, Project};
 
 use super::state::{Copy, HIGHEST, LABELS, Label};
-use crate::raw::{Bytes, Image};
+use crate::{
+    labels::set_label,
+    raw::{Bytes, Image, crc},
+};
 
 /// The bytes of a flash place for each copy and each way to read it.
 pub(super) static BYTES: LazyLock<Vec<Bytes>> = LazyLock::new(|| {
@@ -14,13 +17,9 @@ pub(super) static BYTES: LazyLock<Vec<Bytes>> = LazyLock::new(|| {
         let (index, header) = (index / 2, index % 2 != 0);
         let (index, version) = (index / VERSIONS, index % VERSIONS);
         let (slot, sequence) = (index / SEQUENCES, index % SEQUENCES);
-        let mut image = LABELS.get(version).map_or(Image::new(Vec::new()), |label| {
-            let mut image = Image::of(project(*label));
-            image.name = [0; 12];
-            let name = name(*label);
-            image.name[..name.as_str().len()].copy_from_slice(name.as_str().as_bytes());
-            image
-        });
+        let mut image = LABELS
+            .get(version)
+            .map_or(Image::new(Vec::new()), |label| Image::of(project(*label)));
         image.slot = slot.try_into().unwrap();
         image.sequence = sequence.try_into().unwrap();
         let mut bytes = image.bytes();
@@ -60,20 +59,23 @@ pub(super) fn bytes_of(copy: Copy) -> &'static [u8; PLACE_BYTES] {
     &BYTES[index]
 }
 
-pub(super) fn name(label: Label) -> ProjectName {
-    ProjectName::new(match label {
-        Label::Kept => "Kept",
-        Label::Old => "Old",
-        Label::New => "New",
-    })
-    .unwrap()
+/// The checksum that the store shows for a label.
+pub(super) fn checksum(label: Label) -> u32 {
+    static CHECKSUMS: LazyLock<[u32; LABELS.len()]> =
+        LazyLock::new(|| LABELS.map(|label| crc(&Image::of(project(label)).body)));
+    CHECKSUMS[LABELS.iter().position(|other| *other == label).unwrap()]
 }
 
 pub(super) fn project(label: Label) -> &'static Project {
     static PROJECTS: LazyLock<Vec<Project>> = LazyLock::new(|| {
         let projects = LABELS.map(|label| {
             let mut project = Project::new();
-            project.set_name(name(label));
+            let text = match label {
+                Label::Kept => "Kept",
+                Label::Old => "Old",
+                Label::New => "New",
+            };
+            set_label(&mut project, text);
             project
         });
         projects.into()

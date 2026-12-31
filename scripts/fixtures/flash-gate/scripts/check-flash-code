@@ -3,5 +3,5 @@ set -euo pipefail
 # shellcheck source=scripts/fixtures/flash-gate/fake.bash
 source "${FAKE_LIBRARY}"
 await_slow_program
-record "check-flash-code $(<"$1")"
+record "check-flash-code ${*:1:$#-1}$([[ $# -eq 1 ]] || printf ' ')$(<"${!#}")"
 [[ "$(value check-flash-code good)" == good ]]

@@ -1,5 +1,6 @@
 use std::{env, fs, path::Path};
 
+use vave_engine::{KIT, kit::model_descriptor};
 use vave_mod::{
     Access, Curve, Descriptor, ModulatorKind, ModuleDescriptor, ModuleKind, Norm, NoteValue, Unit,
 };
@@ -35,7 +36,24 @@ fn describe_instrument(instrument: &Instrument) -> Vec<String> {
     if instrument.has_chops() {
         lines.push(format!("{name} with chops"));
     }
+    if instrument.module() == &KIT {
+        lines.extend(describe_models(&name));
+    }
     lines
+}
+
+/// Returns what the numbers of a hit mean for each drum model, which the table of the
+/// kit does not say.
+fn describe_models(kit: &str) -> Vec<String> {
+    let numbers = (0..=u8::MAX).flat_map(|sample| (0..16).map(move |number| (sample, number)));
+    let lines = numbers.filter_map(|(sample, number)| {
+        let parameter = model_descriptor(sample, number)?;
+        let (name, curve) = (parameter.name(), parameter.curve());
+        Some(format!(
+            "{kit}, sample {sample}: number {number} is {name} {curve:?}"
+        ))
+    });
+    lines.collect()
 }
 
 /// Returns ascending numbers as ranges, such as `0-6, 8-11`.
@@ -150,6 +168,27 @@ fn missing<'a>(first: &[&'a str], second: &[&str]) -> Vec<&'a str> {
 
 fn lines(present: &[String]) -> Vec<&str> {
     present.iter().map(String::as_str).collect()
+}
+
+/// A load gives every choice the value of its stored number. With another default, a loaded
+/// project would need more changes than the same one before the save, and its modulators would
+/// begin later.
+#[test]
+fn the_default_of_every_choice_is_the_value_that_a_load_gives() {
+    let mut wrong = Vec::new();
+    for (place, module) in every_module() {
+        for parameter in module.parameters() {
+            let Curve::Choices(names) = parameter.curve() else {
+                continue;
+            };
+            let count = u8::try_from(names.len()).unwrap();
+            let default = parameter.default_value();
+            if default != Norm::for_choice(default.choice(count), count) {
+                wrong.push(format!("{place}, {}", parameter.name()));
+            }
+        }
+    }
+    assert_eq!(wrong, [""; 0]);
 }
 
 /// A project of an earlier build needs each of these facts. A change gets a new kind or a

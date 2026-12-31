@@ -205,7 +205,7 @@ impl core::error::Error for EditError {}
 /// assert!(song.clip(clip).notes().eq([note]));
 /// # Ok::<(), Box<dyn core::error::Error>>(())
 /// ```
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Song {
     chunks: Chunks,
     pages: Pages,
@@ -219,6 +219,38 @@ pub struct Song {
     changes: u32,
     /// How often each track has lost or replaced a module or modulator.
     module_changes: [u32; TRACKS],
+}
+
+impl Clone for Song {
+    fn clone(&self) -> Self {
+        let mut song = Self::new();
+        song.clone_from(self);
+        song
+    }
+
+    /// Copies the fields one by one, without a whole song on the stack.
+    fn clone_from(&mut self, source: &Self) {
+        let Self {
+            chunks,
+            pages,
+            clips,
+            tunings,
+            seed,
+            scenes,
+            revisions,
+            changes,
+            module_changes,
+        } = self;
+        chunks.copy_from(&source.chunks);
+        pages.copy_from(&source.pages);
+        clips.copy_from_slice(&source.clips);
+        tunings.copy_from_slice(&source.tunings);
+        *seed = source.seed;
+        scenes.copy_from_slice(&source.scenes);
+        *revisions = source.revisions;
+        *changes = source.changes;
+        *module_changes = source.module_changes;
+    }
 }
 
 impl Default for Song {
@@ -246,6 +278,33 @@ impl Song {
             changes: 0,
             module_changes: [0; TRACKS],
         }
+    }
+
+    /// Makes the song like a [new](Self::new) one where it lies, without a copy on the stack.
+    ///
+    /// [`Edit::Reset`] also empties a song, but keeps the counts of its changes.
+    #[inline(never)]
+    pub fn start_anew(&mut self) {
+        let Self {
+            chunks,
+            pages,
+            clips,
+            tunings,
+            seed,
+            scenes,
+            revisions,
+            changes,
+            module_changes,
+        } = self;
+        chunks.start_anew(Chunk::EMPTY);
+        pages.start_anew(Page::EMPTY);
+        clips.as_flattened_mut().fill(Clip::EMPTY);
+        tunings.fill(Tuning::EQUAL);
+        *seed = 0;
+        scenes.fill(Scene::EMPTY);
+        *revisions = [[0; CLIPS]; TRACKS];
+        *changes = 0;
+        *module_changes = [0; TRACKS];
     }
 
     /// Applies a change.

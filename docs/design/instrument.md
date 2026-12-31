@@ -37,7 +37,8 @@ The sounds are the four tracks and the mixer of `vave-engine`, which `vave-demo`
 | `give_way` | Counts a late block and takes a voice away, first the second one of the sampler and then those of the pads (Section 4.2.10 of `docs/design/engine.md`). No voice of the pads comes back before the next start. |
 | `take_refusal`, `has_whole_demo` | Tell whether an instrument has refused a setting, and whether the demo song fits and has all of its sounds and breaks. The builds that write to the log of the emulator ask for it. The load report tells it for every build (Section 3.1). |
 | `set_battery` | Takes the battery count and whether a USB host has a connection, once a millisecond before `advance`. The interface shows them (Section 3.5 of `docs/design/interface-code.md`). |
-| `offer_projects`, `serve_projects` | Give the interface the list of projects, and save and open them. Only `vave-prototype` calls them, because the firmware cannot save. |
+| `offer_projects`, `choose_project`, `serve_projects` | Give the interface the list of projects, with the demo song as the first one or with those that are saved, and do what it asks for. `render` first fades the output out over a block. `serve_projects` acts only after four silent blocks, so that an output which repeats its two buffers during a write is silent. `vave-prototype` calls the first and the last one, `vave-firmware-store` the second and the last one, and the other builds none, because they cannot save. During a write, the caller passes what the panel tells to a `Pause`, which also draws. `App` does not count the block after such a pause as late. |
+| `due_request`, `refuse_request`, `show_missing_storage` | Return the request that `serve_projects` would carry out now, end it as failed, and show the red sign of a failure at the start |
 | `take` | Obeys an `Input`, which `Input::from_packet` reads from the packets of the panel |
 | `advance` | Lets the time pass, once a millisecond |
 | `lights` | Tells which lights are on and which ones pulse, one bit for each key and button, or that the whole panel is dark, which it is during the measurement of Section 3.2. None of them pulses yet, because the interface shows its slow pulse by switching the light on and off. |
@@ -54,9 +55,14 @@ The crate exists so that most changes stay out of the dependency hash. The hash 
 
 The set-up takes longer than a block, so the firmware creates the `App` before it starts the audio output.
 
-The memory of an `App` lies in a `Storage`, which the firmware keeps in a static, because the main stack of 16 KiB could not hold it. The parts of a `Storage` have no value at the start, so they take no space in the flash image (Section 3.1).
+The memory of an `App` lies in a `Storage`, which the firmware keeps in a static, because the main stack of 16 KiB could not hold it. Apart from the session and the four tracks, the parts of a `Storage` have no value at the start, so they take no space in the flash image (Section 3.1).
 
-`App::new` sets the parts up one after another, each in a function of its own, so that no two temporary copies are on the stack at once. The start value of the session, which holds the song, is a constant in flash, because it is too large for the stack.
+`App::new` sets the parts up one after another, each in a function of its own, so that no two temporary copies are on the stack at once. The session, which holds the song, and a track are too large for the stack. As constants, their start values would take room in the flash. Their memory therefore starts as zeros in the firmware, `vave-prototype`, and `vave-drawing-cost`, and `Session::start_anew` and `Track::start_anew` make them new where they lie. The rules for this are:
+
+- `zeros.rs` of `vave-firmware` gives `Storage::with` constants of zeros. The compiler evaluates them and refuses a type that zeros do not fit. A session therefore holds an `Option` in place of an empty list of recordings, because a reference is never zero.
+- The start-up code writes the zeros before anything else runs.
+- `App::new` takes each part out of its cell, makes it new, and only then uses it. Neither an interrupt nor CPU1 has a reference to it before.
+- `start_anew` names every field, so a new field that it forgets does not compile. Tests compare a used session and used tracks after the call with new ones.
 
 ### 3.1. Other Contents
 
@@ -71,7 +77,7 @@ A version of the crate can measure instead of running the interface, without a n
 
 The second test command `17` since the start replaces the instrument with a measurement, until the next reset. `vave-app` then plays silence, takes no input, and leaves the whole panel dark, also PLAY and the test lights of Section 5.1. It draws only for the cases beside a transfer in step 6. The recovery core, USB, and the status message go on as before. Nothing writes to the flash.
 
-Only the test build holds the measurement. The feature `recovery-test` of `vave-firmware` turns on the feature `measurement` of `vave-app`, without which the crate has no dependency on `vave-kernels`. The image names only the features of `vave-firmware`, so `check-build-record` refuses a build in which another crate of the workspace has a feature, with this one exception (Section 5.1 of `docs/design/flash-gate.md`). `just device-size` prints the flash and the static RAM of both builds, and Section 5 of `docs/design/device-toolchain.md` gives the limit for the flash. The memory is lent once, so only one `App` of a program can measure.
+Only the test build holds the measurement. The feature `recovery-test` of `vave-firmware` turns on the feature `measurement` of `vave-app`, without which the crate has no dependency on `vave-kernels`. The image names only the features of `vave-firmware`, so `check-build-record` refuses a build in which another crate of the workspace has a feature, apart from this one and those of `vave-hal` in the three builds that use its driver (Section 5.1 of `docs/design/flash-gate.md`). `just device-size` prints the flash and the static RAM of both builds, and Section 5 of `docs/design/device-toolchain.md` gives the limit for the flash. The memory is lent once, so only one `App` of a program can measure.
 
 `SongPlayer` of `vave-kernels` plays the songs `song-busy`, `song-load`, `song-drums`, and `song-slowest` (Section 5.6 of `docs/design/benchmark.md`), one block of 128 frames in each call of `advance`. `Probes` of the same crate runs small cases, of which none uses the engine, so their times stay comparable when the engine changes. The audio output and the messages get their turn between two steps. A round consists of these steps:
 
@@ -409,7 +415,7 @@ The synthesizers and the reverb stop without a fade, which can click. The limite
 
 Drawing gets the time that is left. CPU0 draws one step of a picture only in a pass of the main loop that played no block. CPU1 is idle then, so the shared code cache serves the drawing alone.
 
-These files on the dependency list of the recovery core differ from those of commit `b549b84f`, so the dependency hash of a build is another one: `build.rs`, `main.rs`, `ram_code.rs`, `retained.rs`, `recovery.rs`, `stop.rs`, `vector.rs`, and `second_core.rs` with `device.rs` and `steps.rs` in `vave-firmware`, `lib.rs` of `vave-app`, and the scripts `check-ram-code` and `device-build`. The code of the recovery core itself stays as it was attested.
+These files on the dependency list of the recovery core differ from those of commit `b549b84f`, so the dependency hash of a build is another one: `build.rs`, `main.rs`, `ram_code.rs`, `retained.rs`, `recovery.rs`, `stop.rs`, `exception_entry.rs`, `vector.rs`, and `second_core.rs` with `device.rs` and `steps.rs` in `vave-firmware`, `lib.rs` of `vave-app`, and the scripts `check-ram-code` and `device-build`. The code of the recovery core itself stays as it was attested.
 
 ### 6.2. A Division for Each Block
 
@@ -646,7 +652,7 @@ U3 needs a start after U2, because the measurement takes no input until the next
 
 ### 8.2. Time of the Scenes in the Release Build
 
-The time of the emulator says nothing about the caches, so `just check-device-scenes` plays each scene of the demo song in the time of the model in Section 2.5.9 of `docs/research/hardware.md`. Each scene runs on a board of its own, for three looks of about a second and then with turning knobs. CI does this once a day. For each push to `main`, it plays only the two slowest scenes of the most expensive setup, for two looks, with `just check-device-scene limit`. The check fails if a block is late, if the scene does not sound, if any look has fewer than 15 pictures a second, or if the water skips. The limits are proposals.
+The time of the emulator says nothing about the caches, so `just check-device-scenes` plays each scene of the demo song in the time of the model in Section 2.5.9 of `docs/research/hardware.md`. Each scene runs on a board of its own, for three looks of about a second and then with turning knobs. CI does this once a day. For each push to `main`, it plays only the two slowest scenes of the most expensive setup, for two looks, with `just check-device-scene limit`, and with `just check-device-store-scene limit` in the build that saves projects. The check fails if a block is late, if the scene does not sound, if any look has fewer than 15 pictures a second, or if the water skips. The limits are proposals.
 
 In this model, each core takes the time of its own instructions and of its own missing lines, and both share the caches. The recipe prints the present values for each scene: the mean and the slowest block, the slowest blocks while knobs turn, the wait of CPU0 for CPU1, the work and the longest job of CPU1, the pictures a second, and the longest gap of the water.
 

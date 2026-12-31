@@ -9,6 +9,7 @@ use vave_project::{
 use crate::{
     compare::assert_same,
     flash::{CONFIRMATION, Fault, HEADER, Unit, ZEROS, slot},
+    labels::label,
     projects::{largest, typical, with_length},
     raw::{Bytes, Image, body_of},
     stores::named,
@@ -16,10 +17,7 @@ use crate::{
 
 fn name(unit: &Unit, number: u8) -> String {
     let project = unit.load(number);
-    project.map_or_else(
-        |error| error.to_string(),
-        |project| project.name().as_str().to_owned(),
-    )
+    project.map_or_else(|error| error.to_string(), |project| label(&project))
 }
 
 fn is_empty(unit: &Unit, number: u8) -> bool {
@@ -55,7 +53,6 @@ fn interrupted_third_version(second: Option<&str>) -> (Unit, Bytes) {
     let mut complete = without_page(unit.place(3), 1);
     let mut image = Image::of(&named("Third"));
     image.sequence = 3;
-    image.name[..5].copy_from_slice(b"Third");
     complete.copy_from_slice(&*image.bytes());
     (unit, complete)
 }
@@ -121,16 +118,14 @@ fn a_deletion_covers_a_copy_with_a_weak_header() {
     assert!(is_empty(&unit, 0));
     assert!(unit.store_mut().delete(slot(0), None).is_some());
     unit.delete(0).unwrap();
-    let mut image = Image::of(&named("A"));
-    image.name[0] = b'A';
+    let image = Image::of(&named("A"));
     unit.start_as(&[(0, &image.bytes())]);
     assert!(is_empty(&unit, 0));
 }
 
 fn exhausted(place: u8, name: u8, sequence: u32, unit: &Unit) {
-    let mut image = Image::of(&named("A"));
+    let mut image = Image::of(&named(&char::from(name).to_string()));
     image.sequence = sequence;
-    image.name[0] = name;
     unit.set_place(place, image.bytes());
 }
 
@@ -333,7 +328,6 @@ fn unreadable_unconfirmed_copy_loses_to_a_later_save() {
     let mut unit = with_projects(&projects);
     let mut image = Image::of(&named("A2"));
     image.sequence = 2;
-    image.name[..2].copy_from_slice(b"A2");
     let second = image.bytes();
     unit.fail_after(CONFIRMATION, Fault::Error);
     unit.save(0, &named("A2")).unwrap_err();
@@ -414,7 +408,7 @@ fn a_damaged_newer_copy_is_replaced_only_with_permission() {
         };
         let copy = run(&mut unit, None).unwrap();
         assert_eq!(copy.slot(), slot(0));
-        let (same_body, other_body) = (named("Other"), typical());
+        let (same_body, other_body) = (named("New A"), typical());
         for (sequence, project) in [(8, &same_body), (2, &other_body)] {
             let other = Some(other_damaged_copy(0, sequence, project));
             assert_eq!(run(&mut unit, other), Some(copy));
@@ -474,7 +468,7 @@ fn a_header_that_becomes_valid_during_a_cleaning_is_kept() {
     for writes in 1..=5 {
         let mut unit = with_projects(&[(0, "A")]);
         let mut image = Image::of(&named("B"));
-        (image.slot, image.name[0]) = (1, b'B');
+        image.slot = 1;
         unit.start();
         unit.protect(vec![0, 4]);
         unit.set_place_after(writes, 4, image.bytes());
@@ -548,7 +542,6 @@ fn gap_other_save_loses_project() {
     unit.save(0, &named("Second")).unwrap_err();
     let mut image = Image::of(&named("Second"));
     image.sequence = 2;
-    image.name[..6].copy_from_slice(b"Second");
     let complete = image.bytes();
     let invalid = without_page(&complete, 1);
     unit.start_as(&[(1, &invalid)]);
@@ -572,7 +565,6 @@ fn gap_old_version_returns() {
     let complete = |sequence, name: &str| {
         let mut image = Image::of(&named(name));
         image.sequence = sequence;
-        image.name[..name.len()].copy_from_slice(name.as_bytes());
         image.bytes()
     };
     let (first, third) = (complete(1, "First"), complete(3, "Third"));
@@ -652,7 +644,6 @@ fn a_drop_after_a_failed_erase_keeps_the_saved_version() {
     unit.save(0, &named("Second")).unwrap_err();
     let mut image = Image::of(&named("Second"));
     image.sequence = 2;
-    image.name[..6].copy_from_slice(b"Second");
     let complete = image.bytes();
     unit.start_as(&[(1, &without_page(&complete, 1))]);
     unit.break_places(vec![1]);
@@ -677,7 +668,6 @@ fn a_drop_after_zeros_that_do_not_hold_keeps_a_version() {
     unit.save(0, &named("Second")).unwrap_err();
     let mut image = Image::of(&named("Second"));
     image.sequence = 2;
-    image.name[..6].copy_from_slice(b"Second");
     let complete = image.bytes();
     unit.start_as(&[(1, &without_page(&complete, 1))]);
     unit.weaken_zeros(vec![1]);

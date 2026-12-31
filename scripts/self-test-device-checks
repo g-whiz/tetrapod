@@ -405,8 +405,136 @@ assemble_switch() {
 link_at() {
     "${toolchain}/llvm/bin/ld.lld" --image-base=0 --section-start=.text="$1" --entry=0 -o "$2" "${3:-$2.o}"
 }
+assemble_switch "${work}/many-jumps.elf" 16 48 <<<$'    if (r0 != 0) goto other\n    .rept 2000\n    if (r0 != 0) goto switch_and_measure\n    .endr'
 assemble_switch "${work}/good.elf" 16 48 </dev/null
 "${root}/scripts/check-clock-code" "${work}/good.elf" >/dev/null
+
+# Prints the code that can run while the flash window is off. The instructions $1 stand in the
+# entry of exceptions, $2 in the wait of the second processor, $3 behind it in the program, and
+# $4 before it.
+without_window() {
+    printf '    .section .cpu1,"ax",@progbits\n    .globl vave_exception_entry\nvave_exception_entry:\n'
+    printf '    cli\n    %s\n5:\n    goto 5b\n' "${1:-csync}"
+    printf '    .globl vave_wait_in_ram\nvave_wait_in_ram:\n    %s\n    rts\n' "${2:-csync}"
+    printf '    .globl vave_second_core_main\nvave_second_core_main:\n    %s\n6:\n' "${4:-r0 = 0x2001000}"
+    printf '    call vave_wait_in_ram\n    %s\n    goto 6b\n' "${3:-csync}"
+    printf '    .size vave_second_core_main, . - vave_second_core_main\n'
+}
+
+
+# Prints code that checks an address in a register and sends three bytes of it. $1 is an
+# instruction between a check and a byte, and $2 stands in the place of the check.
+address_bytes() {
+    local byte
+    printf '    r5 = 0x11c00\n'
+    for byte in ' >> 16' ' >> 8' ''; do
+        printf '    r1 = [sp+4]\n1:\n    .pushsection .vave_address_marks,"",@progbits\n    .long 1b, 0\n    .popsection\n'
+        printf '    %s\n    r3 = r1%s\n    %s\n    [r5+8] = r3\n' "${2:-if (r1 != r2) goto 9f}" "${byte}" "${1:-csync}"
+        printf '1:\n    .pushsection .vave_address_marks,"",@progbits\n    .long 1b, 1\n    .popsection\n'
+    done
+    printf '9:\n'
+}
+# Links a file with the reading routine of the store at the address $2 and the
+# writing one at $3. The second holds the instructions from the standard input, and then
+# those of address_bytes with the further arguments. A single "none" leaves them out.
+assemble_store() {
+    local bytes=""
+    [[ "${4:-}" == none ]] || bytes="$(address_bytes "${@:4}")"
+    {
+        printf '    .globl other\n    .section .other,"ax",@progbits\nother:\n    rts\n'
+        printf '    .globl vave_store_look\n    .section .vave_look,"ax",@progbits\nvave_store_look:\n'
+        address_bytes
+        printf '    rts\n    .size vave_store_look, . - vave_store_look\n'
+        printf '    .globl vave_store_write\n    .section .vave_write,"ax",@progbits\nvave_store_write:\n'
+        cat
+        printf '%s\n    rts\n    .size vave_store_write, . - vave_store_write\n' "${bytes}"
+        without_window
+    } | assemble "$1.o"
+    "${toolchain}/llvm/bin/ld.lld" --image-base=0 --section-start=.other=0x01c50ff0 \
+        --section-start=.vave_look="$2" --section-start=.vave_write="$3" --section-start=.cpu1=0x01c60000 --entry=0 \
+        -o "$1" "$1.o"
+}
+assemble_store "${work}/store.elf" 0x01c50000 0x01c51000 </dev/null
+"${root}/scripts/check-flash-code" --store "${work}/store.elf" >/dev/null
+assemble_store "${work}/store-call.elf" 0x01c50000 0x01c51000 <<<"    call other"
+assemble_store "${work}/store-jump.elf" 0x01c50000 0x01c51000 <<<"    if (r0 != 0) goto other"
+assemble_store "${work}/store-indirect.elf" 0x01c50000 0x01c51000 <<<"    goto r4"
+assemble_store "${work}/store-flash.elf" 0x01c50000 0x02005000 </dev/null
+"${root}/scripts/check-flash-code" --store-sector "${work}/store.elf" >/dev/null
+assemble_store "${work}/address-stack.elf" 0x01c50000 0x01c51000 "r3 = [sp+4]" </dev/null
+assemble_store "${work}/address-pop.elf" 0x01c50000 0x01c51000 "{r3-r1} = [sp++]" </dev/null
+assemble_store "${work}/address-unchecked.elf" 0x01c50000 0x01c51000 csync csync </dev/null
+assemble_store "${work}/address-around.elf" 0x01c50000 0x01c51000 $'if (r4 == 0) goto 8f\n    r3 = [sp+4]\n8:' </dev/null
+assemble_store "${work}/writes-status.elf" 0x01c50000 0x01c51000 <<<$'    r5 = 0x11c00\n    [r5+8] = 0x31'
+assemble_store "${work}/address-behind.elf" 0x01c50000 0x01c51000 $'ifs (r4 >= 0) goto 8f\n    goto 9f\n8:\n    r3 = [sp+4]' </dev/null
+assemble_store "${work}/address-return.elf" 0x01c50000 0x01c51000 $'if (r4 == 2) {\n    rts\n    }\n    r3 = [sp+4]' </dev/null
+assemble_store "${work}/address-leave.elf" 0x01c50000 0x01c51000 $'if (r4 == 2) {\n    goto 9f\n    }\n    r3 = [sp+4]' </dev/null
+# So many jumps fill the pipe between two programs before the second one has read the first jump.
+assemble_store "${work}/store-many-jumps.elf" 0x01c50000 0x01c52000 \
+    <<<$'    if (r0 != 0) goto other\n    .rept 2000\n    if (r0 != 0) goto vave_store_write\n    .endr'
+assemble_store "${work}/address-none.elf" 0x01c50000 0x01c51000 none </dev/null
+# The routine that reads may hold a register, and other code may not.
+for place in other vave_look; do
+    {
+        printf '    .globl other\n    .section .other,"ax",@progbits\nother:\n'
+        [[ "${place}" != other ]] || printf '    r0 = 0x40200\n'
+        printf '    rts\n    .globl vave_store_look\n    .section .vave_look,"ax",@progbits\nvave_store_look:\n'
+        [[ "${place}" != vave_look ]] || printf '    r0 = 0x40200\n'
+        address_bytes
+        printf '    rts\n    .size vave_store_look, . - vave_store_look\n'
+        without_window
+    } | assemble "${work}/reads-${place}.elf.o"
+    "${toolchain}/llvm/bin/ld.lld" --image-base=0 --section-start=.other=0x02000120 \
+        --section-start=.vave_look=0x01c50000 --section-start=.cpu1="${cpu1:-0x01c60000}" --entry=0 -o "${work}/reads-${place}.elf" "${work}/reads-${place}.elf.o"
+done
+"${root}/scripts/check-flash-code" --store-read "${work}/reads-vave_look.elf" >/dev/null
+# Links a build that reads, whose routine also holds the instructions from standard input.
+assemble_reads() {
+    {
+        printf '    .globl other\n    .section .other,"ax",@progbits\nother:\n    rts\n'
+        printf '    .globl vave_store_look\n    .section .vave_look,"ax",@progbits\nvave_store_look:\n'
+        address_bytes
+        cat
+        printf '    rts\n    .size vave_store_look, . - vave_store_look\n'
+        without_window "${@:2}"
+    } | assemble "$1.o"
+    "${toolchain}/llvm/bin/ld.lld" --image-base=0 --section-start=.other=0x02000120 \
+        --section-start=.vave_look=0x01c50000 --section-start=.cpu1="${cpu1:-0x01c60000}" --entry=0 -o "$1" "$1.o"
+}
+assemble_reads "${work}/sends-reading.elf" <<<$'    [r5+8] = 0x9f\n    r4 = 0x35\n    [r5+8] = r4\n    [r5+8] = 0xff'
+"${root}/scripts/check-flash-code" --store-read "${work}/sends-reading.elf" >/dev/null
+assemble_reads "${work}/sends-found.elf" <<<$'    r4 = r0 + 40\n    b[r4++=1] = r3\n    [r0+24] = r3\n    [sp+8] = r5\n    r5 = [sp+8]\n    [r5+8] = 0x3'
+"${root}/scripts/check-flash-code" --store-read "${work}/sends-found.elf" >/dev/null
+assemble_reads "${work}/window-before.elf" "" "" "r1 = [r1+0]" "r1 = 0x2000400" </dev/null
+"${root}/scripts/check-flash-code" --store-read "${work}/window-before.elf" >/dev/null
+assemble_reads "${work}/window-entry.elf" "r1 = 0x2000400" </dev/null
+assemble_reads "${work}/window-call.elf" "call r1" </dev/null
+assemble_reads "${work}/window-wait.elf" "" "r1 = 0x20fffff" </dev/null
+assemble_reads "${work}/window-entry-block.elf" $'if (r4 == 2) {\n    goto 5f\n    }\n    r1 = 0x2000400' </dev/null
+assemble_reads "${work}/window-wait-block.elf" "" $'if (r4 == 2) {\n    rts\n    }\n    r1 = 0x2000400' </dev/null
+assemble_reads "${work}/window-wait-table.elf" "" $'tbb [r1]\n    .byte 1, 1\n    r1 = 0x2000400' </dev/null
+cpu1=0x01c00000 assemble_reads "${work}/window-jump.elf" "" "if (r1 == 0) goto vave_exception_entry - 0x100" </dev/null
+assemble_reads "${work}/window-after.elf" "" "" "r1 = 0x2000000" </dev/null
+cpu1=0x02003000 assemble_reads "${work}/window-flash.elf" </dev/null
+assemble_reads "${work}/sends-permission.elf" <<<"    [r5+8] = 0x6"
+assemble_reads "${work}/sends-status.elf" <<<$'    r4 = 1\n    r3 = r4\n    [r5+8] = r3'
+assemble_reads "${work}/sends-loaded.elf" <<<$'    r3 = [r4+0]\n    [r5+8] = r3'
+assemble_reads "${work}/sends-either.elf" <<<$'    r3 = 3\n    ifs (r4 >= 0) goto 1f\n    r3 = 6\n1:\n    [r5+8] = r3'
+assemble_reads "${work}/sends-behind.elf" <<<$'    ifs (r4 >= 0) goto 1f\n    rts\n1:\n    [r5+8] = 0x20'
+assemble_reads "${work}/sends-return.elf" <<<$'    if (r4 == 2) {\n    rts\n    }\n    [r5+8] = 0x20'
+assemble_reads "${work}/sends-leave.elf" <<<$'    if (r4 == 2) {\n    goto 1f\n    }\n    [r5+8] = 0x20\n1:'
+assemble_reads "${work}/sends-elsewhere.elf" <<<$'    r5 = [sp+8]\n    [r5+8] = 0x3'
+assemble_reads "${work}/sends-base.elf" <<<$'    r5 = [sp+8]\n    [r5+0] = 0x3'
+assemble_reads "${work}/sends-joined.elf" <<<$'    ifs (r4 >= 0) goto 1f\n    r5 = 0x11c08\n1:\n    [r5+0] = 0x3'
+assemble_reads "${work}/sends-increment.elf" <<<$'    r4 = 0x11c08\n    r3 = 0x20\n    [r4++=4] = r3'
+assemble_reads "${work}/sends-spilled.elf" <<<$'    [sp+8] = r5\n    r4 = [sp+8]\n    [r4+8] = 0x20'
+assemble_reads "${work}/sends-shifted.elf" <<<$'    r3 = 2\n    [r5+r3<<2] = r4'
+assemble "${work}/store-section.elf" <<'EOF'
+    .globl other
+    .section .vave_write,"ax",@progbits
+other:
+    rts
+EOF
 link_at 0x02004000 "${work}/flash.elf" "${work}/good.elf.o"
 assemble_switch "${work}/one-loop.elf" 16 </dev/null
 assemble_switch "${work}/lengths.elf" 16 47 </dev/null
@@ -618,6 +746,18 @@ assemble_table() {
 assemble_table "${work}/jump-table.elf" 0x0204eaac 0x0204eaac
 assemble_table "${work}/jump-table-end.elf" 0x0204eaac 0x0304eaac
 
+# Links an image with four halfwords behind the instruction $2. The last two look like a
+# register of the flash controller, and as a table of jumps they are none.
+assemble_halfwords() {
+    {
+        printf '    .globl other\n    .type other,@function\nother:\n    nop\n    %s\n    .short 4, 4, 0x2b0, 4\n' "$2"
+        printf '    .rept 700\n    nop\n    .endr\n    rts\n'
+    } | assemble "$1.o"
+    link_at 0x02000120 "$1"
+}
+assemble_halfwords "${work}/halfword-table.elf" "tbh [r1]"
+assemble_halfwords "${work}/halfword-data.elf" nop
+
 # Links an image with one function of the engine, which holds the lines on standard input.
 assemble_engine() {
     {
@@ -777,6 +917,20 @@ replace '\x60\x00\x20\x00\x64\xe0\x00\x06' '\x10\x04\x20\x00\x64\xe0\x00\x06' "$
     "${work}/exception-stack.elf"
 "${toolchain}/llvm/bin/llvm-objcopy" --strip-symbol=vave_exception_entry "${images}/vave-firmware.elf" \
     "${work}/no-exception.elf"
+# The first Rust function in RAM becomes this entry, with `r1 = __recovery_core; r1 = [r1+44]; call r1`.
+section="$("${toolchain}/llvm/bin/llvm-readelf" --wide --sections "${images}/vave-firmware.elf" |
+    sed -n 's/^ *\[ *[0-9]*\] \.ram_code  *[A-Z]*  *\([0-9a-f]*\) [0-9a-f]* .*/\1/p')"
+read -r first address <<<"$("${toolchain}/llvm/bin/llvm-nm" --format=posix --numeric-sort "${images}/vave-firmware.elf" |
+    sed -n "/^__ram_code_start /,\$s/^\(_R[^ ]*\) t \([0-9a-f]*\) .*/\1 \2/p" | sed -n 1p)"
+[[ -n "${section}" && -n "${address}" ]] || die "the release build has no function in RAM"
+place=$((16#${address} - 16#${section}))
+"${toolchain}/llvm/bin/llvm-objcopy" --strip-symbol="${first}" --strip-symbol=vave_exception_entry \
+    --add-symbol "vave_exception_entry=.ram_code:${place},function" \
+    "${images}/vave-firmware.elf" "${work}/exception-in-ram.elf"
+offset="$("${toolchain}/llvm/bin/llvm-readelf" --wide --sections "${work}/exception-in-ram.elf" |
+    sed -n 's/^ *\[ *[0-9]*\] \.ram_code  *[A-Z]*  *[0-9a-f]* \([0-9a-f]*\) .*/\1/p')"
+printf '\xc1\xff\x00\x04\x00\x02\x11\x6b\xc1\x00' |
+    dd of="${work}/exception-in-ram.elf" bs=1 conv=notrunc status=none seek="$((16#${offset} + place))"
 
 expect_rejection sound "${images}/vave-firmware-emulator.bin" "the address of the log register"
 expect_rejection sound-with-log "${images}/vave-firmware.bin" "expected only the line of the start"
@@ -785,7 +939,7 @@ expect_rejection sound-with-log "${images}/vave-dsp-check.bin" "expected only th
 expect_rejection results "${images}/vave-prototype.bin" "no end within"
 expect_rejection results "${work}/stack.bin" "the main stack has fewer than 1024 bytes left"
 
-expect_rejection sound "${work}/truncated.bin" "faulted"
+expect_rejection sound "${work}/truncated.bin" "the run ended early: Decode"
 
 expect_rejection silence "${images}/vave-firmware.bin" "is not silent"
 expect_rejection sound "${images}/vave-firmware-test.bin" "the song without a cable"
@@ -825,6 +979,14 @@ if "${root}/scripts/device-package" vave-prototype "${work}" 2>/dev/null; then
     printf 'self-test-device-checks: device-package accepts vave-prototype\n' >&2
     exit 1
 fi
+# Nor may one of the image that writes the flash.
+if "${root}/scripts/device-package" vave-store-check "${work}" 2>/dev/null; then
+    printf 'self-test-device-checks: device-package accepts vave-store-check\n' >&2
+    exit 1
+fi
+expect_failure "holds the symbol vave_store_write" "${root}/scripts/check-flash-code" \
+    "${images}/vave-store-check.elf"
+expect_rejection recovery-block "${images}/vave-store-check.bin" "${test}" "${core}" ""
 "${root}/scripts/emulator-runner" run -- emulator-package "${images}/vave-prototype.bin" "${work}/prototype.fwsc"
 expect_package_failure "does not name the FM-1" prototype.fwsc "${images}/vave-prototype.elf"
 # Everyone can download the plain image from the page of the emulator.
@@ -835,9 +997,10 @@ expect_rejection prototype "${images}/vave-dsp-check.bin" "expected only the lin
 expect_rejection prototype "${work}/blind.bin" "the screen stays the same after: a key on the first screen"
 expect_rejection prototype "${work}/deaf.bin" "the screen stays the same after: GLO and EDIT"
 expect_rejection prototype "${work}/mute.bin" "the loudest sample is 0 in: a clip of drums"
-expect_rejection prototype "${work}/reset.bin" "the processor faulted: the image reset the chip"
-expect_rejection prototype "${work}/fault.bin" "the processor faulted: "
+expect_rejection prototype "${work}/reset.bin" "the run ended early: the image reset the chip"
+expect_rejection prototype "${work}/fault.bin" "the run ended early: "
 expect_rejection cost-table "${work}/slow.bin" "too low"
+expect_rejection store "${images}/vave-prototype.bin" "saves, deletions, and restarts"
 mkdir "${work}/bin"
 printf '#!/usr/bin/env bash\nexit 2\n' >"${work}/bin/cmp"
 chmod +x "${work}/bin/cmp"
@@ -863,6 +1026,8 @@ done
 "${root}/scripts/check-flash-code" "${work}/flash-reads.elf" >/dev/null
 "${root}/scripts/check-flash-code" "${work}/jump-table.elf" >/dev/null
 expect_failure "which is outside the image" "${root}/scripts/check-flash-code" "${work}/jump-table-end.elf"
+"${root}/scripts/check-flash-code" "${work}/halfword-table.elf" >/dev/null
+expect_failure "holds 0x402b0, a register of the flash controller" "${root}/scripts/check-flash-code" "${work}/halfword-data.elf"
 for file in elsewhere:0x40200 twice:0x40200 write:0x40204 other-register:0x40204 other-address:0x40208; do
     path="${work}/flash-reads-${file%:*}.elf"
     [[ -f "${path}" ]] || path="${work}/flash-${file%:*}.elf"
@@ -883,6 +1048,49 @@ if [[ ${status} -ne 1 || "${found}" != "other at 0x2001400 jumps to 0x4, which i
 fi
 expect_failure "other at 0x0 jumps to 0x100004, which is outside the image" "${root}/scripts/check-flash-code" "${work}/far-jump.elf"
 expect_failure "other at 0x2000120 jumps to 0x876e6, which is outside the image" "${root}/scripts/check-flash-code" "${work}/low-call.elf"
+expect_failure "its section .vave_write has" "${root}/scripts/check-flash-code" "${work}/store-section.elf"
+expect_store_failure() {
+    expect_failure "$1" "${root}/scripts/check-flash-code" --store "$2"
+}
+expect_store_failure "holds the symbol fm1_storage_ram_transfer" "${work}/symbol.elf"
+expect_store_failure "holds vave_store_write 0 times" "${images}/vave-firmware.elf"
+expect_store_failure "calls another function" "${work}/store-call.elf"
+expect_store_failure "jumps out of its function" "${work}/store-jump.elf"
+expect_store_failure "jumps out of its function" "${work}/store-indirect.elf"
+expect_store_failure "jumps out of its function" "${work}/store-many-jumps.elf"
+expect_store_failure "is not in RAM" "${work}/store-flash.elf"
+expect_store_failure "sends 0x31" "${work}/writes-status.elf"
+for change in stack pop unchecked around behind return leave; do
+    expect_store_failure "of an address that it has not checked after the last load" "${work}/address-${change}.elf"
+    expect_failure "of an address that it has not checked after the last load" \
+        "${root}/scripts/check-flash-code" --store-sector "${work}/address-${change}.elf"
+done
+expect_store_failure "vave_store_write marks fewer than three bytes" "${work}/address-none.elf"
+for file in "permission:sends 0x06" "status:sends 0x01" "behind:sends 0x20" "return:sends 0x20" "leave:sends 0x20" "loaded:neither a command nor a part of an address" \
+    "either:neither a command nor a part of an address" "elsewhere:to a register that the check cannot find out" \
+    "base:to a register that the check cannot find out" "joined:to a register that the check cannot find out" \
+    "increment:sends 0x20" "spilled:sends 0x20" "shifted:the check does not know where"; do
+    expect_failure "${file#*:}" "${root}/scripts/check-flash-code" --store-read "${work}/sends-${file%%:*}.elf"
+done
+# Each build of the driver passes only the check of its own step.
+reads="${images}/vave-firmware-store-read.elf"
+writes="${images}/vave-firmware-store-sector.elf"
+for file in "entry:vave_exception_entry uses the flash window" "call:vave_exception_entry leaves its function" \
+    "entry-block:vave_exception_entry uses the flash window" "wait:vave_wait_in_ram uses the flash window" \
+    "wait-block:vave_wait_in_ram uses the flash window" "wait-table:vave_wait_in_ram uses the flash window" "jump:which is not in RAM" \
+    "after:vave_second_core_main uses the flash window" "flash:which is not in RAM"; do
+    expect_failure "${file#*:}" "${root}/scripts/check-flash-code" --store-read "${work}/window-${file%%:*}.elf"
+done
+expect_failure "holds the symbol vave_store_look" "${root}/scripts/check-flash-code" "${reads}"
+expect_failure "holds the symbol vave_store_write" "${root}/scripts/check-flash-code" "${writes}"
+expect_failure "holds the symbol vave_store_write" "${root}/scripts/check-flash-code" --store-read "${writes}"
+expect_failure "holds vave_store_look 0 times" "${root}/scripts/check-flash-code" --store-read "${images}/vave-firmware-test.elf"
+expect_failure "holds vave_store_write 0 times" "${root}/scripts/check-flash-code" --store-sector "${reads}"
+expect_failure "other at 0x2000120 holds 0x40200, a register of the flash controller" \
+    "${root}/scripts/check-flash-code" --store-read "${work}/reads-other.elf"
+expect_failure "calls another function" "${root}/scripts/check-flash-code" --store-sector "${work}/store-call.elf"
+expect_failure "jumps out of its function" "${root}/scripts/check-flash-code" --store-sector "${work}/store-jump.elf"
+expect_failure "is not in RAM" "${root}/scripts/check-flash-code" --store-sector "${work}/store-flash.elf"
 
 expect_depth_failure() {
     expect_failure "$1" "${root}/scripts/check-stack-depth" "${work}/$2"
@@ -905,6 +1113,7 @@ expect_depth_failure "of the 2048 bytes of the main stack, and 1024 must stay un
 expect_depth_failure "of the 1280 bytes of the stack of the interrupts, and 1024 must" small-interrupts.elf
 expect_depth_failure "vave_exception_entry uses 4 bytes of a stack" exception-stack.elf
 expect_depth_failure "vave_exception_entry calls shared_faults of the recovery core 0 times" no-exception.elf
+expect_depth_failure "vave_exception_entry calls an address in a register" exception-in-ram.elf
 
 expect_failure "the frame of vave_engine::other has 2052 bytes, above 2048" \
     "${root}/scripts/check-frame-sizes" "${work}/large-frame.elf"
@@ -915,6 +1124,7 @@ expect_failure "holds the clock switch 0 times" "${root}/scripts/check-clock-cod
 expect_failure "calls another function" "${root}/scripts/check-clock-code" "${work}/call.elf"
 expect_failure "jumps out of its function" "${root}/scripts/check-clock-code" "${work}/jump.elf"
 expect_failure "jumps out of its function" "${root}/scripts/check-clock-code" "${work}/indirect.elf"
+expect_failure "jumps out of its function" "${root}/scripts/check-clock-code" "${work}/many-jumps.elf"
 expect_failure "is not in RAM" "${root}/scripts/check-clock-code" "${work}/flash.elf"
 expect_failure "does not consist of additions" "${root}/scripts/check-clock-code" "${work}/filled.elf"
 expect_failure "a timing loop starts at" "${root}/scripts/check-clock-code" "${work}/unaligned.elf"

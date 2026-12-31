@@ -44,7 +44,7 @@ The font Rubik was shown to the owner, who did not object. That is not a decisio
 | `Picture` | Goes through the strips that can differ and passes on only the regions that changed |
 | `Schedule` | Decides whether the next step of the display belongs to a picture, to the decoration, or to nothing. `vave-app` and `vave-web` both use it. |
 | `canvas` | The crate `vave-canvas` with the three fonts. It holds the only functions that write pixels: rectangle, rectangle with vertical stripes, rounded rectangle, frame, part of a frame, rectangle with a place in sixteenths of a pixel, curve, lines of a waveform, icon, and text |
-| `ProjectMemory` | Keeps four projects in RAM and does what the interface asks for (Section 3.3) |
+| `ProjectMemory` | Keeps four projects in RAM for the tests of the crate (Section 3.3) |
 | `Lights` | Which controls are lit now |
 
 A key that holds a note changes this note only while the editor that it was pressed in stays open. When another editor opens, the keys that are down only sound until they go up. A short press removes a note only if nothing else happened meanwhile. A turn of a knob, a press of any button, or another screen at the release each keep the note, whichever control goes up first. A black key keeps a held step of drums or a break, too. If it chooses another row, the knobs no longer change that step. In a melody each key is a note of its own, so a short press of two keys removes both notes. A tap removes no note that another key still holds.
@@ -61,8 +61,8 @@ These controls lead from screen to screen:
 
 | Control | Function |
 | --- | --- |
-| HOME | Goes one level up: from the pages of a note to the step editor, from the editor of a chop, the pages of a sound, the choice of an engine, and the modulators to the first screen of the track, from the pages of a modulator to the four modulators, from the connections of a modulator to its pages, from those of a macro or of key tracking to the four modulators, from the page of an insert effect to the slots of the track, from the slots to the first screen of the track, from the delay and the reverb to the mixer, from the question about unsaved changes to the list of projects, and from every other screen to the overview. On the overview, it ends the arming of a track, or else opens the list if the caller has offered one (Section 3.3). From the global values and the settings of a recording, it leads back to the screen before. It does nothing on the list. |
-| EDIT | Goes one level down, into the clip, chop, or note whose key was held, or else into the selected track, card, hit, chop, insert effect, or modulator. On the pages of a modulator, it opens the connections (OD-111). It does nothing on the other screens. On the list of projects, it is kept for the actions of a project, which do not exist yet. |
+| HOME | Goes one level up: from the pages of a note to the step editor, from the editor of a chop, the pages of a sound, the choice of an engine, and the modulators to the first screen of the track, from the pages of a modulator to the four modulators, from the connections of a modulator to its pages, from those of a macro or of key tracking to the four modulators, from the page of an insert effect to the slots of the track, from the slots to the first screen of the track, from the delay and the reverb to the mixer, from the actions of a project and the question about unsaved changes to the list of projects, from the question before a deletion to the actions, and from every other screen to the overview. On the overview, it ends the arming of a track, or else opens the list if the caller has offered one (Section 3.3). From the global values and the settings of a recording, it leads back to the screen before. It does nothing on the list. |
+| EDIT | Goes one level down, into the clip, chop, or note whose key was held, or else into the selected track, card, hit, chop, insert effect, or modulator. On the pages of a modulator, it opens the connections (OD-111). It does nothing on the other screens. On the list of projects, it opens the actions of the selected project. |
 | SEQ, held | Does nothing alone. With EDIT, it opens the step editor of the selected clip, also from the overview, because the screen for the scenes (OD-157) does not exist yet. It works on the overview, on the screens of an instrument, and with the insert effects and the pages of a modulator. In a step editor, it is off, and HOME and then EDIT lead to the first screen of the track. |
 | ENV | Opens the page of the selected sound with the decay of its loudness: page 3 of a synthesizer, the first page of a hit, which for noise shows the decay of the noise, and the fourth page of a chop, with its mode (OD-157). It works on the overview, on the screens of an instrument, and in the step editors, and is dark on its own page. |
 | FX | Opens the insert slots of the selected track, and in the mixer the delay and the reverb (OD-157, Section 3.6). It works on the same screens as ENV, and in the mixer. |
@@ -71,7 +71,7 @@ These controls lead from screen to screen:
 | PRESETS | In a step editor, turns the pages of 16 steps (OD-201, OD-202). While a note is held there, turns between the two pages of its values. In the editor of a chop, takes another break. On the first screen of the drums, changes the type of the selected hit (Section 3.8). |
 | LFO, held | Does nothing alone. With EDIT, it opens the four modulators of the track (assumption of the project), or the connections of the selected macro or of key tracking. With knobs 1 to 4, it assigns the selected modulator, macro, or key tracking to what the knob changes without it: on the first screen or a page of a synthesizer or of a hit, on the first two pages of a chop, where knob 1 has no value that moves, on the slots of a track, on the page of an insert effect, on the mixer, and on the overview without an armed track, where the knobs change the levels. With ALGORITHM, it selects a modulator, a macro, or key tracking (Sections 3.7 and 3.9). |
 | ALGORITHM | Opens the choice of an engine from the first screen of a synthesizer, and moves the frame there. On the slots and on the page of an insert effect, changes the kind of the effect, and on both screens of the modulators that of the selected one. On the first screen of the drums and on the pages of a hit, changes the engine of the hit (Section 3.8). In a melody, it scrolls. |
-| GLO, held | Does nothing alone. With OCT- it undoes a step, and with OCT+ it redoes one (OD-218). With HOME it leads to the overview (proposal), and with EDIT it opens the global values (Section 3.5). It works on every screen, but the question about unsaved changes knows no undo. |
+| GLO, held | Does nothing alone. With OCT- it undoes a step, and with OCT+ it redoes one (OD-218). With HOME it leads to the overview (proposal), and with EDIT it opens the global values (Section 3.5). It works on every screen, but the questions about unsaved changes and before a deletion know no undo. |
 | SEL | Takes the engine in the frame if it exists, and leads back to the first screen. Opens the selected modulator. Section 3.3 gives its functions for the projects. It does nothing on the other screens. |
 
 Section 5.11 of `docs/design/interface.md` describes the first screens of the drum kit and of a synthesizer, the pages of their sounds, and the choice of an engine. In this code, a synthesizer has 7 pages, by OD-176 and OD-178. The cards on the first screen follow the order of the pages: the waves, the loudness, the filter, and the voices. Knobs 1 to 4 change `Mix`, `Release`, `Cutoff`, and `Detune` there. The place of the output and of the pages after it is a proposal:
@@ -208,7 +208,7 @@ When another screen opens, the drawing starts again at the top. The old screen s
 - The overview with the loudest hits in the water, while nothing else moves, and one move of the water without drawing it.
 - The overview with a low battery, and the global values with one bar and with three, all with a USB host.
 - The settings of a recording, and the first screen of a synthesizer under the sign of a count-in.
-- The editor of a chop, also while it scrolls, the list of projects, and the question about unsaved changes.
+- The editor of a chop, also while it scrolls, the list of projects, the actions of a project, and both questions.
 - The lights of each step editor, which are no drawing but run between two blocks of audio too (Section 6 of `docs/design/instrument.md`).
 
 Each screen without another rule in this list is drawn four times, 46 ms apart, and the step editors show the page that plays. In a full clip, a step on which no note begins takes no new one, so the image then holds the first step of the first page. The runner counts the instructions with the calibrated costs of `just device-cost`, so the figures leave out the misses of the caches and the transfer to the display.
@@ -278,11 +278,43 @@ These points are proposals:
 - The green and the red are `green9` and `red9` of the palette of Radix [RADIX]. The owner agreed to both, although the red is close to the colour of track 1.
 - A change of a note, a chop, a value of a sound, an effect, a modulator, a macro, what they or key tracking move, or a value of the mixer, including mute and solo, makes a project unsaved. So does an undo, even one that leads back to what was saved. A launch and a throw do not.
 
-The interface does not store anything itself. `Interface::project_request` returns what the keeper of the projects is to do, which is to save the session in a place or to open the project of a place. The keeper takes as many steps as it needs and then calls `Interface::finish_project_request` with a `RequestOutcome`, which is `Done` or `Failed`. After a failed save, the project stays unsaved and no other one opens. After each failed request, a red crossed-out disk covers the middle of any screen for 1 s, or until a later request succeeds (proposal). Until the call, the interface takes no presses and no turns. The song is stopped before each request that opens a project (OD-118). Before each request, all notes of a take go into the song, also those of keys that are down.
+The interface does not store anything itself. `Interface::project_request` returns what the keeper of the projects is to do, which is to save the session in a place, to open, copy, or delete the project of a place. The keeper takes as many steps as it needs and then calls `Interface::finish_project_request` with a `RequestOutcome`, which is `Done` or `Failed`, and with what the place holds now. The keeper reads this from the flash, also after a failure, so the list never shows what the interface only expects. After a failed deletion of the open project, SAVE is lit, because the session may be all that is left of it. After a failed save, the project stays unsaved and no other one opens. After each failed request, a red crossed-out disk covers the middle of any screen for 1 s, or until a later request succeeds (proposal). While a write takes longer than 0.2 s, a green disk covers the same place until its end (proposal). Until the call, the interface takes no presses and no turns. The song is stopped before each request (OD-118), and all notes of a take go into the song first, also those of keys that are down.
 
-`ProjectMemory` is a keeper that holds copies in RAM, about 43.5 KB for four projects, and they are lost at the end of the program. The project store of `vave-project` can take its place. It then has to turn the session into a `Project`, to give the interface a `Miniature` for each place, and to report damaged and refused projects, for which the list has no picture yet (Section 7.8 of `docs/design/project-format.md`). `ProjectMemory` keeps the song with its seed, the mixer, the chops, the sounds, the effects, the modulators, the tempo, the key, the mode, the launch quantization, and the settings of a recording.
+EDIT opens the actions of the selected project (OD-173). These points are proposals:
 
-An interface has the list only after a call of `Interface::offer_projects`. An image that cannot save leaves this call out, so that HOME does nothing on the overview while no track is armed, and SAVE does nothing anywhere. That is the setting of the build for the first firmware on the unit. A Cargo feature is not needed for it.
+- The left card copies the project into the first empty place, which is selected afterwards. The copy is what was saved last, without unsaved changes. The card is grey if no place is empty. A new project that is open takes its place even before it is saved.
+- The right card asks whether to delete the project. SEL deletes it, and HOME leads back. If the project is open, an empty one opens in its place.
+- Both stop the song first, because they write to the flash.
+- EDIT is dark on an empty place, which has nothing to copy or delete.
+- A project that nothing can open shows a red forbidden sign. SEL on it only shows the sign of a failed request, and the only action for it is to delete it. The list does not say whether the project is damaged or comes from a newer firmware.
+- A small red exclamation mark on a card says that the newer version of this project is damaged, and that the older one opens. The damaged version keeps its place in the flash, so with 4 projects no other one can be saved. A deletion of the marked project makes room, and so does a save of it. If the older version is a deletion, the card shows the red forbidden sign, because nothing can open.
+- With a battery below the limit of the device, nothing writes (Section 5.14 of `docs/design/interface.md`): SAVE is dark, and so is SEL on the actions and on the green card of the question. If the open project has unsaved changes, opening another one then always leads to the question, with the red card selected, so that the user can discard them.
+
+An interface has the list only after a call of `Interface::offer_projects`. With a place for the session, the interface stays on its screen. Without one, it shows the list at once, and only SELECT, the white keys, SEL, and EDIT work there until a project is open (OD-60). The first project is then selected, because nothing stores which one was open last. An image that cannot save leaves the call out, so that HOME does nothing on the overview while no track is armed, and SAVE does nothing anywhere. That is the setting of `vave-firmware` and of the test builds. `vave-firmware-store` makes the call.
+
+`Keeper` of `vave-demo` keeps the projects in the store of `vave-project`, in any flash that implements `ProjectFlash`. `write_project` turns the session into a `Project`, and `open_project` turns one back into a session. Both use the same tables as the sound, so a value that a screen gets later is stored without further code. A project keeps the song, the chops, the sounds, the insert effects, the delay and the reverb, the modulators, the macros, and the key tracking with their targets, the mixer with its mutes, the tempo, the key and the mode, the launch quantization, and the settings of a recording. A save writes the key and the mode of the project, also after a scene has set others. It leaves out:
+
+- The solos and the throws, which belong to a performance.
+- The settings of a kind of modulator that a slot does not use. They come back with their defaults.
+- The volume of the whole mix, which MASTER sets.
+
+A level from 1 to 4 in the mixer lies below the lowest gain of the engine and comes back as 0, which sounds the same.
+
+A later build can store something that this session cannot hold. The next save would lose it without a message, so `open_project` refuses such a project, which stays as it is in the flash. This is a project with:
+
+- Another instrument on a track, or an insert effect or a shared module that no screen has.
+- A connection that no screen can make: from the level or the random value of a note, from key tracking on a track without a synthesizer, or scaled by a second source.
+- An empty slot.
+- A value of the whole sampler or of a note effect other than its default. A chop keeps its own values.
+- Note effects on the track of the drum kit or of the sampler.
+- A level, a pan, or a send between two steps of the mixer.
+- Another volume of the whole mix than the default.
+
+A test changes each value of the patches and of the mixer in turn. It checks that the project is refused or that a save writes the same bytes.
+
+A save fails if the only room holds a newer, damaged version of another project (`SaveError::DamagedCopy`). The interface has no question for this case yet and shows the sign of a failed request. After each failed request, the keeper reads all places again, so the list then marks the project that is in the way (Section 3.3). Deleting it there makes room. If the damaged version belongs to the project that is saved, the save replaces it without a question, because the user has asked to save over it.
+
+A write goes on in steps, and the keeper calls a function of its caller after each one. It needs `KeeperMemory`, which holds one `Project` and a `Patch`, about 16 KB, and the flash. An empty project as the start value of this memory would take the same room in the flash image, and a new one made at run time needs 32 KB of stack. The memory of `vave-firmware-store` therefore starts as zeros, which take no room there, and `KeeperMemory::clear` empties it where it lies. The compiler checks that zeros are a valid value, which is one reason why `Chop` stores its end as a plain number. The notes and pages that no clip uses keep their zeros. No code reads such an item, because the song writes the whole item when it takes one. The function that opens the projects at the start takes the memory from its cell, empties it, and only then gives it to the keeper. The main loop on CPU0 owns the keeper and holds the only reference, so neither an interrupt nor CPU1 can read the memory. `RamFlash` is a flash of 80 KiB in RAM for the prototype and the page, whose projects are lost at the end of the program. The prototype starts it and its `KeeperMemory` as zeros and empties both where they lie, for the same reason. `ProjectMemory` of `vave-ui` is a simpler keeper for the tests of that crate, which have no sound.
 
 ### 3.4. The Breakwater
 
@@ -314,6 +346,8 @@ Only the tiles that differ are sent. Three of the 30 strips hold the water, so a
 The module `battery` turns the counts of the battery into the bars of Section 5.14 of `docs/design/interface.md`, and draws the battery indicator. The interface reads no hardware. The caller passes the last count, or none, and whether a USB host is connected to `Interface::set_battery`, as often as it likes.
 
 `Interface::advance` takes a reading of this count every 100 ms, which is about how often `fm1` measures it (Section 8 of `docs/research/hardware.md`). The median of the last three readings leaves out a single wrong one. A reading moves the smoothed count by an eighth of the way to this median, so the count follows a jump with a time constant of about 0.8 s (calculated). The interval, the median, and the eighth are proposals. A bar changes after three readings in a row for which the smoothed count is 4 past the threshold. The warning of a low battery is therefore the same as one bar or none, and needs no limits of its own: the second bar goes below 557 and returns at 565.
+
+`Interface::set_write_limit` takes the count below which the device writes no project. The last count decides at once when it is lower or missing, because the firmware refuses with it too. Three readings in a row from the limit on turn SAVE, the copy, and the deletion on again, so that a count at the limit does not make their lights flash. A device that makes no such call, such as the prototype and the page, which keep the projects in RAM, needs no battery for them.
 
 The first bars wait for three readings, and use their median without smoothing and without the hysteresis. While a count is missing, the bars stay as they are.
 
@@ -489,7 +523,7 @@ The image runs the `App` of `vave-app`, as the firmware does (Section 3 of `docs
 The image is for the emulator only. It has no recovery core, starts no watchdog, and does not switch the clock. These things keep it away from the unit:
 
 - Its first screen says that it must never be flashed, and stays until a key or a knob is used.
-- `device-package`, `flash-check`, and `flash` accept only `vave-firmware` and `vave-firmware-test`.
+- `device-package`, `flash-check`, and `flash` accept only `vave-firmware`, `vave-firmware-test`, `vave-firmware-store-read`, `vave-firmware-store-sector`, and `vave-firmware-store`.
 - The check of a package rejects an application that holds the address of the log register, whatever name the file and the package have (Section 4.3 of `docs/design/flash-gate.md`). This image writes its log there.
 - The pages offer no package of it. The page of the emulator holds the plain image, and the check of a package rejects that file because it does not name the FM-1. M-Flasher 0.13.0 does not accept it as a package, because its header has a wrong CRC, or as a full backup, because it is too short. It does not accept it as a bootloader either.
 
@@ -625,7 +659,7 @@ These conditions hold for every page that is published:
 ## 6. Open Questions
 
 1. How much of one core the interface needs on the unit is not known. The emulator counts one cycle for each instruction, and the chip needs more. In a first test on the unit, the simple sounds that `vave-demo` had until 2026-12-28 took 2.1 to 2.4 times this plain count. They left nearly no time for drawing while a song played (Section 2.4 of `docs/research/hardware.md`).
-2. The names of projects, deleting them, recordings for the hits of the drum kit, and three of the four engines of a synthesizer are planned and not built.
+2. Recordings for the hits of the drum kit, and three of the four engines of a synthesizer are planned and not built.
 3. The speed of the simulation on a real phone is not measured.
 
 ## 7. Changes for the Real Firmware

@@ -10,6 +10,7 @@
 //! [`check_ram_timing`] does the same for the timing program, and
 //! [`report_ram_timing`] sets the results of that program against the estimate.
 //! [`check_prototype`] plays a script on the interface of the image for the emulator.
+//! [`check_store`] lets an image save projects in a model of the flash chip.
 //! [`Package`] unpacks the application from a package for M-Flasher.
 //! [`emulator_package`] writes a package that only the emulator opens.
 //! [`step_8`] and [`time_instructions`] let the host tool collect the times of a test build.
@@ -49,6 +50,8 @@ mod display_watch;
 mod download_mode;
 mod drawing;
 mod emulator_package;
+mod flash_look;
+mod flash_sector;
 mod hold;
 mod host_reads;
 #[cfg(test)]
@@ -58,17 +61,21 @@ mod load;
 mod machine;
 mod package;
 mod panel;
+mod pool;
 mod prototype;
 mod ram_reader;
 mod ram_timing;
 mod ram_timing_report;
 mod recovery;
 mod results;
+mod saving;
 mod scenes;
 mod second_core;
 mod song_times;
 mod special;
 mod step_times;
+mod store;
+mod store_board;
 mod unit;
 
 pub use block::{BlockError, check_block};
@@ -88,8 +95,10 @@ pub use ram_timing::{CommandCycles, RamTimingCheck, RamTimingError, check_ram_ti
 pub use ram_timing_report::{TimingReport, report_ram_timing};
 pub use recovery::{Build, RecoveryError, Selection, check_recovery, check_recovery_within};
 pub use results::{ResultsError, check_results};
+pub use saving::check_saving;
 pub use scenes::{
     ALL_SCENES, SLOWEST_SCENES, SceneExtent, SceneLoad, SceneSetup, check_scenes, record_scenes,
 };
 pub use song_times::{SongReport, measure_songs, measure_songs_in_time, record_songs};
 pub use step_times::{step_8, time_instructions};
+pub use store::{StoreError, check_store};

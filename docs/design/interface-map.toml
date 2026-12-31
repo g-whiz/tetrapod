@@ -54,6 +54,7 @@ ALGORITHM = "changes the kind"
 
 [conditions]
 projects = "The unit can save projects."
+stored = "The selected place holds a project."
 unsaved = "The project has unsaved changes, and the song is stopped."
 undo = "There is a step to take back."
 redo = "There is a step to do again."
@@ -231,7 +232,7 @@ controls = [
         "overview",
         "save-question",
     ], light = "solid", active = "pulse", sign = "Lit keys, and the selected one pulses", what = "Select a project. A second press opens it.", replaces = "the open project", safe = "asks", source = "OD-171" },
-    { control = "EDIT", does = "opens", to = "project-actions", light = "solid", what = "Opens the actions of the selected project", source = "OD-173", built = false },
+    { control = "EDIT", does = "opens", to = "project-actions", light = "solid", when = "stored", what = "Opens the actions of the selected project", source = "OD-173" },
 ]
 
 [[context]]
@@ -256,30 +257,18 @@ id = "project-actions"
 name = "Actions of a project"
 level = 2
 parent = "projects"
-built = false
-looks = "The project, a copy icon, and a bin"
+built = true
+looks = "Two cards, to copy the project and to delete it"
+try = "HOME, EDIT"
+screen = "ProjectActions"
 use = ["top", "undo"]
 controls = [
     { control = "HOME", does = "opens", to = "projects", light = "solid", what = "Leads to the list", source = "OD-173" },
     { control = "SELECT", does = "selects", shows = "the frame around an action", what = "Moves between the actions", source = "proposal" },
     { control = "SEL", does = "opens", to = [
-        "project-copy",
+        "projects",
         "project-delete",
-    ], light = "solid", what = "Begins the selected action", source = "proposal" },
-]
-
-[[context]]
-id = "project-copy"
-name = "Copy of a project"
-level = 3
-parent = "project-actions"
-built = false
-looks = "The four places, with the free ones marked"
-use = ["top"]
-controls = [
-    { control = "HOME", does = "opens", to = "project-actions", light = "solid", what = "Cancels", source = "proposal" },
-    { control = "SELECT", does = "selects", shows = "the frame around a free place", what = "Selects a free place", source = "proposal" },
-    { control = "SEL", does = "saves", light = "solid", what = "Copies the project", source = "proposal" },
+    ], light = "solid", what = "Copies the project into the first empty place, or asks before it deletes it", source = "proposal" },
 ]
 
 [[context]]
@@ -287,12 +276,14 @@ id = "project-delete"
 name = "Question before a project is deleted"
 level = 3
 parent = "project-actions"
-built = false
-looks = "The project and a bin"
+built = true
+looks = "A red card with a bin"
+try = "HOME, EDIT, SELECT 1, SEL"
+screen = "DeleteQuestion"
 use = ["top"]
 controls = [
     { control = "HOME", does = "opens", to = "project-actions", light = "solid", what = "Cancels", source = "proposal" },
-    { control = "SEL", does = "removes", light = "solid", what = "Deletes the project", replaces = "a project", safe = "asks", source = "proposal" },
+    { control = "SEL", does = "removes", to = "projects", light = "solid", what = "Deletes the project", replaces = "a project", safe = "asks", source = "proposal" },
 ]
 
 [[context]]

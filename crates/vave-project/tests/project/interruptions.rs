@@ -1,10 +1,10 @@
 use vave_project::{
-    DeleteError, FlashPlace, PLACES, Progress, Project, ProjectName, SaveError, SlotContent,
-    StoredCopy,
+    DeleteError, FlashPlace, PLACES, Progress, Project, SaveError, SlotContent, StoredCopy,
 };
 
 use crate::{
     flash::{Fault, Unit, slot},
+    labels::{label, set_label},
     projects::{largest, typical},
     random::Random,
     raw::Image,
@@ -23,7 +23,7 @@ const FAULTS: [Fault; 5] = [
 const STEPS: usize = 210;
 
 fn with_name(mut project: Project, name: &str) -> Project {
-    project.set_name(ProjectName::new(name).unwrap());
+    set_label(&mut project, name);
     project
 }
 
@@ -33,7 +33,7 @@ fn shown(unit: &Unit, number: u8) -> Option<String> {
         return None;
     }
     let project = unit.load(number).unwrap();
-    Some(project.name().as_str().to_owned())
+    Some(label(&project))
 }
 
 /// Returns the places with the newest copy of each project, which no write in slot 0
@@ -126,7 +126,7 @@ fn check_every_fault(
     faults: &[Fault],
     seeds: core::ops::Range<u32>,
 ) {
-    let new = project.map(|project| project.name().as_str().to_owned());
+    let new = project.map(label);
     for seed in seeds {
         for count in counts.iter().copied() {
             let body = body_writes(project, count, seed);
@@ -173,7 +173,7 @@ fn body_writes(project: Option<&Project>, count: u8, seed: u32) -> Vec<usize> {
 }
 
 fn check_every_drop(project: Option<&Project>) {
-    let new = project.map(|project| project.name().as_str().to_owned());
+    let new = project.map(label);
     for count in [0, 1, 4] {
         for steps in 0.. {
             let mut unit = prepared(count, 1);
@@ -345,7 +345,7 @@ fn a_check_and_a_load_agree_on_random_content() {
             image.slot = random.byte_below(4);
             image.sequence = 1 + random.below(3);
             image.version = 1 + u16::from(random.byte_below(5) == 0);
-            image.name[0] = random.byte();
+            image.reserved[0] = u8::from(random.chance(60));
             if random.chance(20) {
                 image.body.clear();
             }
@@ -360,10 +360,7 @@ fn a_check_and_a_load_agree_on_random_content() {
         unit.start();
         for number in 0..4 {
             let result = unit.load(number);
-            let is_ready = matches!(
-                unit.store().slot(slot(number)).content(),
-                SlotContent::Ready(_)
-            );
+            let is_ready = unit.store().slot(slot(number)).content() == SlotContent::Ready;
             assert!(is_ready || result.is_err());
         }
     }

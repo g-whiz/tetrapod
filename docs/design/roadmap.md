@@ -100,7 +100,7 @@ The owner chose a thin slice of everything:
 - Saving when stopped, on request and by default when the user opens another project (OD-59).
 - Several projects (OD-58) and the choice of one at power-on, or an empty project if none is saved (OD-60). The owner decided on both features, and having them already in this version is a proposal.
 - Tetra with its wardrobe, the screen for dressing it, and the looks of seeds and breaks (OD-145 to OD-149). Having them already in this version is a proposal. Dressing Tetra serves presets only, because projects have no look (OD-170), so its screen could also wait for the presets (Section 6).
-- The list of projects with small pictures of their clips (OD-170). The name should leave the stored project before version 1 of the format is fixed (Section 5.2 of `docs/design/project-format.md`).
+- The list of projects with small pictures of their clips (OD-170).
 - Key tracking of the filter of the synthesizer (OD-177), and the name legato for `Retrigger` (OD-178). Having them already in this version is a proposal.
 - The sub oscillator of the synthesizer (OD-179), if a measurement on the unit shows that it fits. Otherwise it comes later (proposal).
 - A battery indicator (OD-194). Having it already in this version is a proposal. It uses the thresholds of other custom firmware and waits for no measurement (Section 5.14 of `docs/design/interface.md`).
@@ -210,7 +210,7 @@ No design for the app exists. Questions 4 to 8 in Section 8 are open, and questi
 
 Nobody has checked the answers to questions 4 to 7.
 
-1. Does the owner still want a recovery dongle, for a damaged boot area? No milestone waits for it.
+1. Does the owner still want a recovery dongle, for a damaged boot area? No milestone waits for it, and neither does version 0.12.0 if it meets the condition of OD-240.
 2. Does writing a large application from the Raspberry Pi 2 work with the unit? One of 20 KiB did (question 1 in Section 11 of `docs/design/device-access.md`). If a large one does not, the x86-64 fallback computer takes over.
 3. What does the owner want next after the note effects?
 4. Do USB audio and USB MIDI run at the same time without faults between the unit and an Android phone?

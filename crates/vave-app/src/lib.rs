@@ -32,13 +32,14 @@ mod load;
 
 #[cfg(feature = "measurement")]
 pub use app::BothCores;
-pub use app::{App, BLOCK_FRAMES, Block, REGION_HEIGHT, Storage};
+pub use app::{App, BLOCK_FRAMES, Block, Pause, REGION_HEIGHT, Storage};
 pub use cores::Job;
 pub use input::{Input, PacketKind};
 pub use lights::{Dimmer, PanelLights, pulse_brightness};
 pub use limit::limit;
-pub use vave_engine::{Cores, OneCore};
+pub use vave_demo::{KeepError, Keeper, KeeperMemory, RamFlash};
+pub use vave_engine::{Cores, OneCore, Track};
 #[cfg(feature = "measurement")]
 pub use vave_kernels::Misses;
 pub use vave_recovery::LoadReport;
-pub use vave_ui::{Region, Time};
+pub use vave_ui::{ProjectRequest, Region, Session, Time};

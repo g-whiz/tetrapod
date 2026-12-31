@@ -9,8 +9,8 @@ from runpy import run_path
 
 # Another file in this folder, or a compiled copy, could stand in for a module.
 shared = run_path(str(Path(__file__).resolve().parent / "pi32v2_code.py"))
-LABEL, TABLE, Rejection, disassemble, table_targets, tool = (
-    shared[name] for name in "LABEL TABLE Rejection disassemble table_targets tool".split()
+BLOCK, LABEL, REPEAT, TABLE, Rejection, conditional_parts, disassemble, table_targets, tool = (
+    shared[name] for name in "BLOCK LABEL REPEAT TABLE Rejection conditional_parts disassemble table_targets tool".split()
 )
 
 USAGE = """usage: stack-depth-code [--frames | --ram-code] LLVM_BIN FILE.elf
@@ -63,8 +63,16 @@ SECOND_CORE_CALLS = {
     "vave_firmware::recovery::clear_shared_faults": ["clear_shared_faults"],
 }
 WRITER = r"<.+ as core::fmt::Write>::write_(str|char)"
-# The calls through an address in a register that vave-app makes to read the clock, and
-# that the formatting code of the standard library makes. Each may lead to every function of that name whose address the image
+# What vave-project writes to, reads into, and reads from, the values of a module that it
+# writes, and the check of a stored project.
+SINK = r"<vave_project::write::\w+ as vave_project::write::Sink>::put"
+TARGET = r"<vave_project::read::\w+ as vave_project::read::Target>::\w+"
+SOURCE = r"<?(vave_project::read::stored|<vave_project::writer::Writer<.+>>::check_project)::\{closure#0\}( as .+)?"
+VALUE = r"vave_project::write::(patch_values|shared_module)::\{closure#0\}"
+CHECK = r"<vave_project::writer::(Save|Delete)<.+>>::step::\{closure#0\}"
+# The calls through an address in a register that vave-app makes to read the clock, that
+# vave-hal makes to its routines in RAM, and that the formatting code of the standard library
+# makes. Each may lead to every function of that name whose address the image
 # holds. A writer's write_fmt is not among them, because that code never calls it. The
 # number says how many such functions there are. Another number means that the pattern
 # misses one after a change of a name, or that the image has a new one to look at.
@@ -76,6 +84,23 @@ HELD_CALLS = {
     "<core::fmt::Formatter>::padding": (WRITER, 2),
     "<core::fmt::PostPadding>::write": (WRITER, 2),
     "<&str as core::fmt::Display>::fmt": (WRITER, 2),
+    "<vave_hal::device::Device as vave_hal::flash::Hardware>::look": ("vave_store_look|__vave_look_start", 1),
+    "<vave_hal::device::Device as vave_hal::flash::Hardware>::write": ("vave_store_write|__vave_write_start", 1),
+    "vave_project::write::content": (SINK, 3),
+    "vave_project::write::put_header": (SINK, 3),
+    "vave_project::write::values": (f"{SINK}|{VALUE}", 5),
+    "<vave_project::write::Piece>::write": (SINK, 3),
+    "<vave_project::read::Reading>::go_on": (f"{SOURCE}|{TARGET}", 16),
+    "<vave_project::read::Reader>::edit": (TARGET, 12),
+    "<vave_project::read::Reader>::change": (TARGET, 12),
+    "<vave_project::read::Reader>::patch_values": (TARGET, 12),
+    "<vave_project::read::Input>::byte": (SOURCE, 4),
+    "<vave_project::read::Input>::three_bytes": (SOURCE, 4),
+    "<vave_project::read::Input>::take::<2>": (SOURCE, 4),
+    "<vave_project::read::Input>::take::<4>": (SOURCE, 4),
+    "<vave_project::read::Input>::take::<8>": (SOURCE, 4),
+    "<vave_project::read::Input>::take::<12>": (SOURCE, 4),
+    "<vave_project::writer::Writer<vave_firmware::flash_projects::DarkFlash>>::step": (CHECK, 2),
 }
 # The entry for exceptions. It never returns, so its instructions do not show that an
 # interrupt leads to it. The stack pointer may be the fault that it handles.
@@ -108,8 +133,6 @@ RAM_CODE_COPY = "vave_firmware::ram_code::load"
 LOAD_DISTANCE = 8
 
 JUMP = re.compile(r"(if\w* \(.*\) )?(goto|call) (-?\d+|r\d+)")
-BLOCK = re.compile(r"if\w* \(.*\) \{")
-REPEAT = re.compile(r"rep (\d+) \S+ \{")
 PUSH = re.compile(r"\[--sp\] = \{?([^{}]+?)\}?")
 POP = re.compile(r"\{?([^{}]+?)\}? = \[sp\+\+\]")
 MOVE = re.compile(r"sp \+= (-?\d+)")
@@ -291,6 +314,11 @@ class Walk:
         self.core_calls = {}
         names = set(image.names.values())
         self.listed_calls = CORE_CALLS | (SECOND_CORE_CALLS if SECOND_ENTRY in names else {})
+        # An image that turns the flash window off keeps this entry in RAM. The recovery
+        # core lies behind the window, so the entry must not call it.
+        entry = next((address for address, name in image.names.items() if name == EXCEPTION_ENTRY), None)
+        if entry is not None and image.section(entry) != ".text":
+            self.listed_calls = {name: calls for name, calls in self.listed_calls.items() if name != EXCEPTION_ENTRY}
         self.held_calls = {name: image.held(pattern) for name, (pattern, _) in HELD_CALLS.items() if name in names}
 
     def register_call(self, address, register):
@@ -433,24 +461,11 @@ class Walk:
             address = after
 
     def block(self, address, after, depth, onward, paths, ends):
-        """Adds both parts of a condition that covers the next instructions. Its last
-        four bits hold their numbers."""
-        word = self.image.word(address)
-        parts, place = [], after
-        for count in ((word >> 30) + 1, word >> 28 & 3):
-            parts.append(place)
-            for _ in range(count):
-                last = place
-                code, place = self.image.decode(place)
-                if BLOCK.fullmatch(code) or REPEAT.fullmatch(code):
-                    raise Rejection(f"one condition covers another at {address:#x}")
-            if len(parts) == 1:
-                last_of_first = last
-        end = place if onward == after else onward
-        ends[last_of_first] = end
-        if place != parts[1]:
-            ends[last] = end
-        paths.extend((start, depth) for start in (parts[0], parts[1] if place != parts[1] else end))
+        """Adds both parts of a condition that covers the next instructions."""
+        starts, lasts, behind = conditional_parts(self.image.decode, self.image.word(address), address, after)
+        end = behind if onward == after else onward
+        ends.update(dict.fromkeys(lasts, end))
+        paths.extend((end if start == behind else start, depth) for start in starts)
 
 
 class Frames(Walk):

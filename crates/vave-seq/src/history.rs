@@ -157,6 +157,29 @@ impl History {
         }
     }
 
+    /// Makes the history like a [new](Self::new) one where it lies, without a copy on the stack.
+    #[inline(never)]
+    pub fn start_anew(&mut self) {
+        let Self {
+            entries,
+            starts,
+            song_changes,
+            module_changes,
+            done,
+            undone,
+            open,
+            recorded,
+            oldest,
+        } = self;
+        entries.fill(Entry::Seed(0));
+        *starts = Bits::NONE;
+        *song_changes = 0;
+        *module_changes = [0; TRACKS];
+        (*done, *undone, *open) = (0, 0, 0);
+        *recorded = None;
+        *oldest = 0;
+    }
+
     /// Forgets all steps.
     pub const fn clear(&mut self) {
         self.done = 0;

@@ -107,7 +107,7 @@ A crate may instead opt out at its root, with the same attribute written as `#![
 
 | Rule | Requirement |
 | --- | --- |
-| UNS-1 | `unsafe` only for register access, inline assembly, memory shared between cores or with DMA, linker symbols, and foreign functions. |
+| UNS-1 | `unsafe` only for register access, inline assembly, memory shared between cores or with DMA, linker symbols, foreign functions, and constants whose bytes are all zeros. The compiler evaluates such a constant and refuses a type that zeros do not fit. Its start value then takes no room in the flash. |
 | UNS-2 | Unsafe code sits in the smallest module, with each invariant in one private helper. |
 | UNS-3 | A safe function is sound for every input. |
 | UNS-4 | Soundness never depends on a destructor running. |

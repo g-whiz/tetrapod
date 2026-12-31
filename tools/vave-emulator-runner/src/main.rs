@@ -14,9 +14,10 @@ use vave_emulator_runner::{
     InterruptModel, MissCycles, Output, Package, RamTimingCheck, SLOWEST_SCENES, SceneLoad,
     SceneSetup, ScreenCost, Selection, SongReport, Step, StopAt, check_block, check_instrument,
     check_prototype, check_ram_reader, check_ram_timing, check_recovery, check_results,
-    check_scenes, compare_cost_table, emulator_package, holds_log_register, largest_stages,
-    measure_cost, measure_drawing, measure_songs, measure_songs_in_time, record, record_scenes,
-    record_songs, report_ram_timing, step_8, time_instructions,
+    check_saving, check_scenes, check_store, compare_cost_table, emulator_package,
+    holds_log_register, largest_stages, measure_cost, measure_drawing, measure_songs,
+    measure_songs_in_time, record, record_scenes, record_songs, report_ram_timing, step_8,
+    time_instructions,
 };
 use vave_kernels::{BLOCK_FRAMES, RESULTS_END, load::Stage};
 use vave_ram_timing::{CASES, FIRST_COMMAND, IMAGE_START, RESULT_WORDS, RESULTS_START, Results};
@@ -61,6 +62,12 @@ FM-1 emulator and checks what they do. CHECK is one of:
                   without misses of the caches
   prototype IMAGE the interface starts, answers keys on every screen that the
                   script opens, plays its song in time, and stops
+  store IMAGE     the image saves, deletes, and loads projects with a model of the
+                  flash chip, writes nothing but the store, and refuses or
+                  resets the cores when something is wrong
+  saving IMAGE    the firmware saves a project with SAVE, loads it after a
+                  restart, refuses a save it must not begin, and keeps the old
+                  or the new project when its power is cut
   recovery RELEASE TEST
                   the recovery core of a release build and of a test build
                   resets a build that hangs, asks for download mode when it
@@ -231,9 +238,9 @@ fn main() -> io::Result<ExitCode> {
         ("cost", [image]) => cost(image),
         ("cost-table", [image]) => cost_table(image),
         ("drawing-cost", [image]) => drawing_cost(image),
-        ("prototype", [image]) => check_prototype(image)
-            .map(|()| "answers its keys and plays in time".to_owned())
-            .map_err(|error| error.to_string()),
+        ("prototype", [image]) => prototype(image),
+        ("store", [image]) => store(image),
+        ("saving", [image]) => saving(image),
         (name, [release, test]) if recovery_check(name).is_some() => recovery(name, release, test),
         ("recovery-block", [release, test, core]) => recovery_block(release, test, core),
         ("ram-reader", [program]) => ram_reader(program),
@@ -244,6 +251,23 @@ fn main() -> io::Result<ExitCode> {
         _ => return usage(),
     };
     report(&paths.join(" "), outcome)
+}
+
+fn saving(image: &[u8]) -> Result<String, String> {
+    let (scenarios, cuts) = check_saving(image)?;
+    Ok(format!(
+        "saves and loads projects in {scenarios} scenarios and after {cuts} power cuts"
+    ))
+}
+
+fn prototype(image: &[u8]) -> Result<String, String> {
+    check_prototype(image).map_err(|error| error.to_string())?;
+    Ok("answers its keys and plays in time".to_owned())
+}
+
+fn store(image: &[u8]) -> Result<String, String> {
+    check_store(image).map_err(|error| error.to_string())?;
+    Ok("saves projects, and writes nothing but the store".to_owned())
 }
 
 fn report(names: &str, outcome: Result<String, String>) -> io::Result<ExitCode> {

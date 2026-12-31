@@ -7,7 +7,7 @@ use vave_seq::{
 use vave_ui::canvas::{
     Area, Canvas, Colour, Layer, Palette, Pixels, ROWS, SMALL, Sprite, Unpacked, WIDTH,
 };
-use vave_ui::{Button, Knob, Picture, ProjectNumber, Screen, Shown};
+use vave_ui::{Button, Knob, Picture, ProjectNumber, Screen, Shown, StoredProject};
 
 use crate::stage::{Stage, black, button, clip, track, white};
 
@@ -121,7 +121,7 @@ fn charge(stage: &mut Stage, count: u16, is_host_connected: bool) {
     }
 }
 
-const VIEWS: [View; 60] = [
+const VIEWS: [View; 64] = [
     ("overview with a low battery and a host", |stage| {
         charge(stage, 540, true);
         stage.turn(Knob::Select, 1);
@@ -130,7 +130,7 @@ const VIEWS: [View; 60] = [
         charge(stage, 500, false);
         stage
             .interface
-            .offer_projects(&[None; 4], ProjectNumber::default());
+            .offer_projects(&[StoredProject::Empty; 4], Some(ProjectNumber::default()));
         stage.tap(button(Button::Home));
     }),
     ("settings with a host", |stage| {
@@ -366,6 +366,27 @@ const VIEWS: [View; 60] = [
         stage.session.edit(&Edit::Clear(clip(1, 2))).unwrap();
         stage.tap(white(6));
     }),
+    ("projects that nothing can open", |stage| {
+        stage
+            .interface
+            .offer_projects(&[StoredProject::Unreadable; 4], None);
+    }),
+    ("project actions", |stage| {
+        stage.tap(button(Button::Home));
+        stage.tap(button(Button::Edit));
+    }),
+    ("project actions without a free place", |stage| {
+        stage
+            .interface
+            .offer_projects(&[StoredProject::Unreadable; 4], None);
+        stage.tap(button(Button::Edit));
+    }),
+    ("question before a deletion", |stage| {
+        stage.tap(button(Button::Home));
+        stage.tap(button(Button::Edit));
+        stage.turn(Knob::Select, 1);
+        stage.tap(button(Button::Sel));
+    }),
     ("grid of the chops", |stage| {
         open_chop_page(stage, 4);
         stage.turn(Knob::One, 1);
@@ -466,6 +487,10 @@ const CHECKSUMS: [u32; VIEWS.len()] = [
     0x3ae5_3fbf,
     0x295b_8372,
     0x799e_41f0,
+    0x1ed1_960a,
+    0x6207_fbff,
+    0xf2dc_05c2,
+    0xbb51_2b9d,
     0xd779_642a,
     0x2159_f8e7,
     0x027e_70a7,
@@ -810,7 +835,7 @@ fn a_playing_clip_redraws_only_what_moves() {
 #[test]
 fn no_strip_with_a_change_is_left_out() {
     type Case = (Screen, bool, fn(&mut Stage));
-    let steps: [Case; 20] = [
+    let steps: [Case; 24] = [
         (Screen::Overview, true, |stage| stage.tap(black(6))),
         (Screen::Overview, true, |stage| stage.tap(white(1))),
         (Screen::Overview, true, |stage| stage.tap(white(6))),
@@ -851,6 +876,20 @@ fn no_strip_with_a_change_is_left_out() {
         }),
         (Screen::Overview, false, |stage| {
             stage.tap(button(Button::Save));
+        }),
+        (Screen::ProjectActions, false, |stage| {
+            stage.tap(button(Button::Home));
+            stage.turn(Knob::Select, -1);
+            stage.tap(button(Button::Edit));
+        }),
+        (Screen::ProjectActions, false, |stage| {
+            stage.turn(Knob::Select, 1);
+        }),
+        (Screen::DeleteQuestion, false, |stage| {
+            stage.tap(button(Button::Sel));
+        }),
+        (Screen::Projects, false, |stage| {
+            stage.tap(button(Button::Sel));
         }),
     ];
     let mut stage = Stage::with_projects();

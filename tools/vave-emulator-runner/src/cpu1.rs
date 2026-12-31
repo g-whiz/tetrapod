@@ -36,7 +36,7 @@ pub(crate) const ENTRY_WORD: u32 = 0x01c7_fff8;
 /// The causes of the exceptions of the second processor, of which a write of 1 clears one.
 pub(crate) const EXCEPTION_CAUSES: u32 = 0x01ee_f2d4;
 /// The vector of exceptions, which both processors share.
-const EXCEPTION_VECTOR: u32 = 0x01c7_fe04;
+pub(crate) const EXCEPTION_VECTOR: u32 = 0x01c7_fe04;
 const HIGHEST_PRIORITY: u8 = 7;
 
 /// What the image may do with the second processor, and how the chip treats it where no
@@ -93,10 +93,10 @@ const SMALL_PROGRAM: u32 = 0x01c7_f600;
 /// The counter with the time, the control register of TIMER4, and the words about a fault, which every program may write.
 const MAILBOX: [Range<u32>; 2] = [0x01c7_f700..0x01c7_f708, 0x01c7_f70c..0x01c7_f720];
 /// What the program that waits for work may write besides: its stacks without the guard
-/// below them, two words for the first processor, and the checks of its stack pointer.
+/// below them, four words for the first processor, and the checks of its stack pointer.
 const WORKER: [Range<u32>; 3] = [
     0x01c7_c100..0x01c7_ef00,
-    0x01c7_ef20..0x01c7_ef28,
+    0x01c7_ef20..0x01c7_ef30,
     0x01ee_f2d0..0x01ee_f2e8,
 ];
 /// The memory of the image whose start value is zero begins here, and it ends below the code of
@@ -181,6 +181,10 @@ pub(crate) struct Cpu1 {
     ahead: u32,
     /// What TIMER4 shows, which the board sets before each turn.
     pub(crate) timer4: Timer4,
+    /// Whether it may not use the flash in its next turn, which the board sets.
+    pub(crate) watches_flash: bool,
+    /// The last address in flash that it has read in the present run, if it may not use it.
+    flash_read: Option<u32>,
 }
 
 impl Cpu1 {
@@ -241,6 +245,8 @@ impl Cpu1 {
             has_used_devices: false,
             ahead: 0,
             timer4: Timer4::default(),
+            watches_flash: false,
+            flash_read: None,
         }
     }
 
@@ -294,6 +300,7 @@ impl Cpu1 {
         instructions: u32,
         rules: Rules,
     ) -> Result<(), String> {
+        self.flash_read = None;
         if self.is_at_rest(soc, instructions, rules) {
             return Ok(());
         }
@@ -320,6 +327,34 @@ impl Cpu1 {
             self.find_wait(soc, rules)?;
         }
         Ok(())
+    }
+
+    /// Goes on at the exception entry, unless the processor is held or does not run.
+    pub(crate) fn crash(&mut self, soc: &mut Soc) -> bool {
+        if self.has_stopped || Self::is_held(soc) {
+            return false;
+        }
+        self.cpu.pc = soc.read32(EXCEPTION_VECTOR);
+        self.waits_for = None;
+        self.round = None;
+        true
+    }
+
+    /// Describes what the processor needs from the flash at the end of a [`run`](Self::run),
+    /// unless it is held.
+    pub(crate) fn use_of_flash(&self, soc: &mut Soc) -> Option<String> {
+        if Self::is_held(soc) {
+            return None;
+        }
+        let place = self.cpu.pc;
+        if is_in_flash(place) {
+            return Some(format!(
+                "the second processor runs {place:#010x} while the flash window is off"
+            ));
+        }
+        self.flash_read.map(|address| {
+            format!("the second processor reads {address:#010x} while the flash window is off")
+        })
     }
 
     /// Runs while the first processor only waits, for up to `cycles`, and returns how many of them
@@ -524,6 +559,8 @@ impl Cpu1 {
             allowed,
             flags,
             timer4,
+            watches_flash,
+            flash_read,
             reads,
             has_used_devices,
             ..
@@ -536,11 +573,12 @@ impl Cpu1 {
         let mut watched = WatchedBus::new(bus, allowed, *timer4);
         if notes_reads {
             watched.note_reads(reads);
-        } else if let Some(flags) = flags {
+        } else if !*watches_flash && let Some(flags) = flags {
             watched.allow_compiled_code(flags);
         }
         let ran = Self::advance_on(cpu, &mut watched, left)?;
         *has_used_devices |= watched.has_used_devices();
+        *flash_read = watched.flash_read().or(*flash_read);
         if let Some(address) = watched.forbidden_write() {
             return Err(format!(
                 "the second processor wrote to {address:#010x} before pc {:#010x}, which its program must not touch",
@@ -1002,6 +1040,30 @@ mod tests {
         assert!(error.contains("0x01c7c000"), "{error}");
         assert!(cpu1.cpu.jit_insns > 0, "the loop ran only step by step");
         assert_eq!([END - 4, END].map(|word| soc.read32(word)), [MARK, 0]);
+    }
+
+    #[test]
+    fn a_loop_that_could_run_compiled_shows_what_it_reads_in_flash() {
+        const WORKER: u32 = 0x01c5_0000;
+        /// `1: r2 = [r1+0]` and `goto 1b`
+        const READ: [u8; 4] = [0x12, 0x60, 0xf7, 0x9e];
+        for watches_flash in [false, true] {
+            let mut soc = Soc::new(RAM_BYTES, vec![0; 0x1000]);
+            for (place, byte) in (WORKER..).zip(READ) {
+                soc.write8(place, byte);
+            }
+            soc.write32(CPU1_CONTROL, 0);
+            let mut cpu1 = Cpu1::at(&mut soc, WORKER, SHARING);
+            cpu1.cpu.profile = true;
+            cpu1.cpu.regs[1] = FLASH_WINDOW + 0x40;
+            cpu1.watches_flash = watches_flash;
+            cpu1.run(&mut soc, 10_000, SHARING).unwrap();
+            assert_eq!(cpu1.cpu.jit_insns == 0, watches_flash);
+            if watches_flash {
+                let found = cpu1.use_of_flash(&mut soc).unwrap();
+                assert!(found.contains("0x02000040"), "{found}");
+            }
+        }
     }
 
     #[test]

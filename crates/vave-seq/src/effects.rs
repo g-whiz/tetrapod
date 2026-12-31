@@ -53,9 +53,18 @@ static DESCRIPTORS: [Descriptor; PARAMETERS] = [
     choice(TUNING, "Tuning", TUNINGS),
 ];
 
+/// Describes a parameter that selects an entry of a list, and starts with the first one.
+///
+/// A project stores the number of the entry, so the default has the value that a stored number
+/// leads to.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a list has far fewer than 256 names"
+)]
 const fn choice(number: u8, name: &'static str, choices: &'static [&'static str]) -> Descriptor {
+    let default = Norm::for_choice(0, choices.len() as u8);
     let curve = Curve::Choices(choices);
-    Descriptor::new(number, name, Unit::None, curve, Norm::ZERO).with_access(Access::AutomatedOnly)
+    Descriptor::new(number, name, Unit::None, curve, default).with_access(Access::AutomatedOnly)
 }
 
 /// The values that the lanes of the playing clip give to the note effects.

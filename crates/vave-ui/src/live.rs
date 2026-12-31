@@ -123,6 +123,13 @@ impl Live {
         }
     }
 
+    /// Forgets every value and report, without a new value on the stack.
+    pub(crate) fn start_anew(&mut self) {
+        let Self { values, now } = self;
+        values.as_flattened_mut().fill(None);
+        *now = 0;
+    }
+
     /// Asks for these parameters from the next block on. One that stays in its place keeps its
     /// movement.
     pub(crate) fn want(&mut self, wanted: &Wanted) {

@@ -22,10 +22,17 @@ mod breaks;
 mod changes;
 mod cores;
 mod drums;
+mod error;
+mod keeper;
 mod modulators;
 mod recorded;
 mod shown;
 mod sound;
+mod stored;
 
 pub use cores::Job;
+pub use error::KeepError;
+pub use keeper::{Keeper, KeeperMemory, RamFlash};
 pub use sound::{Breaks, ComputedBreaks, Dividing, Frame, Memory, Parts, Sound};
+pub use stored::{open_project, write_project};
+pub use vave_seq::TRACKS;

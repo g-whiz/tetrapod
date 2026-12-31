@@ -1,7 +1,7 @@
-//! The signs that show for a short time over any screen: a project that failed, the beats of a
+//! The signs that show for a short time over any screen: a write, a project that failed, the beats of a
 //! count-in, and a recorded note without a place.
 
-use super::{CLIP_RADIUS, PANEL_RADIUS, answer, crossed_disk, text_around};
+use super::{CLIP_RADIUS, PANEL_RADIUS, answer, crossed_disk, disk, text_around};
 use crate::{
     canvas::{Area, Canvas, LARGE},
     interface::Sign,
@@ -24,12 +24,14 @@ pub(super) fn draw(canvas: &mut Canvas<'_>, sign: Sign) {
     }
     canvas.begin_part(0);
     let colour = match sign {
+        Sign::Write => theme::SAVE,
         Sign::Failure | Sign::Lost(_) => theme::DISCARD,
         Sign::CountIn(_) => theme::RAISED,
     };
     canvas.rounded(AREA.inset(-EDGE), PANEL_RADIUS + EDGE, theme::BACKGROUND);
     canvas.rounded(AREA, PANEL_RADIUS, colour);
     match sign {
+        Sign::Write => disk(canvas, AREA),
         Sign::Failure => crossed_disk(canvas, AREA),
         Sign::CountIn(beats) => digit(canvas, beats),
         Sign::Lost(full) => {

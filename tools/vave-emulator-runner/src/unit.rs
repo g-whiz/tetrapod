@@ -11,10 +11,13 @@ use crate::{
     board::{Board, Stop},
     bridge::Bridge,
     bus::{BoardBus, DOWNLOAD_MODE, State, Words},
-    clock::ClockRegisters,
-    cpu1::{Cpu1, Program},
+    clock::{ClockRegisters, RAM},
+    cpu1::{Cpu1, EXCEPTION_VECTOR, Program},
+    machine::FLASH_WINDOW,
     machine::NOMINAL_MHZ,
     prototype::{Heard, PLAY},
+    recovery::AFTER_MASKING,
+    store_board::StoreBoard,
 };
 
 /// The processor clock of the scenarios, at which the image renders its sound in time. The
@@ -73,6 +76,10 @@ const SOFTWARE_RESET: u8 = 1 << 6;
 
 const REC_KEY: u8 = 13;
 pub(crate) const BATTERY_CHANNEL: usize = 3;
+/// A count with which the firmware writes flash.
+pub(crate) const FULL_BATTERY: u16 = 620;
+/// The highest count at which it refuses to.
+pub(crate) const LOW_BATTERY: u16 = 564;
 
 /// How often a bridge that is busy at the start of the image reads busy.
 const PRESELECTED_BUSY_READS: u32 = 500;
@@ -350,8 +357,21 @@ impl Unit {
         self.soc().periph.schedule(cycle, action);
     }
 
-    pub(crate) fn stop_timer4(&mut self) {
-        self.soc().write32(TIMER4_CONTROL, 0);
+    /// Stops the timer from which the image takes its times, as soon as no interrupt runs.
+    ///
+    /// The USB driver waits for this timer without a limit inside the service interrupt. If the
+    /// timer stops there, no message arrives any more, and the watchdog resets the chip.
+    pub(crate) fn stop_timer4(&mut self) -> Result<(), String> {
+        /// More instructions than an interrupt takes.
+        const MOST_INSTRUCTIONS: u32 = 1_000_000;
+        for _ in 0..MOST_INSTRUCTIONS {
+            if self.board.main_stack_pointer().is_some() {
+                self.soc().write32(TIMER4_CONTROL, 0);
+                return Ok(());
+            }
+            self.board.next_instruction()?;
+        }
+        Err("the interrupt does not end".to_owned())
     }
 
     /// Leaves the causes of exceptions behind, as the bootloader may.
@@ -749,14 +769,21 @@ impl Unit {
 
     /// Sends a keep-alive message and returns the one answer.
     pub(crate) fn exchange(&mut self) -> Result<Answer, String> {
+        read_answer(&self.ask(&KEEP_ALIVE, 20)?)
+    }
+
+    /// Sends a request, and returns the only message that comes within `ms` milliseconds.
+    pub(crate) fn ask(&mut self, request: &[u8], ms: u64) -> Result<Vec<u8>, String> {
         self.expect_silent_host_side()?;
-        self.send(&KEEP_ALIVE);
-        self.expect_no_reset(20)?;
-        let messages = self.take_messages();
-        let [message] = messages.as_slice() else {
-            return Err(format!("expected one answer, found {messages:02x?}"));
-        };
-        read_answer(message)
+        self.send(request);
+        self.expect_no_reset(ms)?;
+        let mut messages = self.take_messages();
+        match (messages.pop(), messages.as_slice()) {
+            (Some(message), []) => Ok(message),
+            (last, _) => Err(format!(
+                "expected one answer, found {messages:02x?} {last:02x?}"
+            )),
+        }
     }
 
     pub(crate) fn expect_answer(&mut self, expected: Answer) -> Result<(), String> {
@@ -968,6 +995,107 @@ impl Unit {
                 "the clock registers are {found:x?}, expected {expected:x?}"
             ))
         }
+    }
+
+    /// Expects that the image resets the cores by itself, and lets the watchdog do it, because
+    /// the board carries no reset of the cores out.
+    pub(crate) fn expect_driver_reset(&mut self, ms: u64) -> Result<(), String> {
+        let start = self.ms();
+        match self.run_until(start + ms)? {
+            Some(Event::CoreReset { state, .. }) if state.text != *DOWNLOAD_MODE => {
+                self.expect_watchdog_reset(0..=*AFTER_MASKING.end())
+            }
+            event => Err(format!("expected a reset by the driver, found {event:?}")),
+        }
+    }
+
+    /// Lets an exception come at the first instruction after the image has turned the flash
+    /// window off and the chip has begun as many operations.
+    pub(crate) fn crash_without_window(&mut self, operations: u32) -> Result<(), String> {
+        self.run_until_store(|store| {
+            store.is_window_off() && store.port.operations() >= operations
+        })?;
+        let entry = self.soc().read32(EXCEPTION_VECTOR);
+        self.board.cpu().pc = entry;
+        Ok(())
+    }
+
+    /// Runs until the image has turned the flash window off while the second processor runs,
+    /// and sends that one to its exception entry.
+    pub(crate) fn crash_cpu1_without_window(&mut self) -> Result<(), String> {
+        const MOST_LOOKS: usize = 1_000;
+        for _ in 0..MOST_LOOKS {
+            self.run_until_store(|store| !store.is_window_off())?;
+            self.run_until_store(StoreBoard::is_window_off)?;
+            if self.board.crash_cpu1() {
+                return Ok(());
+            }
+        }
+        Err("the second processor does not run while the flash window is off".to_owned())
+    }
+
+    /// Runs one instruction after the other until the board of the store is in a state.
+    pub(crate) fn run_until_store(
+        &mut self,
+        is_there: impl Fn(&StoreBoard) -> bool,
+    ) -> Result<(), String> {
+        /// More instructions than an image needs before it looks at the flash chip.
+        const MOST_INSTRUCTIONS: u32 = 50_000_000;
+        for _ in 0..MOST_INSTRUCTIONS {
+            self.board.next_instruction()?;
+            if self.board.bus().store.as_deref().is_some_and(&is_there) {
+                return self.board.check_reserves();
+            }
+        }
+        Err("the store does not get into the state".to_owned())
+    }
+
+    /// Runs until the image calls the routine that writes flash for the place and the number,
+    /// and calls it with other numbers first, each of which has to give `expected`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description if the image never calls the routine, if a call with other numbers
+    /// gives another result, or if the call with the right ones does not give 0.
+    pub(crate) fn call_writer(
+        &mut self,
+        (place, number): (u32, u32),
+        others: impl Fn(u32) -> Vec<(u32, u32)>,
+        expected: u32,
+    ) -> Result<(), String> {
+        const MOST_INSTRUCTIONS: u32 = 50_000_000;
+        for _ in 0..MOST_INSTRUCTIONS {
+            let was_in_flash = self.board.cpu().pc >= FLASH_WINDOW;
+            self.board.next_instruction()?;
+            if !was_in_flash || self.board.cpu().pc >= FLASH_WINDOW {
+                continue;
+            }
+            let call = self.board.this_call();
+            let [job, ..] = call.registers;
+            if !RAM.contains(&job) || !RAM.contains(&(job + 8)) {
+                continue;
+            }
+            let [request, found_place, found_number] =
+                [0, 4, 8].map(|offset| self.soc().read32(job + offset));
+            if !matches!(request, 1 | 2) || (found_place, found_number) != (place, number) {
+                continue;
+            }
+            for (place, number) in others(request) {
+                self.soc().write32(job + 4, place);
+                self.soc().write32(job + 8, number);
+                let result = self.board.call(&call)?;
+                if result != expected {
+                    return Err(format!("the numbers {place} and {number} gave {result}"));
+                }
+            }
+            self.soc().write32(job + 4, place);
+            self.soc().write32(job + 8, number);
+            return match self.board.call(&call)? {
+                0 => Ok(()),
+                result => Err(format!("the right numbers gave {result}")),
+            };
+        }
+        Err("no call of the routine that writes".to_owned())
     }
 
     pub(crate) fn expect_unchanged_flash(&self) -> Result<(), String> {

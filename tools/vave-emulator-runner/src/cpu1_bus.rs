@@ -6,7 +6,7 @@ use fm1_core::{Bus, JitMem};
 use fm1_soc::machine::Core1Bus;
 
 use crate::{
-    bus::{Timer4, Used, note_and_pass_on},
+    bus::{Place, Timer4, Used, note_and_pass_on},
     unit::{TIMER4_CONTROL, TIMER4_COUNT},
 };
 
@@ -26,6 +26,7 @@ pub(crate) struct WatchedBus<'bus, 'soc> {
     flags: Option<&'bus [u8]>,
     /// The words that were read, if somebody asked for them.
     reads: Option<&'bus mut Vec<u32>>,
+    flash_read: Option<u32>,
 }
 
 /// Returns a flag for each word of `bytes` of RAM from `start` on, which is set if a part of the
@@ -57,6 +58,7 @@ impl<'bus, 'soc> WatchedBus<'bus, 'soc> {
             used: Used::default(),
             flags: None,
             reads: None,
+            flash_read: None,
         }
     }
 
@@ -79,8 +81,15 @@ impl<'bus, 'soc> WatchedBus<'bus, 'soc> {
         self.used.devices
     }
 
+    /// Returns the last address in flash that was read, apart from the code.
+    pub(crate) const fn flash_read(&self) -> Option<u32> {
+        self.flash_read
+    }
+
     fn note(&mut self, address: u32) {
-        self.used.note_read(address);
+        if self.used.note_read(address) == Place::Flash {
+            self.flash_read = Some(address);
+        }
         if let Some(reads) = &mut self.reads {
             reads.push(address & !3);
         }

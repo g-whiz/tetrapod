@@ -4,7 +4,7 @@ use vave_mod::Patch;
 
 use crate::{
     Catalogue, DamagedCopy, FORMAT_VERSION, FlashPlace, LoadError, LoadFault, Project,
-    ProjectFlash, ProjectName, ProjectSlot, StoredCopy, counts::PLACES, header::Header, write,
+    ProjectFlash, ProjectSlot, StoredCopy, counts::PLACES, header::Header, write,
 };
 
 /// What the store knows of a flash place with a valid header.
@@ -13,6 +13,21 @@ struct Copy {
     header: Header,
     is_confirmed: bool,
     is_intact: bool,
+    /// Whether the header was valid at an earlier look and cannot be read any more. The rest is
+    /// what that look has found.
+    is_lost: bool,
+}
+
+/// How often the store reads a copy that is not whole. One wrong read then changes nothing.
+const READS: usize = 8;
+
+/// A write for which the store looks for room.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Purpose {
+    pub(crate) slot: ProjectSlot,
+    /// The damaged copy that counts as free.
+    pub(crate) replace: Option<DamagedCopy>,
+    pub(crate) is_deletion: bool,
 }
 
 /// What a project slot holds.
@@ -24,11 +39,10 @@ struct Copy {
 pub enum SlotContent {
     /// No project, or a deleted one.
     Empty,
-    /// A project whose bytes are sound, with its name, or `None` when the name
-    /// breaks the rules. A load can still refuse the project.
-    Ready(Option<ProjectName>),
-    /// A project of which no copy is sound, with the name of the newest one.
-    Damaged(Option<ProjectName>),
+    /// A project whose bytes are sound. A load can still refuse it.
+    Ready,
+    /// A project of which no copy is sound.
+    Damaged,
 }
 
 /// The state of a project slot.
@@ -37,6 +51,7 @@ pub struct SlotState {
     content: SlotContent,
     is_older_copy: bool,
     is_interrupted: bool,
+    checksum: Option<u32>,
 }
 
 impl SlotState {
@@ -50,6 +65,13 @@ impl SlotState {
     #[must_use]
     pub const fn is_older_copy(self) -> bool {
         self.is_older_copy
+    }
+
+    /// Returns the checksum of the bytes that a load reads, which differs between versions of
+    /// a project, or `None` for an empty slot.
+    #[must_use]
+    pub const fn checksum(self) -> Option<u32> {
+        self.checksum
     }
 
     /// Returns whether a save or a deletion was seen to end early.
@@ -76,9 +98,10 @@ impl SlotState {
 /// use vave_mod::Patch;
 /// use vave_project::{
 ///     Catalogue, FlashError, FlashPlace, ModuleLists, PAGE_BYTES, PLACE_BYTES, PLACES, PageIndex,
-///     Progress, Project, ProjectFlash, ProjectName, ProjectSlot, SECTOR_BYTES, SectorIndex,
+///     Progress, Project, ProjectFlash, ProjectSlot, SECTOR_BYTES, SectorIndex,
 ///     SaveStart, SlotContent, Store,
 /// };
+/// use vave_seq::Edit;
 ///
 /// struct Ram(Vec<[u8; PLACE_BYTES]>);
 ///
@@ -86,6 +109,8 @@ impl SlotState {
 ///     fn bytes(&self, place: FlashPlace) -> &[u8; PLACE_BYTES] {
 ///         &self.0[usize::from(place.number())]
 ///     }
+///
+///     fn refresh(&mut self, _: FlashPlace) {}
 ///
 ///     fn erase(&mut self, place: FlashPlace, sector: SectorIndex) -> Result<(), FlashError> {
 ///         let start = usize::from(sector.number()) * SECTOR_BYTES;
@@ -110,17 +135,16 @@ impl SlotState {
 /// let mut store = Store::scan(Ram(vec![[0xff; PLACE_BYTES]; PLACES]));
 ///
 /// let slot = ProjectSlot::new(2)?;
-/// let name = ProjectName::new("Harbour")?;
 /// let mut project = Project::new();
-/// project.set_name(name);
+/// project.edit_song(&Edit::Seed(7))?;
 /// if let SaveStart::Writing(mut save) = store.save(slot, None, &project, &catalogue, &mut scratch)? {
 ///     while save.step()? == Progress::Working {}
 /// }
-/// assert_eq!(store.slot(slot).content(), SlotContent::Ready(Some(name)));
+/// assert_eq!(store.slot(slot).content(), SlotContent::Ready);
 ///
 /// let mut loaded = Project::new();
 /// store.load(slot, &catalogue, &mut scratch, &mut loaded)?;
-/// assert_eq!(loaded.name(), &name);
+/// assert_eq!(loaded.song().seed(), 7);
 /// # Ok::<(), Box<dyn core::error::Error>>(())
 /// ```
 ///
@@ -145,6 +169,7 @@ impl SlotState {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Store<F> {
     pub(crate) flash: F,
+    /// What each place holds, or has held when its header could be read last.
     copies: [Option<Copy>; PLACES],
     /// The places in which a write has failed since the start.
     failed: [bool; PLACES],
@@ -180,6 +205,12 @@ impl<F: ProjectFlash> Store<F> {
         &self.flash
     }
 
+    /// Returns the flash, for what it needs before and after a save beside the writes of the
+    /// store. A caller must not erase or program through it, because the store would not know.
+    pub const fn flash_mut(&mut self) -> &mut F {
+        &mut self.flash
+    }
+
     /// Returns the flash and forgets what the store has learned from its writes.
     #[must_use]
     pub fn into_flash(self) -> F {
@@ -190,11 +221,14 @@ impl<F: ProjectFlash> Store<F> {
     /// writes.
     pub fn rescan(&mut self) {
         for (entry, place) in self.copies.iter_mut().zip(FlashPlace::all()) {
-            *entry = StoredCopy::read(self.flash.bytes(place)).map(|copy| Copy {
-                header: *copy.header(),
-                is_confirmed: copy.is_confirmed(),
-                is_intact: copy.is_intact(),
-            });
+            *entry = match (look(&mut self.flash, place), *entry) {
+                (None, Some(before)) => Some(Copy {
+                    is_intact: false,
+                    is_lost: true,
+                    ..before
+                }),
+                (now, _) => now,
+            };
         }
         for (entry, copy) in self.known.iter_mut().zip(self.copies) {
             *entry = copy.map(|copy| number_of(&copy.header)).or(*entry);
@@ -209,18 +243,20 @@ impl<F: ProjectFlash> Store<F> {
                 content: SlotContent::Empty,
                 is_older_copy: false,
                 is_interrupted: false,
+                checksum: None,
             };
         };
-        let name = ProjectName::from_bytes(&copy.header.name);
         let is_newer = |other: &(FlashPlace, Copy)| age(*other) > age((place, copy));
+        let content = if !copy.is_intact {
+            SlotContent::Damaged
+        } else if copy.header.length == 0 {
+            SlotContent::Empty
+        } else {
+            SlotContent::Ready
+        };
         SlotState {
-            content: if !copy.is_intact {
-                SlotContent::Damaged(name)
-            } else if copy.header.length == 0 {
-                SlotContent::Empty
-            } else {
-                SlotContent::Ready(name)
-            },
+            content,
+            checksum: (content != SlotContent::Empty).then_some(copy.header.body_crc),
             is_older_copy: self.kept(slot).is_some(),
             is_interrupted: copy.is_intact
                 && (!copy.is_confirmed
@@ -293,25 +329,62 @@ impl<F: ProjectFlash> Store<F> {
         let Some((place, copy)) = self.current(slot) else {
             return false;
         };
-        let is_sound = copy.is_confirmed && !state.is_older_copy && !state.is_interrupted;
+        let is_sound = self.has_sound_copy(place) && !state.is_older_copy && !state.is_interrupted;
         if self.finished != Some(place) || !is_sound || copy.header.version != FORMAT_VERSION {
             return false;
         }
         project.map_or(copy.header.length == 0, |project| {
             let stored = StoredCopy::read(self.flash.bytes(place));
-            copy.header.name == *project.name().bytes()
-                && stored.is_some_and(|stored| write::is_body(project, stored.body()))
+            stored.is_some_and(|stored| write::is_body(project, stored.body()))
         })
     }
 
-    pub(crate) fn has_header(&self, place: FlashPlace) -> bool {
-        self.copy(place).is_some()
+    /// Returns whether nothing can be in a place that a project needs, as far as its header says.
+    pub(crate) fn has_nothing(&self, place: FlashPlace) -> bool {
+        self.copy(place)
+            .is_none_or(|copy| copy.is_lost && !self.is_missed(place))
     }
 
-    /// Returns whether the copy in a place is intact and confirmed.
+    /// Returns what the store remembers of a place whose header it cannot read, for a test: the
+    /// slot, the sequence number, and whether the copy was confirmed if the header was valid
+    /// at an earlier look.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn note(&self, place: FlashPlace) -> Option<(ProjectSlot, u32, Option<bool>)> {
+        let index = usize::from(place.number());
+        let (slot, sequence) = (*self.known.get(index)?)?;
+        let lost = self.copy(place).filter(|copy| copy.is_lost);
+        Some((slot, sequence, lost.map(|copy| copy.is_confirmed)))
+    }
+
+    /// Makes the store remember such a note, for a test.
+    #[doc(hidden)]
+    pub fn set_note(&mut self, place: FlashPlace, note: Option<(ProjectSlot, u32, Option<bool>)>) {
+        let index = usize::from(place.number());
+        if let (Some(known), Some(copy)) = (self.known.get_mut(index), self.copies.get_mut(index)) {
+            *known = note.map(|(slot, sequence, _)| (slot, sequence));
+            *copy = note.and_then(|(slot, sequence, is_confirmed)| {
+                Some(Copy {
+                    header: Header::new(slot, sequence, (0, 0)),
+                    is_confirmed: is_confirmed?,
+                    is_intact: false,
+                    is_lost: true,
+                })
+            });
+        }
+    }
+
+    /// Returns whether the copy in a place reads as intact and confirmed at the first try.
     pub(crate) fn has_sound_copy(&self, place: FlashPlace) -> bool {
-        let copy = self.copy(place);
-        copy.is_some_and(|copy| copy.is_intact && copy.is_confirmed)
+        let copy = StoredCopy::read(self.flash.bytes(place));
+        copy.is_some_and(|copy| copy.is_intact() && copy.is_confirmed())
+    }
+
+    /// Forgets what a place held, because the store has begun to erase it.
+    pub(crate) fn forget(&mut self, place: FlashPlace) {
+        if let Some(entry) = self.copies.get_mut(usize::from(place.number())) {
+            *entry = None;
+        }
     }
 
     /// Returns whether a place holds a copy of a slot.
@@ -362,26 +435,17 @@ impl<F: ProjectFlash> Store<F> {
         own.map(|(_, sequence)| *sequence).max().unwrap_or(0)
     }
 
-    /// Returns whether each place that a write in `slot` may use has failed. The
-    /// damaged copy `replace` counts as free.
-    pub(crate) fn has_no_good_place(
-        &self,
-        slot: ProjectSlot,
-        replace: Option<DamagedCopy>,
-    ) -> bool {
-        self.free(slot, replace).all(|place| self.has_failed(place))
+    /// Returns whether each place that a write may use has failed.
+    pub(crate) fn has_no_good_place(&self, purpose: Purpose) -> bool {
+        self.free(purpose).all(|place| self.has_failed(place))
     }
 
     /// Chooses the place of a new copy, or returns a damaged copy that takes the last
     /// room.
-    pub(crate) fn choose(
-        &self,
-        slot: ProjectSlot,
-        replace: Option<DamagedCopy>,
-    ) -> Result<FlashPlace, Option<DamagedCopy>> {
-        let must_be_good = !self.has_no_good_place(slot, replace);
+    pub(crate) fn choose(&self, purpose: Purpose) -> Result<FlashPlace, Option<DamagedCopy>> {
+        let must_be_good = !self.has_no_good_place(purpose);
         let candidates = || {
-            let free = self.free(slot, replace);
+            let free = self.free(purpose);
             free.filter(move |place| !must_be_good || !self.has_failed(*place))
         };
         let holds_oldest = |place: &FlashPlace| {
@@ -393,26 +457,23 @@ impl<F: ProjectFlash> Store<F> {
                 })
             })
         };
-        let last = self.shown(slot).map(|(place, _)| place);
+        let last = self.shown(purpose.slot).map(|(place, _)| place);
         let distance = |place: &FlashPlace| (last.is_some_and(|last| *place <= last), *place);
         let chosen = candidates().filter(holds_oldest).min_by_key(distance);
         chosen.ok_or_else(|| {
-            let mut kept = self.kept_by_others(slot, replace);
+            let mut kept = self.kept_copies(purpose);
             kept.next().map(|(_, copy)| DamagedCopy::new(&copy.header))
         })
     }
 
     /// Returns the places to erase for a deletion that cannot write a mark, in
     /// the order in which no older copy outlives a newer one.
-    pub(crate) fn places_to_erase(
-        &self,
-        slot: ProjectSlot,
-        replace: Option<DamagedCopy>,
-    ) -> [Option<FlashPlace>; PLACES] {
+    pub(crate) fn places_to_erase(&self, purpose: Purpose) -> [Option<FlashPlace>; PLACES] {
+        let slot = purpose.slot;
         let mut places = [None; PLACES];
         let is_own = |place| self.shown(slot).is_some_and(|(shown, _)| shown == place);
         let erased = FlashPlace::all()
-            .filter(|place| is_own(*place) || self.free(slot, replace).any(|free| free == *place));
+            .filter(|place| is_own(*place) || self.free(purpose).any(|free| free == *place));
         for (entry, place) in places.iter_mut().zip(erased) {
             *entry = Some(place);
         }
@@ -428,30 +489,49 @@ impl<F: ProjectFlash> Store<F> {
     }
 
     /// Returns the places that no copy needs, in ascending order.
-    fn free(
-        &self,
-        slot: ProjectSlot,
-        replace: Option<DamagedCopy>,
-    ) -> impl Iterator<Item = FlashPlace> {
+    ///
+    /// A place whose header cannot be read any more is free only if its copy would not be needed
+    /// either if it could be read, if the write replaces it, or if the user has agreed to its end.
+    fn free(&self, purpose: Purpose) -> impl Iterator<Item = FlashPlace> {
         FlashPlace::all().filter(move |place| {
             let mut shown = ProjectSlot::all().filter_map(|slot| self.shown(slot));
-            let mut kept = self.kept_by_others(slot, replace);
+            let mut kept = self.kept_copies(purpose);
             !shown.any(|(shown, _)| shown == *place) && !kept.any(|(kept, _)| kept == *place)
         })
     }
 
-    /// Returns the damaged copies that a write in `slot` may not use, in the
-    /// order of their places.
-    fn kept_by_others(
-        &self,
-        slot: ProjectSlot,
-        replace: Option<DamagedCopy>,
-    ) -> impl Iterator<Item = (FlashPlace, Copy)> {
+    /// Returns whether the header of a place cannot be read any more, and the copy would be the
+    /// present one of its slot if it could.
+    fn is_missed(&self, place: FlashPlace) -> bool {
+        let Some(copy) = self.copy(place).filter(|copy| copy.is_lost) else {
+            return false;
+        };
+        self.current(copy.header.slot).is_none_or(|current| {
+            let rank = |copy: (FlashPlace, Copy)| (copy.1.is_confirmed, age(copy));
+            rank((place, copy)) > rank(current)
+        })
+    }
+
+    /// Returns whether a write replaces the missed copy of a place anyway: a deletion of its
+    /// project, or a save over a newer version of it.
+    fn is_replaced(&self, (place, copy): (FlashPlace, Copy), purpose: Purpose) -> bool {
+        let shown = || self.current(purpose.slot);
+        copy.header.slot == purpose.slot
+            && (purpose.is_deletion || shown().is_some_and(|shown| age(shown) > age((place, copy))))
+    }
+
+    /// Returns the damaged copies that a write may not use, in the order of their places. A copy
+    /// that a slot shows is not among them, because no agreement of the user makes it free.
+    fn kept_copies(&self, purpose: Purpose) -> impl Iterator<Item = (FlashPlace, Copy)> {
+        let Purpose { slot, replace, .. } = purpose;
         self.placed().filter(move |(place, copy)| {
             let owner = copy.header.slot;
-            owner != slot
-                && Some(DamagedCopy::new(&copy.header)) != replace
-                && self.kept(owner).is_some_and(|(kept, _)| kept == *place)
+            let is_kept = owner != slot && self.kept(owner).is_some_and(|(kept, _)| kept == *place);
+            let is_missed = || {
+                let is_shown = self.shown(owner).is_some_and(|(shown, _)| shown == *place);
+                self.is_missed(*place) && !is_shown && !self.is_replaced((*place, *copy), purpose)
+            };
+            Some(DamagedCopy::new(&copy.header)) != replace && (is_kept || is_missed())
         })
     }
 
@@ -487,6 +567,30 @@ impl<F: ProjectFlash> Store<F> {
     fn copy(&self, place: FlashPlace) -> Option<Copy> {
         self.copies.get(usize::from(place.number())).copied()?
     }
+}
+
+/// Reads a place until it holds a whole copy, up to [`READS`] times, and returns the best of what
+/// the reads have found together.
+fn look(flash: &mut impl ProjectFlash, place: FlashPlace) -> Option<Copy> {
+    let mut found: Option<Copy> = None;
+    for _ in 0..READS {
+        flash.refresh(place);
+        let Some(copy) = StoredCopy::read(flash.bytes(place)) else {
+            continue;
+        };
+        let before = found.filter(|found| found.header == *copy.header());
+        let now = Copy {
+            header: *copy.header(),
+            is_confirmed: copy.is_confirmed() || before.is_some_and(|copy| copy.is_confirmed),
+            is_intact: copy.is_intact() || before.is_some_and(|copy| copy.is_intact),
+            is_lost: false,
+        };
+        found = Some(now);
+        if now.is_confirmed && now.is_intact {
+            break;
+        }
+    }
+    found
 }
 
 const fn number_of(header: &Header) -> (ProjectSlot, u32) {

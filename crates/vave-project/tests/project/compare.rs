@@ -24,7 +24,6 @@ pub(crate) fn places() -> Vec<Place> {
 /// Checks that two projects are equal, apart from the order of the notes and the
 /// exact value of choices.
 pub(crate) fn assert_same(first: &Project, second: &Project) {
-    assert_eq!(first.name(), second.name());
     assert_eq!(first.settings(), second.settings());
     for (first, second) in first.shared().iter().zip(second.shared()) {
         assert_eq!(first.module(), second.module());

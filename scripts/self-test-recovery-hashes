@@ -78,6 +78,7 @@ for script in device-build build-record check-build-record expand-crate check-cr
     expect changed "scripts/${script}" '2i\# another check'
 done
 expect changed crates/vave-firmware/build.rs '2i\// another script'
+expect changed crates/vave-hal/src/routine.rs '2i\// another routine'
 expect changed crates/vave-firmware/src/clock.rs '2i\// another clock'
 expect changed crates/vave-firmware/src/service.rs '2i\// another service'
 expect changed Cargo.toml 's/^opt-level = "s"/opt-level = "z"/'
@@ -151,6 +152,10 @@ copy "${work}/access"
 sed --in-place '/^name = "vave-dsp"/,/^$/s/^dependencies = \[/&\n "wl82-pac",/' "${work}/access/Cargo.lock"
 rejected "vave-dsp may not depend on wl82-pac" selection "${work}/access" <<<"${tree}"$'\nvave-dsp v0|'
 
+copy "${work}/driver"
+sed --in-place '/^name = "vave-hal"/,/^$/s/^dependencies = \[/&\n "wl82-pac",/' "${work}/driver/Cargo.lock"
+rejected "vave-hal may not depend on wl82-pac" selection "${work}/driver" <<<"${tree}"$'\nvave-hal v0|'
+
 copy "${work}/program"
 sed --in-place '/^name = "vave-firmware"/,/^$/s/^dependencies = \[/&\n "wl82-pac",/' "${work}/program/Cargo.lock"
 rejected "vave-firmware may not depend on wl82-pac" selection "${work}/program" <<<"${tree}"$'\nvave-firmware v0|'
@@ -158,7 +163,8 @@ rejected "vave-firmware may not depend on wl82-pac" selection "${work}/program" 
 copy "${work}/unlisted"
 : >"${work}/unlisted/crates/vave-recovery/src/another.rs"
 : >"${work}/unlisted/crates/vave-recovery-core/another.ld"
-rejected "does not name crates/vave-recovery-core/another.ld crates/vave-recovery/src/another.rs" \
+: >"${work}/unlisted/crates/vave-hal/src/another.rs"
+rejected "does not name crates/vave-hal/src/another.rs crates/vave-recovery-core/another.ld crates/vave-recovery/src/another.rs" \
     "${work}/unlisted/scripts/recovery-hashes" --inputs
 
 copy "${work}/module"
@@ -173,7 +179,7 @@ printf 'use crate::another::Thing;\n' >>"${work}/nested/crates/vave-firmware/src
 rejected "does not name crates/vave-firmware/src/another/mod.rs, which crates/vave-firmware/src/status.rs uses" \
     "${work}/nested/scripts/recovery-hashes" --inputs
 
-count="$((${#cases[@]} + 10))"
+count="$((${#cases[@]} + 11))"
 for case in "${cases[@]}"; do
     wait "${case}" || status=1
 done

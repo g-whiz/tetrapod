@@ -415,9 +415,7 @@ fn nothing_is_lit_while_a_project_is_saved() {
     assert!(stage.interface.project_request().is_some());
     assert_eq!(lights_over_time(&stage)[1], 0);
     check_buttons(&stage, "a slow store");
-    stage
-        .interface
-        .finish_project_request(&mut stage.session, RequestOutcome::Failed);
+    stage.finish_request(RequestOutcome::Failed);
     assert!(stage.is_lit(button(Button::Save)), "it is still not saved");
 }
 

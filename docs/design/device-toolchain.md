@@ -88,8 +88,8 @@ The other device recipes run Cargo offline. `emulator-page-build` and `unit-buil
 | Profile | Fat LTO, one codegen unit, `panic = "abort"` | The settings that the trial measured |
 | Level of outside crates, `vave-firmware`, `vave-kernels`, `vave-project`, `vave-ram-timing`, `vave-recovery`, `vave-recovery-core`, `vave-seq`, and `vave-ui` | `opt-level = "s"` | Flash is limited |
 | Level of every other crate, also of one that does not exist yet | `opt-level = 3` | A new crate then needs no entry in the profile, which the dependency hash covers. The sound engine does not fit into the time of a block at `"s"` (Section 5.5 of `docs/design/benchmark.md`) |
-| Level of `vave-canvas`, except in `vave-firmware-test` | `opt-level = 3`, as above | At `"s"`, the slowest step of the overview in the first scene needed 12.4% of a block instead of 7.9% (Section 3.2 of `docs/design/interface-code.md`) |
-| Level of `vave-canvas` in `vave-firmware-test` | `opt-level = "s"` | At 3, the code of the test build in the flash could grow by only 11,660 bytes and not by the 16 KiB of Section 3.5. At `"s"`, it is 17,010 bytes. Nothing in the test build measures the drawing |
+| Level of `vave-canvas`, except in the three test builds | `opt-level = 3`, as above | At `"s"`, the slowest step of the overview in the first scene needed 12.4% of a block instead of 7.9% (Section 3.2 of `docs/design/interface-code.md`) |
+| Level of `vave-canvas` in `vave-firmware-test`, `vave-firmware-store-read`, and `vave-firmware-store-sector` | `opt-level = "s"` | At 3, the code of the test build in the flash could grow by only 11,660 bytes and not by the 16 KiB of Section 3.5. At `"s"`, it is 17,010 bytes. Nothing in the test build measures the drawing |
 | Level of `vave-app`, `vave-demo`, and `vave-panel` in `vave-firmware`, `vave-firmware-test`, and `vave-firmware-emulator` | `opt-level = "s"` | Only so does the test build fit into a package. It takes 16 KiB less. In the release build, smaller functions also take less RAM. At 3, the compiler turned the divisions by constants in `vave-demo` into 39 products of 64 bits, and one of them stood beside a load of 16 bits (counted in the build with the simple sounds). Such products can fail on the chip (Section 9 of `docs/research/hardware.md`). |
 | Warnings | Denied, including those of the linker | A linker message can hide a broken image |
 | Settings from outside | Environment variables that start with `CARGO` or `RUST`, and Cargo configuration files outside `.toolchain/cargo/`, have no effect. A configuration file in that directory stops the build. | They would change an image, and the repository would not show it |
@@ -107,12 +107,16 @@ The verifier itself crashes now and then while it builds `core` (Section 2.2 of 
 | --- | --- |
 | `vave-firmware` | The firmware with its default features, a release build |
 | `vave-firmware-test` | The firmware with `recovery-test`, a test build |
+| `vave-firmware-store-read` | The firmware with `recovery-test` and `store-read`, a test build that reads the flash chip at its start (Section 7.1 of `docs/design/flash-storage.md`) |
+| `vave-firmware-store-sector` | The same with `store-sector`, a test build that can write one sector |
+| `vave-firmware-store` | The firmware with `store`, an audible build that saves projects |
 | `vave-firmware-emulator` | The firmware with `emulator-log` |
 | `vave-dsp-check` | The binary `vave-dsp-check` with `emulator-log` |
 | `vave-prototype` | The binary `vave-prototype` with `emulator-prototype`, for the emulator only (`docs/design/interface-code.md`) |
 | `vave-drawing-cost` | The binary `vave-drawing-cost` with `emulator-prototype`, which draws each screen of the interface for `just device-drawing-cost`, for the emulator only |
+| `vave-store-check` | The package `vave-store-check` with `emulator-log`, for the emulator only (`docs/design/flash-storage.md`) |
 
-For `vave-firmware` and `vave-firmware-test`, the recipe also writes `target/device/IMAGE.record`, which lists the crates, the features, and the files with unsafe code of the image. For that, the compiler checks the code a second time during the build (Section 5.1 of `docs/design/flash-gate.md`).
+For the first five images, the recipe also writes `target/device/IMAGE.record`, which lists the crates, the features, and the files with unsafe code of the image. For that, the compiler checks the code a second time during the build (Section 5.1 of `docs/design/flash-gate.md`).
 
 One commit gives the same image in each directory, also with the toolchain in another place. A worktree, the copy of the flash gate, and CI therefore check and flash the same bytes. For commit `7e726369d`, both images had the same SHA-256 on a development computer and in CI (measured by this project on 2026-12-30). The run of the flash gate is inferred, because it builds with the same script.
 
@@ -128,7 +132,7 @@ A build leaves the file `target/device/IMAGE.stamp`. It holds a hash of everythi
 
 `just device-check` compiles both images only as far as the errors and warnings of the compiler need it. It does not link, so it finds neither a missing function for the code in RAM nor an image that is too large.
 
-Builds in one worktree take a lock and run one at a time. The first three images come from the same binary name, so a second build could otherwise replace the binary before the first one has copied it.
+Builds in one worktree take a lock and run one at a time. The first five images come from the same binary name, so a second build could otherwise replace the binary before the first one has copied it.
 
 The image tool `fm1-cli` of fm1-rust was rejected for raw images, because its command `fm1 package --app-only` also writes a `.fwsc` package, and only `just device-package` may make one. The flash gate uses it as the packager for that reason (Section 4.1 of `docs/design/flash-gate.md`). The bytes from `llvm-objcopy` equalled those from `fm1-cli` for both images of the trial.
 
@@ -138,8 +142,9 @@ The instruction cache is smaller than the code of the sound engine (Section 5.6 
 
 - `ram-code.txt` for the test build, which times the songs of the engine
 - `ram-code-release.txt` for the release build and `vave-firmware-emulator`, which play the engine through `vave-demo` and draw the interface
+- `ram-code-store-sector.txt` for `vave-firmware-store-sector`. It is the list of the test build without the function that renders the metal sounds, because the routine that writes a sector needs its room. Nothing times the songs in this build.
 
-These rules apply to both:
+These rules apply to all of them:
 
 - The dependency hash does not cover the lists (OD-198 in Section 3 of `docs/design/architecture.md`), so a new list needs no bootstrap session. The hash covers the files that limit it: `build.rs`, `check-ram-code`, `stack-depth-code`, and `pi32v2_code.py`.
 - `build.rs` accepts only a regular file, and only lines that start with the name of `vave-dsp`, `vave-mod`, `vave-seq`, `vave-engine`, `vave-demo`, `vave-canvas`, or `vave-ui` and hold nothing but letters, digits, underscores, and stars.
@@ -206,7 +211,7 @@ Three alternatives were rejected:
 | `vave-ram-timing` | Portable library, hardware program | The cases and results of the timing program, and the program `ram-timing` that runs in RAM in download mode (`docs/design/ram-timing.md`) |
 | `tools/vave-emulator-runner` | Host tool | Section 5. It has its own workspace, which keeps the emulator's dependencies out of the firmware's lockfile. |
 
-`docs/design/recovery-core.md` specifies `vave-recovery` and `vave-recovery-core`, and `docs/design/instrument.md` specifies `vave-app` and `vave-panel`. `vave-hal` is not created in M2, because it would have one user. The other crates that access hardware are the recovery core, which must not share code with the firmware, and `vave-ram-timing`, which uses five registers and must not use `fm1`, because that crate takes over the whole chip. `vave-firmware` depends on `fm1` directly until `vave-hal` exists.
+`docs/design/recovery-core.md` specifies `vave-recovery` and `vave-recovery-core`, and `docs/design/instrument.md` specifies `vave-app` and `vave-panel`. `docs/design/flash-storage.md` specifies `vave-hal`, which holds only the driver of the store so far, and `vave-store-check`. The other crates that access hardware are the recovery core, which must not share code with the firmware, and `vave-ram-timing`, which uses five registers and must not use `fm1`, because that crate takes over the whole chip. `vave-firmware` depends on `fm1` directly until `vave-hal` holds the interface to it.
 
 `vave-dsp-check` is in the package `vave-firmware` because all binaries write to the emulator's log through the same module. That module holds unsafe code, a volatile write to a register, and a second package would need a copy of it or a crate for it. The binary requires the feature `emulator-log`, so a default build leaves it out. The same feature makes `vave-firmware` itself depend on `vave-kernels`. `vave-app` depends on it only in the test build, for the measurement of Section 3.2 of `docs/design/instrument.md`.
 
@@ -229,7 +234,7 @@ The runner uses `fm1-soc`, the library of fm1-emu, with its just-in-time (JIT) c
 | The emulated CPU faults | Failure |
 | Less than 1 KiB of a stack is still unused | Failure |
 
-The checks that run one instruction at a time look at the registers of the chip again only after the image has used one, an event has come, or an exception was raised. This changes no result.
+The checks that run one instruction at a time look at the registers of the chip again only after the image has used one, an event has come, or an exception was raised. This changes no result. Everything that the model of the flash chip answers or takes counts as such a use, and so does each access while it watches the image.
 
 Link-time optimization of the runner saved 7% of a scene but made each build about 40 s longer (both measured by this project on 2026-12-31, on the development computer). Nearly every job of CI builds the runner, so the runner does not use it.
 
@@ -276,7 +281,7 @@ A frame that skips the last 1,024 bytes without a write to them is therefore cer
 
 - Less than 1,024 bytes of a stack would stay unused. On the stack of the interrupts, all interrupt entries count together, because interrupts of different priorities can nest. The check knows these entries by their return from an interrupt.
 - The program of CPU1 needs more than its stack of 11,264 bytes, less the guard of 256 bytes. Its entry follows the same rules as the other two.
-- The entry for exceptions, `vave_exception_entry`, is missing or uses the stack. It never returns, and the stack pointer may be the fault that it handles.
+- The entry for exceptions, `vave_exception_entry`, is missing or uses the stack. It never returns, and the stack pointer may be the fault that it handles. If it lies in RAM, because the image turns the flash window off, it may not call the recovery core, which lies behind the window.
 - A function can call itself, or does not leave the stack as it found it.
 - A call or a jump leads to an address in a register that the check cannot find, and `scripts/stack-depth-code` does not list the call.
 
@@ -315,6 +320,8 @@ No source settles how the chip treats CPU1 in some cases, and the unit has answe
 CPU1 takes an exception through the vector at `0x01C7FE04`, which both processors share, with its cause in `0x01EEF2D4`. No instruction after the faulting one runs. If the vector is empty, the runner fails. The scenarios of the recovery core use the options.
 
 The runner judges every write of CPU1. A program of the image may write only to the mailbox at `0x01C7F700..0x01C7F708` and `0x01C7F70C..0x01C7F720`. The real worker may also write to its stacks at `0x01C7C100..0x01C7EF00`, to two words behind them, and to the registers that check its stack pointer. Any other write fails the run, among them each write to the flash controller, the clock, the power domain, and the records. The program of the image that waits for work runs compiled. Compiled code writes to RAM directly, so the runner marks each word of RAM outside these places, and a compiled write to a marked word goes through the emulated bus, which judges it. It also marks the last 1,024 bytes of the main stack, so that the emulator counts each write there. The small programs run without the compiler. Tests of the runner cover each forbidden range and a compiled loop that leaves its place.
+
+For the image `vave-store-check`, the runner replaces the flash chip, SPI0, the flash controller, and the window of the store (Section 6.2 of `docs/design/flash-storage.md`).
 
 For the clock switch, the runner also supplies the clock registers of the V15 bootloader and the expected ticks for its emulated clock, for the sound check and the silence check too (Sections 3.4 and 5.1 of `docs/design/clock-and-status.md`).
 
@@ -398,7 +405,9 @@ The chip can get a multiply with a 64-bit result wrong (Section 9 of `docs/resea
 
 The check makes one more exception, for the loops `instructions::whole` and `mixed::wide_sum` of `vave_kernels::probe`. They time this multiply. Only the test build holds them, runs them on request, and uses none of their results. `vave-prototype` and `vave-drawing-cost` still hold such multiplies and are not checked, because they never leave the emulator.
 
-The check does not see the recovery core, whose bytes lie in both images without symbols. The core has two such multiplies, both in `tick` and from `saturating_mul(1000)` in `crates/vave-recovery/src/parameters.rs`. A load of 16 bits stands before the first one. A change to them changes the core hash, so the owner has to decide about it (Section 5.2 of `docs/design/device-access.md`).
+The check does not see the recovery core, whose bytes lie in both images without symbols. The core has two such multiplies, both in `tick` and from `saturating_mul(1000)` in `crates/vave-recovery/src/parameters.rs`. A load of 16 bits stands before the first one. They stay until the rename of the project (OD-53), which changes the core anyway, so that the core hash changes only once.
+
+The fix is to limit the seconds before a plain multiplication (proposal): `if seconds > u32::MAX / 1000 { u32::MAX } else { seconds * 1000 }`, in one function for both places. In a trial on 2026-12-29, the core then held no such multiply, took 3,312 bytes in place of 3,332, and passed the host tests of `vave-recovery`. The change also has to build the core so that `check-device-wide-math` can read it as a file of its own.
 
 `check-device-panic-calls` counts the calls in the release build that end in a panic, and fails when there are more than the limit in the `justfile`. Each one is a check that the compiler could not leave out, although nothing can go wrong there. A change that needs one more has to show the compiler its range instead (TYPE-10 of `docs/rust-coding-standards.md`), and a change that removes some lowers the limit. It takes 2 seconds after the build, and no other check finds such code. It does not see a `get` that returns a fallback, which takes room too, and it does not see the recovery core. The check prints the present number. On 2026-12-31, a build in which no such check and no fallback of a `get` was left was about 8 KiB smaller, which is the most that can be gained (measured with the sections of both images).
 
@@ -438,7 +447,7 @@ The two steps `just check-documents` and `just check-advisories` run for every p
 A branch is merged after the quick stage, and the complete set follows on `main`. A file is harmless if a change to it can neither damage the unit nor lose a project. `HARMLESS` in `scripts/ci_plan.py` lists them:
 
 - The documents, the map of the interface, `assets/`, and `tools/emulator-page/`.
-- The sources of the portable crates for sound and screen, and the programs of `vave-firmware` that run only in the emulator.
+- The sources of the portable crates for sound and screen, apart from the two files of `vave-demo` that save and open projects, and the programs of `vave-firmware` that run only in the emulator.
 - The `justfile`, the workflows, the configuration of the check tools, and the scripts that only check, test, or draw something.
 - The tests of the emulator runner, and its parts for sound, screens, and times.
 

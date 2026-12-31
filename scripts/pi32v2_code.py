@@ -2,7 +2,10 @@
 llvm-objdump prints, and the tables of jumps. This is a module and not a checker."""
 
 import re
+import struct
 import subprocess
+import tempfile
+from pathlib import Path
 
 # The start and the end of the registers through which code reaches the flash.
 SPI0 = (0x11C00, 0x11D00)
@@ -14,6 +17,15 @@ OTHER_LINE = re.compile(r"|.*:\s+file format \S+|Disassembly of section .*:|[0-9
 # The name of the target of a jump, and not a comparison.
 LABEL = re.compile(r"\s*<[^<>=\s]+>\s*$")
 TABLE = re.compile(r"tb([bh]) \[r\d+\]")
+# A jump, and its condition if it has one. The s stands for a comparison with a sign.
+JUMP = re.compile(r"(ifs? \(.*\) )?goto (-?\d+)\b.*")
+# A condition that covers the next instructions, and a loop over them.
+BLOCK = re.compile(r"if\w* \(.*\) \{")
+REPEAT = re.compile(r"rep (\d+) \S+ \{")
+# The places that a routine of the flash driver marks, and what each mark says: the address is
+# in registers, or SPI0 has a byte of it.
+MARKS = ".vave_address_marks"
+TAKEN, SENT = 0, 1
 
 
 class Rejection(Exception):
@@ -23,6 +35,31 @@ class Rejection(Exception):
 def tool(directory, name, *arguments):
     command = [f"{directory}/{name}", *arguments]
     return subprocess.run(command, check=True, capture_output=True, text=True).stdout
+
+
+def read_marks(tools, elf):
+    if not re.search(rf"^{re.escape(MARKS)}\s", tool(tools, "llvm-size", "--format=sysv", elf), re.MULTILINE):
+        raise Rejection(f"it has no section {MARKS}")
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work, "marks")
+        path.touch()
+        tool(tools, "llvm-objcopy", f"--dump-section={MARKS}={path}", elf, "/dev/null")
+        found = path.read_bytes()
+    if len(found) % 8:
+        raise Rejection(f"its section {MARKS} has {len(found)} bytes")
+    marks = {}
+    for place, kind in struct.iter_unpack("<II", found):
+        if kind not in (TAKEN, SENT) or marks.setdefault(place, kind) != kind:
+            raise Rejection(f"the mark at {place:#x} has no clear kind")
+    return marks
+
+
+def find_routine(tools, elf, name):
+    for line in tool(tools, "llvm-nm", "--print-size", elf).splitlines():
+        match line.split():
+            case [start, size, _, symbol] if symbol == name:
+                return int(start, 16), int(start, 16) + int(size, 16)
+    raise Rejection(f"it holds no {name} with a size")
 
 
 def instructions(text, end):
@@ -47,6 +84,38 @@ def disassemble(directory, elf, start, end, *options):
         f"--start-address={start}", f"--stop-address={end}", elf,
     )
     return instructions(text, end)
+
+
+def read_bytes(elf, place, size):
+    """Returns the bytes at an address of a 32-bit file. llvm-objdump prints whole sections here,
+    whatever addresses it gets."""
+    file = Path(elf).read_bytes()
+    (table,), (entry, count) = struct.unpack_from("<I", file, 32), struct.unpack_from("<HH", file, 46)
+    for number in range(count):
+        _, kind, flags, address, offset, length = struct.unpack_from("<6I", file, table + number * entry)
+        # Only a section of the program that has bytes in the file.
+        if kind == 1 and flags & 2 and address <= place and place + size <= address + length:
+            return file[offset + place - address :][:size]
+    raise Rejection(f"it holds nothing at {place:#x}")
+
+
+def conditional_parts(decode, word, place, after):
+    """Returns the two places where the code goes on at a condition that covers the next
+    instructions, the last instruction of each part, and the place behind them. The last four
+    bits of the first word hold the numbers of instructions. decode returns the text of an
+    instruction and the address after it."""
+    starts, lasts, end = [], [], after
+    for count in (word >> 30) + 1, word >> 28 & 3:
+        if count:
+            starts.append(end)
+        for _ in range(count):
+            last = end
+            text, end = decode(end)
+            if BLOCK.fullmatch(text) or REPEAT.fullmatch(text):
+                raise Rejection(f"one condition covers another at {place:#x}")
+        if count:
+            lasts.append(last)
+    return [*starts, end][:2], lasts, end
 
 
 def table_targets(read, start, kind, first, end, reached):

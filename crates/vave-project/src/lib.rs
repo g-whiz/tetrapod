@@ -49,12 +49,13 @@ pub use catalogue::{Catalogue, CatalogueError, Instrument, ModuleLists};
 pub use counts::{
     BODY_BYTES, PAGE_BYTES, PLACE_BYTES, PLACES, PROJECTS, SECTOR_BYTES, SHARED_PLACES,
 };
+pub use crc::crc32;
 pub use error::{DamagedCopy, DeleteError, LoadError, LoadFault, SaveError};
 pub use flash::{FlashError, ProjectFlash};
 pub use header::FORMAT_VERSION;
 pub use image::{StoredCopy, write_copy};
 pub use modules::CATALOGUE;
 pub use number::{FlashPlace, PageIndex, ProjectSlot, RangeError, SectorIndex, SharedPlace};
-pub use project::{NameError, Project, ProjectName, Settings, SharedModule, SharedModuleError};
+pub use project::{Project, Settings, SharedModule, SharedModuleError};
 pub use store::{SlotContent, SlotState, Store};
 pub use writer::{Delete, Progress, Save, SaveStart};

@@ -17,7 +17,7 @@ use crate::{
 const NOTE_STREAM: u8 = u8::MAX;
 
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(size_of::<TrackModulation>() == 5540);
+const _: () = assert!(size_of::<TrackModulation>() == 5624);
 
 /// Evaluates the parameters of a track, its modulators, and its lanes at each
 /// control tick.
@@ -128,6 +128,48 @@ impl TrackModulation {
             position: Cycles::ZERO,
             clip_start: Cycles::ZERO,
         }
+    }
+
+    /// Makes the modulation like a [new](Self::new) one where it lies, without a copy of all of
+    /// it on the stack.
+    #[inline(never)]
+    pub fn start_anew(&mut self) {
+        let Self {
+            patch,
+            targets,
+            is_sorted,
+            has_new_lanes,
+            values,
+            segments,
+            moved,
+            changed,
+            slots,
+            sources,
+            voices,
+            latest,
+            held,
+            latest_note,
+            has_new_note,
+            position,
+            clip_start,
+        } = self;
+        patch.clone_from(const { &Patch::new() });
+        targets.start_anew();
+        *is_sorted = true;
+        *has_new_lanes = false;
+        values.fill(0.0);
+        segments.fill(None);
+        *moved = Moved::NOTHING;
+        *changed = 0;
+        slots.fill(Slot::EMPTY);
+        *sources = Sources::INITIAL;
+        *voices = Voices::IDLE;
+        *latest = None;
+        *held = 0;
+        *latest_note = NoteStart::NONE;
+        *has_new_note = false;
+        *position = Cycles::ZERO;
+        *clip_start = Cycles::ZERO;
     }
 
     /// Returns the patch that the track plays.

@@ -25,8 +25,8 @@ macro_rules! index {
             /// # Errors
             ///
             /// Returns [`RangeError`] when there is no such item.
-            pub fn new(index: u8) -> Result<Self, RangeError> {
-                if usize::from(index) < $count {
+            pub const fn new(index: u8) -> Result<Self, RangeError> {
+                if index < const { $count.to_le_bytes()[0] } {
                     Ok(Self(index))
                 } else {
                     Err(RangeError)

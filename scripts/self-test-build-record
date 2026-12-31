@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOT'
-usage: self-test-build-record code|stamp|record|ram|crates|names
+usage: self-test-build-record code|stamp|record|ram|crates|names|driver
 
 Builds changed copies of the test build, whose changes the recovery hashes do not
 show, and checks that check-build-record rejects each one. Among them is code that
@@ -15,13 +15,14 @@ has to refuse are tried too. The parts can run beside each other: "code" tries u
 code in the firmware, "stamp" when device-build does nothing, "record" whether equal
 sources give equal records, "ram" these lists, and "crates" the other crates, features,
 and records. "names" tries each name that the build script has to refuse, where "ram" tries
-one of each kind.
+one of each kind. "driver" tries other features of the flash driver in the records of the
+three builds that hold it, which must be built, and builds nothing.
 EOT
 }
 
 part="${1:-}"
 case "${part}" in
-    code | stamp | record | ram | crates | names) [[ $# -eq 1 ]] || part=usage ;;
+    code | stamp | record | ram | crates | names | driver) [[ $# -eq 1 ]] || part=usage ;;
     -h | --help)
         usage
         exit 0
@@ -425,7 +426,7 @@ py_compile.compile(sys.argv[1], importlib.util.cache_from_source(sys.argv[2]), i
         else
             printf 'import os\nos._exit(0)\n' >"scripts/${name}"
         fi
-        for checker in stack-depth-code flash-constants ram-reader-code ram-timing-code; do
+        for checker in stack-depth-code flash-constants held-address flash-commands ram-reader-code ram-timing-code; do
             status=0
             "scripts/${checker}" "${toolchain}/llvm/bin" "${work}/no-elf" /dev/null </dev/null >/dev/null 2>&1 || status=$?
             [[ ${status} -ne 0 ]] || die "scripts/${name} replaces a module of ${checker}"
@@ -634,6 +635,13 @@ EOT
     rejects_crates "plain comes from ${home}/elsewhere/lib.rs, which no lock file pins"
 }
 
+# The driver has exactly the features of the step that the image names.
+features_of_driver() {
+    sed "/\"crate\": \"vave-hal\"/s/\"features\": \[[^]]*\]/\"features\": [$2]/" \
+        "target/device/vave-firmware-$1.record" >"${work}/record"
+    reject "of vave-hal, expected $3" \
+        scripts/check-build-record "${work}/record" "target/device/vave-firmware-$1.bin"
+}
 pass() {
     printf 'self-test-build-record: passed (%s cases)\n' "${count}"
     exit 0
@@ -646,6 +654,14 @@ case "${part}" in
         ;;
     record)
         equal_records
+        pass
+        ;;
+    driver)
+        features_of_driver store-read '"flash-read", "flash-sector"' "flash-read"
+        features_of_driver store-sector '"flash-read"' "flash-read and flash-sector"
+        features_of_driver store-sector '"flash-read", "flash-sector", "flash-store"' "flash-read and flash-sector"
+        features_of_driver store '"flash-read", "flash-sector"' "flash-read and flash-sector and flash-store"
+        features_of_driver store '"flash-read", "flash-sector", "flash-store", "simulated-chip"' "flash-read and flash-sector and flash-store"
         pass
         ;;
 esac

@@ -91,9 +91,11 @@ impl ProjectFlash for Flash<'_> {
             .unwrap_or(first)
     }
 
+    fn refresh(&mut self, _: FlashPlace) {}
+
     fn erase(&mut self, place: FlashPlace, sector: SectorIndex) -> Result<(), FlashError> {
         if matches!(self.fault, Fault::Erase | Fault::Both) {
-            return Err(FlashError::new());
+            return Err(FlashError::Failed);
         }
         let start = usize::from(sector.number()) * SECTOR_BYTES;
         if let Some(bytes) = self.part(place, start, SECTOR_BYTES) {
@@ -113,7 +115,7 @@ impl ProjectFlash for Flash<'_> {
             fault => fault == Fault::Both,
         };
         if fails {
-            return Err(FlashError::new());
+            return Err(FlashError::Failed);
         }
         let is_wrong = self.fault == Fault::WrongBit && page.number() >= BODY_PAGE;
         let start = usize::from(page.number()) * PAGE_BYTES;

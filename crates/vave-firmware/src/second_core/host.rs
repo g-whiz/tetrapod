@@ -9,6 +9,48 @@ pub(super) enum Work {
     Endless,
     #[cfg(feature = "recovery-test")]
     Fault,
+    #[cfg(any(feature = "store-read", feature = "store"))]
+    Park,
+    #[cfg(any(feature = "store-read", feature = "store"))]
+    Sum(FlashWords),
+}
+
+#[cfg(any(feature = "store-read", feature = "store"))]
+pub(crate) const PARKING: u32 = 0;
+
+#[cfg(any(feature = "store-read", feature = "store"))]
+#[derive(Clone, Copy)]
+pub(super) struct FlashWords;
+
+#[cfg(any(feature = "store-read", feature = "store"))]
+impl FlashWords {
+    pub(super) const fn part(_: u32) -> Self {
+        Self
+    }
+
+    #[expect(clippy::unused_self, reason = "the words of the device need it")]
+    pub(super) const fn sum(self) -> u32 {
+        0
+    }
+}
+
+#[cfg(any(feature = "store-read", feature = "store"))]
+pub(super) const fn is_parked() -> bool {
+    false
+}
+
+#[cfg(any(feature = "store-read", feature = "store"))]
+pub(crate) const fn forget_parking() {}
+
+#[cfg(any(feature = "store-read", feature = "store"))]
+pub(super) const fn release_parked() {}
+
+#[cfg(any(feature = "store-read", feature = "store"))]
+pub(super) const fn hold_at_any_time() {}
+
+#[cfg(any(feature = "store-read", feature = "store"))]
+pub(super) const fn last_sum() -> u32 {
+    0
 }
 
 #[cfg(feature = "recovery-test")]

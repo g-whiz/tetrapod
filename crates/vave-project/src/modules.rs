@@ -1,6 +1,6 @@
 use vave_engine::{
-    CHANNEL, COMPRESSOR, DISTORTION, EQ, FILTER, GATE, MIXER, RING_MODULATOR, SAMPLER,
-    SAMPLER_TRACKS, SYNTHESIZER,
+    CHANNEL, COMPRESSOR, DISTORTION, DRUM_TRACKS, EQ, FILTER, GATE, KIT, MIXER, RING_MODULATOR,
+    SAMPLER, SAMPLER_TRACKS, SYNTHESIZER,
 };
 use vave_mod::ModuleDescriptor;
 use vave_seq::{MELODIC_EFFECTS, TRACKS};
@@ -38,6 +38,7 @@ pub static CATALOGUE: Catalogue = {
 const INSTRUMENTS: &[Instrument] = &[
     Instrument::new(&SAMPLER, SAMPLER_TRACKS).with_chops(),
     Instrument::new(&SYNTHESIZER, TRACKS),
+    Instrument::new(&KIT, DRUM_TRACKS),
 ];
 const INSERTS: &[&ModuleDescriptor] = &[
     &FILTER,

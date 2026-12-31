@@ -25,7 +25,7 @@ dependencies = [
 
 [[package]]
 name = "vave-dsp"
-version = "0.11.0"
+version = "0.12.0"
 
 [[package]]
 name = "vave-emulator-runner"
@@ -35,15 +35,21 @@ dependencies = [
  "fm1-isa",
  "fm1-soc",
  "vave-engine",
+ "vave-hal",
  "vave-kernels",
+ "vave-mod",
  "vave-panel",
+ "vave-project",
  "vave-ram-timing",
+ "vave-recovery",
+ "vave-seq",
+ "vave-store-check",
  "vave-unit",
 ]
 
 [[package]]
 name = "vave-engine"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "vave-dsp",
  "vave-mod",
@@ -51,8 +57,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "vave-hal"
+version = "0.12.0"
+dependencies = [
+ "vave-project",
+]
+
+[[package]]
 name = "vave-kernels"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "vave-dsp",
  "vave-engine",
@@ -63,18 +76,18 @@ dependencies = [
 
 [[package]]
 name = "vave-mod"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "vave-dsp",
 ]
 
 [[package]]
 name = "vave-panel"
-version = "0.11.0"
+version = "0.12.0"
 
 [[package]]
 name = "vave-project"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "vave-engine",
  "vave-mod",
@@ -83,25 +96,32 @@ dependencies = [
 
 [[package]]
 name = "vave-ram-timing"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "vave-kernels",
 ]
 
 [[package]]
 name = "vave-recovery"
-version = "0.11.0"
+version = "0.12.0"
 
 [[package]]
 name = "vave-seq"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "vave-mod",
 ]
 
 [[package]]
+name = "vave-store-check"
+version = "0.12.0"
+dependencies = [
+ "vave-hal",
+]
+
+[[package]]
 name = "vave-unit"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "vave-recovery",
 ]

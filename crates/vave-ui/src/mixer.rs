@@ -1,6 +1,6 @@
 use vave_dsp::{exp2, log2};
 use vave_engine::CHANNEL;
-use vave_mod::{Curve, Descriptor, Norm};
+use vave_mod::{Curve, Descriptor, Norm, Patch, Place};
 use vave_seq::{TRACKS, TrackIndex};
 
 use crate::sound::norm;
@@ -28,6 +28,13 @@ pub enum MixerRow {
 
 impl MixerRow {
     pub(crate) const ALL: [Self; 4] = [Self::Level, Self::Pan, Self::Delay, Self::Reverb];
+
+    const fn lowest(self) -> i16 {
+        match self {
+            Self::Pan => -FULL,
+            Self::Level | Self::Delay | Self::Reverb => 0,
+        }
+    }
 
     /// Returns the number of the parameter in the channel of the engine.
     pub(crate) const fn number(self) -> u8 {
@@ -121,6 +128,9 @@ pub struct Strip {
 }
 
 impl Strip {
+    /// A channel that is silent and in the middle.
+    pub const SILENT: Self = Self::new([0; MixerRow::ALL.len()]);
+
     const fn new(values: [i16; MixerRow::ALL.len()]) -> Self {
         Self {
             values,
@@ -128,6 +138,30 @@ impl Strip {
             is_solo: false,
             throws: [false; 2],
         }
+    }
+
+    /// Returns the channel that the patch of a track holds, muted or not.
+    ///
+    /// Each row gets the number whose stored value lies nearest. Of the lowest ones, which have
+    /// the same stored value, it is the one that is silent.
+    #[must_use]
+    pub fn from_patch(patch: &Patch, is_muted: bool) -> Self {
+        let mut strip = Self {
+            is_muted,
+            ..Self::SILENT
+        };
+        for row in MixerRow::ALL {
+            let parameter = patch.parameter(Place::Channel, row.number());
+            let value = parameter.map_or(Norm::ZERO, |parameter| patch.base(parameter));
+            let distance = |number: &i16| {
+                let mut other = Self::SILENT;
+                other.values[row as usize] = *number;
+                other.stored(row).steps().abs_diff(value.steps())
+            };
+            let nearest = (row.lowest()..=FULL).min_by_key(distance);
+            strip.values[row as usize] = nearest.unwrap_or(0);
+        }
+        strip
     }
 
     /// Returns the value in a row, without the throws.
@@ -192,12 +226,8 @@ impl Strip {
     }
 
     pub(crate) fn change(&mut self, row: MixerRow, difference: i16) {
-        let lowest = match row {
-            MixerRow::Pan => -FULL,
-            MixerRow::Level | MixerRow::Delay | MixerRow::Reverb => 0,
-        };
         let value = &mut self.values[row as usize];
-        *value = value.saturating_add(difference).clamp(lowest, FULL);
+        *value = value.saturating_add(difference).clamp(row.lowest(), FULL);
     }
 }
 
@@ -219,6 +249,12 @@ impl Mixer {
         Strip::new([92, 0, 0, 0]),
         Strip::new([72, 0, 40, 64]),
     ]);
+
+    /// Creates a mixer from the channels of the tracks.
+    #[must_use]
+    pub const fn new(strips: [Strip; TRACKS]) -> Self {
+        Self(strips)
+    }
 
     /// Returns the channel of a track.
     #[must_use]

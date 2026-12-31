@@ -6,15 +6,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use vave_demo::{Breaks, ComputedBreaks, Memory, Sound};
+use vave_demo::{Breaks, ComputedBreaks, Keeper, KeeperMemory, Memory, RamFlash, Sound};
 use vave_mod::{ModulatorKind, ModulatorPosition, Patch};
 use vave_seq::{
     Balance, BlockOutput, Chance, ClipId, ClipIndex, ClipStep, Edit, Level, Note, NoteLength,
     NoteNumber, Pitch, RepeatLevel, Repeats, TRACKS, TrackIndex,
 };
 use vave_ui::{
-    Button, Control, Event, Interface, Key, Knob, Picture, ProjectMemory, RequestOutcome, Screen,
-    Session, Time,
+    Button, Control, Event, Interface, Key, Knob, Miniature, Picture, RequestOutcome, Screen,
+    Session, StoredProject, Time,
 };
 
 const SIZE: usize = 240;
@@ -159,7 +159,7 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
         directory: directory.into(),
     };
     let sound = sound();
-    let mut projects = ProjectMemory::new();
+    let mut projects = new_projects();
     sound.set_up(&mut device.session, &mut device.interface, &mut projects)?;
     let white = |number| Key::white(number).map(Control::Key).ok_or("no such key");
     let black = |number| Key::black(number).map(Control::Key).ok_or("no such key");
@@ -297,7 +297,7 @@ fn show_modulators(device: &mut Device, sound: &Sound) -> Result<(), Box<dyn cor
     let [edit, lfo] = [Button::Edit, Button::Lfo].map(Control::Button);
     device.session = Session::new();
     device.interface = Interface::new();
-    let mut projects = ProjectMemory::new();
+    let mut projects = new_projects();
     sound.set_up(&mut device.session, &mut device.interface, &mut projects)?;
     let positions = [
         (ModulatorKind::Lfo, 0, 0.3),
@@ -386,7 +386,7 @@ fn show_macros(device: &mut Device, sound: &Sound) -> Result<(), Box<dyn core::e
     .map(Control::Button);
     device.session = Session::new();
     device.interface = Interface::new();
-    let mut projects = ProjectMemory::new();
+    let mut projects = new_projects();
     sound.set_up(&mut device.session, &mut device.interface, &mut projects)?;
     device.event(Event::Turn(Knob::Select, 2));
     device.tap(edit);
@@ -765,7 +765,7 @@ fn show_battery(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> 
     ] {
         device.session = Session::new();
         device.interface = Interface::new();
-        let mut projects = ProjectMemory::new();
+        let mut projects = new_projects();
         sound.set_up(&mut device.session, &mut device.interface, &mut projects)?;
         device.interface.set_battery(count, is_host_connected);
         for _ in 0..5 {
@@ -797,7 +797,7 @@ fn show_settings(device: &mut Device) -> Result<(), Box<dyn core::error::Error>>
         sound.set_up(
             &mut device.session,
             &mut device.interface,
-            &mut ProjectMemory::new(),
+            &mut new_projects(),
         )?;
         device.interface.set_battery(Some(620), false);
         for _ in 0..5 {
@@ -1006,9 +1006,17 @@ fn show_synthesizer(device: &mut Device) -> io::Result<()> {
     device.save("track-synth-turned")
 }
 
+type Projects = Keeper<'static, &'static mut RamFlash>;
+
+/// Returns four empty places, whose memory stays until the program ends.
+fn new_projects() -> Projects {
+    let memory = Box::leak(Box::new(KeeperMemory::new()));
+    Keeper::new(Box::leak(Box::new(RamFlash::new())), memory)
+}
+
 fn show_projects(
     device: &mut Device,
-    projects: &mut ProjectMemory,
+    projects: &mut Projects,
 ) -> Result<(), Box<dyn core::error::Error>> {
     let white = |number| Key::white(number).map(Control::Key).ok_or("no such key");
     let home = Control::Button(Button::Home);
@@ -1019,7 +1027,7 @@ fn show_projects(
     device.event(Event::Turn(Knob::Select, 1));
     device.save("projects-one")?;
     device.tap(confirm);
-    projects.serve(&mut device.interface, &mut device.session);
+    projects.serve(&mut device.interface, &mut device.session, |_, _| ());
     device.open(white(4)?);
     for number in [0, 3, 6, 10, 12] {
         device.tap(white(number)?);
@@ -1028,6 +1036,16 @@ fn show_projects(
     device.tap(home);
     device.event(Event::Turn(Knob::Select, 1));
     device.save("projects-two")?;
+    device.event(Event::Turn(Knob::Select, -2));
+    device.tap(Control::Button(Button::Edit));
+    device.save("project-actions")?;
+    device.event(Event::Turn(Knob::Select, 1));
+    device.save("project-actions-delete")?;
+    device.tap(confirm);
+    device.save("delete-question")?;
+    device.tap(home);
+    device.tap(home);
+    device.event(Event::Turn(Knob::Select, 2));
     device.tap(confirm);
     device.save("save-question")?;
     device.event(Event::Turn(Knob::Select, 1));
@@ -1036,9 +1054,27 @@ fn show_projects(
     for button in [Button::Play, Button::Save] {
         device.tap(Control::Button(button));
     }
+    device.play(300);
+    device.save("save-under-way")?;
+    device.interface.finish_project_request(
+        &mut device.session,
+        RequestOutcome::Failed,
+        &StoredProject::Empty,
+    );
+    device.save("failed-save")?;
+    let older = StoredProject::Older(Miniature::of(device.session.song()));
+    let ready = StoredProject::Ready(Miniature::of(device.session.song()));
     device
         .interface
-        .finish_project_request(&mut device.session, RequestOutcome::Failed);
-    device.save("failed-save")?;
+        .offer_projects(&[ready, older, StoredProject::Unreadable, ready], None);
+    device.play(1_100);
+    device.save("projects-older")?;
+    device
+        .interface
+        .offer_projects(&[StoredProject::Unreadable; 4], None);
+    device.play(1_100);
+    device.save("projects-unreadable")?;
+    device.tap(Control::Button(Button::Edit));
+    device.save("project-actions-no-copy")?;
     Ok(())
 }
