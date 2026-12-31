@@ -13,12 +13,12 @@ use vave_store_check::{
 
 use crate::{
     board::{Board, Call, Stop},
-    bus::DOWNLOAD_MODE,
-    cpu1::CPU1_CONTROL,
+    bus::{AUDIO_MEMORY, COPY_CONTROL, DOWNLOAD_MODE, FLASH_CONTROL},
+    cpu1::{CPU1_CONTROL, EXCEPTION_VECTOR},
     machine::{FLASH_WINDOW, describe_log},
     store_board::{
-        CACHE, EXCEPTION_VECTOR, FLASH_BASE, FLASH_CONTROL, StoreBoard, Use, VARIANT, WrongControl,
-        chip, size_of_image, store_places,
+        CACHE, Checked, FLASH_BASE, Scenario, StoreBoard, Use, VARIANT, WrongControl, chip, ensure,
+        size_of_image, store_places,
     },
 };
 
@@ -27,9 +27,7 @@ const INSTRUCTIONS_PER_STEP: u32 = 2_000;
 /// More instructions than any request takes.
 const MOST_INSTRUCTIONS: u32 = 60_000_000;
 
-const COPY_CONTROL: u32 = 0x4_1300;
 const HOLDS_CPU1: u32 = 1 << 1;
-const AUDIO_BUFFER: u32 = 0x1_2e1c;
 
 /// Why the image that saves projects fails its check.
 #[non_exhaustive]
@@ -73,10 +71,6 @@ const fn loaded(letter: u8, is_large: bool) -> End {
     End::Answer(Answer::Done, letter as u32 | large)
 }
 
-fn ensure(is_right: bool, reason: impl FnOnce() -> String) -> Result<(), String> {
-    if is_right { Ok(()) } else { Err(reason()) }
-}
-
 fn index(number: u32) -> usize {
     usize::try_from(number).unwrap_or(usize::MAX)
 }
@@ -86,10 +80,6 @@ struct Saver {
     board: Board,
     first: Vec<u8>,
 }
-
-type Checked<T = ()> = Result<T, String>;
-
-type Scenario = (&'static str, fn(&[u8]) -> Checked);
 
 impl Saver {
     /// Switches a unit on whose flash holds `memory`, after a change, and waits until the image
@@ -122,20 +112,13 @@ impl Saver {
     }
 
     fn store(&mut self) -> Checked<&mut StoreBoard> {
-        let store = self.board.bus().store.as_deref_mut();
-        store.ok_or_else(|| "the board has no store".to_owned())
+        self.board.bus().store_board()
     }
 
     /// Switches the power off, after a part of an operation that was cut, and on again.
     fn restart(mut self, extent: Extent) -> Checked<Self> {
         let now = self.board.soc().periph.cycles;
-        let store = self.store()?;
-        let (mut port, mut memory, now) = match store.cut.take() {
-            Some(cut) => cut,
-            None => (store.port.clone(), store.memory.clone(), now),
-        };
-        port.set_variant(VARIANT);
-        port.cut_power(now, &mut memory, extent);
+        let (port, memory) = self.store()?.lose_power(now, VARIANT, extent);
         let (unit, end) = Self::start(&self.image, memory, port, |_| ())?;
         ensure(end == DONE, || format!("a restart ended with {end:?}"))?;
         Ok(unit)
@@ -566,7 +549,7 @@ fn changed_routine(image: &[u8]) -> Checked {
     for _ in 0..3 {
         unit.next_call()?;
     }
-    let buffer = unit.word(AUDIO_BUFFER);
+    let buffer = unit.word(AUDIO_MEMORY);
     unit.set_word(buffer + 0x100, 1);
     let end = unit.await_answer()?;
     ensure(end == refused(Refusal::Sound), || {

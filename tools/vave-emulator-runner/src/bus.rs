@@ -21,9 +21,9 @@ use crate::{
     unit::{TIMER4_CONTROL, TIMER4_COUNT},
 };
 
-const FLASH_CONTROL: u32 = 0x4_0200;
+pub(crate) const FLASH_CONTROL: u32 = 0x4_0200;
 const FLASH_CLOCK: u32 = 0x4_0204;
-const COPY_CONTROL: u32 = 0x4_1300;
+pub(crate) const COPY_CONTROL: u32 = 0x4_1300;
 const COPY_TASK: u32 = 0x4_1304;
 const COPY_START: u32 = 1 << 1;
 const COPY_CLEAR_DONE: u32 = 1 << 6;
@@ -50,7 +50,7 @@ const USB_PULL_UP: u32 = 1 << 6;
 
 const AUDIO_CONTROL: u32 = 0x1_2e00;
 const AUDIO_RUN: u32 = 1 << 11;
-const AUDIO_MEMORY: u32 = 0x1_2e1c;
+pub(crate) const AUDIO_MEMORY: u32 = 0x1_2e1c;
 const AUDIO_HALF_WORDS: u32 = 0x1_2e20;
 
 const WATCHDOG_ENABLE: u8 = 1 << 4;
@@ -416,6 +416,12 @@ impl BoardBus {
         };
         self.cpu1_release = Release::Done;
         Some(entry)
+    }
+
+    /// Returns the flash chip with its bus.
+    pub(crate) fn store_board(&mut self) -> Result<&mut StoreBoard, String> {
+        let store = self.store.as_deref_mut();
+        store.ok_or_else(|| "the build does not look at the flash chip".to_owned())
     }
 
     /// Lets the image start the second processor. Time then passes evenly also while the first

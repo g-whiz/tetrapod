@@ -1,9 +1,6 @@
 //! Saves projects with the firmware, as a user does at the panel.
 
-use core::{
-    ops::Range,
-    sync::atomic::{AtomicUsize, Ordering},
-};
+use core::sync::atomic::{AtomicUsize, Ordering};
 use std::{
     sync::{Mutex, PoisonError},
     thread,
@@ -12,7 +9,6 @@ use std::{
 use vave_hal::{
     Facts,
     simulated::{Extent, FlashPort, Variant},
-    store_range::STORE,
 };
 use vave_project::{
     CATALOGUE, FlashError, FlashPlace, PAGE_BYTES, PLACE_BYTES, PageIndex, ProjectFlash,
@@ -28,20 +24,18 @@ use crate::{
     instrument::LOUD,
     machine::NOMINAL_MHZ,
     prototype::{CLIP_KEYS, EDIT, FIRST_KEY, HOME, PLAY, SCENE_KEY, SEL, SELECT, Script},
-    store_board::{CYCLES_PER_MS, StoreBoard, Use, chip, size_of_image},
-    unit::BATTERY_CHANNEL,
+    store_board::{
+        CYCLES_PER_MS, Checked, Scenario, StoreBoard, Use, chip, ensure, size_of_image,
+        store_places, test_places,
+    },
+    unit::{BATTERY_CHANNEL, FULL_BATTERY, LOW_BATTERY},
 };
-
-type Checked<T = ()> = Result<T, String>;
 
 const SAVE: u8 = 9;
 /// The white keys of two steps, which have no note in an empty project.
 const STEPS: [u8; 2] = [FIRST_KEY, FIRST_KEY + 2];
 /// The part of the time for which a lit light is on at least.
 const LIT: f32 = 0.03;
-const FULL_BATTERY: u16 = 620;
-/// The highest count at which the firmware refuses a save.
-const LOW_BATTERY: u16 = 564;
 /// Longer than the start takes, with its pictures and its looks at the flash.
 const START_MILLIS: u64 = 3_000;
 /// Longer than a small project takes, with the pause before each operation.
@@ -49,13 +43,7 @@ const LONGEST_SAVE_MILLIS: u64 = 12_000;
 const STEP_MILLIS: u64 = 20;
 /// A chip that needs 14.5 ms for an erase and 2.2 ms for a page, as the one of the unit does.
 const VARIANT: Variant = Variant::new(CYCLES_PER_MS * 29 / 2, CYCLES_PER_MS * 11 / 5);
-/// The sector that a silent build has filled with a pattern.
-const PATTERN: Range<usize> = 0xd_5000..0xd_6000;
 const INSTRUCTIONS_PER_STEP: u32 = 20_000;
-
-fn ensure(is_right: bool, reason: impl FnOnce() -> String) -> Checked {
-    if is_right { Ok(()) } else { Err(reason()) }
-}
 
 /// The five places of a chip, which nothing can write.
 struct Places<'a>(&'a [[u8; PLACE_BYTES]]);
@@ -85,8 +73,7 @@ impl ProjectFlash for Places<'_> {
 /// Returns the checksum of the project in the first slot of a chip, if there is one. Every check
 /// of a load has to accept it.
 fn first_project(memory: &[u8]) -> Checked<Option<u32>> {
-    let [start, end] = [STORE.start, STORE.end].map(|end| usize::try_from(end).unwrap_or(0));
-    let (places, _) = memory[start..end].as_chunks::<PLACE_BYTES>();
+    let (places, _) = memory[store_places()].as_chunks::<PLACE_BYTES>();
     let store = Store::scan(Places(places));
     let slot = ProjectSlot::new(0).map_err(|error| error.to_string())?;
     let state = store.slot(slot);
@@ -108,7 +95,7 @@ impl<'a> Unit<'a> {
     /// Switches a unit on whose store holds no project, but the pattern of a silent build.
     fn new(image: &'a [u8]) -> Checked<Self> {
         let mut memory = chip(image, size_of_image(image));
-        for (offset, byte) in memory[PATTERN].iter_mut().enumerate() {
+        for (offset, byte) in memory[test_places()].iter_mut().enumerate() {
             *byte = written_byte(offset);
         }
         Self::start(image, FlashPort::new(VARIANT, Facts::fm1(0).status), memory)
@@ -131,8 +118,7 @@ impl<'a> Unit<'a> {
     }
 
     fn store(&mut self) -> Checked<&mut StoreBoard> {
-        let store = self.script.board.bus().store.as_deref_mut();
-        store.ok_or_else(|| "the board has no store".to_owned())
+        self.script.board.bus().store_board()
     }
 
     fn operations(&mut self) -> Checked<u32> {
@@ -231,10 +217,7 @@ impl<'a> Unit<'a> {
     /// Switches the power off and on again.
     fn restart(mut self, extent: Extent) -> Checked<Self> {
         let now = self.script.board.soc().periph.cycles;
-        let store = self.store()?;
-        let (mut port, mut memory) = (store.port.clone(), store.memory.clone());
-        port.set_variant(VARIANT);
-        port.cut_power(now, &mut memory, extent);
+        let (port, memory) = self.store()?.lose_power(now, VARIANT, extent);
         let mut unit = Self::start(self.image, port, memory)?;
         unit.expect_save_light(false, "after a start")?;
         Ok(unit)
@@ -403,9 +386,6 @@ fn resets(image: &[u8]) -> Checked {
     }
     Err("a chip that stays busy leads to no reset".to_owned())
 }
-
-/// The name and the steps with an image.
-type Scenario = (&'static str, fn(&[u8]) -> Checked);
 
 const SCENARIOS: [Scenario; 3] = [
     ("save and load", saves_and_loads),

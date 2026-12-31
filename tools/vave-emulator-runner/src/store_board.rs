@@ -7,7 +7,9 @@ use core::ops::Range;
 
 use crate::{
     board::APPLICATION_START,
-    cpu1::CPU1_CONTROL,
+    bus::FLASH_CONTROL,
+    clock::RAM,
+    cpu1::{CPU1_CONTROL, EXCEPTION_VECTOR},
     machine::{ENTRY_OFFSET, FLASH_WINDOW},
     unit::TIMER4_CONTROL,
 };
@@ -19,19 +21,16 @@ use vave_hal::{
     store_range::{STORE, TEST_SECTOR, window_address},
 };
 
-pub(crate) const FLASH_CONTROL: u32 = 0x4_0200;
 pub(crate) const FLASH_BASE: u32 = 0x4_020c;
 pub(crate) const CACHE: u32 = 0x01ee_e008;
 const DESCRAMBLING: u32 = 0x4_0300;
 const PLAIN_LAST: u32 = 0x4_0308;
 const PLAIN_FIRST: u32 = 0x4_030c;
 const SPI: Range<u32> = 0x1_1c00..0x1_1c0c;
-pub(crate) const EXCEPTION_VECTOR: u32 = 0x01c7_fe04;
 pub(crate) const PORT_D_OUTPUT: u32 = 0x5_00c0;
 
 const CACHE_IDLE: u32 = 1 << 14;
 
-pub(crate) const RAM: Range<u32> = 0x01c0_0000..0x01c7_c000;
 const WINDOW: Range<u32> = FLASH_WINDOW..FLASH_WINDOW + 0x0100_0000;
 const SHOWN: Range<u32> = window_address(STORE.start)..window_address(STORE.end);
 /// The part of the window with the application.
@@ -52,6 +51,15 @@ const FLUSHINV: u16 = 0x0230;
 /// A chip that erases in 200 us and programs in 50 us, which is short, so that the check does
 /// not take long. The driver reads the end from the status.
 pub(crate) const VARIANT: Variant = Variant::new(CYCLES_PER_MS / 5, CYCLES_PER_MS / 20);
+
+pub(crate) type Checked<T = ()> = Result<T, String>;
+
+/// The name of a scenario and its steps with an image.
+pub(crate) type Scenario = (&'static str, fn(&[u8]) -> Checked);
+
+pub(crate) fn ensure(is_right: bool, reason: impl FnOnce() -> String) -> Checked {
+    if is_right { Ok(()) } else { Err(reason()) }
+}
 
 /// A word of the board that reads wrong for a while.
 #[derive(Clone, Copy, Debug)]
@@ -182,8 +190,12 @@ fn index(address: u32) -> usize {
 }
 
 pub(crate) fn store_places() -> Range<usize> {
-    let [start, end] = [STORE.start, STORE.end].map(|end| usize::try_from(end).unwrap_or(0));
-    start..end
+    index(STORE.start)..index(STORE.end)
+}
+
+/// Returns the places of the sector that a silent build may write.
+pub(crate) fn test_places() -> Range<usize> {
+    index(TEST_SECTOR.start)..index(TEST_SECTOR.end)
 }
 
 fn pattern(address: usize) -> u8 {
@@ -284,14 +296,30 @@ impl StoreBoard {
     /// Returns whether the chip holds something else than at first, apart from the places that
     /// the image may write.
     pub(crate) fn has_changed(&self) -> bool {
-        let sector = [TEST_SECTOR.start, TEST_SECTOR.end].map(index);
         let written = match self.use_of_chip {
-            Use::WritesSector => sector[0]..sector[1],
+            Use::WritesSector => test_places(),
             Use::SavesProjects if self.has_saved => store_places(),
-            _ => 0..0,
+            Use::Saves | Use::ReadsAtStart | Use::SavesProjects => 0..0,
         };
         self.memory[..written.start] != self.first[..written.start]
             || self.memory[written.end..] != self.first[written.end..]
+    }
+
+    /// Takes the power away after a part of the operation that was cut, or else of the present one,
+    /// and returns the chip as the next start finds it.
+    pub(crate) fn lose_power(
+        &mut self,
+        now: u64,
+        variant: Variant,
+        extent: Extent,
+    ) -> (FlashPort, Vec<u8>) {
+        let (mut port, mut memory, now) = match self.cut.take() {
+            Some(cut) => cut,
+            None => (self.port.clone(), self.memory.clone(), now),
+        };
+        port.set_variant(variant);
+        port.cut_power(now, &mut memory, extent);
+        (port, memory)
     }
 
     /// Lets an image write its sector or the store until the next reset.
@@ -307,7 +335,7 @@ impl StoreBoard {
 
     /// Returns the sector that an image may write by itself.
     pub(crate) fn test_sector(&self) -> &[u8] {
-        &self.memory[index(TEST_SECTOR.start)..index(TEST_SECTOR.end)]
+        &self.memory[test_places()]
     }
 
     /// Lets the time pass evenly also while the image waits.

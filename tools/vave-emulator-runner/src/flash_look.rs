@@ -4,11 +4,12 @@ use vave_hal::{Facts, Refusal, simulated::Variant, store_range::STORE};
 use vave_recovery::{FLASH_MESSAGE, FlashAnswer};
 
 use crate::{
+    bus::FLASH_CONTROL,
     recovery::{
         AFTER_MASKING, Images, MESSAGE, NO_REASON, PATIENT, Scenario, answer, enters_download_mode,
         starts_normally,
     },
-    store_board::{FLASH_CONTROL, StoreBoard, WrongControl},
+    store_board::{StoreBoard, WrongControl},
     unit::{Unit, WATCHDOG_RESET},
 };
 
@@ -248,8 +249,7 @@ pub(crate) const BESIDE_SCENARIOS: &[Scenario] = &[(
 )];
 
 pub(crate) fn store(unit: &mut Unit) -> Result<&mut StoreBoard, String> {
-    let store = unit.bus().store.as_deref_mut();
-    store.ok_or_else(|| "the build does not look at the flash chip".to_owned())
+    unit.bus().store_board()
 }
 
 fn ask(unit: &mut Unit) -> Result<FlashAnswer, String> {

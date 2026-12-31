@@ -35,7 +35,7 @@ pub(crate) const ENTRY_WORD: u32 = 0x01c7_fff8;
 /// The causes of the exceptions of the second processor, of which a write of 1 clears one.
 pub(crate) const EXCEPTION_CAUSES: u32 = 0x01ee_f2d4;
 /// The vector of exceptions, which both processors share.
-const EXCEPTION_VECTOR: u32 = 0x01c7_fe04;
+pub(crate) const EXCEPTION_VECTOR: u32 = 0x01c7_fe04;
 const HIGHEST_PRIORITY: u8 = 7;
 
 /// What the image may do with the second processor, and how the chip treats it where no

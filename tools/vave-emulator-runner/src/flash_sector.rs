@@ -11,7 +11,7 @@ use crate::{
         starts_again,
     },
     store::pairs_of_numbers,
-    unit::{Unit, WATCHDOG_RESET},
+    unit::{FULL_BATTERY, LOW_BATTERY, Unit, WATCHDOG_RESET},
 };
 
 const SECTOR: u32 = TEST_SECTOR.start;
@@ -20,7 +20,6 @@ const PAGE: u32 = 0x100;
 const OPERATIONS: u8 = 17;
 /// An erase of 400 ms, and pages of 3 ms.
 const SLOW_CHIP: Variant = Variant::new(96_000_000, 720_000);
-const FULL_BATTERY: u16 = 620;
 /// Longer than 17 operations with their pauses take.
 const LONGEST_WRITE_S: u32 = 9;
 /// Shorter than the pause before each operation, and long enough to refuse the write.
@@ -63,7 +62,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         Ok(unit)
     }),
     ("write of one sector with a low battery", |images| {
-        let mut unit = told(images, 564)?;
+        let mut unit = told(images, LOW_BATTERY)?;
         begin(&mut unit)?;
         unit.expect_no_reset(SOON)?;
         expect_state(&mut unit, SectorState::LowBattery, 0)?;

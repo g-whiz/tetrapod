@@ -44,7 +44,7 @@ const CORE_RESET: u32 = 0x1_0000;
 const SYSTEM_REGISTERS: Range<u32> = 0x1_0000..0x1_0020;
 const ANALOG_REGISTERS: Range<u32> = 0x1_1900..0x1_1a00;
 
-const RAM: Range<u32> = 0x01c0_0000..0x01c7_c000;
+pub(crate) const RAM: Range<u32> = 0x01c0_0000..0x01c7_c000;
 const FLASH: Range<u32> = FLASH_WINDOW..FLASH_WINDOW + FLASH_WINDOW_BYTES;
 
 const CSYNC: u16 = 0x0020;

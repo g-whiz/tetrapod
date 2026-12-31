@@ -17,7 +17,7 @@ use crate::{
     machine::NOMINAL_MHZ,
     prototype::{Heard, PLAY},
     recovery::AFTER_MASKING,
-    store_board::{EXCEPTION_VECTOR, RAM, StoreBoard},
+    store_board::StoreBoard,
 };
 
 /// The processor clock of the scenarios, at which the image renders its sound in time. The
@@ -61,6 +61,10 @@ const SOFTWARE_RESET: u8 = 1 << 6;
 
 const REC_KEY: u8 = 13;
 pub(crate) const BATTERY_CHANNEL: usize = 3;
+/// A count with which the firmware writes flash.
+pub(crate) const FULL_BATTERY: u16 = 620;
+/// The highest count at which it refuses to.
+pub(crate) const LOW_BATTERY: u16 = 564;
 
 /// How often a bridge that is busy at the start of the image reads busy.
 const PRESELECTED_BUSY_READS: u32 = 500;
