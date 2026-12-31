@@ -302,6 +302,21 @@ impl Track {
         }
     }
 
+    /// Makes the next blocks cheaper if the instrument is a sampler with two sounding chops, and
+    /// returns whether it did.
+    ///
+    /// The quieter chop fades out, and the sampler plays one chop at a time until its instrument
+    /// starts anew. The caller uses the function between two blocks. It is safe to call in the
+    /// audio path.
+    pub fn drop_voice(&mut self) -> bool {
+        let Chain {
+            instrument,
+            modulation,
+            ..
+        } = &mut self.chain;
+        instrument.drop_voice(modulation)
+    }
+
     /// Returns the last block after the channel, for the mixer.
     #[must_use]
     pub const fn audio(&self) -> &TrackAudio {

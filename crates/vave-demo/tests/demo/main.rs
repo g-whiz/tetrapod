@@ -103,6 +103,66 @@ fn only_the_pads_lose_voices_and_they_keep_one() {
     assert!(is_same);
 }
 
+/// Holds two chops of different choke groups, takes voices away, and lets the pads play after the
+/// chops are over. Returns the sound of the chops and that of the pads.
+fn play_chops_then_pads(dropped: usize) -> [Vec<Frame>; 2] {
+    let mut sound = sound();
+    let mut session = Box::new(Session::new());
+    session.set_breaks(sound.breaks());
+    fill_with_demo(&mut session).unwrap();
+    let mut interface = Interface::new();
+    let time = Time::from_millis(0);
+    let mut send = |event| interface.handle(event, &mut session, time);
+    let keys = [0, 1].map(|key| Control::Key(Key::white(key).unwrap()));
+    send(Event::Turn(Knob::Select, 1));
+    tap(&mut send, Button::Edit);
+    send(Event::Press(keys[1]));
+    send(Event::Release(keys[1]));
+    for _ in 0..3 {
+        tap(&mut send, Button::OctaveUp);
+    }
+    send(Event::Turn(Knob::Three, -1));
+    for _ in 0..3 {
+        tap(&mut send, Button::OctaveDown);
+    }
+    let groups = [0, 1].map(|number| {
+        let chop = session.chops().get(number).unwrap();
+        chop.settings().choke_group().is_some()
+    });
+    assert_eq!(groups, [true, false]);
+    let mut start = vec![[0; 2]; SECOND / 8];
+    sound.render(&mut session, &mut start);
+    for key in keys {
+        interface.handle(Event::Press(key), &mut session, time);
+        sound.render(&mut session, &mut start[..SECOND / 32]);
+    }
+    for _ in 0..dropped {
+        sound.drop_voice();
+    }
+    let mut chops = vec![[0; 2]; SECOND / 8];
+    sound.render(&mut session, &mut chops);
+    for key in keys {
+        interface.handle(Event::Release(key), &mut session, time);
+    }
+    sound.render(&mut session, &mut vec![[0; 2]; 12 * SECOND]);
+    let launch = Launch::Start(ClipIndex::new(0).unwrap());
+    session.command(Command::Launch(TrackIndex::new(3).unwrap(), launch));
+    session.command(Command::Start);
+    let mut pads = vec![[0; 2]; 2 * SECOND];
+    sound.render(&mut session, &mut pads);
+    [chops, pads]
+}
+
+#[test]
+fn a_second_chop_ends_before_the_pads_lose_a_voice() {
+    let [none, one, four] = [0, 1, 4].map(play_chops_then_pads);
+    assert!(one[0] != none[0], "the second chop goes on");
+    assert!(one[0] == four[0], "one chop stays");
+    assert!(peak(&none[1]) > 1 << 16);
+    assert!(one[1] == none[1], "the pads keep their voices");
+    assert!(four[1] != none[1], "the pads lose voices after that");
+}
+
 #[test]
 fn a_note_without_a_hit_in_the_kit_is_silent() {
     let mut sound = sound();

@@ -64,7 +64,7 @@ These controls lead from screen to screen:
 | HOME | Goes one level up: from the pages of a note to the step editor, from the editor of a chop, the pages of a sound, the choice of an engine, and the modulators to the first screen of the track, from the pages of a modulator to the four modulators, from the connections of a modulator to its pages, from those of a macro or of key tracking to the four modulators, from the page of an insert effect to the slots of the track, from the slots to the first screen of the track, from the delay and the reverb to the mixer, from the question about unsaved changes to the list of projects, and from every other screen to the overview. On the overview, it ends the arming of a track, or else opens the list if the caller has offered one (Section 3.3). From the global values and the settings of a recording, it leads back to the screen before. It does nothing on the list. |
 | EDIT | Goes one level down, into the clip, chop, or note whose key was held, or else into the selected track, card, hit, chop, insert effect, or modulator. On the pages of a modulator, it opens the connections (OD-111). It does nothing on the other screens. On the list of projects, it is kept for the actions of a project, which do not exist yet. |
 | SEQ, held | Does nothing alone. With EDIT, it opens the step editor of the selected clip, also from the overview, because the screen for the scenes (OD-157) does not exist yet. It works on the overview, on the screens of an instrument, and with the insert effects and the pages of a modulator. In a step editor, it is off, and HOME and then EDIT lead to the first screen of the track. |
-| ENV | Opens the page of the selected sound with the decay of its loudness: page 3 of a synthesizer, the first page of a hit, which for noise shows the decay of the noise, and the third page of a chop, with its mode (OD-157). It works on the overview, on the screens of an instrument, and in the step editors, and is dark on its own page. |
+| ENV | Opens the page of the selected sound with the decay of its loudness: page 3 of a synthesizer, the first page of a hit, which for noise shows the decay of the noise, and the fourth page of a chop, with its mode (OD-157). It works on the overview, on the screens of an instrument, and in the step editors, and is dark on its own page. |
 | FX | Opens the insert slots of the selected track, and in the mixer the delay and the reverb (OD-157, Section 3.6). It works on the same screens as ENV, and in the mixer. |
 | OCT- and OCT+ | Turn the pages of a note, of a sound, of an insert effect, and of the delay and the reverb. Change the octave of a synthesizer on its first screen and in the step editor of a melody. On the overview, change the octave of an armed synthesizer. In the step editor of the sampler, show the first and the second 8 chops (OD-202). In that of the drums, both are dark. On the grid of the sampler, OCT+ opens the first page of the selected chop, and OCT- leads back from there (OD-163). |
 | REC | On the overview, arms the highlighted track in place of any other one, or ends this if it is armed. On the screens of an instrument, in the step editors, and with the insert effects, begins or ends a take. With GLO, it opens the settings of a recording there (Section 3.5). |
@@ -146,13 +146,14 @@ The steps of knobs 1 and 2 depend on the zoom. A detent of knob 2 moves the edge
 
 While an edge moves or PRESETS takes another break, the interface plays the chop again, at most every 100 ms and once after the last change. OD-237 names only the values on the pages, and this stays as it is, because the new start is what the user wants to hear then (proposal).
 
-Three pages hold the settings of the selected chop. All show its number and its waveform above the values:
+Four pages hold the settings of the selected chop. All show its number and its waveform above the values:
 
 | Page | Reached with | Knobs 1 to 4 |
 | --- | --- | --- |
 | 1 | OCT+ from the grid (OD-163) | Speed, pitch, level, pan |
 | 2 | OCT+ from page 1 | Speed, pitch, cycle, length |
-| 3 | ENV, or OCT+ from page 2 | Mode, fade-out, attack, release (OD-169) |
+| 3 | OCT+ from page 2 | Nothing, nothing, choke group, nothing |
+| 4 | ENV, or OCT+ from page 3 | Mode, fade-out, attack, release (OD-169) |
 
 - The values that the mode does not use are dim and still turn (OD-169). So are the cycle and the length if the speed does not use them. With `Free`, the cycle is also dim while the length is 100%, the pitch is 0, and no modulator moves either for the track, because each cycle then goes on where the last one ended. The symbol does not regard two other cases. A note with a pitch of its own makes the cycle audible although it is dim. With `Stretch` at the tempo of the recording, the cycle changes nothing although it is bright.
 - Page 2 holds what belongs to the time-stretch. The speed and the pitch keep their knobs there (proposal).
@@ -164,7 +165,7 @@ Three pages hold the settings of the selected chop. All show its number and its 
 - A new chop that the program cuts from a break has the speed `Tempo`, so that a break keeps the time of the song. Those of the demo song have `Stretch` if the breaks have 11 bars together (Section 4). With the computed breaks, they keep `Tempo`.
 - A modulator that is assigned to the pitch, the level, or the pan of a chop moves the parameter of the track with that name, and with it all chops (proposal). The same applies to the cycle and the length. The other values of a chop take no modulator.
 
-Every waveform of a chop is as high as the chop is loud there, by its level, its fade-out, or its attack and release (OD-154). With an envelope, the picture takes a note that ends so early that the release is over at the end of the chop (proposal). In the editor and on the three pages, the waveform of the recording stays behind it and is very dim. The grid has no room for that. `Interface::prepare` computes the gains of the columns once for each change of the settings or the tempo, because their exponential function would take too long in every strip of a picture. The gains of the 16 cells follow only while the grid shows, so they never slow another screen down.
+Every waveform of a chop is as high as the chop is loud there, by its level, its fade-out, or its attack and release (OD-154). With an envelope, the picture takes a note that ends so early that the release is over at the end of the chop (proposal). In the editor and on the four pages, the waveform of the recording stays behind it and is very dim. The grid has no room for that. `Interface::prepare` computes the gains of the columns once for each change of the settings or the tempo, because their exponential function would take too long in every strip of a picture. The gains of the 16 cells follow only while the grid shows, so they never slow another screen down.
 
 `Interface::prepare` reads the waveforms, 505 samples in each call. The caller calls it in the time that is left until it returns `false`. The editor shows the last finished waveform until the next one is ready. The markers belong to the same view as the waveform, so both move together. A block of samples costs at most 23,315 cycles with the calibrated costs, which is 2.5% of a block of 128 frames.
 
@@ -549,7 +550,7 @@ These parts are missing: key tracking for the notes of a drum kit or a sampler (
 
 ## 4. The Image `vave-prototype`
 
-The image runs the `App` of `vave-app`, as the firmware does (Section 3 of `docs/design/instrument.md`), and adds the notice on its first screen and lines in the log. It always plays in stereo, because it is heard through the speakers or headphones of a computer. The firmware does so only with a plug in its jack (Section 6 of `docs/design/instrument.md`). One core renders the sound and draws. The main loop hands over a finished block of 256 frames, renders the next one, and uses the time that is left to draw one step of a picture after another. An interrupt scans the panel every 200 us with the same source file as the firmware (Section 5 of `docs/design/instrument.md`). The lights and the handling of a full queue are therefore the same too. When a block comes late, the image writes a line to the log and takes one voice from the pads.
+The image runs the `App` of `vave-app`, as the firmware does (Section 3 of `docs/design/instrument.md`), and adds the notice on its first screen and lines in the log. It always plays in stereo, because it is heard through the speakers or headphones of a computer. The firmware does so only with a plug in its jack (Section 6 of `docs/design/instrument.md`). One core renders the sound and draws. The main loop hands over a finished block of 256 frames, renders the next one, and uses the time that is left to draw one step of a picture after another. An interrupt scans the panel every 200 us with the same source file as the firmware (Section 5 of `docs/design/instrument.md`). The lights and the handling of a full queue are therefore the same too. When a block comes late, the image writes a line to the log and takes a voice away (Section 4.2.10 of `docs/design/engine.md`).
 
 The image is for the emulator only. It has no recovery core, starts no watchdog, and does not switch the clock. These things keep it away from the unit:
 
@@ -574,7 +575,7 @@ Every value that a screen can change changes the sound, and a test turns each kn
 | --- | --- |
 | Macros, key tracking, and note effects | The patches follow the macros and the connections of the session (Section 3.9). They have no other note effects than those of a melodic track. |
 | Recordings as hits of the kit | None on the screens |
-| Plan under overload | Not used. After a late block, the pads lose a voice. |
+| Plan under overload | Not used. After a late block, the sampler loses its second voice if two chops sound, and otherwise the pads lose a voice. |
 
 The value `Breaks` chooses between the recordings of `assets/breaks/`, which the caller lends, and two breaks of 2 bars that are computed at the start. The release build and the page of Section 5.2 play the recordings. The computed ones are made from simple drums, with an echo for the room, and coded with 3 bits for each sample. They take 53 KB of RAM in a `ComputedBreaks`, which only a program that uses them holds.
 

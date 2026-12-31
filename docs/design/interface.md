@@ -432,6 +432,7 @@ The levels are proposals. A way that cites an owner decision (OD) is decided.
 | 4 | The pages of a hit | The first screen of a drum track, with EDIT alone for the selected hit (OD-109), or with the key of a hit held and EDIT (OD-66). ENV opens the page with the decay (OD-157). |
 | 4 | The sound page of the sampler | The grid of the sampler, with OCT+ (OD-163) |
 | 4 | The page with the time-stretch of a chop | The sound page of the sampler, with OCT+ (proposal) |
+| 4 | The page with the choke group of a chop | The page with the time-stretch, with OCT+ (proposal) |
 | 4 | The shot mode, the fade-out, the attack, and the release of a chop | The sampler, with ENV (OD-157, OD-164) |
 | 4 | The effects of a track | The track, with FX (OD-157) |
 | 4 | The note effects of a track | The track, with ARP (OD-157) |
@@ -1031,6 +1032,7 @@ OD-163, OD-164, and OD-169 decide which values these pages hold, and that the va
 | --- | --- | --- | --- | --- | --- |
 | Sound | OCT+ from the grid (OD-163) | Speed | Pitch | Level | Pan |
 | Stretch | OCT+ from the sound page (proposal) | Speed | Pitch | Cycle | Length |
+| Choke | OCT+ from the stretch page (proposal) | | | Choke group | |
 | Envelope | ENV (OD-157) | Shot mode or envelope | Fade-out | Attack | Release |
 
 - All pages act on the highlighted chop. A white key highlights and plays another one (proposal).
@@ -1038,6 +1040,8 @@ OD-163, OD-164, and OD-169 decide which values these pages hold, and that the va
 - The envelope page shows the waveform of the chop, shaped by the values in use (proposal). In shot mode, attack and release are dim. With an envelope, the fade-out is dim (OD-169).
 - A turn on these pages does not start the chop, and a chop that sounds already follows it (OD-237).
 - The stretch page has the values of the time-stretch (OD-229). The cycle and the length are dim if the speed does not use them. The cycle is also dim with `Free` while the length is 100%, the pitch is 0, and no modulator moves either, because a turn then changes nothing (Section 3.1 of `docs/design/interface-code.md`).
+- The choke page holds one value, `Off` or 1 to 4. It has the knob and the sign of the choke group of a drum hit (Section 5.11.4). The other three knobs are free for a later direction and loop (proposal).
+- All chops start in group 1 and end each other. A chop in another group or with `Off` sounds over the break (Section 4.2.10 of `docs/design/engine.md`).
 
 Section 3.1 of `docs/design/interface-code.md` describes the code, and Section 4.2.9 of `docs/design/engine.md` the values.
 
@@ -1290,7 +1294,7 @@ The owner answers these questions, unless one names another way.
 1. Does holding SEQ and pressing OCT- or OCT+ also change the octave on the other screens with pages where the keys play the instrument, as Section 5.4 proposes? OD-186 and OD-201 answer this for the step editor of a melody.
 2. Answered by OD-54 (Section 3.23). Question 61 asks about the animation at the start.
 3. Which screens do the screen keys open besides the overview and the mixer? Section 5.6 proposes one more and leaves three free.
-4. Do the black keys have their general functions in the grid of the sampler and on its three pages, as Section 5.6 proposes? OD-184 and OD-185 answer this for the step editors.
+4. Do the black keys have their general functions in the grid of the sampler and on its four pages, as Section 5.6 proposes? OD-184 and OD-185 answer this for the step editors.
 5. How many changes does the undo take back (OD-218)? Today `vave-seq` holds up to 256 entries in 4 KiB of RAM (Section 6.3 of `docs/design/sequencer.md`), and the oldest ones make room for new ones.
 6. Which controls edit a scene? SEQ on the overview opens the scenes (OD-157), and Section 5.6 proposes how to start one.
 7. Which modes of OD-34 remain once the levels are fixed, which performance effects are there, and do they get one of the six screens of Section 5.6? The first two parts are question 14 in Section 10 of `docs/design/architecture.md`. The owner has put off the performance effects.

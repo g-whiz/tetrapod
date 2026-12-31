@@ -276,11 +276,13 @@ fn show_chop_pages(device: &mut Device) -> Result<(), Box<dyn core::error::Error
     device.event(Event::Turn(Knob::Four, 12));
     device.save("chop-free")?;
     device.tap(Control::Button(Button::OctaveUp));
+    device.save("chop-choke")?;
+    device.tap(Control::Button(Button::OctaveUp));
     device.event(Event::Turn(Knob::Two, 60));
     device.save("chop-shot")?;
     device.tap(Control::Button(Button::Home));
     device.save("sampler-fades")?;
-    for _ in 0..3 {
+    for _ in 0..4 {
         device.tap(Control::Button(Button::OctaveUp));
     }
     device.event(Event::Turn(Knob::One, 1));

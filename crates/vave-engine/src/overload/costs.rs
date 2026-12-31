@@ -279,10 +279,10 @@ pub const PLAIN_SYNTHESIZER_MODULATION: Cycles = Cycles::thousands(16);
 
 /// The modulation of a break track in the block in which a chop starts, from the kernel
 /// `sampler`. The first block of a new patch takes about 19 thousand cycles more.
-pub const SAMPLER_MODULATION: Cycles = Cycles::thousands(22);
+pub const SAMPLER_MODULATION: Cycles = Cycles::thousands(23);
 
 /// The same with the patch of the kernel `sampler-plain`.
-pub const PLAIN_SAMPLER_MODULATION: Cycles = Cycles::thousands(18);
+pub const PLAIN_SAMPLER_MODULATION: Cycles = Cycles::thousands(19);
 
 /// The modulation of a drum track with the start of 4 hits, from the kernel
 /// `load-track-drums`.

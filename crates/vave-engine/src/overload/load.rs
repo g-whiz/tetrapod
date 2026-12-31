@@ -81,8 +81,8 @@ pub enum Sharing {
     /// A synthesizer, of which at most so many voices sound. A new note takes over a voice
     /// that has to go, without a ring-down.
     Voices(u8),
-    /// A sampler, or a synthesizer in unison. A new note replaces all voices but the leaving
-    /// ones. What their end costs is a part of the cost of the note.
+    /// A synthesizer in unison, or a sampler whose chops all end each other. A new note replaces
+    /// all voices but the leaving ones. What their end costs is a part of the cost of the note.
     Single,
 }
 

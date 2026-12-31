@@ -81,14 +81,18 @@ const LOW_24: i32 = 2;
 const TRACKS: i32 = 4;
 /// The white keys that select the 16 chops, in semitones from the first one.
 const CHOP_KEYS: [u8; 16] = [0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26];
-/// The turns from any speed of a chop to the first one, and from there to a stretch to the tempo.
+/// The turns from any speed of a chop to the first one, and from there to a stretch with a
+/// length of its own.
 const FIRST_SPEED: i32 = -3;
-const STRETCHED: i32 = 2;
+const STRETCHED: i32 = 3;
 /// The turns to the highest pitch. A stretched chop reads at most 2 samples for each frame, which
 /// a break at 22 kHz reaches 2 octaves up.
 const HIGHEST_PITCH: i32 = 32;
 /// The turns to the shortest cycle, with which a crossfade starts in every block.
 const SHORTEST_CYCLE: i32 = -60;
+/// The turns to three times the length, in semitones, and from the first choke group to none.
+const TRIPLE_LENGTH: i32 = 19;
+const NO_CHOKE: i32 = -1;
 /// The turns that let a modulator move the cycle over a quarter of the range of its parameter.
 const HALF_CYCLES: i32 = 25;
 
@@ -109,7 +113,8 @@ pub enum SceneSetup {
     Modulators,
     /// They do both, and let the modulators also move an equalizer on each track.
     Everything,
-    /// They do both, stretch each chop and move the cycles, make each filter steep, choose the
+    /// They do both, stretch each chop, let two chops sound beside the tail of a third one, move
+    /// the cycles, make each filter steep, choose the
     /// distortion that needs the most time, with a bias and a tone, and mix each effect with the
     /// unchanged signal. A macro of a synthesizer moves 8 values.
     Costliest,
@@ -242,9 +247,12 @@ fn assign_macro(script: &mut Script) -> Result<(), PrototypeError> {
 }
 
 /// Stretches every chop of the sampler with the shortest cycle, at the pitch that needs the most
-/// samples, lets the first modulator move their cycles, and selects the first track again.
+/// samples, lets the first modulator move their cycles, and selects the first track again. Each
+/// chop lasts about three times as long as it is, and none ends another one, so each new one
+/// replaces the older of two.
 fn stretch_chops(script: &mut Script) -> Result<(), PrototypeError> {
-    let [speed, pitch, cycle, _] = VALUE_KNOBS;
+    let [speed, pitch, cycle, length] = VALUE_KNOBS;
+    let choke = cycle;
     script.turn(SELECT, 1)?;
     script.tap(EDIT)?;
     script.tap(OCTAVE_UP)?;
@@ -260,12 +268,21 @@ fn stretch_chops(script: &mut Script) -> Result<(), PrototypeError> {
         script.expect_new_value("the pitch of a chop")?;
         script.turn(cycle, SHORTEST_CYCLE)?;
         script.expect_new_value("the cycle of a chop")?;
+        script.turn(length, TRIPLE_LENGTH)?;
+        script.expect_new_value("the length of a chop")?;
     }
     script.key(LFO, true)?;
     script.turn(ALGORITHM, -LAST_MODULATOR)?;
     script.turn(cycle, HALF_CYCLES)?;
     script.expect_new_screen("LFO and the cycle")?;
     script.key(LFO, false)?;
+    script.tap(OCTAVE_UP)?;
+    script.expect_new_screen("the choke group of a chop")?;
+    for key in CHOP_KEYS {
+        script.tap(FIRST_KEY + key)?;
+        script.turn(choke, NO_CHOKE)?;
+        script.expect_new_value("the choke group of a chop")?;
+    }
     script.tap(HOME)?;
     script.tap(HOME)?;
     script.expect_new_screen("HOME from the stretch")?;

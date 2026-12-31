@@ -2,6 +2,7 @@ mod chops;
 pub(crate) mod clicks;
 mod ends;
 mod extremes;
+mod groups;
 mod notes;
 mod pitches;
 mod plans;

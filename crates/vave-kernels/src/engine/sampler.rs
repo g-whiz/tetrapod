@@ -160,6 +160,37 @@ pub(super) fn run_stretch_alone(memory: &mut Memory, emit: &mut dyn FnMut(Event)
     play(memory, &song, emit);
 }
 
+/// Plays two long chops beside each other at the largest speed, which end each other never.
+pub(super) fn run_pair(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
+    let song = Song {
+        chop: (LONG_START, SAMPLES),
+        blocks_per_chop: BLOCKS,
+        is_pair: true,
+        ..FAST
+    };
+    play(memory, &song, emit);
+}
+
+/// Plays two stretched chops beside each other, which start their cycles together.
+pub(super) fn run_stretch_pair(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
+    let song = Song {
+        blocks_per_chop: BLOCKS,
+        is_pair: true,
+        ..STRETCH
+    };
+    play(memory, &song, emit);
+}
+
+/// Plays two stretched chops beside each other, of which a third one replaces the older one, so
+/// that both have started a cycle and the tail of the third one fades out.
+pub(super) fn run_stretch_pair_tail(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
+    let song = Song {
+        is_pair: true,
+        ..STRETCH
+    };
+    play(memory, &song, emit);
+}
+
 /// The chop is so short that its cycles last 640 frames.
 const STRETCH: Song = Song {
     speed: ChopSpeed::Stretch,
@@ -183,7 +214,13 @@ struct Song {
     blocks: u32,
     /// The block at whose start a plan ends the chop. No other one follows.
     ending: Option<u32>,
+    /// Whether two chops start together and end each other never. Each later one has the next of
+    /// three numbers.
+    is_pair: bool,
 }
+
+/// The numbers of the chops while two sound together.
+const NUMBERS: [u8; 3] = [NUMBER, NUMBER - 1, NUMBER - 2];
 
 const FAST: Song = Song {
     set_up: &SET_UP,
@@ -195,6 +232,7 @@ const FAST: Song = Song {
     delay: 0,
     blocks: BLOCKS,
     ending: None,
+    is_pair: false,
 };
 
 fn play(memory: &mut Memory, song: &Song, emit: &mut dyn FnMut(Event)) {
@@ -221,13 +259,25 @@ fn play(memory: &mut Memory, song: &Song, emit: &mut dyn FnMut(Event)) {
     let (start, end) = song.chop;
     let settings = ChopSettings::DEFAULT.with(ChopSettings::FADE_OUT, song.fade_out);
     let settings = settings.with_speed(song.speed);
+    let settings = if song.is_pair {
+        settings.with(ChopSettings::CHOKE, Norm::ZERO)
+    } else {
+        settings
+    };
     let chop = Chop::new(0, start, end).map(|chop| chop.with_settings(settings));
-    if sampler.chops_mut().set(NUMBER, chop.ok()).is_err() {
-        return;
+    for number in NUMBERS {
+        if sampler.chops_mut().set(number, chop.ok()).is_err() {
+            return;
+        }
     }
+    let mut numbers = NUMBERS.into_iter().cycle();
     for number in 0..song.blocks {
         if number % song.blocks_per_chop == 0 && song.ending.is_none_or(|ending| number < ending) {
-            play_chop(sequencer, number, song.delay);
+            let count = if song.is_pair && number == 0 { 2 } else { 1 };
+            for chop in numbers.by_ref().take(count) {
+                let chop = if song.is_pair { chop } else { NUMBER };
+                play_chop(sequencer, chop, number, song.delay);
+            }
         }
         let is_last = song.ending == Some(number);
         let plan = is_last.then(|| ending_all_but(0, sampler.voice_loads(Cycles::new(30_000))));
@@ -251,12 +301,12 @@ fn create<'a>(sampler: &'a mut Option<Sampler>, modulation: &TrackModulation) ->
     sampler.insert(Sampler::new(modulation.patch()))
 }
 
-/// Presses a key in the next block, whose chop replaces the sounding one.
-fn play_chop(state: &mut sequencer::State, block: u32, delay: u32) {
+/// Presses a key in the next block, which starts a chop.
+fn play_chop(state: &mut sequencer::State, chop: u8, block: u32, delay: u32) {
     let delay = if block == 0 { 0 } else { delay };
     let start = (block * u32::from(BLOCK_FRAMES) + delay).wrapping_sub(BLOCK_FRAMES.into());
-    if let (Ok(track), Ok(number)) = (TrackIndex::new(0), NoteNumber::new(NUMBER)) {
-        let source = NoteSource::Key(u8::from(block != 0));
+    if let (Ok(track), Ok(number)) = (TrackIndex::new(0), NoteNumber::new(chop)) {
+        let source = NoteSource::Key(NUMBER - chop + u8::from(block != 0));
         let note = LiveNote::new(source, Pitch::Note(number), Level::FULL);
         let _is_full = state
             .sequencer

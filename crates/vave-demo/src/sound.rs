@@ -512,9 +512,15 @@ impl Sound {
         self.parts
     }
 
-    /// Takes a voice away from the pads, down to one, when the sound does not finish
-    /// in time.
+    /// Takes a voice away when the sound does not finish in time.
+    ///
+    /// A sampler in which two chops sound gives up its second voice first. Otherwise the pads lose
+    /// one, down to one.
     pub fn drop_voice(&mut self) {
+        let mut tracks = self.parts.tracks.iter_mut().zip(self.losses.tracks);
+        if tracks.any(|(track, is_lost)| !is_lost && track.drop_voice()) {
+            return;
+        }
         self.pad_voices = self.pad_voices.saturating_sub(1).max(1);
         if let Some(behind) = self.behind.get_mut(usize::from(PADS)) {
             behind.modules.instrument = true;

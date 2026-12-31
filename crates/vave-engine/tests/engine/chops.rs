@@ -137,8 +137,8 @@ fn a_new_chop_has_the_defaults_of_the_table() {
             "{number}"
         );
     }
-    assert_eq!(settings.value(10), Norm::ZERO);
-    assert_eq!(settings.with(10, Norm::ONE), settings);
+    assert_eq!(settings.value(11), Norm::ZERO);
+    assert_eq!(settings.with(11, Norm::ONE), settings);
     assert_eq!(settings.applied(ChopSettings::LEVEL), 1.0);
     assert_eq!(settings.applied(ChopSettings::PAN), 0.0);
     assert!((settings.applied(ChopSettings::ATTACK) - 0.001).abs() < 1e-6);
@@ -168,7 +168,7 @@ fn a_setting_comes_back_as_it_was_set() {
                 ChopSettings::from_bytes(settings.to_bytes()),
                 Some(settings)
             );
-            for other in (0..10).filter(|other| *other != number) {
+            for other in (0..11).filter(|other| *other != number) {
                 assert_eq!(settings.value(other), ChopSettings::DEFAULT.value(other));
             }
         }
@@ -210,11 +210,38 @@ fn bytes_that_no_settings_give_are_refused() {
         (8, 241),
         (9, 241),
         (10, 1),
-        (11, 1),
+        (11, 5),
+        (11, 8),
     ] {
         let mut wrong = bytes;
         wrong[place] = byte;
         assert_eq!(ChopSettings::from_bytes(wrong), None, "{place} {byte}");
+    }
+}
+
+/// The first group has the byte that older projects hold, so their chops end each other.
+#[test]
+fn each_choke_group_has_its_byte() {
+    for (choice, group, byte) in [
+        (1, Some(1), 0),
+        (2, Some(2), 1),
+        (3, Some(3), 2),
+        (4, Some(4), 3),
+        (0, None, 4),
+    ] {
+        let choice = Norm::for_choice(choice, 5);
+        let settings = ChopSettings::DEFAULT.with(ChopSettings::CHOKE, choice);
+        assert_eq!(settings.choke_group(), group);
+        let bytes = settings.to_bytes();
+        assert_eq!(bytes[11], byte);
+        assert_eq!(bytes[..11], ChopSettings::DEFAULT.to_bytes()[..11]);
+        assert_eq!(ChopSettings::from_bytes(bytes), Some(settings));
+        assert!(!ChopSettings::have_later_feature(bytes));
+    }
+    let mut bytes = ChopSettings::DEFAULT.to_bytes();
+    for (byte, is_later) in [(5, false), (7, false), (8, true), (0x80, true)] {
+        bytes[11] = byte;
+        assert_eq!(ChopSettings::have_later_feature(bytes), is_later, "{byte}");
     }
 }
 

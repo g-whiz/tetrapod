@@ -638,7 +638,7 @@ fn env_opens_the_last_page_of_a_chop() {
         let mut stage = on_track(1);
         stage.press(white(4));
         stage.release(white(4));
-        for _ in 0..3 {
+        for _ in 0..4 {
             stage.tap(button(Button::OctaveUp));
         }
         assert_eq!(stage.interface.screen(), Screen::Sound);

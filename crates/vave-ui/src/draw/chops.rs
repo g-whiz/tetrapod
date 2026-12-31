@@ -205,6 +205,7 @@ pub(super) fn symbol(
         ChopSettings::RELEASE => &shapes::RELEASE,
         ChopSettings::CYCLE => &shapes::CYCLE,
         ChopSettings::LENGTH => &shapes::LENGTH,
+        ChopSettings::CHOKE => &shapes::CHOKE,
         _ => return (None, false),
     };
     let has_effect = match setting {

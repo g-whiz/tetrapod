@@ -323,7 +323,11 @@ fn octaves_lead_from_the_grid_through_the_pages_and_back() {
     stage.tap(up);
     let third = stage.drawn_from(0);
     assert!(second != third, "the pages differ");
+    stage.tap(up);
+    assert!(stage.drawn_from(0) != third, "the pages differ");
     assert!(!stage.is_lit(up));
+    stage.tap(down);
+    assert!(stage.drawn_from(0) == third, "OCT- leads back");
     stage.tap(down);
     assert!(stage.drawn_from(0) == second, "OCT- leads back");
     stage.tap(down);
@@ -359,37 +363,44 @@ fn each_knob_changes_its_value_of_one_chop_and_can_be_undone() {
         ],
     ];
     let knobs = [Knob::One, Knob::Two, Knob::Three, Knob::Four];
-    for (page, numbers) in (0_u8..).zip(numbers) {
-        for (knob, number) in knobs.into_iter().zip(numbers) {
-            let mut stage = sound_page(6, page);
-            let before = stage.session.chops().clone();
-            let old = settings(&stage, 6);
-            let is_highest = old.value(number) == Norm::ONE;
-            let detents = if is_highest { -1 } else { 1 };
-            stage.turn(knob, detents);
-            stage.turn(knob, -detents);
-            stage.turn(knob, detents);
-            let new = settings(&stage, 6);
-            assert_ne!(new, old, "{number}");
-            assert_eq!(new.with(number, old.value(number)), old, "{number} alone");
-            for other in (0..16).filter(|other| *other != 6) {
-                assert_eq!(stage.session.chops().get(other), before.get(other));
-            }
-            stage.tap(white(9));
-            let other_page =
-                [Button::OctaveUp, Button::OctaveUp, Button::OctaveDown][usize::from(page)];
-            stage.tap(button(other_page));
-            for _ in 0..3 {
-                if settings(&stage, 6) != old {
-                    undo(&mut stage);
-                }
-            }
-            assert_eq!(*stage.session.chops(), before, "undo of {number}");
-            stage.turn(knob, detents);
-            assert_ne!(settings(&stage, 6), old, "the undo shows {number}");
-            assert_eq!(settings(&stage, 6).with(number, old.value(number)), old);
-            assert_eq!(stage.interface.screen(), Screen::Sound);
+    let choke = (2, Knob::Three, ChopSettings::CHOKE);
+    let pages = [0_u8, 1, 3].into_iter().zip(numbers);
+    let values = pages.flat_map(|(page, numbers)| {
+        let values = knobs.into_iter().zip(numbers);
+        values.map(move |(knob, number)| (page, knob, number))
+    });
+    for (page, knob, number) in values.chain([choke]) {
+        let mut stage = sound_page(6, page);
+        let before = stage.session.chops().clone();
+        let old = settings(&stage, 6);
+        let is_highest = old.value(number) == Norm::ONE;
+        let detents = if is_highest { -1 } else { 1 };
+        stage.turn(knob, detents);
+        stage.turn(knob, -detents);
+        stage.turn(knob, detents);
+        let new = settings(&stage, 6);
+        assert_ne!(new, old, "{number}");
+        assert_eq!(new.with(number, old.value(number)), old, "{number} alone");
+        for other in (0..16).filter(|other| *other != 6) {
+            assert_eq!(stage.session.chops().get(other), before.get(other));
         }
+        stage.tap(white(9));
+        let other_page = if page == 3 {
+            Button::OctaveDown
+        } else {
+            Button::OctaveUp
+        };
+        stage.tap(button(other_page));
+        for _ in 0..3 {
+            if settings(&stage, 6) != old {
+                undo(&mut stage);
+            }
+        }
+        assert_eq!(*stage.session.chops(), before, "undo of {number}");
+        stage.turn(knob, detents);
+        assert_ne!(settings(&stage, 6), old, "the undo shows {number}");
+        assert_eq!(settings(&stage, 6).with(number, old.value(number)), old);
+        assert_eq!(stage.interface.screen(), Screen::Sound);
     }
 }
 
@@ -439,7 +450,7 @@ fn a_moved_edge_and_another_break_keep_the_settings() {
 
 #[test]
 fn a_fade_out_changes_only_the_end_of_the_waveform() {
-    let mut stage = sound_page(5, 2);
+    let mut stage = sound_page(5, 3);
     stage.turn(Knob::Two, 1);
     stage.read_waveforms();
     let before = stage.drawn_from(0);
@@ -460,7 +471,7 @@ fn a_fade_out_changes_only_the_end_of_the_waveform() {
 
 #[test]
 fn a_sign_in_the_grid_tells_the_mode_of_a_chop() {
-    let mut stage = sound_page(5, 2);
+    let mut stage = sound_page(5, 3);
     stage.tap(button(Button::Home));
     stage.read_waveforms();
     let before = stage.drawn_from(0);
@@ -543,7 +554,9 @@ fn starts_during_turns((page, knob): (u8, Knob), key: ChopKey, song: Song, turns
 #[test]
 fn no_knob_of_a_chop_starts_it_and_no_undo_does() {
     let knobs = [Knob::One, Knob::Two, Knob::Three, Knob::Four];
-    for knob in (0..3).flat_map(|page| knobs.map(|knob| (page, knob))) {
+    let full_pages = [0, 1, 3].into_iter();
+    let turns = full_pages.flat_map(|page| knobs.map(|knob| (page, knob)));
+    for knob in turns.chain([(2, Knob::Three)]) {
         for key in [ChopKey::Free, ChopKey::Held] {
             assert_eq!(
                 starts_during_turns(knob, key, Song::Stopped, Turns::Made),
@@ -650,12 +663,14 @@ fn the_waveform_of_an_envelope_follows_the_speed_up_to_its_limit() {
     let mut stage = sound_page(5, 0);
     stage.turn(Knob::One, -1);
     assert_eq!(settings(&stage, 5).speed(), ChopSpeed::Fixed);
-    stage.tap(button(Button::OctaveUp));
-    stage.tap(button(Button::OctaveUp));
+    for _ in 0..3 {
+        stage.tap(button(Button::OctaveUp));
+    }
     stage.turn(Knob::One, 1);
     stage.turn(Knob::Three, 60);
-    stage.tap(button(Button::OctaveDown));
-    stage.tap(button(Button::OctaveDown));
+    for _ in 0..3 {
+        stage.tap(button(Button::OctaveDown));
+    }
     let mut at = |pitch| waveform_at_pitch(&mut stage, pitch);
     assert!(at(16_384) != at(22_000), "a faster chop has a wider attack");
     assert!(at(30_000) != at(32_000), "the speed is below its limit");
@@ -672,7 +687,7 @@ fn the_waveform_of_an_envelope_follows_the_speed_up_to_its_limit() {
 fn only_a_line_shows_the_length_of_a_single_chop_in_shot_mode() {
     let mut second_steps = Vec::new();
     for turns in [0, 1] {
-        let mut stage = sound_page(0, 2);
+        let mut stage = sound_page(0, 3);
         stage.turn(Knob::One, turns);
         stage.tap(button(Button::Home));
         stage.tap(button(Button::Home));
@@ -693,7 +708,7 @@ fn only_a_line_shows_the_length_of_a_single_chop_in_shot_mode() {
 fn an_undo_brings_back_each_setting_of_each_chop_and_nothing_else() {
     let mut undone = 0;
     for chop in 0..16 {
-        for page in 1..=3 {
+        for page in 1..=4 {
             for knob in [Knob::One, Knob::Two, Knob::Three, Knob::Four] {
                 let mut stage = grid();
                 stage.tap(white(chop));
