@@ -352,7 +352,7 @@ The alternatives are protection from the start until the power goes off, and non
 - Resets during an operation: The checks of Section 5.3 keep the watchdog away for a normal operation. A cut of the power, a voltage drop, or a watchdog whose real period is much shorter than 8 s can still hit one. The period on this unit has not been measured.
 - The address after its last check: The routine checks the address before each of its three bytes (Section 5.3). A fault that changes a register of the processor between the comparison and the write to SPI0 stays unseen. So does one that changes the address and its inverse to match each other while the address stays in the limits, if it does so for all three bytes.
 - A fault on the bus: A wrong bit in the address after the comparison goes to the chip unseen. Only the protection of Section 5.4, which is not built, would keep such a command away from the boot area.
-- The boot area: The backups, M-Bootloader, and REC at power-on remain the answer to a damaged application. REC does not help if the boot area itself is damaged, and nothing that this project has tried repairs that. The recovery dongle has not been built, and the owner accepted this for version 0.12.0 before the trials of a program were known (OD-240).
+- The boot area: The backups, M-Bootloader, and REC at power-on remain the answer to a damaged application. REC does not help if the boot area itself is damaged, and nothing that this project has tried repairs that. The recovery dongle has not been built, and the owner accepted this for version 0.12.0, on a condition (OD-240).
 
 ### 5.6. Battery
 
@@ -512,7 +512,7 @@ REC can bring back a damaged application, but not the boot area. No sector of th
 
 #### 7.1.5. The Build That Saves
 
-This is step 3. `vave-firmware-store` is the release build with the feature `store`. It takes the place of `vave-firmware`, so it is audible, and the owner has to be present. It is flashed only after steps 1 and 2 have succeeded and all its checks have passed. For version 0.12.0, the owner decided that it needs neither the protection of Section 5.4 nor a tested recovery dongle (OD-240), and accepted that REC cannot bring back a damaged boot area. New trials changed what the owner had been told, so version 0.12.0 also waits for the new answer to questions 3 and 4 in Section 8. The build of step 1 from the same commit should run once more before it, because it also tests that CPU1 can wait (Section 4.6), and it holds no routine that writes. The owner does these tests in this order:
+This is step 3. `vave-firmware-store` is the release build with the feature `store`. It takes the place of `vave-firmware`, so it is audible, and the owner has to be present. It is flashed only after steps 1 and 2 have succeeded and all its checks have passed. For version 0.12.0, the owner decided that it needs neither the protection of Section 5.4 nor a tested recovery dongle (OD-240), and accepted that REC cannot bring back a damaged boot area. After the trials of a program had changed what the owner had been told, the owner gave the same answer again, with a condition: the image counts the bytes that it sends to the chip, and the trials show that the count works. A build that saves without it is not flashed. The build of step 1 from the same commit should run once more before it, because it also tests that CPU1 can wait (Section 4.6), and it holds no routine that writes. The owner does these tests in this order:
 
 1. Start the unit. The interface shows an empty project, because the store holds no project. It holds old data of the stock firmware (Section 7.1.9). SAVE is dark. A red sign at the start means that the driver refuses, and the test ends.
 2. Set a note, stop the song, and press SAVE, which is lit. A green sign shows during the save, and SAVE is dark afterwards. A red sign means that nothing was saved.
@@ -589,10 +589,10 @@ Questions for the owner:
 
 1. Answered on 2026-12-29: the owner allowed the three steps of Section 7.1 (OD-228).
 2. Answered on 2026-12-29: the unit is switched off once during a save, as the last test of step 3 (OD-228).
-3. Answered for step 2 on 2026-12-30: the driver does not protect the boot area with the protection bits of the chip (Section 5.4). The owner gave the same answer for step 3 as version 0.12.0 on 2026-12-31 (OD-240), before the trials of a program in Section 5.5 were known. The question for version 0.12.0 is therefore asked again.
-4. Answered for the same steps on the same days: no recovery dongle is built and tested before them. For version 0.12.0, this question is asked again for the same reason. Nothing that has been tried so far can repair a damaged boot area.
+3. Answered for step 2 on 2026-12-30: the driver does not protect the boot area with the protection bits of the chip (Section 5.4). The owner gave the same answer for step 3 as version 0.12.0 on 2026-12-31 (OD-240), before the trials of a program in Section 5.5 were known. The question for version 0.12.0 was therefore asked again.
+4. Answered for the same steps on the same days: no recovery dongle is built and tested before them. For version 0.12.0, this question was asked again for the same reason. Nothing that has been tried so far can repair a damaged boot area.
 
-   New answer to questions 3 and 4 for version 0.12.0: open.
+   New answer to questions 3 and 4 for version 0.12.0, on 2026-12-31: neither is needed, on the condition that the image counts the bytes that it sends to the chip and that the trials show that the count works (OD-240).
 
 11. Settled on 2026-12-31 by the coordinating agent, within the conditions of a review of 2026-12-30: the driver may make several operations for each feed of the watchdog (Section 4.6). The review asked for four things:
 

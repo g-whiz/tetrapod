@@ -210,7 +210,7 @@ No design for the app exists. Questions 4 to 8 in Section 8 are open, and questi
 
 Nobody has checked the answers to questions 4 to 7.
 
-1. Does the owner still want a recovery dongle, for a damaged boot area? No milestone waits for it, and whether version 0.12.0 waits for it is asked again (OD-240).
+1. Does the owner still want a recovery dongle, for a damaged boot area? No milestone waits for it, and neither does version 0.12.0 if it meets the condition of OD-240.
 2. Does writing a large application from the Raspberry Pi 2 work with the unit? One of 20 KiB did (question 1 in Section 11 of `docs/design/device-access.md`). If a large one does not, the x86-64 fallback computer takes over.
 3. What does the owner want next after the note effects?
 4. Do USB audio and USB MIDI run at the same time without faults between the unit and an Android phone?
