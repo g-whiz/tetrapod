@@ -94,7 +94,7 @@ A project whose recording is missing still loads (proposal). This crate does not
 | More chops, or more than 64 recordings | Their numbers have room in the record of a chop. The size has to be calculated again. |
 | Interface modes, performance effects (OD-34) | A new section |
 
-Tracks, clips, and scenes have no names (OD-61). The screen shows the instrument of a track and the number of a clip or a scene.
+Tracks, clips, scenes, and macros have no names (OD-61, for macros a proposal). The screen shows the instrument of a track and the number of a clip or a scene.
 
 ### 3.4. The Catalogue
 
@@ -125,6 +125,25 @@ These rules keep the identifiers that projects store stable. They bind from the 
 The file `tests/project/files/v1/identifiers.txt` records these rules as facts, one in each line, with the names of the parameters and entries. A test fails if a recorded line is no longer true. A second test fails if a new fact is missing in the file, so an addition only adds lines. It then writes the complete new file to `target/tmp/identifiers.txt`, and its message names the path. The modulators of `vave-mod` are in the file too, because a project stores their numbers in the same way. A new name for the same parameter also changes a line, and the reviewer decides that it is only a name. For rule 6, the file lists for each module the numbers of the parameters that it had at first, such as `0-6, 8-11` for `MIXER`, and it records the default of every other one. A parameter that fills a gap therefore counts as a later one. The first version has none. A third test fails if a later parameter lacks the mark `Descriptor::added_later`, or if one of the first ones has it. Whether a default leaves older projects as they were is up to the reviewer.
 
 A new format version gets a file of its own. Until version 1 is fixed, a change may replace the file.
+
+### 3.5. Macros and Key Tracking
+
+Version 1 of the format already holds everything that OD-233 needs, so it needs no new field, record, section, or version:
+
+| Item | Place in the format |
+| --- | --- |
+| The values of the 4 macros | Parameters 0 to 3 of the channel, in the modules section of the track. A save always writes them. `Catalogue::new` does not look for them, but a load refuses a channel without them (Section 6). |
+| What a macro or key tracking moves | A connection of the track with the source `0x10` to `0x13` or `0x02` (Section 5.5) |
+| Note level and note random, if they become choices | The sources `0x01` and `0x03` |
+| A macro that scales the amount of another source | The scaling source in the record of a connection. No screen offers it. |
+| The automation of a macro | A lane with the place of the channel and the number of the macro |
+| A name or a picture for each macro, if the owner wants one | A new section, which needs no new version (Section 8) |
+
+The sizes in Section 4 count the 4 values and all 32 connections, so they stay as they are.
+
+A firmware whose screens do not show the macros must not drop them, because its next save would then delete them. It refuses a project that has one of these items, as it refuses other content that no screen shows (proposal). For the values, the rule is that each of the 4 is 0, which is the default. A project from such a firmware opens in a later one, with all macros at 0.
+
+The meaning of a source code is fixed together with version 1 (Section 8). This matters for key tracking, whose centre is note 60 and whose range is 60 semitones to each side. Another centre, or another pitch on the tracks of chops and drum hits, takes a new source code, which an older firmware refuses with `Range`.
 
 ## 4. Sizes
 

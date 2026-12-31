@@ -10,8 +10,8 @@ use crate::{
     display_watch::DisplayWatch,
     machine::power_on_firmware,
     prototype::{
-        ALGORITHM, EDIT, ENV, FIRST_KEY, FX, HOME, Heard, LFO, OCTAVE_UP, PrototypeError, SELECT,
-        Script,
+        ALGORITHM, EDIT, ENV, FIRST_KEY, FX, HOME, Heard, LFO, OCTAVE_UP, PrototypeError, REC,
+        SELECT, Script,
     },
     unit::Load,
 };
@@ -43,6 +43,8 @@ const VALUE_KNOBS: [u8; 4] = [2, 3, 4, 5];
 /// The time between two turns of a knob, which is faster than a hand turns one.
 const TURN_MILLIS: u64 = 20;
 const TURNS: usize = 50;
+/// A macro has 100 values, so each of these turns changes it.
+const MACRO_TURNS: usize = 100;
 /// The parts of a recording. The first one only fills the simulated cache.
 const RECORDED_MILLIS: [u64; 2] = [100, 700];
 /// Fewer pictures in a second look like a display that stands still.
@@ -60,6 +62,10 @@ const EFFECTS: [i32; 3] = [1, 2, 3];
 /// was selected last.
 const LAST_SLOT: i32 = 2;
 const LAST_MODULATOR: i32 = 3;
+/// The turns of ALGORITHM from the first modulator to the first macro.
+const FIRST_MACRO: i32 = 4;
+/// The turns of SELECT from the first track to the synthesizer whose macro turns.
+const MACRO_TRACK: i32 = 2;
 /// The turns from a filter with 12 dB per octave to one with 24 dB.
 const STEEP: i32 = 1;
 /// The turns of SELECT from the first type of a distortion to the sine fold, which needs the most
@@ -100,7 +106,7 @@ pub enum SceneSetup {
     Everything,
     /// They do both, stretch each chop and move the cycles, make each filter steep, choose the
     /// distortion that needs the most time, with a bias and a tone, and mix each effect with the
-    /// unchanged signal.
+    /// unchanged signal. A macro of a synthesizer moves 8 values.
     Costliest,
 }
 
@@ -197,6 +203,37 @@ fn move_effects(script: &mut Script) -> Result<(), PrototypeError> {
         script.expect_new_screen("HOME from an effect")?;
     }
     script.turn(SELECT, 1 - TRACKS)
+}
+
+/// Lets the first macro of a synthesizer move four values of its sound and four of the equalizer in
+/// the last slot, and selects the first track again.
+fn assign_macro(script: &mut Script) -> Result<(), PrototypeError> {
+    let assign = |script: &mut Script| {
+        for knob in VALUE_KNOBS {
+            script.turn(knob, 25)?;
+        }
+        script.expect_new_screen("LFO and the knobs for a macro")?;
+        script.key(LFO, false)
+    };
+    script.turn(SELECT, MACRO_TRACK)?;
+    script.tap(EDIT)?;
+    script.expect_new_screen("EDIT on a synthesizer")?;
+    script.key(LFO, true)?;
+    script.turn(ALGORITHM, -LAST_MODULATOR)?;
+    script.turn(ALGORITHM, FIRST_MACRO)?;
+    assign(script)?;
+    script.tap(HOME)?;
+    script.tap(FX)?;
+    script.turn(SELECT, LAST_SLOT)?;
+    script.tap(EDIT)?;
+    script.expect_new_screen("EDIT on an equalizer")?;
+    script.key(LFO, true)?;
+    assign(script)?;
+    for _ in 0..3 {
+        script.tap(HOME)?;
+    }
+    script.expect_new_screen("HOME from an equalizer")?;
+    script.turn(SELECT, -MACRO_TRACK)
 }
 
 /// Stretches every chop of the sampler with the shortest cycle, at the pitch that needs the most
@@ -305,6 +342,9 @@ pub struct SceneLoad {
     pub turning: [u16; 2],
     /// The same on the page of each insert effect of the drum kit, if it has any.
     pub effects: Option<[u16; 3]>,
+    /// The same while the macro of an armed track moves 8 values, if one does, with the fewest
+    /// pictures in a second.
+    pub macros: Option<(u16, u8)>,
     /// The longest time between two moves of the water, or between one and an edge of the
     /// measurement, in milliseconds.
     pub gap: u64,
@@ -337,12 +377,19 @@ impl fmt::Display for SceneLoad {
             self.gaps,
             self.page
         )?;
-        self.effects.map_or(Ok(()), |[first, second, third]| {
+        if let Some([first, second, third]) = self.effects {
             write!(
                 f,
                 ". The slowest block takes {first}, {second}, and {third} while knobs turn on the pages of the three effects"
-            )
-        })
+            )?;
+        }
+        if let Some((slowest, pictures)) = self.macros {
+            write!(
+                f,
+                ", and {slowest} while a macro turns, with at least {pictures} pictures a second"
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -373,7 +420,8 @@ impl ChipScript {
                 assign_modulators(&mut script)?;
                 stretch_chops(&mut script)?;
                 choose_costliest(&mut script)?;
-                move_effects(&mut script)
+                move_effects(&mut script)?;
+                assign_macro(&mut script)
             }
         });
         prepared.map_err(|error| error.to_string())?;
@@ -420,17 +468,49 @@ impl ChipScript {
             } else {
                 1
             };
-            let action = Action::Enc { enc, clicks };
-            self.script.board.bus().soc.periph.apply(&action);
-            self.wait(TURN_MILLIS, |_| ())?;
+            self.turn(enc, clicks, TURN_MILLIS)?;
         }
+        Ok(self.load_while_turning(scene)?.slowest)
+    }
+
+    fn turn(&mut self, enc: u8, clicks: i32, millis: u64) -> Result<(), String> {
+        let action = Action::Enc { enc, clicks };
+        self.script.board.bus().soc.periph.apply(&action);
+        self.wait(millis, |_| ())
+    }
+
+    fn load_while_turning(&mut self, scene: usize) -> Result<Load, String> {
         let load = self.load()?;
         if load.late > 0 {
             return Err(format!(
                 "scene {scene} plays with late blocks while knobs turn, {load:?}"
             ));
         }
-        Ok(load.slowest)
+        Ok(load)
+    }
+
+    /// Arms the track with the macro on the overview, and turns the macro from one end to the
+    /// other. Returns the slowest block and the fewest pictures in a second.
+    fn turn_macro(&mut self, scene: usize) -> Result<(u16, u8), String> {
+        self.turn(SELECT, MACRO_TRACK, PRESS_MILLIS)?;
+        self.tap(REC)?;
+        self.load()?;
+        let (mut slowest, mut pictures) = (0, u8::MAX);
+        let turns_in_a_look = usize::try_from(LOOK_MILLIS / TURN_MILLIS).unwrap_or(MACRO_TURNS);
+        for turn in 1..=MACRO_TURNS {
+            self.turn(VALUE_KNOBS[0], 1, TURN_MILLIS)?;
+            if turn.is_multiple_of(turns_in_a_look) || turn == MACRO_TURNS {
+                let load = self.load_while_turning(scene)?;
+                slowest = slowest.max(load.slowest);
+                pictures = pictures.min(load.pictures);
+            }
+        }
+        if pictures < LEAST_PICTURES {
+            return Err(format!(
+                "scene {scene} shows only {pictures} pictures a second while a macro turns"
+            ));
+        }
+        Ok((slowest, pictures))
     }
 
     /// Presses a button and waits until its screen is complete.
@@ -444,7 +524,7 @@ impl ChipScript {
     }
 
     /// Turns the knobs on the overview, on the first page of the drum kit, and on the page of
-    /// each of its effects. Notes the slowest blocks, and how long the first page takes to open.
+    /// each of its effects, and a macro of an armed track. Notes the slowest blocks, and how long the first page takes to open.
     fn turn_all_knobs(&mut self, result: &mut SceneLoad, setup: SceneSetup) -> Result<(), String> {
         let overview = self.turn_knobs(result.scene)?;
         self.display.forget();
@@ -466,17 +546,17 @@ impl ChipScript {
         let mut slowest = [0; 3];
         for (slot, slowest) in slowest.iter_mut().enumerate() {
             let clicks = if slot == 0 { -LAST_SLOT } else { 1 };
-            let action = Action::Enc {
-                enc: SELECT,
-                clicks,
-            };
-            self.script.board.bus().soc.periph.apply(&action);
-            self.wait(PRESS_MILLIS, |_| ())?;
+            self.turn(SELECT, clicks, PRESS_MILLIS)?;
             self.tap(EDIT)?;
             *slowest = self.turn_knobs(result.scene)?;
             self.tap(HOME)?;
         }
         result.effects = Some(slowest);
+        if setup == SceneSetup::Costliest {
+            self.tap(HOME)?;
+            self.tap(HOME)?;
+            result.macros = Some(self.turn_macro(result.scene)?);
+        }
         Ok(())
     }
 
@@ -493,6 +573,7 @@ impl ChipScript {
             longest: 0,
             turning: [0; 2],
             effects: None,
+            macros: None,
             gap: 0,
             gap_strips: (0, 0),
             gaps: 0,

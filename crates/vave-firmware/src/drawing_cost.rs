@@ -254,7 +254,43 @@ impl Device {
         }
         name(PART, "full rolls");
         self.show_editors(0);
+        name(PART, "armed track");
+        self.show_macros();
+    }
+
+    /// Lets the first macro of a synthesizer move four values and the second one a value, and turns
+    /// the first one on the overview.
+    #[inline(never)]
+    fn show_macros(&mut self) {
+        let [home, lfo, rec] = [Button::Home, Button::Lfo, Button::Rec].map(Control::Button);
+        self.open_track(8);
+        self.press(Some(lfo));
+        self.turn(Knob::Algorithm, -8);
+        self.turn(Knob::Algorithm, 4);
+        for (knob, _) in TURNS {
+            self.turn(knob, 20);
+        }
+        self.turn(Knob::Algorithm, 1);
+        self.turn(Knob::One, -20);
+        self.release(Some(lfo));
+        self.tap(home);
+        self.tap(rec);
+        self.measure("macros");
+        self.turn(Knob::One, 50);
+        self.measure("macro, turned");
+        self.measure_turns_of_macro();
+        self.tap(rec);
         self.show_recording();
+    }
+
+    /// Measures pictures that follow a turn of a macro, while nothing else moves.
+    fn measure_turns_of_macro(&mut self) {
+        name(SCREEN, "macro turns");
+        self.picture.forget();
+        for detents in [1, 1, 1, -9] {
+            self.turn(Knob::One, detents);
+            self.measure_picture();
+        }
     }
 
     /// Shows the settings of a recording, and then the sign of a count-in over the first screen

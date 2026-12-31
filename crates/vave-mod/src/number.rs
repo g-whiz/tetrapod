@@ -154,7 +154,7 @@ macro_rules! index {
             }
 
             /// Returns every index, in ascending order.
-            pub fn all() -> impl Iterator<Item = Self> {
+            pub fn all() -> impl Iterator<Item = Self> + Clone {
                 (0..=<$number>::MAX).map_while(|index| Self::new(index).ok())
             }
 

@@ -24,6 +24,8 @@ mod lights;
 #[cfg(test)]
 mod looks;
 #[cfg(test)]
+mod macros;
+#[cfg(test)]
 mod melodies;
 #[cfg(test)]
 mod modulators;

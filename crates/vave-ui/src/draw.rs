@@ -6,6 +6,7 @@ mod effects;
 mod engines;
 mod large;
 mod live;
+mod macros;
 mod modulators;
 mod note;
 mod note_page;
@@ -169,8 +170,7 @@ fn content(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, no
         Screen::Overview => overview(canvas, interface, session, now),
         Screen::Mixer => mixer(canvas, interface, session),
         Screen::Effects => placeholder(canvas, Some(&shapes::EFFECTS)),
-        Screen::Macros => placeholder(canvas, Some(&shapes::MACROS)),
-        Screen::FirstFree | Screen::SecondFree => placeholder(canvas, None),
+        Screen::FirstFree | Screen::SecondFree | Screen::ThirdFree => placeholder(canvas, None),
         Screen::Track => track(canvas, interface, session),
         Screen::Chop => chop(canvas, interface, session),
         Screen::Sound => sound::page(canvas, interface, session),
@@ -257,6 +257,8 @@ fn overview(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, n
     const STATUS_CYCLES: u32 = 8_000;
     if let Some(breakwater) = interface.shown_breakwater() {
         breakwater::draw(canvas, breakwater);
+    } else if let Some(track) = interface.armed() {
+        macros::draw(canvas, interface, session, track);
     }
     let mut status = None;
     for track in TrackIndex::all() {

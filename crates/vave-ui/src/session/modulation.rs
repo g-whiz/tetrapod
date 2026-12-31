@@ -1,9 +1,9 @@
-//! The modulators in a session, with their undo.
+//! The modulators and the macros in a session, with their undo.
 
 use vave_engine::SAMPLER;
 use vave_mod::{
-    Descriptor, ModulatorCurve, ModulatorKind, ModulatorPosition, Norm, Place, SLOTS, SlotIndex,
-    hash,
+    Descriptor, MacroIndex, ModulatorCurve, ModulatorKind, ModulatorPosition, Norm, Place, SLOTS,
+    SlotIndex, Source, hash,
 };
 use vave_seq::{HistoryError, OTHER_BYTES, TRACKS, TrackIndex};
 
@@ -11,20 +11,21 @@ use super::{Session, TrackKind, UndoKey, to_bytes};
 use crate::{
     MixerRow,
     modulators::{
-        Assignment, Destination, Item, Modulation, NoFreeConnection, Part, moved_step, parameter,
+        Assignment, Destination, Item, Modulation, NoFreeConnection, Part, moved_macro, moved_step,
+        parameter,
     },
     sound,
 };
 
 impl Session {
-    /// Returns the modulators of the tracks. The function is safe to call in the audio path.
+    /// Returns the modulators and the macros of the tracks. The function is safe to call in the audio path.
     #[must_use]
     pub const fn modulation(&self) -> &Modulation {
         &self.modulation
     }
 
-    /// Returns a number for each track that changes with each change of its modulators. The
-    /// function is safe to call in the audio path.
+    /// Returns a number for each track that changes with each change of its modulators and its
+    /// macros. The function is safe to call in the audio path.
     #[must_use]
     pub const fn modulation_changes(&self) -> &[u32; TRACKS] {
         &self.modulation_changes
@@ -98,18 +99,18 @@ impl Session {
         }
     }
 
-    /// Turns the amount by which a modulator moves a parameter. An amount of 0 takes the
+    /// Turns the amount by which a source moves a parameter. An amount of 0 takes the
     /// connection back. A new one takes the place `wanted` if that is free. Returns whether the
     /// turn was refused, because the track has no free connection.
     pub(crate) fn turn_assignment(
         &mut self,
         track: TrackIndex,
-        slot: SlotIndex,
+        source: Source,
         (destination, wanted): (Destination, Option<u8>),
         detents: i8,
     ) -> Result<bool, HistoryError> {
         let modulators = self.modulation.track(track);
-        match modulators.assigned(slot, destination, wanted, detents) {
+        match modulators.assigned(source, destination, wanted, detents) {
             Err(NoFreeConnection) => Ok(true),
             Ok(None) => Ok(false),
             Ok(Some((place, assignment))) => {
@@ -118,6 +119,26 @@ impl Session {
                 Ok(false)
             }
         }
+    }
+
+    /// Turns a macro by a number of percent. Returns whether it moves something. A macro that moves
+    /// nothing stays as it is.
+    pub(crate) fn turn_macro(
+        &mut self,
+        track: TrackIndex,
+        number: MacroIndex,
+        detents: i8,
+    ) -> Result<bool, HistoryError> {
+        let modulators = self.modulation.track(track);
+        if modulators.count(Source::Macro(number)) == 0 {
+            return Ok(false);
+        }
+        let old = modulators.macro_value(number);
+        let new = moved_macro(old, detents);
+        if new != old {
+            self.change_modulation(track, Part::Macro(number), to_bytes(new))?;
+        }
+        Ok(true)
     }
 
     /// Turns the parameter of a modulator that has this name.

@@ -356,7 +356,7 @@ check-device-sound: (device-build "vave-firmware") (device-build "vave-firmware-
     @scripts/emulator-runner run -- sound target/device/vave-firmware.bin
     @scripts/emulator-runner run -- sound-with-log target/device/vave-firmware-emulator.bin
 
-# Check that each scene of the song in the release build plays without a late block and with at least 15 pictures a second and with moving water in the time that the chip needs by the model of its caches, also with three insert effects on each track, and with four modulators on each track, and with both, where the modulators also move an equalizer on each track, and with stretched chops, steep filters, and the distortion that needs the most time as well
+# Check that each scene of the song in the release build plays without a late block and with at least 15 pictures a second and with moving water in the time that the chip needs by the model of its caches, also with three insert effects on each track, and with four modulators on each track, and with both, where the modulators also move an equalizer on each track, and with stretched chops, steep filters, the distortion that needs the most time, and a macro that turns as well
 [group('device')]
 check-device-scenes: (check-device-scene "sound") (check-device-scene "effects") (check-device-scene "modulation") (check-device-scene "everything") (check-device-scene "costliest")
 

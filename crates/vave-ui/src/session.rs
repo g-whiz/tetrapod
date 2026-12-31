@@ -22,7 +22,7 @@ use crate::{
     interface::moved,
     live::Live,
     mixer::FULL,
-    modulators::Part,
+    modulators::{Part, bytes_of},
     notes,
     sound::{self, HitIndex, PART_VALUES, SoundPart},
 };
@@ -1015,9 +1015,7 @@ impl Settings {
 }
 
 fn to_bytes(value: Norm) -> [u8; OTHER_BYTES] {
-    let mut bytes = [0; OTHER_BYTES];
-    [bytes[0], bytes[1]] = value.steps().to_le_bytes();
-    bytes
+    bytes_of(value.steps().to_le_bytes())
 }
 
 fn part_to_bytes(values: [Norm; PART_VALUES]) -> [u8; OTHER_BYTES] {
@@ -1100,7 +1098,7 @@ impl Parts<'_> {
 
 #[cfg(test)]
 mod tests {
-    use vave_mod::{InsertIndex, ModulatorKind, SlotIndex};
+    use vave_mod::{InsertIndex, MacroIndex, ModulatorKind, SlotIndex, Source};
     use vave_seq::{Key as Root, Mode, RecordSettings, Tempo, TrackIndex};
 
     use super::{Chops, Effects, Modulation, Session, Sounds};
@@ -1115,11 +1113,18 @@ mod tests {
         let [track, slot] = [number % 4, number / 4 % 4];
         let track = TrackIndex::new(track).unwrap();
         let of_modulator = SlotIndex::new(slot).unwrap();
+        let of_macro = MacroIndex::new(slot).unwrap();
         let slot = InsertIndex::new(slot % 3).unwrap();
         let [drums, sampler, .., synthesizer] =
             [0, 1, 2, 3].map(|track| TrackIndex::new(track).unwrap());
         let hit = HitIndex::new(number % 2).unwrap();
-        match what % 12 {
+        let sources = [
+            Source::Slot(of_modulator),
+            Source::Macro(of_macro),
+            Source::KeyTracking,
+        ];
+        let source = sources[usize::from(what / 16 % 3)];
+        match what % 13 {
             0 | 1 => session.turn_sound(drums, value % 32, detents),
             2 => session
                 .choose_sound(drums, hit, |present| with_engine(present, detents))
@@ -1145,10 +1150,11 @@ mod tests {
                 1 => session.turn_mode(detents),
                 _ => session.turn_seed(detents),
             },
+            11 => session.turn_macro(track, of_macro, detents).map(|_| ()),
             _ => session
                 .turn_assignment(
                     track,
-                    of_modulator,
+                    source,
                     (Destination::of_instrument(value % 40), None),
                     detents,
                 )

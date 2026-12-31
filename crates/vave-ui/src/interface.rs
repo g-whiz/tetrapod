@@ -52,6 +52,9 @@ const PAUSE_MILLIS: u32 = 1_000;
 /// How long the sign of a failed request for a project shows, in milliseconds.
 const FAILURE_MILLIS: u32 = 1_000;
 
+/// How long the overview names a macro after its last turn, in milliseconds.
+const MACRO_MILLIS: u32 = 1_000;
+
 /// While an edge of a chop moves, the chop plays again at most this often, in
 /// milliseconds.
 const REPLAY_MILLIS: u32 = 100;
@@ -76,12 +79,12 @@ pub enum Screen {
     Mixer,
     /// The place of the performance effects, which do not exist yet.
     Effects,
-    /// The place of the macros, which do not exist yet.
-    Macros,
-    /// The first of two places without a use yet.
+    /// The first of three places without a use yet.
     FirstFree,
-    /// The second of two places without a use yet.
+    /// The second of three places without a use yet.
     SecondFree,
+    /// The third of three places without a use yet.
+    ThirdFree,
     /// The instrument of the selected track.
     Track,
     /// The step editor of a clip.
@@ -98,7 +101,7 @@ pub enum Screen {
     Modulators,
     /// The pages with the values of a modulator.
     Modulator,
-    /// The list of what a modulator moves.
+    /// The list of what a modulator, a macro, or the key tracking moves.
     Connections,
     /// The three slots of the selected track for insert effects.
     Inserts,
@@ -131,9 +134,9 @@ impl Screen {
             Self::Overview | Self::Projects | Self::SaveQuestion => Self::Projects,
             Self::Mixer
             | Self::Effects
-            | Self::Macros
             | Self::FirstFree
             | Self::SecondFree
+            | Self::ThirdFree
             | Self::Track
             | Self::Steps
             | Self::Settings
@@ -146,9 +149,9 @@ impl Screen {
         Self::Overview,
         Self::Mixer,
         Self::Effects,
-        Self::Macros,
         Self::FirstFree,
         Self::SecondFree,
+        Self::ThirdFree,
     ];
 
     fn is_for_performing(self) -> bool {
@@ -444,7 +447,7 @@ impl Interface {
             chop_view: View::default(),
             edge: Edge::Start,
             replay: None,
-            waves: Waves::new(),
+            waves: const { Waves::new() },
             holds: [None; Key::COUNT as usize],
             tapped: None,
             held: None,
@@ -458,7 +461,7 @@ impl Interface {
             asks_to_save: false,
             events: 0,
             wanted_for: None,
-            breakwater: Breakwater::new(),
+            breakwater: const { Breakwater::new() },
             battery: Battery::default(),
             lost: [false; TRACKS],
         }
@@ -590,6 +593,7 @@ impl Interface {
             self.failure = None;
             self.events = self.events.wrapping_add(1);
         }
+        self.forget_turned_macro(now);
         if self.project_request().is_some() {
             return;
         }
@@ -693,7 +697,10 @@ impl Interface {
     /// Returns what stands for the picture that [`draw`](Self::draw) would draw now.
     #[must_use]
     pub fn shown(&self, session: &Session, now: Time) -> Shown {
-        Shown::new(self, session, now, [self.events, session.changes()])
+        let [events, changes] = self.macro_changes();
+        let events = self.events.wrapping_sub(events);
+        let changes = session.changes().wrapping_sub(changes);
+        Shown::new(self, session, now, [events, changes])
     }
 
     /// Tells the session which values the screen needs.
@@ -705,9 +712,11 @@ impl Interface {
         }
     }
 
-    /// Returns the breakwater if the present screen shows it.
+    /// Returns the breakwater if the present screen shows it. The macros of an armed track take its
+    /// place.
     pub(crate) fn shown_breakwater(&self) -> Option<&Breakwater> {
-        let is_shown = self.screen == Screen::Overview && !self.is_assigning();
+        let is_shown =
+            self.screen == Screen::Overview && self.armed.is_none() && !self.is_assigning();
         is_shown.then_some(&self.breakwater)
     }
 
@@ -940,9 +949,9 @@ impl Interface {
                 Screen::Projects => false,
                 Screen::Mixer
                 | Screen::Effects
-                | Screen::Macros
                 | Screen::FirstFree
                 | Screen::SecondFree
+                | Screen::ThirdFree
                 | Screen::Track
                 | Screen::Steps
                 | Screen::Note
@@ -969,9 +978,9 @@ impl Interface {
                 Screen::Overview
                 | Screen::Mixer
                 | Screen::Effects
-                | Screen::Macros
                 | Screen::FirstFree
                 | Screen::SecondFree
+                | Screen::ThirdFree
                 | Screen::Track
                 | Screen::Steps
                 | Screen::Note
@@ -1016,9 +1025,9 @@ impl Interface {
             Screen::Overview | Screen::Track | Screen::Steps | Screen::Chop | Screen::Sound => true,
             Screen::Mixer
             | Screen::Effects
-            | Screen::Macros
             | Screen::FirstFree
             | Screen::SecondFree
+            | Screen::ThirdFree
             | Screen::Note
             | Screen::Engines
             | Screen::Modulators
@@ -1062,9 +1071,9 @@ impl Interface {
             | Screen::Insert => true,
             Screen::Mixer
             | Screen::Effects
-            | Screen::Macros
             | Screen::FirstFree
             | Screen::SecondFree
+            | Screen::ThirdFree
             | Screen::Steps
             | Screen::Note
             | Screen::Engines
@@ -1089,9 +1098,9 @@ impl Interface {
             | Screen::Inserts
             | Screen::Insert => true,
             Screen::Effects
-            | Screen::Macros
             | Screen::FirstFree
             | Screen::SecondFree
+            | Screen::ThirdFree
             | Screen::Note
             | Screen::Engines
             | Screen::Modulators
@@ -1246,9 +1255,9 @@ impl Interface {
                 Screen::Overview
                 | Screen::Mixer
                 | Screen::Effects
-                | Screen::Macros
                 | Screen::FirstFree
                 | Screen::SecondFree
+                | Screen::ThirdFree
                 | Screen::Engines
                 | Screen::Sends
                 | Screen::Projects
@@ -1370,9 +1379,9 @@ impl Interface {
                 Screen::Overview
                 | Screen::Mixer
                 | Screen::Effects
-                | Screen::Macros
                 | Screen::FirstFree
                 | Screen::SecondFree
+                | Screen::ThirdFree
                 | Screen::Track
                 | Screen::Note
                 | Screen::Chop
@@ -1409,9 +1418,9 @@ impl Interface {
             Screen::Overview
             | Screen::Mixer
             | Screen::Effects
-            | Screen::Macros
             | Screen::FirstFree
             | Screen::SecondFree
+            | Screen::ThirdFree
             | Screen::Steps
             | Screen::Note
             | Screen::Engines
@@ -1544,9 +1553,9 @@ impl Interface {
                 Screen::Overview
                 | Screen::Mixer
                 | Screen::Effects
-                | Screen::Macros
                 | Screen::FirstFree
                 | Screen::SecondFree
+                | Screen::ThirdFree
                 | Screen::Track
                 | Screen::Steps
                 | Screen::Note
@@ -1586,7 +1595,7 @@ impl Interface {
             HeldAction::Settings => self.open_settings(Screen::Settings, session),
             HeldAction::Recording => self.open_settings(Screen::Recording, session),
             HeldAction::Steps => self.open_steps(self.clip(), session),
-            HeldAction::Modulators => self.show(Screen::Modulators, session),
+            HeldAction::Modulators => self.open_modulators(session),
         }
     }
 
@@ -1784,6 +1793,8 @@ impl Interface {
     fn go_up(&mut self, session: &mut Session) {
         let above = if matches!(self.screen, Screen::Settings | Screen::Recording) {
             self.before_settings
+        } else if self.screen == Screen::Connections {
+            self.leave_connections()
         } else {
             self.screen.above()
         };
@@ -1931,9 +1942,9 @@ impl Interface {
                 | Screen::Overview
                 | Screen::Mixer
                 | Screen::Effects
-                | Screen::Macros
                 | Screen::FirstFree
-                | Screen::SecondFree,
+                | Screen::SecondFree
+                | Screen::ThirdFree,
                 _,
             ) => None,
         }
@@ -2024,7 +2035,10 @@ impl Interface {
             Knob::Four => 3,
         };
         match self.screen {
-            Screen::Overview => change_strip(number, MixerRow::Level, detents, session),
+            Screen::Overview => match self.armed {
+                Some(track) => self.turn_macro(track, number, detents, session, now),
+                None => change_strip(number, MixerRow::Level, detents, session),
+            },
             Screen::Mixer => change_strip(number, self.mixer_row, detents, session),
             Screen::Steps | Screen::Note => self.change_notes(number, detents, session),
             Screen::Chop => self.turn_chop(number, detents, session, now),
@@ -2035,9 +2049,9 @@ impl Interface {
                 self.turn_effect(number, detents, session);
             }
             Screen::Effects
-            | Screen::Macros
             | Screen::FirstFree
             | Screen::SecondFree
+            | Screen::ThirdFree
             | Screen::Engines
             | Screen::Modulators
             | Screen::Connections
@@ -2080,9 +2094,9 @@ impl Interface {
             Screen::Overview
             | Screen::Mixer
             | Screen::Effects
-            | Screen::Macros
             | Screen::FirstFree
             | Screen::SecondFree
+            | Screen::ThirdFree
             | Screen::Steps
             | Screen::Note
             | Screen::Chop
@@ -2205,9 +2219,9 @@ impl Interface {
             (Screen::Track, TrackKind::Sampler)
             | (
                 Screen::Effects
-                | Screen::Macros
                 | Screen::FirstFree
                 | Screen::SecondFree
+                | Screen::ThirdFree
                 | Screen::Note
                 | Screen::Sound
                 | Screen::Modulator
@@ -2797,9 +2811,9 @@ impl Interface {
                 Screen::Overview
                 | Screen::Mixer
                 | Screen::Effects
-                | Screen::Macros
                 | Screen::FirstFree
                 | Screen::SecondFree
+                | Screen::ThirdFree
                 | Screen::Track
                 | Screen::Steps
                 | Screen::Note

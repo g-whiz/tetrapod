@@ -62,9 +62,9 @@ impl Interface {
                 Some(Screen::Inserts)
             }
             Screen::Effects
-            | Screen::Macros
             | Screen::FirstFree
             | Screen::SecondFree
+            | Screen::ThirdFree
             | Screen::Note
             | Screen::Engines
             | Screen::Modulators

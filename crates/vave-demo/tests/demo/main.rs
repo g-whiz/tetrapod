@@ -12,6 +12,8 @@ mod effects;
 #[cfg(test)]
 mod hits;
 #[cfg(test)]
+mod macros;
+#[cfg(test)]
 mod moved_hits;
 
 use vave_demo::{Breaks, ComputedBreaks, Frame, Job, Memory, Sound};
@@ -660,8 +662,11 @@ fn connection_of(patch: &Patch, assignment: Option<Assignment>) -> Option<Connec
     let assignment = assignment?;
     let (place, number) = assignment.target();
     let target = patch.parameter(place, number).unwrap();
-    let source = Source::Slot(assignment.slot());
-    Some(Connection::new(source, target, assignment.amount()))
+    Some(Connection::new(
+        assignment.source(),
+        target,
+        assignment.amount(),
+    ))
 }
 
 #[test]
@@ -714,7 +719,9 @@ fn the_patch_follows_the_kind_the_values_and_the_steps_of_a_modulator() {
         let assignments = session.modulation().track(drums).assignments();
         let slot = SlotIndex::new(slot).unwrap();
         let assignments = assignments.iter().flatten();
-        assignments.filter(|other| other.slot() == slot).count()
+        assignments
+            .filter(|other| other.source() == Source::Slot(slot))
+            .count()
     };
     assert_eq!([count(&session, 0), count(&session, 1)], [16, 16]);
     follow(&mut session, &[Event::Press(lfo)]);

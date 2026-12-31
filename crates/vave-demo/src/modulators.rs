@@ -1,12 +1,13 @@
-//! Brings the modulators of the screens and what they move into the patch of a track.
+//! Brings the modulators and the macros of the screens, and what they move, into the patch of a
+//! track.
 
 use vave_mod::{
-    Connection, ConnectionIndex, Modulator, Patch, PatchChange, Place, SlotIndex, Source, StepIndex,
+    Connection, ConnectionIndex, Modulator, Patch, PatchChange, Place, SlotIndex, StepIndex,
 };
 use vave_ui::{Assignment, Modulators};
 
-/// Passes the changes that turn the modulators of `patch` into the wanted ones to `apply`, one
-/// after the other. Stops when `apply` returns `false`.
+/// Passes the changes that turn the modulators and the macros of `patch` into the wanted ones to
+/// `apply`, one after the other. Stops when `apply` returns `false`.
 ///
 /// Connections that go come first and new ones last, so that the patch never holds more of them
 /// than before or after.
@@ -25,6 +26,14 @@ pub(crate) fn follow(
         };
         if present.is_some_and(|present| !is_same(present))
             && !apply(patch, PatchChange::Connection(index, None))
+        {
+            return false;
+        }
+    }
+    for (number, value) in (0..).zip(wanted.macros()) {
+        if let Some(parameter) = patch.parameter(Place::Channel, number)
+            && patch.base(parameter) != *value
+            && !apply(patch, PatchChange::Base(parameter, *value))
         {
             return false;
         }
@@ -72,6 +81,9 @@ fn connection(patch: &Patch, assignment: Option<Assignment>) -> Option<Connectio
     let assignment = assignment?;
     let (place, number) = assignment.target();
     let target = patch.parameter(place, number)?;
-    let source = Source::Slot(assignment.slot());
-    Some(Connection::new(source, target, assignment.amount()))
+    Some(Connection::new(
+        assignment.source(),
+        target,
+        assignment.amount(),
+    ))
 }

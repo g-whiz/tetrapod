@@ -36,7 +36,7 @@ pub(crate) const ENV: u8 = 4;
 pub(crate) const LFO: u8 = 5;
 pub(crate) const GLO: u8 = 7;
 const SEQ: u8 = 11;
-const REC: u8 = 13;
+pub(crate) const REC: u8 = 13;
 /// The buttons that work on the overview of a song that is stopped and saved, without PLAY. The
 /// green light of PLAY is on then, and the emulator shows only its other light.
 const LIT_BUTTONS: [u8; 8] = [FX, ENV, LFO, EDIT, GLO, HOME, SEQ, REC];

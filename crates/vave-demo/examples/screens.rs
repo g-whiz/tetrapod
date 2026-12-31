@@ -181,7 +181,7 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     device.event(Event::Turn(Knob::Four, 12));
     device.save("mixer-mute")?;
     device.tap(white(4)?);
-    for (number, name) in [(2, "effects"), (3, "macros"), (4, "free")] {
+    for (number, name) in [(2, "effects"), (3, "free")] {
         device.tap(black(number)?);
         device.save(name)?;
     }
@@ -367,7 +367,68 @@ fn show_modulators(device: &mut Device, sound: &Sound) -> Result<(), Box<dyn cor
         device.tap(Control::Button(Button::Home));
         device.tap(Control::Button(Button::Home));
     }
-    show_moved_effects(device)
+    show_moved_effects(device)?;
+    show_macros(device, sound)
+}
+
+/// Shows the assignment of the macros and of the key tracking to a synthesizer, and the overview while
+/// this track is armed.
+fn show_macros(device: &mut Device, sound: &Sound) -> Result<(), Box<dyn core::error::Error>> {
+    let [home, edit, lfo, next, arm] = [
+        Button::Home,
+        Button::Edit,
+        Button::Lfo,
+        Button::OctaveUp,
+        Button::Rec,
+    ]
+    .map(Control::Button);
+    device.session = Session::new();
+    device.interface = Interface::new();
+    let mut projects = ProjectMemory::new();
+    sound.set_up(&mut device.session, &mut device.interface, &mut projects)?;
+    device.event(Event::Turn(Knob::Select, 2));
+    device.tap(edit);
+    device.event(Event::Press(lfo));
+    device.event(Event::Turn(Knob::Algorithm, 4));
+    device.event(Event::Turn(Knob::Three, 60));
+    device.event(Event::Turn(Knob::Two, -25));
+    device.save("assign-macro")?;
+    device.event(Event::Turn(Knob::Algorithm, 1));
+    device.event(Event::Turn(Knob::Three, -40));
+    device.event(Event::Release(lfo));
+    device.tap(edit);
+    for detents in [20, -30, 40] {
+        device.event(Event::Press(lfo));
+        for knob in [Knob::One, Knob::Two, Knob::Three, Knob::Four] {
+            device.event(Event::Turn(knob, detents));
+        }
+        device.event(Event::Release(lfo));
+        device.tap(next);
+    }
+    device.tap(home);
+    device.event(Event::Press(lfo));
+    device.event(Event::Turn(Knob::Algorithm, 9));
+    device.event(Event::Turn(Knob::Three, 35));
+    device.save("assign-key-tracking")?;
+    device.tap(edit);
+    device.event(Event::Release(lfo));
+    device.save("connections-key-tracking")?;
+    device.tap(home);
+    device.tap(home);
+    device.tap(home);
+    device.tap(arm);
+    device.tap(Control::Button(Button::Play));
+    device.play(340);
+    device.save("macros-start")?;
+    device.event(Event::Turn(Knob::One, 62));
+    device.save("macros-turned")?;
+    device.event(Event::Turn(Knob::Two, 25));
+    device.save("macros-turned-many")?;
+    device.event(Event::Turn(Knob::Three, 100));
+    device.play(400);
+    device.save("macros")?;
+    device.tap(home);
+    Ok(())
 }
 
 /// Shows the assignment to an equalizer and to the channels in the mixer.

@@ -156,6 +156,8 @@ Each lane has one phantom step at the end of its clip (OD-41). This proposal giv
 
 A new module has other parameters than the old one. `Song::change_patch` therefore applies the change to the `Patch` and removes the lanes of the old parameters from every clip of the track, or it refuses the change and does neither.
 
+A lane can move a macro, because a macro is a parameter of the channel. While a clip with such a lane plays, the lane replaces the value that the user set (OD-42), so a turn of the macro is heard only after the lane has ended. No screen creates such a lane, and a live recording does not record the turns of a macro (Section 6.4). Both can follow without a change of the clip (question 70 in Section 6 of `docs/design/interface.md`).
+
 A project has 4 clips per track, 16 in all (OD-37). A clip has at most 128 notes, at most 8 of them on one step, and at most 8 lanes, as `docs/design/modulation.md` assumes, each with a value or none per step.
 
 The clips share a pool of 64 note chunks (8 notes) and a pool of 64 lane pages (16 steps), because fixed arrays of the largest size would take 40 KiB. These numbers may grow, so one module holds every count as a constant. The project format stores one version for the whole project, and only the items that are in use.
@@ -405,6 +407,7 @@ Edits outside the sequencer are the values and modules of a `Patch`, the chops, 
 - For this, `History::record` takes a key of 16 bits and an old value of 12 bytes that the crate cannot read. Undo and redo hand them back to the caller, which exchanges them with the present value. `vave-ui` keeps the chops of the sampler and the values of the drum kit and the synthesizers in this way.
 - The proposal for the first version covers clips, scenes, tunings, the seed, chops, and the values of the instruments. If the last change was a level of the mixer, the undo then takes back an older change of something else. The screen has to say what was undone.
 - The instruments of the firmware read their values from a `Patch`, so the firmware also has to send each old value to CPU1. `vave-ui` keeps them outside of a `Patch`.
+- The macros and what they move are in this history in the same way (proposal, OD-233). A turn of a macro is one step, as a turn of any other knob is.
 - The other values of a patch come next. The channel of a track is part of its patch, so this includes the mixer. Modules need more than 12 bytes and an answer for their lanes.
 
 ### 6.4. Live Recording

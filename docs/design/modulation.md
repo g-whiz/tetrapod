@@ -21,6 +21,7 @@ The owner decided on a fixed number of modulator slots per track (OD-14), a valu
 - A project has one seed for all random values, which is frozen by default (OD-40).
 - The LFO has no fade-in (OD-205), and the random modulator offers a jumpy and a smooth kind (OD-210).
 - Each modulator runs once for its track (OD-230).
+- Knobs 1 to 4 turn the macros of the armed track, and the user can assign key tracking without a modulator slot (OD-233).
 
 Everything else here is a proposal. Section 3 of `docs/design/architecture.md` holds the decisions, and its Section 5 the proposals cited as PROP.
 
@@ -103,6 +104,13 @@ A connection runs per voice if one of its sources is a value of the note and its
 | Note random | Voice, bipolar | One value per note |
 
 Only the first four take a slot. Each of them runs once for the track, and nobody can choose one for each voice (OD-230). All voices therefore get the same output of a modulator, and a new note moves the older ones along. The note level, key tracking, and the random value of a note take no slot. They stay sources of each voice, with their connections per voice. The interface makes no other modulator, and a stored project cannot hold one (Section 5.5 of `docs/design/project-format.md`). Earlier versions of `vave-mod` could also run a slot per voice. Section 6 gives what the removal saved.
+
+The interface offers the macros and key tracking beside the four modulators (Section 5.10.4 of `docs/design/interface.md`). That the user assigns a macro in this way is a proposal:
+
+- A macro is a source of the track. Its connections run once per track, and one macro can move several values, each with an amount of its own.
+- Key tracking is a source of the note. For a target that exists per voice, each note of a chord gives its own value, and the connection counts towards the 16 per voice (Section 6). For a target of the track, such as an insert, the note that started last gives the value (Section 4).
+- Both use the 32 connections of the track. A connection with a second source, which scales the amount, stays possible in the crate, and no screen offers it.
+- Key tracking needs a pitch. The note of a drum kit or a sampler names its hit or its chop, and the pitch that the user gives such a note is its instrument value. The source reads the number of the hit or the chop there, which has no musical meaning. The interface therefore offers key tracking only for a synthesizer (proposal, question 6 in Section 11).
 
 The envelope bends each stage with w(t) = t / (t + k (1 - t)), where k > 0 and k = 1 is a straight line. The amplitude envelope belongs to `vave-engine`, because it follows the frame offset of a note.
 
@@ -401,6 +409,8 @@ Note effects run on CPU0, which knows their base values and lanes. CPU1 therefor
 2. Does the per-note level suit every engine as a term of the sum, or does an engine apply it as a gain factor and leave it unmarked? Section 4.5 of `docs/design/engine.md` proposes that every instrument applies it as a gain factor and leaves it unmarked.
 3. Do the ranges, lists, and defaults of the modulators in Section 5 suit the owner? After the first release, ranges are fixed, and lists can only grow at the end. (Owner)
 4. Do the parameters that Section 5 proposes for the LFO (OD-205) and for random (OD-210) suit the owner, and is a separate choice between the jumpy and the smooth kind needed? (Owner)
+5. Do the note level and the random value of a note become choices beside key tracking? Both exist as sources in this crate and in the stored project, so only the interface would change. (Owner)
+6. Is key tracking also to work for chops and drum hits, with the pitch that the user gives their notes? The source would then read another value on these tracks. (Owner)
 
 ## 12. Security Considerations
 

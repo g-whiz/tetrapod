@@ -1,7 +1,7 @@
 //! The screens of the modulators, and LFO held on the screens with parameters.
 
 use vave_mod::{
-    CONNECTIONS, InsertIndex, ModulatorKind, ModulatorPosition, Place, STEPS, SlotIndex,
+    CONNECTIONS, InsertIndex, ModulatorKind, ModulatorPosition, Place, STEPS, SlotIndex, Source,
     VOICE_CONNECTIONS,
 };
 use vave_seq::HistoryError;
@@ -36,9 +36,16 @@ fn assignments(stage: &Stage, on: u8) -> Vec<(u8, u8, i16)> {
         .map(|assignment: &Assignment| {
             let (place, number) = assignment.target();
             assert_eq!(place, Place::Instrument);
-            (assignment.slot().number(), number, percent(*assignment))
+            (slot_of(*assignment), number, percent(*assignment))
         })
         .collect()
+}
+
+fn slot_of(assignment: Assignment) -> u8 {
+    match assignment.source() {
+        Source::Slot(slot) => slot.number(),
+        other => panic!("{other:?} is no modulator"),
+    }
 }
 
 fn percent(assignment: Assignment) -> i16 {
@@ -426,12 +433,7 @@ fn targets(stage: &Stage, on: u8) -> Vec<(u8, Place, u8, i16)> {
     assignments
         .map(|assignment| {
             let (place, number) = assignment.target();
-            (
-                assignment.slot().number(),
-                place,
-                number,
-                percent(*assignment),
-            )
+            (slot_of(*assignment), place, number, percent(*assignment))
         })
         .collect()
 }
