@@ -133,15 +133,20 @@ fn address<Content: ?Sized>(content: &'static Content) -> u32 {
     u32::try_from(address & 0xffff_ffff).unwrap_or_default()
 }
 
-/// Adds a picture to the keys of the tiles that it touches.
-pub(crate) fn add_picture(keys: &mut Keys, colour: Colour, area: Area, coverage: &'static [u8]) {
+/// Adds a shape to the keys of the tiles that it touches. Its number stands for its pixels.
+pub(crate) fn add_picture(
+    keys: &mut Keys,
+    colour: Colour,
+    (x, y): (i16, i16),
+    width: i16,
+    shape: u16,
+) {
     let words = [
         colour.bits() << 8 | Shape::Picture as u32,
-        pair(area.x, area.y),
-        pair(area.width, area.height),
-        address(coverage),
+        pair(x, y),
+        shape.into(),
     ];
-    add_still(keys, area, words);
+    add_still(keys, Area::new(x, y, width, 0), words);
 }
 
 /// Adds a picture with its own colours to the keys of the tiles that it touches.

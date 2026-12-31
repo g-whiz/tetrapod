@@ -3,6 +3,7 @@ use core::ops::Range;
 use crate::{
     curves::{Curves, Layer, Name, POINTS, Rows},
     keys::{self, Keys, Shape},
+    packed::{self, Frame, Unpacked},
 };
 
 /// The width of the display in pixels.
@@ -52,7 +53,7 @@ impl Colour {
     }
 
     /// Returns 5 bits of red, 6 bits of green, and 5 bits of blue.
-    const fn to_pixel(self) -> u16 {
+    pub(crate) const fn to_pixel(self) -> u16 {
         const fn nearest(channel: u8, steps: u16) -> u16 {
             (channel as u16 * steps + 127) / 255
         }
@@ -64,7 +65,7 @@ impl Colour {
         (self.red as u32) << 16 | (self.green as u32) << 8 | self.blue as u32
     }
 
-    const fn from_pixel(pixel: u16) -> Self {
+    pub(crate) const fn from_pixel(pixel: u16) -> Self {
         let red = (pixel >> 11) as u8;
         let green = (pixel >> 5 & 0x3f) as u8;
         let blue = (pixel & 0x1f) as u8;
@@ -207,28 +208,20 @@ impl CornerRow {
     }
 }
 
-/// A shape with 4 bits of coverage for each pixel.
+/// A shape with 4 bits of coverage for each pixel, which is one of [`shapes`](crate::shapes).
 #[derive(Debug)]
 pub struct Icon {
-    x: i16,
-    y: i16,
-    width: usize,
-    coverage: &'static [u8],
+    shape: u16,
 }
 
 impl Icon {
-    /// Creates an icon that is drawn `x` and `y` pixels away from its place.
-    ///
-    /// A byte holds two pixels, with the left one in the higher bits, and each row
-    /// starts with a new byte.
-    #[must_use]
-    pub const fn new(x: i16, y: i16, width: usize, coverage: &'static [u8]) -> Self {
-        Self {
-            x,
-            y,
-            width,
-            coverage,
-        }
+    pub(crate) const fn new(shape: u16) -> Self {
+        Self { shape }
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn shape(&self) -> u16 {
+        self.shape
     }
 }
 
@@ -284,56 +277,51 @@ impl Sprite {
     }
 }
 
-/// A character of a [`Font`].
-#[derive(Debug)]
-pub struct Glyph {
-    advance: i16,
-    shape: Icon,
-}
-
-impl Glyph {
-    /// Creates a character after which the next one follows `advance` pixels to the
-    /// right. The place of `shape` is relative to the left edge and to the middle of
-    /// the capitals.
-    #[must_use]
-    pub const fn new(advance: i16, shape: Icon) -> Self {
-        Self { advance, shape }
-    }
-}
-
-/// The characters of one size.
+/// The characters of one size, which follow each other in ASCII and in
+/// [`shapes`](crate::shapes).
 #[derive(Debug)]
 pub struct Font {
     first: u8,
-    glyphs: &'static [Glyph],
+    shape: u16,
+    count: u8,
 }
 
 impl Font {
-    /// Creates a font whose first character has the ASCII code `first`.
-    #[must_use]
-    pub const fn new(first: u8, glyphs: &'static [Glyph]) -> Self {
-        Self { first, glyphs }
+    /// Creates a font whose first character has the ASCII code `first` and the number `shape`.
+    pub(crate) const fn new(first: u8, shape: u16, count: u8) -> Self {
+        Self {
+            first,
+            shape,
+            count,
+        }
     }
 
     /// Returns the width of a text in pixels.
     #[must_use]
     pub fn width(&self, text: &str) -> i16 {
-        self.glyphs_of(text).map(|glyph| glyph.advance).sum()
+        self.shapes_of(text)
+            .map(|shape| Frame::of_shape(shape).advance)
+            .sum()
     }
 
     /// Returns the characters of a text without those that the font does not have.
-    fn glyphs_of(&self, text: &str) -> impl Iterator<Item = &'static Glyph> {
-        let (first, glyphs) = (self.first, self.glyphs);
+    fn shapes_of(&self, text: &str) -> impl Iterator<Item = u16> {
+        let Self {
+            first,
+            shape,
+            count,
+        } = *self;
         text.bytes()
-            .filter_map(move |byte| glyphs.get(usize::from(byte.checked_sub(first)?)))
+            .filter_map(move |byte| byte.checked_sub(first).filter(|place| *place < count))
+            .map(move |place| shape + u16::from(place))
     }
 }
 
 /// What a [`Canvas`] does with a shape.
 #[derive(Debug)]
 enum Target<'target> {
-    /// Draws it.
-    Pixels(&'target mut Pixels),
+    /// Draws it, with the unpacked shapes for icons and characters.
+    Pixels(&'target mut Pixels, &'target mut Unpacked),
     /// Only adds it to the keys of the tiles that it touches.
     Keys(&'target mut Keys),
 }
@@ -405,16 +393,21 @@ impl<'pixels> Canvas<'pixels> {
 
     /// Creates a canvas whose first row is the row `top` of the display.
     #[must_use]
-    pub const fn new(pixels: &'pixels mut Pixels, top: i16) -> Self {
-        Self::part(pixels, top, (0, 240))
+    pub const fn new(pixels: &'pixels mut Pixels, shapes: &'pixels mut Unpacked, top: i16) -> Self {
+        Self::part(pixels, shapes, top, (0, 240))
     }
 
     /// Creates a canvas that changes only the columns from the first one up to the
     /// second.
     #[must_use]
-    pub const fn part(pixels: &'pixels mut Pixels, top: i16, columns: (i16, i16)) -> Self {
+    pub const fn part(
+        pixels: &'pixels mut Pixels,
+        shapes: &'pixels mut Unpacked,
+        top: i16,
+        columns: (i16, i16),
+    ) -> Self {
         Self {
-            target: Target::Pixels(pixels),
+            target: Target::Pixels(pixels, shapes),
             top,
             columns,
             limit: Limit::NONE,
@@ -602,7 +595,7 @@ impl<'pixels> Canvas<'pixels> {
             }
             let cycles = match self.target {
                 Target::Keys(_) => COLUMN.0,
-                Target::Pixels(_) => COLUMN.1,
+                Target::Pixels(..) => COLUMN.1,
             };
             self.spend(cycles * u32::from(drawn.width.unsigned_abs()));
         }
@@ -613,7 +606,7 @@ impl<'pixels> Canvas<'pixels> {
     fn draw_lines(&mut self, x: i16, lines: impl Iterator<Item = (i16, i16)>, colour: Colour) {
         match &mut self.target {
             Target::Keys(keys) => keys::add_lines(keys, x, lines, colour),
-            Target::Pixels(pixels) => draw_lines(pixels, x, lines, colour),
+            Target::Pixels(pixels, _) => draw_lines(pixels, x, lines, colour),
         }
     }
 
@@ -688,7 +681,7 @@ impl<'pixels> Canvas<'pixels> {
         let size = |range: Range<i16>| u32::try_from(range.len()).unwrap_or_default();
         let width = size(self.columns_of(area.x..area.x + area.width));
         let cycles = match self.target {
-            Target::Pixels(_) => {
+            Target::Pixels(..) => {
                 let (row, pixel) = effort;
                 size(self.rows_of(area)) * (row + width * pixel)
             }
@@ -739,7 +732,7 @@ impl<'pixels> Canvas<'pixels> {
             return;
         }
         match &mut self.target {
-            Target::Pixels(_) => self.fill_pixels(area, colour),
+            Target::Pixels(..) => self.fill_pixels(area, colour),
             Target::Keys(keys) => {
                 keys::add_area(keys, self.top, (Shape::Clear, colour), area, (1, 0, 0));
             }
@@ -752,7 +745,7 @@ impl<'pixels> Canvas<'pixels> {
             return;
         }
         match &mut self.target {
-            Target::Pixels(_) => self.fill_pixels(area, colour),
+            Target::Pixels(..) => self.fill_pixels(area, colour),
             Target::Keys(keys) => {
                 keys::add_area(keys, self.top, (Shape::Rounded, colour), area, (1, 0, 0));
             }
@@ -778,7 +771,7 @@ impl<'pixels> Canvas<'pixels> {
         for (end, colour) in stripes {
             let end = (*end).min(area.x + area.width).max(left);
             match &mut self.target {
-                Target::Pixels(_) => {
+                Target::Pixels(..) => {
                     self.fill_pixels(
                         Area {
                             x: left,
@@ -801,7 +794,7 @@ impl<'pixels> Canvas<'pixels> {
         }
         let columns = places::<WIDTH>(self.columns_of(area.x..left));
         let rows = places::<ROWS>(rows.start - self.top..rows.end - self.top);
-        if let Target::Pixels(pixels) = &mut self.target
+        if let Target::Pixels(pixels, _) = &mut self.target
             && let Some([first, others @ ..]) = pixels.get_mut(rows)
             && let Some(first) = first.get(columns.clone())
         {
@@ -816,7 +809,7 @@ impl<'pixels> Canvas<'pixels> {
     fn fill_pixels(&mut self, area: Area, colour: Colour) {
         let rows = self.rows_of(area);
         let columns = self.columns_of(area.x..area.x + area.width);
-        let Target::Pixels(pixels) = &mut self.target else {
+        let Target::Pixels(pixels, _) = &mut self.target else {
             return;
         };
         let rows = places::<ROWS>(rows.start - self.top..rows.end - self.top);
@@ -1019,34 +1012,54 @@ impl<'pixels> Canvas<'pixels> {
     }
 
     /// Draws an icon.
-    pub fn icon(&mut self, icon: &'static Icon, (x, y): (i16, i16), colour: Colour) {
-        let (x, y) = (x + icon.x, y + icon.y);
-        let bytes = icon.width.div_ceil(2).max(1);
-        let coordinate = |pixels: usize| i16::try_from(pixels).unwrap_or(i16::MAX);
-        let width = coordinate(icon.width);
-        let area = Area::new(x, y, width, coordinate(icon.coverage.len() / bytes));
+    pub fn icon(&mut self, icon: &Icon, place: (i16, i16), colour: Colour) {
+        self.shape(icon.shape, Frame::of_shape(icon.shape), place, colour);
+    }
+
+    /// Draws a shape, and unpacks it first if it is new. When the cycles run out on the way, the
+    /// next step goes on with the same shape.
+    fn shape(&mut self, shape: u16, frame: Frame, (x, y): (i16, i16), colour: Colour) {
+        let (x, y) = (x + frame.x, y + frame.y);
+        let (width, height) = (frame.width.cast_signed(), frame.height.cast_signed());
+        let area = Area::new(x, y, width, height);
         if !self.takes(area, SINGLE) {
             return;
         }
-        if let Target::Keys(keys) = &mut self.target {
-            keys::add_picture(
-                keys,
-                colour,
-                Area::new(x, y - self.top, width, 0),
-                icon.coverage,
-            );
+        let (rows, columns) = (self.rows_of(area), self.columns_of(x..x + width));
+        let place = |coordinate: i16| usize::try_from(coordinate).unwrap_or(0);
+        let (pixels, shapes) = match &mut self.target {
+            Target::Pixels(pixels, shapes) => (pixels, shapes),
+            Target::Keys(keys) => {
+                keys::add_picture(keys, colour, (x, y - self.top), width, shape);
+                return;
+            }
+        };
+        let limit = &mut self.limit;
+        let can_wait = limit.is_set && limit.next > 1;
+        let cycles = if can_wait { limit.cycles } else { u32::MAX };
+        let (is_complete, cycles) = shapes.unpack(shape, frame, cycles);
+        limit.cycles = cycles;
+        if !is_complete {
+            limit.next -= 1;
+            limit.is_full = true;
             return;
         }
-        for (y, row) in (y..).zip(icon.coverage.chunks_exact(bytes)) {
-            if !self.shows(y, 1) {
-                continue;
-            }
-            let weight = |steps: u8| u16::from(steps) * SOLID / 15;
-            let weights = row
-                .iter()
-                .flat_map(|byte| [weight(byte >> 4), weight(byte & 15)]);
-            for (x, weight) in (x..).zip(weights.take(icon.width)) {
-                self.blend(x, y, colour, weight);
+        let full = colour.to_pixel();
+        let bytes = frame.row_bytes().max(1);
+        let covered = shapes.rows(shape, frame).chunks_exact(bytes);
+        let covered = covered.skip(place(rows.start - y));
+        let first = place(rows.start - self.top);
+        for (row, covered) in pixels.iter_mut().skip(first).take(rows.len()).zip(covered) {
+            let row = row.get_mut(place(columns.start)..place(columns.end));
+            let first = place(columns.start - x);
+            for (pixel, column) in row.unwrap_or_default().iter_mut().zip(first..) {
+                let steps = packed::pixel(covered, column);
+                if steps == packed::FULL {
+                    *pixel = full;
+                } else if steps > 0 {
+                    let below = Colour::from_pixel(*pixel);
+                    *pixel = below.mixed(colour, u16::from(steps) * 17).to_pixel();
+                }
             }
         }
     }
@@ -1071,7 +1084,7 @@ impl<'pixels> Canvas<'pixels> {
         let (rows, columns) = (self.rows_of(area), self.columns_of(x..x + area.width));
         let place = |coordinate: i16| usize::try_from(coordinate).unwrap_or(0);
         let pixels = match &mut self.target {
-            Target::Pixels(pixels) => pixels,
+            Target::Pixels(pixels, _) => pixels,
             Target::Keys(keys) => {
                 keys::add_sprite(keys, area, self.top, is_mirrored, sprite);
                 return;
@@ -1121,7 +1134,7 @@ impl<'pixels> Canvas<'pixels> {
             .unwrap_or_default();
         let rows = self.rows_of(area);
         let pixels = match &mut self.target {
-            Target::Pixels(pixels) => pixels,
+            Target::Pixels(pixels, _) => pixels,
             Target::Keys(keys) => {
                 let rows = (self.top, rows.end - self.top);
                 keys::add_ground(keys, columns, rows, surface, (crest, colour));
@@ -1153,14 +1166,15 @@ impl<'pixels> Canvas<'pixels> {
     /// Panics in a debug build if the font lacks a character.
     pub fn text(&mut self, font: &Font, text: &str, (x, y): (i16, i16), colour: Colour) {
         debug_assert_eq!(
-            font.glyphs_of(text).count(),
+            font.shapes_of(text).count(),
             text.len(),
             "the font lacks a character of {text:?}"
         );
         let mut x = x;
-        for glyph in font.glyphs_of(text) {
-            self.icon(&glyph.shape, (x, y), colour);
-            x += glyph.advance;
+        for shape in font.shapes_of(text) {
+            let frame = Frame::of_shape(shape);
+            self.shape(shape, frame, (x, y), colour);
+            x += frame.advance;
         }
     }
 
@@ -1183,7 +1197,7 @@ impl<'pixels> Canvas<'pixels> {
     /// everywhere. Neighbours are often equal, so the last result is used again.
     fn blend_row(&mut self, (columns, y): (Range<i16>, i16), colour: Colour, weight: u16) {
         let place = |coordinate: i16| usize::try_from(coordinate).unwrap_or(0);
-        let Target::Pixels(pixels) = &mut self.target else {
+        let Target::Pixels(pixels, _) = &mut self.target else {
             return;
         };
         let row = pixels
@@ -1212,7 +1226,7 @@ impl<'pixels> Canvas<'pixels> {
         let (Ok(x), Ok(row)) = (usize::try_from(x), usize::try_from(y - self.top)) else {
             return;
         };
-        let Target::Pixels(pixels) = &mut self.target else {
+        let Target::Pixels(pixels, _) = &mut self.target else {
             return;
         };
         let pixel = pixels.get_mut(row).and_then(|row| row.get_mut(x));

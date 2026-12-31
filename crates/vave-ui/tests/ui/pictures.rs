@@ -4,7 +4,9 @@ use vave_seq::{
     ClipSettings, ClipStep, Command, Edit, EditError, Note, NoteLength, NoteNumber, Pitch,
     RecordSettings, StepCount, StepLength,
 };
-use vave_ui::canvas::{Area, Canvas, Colour, Layer, Palette, Pixels, ROWS, SMALL, Sprite, WIDTH};
+use vave_ui::canvas::{
+    Area, Canvas, Colour, Layer, Palette, Pixels, ROWS, SMALL, Sprite, Unpacked, WIDTH,
+};
 use vave_ui::{Button, Knob, Picture, ProjectNumber, Screen, Shown, StoredProject};
 
 use crate::stage::{Stage, black, button, clip, track, white};
@@ -524,13 +526,14 @@ fn no_screen_depends_on_where_its_strips_start() {
     assert!(checksums == CHECKSUMS, "{checksums:#010x?}");
 }
 
-/// A firmware with one step in each block of 128 frames has 38 of them in 0.11 s. The mode of a
+/// A firmware with one step in each block of 128 frames has 40 of them in 0.12 s. The mode of a
 /// chop changes all four values and the waveform at once, and a turn of its knob changes it only
-/// once, so that picture may take 0.14 s.
+/// once, so that picture may take 0.16 s. Both include the time to unpack characters that are new on the
+/// display.
 #[test]
 fn a_turn_on_a_page_of_a_sound_takes_few_steps() {
-    const MOST: usize = 38;
-    const MODE: usize = 48;
+    const MOST: usize = 40;
+    const MODE: usize = 54;
     let steps = |stage: &mut Stage| {
         stage.read_waveforms();
         1 + core::iter::from_fn(|| (!stage.draw_step().0).then_some(())).count()
@@ -791,9 +794,10 @@ fn every_change_of_any_shape_reaches_the_display() {
             });
         }
         let mut expected = Vec::new();
+        let mut shapes = Unpacked::new();
         for top in (0..240).step_by(ROWS) {
             let mut pixels: Pixels = [[0; WIDTH]; ROWS];
-            draw(&mut Canvas::new(&mut pixels, top));
+            draw(&mut Canvas::new(&mut pixels, &mut shapes, top));
             expected.extend(pixels.into_iter().flatten().map(u16::to_be_bytes));
         }
         assert!(display == expected, "round {round}: a change is missing");
@@ -1069,7 +1073,7 @@ fn fill(stage: &mut Stage, on: u8) {
 }
 
 /// A canvas that stops after a few cycles and goes on from there draws the same pixels as
-/// one that draws everything at once.
+/// one that draws everything at once. While a shape is unpacked, it goes on with the same one.
 #[test]
 fn a_picture_in_parts_is_the_same_as_a_whole_one() {
     let mut stage = Stage::new();
@@ -1086,17 +1090,19 @@ fn a_picture_in_parts_is_the_same_as_a_whole_one() {
         let whole = stage.drawn_from(0);
         for (cycles, columns) in [(1, (0, 240)), (30_000, (120, 240))] {
             let mut most = 0;
+            let mut shapes = Unpacked::new();
             for top in (0..240).step_by(ROWS) {
                 let mut pixels: Pixels = [[0; WIDTH]; ROWS];
                 let (mut place, mut passes) = (Some(0), 0);
                 while let Some(first) = place {
-                    let canvas = Canvas::part(&mut pixels, top, columns);
+                    let canvas = Canvas::part(&mut pixels, &mut shapes, top, columns);
                     let mut canvas = canvas.limited(first, cycles);
                     let now = stage.time();
                     stage.interface.draw(&mut canvas, &stage.session, now);
                     place = canvas.rest();
-                    assert!(place.is_none_or(|place| place > first), "no progress");
                     passes += 1;
+                    assert!(place.is_none_or(|place| place >= first), "a step back");
+                    assert!(passes < 10_000, "no progress");
                 }
                 most = most.max(passes);
                 let row = usize::try_from(top).unwrap();

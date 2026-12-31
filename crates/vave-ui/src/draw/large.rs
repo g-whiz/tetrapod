@@ -2,11 +2,12 @@
 
 use vave_seq::{CLIP_STEPS, Note};
 
-use super::note::{self, CORNER, of_same_number, spend_search};
+use super::note::{self, of_same_number, spend_search};
 use crate::{
     Session, TrackKind,
     canvas::{Area, Canvas, Colour},
     notes::{self, NotePlace, STEP_PULSES},
+    shapes::CORNER,
     theme,
 };
 

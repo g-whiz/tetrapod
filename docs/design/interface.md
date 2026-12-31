@@ -727,7 +727,7 @@ Live recording is another way to enter a melody, and it comes later. Section 6 o
 
 The edges of shapes, icons, and text are smoothed. The font is Rubik in two sizes, and in a third one for a name that is too wide for its card.
 
-- Flash: The coverage of the font and the icons takes about 34 KiB with 4 bits for each pixel (calculated from the tables), without the records of their sizes. The large size holds 80 characters. They count towards the 640 KiB for code and tables in Section 7.2 of `docs/design/architecture.md`. So do the outlines of Tetra, with an estimated 6.9 KB (Section 9 of `docs/design/tetra.md`), and the pictures of the breakwater (Section 5.15).
+- Flash: The font and the icons take about 15 KB with their index and the tables that unpack them (Section 3.2.1 of `docs/design/interface-code.md`). The large size holds 90 characters. They count towards the 640 KiB for code and tables in Section 7.2 of `docs/design/architecture.md`. So do the outlines of Tetra, with an estimated 6.9 KB (Section 9 of `docs/design/tetra.md`), and the pictures of the breakwater (Section 5.15).
 - RAM: The firmware builds a smoothed tile completely in RAM before it sends the tile to the screen. A tile of 60 x 60 pixels takes 7,200 bytes at 2 bytes for each pixel (calculated). It counts towards the 40 KiB for audio, USB, and screen buffers in Section 7.1 of the same document.
 - Processor: The time for drawing is not measured.
 

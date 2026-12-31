@@ -15,7 +15,7 @@ use vave_project::{
 use vave_seq::{
     ClipIndex, Command, Key as MusicalKey, Launch, Mode, RecordSettings, TRACKS, TrackIndex,
 };
-use vave_ui::canvas::{Canvas, Colour, Pixels, ROWS, WIDTH};
+use vave_ui::canvas::{Canvas, Colour, Pixels, ROWS, Unpacked, WIDTH};
 use vave_ui::{
     Button, Control, Event, Interface, Key, Knob, Screen, Session, Time, fill_with_demo,
 };
@@ -577,13 +577,14 @@ fn faults_on_the_list(device: &mut Device) -> [usize; 4] {
     const RED: Colour = Colour::new(229, 72, 77);
     listed(device);
     let mut pixels: Pixels = [[0; WIDTH]; ROWS];
-    Canvas::new(&mut pixels, 0).clear(RED);
+    let mut shapes = Unpacked::new();
+    Canvas::new(&mut pixels, &mut shapes, 0).clear(RED);
     let red = pixels[0][0];
     let mut counts = [0; 4];
     let height = i16::try_from(ROWS).unwrap();
     for top in (0..240).step_by(ROWS) {
         let time = Time::from_millis(device.time);
-        let canvas = &mut Canvas::new(&mut pixels, top);
+        let canvas = &mut Canvas::new(&mut pixels, &mut shapes, top);
         device.interface.draw(canvas, &device.session, time);
         for (y, row) in (top..top + height).zip(&pixels) {
             for (x, pixel) in row.iter().enumerate() {

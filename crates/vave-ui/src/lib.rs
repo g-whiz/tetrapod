@@ -48,12 +48,13 @@ mod picture;
 mod projects;
 mod schedule;
 mod session;
-mod shapes;
 mod shown;
 mod sound;
 mod tetrapods;
 mod theme;
 mod waves;
+
+use vave_canvas::shapes;
 
 pub use control::{Button, Control, Event, Key, Knob, Lights, Time};
 pub use demo::fill_with_demo;
