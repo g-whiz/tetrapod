@@ -18,6 +18,7 @@ const STEEPEST: f32 = 8.0;
 const SAW_SLOPE: f32 = 2.0 / TURN;
 const TURN: f32 = 4_294_967_296.0;
 const QUARTER: u32 = 1 << 30;
+const HALF_TURN: u32 = 1 << 31;
 
 /// The level of the noise at its peaks while it is white, which puts it about 3 dB below a saw.
 const NOISE_LEVEL: f32 = 0.7;
@@ -168,7 +169,8 @@ impl Picture {
 /// The pitch may change before each sample, and the phase goes on from where it is. A new
 /// width or shape waits for the end of the cycle, where all waves with a pitch meet at -1, so
 /// it does not click. The noise has no cycle: its width changes at once, it starts at once from
-/// the last sample, and another shape replaces it at once.
+/// the last sample, and another shape replaces it at once, where
+/// possible at a place of the wave with the last level of the noise.
 ///
 /// # Examples
 ///
@@ -309,10 +311,37 @@ impl Oscillator {
     #[inline(never)]
     fn start(&mut self, shape: Shape) {
         let shape = shape.without_steep_part(self.increment);
+        let was_noise = self.shape.is_some();
         self.shape = Some(shape);
-        let level = self.plain(&Line::new(shape));
+        let line = Line::new(shape);
+        if was_noise {
+            self.join(shape, &line);
+        }
+        let level = self.plain(&line);
         self.held += 0.5 * (level - self.level);
         self.level = level;
+    }
+
+    /// Moves the phase to where the wave rises through the level of the last sample. A pulse and a
+    /// falling saw have no such place, and their own steps hide the one at their start.
+    fn join(&mut self, shape: Shape, line: &Line) {
+        const STEPS: u32 = 12;
+        let end = match shape {
+            Shape::Sine(_) => HALF_TURN,
+            Shape::Saw(Width::MAX) => u32::MAX,
+            _ => shape.peak(),
+        };
+        if end == 0 {
+            return;
+        }
+        let mut place = 0;
+        for step in 1..=STEPS {
+            self.phase = place + (end >> step);
+            if self.plain(line) < self.level {
+                place = self.phase;
+            }
+        }
+        self.phase = place;
     }
 
     /// Returns the present wave at the present phase.

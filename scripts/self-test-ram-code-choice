@@ -7,8 +7,8 @@ from pathlib import Path
 USAGE = """usage: self-test-ram-code-choice
 
 Gives ram-code-choice small recordings of a program that does not exist, and fails unless
-it proposes the functions that miss most, within the limit, and none outside the crates
-that may run from RAM.
+it proposes the functions that miss most, within the limit, and none that did not run,
+that is cold, or that lies outside the crates that may run from RAM.
 Broken recordings and builds must be refused. At the end, propose-ram-code reads the
 present test build, which must be built."""
 
@@ -18,6 +18,7 @@ LINE = 64
 BLOCK_STARTS = 0xFFFFFFFF
 IN_INTERRUPT = 1 << 31
 IS_CONSTANT = 1 << 30
+HAS_RUN = 1 << 29
 BLOCKS_IN_ROUND = 37
 # One set with two ways, so three lines in turn always miss.
 CACHE = "1:16:64:lru:100/50"
@@ -32,6 +33,7 @@ OF_CORE = "_RNvXNtCs6_4core3cmpNtNtCs3_8vave_dsp4fast3Hot2eq"
 # The functions in the order of their addresses, with their sizes in lines.
 PROGRAM = {TIMER: 1, START: 1, FAST: 20, SLOW: 40, FOR_FIRMWARE: 40, RECOVERY: 40, OF_CORE: 40}
 HOT, COLD = "8vave_dsp4fast3hot", "11vave_engine4slow4cold"
+RARE = "_RNvNtCs4_11vave_engine4slow4rare"
 FIRST_LINE = 0x2000000 // LINE
 
 
@@ -45,6 +47,15 @@ def listing(program):
     return "\n".join(lines) + "\n", places
 
 
+def to_bytes(words):
+    return b"".join(word.to_bytes(4, "little") for word in words)
+
+
+def executed(lines):
+    """Returns the words that say that the first instruction of each line ran."""
+    return [line * LINE // 2 | HAS_RUN for line in sorted(set(lines))]
+
+
 def recording(places, program, rounds=3, runs=3, marks=0):
     """Runs every function but the timer a few times in each block."""
     words = []
@@ -54,14 +65,15 @@ def recording(places, program, rounds=3, runs=3, marks=0):
             for name in list(program)[2:]:
                 words += [places[name] + line | marks for line in range(program[name])]
         words.append(places[TIMER])
-    return b"".join(word.to_bytes(4, "little") for word in words)
+    ran = executed(places[name] + line for name in program for line in range(program[name]))
+    return to_bytes(words + ran)
 
 
 def scene_recording(places, program, rounds=2, runs=3):
     """Runs every function a few times in each of the 8 parts of a round, and ends with a mark."""
     code = [places[name] + line for name in program for line in range(program[name])]
     words = ([BLOCK_STARTS] + code * runs) * 8 * rounds + [BLOCK_STARTS]
-    return b"".join(word.to_bytes(4, "little") for word in words)
+    return to_bytes(words + executed(code))
 
 
 class Trial:
@@ -69,8 +81,9 @@ class Trial:
         self.work = work
         self.count = 0
 
-    def run(self, *arguments, program=PROGRAM, words=None, **changes):
-        names, places = listing(program)
+    def run(self, *arguments, program=PROGRAM, names=None, words=None, **changes):
+        listed, places = listing(program)
+        names = names or listed
         nm = self.work / "nm"
         nm.write_text(f"#!/usr/bin/env bash\ncat <<'EOT'\n{names}EOT\n", encoding="utf-8")
         nm.chmod(0o755)
@@ -78,7 +91,7 @@ class Trial:
         if words is None:
             words = recording(places, program, **changes)
         file.write_bytes(words)
-        command = [SCRIPTS / "ram-code-choice", f"--cache={CACHE}", nm, "program.elf"]
+        command = [SCRIPTS / "ram-code-choice", f"--cache={CACHE}", f"--crates={self.work}", nm, "program.elf"]
         command += arguments if arguments[0] == "--start" else [file, *arguments]
         self.count += 1
         return subprocess.run(command, capture_output=True, text=True, check=False)
@@ -116,9 +129,23 @@ def main(argv):
         trial.expect("a generic function", ["8vave_dsp4fast*4Loop*3run*4core3ops3Add*"], everything, program={TIMER: 1, START: 1, generic: 20})
         scenes = {FAST: 20, SLOW: 40, FOR_FIRMWARE: 40, DEMO: 20}
         words = scene_recording(listing(scenes)[1], scenes)
+        halved = to_bytes(([BLOCK_STARTS] + [FIRST_LINE] * 3) * 8 + [BLOCK_STARTS] + executed([FIRST_LINE]))
         trial.expect("scenes", [COLD, HOT, "9vave_demo5sound6render"], everything, "--scenes", program=scenes, words=words)
-        trial.refuse("one round of scenes", "it holds 1 whole rounds, and 2 are needed", everything, "--scenes", program=scenes, words=words[: len(words) // 2 + 4])
+        trial.refuse("one round of scenes", "it holds 1 whole rounds, and 2 are needed", everything, "--scenes", program=scenes, words=halved)
         trial.expect("the start of a block", [f"{(FIRST_LINE + 1) * LINE:x}"], "--start")
+        # The last line of the hot function is the first one of a function that did not run.
+        names, places = listing({TIMER: 1, START: 1, FAST: 20, SLOW: 40})
+        neighbours = names.replace(f"{20 * LINE:x}", f"{20 * LINE - 32:x}").replace(
+            f"{places[SLOW] * LINE:x} {40 * LINE:x}", f"{places[SLOW] * LINE - 32:x} {40 * LINE:x}"
+        )
+        hot = {TIMER: 1, START: 1, FAST: 20}
+        trial.expect("a neighbour that did not run", [HOT], everything, names=neighbours, words=recording(places, hot))
+        source = trial.work / "vave-engine/src/slow.rs"
+        source.parent.mkdir(parents=True)
+        source.write_text("    #[cold]\n    #[inline(never)]\n    pub(crate) fn rare() {}\n", encoding="utf-8")
+        trial.expect("a cold function", [COLD, HOT], everything, program={TIMER: 1, START: 1, FAST: 20, RARE: 20, SLOW: 40})
+        only_lines = recording(places, hot)[: -4 * 22]
+        trial.refuse("no instructions", "it does not say which instructions ran", everything, words=only_lines)
         trial.refuse("one round", "it holds 1 whole rounds, and 2 are needed", everything, rounds=1)
         trial.refuse("an empty recording", "it holds 0 whole rounds", everything, words=b"")
         without_timer = {START: 1, FAST: 20, "_RNvC8vave_app5other": 1}
