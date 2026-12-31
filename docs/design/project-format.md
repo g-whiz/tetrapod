@@ -679,7 +679,7 @@ The trait has no addresses. `FlashPlace` runs from 0 to 4, `SectorIndex` from 0 
 The hardware layer has these duties:
 
 - `refresh` makes the next `bytes` of the place come from the flash and not from a cache. `vave-hal` runs `flushinv` on every line of the place in the window (Section 4.5 of `docs/design/flash-storage.md`).
-- It maps the places to the store that Section 9.2 of `docs/design/device-access.md` proposes, `0xC8000..0xDC000`, and to nothing else. Place p, sector s, and page g start at `0xC8000` + p x `0x4000`, plus s x `0x1000` or g x `0x100`.
+- It maps the places to the store that Section 9.2 of `docs/design/device-access.md` proposes, `0xEA000..0xFE000`, and to nothing else. Place p, sector s, and page g start at `0xEA000` + p x `0x4000`, plus s x `0x1000` or g x `0x100`.
 - Its lowest-level routine still checks each address against the allow-list (SAFE-19).
 - `erase` and `program` return only when the chip has finished or a timeout has passed, and their code and data are in RAM (HW-3 and HW-5 in Section 9 of `docs/rust-coding-standards.md`).
 - After a write, `bytes` returns what the flash holds, and not stale cache lines. The slice may point into the window through which the chip reads flash. No slice lives during a write, because `erase` and `program` borrow the flash as mutable.
@@ -1085,7 +1085,7 @@ The crate has no Cargo features and supports the host and the device.
 | Refused project | The open project stays, and the screen shows the fault | A firmware that knows the content |
 | Failed save | The stored project is the old or the new one (Section 7.2), and the project stays open in RAM | Save again, which uses another free place if there is one |
 
-Projects survive the flashing of a new build only if its package stays below `0xC8000`. The gate refuses every other package (Section 5 of `docs/design/flash-gate.md`). If the presets are stored directly below the projects, as proposed, the limit for a package becomes `0xC4000` (Section 8.3 of `docs/design/tetra.md`).
+Projects survive the flashing of a new build, because a package ends at `0xE8000` at the latest (Section 8.1 of `docs/design/device-access.md`) and M-Flasher writes nothing behind the end of a package. They do not survive a restore of a backup, which writes the whole flash.
 
 Before the first save, the store may hold data of an earlier firmware. Without a valid header, its places count as free.
 

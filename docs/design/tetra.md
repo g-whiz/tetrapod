@@ -220,7 +220,7 @@ The build should check the largest preset of the catalogue, as `Catalogue::new` 
 
 ### 8.3. Place in Flash
 
-The proposed place is the free 16 KiB below the projects, `0xC4000..0xC8000`. They are 4 sectors: 3 with 4 presets each, and an empty one. The proposed samples and wavetables count on the same 16 KiB, so this decision waits until the size of the image is known. Section 7.2 of `docs/design/architecture.md` names the options (question 15 in Section 10 there).
+The proposed place is the 16 KiB in `0xC4000..0xC8000`. They are 4 sectors: 3 with 4 presets each, and an empty one. The proposed samples and wavetables count on the same 16 KiB, so this decision waits until the size of the image is known. Section 7.2 of `docs/design/architecture.md` names the options (question 15 in Section 10 there).
 
 A save writes the 4 presets of one sector into the empty sector, with the new or changed one among them. The old sector counts as empty only after the new one is complete, so a save that fails or loses power loses nothing. This is the method of the project store (Section 7 of `docs/design/project-format.md`), whose rules for confirmations and weak bits apply here too.
 

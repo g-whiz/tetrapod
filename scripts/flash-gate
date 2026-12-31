@@ -248,13 +248,15 @@ build_images() {
 
 package_failed() {
     case "${output}" in
-        *"beyond the application area"*) refuse "the package writes outside 0x04000..0xDC000" ;;
+        *"beyond the application area"*) refuse "the package writes outside the application area" ;;
         *) refuse "the package check failed" ;;
     esac
 }
 
 make_package() {
-    local end
+    local end area_end
+    [[ "$(<"${scripts}/application-area-end.txt")" =~ ^0x[0-9a-f]{5}$ ]] || refuse "the end of the application area cannot be read"
+    area_end=$((BASH_REMATCH[0]))
     run_check "${scripts}/device-package" "${image}" "${work}/package" || package_failed
     package="${work}/package/${image}.fwsc"
     # The checks run on the application in the package. The other image takes
@@ -262,10 +264,9 @@ make_package() {
     run_check "${scripts}/check-package" "${package}" "${built}/${image}.elf" "${built}/${image}.bin" || package_failed
     [[ "${output}" == *": ${product_ids[${kind}]}, writes "* ]] || refuse "the package names another build"
     [[ "${output}" =~ writes\ 0x04000\.\.(0x[0-9a-f]{5})\ of\ the\ flash ]] \
-        || refuse "the package writes outside 0x04000..0xDC000"
+        || refuse "the package writes outside the application area"
     end=$((BASH_REMATCH[1]))
-    ((end > 0x4000 && end <= 0xdc000 && end % 4096 == 0)) || refuse "the package writes outside 0x04000..0xDC000"
-    ((end <= 0xc8000)) || refuse "the package writes over the projects in 0xC8000..0xDC000"
+    ((end > 0x4000 && end <= area_end && end % 4096 == 0)) || refuse "the package writes outside the application area"
     printf -v written_end '0x%05X' "${end}"
     package_sha256="$(sha256sum <"${package}")" || refuse "the package check failed"
     package_sha256="${package_sha256%% *}"

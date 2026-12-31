@@ -23,9 +23,7 @@ pub(crate) const LIST_KEY: u16 = 0xffff;
 pub(crate) const SECTOR_BYTES: usize = 0x1000;
 pub(crate) const BOOT_BYTES: usize = 0x4000;
 /// The end of the part of the flash that a build of this project may change.
-const APPLICATION_AREA_END: usize = 0xdc000;
-/// The first byte of the projects of the user, which lie at the end of that part.
-const PROJECTS_START: usize = 0xc8000;
+const APPLICATION_AREA_END: usize = include!("../../../scripts/application-area-end.txt");
 pub(crate) const ERASED: u8 = 0xff;
 
 const CHIP_KEY: u16 = 0x980f;
@@ -98,10 +96,6 @@ impl Package {
         ensure(
             flash.len() <= APPLICATION_AREA_END,
             "flash.bin ends beyond the application area",
-        )?;
-        ensure(
-            flash.len() <= PROJECTS_START,
-            "flash.bin writes over the projects in 0xC8000..0xDC000",
         )?;
         ensure(
             flash.len().is_multiple_of(SECTOR_BYTES),

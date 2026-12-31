@@ -3,8 +3,7 @@ use vave_kernels::LOG_REGISTER;
 
 const SECTOR: usize = 0x1000;
 const BOOT: usize = 0x4000;
-const LIMIT: usize = 0xdc000;
-const PROJECTS: usize = 0xc8000;
+const LIMIT: usize = 0xe8000;
 const APPLICATION: usize = 0x120;
 /// Where `flash.bin` starts in the file, after 20 bytes of the identity.
 const FLASH: usize = 0x414;
@@ -216,8 +215,8 @@ fn a_package_gives_its_application_and_the_sectors_that_it_writes() {
 }
 
 #[test]
-fn an_application_may_fill_its_last_sector_and_all_up_to_the_projects() {
-    for sectors in [1, (PROJECTS - BOOT) / SECTOR] {
+fn an_application_may_fill_its_last_sector_and_the_whole_area() {
+    for sectors in [1, (LIMIT - BOOT) / SECTOR] {
         let recipe = Recipe {
             application: vec![0x5a; sectors * SECTOR - APPLICATION],
             ..Recipe::default()
@@ -310,14 +309,6 @@ fn a_package_that_covers_other_flash_is_rejected_for_it() {
         (
             |r| r.flash = |flash| flash.truncate(BOOT),
             "ends before the application area",
-        ),
-        (
-            |r| r.application = vec![0; PROJECTS - BOOT - APPLICATION + 1],
-            "writes over the projects",
-        ),
-        (
-            |r| r.application = vec![0; LIMIT - BOOT - APPLICATION],
-            "writes over the projects",
         ),
         (
             |r| r.application = vec![0; LIMIT - BOOT - APPLICATION + 1],

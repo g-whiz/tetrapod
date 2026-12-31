@@ -28,9 +28,9 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 - unit: The owner's FM-1.
 - boot area: Flash `0x00000..0x04000`.
-- application area: Flash `0x04000..0xDC000`, which holds the application, its samples, and its projects.
+- application area: Flash `0x04000..0xE8000`, which holds the application and its samples. It ended at `0xDC000` until OD-238. The file `scripts/application-area-end.txt` holds its end for every check.
 - unit data: Flash `0xE8000..0xEA000` and `0xFF000..0x100000`, with radio calibration, the Bluetooth address, and `key_mac`.
-- store: The part of the application area that the running firmware may erase and program (Section 9.2).
+- store: The part of the flash that the running firmware may erase and program (Section 9.2). It lies behind the application area and the unit data in `0xE8000..0xEA000`.
 - download mode: The state in which the mask ROM of the chip accepts commands over USB. The unit then shows the USB identifier `4c4a:8057`.
 - M-Bootloader: The open-source bootloader that replaces the stock one in the boot area. It enters download mode when REC is held at power-on, before it starts the application.
 - recovery dongle: An RP2040 board that sends the USB key signal, which puts the chip into download mode at power-on. It is needed only when the boot area is damaged.
@@ -46,7 +46,7 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 ## 4. Safety Rules
 
-SAFE-1 to SAFE-7 are owner decisions of 2026-12-22, except for the additions that SAFE-5 and SAFE-6 mark. Those additions and SAFE-8 to SAFE-21 are proposals, except that the owner decided on 2026-12-29 what SAFE-16 says about a flash with their answers (OD-221) or their approval in the chat (OD-223). The addition to SAFE-6 and SAFE-8 to SAFE-21 bind agents until the owner decides on them, and they narrow what SAFE-2 allows.
+SAFE-1 to SAFE-7 are owner decisions of 2026-12-22, except for the additions that SAFE-5 and SAFE-6 mark. Those additions and SAFE-8 to SAFE-21 are proposals, except that the owner decided on 2026-12-29 what SAFE-16 says about a flash with their answers (OD-221) or their approval in the chat (OD-223). The addition to SAFE-6 and SAFE-8 to SAFE-21 bind agents until the owner decides on them, and they narrow what SAFE-2 allows. The owner decided on 2026-12-31 that the space of the stock firmware may be used (OD-238). The ranges that follow from it are a proposal.
 
 | Rule | Requirement | Reason |
 | --- | --- | --- |
@@ -57,13 +57,13 @@ SAFE-1 to SAFE-7 are owner decisions of 2026-12-22, except for the additions tha
 | SAFE-5 | Nothing except the USB host is connected to the unit. No headphones or speakers are connected while test firmware runs. Addition to the owner's decision (proposal): the recovery dongle is the one exception, while the owner tests or uses it. | A bug can produce full-scale noise. The unit has a built-in speaker, so an empty headphone jack does not make it silent (Section 9.4). |
 | SAFE-6 | Backup, recovery, and flashing run from the recovery computer. Addition to the owner's decision (proposal): an agent MUST NOT write flash from the Raspberry Pi 2 unless every condition of Section 5.4 is met. | Undervoltage or a dropped SSH session can interrupt a write. |
 | SAFE-7 | V15 is the factory image for this unit. An agent MUST NOT install V16. | The unit ran V15 before the firmware of this project, and going back from V16 corrupts presets and pitch. |
-| SAFE-8 | An agent MUST get approval before it writes flash outside the application area, which includes `0xDC000..0xE8000` and `0xEA000..0xFF000`. | Stock V15 stages updates in the first range and keeps patches and resources in the second. A blank sector there is not free, because V15 may still use it. |
+| SAFE-8 | An agent MUST get approval before it writes flash outside the application area, which includes `0xEA000..0xFF000`. | The store lies there, and a write by an agent can destroy projects. Unit data has a rule of its own (SAFE-3). |
 | SAFE-9 | An agent MUST NOT write the chip key, one-time memory, charger registers, or registers that no source describes. | The effect is unknown and may be permanent. |
 | SAFE-10 | An agent MUST stop and tell the owner when the unit does not return after a flash, as Section 5.3 defines it. | A second attempt can remove evidence or make the state worse. |
 | SAFE-11 | One agent uses the unit at a time. | Two sessions can interrupt a write. |
 | SAFE-12 | A command that reads or writes flash MUST stop unless exactly one unit is in download mode. | Every FM-1 shows the same USB identifier in download mode, so the identifier does not say which unit it is. |
 | SAFE-13 | Firmware of this project MUST set the CPU clock to 320 MHz at start-up. A higher clock, or core voltages above those that fm1-rust sets at start-up, need approval. | The V15 bootloader hands over 360 MHz. M-Bootloader 3.1 does too (inferred, Section 2.3 of `docs/research/hardware.md`). A build that leaves the clock alone would then exceed the limit. If the state ever differs, the guard and the speed check of `docs/design/clock-and-status.md` cover it. Units have crashed at higher clocks. |
-| SAFE-14 | An agent MUST NOT send the SysEx message `F0 22 24 35 7F F7` or run an installer that sends it. Only the owner can lift this rule, by approving writes to `0xE0000..0xE5000`. | The message alone erases that range, even when no host answers afterwards. |
+| SAFE-14 | An agent MUST NOT send the SysEx message `F0 22 24 35 7F F7` or run an installer that sends it. Only the owner can lift this rule. An approval of writes to the application area does not lift it. | Stock V15 and firmware of the Felucca family act on it. The message alone makes the latter erase `0xE0000..0xE5000`, even when no host answers afterwards, and an official package also replaces the boot area. Firmware of this project does not act on it. |
 | SAFE-15 | While the unit is in download mode with an incomplete write, an agent MUST NOT restart it or switch it off (Section 5.3). | The stock bootloader may start half an application, which can leave no USB at all. M-Bootloader checks the application first, but this has not been tried on the unit. |
 | SAFE-16 | An agent MUST NOT flash a build whose core hash, dependency hash, or features are not attested, unless the owner answers the questions of the recipe at the terminal, beside the unit, or has approved flashing in the chat of the current session, as Section 5.2 describes. The one session that Section 5.2 describes was the only exception. An agent MUST NOT give the owner's confirmation in their place. | The emulator cannot prove that the recovery core reaches download mode, and without the owner nobody can hold REC. |
 | SAFE-17 | An agent MUST flash only the exact package that passed the gate of Section 8, compared by SHA-256. | A rebuilt package is an untested package. |
@@ -200,7 +200,7 @@ Repeating a failed or interrupted write (Section 5.3) is also a write. After an 
 | `m-flasher restore` without that option | Approval that names the boot area. A backup from before the installation of M-Bootloader removes it, so every other restore uses the option. |
 | Install a factory or third-party package | Approval |
 | Install or update M-Bootloader, or put the stock bootloader back | Approval each time, because it writes the boot area |
-| Update through the running firmware | Forbidden to agents (SAFE-14). If the owner lifts that rule, each update still needs approval, because it writes outside the application area. |
+| Update through the running firmware | Forbidden to agents (SAFE-14). If the owner lifts that rule, each update still needs approval, because its loader can also write the boot area and unit data. |
 | M-Unbricker | Approval, and only with a verified backup, because it erases `0xE8000..0xEA000` |
 | Full-chip erase, or a key write | Never |
 
@@ -424,9 +424,9 @@ The origin "Owner" marks a condition of Section 5.1. The others are proposals.
 | The hashes cover all unsafe code | Proposal | The compiler reports each file with unsafe code, and Cargo each crate and feature. The recipe refuses a file or a crate that the hashes do not cover, in both modes. In normal mode, a feature that the attestation does not name needs the owner's confirmation or approval (Section 5.1 of `docs/design/flash-gate.md`). | Unsafe code from a macro of an outside crate, and a listed function that is safe only by its name |
 | The parameters of the recovery core are right | Proposal | Read the three parameters from the package, and compare them with the table in Section 9.1. Every audible build has the values of a release build. | - |
 | The build comes from a clean commit and the pinned toolchain | Proposal | Compare with git, and compare versions and checksums | - |
-| The package stays in the application area | Proposal | Parse the image and every declared resource, and refuse any address outside `0x04000..0xDC000` and any package that reaches into the store at `0xC8000` | - |
+| The package stays in the application area | Proposal | Parse the image and every declared resource, and refuse any address outside `0x04000..0xE8000` | - |
 | The running firmware writes only the store | Proposal | Run the package on a 1 MiB image whose unused part holds a known pattern, exercise saving, and fail on any change outside the store. `fm1-live --flash FILE` writes the image back when it ends. | Code paths that the test does not reach. The allow-list of Section 9.2 covers those. |
-| The flash routine refuses other addresses | Proposal | A test calls it for the boot area, for unit data, for `0xDC000`, and for the edges of the store. For a build with an empty list, the check is instead that the image holds neither the routine of `fm1` nor that of `vave-hal`, and that a direct constant that reaches the flash lies at most in the routine that only reads (Section 9.2). | Addresses that code computes. The row about unsafe code covers those. |
+| The flash routine refuses other addresses | Proposal | A test calls it for the boot area, for unit data, for the last sector of the application area, and for the edges of the store. For a build with an empty list, the check is instead that the image holds neither the routine of `fm1` nor that of `vave-hal`, and that a direct constant that reaches the flash lies at most in the routine that only reads (Section 9.2). | Addresses that code computes. The row about unsafe code covers those. |
 | The clock is 320 MHz, and only listed power registers are written | Proposal | The emulator runner logs the writes to the clock and power registers and compares them with the list in Section 5.2 of `docs/design/clock-and-status.md`. The word with the expected ticks in the package is 2,458. | The clock of the chip, which the firmware measures itself at each start, and writes in code that no scenario reaches |
 | Test builds are silent at the analogue output | Proposal | The build-time switch is recorded with the package. A second recording, of the analogue output after the silence stage, holds only zeros. | - |
 | An audible build is approved | Proposal | The recipe refuses an audible build unless the owner confirms it at the keyboard or the coordinating agent runs `just flash-approved`. The recording of the analogue output shows a muted start and stays below a fixed peak level. | That the owner is the one who confirms. Section 4 forbids an agent to do it. |
@@ -533,9 +533,11 @@ These functions do not cover a build that hangs before the core starts. M-Bootlo
 
 ### 9.2. Flash Allow-List
 
-The lowest-level erase and program routine holds a fixed list of writable ranges, set when the firmware is compiled. No caller can pass a different range. The list contains the store and nothing else, so the routine refuses the boot area, unit data, and everything from `0xDC000` up.
+The lowest-level erase and program routine holds a fixed list of writable ranges, set when the firmware is compiled. No caller can pass a different range. The list contains the store and nothing else, so the routine refuses the boot area, the application area, unit data, and `0xFE000..0xFF000`.
 
-The store is `0xC8000..0xDC000`, the 80 KiB for projects in Section 7.2 of `docs/design/architecture.md` (calculated). The owner allowed the firmware to write there on 2026-12-29 (OD-228). A build that saves nothing has an empty list and links no code that erases or programs flash. The gate refuses unsafe code in any file that the hashes do not cover, and a search for direct constants is a further net (Section 5.1 of `docs/design/flash-gate.md`).
+The proposed store is `0xEA000..0xFE000`, the 80 KiB for projects in Section 7.2 of `docs/design/architecture.md` (calculated). A build that saves nothing has an empty list and links no code that erases or programs flash. The gate refuses unsafe code in any file that the hashes do not cover, and a search for direct constants is a further net (Section 5.1 of `docs/design/flash-gate.md`).
+
+The store starts directly behind the unit data in `0xE8000..0xEA000`. The first sector of the store and the last sector of the unit data are neighbours, so the routine MUST compare the whole range of an erase with the list, and not only its first address (proposal). No running firmware has written `0xEA000..0xFE000` on the unit. The first write there needs the owner's approval, because it erases what stock V15 left there.
 
 M-Bootloader does not stop an application that erases the boot area. Such a build would remove the way back through REC, so this check and the allow-list protect M-Bootloader too.
 
@@ -577,7 +579,7 @@ USB audio lets an agent judge sound with nothing connected to the jack. While bu
 
 1. Does the patched M-Flasher build write a large application correctly? It has written one of 20 KiB correctly (Section 4.9 of `docs/research/device-safety.md`).
 2. Does the USB key work after a watchdog reset? If it does, a dongle that stays connected could remove the need for a person.
-3. Does the owner lift SAFE-14 by approving writes to `0xE0000..0xE5000`? The gate would then also have to check the `VM` record and the loader mark of the package.
+3. Does the owner lift SAFE-14? The gate would then also have to check the `VM` record and the loader mark of the package.
 4. Does a running watchdog survive the reset into download mode, and what does the ROM do with it? The unit stayed in download mode for minutes after the recovery core had stopped the watchdog, which speaks against one that still runs (inferred). The other part of this question is answered: the ROM reaches download mode after a reset at 320 MHz. Section 4.9 of `docs/research/device-safety.md` holds both results.
 5. How long does the battery last with the 5 V off? Section 8 of `docs/research/hardware.md` has the fall of the count over a few hours and a scale in volts, which do not show it. The answer decides how long a session may be, and how often the unit has to charge while builds are tested.
 6. Does the slide switch reset the chip while USB is connected?
