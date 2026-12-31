@@ -13,6 +13,7 @@ use crate::{
         ALGORITHM, EDIT, ENV, FIRST_KEY, FX, HOME, Heard, LFO, OCTAVE_UP, PrototypeError, REC,
         SELECT, Script,
     },
+    song_times::Executed,
     unit::Load,
 };
 
@@ -681,14 +682,19 @@ impl ChipScript {
 
     /// Returns the lines of code that run in this time, after the mark of a part. Those of both
     /// processors stand in the order in which they come to them, because they share the cache.
-    fn record(&mut self, millis: u64) -> Result<Vec<u32>, String> {
+    /// Adds the address of each instruction to `executed`.
+    fn record(&mut self, millis: u64, executed: &mut Executed) -> Result<Vec<u32>, String> {
         let mut words = vec![u32::MAX];
         let mut last = [None; 2];
         self.wait(millis, |script| {
             let first = script.board.last_step().map(|(address, is_interrupted)| {
+                executed.insert(address);
                 (address / 64) | (u32::from(is_interrupted) << 31)
             });
             let second = script.board.second_places().iter();
+            for address in second.clone() {
+                executed.insert(*address);
+            }
             let steps = first.map(|word| (0, word));
             for (processor, word) in steps
                 .into_iter()
@@ -749,7 +755,7 @@ pub fn check_scenes(
 /// that the chip needs by a model.
 ///
 /// The words are those of [`record_songs`](crate::record_songs), except that a word of all ones
-/// stands before each scene and at the end. The scenes play with both setups that have modulators
+/// stands before each scene and after the last one. The scenes play with both setups that have modulators
 /// and effects, one after the other. All of this comes twice, and the first time is short.
 ///
 /// # Errors
@@ -761,10 +767,17 @@ pub fn record_scenes(image: &[u8], model: ChipModel) -> Result<Vec<u32>, String>
         scenes.extend(for_each_scene(NUMBERS, |_, key| {
             let mut script = ChipScript::playing(image, model, key, setup)?;
             let [first, second] = RECORDED_MILLIS;
-            Ok([script.record(first)?, script.record(second)?])
+            let mut executed = Executed::new();
+            let first = script.record(first, &mut executed)?;
+            let second = script.record(second, &mut executed)?;
+            Ok(([first, second], executed))
         })?);
     }
-    let rounds = [0, 1].map(|round| scenes.iter().flat_map(move |scene| &scene[round]));
-    let words = rounds.into_iter().flatten().copied();
-    Ok(words.chain([u32::MAX]).collect())
+    let rounds = [0, 1].map(|round| scenes.iter().flat_map(move |(parts, _)| &parts[round]));
+    let words = rounds.into_iter().flatten().copied().chain([u32::MAX]);
+    let mut executed = Executed::new();
+    for (_, of_scene) in &scenes {
+        executed.add(of_scene);
+    }
+    Ok(words.chain(executed.words()).collect())
 }

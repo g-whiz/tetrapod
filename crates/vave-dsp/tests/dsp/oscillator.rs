@@ -306,6 +306,34 @@ fn the_aliases_of_a_square_are_low() {
     assert_aliases_are_low(pulse(0.5));
 }
 
+/// The highest keys have the loudest aliases. A pulse has more than a saw, and a sine has none.
+#[test]
+fn aliases_below_5_khz_are_low_for_every_shape_width_and_key() {
+    let shapes: [fn(Width) -> Shape; 3] = [Shape::Saw, Shape::Pulse, Shape::Sine];
+    let widths = [0.0, 0.02, 0.3, 0.5, 0.95, 1.0];
+    for key in (47..=127_u8).step_by(5) {
+        let limit = if key <= 96 { -60.0 } else { -49.0 };
+        let hertz = 440.3 * ((f32::from(key) - 69.0) / 12.0).exp2();
+        let harmonics: Vec<f64> = (0..=300_u16)
+            .map(|n| f64::from(n) * f64::from(hertz))
+            .collect();
+        for (number, shape) in shapes.iter().enumerate() {
+            let limit = if number == 2 { -90.0 } else { limit };
+            for value in widths {
+                let mut signal = vec![0.0; 16_384 + 128];
+                Oscillator::new(frequency(hertz)).render(shape(width(value)), &mut signal);
+                let peak = Spectrum::new(&signal[128..]).peak(20.0..5000.0, &harmonics);
+                let alias = decibels(peak);
+                assert!(
+                    alias < limit,
+                    "{alias} dB for {:?} at {hertz} Hz",
+                    shape(width(value))
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn pitch_modulation_at_audio_rate_leaves_every_step_smooth() {
     for shape in [saw(0.3), pulse(0.3)] {
@@ -342,6 +370,60 @@ fn a_new_shape_or_width_leaves_every_step_and_corner_smooth() {
             .map(|shape| Step { hertz, shape })
             .collect();
         assert_follows(&steps, 0.02);
+    }
+}
+
+/// Returns the largest step between two samples in the tick after a change of the shape, over many
+/// starts. The output is one sample late, so the first step still belongs to the shape before.
+fn largest_step(before: Shape, after: Shape) -> [f32; 2] {
+    let mut most = [0.0_f32; 2];
+    for start in 0..64_u8 {
+        let mut oscillator = Oscillator::new(frequency(110.0)).with_seed(start.into());
+        let mut signal = vec![0.0; 640 + usize::from(start) * 7];
+        oscillator.render(before, &mut signal);
+        let place = signal.len();
+        signal.extend([0.0; 32]);
+        oscillator.render(after, &mut signal[place..]);
+        for (number, pair) in signal[place - 1..].windows(2).enumerate() {
+            let most = &mut most[number.min(1)];
+            *most = most.max((pair[1] - pair[0]).abs());
+        }
+    }
+    most
+}
+
+/// A dark noise is so smooth that a step into another wave would be heard as a click.
+#[test]
+fn a_change_between_a_noise_and_a_wave_jumps_no_more_than_the_waves() {
+    let largest_step = |before, after| {
+        let [first, others] = largest_step(before, after);
+        first.max(others)
+    };
+    let noise = Shape::Noise(Width::MIN);
+    for wave in [
+        sine(0.0),
+        sine(1.0),
+        saw(0.3),
+        saw(0.0),
+        RISING_SAW,
+        pulse(0.5),
+    ] {
+        let limit = largest_step(wave, wave).max(largest_step(noise, noise)) + 0.05;
+        let (to_noise, to_wave) = (largest_step(wave, noise), largest_step(noise, wave));
+        assert!(to_noise < limit, "{to_noise} from {wave:?}");
+        assert!(to_wave < limit, "{to_wave} to {wave:?}");
+    }
+}
+
+#[test]
+fn a_jump_of_the_width_of_a_noise_steps_no_more_than_the_noise() {
+    let widths = [0.0, 0.3, 0.7, 1.0].map(|value| Shape::Noise(width(value)));
+    for before in widths {
+        for after in widths {
+            let [_, limit] = largest_step(after, after);
+            let [_, step] = largest_step(before, after);
+            assert!(step < limit * 1.1, "{step} from {before:?} to {after:?}");
+        }
     }
 }
 

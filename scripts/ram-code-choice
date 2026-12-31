@@ -18,6 +18,7 @@ FILE is the ELF file of the same build. It does not matter which functions that
 build had in RAM. RECORDING consists of words of 32 bits, the low byte first:
 
   0xffffffff  a block of a song starts
+  bit 29 set  the address of an instruction that ran, divided by 2, once, at the end
   otherwise   the address of a line of 64 bytes of code, divided by 64. Bit 31 is
               set in an interrupt, and a word with bit 30 is left out. A line stands
               once for each time that the processor comes to it from another one.
@@ -32,6 +33,10 @@ scenes of its song played, with effects and modulators, and once more with the s
 filters and the slowest distortion. A mark starts each of these 8 parts, and one more
 mark ends the last round. A part counts in full, with the drawing of the screen.
 
+A line counts for the functions of which an instruction in it ran, and not for their
+neighbours. A function with the attribute #[cold] is never proposed, because the
+compiler puts it into a section that the script of the linker does not see.
+
 The program simulates the cache, adds the functions that save the most in the
 slowest block of each song for each byte, simulates again, and goes on until the
 limit is reached. All songs count the same. Nothing outside the crates of the sound
@@ -40,6 +45,7 @@ and of the screen is proposed, because the recovery functions must work without 
 BLOCK_STARTS = 0xFFFFFFFF
 IN_INTERRUPT = 1 << 31
 IS_CONSTANT = 1 << 30
+HAS_RUN = 1 << 29
 LINE = 64
 STEPS = 10
 # The linker starts each function at a multiple of 2 or 4 bytes.
@@ -59,6 +65,10 @@ OTHER_CRATES = re.compile(r"13vave_firmware|[0-9]vave_recovery|10vave_panel|3fm1
 PART = re.compile(
     r"(?P<hash>Cs[0-9A-Za-z]*_)|(?P<changing>[Bs][0-9A-Za-z]*_)|(?P<constant>K[a-z]n?[0-9a-f]*_)"
     r"|(?P<length>[1-9][0-9]*)|(?P<other>.)"
+)
+
+COLD = re.compile(
+    r"^[ \t]*#\[cold\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))? )?(?:(?:const|unsafe) )*fn (\w+)", re.MULTILINE
 )
 
 Function = collections.namedtuple("Function", "start size name")
@@ -101,24 +111,34 @@ def only(functions, pattern):
 
 
 def read_blocks(path, functions, layout):
-    """Returns the rounds, each with the blocks of its songs. A block has the lines from its
-    start to the next block, and the number of those until it ends."""
+    """Returns the rounds, each with the blocks of its songs, and the functions that ran in
+    each line. A block has the lines from its start to the next block, and the number of those
+    until it ends."""
     words = array.array("I")
     data = Path(path).read_bytes()
     words.frombytes(data[: len(data) // 4 * 4])
     if sys.byteorder != "little":
         words.byteswap()
+    places = [function.start for function in functions]
+    ran = collections.defaultdict(set)
+    for word in words:
+        if word != BLOCK_STARTS and word & HAS_RUN:
+            address = (word & ~HAS_RUN) * 2
+            index = bisect.bisect_right(places, address) - 1
+            if index >= 0 and address < functions[index].start + functions[index].size:
+                ran[address // LINE].add(index)
+    if words and not ran:
+        fail(f"{path}: rejected, it does not say which instructions ran")
     after = set()
     if layout == TIMED_SONGS:
         caller = only(functions, "^_RNv[^ ]*9SongTimer10time_block$")
-        places = [function.start for function in functions]
         after = {
             line
             for line in range(caller.start // LINE, (caller.start + caller.size - 1) // LINE + 1)
             if not any(may_move(functions[owner].name) for owner in owners_of(line, functions, places))
         }
     blocks = []
-    kept = (word for word in words if word == BLOCK_STARTS or not word & IS_CONSTANT)
+    kept = (word for word in words if word == BLOCK_STARTS or not word & (IS_CONSTANT | HAS_RUN))
     words = array.array("I", kept)
     starts = [place for place, word in enumerate(words) if word == BLOCK_STARTS]
     for start, end in zip(starts, starts[1:]):
@@ -132,7 +152,7 @@ def read_blocks(path, functions, layout):
     ]
     if len(rounds) < 2:
         fail(f"{path}: rejected, it holds {len(rounds)} whole rounds, and 2 are needed")
-    return rounds
+    return rounds, ran
 
 
 class Cache:
@@ -146,10 +166,9 @@ class Cache:
         self.sets = size * 1024 // LINE // self.ways
 
 
-def simulate(rounds, functions, chosen, cache, layout):
+def simulate(rounds, ran, chosen, cache, layout):
     """Returns the cost of the missing lines in the slowest block of each song, and that
     of each function there, both as means over the rounds after the first one."""
-    starts = [function.start for function in functions]
     in_ram = {}
     sets = [{} for _ in range(cache.sets)]
     costs = collections.defaultdict(collections.Counter)
@@ -163,7 +182,7 @@ def simulate(rounds, functions, chosen, cache, layout):
                 line = word & ~IN_INTERRUPT
                 skipped = in_ram.get(line)
                 if skipped is None:
-                    owners = owners_of(line, functions, starts)
+                    owners = ran.get(line)
                     skipped = in_ram[line] = bool(owners) and all(
                         owner in chosen for owner in owners
                     )
@@ -187,9 +206,7 @@ def simulate(rounds, functions, chosen, cache, layout):
         )
         slowest.append(sum(costs[block].values()) / measured)
         for line, cost in costs[block].items():
-            owners = [
-                owner for owner in owners_of(line, functions, starts) if owner not in chosen
-            ]
+            owners = [owner for owner in ran.get(line, ()) if owner not in chosen]
             for owner in owners:
                 by_function[owner] += cost / measured / len(owners)
     return slowest, by_function
@@ -258,6 +275,21 @@ def may_move(name):
     return first in CRATES
 
 
+def cold_functions(crates):
+    """Returns the crate and the name of each function with the attribute #[cold]."""
+    found = set()
+    for source in crates.glob("*/src/**/*.rs"):
+        crate = source.relative_to(crates).parts[0].replace("-", "_")
+        for name in COLD.findall(source.read_text(encoding="utf-8")):
+            found.add((f"{len(crate)}{crate}", f"{len(name)}{name}"))
+    return found
+
+
+def is_cold(name, cold):
+    identifiers = [text for kind, text in parts_of(name.split(".")[0]) if kind == "length"]
+    return bool(identifiers) and (identifiers[0], identifiers[-1]) in cold
+
+
 def main():
     parser = argparse.ArgumentParser(
         prog="ram-code-choice",
@@ -277,6 +309,12 @@ def main():
         help="take a recording of the scenes that a release build plays",
     )
     parser.add_argument(
+        "--crates",
+        type=Path,
+        default=Path(__file__).resolve().parent.parent / "crates",
+        help="the directory of the crates, whose source says which functions are cold",
+    )
+    parser.add_argument(
         "--start",
         action="store_true",
         help="print the address at which a block starts, which a recording needs, and stop",
@@ -291,13 +329,15 @@ def main():
     if arguments.limit is None:
         parser.error("RECORDING and BYTES are missing")
     layout = SCENES if arguments.scenes else TIMED_SONGS
-    rounds = read_blocks(arguments.recording, functions, layout)
+    rounds, ran = read_blocks(arguments.recording, functions, layout)
     cache = Cache(arguments.cache)
     names = [function.name for function in functions]
+    cold = cold_functions(arguments.crates)
+    movable = [may_move(name) and not is_cold(name, cold) for name in names]
     chosen = {}
     used = 0
     for step in range(1, STEPS + 2):
-        slowest, costs = simulate(rounds, functions, chosen, cache, layout)
+        slowest, costs = simulate(rounds, ran, chosen, cache, layout)
         figures = ", ".join(
             f"{song} {cost / 1000:.0f}" for song, cost in zip(layout.songs, slowest)
         )
@@ -312,7 +352,7 @@ def main():
         for index, _ in sorted(
             costs.items(), key=lambda item: -item[1] / (functions[item[0]].size + LINE / 2)
         ):
-            if index in chosen or not may_move(names[index]):
+            if index in chosen or not movable[index]:
                 continue
             pattern = pattern_of(names[index], functions)
             group = [
@@ -321,7 +361,7 @@ def main():
                 if other not in chosen and fits(name, pattern)
             ]
             size = sum(functions[other].size + PADDING for other in group)
-            if used + size > room or not all(may_move(names[other]) for other in group):
+            if used + size > room or not all(movable[other] for other in group):
                 continue
             used += size
             chosen.update(dict.fromkeys(group, pattern))

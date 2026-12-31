@@ -1,4 +1,4 @@
-use core::fmt;
+use core::{fmt, ops::Range};
 
 use crate::{
     chip_model::{ChipModel, ChipTime},
@@ -116,7 +116,8 @@ pub fn measure_songs_in_time(image: &[u8], model: ChipModel) -> Result<Vec<SongR
 ///
 /// Each word is the address of a line of 64 bytes divided by 64, with bit 31 set in an
 /// interrupt, once for each time that the processor comes to it from another line. A word of
-/// all ones stands before each block, which starts at the address `start`.
+/// all ones stands before each block, which starts at the address `start`. At the end stands the
+/// address of each instruction that ran, once, divided by 2 and with bit 29 set.
 ///
 /// # Errors
 ///
@@ -129,6 +130,7 @@ pub fn record_songs(
     let mut script = start(image)?;
     let mut time = ChipTime::new(model);
     let mut words = Vec::new();
+    let mut executed = Executed::new();
     let mut run = |script: &mut Script, millis| {
         let end = script.board.soc().periph.ms() + millis;
         while script.board.soc().periph.ms() < end {
@@ -140,7 +142,11 @@ pub fn record_songs(
                 words.push(u32::MAX);
             }
             let word = (address / 64) | (u32::from(is_interrupted) << 31);
-            if !words.is_empty() && words.last() != Some(&word) {
+            if words.is_empty() {
+                continue;
+            }
+            executed.insert(address);
+            if words.last() != Some(&word) {
                 words.push(word);
             }
         }
@@ -149,7 +155,46 @@ pub fn record_songs(
     run(&mut script, START_CHIP_MILLIS)?;
     play_demo(&mut script);
     run(&mut script, MEASURED_CHIP_MILLIS)?;
+    words.extend(executed.words());
     Ok(words)
+}
+
+/// The instructions that ran, by their addresses, each of which is even. A set would make the
+/// emulator much slower, because every step adds to it.
+pub(crate) struct Executed(Vec<bool>);
+
+impl Executed {
+    /// The RAM and the flash lie between these addresses.
+    const PLACES: Range<u32> = 0x01c0_0000..0x0240_0000;
+
+    pub(crate) fn new() -> Self {
+        Self(vec![false; Self::PLACES.len() / 2])
+    }
+
+    pub(crate) fn insert(&mut self, address: u32) {
+        let place = address.wrapping_sub(Self::PLACES.start) / 2;
+        if let Some(has_run) = usize::try_from(place)
+            .ok()
+            .and_then(|place| self.0.get_mut(place))
+        {
+            *has_run = true;
+        }
+    }
+
+    pub(crate) fn add(&mut self, other: &Self) {
+        for (has_run, other) in self.0.iter_mut().zip(&other.0) {
+            *has_run |= other;
+        }
+    }
+
+    /// Returns the word of a recording for each instruction that ran.
+    pub(crate) fn words(&self) -> impl Iterator<Item = u32> {
+        Self::PLACES
+            .step_by(2)
+            .zip(&self.0)
+            .filter(|(_, has_run)| **has_run)
+            .map(|(address, _)| (address / 2) | (1 << 29))
+    }
 }
 
 /// Returns a board on which the image has started and plays the demonstration.
