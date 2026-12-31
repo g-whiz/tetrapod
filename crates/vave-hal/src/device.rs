@@ -391,7 +391,10 @@ impl Registers for Direct {
                 asm!(
                     take_step!("if ((r11 & {enable}) == 0) goto 5f"),
                     send_by_step!("r12 += r13\n", "[r12++=-4] = r13\n", ""),
-                "goto 4f","5:","r12 = 1","4:",
+                    "goto 4f",
+                    "5:",
+                    "r12 = 1",
+                    "4:",
                     step = in(reg) step,
                     control = const Register::SPI_CONTROL.address(),
                     finished = const SPI_FINISHED,
@@ -414,7 +417,10 @@ impl Registers for Direct {
                 asm!(
                     take_step!("if ((r11 & {enable}) == 0) goto 5f"),
                     send_by_step!("", "[r12+0] = {value}\n", ""),
-                "goto 4f","5:","r12 = 1","4:",
+                    "goto 4f",
+                    "5:",
+                    "r12 = 1",
+                    "4:",
                     step = in(reg) step,
                     control = const Register::SPI_CONTROL.address(),
                     finished = const SPI_FINISHED,
@@ -442,7 +448,10 @@ impl Registers for Direct {
             asm!(
                 take_step!("if ((r11 & {enable}) == 0) goto 5f"),
                 send_by_step!("", "[r12++=-4] = r13\n", ""),
-            "goto 4f","5:","r12 = 1","4:",
+                "goto 4f",
+                "5:",
+                "r12 = 1",
+                "4:",
                 step = in(reg) step,
                 control = const Register::SPI_CONTROL.address(),
                 finished = const SPI_FINISHED,
@@ -615,8 +624,8 @@ impl Registers for Direct {
     #[inline(always)]
     fn reset_after<const TICKS: u32>(&mut self, since: &Since) -> bool {
         const PAST: u32 = 1 << 26;
-        // SAFETY: The assembly writes the reset of the cores, as `write` does, or nothing. After a
-        // jump from a wait, r1 has the address of the timer, which gives no other address here.
+        // SAFETY: The assembly writes the reset of the cores, as `write` does, or nothing. A jump
+        // into its middle finds the address of the reset only with rare numbers in the registers.
         unsafe {
             asm!(
                 "r12 = [{since}+0]",

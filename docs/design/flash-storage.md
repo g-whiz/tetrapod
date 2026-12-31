@@ -475,7 +475,7 @@ The checks of the sound and of its time play the demo song, which this build hol
 8. Faults after the start of an operation: A chip that stays busy leads to `66`, `99`, and the reset. An SPI0 that fails in step 7 or during the status, at a sample of the bytes, leads to chip select high, the wait, and the reset. Neither may lead to a fetch from flash. The waits also have to end with a stopped TIMER4, which only the host tests.
 9. Routine in RAM: Before the first step of a save and after the last one, also after an error, the buffer of the routine holds only zeros.
 10. Wrong answers: A chip that gives a wrong identifier or status, or always the same byte, gets no erase or program. If it does so after an operation has begun, the cores are reset.
-11. Control word: A register that reads another word once, or always, in a stable bit leads to the repetition or the reset. A changed bit that U1 found unstable leads to nothing.
+11. Registers: A register that reads another word once, or always, in a stable bit leads to the repetition or the reset. A changed bit that U1 found unstable leads to nothing. An SPI0 that is off, or that always shows the end of a byte, leads to a reset before the chip gets a byte.
 12. Jumps: The processor jumps from each 7th place that Section 5.7 names to the halfwords around each transfer and to each 128th of the others, under all three rules for an early byte. The full trial takes more than an hour, and this part of it less than 1 minute. No other check finds a transfer that leaves out its step.
 13. Whole store: The firmware saves, deletes, and loads projects over many restarts. The emulator cuts the power at each erase and each program in turn, and the store has to load the old or the new version.
 

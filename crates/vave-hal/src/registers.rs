@@ -240,7 +240,7 @@ pub trait Registers {
     fn begin_steps(&mut self, step: &mut u32);
     /// Resets the cores if TIMER4 has counted at least `TICKS` since a time. The device
     /// calculates the address of the reset from the count and from both copies of the time, so
-    /// that a jump finds none before. Returns whether it did, which only a simulated chip can.
+    /// that a jump rarely finds it before. Returns whether it did, which only a simulated chip can.
     fn reset_after<const TICKS: u32>(&mut self, since: &Since) -> bool;
     /// Reads the register at an address. On the device, the address stays in no register of the
     /// processor, where a jump could change it or use it for a write.
