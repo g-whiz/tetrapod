@@ -382,9 +382,19 @@ The steps lie 300 apart, which is more than a byte, so a wrong byte never looks 
 
 All other jumps changed nothing. A page at the right place can hold wrong bytes, which the store finds when it reads back.
 
-@@RANDOM@@
+Random jumps were tried again too, one in each operation, at the moment when the chip gets the first bytes of the command. The program that makes them belongs to a review and is not in the repository:
+
+| Routine | Operation | Trials | Outside the store |
+| --- | --- | --- | --- |
+| Without the step | Erase at `0xEE000` | 1,600 | 33 |
+| Without the step | Erase at `0xF2000` | 240 | 3, at `0xFF000` |
+| Without the step | Page at `0xF2000` and `0xF2200` | 6,400 | 62, of which 7 at `0x00000` |
+| With the step | Erase at `0xEE000` and `0xF2000` | 12,800 | 0 |
+| With the step | Page at `0xF2000` and `0xF2200` | 6,400 | 0 |
 
 The reading routine has no step. The same trial made 763,968 jumps in it. In 6,624 of them, the chip got a command that the routine must not send, such as `FF`, `00`, `20` without an address, or `01`, but none of them changed the chip, because the routine never sends `06` and the chip did not have the permission to write.
+
+The step makes the writing routine 11,184 bytes long instead of 8,776. In the emulator, with the times of the chip from Section 3.2, the window is off for 14.52 ms in an erase, as before, and for 2.402 ms in a page instead of 2.395. The longest masked time of Section 4.3 is made of time limits and stays the same. The save of a small project takes 0.48 s as before, and the copy of a full song 1.198 s instead of 1.196.
 
 These cases remain:
 
