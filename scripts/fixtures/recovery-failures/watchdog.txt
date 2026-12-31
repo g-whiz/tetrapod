@@ -1,0 +1,2 @@
+stopped audio reports: no reset with cause 0x04 within 7580 ms
+stopped main loop: no reset with cause 0x04 within 10100 ms

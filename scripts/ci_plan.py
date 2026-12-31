@@ -55,10 +55,8 @@ GROUPS = {
     QUICK: Group(("check-code", "check-device-builds", "check-device-short")),
     "device": Group(("check-device-images",)),
     "recovery": Group(
-        parts=(
-            ("scripts/check-device-package", "check-device-package-image"),
-            ("scripts/self-test-device-checks", "check-device-self-test-images"),
-        ),
+        ("check-device-self-test-images",),
+        parts=(("scripts/check-device-package", "check-device-package-image"),),
     ),
     "self-tests": Group(("check-self-tests",)),
     SCRIPTS_GROUP: Group(("check-script-tests",)),
@@ -69,8 +67,6 @@ GROUPS = {
 UNRELATED = {SCRIPTS_GROUP: rf"{DOCUMENTS}|({'|'.join(UNREAD)})/.+"}
 # These run for every commit, in a job of their own.
 ALWAYS = ("check-documents", "check-advisories")
-# Belongs to the recipe that runs the other self-tests of the device checks.
-OTHER_PART = "others"
 
 SLOTS = 4
 # What a job may take after its setup, if more jobs can make it shorter, and the most jobs.
@@ -131,7 +127,7 @@ def group_checks(recipes, group):
     checks = [check for recipe in group.recipes for check in checks_of(recipes, (recipe,))]
     for script, recipe in group.parts:
         lines = [line.split() for line in output_of("bash", script, "--parts").splitlines()]
-        checks += [(recipe, *words) for words in lines if words != [OTHER_PART]]
+        checks += [(recipe, *words) for words in lines]
     return checks
 
 

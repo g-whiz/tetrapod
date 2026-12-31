@@ -21,6 +21,14 @@ use crate::{
 const ERASED: u8 = 0xff;
 /// How far the first processor may run ahead of the second one.
 const INSTRUCTIONS_PER_TURN: u32 = 128;
+/// The same while the second processor only waits, so that it notices new work up to
+/// 4 us late at the full speed of 240 MHz, and later by the factor of the pace.
+const INSTRUCTIONS_PER_WAITING_TURN: u32 = 1_024;
+/// `1: goto 1b`, at which a processor does nothing until an interrupt comes.
+const JUMP_TO_ITSELF: u16 = 0x9ff7;
+/// The part of a second that passes at most while a processor stands at such a jump, before
+/// [`Board::run`] returns.
+const LONGEST_SKIPS_PER_S: u64 = 10_000;
 /// The stack of the code that runs outside interrupts.
 const MAIN_STACK: Stack = Stack {
     name: "main stack",
@@ -121,6 +129,8 @@ impl StackPointers {
 pub(crate) enum Stop {
     /// The instructions are used up.
     Budget,
+    /// The first processor waited, and some time passed without its instructions.
+    Waited,
     /// The image has asked for a reset of the cores. The board carries no such reset out.
     CoreReset {
         /// What the ROM would find.
@@ -139,6 +149,9 @@ pub(crate) struct Board {
     bus: BoardBus,
     ticked: bool,
     steps_singly: bool,
+    /// How many cycles each instruction of the first processor takes, apart from the switch of
+    /// the clock. More than one gives a slower processor beside a crystal of the same speed.
+    pub(crate) pace: u32,
     /// Whether the second processor runs in a time of its own and not beside each instruction.
     paces_cpu1: bool,
     /// The address of the last single step.
@@ -174,6 +187,7 @@ impl Board {
             bus: BoardBus::new(soc),
             ticked: false,
             steps_singly: false,
+            pace: 1,
             paces_cpu1: false,
             stepped: None,
             second_places: Vec::new(),
@@ -198,7 +212,8 @@ impl Board {
         self.soc().flash.revision != 0 || self.soc().flash.mem != self.flash
     }
 
-    /// Runs `instructions` instructions, or fewer when a reset comes due, and then
+    /// Runs `instructions` instructions, or fewer when a reset comes due or the first processor
+    /// waits, and then
     /// checks that the image has left the reserve of both stacks unused.
     ///
     /// # Errors
@@ -220,6 +235,7 @@ impl Board {
             bus,
             ticked,
             steps_singly,
+            pace,
             paces_cpu1,
             stepped,
             found,
@@ -233,11 +249,14 @@ impl Board {
             if bus.soc.reset_due() {
                 return Ok(Stop::ResetDue);
             }
-            if bus.clock.processor_is_halted() {
-                let passed = bus.soc.tick_room().clamp(1, left.into());
+            if !*steps_singly && Self::waits_for_time(cpu, bus) {
+                let longest = bus.soc.periph.hz / LONGEST_SKIPS_PER_S;
+                let mut passed = bus.soc.tick_room().clamp(1, longest);
+                if let Some(cpu1) = Self::beside(cpu1, bus) {
+                    passed = cpu1.run_or_rest(&mut bus.soc, passed, bus.cpu1_rules)?;
+                }
                 bus.soc.add_ticks(passed);
-                left = left.saturating_sub(u32::try_from(passed).unwrap_or(u32::MAX));
-                continue;
+                return bus.misuse().map_or(Ok(Stop::Waited), Err);
             }
             cpu0_between(cpu, &mut bus.soc);
             bus.clock.check_instruction(&mut bus.soc, cpu);
@@ -251,10 +270,10 @@ impl Board {
             let (mut ran, due) = if *steps_singly || bus.clock.is_switching() {
                 (0, false)
             } else {
-                let turn = if cpu1.is_some() {
-                    left.min(INSTRUCTIONS_PER_TURN)
-                } else {
-                    left
+                let turn = match cpu1 {
+                    Some(cpu1) if cpu1.waits() => left.min(INSTRUCTIONS_PER_WAITING_TURN),
+                    Some(_) => left.min(INSTRUCTIONS_PER_TURN),
+                    None => left,
                 };
                 cpu.run_fast(bus, turn).unwrap_or((0, false))
             };
@@ -270,6 +289,10 @@ impl Board {
                 ran = 1;
             }
             left = left.saturating_sub(ran);
+            if *pace > 1 && bus.clock.is_measured() {
+                let more = u64::from(ran) * u64::from(*pace - 1);
+                bus.soc.add_ticks(more.min(bus.soc.tick_room()));
+            }
             found.check(cpu)?;
             if let Some(misuse) = bus.misuse() {
                 return Err(misuse);
@@ -294,13 +317,33 @@ impl Board {
             {
                 *cpu1 = Some(Cpu1::at(&mut bus.soc, entry, bus.cpu1_rules));
             }
-            if let Some(cpu1) = cpu1
-                && !*paces_cpu1
-            {
+            if !*paces_cpu1 && let Some(cpu1) = Self::beside(cpu1, bus) {
                 cpu1.run(&mut bus.soc, ran, bus.cpu1_rules)?;
             }
         }
         Ok(Stop::Budget)
+    }
+
+    /// Returns the second processor for its next turn, in which it sees TIMER4 as the first one
+    /// does.
+    fn beside<'a>(cpu1: &'a mut Option<Cpu1>, bus: &BoardBus) -> Option<&'a mut Cpu1> {
+        let cpu1 = cpu1.as_mut()?;
+        cpu1.timer4 = bus.timer4;
+        Some(cpu1)
+    }
+
+    /// Returns whether the first processor changes nothing until the next event of the chip,
+    /// because it has stopped or stands at a jump to itself with no interrupt to take.
+    fn waits_for_time(cpu: &Cpu, bus: &mut BoardBus) -> bool {
+        if bus.clock.processor_is_halted() || bus.clock.is_switching() {
+            return bus.clock.processor_is_halted();
+        }
+        !(cpu.ie && bus.soc.irq_pending())
+            && cpu.pair_pending.is_none()
+            && cpu.pred_skips.is_empty()
+            && cpu.rep_end == 0
+            && cpu.hold_irq == 0
+            && bus.soc.read16(cpu.pc) == JUMP_TO_ITSELF
     }
 
     /// Finds a write to a reserve that no check of the stack pointer has seen.
@@ -345,7 +388,7 @@ impl Board {
     /// Adds the cost of the last single step to `meter`.
     fn meter_step(&mut self, stop: Stop, meter: &mut Meter) -> Result<(), String> {
         match (stop, self.stepped) {
-            (Stop::Budget, None) => Ok(()),
+            (Stop::Waited, _) | (Stop::Budget, None) => Ok(()),
             (Stop::Budget, Some(address)) => meter.add(address, self.cpu.pc, || {
                 (0..3).fold(0, |window, place| {
                     let half = self.bus.read16(address + 2 * place);
@@ -395,7 +438,7 @@ impl Board {
             second_places,
             ..
         } = self;
-        let Some(cpu1) = cpu1 else {
+        let Some(cpu1) = Self::beside(cpu1, bus) else {
             return Ok(());
         };
         time.note_work(Cpu1::is_at_work(&mut bus.soc), bus.questions_for_work > 0);
@@ -439,11 +482,10 @@ impl Board {
         if runs_on {
             Cpu1::run_on(&mut self.bus.soc);
             let rules = self.bus.cpu1_rules;
-            if let Some(cpu1) = &mut self.cpu1 {
-                cpu1.stopped_count = count;
-                if rules.bootloader_holds {
-                    cpu1.hold_in_bootloader(&mut self.bus.soc, rules)?;
-                }
+            if rules.bootloader_holds
+                && let Some(cpu1) = Self::beside(&mut self.cpu1, &self.bus)
+            {
+                cpu1.hold_in_bootloader(&mut self.bus.soc, rules)?;
             }
         } else {
             self.cpu1 = None;

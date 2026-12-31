@@ -72,6 +72,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
             unit.expect_watchdog_reset(AFTER_THE_STOP)?;
             unit.bus().lost_holds = 0;
             unit.bus().cpu1_rules.stops_after = None;
+            unit.run_quietly();
             unit.connect()?;
             unit.expect_answer(answer(WATCHDOG_RESET, 2, NO_REASON))?;
             unit.reach_main_loop()?;
@@ -86,6 +87,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
 fn playing(mut unit: Unit) -> Result<Unit, String> {
     unit.connect()?;
     unit.reach_main_loop()?;
+    unit.run_in_time();
     unit.tap(SCENE_KEY)?;
     unit.expect_no_reset(500)?;
     Ok(unit)

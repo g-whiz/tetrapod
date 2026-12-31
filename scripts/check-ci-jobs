@@ -9,7 +9,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 try:
-    from ci_plan import ALWAYS, GROUPS, HARMLESS, OTHER_PART, QUICK, PlanError, checks_of, group_checks, needs_of, output_of, read_recipes, read_times
+    from ci_plan import ALWAYS, GROUPS, HARMLESS, QUICK, PlanError, checks_of, group_checks, needs_of, read_recipes, read_times
     from workflow_lines import logical_lines, unquote
 except ImportError as error:
     print(f"check-ci-jobs: cannot load a module in scripts/: {error}", file=sys.stderr)
@@ -23,8 +23,8 @@ justfile in the current directory, and reports:
   arguments, and that no group and no job holds, or that more than one holds
 - a recipe with commands and with the name of a check or a self-test that no group holds,
   apart from the few that only a person runs
-- a part that scripts/self-test-device-checks or scripts/check-device-package names, or an
-  image that scripts/device-package packs for the unit, and that no group holds
+- an image that scripts/check-device-package names or scripts/device-package packs for the unit,
+  and that no group holds
 - a file that scripts/recovery-dependencies.txt names and that a branch may change without the
   complete set
 - a job that the last job, result, does not wait for
@@ -36,7 +36,7 @@ something, cannot be read."""
 
 WORKFLOW = Path(".github/workflows/ci.yml")
 COMPLETE_CHECKS = ("check", "check-device")
-PARTS_RECIPE = "check-device-self-test-images"
+RECOVERY_SELF_TEST = ("check-device-self-test-images",)
 REST_RECIPE = "check-device-self-test-rest"
 PACKAGE_SCRIPT = Path("scripts/device-package")
 PACKAGE_RECIPE = "check-device-package-image"
@@ -182,12 +182,10 @@ def check(recipes):
     direct = [call for job in jobs.values() for call in calls_of(job)]
     findings += [f"no job runs: just {name}" for name in ALWAYS if (name,) not in direct]
     required = {check for name in COMPLETE_CHECKS for check in checks_of(recipes, (name,))}
-    # On one computer, one call runs these parts together.
+    # On one computer, one call runs both parts together.
     if (REST_RECIPE, "all") in required:
         required.remove((REST_RECIPE, "all"))
-        required.add((REST_RECIPE, OTHER_PART))
-        required |= {(PARTS_RECIPE, part) for part in output_of("bash", "scripts/self-test-device-checks", "--parts").split()}
-        required.discard((PARTS_RECIPE, OTHER_PART))
+        required |= {(REST_RECIPE, "others"), RECOVERY_SELF_TEST}
     images = [image for label in PACKED_IMAGES.findall(PACKAGE_SCRIPT.read_text(encoding="utf-8")) for image in label.split(" | ")]
     if not images:
         raise SetupError(f"{PACKAGE_SCRIPT} names no image")

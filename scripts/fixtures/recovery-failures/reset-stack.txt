@@ -1,0 +1,6 @@
+REC held: the main stack has fewer than 1024 bytes left
+download message while the second processor runs: Idles: the stack of the interrupts has fewer than 1024 bytes left
+download message: the stack of the interrupts has fewer than 1024 bytes left
+no keep-alive message: the stack of the interrupts has fewer than 1024 bytes left
+record lost over a watchdog reset: the main stack has fewer than 1024 bytes left
+three failed starts: the main stack has fewer than 1024 bytes left

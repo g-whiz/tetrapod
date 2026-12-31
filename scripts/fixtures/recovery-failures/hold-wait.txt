@@ -1,0 +1,4 @@
+download message while the second processor runs: Idles: the image did not wait for the hold to take effect
+download message: the image did not wait for the hold to take effect
+no keep-alive message: the image did not wait for the hold to take effect
+panic: the image did not wait for the hold to take effect

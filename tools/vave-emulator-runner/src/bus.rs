@@ -137,6 +137,26 @@ enum Release {
     Done,
 }
 
+/// How the count of TIMER4 differs from the one of the emulator, for both processors.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Timer4 {
+    /// The count that the timer keeps over a reset, until something starts it again.
+    stopped_at: u32,
+    /// How far a running timer is ahead of the time that has passed.
+    pub(crate) ahead: u32,
+}
+
+impl Timer4 {
+    /// Returns what a processor reads while the emulator has counted to `count`.
+    pub(crate) const fn shows(self, runs: bool, count: u32) -> u32 {
+        if runs {
+            count.wrapping_add(self.ahead)
+        } else {
+            self.stopped_at
+        }
+    }
+}
+
 /// The bus of the emulator, with what it leaves out.
 ///
 /// The memory-copy unit works as that driver uses it: the task holds a length, a
@@ -179,8 +199,8 @@ pub(crate) struct BoardBus {
     watchdog_stopped_early: bool,
     wrong_mode_since: Option<u64>,
     system_reset_cause: u8,
-    /// What TIMER4 shows until something starts it again.
-    stopped_count: u32,
+    /// What TIMER4 shows both processors.
+    pub(crate) timer4: Timer4,
     misuse: Option<String>,
     /// The first and the last address of each read of a constant in flash, if wanted.
     pub(crate) flash_reads: Option<Vec<(u32, u32)>>,
@@ -238,7 +258,7 @@ impl BoardBus {
             watchdog_stopped_early: false,
             wrong_mode_since: None,
             system_reset_cause: SYSTEM_POWER_ON,
-            stopped_count: 0,
+            timer4: Timer4::default(),
             misuse: None,
             flash_reads: None,
             questions_for_work: 0,
@@ -247,7 +267,10 @@ impl BoardBus {
 
     /// Forgets what a reset of the chip ends. TIMER4 stands at `timer4_count` from then on.
     pub(crate) fn reset(&mut self, timer4_count: u32) {
-        self.stopped_count = timer4_count;
+        self.timer4 = Timer4 {
+            stopped_at: timer4_count,
+            ahead: 0,
+        };
         (self.copy_control, self.copy_task) = (0, 0);
         self.access_is_open = false;
         self.hold = HoldWatch::default();
@@ -637,7 +660,10 @@ impl Bus for BoardBus {
             COPY_TASK => self.copy_task,
             ACCESS_KEY => self.access_is_open.into(),
             SYSTEM_RESET_CAUSE => self.system_reset_cause.into(),
-            TIMER4_COUNT if self.soc.read32(TIMER4_CONTROL) == 0 => self.stopped_count,
+            TIMER4_COUNT => {
+                let runs = self.soc.read32(TIMER4_CONTROL) != 0;
+                self.timer4.shows(runs, self.soc.read32(address))
+            }
             FLASH_CONTROL => self.flash_setting[0],
             FLASH_CLOCK => self.flash_setting[1],
             INTERRUPT_CONFIGURATION => self.soc.read32(address) & !EXCEPTION_SETTING,

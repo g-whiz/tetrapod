@@ -1,0 +1,1 @@
+clock with the crystal as its path: no reset with cause 0x04 within 7970 ms

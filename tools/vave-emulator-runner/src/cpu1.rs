@@ -7,9 +7,9 @@ use fm1_core::{Bus, Cpu};
 use fm1_soc::{Soc, machine::Core1Bus};
 
 use crate::{
-    bus::{RECORD_ADDRESS, is_in_flash},
+    bus::{RECORD_ADDRESS, Timer4, is_in_flash},
     chip_model::ChipTime,
-    cpu1_bus::WatchedBus,
+    cpu1_bus::{WatchedBus, forbidden_words},
 };
 
 /// The control register, in which one bit holds the processor and another one
@@ -160,6 +160,9 @@ pub(crate) struct Cpu1 {
     cpu: Cpu,
     /// Where it may write, or nothing for a [`Program`], which may write anywhere.
     allowed: Option<Vec<Range<u32>>>,
+    /// The flags with which the program that waits for work may run compiled. Its two numbers of
+    /// the work then tell when it only waits.
+    flags: Option<Box<[u8]>>,
     /// The instructions that it has run.
     ran: u64,
     has_stopped: bool,
@@ -171,8 +174,8 @@ pub(crate) struct Cpu1 {
     round: Option<(State, Vec<(u32, u32)>)>,
     /// The instructions that it has run more than the first processor.
     ahead: u32,
-    /// What TIMER4 shows it until something starts the timer again after a reset.
-    pub(crate) stopped_count: u32,
+    /// What TIMER4 shows, which the board sets before each turn.
+    pub(crate) timer4: Timer4,
 }
 
 impl Cpu1 {
@@ -186,8 +189,10 @@ impl Cpu1 {
         }
         let mut cpu1 = Self {
             allowed: None,
+            flags: None,
             ..Self::at(soc, PROGRAM_ADDRESS, Rules::default())
         };
+        cpu1.cpu.jit_on = false;
         cpu1.cpu.regs[0] = RECORD_ADDRESS;
         cpu1.cpu.regs[1] = Self::WORD;
         soc.write32(CPU1_CONTROL, 0);
@@ -207,16 +212,25 @@ impl Cpu1 {
         if rules.work_shares_ram {
             allowed.extend([IMAGE_RAM..entry, MAIN_STACK]);
         }
+        let flags =
+            (entry != SMALL_PROGRAM).then(|| forbidden_words(RAM.start, soc.ram.len(), &allowed));
+        cpu.jit_on = flags.is_some();
         Self {
             cpu,
             allowed: Some(allowed),
+            flags,
             ran: 0,
             has_stopped: false,
             waits_for: None,
             round: None,
             ahead: 0,
-            stopped_count: 0,
+            timer4: Timer4::default(),
         }
+    }
+
+    /// Returns whether the processor repeated a loop without an effect when it last ran.
+    pub(crate) const fn waits(&self) -> bool {
+        self.waits_for.is_some()
     }
 
     /// Returns the address of the next instruction.
@@ -251,8 +265,8 @@ impl Cpu1 {
     }
 
     /// Runs as many instructions as the first processor has run, unless the
-    /// hold bit is set. No instruction of a program of the image runs compiled, because that
-    /// code would write to the RAM without the bus.
+    /// hold bit is set. The program of the image that waits for work may run compiled, and what
+    /// it then writes to its own places goes unnoticed. Each other write reaches the bus.
     ///
     /// # Errors
     ///
@@ -285,10 +299,35 @@ impl Cpu1 {
                 break;
             }
         }
-        if left == 0 && is_silent && self.allowed.is_some() && !Self::is_held(soc) {
+        let may_wait = is_silent && (self.flags.is_none() || !Self::is_at_work(soc));
+        if left == 0 && may_wait && self.allowed.is_some() && !Self::is_held(soc) {
             self.find_wait(soc, rules)?;
         }
         Ok(())
+    }
+
+    /// Runs while the first processor only waits, for up to `cycles`, and returns how many of them
+    /// pass. A processor that works does not have to run all of them, because nothing depends on
+    /// its speed then. It gets a turn after each half of the way to the next event, so that it
+    /// also runs right before a reset.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description as [`run`](Self::run) does.
+    pub(crate) fn run_or_rest(
+        &mut self,
+        soc: &mut Soc,
+        cycles: u64,
+        rules: Rules,
+    ) -> Result<u64, String> {
+        /// Enough for a few rounds of each program.
+        const TURN: u32 = 128;
+        let instructions = u32::try_from(cycles).unwrap_or(u32::MAX);
+        if self.is_at_rest(soc, instructions, rules) {
+            return Ok(cycles);
+        }
+        self.run(soc, instructions.min(TURN), rules)?;
+        Ok(cycles.div_ceil(2))
     }
 
     /// Returns whether the processor does nothing new while the first one runs `instructions`.
@@ -460,15 +499,18 @@ impl Cpu1 {
         let Self {
             cpu,
             allowed,
-            stopped_count,
+            flags,
+            timer4,
             ..
         } = self;
         let Some(allowed) = allowed else {
             return Ok((Self::advance_on(cpu, bus, left)?, None));
         };
-        let mut watched = WatchedBus::new(bus, allowed, *stopped_count);
+        let mut watched = WatchedBus::new(bus, allowed, *timer4);
         if notes_reads {
             watched.note_reads();
+        } else if let Some(flags) = flags {
+            watched.allow_compiled_code(flags);
         }
         let ran = Self::advance_on(cpu, &mut watched, left)?;
         if let Some(address) = watched.forbidden_write() {
@@ -587,7 +629,9 @@ mod tests {
         image.extend(ENDLESS_LOOP);
         let mut board = Board::power_on(&image, NOMINAL_MHZ);
         board.bus().cpu1_rules = rules;
-        board.run(1_000)?;
+        while board.soc().periph.ms() < 1 {
+            board.run(1_000)?;
+        }
         Ok(board.bus().soc.read32(MARK_ADDRESS))
     }
 
@@ -861,6 +905,26 @@ mod tests {
                 assert!(error.contains(&format!("{address:#010x}")), "{error}");
             }
         }
+    }
+
+    #[test]
+    fn a_loop_that_runs_compiled_writes_only_to_its_own_places() {
+        const WORKER: u32 = 0x01c5_0000;
+        const END: u32 = 0x01c7_c000;
+        /// `1: [r1++=4] = r0` and `goto 1b`
+        const FILL: [u8; 4] = [0x90, 0x05, 0xf7, 0x9e];
+        let mut soc = Soc::new(RAM_BYTES, Vec::new());
+        for (place, byte) in (WORKER..).zip(FILL) {
+            soc.write8(place, byte);
+        }
+        soc.write32(CPU1_CONTROL, 0);
+        let mut cpu1 = Cpu1::at(&mut soc, WORKER, SHARING);
+        cpu1.cpu.profile = true;
+        cpu1.cpu.regs[..2].copy_from_slice(&[MARK, END - 0x1000]);
+        let error = cpu1.run(&mut soc, 10_000, SHARING).unwrap_err();
+        assert!(error.contains("0x01c7c000"), "{error}");
+        assert!(cpu1.cpu.jit_insns > 0, "the loop ran only step by step");
+        assert_eq!([END - 4, END].map(|word| soc.read32(word)), [MARK, 0]);
     }
 
     #[test]

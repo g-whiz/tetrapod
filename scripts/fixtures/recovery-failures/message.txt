@@ -1,0 +1,2 @@
+download message while the second processor runs: Idles: no download mode within 60 ms
+download message: no download mode within 60 ms

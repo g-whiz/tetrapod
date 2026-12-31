@@ -1,0 +1,4 @@
+download message while the second processor runs: Idles: the image wrote 0x01000000 to the control of the second processor, expected 0x01000002
+download message: the image wrote 0x01000000 to the control of the second processor, expected 0x01000002
+no keep-alive message: the image wrote 0x01000000 to the control of the second processor, expected 0x01000002
+panic: the image wrote 0x01000000 to the control of the second processor, expected 0x01000002

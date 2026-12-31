@@ -181,6 +181,8 @@ enum Phase {
     Switching { since: u64 },
     /// The switch is over, or it has stopped.
     After,
+    /// The image has set up its interrupts, which it does only after it has measured its clock.
+    Measured,
 }
 
 /// Follows the clock registers in every scenario.
@@ -255,6 +257,17 @@ impl ClockWatch {
             && soc.periph.cycles - self.started < soc.periph.hz / 1000 * BEFORE_SWITCH_MS
     }
 
+    /// Returns whether the image has measured the speed of its clock since the last reset, so
+    /// that another speed no longer stops it.
+    pub(crate) const fn is_measured(&self) -> bool {
+        matches!(self.phase, Phase::Measured)
+    }
+
+    /// Stops the processor until the next reset.
+    pub(crate) const fn halt_processor(&mut self) {
+        self.processor_halted = true;
+    }
+
     pub(crate) const fn processor_is_halted(&self) -> bool {
         self.processor_halted
     }
@@ -314,15 +327,16 @@ impl ClockWatch {
 
     /// Judges a write of the image, and returns whether it arrives.
     pub(crate) fn takes_effect(&mut self, soc: &mut Soc, address: u32, value: u32) -> bool {
-        if address == INTERRUPT_CONFIGURATION && self.phase == Phase::Before {
-            self.phase = Phase::After;
+        if address == INTERRUPT_CONFIGURATION && !self.is_switching() {
+            self.phase = Phase::Measured;
         }
         if !Self::is_logged(address) {
             return true;
         }
         let old = soc.read32(address);
         if address == CORE_RESET
-            || self.phase == Phase::After && Self::is_allowed(address, old, value)
+            || matches!(self.phase, Phase::After | Phase::Measured)
+                && Self::is_allowed(address, old, value)
         {
             return true;
         }

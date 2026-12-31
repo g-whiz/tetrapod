@@ -14,14 +14,12 @@ WORKFLOW = ".github/workflows/ci.yml"
 CHECKS = ".github/workflows/checks.yml"
 JUSTFILE = "justfile"
 PLAN = "scripts/ci_plan.py"
-PARTS = "scripts/self-test-device-checks"
 PACKAGE = "scripts/device-package"
 FILES = (
     WORKFLOW,
     CHECKS,
     JUSTFILE,
     PLAN,
-    PARTS,
     PACKAGE,
     "scripts/check-ci-jobs",
     "scripts/check-device-package",
@@ -82,7 +80,6 @@ CASES = [
         "    vave-firmware | vave-firmware-new) image=",
         ["no group holds the recovery scenarios of vave-firmware-new"],
     ),
-    ("a new part of the self-test, which the plan finds", PARTS, "parts=(", "parts=(new ", []),
     (
         "an argument that just puts together",
         JUSTFILE,

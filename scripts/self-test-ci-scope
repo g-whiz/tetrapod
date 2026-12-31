@@ -52,7 +52,7 @@ check-device-images:
     true
 check-device-package-image PART:
     true
-check-device-self-test-images PART:
+check-device-self-test-images:
     true
 check-self-tests:
     true
@@ -63,7 +63,7 @@ check-script-tests:
 check-daily:
     true
 """
-PARTS = "#!/usr/bin/env bash\nprintf '%s\\n' one others\n"
+PARTS = "#!/usr/bin/env bash\nprintf '%s\\n' one\n"
 
 
 class Failure(Exception):
@@ -105,7 +105,7 @@ class Case:
         self.base = self.commit(
             {"AGENTS.md": "a", "CLAUDE.md": "a", "docs/one.md": "a", "docs/design/two.md": "a", "docs/map.toml": "a", "code/read.md": "a", "main.rs": "a"}
             | {"crates/vave-ui/src/lib.rs": "a", "crates/vave-project/src/lib.rs": "a", "crates/vave-recovery/src/lib.rs": "a"}
-            | {"justfile": JUSTFILE, "scripts/ci-times.txt": "", "scripts/check-device-package": PARTS, "scripts/self-test-device-checks": PARTS}
+            | {"justfile": JUSTFILE, "scripts/ci-times.txt": "", "scripts/check-device-package": PARTS}
         )
 
     def git(self, directory, *arguments):
@@ -508,7 +508,6 @@ HIDING_LEAVES = [
     "main.rs",
     "scripts/check-device-package",
     "scripts/ci-times.txt",
-    "scripts/self-test-device-checks",
 ]
 COUNTED = {name: {"commit": "1" * 40, "run": 7, "is_active": False} for name in ALL}
 RAN = {"quick": [{"name": "quick 1 of 1"}], "complete": [{"name": f"{name} 1 of 1"} for name in COMPLETE], "left_out": {}}

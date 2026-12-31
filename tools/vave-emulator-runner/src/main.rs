@@ -11,8 +11,8 @@ use std::{
 
 use vave_emulator_runner::{
     ALL_SCENES, BlockCost, Build, CacheShape, ChipModel, Cost, CostFigure, ImageCost,
-    InterruptModel, MissCycles, Output, Package, Part, RamTimingCheck, SLOWEST_SCENES, SceneLoad,
-    SceneSetup, ScreenCost, SongReport, Step, StopAt, check_block, check_instrument,
+    InterruptModel, MissCycles, Output, Package, RamTimingCheck, SLOWEST_SCENES, SceneLoad,
+    SceneSetup, ScreenCost, Selection, SongReport, Step, StopAt, check_block, check_instrument,
     check_prototype, check_ram_reader, check_ram_timing, check_recovery, check_results,
     check_scenes, compare_cost_table, emulator_package, holds_log_register, largest_stages,
     measure_cost, measure_drawing, measure_songs, measure_songs_in_time, record, record_scenes,
@@ -68,10 +68,9 @@ FM-1 emulator and checks what they do. CHECK is one of:
   recovery-release RELEASE TEST, recovery-test RELEASE TEST
                   the scenarios of recovery that boot the release build, or
                   those that boot the test build
-  recovery-1 RELEASE TEST, recovery-2 RELEASE TEST,
-  recovery-test-1 RELEASE TEST, recovery-test-2 RELEASE TEST
-                  one of the two parts of recovery or of recovery-test, which
-                  together leave no scenario out
+  recovery-functions RELEASE TEST
+                  one scenario of the test build for each recovery function, to
+                  show that they find a fault, and never enough for a flash
   recovery-block RELEASE TEST CORE
                   both builds hold the linked recovery core CORE, and the
                   parameters of their kind
@@ -128,15 +127,12 @@ Exits 1 when a file fails the check, and 2 when one cannot be read or written.
 const START_LOG: &[u8] = b"vave-firmware: started\n";
 const LIMIT_MS: u64 = 10_000;
 const DRAWING_LIMIT_MS: u64 = 60_000;
-/// The checks that run recovery scenarios: all, or those that boot one build, or a part.
-const RECOVERY: [(&str, Option<Build>, Option<Part>); 7] = [
-    ("recovery", None, None),
-    ("recovery-1", None, Some(Part::First)),
-    ("recovery-2", None, Some(Part::Second)),
-    ("recovery-release", Some(Build::Release), None),
-    ("recovery-test", Some(Build::Test), None),
-    ("recovery-test-1", Some(Build::Test), Some(Part::First)),
-    ("recovery-test-2", Some(Build::Test), Some(Part::Second)),
+/// The checks that run recovery scenarios.
+const RECOVERY: [(&str, Selection); 4] = [
+    ("recovery", Selection::All),
+    ("recovery-release", Selection::Booting(Build::Release)),
+    ("recovery-test", Selection::Booting(Build::Test)),
+    ("recovery-functions", Selection::OnePerFunction),
 ];
 const IN_TIME: [&str; 6] = [
     "sound-in-time",
@@ -423,13 +419,15 @@ fn lowest_estimate(program: &[u8]) -> Result<Vec<u8>, String> {
     Ok(low.to_bytes().to_vec())
 }
 
-fn recovery_check(name: &str) -> Option<(&str, Option<Build>, Option<Part>)> {
-    RECOVERY.into_iter().find(|(known, _, _)| *known == name)
+fn recovery_check(name: &str) -> Option<Selection> {
+    RECOVERY
+        .into_iter()
+        .find_map(|(known, selection)| (known == name).then_some(selection))
 }
 
 fn recovery(check: &str, release: &[u8], test: &[u8]) -> Result<String, String> {
-    let (_, only, part) = recovery_check(check).ok_or("no recovery check has this name")?;
-    let scenarios = check_recovery(release, test, only, part).map_err(|error| error.to_string())?;
+    let selection = recovery_check(check).ok_or("no recovery check has this name")?;
+    let scenarios = check_recovery(release, test, selection).map_err(|error| error.to_string())?;
     Ok(format!("{scenarios} recovery scenarios went as expected"))
 }
 
@@ -764,27 +762,20 @@ fn results(image: &[u8]) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use vave_emulator_runner::{Build, Part};
+    use vave_emulator_runner::{Build, Selection};
 
     use super::recovery_check;
 
     #[test]
-    fn the_name_of_a_recovery_check_tells_its_build_and_part() {
-        for (name, build) in [
-            ("recovery", None),
-            ("recovery-release", Some(Build::Release)),
-            ("recovery-test", Some(Build::Test)),
+    fn the_name_of_a_recovery_check_tells_its_scenarios() {
+        for (name, selection) in [
+            ("recovery", Some(Selection::All)),
+            ("recovery-release", Some(Selection::Booting(Build::Release))),
+            ("recovery-test", Some(Selection::Booting(Build::Test))),
+            ("recovery-functions", Some(Selection::OnePerFunction)),
+            ("recovery-1", None),
         ] {
-            assert_eq!(recovery_check(name), Some((name, build, None)));
+            assert_eq!(recovery_check(name), selection, "{name}");
         }
-        for (prefix, build) in [("recovery", None), ("recovery-test", Some(Build::Test))] {
-            for (number, part) in [(1, Part::First), (2, Part::Second)] {
-                let name = format!("{prefix}-{number}");
-                let expected = Some((name.as_str(), build, Some(part)));
-                assert_eq!(recovery_check(&name), expected);
-            }
-        }
-        assert_eq!(recovery_check("recovery-3"), None);
-        assert_eq!(recovery_check("recovery-release-1"), None);
     }
 }

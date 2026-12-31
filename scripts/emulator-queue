@@ -43,8 +43,8 @@ flock. They lie in one directory for each user, in XDG_RUNTIME_DIR, /run/user, o
 /tmp. Nothing deletes them, because another process may be about to lock one."""
 
 # The least and the most threads of each check with more than one. The rest of the
-# recovery scenarios wait for a thread, so that check can do with any number. One scenario
-# of the release build takes longer than all others together, so two threads are enough.
+# recovery scenarios wait for a thread, so that check can do with any number. Few of them
+# boot the release build, so two threads are enough for these.
 THREADS = {
     "sound-in-time": (4, 4),
     "effects-in-time": (4, 4),
@@ -60,10 +60,7 @@ THREADS = {
     "recovery": (4, 8),
     "recovery-release": (2, 2),
     "recovery-test": (4, 8),
-    "recovery-1": (4, 8),
-    "recovery-2": (4, 8),
-    "recovery-test-1": (4, 8),
-    "recovery-test-2": (4, 8),
+    "recovery-functions": (2, 4),
     "tests": (4, 8),
 }
 # The least and the most places of the runs in the line for builds, or None for host, which

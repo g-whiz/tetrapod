@@ -205,7 +205,7 @@ impl Script {
         let end = self.board.soc().periph.ms() + millis;
         while self.board.soc().periph.ms() < end {
             match self.board.run(INSTRUCTIONS_PER_STEP) {
-                Ok(Stop::Budget) => {}
+                Ok(Stop::Budget | Stop::Waited) => {}
                 Ok(Stop::CoreReset { .. } | Stop::ResetDue) => {
                     return Err(PrototypeError::Fault("the image reset the chip".to_owned()));
                 }
