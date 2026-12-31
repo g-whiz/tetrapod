@@ -180,6 +180,7 @@ stamp_names=(commit image package_sha256 release_sha256 test_sha256 core_sha256 
 stamp_limit_s=86400
 # Far longer than a write with its checks and the restart takes.
 result_limit_s=1200
+stop_limit_s=5
 
 step() {
     printf 'flash-gate: %s\n' "$*"
@@ -194,17 +195,65 @@ show_lines() {
     done
 }
 
-# Runs one check, shows what it prints while it runs, and keeps that in output. A check
-# in the emulator can wait for a long time and says so.
-run_check() {
+# Runs a program beside the others, in a process group of its own, so that stop_started
+# reaches all that it has started. Shows what it prints while it runs, because a check in
+# the emulator can wait for a long time and says so. Each result counts only through finish.
+declare -A started=()
+start() {
+    local name="$1"
+    shift
+    set -m
+    { "$@" 2>&1 8>&- | show_lines >"${work}/output-${name}"; } 8>&1 &
+    started[${name}]=$!
+    set +m
+}
+
+# Waits for a program that start has started, keeps what it printed in output, and returns
+# its status.
+finish() {
     local status=0
-    { output="$("$@" 2>&1 8>&- | show_lines)" || status=$?; } 8>&1
+    wait "${started[$1]}" || status=$?
+    unset "started[$1]"
+    output="$(<"${work}/output-$1")"
     return "${status}"
 }
 
-emulate() {
+# Runs a program that no other one runs beside, and keeps what it printed in output.
+run_check() {
+    start check "$@"
+    finish check
+}
+
+# Ends only when no process of the groups is left, because nothing may still write to the
+# copies of the commit when they are deleted.
+stop_started() {
+    local name group limit
+    for group in "${started[@]}"; do
+        kill -- "-${group}" 2>/dev/null || true
+    done
+    limit=$((SECONDS + stop_limit_s))
+    for name in "${!started[@]}"; do
+        group="${started[${name}]}"
+        # A process that nobody has waited for still counts as one of its group.
+        wait "${group}" 2>/dev/null || true
+        while kill -0 -- "-${group}" 2>/dev/null; do
+            if ((SECONDS > limit)); then
+                step "${name} did not end within ${stop_limit_s} s and is killed" || true
+                kill -KILL -- "-${group}" 2>/dev/null || true
+                limit=$((SECONDS + stop_limit_s))
+            fi
+            read -r -t 0.1 <> <(:) || true
+        done
+    done
+}
+
+start_emulation() {
+    start "$1" "${scripts}/emulator-runner" run -- "$@"
+}
+
+finish_emulation() {
     local check="$1"
-    run_check "${scripts}/emulator-runner" run -- "$@" || case "${check}:${output}" in
+    finish "${check}" || case "${check}:${output}" in
         recovery:*"the image wrote to flash"*) refuse "the image wrote to flash" ;;
         recovery-block:*" build has the parameters ["* | recovery:*"the parameters of their build"*)
             refuse "the parameters are not those of this build"
@@ -241,17 +290,27 @@ prepare_export() {
     rm -rf -- "${work:?}"
     mkdir -- "${work}"
     # No package stays behind that someone could flash without the checks.
-    trap 'rm -rf -- "${work:?}" "${taken_stamp:?}"' EXIT
+    trap 'stop_started; rm -rf -- "${work:?}" "${taken_stamp:?}"' EXIT
     export_commit "${work}/source"
     built="${work}/source/target/device"
 }
 
+# Builds both images at the same time, each in a copy of the export, because Cargo lets only
+# one build use a target directory. An image is the same in every directory. The programs
+# for the recovery computer do not depend on the images, so they start here too.
 build_images() {
-    local name
+    local name other
     prepare_export
+    other="${work}/test-source"
+    cp -a -- "${work}/source" "${other}"
+    start "${released}" "${scripts}/device-build" "${released}"
+    start "${tested}" "${other}/scripts/device-build" "${tested}"
+    start unit-build just --justfile "${work}/source/justfile" unit-build
+    build_ram_reader
     for name in "${released}" "${tested}"; do
-        "${scripts}/device-build" "${name}" || refuse "the build of ${name} failed"
+        finish "${name}" || refuse "the build of ${name} failed"
     done
+    cp -- "${other}/target/device/${tested}".{elf,bin,record} "${built}/"
     run_check "${scripts}/check-crates" "${built}/${released}.record" "${built}/${tested}.record" \
         || refuse "a crate is not the pinned one"
 }
@@ -395,27 +454,31 @@ write_stamp() {
     mv -- "${new}" "${stamp_file}"
 }
 
-run_scenarios() {
+# Starts none if a valid stamp stands for all of them.
+start_scenarios() {
     local objection
+    scenarios_passed=no
     describe_scenarios
     if [[ "${action}" == approved ]]; then
         objection="$(stamp_objection)"
         if [[ -z "${objection}" ]]; then
             step "the emulator checks ${scenario_checks} do not run again, because flash-gate check has passed them for this package with the same images and programs"
+            scenarios_passed=yes
             return
         fi
         step "every emulator check runs, because ${objection}"
     fi
-    emulate silence "${built}/${tested}.bin"
-    emulate sound "${built}/${released}.bin"
-    emulate recovery-block "${built}/${released}.bin" "${built}/${tested}.bin" "${built}/vave-recovery-core.bin"
-    emulate recovery "${built}/${released}.bin" "${built}/${tested}.bin"
-    [[ "${image}" != vave-firmware-store ]] || emulate saving "${built}/${released}.bin"
+    start_emulation silence "${built}/${tested}.bin"
+    start_emulation sound "${built}/${released}.bin"
+    start_emulation recovery-block "${built}/${released}.bin" "${built}/${tested}.bin" "${built}/vave-recovery-core.bin"
+    start_emulation recovery "${built}/${released}.bin" "${built}/${tested}.bin"
+    [[ "${image}" != vave-firmware-store ]] || start_emulation saving "${built}/${released}.bin"
 }
 
 check_image() {
+    local check list=ram-code.txt
     local -a mode=()
-    local list=ram-code.txt
+    start_scenarios
     [[ -z "${flash_code[${image}]:-}" ]] || mode=("${flash_code[${image}]}")
     run_check "${scripts}/check-flash-code" "${mode[@]}" "${built}/${image}.elf" || refuse "the image holds flash code"
     run_check "${scripts}/check-clock-code" "${built}/${image}.elf" || refuse "the clock check failed"
@@ -425,21 +488,24 @@ check_image() {
     [[ "${tested}" != vave-firmware-store-sector ]] || list=ram-code-store-sector.txt
     run_check "${scripts}/check-ram-code" "${work}/source/crates/vave-firmware/${list}" "${built}/${tested}.elf" \
         || refuse "the check of the code in RAM failed"
-    run_scenarios
+    [[ "${scenarios_passed}" == no ]] || return 0
+    for check in ${scenario_checks}; do
+        finish_emulation "${check}"
+    done
 }
 
 unit_tool="${root}/${unit_program}"
 
 build_ram_reader() {
-    "${scripts}/ram-reader-build" || refuse "the build of the RAM reader failed"
+    run_check "${scripts}/ram-reader-build" || refuse "the build of the RAM reader failed"
     run_check "${scripts}/check-ram-reader" "${built}/ram-reader.bin" || refuse "the check of the RAM reader failed"
-    emulate ram-reader "${built}/ram-reader.bin"
+    start_emulation ram-reader "${built}/ram-reader.bin"
 }
 
 # Collects what runs on the recovery computer and in the RAM of the unit.
 collect_programs() {
-    just --justfile "${work}/source/justfile" unit-build || refuse "the build of vave-unit failed"
-    build_ram_reader
+    finish unit-build || refuse "the build of vave-unit failed"
+    finish_emulation ram-reader
     install -m 0755 -- "${work}/source/${unit_program}" "${work}/vave-unit"
     cp -- "${built}/ram-reader.bin" "${scripts}/flash-unit" "${work}/"
     # The commands unit and restart take them from the worktree, also after a write that
@@ -730,14 +796,16 @@ timing() {
     local -a arguments
     read_settings
     prepare_export
-    "${scripts}/ram-timing-build" "${level}" || refuse "the build of the timing program failed"
+    run_check "${scripts}/ram-timing-build" "${level}" || refuse "the build of the timing program failed"
     run_check "${scripts}/check-crates" || refuse "a crate is not the pinned one"
     run_check "${scripts}/check-ram-timing" "${built}/${name}" || refuse "the check of the timing program failed"
-    emulate ram-timing "${built}/${name}.bin"
+    start_emulation ram-timing "${built}/${name}.bin"
+    finish_emulation ram-timing
     read -r -a arguments <<<"$("${scripts}/emulator-runner" run -- ram-timing-arguments)"
     [[ "${arguments[*]}" =~ ^--addr\ 0x01C31000(\ --call\ FC[89][0-9A-F])+\ --read\ 0x01C31100:[0-9]+$ ]] \
         || refuse "the arguments for the timing program have another form"
     build_ram_reader
+    finish_emulation ram-reader
     check_commit
 
     copy_program "${built}/${name}.bin"

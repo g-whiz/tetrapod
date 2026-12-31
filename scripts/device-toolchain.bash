@@ -16,6 +16,12 @@ die() {
 }
 
 common_dir="$(git -C "${root}" rev-parse --path-format=absolute --git-common-dir)"
+# The flash gate works on copies of a commit, and only it uses this path. scripts/once knows
+# it too.
+is_flash_copy() {
+    [[ "${root}" == */target/flash/run/* ]]
+}
+
 # One copy in the main checkout serves every worktree.
 toolchains="$(dirname "${common_dir}")/.toolchain"
 key="$(printf '%s\n' "${RUST_SHA256}" "${LLVM_SHA256}" "${CARGO_SHA256}" | sha256sum)"

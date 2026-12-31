@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOT'
-usage: self-test-build-record code|ram|crates|names|driver
+usage: self-test-build-record code|stamp|record|ram|crates|names|driver
 
 Builds changed copies of the test build, whose changes the recovery hashes do not
 show, and checks that check-build-record rejects each one. Among them is code that
@@ -12,8 +12,9 @@ expand-crate finds the files with unsafe code, and that check-crates rejects cra
 that somebody changed. The test build must be built. Exits 1 when a copy passes, or
 fails for another reason. Lists of functions for RAM that the build script or the linker
 has to refuse are tried too. The parts can run beside each other: "code" tries unsafe
-code in the firmware, "ram" these lists, and "crates" the other crates, features, and
-records. "names" tries each name that the build script has to refuse, where "ram" tries
+code in the firmware, "stamp" when device-build does nothing, "record" whether equal
+sources give equal records, "ram" these lists, and "crates" the other crates, features,
+and records. "names" tries each name that the build script has to refuse, where "ram" tries
 one of each kind. "driver" tries other features of the flash driver in the records of the
 three builds that hold it, which must be built, and builds nothing.
 EOT
@@ -21,13 +22,15 @@ EOT
 
 part="${1:-}"
 case "${part}" in
-    code | ram | crates | names | driver) [[ $# -eq 1 ]] || part=usage ;;
-    -h | --help) ;;
+    code | stamp | record | ram | crates | names | driver) [[ $# -eq 1 ]] || part=usage ;;
+    -h | --help)
+        usage
+        exit 0
+        ;;
     *) part=usage ;;
 esac
-if [[ "${part}" != code && "${part}" != ram && "${part}" != crates && "${part}" != names && "${part}" != driver ]]; then
+if [[ "${part}" == usage ]]; then
     usage
-    [[ "${part}" != usage ]] && exit 0
     exit 2
 fi
 
@@ -170,6 +173,7 @@ stamp_and_check() {
         is_left_out || die "a build without a change is not left out after $1"
         count=$((count + 1))
     }
+    build
     is_left_out || die "a build without a change is not left out"
     printf 'x' >>"${image}.bin"
     builds_again_after "a change of the image"
@@ -224,7 +228,31 @@ stamp_and_check() {
     cp -- "${root}/crates/vave-firmware/src/main.rs" crates/vave-firmware/src/main.rs
 }
 
-unchanged_builds() {
+# The stamp stands for these files and this image, and a build in a copy of the flash gate
+# must do its work all the same. It would end at once if it did not, so a few seconds show it.
+ignores_the_stamp_for_a_flash() {
+    local name
+    build
+    cp -- "${image}.stamp" "${work}/stamp"
+    mkdir -p "${work}/target/flash/run"
+    for name in source test-source; do
+        # The build before was stopped after it had deleted the stamp.
+        cp -- "${work}/stamp" "${image}.stamp"
+        [[ "$(scripts/device-build vave-firmware-test 2>&1)" == *"has not changed since its last build" ]] \
+            || die "the stamp does not count here, so the case tests nothing"
+        mv -- "${copy}" "${work}/target/flash/run/${name}"
+        # The stamp names the results with their paths.
+        sed --in-place "s|${copy}/|${work}/target/flash/run/${name}/|" "${work}/target/flash/run/${name}/${image}.stamp"
+        timeout 10 "${work}/target/flash/run/${name}/scripts/device-build" vave-firmware-test >"${work}/errors" 2>&1 || [[ $? -eq 124 ]] \
+            || die "a build for a flash fails:"$'\n'"$(<"${work}/errors")"
+        ! grep --quiet "has not changed" "${work}/errors" || die "a build for a flash relies on a stamp"
+        grep --quiet "Compiling\|Checking\|Finished" "${work}/errors" || die "a build for a flash did not start"
+        mv -- "${work}/target/flash/run/${name}" "${copy}"
+        count=$((count + 1))
+    done
+}
+
+equal_records() {
     scripts/check-build-record "${image}.record" "${image}.bin" >"${work}/output" || die "the unchanged build is rejected"
     [[ "$(tail -n 1 "${work}/output")" == "features = recovery-test" ]] || die "the unchanged build has other features"
 
@@ -239,7 +267,6 @@ unchanged_builds() {
     }
     build
     same_record "a build in another directory"
-    stamp_and_check
     # Messages of another expand-crate must not count.
     printf 'another\n' >target/device/expand-crate.sha256
     touch target/device/cargo/old
@@ -615,17 +642,29 @@ features_of_driver() {
     reject "of vave-hal, expected $3" \
         scripts/check-build-record "${work}/record" "target/device/vave-firmware-$1.bin"
 }
-if [[ "${part}" == driver ]]; then
-    features_of_driver store-read '"flash-read", "flash-sector"' "flash-read"
-    features_of_driver store-sector '"flash-read"' "flash-read and flash-sector"
-    features_of_driver store-sector '"flash-read", "flash-sector", "flash-store"' "flash-read and flash-sector"
-    features_of_driver store '"flash-read", "flash-sector"' "flash-read and flash-sector and flash-store"
-    features_of_driver store '"flash-read", "flash-sector", "flash-store", "simulated-chip"' "flash-read and flash-sector and flash-store"
-    printf 'self-test-build-record: passed (%s rejections)\n' "${count}"
+pass() {
+    printf 'self-test-build-record: passed (%s cases)\n' "${count}"
     exit 0
-fi
-
-[[ "${part}" != code ]] || unchanged_builds
+}
+case "${part}" in
+    stamp)
+        stamp_and_check
+        ignores_the_stamp_for_a_flash
+        pass
+        ;;
+    record)
+        equal_records
+        pass
+        ;;
+    driver)
+        features_of_driver store-read '"flash-read", "flash-sector"' "flash-read"
+        features_of_driver store-sector '"flash-read"' "flash-read and flash-sector"
+        features_of_driver store-sector '"flash-read", "flash-sector", "flash-store"' "flash-read and flash-sector"
+        features_of_driver store '"flash-read", "flash-sector"' "flash-read and flash-sector and flash-store"
+        features_of_driver store '"flash-read", "flash-sector", "flash-store", "simulated-chip"' "flash-read and flash-sector and flash-store"
+        pass
+        ;;
+esac
 
 # A module that the test build runs for each block and that the dependency list does
 # not name.

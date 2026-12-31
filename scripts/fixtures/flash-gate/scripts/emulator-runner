@@ -17,8 +17,11 @@ if [[ -e "${FAKE}/set/waits" ]]; then
     done
     grep --quiet "^emulator-queue: $3 waits\$" "${FAKE%/*}/output"
 fi
+be_slow "$3"
+[[ "$3" != "$(value late "")" ]] || read -r -t 1 <> <(:) || true
 # The gate leads the session.
 if [[ "$3" == recovery && -e "${FAKE}/set/kill-gate" ]]; then
+    await_slow_program
     kill -"$(<"${FAKE}/set/kill-gate")" "$(ps -o sid= -p $$ | tr -d ' ')"
 fi
 # check-ram-reader and check-ram-timing are the names of other fakes.

@@ -5,7 +5,9 @@ source "${FAKE_LIBRARY}"
 device="$(dirname "$0")/../target/device"
 # Like Cargo, takes what an earlier build has left there.
 record "device-build $1 from $(cat -- "${device}/cargo" 2>/dev/null || cat -- "$(dirname "$0")/../tone")"
-[[ "$(value device-build good)" == good ]] || exit 1
+be_slow "$1"
+[[ ! -e "${FAKE}/set/device-build-$1" ]] || await_slow_program
+[[ "$(value device-build good) $(value "device-build-$1" good)" == "good good" ]] || exit 1
 mkdir -p "${device}"
 printf 'linked %s\n' "$1" >"${device}/$1.elf"
 value "image-$1" "raw $1" >"${device}/$1.bin"

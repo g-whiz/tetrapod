@@ -2,6 +2,7 @@
 set -euo pipefail
 # shellcheck source=scripts/fixtures/flash-gate/fake.bash
 source "${FAKE_LIBRARY}"
+await_slow_program
 [[ "$(value ram-reader-build good)" == good ]]
 mkdir -p "$(dirname "$0")/../target/device"
 printf 'reader\n' >"$(dirname "$0")/../target/device/ram-reader.bin"

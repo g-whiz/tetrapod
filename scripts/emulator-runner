@@ -42,12 +42,11 @@ done < <(compgen -e)
 
 manifest="${runner}/Cargo.toml"
 export CARGO_TARGET_DIR="${root}/target/emulator-runner"
-# Runs a program once the queue has places for its check. A flash works on its own copy
-# of the commit, and only it uses this path.
+# Runs a program once the queue has places for its check.
 remember=()
 wait_and_run() {
     local options=()
-    [[ "${root}" != */target/flash/run/source ]] || options=(--first)
+    ! is_flash_copy || options=(--first)
     exec "${remember[@]}" "${scripts}/emulator-queue" run "${options[@]}" "$@"
 }
 

@@ -209,17 +209,23 @@ in_order() {
     [[ ${#expected[@]} -eq 0 ]] || fail "the command '${expected[0]}' is missing or too early"
 }
 
+# Each check in the emulator ran before the first write, in any order, and only with these
+# contents of the release build and of the test build.
+emulates() {
+    same "$(sed '/^uhubctl off/q' fake/commands | grep --extended-regexp '^check (silence|sound|recovery-block|recovery|ram-reader) ' | LC_ALL=C sort --unique)" \
+        "$(printf 'check %s\n' "ram-reader reader," "recovery $1$2" "recovery-block $1$2core," "silence $2" "sound $1" | LC_ALL=C sort)"
+}
+
 case_flash_writes_a_test_build_unattended() {
     unattended 0 flash-gate flash vave-firmware-test
     contains output "done: the package is written and the unit answers"
     contains output "the 5 V of the USB ports is off"
     contains output "keep-alive messages are sent in the tmux session"
     in_order "check-crates record of vave-firmware,record of vave-firmware-test," \
-        "check-build-record record of vave-firmware-test raw vave-firmware-test" "check-package package of vave-firmware-test linked vave-firmware-test" "check-flash-code linked vave-firmware-test" "check-clock-code" "check-ram-code linked vave-firmware" "check-ram-code linked vave-firmware-test" "check silence application of vave-firmware-test" \
-        "check sound raw vave-firmware," "check recovery-block raw vave-firmware,application of vave-firmware-test,core," \
-        "check recovery raw vave-firmware,application of vave-firmware-test," "vave-unit status" "tmux new-session" \
+        "check-build-record record of vave-firmware-test raw vave-firmware-test" "check-package package of vave-firmware-test linked vave-firmware-test" "check-flash-code linked vave-firmware-test" "check-clock-code" "check-ram-code linked vave-firmware" "check-ram-code linked vave-firmware-test" "vave-unit status" "tmux new-session" \
         "uhubctl off" "sleep 15" "vave-unit status" "tmux kill-session -t =vave-keep-alive" "vave-unit download-mode" "m-flasher firmware" \
         "tmux pipe-pane" "m-flasher firmware" "sleep 3" "m-flasher restart" "tmux new-session -d -s vave-keep-alive"
+    emulates "raw vave-firmware," "application of vave-firmware-test,"
     same "$(count --yes)" 1
     same "$(grep --max-count=1 'm-flasher firmware' fake/commands | grep --count --fixed-strings -e --yes || true)" 0
     [[ ! -e "${marker}" ]] || fail "there is a write marker"
@@ -530,8 +536,7 @@ case_audible_writes_after_the_owner_confirms() {
     attended 0 @digits yes yes -- flash-gate flash vave-firmware
     contains output "AUDIBLE BUILD"
     shows_the_written_package
-    in_order "check silence raw vave-firmware-test" "check sound application of vave-firmware," \
-        "check recovery application of vave-firmware,raw vave-firmware-test,"
+    emulates "application of vave-firmware," "raw vave-firmware-test,"
 }
 
 case_audible_refuses_without_a_terminal() {
@@ -1801,6 +1806,7 @@ check_refuses() {
 }
 
 case_check_build() { check_refuses device-build broken "the build of vave-firmware failed"; }
+case_check_test_build() { check_refuses device-build-vave-firmware-test broken "the build of vave-firmware-test failed"; }
 case_check_unit_tool() { check_refuses unit-build broken "the build of vave-unit failed"; }
 case_check_ram_reader() { check_refuses ram-reader-build broken "the build of the RAM reader failed"; }
 case_check_ram_reader_code() { check_refuses check-ram-reader broken "the check of the RAM reader failed"; }
@@ -1862,10 +1868,8 @@ case_check_the_build_that_reads_the_flash_chip() {
     unattended 0 flash-gate check vave-firmware-store-read
     in_order "check-crates record of vave-firmware,record of vave-firmware-store-read," \
         "check-build-record record of vave-firmware-store-read raw vave-firmware-store-read" \
-        "check-flash-code --store-read linked vave-firmware-store-read" "check-ram-code linked vave-firmware-store-read" \
-        "check silence application of vave-firmware-store-read" \
-        "check recovery-block raw vave-firmware,application of vave-firmware-store-read,core," \
-        "check recovery raw vave-firmware,application of vave-firmware-store-read,"
+        "check-flash-code --store-read linked vave-firmware-store-read" "check-ram-code linked vave-firmware-store-read"
+    emulates "raw vave-firmware," "application of vave-firmware-store-read,"
     same "$(count "vave-firmware-test")" 0
     unattended 0 flash-gate check vave-firmware-test
     contains fake/commands "check-flash-code linked vave-firmware-test"
@@ -1873,20 +1877,17 @@ case_check_the_build_that_reads_the_flash_chip() {
 case_check_the_build_that_writes_one_sector() {
     unattended 0 flash-gate check vave-firmware-store-sector
     in_order "check-build-record record of vave-firmware-store-sector raw vave-firmware-store-sector" \
-        "check-flash-code --store-sector linked vave-firmware-store-sector" \
-        "check silence application of vave-firmware-store-sector" \
-        "check recovery raw vave-firmware,application of vave-firmware-store-sector,"
+        "check-flash-code --store-sector linked vave-firmware-store-sector"
+    emulates "raw vave-firmware," "application of vave-firmware-store-sector,"
     same "$(count "vave-firmware-test")" 0
 }
 case_check_the_build_that_saves_projects() {
     unattended 0 flash-gate check vave-firmware-store
     in_order "check-crates record of vave-firmware-store,record of vave-firmware-test," \
         "check-build-record record of vave-firmware-store raw vave-firmware-store" \
-        "check-flash-code --store-sector linked vave-firmware-store" \
-        "check silence raw vave-firmware-test" \
-        "check sound application of vave-firmware-store" \
-        "check recovery application of vave-firmware-store,raw vave-firmware-test," \
-        "check saving application of vave-firmware-store,"
+        "check-flash-code --store-sector linked vave-firmware-store"
+    emulates "application of vave-firmware-store," "raw vave-firmware-test,"
+    contains fake/commands "check saving application of vave-firmware-store,"
     contains output "audible"
     contains "${stamp}-store" "checks = silence sound recovery-block recovery saving"
 }
@@ -3477,8 +3478,7 @@ case_approved_writes_an_audible_build_that_is_not_attested() {
     contains "$(compgen -G "${FAKE_DIRECTORY}/runs/*/write/expected")" "owner = chat"
     contains "$(compgen -G "${FAKE_DIRECTORY}/runs/*/write/expected")" "kind = audible"
     same "$(hash_of "$(newest_package)")" "${approved}"
-    in_order "check silence raw vave-firmware-test" "check sound application of vave-firmware," \
-        "check recovery application of vave-firmware,raw vave-firmware-test," "uhubctl off" "m-flasher firmware"
+    emulates "application of vave-firmware," "raw vave-firmware-test,"
     same "$(count --yes)" 1
     [[ ! -e "${FAKE_DIRECTORY}/bootstrap" ]] || fail "there is a record of a session"
 }
@@ -3571,10 +3571,12 @@ case_approved_leaves_out_the_scenarios_that_passed() {
     contains output "done: the package is written and the unit answers"
     scenarios_run 0
     # Everything else is built and checked again.
-    in_order "device-build vave-firmware from the commit" "device-build vave-firmware-test from the commit" check-crates \
+    builds_only_from_the_commit 2
+    same "$(count "check ram-reader")" 1
+    in_order "device-build vave-firmware" check-crates \
         check-build-record "check-package package of vave-firmware linked vave-firmware" "check-flash-code linked vave-firmware" \
         check-clock-code "check-ram-code linked vave-firmware" "check-ram-code linked vave-firmware-test" \
-        "check ram-reader" "uhubctl off" "m-flasher firmware"
+        "uhubctl off" "m-flasher firmware"
     # The write has used it up.
     approved_runs_everything "there is no stamp of flash-gate check"
 }
@@ -3744,6 +3746,80 @@ case_killed_check_leaves_no_stamp() {
         setsid --wait repository/scripts/flash-gate check vave-firmware </dev/null >output 2>&1 || true
         lacks output "every check of this computer passed"
         no_stamp_stays
+    done
+}
+
+slow_program_is_gone() {
+    [[ -s fake/slow-process ]] || fail "$1 did not run"
+    ! kill -0 "$(<fake/slow-process)" 2>/dev/null || fail "$1 still runs"
+    same "$(find repository/target/flash -mindepth 1)" ""
+    rm fake/slow-process
+}
+
+# A refusal does not wait for the checks that still run, and stops all of them.
+case_refusal_stops_the_other_checks() {
+    local check
+    for check in silence recovery ram-reader; do
+        fake slow "${check}"
+        fake check-flash-code broken
+        SECONDS=0
+        unattended 1 flash-gate check vave-firmware
+        contains output "refused: the image holds flash code"
+        lacks output "is killed"
+        ((SECONDS < 20)) || fail "the gate waited for ${check}"
+        slow_program_is_gone "${check}"
+    done
+}
+
+case_refusal_stops_the_builds() {
+    local name
+    fake ram-reader-build broken
+    for name in vave-firmware vave-firmware-test unit-build; do
+        fake slow "${name}"
+        unattended 1 flash-gate check vave-firmware
+        contains output "refused: the build of the RAM reader failed"
+        slow_program_is_gone "${name}"
+    done
+    rm fake/set/ram-reader-build
+    fake slow vave-firmware-test
+    fake device-build-vave-firmware broken
+    unattended 1 flash-gate check vave-firmware
+    contains output "refused: the build of vave-firmware failed"
+    slow_program_is_gone vave-firmware-test
+}
+
+# The programs have process groups of their own, so a signal to the gate does not reach them.
+case_signal_stops_the_checks() {
+    local signal
+    fake slow silence
+    for signal in TERM INT; do
+        fake kill-gate "${signal}"
+        # The cases run in the background, where the shell ignores INT.
+        setsid --wait env --default-signal=INT repository/scripts/flash-gate check vave-firmware </dev/null >output 2>&1 || true
+        lacks output "every check of this computer passed"
+        slow_program_is_gone silence
+    done
+}
+
+case_program_that_does_not_end_is_killed() {
+    fake slow silence
+    fake stubborn yes
+    fake check-flash-code broken
+    unattended 1 flash-gate check vave-firmware
+    contains output "flash-gate: silence did not end within 5 s and is killed"
+    slow_program_is_gone silence
+}
+
+# The order in which the checks end decides nothing.
+case_late_failure_counts() {
+    local check
+    for check in silence sound recovery-block recovery ram-reader; do
+        fake late "${check}"
+        fake "check-${check/%ram-reader/ram-reader-run}" "it went wrong"
+        unattended 1 flash-gate check vave-firmware
+        contains output "refused: the emulator check ${check} failed"
+        no_stamp_stays
+        rm fake/set/"check-${check/%ram-reader/ram-reader-run}"
     done
 }
 

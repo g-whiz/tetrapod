@@ -622,8 +622,10 @@ def runner_calls(case, root, *arguments, **environment):
     scripts = root / "scripts"
     scripts.mkdir(parents=True, exist_ok=True)
     (scripts / "emulator-runner").write_bytes((SCRIPTS / "emulator-runner").read_bytes())
+    toolchain = (SCRIPTS / "device-toolchain.bash").read_text()
+    is_flash_copy = re.search(r"^is_flash_copy\(\) \{\n.*?^\}\n", toolchain, re.MULTILINE | re.DOTALL).group()
     (scripts / "device-toolchain.bash").write_text(
-        f"root='{root}' scripts='{scripts}' runner='{root}/tools/vave-emulator-runner'\nuse_toolchain() {{ :; }}\n"
+        f"root='{root}' scripts='{scripts}' runner='{root}/tools/vave-emulator-runner'\nuse_toolchain() {{ :; }}\n{is_flash_copy}"
     )
     calls = case.directory / "calls"
     calls.unlink(missing_ok=True)
@@ -650,9 +652,11 @@ def is_called_by_the_runner(case):
     program = "target/emulator-runner/release/vave-emulator-runner"
     pinned = "--pin target/emulator-runner/pinned"
     usual, flash = case.directory / "usual", case.directory / "usual/target/flash/run/source"
+    flash_test = flash.with_name("test-source")
     expected = [
         (usual, ["run", "--", "sound", "a.bin"], {}, [build, f"once files scripts/emulator-queue run {pinned} sound {program} sound a.bin"]),
         (flash, ["run", "--", "sound", "a.bin"], {}, [build, f"once files scripts/emulator-queue run --first {pinned} sound {program} sound a.bin"]),
+        (flash_test, ["run", "--", "step-8", "a.bin"], {}, [build, f"queue run --first {pinned} step-8 {program} step-8 a.bin"]),
         (usual, ["run", "--", "step-8", "a.bin"], {}, [build, f"queue run {pinned} step-8 {program} step-8 a.bin"]),
         (usual, ["run", "--", "sound", "a.bin"], {"CI": "true"}, [build, "runner sound a.bin"]),
         (usual, ["nextest", "run"], {}, [f"cargo nextest run --no-run {manifest}", f"once tree scripts/emulator-queue run tests cargo nextest run {manifest}"]),
@@ -662,9 +666,9 @@ def is_called_by_the_runner(case):
     for root, arguments, environment, calls in expected:
         found = runner_calls(case, root, *arguments, **environment, FM1_FLASH_CUT="0")
         expect(found == calls, f"{arguments} with {environment} called {found}")
-    # The flash gate has to work in the directory by which emulator-runner knows it.
+    # The flash gate has to work in the directories by which the other scripts know it.
     gate = (SCRIPTS / "flash-gate").read_text()
-    for text in ('work="${root}/target/flash/run"', 'export_commit "${work}/source"'):
+    for text in ('work="${root}/target/flash/run"', 'export_commit "${work}/source"', 'other="${work}/test-source"'):
         expect(text in gate, f"flash-gate lacks {text}")
 
 
