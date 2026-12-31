@@ -784,6 +784,8 @@ impl BoardBus {
             .then(|| self.wrong_mode_since.unwrap_or(self.soc.periph.cycles));
     }
 
+    /// Notes a request to reset the cores. The chip carries it out at once. Here the image goes on
+    /// until the watchdog expires, and may repeat the request.
     fn write_core_reset(&mut self, value: u32) {
         let store = self.store.as_ref();
         let is_waiting = store.is_some_and(|store| store.lets_second_processor_wait());
@@ -797,7 +799,7 @@ impl BoardBus {
             if let Some(store) = &mut self.store {
                 store.note_core_reset(now);
             }
-        } else {
+        } else if changed != 0 || value & RESET_CORES == 0 {
             self.misuse = Some(format!(
                 "the image changed the bits {changed:#x} of the core reset register"
             ));
