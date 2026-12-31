@@ -1,0 +1,173 @@
+#!/usr/bin/env -S python3 -I
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from ci_plan import GROUPS, SLOTS, TIMES, UNKNOWN, PlanError, output_of, plan, read_times
+
+USAGE = """usage: ci-shard run
+       ci-shard plan [GROUP ...]
+       ci-shard times RUN
+
+run does the work of one job of CI. It reads the job from the variable SHARD as JSON,
+builds what the checks need, one after the other, and then runs the checks beside each
+other, as many as there are processors for by scripts/ci-times.txt. Every check runs, also
+after one has failed. It prints the output of each check in one piece, and writes the time
+of each one to GITHUB_STEP_SUMMARY, with a mark at those above 3 minutes.
+
+plan prints the jobs of these groups, or of all, with their expected times.
+
+times reads the logs of the CI run with this number through gh, and writes the measured
+time and processors of each build and check to scripts/ci-times.txt. It keeps the lines of
+checks that did not run there and that some job still runs."""
+
+LONG_S = 180
+TIME_LINE = re.compile(r"ci-time (\d+) ([1-9]) (.+)$")
+HEADER = """# Seconds and processors of each build and check in CI, from which the jobs are planned.
+# just ci-times RUN writes this file.
+"""
+
+
+def run_call(call):
+    """Runs a recipe without what it depends on. Returns its status, its output, its time, and
+    the processors that it kept busy."""
+    with tempfile.TemporaryFile() as output:
+        start = time.monotonic()
+        process = subprocess.Popen(["just", "--no-deps", *call.split()], stdout=output, stderr=subprocess.STDOUT)
+        _, status, usage = os.wait4(process.pid, 0)
+        process.returncode = os.waitstatus_to_exitcode(status)
+        seconds = time.monotonic() - start
+        output.seek(0)
+        text = output.read().decode(errors="replace")
+    busy = (usage.ru_utime + usage.ru_stime) / max(seconds, 0.1)
+    return process.returncode, text, round(seconds), min(max(round(busy + 0.2), 1), SLOTS)
+
+
+class Shard:
+    def __init__(self):
+        self.lock = threading.Condition()
+        self.free = SLOTS
+        self.results = []
+
+    def report(self, call, result):
+        status, text, seconds, threads = result
+        with self.lock:
+            print(f"::group::{'FAILED ' if status else ''}just {call}, {seconds} s")
+            print(text, end="" if text.endswith("\n") else "\n")
+            print("::endgroup::")
+            print(f"ci-time {seconds} {threads} {call}", flush=True)
+            if status:
+                print(f"::error::just {call} failed with exit status {status}", flush=True)
+            self.results.append((call, *result))
+
+    def check(self, call, threads):
+        try:
+            self.report(call, run_call(call))
+        finally:
+            with self.lock:
+                self.free += threads
+                self.lock.notify()
+
+
+def summary_of(name, results):
+    lines = [f"### {name}", "", "| Recipe | Seconds | Result |", "| --- | --- | --- |"]
+    for call, status, _, seconds, _ in sorted(results, key=lambda result: -result[3]):
+        mark = ", **above 3 minutes**" if seconds > LONG_S else ""
+        lines.append(f"| `{call}` | {seconds}{mark} | {'failed' if status else 'passed'} |")
+    for call, _, text, _, _ in results:
+        if call == "device-size":
+            lines += ["", "```text", text.rstrip(), "```"]
+        scenes = [line.strip() for line in text.splitlines() if line.startswith("  scene ")]
+        if scenes:
+            lines += ["", f"`{call}`:", "", *(f"- {line}" for line in scenes)]
+    return "\n".join(lines) + "\n"
+
+
+def run():
+    job = json.loads(os.environ["SHARD"])
+    times = read_times()
+    shard = Shard()
+    for need in job["needs"]:
+        shard.report(need, run_call(need))
+        if shard.results[-1][1]:
+            break
+    else:
+        workers = []
+        for call in job["checks"]:
+            threads = times.get(tuple(call.split()), UNKNOWN)[1]
+            with shard.lock:
+                shard.lock.wait_for(lambda: shard.free >= threads)
+                shard.free -= threads
+            workers.append(threading.Thread(target=shard.check, args=(call, threads)))
+            workers[-1].start()
+        for worker in workers:
+            worker.join()
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+        summary.write(summary_of(job["name"], shard.results))
+    passed = {call for call, status, *_ in shard.results if status == 0}
+    missing = [call for call in (*job["needs"], *job["checks"]) if call not in passed]
+    for call in missing:
+        print(f"ci-shard: did not pass: just {call}", file=sys.stderr)
+    return 1 if missing else 0
+
+
+def print_plan(names):
+    for job in plan(names):
+        print(f"{job['name']}, about {job['seconds']} s after the setup")
+        for kind in ("needs", "checks"):
+            for call in job[kind]:
+                print(f"  {'after ' if kind == 'needs' else ''}{call}")
+    return 0
+
+
+def write_times(number):
+    repository = "repos/{owner}/{repo}/actions"
+    answer = json.loads(output_of("gh", "api", f"{repository}/runs/{int(number)}/jobs?per_page=100"))
+    known = {call for job in plan(GROUPS) for call in (*job["needs"], *job["checks"])}
+    times = {" ".join(call): value for call, value in read_times().items() if " ".join(call) in known}
+    measured = {}
+    for job in answer["jobs"]:
+        if job["conclusion"] != "success" or " of " not in job["name"]:
+            continue
+        for line in output_of("gh", "api", "--allow-escape-sequences", f"{repository}/jobs/{int(job['id'])}/logs").splitlines():
+            match = TIME_LINE.search(line)
+            if match and match[3] in known:
+                measured.setdefault(match[3], []).append((int(match[1]), int(match[2])))
+    # Several jobs build the same image, and some of these builds find a part of it done.
+    times |= {call: max(values) for call, values in measured.items()}
+    lines = [f"{seconds} {threads} {call}\n" for call, (seconds, threads) in sorted(times.items())]
+    Path(TIMES).write_text(HEADER + "".join(lines), encoding="utf-8")
+    print(f"ci-shard: wrote {len(measured)} measured times and {len(times)} in all")
+    return 0 if measured else 1
+
+
+def main(argv):
+    if argv in (["-h"], ["--help"]):
+        print(USAGE)
+        return 0
+    try:
+        match argv:
+            case ["run"]:
+                return run()
+            case ["plan", *names] if set(names) <= set(GROUPS):
+                return print_plan(names or GROUPS)
+            case ["times", number] if number.isdecimal():
+                return write_times(number)
+    except (PlanError, OSError, ValueError) as error:
+        print(f"ci-shard: {error}", file=sys.stderr)
+        return 1
+    print(USAGE, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

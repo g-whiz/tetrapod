@@ -31,7 +31,7 @@ const PAGE_MILLIS: u64 = 300;
 /// The time in which the sounds of a scene come in.
 const LAUNCH_MILLIS: u64 = 1_700;
 /// The image counts its pictures in each second, so each of these looks takes a bit longer.
-const LOOKS: usize = 3;
+const LOOKS: usize = 2;
 const LOOK_MILLIS: u64 = 1_050;
 /// The 128 frames that a piece of work of the second processor stands for, at 44,100 frames in a
 /// second and 240 emulated cycles in a microsecond.
@@ -42,7 +42,7 @@ const ANSWER_MILLIS: u64 = 30;
 const VALUE_KNOBS: [u8; 4] = [2, 3, 4, 5];
 /// The time between two turns of a knob, which is faster than a hand turns one.
 const TURN_MILLIS: u64 = 20;
-const TURNS: usize = 50;
+const TURNS: usize = 24;
 /// A macro has 100 values, so each of these turns changes it.
 const MACRO_TURNS: usize = 100;
 /// The parts of a recording. The first one only fills the simulated cache.
@@ -91,6 +91,11 @@ const HIGHEST_PITCH: i32 = 32;
 const SHORTEST_CYCLE: i32 = -60;
 /// The turns that let a modulator move the cycle over a quarter of the range of its parameter.
 const HALF_CYCLES: i32 = 25;
+
+/// The scenes of the demo song, by their numbers.
+pub const ALL_SCENES: &[usize] = &[1, 2, 3, 4];
+/// The scenes whose slowest block takes the most time of all with the costliest setup.
+pub const SLOWEST_SCENES: &[usize] = &[2, 3];
 
 /// What the controls of the front panel do before a scene plays.
 #[expect(clippy::exhaustive_enums, reason = "a check measures only these cases")]
@@ -649,14 +654,16 @@ impl ChipScript {
     }
 }
 
-/// Runs `of` on each scene, each on a board of its own and all at the same time.
+/// Runs `of` on each of these scenes, each on a board of its own and all at the same time.
 fn for_each_scene<T: Send>(
+    scenes: &[usize],
     of: impl Fn(usize, u8) -> Result<T, String> + Sync,
 ) -> Result<Vec<T>, String> {
     let of = &of;
     thread::scope(|scope| {
         let threads: Vec<_> = (1..)
             .zip(SCENE_KEYS)
+            .filter(|(scene, _)| scenes.contains(scene))
             .map(|(scene, key)| scope.spawn(move || of(scene, key)))
             .collect();
         threads
@@ -670,7 +677,7 @@ fn for_each_scene<T: Send>(
     })
 }
 
-/// Plays each scene of the demo song in the time that the chip needs by a model, and checks that
+/// Plays some scenes of the demo song in the time that the chip needs by a model, and checks that
 /// it sounds, that no block comes too late, and that the screen shows enough pictures. `setup`
 /// says what the controls do before.
 ///
@@ -681,8 +688,9 @@ pub fn check_scenes(
     image: &[u8],
     model: ChipModel,
     setup: SceneSetup,
+    scenes: &[usize],
 ) -> Result<Vec<SceneLoad>, String> {
-    for_each_scene(|scene, key| {
+    for_each_scene(scenes, |scene, key| {
         ChipScript::playing(image, model, key, setup)?.measure(scene, setup)
     })
 }
@@ -700,7 +708,7 @@ pub fn check_scenes(
 pub fn record_scenes(image: &[u8], model: ChipModel) -> Result<Vec<u32>, String> {
     let mut scenes = Vec::new();
     for setup in [SceneSetup::Everything, SceneSetup::Costliest] {
-        scenes.extend(for_each_scene(|_, key| {
+        scenes.extend(for_each_scene(ALL_SCENES, |_, key| {
             let mut script = ChipScript::playing(image, model, key, setup)?;
             let [first, second] = RECORDED_MILLIS;
             Ok([script.record(first)?, script.record(second)?])

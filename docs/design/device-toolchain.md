@@ -388,21 +388,32 @@ The check does not see the recovery core, whose bytes lie in both images without
 
 ## 8. Recipes and CI
 
-`just check` stays limited to the host, so it needs no device toolchain. `just check-device` runs Clippy, rustdoc, `check-feature-docs`, and the tests on the runner, builds the six images, runs the checks of Sections 6 and 7, of Section 11 of `docs/design/recovery-core.md`, of Section 5 of `docs/design/clock-and-status.md`, of the images from two directories (Section 3.4), of the RAM reader (Section 5), of the timing program (Section 7 of `docs/design/ram-timing.md`), of the stacks (Section 5), of the interface (Section 4 of `docs/design/interface-code.md`), of the time to draw it (Section 5), and of Section 4 of `docs/design/flash-gate.md` with their self-tests, and reports the image sizes. `AGENTS.md` says when it is required.
+`just check` runs on the host. `just check-device` needs the device toolchain and holds these checks:
 
-CI runs `just check-device` in parts beside each other, each as one job of the matrix `device` with a limit of 90 minutes:
+- The Clippy, rustdoc, `check-feature-docs`, and tests of the runner.
+- The builds of the images, and the checks of Sections 6 and 7.
+- Those of Section 11 of `docs/design/recovery-core.md`, Section 5 of `docs/design/clock-and-status.md`, Section 4 of `docs/design/interface-code.md`, and Section 4 of `docs/design/flash-gate.md`, with their self-tests.
+- The comparison of the images from two directories (Section 3.4), the stacks, and the time to draw (Section 5).
 
-| Recipe | Contents | Time in CI, about |
-| --- | --- | --- |
-| `just check-device-tests` | The checks and tests of the runner, the self-tests for the programs of download mode and for the choice of the code in RAM, and the comparison of the images from two directories | 12 minutes |
-| `just check-device-self-test-images` with `download-mode-1`, `download-mode-2`, `reset-stack-1`, or `reset-stack-2` | One part of the recovery scenarios on one of two images that the check `recovery` must reject | 9 to 18 minutes |
-| `just check-device-self-test-others` | The other self-tests of the device checks | 9 to 19 minutes |
-| `just check-device-package-image vave-firmware` | The package, and on what it holds the check of the audio output and every recovery scenario that boots the image | 7 to 12 minutes |
-| `just check-device-package-image vave-firmware-test`, with `1` or `2` after it | The same for the test build, with one part of the scenarios. The checks of the audio output and of the recovery core run only with part 1. | 9 to 16 minutes |
-| `just check-device-scene` with `sound`, `effects`, `modulation`, `everything`, or `costliest` | The scenes of the song in the time of the chip, with one setup of the controls | 5 to 21 minutes |
-| `just check-device-images` | Everything else | 17 to 21 minutes |
+`just check-long` holds the slow checks whose faults can wait for the run on `main`. Among them are the tests of the RAM reader and of the timing program, the measurements in the test build, and the long tests of the host.
 
-The times are those of runs on 2026-12-30 (measured in CI). Jobs also wait until GitHub has a free computer. The free plan runs 20 jobs at the same time [GH-LIMITS], and the last 45 runs of this repository never had more than 20 at once (measured on 2026-12-30). One run starts up to 22, so two of them wait until the short ones end. One complete run took 39 minutes in all, because it started some jobs only after 15 minutes, while runs of other branches used the computers. `just check-device-scenes` runs all five setups, `just check-device-package` does both packages, and `just check-device-self-test` runs all self-tests.
+CI has two stages. `scripts/ci_plan.py` divides the checks into groups:
+
+| Stage | Group | Contents | When |
+| --- | --- | --- | --- |
+| Quick | `quick` | `just check-code`, and `just check-device-builds`, which builds both images for the unit and checks them without the emulator | Every push that changes code |
+| Complete | `device` | `just check-device-images`, which plays the images in the emulator | Each push to `main`, and a branch that changed more than harmless files |
+| Complete | `recovery` | The packages with the recovery scenarios, and the same scenarios on images that must fail | As above |
+| Complete | `self-tests` | `just check-self-tests` | As above |
+| Complete | `long` | `just check-long` | As above |
+
+The two steps `just check-documents` and `just check-advisories` run for every push, in the job `documents`.
+
+A branch is merged after the quick stage, and the complete set follows on `main`. A file is harmless if a change to it can neither damage the unit nor lose a project. These are the documents, the map of the interface, the sources of the portable crates for sound and screen, `assets/`, and `tools/emulator-page/`. `HARMLESS` in `scripts/ci_plan.py` lists them. A new file or crate, the recovery core, the firmware, the linker scripts, the lists of the code in RAM, the project store, the scripts, and the workflows are not in the list, so they need the complete set before the merge.
+
+On `main`, one complete set runs and at most one waits. A newer push replaces the waiting one. At most 10 jobs of a complete set run at once, because GitHub runs 20 jobs of the free plan at the same time [GH-LIMITS] and the quick stage of another branch needs a place.
+
+`just ci-shard plan` prints the jobs and their checks. The plan follows from `scripts/ci-times.txt`, which holds the measured seconds and processors of each check and each build. `just ci-times RUN` writes this file from the logs of a run. A check without a time counts as 120 s on all processors. The plan puts checks that use the same image into one job, and takes one more job as long as a group misses its target time. Each job builds what its checks need, one after the other, and then runs the checks beside each other. Its summary lists the time of each check, with a mark at those above 3 minutes.
 
 Each recovery scenario runs once for each distinct image that it boots, on the application in the package, because these bytes reach the unit. The raw image differs from them only in the gaps between sections, which `scripts/check-package` proves for each package (Section 4.3 of `docs/design/flash-gate.md`), so no scenario has to run on it. The owner decided on 2026-12-30 that the package checks do not repeat the scenarios on the raw image (OD-231). Two cases still boot a raw image. The scenario that boots both builds runs in both package checks, each time with the other build as a raw image. The self-tests with a changed test build run every scenario, also those of the release build. `just check-device-recovery` runs all of them on both raw images, as a shortcut without a package while someone changes the recovery core.
 
@@ -414,21 +425,15 @@ The self-test on a changed image knows which scenarios have to fail. `scripts/fi
 
 The test that counts the scenarios of each build runs them on an image that does nothing, and each one has to fail for a reason that the test names. Two thirds of them fail because the host finds no USB device. For this test only, the host looks for 500 ms of the emulated time and not for 1,000 ms (OD-231). The slowest of the two builds connects after 371 ms in the slowest scenario (measured in the emulator on 2026-12-30), so the limit is 1.35 times as long (calculated). It is emulated time, so a busy computer cannot change the result. The checks of real builds keep the limit of 1,000 ms.
 
-`just check-ci-jobs`, which is part of `just check`, expands `just check` and `just check-device` to the recipes that they run, with their arguments, and fails if one of them is in no job of the workflow. It also fails if a part that `scripts/self-test-device-checks` names is in no job, or if an image that `scripts/device-package` packs, or a part of its scenarios that `scripts/check-device-package` names, has no job with `check-device-package-image`. It also enforces what Section 8.1 relies on:
+`just check-ci-jobs`, which is part of `just check`, fails in these cases:
 
-- A job that can be skipped has the condition on the decision of `scope`, and it hides the documents.
-- `scope` and `documents` have no condition.
-- The last job waits for every other one, runs in every case, and has the name that marks a complete run.
-- The steps of `scope` and of the last job that decide and that report have exactly the expected lines, and the output of `scope` is that decision.
+- `just check` or `just check-device` runs a check that no group holds, or two groups hold the same check.
+- A recipe has the name of a check or of a self-test, and no group holds it. The script lists the few exceptions.
+- An image that `scripts/device-package` packs has no recovery scenarios in a group. The groups take the parts of the scenarios from the scripts that run them.
+- A file on the dependency list of the recovery core is harmless.
+- The workflow does not decide, run, or report with exactly the expected lines, or the last job does not wait for every other one.
 
-Each job does the following:
-
-1. Install `just`, and remove the documents from the working tree with `just ci-scope hide-documents` (Section 8.1).
-2. Restore the downloaded archives from a cache whose key is derived from the pin file.
-3. Run `just toolchain-install`, which checks each archive against its committed hash before it unpacks it.
-4. Run its recipe.
-5. In the job of `check-device-images`, build the page of the emulator, and write the size of each image to the job summary, because code size is a constraint (Section 7.2 of `docs/design/architecture.md`).
-6. In each job of `check-device-scene`, write the figures of its scenes to the job summary (Section 8.2 of `docs/design/instrument.md`).
+Each job of a stage removes the documents from the working tree (Section 8.1), and installs the device toolchain if one of its checks needs it. It restores the archives from a cache whose key is derived from the pin file, and `just toolchain-install` checks each one against its committed hash before it unpacks it.
 
 The cache holds only the archives. A cached copy of the unpacked toolchain would be used without a check against the hashes.
 
@@ -436,27 +441,21 @@ The other jobs do not depend on the device toolchain, so a fault in a community 
 
 ### 8.1. Checks That CI Leaves Out
 
-The first job of the workflow, `scope`, looks for a complete run that counts for the commit. If it finds one, CI runs only the job `documents`, with `just check-documents` and `just check-advisories`, and the last job, `result`. In every other case, also when GitHub does not answer, all jobs run. `scripts/ci-scope` holds the rules, and `just ci-scope-self-test` tests them with a program in place of `gh`.
+The first job of the workflow, `scope`, looks for each group for a run that counts for the commit. The group is then left out. Every other group runs, also when GitHub does not answer. `scripts/ci-scope` holds the rules, and `just ci-scope-self-test` tests them with a program in place of `gh`.
 
-A run counts when all of these conditions hold:
+A run counts for a group when all of these conditions hold:
 
-- A push to this repository started it, and it is less than 7 days old. Some check tools and the stable Rust release are not pinned, so an older result says less.
-- Every job of it succeeded, and none was skipped. Its last job has the name `Every check ran for this commit`.
-- Its commit has the same git tree as the new one, or a tree that differs only in documents.
+- A push to this repository or a person started it, and it is less than 7 days old. Some check tools and the stable Rust release are not pinned, so an older result says less.
+- Every job of the group ran in it and succeeded. Its other groups may have failed.
+- Its commit differs from the new one only in documents. On a branch, the groups of the complete set also allow other harmless files. On `main` they do not.
 
-The search reads the newest 100 successful runs, those of the same branch first. It ends after the files of 10 complete runs, or after 5 minutes, and then every check runs. A request that does not end within 60 s counts as no answer.
+Each comparison is with a commit for which the group ran, so several pushes cannot add up to a change that no run has seen. The search reads the newest 100 runs, those of the same files, of the same branch, and of `main` first. It ends after the files of 8 runs, after the jobs of 25, or after a minute, because every push waits for it.
 
-Documents are `AGENTS.md`, `CLAUDE.md`, and the Markdown files under `docs/`. Any other Markdown file, a link, or an executable file is no document. `docs/design/interface-map.toml` is none either, because `just check-interface-map` and `just check-interface-controls` read it.
+Documents are `AGENTS.md`, `CLAUDE.md`, and the Markdown files under `docs/`. Any other Markdown file, a link, or an executable file is no document. Every job of a stage removes the documents first, so a check that reads one fails there. Such a check belongs into `just check-documents`.
 
-| Case | What the rule relies on |
-| --- | --- |
-| Same tree, as after a squash merge into an unchanged `main` | The checks read the same files, and the workflow is one of them. |
-| Other documents | Every job that can be skipped removes the documents from its working tree first. A complete run therefore shows that these jobs succeed without them. |
-| Several pushes that change only documents | A run that skipped a job never counts, so each push is compared with a run that did all jobs. |
+A person can start a run by hand with `gh workflow run ci.yml`, and it then does every check.
 
-A job that reads a document fails in the first complete run, because the file is missing there. A check that accepts a missing document would pass, so a check that reads documents goes into `just check-documents`.
-
-The name of the job `result` says whether every check ran, or from which commit the checks of the code count. Its summary has a line for each job. It fails if a job was skipped without that decision, so a commit is checked when `result` and all jobs that ran have succeeded.
+The job `result` fails if a job failed or was skipped without that decision. Its summary says for each group whether it ran, or from which commit and run it counts. If a newer push replaced the complete set of a commit on `main`, the summary says so, and that set counts for no commit.
 
 ### 8.2. Queue of the Emulator Runs
 

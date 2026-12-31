@@ -84,7 +84,12 @@ merge() {
     same "${status}" "${expected}"
 }
 
+# The files of a squash onto a main that has moved are new, so the hook before the commit runs.
 hook() {
+    if [[ "$1" == pre-commit ]]; then
+        commit . moved moved "Move main"
+        base="$(git rev-parse main)"
+    fi
     printf '#!/usr/bin/env bash\n%s\n' "$2" >".git/hooks/$1"
     chmod +x ".git/hooks/$1"
 }
@@ -241,6 +246,15 @@ case_hook_that_fixes_files() {
     same "$(git worktree list | wc -l)" 2
 }
 
+case_files_that_the_hooks_have_checked() {
+    printf '#!/usr/bin/env bash\nexit 1\n' >.git/hooks/pre-commit
+    chmod +x .git/hooks/pre-commit
+    merge 1 feature/x --message $'Add \u00e9'
+    assert_untouched
+    merge 0 feature/x
+    same "$(git show --format= --name-only main)" x
+}
+
 case_edit_during_the_hook_is_kept() {
     commit ../trees/feature/x base branch "Change base"
     tip="$(ref feature/x)"
@@ -354,10 +368,10 @@ case_concurrent_merges() {
 }
 
 case_main_moves_during_the_merge() {
+    hook pre-commit "cd '${PWD}' && env -u GIT_DIR -u GIT_INDEX_FILE git merge --quiet --ff-only elsewhere"
     git branch elsewhere
     git worktree add --quiet ../trees/elsewhere elsewhere
     commit ../trees/elsewhere other other "Move main on"
-    hook pre-commit "cd '${PWD}' && env -u GIT_DIR -u GIT_INDEX_FILE git merge --quiet --ff-only elsewhere"
     merge 1 feature/x
     contains "${log}" "another process moved main"
     same "$(ref main)" "$(ref elsewhere)"

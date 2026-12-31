@@ -465,7 +465,7 @@ U3 needs a start after U2, because the measurement takes no input until the next
 
 ### 8.2. Time of the Scenes in the Release Build
 
-The time of the emulator says nothing about the caches, so `just check-device-scenes` plays each scene of the demo song in the time of the model in Section 2.5.9 of `docs/research/hardware.md`. Each scene runs on a board of its own, for three looks of about a second and then with turning knobs. The check fails if a block is late, if the scene does not sound, if any look has fewer than 15 pictures a second, or if the water skips. The limits are proposals.
+The time of the emulator says nothing about the caches, so `just check-device-scenes` plays each scene of the demo song in the time of the model in Section 2.5.9 of `docs/research/hardware.md`. Each scene runs on a board of its own, for two looks of about a second and then with turning knobs. CI plays only the two slowest scenes of the most expensive setup, with `just check-device-scene limit`. The other ones need less time, so nothing but their figures needs a run. The check fails if a block is late, if the scene does not sound, if any look has fewer than 15 pictures a second, or if the water skips. The limits are proposals.
 
 In this model, each core takes the time of its own instructions and of its own missing lines, and both share the caches. The release build with the reverb on CPU1 and with empty effect slots gave these shares (calculated by the model, on 2026-12-31):
 
@@ -494,7 +494,7 @@ The number of pictures does not show whether the display skips, because it leave
 
 - The blocks are those that CPU0 counts, with its waits. They have 256 frames. A job of CPU1 stands for 128 frames, and its share is that of these 128.
 - The breaks are the recorded ones, which the sampler reads from the flash. The interpolation from 8 points (Section 4.2.1 of `docs/design/engine.md`) raises the cost of a chop by about 4,000 cycles in each half of a block, by the costs with which `vave-engine` plans. The list for the code in RAM comes from the scenes with effects and modulators, also with stretched chops. With an earlier list from the scenes without them, the mean of a scene was 38.3% to 42.4%, so this table shows more than the least that is possible.
-- For the two columns with knobs, one of the four value knobs turns by one step every 20 ms, for about a second on each screen. The check also fails if a block is late then.
+- For the two columns with knobs, one of the four value knobs turns by one step every 20 ms, for about half a second on each screen. The check also fails if a block is late then.
 - The slots for insert effects are empty, and the four LFOs of each track move nothing.
 
 The recipe then plays the scenes again with a filter, a distortion, and an equalizer on each track, all with their defaults. These are the most expensive kinds, and the controls of the front panel put them there. The check fails for the same reasons (calculated by the same model):

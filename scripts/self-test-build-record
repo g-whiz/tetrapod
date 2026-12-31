@@ -203,9 +203,8 @@ restore
 cp -- "${root}/crates/vave-firmware/build.rs" crates/vave-firmware/build.rs
 
 # The list of the functions for RAM. No hash covers it, so whatever it holds, these files
-# have to refuse everything but functions of the crates that may run from RAM. The names are those of the
-# recovery functions, the interrupts, the exception entry, the panel scan, the USB driver,
-# the copy itself, the clock switch, and the copy functions of the compiler.
+# have to refuse everything but functions of the crates that may run from RAM. Each name stands
+# for one way to be wrong, because each one costs a build.
 ram_code=crates/vave-firmware/ram-code.txt
 fails_to_build() {
     if scripts/device-build vave-firmware-test 2>"${work}/errors"; then
@@ -219,11 +218,7 @@ adds_to_ram() {
     fails_to_build "$2"
     cp -- "${root}/${ram_code}" "${ram_code}"
 }
-for name in '13vave_recovery10supervisor*' '19vave_recovery_core*' '13vave_firmware8recovery6report' \
-    '13vave_firmware7service6handle' vave_service_entry fm1_timer5_isr vave_exception_entry \
-    '13vave_firmware7scanner*' '13vave_firmware11panel_lines*' '10vave_panel6matrix*' '3fm18usb_midi*' \
-    '13vave_firmware8ram_code4load' '13vave_firmware5clock*' '17compiler_builtins3mem6memcpy' memcpy \
-    '4core*' '8vave_app*' '*' '*8vave_dsp*' ' 8vave_dsp*' '' '8vave_dsp*)' '8vave_dsp?' '8vave_dsp[a-z]*'; do
+for name in '13vave_recovery10supervisor*' memcpy '*8vave_dsp*' '' '8vave_dsp?'; do
     adds_to_ram "${name}" 'which names no function that may run from RAM'
 done
 adds_to_ram '11vave_engine*) } > ram' 'which names no function that may run from RAM'

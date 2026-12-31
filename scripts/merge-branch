@@ -6,8 +6,9 @@ usage() {
 usage: merge-branch BRANCH [--message SUBJECT] [--no-push]
 
 Squash-merges BRANCH onto main from the main checkout. Makes the commit in a
-temporary worktree, where the commit hooks run, and then fast-forwards main to
-it, so a failure or an interrupt before that leaves the main checkout as it was.
+temporary worktree, where the commit hooks run, unless the files are exactly those of
+the last commit of BRANCH, whose hooks have checked them. Then only the commit message
+is checked. After that, fast-forwards main to it, so a failure or an interrupt before that leaves the main checkout as it was.
 The commit subject is SUBJECT, or by default the subject of the branch's first
 commit, and the body holds the subject and body of every commit on the branch,
 oldest first, with attribution lines removed.
@@ -232,7 +233,12 @@ fi
 
 git worktree add --quiet --detach "${work}/squash" "${base}"
 git -C "${work}/squash" read-tree -m -u "${tree}"
-git -C "${work}/squash" commit --quiet --cleanup=whitespace --file "${message}" \
+hooks=()
+if [[ "${tree}" == "$(git rev-parse "${tip}^{tree}")" ]]; then
+    "${scripts}/check-commit-message" "${message}" || die "the message of the squash is wrong, correct ${branch} and run this again"
+    hooks=(--no-verify)
+fi
+git -C "${work}/squash" commit --quiet "${hooks[@]}" --cleanup=whitespace --file "${message}" \
     || die "committing the squash failed, correct ${branch} and run this again"
 squash="$(git -C "${work}/squash" rev-parse --verify HEAD)"
 

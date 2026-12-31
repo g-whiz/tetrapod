@@ -46,6 +46,7 @@ THREADS = {
     "modulation-in-time": (4, 4),
     "everything-in-time": (4, 4),
     "costliest-in-time": (4, 4),
+    "limit-in-time": (2, 2),
     "record-scenes": (4, 4),
     "ram-timing": (5, 5),
     "ram-timing-estimate": (5, 5),
@@ -77,6 +78,7 @@ ONE_FILE = (
     "modulation-in-time",
     "everything-in-time",
     "costliest-in-time",
+    "limit-in-time",
 )
 POLL_S = 0.5
 # How many runs may overtake the same one. Without a limit, it could wait forever.

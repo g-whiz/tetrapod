@@ -93,7 +93,7 @@ The GitHub issues of `g-whiz/tetrapod` and their milestones hold the status and 
 | `justfile` | Every recipe, in the groups `checks`, `host`, `rust`, `git`, `device`, and `unit` |
 | `scripts/` | The custom checkers, the scripts that recipes run, the pins of the three toolchain archives in `device-pins.bash`, and the dependency list of the recovery core in `recovery-dependencies.txt` |
 | `clippy.toml`, `deny.toml`, `taplo.toml`, `typos.toml`, `.config/nextest.toml` | Tool configuration |
-| `.github/workflows/ci.yml` | CI, with the jobs `scope`, which decides what may be left out, `documents`, `check`, `ci-only`, `coverage`, `device`, which runs one job for each part of `check-device`, `page`, and `result` (Section 8 of `docs/design/device-toolchain.md`) |
+| `.github/workflows/ci.yml`, `.github/workflows/checks.yml` | CI, with the jobs `scope`, which plans the checks, `documents`, the stages `quick` and `complete`, whose jobs `checks.yml` runs, and `result` (Section 8 of `docs/design/device-toolchain.md`) |
 | `.github/workflows/pages.yml` | The workflow that publishes both pages, which starts only by hand |
 | `.pre-commit-config.yaml` | The git hooks |
 | `.claude/settings.json` | Claude Code settings |
@@ -164,7 +164,7 @@ What changed decides which rows apply. Hard Rule 17 says which long checks the a
 | --- | --- |
 | Quick checks of a change of code, locally before the push or in CI, about 5 minutes | `just device-build vave-firmware`, `just device-build vave-firmware-test`, `just test-host`, `just check-host-clippy`, and the short checks in the rows below for what changed, and no others |
 | Quick checks of a change of documents only | `just check-documents` |
-| Before every merge | The quick checks, and for the recovery core, its glue, and the clock switch also the complete CI run. For all other changes, that run follows on `main`. It holds all of `just check` and `just check-device`, and nobody has to run these two locally. |
+| Before every merge | A successful CI run of the branch. It holds the quick checks, and also the complete set if the branch changed more than the harmless files in `scripts/ci_plan.py`. For all other branches, that set follows on `main`. |
 | Once per clone, and after `scripts/device-pins.bash` or either `Cargo.lock` changes | `just toolchain-install`, which each `check-device-*` recipe needs |
 | The recovery core, its glue, the clock switch, the status message, or their scenarios | `just check-device-recovery`, `just check-device-recovery-block`, `just check-device-clock-code`. `just recovery-inputs` shows why the dependency hash changed. |
 | A new, renamed, or changed recovery scenario | `just check-device-self-test-images` with `download-mode` and `reset-stack`. `just recovery-failures` with the same names prints the lists in `scripts/fixtures/recovery-failures/` from a run, for a person to compare. |
@@ -177,7 +177,7 @@ What changed decides which rows apply. Hard Rule 17 says which long checks the a
 | The costs with which the engine plans a block, or code that they describe | `just check-device-cost-table` |
 | The RAM reader or its checks | `just check-device-ram-reader`, `just check-device-ram-reader-self-test` |
 | The timing program or its checks | `just check-device-ram-timing`, `just check-device-ram-timing-self-test`, `just test-emulator-runner`. `just ram-timing-unexecuted LEVEL` prints what a review has to read. |
-| The sound, the display, or the controls of the firmware | `just check-device-sound`, `just check-device-scenes`, `just check-device-silence` |
+| The sound, the display, or the controls of the firmware | `just check-device-sound`, `just check-device-scene limit`, `just check-device-silence` |
 | The measurement of the songs in the test build | `just check-device-song-times`, `just check-device-self-test-others`. `just song-times FILE` prints the table for answers of the unit. |
 | The test of CPU1, or the measurement of both cores | `just check-device-recovery`, `just check-device-stack-depth`, `just check-device-flash-code`, `just check-device-core-times`, `just check-device-self-test-others`. `just core-times FILE` and `just instruction-times FILE` print the tables for answers of the unit. |
 | What a control does, or its light | `just check-interface-map`, `just check-interface-map-self-test`, `just check-interface-controls`. `just interface-map-violations` prints each place that breaks a rule, and `just interface-map DIRECTORY` writes the map as a flowchart. |
@@ -200,16 +200,16 @@ What changed decides which rows apply. Hard Rule 17 says which long checks the a
 | The project store of `vave-project` | `just test-host-long`, which also runs the long tests of `vave-app`, `vave-engine`, and `vave-seq`, and `just test-host-store-search`, which takes hours |
 | Cargo features | `just check-host-features` |
 | `vave-unit`, for the Raspberry Pi 2 | `just unit-build`, which installs its pinned Rust release |
-| A shell script or a recipe | `just check-shell` |
+| A shell script or a recipe | `just check-shell`, which takes the changed files as arguments |
 | A workflow, or a recipe that `check` or `check-device` runs | `just check-workflows`, `just check-workflow-pins`, `just check-ci-jobs` |
-| `scripts/ci-scope` or `scripts/check-ci-jobs` | `just ci-scope-self-test`, `just check-ci-jobs-self-test`, `just check-shell` |
+| `scripts/ci-scope`, `scripts/ci-shard`, `scripts/ci_plan.py`, or `scripts/check-ci-jobs` | `just ci-scope-self-test`, `just check-ci-jobs-self-test`, `just check-shell` |
 | `scripts/emulator-queue` or `scripts/emulator-runner` | `just emulator-queue-self-test`, `just check-shell`. `just emulator-queue` shows what runs in all worktrees and what waits. |
 | The scripts of the flash gate | `just flash-gate-self-test`, `just check-shell` |
 | `scripts/interface-page` | `just interface-page-self-test`, `just check-shell` |
 | `scripts/publish-page`, or the scripts that build the pages | `just publish-page-self-test`, `just page-files-self-test`, `just interface-page-build`, `just emulator-page-build`, `just check-shell` |
 | A checker | Its recipe that ends in `-self-test` |
 
-`just check` needs network access for the advisory database, and its first run for Pillow. CI also runs `check-host-features`, `check-host-msrv`, `unit-build`, `test-host-long`, `coverage`, `interface-page-build`, and `check-device`, which `just check` leaves out. Neither runs `test-host-store-search`.
+`just check` needs network access for the advisory database, and its first run for Pillow. CI also runs `just check-self-tests` and `just check-long`, which `just check` leaves out. `just ci-shard plan` prints every job of CI. No run holds `test-host-store-search`.
 
 ## References
 
