@@ -24,7 +24,7 @@ use vave_recovery::Path;
 
 use crate::{
     LIGHTS_MILLIS, end_step,
-    flash_store::{self, BATTERY_LIMIT, PAUSE_TICKS, in_the_dark},
+    flash_store::{self, BATTERY_LIMIT, has_rested, in_the_dark},
     now, recovery, scanner,
     second_core::Player,
     send, zeros,
@@ -186,7 +186,8 @@ impl Output {
         let Some(mut stream) = self.stream.take() else {
             return;
         };
-        while cycles().wrapping_sub(LAST_END.load(Ordering::Relaxed)) < PAUSE_TICKS {
+        let pause = || cycles().wrapping_sub(LAST_END.load(Ordering::Relaxed));
+        while !has_rested(pause()) {
             recovery::report(Path::MainLoop);
             if stream.try_write_with_interval(|_| self.silence) == Refill::WouldBlock {
                 work();

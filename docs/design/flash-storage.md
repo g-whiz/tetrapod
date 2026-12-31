@@ -141,7 +141,7 @@ What an error leads to depends on whether the chip can have started an operation
 
 The limits are 2 s for an erase and 50 ms for a page, as in felucca-bsp [BSP-WAIT]. The 20 ms after `99` are also its choice. It gives up to 12 ms as the recovery time of common flash chips after an interrupted erase, and states that the P25Q80 has both commands [BSP-FLASH]. The data sheet of the UC25HQ80 describes `66` and `99` and gives 40 us (Section 9.37 and page 53).
 
-The design counts with masked interrupts for about 20 ms in a normal erase and for about 3 ms in a page. On the unit, the erase took 14.5 ms and the longest page 2.15 ms (Section 3.2). The transfer of a page adds about 0.2 ms at 13.3 MHz (calculated). The longest masked time is about 4 s: SPI0 fails just before the limit of 2 s, and the routine waits 2 s more. The waits before step 7 add at most 10 ms. The watchdog expires after 8 s, and Section 5.3 allows an operation only if the last feed is at most 0.5 s old. It therefore does not cut a wait short (calculated from Section 5 of `docs/design/recovery-core.md`).
+The design counts with masked interrupts for about 20 ms in a normal erase and for about 3 ms in a page. On the unit, the erase took 14.5 ms and the longest page 2.15 ms (Section 3.2). The transfer of a page adds about 0.2 ms at 13.3 MHz (calculated). The longest masked time is about 4 s: SPI0 fails just before the limit of 2 s, and the routine waits 2 s more. The waits before step 7 add at most 10 ms. The watchdog expires after 8 s, and Section 5.3 allows an operation only if the last feed is at most 1 s old. The longest masked time therefore ends at most 5 s after a feed, and 3 s are left (calculated from Section 5 of `docs/design/recovery-core.md`). Nobody has measured the 8 s on the unit.
 
 After a reset of the cores, the store finds an interrupted save at the next start, which Section 7.3 of `docs/design/project-format.md` covers. The count of failed starts is 0 once the firmware has run for 30 s, so one such reset does not lead to download mode.
 
@@ -159,7 +159,7 @@ The store counts a place as failed when a write failed, and tries another one (S
 Two rules keep refusals rare:
 
 - The glue checks the battery once, before `Store::save` or `Store::delete`, and not before each operation. A count that falls below the limit during a save does not end it. The firmware gives the interface the same limit, so SAVE, a copy, and a deletion are dark below it (Section 3.5 of `docs/design/interface-code.md`). Only a count that falls between the press and the save ends with the sign of a failure.
-- An operation masks interrupts for up to 20 ms, so the reports of Section 5.3 are old afterwards. Before each operation, the glue calls `StoreFlash::wait` with open interrupts, which waits until the audio path and the USB poll have reported again and the watchdog has been fed. It waits at most 100 ms (a choice of this project) and then refuses. The glue then masks the interrupts for `erase_now` or `program_now`, which look at the reports once more and do not wait. Each look reads the reports first and the clock after them, so that a report from an interrupt in between does not count as an old one. The main loop cannot report while the driver waits, but it has just called the step, and a step holds at most one erase and one page.
+- An operation masks interrupts for up to 20 ms, so the reports of Section 5.3 are old afterwards. Before each operation, the glue calls `StoreFlash::wait` with open interrupts, which waits until the audio path and the USB poll have reported again. The watchdog needs no new feed, as long as the last one is recent enough. It waits at most 100 ms (a choice of this project) and then refuses. The glue then masks the interrupts for `erase_now` or `program_now`, which look at the reports once more and do not wait. Each look reads the reports first and the clock after them, so that a report from an interrupt in between does not count as an old one. The main loop cannot report while the driver waits, but it has just called the step, and a step holds at most one erase and one page.
 
 ### 4.5. Reading
 
@@ -191,9 +191,24 @@ If the chip stays busy, the driver resets the cores while CPU1 waits. Only a res
 
 The start that writes in step 2 holds CPU1. `vave-firmware-store` first tests at each start whether CPU1 can wait: 32 times, CPU1 waits, the reading routine turns the window off and on, and both processors then add up the same 512 words of the application through the window. If a sum differs, or CPU1 does not answer, nothing is written until the next start. This is U11 of Section 7.2 with fewer looks.
 
-Between two operations, `flash_projects.rs` waits until 350 ms have passed since the end of the last one. The driver asks for a feed of the watchdog after each operation, and learns of it up to 300 ms late (Section 5.3). Meanwhile the main loop fills the output with zeros, polls the controls, and draws. The interface obeys no press. The service interrupt also runs there and feeds the watchdog.
+Between two operations, `flash_projects.rs` leaves the interrupts open for one of two times:
 
-A small project took 19 operations and 6.6 s in the emulator. Nearly all of this is the pause of 350 ms, so the times of the chip change it little. The largest project so far, with 13,431 bytes, needs about 60 operations and 21 s (calculated). A rule that asks only for a feed that is at most 0.5 s old would allow several operations for each feed, and a save would take about 1 s (calculated). That rule would be weaker, so it is left to a decision (question 11). The longest pause is one step that erases sector 0, with 23 ms by the times of Section 3.2 (calculated).
+- The short pause lasts 20 ms. It follows while the last feed that the firmware has noted is at most 0.8 s old.
+- The long pause lasts 350 ms. It follows when the last feed is older. The recovery core feeds every 250 ms, so the driver knows of a new feed at its end, and the count begins again.
+
+The limit of 0.8 s is 0.2 s below that of Section 5.3, so the short pause and the checks before the operation do not lead to a refusal. The age counts real time, which holds the masked times and the pauses. After an operation that takes unusually long, the last feed is too old, so a long pause follows at once. Meanwhile the main loop fills the output with zeros, polls the controls, and draws. The interface obeys no press.
+
+These are times of the emulator, with the times of the chip from Section 3.2:
+
+| Write | Operations | From the first operation to the last |
+| --- | --- | --- |
+| Save of a small project | 19 | 0.48 s |
+| Copy of a project with as many notes as a song can have | 38 | 1.2 s |
+| Deletion | 4 | 0.08 s |
+
+No operation there began more than 0.25 s after a feed, and no two feeds lay more than 0.28 s apart, because the core also feeds in the short pauses. A project of about 60 operations would take about 2 s (calculated). The fade before a write is not in these times.
+
+The longest pause of the sound is one step that erases sector 0, with 23 ms by the times of Section 3.2 (calculated).
 
 Loading and scanning only read the window. They need no standstill.
 
@@ -211,7 +226,7 @@ Outside a save, a wild jump therefore finds no code that sends `06`. The checks 
 
 While the controller is off, an exception would jump into the window and run whatever the bus returns. In the images with the feature `store-read`, the entry of exceptions in `exception_entry.rs` therefore lies in RAM for good, so vector 1 always points there. In all other images it lies in flash. It stays as it is: it masks interrupts and waits for the watchdog, without a stack. CPU1 needs an entry in RAM for its own exceptions too, because it waits in its loop while the window is gone. In these images, its part of the entry reads the register with the shared causes itself. In all others, it asks the recovery core, which lies in the flash. After such an exception, CPU1 stands still in RAM, the operation ends as usual, and the firmware holds CPU1 when it does not go on afterwards.
 
-If the exception happens during an erase, the chip finishes the erase while the entry waits. At least 7.5 s remain until the watchdog resets the cores, because the last feed is at most 0.5 s old (calculated).
+If the exception happens during an erase, the chip finishes the erase while the entry waits. At least 7 s remain until the watchdog resets the cores, because the last feed is at most 1 s old (calculated).
 
 ## 5. Limits in Code
 
@@ -259,7 +274,7 @@ The raw transfers of checks 1, 4, and 6 stop both cores for a short time, so the
 | The battery count is at least 565 and at most 10 s old (Section 5.6) | Once, before `Store::save` or `Store::delete` |
 | The writing routine equals its original in flash, word by word | Before the writing routine, because the original is unreadable later |
 | The main loop, the audio path, and the USB poll have each reported progress in the last 250 ms | Before the writing routine, after the wait of Section 4.4 |
-| The last feed of the watchdog is at most 0.5 s old | Before the writing routine, and again in it after the gates are closed |
+| The last feed of the watchdog is at most 1 s old | Before the writing routine, and again in it after the gates are closed |
 | Both halves of the audio buffer hold only zeros | Before the writing routine, and again in it after the gates are closed, because an interrupt could have written a block between the two |
 | The caller runs on CPU0, both gates are closed, and CPU1 is held or has answered | In the writing routine |
 | The memory-copy unit is idle | In the writing routine |
@@ -269,7 +284,7 @@ The raw transfers of checks 1, 4, and 6 stop both cores for a short time, so the
 | The control word of the controller is the expected one | In the writing routine, before the controller goes off |
 | The identifier and both status registers are the expected ones, and after `06` the first one shows the permission to write and an idle chip | In the writing routine, before the erase or program |
 
-The two rows about progress and the watchdog close a gap. The recovery core stops feeding the watchdog when a path has made no progress for 2 s. If the audio path died some seconds ago, the watchdog could otherwise expire in the middle of an erase. The recovery core does not publish the time of its last feed. The firmware therefore notes a time 300 ms before each run of the core. It is never later than the last feed while every path reports, because the core then feeds every 250 ms (Section 5 of `docs/design/recovery-core.md`). The 50 ms more are for a feed that waits for the bridge to the watchdog (a choice of this project).
+The two rows about progress and the watchdog close a gap. The recovery core stops feeding the watchdog when a path has made no progress for 2 s. If the audio path died some seconds ago, the watchdog could otherwise expire in the middle of an erase. The recovery core does not publish the time of its last feed, and it drops a feed whose transfer to the watchdog fails. The firmware therefore infers one: after each run of the core, it notes a time 300 ms earlier, but only once interrupts have been open for 300 ms since the last operation. While every path reports, the core feeds every 250 ms (Section 5 of `docs/design/recovery-core.md`), so the noted time is not later than the last feed. The 50 ms more are for a feed that waits for the bridge to the watchdog (a choice of this project). A feed during a short pause is likely, but the driver does not count on it.
 
 The bounds of the store are constants inside the instructions of the routine. A table in RAM could be overwritten, and one in flash cannot be read at that moment.
 
@@ -322,7 +337,7 @@ The alternatives are protection from the start until the power goes off, and non
 
 ### 5.6. Battery
 
-Section 7.3 of `docs/design/project-format.md` asks for a battery count below which the firmware does not save, and no measurement gives it. Until then, the limit is 565, the value that the gate uses for a flash (Section 8.1 of `docs/design/device-access.md`). It is checked once, before a save or a deletion starts, and it applies from step 2 on. The interface of step 3 uses the same number and has none of its own (Section 5.14 of `docs/design/interface.md`). The value stays for the first test on the unit. The voltage of a battery falls slowly, so it does not change much during a save, which takes up to 20 s (inferred).
+Section 7.3 of `docs/design/project-format.md` asks for a battery count below which the firmware does not save, and no measurement gives it. Until then, the limit is 565, the value that the gate uses for a flash (Section 8.1 of `docs/design/device-access.md`). It is checked once, before a save or a deletion starts, and it applies from step 2 on. The interface of step 3 uses the same number and has none of its own (Section 5.14 of `docs/design/interface.md`). The value stays for the first test on the unit. The voltage of a battery falls slowly, so it does not change much during a save, which takes a few seconds at most (inferred).
 
 The builds of steps 2 and 3 also refuse without a reading. It takes the last count and does not know its age. The interrupt that reads the count also polls USB, and the driver refuses when that poll has stopped (Section 5.3).
 
@@ -367,7 +382,12 @@ The checks of `just check-device-store` are these. Check 7, the battery count in
 - SAVE is dark after the start, lit after a new note, and dark after the save. After a restart, the list shows, the project opens and plays, and the chip holds the same project.
 - A battery count of 564, with which SAVE is dark, and lit again at 620. A chip with another identifier, with which SAVE stays lit. No erase and no page follow in either case.
 - A first save, a save of a changed project over it, and a deletion, with the power cut at each erase and page of the three in turn, with no part of the operation done, with the first half of its bytes, and with all of it. The end of one operation leaves the chip as it is before the next one, so the check runs each content of the chip once. After the restart, the old or the new project loads without a fault and plays. Without a project, which is the state before the first save and after the deletion, an empty one opens and SAVE lights up after a change.
+- A save right after the song was stopped, while its last notes fade.
+- A copy of a project with a full song, and the deletion of the original. The copy and both slots are checked.
+- A chip that needs 400 ms and one that needs 1.9 s for each erase, and 45 ms for a page, just below the limits of the driver. The watchdog does not expire, and the project is saved.
 - A chip that stays busy at an erase. The firmware resets the cores, and the next start can save.
+
+The first save, the copy, and the deletion also have a limit on their time and on their number of operations, and no operation may begin more than 1 s after a feed of the watchdog. The model of the bus needs 0.6 us for a byte, as SPI0 does at 13.3 MHz.
 
 In each scenario, the runner also makes checks 1, 3, and 4 below, and fails if CPU1 leaves the RAM while the window is off.
 
@@ -543,14 +563,14 @@ Questions for the owner:
 3. Answered for step 2 on 2026-12-30: without the protection. Open for step 3: may the driver protect the boot area with the protection bits of the chip while it saves (Section 5.4)? This project recommends it. It is the only barrier that also stops a wrong address on the bus. In return, the firmware writes a register of the chip that also decides how the chip starts. The setting ends at power-off. A mistake in the driver could make it permanent. The unit would then still start, and M-Flasher can clear it through M-Bootloader (inferred from the code of M-Bootloader).
 4. Answered for step 2 on 2026-12-30: without a dongle. Open for step 3: shall a recovery dongle be built and tested before it? Nothing that has been tried so far can repair a damaged boot area. This project recommends it, because step 2 is the first time that code of this project writes flash while it runs.
 
-11. May the driver make several operations for each feed of the watchdog, as long as the last feed is at most 0.5 s old (Section 4.6)? A save would take about 1 s in place of 7 to 21 s. The proposal of this project is a pause of 20 ms in place of 350 ms (all figures calculated):
+11. Settled on 2026-12-31 by the coordinating agent, within the conditions of a review of 2026-12-30: the driver may make several operations for each feed of the watchdog (Section 4.6). The review asked for four things:
 
-    - The driver would no longer ask for a feed after each operation. The 0.5 s, the reports of the audio path and of the USB poll after each operation, and every other check of Section 5.3 stay.
-    - Between two operations, the interrupts are open for 20 ms. The service interrupt then runs about 200 times, and the recovery core feeds every 250 ms, as it does without a save. An operation begins at most 0.5 s after a feed and masks interrupts for at most about 4 s, which leaves 3.5 s of the 8 s of the watchdog.
-    - What gets lost is the certainty that a feed has happened between any two operations. The driver would notice missing feeds only when the last one is more than 0.5 s old.
-    - A small project of 19 operations would take about 0.4 s, and the largest one of about 60 operations about 1.4 s.
+    - The audio path and the USB poll still have to report after each operation.
+    - The pause stays outside the masked part.
+    - The time of the last feed comes from a real feed. This is met only by inference (Section 5.3). A report from the recovery core would be better, but changes its attested hash.
+    - The change gets its own run with a power cut at every operation, which `just check-device-store-projects` makes.
 
-    A review of 2026-12-30 called this safe under four conditions: the reports stay, the pause stays outside the masked part, the time of the last feed comes from a real feed, and the change gets its own run with a power cut at every operation. The third condition is not met. The recovery core does not tell the firmware when it feeds, and it drops a feed whose transfer to the watchdog fails, so `note_feed` only assumes a feed at most 300 ms ago. The core would have to report its feeds, which changes its attested hash. The pause therefore stays at 350 ms. The 8 s of the watchdog have not been measured on the unit.
+    A limit of 1.5 s after a long pause was also considered. It would leave 2 s of the 8 s and save little time, because the pauses are only a part of a save.
 
 Technical questions:
 

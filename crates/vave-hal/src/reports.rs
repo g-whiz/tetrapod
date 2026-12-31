@@ -35,6 +35,9 @@ pub enum Reporter {
 }
 
 impl Reports {
+    /// The oldest feed of the watchdog, in ticks, with which an operation may begin.
+    pub const LONGEST_FEED_AGE: u32 = FEED_AGE;
+
     /// Creates reports of paths that have never run.
     #[must_use]
     pub const fn new() -> Self {
@@ -60,8 +63,17 @@ impl Reports {
         time.store(now, Ordering::Relaxed);
     }
 
-    /// Returns whether every path runs, and the ones that an operation holds up have reported
-    /// since the last one ended.
+    /// Returns how many ticks ago the watchdog was fed, or `None` if it never was. No later
+    /// note than `now` may exist.
+    #[must_use]
+    pub fn feed_age(&self, now: u32) -> Option<u32> {
+        let fed = self.watchdog.load(Ordering::Relaxed);
+        (fed != 0).then(|| now.wrapping_sub(fed))
+    }
+
+    /// Returns whether every path runs, and the audio path and USB have reported since the last
+    /// operation ended, which held them up. For the watchdog, only the age of its feed counts,
+    /// so several short operations can follow one feed.
     ///
     /// `ticks` reads the clock. This happens after the reports are read, because one that an
     /// interrupt makes in between would otherwise lie after the present time and look very old.
@@ -78,6 +90,6 @@ impl Reports {
         is_fresh(main_loop, REPORT_AGE, None)
             && is_fresh(audio, REPORT_AGE, last_end)
             && is_fresh(usb, REPORT_AGE, last_end)
-            && is_fresh(watchdog, FEED_AGE, last_end)
+            && is_fresh(watchdog, FEED_AGE, None)
     }
 }

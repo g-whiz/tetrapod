@@ -35,8 +35,9 @@ const EARLY_WAIT: u32 = 10 * TICKS_PER_MS;
 const ERASE_WAIT: u32 = 2_000 * TICKS_PER_MS;
 const PROGRAM_WAIT: u32 = 50 * TICKS_PER_MS;
 const RESET_WAIT: u32 = 20 * TICKS_PER_MS;
-/// The oldest feed of the watchdog with which an operation may begin.
-pub(crate) const FEED_AGE: u32 = 500 * TICKS_PER_MS;
+/// The oldest feed of the watchdog with which an operation may begin. The longest one masks the
+/// interrupts for about 4 s, and the watchdog expires after 8 s.
+pub(crate) const FEED_AGE: u32 = 1_000 * TICKS_PER_MS;
 
 // How often a wait looks before it ends without the timer. One that reads the status takes at
 // least 1.2 us on the bus, and another one an estimated 8 to 20 cycles of the processor. The

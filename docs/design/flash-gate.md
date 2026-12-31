@@ -127,7 +127,7 @@ On the Raspberry Pi 2, the errors that programs print go to a file of the attemp
 
 For `flash-approved`, a valid stamp stands for the runs of `silence`, `sound`, `recovery-block`, and `recovery` in every row (Section 5.2).
 
-Three rows are weaker than the requirement for now. A test build is silent and the firmware has no USB audio, so `sound` runs on the release build of the same commit instead. The builds without a store save nothing, so for them the flash code check and the unchanged flash replace the test with a known pattern. For `vave-firmware-store`, `just check-device-store-projects` makes this test (Section 6.2 of `docs/design/flash-storage.md`), and the gate does not run it. The toolchain archives are checked when they are unpacked, and nothing checks the unpacked compiler, standard library, LLVM tools, Cargo, and packager again.
+Three rows are weaker than the requirement for now. A test build is silent and the firmware has no USB audio, so `sound` runs on the release build of the same commit instead. The builds without a store save nothing, so for them the flash code check and the unchanged flash replace the test with a known pattern. For `vave-firmware-store`, the check `saving` makes this test. The toolchain archives are checked when they are unpacked, and nothing checks the unpacked compiler, standard library, LLVM tools, Cargo, and packager again.
 
 The gate shows each line of a check when the check prints it. A check that waits in the queue of the emulator runs (Section 8.2 of `docs/design/device-toolchain.md`) says so at once.
 

@@ -166,7 +166,7 @@ fn a_refused_save_leaves_the_place_in_use() {
             device.settings.audio_buffer = 0x01c7_fc00;
         }),
         (Refusal::Watchdog, |device| {
-            device.settings.delay_before_gates = 600 * MILLISECOND;
+            device.settings.delay_before_gates = 1_100 * MILLISECOND;
         }),
         (Refusal::Routine, |device| {
             device.settings.has_wrong_routine = true;
@@ -227,7 +227,7 @@ fn a_refusal_in_the_middle_of_a_save_closes_the_flash() {
 }
 
 #[test]
-fn each_path_has_to_report_again_after_an_operation() {
+fn no_operation_begins_without_the_report_of_a_path() {
     let all = [
         Reporter::MainLoop,
         Reporter::Audio,
@@ -238,11 +238,40 @@ fn each_path_has_to_report_again_after_an_operation() {
         let mut unit = Unit::new();
         let reporters = &mut unit.device().settings.reporters;
         reporters.retain(|reporter| *reporter != missing);
-        // The limit of the watchdog is 500 ms, and that of the others 250 ms.
-        unit.device().pass(510 * MILLISECOND);
+        // The limit of the watchdog is 1 s, and that of the others 250 ms.
+        unit.device().pass(1_010 * MILLISECOND);
         assert_eq!(unit.flash().open(), Err(Refusal::Reports), "{missing:?}");
         assert!(!unit.take_log().iter().any(can_change));
     }
+}
+
+/// Returns how many erases the driver carries out, 90 ms apart, without the report of a path.
+fn erases_without(missing: Reporter) -> u32 {
+    use vave_project::{FlashPlace, ProjectFlash as _, SectorIndex};
+
+    let mut unit = Unit::new();
+    unit.flash().open().unwrap();
+    let reporters = &mut unit.device().settings.reporters;
+    reporters.retain(|reporter| *reporter != missing);
+    let (place, sector) = (FlashPlace::new(0).unwrap(), SectorIndex::new(0).unwrap());
+    for erases in 0..20 {
+        unit.device().pass(90 * MILLISECOND);
+        if unit.flash().erase(place, sector).is_err() {
+            assert_eq!(unit.last_refusal(), Some(Refusal::Reports), "{missing:?}");
+            return erases;
+        }
+    }
+    panic!("{missing:?} is never asked for");
+}
+
+/// An erase of the simulated chip takes less than 1 ms.
+#[test]
+fn some_operations_may_follow_one_feed_and_none_an_old_report() {
+    for path in [Reporter::Audio, Reporter::Usb] {
+        assert_eq!(erases_without(path), 0, "{path:?}");
+    }
+    let erases = erases_without(Reporter::Watchdog);
+    assert!((9..=11).contains(&erases), "{erases}");
 }
 
 #[test]
