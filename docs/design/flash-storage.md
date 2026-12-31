@@ -134,7 +134,7 @@ What an error leads to depends on whether the chip can have started an operation
 | The chip stays busy, and SPI0 works | The same as above. No operation of this driver is running. | At the limit, send `66` and `99`, wait 20 ms, and reset the cores. The controller stays off. |
 
 - `66` and `99` go over the same bus as every other command, so they cannot help when SPI0 has failed. `fm1` also only waits and resets in this case [RUST-RAM].
-- An error before step 7 does not reset the cores. The one exception is a control word that is still wrong after 3 attempts in step 10, because no code in flash can run then. The raw reads at the start take the same path, and a lasting fault of SPI0 would otherwise lead to download mode after 3 starts, although the firmware works without storage.
+- An error before step 7 does not reset the cores, with two exceptions. One is a control word that is still wrong after 3 attempts in step 10, because no code in flash can run then. The other is a byte that the step of Section 5.7 refuses. The routine then cannot know what the chip has got, so it does the same as after an error of SPI0 from step 7 on. The raw reads at the start take the same path, and a lasting fault of SPI0 would otherwise lead to download mode after 3 starts, although the firmware works without storage.
 - Part of a page can be programmed if SPI0 fails in the middle of step 7, because the chip starts when chip select goes high after a whole byte (Section 9 of [UC25HQ80]). The error therefore counts as a started operation.
 - After any error of SPI0, the firmware makes no further operation until the next start. If the chip had accepted `06` before, it still waits for an erase or program, but none follows.
 - The routine never turns the controller on while an operation of this driver may be running.
@@ -362,46 +362,60 @@ If the processor jumps by itself while the chip listens, code of another transfe
 
 The writing routine therefore keeps a word in RAM, the step, that says which byte of which command the chip expects next. These rules apply to it:
 
-1. Each transfer has a step of its own, and the byte goes out only if the word holds it. A command also needs its own code: the routine compares the sum of the step and the byte. The bytes of an address are added to the next step, so the next transfer sees whether the chip has the right one.
-2. If the step does not fit, nothing is sent. The routine sets chip select high, and refuses or resets the cores as after an error of SPI0.
-3. The word is 0 while a transfer runs. The byte and the change of the step are one instruction, a store that also changes the register with its address, which was calculated from the step. The word returns to its first value only after chip select is high.
-4. The routine selects the chip only if chip select is high and the word has its first value.
+1. Each transfer has a step of its own, and the byte goes out only if the word holds it. The bytes of an address are added to the next step, so the next transfer sees whether the chip has the right one.
+2. A byte goes out only if SPI0 is on and does not show the end of an earlier byte.
+3. The word is 0 when the byte goes out. The routine then stores the next step with a number added that says "on its way". It subtracts that number only together with the bit with which SPI0 shows the end of the byte. Until then, the word fits no transfer.
+4. The routine calculates the address of the data register from the word, and the next step from that address behind the byte. A jump over one of the parts thus leaves a word that fits nothing, or a byte that goes to another address.
+5. The word gets its first value back only if it stood at the end of a command and chip select is high. The routine selects the chip and turns the window on only with this value, and it opens the gates only if the window is on.
+6. If the step does not fit, nothing is sent. The routine sets chip select high. It refuses only if the chip surely has less than a whole address. Otherwise it waits as long as an erase may take, with the window off, and resets the cores.
 
-A plain count of the bytes was not enough, because a jump can lead to the same number in another command, to the place between the comparison and the byte, or over the byte.
+The words of the steps have nothing in common, and no difference between two of them is a byte. A step is in a register of the processor only in the few instructions that use it. The addresses of the registers that select the chip, set SPI0 up, or turn the window on are loaded just before each use, because a jump could otherwise use one that is left over for a write.
 
-The steps lie 300 apart, which is more than a byte, so a wrong byte never looks like another step. All transfers keep the byte in the same register. A jump into the middle of a comparison skips it, and otherwise found the byte of another transfer there.
+`just device-store-jumps` tries the jumps one after the other: from each instruction of an erase and of a page at which the chip may write and has at most 6 bytes, to each halfword of the routine. A byte takes time in this trial, only the bytes count that the chip has got, and the chip ignores the bits of an address above its 1 MiB. No source says what SPI0 does with a byte that is written while another one is on its way. Each jump for which this matters is therefore tried under three rules: the early byte is lost, it starts the transfer again, or it waits its turn. After the jump, the routine runs on until it has ended or reset the cores.
 
-`just device-store-jumps` tries the jumps one after the other: from each instruction of an erase and of a page at which the chip may write and has at most 6 bytes, to each halfword of the routine. A jump fails if it changes something outside the store, or if a command other than those of Section 5.3 reaches a chip that may write, such as `01`. These were the results on 2026-12-31:
+A jump is wrong in one of three ways:
 
-| Routine | Operation | Jumps | Right place | Elsewhere in the store | Wrong |
-| --- | --- | --- | --- | --- | --- |
-| Without the step | Erase | 868,824 | 70,458 | 1,685 | 8,394 |
-| Without the step | Page | 1,088,224 | 254,130 | 2,042 | 8,354 |
-| With the step | Erase | 1,560,168 | 138,274 | 0 | 0 |
-| With the step | Page | 1,923,648 | 366,674 | 0 | 0 |
+- Outside: Something outside the store changes, or a command that Section 5.3 does not name reaches a chip that may write. The trial allows `00` and `FF`, which the chip does not know.
+- Elsewhere: Another place in the store changes, or the right one in another way.
+- Busy: The window or the interrupts come back while the chip works.
 
-All other jumps changed nothing. A page at the right place can hold wrong bytes, which the store finds when it reads back.
+These were the results on 2026-12-31. The first routine has no step. The second one, of commit `4eb33a030`, had a weaker step and was never merged:
 
-Random jumps were tried again too, one in each operation, at the moment when the chip gets the first bytes of the command. The program that makes them belongs to a review and is not in the repository:
+| Routine | Operation | Early byte | Jumps | Right place | Outside | Elsewhere | Busy |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| First | Erase | Lost | 1,219,864 | 79,856 | 15,073 | 4,334 | 25,508 |
+| First | Erase | Starts again | 1,219,864 | 78,715 | 16,982 | 4,226 | 22,169 |
+| First | Erase | Waits | 1,219,864 | 101,400 | 16,925 | 4,358 | 28,792 |
+| First | Page | Lost | 1,544,576 | 262,364 | 20,371 | 4,657 | 104,273 |
+| First | Page | Starts again | 1,544,576 | 259,468 | 20,935 | 5,168 | 101,460 |
+| First | Page | Waits | 1,544,576 | 296,137 | 22,914 | 4,861 | 115,044 |
+| Second | Erase | Lost | 1,973,976 | 84,293 | 18 | 24,455 | 62,014 |
+| Second | Erase | Starts again | 1,973,976 | 83,080 | 128 | 24,253 | 53,027 |
+| Second | Erase | Waits | 1,973,976 | 122,513 | 8 | 24,379 | 78,341 |
+| Second | Page | Lost | 2,516,400 | 258,991 | 513 | 30,329 | 199,311 |
+| Second | Page | Starts again | 2,516,400 | 256,404 | 439 | 30,051 | 191,217 |
+| Second | Page | Waits | 2,516,400 | 303,212 | 46 | 30,034 | 217,872 |
+| Present | Erase | Lost | 7,852,936 | 503,342 | 0 | 0 | 0 |
+| Present | Erase | Starts again | 7,852,936 | 501,095 | 0 | 0 | 0 |
+| Present | Erase | Waits | 7,852,936 | 741,174 | 0 | 0 | 0 |
+| Present | Page | Lost | 9,887,056 | 1,485,535 | 0 | 0 | 0 |
+| Present | Page | Starts again | 9,887,056 | 1,493,797 | 0 | 0 | 0 |
+| Present | Page | Waits | 9,887,056 | 1,889,681 | 0 | 0 | 0 |
 
-| Routine | Operation | Trials | Outside the store |
-| --- | --- | --- | --- |
-| Without the step | Erase at `0xEE000` | 1,600 | 33 |
-| Without the step | Erase at `0xF2000` | 240 | 3, at `0xFF000` |
-| Without the step | Page at `0xF2000` and `0xF2200` | 6,400 | 62, of which 7 at `0x00000` |
-| With the step | Erase at `0xEE000` and `0xF2000` | 12,800 | 0 |
-| With the step | Page at `0xF2000` and `0xF2200` | 6,400 | 0 |
+The other jumps changed nothing or only the right place. A page at the right place can hold wrong bytes, which the store finds when it reads back.
 
-The reading routine has no step. The same trial made 763,968 jumps in it. In 6,624 of them, the chip got a command that the routine must not send, such as `FF`, `00`, `20` without an address, or `01`, but none of them changed the chip, because the routine never sends `06` and the chip did not have the permission to write.
+The reading routine has no step. The same trial made 1,363,536 jumps in it. In 11,745 to 18,855 of them, by the rule for an early byte, the chip got a command that the routine must not send, such as `20` without an address. None of them changed the chip, because the routine never sends `06` and the chip did not have the permission to write.
 
-The step makes the writing routine 11,184 bytes long instead of 8,776. In the emulator, with the times of the chip from Section 3.2, the window is off for 14.52 ms in an erase, as before, and for 2.402 ms in a page instead of 2.395. The longest masked time of Section 4.3 is made of time limits and stays the same. The save of a small project takes 0.48 s as before, and the copy of a full song 1.198 s instead of 1.196.
+The first routine has 8,776 bytes, the second one 11,184, and the present one 24,656. In the emulator, with the times of the chip from Section 3.2, the window is off for 14.52 ms in an erase with each of them. In a page, it is off for 2.395 ms with the first routine and for 2.425 ms with the present one. The save of a small project takes 484 ms instead of 481, and the copy of a full song 1,203 ms instead of 1,196. The longest masked time of Section 4.3 is made of time limits and stays the same.
 
 These cases remain:
 
 - The trials make one jump. Two faults at once, or a jump together with a changed register, can still get through.
+- The codes `20` and `02` and the bytes of an address or a page are in a register of the processor when they go to SPI0. The routine compares the codes and the address just before, but a fault that changes the register in the few instructions between the comparison and the store stays unseen. The codes of all other commands are constants of the instruction that sends them.
+- The trials end with the instruction that starts the erase or the program. A jump from the wait behind it can turn the window on or open the gates while the chip works, because the step has its first value again. A processor that then reads code through the window gets wrong bytes. The chip takes no other erase or program during that time.
 - The trials keep the registers as they are at the jump, and cover the start of a page of 256 bytes, not the jumps in the rest of it. A jump there finds the step of the contents, and the chip already has the right address.
-- The routine without the step wrote one sector on the unit in step 2 of Section 7.1. The one with it has only run in the emulator and on the host.
-- The trials use the model of the chip in the emulator, with all code of the routine and none of the rest of the firmware.
+- The trials use the image `vave-store-check`. The routine in `vave-firmware-store` has the same bytes. The one in `vave-firmware-store-sector` has other limits for the address, and nobody has tried the jumps in it.
+- The trials use a model of the chip and of SPI0 with all code of the routine and none of the rest of the firmware. The routine has not run on the unit in this form. It sends the codes `20` and `02`, the bytes of an address, and the contents of a page with a store that also changes the register with its address. No source shows this instruction with a register of the hardware, so the silent build of step 2 (Section 7.1) is to test it before the build that saves (proposal).
 - A jump from other code into the writing routine during a save finds the step in its place on the stack only by chance. The trials do not cover it.
 
 ## 6. Tests
@@ -409,7 +423,7 @@ These cases remain:
 ### 6.1. On the Host
 
 - Every place with every sector and every page gives an address in the store, each address occurs once, and together they cover the store.
-- The driver runs with a simulated chip that knows the commands. The chip refuses a command without `06`, wraps inside a page, and stays busy for a time. The tests save, delete, and load projects with it, make each check fail in turn, change the address before each of its bytes, let SPI0 fail at bytes from the start of a save on, leave the step at the end of a command as it was, and cut the power in each erase and each program, before, in the middle of, and after its effect.
+- The driver runs with a simulated chip that knows the commands. The chip refuses a command without `06`, wraps inside a page, and stays busy for a time. The tests save, delete, and load projects with it, make each check fail in turn, change the address before each of its bytes, let SPI0 fail at bytes from the start of a save on, leave the step at the end of a command as it was, let SPI0 show a wrong state before and after a byte, and cut the power in each erase and each program, before, in the middle of, and after its effect.
 
 ### 6.2. In the Emulator
 
@@ -471,7 +485,7 @@ The checks of the sound and of its time play the demo song, which this build hol
 9. Routine in RAM: Before the first step of a save and after the last one, also after an error, the buffer of the routine holds only zeros.
 10. Wrong answers: A chip that gives a wrong identifier or status, or always the same byte, gets no erase or program. If it does so after an operation has begun, the cores are reset.
 11. Control word: A register that reads another word once, or always, in a stable bit leads to the repetition or the reset. A changed bit that U1 found unstable leads to nothing.
-12. Jumps: The processor jumps from each instruction that Section 5.7 names to the halfwords around each transfer and to each 16th of the others. The full trial takes 1.4 minutes, and this part of it about 25 s beside the other checks. No other check finds a transfer that leaves out its step.
+12. Jumps: The processor jumps from each instruction that Section 5.7 names to the halfwords around each transfer and to each 64th of the others, under all three rules for an early byte. The full trial takes 5 to 10 minutes, and this part of it about 1.5 minutes. No other check finds a transfer that leaves out its step.
 13. Whole store: The firmware saves, deletes, and loads projects over many restarts. The emulator cuts the power at each erase and each program in turn, and the store has to load the old or the new version.
 
 ### 6.3. What the Emulator Cannot Show

@@ -579,7 +579,7 @@ check-device-store: (device-build "vave-store-check")
     @scripts/check-flash-code --store target/device/vave-store-check.elf
     @scripts/emulator-runner run -- store target/device/vave-store-check.bin
 
-# Let the processor jump by itself, from each instruction of an erase and of a page at which the flash chip may write, to each halfword of the routine, and check that nothing outside the store changes. It takes about 1.5 minutes. check-device-store does it with the places where a jump is most likely to do harm, so this is for a change of the routine
+# Let the processor jump by itself, from each instruction of an erase and of a page at which the flash chip may write, to each halfword of the routine, and check that only the right place changes and that the flash window stays off while the chip works. It takes 5 to 10 minutes. check-device-store does it with the places where a jump is most likely to do harm, so this is only for a change of the routine, and CI does not run it
 [group('device')]
 device-store-jumps: (device-build "vave-store-check")
     @scripts/emulator-runner run -- store-jumps target/device/vave-store-check.bin
