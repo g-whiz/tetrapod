@@ -6,6 +6,8 @@
 
 #[path = "../../vave-firmware/src/emulator_log.rs"]
 mod emulator_log;
+#[cfg(target_os = "none")]
+mod exception_entry;
 mod mailbox;
 mod projects;
 #[cfg(target_os = "none")]
@@ -14,6 +16,7 @@ mod recovery;
 mod service;
 #[path = "../../vave-firmware/src/stop.rs"]
 mod stop;
+#[path = "../../vave-firmware/src/vector.rs"]
 mod vector;
 
 /// This image never sets up the panel, so it has no lights for [`stop`] to switch off.
@@ -23,6 +26,8 @@ mod panel_lines {
 
 use fm1::{Board, entry};
 use vave_hal::{Device, Facts, Reporter, Reports, StoreFlash};
+
+use crate::service::handle as handle_service;
 
 entry!(run);
 

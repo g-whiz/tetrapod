@@ -46,6 +46,7 @@ crates/vave-firmware/src/recovery.rs
 crates/vave-firmware/src/service.rs
 crates/vave-firmware/src/status.rs
 crates/vave-firmware/src/vector.rs
+crates/vave-firmware/src/exception_entry.rs
 crates/vave-firmware/src/zeros.rs
 crates/vave-firmware/src/stop.rs
 crates/vave-firmware/src/test_commands.rs
@@ -72,6 +73,7 @@ crates/vave-recovery/src/second_core.rs
 crates/vave-recovery/src/second_core_answer.rs
 crates/vave-recovery/src/supervisor.rs
 crates/vave-recovery/src/sysex.rs
+crates/vave-recovery/src/words.rs
 crates/vave-hal/store.ld
 crates/vave-hal/src/lib.rs
 crates/vave-hal/src/device.rs

@@ -25,8 +25,12 @@ mod record;
 #[cfg(test)]
 mod second_core;
 #[cfg(test)]
+mod sector_mark;
+#[cfg(test)]
 mod status_report;
 #[cfg(test)]
 mod supervisor;
 #[cfg(test)]
 mod sysex;
+#[cfg(test)]
+mod words;

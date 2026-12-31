@@ -9,6 +9,9 @@
 
 #[path = "../emulator_log.rs"]
 mod emulator_log;
+#[cfg(target_os = "none")]
+#[path = "../exception_entry.rs"]
+mod exception_entry;
 #[path = "../panel_lines.rs"]
 mod panel_lines;
 #[path = "../scanner.rs"]

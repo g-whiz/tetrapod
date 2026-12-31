@@ -46,6 +46,7 @@ mod second_core;
 mod second_core_answer;
 mod supervisor;
 mod sysex;
+mod words;
 
 pub use clock_record::{ClockRecord, ClockResult};
 pub use code_windows::CodeWindows;

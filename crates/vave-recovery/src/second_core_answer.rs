@@ -1,9 +1,7 @@
-use core::iter::zip;
-
 use crate::{
-    MESSAGE_BYTES, MESSAGE_HEADER, STATUS_BYTES, SecondCoreStart, Step, StepOutcome, StepReport,
+    MESSAGE_BYTES, STATUS_BYTES, SecondCoreStart, Step, StepOutcome, StepReport,
     message::own_message,
-    sysex::{join, split},
+    words::{WORDS, message_of, parts_of},
 };
 
 /// Ask a test build for the two halves of a [`SecondCoreAnswer`].
@@ -18,11 +16,6 @@ const HAS_REPORT: u8 = 1 << 1;
 const HAS_MAILBOX: u8 = 1 << 2;
 const HOLD_FAILED: u8 = 1 << 3;
 const STEP_SHIFT: u8 = 4;
-
-/// The words in each half, and the bytes of each word.
-const HALF: usize = 7;
-const WORD_BYTES: usize = 5;
-const HEAD_BYTES: usize = MESSAGE_HEADER.len() + 4;
 
 /// What a test build tells about the test of the second processor. One message is too short
 /// for it, so it comes in two halves, each as long as the answer to a status request.
@@ -63,9 +56,6 @@ impl SecondCoreAnswer {
     /// ```
     #[must_use]
     pub fn to_message(self, is_second: bool) -> [u8; Self::BYTES] {
-        const {
-            assert!(Self::BYTES == HEAD_BYTES + HALF * WORD_BYTES + 1);
-        }
         let flag = |is_set: bool, bit: u8| if is_set { bit } else { 0 };
         let report = self.report.unwrap_or(StepReport::begun(Step::Retention));
         let state = flag(self.start.is_some(), HAS_START)
@@ -79,36 +69,19 @@ impl SecondCoreAnswer {
         let words = words.into_iter().flatten().chain(report.values);
         let [first, second] = SECOND_CORE_ANSWERS;
         let command = if is_second { second } else { first };
-        let mut message = [0xf7; Self::BYTES];
-        let bytes = MESSAGE_HEADER
-            .into_iter()
-            .chain([command, VERSION, state, outcome])
-            .chain(
-                words
-                    .skip(if is_second { HALF } else { 0 })
-                    .take(HALF)
-                    .flat_map(split::<WORD_BYTES>),
-            );
-        for (place, byte) in zip(&mut message, bytes) {
-            *place = byte;
-        }
-        message
+        let first_word = if is_second { WORDS } else { 0 };
+        message_of([command, VERSION, state, outcome], words.skip(first_word))
     }
 
     /// Returns the answer whose halves [`to_message`](Self::to_message) gave, or nothing for
     /// other bytes and for halves of two different answers.
     #[must_use]
     pub fn from_messages(messages: [[u8; Self::BYTES]; 2]) -> Option<Self> {
-        let [first, _] = messages;
-        let [_, _, _, _, _, _, state, outcome, ..] = first;
-        let mut words = [0; 2 * HALF];
-        let (halves, _) = words.as_chunks_mut::<HALF>();
-        for (half, message) in zip(halves, &messages) {
-            let (_, body) = message.split_at(HEAD_BYTES);
-            for (word, bytes) in zip(half, body.as_chunks::<WORD_BYTES>().0) {
-                *word = join(*bytes);
-            }
-        }
+        let [first, second] = &messages;
+        let ([_, _, state, outcome], first) = parts_of(first);
+        let ([_, _, _, _], second) = parts_of(second);
+        let halves = [first, second];
+        let words = halves.as_flattened();
         let (start, values) = words.split_first_chunk::<6>()?;
         let values = *values.first_chunk()?;
         let [first, second, count, next_count, timer, ticks] = *start;

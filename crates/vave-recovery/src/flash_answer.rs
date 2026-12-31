@@ -1,9 +1,7 @@
-use core::iter::zip;
-
 use crate::{
-    MESSAGE_BYTES, MESSAGE_HEADER, STATUS_BYTES,
+    MESSAGE_BYTES, STATUS_BYTES,
     message::own_message,
-    sysex::{join, split},
+    words::{message_of, parts_of},
 };
 
 /// Asks a build that looks at the flash chip at its start for a [`FlashAnswer`].
@@ -12,8 +10,8 @@ pub const FLASH_MESSAGE: [u8; MESSAGE_BYTES] = own_message(0x09);
 /// The command in the answer to [`FLASH_MESSAGE`].
 pub const FLASH_ANSWER: u8 = 0x0a;
 
-/// Tells a build that may write one sector of the flash to do so at its next start. The build
-/// lets the watchdog reset the chip first.
+/// Prepares the next start of a build that may write one sector of the flash, which the watchdog
+/// then begins. In a start that is prepared, it orders the write.
 pub const WRITE_SECTOR_MESSAGE: [u8; MESSAGE_BYTES] = own_message(0x0b);
 
 /// Asks such a build for a [`SectorAnswer`].
@@ -23,9 +21,6 @@ pub const SECTOR_MESSAGE: [u8; MESSAGE_BYTES] = own_message(0x0c);
 pub const SECTOR_ANSWER: u8 = 0x0d;
 
 const VERSION: u8 = 1;
-const WORDS: usize = 7;
-const WORD_BYTES: usize = 5;
-const HEAD_BYTES: usize = MESSAGE_HEADER.len() + 2;
 
 /// What a build has found when it looked at the flash chip before the second processor and the
 /// sound started. It reads only.
@@ -97,13 +92,14 @@ impl FlashAnswer {
             self.pages_crc,
             self.longest_ticks,
         ];
-        message_of(FLASH_ANSWER, words)
+        message_of([FLASH_ANSWER, VERSION], words)
     }
 
     /// Returns the answer that [`to_message`](Self::to_message) gave, or nothing for other
     /// bytes.
     #[must_use]
     pub fn from_message(message: [u8; Self::BYTES]) -> Option<Self> {
+        let (_, words) = parts_of::<2>(&message);
         let [
             counts,
             identifier,
@@ -112,7 +108,7 @@ impl FlashAnswer {
             sometimes,
             pages_crc,
             longest_ticks,
-        ] = words_of(message);
+        ] = words;
         let [refusal, looks, differences, blank_places] = counts.to_le_bytes();
         let [first, second, third, _] = identifier.to_le_bytes();
         let [status, second_status, address_matches, _] = status.to_le_bytes();
@@ -227,14 +223,15 @@ impl SectorAnswer {
             0,
             0,
         ];
-        message_of(SECTOR_ANSWER, words)
+        message_of([SECTOR_ANSWER, VERSION], words)
     }
 
     /// Returns the answer that [`to_message`](Self::to_message) gave, or nothing for other
     /// bytes.
     #[must_use]
     pub fn from_message(message: [u8; Self::BYTES]) -> Option<Self> {
-        let [head, erase_ticks, longest_page_ticks, crc, ..] = words_of(message);
+        let (_, words) = parts_of::<2>(&message);
+        let [head, erase_ticks, longest_page_ticks, crc, ..] = words;
         let [state, refusal, operations, _] = head.to_le_bytes();
         let answer = Self {
             state: *SectorState::ALL.get(usize::from(state))?,
@@ -308,29 +305,4 @@ impl SectorMark {
         };
         (mark.to_words() == words).then_some(mark)
     }
-}
-
-fn message_of(command: u8, words: [u32; WORDS]) -> [u8; STATUS_BYTES] {
-    const {
-        assert!(STATUS_BYTES == HEAD_BYTES + WORDS * WORD_BYTES + 3);
-    }
-    let bytes = MESSAGE_HEADER
-        .into_iter()
-        .chain([command, VERSION])
-        .chain(words.into_iter().flat_map(split::<WORD_BYTES>))
-        .chain([0, 0]);
-    let mut message = [0xf7; STATUS_BYTES];
-    for (place, byte) in zip(&mut message, bytes) {
-        *place = byte;
-    }
-    message
-}
-
-fn words_of(message: [u8; STATUS_BYTES]) -> [u32; WORDS] {
-    let (_, body) = message.split_at(HEAD_BYTES);
-    let mut words = [0; WORDS];
-    for (word, bytes) in zip(&mut words, body.as_chunks::<WORD_BYTES>().0) {
-        *word = join(*bytes);
-    }
-    words
 }

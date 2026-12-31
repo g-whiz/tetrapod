@@ -1,7 +1,5 @@
 //! The interrupt that stands for the paths of the firmware that report.
 
-use core::cell::UnsafeCell;
-
 use fm1::{
     audio::{BLOCK_FRAMES, Block, Refill, Stream},
     time::{Alarm, Timer2, Timers, cycles},
@@ -9,7 +7,10 @@ use fm1::{
 use vave_hal::Reporter;
 use vave_store_check::{AUDIO_STOPS, FEED_STOPS, SOUNDS, USB_STOPS};
 
-use crate::{REPORTS, mailbox, vector};
+use crate::{
+    REPORTS, mailbox,
+    vector::{self, HandlerCell},
+};
 
 const PERIOD: u32 = Timers::CRYSTAL_HZ / 1000;
 static SILENCE: Block = [[0; 2]; BLOCK_FRAMES];
@@ -20,26 +21,15 @@ struct Service {
     stream: Stream,
 }
 
-struct Shared(UnsafeCell<Option<Service>>);
-
-#[expect(
-    unsafe_code,
-    reason = "an interrupt handler reaches its data only through a static"
-)]
-// SAFETY: `start` fills the cell before it enables the interrupt, and from then on only the
-// handler uses it. Both run on CPU0, and the handler does not interrupt itself.
-unsafe impl Sync for Shared {}
-
-static SERVICE: Shared = Shared(UnsafeCell::new(None));
+static SERVICE: HandlerCell<Service> = HandlerCell::new();
 
 /// Starts the interrupt.
 #[expect(unsafe_code, reason = "the handler is reached through a static")]
 pub(crate) fn start(timer: Timer2, stream: Stream) {
     let mut alarm = timer.into_alarm();
     alarm.arm_after(PERIOD);
-    // SAFETY: There is one timer, so this runs once, and the interrupt is still off, so nothing
-    // else uses the cell.
-    unsafe { *SERVICE.0.get() = Some(Service { alarm, stream }) };
+    // SAFETY: There is one timer, so this runs once, and the interrupt is still off.
+    unsafe { SERVICE.fill(Service { alarm, stream }) };
     vector::enable_service();
 }
 
@@ -73,9 +63,6 @@ impl Service {
     reason = "an interrupt handler reaches its data only through a static"
 )]
 pub(crate) extern "C" fn handle() {
-    // SAFETY: `start` filled the cell before it enabled the interrupt, only this handler uses it
-    // now, and a handler does not interrupt itself.
-    if let Some(service) = unsafe { &mut *SERVICE.0.get() } {
-        service.run();
-    }
+    // SAFETY: This is the handler, and `run` does not use the cell.
+    unsafe { SERVICE.with(Service::run) };
 }

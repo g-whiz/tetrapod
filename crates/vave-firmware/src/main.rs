@@ -62,6 +62,8 @@
 mod clock;
 #[cfg(feature = "emulator-log")]
 mod emulator_log;
+#[cfg(target_os = "none")]
+mod exception_entry;
 #[cfg(feature = "store")]
 mod flash_projects;
 #[cfg(feature = "recovery-test")]
