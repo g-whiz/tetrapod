@@ -991,8 +991,8 @@ The test normalizes the sequence numbers and the order of the project slots, so 
 
 | Search | States | Recipe |
 | --- | --- | --- |
-| 1 project slot, with each fault, and 2 without a fault | 4,000 to 29,000 each | `just test-host` |
-| 2 project slots, with each fault, and with a bad place and an interruption together | 123,015 to 1,797,778 each | `just test-host-long` |
+| 1 project slot, with each fault alone | 1,491 to 6,179 each | `just test-host` |
+| 1 project slot with a bad place and an interruption together, and 2 without a fault, with each fault, and with both together | 14,257 to 1,797,778 each | `just test-host-long` |
 | 3 and 4 project slots, the same | The next table | `just test-host-store-search` |
 
 The searches with 4 project slots begin with a stored project in each, so one place is free. The others begin with empty slots.

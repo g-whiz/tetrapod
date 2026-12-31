@@ -213,7 +213,10 @@ macro_rules! searches {
 searches! {
     one_slot_with_an_interruption: 1, INTERRUPTION;
     one_slot_with_damage: 1, DAMAGE;
+    #[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
     one_slot_with_a_bad_place_and_an_interruption: 1, BAD_PLACE_AND_INTERRUPTION;
+    one_slot_with_a_bad_place: 1, BAD_PLACE;
+    #[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
     two_slots_without_a_fault: 2, NOTHING;
     #[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
     two_slots_with_an_interruption: 2, INTERRUPTION;

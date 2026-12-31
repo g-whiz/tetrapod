@@ -160,7 +160,7 @@ A hardware crate MAY contain ordinary `//` comments once `scripts/rust-comment-e
 | TEST-17 | Logic of a hardware crate that needs no hardware moves to a portable crate, where it is tested on the host. |
 | TEST-18 | A parser of project, sample, or MIDI data is tested with truncated and corrupt input. |
 
-The recipes with `host` in their name compile and run on the development computer. `just test-host` runs the tests.
+The recipes with `host` in their name compile and run on the development computer. `just test-host` runs the tests of the crates that a change affects, and `just test-host all` those of every crate.
 
 ## 11. Dependencies
 

@@ -20,7 +20,7 @@ check-documents: check-prose check-prose-self-test check-typos check-doc-referen
 
 # Run the checks that read no Markdown: shell, the short self-tests of the other checkers, TOML formatting, workflows, the jobs of CI, the map and the tables of the interface, the Rust checks that no target affects, the Rust checks on the host, the build with the declared Rust version, the host tool for the Raspberry Pi 2, and the page of the interface
 [group('checks')]
-check-code: check-shell check-commit-message-self-test check-rust-comments-self-test check-doc-headings-self-test check-feature-docs-self-test check-workflow-pins-self-test check-lint-tables-self-test interface-page-self-test page-files-self-test publish-page-self-test check-toml check-workflows check-workflow-pins check-ci-jobs check-ci-jobs-self-test ci-scope-self-test check-interface-map check-interface-map-self-test check-interface-controls check-breaks check-breaks-self-test check-interface-shapes check-rust check-host check-host-msrv unit-build interface-page-build
+check-code: check-shell check-commit-message-self-test check-rust-comments-self-test check-doc-headings-self-test check-feature-docs-self-test check-workflow-pins-self-test check-lint-tables-self-test interface-page-self-test page-files-self-test publish-page-self-test check-toml check-workflows check-workflow-pins check-ci-jobs check-ci-jobs-self-test ci-scope-self-test host-tests-self-test check-interface-map check-interface-map-self-test check-interface-controls check-breaks check-breaks-self-test check-interface-shapes check-rust check-host check-host-msrv unit-build interface-page-build
 
 # Run the self-tests that need more than some seconds, and those of the device checks. CI runs them on main, and before the merge of a branch that changed more than harmless files
 [group('checks')]
@@ -273,22 +273,27 @@ check-fmt:
 # Run Clippy for the host on every target and feature of the workspace, failing on any warning
 [group('host')]
 check-host-clippy:
-    CARGO_BUILD_WARNINGS=deny cargo clippy ${CI:+--locked} --workspace --all-targets --all-features
+    CARGO_BUILD_WARNINGS=deny scripts/host-cargo clippy ${CI:+--locked} --workspace --all-targets --all-features
 
 # Build the API documentation of the workspace for the host, failing on any rustdoc warning
 [group('host')]
 check-host-doc:
-    CARGO_BUILD_WARNINGS=deny cargo doc ${CI:+--locked} --workspace --no-deps --all-features
+    CARGO_BUILD_WARNINGS=deny scripts/host-cargo doc ${CI:+--locked} --workspace --no-deps --all-features
 
 # Run the doctests of the workspace on the host
 [group('host')]
 check-host-doctest:
-    CARGO_BUILD_WARNINGS=deny cargo test ${CI:+--locked} --doc --workspace --all-features
+    CARGO_BUILD_WARNINGS=deny scripts/host-cargo test ${CI:+--locked} --doc --workspace --all-features
 
-# Run the tests of the workspace on the host
+# Run the tests on the host for the crates that differ from origin/main and those that depend on them, or for every crate with "all" and in CI
 [group('host')]
-test-host:
-    CARGO_BUILD_WARNINGS=deny cargo nextest run ${CI:+--locked} --workspace --all-features --profile default --no-tests=fail
+test-host *all:
+    @scripts/host-tests "$@"
+
+# Check in a throwaway repository that test-host leaves out only crates that a change cannot affect
+[group('checks')]
+host-tests-self-test:
+    @python3 -I scripts/self-test-host-tests
 
 # Run the long tests of the instrument, the sound engine, the sequencer, and the projects on the host, with optimization and overflow checks, run by CI only
 [group('host')]

@@ -18,7 +18,7 @@ USAGE = """usage: self-test-emulator-queue
 Runs emulator-queue with small programs in place of the emulator, in a directory of
 its own and on 4 processors, of which 3 are places and 1 is for builds. Checks the
 order, the limit, who may overtake, killed runs, damaged files, that a flash goes first, that a run keeps the files that
-it waited with, and how emulator-runner calls the queue. Exits 1 on a failure. With
+it waited with, the builds and tests for this computer, and how emulator-runner calls the queue. Exits 1 on a failure. With
 fewer than 4 processors, it only says so, except in CI, where it exits 2."""
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -74,6 +74,9 @@ class Case:
 
     def log(self, name):
         return (self.directory / f"{name}.log").read_text()
+
+    def processors(self, name):
+        return int((self.directory / f"{name}.processors").read_text())
 
     def starts(self):
         path = self.directory / "starts"
@@ -254,6 +257,54 @@ def takes_what_is_free(case):
     expect((case.directory / "recovery.processors").read_text().strip() == "3", "recovery has not all three places")
 
 
+def host_runs_take_every_free_place(case):
+    case.run("tests", "host")
+    expect(case.processors("tests") == 4, f"tests ran on {case.processors('tests')} processors")
+    case.wait_in_queue("next", "host")
+    case.wait_in_queue("sound", "sound-in-time")
+    case.expect_no_start("next", "sound")
+    # The emulator gets its places, and the next host run only the one for builds.
+    case.end("tests")
+    case.expect_start("next")
+    case.expect_start("sound")
+    expect(case.processors("next") == 1, f"next ran on {case.processors('next')} processors")
+    case.wait_in_queue("last", "host")
+    case.end("next")
+    case.expect_start("last")
+
+
+def host_runs_let_a_flash_pass(case):
+    case.run("tests", "host")
+    case.wait_in_queue("next", "host")
+    case.wait_in_queue("flash", "sound-in-time", "--first")
+    case.wait_in_queue("other", "recovery", "--first")
+    case.end("tests")
+    case.expect_start("flash")
+    case.expect_no_start("next", "other")
+    case.end("flash")
+    case.expect_start("other")
+    case.end("other")
+    case.expect_start("next")
+
+
+def host_cargo_waits_except_in_ci(case):
+    programs = case.directory / "bin"
+    programs.mkdir()
+    (programs / "cargo").write_text('#!/bin/sh\necho "cargo $*" >&2\n')
+    (programs / "cargo").chmod(0o755)
+    environment = {key: value for key, value in case.environment.items() if key != "CI"}
+    environment["PATH"] = f"{programs}:{environment['PATH']}"
+    command = [SCRIPTS / "host-cargo", "nextest", "run"]
+    case.run("tests", "host")
+    in_ci = subprocess.run(command, env={**environment, "CI": "true"}, capture_output=True, text=True, timeout=LIMIT_S)
+    expect(in_ci.stderr == "cargo nextest run\n", in_ci.stderr)
+    with subprocess.Popen(command, env=environment, stderr=subprocess.PIPE, text=True) as process:
+        waits = process.stderr.readline()
+        case.end("tests")
+        rest = process.stderr.read()
+    expect("host waits for" in waits and rest.endswith("cargo nextest run\n"), waits + rest)
+
+
 def killed_holder(case):
     case.run("holder", "sound-in-time")
     case.wait_in_queue("next")
@@ -326,7 +377,7 @@ def tells_the_wait_once(case):
     log = case.log("waiter")
     expect(log.count("\n") == 1 and "Now runs: sound-in-time with 3 threads" in log, f"the log holds: {log}")
     shown = case.show()
-    for text in ("3 threads run, and 3 may", "1 runs wait", "  1. silence for 0 min"):
+    for text in ("3 threads run, and 3 may in the emulator", "1 runs wait", "  1. silence for 0 min"):
         expect(text in shown, f"show lacks '{text}': {shown}")
     case.end("holder")
     case.expect_start("waiter")
@@ -610,6 +661,9 @@ CASES = [
     a_damaged_file_stops_nobody,
     counts_threads,
     takes_what_is_free,
+    host_runs_take_every_free_place,
+    host_runs_let_a_flash_pass,
+    host_cargo_waits_except_in_ci,
     killed_holder,
     killed_waiter,
     killed_waiter_for_several_places,

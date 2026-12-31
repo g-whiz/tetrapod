@@ -78,23 +78,33 @@ fn assert_near(position: SongPosition, units: u128) {
 }
 
 #[test]
+fn three_minutes_at_a_fixed_tempo_have_no_drift() {
+    check_tempos(BLOCKS_PER_HOUR / 20);
+}
+
+#[test]
+#[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
 fn an_hour_at_a_fixed_tempo_has_no_drift() {
+    check_tempos(BLOCKS_PER_HOUR);
+}
+
+fn check_tempos(blocks: u32) {
     let tempos: Vec<_> = (0..20)
         .map(|index| Tempo::new(2_000 + index * 1_473).unwrap())
         .collect();
     std::thread::scope(|scope| {
         for tempos in tempos.chunks(5) {
-            scope.spawn(|| tempos.iter().copied().for_each(check_hour));
+            scope.spawn(move || tempos.iter().for_each(|tempo| check_tempo(*tempo, blocks)));
         }
     });
 }
 
-fn check_hour(tempo: Tempo) {
+fn check_tempo(tempo: Tempo, blocks: u32) {
     let mut clock = ExactClock::new(tempo);
-    for _ in 0..BLOCKS_PER_HOUR {
+    for _ in 0..blocks {
         clock.check_block();
     }
-    let expected = u32::from(tempo.hundredths()) * 6 / 10;
+    let expected = u32::from(tempo.hundredths()) * 6 / 10 / (BLOCKS_PER_HOUR / blocks);
     assert!(clock.time.quarter().abs_diff(expected) <= 1);
 }
 

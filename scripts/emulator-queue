@@ -33,6 +33,9 @@ contents. It is an error if one of them is missing. The copies run, so nothing t
 built in the meantime takes part. It then deletes the copies that no run uses, and
 nothing else. DIRECTORY has to be empty or missing, or to be such a store already.
 show prints what runs and what waits.
+CHECK is host for the builds and tests of scripts/host-cargo. These wait in a line of
+their own, start in their order, and need as many places as builds have. They take every
+other free place too, unless a run of the emulator waits, and none while a flash waits.
 The places and the tickets of the waiting runs are files that their process locks with
 flock. They lie in one directory for each user, in XDG_RUNTIME_DIR, /run/user, or
 /tmp. Nothing deletes them, because another process may be about to lock one."""
@@ -61,6 +64,7 @@ THREADS = {
     "recovery-test-2": (4, 8),
     "tests": (4, 8),
 }
+HOST = "host"
 # These start no emulator.
 WITHOUT_EMULATOR = ("package", "emulator-package", "ram-timing-arguments", "recovery-block")
 # These read only their first file. What follows is a file that they write, or a parameter.
@@ -127,8 +131,9 @@ class Queue:
     """The files of the queue. Every method needs the guard, so that no process takes the
     short lock of another one that only looks for a holder."""
 
-    def __init__(self):
+    def __init__(self, line="ticket"):
         self.directory = shared_directory()
+        self.line = line
         self.damaged = set()
 
     @contextlib.contextmanager
@@ -161,12 +166,12 @@ class Queue:
         return records
 
     def waiting(self):
-        return sorted(self.held("ticket-*"), key=order)
+        return sorted(self.held(f"{self.line}-*"), key=order)
 
     def draw(self, record):
         record["number"] = 1 + max((other["number"] for other in self.waiting()), default=0)
         index = 0
-        while (ticket := lock(self.directory / f"ticket-{index:03}")) is None:
+        while (ticket := lock(self.directory / f"{self.line}-{index:03}")) is None:
             index += 1
         record["ticket"] = index
         write(ticket, record)
@@ -203,6 +208,14 @@ def may_overtake(record, ahead):
 
 def usual_places(processors):
     return processors[: len(processors) - len(processors) // 4]
+
+
+def host_places(processors, waiting):
+    """Returns the places that builds and tests may take beside these waiting runs of the emulator."""
+    if any(other["first"] for other in waiting):
+        return []
+    for_builds = processors[len(usual_places(processors)) :]
+    return for_builds if waiting else [*for_builds, *usual_places(processors)]
 
 
 def pin_file(store, source, held):
@@ -281,6 +294,8 @@ def wait_for_places(check, is_first):
     if is_first:
         places = processors
     least, most = (min(threads, len(places)) for threads in THREADS.get(check, (1, 1)))
+    if check == HOST:
+        least, most = max(1, len(processors) - len(places)), len(processors)
     record = {
         "check": check,
         "first": is_first,
@@ -290,7 +305,8 @@ def wait_for_places(check, is_first):
         "directory": os.getcwd(),
         "since": time.time(),
     }
-    queue = Queue()
+    emulator = Queue()
+    queue = Queue("host") if check == HOST else emulator
     with queue.guard():
         ticket = queue.draw(record)
     message = None
@@ -299,9 +315,11 @@ def wait_for_places(check, is_first):
             waiting = queue.waiting()
             ahead = [other for other in waiting if order(other) < order(record)]
             held = {}
+            if check == HOST:
+                places = host_places(processors, emulator.waiting())
             if not ahead:
                 held = queue.take(places, most)
-            elif may_overtake(record, ahead):
+            elif check != HOST and may_overtake(record, ahead):
                 held = queue.take(places, ahead[0]["least"])
                 # So many free places are enough for the first run, which takes them soon.
                 kept = 0 if len(held) == ahead[0]["least"] else 1
@@ -353,9 +371,9 @@ def run(check, is_first, directory, command):
 def show():
     queue = Queue()
     with queue.guard():
-        waiting = queue.waiting()
+        waiting = [*queue.waiting(), *Queue("host").waiting()]
         held = started(queue.held("place-*"), waiting)
-    print(f"{len(held)} threads run, and {len(usual_places(sorted(os.sched_getaffinity(0))))} may, apart from a flash")
+    print(f"{len(held)} threads run, and {len(usual_places(sorted(os.sched_getaffinity(0))))} may in the emulator, apart from a flash")
     for line in running(held):
         print(f"  {line}")
     print(f"{len(waiting)} runs wait")

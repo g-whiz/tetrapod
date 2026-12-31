@@ -65,12 +65,11 @@ fn a_kernel_finds_nothing_of_the_one_before_it() {
         kernel.run(&mut memory, &mut |_| {});
         (kernel, content(&memory))
     });
-    let forward = alone.iter();
     let backward = alone.iter().rev();
     let twice = alone.iter().flat_map(|entry| [entry, entry]);
     let mut memory = Memory::new();
     let mut before = content(&memory);
-    for (kernel, content_alone) in forward.chain(backward).chain(twice) {
+    for (kernel, content_alone) in backward.chain(twice) {
         let name = kernel.name();
         let found = summary(&results_in(&mut memory, *kernel));
         assert_eq!(found, kernel.known_results(), "{name}");
