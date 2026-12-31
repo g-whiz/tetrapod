@@ -27,10 +27,6 @@ pub enum Progress {
 impl Progress {
     /// Repeats a step until it is done, with `between` only where another step follows.
     ///
-    /// # Errors
-    ///
-    /// Returns the error of the first step that fails, after which none follows.
-    ///
     /// # Examples
     ///
     /// ```
@@ -46,6 +42,10 @@ impl Progress {
     /// assert_eq!((steps, pauses), (3, 2));
     /// # Ok::<_, ()>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the first step that fails, after which none follows.
     pub fn finish<E>(
         mut step: impl FnMut() -> Result<Self, E>,
         between: &mut impl FnMut(),
