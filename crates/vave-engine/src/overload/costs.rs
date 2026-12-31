@@ -235,7 +235,7 @@ impl InsertKind {
         Cycles::new(match self {
             Self::Filter => 11_200,
             Self::SteepFilter => 21_700,
-            Self::Distortion => 22_100,
+            Self::Distortion => 22_600,
             Self::DistortionWithOptions => 69_300,
             Self::EqAtRest => 28_800,
             Self::Eq => 40_500,
