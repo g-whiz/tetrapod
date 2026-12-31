@@ -1,7 +1,9 @@
 use core::{error::Error, fmt, iter::zip, ops::RangeInclusive};
 
 use crate::{
+    block::names_feature,
     bus::Jack,
+    load_watch::SeenLoad,
     machine::{NOMINAL_MHZ, power_on_firmware},
     prototype::{
         CLIP_KEYS, EDIT, ENV, FX, GLO, HOME, LFO, MIXER_KEY, OVERVIEW_KEY, PrototypeError,
@@ -62,11 +64,10 @@ const BOUNCES: usize = 3;
 const BOUNCE_MILLIS: u64 = 25;
 /// Longer than the image waits for the switch to settle.
 const SETTLED_MILLIS: u64 = 300;
+/// Shorter than that.
+const UNSETTLED_MILLIS: u64 = 240;
 /// The time for the fade and for the blocks that are already in the output.
 const UNPLUGGED_MILLIS: u64 = 50;
-/// The bits of the third value of the load for a plug and for a stereo output.
-const PLUG: u32 = 1 << 8;
-const STEREO: u32 = 1 << 9;
 
 /// A count far below 557, at which fm1-rust warns of a low battery.
 const EMPTY_BATTERY: u16 = 500;
@@ -133,13 +134,13 @@ impl From<PrototypeError> for InstrumentError {
 #[derive(Clone, Copy, Debug)]
 pub struct InstrumentReport {
     loudest: u16,
-    status: StatusAnswer,
+    load: SeenLoad,
     stacks: [u32; 2],
 }
 
 impl fmt::Display for InstrumentReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let load = self.status.load;
+        let load = self.load;
         let [main, interrupts] = self.stacks;
         write!(
             f,
@@ -181,6 +182,7 @@ pub fn check_instrument(
         .map_err(InstrumentError::Display)?;
     script.expect_new_screen("the start")?;
     expect_lights(&mut script, 0, "a clip before the start")?;
+    script.board.bus().take_load();
     let lights = look_at_lights(&mut script)?;
 
     script.tap(SCENE_KEY)?;
@@ -203,8 +205,17 @@ pub fn check_instrument(
     script.tap(HOME)?;
     script.expect_new_screen("HOME")?;
 
+    script.wait(1_000)?;
+    let load = script.board.bus().take_load();
     let status = ask(&mut script)?;
-    expect_in_time(&status)?;
+    expect_in_time(&status, load)?;
+    expect_measurement(&status, measures(image))?;
+    let [.., found_at_start] = status.load.values;
+    if found_at_start != 0 {
+        return Err(InstrumentError::Status(format!(
+            "expected no crash before the start, found {status:?}"
+        )));
+    }
 
     script.board.bus().soc.usb.cable = false;
     script.board.bus().host_reads.disconnect();
@@ -214,7 +225,8 @@ pub fn check_instrument(
     script.board.bus().soc.usb_plug();
     script.wait(1_000)?;
     let late_status = ask(&mut script)?;
-    expect_in_time(&late_status)?;
+    let late_load = script.board.bus().take_load();
+    expect_in_time(&late_status, late_load)?;
     if late_status.battery.map(u16::from) != [EMPTY_BATTERY >> 7, EMPTY_BATTERY & 0x7f] {
         return Err(InstrumentError::Status(format!(
             "expected the battery count {EMPTY_BATTERY}, found {late_status:?}"
@@ -256,7 +268,7 @@ pub fn check_instrument(
     }
     Ok(InstrumentReport {
         loudest,
-        status,
+        load,
         stacks: script.board.used_stacks(),
     })
 }
@@ -278,42 +290,33 @@ const fn expect_silence(loudest: u16) -> Result<(), InstrumentError> {
     }
 }
 
-/// Puts a plug into the headphone jack, whose switch bounces, and pulls it out again. Checks that
-/// the output is stereo only while the plug is in and has settled.
+/// Puts a plug into the headphone jack, whose switch bounces, and pulls it out again. Checks by
+/// its sound that the output is stereo only while the plug is in and has settled. A silent build
+/// only has to stay silent with a plug, because nobody can hear its output change.
 fn use_headphones(script: &mut Script, output: Output) -> Result<(), InstrumentError> {
-    let expect_state = |script: &mut Script, expected: u32| {
-        let status = ask(script)?;
-        if status.load.values[2] == expected {
-            Ok(())
-        } else {
-            Err(InstrumentError::Status(format!(
-                "expected the state {expected:#x} with this plug, found {status:?}"
-            )))
-        }
-    };
+    if output == Output::Silent {
+        script.board.bus().jack = Jack::Plugged;
+        script.wait(SETTLED_MILLIS)?;
+        return expect_song(script, output, "the silence in headphones");
+    }
+    let step = "the song while the switch of the jack bounces";
     for _ in 0..BOUNCES {
         for jack in [Jack::Plugged, Jack::Empty] {
             script.board.bus().jack = jack;
-            script.wait(BOUNCE_MILLIS)?;
+            script.listen(BOUNCE_MILLIS, step)?.expect_mono(step)?;
         }
     }
     script.board.bus().jack = Jack::Plugged;
-    expect_state(script, PLUG)?;
-    script.wait(SETTLED_MILLIS)?;
-    expect_state(script, PLUG | STEREO)?;
+    let step = "the song before the switch of the jack has settled";
+    script.listen(UNSETTLED_MILLIS, step)?.expect_mono(step)?;
+    script.wait(SETTLED_MILLIS - UNSETTLED_MILLIS)?;
     let step = "the song in headphones";
     let heard = script.listen(3_000, step)?;
-    match output {
-        Output::Audible => {
-            expect(heard.loudest() <= HIGHEST, step, heard.loudest())?;
-            heard.expect_stereo(step)?;
-            heard.expect_song(LOUD, step)?;
-        }
-        Output::Silent => expect_silence(heard.loudest())?,
-    }
+    expect(heard.loudest() <= HIGHEST, step, heard.loudest())?;
+    heard.expect_stereo(step)?;
+    heard.expect_song(LOUD, step)?;
     script.board.bus().jack = Jack::Empty;
     script.wait(UNPLUGGED_MILLIS)?;
-    expect_state(script, 0)?;
     expect_song(script, output, "the song after the headphones")
 }
 
@@ -335,10 +338,10 @@ fn expect_song(
     }
 }
 
-fn expect_in_time(status: &StatusAnswer) -> Result<(), InstrumentError> {
-    if status.load.late > 0 || !status.load.has_display || status.load.pictures < 5 {
+fn expect_in_time(status: &StatusAnswer, load: SeenLoad) -> Result<(), InstrumentError> {
+    if load.late > 0 || load.pictures < 5 || !status.load.has_display {
         return Err(InstrumentError::Status(format!(
-            "expected a display with pictures and no late block, found {status:?}"
+            "expected a display with pictures and no late block, found {load:?} and {status:?}"
         )));
     }
     let [_, _, faults, _] = status.load.values;
@@ -348,6 +351,38 @@ fn expect_in_time(status: &StatusAnswer) -> Result<(), InstrumentError> {
         )));
     }
     Ok(())
+}
+
+/// Returns whether an image says that it measures how busy it is.
+fn measures(image: &[u8]) -> bool {
+    ["load-report", "recovery-test"].map(|feature| names_feature(image, feature)) != [false; 2]
+}
+
+/// Checks that an image reports what only a measurement knows if it says so, and never
+/// otherwise.
+fn expect_measurement(status: &StatusAnswer, is_expected: bool) -> Result<(), InstrumentError> {
+    let load = status.load;
+    let [input, drawing, ..] = load.values;
+    let times = [
+        u32::from(load.mean),
+        u32::from(load.slowest),
+        u32::from(load.pictures),
+        load.blocks,
+        input,
+        drawing,
+    ];
+    if is_expected && times.iter().all(|time| *time > 0) || !is_expected && times == [0; 6] {
+        Ok(())
+    } else {
+        let build = if is_expected {
+            "a build that measures its load"
+        } else {
+            "a build that measures nothing"
+        };
+        Err(InstrumentError::Status(format!(
+            "expected the status of {build}, found {status:?}"
+        )))
+    }
 }
 
 /// Checks that the light of a clip is on, and that of ARP is off.

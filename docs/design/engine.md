@@ -1895,7 +1895,7 @@ The limits of OD-49 and OD-52 concern several tracks, which the engine renders i
 
 ### 10.1. Overload
 
-The owner gave the direction (OD-94) and the order (OD-95). Everything else in this section is a proposal. The module `overload` holds the plan, the table of costs, and the pressure. No track or firmware uses them yet: no track reports its voices. The firmware measures the time of each block, but only for the status message. Each instrument can end voices for a plan, but only tests and kernels make it do so. All cycles are calibrated estimates at `opt-level = 3` in thousands per block (Section 5.6 of `docs/design/benchmark.md`), until the unit has measured them.
+The owner gave the direction (OD-94) and the order (OD-95). Everything else in this section is a proposal. The module `overload` holds the plan, the table of costs, and the pressure. No track or firmware uses them yet: no track reports its voices. Only a test build and `vave-firmware-load` measure the time of each block, for the status message. Each instrument can end voices for a plan, but only tests and kernels make it do so. All cycles are calibrated estimates at `opt-level = 3` in thousands per block (Section 5.6 of `docs/design/benchmark.md`), until the unit has measured them.
 
 Two mechanisms work together:
 

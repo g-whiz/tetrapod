@@ -4,9 +4,9 @@ use core::ptr::with_exposed_provenance_mut;
 
 #[cfg(target_os = "none")]
 use vave_recovery::CodeWindows;
+use vave_recovery::{CrashMark, Mailbox, Record, interface};
 #[cfg(feature = "recovery-test")]
 use vave_recovery::{FailingStarts, SecondCoreStart, StepMark, StepReport};
-use vave_recovery::{Mailbox, Record, interface};
 
 const BOOT_RECORD: Words<{ Record::WORDS }> = Words(interface::BOOT_RECORD_ADDRESS);
 #[cfg(feature = "recovery-test")]
@@ -37,6 +37,20 @@ pub(crate) const MAILBOX_TIMER_CONTROL: Words<1> = Words(Mailbox::TIMER_CONTROL)
 #[cfg(feature = "recovery-test")]
 pub(crate) const MAILBOX_MARKER: Words<1> = Words(Mailbox::MARKER_PLACE);
 pub(crate) const FAULT: Words<4> = Words(Mailbox::FAULT);
+
+const CRASH_MARK: Words<{ CrashMark::WORDS }> = Words(CrashMark::ADDRESS);
+
+/// Tells the next start why this one stops.
+pub(crate) fn note_crash(mark: CrashMark) {
+    CRASH_MARK.write(mark.to_words());
+}
+
+/// Returns what stopped the last run, if it stopped itself, and forgets it.
+pub(crate) fn take_crash() -> Option<CrashMark> {
+    let mark = CrashMark::from_words(CRASH_MARK.read());
+    CRASH_MARK.write([0; CrashMark::WORDS]);
+    mark
+}
 
 /// Words at a fixed address. The constants above are the only values.
 pub(crate) struct Words<const N: usize>(usize);

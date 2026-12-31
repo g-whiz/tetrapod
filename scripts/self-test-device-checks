@@ -246,6 +246,9 @@ done
 replace '\xee\xff\x00\xc0\xc7\x01' '\xee\xff\x00\x84\xc7\x01' "${images}/vave-dsp-check.bin" \
     "${work}/stack.bin"
 
+# The test build measures its load, and then no longer says so.
+replace VBFLrecovery-test VBFLrecovery-tesu "${test}" "${work}/unnamed-measurement.bin"
+
 # The start-up of the display: another byte in a curve, a wait of 16 ms in place of
 # 120 ms, and a command that programs permanent memory, before which the image stops.
 replace '\xe1\x0e\xd0\x0d\x14' '\xe1\x0e\xd0\x0d\x15' "${release}" "${work}/curve.bin"
@@ -943,6 +946,7 @@ expect_rejection sound "${work}/truncated.bin" "the run ended early: Decode"
 
 expect_rejection silence "${images}/vave-firmware.bin" "is not silent"
 expect_rejection sound "${images}/vave-firmware-test.bin" "the song without a cable"
+expect_rejection silence "${work}/unnamed-measurement.bin" "the status of a build that measures nothing"
 expect_rejection sound "${work}/curve.bin" "expected the command 0xe1"
 expect_rejection sound "${work}/short-wait.bin" "too early"
 expect_rejection sound "${work}/programming.bin" "expected the command 0xe7"

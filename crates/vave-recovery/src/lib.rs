@@ -32,6 +32,7 @@
 mod clock_record;
 mod code_windows;
 mod connection;
+mod crash_mark;
 mod failing_starts;
 mod flash_answer;
 pub mod interface;
@@ -51,6 +52,7 @@ mod words;
 pub use clock_record::{ClockRecord, ClockResult};
 pub use code_windows::CodeWindows;
 pub use connection::Connection;
+pub use crash_mark::CrashMark;
 pub use failing_starts::{FailingStarts, StartFailure};
 pub use flash_answer::{
     FLASH_ANSWER, FLASH_MESSAGE, FlashAnswer, SECTOR_ANSWER, SECTOR_MESSAGE, SectorAnswer,

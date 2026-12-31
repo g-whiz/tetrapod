@@ -19,8 +19,9 @@ recovery-hashes cover everything in the image that can reach the hardware:
     is a procedural macro.
   - The features that the image names are those that Cargo turned on.
   - No other crate of the workspace has a feature turned on, because the image names
-    only those of the firmware. The exceptions are the measurement of vave-app, which a
-    test build has and no other build may have, and those of vave-hal, which has
+    only those of the firmware. The exceptions are the load-report of vave-app, which only
+    a build with this feature or a test build has, its measurement, which only a test
+    build has, and those of vave-hal, which has
     flash-read exactly with store-read, also flash-sector exactly with store-sector, and
     all three of its features for writing exactly with store.
   - Each crate of the workspace has the edition of the workspace. In an older one, some
@@ -76,7 +77,9 @@ def features_of(crate, enabled):
     features `enabled`."""
     enabled = {name for names in enabled for name in names.split(",")}
     if crate == "vave-app" and "recovery-test" in enabled:
-        return ["measurement"]
+        return ["load-report", "measurement"]
+    if crate == "vave-app" and "load-report" in enabled:
+        return ["load-report"]
     if crate == "vave-hal" and "store" in enabled:
         return ["flash-read", "flash-sector", "flash-store"]
     if crate == "vave-hal" and "store-sector" in enabled:

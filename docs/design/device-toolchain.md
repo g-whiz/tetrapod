@@ -110,13 +110,14 @@ The verifier itself crashes now and then while it builds `core` (Section 2.2 of 
 | `vave-firmware-store-read` | The firmware with `recovery-test` and `store-read`, a test build that reads the flash chip at its start (Section 7.1 of `docs/design/flash-storage.md`) |
 | `vave-firmware-store-sector` | The same with `store-sector`, a test build that can write one sector |
 | `vave-firmware-store` | The firmware with `store`, an audible build that saves projects |
+| `vave-firmware-load` | The same with `load-report`, which also measures the time of its blocks and counts its pictures, with the real sound. Nobody plays it. |
 | `vave-firmware-emulator` | The firmware with `emulator-log` |
 | `vave-dsp-check` | The binary `vave-dsp-check` with `emulator-log` |
 | `vave-prototype` | The binary `vave-prototype` with `emulator-prototype`, for the emulator only (`docs/design/interface-code.md`) |
 | `vave-drawing-cost` | The binary `vave-drawing-cost` with `emulator-prototype`, which draws each screen of the interface for `just device-drawing-cost`, for the emulator only |
 | `vave-store-check` | The package `vave-store-check` with `emulator-log`, for the emulator only (`docs/design/flash-storage.md`) |
 
-For the first five images, the recipe also writes `target/device/IMAGE.record`, which lists the crates, the features, and the files with unsafe code of the image. For that, the compiler checks the code a second time during the build (Section 5.1 of `docs/design/flash-gate.md`).
+For the first six images, the recipe also writes `target/device/IMAGE.record`, which lists the crates, the features, and the files with unsafe code of the image. For that, the compiler checks the code a second time during the build (Section 5.1 of `docs/design/flash-gate.md`).
 
 One commit gives the same image in each directory, also with the toolchain in another place. A worktree, the copy of the flash gate, and CI therefore check and flash the same bytes. For commit `7e726369d`, both images had the same SHA-256 on a development computer and in CI (measured by this project on 2026-12-30). The run of the flash gate is inferred, because it builds with the same script.
 
@@ -132,7 +133,7 @@ A build leaves the file `target/device/IMAGE.stamp`. It holds a hash of everythi
 
 `just device-check` compiles both images only as far as the errors and warnings of the compiler need it. It does not link, so it finds neither a missing function for the code in RAM nor an image that is too large.
 
-Builds in one worktree take a lock and run one at a time. The first five images come from the same binary name, so a second build could otherwise replace the binary before the first one has copied it.
+Builds in one worktree take a lock and run one at a time. The first six images come from the same binary name, so a second build could otherwise replace the binary before the first one has copied it.
 
 The image tool `fm1-cli` of fm1-rust was rejected for raw images, because its command `fm1 package --app-only` also writes a `.fwsc` package, and only `just device-package` may make one. The flash gate uses it as the packager for that reason (Section 4.1 of `docs/design/flash-gate.md`). The bytes from `llvm-objcopy` equalled those from `fm1-cli` for both images of the trial.
 
@@ -428,7 +429,7 @@ The fix is to limit the seconds before a plain multiplication (proposal): `if se
 - Every scene and sound in the check of the time to draw, where that group draws the slowest scene.
 - 23 wrong names for the code in RAM, where `just check-self-tests` tries 5.
 
-It also holds two checks that find little: the report of the coverage, which has no limit that could fail, and the release build with the log of the emulator, which nobody flashes.
+It also holds three checks that find little: the report of the coverage, which has no limit that could fail, the release build with the log of the emulator, which nobody flashes, and the build `vave-firmware-load`, which `just check-device-load` builds, packs, and runs in about 3 minutes.
 
 CI has two stages. `scripts/ci_plan.py` divides the checks into groups:
 
@@ -587,7 +588,7 @@ The remaining risk is a malicious pinned release or an unread build script. This
 
 ## 12. Operational Considerations
 
-The Cargo features are `emulator-log`, `emulator-prototype`, and `recovery-test` of `vave-firmware`, and `measurement` of `vave-app`, which `recovery-test` turns on. All are off by default. Section 10 of `docs/design/recovery-core.md` describes `recovery-test`. The images build for `pi32v2-none`. `vave-kernels` also builds for the host, and so does `vave-firmware`, but only so that the host checks can compile it. The toolchain needs x86-64 Linux with glibc 2.39 or later, and a C linker for build scripts. The runner needs the host's stable Rust, and its checks need `cargo-nextest` and `cargo-deny`.
+The Cargo features are `emulator-log`, `emulator-prototype`, `load-report`, `recovery-test`, `store`, `store-read`, and `store-sector` of `vave-firmware`, and `load-report` and `measurement` of `vave-app`. `recovery-test` turns on `measurement`, and `load-report` of `vave-app` is turned on by `measurement` and by the feature of the same name. All are off by default. Section 10 of `docs/design/recovery-core.md` describes `recovery-test`. The images build for `pi32v2-none`. `vave-kernels` also builds for the host, and so does `vave-firmware`, but only so that the host checks can compile it. The toolchain needs x86-64 Linux with glibc 2.39 or later, and a C linker for build scripts. The runner needs the host's stable Rust, and its checks need `cargo-nextest` and `cargo-deny`.
 
 | Failure | Recovery |
 | --- | --- |

@@ -2,9 +2,15 @@
 //! ones in which it must leave the firmware alone. They run together with those
 //! of the clock and the status message.
 
-use core::{cell::Cell, error::Error, fmt, ops::RangeInclusive};
+use core::{
+    cell::Cell,
+    error::Error,
+    fmt,
+    ops::{Range, RangeInclusive},
+};
 
 use fm1_soc::p33::P33;
+use vave_recovery::CrashMark;
 
 use crate::{
     block::{
@@ -12,7 +18,10 @@ use crate::{
         names_feature, parameter_words, with_clock_ticks, with_parameters,
     },
     both_cores,
-    bus::{EXPIRY_KEEPS_RUNNING, RetainedRam, SYSTEM_POWER_ON, SYSTEM_RESET, WATCHDOG_MODE, Words},
+    bus::{
+        EXPIRY_KEEPS_RUNNING, RetainedRam, SYSTEM_POWER_ON, SYSTEM_RESET, WATCHDOG_MODE, Words,
+        is_in_flash,
+    },
     clock_and_status,
     cpu1::Program,
     flash_look, flash_sector,
@@ -47,11 +56,16 @@ pub(crate) const FAIL_STARTS: u8 = 0x15;
 const START_WITHOUT_USB: u8 = 0x16;
 const PLAY_DEMO: u8 = 0x17;
 
-const OCTAVE_UP: u8 = 1;
 /// The third black key, which opens a screen whose white keys are lit while they are held.
 const KEYS_SCREEN: u8 = FIRST_KEY + 5;
 const HELD_KEY: u8 = FIRST_KEY;
 const OTHER_KEY: u8 = FIRST_KEY + 2;
+
+/// Longer in milliseconds than the image waits for its service interrupt.
+const LOST_INTERRUPT: u64 = 150;
+
+/// The RAM that the linker assigns, from which an image runs its busiest code.
+const CODE_IN_RAM: Range<u32> = 0x01c4_0000..0x01c7_c000;
 
 /// A clock at which a block of the demo song takes longer than it lasts.
 const OVERLOAD_MHZ: u32 = 36;
@@ -415,10 +429,25 @@ const SCENARIOS: &[Scenario] = &[
         enters_download_mode(unit, MESSAGE)
     }),
     ("masked interrupts", |images| {
-        stops_audio(images.running()?, |unit| unit.send_command(MASK_AND_STOP))
+        let unit = stops_audio(images.running()?, |unit| unit.send_command(MASK_AND_STOP))?;
+        tells_crash(unit, |number| number <= CrashMark::LARGEST_WITHOUT_CAUSE)
     }),
     ("panic", |images| {
-        stops_audio(images.running()?, |unit| unit.send_command(PANIC))
+        let unit = stops_audio(images.running()?, |unit| unit.send_command(PANIC))?;
+        tells_crash(unit, |number| number == CrashMark::Panic.number())
+    }),
+    ("service interrupt that no longer comes", |images| {
+        let mut unit = images.running()?;
+        unit.stop_service_interrupt();
+        unit.expect_no_reset(LOST_INTERRUPT)?;
+        unit.expect_running_audio(false)?;
+        unit.run_quietly();
+        let passed = LOST_INTERRUPT + 100;
+        let unit = fails(
+            unit,
+            AFTER_MASKING.start() - passed..=AFTER_MASKING.end() - passed,
+        )?;
+        tells_crash(unit, |number| number == CrashMark::LostInterrupt.number())
     }),
     ("silence when the demo song ends in a panic", |images| {
         stays_silent(images, PANIC, AFTER_MASKING)
@@ -444,7 +473,8 @@ const SCENARIOS: &[Scenario] = &[
         releases_key,
     ),
     ("processor exception", |images| {
-        stops_audio(images.running()?, Unit::raise_exception)
+        let unit = stops_audio(images.running()?, Unit::raise_exception)?;
+        tells_crash(unit, is_exception_in_code)
     }),
     (
         "audio output of a release build after a processor exception",
@@ -456,7 +486,8 @@ const SCENARIOS: &[Scenario] = &[
             unit.tap(SCENE_KEY)?;
             unit.expect_no_reset(1_000)?;
             unit.expect_sound(LOUD)?;
-            stops_audio(unit, Unit::raise_exception)
+            let unit = stops_audio(unit, Unit::raise_exception)?;
+            tells_crash(unit, is_exception_in_code)
         },
     ),
     ("exception causes left by the bootloader", |images| {
@@ -964,12 +995,33 @@ fn stops_audio(mut unit: Unit, stop: impl FnOnce(&mut Unit)) -> Result<Unit, Str
     )
 }
 
+/// Returns whether a number tells of an exception at an address of the code.
+fn is_exception_in_code(number: u32) -> bool {
+    let address = number.wrapping_sub(CrashMark::Exception(0).number());
+    is_in_flash(address) || CODE_IN_RAM.contains(&address)
+}
+
+/// Expects that the status names the reason for which the last run stopped itself, and that the
+/// image forgets it for the next start.
+fn tells_crash(mut unit: Unit, is_right: impl FnOnce(u32) -> bool) -> Result<Unit, String> {
+    unit.reach_main_loop()?;
+    let [.., number] = unit.status()?.load.values;
+    let mark = unit.crash_mark();
+    if is_right(number) && CrashMark::from_words(mark).is_none() {
+        Ok(unit)
+    } else {
+        Err(format!(
+            "the status names {number:#x} as the reason of the last stop, and {mark:x?} is left of it"
+        ))
+    }
+}
+
 /// Lets a unit run at the speed for a song, and returns the mean load without one. The mean is
 /// that of a whole second.
 fn idle_in_time(unit: &mut Unit) -> Result<u16, String> {
     unit.run_in_time();
     unit.expect_no_reset(2_000)?;
-    Ok(unit.status()?.load.mean)
+    Ok(unit.bus().take_load().mean)
 }
 
 /// Ends the demo song with a command, and expects an audio output without a sound before,
@@ -983,7 +1035,7 @@ fn stays_silent(
     let idle = idle_in_time(&mut unit)?;
     unit.send_command(PLAY_DEMO);
     unit.expect_no_reset(1_500)?;
-    let playing = unit.status()?.load.mean;
+    let playing = unit.bus().take_load().mean;
     if playing <= idle {
         return Err(format!(
             "a block takes {playing} thousandths of its length in the song, and {idle} before it"
@@ -1035,30 +1087,45 @@ fn plays_without_display(mut unit: Unit, last: Option<u32>) -> Result<Unit, Stri
     unit.tap(SCENE_KEY)?;
     unit.expect_no_reset(1_500)?;
     if last.is_none() {
-        let before = unit.status()?;
-        if !before.load.has_display {
-            return Err(format!("the display does not work, {before:?}"));
+        let before = unit.bus().take_load();
+        let has_display = unit.status()?.load.has_display;
+        if before.pictures == 0 || !has_display {
+            return Err(format!(
+                "the display does not work, {before:?}, and by the status it does: {has_display}"
+            ));
         }
         unit.bus().last_display_transfer = Some(unit.bus().display_transfers());
         unit.expect_no_reset(1_000)?;
     }
-    let before = unit.status()?.load;
-    unit.tap(OCTAVE_UP)?;
+    let before = unit.bus().take_load();
+    unit.tap(KEYS_SCREEN)?;
+    unit.schedule_key(HELD_KEY, 1, true);
+    unit.schedule_key(HELD_KEY, 250, false);
+    unit.expect_no_reset(100)?;
+    let obeys_keys = unit.is_lit(HELD_KEY)?;
     unit.expect_feeding()?;
-    let after = unit.status()?.load;
-    let is_right = !before.has_display
-        && !after.has_display
-        && before.late <= u16::from(last.is_none())
-        && after.late == before.late
-        && after.blocks > before.blocks + 400
-        && after.input() > 0
-        && before.mean > idle
-        && after.mean > idle;
-    if !is_right {
-        return Err(format!(
-            "expected a build that plays in time without its display, found {before:?} and then {after:?}, and a mean of {idle} before the song"
-        ));
-    }
+    let after = unit.bus().take_load();
+    let has_display = unit.status()?.load.has_display;
+    let expect = |is_right: bool, expected: &str| {
+        if is_right {
+            Ok(())
+        } else {
+            Err(format!(
+                "expected {expected} without a display, found {before:?} and then {after:?}"
+            ))
+        }
+    };
+    let late = u16::from(last.is_none());
+    expect(before.pictures == 0 && after.pictures == 0, "no picture")?;
+    expect(!has_display, "a status that tells of no display")?;
+    expect(before.late <= late, &format!("at most {late} late blocks"))?;
+    expect(after.late == before.late, "no further late block")?;
+    expect(after.blocks > before.blocks + 400, "more than 400 blocks")?;
+    expect(obeys_keys, "a light for a held key")?;
+    expect(
+        before.mean > idle && after.mean > idle,
+        &format!("a song that takes more than the {idle} thousandths before it"),
+    )?;
     Ok(unit)
 }
 

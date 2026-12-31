@@ -14,7 +14,11 @@
 //!
 //! # Features
 //!
-//! - `measurement`: Lets [`App::play_demo`] replace the instrument with a measurement of
+//! - `load-report`: Measures how long blocks, inputs, and drawing take, and counts blocks and
+//!   pictures. A [`LoadReport`] holds zeros for them without it, and only the late blocks, the
+//!   faults, and what the start has found. A build that somebody plays leaves it out. Off by
+//!   default.
+//! - `measurement`: Turns on `load-report`. Lets [`App::play_demo`] replace the instrument with a measurement of
 //!   the sound engine, which takes over its memory. It also adds [`App::begin_split`] for a
 //!   measurement of two processors beside each other. Only a test build turns it on. Off by
 //!   default.

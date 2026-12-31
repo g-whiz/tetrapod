@@ -486,14 +486,16 @@ py_compile.compile(sys.argv[1], importlib.util.cache_from_source(sys.argv[2]), i
     sed '/"crate": "vave-dsp"/s/"features": \[\]/"features": ["extra"]/' "${work}/vave-firmware-test.record" >"${work}/record"
     reject "it has the features extra of vave-dsp, expected none" \
         scripts/check-build-record "${work}/record" "${work}/vave-firmware-test.bin"
-    sed '/"crate": "vave-app"/s/"features": \["measurement"\]/"features": ["another", "measurement"]/' \
+    sed '/"crate": "vave-app"/s/"features": \["load-report", "measurement"\]/"features": ["another", "load-report", "measurement"]/' \
         "${work}/vave-firmware-test.record" >"${work}/record"
-    reject "it has the features another and measurement of vave-app, expected measurement" \
+    reject "it has the features another and load-report and measurement of vave-app, expected load-report and measurement" \
         scripts/check-build-record "${work}/record" "${work}/vave-firmware-test.bin"
-    sed '/"crate": "vave-app"/s/"features": \[\]/"features": ["measurement"]/' \
-        "${root}/target/device/vave-firmware.record" >"${work}/record"
-    reject "it has the features measurement of vave-app, expected none" \
-        scripts/check-build-record "${work}/record" "${root}/target/device/vave-firmware.bin"
+    for feature in measurement load-report; do
+        sed '/"crate": "vave-app"/s/"features": \[\]/"features": ["'"${feature}"'"]/' \
+            "${root}/target/device/vave-firmware.record" >"${work}/record"
+        reject "it has the features ${feature} of vave-app, expected none" \
+            scripts/check-build-record "${work}/record" "${root}/target/device/vave-firmware.bin"
+    done
     sed '/"crate": "vave-dsp"/s/"edition": "2024"/"edition": "2021"/' "${work}/vave-firmware-test.record" >"${work}/record"
     reject "vave-dsp has the edition 2021, and the workspace has 2024" \
         scripts/check-build-record "${work}/record" "${work}/vave-firmware-test.bin"

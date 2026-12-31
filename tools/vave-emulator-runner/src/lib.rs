@@ -58,6 +58,7 @@ mod host_reads;
 mod image_code;
 mod instrument;
 mod load;
+mod load_watch;
 mod machine;
 mod package;
 mod panel;

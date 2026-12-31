@@ -34,9 +34,9 @@ check-script-tests: merge-branch-self-test version-number-self-test flash-gate-s
 [group('checks')]
 check-long: test-host-long check-host-features check-device-song-times check-device-core-times check-device-ram-reader check-device-ram-timing emulator-page-build
 
-# Run the slow versions of checks that CI does in a shorter form for each push to main: every scene in every setup, every drawing, and every wrong name for the code in RAM. The coverage of the tests and the image with a log are among them too. CI does this once a day if main has changed, and in a run that somebody starts
+# Run the slow versions of checks that CI does in a shorter form for each push to main: every scene in every setup, every drawing, and every wrong name for the code in RAM. The coverage of the tests, the image with a log, and the build that measures its load are among them too. CI does this once a day if main has changed, and in a run that somebody starts
 [group('checks')]
-check-daily: coverage check-device-log check-device-scenes device-drawing-cost-every-scene check-ram-code-names-self-test
+check-daily: coverage check-device-log check-device-load check-device-scenes device-drawing-cost-every-scene check-ram-code-names-self-test
 
 # Check the prose of Markdown files and of Rust documentation comments in the given files, or in every Markdown and Rust file when none are given
 [group('checks')]
@@ -384,7 +384,7 @@ coverage:
 toolchain-install:
     @scripts/toolchain-install
 
-# Build one device image into target/device: vave-firmware, vave-firmware-store, vave-firmware-test, vave-firmware-store-read, vave-firmware-store-sector, vave-firmware-emulator, vave-dsp-check, vave-prototype, vave-drawing-cost, or vave-store-check. The last five are for the emulator only
+# Build one device image into target/device: vave-firmware, vave-firmware-store, vave-firmware-load, vave-firmware-test, vave-firmware-store-read, vave-firmware-store-sector, vave-firmware-emulator, vave-dsp-check, vave-prototype, vave-drawing-cost, or vave-store-check. The last five are for the emulator only
 [group('device')]
 device-build IMAGE:
     @scripts/device-build "$@"
@@ -554,7 +554,7 @@ ram-timing-unexecuted LEVEL: (ram-timing-build LEVEL)
 check-device-ram-timing-self-test: (ram-timing-build "s")
     @scripts/once tree scripts/self-test-ram-timing
 
-# Pack vave-firmware, vave-firmware-store, vave-firmware-test, vave-firmware-store-read, or vave-firmware-store-sector for M-Flasher into target/device/package and check the package, without flashing anything
+# Pack vave-firmware, vave-firmware-store, vave-firmware-load, vave-firmware-test, vave-firmware-store-read, or vave-firmware-store-sector for M-Flasher into target/device/package and check the package, without flashing anything
 [group('device')]
 device-package IMAGE: (device-build IMAGE)
     @scripts/device-package "$1" target/device/package
@@ -563,7 +563,7 @@ device-package IMAGE: (device-build IMAGE)
 [group('device')]
 check-device-package: (check-device-package-image "vave-firmware") (check-device-package-image "vave-firmware-test") (check-device-package-image "vave-firmware-store") (check-device-package-image "vave-firmware-store-read") (check-device-package-image "vave-firmware-store-sector")
 
-# Pack one of the five images for the unit, check the package, and run the check of its audio output and every recovery scenario that boots it on what the package holds
+# Pack one of the images for the unit, check the package, and run the check of its audio output and every recovery scenario that boots it on what the package holds
 [group('device')]
 check-device-package-image IMAGE: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build IMAGE)
     @scripts/check-device-package "$1"
@@ -611,6 +611,20 @@ check-device-store-projects: (device-build "vave-firmware-store") (device-build 
     @scripts/check-panic-calls 77 target/device/vave-firmware-store.elf
     @scripts/propose-ram-code room 16384 target/device/vave-firmware-store
     @scripts/emulator-runner run -- saving target/device/vave-firmware-store.bin
+
+# Check the build that saves projects and also measures how busy it is, with its package, its sound, and its recovery scenarios. It takes about 3 minutes, and only this check finds that the build no longer measures, no longer fits, or no longer starts
+[group('device')]
+check-device-load: check-device-load-code (check-device-package-image "vave-firmware-load")
+
+# Check the linked code and the record of the build that also measures how busy it is
+[group('device')]
+check-device-load-code: (device-build "vave-firmware-load")
+    @scripts/check-flash-code --store-sector target/device/vave-firmware-load.elf
+    @scripts/check-build-record target/device/vave-firmware-load.record target/device/vave-firmware-load.bin
+    @scripts/check-ram-code crates/vave-firmware/ram-code-release.txt target/device/vave-firmware-load.elf
+    @scripts/check-clock-code target/device/vave-firmware-load.elf
+    @scripts/check-stack-depth target/device/vave-firmware-load.elf
+    @scripts/check-wide-math target/device/vave-firmware-load.elf
 
 # Build the interface for the emulator, and the page of the emulator from its pinned commit, into target/emulator-page, and check its files. The image is for the emulator only and is never flashed. The first run downloads the emulator, and the pinned Rust release with its WebAssembly target when that is missing
 [group('device')]
@@ -883,17 +897,17 @@ emulator-queue:
 emulator-queue-self-test:
     @scripts/once tree python3 -I scripts/self-test-emulator-queue
 
-# Build, package, and check vave-firmware, vave-firmware-store, vave-firmware-test, vave-firmware-store-read, or vave-firmware-store-sector as before a flash write, without the attestation and without contact to the recovery computer
+# Build, package, and check vave-firmware, vave-firmware-store, vave-firmware-load, vave-firmware-test, vave-firmware-store-read, or vave-firmware-store-sector as before a flash write, without the attestation and without contact to the recovery computer
 [group('unit')]
 flash-check IMAGE:
     @scripts/flash-gate check "$1"
 
-# Check vave-firmware, vave-firmware-store, vave-firmware-test, vave-firmware-store-read, or vave-firmware-store-sector and write it to the unit, through the recovery computer. The owner has to answer at a terminal, except for a test build that the attestation covers and whose unit has told a battery count in the last 10 minutes
+# Check vave-firmware, vave-firmware-store, vave-firmware-load, vave-firmware-test, vave-firmware-store-read, or vave-firmware-store-sector and write it to the unit, through the recovery computer. The owner has to answer at a terminal, except for a test build that the attestation covers and whose unit has told a battery count in the last 10 minutes
 [group('unit')]
 flash IMAGE:
     @scripts/flash-gate flash "$1"
 
-# Check vave-firmware, vave-firmware-store, vave-firmware-test, vave-firmware-store-read, or vave-firmware-store-sector and write it to the unit with nobody at a terminal, also an audible build or one that is not attested. Only the coordinating agent runs it, and only after the owner has approved the flash in the chat of the current session. PACKAGE_SHA256 is what flash-check printed for this commit in this worktree. The unit must have told a battery count of at least 565 in the last 10 minutes, and no answer replaces that
+# Check vave-firmware, vave-firmware-store, vave-firmware-load, vave-firmware-test, vave-firmware-store-read, or vave-firmware-store-sector and write it to the unit with nobody at a terminal, also an audible build or one that is not attested. Only the coordinating agent runs it, and only after the owner has approved the flash in the chat of the current session. PACKAGE_SHA256 is what flash-check printed for this commit in this worktree. The unit must have told a battery count of at least 565 in the last 10 minutes, and no answer replaces that
 [group('unit')]
 flash-approved IMAGE PACKAGE_SHA256:
     @scripts/flash-gate approved "$1" "$2"

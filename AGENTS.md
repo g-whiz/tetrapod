@@ -184,6 +184,7 @@ What changed decides which rows apply. Hard Rule 17 says which long checks the a
 | The RAM reader or its checks | `just check-device-ram-reader`, `just check-device-ram-reader-self-test` |
 | `vave-hal`, `vave-store-check`, or the project store | `just test-host`, `just check-device-store`, `just check-device-store-read`, `just check-device-store-sector`, `just check-device-store-projects`, and `just check-device-package-image` with each of the three images |
 | The timing program or its checks | `just check-device-ram-timing`, `just check-device-ram-timing-self-test`, `just test-emulator-runner`. `just ram-timing-unexecuted LEVEL` prints what a review has to read. |
+| The features or the status message of the firmware, or its measurement of the load | `just check-device-load`, `just check-device-sound`, `just check-device-silence` |
 | The sound, the display, or the controls of the firmware | `just check-device-sound`, `just check-device-scene limit`, `just check-device-silence` |
 | The measurement of the songs in the test build | `just check-device-song-times`, `just check-device-self-test-others`. `just song-times FILE` prints the table for answers of the unit. |
 | The test of CPU1, or the measurement of both cores | `just check-device-recovery`, `just check-device-stack-depth`, `just check-device-flash-code`, `just check-device-core-times`, `just check-device-self-test-others`. `just core-times FILE` and `just instruction-times FILE` print the tables for answers of the unit. |

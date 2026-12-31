@@ -8,13 +8,13 @@ use fm1_soc::periph::Action;
 use crate::{
     chip_model::{ChipModel, ChipTime},
     display_watch::DisplayWatch,
+    load_watch::SeenLoad,
     machine::power_on_firmware,
     prototype::{
         ALGORITHM, EDIT, ENV, FIRST_KEY, FX, HOME, Heard, LFO, OCTAVE_UP, PrototypeError, REC,
         SELECT, Script,
     },
     song_times::Executed,
-    unit::Load,
 };
 
 /// The keys that start the scenes on the overview, in the numbers of the emulator.
@@ -538,10 +538,9 @@ impl ChipScript {
         Ok(())
     }
 
-    fn load(&mut self) -> Result<Load, String> {
-        self.script.request_status();
+    fn load(&mut self) -> Result<SeenLoad, String> {
         self.wait(ANSWER_MILLIS, |_| ())?;
-        Ok(self.script.take_status()?.load)
+        Ok(self.script.board.bus().take_load())
     }
 
     /// Turns the knobs one after the other on the present screen, and returns the slowest block.
@@ -569,7 +568,7 @@ impl ChipScript {
         self.wait(millis, |_| ())
     }
 
-    fn load_while_turning(&mut self, scene: usize) -> Result<Load, String> {
+    fn load_while_turning(&mut self, scene: usize) -> Result<SeenLoad, String> {
         let load = self.load()?;
         if load.late > 0 {
             return Err(format!(

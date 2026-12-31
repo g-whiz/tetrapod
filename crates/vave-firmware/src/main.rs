@@ -19,8 +19,8 @@
 //!
 //! Directly after the core, the image brings the clock from 360 MHz to 320 MHz,
 //! or stops when it cannot. A record in RAM then tells why. The main loop answers
-//! a status request with the measured clock, the battery count, and the supply
-//! flags, and how busy it is. It plays, obeys the panel, and draws one part of a picture
+//! a status request with the measured clock, the battery count, the supply
+//! flags, and the late blocks. It plays, obeys the panel, and draws one part of a picture
 //! at a time. A display that does not answer is left out.
 //!
 //! No sample is louder than a quarter of full scale.
@@ -40,6 +40,9 @@
 //! - `emulator-prototype`: Builds the binaries `vave-prototype` and
 //!   `vave-drawing-cost`, which have no recovery core and must never be flashed.
 //!   Turns on `emulator-log`. Off by default.
+//! - `load-report`: Measures how busy the main loop is, with the sound of a release build, and
+//!   puts it into the status message. It turns on the feature of `vave-app` with this name. No
+//!   build that somebody plays has it. Off by default.
 //! - `recovery-test`: Makes a test build. It takes messages that make the image
 //!   fail on purpose, gives the recovery core the limits of a test build, and
 //!   replaces every sample of the audio output with silence. It also lights five
@@ -112,7 +115,7 @@ use fm1::{
 };
 use static_cell::ConstStaticCell;
 use vave_app::{App, BLOCK_FRAMES, Block, Input, LoadReport, REGION_HEIGHT, Region, Storage, Time};
-use vave_recovery::{Path, SysExReader, sysex_bytes};
+use vave_recovery::{CrashMark, Path, SysExReader, sysex_bytes};
 #[cfg(feature = "recovery-test")]
 use {fm1::power::SupplySetup, vave_app::BothCores, vave_recovery::STATUS_MESSAGE};
 
@@ -217,8 +220,12 @@ fn run() -> ! {
     #[cfg(feature = "emulator-log")]
     emulator_log::write_line("vave-firmware: started");
 
+    #[cfg(feature = "recovery-test")]
+    let without_crash = counter_setting & CrashMark::LARGEST_WITHOUT_CAUSE;
+    #[cfg(not(feature = "recovery-test"))]
+    let without_crash = 0;
     let (app, refused) = match ram_code::load() {
-        Ok(loaded) => (Some(create_app(&loaded)), None),
+        Ok(loaded) => (Some(create_app(&loaded, without_crash)), None),
         Err(windows) => (None, Some(windows)),
     };
     let status = Status::new(clock, power, refused);
@@ -227,9 +234,6 @@ fn run() -> ! {
             let mut device = Device::new(app, player, stream, status, display, board.headphones);
             #[cfg(feature = "recovery-test")]
             {
-                if let Some(app) = &mut device.app {
-                    app.note_counter_setting(counter_setting);
-                }
                 device.take_second_core(second_core, has_supplies);
                 #[cfg(feature = "store-sector")]
                 {
@@ -251,8 +255,11 @@ fn run() -> ! {
 
 /// Returns before the main loop starts, so that its temporary values leave the stack.
 #[inline(never)]
-fn create_app(_: &ram_code::Loaded) -> App {
-    let app = App::new(&STORAGE, cycles);
+fn create_app(_: &ram_code::Loaded, without_crash: u32) -> App {
+    let mut app = App::new(&STORAGE, cycles);
+    // A start without the instrument has no room for the crash in its status, so it leaves the
+    // mark for a later one.
+    app.note_start(retained::take_crash().map_or(without_crash, CrashMark::number));
     #[cfg(feature = "emulator-log")]
     if !app.has_whole_demo() {
         emulator_log::write_line("vave-firmware: the demo song is not whole");
@@ -412,6 +419,7 @@ impl Device {
         if now != last {
             self.last_interrupt = (now, ticks);
         } else if ticks.wrapping_sub(since) > LOST_INTERRUPT_TICKS {
+            retained::note_crash(CrashMark::LostInterrupt);
             stop::halt_masked();
         }
     }
@@ -500,9 +508,11 @@ impl Device {
         if is_late {
             app.give_way();
         }
+        #[cfg(any(feature = "load-report", feature = "recovery-test"))]
         let start = cycles();
         app.render(self.block, &mut self.player);
         finish(self.block);
+        #[cfg(any(feature = "load-report", feature = "recovery-test"))]
         app.note_block(cycles().wrapping_sub(start));
         #[cfg(feature = "emulator-log")]
         if app.take_refusal() {

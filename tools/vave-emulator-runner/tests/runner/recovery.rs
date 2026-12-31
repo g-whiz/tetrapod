@@ -47,7 +47,7 @@ fn an_image_without_a_recovery_core_fails_every_scenario() {
     });
     assert_eq!(
         failures.each_ref().map(Vec::len),
-        [16, 115],
+        [16, 116],
         "one scenario boots both builds: {failures:?}"
     );
     let mut failures = failures.concat();
@@ -71,7 +71,7 @@ fn an_image_without_a_recovery_core_fails_every_scenario() {
             "{failures:?}"
         );
     }
-    assert_eq!(failures.len(), 130, "{failures:?}");
+    assert_eq!(failures.len(), 131, "{failures:?}");
     for (name, reason) in &failures {
         assert!(
             REASONS.iter().any(|text| reason.contains(text)),

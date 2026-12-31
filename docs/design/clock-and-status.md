@@ -140,7 +140,7 @@ The code writes the record with the result `0x03` before it changes anything, an
 The address is chosen for these reasons:
 
 - `0x01C7F000..0x01C7F800` kept every sampled word over a core reset, the entry into download mode, and the upload of a program that reads RAM. This was measured on one FM-1 with M-Bootloader 1.2 [ISA-APP]. On this unit, with M-Bootloader 3.1, the first 268 bytes kept their contents over a restart into V15 and a second entry into download mode (Section 4.7 of `docs/research/device-safety.md`).
-- The boot record ends at `0x01C7F014`, and the other records of the core and of the test build lie in `0x01C7F0C0..0x01C7F188` (Sections 6 and 10 of `docs/design/recovery-core.md`).
+- The boot record ends at `0x01C7F014`, and the other records of the core and of the firmware lie in `0x01C7F0C0..0x01C7F19C` (Sections 6 and 10 of `docs/design/recovery-core.md`).
 - The linker assigns no RAM from `0x01C7C000` upwards [BSP-LD]. The request for download mode and the data that M-Bootloader keeps start at `0x01C7FD80` [MBOOT-SPEC].
 - M-Bootloader works in `0x01C02000..0x01C0A800`. It unpacks its second stage and staged updates from `0x01C0A800`, and the images that it links there end by `0x01C16800` [MBOOT-SPEC] [MBOOT-MAKE]. The two slots of the flash loader end at `0x01C30000`.
 
@@ -171,6 +171,8 @@ The request is `F0 7D 56 42 03 F7`, and all builds answer it. The answer has 44 
 | `dd` | 1 while the firmware uses the display, 0 after the display did not answer |
 | `nn` | Blocks since the start, high 7 bits first, at most 268,435,455 |
 | `xx` | Four values that `vave-app` chooses, in the same format as `nn` (Section 3.1 of `docs/design/instrument.md`). If bit 3 of `ss` is set, they are the first and last address of the first window for code, and then those of the second one, each at most 268,435,455 (Section 3.5 of `docs/design/device-toolchain.md`). |
+
+Only a test build and `vave-firmware-load` measure `ah` to `gl`, `pp`, and `nn` (Section 3.4 of `docs/design/device-toolchain.md`). In every other build these bytes are 0, because no build that somebody plays holds code that only measures. `lh`, `ll`, and `dd` are true in every build.
 
 The time of a block includes the interrupts that came while it was rendered. A host that wants the slowest block of a song asks once after the start of the song, waits, and asks again. The mean and the pictures are 0 before the first second has passed.
 

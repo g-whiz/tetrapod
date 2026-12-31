@@ -197,8 +197,8 @@ impl App {
     ///
     /// This takes longer than a block of audio, so the caller creates the instrument first.
     ///
-    /// `cycles` returns the ticks of the 24 MHz crystal, which wrap around. The instrument
-    /// times its own parts with it.
+    /// `cycles` returns the ticks of the 24 MHz crystal, which wrap around. With the feature
+    /// `load-report`, the instrument times its own parts with it.
     ///
     /// # Panics
     ///
@@ -253,11 +253,10 @@ impl App {
         }
     }
 
-    /// Notes the setting of the counters of stalls that the start found, which is the fourth
-    /// value of every report outside of a measurement.
-    #[cfg(feature = "measurement")]
-    pub const fn note_counter_setting(&mut self, setting: u32) {
-        self.load.note_counter_setting(setting);
+    /// Notes what the start has found, which the caller chooses. It is the fourth value of every
+    /// report outside of a measurement.
+    pub const fn note_start(&mut self, found: u32) {
+        self.load.note_start(found);
     }
 
     fn is_measuring(&self) -> bool {
@@ -470,11 +469,10 @@ impl App {
     /// without a break. It is mono as soon as the switch tells that no plug is in.
     pub fn set_headphones(&mut self, is_inserted: bool, now: Time) {
         self.output.set_headphones(is_inserted, now);
-        self.load
-            .note_headphones(is_inserted, self.output.is_stereo());
     }
 
     /// Notes how long a block took to render, in ticks of the 24 MHz crystal.
+    #[cfg(feature = "load-report")]
     pub fn note_block(&mut self, ticks: u32) {
         self.load.add_block(ticks);
     }
@@ -587,7 +585,8 @@ impl App {
         }
     }
 
-    /// Returns how busy the main loop is, and starts to look for the slowest block anew.
+    /// Returns how busy the main loop is, as far as the features of the build measure it, and
+    /// starts to look for the slowest block anew.
     /// The caller fills in whether the display works. While the instrument measures, the
     /// next report of the measurement is in the values, the blocks, and both times.
     pub fn take_load(&mut self) -> LoadReport {

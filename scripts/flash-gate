@@ -23,7 +23,8 @@ Checks a build of this project and writes it to the unit, through the recovery
 computer, which the unit is connected to. IMAGE is vave-firmware,
 vave-firmware-test, vave-firmware-store-read, the test build that also reads the flash
 chip at its start, vave-firmware-store-sector, which also writes one sector of the
-project area on request, or vave-firmware-store, the audible build that saves projects.
+project area on request, vave-firmware-store, the audible build that saves projects, or
+vave-firmware-load, the same build with the measurement of its load, which nobody plays.
 Each takes the place of vave-firmware-test or of vave-firmware in all checks.
 
   check      build, package, and check IMAGE here, and contact no other
@@ -111,11 +112,11 @@ case "$#:${action}" in
         exit 0
         ;;
     2:check | 2:flash)
-        [[ "$2" =~ ^vave-firmware(-test|-store|-store-read|-store-sector)?$ ]] || wrong_usage
+        [[ "$2" =~ ^vave-firmware(-test|-store|-load|-store-read|-store-sector)?$ ]] || wrong_usage
         image="$2"
         ;;
     3:approved)
-        [[ "$2" =~ ^vave-firmware(-test|-store|-store-read|-store-sector)?$ && "$3" =~ ^[0-9a-f]{64}$ ]] || wrong_usage
+        [[ "$2" =~ ^vave-firmware(-test|-store|-load|-store-read|-store-sector)?$ && "$3" =~ ^[0-9a-f]{64}$ ]] || wrong_usage
         image="$2"
         ;;
     1:bootstrap) image=vave-firmware-test ;;
@@ -148,9 +149,11 @@ source "${scripts}/flash-common.bash"
 # The two builds that take part in the checks, of which IMAGE is one.
 released=vave-firmware
 tested=vave-firmware-test
-if [[ "${image}" == vave-firmware-store ]]; then
+saves_projects=no
+if [[ "${image}" == vave-firmware-store || "${image}" == vave-firmware-load ]]; then
     kind=audible
     released="${image}"
+    saves_projects=yes
 elif [[ "${image}" == vave-firmware-* ]]; then
     kind="test"
     tested="${image}"
@@ -159,13 +162,13 @@ else
 fi
 # What a build may do with the flash chip, and the only features that it may have then.
 declare -A flash_code=([vave-firmware-store-read]=--store-read [vave-firmware-store-sector]=--store-sector
-    [vave-firmware-store]=--store-sector)
+    [vave-firmware-store]=--store-sector [vave-firmware-load]=--store-sector)
 declare -A chip_features=([vave-firmware-store-read]="recovery-test,store-read"
     [vave-firmware-store-sector]="recovery-test,store-read,store-sector"
-    [vave-firmware-store]="store")
+    [vave-firmware-store]="store" [vave-firmware-load]="load-report,store")
 declare -A product_ids=([audible]=FM-1_901 [test]=FM-1_902)
 scenario_checks="silence sound recovery-block recovery"
-[[ "${image}" != vave-firmware-store ]] || scenario_checks+=" saving"
+[[ "${saves_projects}" == no ]] || scenario_checks+=" saving"
 declare -A success_texts=(
     [silence]="sets the display up and answers its keys"
     [sound]="sets the display up and answers its keys"
@@ -360,7 +363,7 @@ check_build() {
     esac
     if [[ -n "${chip_features[${image}]:-}" ]]; then
         [[ "${features}" == "${chip_features[${image}]}" ]] || refuse "the features are not those of ${image}"
-    elif [[ ",${features}" == *,store* ]]; then
+    elif [[ ",${features}" == *,store* || ",${features}," == *,load-report,* ]]; then
         refuse "the features are not those of ${image}"
     fi
 }
@@ -472,7 +475,7 @@ start_scenarios() {
     start_emulation sound "${built}/${released}.bin"
     start_emulation recovery-block "${built}/${released}.bin" "${built}/${tested}.bin" "${built}/vave-recovery-core.bin"
     start_emulation recovery "${built}/${released}.bin" "${built}/${tested}.bin"
-    [[ "${image}" != vave-firmware-store ]] || start_emulation saving "${built}/${released}.bin"
+    [[ "${saves_projects}" == no ]] || start_emulation saving "${built}/${released}.bin"
 }
 
 check_image() {

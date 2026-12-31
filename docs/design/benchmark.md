@@ -1060,7 +1060,7 @@ A worker with its stack or its mailbox in `.bss` could therefore write into M-Bo
 | Small | 3 and 4 | Code at `0x01C7F600`, mailbox at `0x01C7F700`, both in RAM that no program of the table uses | A loop in assembly without a stack, a call, or an interrupt. Each pass raises a counter and stores it, the present count of TIMER4, and then the control register of TIMER4 into the mailbox. |
 | Real | 5 to 8 | Code in `.cpu1.text`, which `fm1.ld` places in `.data` [BSP-CPU1]. Stacks at `0x01C7C000..0x01C7EF00` and its hand-over words directly behind them. | The loop that waits, and the jobs |
 
-The linker assigns no RAM from `0x01C7C000` up, and the records of the project end at `0x01C7F188`. The RAM reader answers only `0x01C7F000..0x01C7F800`. The small worker lies in this window, so the reader needs no change. An address from `0x01C7F800` up would need one.
+The linker assigns no RAM from `0x01C7C000` up, and the records of the project end at `0x01C7F19C`. The RAM reader answers only `0x01C7F000..0x01C7F800`. The small worker lies in this window, so the reader needs no change. An address from `0x01C7F800` up would need one.
 
 On another FM-1 under M-Bootloader 1.2, every sampled word of `0x01C7F000..0x01C7F800` survived a core reset ([ISA-APP], measured by others). Step 1 shows first that the place of the small worker survives a reset by the watchdog. On this unit it did (Section 2.6 of `docs/research/hardware.md`).
 
@@ -1325,7 +1325,7 @@ Case B sets bits 0 to 2 of `DBG_CON` at `0x01EEE344`. This is known:
 - An FM-1 ran with the bits set at 360 MHz and counted 360,031 cycles in a millisecond [BSP-18]. The timing program set them on this unit in the ROM at 48 MHz, and no fault followed.
 - Bit 18 of the same register arms the exception of the program-counter limits again ([EMU] `crates/fm1-soc`, code, High). A write must therefore keep it 0.
 
-The worst case is an exception that the chip ignores today. The entry of the glue then stops CPU0, and the watchdog resets the chip after at most about 10 s. The register does not lie in the flash or in P33. No source says whether each reset clears it, so each start of the test build reads it once and reports it as the fourth value of the status (Section 3.1 of `docs/design/instrument.md`).
+The worst case is an exception that the chip ignores today. The entry of the glue then stops CPU0, and the watchdog resets the chip after at most about 10 s. The register does not lie in the flash or in P33. No source says whether each reset clears it, so each start of the test build reads it once and reports it as the fourth value of the status, unless the last run stopped itself. After an exception, the value names its address and not the setting (Section 3.1 of `docs/design/instrument.md`).
 
 The case has these parts:
 

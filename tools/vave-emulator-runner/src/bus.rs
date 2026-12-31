@@ -15,6 +15,7 @@ use crate::{
     },
     hold::{ENABLED_FAULTS, FAULTS_ENABLE, HoldWatch},
     host_reads::{ENDPOINT_ACCESS, HostReads},
+    load_watch::{LoadWatch, SeenLoad},
     machine::{FLASH_WINDOW, FLASH_WINDOW_BYTES},
     panel::{MemoryPart, PanelLog, Transfer},
     store_board::StoreBoard,
@@ -50,9 +51,11 @@ const USB_ENABLE: u32 = 1;
 const USB_PADS: u32 = 0x5_1000;
 const USB_PULL_UP: u32 = 1 << 6;
 
-const AUDIO_CONTROL: u32 = 0x1_2e00;
+pub(crate) const AUDIO_CONTROL: u32 = 0x1_2e00;
 const AUDIO_RUN: u32 = 1 << 11;
 pub(crate) const AUDIO_MEMORY: u32 = 0x1_2e1c;
+/// The words in a half of the buffer, which holds one block with a word for each of the two
+/// channels of a frame.
 const AUDIO_HALF_WORDS: u32 = 0x1_2e20;
 
 const WATCHDOG_ENABLE: u8 = 1 << 4;
@@ -85,7 +88,7 @@ const ADC_DONE: u32 = 1 << 7;
 
 const PORT_A_OUTPUT: u32 = 0x5_0000;
 const PORT_A_INPUT: u32 = 0x5_0004;
-const PORT_B_INPUT: u32 = 0x5_0044;
+pub(crate) const PORT_B_INPUT: u32 = 0x5_0044;
 /// The switch in the headphone jack, which a plug pulls to 0.
 const JACK_SWITCH: u32 = 1 << 5;
 const PORT_A_DIRECTION: u32 = 0x5_0008;
@@ -264,6 +267,7 @@ pub(crate) struct BoardBus {
     pub(crate) clock: ClockWatch,
     pub(crate) host_reads: HostReads,
     pub(crate) panel: PanelLog,
+    load: LoadWatch,
     /// No conversion of the ADC finishes.
     pub(crate) adc_is_stuck: bool,
     pub(crate) jack: Jack,
@@ -331,6 +335,9 @@ impl BoardBus {
                 reads.push((address, address + bytes - 1));
             }
         }
+        if place == Place::Device {
+            self.load.note_read(&self.soc, address);
+        }
         place != Place::Device
     }
 
@@ -339,6 +346,7 @@ impl BoardBus {
     fn allows_narrow_write(&mut self, address: u32) -> bool {
         if self.used.note_write(address) != Place::Ram {
             self.clock.note_narrow_write(address);
+            self.load.note_write(&self.soc, address);
         }
         !self.drops_write(address)
     }
@@ -351,6 +359,7 @@ impl BoardBus {
             clock,
             host_reads: HostReads::default(),
             panel: PanelLog::default(),
+            load: LoadWatch::default(),
             adc_is_stuck: false,
             jack: Jack::Empty,
             last_display_transfer: None,
@@ -396,6 +405,7 @@ impl BoardBus {
         self.bridge.close_transfer(&mut self.soc);
         self.host_reads.disconnect();
         self.panel = PanelLog::default();
+        self.load = LoadWatch::default();
         self.clock.reset(&mut self.soc);
     }
 
@@ -437,6 +447,12 @@ impl BoardBus {
             || self.soc.reset_due()
             || self.clock.is_switching()
             || self.wrong_mode_since.is_some()
+    }
+
+    /// Returns how busy the image has been, and starts to look for the slowest block anew.
+    pub(crate) fn take_load(&mut self) -> SeenLoad {
+        let frames = self.soc.read32(AUDIO_HALF_WORDS) / 2;
+        self.load.take(&self.soc, frames)
     }
 
     /// Returns how many bytes and blocks of memory the image has sent to the display.
@@ -802,15 +818,20 @@ impl BoardBus {
                 .map(|address| soc.read8(address))
                 .collect()
         };
-        match transfer {
-            Transfer::Command(command) => self.panel.command(command, cycle),
-            Transfer::Data(byte) => self.panel.data([byte].into_iter(), cycle),
-            Transfer::CommandMemory(part) => {
-                for command in read(part) {
-                    self.panel.command(command, cycle);
-                }
+        let (is_data, bytes) = match transfer {
+            Transfer::Command(command) => (false, vec![command]),
+            Transfer::Data(byte) => (true, vec![byte]),
+            Transfer::CommandMemory(part) => (false, read(part)),
+            Transfer::DataMemory(part) => (true, read(part)),
+        };
+        if is_data {
+            self.load.note_data(&self.soc, &bytes);
+            self.panel.data(bytes.into_iter(), cycle);
+        } else {
+            for command in bytes {
+                self.load.note_command(command);
+                self.panel.command(command, cycle);
             }
-            Transfer::DataMemory(part) => self.panel.data(read(part).into_iter(), cycle),
         }
     }
 
@@ -833,7 +854,12 @@ impl BoardBus {
     fn read_register(&mut self, address: u32) -> u32 {
         match address {
             ADC_CONTROL if self.adc_is_stuck => self.soc.read32(address) & !ADC_DONE,
-            DISPLAY_CONTROL if self.display_is_stuck() => self.soc.read32(address) & !TRANSFER_DONE,
+            DISPLAY_CONTROL => {
+                let is_stuck = self.display_is_stuck();
+                let value = self.soc.read32(address) & if is_stuck { !TRANSFER_DONE } else { !0 };
+                self.load.note_display(value & TRANSFER_DONE != 0);
+                value
+            }
             ENDPOINT_ACCESS => self.host_reads.read(&mut self.soc),
             COPY_CONTROL => self.copy_control,
             COPY_TASK => self.copy_task,

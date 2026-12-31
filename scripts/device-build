@@ -19,6 +19,8 @@ target/device/IMAGE.bin. The last five are for the emulator only:
                           sector of the project area
   vave-firmware-store     the firmware that also saves projects in the flash
                           chip
+  vave-firmware-load      the same, and it also measures how busy it is. Nobody
+                          plays it
   vave-firmware-emulator  the firmware that also writes to the emulator's log
   vave-dsp-check          the results of the signal processing kernels
   vave-prototype          the interface with simple sounds, without a recovery
@@ -28,7 +30,7 @@ target/device/IMAGE.bin. The last five are for the emulator only:
   vave-store-check        the project store with the driver that writes flash,
                           without a recovery core
 The recovery core is linked first, and its bytes go into every image of
-vave-firmware. For the first five images, also writes target/device/IMAGE.record,
+vave-firmware. For the first six images, also writes target/device/IMAGE.record,
 which says which crates and features the image holds and which files bring unsafe code
 or nightly features into it. An image of vave-firmware has to pass check-ram-code before
 it replaces the one of before.
@@ -81,6 +83,11 @@ case "${1:-}" in
         ;;
     vave-firmware-store)
         selection=(--bin vave-firmware --features store)
+        ram_code=ram-code-release.txt
+        recorded=yes
+        ;;
+    vave-firmware-load)
+        selection=(--bin vave-firmware --features "store,load-report")
         ram_code=ram-code-release.txt
         recorded=yes
         ;;

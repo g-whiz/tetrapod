@@ -7,7 +7,7 @@
 
 use core::arch::global_asm;
 
-use vave_recovery::{Mailbox, interface::Table};
+use vave_recovery::{CrashMark, Mailbox, interface::Table};
 
 use crate::{
     panel_lines::{PORT_A_ADDRESS, PORT_A_LIGHTS, PORT_H_ADDRESS, PORT_H_LIGHTS},
@@ -43,6 +43,7 @@ macro_rules! exception_section {
 // stack. Nothing feeds the watchdog any more, so it resets the chip. The
 // lights go off first, because a lit one would get its full current until then, and the
 // audio output, which would repeat its last two blocks.
+// The next start reports where the first processor stopped.
 // The second processor stores what it knows and stops, and the first one goes on.
 global_asm!(
     exception_section!(),
@@ -78,6 +79,13 @@ global_asm!(
     "3: goto 3b",
     "2:",
     ".endif",
+    "r0 = {crash}",
+    "r1 = reti",
+    "[r0+8] = r1",
+    "r1 = {crash_exception}",
+    "[r0+4] = r1",
+    "r1 = {crash_marker}",
+    "[r0+0] = r1",
     "r0 = {port_a}",
     "r1 = [r0+0]",
     "r2 = {dark_a}",
@@ -103,6 +111,9 @@ global_asm!(
     fault_registers = const FAULTS.0,
     faults = const FAULTS.1,
     marker = const Mailbox::FAULT_MARKER,
+    crash = const CrashMark::ADDRESS,
+    crash_exception = const CrashMark::EXCEPTION,
+    crash_marker = const CrashMark::MARKER,
     port_a = const PORT_A_ADDRESS,
     dark_a = const !PORT_A_LIGHTS,
     port_h = const PORT_H_ADDRESS,
