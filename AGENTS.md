@@ -164,7 +164,7 @@ What changed decides which rows apply. Hard Rule 17 says which long checks the a
 
 | When | Command |
 | --- | --- |
-| Quick checks of a change of code, locally before the push or in CI, about 5 minutes | `just device-build vave-firmware`, `just device-build vave-firmware-test`, `just test-host`, `just check-host-clippy`, and the short checks in the rows below for what changed, and no others |
+| Quick checks of a change of code, locally before the push or in CI, about 5 minutes | `just device-build vave-firmware`, `just device-build vave-firmware-test`, `just check-device-dsp`, `just test-host`, `just check-host-clippy`, and the short checks in the rows below for what changed, and no others |
 | Quick checks of a change of documents only | `just check-documents` |
 | Before every merge | A successful CI run of the branch. It holds the quick checks, and also the complete set if the branch changed more than the harmless files in `scripts/ci_plan.py`. For all other branches, that set follows on `main`. |
 | Once per clone, and after `scripts/device-pins.bash` or either `Cargo.lock` changes | `just toolchain-install`, which each `check-device-*` recipe needs |

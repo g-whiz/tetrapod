@@ -5,6 +5,7 @@ source "${FAKE_LIBRARY}"
 # The list has to be that of the exported commit, not that of the worktree.
 list=ram-code.txt
 [[ "$2" != */vave-firmware.elf && "$2" != */vave-firmware-store.elf ]] || list=ram-code-release.txt
+[[ "$2" != */vave-firmware-store-sector.elf ]] || list=ram-code-store-sector.txt
 [[ "$1" == */target/flash/run/source/crates/vave-firmware/"${list}" ]]
 record "check-ram-code $(<"$2")"
 case "$(value check-ram-code good)" in

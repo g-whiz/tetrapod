@@ -76,7 +76,12 @@ print(*(os.path.dirname(package["manifest_path"]) for package in json.load(sys.s
     cd /
     export PI32V2_BIN="${toolchain}/llvm/bin"
     export CARGO_TARGET_PI32V2_NONE_LINKER="${fm1}/scripts/pi32v2-ld.sh"
-    export CARGO_TARGET_PI32V2_NONE_RUSTFLAGS="-Dwarnings -Dlinker-messages -Cllvm-args=-verify-machineinstrs"
+    # shellcheck disable=SC2034
+    recovery_core_flags="-Dwarnings -Dlinker-messages -Cllvm-args=-verify-machineinstrs"
+    # Where LLVM merges the equal ends of blocks, it can mark a register as undefined between
+    # the comparison that sets it and the branch that reads it. The branch then reads another
+    # register, and the verifier accepts that.
+    export CARGO_TARGET_PI32V2_NONE_RUSTFLAGS="${recovery_core_flags} -Cllvm-args=-enable-tail-merge=false"
     # shellcheck disable=SC2034
     device_options=(--locked --manifest-path "${root}/Cargo.toml" --profile firmware
         --target "${fm1}/targets/pi32v2-none.json" -Zjson-target-spec

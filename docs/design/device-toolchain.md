@@ -82,12 +82,14 @@ The other device recipes run Cargo offline. `emulator-page-build` and `unit-buil
 
 | Setting | Value | Reason |
 | --- | --- | --- |
+| Merging of equal ends of blocks | Off, through `-Cllvm-args=-enable-tail-merge=false`, in all code except the recovery core | It can make a branch read the wrong register (Section 2.2 of `docs/research/rust-toolchain.md`). The option costs 8,192 bytes in the release build, and as many in the test build with `vave-canvas` at 3. By the estimate of `just device-cost`, the slowest song needs 0.08% more cycles, and the most expensive small kernel 4% more (both measured at `53d84c8b6` on 2026-12-31). The core is built with merging, because only so does it keep the bytes that worked on the unit. None of its branches reads such a register. |
 | Machine verifier | Always on, through `-Cllvm-args=-verify-machineinstrs` | It finds some invalid machine code of a young backend. In the trial the image was the same with and without it. |
 | `-machine-outliner-reruns` | Never used | LLVM 23.1.8-3 has a known miscompilation with it |
 | Profile | Fat LTO, one codegen unit, `panic = "abort"` | The settings that the trial measured |
 | Level of outside crates, `vave-firmware`, `vave-kernels`, `vave-project`, `vave-ram-timing`, `vave-recovery`, `vave-recovery-core`, `vave-seq`, and `vave-ui` | `opt-level = "s"` | Flash is limited |
 | Level of every other crate, also of one that does not exist yet | `opt-level = 3` | A new crate then needs no entry in the profile, which the dependency hash covers. The sound engine does not fit into the time of a block at `"s"` (Section 5.5 of `docs/design/benchmark.md`) |
-| Level of `vave-canvas` | `opt-level = 3`, as above | At `"s"`, the slowest step of the overview in the first scene needed 12.4% of a block instead of 7.9% (Section 3.2 of `docs/design/interface-code.md`) |
+| Level of `vave-canvas`, except in the three test builds | `opt-level = 3`, as above | At `"s"`, the slowest step of the overview in the first scene needed 12.4% of a block instead of 7.9% (Section 3.2 of `docs/design/interface-code.md`) |
+| Level of `vave-canvas` in `vave-firmware-test`, `vave-firmware-store-read`, and `vave-firmware-store-sector` | `opt-level = "s"` | At 3, the code of the test build in the flash could grow by only 11,660 bytes and not by the 16 KiB of Section 3.5. At `"s"`, it is 17,010 bytes. Nothing in the test build measures the drawing |
 | Level of `vave-app`, `vave-demo`, and `vave-panel` in `vave-firmware`, `vave-firmware-test`, and `vave-firmware-emulator` | `opt-level = "s"` | Only so does the test build fit into a package. It takes 16 KiB less. In the release build, smaller functions also take less RAM. At 3, the compiler turned the divisions by constants in `vave-demo` into 39 products of 64 bits, and one of them stood beside a load of 16 bits (counted in the build with the simple sounds). Such products can fail on the chip (Section 9 of `docs/research/hardware.md`). |
 | Warnings | Denied, including those of the linker | A linker message can hide a broken image |
 | Settings from outside | Environment variables that start with `CARGO` or `RUST`, and Cargo configuration files outside `.toolchain/cargo/`, have no effect. A configuration file in that directory stops the build. | They would change an image, and the repository would not show it |
@@ -136,8 +138,9 @@ The instruction cache is smaller than the code of the sound engine (Section 5.6 
 
 - `ram-code.txt` for the test build, which times the songs of the engine
 - `ram-code-release.txt` for the release build and `vave-firmware-emulator`, which play the engine through `vave-demo` and draw the interface
+- `ram-code-store-sector.txt` for `vave-firmware-store-sector`. It is the list of the test build without the function that renders the metal sounds, because the routine that writes a sector needs its room. Nothing times the songs in this build.
 
-These rules apply to both:
+These rules apply to all of them:
 
 - The dependency hash does not cover the lists (OD-198 in Section 3 of `docs/design/architecture.md`), so a new list needs no bootstrap session. The hash covers the files that limit it: `build.rs`, `check-ram-code`, `stack-depth-code`, and `pi32v2_code.py`.
 - `build.rs` accepts only a regular file, and only lines that start with the name of `vave-dsp`, `vave-mod`, `vave-seq`, `vave-engine`, `vave-demo`, `vave-canvas`, or `vave-ui` and hold nothing but letters, digits, underscores, and stars.
@@ -375,6 +378,8 @@ There are two exceptions to the raw comparison:
 
 A test of the runner flips one bit in a result of each kernel in turn and passes only if the comparison rejects each one.
 
+`check-device-dsp` is a quick check, because no other quick check runs code of the device compiler. In CI, its build takes 22 s and the comparison 4 s (`scripts/ci-times.txt`). Until 2026-12-31 it ran only in the complete set, so a change was merged with which `vave-dsp-check` refused every project that it had stored, while all tests on the host passed.
+
 The chip can get a multiply with a 64-bit result wrong (Section 9 of `docs/research/hardware.md`), and the emulator cannot show that. `check-device-dsp` therefore also rejects the image if a function multiplies or divides 64-bit numbers. The functions of the compiler and the kernel for 64-bit arithmetic are exceptions. The check sees only code that a kernel uses.
 
 `check-device-wide-math` reads the release build and the test build in the same way. Before 2026-12-29, no recipe did, and the release build of commit `7d7a40aad` ran on the unit with seven such multiplies. All were inlined, and none was in the code of the sound engine:
@@ -411,7 +416,7 @@ CI has two stages. `scripts/ci_plan.py` divides the checks into groups:
 
 | Stage | Group | Contents | When |
 | --- | --- | --- | --- |
-| Quick | `quick` | `just check-code`, and `just check-device-builds`, which builds both images for the unit and checks them without the emulator | Every push that changes code |
+| Quick | `quick` | `just check-code`, and `just check-device-builds`, which builds both images for the unit and checks them without the emulator, and `just check-device-dsp` (Section 7) | Every push that changes code |
 | Complete | `device` | `just check-device-images`, which plays the images in the emulator | Each push to `main`, and a branch that changed more than harmless files |
 | Complete | `recovery` | The packages with the recovery scenarios, and the same scenarios on images that must fail | As above |
 | Complete | `self-tests` | `just check-self-tests` | As above |

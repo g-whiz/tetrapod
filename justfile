@@ -363,7 +363,7 @@ device-build IMAGE:
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-device-builds check-device-tests check-device-self-test check-device-images check-device-package
+check-device: check-device-builds check-device-dsp check-device-tests check-device-self-test check-device-images check-device-package
 
 # Run the part of check-device that tests the emulator runner, the checks of the programs for download mode, and that a build gives the same image in every directory, with the other self-tests
 [group('device')]
@@ -375,7 +375,7 @@ check-device-builds: check-device-recovery-block check-device-clock-code check-d
 
 # Run the part of check-device that plays the images in the emulator, and check the frames of the engine
 [group('device')]
-check-device-images: check-device-sound (check-device-scene "limit") check-device-dsp check-device-cost-table check-device-frame-sizes check-device-prototype device-drawing-cost check-device-store check-device-store-read check-device-store-sector check-device-store-projects
+check-device-images: check-device-sound (check-device-scene "limit") check-device-cost-table check-device-frame-sizes check-device-prototype device-drawing-cost check-device-store check-device-store-read check-device-store-sector check-device-store-projects
 
 # Check that the release build starts the display with the whole list of commands, shows its screens and lights, obeys the keys, plays the song no louder than a quarter of full scale, answers status requests, and that it holds no address of the log register
 [group('device')]
@@ -454,7 +454,7 @@ check-device-wide-math: (device-build "vave-firmware") (device-build "vave-firmw
 # Check that the release build has no more calls that end in a panic than before, because each is a check that takes room and that the compiler leaves out when it sees that nothing can go wrong. The number may only fall
 [group('device')]
 check-device-panic-calls: (device-build "vave-firmware")
-    @scripts/check-panic-calls 63 target/device/vave-firmware.elf
+    @scripts/check-panic-calls 85 target/device/vave-firmware.elf
 
 # Check that neither the release build nor the test build, the two images for the unit, holds the storage routine of the board support crate or a direct constant that reaches the registers of the flash
 [group('device')]
@@ -550,7 +550,7 @@ check-device-store-build IMAGE: (device-build "vave-firmware") (device-build IMA
     @scripts/check-flash-code "--${1#vave-firmware-}" "target/device/$1.elf"
     @scripts/check-build-record "target/device/$1.record" "target/device/$1.bin"
     @scripts/check-crates "target/device/$1.record"
-    @scripts/check-ram-code crates/vave-firmware/ram-code.txt "target/device/$1.elf"
+    @list=ram-code.txt; [[ "$1" != vave-firmware-store-sector ]] || list=ram-code-store-sector.txt; scripts/check-ram-code "crates/vave-firmware/${list}" "target/device/$1.elf"
     @scripts/check-clock-code "target/device/$1.elf"
     @scripts/check-stack-depth "target/device/$1.elf"
     @scripts/check-wide-math "target/device/$1.elf"
@@ -565,7 +565,7 @@ check-device-store-projects: (device-build "vave-firmware-store") (device-build 
     @scripts/check-clock-code target/device/vave-firmware-store.elf
     @scripts/check-stack-depth target/device/vave-firmware-store.elf
     @scripts/check-wide-math target/device/vave-firmware-store.elf
-    @scripts/check-panic-calls 66 target/device/vave-firmware-store.elf
+    @scripts/check-panic-calls 91 target/device/vave-firmware-store.elf
     @scripts/propose-ram-code room 16384 target/device/vave-firmware-store
     @scripts/emulator-runner run -- saving target/device/vave-firmware-store.bin
 

@@ -19,8 +19,9 @@ const CODE_ENDS: [(&str, u32); 3] = [
 const BREAKS: &str = "../../assets/breaks/breaks.bin";
 
 /// The names of the functions that run from RAM in the test build, which can also start the
-/// songs of the sound engine, and in every other build.
+/// songs of the sound engine, in the one that writes a sector, and in every other build.
 const TEST_RAM_CODE: &str = "ram-code.txt";
+const SECTOR_RAM_CODE: &str = "ram-code-store-sector.txt";
 const RELEASE_RAM_CODE: &str = "ram-code-release.txt";
 /// The most bytes that these functions may take.
 const RAM_CODE_BYTES: u32 = 92 * 1024;
@@ -122,7 +123,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo::rustc-env=BUILD_FEATURES={}", features());
     let directory = env!("CARGO_MANIFEST_DIR");
     println!("cargo::rerun-if-changed=stacks.ld");
-    let ram_code = if env::var_os("CARGO_FEATURE_RECOVERY_TEST").is_some() {
+    let ram_code = if env::var_os("CARGO_FEATURE_STORE_SECTOR").is_some() {
+        SECTOR_RAM_CODE
+    } else if env::var_os("CARGO_FEATURE_RECOVERY_TEST").is_some() {
         TEST_RAM_CODE
     } else {
         RELEASE_RAM_CODE

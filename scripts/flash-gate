@@ -415,13 +415,15 @@ run_scenarios() {
 
 check_image() {
     local -a mode=()
+    local list=ram-code.txt
     [[ -z "${flash_code[${image}]:-}" ]] || mode=("${flash_code[${image}]}")
     run_check "${scripts}/check-flash-code" "${mode[@]}" "${built}/${image}.elf" || refuse "the image holds flash code"
     run_check "${scripts}/check-clock-code" "${built}/${image}.elf" || refuse "the clock check failed"
     # No hash covers the lists, and both builds take part in every check of a package.
     run_check "${scripts}/check-ram-code" "${work}/source/crates/vave-firmware/ram-code-release.txt" "${built}/${released}.elf" \
         || refuse "the check of the code in RAM failed"
-    run_check "${scripts}/check-ram-code" "${work}/source/crates/vave-firmware/ram-code.txt" "${built}/${tested}.elf" \
+    [[ "${tested}" != vave-firmware-store-sector ]] || list=ram-code-store-sector.txt
+    run_check "${scripts}/check-ram-code" "${work}/source/crates/vave-firmware/${list}" "${built}/${tested}.elf" \
         || refuse "the check of the code in RAM failed"
     run_scenarios
 }

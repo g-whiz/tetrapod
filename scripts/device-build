@@ -48,14 +48,18 @@ case "${1:-}" in
     vave-firmware-test)
         selection=(--bin vave-firmware --features recovery-test)
         ram_code=ram-code.txt
+        # At level 3, the calls between the flash and the code in RAM have too little reach left.
+        selection+=(--config "profile.firmware.package.vave-canvas.opt-level=\"s\"")
         ;;
     vave-firmware-store-read)
         selection=(--bin vave-firmware --features "recovery-test,store-read")
         ram_code=ram-code.txt
+        selection+=(--config "profile.firmware.package.vave-canvas.opt-level=\"s\"")
         ;;
     vave-firmware-store-sector)
         selection=(--bin vave-firmware --features "recovery-test,store-read,store-sector")
-        ram_code=ram-code.txt
+        ram_code=ram-code-store-sector.txt
+        selection+=(--config "profile.firmware.package.vave-canvas.opt-level=\"s\"")
         ;;
     vave-firmware-store)
         selection=(--bin vave-firmware --features store)
@@ -135,7 +139,8 @@ extract() {
     "${PI32V2_BIN}/llvm-objcopy" --output-target=binary "$1" "$2"
 }
 
-build --package vave-recovery-core
+# The core keeps the bytes that worked on the unit. LLVM merges nothing wrongly in them.
+CARGO_TARGET_PI32V2_NONE_RUSTFLAGS="${recovery_core_flags:?}" build --package vave-recovery-core
 export RECOVERY_CORE="${output}/vave-recovery-core.bin"
 extract "${built}/vave-recovery-core" "${RECOVERY_CORE}.part"
 # Cargo builds the firmware again when this file is newer, even with the same bytes.
