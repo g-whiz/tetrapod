@@ -507,7 +507,7 @@ check_battery() {
 # M-Flasher and a restart may destroy them. A unit that stops answering must not hold
 # the lock for ever.
 read_records() {
-    if timeout "${records_limit_s}" "${m_flasher}" run-ram "${run}/ram-reader.bin" --addr 0x01C30000 --read 0x01C7F000:332 \
+    if timeout "${records_limit_s}" "${m_flasher}" run-ram "${run}/ram-reader.bin" --addr 0x01C30000 --read 0x01C7F000:412 \
         -o "${attempt}/records-$1.bin" </dev/null >"${attempt}/records-$1.log" 2>&1 \
         && unit_tool records "${attempt}/records-$1.bin" >"${attempt}/records-$1.txt"; then
         say "records of the unit:"

@@ -605,13 +605,13 @@ Each line of the output has the form `name = value`, and errors go to the standa
 
 | Command | Lines |
 | --- | --- |
-| `status` | `time`, `clock` (`switched` or `found-switched`), `clock_mhz`, `battery` (0 to 1,023), `external_power`, `charger_enabled`, `charge_full`, `test_build` (`yes`, `no`, or `unknown` for a build that tells no load), and `uptime_s`. A build that tells its load adds `ram_code_refused` (`yes` or `no`), `block_mean_permille`, `block_slowest_permille`, `late_blocks`, `pictures_per_s`, `display` (`yes` or `no`), `blocks`, and `values` with four numbers. Section 4.1 of `docs/design/clock-and-status.md` says which of them are 0 in a build that does not measure. |
+| `status` | `time`, `clock` (`switched` or `found-switched`), `clock_mhz`, `battery` (0 to 1,023), `external_power`, `charger_enabled`, `charge_full`, `test_build` (`yes`, `no`, or `unknown` for a build that tells no load), and `uptime_s`. A build that tells its load adds `ram_code_refused` (`yes` or `no`), `block_mean_permille`, `block_slowest_permille`, `late_blocks`, `pictures_per_s`, `display` (`yes` or `no`), `blocks`, and `values` with four numbers. Section 4.1 of `docs/design/clock-and-status.md` says which of these load values are 0 in a build that does not measure. Unless `ram_code_refused` is `yes`, `last_stop` and `last_stop_text` follow as for `records FILE` and put the fourth number into words. An exception adds `last_stop_unknown`: a fault of CPU1 may have caused it, and this start has cleared the words that would show it. An address that does not fit into the message is `0x03ffffff or above`. Any other exception also has `last_stop_check_next`. A test build adds `last_stop_measurement`, because the fourth number is a result while it measures, and `none` then does not mean that nothing stopped. |
 | `keep-alive` | One block for each message, with an empty line after it: `time`, `answer` (`received`, `none`, `damaged`, `busy`, or `unchanged` if nothing differs from the block before), and after `received` also `reset_cause`, `system_reset_cause`, `boot_count`, `boot_reason`, and `boot_record_written`. The causes and the reason have a second line whose name ends in `_text`. |
 | `wait` | `state` (`running` or `download-mode`), and after `running` also the lines of `status` |
 | `prove NAME` | `moment = before` and the lines of a keep-alive answer, `sent`, `waiting`, or `action`, the times `answered_after_ms`, `left_after_ms`, or `arrived_after_ms`, and at the end `state = download-mode`, or for `watchdog` `moment = after` and the lines of the new answer |
 | `test NAME`, `download-mode` | `sent`, with the name of the test or `download-mode` |
 | `step NUMBER` | `sent`, the lines of `second_core_record` and `step_record` at the end, and for step 8 also 90 answers or more with the lines of `status`. Before an answer out of order comes `reports_skipped` with how many numbers are left out, or `report_repeated`, `report_late`, or `report_unknown` with the number that came |
-| `records FILE` | `boot_record`, `clock_record`, `code_record`, `second_core_record`, `test_record`, and `step_record` (`valid` or `unknown`), each followed by its content if it is valid, and `step_mark`. That of `boot_record` includes `boot_hold_failed` and `boot_found_cpu1_running`. That of `code_record` is `code_in_ram`, `code_window_0`, `code_window_1`, and `code_allowed`. That of `second_core_record` is `second_core_control`, `second_core_held`, `second_core_counter`, and `timer4_before`. That of `step_record` is `step`, `step_outcome`, `step_outcome_text`, and `step_values`. |
+| `records FILE` | `boot_record`, `clock_record`, `code_record`, `second_core_record`, `test_record`, and `step_record` (`valid` or `unknown`), each followed by its content if it is valid, `step_mark`, and `last_stop`. That of `boot_record` includes `boot_hold_failed` and `boot_found_cpu1_running`. That of `code_record` is `code_in_ram`, `code_window_0`, `code_window_1`, and `code_allowed`. That of `second_core_record` is `second_core_control`, `second_core_held`, `second_core_counter`, and `timer4_before`. That of `step_record` is `step`, `step_outcome`, `step_outcome_text`, and `step_values`. `last_stop` is `none`, `panic`, `lost interrupt`, or `exception at` with an address (Section 10 of `docs/design/recovery-core.md`), and every value except `none` has a line `last_stop_text`. An exception adds `last_stop_check_first` and `last_stop_check_next`, which say what to look at before the address is trusted. The first one is a read of the fault words of CPU1, which has to come before the next start. |
 
 `status` replaces the file `vave-breaker/status` below `XDG_STATE_HOME`, or below `~/.local/state` if that variable holds no absolute path. The file has the same lines as the output. A failed request leaves the old file, so a script compares its `time` with the clock.
 
@@ -620,7 +620,7 @@ Each line of the output has the form `name = value`, and errors go to the standa
 | Status | Meaning |
 | --- | --- |
 | 0 | Done. For `wait`, the unit answered. For `records`, the file was decoded, also if no record is valid. |
-| 1 | A file, the output, or the computer failed, or the dump does not have 332 bytes |
+| 1 | A file, the output, or the computer failed, or the dump does not have 412 bytes |
 | 2 | Wrong arguments |
 | 3 | No unit found |
 | 4 | More than one unit found |
@@ -662,11 +662,13 @@ Outside its own image the program writes only to the place for the handler and t
 
 pi32v2-isa has a similar program under MIT-0, and that project read RAM with it on one FM-1 [ISA-RUNNER]. Its code is not copied, because OD-3 (Section 3 of `docs/design/architecture.md`) does not name that licence.
 
-An agent may run the program (proposal, Section 6.1 of `docs/design/device-access.md`), because it only reads and is gone after a restart. This command reads the boot record, the clock record, and the records of the core and of a test build:
+An agent may run the program (proposal, Section 6.1 of `docs/design/device-access.md`), because it only reads and is gone after a restart. This command reads the boot record, the clock record, the records of the core and of a test build, and the mark of a crash:
 
 ```sh
-m-flasher run-ram /tmp/unit/ram-reader.bin --addr 0x01C30000 --read 0x01C7F000:332 -o /tmp/unit/records.bin
+m-flasher run-ram /tmp/unit/ram-reader.bin --addr 0x01C30000 --read 0x01C7F000:412 -o /tmp/unit/records.bin
 ```
+
+The program sends the 412 bytes in one part, because they are fewer than 512. After an exception, `--read 0x01C7F710:16` also shows whether CPU1 had a fault. No script makes this second read, and it has to come before the next start.
 
 The address lies above both places of the flash loader. At `0x01C28000`, `m-flasher restart` could overwrite the reader while the ROM still calls its handler [MF-JL]. The scripts read the records before any command that starts the flash loader, because no measurement shows that the loader leaves this RAM alone. A read that takes longer than 60 s ends (a choice of this project), and the script goes on without the records. `just unit-timing` and `just unit-restart` leave the records out while a timing program may still answer in the RAM of the unit, and a flash write and `just flash-attest` refuse then (Section 8 of `docs/design/ram-timing.md`).
 

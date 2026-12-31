@@ -25,6 +25,9 @@ pictures_per_s = 11
 display = yes
 blocks = 16386
 values = 5 0 128 268435455
+last_stop = exception at 0x03ffffff or above
+last_stop_text = the address does not fit into the status, maybe from the image before a flash
+last_stop_unknown = a fault of CPU1 may have caused this and makes the address meaningless, but this start has cleared the words that would show it
 ";
 
 /// A status answer with the battery count 612, the 5 V present, and an uptime of

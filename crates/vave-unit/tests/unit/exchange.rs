@@ -2,7 +2,8 @@ use core::time::Duration;
 use std::io::ErrorKind;
 
 use vave_recovery::{
-    FLASH_MESSAGE, FlashAnswer, SECTOR_MESSAGE, SectorAnswer, SectorState, WRITE_SECTOR_MESSAGE,
+    CrashMark, FLASH_MESSAGE, FlashAnswer, SECTOR_MESSAGE, SectorAnswer, SectorState,
+    WRITE_SECTOR_MESSAGE,
 };
 use vave_unit::Outcome;
 
@@ -53,6 +54,67 @@ fn an_answer_with_the_load_adds_lines() {
     let lines = output.split_once('\n').expect("the time comes first").1;
     let status = STATUS_TEXT.replace("test_build = unknown", "test_build = no");
     assert_eq!(lines, format!("{status}{LOAD_TEXT}"));
+}
+
+/// Returns the lines about the last stop in the status with this fourth value and these flags.
+fn last_stop(value: u32, flags: u8) -> Vec<String> {
+    let mut answer = STATUS_WITH_LOAD;
+    answer[11] |= flags;
+    for (byte, shift) in answer[39..43].iter_mut().zip([21, 14, 7, 0]) {
+        *byte = (value >> shift & 0x7f) as u8;
+    }
+    let (result, output) = answering(vec![answer.to_vec()]).run(&["status"]);
+    result.expect("the unit answers");
+    let lines = output.lines().filter(|line| line.starts_with("last_stop"));
+    lines.map(str::to_owned).collect()
+}
+
+#[test]
+fn the_status_names_why_the_last_run_stopped() {
+    const REFUSES_RAM_CODE: u8 = 1 << 3;
+    const TEST_BUILD: u8 = 1 << 5;
+    const MEASUREMENT: &str = "last_stop_measurement = during a measurement, the fourth value is a result and says nothing about a stop";
+    for (value, expected) in [
+        (0, "last_stop = none"),
+        (CrashMark::LARGEST_WITHOUT_CAUSE, "last_stop = none"),
+        (CrashMark::Panic.number(), "last_stop = panic"),
+        (
+            CrashMark::LostInterrupt.number(),
+            "last_stop = lost interrupt",
+        ),
+        (
+            CrashMark::Exception(0).number(),
+            "last_stop = exception at 0x00000000",
+        ),
+        (
+            CrashMark::Exception(0x0200_4568).number(),
+            "last_stop = exception at 0x02004568",
+        ),
+        (
+            CrashMark::Exception(0x03ff_fffe).number(),
+            "last_stop = exception at 0x03fffffe",
+        ),
+        (
+            CrashMark::Exception(0x0400_0000).number(),
+            "last_stop = exception at 0x03ffffff or above",
+        ),
+    ] {
+        let lines = last_stop(value, 0);
+        assert_eq!(lines[0], expected);
+        let mut of_test_build = lines.clone();
+        of_test_build.push(MEASUREMENT.to_owned());
+        assert_eq!(last_stop(value, TEST_BUILD), of_test_build);
+        let is_unknown = lines
+            .iter()
+            .any(|line| line.starts_with("last_stop_unknown"));
+        assert_eq!(is_unknown, expected.contains("exception"));
+        assert!(
+            !lines
+                .iter()
+                .any(|line| line.starts_with("last_stop_check_first"))
+        );
+        assert_eq!(last_stop(value, REFUSES_RAM_CODE), [""; 0]);
+    }
 }
 
 #[test]

@@ -79,7 +79,7 @@ Talks to the FM-1 that is connected to this computer over USB MIDI.
                  a refusal if a project lies in its place
   sector         ask such a build how far it has come, and print the answer
   download-mode  send the message that asks for download mode
-  records FILE   decode the 332 bytes of RAM from 0x01C7F000 in FILE
+  records FILE   decode the 412 bytes of RAM from 0x01C7F000 in FILE
 
 Prints lines of the form \"name = value\". A time is in seconds since 1970.
 

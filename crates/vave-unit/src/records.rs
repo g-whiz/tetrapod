@@ -1,8 +1,8 @@
 use core::fmt::{self, Display, Formatter};
 
 use vave_recovery::{
-    ClockRecord, ClockResult, CodeWindows, FailingStarts, Record, SecondCoreStart, StartFailure,
-    StepMark, StepReport, interface,
+    ClockRecord, ClockResult, CodeWindows, CrashMark, FailingStarts, Mailbox, Record,
+    SecondCoreStart, StartFailure, StepMark, StepReport, interface,
 };
 
 use crate::{
@@ -13,9 +13,9 @@ use crate::{
 const START: usize = interface::BOOT_RECORD_ADDRESS;
 
 /// The length of the dump, which starts at the boot record and ends after the
-/// result of the last step with the second processor.
+/// mark of a crash.
 pub(crate) const DUMP_BYTES: usize =
-    StepReport::ADDRESS - START + StepReport::WORDS * size_of::<u32>();
+    CrashMark::ADDRESS - START + CrashMark::WORDS * size_of::<u32>();
 
 /// The crystal of 24 MHz counts this many ticks while the processor makes the
 /// 32,768 additions of the speed check at 0.1 MHz.
@@ -32,6 +32,7 @@ pub(crate) struct Records {
     test: Option<FailingStarts>,
     mark: Option<StepMark>,
     step: Option<StepReport>,
+    crash: Option<CrashMark>,
 }
 
 impl Records {
@@ -51,6 +52,7 @@ impl Records {
             test: words_at(&words, FailingStarts::ADDRESS).and_then(FailingStarts::from_words),
             mark: words_at(&words, StepMark::ADDRESS).and_then(StepMark::from_words),
             step: words_at(&words, StepReport::ADDRESS).and_then(StepReport::from_words),
+            crash: words_at(&words, CrashMark::ADDRESS).and_then(CrashMark::from_words),
         }
     }
 }
@@ -115,7 +117,8 @@ impl Display for Records {
         match self.step {
             Some(report) => write_step(report, formatter),
             None => writeln!(formatter, "step_record = unknown"),
-        }
+        }?;
+        write_last_stop(self.crash, MarkSource::Dump, formatter)
     }
 }
 
@@ -224,6 +227,80 @@ pub(crate) fn write_step(report: StepReport, formatter: &mut Formatter<'_>) -> f
     )?;
     let values = report.values.map(|value| value.to_string()).join(" ");
     writeln!(formatter, "step_values = {values}")
+}
+
+/// Where a mark of a crash comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MarkSource {
+    /// The RAM of a unit in download mode.
+    Dump,
+    /// The status of a firmware that runs again. It gives the largest address in place of any
+    /// larger one.
+    Status,
+}
+
+/// Writes why the last run of the firmware stopped itself, and what to know before an address
+/// is trusted.
+pub(crate) fn write_last_stop(
+    mark: Option<CrashMark>,
+    source: MarkSource,
+    formatter: &mut Formatter<'_>,
+) -> fmt::Result {
+    match mark {
+        None => writeln!(formatter, "last_stop = none"),
+        Some(CrashMark::Panic) => {
+            writeln!(formatter, "last_stop = panic")?;
+            writeln!(
+                formatter,
+                "last_stop_text = CPU0 panicked, maybe in the image before a flash"
+            )
+        }
+        Some(CrashMark::LostInterrupt) => {
+            writeln!(formatter, "last_stop = lost interrupt")?;
+            writeln!(
+                formatter,
+                "last_stop_text = the service interrupt no longer came, maybe in the image before a flash"
+            )
+        }
+        Some(CrashMark::Exception(address)) => {
+            let is_limit =
+                source == MarkSource::Status && address == CrashMark::LARGEST_WITHOUT_CAUSE;
+            if is_limit {
+                writeln!(
+                    formatter,
+                    "last_stop = exception at 0x{address:08x} or above"
+                )?;
+                writeln!(
+                    formatter,
+                    "last_stop_text = the address does not fit into the status, maybe from the image before a flash"
+                )?;
+            } else {
+                writeln!(formatter, "last_stop = exception at 0x{address:08x}")?;
+                writeln!(
+                    formatter,
+                    "last_stop_text = the cause lies a little before this address, maybe in the image before a flash"
+                )?;
+            }
+            match source {
+                MarkSource::Dump => writeln!(
+                    formatter,
+                    "last_stop_check_first = before the next start, read the 16 bytes from 0x{:08x} in download mode, because a fault of CPU1 there makes this address meaningless",
+                    Mailbox::FAULT
+                )?,
+                MarkSource::Status => writeln!(
+                    formatter,
+                    "last_stop_unknown = a fault of CPU1 may have caused this and makes the address meaningless, but this start has cleared the words that would show it"
+                )?,
+            }
+            if is_limit {
+                return Ok(());
+            }
+            writeln!(
+                formatter,
+                "last_stop_check_next = an address inside vave_exception_entry means a second exception during the first one"
+            )
+        }
+    }
 }
 
 /// Returns the words from `address` in the RAM of the unit.

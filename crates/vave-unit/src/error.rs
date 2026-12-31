@@ -99,7 +99,7 @@ impl Display for Error {
         match self {
             Self::Usage => formatter.write_str("the arguments name no command"),
             Self::Computer { task, .. } => write!(formatter, "cannot {task}"),
-            Self::WrongDumpLength => formatter.write_str("the dump does not have 332 bytes"),
+            Self::WrongDumpLength => formatter.write_str("the dump does not have 412 bytes"),
             Self::NoUnit => formatter.write_str("found no unit, expected 1"),
             Self::SeveralUnits(count) => write!(formatter, "found {count} units, expected 1"),
             Self::InDownloadMode => formatter.write_str("the unit is in download mode"),

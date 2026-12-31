@@ -2419,7 +2419,7 @@ case_step_9_runs_without_the_5_v() {
 
 case_step_5_checks_the_hold_and_restarts() {
     take_step 0 5
-    in_order "uhubctl off" "vave-unit step 5" "0x01C7F000:332" "0x01C7F700:12" "sleep 2" "0x01C7F700:12" "m-flasher restart" "vave-unit wait"
+    in_order "uhubctl off" "vave-unit step 5" "0x01C7F000:412" "0x01C7F700:12" "sleep 2" "0x01C7F700:12" "m-flasher restart" "vave-unit wait"
     contains output "the second processor stands still in download mode"
     contains output "step 5 has passed"
 }

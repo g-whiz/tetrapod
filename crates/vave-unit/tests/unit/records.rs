@@ -1,7 +1,8 @@
 use std::{fs, path::PathBuf};
 
 use vave_recovery::{
-    Hold, Phase, Reason, Record, SecondCoreStart, Step, StepMark, StepOutcome, StepReport,
+    CrashMark, Hold, Phase, Reason, Record, SecondCoreStart, Step, StepMark, StepOutcome,
+    StepReport,
 };
 
 use crate::fake::Fake;
@@ -12,7 +13,8 @@ const SECOND_CORE: usize = 0xe0;
 const TEST: usize = 0x100;
 const MARK: usize = 0x110;
 const STEP: usize = 0x120;
-const DUMP: usize = 332;
+const CRASH: usize = 0x190;
+const DUMP: usize = 412;
 
 const ALL_UNKNOWN: &str = "\
 boot_record = unknown
@@ -22,6 +24,7 @@ second_core_record = unknown
 test_record = unknown
 step_mark = none
 step_record = unknown
+last_stop = none
 ";
 
 const CLOCK_REGISTERS: [u32; 7] = [
@@ -95,6 +98,11 @@ fn whole_dump() -> [u8; DUMP] {
         values: [1, 2, 3, 4, 5, 6, 7, 8],
     };
     put(&mut dump, STEP, &step.to_words());
+    put(
+        &mut dump,
+        CRASH,
+        &CrashMark::Exception(0x0200_4568).to_words(),
+    );
     let starts = 2_u32;
     let check = starts.rotate_left(16) ^ 0x3c5a_a5c3;
     put(
@@ -163,6 +171,10 @@ step = 3
 step_outcome = HoldLost
 step_outcome_text = the hold of CPU1 did not read back
 step_values = 1 2 3 4 5 6 7 8
+last_stop = exception at 0x02004568
+last_stop_text = the cause lies a little before this address, maybe in the image before a flash
+last_stop_check_first = before the next start, read the 16 bytes from 0x01c7f710 in download mode, because a fault of CPU1 there makes this address meaningless
+last_stop_check_next = an address inside vave_exception_entry means a second exception during the first one
 "
     );
 }
@@ -234,6 +246,23 @@ fn more_starts_than_a_command_makes_fail_are_no_record() {
 }
 
 #[test]
+fn a_stop_without_an_address_is_named() {
+    for (mark, text) in [
+        (CrashMark::Panic, "panic\nlast_stop_text = CPU0 panicked"),
+        (
+            CrashMark::LostInterrupt,
+            "lost interrupt\nlast_stop_text = the service interrupt no longer came",
+        ),
+    ] {
+        let mut dump = [0; DUMP];
+        put(&mut dump, CRASH, &mark.to_words());
+        let output = decode("stop", &dump);
+        let expected = format!("last_stop = {text}, maybe in the image before a flash\n");
+        assert!(output.ends_with(&expected), "{output}");
+    }
+}
+
+#[test]
 fn random_ram_holds_no_record() {
     for (name, byte) in [("zeros", 0), ("ones", 0xff), ("pattern", 0xa5)] {
         assert_eq!(decode(name, &[byte; DUMP]), ALL_UNKNOWN);
@@ -254,6 +283,7 @@ fn a_change_of_any_byte_makes_only_its_record_unknown() {
         (TEST..TEST + 12, "test_record = unknown"),
         (MARK..MARK + 12, "step_mark = none"),
         (STEP..STEP + 44, "step_record = unknown"),
+        (CRASH..CRASH + 8, "last_stop = none"),
     ];
     for index in 0..whole.len() {
         let mut dump = whole;

@@ -68,7 +68,7 @@ case "$1" in
         fi
         [[ "$3 $4 $5" == "--addr 0x01C30000 --read" && "$7" == -o ]]
         case "$6" in
-            0x01C7F000:332) head -c 332 /dev/zero >"$8" ;;
+            0x01C7F000:412) head -c 412 /dev/zero >"$8" ;;
             0x01C7F700:12)
                 [[ "$(value counter still)" != unreadable ]] || exit 1
                 if [[ "$(value counter still)" == moves && "$8" == *second* ]]; then

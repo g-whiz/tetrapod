@@ -1,11 +1,14 @@
 use core::fmt::{self, Display, Formatter};
 
 use vave_recovery::{
-    FLASH_ANSWER, FLASH_MESSAGE, FlashAnswer, KEEP_ALIVE_ANSWER, KEEP_ALIVE_MESSAGE, LoadReport,
-    MESSAGE_BYTES, MESSAGE_HEADER, Reason, Record, SECOND_CORE_ANSWERS, SECOND_CORE_MESSAGES,
-    SECTOR_ANSWER, SECTOR_MESSAGE, STATUS_ANSWER, STATUS_MESSAGE, STATUS_VERSION, SecondCoreAnswer,
-    SectorAnswer, SectorState, StatusReport, Step, SupplyFlags, TestCommand, interface,
+    CrashMark, FLASH_ANSWER, FLASH_MESSAGE, FlashAnswer, KEEP_ALIVE_ANSWER, KEEP_ALIVE_MESSAGE,
+    LoadReport, MESSAGE_BYTES, MESSAGE_HEADER, Reason, Record, SECOND_CORE_ANSWERS,
+    SECOND_CORE_MESSAGES, SECTOR_ANSWER, SECTOR_MESSAGE, STATUS_ANSWER, STATUS_MESSAGE,
+    STATUS_VERSION, SecondCoreAnswer, SectorAnswer, SectorState, StatusReport, Step, SupplyFlags,
+    TestCommand, interface,
 };
+
+use crate::records::{MarkSource, write_last_stop};
 
 const KEEP_ALIVE_VERSION: u8 = interface::ANSWER_VERSION.to_le_bytes()[0];
 /// The version whose answer ends after the uptime, which older builds send.
@@ -101,6 +104,14 @@ impl Status {
     }
 }
 
+/// Returns the mark whose [`number`](CrashMark::number) this is, or `None` for a number without a
+/// cause.
+const fn mark_of(number: u32) -> Option<CrashMark> {
+    let cause = number / (CrashMark::LARGEST_WITHOUT_CAUSE + 1);
+    let address = number & CrashMark::LARGEST_WITHOUT_CAUSE;
+    CrashMark::from_words([CrashMark::MARKER, cause, address])
+}
+
 impl Answer for Status {
     const REQUEST: [u8; MESSAGE_BYTES] = STATUS_MESSAGE;
 
@@ -168,7 +179,18 @@ impl Display for Status {
         writeln!(formatter, "display = {}", yes_or_no(load.has_display))?;
         writeln!(formatter, "blocks = {}", load.blocks)?;
         let [first, second, third, fourth] = load.values;
-        writeln!(formatter, "values = {first} {second} {third} {fourth}")
+        writeln!(formatter, "values = {first} {second} {third} {fourth}")?;
+        if report.has_refused_ram_code {
+            return Ok(());
+        }
+        write_last_stop(mark_of(fourth), MarkSource::Status, formatter)?;
+        if report.is_test_build {
+            writeln!(
+                formatter,
+                "last_stop_measurement = during a measurement, the fourth value is a result and says nothing about a stop"
+            )?;
+        }
+        Ok(())
     }
 }
 

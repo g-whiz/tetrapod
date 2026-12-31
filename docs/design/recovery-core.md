@@ -279,7 +279,7 @@ These points matter for whoever reads the mark:
 
 - The cause of an exception lies a little before the address, because the address is where CPU0 would have gone on.
 - An address inside `vave_exception_entry` means a second exception, which came while CPU0 handled the first one.
-- A fault of CPU1 leaves no mark only if it stays on CPU1. If it also reaches CPU0, the mark names an exception of CPU0 at an address that has nothing to do with the fault, such as `0x01C7225C` in the emulator. The words of the fault of CPU1 at `0x01C7F710` therefore come first, and the address counts only if they hold no fault. Each start of CPU1 clears them, so only a read in download mode before that start can show them.
+- A fault of CPU1 leaves no mark only if it stays on CPU1. If it also reaches CPU0, the mark names an exception of CPU0 at an address that has nothing to do with the fault, such as `0x01C7225C` in the emulator. The words of the fault of CPU1 at `0x01C7F710` therefore come first, and the address counts only if they hold no fault. Each start of CPU1 clears them, so only a read in download mode before that start can show them (Section 10 of `docs/design/flash-gate.md`).
 - After a flash, the mark may belong to the image before. It survives failed starts and download mode, and only the creation of the instrument clears it. The address then has to be looked up in that image.
 
 A test build answers the requests `05` and `07` with the commands `06` and `08`. Each answer is as long as the status message. Together they hold the record of the core, the result of the last step, whether the marker of the mailbox is there, and whether a hold has failed.

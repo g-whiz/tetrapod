@@ -14,7 +14,7 @@ fn vave_unit(arguments: &[&str]) -> Output {
 #[test]
 fn the_program_prints_results_and_errors_apart() {
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("program");
-    fs::write(&path, [0; 332]).expect("the test directory is writable");
+    fs::write(&path, [0; 412]).expect("the test directory is writable");
     let decoded = vave_unit(&["records", path.to_str().expect("the path is text")]);
     assert_eq!(decoded.status.code(), Some(0));
     assert!(decoded.stdout.starts_with(b"boot_record = unknown\n"));
