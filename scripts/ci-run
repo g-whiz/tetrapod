@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOF'
+usage: ci-run COMMIT [GROUP ...]
+
+Starts every check of CI, or only these groups, for a commit of main, whatever other runs
+have done, and prints the address of the run. The run belongs to a branch that exists only
+until GitHub has started it, because main can move on meanwhile.
+EOF
+}
+
+fail() {
+    printf 'ci-run: %s\n' "$1" >&2
+    exit 1
+}
+
+case "${1:-}" in
+    -h | --help)
+        usage
+        exit 0
+        ;;
+    "")
+        usage >&2
+        exit 2
+        ;;
+esac
+
+given="$1"
+shift
+for group in "$@"; do
+    [[ "${group}" =~ ^[a-z-]+$ ]] || fail "${group} is no group"
+done
+git fetch --quiet origin main
+commit="$(git rev-parse --quiet --verify "${given}^{commit}")" || fail "${given} is no commit"
+git merge-base --is-ancestor "${commit}" origin/main || fail "${commit} is not on main"
+
+groups="$*"
+branch="ci/${commit:0:12}${groups:+-${groups// /-}}"
+find_run() {
+    gh run list --workflow ci.yml --event workflow_dispatch --branch "${branch}" --limit 1 --json databaseId,url --jq '.[0].url // ""'
+}
+before="$(find_run)"
+git push --quiet origin "${commit}:refs/heads/${branch}"
+trap 'git push --quiet origin --delete "refs/heads/${branch}"' EXIT
+gh workflow run ci.yml --ref "${branch}" --raw-field "groups=${groups}" >/dev/null
+for ((try = 0; try < 30; try++)); do
+    run="$(find_run)"
+    if [[ -n "${run}" && "${run}" != "${before}" ]]; then
+        printf '%s\n' "${run}"
+        exit 0
+    fi
+    sleep 2
+done
+fail "GitHub has not shown the run within a minute"

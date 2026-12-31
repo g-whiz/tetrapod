@@ -51,7 +51,7 @@ There is one FM-1, called the unit, and no spare. An agent MUST read `docs/desig
     - Without asking, an agent may commit, push a branch, open a draft pull request, squash-merge locally with `just merge BRANCH`, and push `main` after that merge.
     - A branch is merged when its quick checks have passed, without waiting for the complete CI run. Step 5 of "Workflow" lists the code that also needs a full review and the complete CI run before the merge. The owner decided this on 2026-12-31.
     - If the complete CI run on `main` fails, its repair goes before all other work, and nothing else is merged until then.
-    - Nothing is flashed to the unit from a commit without a complete successful CI run. `just flash-check` is still needed.
+    - Nothing is flashed to the unit from a commit without a complete successful CI run. The groups `builds` and `store` also need a successful run for exactly the code of this commit, and the summary and log of the job `result` say whether there is one. If not, `just ci-run COMMIT builds store` does it. `just flash-check` is still needed.
     - The owner's go-ahead in the current session is needed to open a pull request that is ready for review, mark a draft ready, post a comment or a review, resolve a thread, and create a release or a tag, except as the next item says.
     - Each new playable version written to the unit gets a version number, a tag, and release notes. Silent test builds and repeated writes of a tagged commit get none of them. The owner decided this on 2026-12-31.
       - The agent runs `just version-bump VERSION` before the complete CI run and `just flash-check`, because the number changes the bytes of the image. After the bump, `just toolchain-install` runs once per computer.
@@ -206,12 +206,12 @@ What changed decides which rows apply. Hard Rule 17 says which long checks the a
 | A Markdown file | `just check-prose <path>`, `just check-typos`, `just check-doc-references` |
 | A manifest | `just check-deny`, `just check-unused-deps`, `just check-toml`, `just check-lint-tables` |
 | The files in `assets/breaks/` | `just check-breaks` |
-| The project store of `vave-project` | `just test-host-long`, which also runs the long tests of `vave-app`, `vave-engine`, and `vave-seq`, and `just test-host-store-search`, which takes hours |
+| The project store of `vave-project` | `just check-store` for the store, `just test-host-long` for the format, which also runs the long tests of `vave-app`, `vave-engine`, and `vave-seq`, and `just test-host-store-search`, which takes hours |
 | Cargo features | `just check-host-features` |
 | `vave-unit`, for the Raspberry Pi 2 | `just unit-build`, which installs its pinned Rust release |
 | A shell script or a recipe | `just check-shell`, which takes the changed files as arguments |
 | A workflow, or a recipe that `check` or `check-device` runs | `just check-workflows`, `just check-workflow-pins`, `just check-ci-jobs` |
-| `scripts/ci-scope`, `scripts/ci-shard`, `scripts/ci_plan.py`, or `scripts/check-ci-jobs` | `just ci-scope-self-test`, `just check-ci-jobs-self-test`, `just check-shell` |
+| `scripts/ci-scope`, `scripts/ci-run`, `scripts/ci-shard`, `scripts/ci_plan.py`, or `scripts/check-ci-jobs` | `just ci-scope-self-test`, `just check-ci-jobs-self-test`, `just check-shell` |
 | `scripts/host-tests`, or a path in the source of a crate that leaves the crate | `just host-tests-self-test`, `just check-shell` |
 | `scripts/once` | `just once-self-test`, `just check-shell` |
 | `scripts/emulator-queue`, `scripts/emulator-runner`, or `scripts/host-cargo` | `just emulator-queue-self-test`, `just check-shell`. `just emulator-queue` shows what runs in all worktrees and what waits. |
@@ -225,7 +225,7 @@ What changed decides which rows apply. Hard Rule 17 says which long checks the a
 
 A long check that has passed does not run again for the same files, except in CI and for a flash. It says so and repeats its output (Section 8.3 of `docs/design/device-toolchain.md`). `CHECK_AGAIN=1` in front of the command runs it again.
 
-`just check` needs network access for the advisory database, and its first run for Pillow. CI also runs `just check-self-tests` and `just check-long`, which `just check` leaves out, and once a day `just check-daily`, if `main` has changed. `just ci-shard plan` prints every job of CI. No run holds `test-host-store-search`.
+`just check` needs network access for the advisory database, and its first run for Pillow. CI also runs `just check-self-tests`, `just check-build-tests`, `just check-store`, and `just check-long`, which `just check` leaves out, and once a day `just check-daily`, if `main` has changed. `just ci-shard plan` prints every job of CI. No run holds `test-host-store-search`.
 
 ## References
 

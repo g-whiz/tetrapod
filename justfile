@@ -24,7 +24,15 @@ check-code: check-shell check-commit-message-self-test check-rust-comments-self-
 
 # Run the self-tests that need more than some seconds, and those of the device checks. CI runs them on main, and before the merge of a branch that changed more than harmless files
 [group('checks')]
-check-self-tests: check-device-tests (check-device-self-test-rest "others") (check-build-record-self-test "code") (check-build-record-self-test "stamp") (check-build-record-self-test "record") (check-build-record-self-test "ram") (check-build-record-self-test "crates") check-driver-record-self-test
+check-self-tests: test-emulator-runner check-device-ram-reader-self-test check-device-ram-timing-self-test ram-code-propose-self-test (check-device-self-test-rest "others") check-driver-record-self-test
+
+# Run the self-tests of the scripts that build and record an image, and check that a build gives the same image in every directory. Each one builds the firmware several times. CI runs them only when something other than the source of a portable crate has changed, and once a day
+[group('checks')]
+check-build-tests: check-device-same-image (check-build-record-self-test "code") (check-build-record-self-test "stamp") (check-build-record-self-test "record") (check-build-record-self-test "ram") (check-build-record-self-test "crates")
+
+# Search the states of the project store with 1 and 2 projects, and run its long tests with faults of the flash. CI runs them only when the store or a manifest has changed, and once a day
+[group('host')]
+check-store: (test-host-store "0") (test-host-store "1") (test-host-store "2") (test-host-store "rest")
 
 # Run the self-tests of scripts that work in a throwaway repository and read no crate. CI runs them only when something other than a crate has changed
 [group('checks')]
@@ -181,6 +189,11 @@ ci-shard +ARGUMENTS:
 ci-times RUN:
     @scripts/ci-shard times "$1"
 
+# Start every check of CI for a commit of main, or only the groups named after it, whatever other runs have done, and print the address of the run. A commit that is written to the unit needs the groups builds and store for its own code
+[group('checks')]
+ci-run COMMIT *GROUPS:
+    @scripts/ci-run "$@"
+
 # Carry out one step of the choice of jobs in CI: decide, hide-documents, or report. Only the workflow sets what decide and report read
 [group('checks')]
 ci-scope ACTION:
@@ -323,10 +336,16 @@ host-tests-self-test:
 once-self-test:
     @python3 -I scripts/self-test-once
 
-# Run the long tests of the instrument, the sound engine, the sequencer, and the projects on the host, with optimization and overflow checks, run by CI only
+# Run the long tests of the instrument, the sound engine, the sequencer, and the format of the projects on the host, with optimization and overflow checks, run by CI only
 [group('host')]
 test-host-long:
-    CARGO_BUILD_WARNINGS=deny CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true scripts/host-cargo nextest run ${CI:+--locked} --release --package vave-app --package vave-engine --package vave-seq --package vave-project --run-ignored only --no-tests=fail -E 'not test(/::large_/)'
+    CARGO_BUILD_WARNINGS=deny CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true scripts/host-cargo nextest run ${CI:+--locked} --release --package vave-app --package vave-engine --package vave-seq --package vave-project --run-ignored only --no-tests=fail -E 'not (package(vave-project) and test(/^(exhaustive|interruptions)::/))'
+
+# Run one part of check-store: the search in which the place 0, 1, or 2 of the flash goes bad, or the rest
+[group('host')]
+test-host-store PART:
+    @[[ "$1" =~ ^([012]|rest)$ ]] || { printf 'the parts are 0, 1, 2, and rest\n' >&2; exit 2; }
+    @parts='test(/::two_slots_.*_bad_place_[012]$/)'; [[ "$1" == rest ]] || parts="test(/::two_slots_.*_bad_place_$1\$/)"; [[ "$1" != rest ]] || parts="test(/^(exhaustive|interruptions)::/) and not (${parts} or test(/::large_/))"; CARGO_BUILD_WARNINGS=deny CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true scripts/host-cargo nextest run ${CI:+--locked} --release --package vave-project --test project --run-ignored only --no-tests=fail -E "${parts}"
 
 # Search the states of the project store with 3 and 4 projects, which takes hours, after a change to the store
 [group('host')]

@@ -60,18 +60,27 @@ impl Seen {
         }
     }
 
+    /// Adds a state, and returns whether the search has to visit it. It need not if it has seen
+    /// the same state with fewer slots that may be empty. The store does the same in both, and
+    /// every check that fails in one with more such slots fails in that one too.
     pub(super) fn add(&self, key: u128, before: u128) -> bool {
-        let shard = usize::try_from(BuildKeyHasher.hash_one(key) % 251).unwrap();
-        let mut shard = self.shards[shard].lock().unwrap();
+        let mut shard = self.shard(key).lock().unwrap();
+        if State::stricter_keys(key).any(|key| shard.contains_key(&key)) {
+            return false;
+        }
         let entry = shard.entry(key);
         let is_new = matches!(entry, Entry::Vacant(_));
         entry.or_insert(before);
         is_new
     }
 
+    fn shard(&self, key: u128) -> &Mutex<HashMap<u128, u128, BuildKeyHasher>> {
+        let hash = BuildKeyHasher.hash_one(State::key_of_store(key));
+        &self.shards[usize::try_from(hash % 251).unwrap()]
+    }
+
     pub(super) fn before(&self, key: u128) -> u128 {
-        let shard = usize::try_from(BuildKeyHasher.hash_one(key) % 251).unwrap();
-        self.shards[shard].lock().unwrap()[&key]
+        self.shard(key).lock().unwrap()[&key]
     }
 
     /// Lists the shortest way to a state.

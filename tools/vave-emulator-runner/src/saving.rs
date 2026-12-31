@@ -1,6 +1,7 @@
 //! Saves projects with the firmware, as a user does at the panel.
 
 use core::num::NonZeroU32;
+use std::sync::{Mutex, PoisonError};
 
 use fm1_core::Bus as _;
 use vave_hal::{
@@ -39,6 +40,9 @@ const SAVE: u8 = 9;
 const STEPS: [u8; 2] = [FIRST_KEY, FIRST_KEY + 2];
 /// Longer than the start takes, with its pictures and its looks at the flash.
 const START_MILLIS: u64 = 3_000;
+/// Longer than the start takes until the keys work. A unit after a power cut is watched for
+/// longer than [`START_MILLIS`] all the same, because it then opens its project.
+const SHORT_START_MILLIS: u64 = 1_500;
 /// Longer than a small project takes with the slowest chip, with the pauses.
 const LONGEST_SAVE_MILLIS: u64 = 40_000;
 /// Longer than the slowest erase with its pause, after which a write has ended.
@@ -178,7 +182,7 @@ impl<'a> Unit<'a> {
     /// Switches a unit on whose processors run at `mhz`, which the image has to expect.
     fn start_at(image: &'a [u8], mhz: u32, port: FlashPort, memory: Vec<u8>) -> Checked<Self> {
         let mut unit = Self::switch_on(image, mhz, port, memory);
-        unit.begin()?;
+        unit.begin(START_MILLIS)?;
         Ok(unit)
     }
 
@@ -192,8 +196,8 @@ impl<'a> Unit<'a> {
         Self { image, script }
     }
 
-    fn begin(&mut self) -> Checked {
-        self.wait(START_MILLIS)?;
+    fn begin(&mut self, millis: u64) -> Checked {
+        self.wait(millis)?;
         ensure(self.operations()? == 0, || {
             "the start erases or programs".to_owned()
         })?;
@@ -373,7 +377,7 @@ impl<'a> Unit<'a> {
         for (address, word) in mark_places().into_iter().zip(mark) {
             unit.script.board.bus().write32(address, word);
         }
-        unit.begin()?;
+        unit.begin(START_MILLIS)?;
         unit.expect_save_light(false, "after a start")?;
         Ok(unit)
     }
@@ -385,13 +389,20 @@ impl<'a> Unit<'a> {
         self.tap(FIRST_KEY)?;
         self.wait(1_000)?;
         self.expect_save_light(false, "after a load")?;
+        self.play()
+    }
+
+    /// Plays the first scene until it sounds.
+    fn play(&mut self) -> Checked {
         self.tap(SCENE_KEY)?;
-        let level = self.wait(2_500)?;
-        ensure(level >= LOUD, || {
-            format!("the loudest sample of the opened project is {level}")
-        })?;
-        self.tap(PLAY)?;
-        self.wait(1_500).map(|_| ())
+        let mut level = 0;
+        for _ in 0..60 {
+            level = self.wait(50)?;
+            if level >= LOUD {
+                return Ok(());
+            }
+        }
+        Err(format!("the loudest sample of the song is {level}"))
     }
 
     fn expect_no_write(&mut self, reason: &str) -> Checked {
@@ -422,6 +433,9 @@ fn saves_and_loads(image: &[u8]) -> Checked {
     ensure(saved.is_some(), || "no project is saved".to_owned())?;
     let mut unit = unit.restart(Extent::Full)?;
     unit.open_and_play()?;
+    unit.wait(2_000)?;
+    unit.tap(PLAY)?;
+    unit.wait(1_500)?;
     let again = unit.project()?;
     ensure(again == saved, || {
         "the project has changed without a save".to_owned()
@@ -473,17 +487,7 @@ fn refuses(image: &[u8]) -> Checked {
 fn saves_while_notes_fade(image: &[u8]) -> Checked {
     let mut unit = Unit::new(image)?;
     unit.change(STEPS[0])?;
-    unit.tap(SCENE_KEY)?;
-    let mut level = 0;
-    for _ in 0..60 {
-        level = unit.wait(50)?;
-        if level >= LOUD {
-            break;
-        }
-    }
-    ensure(level >= LOUD, || {
-        format!("the loudest sample before the save is {level}")
-    })?;
+    unit.play()?;
     unit.tap(PLAY)?;
     unit.await_save()?;
     ensure(unit.project()?.is_some(), || {
@@ -617,17 +621,21 @@ fn losses(image: &[u8]) -> Checked<Vec<Loss>> {
 fn loses_no_project(image: &[u8], loss: &Loss) -> Checked {
     let start = || {
         let port = FlashPort::new(VARIANT, Facts::fm1(0).status);
-        let mut unit = Unit::start(image, port, loss.memory.clone())?;
+        let mut unit = Unit::switch_on(image, NOMINAL_MHZ, port, loss.memory.clone());
+        unit.begin(SHORT_START_MILLIS)?;
         unit.expect_save_light(false, "after a start")?;
         let found = unit.project()?;
         ensure(loss.projects.contains(&found), || {
             "the project is lost".to_owned()
         })?;
         if found.is_some() {
-            unit.open_and_play()
+            unit.open_and_play()?;
         } else {
-            unit.change(STEPS[0])
+            unit.change(STEPS[0])?;
         }
+        ensure(unit.operations()? == 0, || {
+            "a start without a save erases or programs".to_owned()
+        })
     };
     start().map_err(|reason| format!("a power cut {}: {reason}", loss.moment))
 }
@@ -637,7 +645,7 @@ fn refuses_without_second_processor(image: &[u8]) -> Checked {
     let port = FlashPort::new(VARIANT, Facts::fm1(0).status);
     let mut unit = Unit::switch_on(image, NOMINAL_MHZ, port, chip(image, size_of_image(image)));
     unit.script.board.bus().cpu1_rules.never_starts = true;
-    unit.begin()?;
+    unit.begin(START_MILLIS)?;
     unit.expect_reason(Some(Refusal::SecondProcessor))?;
     unit.expect_no_write("a second processor that does not start")
 }
@@ -694,6 +702,8 @@ const SCENARIOS: [Scenario; 9] = [
 /// What one thread does with a unit of its own.
 enum Run<'a> {
     Scenario(&'a Scenario),
+    /// Finds what the chip holds after each power cut, for the runs that follow.
+    Losses(&'a Mutex<Vec<Loss>>),
     Loss(&'a Loss),
 }
 
@@ -702,6 +712,11 @@ impl Run<'_> {
         match self {
             Self::Scenario((name, scenario)) => {
                 scenario(image).map_err(|reason| format!("{name}: {reason}"))
+            }
+            Self::Losses(found) => {
+                let losses = losses(image)?;
+                *found.lock().unwrap_or_else(PoisonError::into_inner) = losses;
+                Ok(())
             }
             Self::Loss(loss) => loses_no_project(image, loss),
         }
@@ -717,10 +732,13 @@ impl Run<'_> {
 /// Returns every scenario that fails, with the reason.
 pub fn check_saving(image: &[u8]) -> Result<(usize, usize), String> {
     let image = &*with_clock_ticks(image, clock_ticks_at(NOMINAL_MHZ));
-    let losses = losses(image)?;
+    let found = Mutex::new(Vec::new());
     let scenarios = SCENARIOS.iter().map(Run::Scenario);
-    let runs: Vec<_> = scenarios.chain(losses.iter().map(Run::Loss)).collect();
-    let failures = failures_of(&runs, |run| run.go(image));
+    let runs: Vec<_> = [Run::Losses(&found)].into_iter().chain(scenarios).collect();
+    let mut failures = failures_of(&runs, |run| run.go(image));
+    let losses = found.into_inner().unwrap_or_else(PoisonError::into_inner);
+    let runs: Vec<_> = losses.iter().map(Run::Loss).collect();
+    failures.extend(failures_of(&runs, |run| run.go(image)));
     if failures.is_empty() {
         Ok((SCENARIOS.len(), losses.len()))
     } else {

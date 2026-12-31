@@ -29,11 +29,8 @@ use self::{
 };
 use crate::flash::slot;
 
-/// What a search covers.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each one turns on a kind of fault, and they are independent"
-)]
+/// What a search covers. Each kind of fault may also stay away, so a search with several kinds
+/// covers those with some of them.
 #[derive(Clone, Copy, Debug)]
 struct Search {
     /// The project slots in use. They have one more flash place than their number,
@@ -41,8 +38,9 @@ struct Search {
     slots: u8,
     /// Whether one erase or program may be cut or fail.
     has_interruption: bool,
-    /// Whether every erase in one place fails from some state on.
-    has_bad_place: bool,
+    /// The places of which one may go bad, so that every erase in it fails from some state on.
+    /// Those that the search does not use change nothing.
+    bad_places: &'static [u8],
     /// Whether one part of one sound copy may become unreliable.
     has_damage: bool,
     /// Whether the flash may refuse each erase and each program.
@@ -177,7 +175,7 @@ fn fault(
 const NOTHING: Search = Search {
     slots: 2,
     has_interruption: false,
-    has_bad_place: false,
+    bad_places: &[],
     has_damage: false,
     has_refusal: false,
     operations: usize::MAX,
@@ -195,18 +193,13 @@ const DAMAGE: Search = Search {
 };
 
 const BAD_PLACE: Search = Search {
-    has_bad_place: true,
+    bad_places: &[0, 1, 2, 3, 4],
     ..NOTHING
 };
 
 const BAD_PLACE_AND_INTERRUPTION: Search = Search {
     has_interruption: true,
     ..BAD_PLACE
-};
-
-const REFUSAL: Search = Search {
-    has_refusal: true,
-    ..NOTHING
 };
 
 const REFUSAL_AND_FAULTS: Search = Search {
@@ -231,24 +224,16 @@ searches! {
     one_slot_with_an_interruption: 1, INTERRUPTION;
     one_slot_with_damage: 1, DAMAGE;
     #[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
-    one_slot_with_a_bad_place_and_an_interruption: 1, BAD_PLACE_AND_INTERRUPTION;
-    #[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
     one_slot_with_refusals_a_bad_place_and_an_interruption: 1, REFUSAL_AND_FAULTS;
     one_slot_with_a_bad_place: 1, BAD_PLACE;
     #[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
-    two_slots_without_a_fault: 2, NOTHING;
+    two_slots_with_refusals_an_interruption_and_a_bad_place_0: 2, Search { bad_places: &[0], ..REFUSAL_AND_FAULTS };
     #[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
-    two_slots_with_refusals: 2, REFUSAL;
+    two_slots_with_refusals_an_interruption_and_a_bad_place_1: 2, Search { bad_places: &[1], ..REFUSAL_AND_FAULTS };
     #[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
-    two_slots_with_refusals_a_bad_place_and_an_interruption: 2, REFUSAL_AND_FAULTS;
-    #[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
-    two_slots_with_an_interruption: 2, INTERRUPTION;
+    two_slots_with_refusals_an_interruption_and_a_bad_place_2: 2, Search { bad_places: &[2], ..REFUSAL_AND_FAULTS };
     #[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
     two_slots_with_damage: 2, DAMAGE;
-    #[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
-    two_slots_with_a_bad_place: 2, BAD_PLACE;
-    #[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
-    two_slots_with_a_bad_place_and_an_interruption: 2, BAD_PLACE_AND_INTERRUPTION;
     #[ignore = "takes long, and a recipe of its own runs it"]
     large_three_slots_with_an_interruption: 3, INTERRUPTION;
     #[ignore = "takes long, and a recipe of its own runs it"]
