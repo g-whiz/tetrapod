@@ -15,8 +15,10 @@ use vave_project::{FlashPlace, PLACE_BYTES};
 
 use crate::{
     HEADER_WORDS, Hardware, Refusal,
-    registers::{RamWord, Register, Registers},
-    routine::{self, ERASE_SECTOR, Facts, Job, Look, PROGRAM_PAGE, SPI_ENABLE, SPI_FINISHED},
+    registers::{RamWord, Register, Registers, Since},
+    routine::{
+        self, ERASE_SECTOR, Facts, Job, Look, PROGRAM_PAGE, RESET_CORES, SPI_ENABLE, SPI_FINISHED,
+    },
     step::{COMMAND, ON_ITS_WAY},
     store_range::{place_address, window_address},
 };
@@ -56,17 +58,12 @@ struct Direct;
 /// Returns the small number that stands for a step in a comparison, whose instruction cannot
 /// hold the word. The numbers are further apart than a byte.
 const fn mark(step: u32) -> i32 {
-    ((step >> 24 & 0xf).cast_signed() - 7) * 300 + 150
+    ((step >> 24 & 0xf).cast_signed() - 8) * 260 + 130
 }
 
 /// Returns what turns a step into its [`mark`].
 const fn to_mark(step: u32) -> u32 {
     mark(step).cast_unsigned().wrapping_sub(step)
-}
-
-const fn closed_gates(setting: u32) -> u32 {
-    assert!(setting & GATES == 0, "the number opens a gate");
-    setting
 }
 
 /// Returns what turns a number that was compared into the address of the data register.
@@ -87,14 +84,14 @@ const fn to_next(number: i32, next: u32) -> u32 {
     distance
 }
 
-/// Takes the step to r12, and goes to the label 3 if SPI0 is off or shows the end of a byte.
+/// Takes the step to r12, and goes to the label 5 if SPI0 is off or shows the end of a byte.
 macro_rules! take_step {
     ($label:literal) => {
         concat!(
             "r12 = [{step}+0]\n",
             "r11 = {control}\n",
             "r11 = [r11+0]\n",
-            "if ((r11 & {finished}) != 0) goto 3f\n",
+            "if ((r11 & {finished}) != 0) goto 5f\n",
             $label
         )
     };
@@ -132,14 +129,15 @@ impl Registers for Direct {
     fn read(&mut self, register: Register) -> u32 {
         if register == Register::TIMER4_COUNT {
             let count;
-            // SAFETY: The assembly reads the register as below. Each wait thus has its address in
-            // r1, from which a jump to the instruction that sets the gates takes the setting. The
-            // address opens none of them.
+            // SAFETY: The assembly reads the register as below. It loads the address for each look,
+            // so that a wait into which the processor jumps ends, too.
             unsafe {
                 asm!(
+                    "r1 = {timer}",
                     "{count} = [r1+0]",
+                    timer = const Register::TIMER4_COUNT.address(),
                     count = out(reg) count,
-                    in("r1") const { closed_gates(Register::TIMER4_COUNT.address()) },
+                    out("r1") _,
                     options(nostack),
                 );
             };
@@ -158,6 +156,22 @@ impl Registers for Direct {
         // use the flash controller, SPI0, and the pins of the chip, and what they write there
         // reaches no memory that Rust manages.
         unsafe { address.write_volatile(value) };
+    }
+
+    #[inline(always)]
+    fn time_and_limit<const TICKS: u32>(&mut self) -> (u32, u32) {
+        let now = self.read(Register::TIMER4_COUNT);
+        let limit;
+        // SAFETY: The assembly only loads a number.
+        unsafe {
+            asm!(
+                "{limit} = {ticks}",
+                limit = out(reg) limit,
+                ticks = const TICKS,
+                options(nomem, nostack, preserves_flags),
+            );
+        };
+        (now, limit)
     }
 
     #[inline(always)]
@@ -227,9 +241,7 @@ impl Registers for Direct {
     fn restore_gates_with_window(&mut self, setting: u32) {
         // SAFETY: The assembly reads the control of the window and copies its first bit to all
         // others. The setting comes from `close_gates` on the same processor, and without the
-        // window its gates are closed. They also stay closed after a jump from a wait to any of
-        // these instructions, because r1 then has the address of the timer, and because the
-        // address in r12 is compared after the read.
+        // window its gates are closed.
         unsafe {
             asm!(
                 "r12 = {control}",
@@ -405,8 +417,9 @@ impl Registers for Direct {
             // here by itself with the address of a byte that was just sent.
             unsafe {
                 asm!(
-                    take_step!("if ((r11 & {enable}) == 0) goto 3f"),
+                    take_step!("if ((r11 & {enable}) == 0) goto 5f"),
                     send_by_step!("r12 += r13\n", "[r12++=-4] = r13\n", ""),
+                "goto 4f","5:","r12 = 1","4:",
                     step = in(reg) step,
                     control = const Register::SPI_CONTROL.address(),
                     finished = const SPI_FINISHED,
@@ -427,8 +440,9 @@ impl Registers for Direct {
             // erase and a program must not do. A jump to another transfer finds it in r13.
             unsafe {
                 asm!(
-                    take_step!("if ((r11 & {enable}) == 0) goto 3f"),
+                    take_step!("if ((r11 & {enable}) == 0) goto 5f"),
                     send_by_step!("", "[r12+0] = {value}\n", ""),
+                "goto 4f","5:","r12 = 1","4:",
                     step = in(reg) step,
                     control = const Register::SPI_CONTROL.address(),
                     finished = const SPI_FINISHED,
@@ -454,8 +468,9 @@ impl Registers for Direct {
         // SAFETY: As in `send`.
         unsafe {
             asm!(
-                take_step!("if ((r11 & {enable}) == 0) goto 3f"),
+                take_step!("if ((r11 & {enable}) == 0) goto 5f"),
                 send_by_step!("", "[r12++=-4] = r13\n", ""),
+            "goto 4f","5:","r12 = 1","4:",
                 step = in(reg) step,
                 control = const Register::SPI_CONTROL.address(),
                 finished = const SPI_FINISHED,
@@ -480,7 +495,7 @@ impl Registers for Direct {
         unsafe {
             asm!(
                 take_step!("if ((r11 & {enable}) != 0) goto 4f"),
-                "3:",
+                "5:",
                 "r12 = 0",
                 "4:",
                 step = in(reg) step,
@@ -574,7 +589,7 @@ impl Registers for Direct {
     }
 
     #[inline(always)]
-    fn end_command<const HERE: u32>(&mut self, step: &mut u32) {
+    fn end_command<const HERE: u32, const NEXT: u32>(&mut self, step: &mut u32) {
         // SAFETY: The assembly changes only the word.
         unsafe {
             asm!(
@@ -586,7 +601,7 @@ impl Registers for Direct {
                 "r12 = {to_mark}",
                 "r11 += r12",
                 "if (r11 != {here}) goto 3f",
-                "r12 = {to_command}",
+                "r12 = {to_end}",
                 "r11 += r12",
                 "[{step}+0] = r11",
                 "3:",
@@ -597,10 +612,73 @@ impl Registers for Direct {
                 out("r11") _,
                 to_mark = const to_mark(HERE).wrapping_sub(1),
                 here = const mark(HERE),
-                to_command = const COMMAND.wrapping_sub(mark(HERE).cast_unsigned()),
+                to_end = const NEXT.wrapping_sub(mark(HERE).cast_unsigned()),
                 options(nostack),
             );
         };
+    }
+
+    #[inline(always)]
+    fn begin_steps(&mut self, step: &mut u32) {
+        // SAFETY: The assembly reads the control of the window and changes only the word.
+        unsafe {
+            asm!(
+                "r12 = {control}",
+                "r12 = [r12+0]",
+                "r12 = uextra(r12, p:0, l:1)",
+                "r11 = {before}",
+                "r11 += r12",
+                "[{step}+0] = r11",
+                "r11 = 0",
+                step = in(reg) step,
+                out("r12") _,
+                out("r11") _,
+                control = const Register::FLASH_CONTROL.address(),
+                before = const COMMAND - 1,
+                options(nostack),
+            );
+        };
+    }
+
+    #[inline(always)]
+    fn reset_after<const TICKS: u32>(&mut self, since: &Since) -> bool {
+        const PAST: u32 = 1 << 26;
+        // SAFETY: The assembly writes the reset of the cores, as `write` does, or nothing. After a
+        // jump from a wait, r1 has the address of the timer, which gives no other address here.
+        unsafe {
+            asm!(
+                "r12 = [{since}+0]",
+                "r1 = {timer}",
+                "r1 = [r1+0]",
+                "r1 -= r12",
+                "r11 = [{since}+4]",
+                "r12 += r11",
+                "r12 += 1",
+                "r12 = r12 << 27",
+                "r1 += r12",
+                "r12 = {to_past}",
+                "r1 += r12",
+                "r12 = 0",
+                "r1 = r1 >> 26",
+                "r1 = r1 << 16",
+                "if (r1 != {reset}) goto 3f",
+                "[r1+0] |= {cores}",
+                "csync",
+                "3:",
+                "r1 = 0",
+                "r11 = 0",
+                since = in(reg) since,
+                out("r12") _,
+                out("r11") _,
+                out("r1") _,
+                timer = const Register::TIMER4_COUNT.address(),
+                to_past = const PAST - TICKS,
+                reset = const Register::CORE_RESET.address(),
+                cores = const RESET_CORES,
+                options(nostack),
+            );
+        };
+        false
     }
 
     #[inline(always)]
@@ -827,7 +905,7 @@ impl Hardware for Device {
         let entry: extern "C" fn(&mut Job<'_>) -> u32 = write_from_ram;
         // SAFETY: As in `look`.
         let entry = unsafe { read_volatile(&raw const entry) };
-        entry(job)
+        routine::with_closed_gates(&mut Direct, |_| entry(job))
     }
 
     #[cfg(feature = "flash-sector")]

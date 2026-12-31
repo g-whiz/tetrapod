@@ -19,8 +19,9 @@ routine with the constants in its registers. Each constant that goes to the data
 to be a command that reads, 0x03, 0x05, 0x35, or 0x9F, or a byte that is sent while an answer
 comes in, 0x00 or 0xFF. Any other byte has to be one of an address, which held-address
 checks. A store has to go to an address that is a constant, to the stack, or to a place in
-what the routine gets from its caller in r0. With --writes, the commands that write are allowed too, 0x02, 0x04, 0x06, 0x20, 0x66,
-and 0x99, and so is any byte from a register, because the routine sends the contents of a page.
+what the routine gets from its caller in r0. With --writes, the commands that write are allowed
+too, 0x02, 0x04, 0x06, 0x20, 0x66, and 0x99, and so is any byte from a register, because the
+routine sends the contents of a page. Such a routine must not set the gates of the interrupts.
 TOOLS is the directory with the programs of LLVM. Prints the first other byte, or a store
 whose address the check cannot find out, and then exits 1."""
 
@@ -57,6 +58,10 @@ RESULT = re.compile(r"(r\d+)(?:\.\w+)? \S*= [^={}]*")
 REGISTER = re.compile(r"\br(\d+)(?:-r(\d+)|_r(\d+))?")
 # How many instructions behind a condition may run or not.
 CONDITIONAL = 4
+
+
+# A jump to one of these could let interrupts through while the chip works.
+OPENS_GATES = re.compile(r"icfg = |sti\b")
 
 
 class Stack(NamedTuple):
@@ -224,6 +229,8 @@ def check(name, code, start, marks, may_write, read):
     sent = 0
     for place, constants in constants_at(name, code, start, read).items():
         text, following = code[place]
+        if may_write and OPENS_GATES.match(text):
+            raise Rejection(f"{name} can open the gates of the interrupts at {place:#x}")
         if not STORES.match(text) or PUSH.fullmatch(text) or text.startswith("flushinv "):
             continue
         store = STORE.fullmatch(text)
@@ -244,7 +251,7 @@ def check(name, code, start, marks, may_write, read):
         if marks.get(following) == SENT:
             continue
         byte = constants.get(value) if value.startswith("r") else int(value, 0)
-        if byte is None:
+        if not isinstance(byte, int):
             if not may_write:
                 raise Rejection(f"{name} sends a byte at {place:#x} that is neither a command nor a part of an address")
         elif byte not in allowed:

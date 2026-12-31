@@ -3,7 +3,7 @@ use std::collections::HashSet;
 
 use vave_hal::{
     Facts, HEADER_WORDS, Hardware, Job, Look, RamWord, Refusal, Register, Registers, Reporter,
-    Reports,
+    Reports, Since,
     simulated::{self, CHIP_BYTES, Command, Extent, FlashPort, HAS_RESET, Variant},
     store_range::{STORE, place_address, window_address},
 };
@@ -84,6 +84,8 @@ pub(crate) struct Settings {
 /// What a fault makes of an address and its inverse.
 pub(crate) type HeldFault = fn(u32, u32) -> (u32, u32);
 
+/// The time after which the watchdog resets the cores.
+const WATCHDOG: u64 = 8_000 * 24_000;
 const ENABLE: u32 = 1 << 3;
 const FINISHED: u32 = 1 << 15;
 
@@ -143,6 +145,8 @@ pub(crate) struct SimulatedDevice {
     /// The chip and its memory at the moment of a loss of power. The code goes on for nothing.
     pub(crate) lost: Option<Box<(FlashPort, Vec<u8>, u64)>>,
     pub(crate) resets: u32,
+    /// When the routine began to wait for the reset of the cores.
+    stops_since: Option<u64>,
     /// The power goes in the erase or program with this number, counted from 1.
     pub(crate) loses_power_in: Option<u32>,
     /// An interrupt reports right after each look at the clock.
@@ -159,6 +163,8 @@ pub(crate) struct SimulatedDevice {
     /// How often the controller has been turned on, and how often it has got its setting.
     pub(crate) window_starts: u32,
     pub(crate) window_settings: u32,
+    /// The controller goes off again behind the start with this number.
+    pub(crate) loses_window_after: Option<u32>,
     /// The first erase or program with this code stops the counter of the crystal.
     pub(crate) stops_timer_in: Option<u8>,
     /// When the counter of the crystal stopped.
@@ -245,6 +251,7 @@ impl SimulatedDevice {
             has_reset: false,
             lost: None,
             resets: 0,
+            stops_since: None,
             loses_power_in: None,
             reports_after_clock: false,
             plays_in: None,
@@ -253,6 +260,7 @@ impl SimulatedDevice {
             keeps_cache_busy_after: None,
             window_starts: 0,
             window_settings: 0,
+            loses_window_after: None,
             stops_timer_in: None,
             stopped_at: None,
             holds: 0,
@@ -379,7 +387,7 @@ impl SimulatedDevice {
         }
         self.sent = self.sent.map(|sent| sent + 1);
         Registers::write(self, Register::SPI_DATA, byte);
-        *step = next.wrapping_add(Self::ON_ITS_WAY);
+        *step = next.wrapping_add(simulated::ON_ITS_WAY);
         true
     }
 
@@ -517,7 +525,12 @@ impl Registers for SimulatedDevice {
                     self.lost = Some(Box::new(state));
                 }
             }
-            Register::PORT_D_DIRECTION => self.settings.port_d.1 = value,
+            Register::PORT_D_DIRECTION => {
+                self.settings.port_d.1 = value;
+                if self.loses_window_after == Some(self.window_starts) {
+                    self.control = 0;
+                }
+            }
             Register::PIN_OWNER => self.owner = value,
             Register::CORE_RESET => {
                 assert_eq!(value, 0x110);
@@ -639,29 +652,45 @@ impl Registers for SimulatedDevice {
     fn finish_step(&mut self, step: &mut u32) {
         let control = Registers::read(self, Register::SPI_CONTROL);
         let missing = !control & FINISHED;
-        *step = step.wrapping_sub(Self::ON_ITS_WAY + missing);
+        *step = step.wrapping_sub(simulated::ON_ITS_WAY + missing);
     }
 
     fn forget_byte<const HERE: u32>(&mut self, step: &mut u32) {
         *step = (step.wrapping_sub(HERE) >> 8).wrapping_add(HERE);
     }
 
-    fn end_command<const HERE: u32>(&mut self, step: &mut u32) {
+    fn end_command<const HERE: u32, const NEXT: u32>(&mut self, step: &mut u32) {
         if *step != HERE || self.settings.port_d.0 & 1 == 0 {
             return;
         }
-        assert!(
-            self.sent.is_none(),
-            "the step returns while the chip listens"
-        );
         self.step_fault = match self.step_fault {
             Some(StepFault::After(1)) => Some(StepFault::Lost),
             Some(StepFault::After(ends)) => Some(StepFault::After(ends - 1)),
             Some(StepFault::Lost) | None => None,
         };
         if self.step_fault != Some(StepFault::Lost) {
-            *step = Self::COMMAND;
+            *step = NEXT;
         }
+    }
+
+    fn begin_steps(&mut self, step: &mut u32) {
+        let is_on = Registers::read(self, Register::FLASH_CONTROL) & 1;
+        *step = simulated::COMMAND - 1 + is_on;
+    }
+
+    fn reset_after<const TICKS: u32>(&mut self, since: &Since) -> bool {
+        let now = Registers::read(self, Register::TIMER4_COUNT);
+        let first = *self.stops_since.get_or_insert(self.time);
+        if self.time - first >= WATCHDOG {
+            self.has_reset = true;
+            self.resets += 1;
+        } else if since.count == !since.inverse && now.wrapping_sub(since.count) >= TICKS {
+            Registers::write(self, Register::CORE_RESET, 0x110);
+            self.resets += 1;
+        } else {
+            self.pass(MILLISECOND);
+        }
+        self.has_reset
     }
 
     fn read_at<const ADDRESS: u32>(&mut self) -> u32 {

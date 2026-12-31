@@ -1,5 +1,3 @@
-use crate::step;
-
 /// A word of the chip that the driver may use.
 ///
 /// The constants are the only values.
@@ -123,19 +121,29 @@ pub(crate) const fn is_in_ram(address: u32) -> bool {
     address >= 0x01c0_0000 && address < 0x01c8_0000
 }
 
+/// A time of TIMER4 with its inverse. Zeros and other words of RAM are none.
+#[derive(Debug)]
+#[repr(C)]
+pub struct Since {
+    /// The count.
+    pub count: u32,
+    /// Its inverse.
+    pub inverse: u32,
+}
+
 /// What the routines of the driver do to the chip.
 ///
 /// The driver runs with the registers of the device, and its tests run with simulated ones.
 pub trait Registers {
-    /// The step in front of a command.
-    const COMMAND: u32 = step::COMMAND;
-    /// Is added to the next step as long as the byte in front of it is on its way.
-    const ON_ITS_WAY: u32 = step::ON_ITS_WAY;
-
     /// Reads a register.
     fn read(&mut self, register: Register) -> u32;
     /// Writes a register.
     fn write(&mut self, register: Register, value: u32);
+    /// Returns the count of TIMER4 and `TICKS`. The device loads the number for each call, so that
+    /// a wait ends even if a jump left another one in a register.
+    fn time_and_limit<const TICKS: u32>(&mut self) -> (u32, u32) {
+        (self.read(Register::TIMER4_COUNT), TICKS)
+    }
     /// Reads [`Register::DESCRAMBLING`].
     fn descrambling(&mut self) -> u8;
     /// Writes [`Register::DESCRAMBLING`].
@@ -221,8 +229,15 @@ pub trait Registers {
     /// Takes the last byte of an address out of a step that is the sum of `HERE` and a byte.
     /// Another step fits nothing any more.
     fn forget_byte<const HERE: u32>(&mut self, step: &mut u32);
-    /// Changes the step from `HERE` to the one in front of a command, if chip select is high.
-    fn end_command<const HERE: u32>(&mut self, step: &mut u32);
+    /// Changes the step from `HERE` to `NEXT`, if chip select is high.
+    fn end_command<const HERE: u32, const NEXT: u32>(&mut self, step: &mut u32);
+    /// Stores the step in front of a command if [`Register::FLASH_CONTROL`] shows the window, and
+    /// otherwise one that fits nothing. The device calculates it from that register.
+    fn begin_steps(&mut self, step: &mut u32);
+    /// Resets the cores if TIMER4 has counted at least `TICKS` since a time. The device
+    /// calculates the address of the reset from the count and from both copies of the time, so
+    /// that a jump finds none before. Returns whether it did, which only a simulated chip can.
+    fn reset_after<const TICKS: u32>(&mut self, since: &Since) -> bool;
     /// Reads the register at an address. On the device, the address stays in no register of the
     /// processor, where a jump could change it or use it for a write.
     fn read_at<const ADDRESS: u32>(&mut self) -> u32;

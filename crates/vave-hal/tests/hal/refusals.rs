@@ -720,6 +720,35 @@ fn a_transfer_without_its_step_ends_the_routine() {
     }
 }
 
+/// Without a byte of its address, an erase or a program changes nothing.
+#[test]
+fn a_lost_byte_of_an_address_changes_nothing() {
+    for code in [ERASE, PROGRAM] {
+        for lost in BYTES_BEFORE + 2..=BYTES_BEFORE + 4 {
+            let mut unit = Unit::new();
+            unit.save(0, &project("A", 0)).unwrap();
+            unit.flash().open().unwrap();
+            unit.take_log();
+            unit.device().transfers = 0;
+            unit.device().lost_transfer = Some(lost);
+            assert_eq!(change_once(&mut unit, code), None, "{lost}");
+            assert!(unit.device().is_untouched_outside());
+        }
+    }
+}
+
+/// The window is off again behind the last look at the controller. No code in flash can run then.
+#[test]
+fn a_window_that_goes_off_at_the_end_resets_the_cores() {
+    for code in [ERASE, PROGRAM] {
+        let log = change_until_reset(code, |device| {
+            device.loses_window_after = Some(device.window_starts + 1);
+        });
+        let changes = log.iter().filter(|command| command.has_effect).count();
+        assert_eq!(changes, 1, "{log:?}");
+    }
+}
+
 /// Some bits may change by themselves, and one that must not can read wrong for a moment.
 #[test]
 fn a_control_word_that_reads_wrong_is_written_again() {

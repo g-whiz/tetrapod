@@ -14,7 +14,7 @@ use vave_project::PAGE_BYTES;
 
 use crate::{
     Refusal,
-    registers::{RamWord, Register, Registers, is_in_ram},
+    registers::{RamWord, Register, Registers, Since, is_in_ram},
     step,
     store_range::{self, PROBES, STORE, TEST_SECTOR, Unit, window_address},
 };
@@ -61,7 +61,7 @@ const COPY_RUNS: u32 = 1 << 1;
 const COPY_DONE: u32 = 1 << 7;
 const AUDIO_RUNS: u32 = 1 << 11;
 const LONGEST_AUDIO_HALF: u32 = 512;
-const RESET_CORES: u32 = 1 << 4;
+pub(crate) const RESET_CORES: u32 = 1 << 4;
 
 const FLASH_CONTROL: u32 = Register::FLASH_CONTROL.address();
 const OUTPUT: u32 = Register::PORT_D_OUTPUT.address();
@@ -215,27 +215,23 @@ enum Trouble {
 /// A wait that ends by the timer, or by the number of looks if the timer stands still.
 struct Wait {
     start: u32,
-    ticks: u32,
     looks: u32,
 }
 
 impl Wait {
     #[inline(always)]
-    fn new(registers: &mut impl Registers, ticks: u32, looks: u32) -> Self {
+    fn new(registers: &mut impl Registers, looks: u32) -> Self {
         Self {
             start: registers.read(Register::TIMER4_COUNT),
-            ticks,
             looks,
         }
     }
 
     #[inline(always)]
-    fn is_over(&mut self, registers: &mut impl Registers) -> bool {
+    fn is_over<const TICKS: u32>(&mut self, registers: &mut impl Registers) -> bool {
         self.looks = self.looks.saturating_sub(1);
-        let passed = registers
-            .read(Register::TIMER4_COUNT)
-            .wrapping_sub(self.start);
-        passed >= self.ticks || self.looks == 0
+        let (now, ticks) = registers.time_and_limit::<TICKS>();
+        now.wrapping_sub(self.start) >= ticks || self.looks == 0
     }
 }
 
@@ -249,6 +245,8 @@ struct Chip<'a, R, const COUNTS: bool> {
     /// Whether the chip may have begun to change something.
     has_begun: bool,
     step: &'a mut u32,
+    /// The time from which [`stop`] counts.
+    since: &'a mut Since,
 }
 
 /// The registers that the routine changes and restores.
@@ -343,8 +341,12 @@ pub(crate) fn check_before_write(
 pub(crate) fn write(registers: &mut impl Registers, job: &Job<'_>) -> u32 {
     // A jump back into the checks below finds the step of a command that has not ended.
     let mut step = 0;
-    registers.store(&mut step, step::COMMAND);
-    let gates = registers.close_gates();
+    registers.begin_steps(&mut step);
+    let mut since = Since {
+        count: 0,
+        inverse: 0,
+    };
+    note_time(registers, &mut since);
     let result = if registers.processor() == 0 {
         check_before_write(registers, &job.facts, job.last_feed)
             .map_err(Trouble::Refused)
@@ -354,7 +356,7 @@ pub(crate) fn write(registers: &mut impl Registers, job: &Job<'_>) -> u32 {
                     with_chip::<_, true>(
                         registers,
                         &job.facts,
-                        &mut step,
+                        (&mut step, &mut since),
                         #[inline(always)]
                         |chip| chip.carry_out(job),
                     )
@@ -363,16 +365,30 @@ pub(crate) fn write(registers: &mut impl Registers, job: &Job<'_>) -> u32 {
     } else {
         Err(Trouble::Refused(Refusal::Processor))
     };
-    let gates = registers.load(&gates);
     let code = code_of(&result);
     if code == RESET {
         return RESET;
     }
     if registers.read_at::<FLASH_CONTROL>() & CONTROLLER_ON == 0 {
-        stop::<_, true>(registers);
+        stop(registers, &mut since);
         return RESET;
     }
-    registers.restore_gates_with_window(gates);
+    code
+}
+
+/// Closes the gates of the interrupts, runs the writing routine, and opens them again. The routine
+/// holds no instruction that sets the gates, because a jump there could open them with a number
+/// that is left over in a register.
+#[inline(always)]
+pub(crate) fn with_closed_gates<R: Registers>(
+    registers: &mut R,
+    write: impl FnOnce(&mut R) -> u32,
+) -> u32 {
+    let gates = registers.close_gates();
+    let code = write(registers);
+    if code != RESET {
+        registers.restore_gates_with_window(gates);
+    }
     code
 }
 
@@ -395,7 +411,13 @@ pub(crate) fn look(registers: &mut impl Registers, look: &mut Look) -> u32 {
                     with_chip::<_, false>(
                         registers,
                         &facts,
-                        &mut 0,
+                        (
+                            &mut 0,
+                            &mut Since {
+                                count: 0,
+                                inverse: 0,
+                            },
+                        ),
                         #[inline(always)]
                         |chip| chip.look(look),
                     )
@@ -432,7 +454,13 @@ fn compare(registers: &mut impl Registers, facts: &Facts, look: &mut Look) -> Re
         with_chip::<_, false>(
             registers,
             facts,
-            &mut 0,
+            (
+                &mut 0,
+                &mut Since {
+                    count: 0,
+                    inverse: 0,
+                },
+            ),
             #[inline(always)]
             |chip| {
                 chip.read_page::<{ store_range::APPLICATION.0 }, LAST_PROBE>(address, page)?;
@@ -448,7 +476,13 @@ fn compare(registers: &mut impl Registers, facts: &Facts, look: &mut Look) -> Re
         let result = with_chip::<_, false>(
             registers,
             facts,
-            &mut 0,
+            (
+                &mut 0,
+                &mut Since {
+                    count: 0,
+                    inverse: 0,
+                },
+            ),
             #[inline(always)]
             |chip| {
                 chip.set_plain_range(STORE.start, STORE.end);
@@ -498,7 +532,7 @@ const fn code_of(result: &Result<(), Trouble>) -> u32 {
 fn with_chip<R: Registers, const COUNTS: bool>(
     registers: &mut R,
     facts: &Facts,
-    step: &mut u32,
+    (step, since): (&mut u32, &mut Since),
     work: impl FnOnce(&mut Chip<'_, R, COUNTS>) -> Result<(), Trouble>,
 ) -> Result<(), Trouble> {
     let start = registers.read(Register::TIMER4_COUNT);
@@ -508,20 +542,20 @@ fn with_chip<R: Registers, const COUNTS: bool>(
         start,
         has_begun: false,
         step,
+        since,
     };
     let result = match work(&mut chip) {
         Err(Trouble::Bus) if !chip.has_begun => {
-            chip.deselect::<{ step::ANSWER.wrapping_add(step::ON_ITS_WAY) }>();
-            chip.registers
-                .end_command::<{ step::END.wrapping_add(step::ON_ITS_WAY) }>(chip.step);
+            chip.deselect::<{ step::ANSWER.wrapping_add(step::ON_ITS_WAY) }, { step::COMMAND }>();
             Err(Trouble::Refused(Refusal::Bus))
         }
         result => result,
     };
-    let result = if COUNTS && !chip.is_at_rest() {
-        Err(Trouble::Lost)
-    } else {
-        result
+    let result = match result {
+        Ok(()) | Err(Trouble::Refused(_)) if COUNTS && !chip.is_step::<{ step::COMMAND }>() => {
+            Err(Trouble::Lost)
+        }
+        result => result,
     };
     if let Err(trouble @ (Trouble::Bus | Trouble::Lost | Trouble::Stuck)) = result {
         chip.give_up(trouble);
@@ -569,15 +603,15 @@ fn take<R: Registers, const COUNTS: bool>(
     registers: &mut R,
     facts: &Facts,
 ) -> Result<Saved, Refusal> {
-    let mut wait = Wait::new(registers, SHORT_WAIT, SHORT_LOOKS);
+    let mut wait = Wait::new(registers, SHORT_LOOKS);
     while registers.read(Register::CACHE) & CACHE_IDLE == 0 {
-        if wait.is_over(registers) {
+        if wait.is_over::<SHORT_WAIT>(registers) {
             return Err(Refusal::Busy);
         }
     }
-    let mut wait = Wait::new(registers, SHORT_WAIT, SHORT_LOOKS);
+    let mut wait = Wait::new(registers, SHORT_LOOKS);
     while read_at::<_, COUNTS, FLASH_CONTROL>(registers) & CONTROLLER_BUSY != 0 {
-        if wait.is_over(registers) {
+        if wait.is_over::<SHORT_WAIT>(registers) {
             return Err(Refusal::Busy);
         }
     }
@@ -658,11 +692,26 @@ fn give_back<R: Registers, const COUNTS: bool>(
 }
 
 /// Ends the present command, waits as long as the chip may need for it, and resets the cores.
+/// The time counts from `since`, when no operation of this call had begun, or from the end of the
+/// command. Without the timer, only the watchdog resets the cores.
 #[inline(always)]
-fn stop<R: Registers, const COUNTS: bool>(registers: &mut R) {
-    release::<_, COUNTS>(registers);
-    pause(registers, ERASE_WAIT, LAST_LOOKS);
-    reset(registers);
+fn stop(registers: &mut impl Registers, since: &mut Since) {
+    loop {
+        if registers.read_at::<OUTPUT>() & CHIP_SELECT == 0 {
+            release::<_, true>(registers);
+            note_time(registers, since);
+        }
+        if registers.reset_after::<ERASE_WAIT>(since) {
+            return;
+        }
+    }
+}
+
+#[inline(always)]
+fn note_time(registers: &mut impl Registers, since: &mut Since) {
+    let now = registers.read(Register::TIMER4_COUNT);
+    registers.store(&mut since.count, now);
+    registers.store(&mut since.inverse, !now);
 }
 
 /// Sets chip select high, which ends a command.
@@ -676,13 +725,13 @@ fn release<R: Registers, const COUNTS: bool>(registers: &mut R) {
 fn set_output<R: Registers, const COUNTS: bool>(registers: &mut R, output: u32) {
     write_at::<_, COUNTS, OUTPUT>(registers, output);
     registers.sync();
-    pause(registers, EDGE_WAIT, EDGE_LOOKS);
+    pause::<EDGE_WAIT>(registers, EDGE_LOOKS);
 }
 
 #[inline(always)]
-fn pause(registers: &mut impl Registers, ticks: u32, looks: u32) {
-    let mut wait = Wait::new(registers, ticks, looks);
-    while !wait.is_over(registers) {}
+fn pause<const TICKS: u32>(registers: &mut impl Registers, looks: u32) {
+    let mut wait = Wait::new(registers, looks);
+    while !wait.is_over::<TICKS>(registers) {}
 }
 
 #[inline(always)]
@@ -695,29 +744,28 @@ fn reset(registers: &mut impl Registers) {
 
 impl<R: Registers, const COUNTS: bool> Chip<'_, R, COUNTS> {
     #[inline(always)]
-    fn select(&mut self) -> Result<(), Trouble> {
+    fn select<const HERE: u32>(&mut self) -> Result<(), Trouble> {
         let output = read_at::<_, COUNTS, OUTPUT>(self.registers);
-        if COUNTS && (output & CHIP_SELECT == 0 || !self.is_at_rest()) {
+        if COUNTS && (output & CHIP_SELECT == 0 || !self.is_step::<HERE>()) {
             return Err(Trouble::Lost);
         }
         set_output::<_, COUNTS>(self.registers, output & !CHIP_SELECT);
         Ok(())
     }
 
-    /// Ends a command at the step `HERE`. After another step, the word stays as it is, and the
-    /// routine stops at the next command.
+    /// Ends a command at the step `HERE`, which is `NEXT` then. After another step, the word stays
+    /// as it is, and the routine stops at the next command.
     #[inline(always)]
-    fn deselect<const HERE: u32>(&mut self) {
+    fn deselect<const HERE: u32, const NEXT: u32>(&mut self) {
         release::<_, COUNTS>(self.registers);
         if COUNTS {
-            self.registers.end_command::<HERE>(self.step);
+            self.registers.end_command::<HERE, NEXT>(self.step);
         }
     }
 
-    /// Returns whether the last command has ended as it should.
     #[inline(always)]
-    fn is_at_rest(&mut self) -> bool {
-        self.registers.is_step::<{ step::COMMAND }>(self.step)
+    fn is_step<const HERE: u32>(&mut self) -> bool {
+        self.registers.is_step::<HERE>(self.step)
     }
 
     /// Exchanges a byte. Before anything has begun, all waits together are limited too.
@@ -764,9 +812,9 @@ impl<R: Registers, const COUNTS: bool> Chip<'_, R, COUNTS> {
     #[inline(always)]
     fn finish_byte(&mut self, receives: bool) -> Result<u8, Trouble> {
         self.registers.sync();
-        let mut wait = Wait::new(self.registers, SHORT_WAIT, SHORT_LOOKS);
+        let mut wait = Wait::new(self.registers, SHORT_LOOKS);
         while read_at::<_, COUNTS, SPI_CONTROL>(self.registers) & SPI_FINISHED == 0 {
-            if wait.is_over(self.registers) {
+            if wait.is_over::<SHORT_WAIT>(self.registers) {
                 return Err(Trouble::Bus);
             }
         }
@@ -790,8 +838,8 @@ impl<R: Registers, const COUNTS: bool> Chip<'_, R, COUNTS> {
     }
 
     #[inline(always)]
-    fn send_command<const CODE: u8, const NEXT: u32>(&mut self) -> Result<(), Trouble> {
-        self.exchange::<{ step::COMMAND }, NEXT, CODE>(false)
+    fn send_command<const CODE: u8>(&mut self) -> Result<(), Trouble> {
+        self.exchange::<{ step::COMMAND }, { step::ANSWER }, CODE>(false)
             .map(|_| ())
     }
 
@@ -800,12 +848,13 @@ impl<R: Registers, const COUNTS: bool> Chip<'_, R, COUNTS> {
         self.exchange::<{ step::ANSWER }, { step::ANSWER }, 0xff>(true)
     }
 
-    /// Sends a command of one byte.
+    /// Sends a command of one byte between `HERE` and the same step again, with `END` behind the
+    /// byte.
     #[inline(always)]
-    fn command<const CODE: u8>(&mut self) -> Result<(), Trouble> {
-        self.select()?;
-        self.send_command::<CODE, { step::END }>()?;
-        self.deselect::<{ step::END }>();
+    fn command<const HERE: u32, const END: u32, const CODE: u8>(&mut self) -> Result<(), Trouble> {
+        self.select::<HERE>()?;
+        self.exchange::<HERE, END, CODE>(false)?;
+        self.deselect::<END, HERE>();
         Ok(())
     }
 
@@ -883,8 +932,8 @@ impl<R: Registers, const COUNTS: bool> Chip<'_, R, COUNTS> {
             // The chip ignores the command if it has less than a whole address, which the step
             // says.
             self.registers.forget_byte::<HERE>(self.step);
-            self.deselect::<HERE>();
-            return Err(if self.is_at_rest() {
+            self.deselect::<HERE, { step::COMMAND }>();
+            return Err(if self.is_step::<{ step::COMMAND }>() {
                 Trouble::Refused(Refusal::Address)
             } else {
                 Trouble::Lost
@@ -930,7 +979,7 @@ impl<R: Registers, const COUNTS: bool> Chip<'_, R, COUNTS> {
                 |()| self.send_write_part::<LAST, STEP, 0, THIRD_BYTE, NEXT>(address, inverse),
             );
         if let Err(Trouble::Refused(_)) = result {
-            self.command::<FORBID_WRITE>()?;
+            self.command::<{ step::COMMAND }, { step::ANSWER }, FORBID_WRITE>()?;
             if self.read_status::<READ_FIRST_STATUS>()? & CHIP_BUSY != 0 {
                 return Err(Trouble::Lost);
             }
@@ -940,22 +989,22 @@ impl<R: Registers, const COUNTS: bool> Chip<'_, R, COUNTS> {
 
     #[inline(always)]
     fn read_status<const CODE: u8>(&mut self) -> Result<u8, Trouble> {
-        self.select()?;
-        self.send_command::<CODE, { step::ANSWER }>()?;
+        self.select::<{ step::COMMAND }>()?;
+        self.send_command::<CODE>()?;
         let status = self.receive()?;
-        self.deselect::<{ step::ANSWER }>();
+        self.deselect::<{ step::ANSWER }, { step::COMMAND }>();
         Ok(status)
     }
 
     #[inline(always)]
     fn read_identifier(&mut self) -> Result<[u8; 3], Trouble> {
         let mut identifier = [0; 3];
-        self.select()?;
-        self.send_command::<READ_IDENTIFIER, { step::ANSWER }>()?;
+        self.select::<{ step::COMMAND }>()?;
+        self.send_command::<READ_IDENTIFIER>()?;
         for byte in &mut identifier {
             *byte = self.receive()?;
         }
-        self.deselect::<{ step::ANSWER }>();
+        self.deselect::<{ step::ANSWER }, { step::COMMAND }>();
         Ok(identifier)
     }
 
@@ -967,33 +1016,79 @@ impl<R: Registers, const COUNTS: bool> Chip<'_, R, COUNTS> {
         ])
     }
 
+    /// Waits for the end of an operation, and takes the permission to write away.
     #[inline(always)]
-    fn await_ready(&mut self, ticks: u32, looks: u32) -> Result<(), Trouble> {
-        let mut wait = Wait::new(self.registers, ticks, looks);
-        while self.read_status::<READ_FIRST_STATUS>()? & CHIP_BUSY != 0 {
-            if wait.is_over(self.registers) {
+    fn await_ready(&mut self, unit: Unit) -> Result<(), Trouble> {
+        let looks = match unit {
+            Unit::Sector => ERASE_LOOKS,
+            Unit::Page => PROGRAM_LOOKS,
+        };
+        let mut wait = Wait::new(self.registers, looks);
+        loop {
+            self.select::<{ step::WORKING }>()?;
+            self.exchange::<{ step::WORKING }, { step::TOLD }, READ_FIRST_STATUS>(false)?;
+            let status = self.exchange::<{ step::TOLD }, { step::TOLD }, 0xff>(true)?;
+            self.deselect::<{ step::TOLD }, { step::WORKING }>();
+            if status & CHIP_BUSY == 0 {
+                break;
+            }
+            let is_over = match unit {
+                Unit::Sector => wait.is_over::<ERASE_WAIT>(self.registers),
+                Unit::Page => wait.is_over::<PROGRAM_WAIT>(self.registers),
+            };
+            if is_over {
                 return Err(Trouble::Stuck);
             }
         }
+        self.command::<{ step::WORKING }, { step::TOLD }, FORBID_WRITE>()
+    }
+
+    /// Reads the identifier behind an operation. The step goes on only with the first two bytes,
+    /// so that nothing turns the window on before the chip has told them.
+    #[inline(always)]
+    fn expect_identifier(&mut self, [first, second, third]: [u8; 3]) -> Result<(), Trouble> {
+        const FIRST: u32 = step::IDENTITY[0];
+        const SECOND: u32 = step::IDENTITY[1];
+        self.select::<{ step::WORKING }>()?;
+        self.exchange::<{ step::WORKING }, { step::TOLD }, READ_IDENTIFIER>(false)?;
+        let found = self.exchange::<{ step::TOLD }, FIRST, 0xff>(true)?;
+        self.compare_answer(found, first);
+        let found = self.exchange::<FIRST, SECOND, 0xff>(true)?;
+        self.compare_answer(found, second);
+        let found = self.exchange::<SECOND, SECOND, 0xff>(true)?;
+        self.compare_answer(found, third);
+        self.deselect::<SECOND, { step::COMMAND }>();
         Ok(())
+    }
+
+    /// Adds the difference between an answer and the right one to the step.
+    #[inline(always)]
+    fn compare_answer(&mut self, found: u8, right: u8) {
+        let distance = u32::from(found).wrapping_sub(right.into());
+        self.registers.move_step(self.step, distance);
     }
 
     /// Ends whatever the chip does, and gives it time to recover.
     #[inline(always)]
     fn reset_chip(&mut self) -> Result<(), Trouble> {
-        self.command::<ENABLE_RESET>()?;
-        self.command::<RESET_CHIP>()?;
-        pause(self.registers, RESET_WAIT, RESET_LOOKS);
+        self.command::<{ step::WORKING }, { step::TOLD }, ENABLE_RESET>()?;
+        self.command::<{ step::WORKING }, { step::TOLD }, RESET_CHIP>()?;
+        pause::<RESET_WAIT>(self.registers, RESET_LOOKS);
         Ok(())
     }
 
     /// Resets the cores with the window still off, because the chip may be at work.
     #[inline(always)]
     fn give_up(&mut self, trouble: Trouble) {
-        if matches!(trouble, Trouble::Stuck) && self.reset_chip().is_ok() {
-            reset(self.registers);
+        if COUNTS {
+            if matches!(trouble, Trouble::Stuck) {
+                let _ = self.reset_chip();
+            }
+            stop(self.registers, self.since);
         } else {
-            stop::<_, COUNTS>(self.registers);
+            release::<_, false>(self.registers);
+            pause::<ERASE_WAIT>(self.registers, LAST_LOOKS);
+            reset(self.registers);
         }
     }
 
@@ -1026,13 +1121,13 @@ impl<R: Registers, const COUNTS: bool> Chip<'_, R, COUNTS> {
         address: u32,
         page: &mut [u8; PAGE_BYTES],
     ) -> Result<(), Trouble> {
-        self.select()?;
-        self.send_command::<READ, { step::ANSWER }>()?;
+        self.select::<{ step::COMMAND }>()?;
+        self.send_command::<READ>()?;
         self.send_read_address::<FIRST, LAST>(address, black_box(!address))?;
         for byte in page {
             *byte = self.receive()?;
         }
-        self.deselect::<{ step::ANSWER }>();
+        self.deselect::<{ step::ANSWER }, { step::COMMAND }>();
         Ok(())
     }
 
@@ -1110,22 +1205,21 @@ impl<R: Registers, const COUNTS: bool> Chip<'_, R, COUNTS> {
         if first & !MAY_WRITE != usual || second != expected {
             return Err(Trouble::Refused(Refusal::Status));
         }
-        self.command::<PERMIT_WRITE>()?;
+        self.command::<{ step::COMMAND }, { step::ANSWER }, PERMIT_WRITE>()?;
         if self.read_status::<READ_FIRST_STATUS>()? != usual | MAY_WRITE {
-            self.command::<FORBID_WRITE>()?;
+            self.command::<{ step::COMMAND }, { step::ANSWER }, FORBID_WRITE>()?;
             return Err(Trouble::Refused(Refusal::Status));
         }
         self.has_begun = true;
-        self.select()?;
+        self.select::<{ step::COMMAND }>()?;
         match unit {
             Unit::Sector => {
                 self.get_ready::<{ step::ERASE_READY }>(job, (Request::Erase, unit), address);
                 self.exchange::<{ step::ERASE_READY }, { step::ERASE[0] }, ERASE_SECTOR>(false)?;
-                self.send_write_address::<LAST_SECTOR, SECTOR_STEP, { step::ERASE[0] }, { step::ERASE[1] }, { step::ERASE[2] }, { step::ERASE_END }>(
+                self.send_write_address::<LAST_SECTOR, SECTOR_STEP, { step::ERASE[0] }, { step::ERASE[1] }, { step::ERASE[2] }, { step::TOLD }>(
                     address, inverse,
                 )?;
-                self.deselect::<{ step::ERASE_END }>();
-                self.await_ready(ERASE_WAIT, ERASE_LOOKS)?;
+                self.deselect::<{ step::TOLD }, { step::WORKING }>();
             }
             Unit::Page => {
                 self.get_ready::<{ step::PROGRAM_READY }>(job, (Request::Program, unit), address);
@@ -1135,17 +1229,17 @@ impl<R: Registers, const COUNTS: bool> Chip<'_, R, COUNTS> {
                 self.send_write_address::<LAST_PAGE, PAGE_STEP, { step::PROGRAM[0] }, { step::PROGRAM[1] }, { step::PROGRAM[2] }, { step::CONTENTS }>(
                     address, inverse,
                 )?;
-                for byte in &job.page {
+                // A jump into the loop with a wrong index ends it.
+                let mut index = 0;
+                while let Some(byte) = job.page.get(black_box(index)) {
                     self.send_content(*byte)?;
+                    index += 1;
                 }
-                self.deselect::<{ step::CONTENTS }>();
-                self.await_ready(PROGRAM_WAIT, PROGRAM_LOOKS)?;
+                self.deselect::<{ step::CONTENTS }, { step::WORKING }>();
             }
         }
-        self.command::<FORBID_WRITE>()?;
-        if self.read_identifier()? != job.facts.identifier {
-            return Err(Trouble::Stuck);
-        }
+        self.await_ready(unit)?;
+        self.expect_identifier(job.facts.identifier)?;
         self.discard(address, unit.bytes());
         Ok(())
     }
