@@ -51,7 +51,9 @@ pub use descriptor::{
     Scope, Unit,
 };
 pub use hash::hash;
-pub use modulator::{Modulator, ModulatorCurve, ModulatorKind, ModulatorPosition};
+pub use modulator::{
+    Modulator, ModulatorCurve, ModulatorKind, ModulatorPosition, numbers as modulator_numbers,
+};
 pub use number::{
     Amount, ConnectionIndex, InsertIndex, LaneIndex, MacroIndex, Norm, ParameterIndex, RangeError,
     SlotIndex, StepIndex, VoiceIndex,

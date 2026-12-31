@@ -172,11 +172,11 @@ Every waveform of a chop is as high as the chop is loud there, by its level, its
 
 ### 3.2. The Time to Draw
 
-A step looks for the changes in one strip after the other, and draws at most one region of up to 4 tiles. The drawing goes through three stages:
+A step looks for the changes in one strip after the other, and draws at most 4 tiles of one strip and passes on at most one region. The drawing goes through three stages:
 
 1. `Shown` is compared with that of the last step. If it is the same, the step ends. Otherwise it names the strips that can differ.
 2. For each of these strips, a step goes through the shapes without drawing, which gives a checksum for each tile.
-3. The tiles with a new checksum are drawn and passed on. A region reaches from the first of them to the last one within 4 tiles.
+3. The tiles with a new checksum are drawn and passed on. A step draws from the first of them to the last one within 4 tiles. If the next tile has a new checksum too, the next step draws on, and both parts are passed on as one region. The water passes on each part by itself, because it goes on behind the last one when a picture interrupts it.
 
 A step goes on with the next strip while 40,000 of its estimated cycles are left. It ends when it finds a second region.
 
@@ -231,7 +231,7 @@ These parts of `vave-canvas` keep the shapes cheap:
 
 A pass through a step editor puts the notes of the clip into the at most two rows that touch the strip, in one walk. Each note is a part of its own, so a step that goes on with a picture leaves out the notes that are done. The repeats of a roll are one shape with stripes, which needs less time than a rectangle for each.
 
-A change of the screen has about 60 to 100 steps in the demo. With one step in each block of 128 frames, it would take 170 to 290 ms (calculated). The firmware has blocks of 256 frames and draws as many steps as the time of a block allows (Section 6 of `docs/design/instrument.md`), and no estimate exists for that. The transfer of a whole picture takes at least 86 ms (Section 4.2 of `docs/design/instrument.md`), and with DMA it runs at the same time. Section 2.4 of `docs/research/hardware.md` has the pictures per second that the unit reached.
+A change of the screen has about 60 to 100 steps in the demo. With one step in each block of 128 frames, it would take 170 to 290 ms (calculated). The firmware has blocks of 256 frames and draws as many steps as the time of a block allows (Section 6 of `docs/design/instrument.md`), and no estimate exists for that. The transfer of a whole picture takes at least 86 ms (Section 4.2 of `docs/design/instrument.md`), and with DMA it runs at the same time. A step waits for the transfer of the last region, so a full block of sound leaves time for about one transfer. This is why both halves of a strip are passed on together. Section 2.4 of `docs/research/hardware.md` has the pictures per second that the unit reached.
 
 In a step editor, the lit column of the playhead moves by one step, which changes up to 64 tiles in the demo. That is 21 ms of transfer (calculated) for each step of the clip, which lasts 125 ms at 120 BPM.
 
@@ -327,7 +327,7 @@ The loudness needs no lock. The sound calls `Session::set_peak` for each track a
 The water has the lowest priority of all drawing:
 
 - `Picture::draw_next` leaves out strips in which only the water moved. A picture therefore takes as many steps as without the water, which a test checks.
-- `Schedule` starts a round every 40 ms. A round draws the water to its end with `Picture::decorate_next`, a step at a time, and then the picture. After that, it moves the water once for the next round. The water comes first because its time hardly changes from round to round. Behind a picture, it came later in each round in which many clips changed, and stood still for up to 65 ms with effects and modulators on each track (calculated by the model of Section 8.2 of `docs/design/instrument.md`). If the picture is not complete when the next round is due, it stops for one move of the water and then goes on at the same strip. It gets at least 20 ms in each round, so it always ends. No move is left out and none is cut in two. A change of the screen waits for at most one move of the water.
+- `Schedule` starts a round every 40 ms. A round draws the water to its end with `Picture::decorate_next`, a step at a time, and then the picture. After that, it moves the water once for the next round. The water comes first because its time hardly changes from round to round. Behind a picture, it came later in each round in which many clips changed, and stood still for up to 65 ms with effects and modulators on each track (calculated by the model of Section 8.2 of `docs/design/instrument.md`). If the picture is not complete when the next round is due, it stops for one move of the water and then goes on at the same strip. It gets at least 20 ms in each round, so it always ends. The next picture then begins at once. If it waited for another round, a display that needs a little more than 40 ms for a picture would show only every second one. No move is left out and none is cut in two. A change of the screen waits for at most one move of the water.
 - Before 2026-12-29, the water had a clock of its own, and a picture that was due interrupted it. Two clocks of about 40 ms drift against each other, so some moves were never drawn, and the owner saw the display skip. Section 8.2 of `docs/design/instrument.md` gives the limit for a gap between two moves.
 - `Picture::decorate_next` still lets a picture interrupt it, for a caller without `Schedule`. The water then goes on at the tile where it stopped, and what has changed before that tile waits until the other strips had their turn. A single step in each break therefore reaches all the water, which a test checks.
 - The selected track has a frame that reaches into the first strip of the breakwater. A change of the frame counts as a part of the picture and not as water.

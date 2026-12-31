@@ -68,7 +68,7 @@ pub struct Picture {
     shapes: Unpacked,
     /// The curves of what the last step drew from.
     curves: Curves,
-    bytes: [u8; PART * TILE_WIDTH * ROWS * 2],
+    bytes: [u8; WIDTH * ROWS * 2],
     /// The key of what each tile shows. A tile without one is drawn when its strip is
     /// looked at again, because its content changed between the search and the drawing.
     keys: [[Option<u32>; TILES]; STRIPS],
@@ -87,6 +87,9 @@ pub struct Picture {
     paused: Option<usize>,
     /// The strip and the tile at which the next step goes on.
     next: (usize, usize),
+    /// The first tile of the region that the next step goes on with. A picture passes the parts
+    /// of a strip on together, because each transfer to the display makes a later step wait.
+    begun: usize,
     /// The new keys of this strip, if a change was found and is not drawn yet.
     found: Option<[Option<u32>; TILES]>,
     /// The keys of the shapes that the search in this strip has gone through.
@@ -110,7 +113,7 @@ impl Picture {
             pixels: [[0; WIDTH]; ROWS],
             shapes: const { Unpacked::new() },
             curves: const { Curves::new() },
-            bytes: [0; PART * TILE_WIDTH * ROWS * 2],
+            bytes: [0; WIDTH * ROWS * 2],
             keys: [[None; TILES]; STRIPS],
             shown: None,
             waiting: Strips::ALL,
@@ -119,6 +122,7 @@ impl Picture {
             interrupted: (0, 0),
             paused: None,
             next: (0, 0),
+            begun: 0,
             found: None,
             searched: [0; TILES],
             shape: 0,
@@ -268,12 +272,8 @@ impl Picture {
         let mut show = Some(show);
         loop {
             let is_complete = match self.found {
-                Some(new) => {
-                    let Some(show) = show.take() else {
-                        return false;
-                    };
-                    self.draw_found(new, &draw, show, &mut cycles)
-                }
+                Some(_) if show.is_none() => return false,
+                Some(new) => self.draw_found(new, &draw, &mut show, &mut cycles),
                 None => self.find_change(&draw, &mut cycles),
             };
             if is_complete || self.shape > 0 {
@@ -319,6 +319,7 @@ impl Picture {
             return self.leave_strip();
         };
         self.next = (strip, tile);
+        self.begun = tile;
         self.found = Some(new);
         false
     }
@@ -329,16 +330,14 @@ impl Picture {
         &mut self,
         new: [Option<u32>; TILES],
         draw: &impl Fn(&mut Canvas<'_>),
-        show: impl FnOnce(Region<'_>),
+        show: &mut Option<impl FnOnce(Region<'_>)>,
         cycles: &mut u32,
     ) -> bool {
         let (strip, start) = self.next;
         let Some(old) = self.keys.get_mut(strip) else {
             return self.leave_strip();
         };
-        let end = (start..TILES.min(start + PART))
-            .rfind(|tile| old.get(*tile) != new.get(*tile))
-            .map_or(start + 1, |last| last + 1);
+        let end = end_of_part(old, &new, start);
         let top = top_of(strip);
         let columns = coordinate(start * TILE_WIDTH)..coordinate(end * TILE_WIDTH);
         let mut canvas = Canvas::part(
@@ -355,23 +354,39 @@ impl Picture {
         if self.shape > 0 {
             return false;
         }
-        show(Region {
-            x: columns.start,
-            y: top,
-            width: columns.end - columns.start,
-            bytes: copy(
-                &self.pixels,
-                start * TILE_WIDTH..end * TILE_WIDTH,
-                &mut self.bytes,
-            ),
-        });
         let next = changed_tile(old, &new, end);
+        let goes_on = |end| !self.is_decoration && changed_tile(old, &new, end) == Some(end);
+        let mut end_of_region = end;
+        while goes_on(end_of_region) {
+            end_of_region = end_of_part(old, &new, end_of_region);
+        }
+        let region = self.begun * TILE_WIDTH..end_of_region * TILE_WIDTH;
+        let part = start * TILE_WIDTH..end * TILE_WIDTH;
+        copy(&self.pixels, part, &region, &mut self.bytes);
+        if end < end_of_region {
+            self.next = (strip, end);
+            *cycles = 0;
+            return false;
+        }
+        let start = self.begun;
+        if let Some(show) = show.take() {
+            show(Region {
+                x: coordinate(region.start),
+                y: top,
+                width: coordinate(region.len()),
+                bytes: self
+                    .bytes
+                    .get(..region.len() * ROWS * 2)
+                    .unwrap_or_default(),
+            });
+        }
         let is_current = !self.waiting.contains(strip) && !self.decorated.contains(strip);
         for (old, new) in old.iter_mut().zip(new).take(end).skip(start) {
             *old = new.filter(|_| is_current);
         }
         if let Some(tile) = next {
             self.next = (strip, tile);
+            self.begun = tile;
             return false;
         }
         if self.is_decoration && changed_tile(old, &new, 0).is_some() {
@@ -408,18 +423,29 @@ fn changed_tile(
         .map(|(tile, _)| tile)
 }
 
-fn copy<'bytes>(
+/// Returns the end of the part of a strip that a step draws from the tile `start` on.
+fn end_of_part(old: &[Option<u32>; TILES], new: &[Option<u32>; TILES], start: usize) -> usize {
+    (start..TILES.min(start + PART))
+        .rfind(|tile| old.get(*tile) != new.get(*tile))
+        .map_or(start + 1, |last| last + 1)
+}
+
+/// Copies some columns to their place in the bytes of a region that holds them.
+fn copy(
     pixels: &Pixels,
     columns: core::ops::Range<usize>,
-    bytes: &'bytes mut [u8],
-) -> &'bytes [u8] {
-    let width = columns.len();
+    region: &core::ops::Range<usize>,
+    bytes: &mut [u8],
+) {
     let (places, _) = bytes.as_chunks_mut::<2>();
-    for (row, places) in pixels.iter().zip(places.chunks_exact_mut(width.max(1))) {
+    let first = columns.start - region.start;
+    for (row, places) in pixels
+        .iter()
+        .zip(places.chunks_exact_mut(region.len().max(1)))
+    {
         let row = row.get(columns.clone()).unwrap_or_default();
-        for (pixel, place) in row.iter().zip(places) {
+        for (pixel, place) in row.iter().zip(places.iter_mut().skip(first)) {
             *place = pixel.to_be_bytes();
         }
     }
-    bytes.get(..width * ROWS * 2).unwrap_or_default()
 }

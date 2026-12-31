@@ -74,7 +74,7 @@ pub(super) fn chain(canvas: &mut Canvas<'_>, interface: &Interface, session: &Se
         let value = mix.and_then(|number| {
             effect.get(number).map(|(descriptor, stored)| Value {
                 icon: &shapes::MIX,
-                descriptor,
+                descriptor: *descriptor,
                 stored,
                 has_effect: effect.is_on(),
                 destination: effect.is_on().then_some(Destination { place, number }),
@@ -88,7 +88,7 @@ pub(super) fn chain(canvas: &mut Canvas<'_>, interface: &Interface, session: &Se
     let effect = interface.effect(session);
     let switch = effect.get(ON).map(|(descriptor, stored)| Value {
         icon: &shapes::POWER,
-        descriptor,
+        descriptor: *descriptor,
         stored,
         has_effect: effect.is_on(),
         destination: None,
@@ -225,7 +225,7 @@ pub(super) fn insert_page(canvas: &mut Canvas<'_>, interface: &Interface, sessio
         let (descriptor, stored) = effect.get(number)?;
         Some(Value {
             icon: insert_icon(effect.kind()?, number),
-            descriptor,
+            descriptor: *descriptor,
             stored,
             has_effect: has_effect(&effect, number),
             destination: Some(Destination { place, number }),

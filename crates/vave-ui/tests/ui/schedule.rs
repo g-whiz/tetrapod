@@ -1,5 +1,5 @@
 use vave_seq::TrackIndex;
-use vave_ui::{Interface, Picture, Region, Schedule, Session, Time, canvas::Canvas};
+use vave_ui::{Interface, Picture, Region, Schedule, Session, Time, Turn, canvas::Canvas};
 
 /// A display that needs a time of its own for each step.
 struct Slow {
@@ -36,10 +36,10 @@ impl Slow {
         let now = Time::from_millis(self.now);
         self.now += millis;
         let round = self.schedule.round();
-        let begins = self.schedule.begins_round(now);
+        let begins = self.schedule.begins_picture(now);
         assert!(
             !begins || self.is_complete,
-            "a new round has new values before the picture of the last one is complete"
+            "there are new values before the last picture is complete"
         );
         if self.schedule.is_late(now) {
             self.interface.move_water(&self.session, round);
@@ -91,11 +91,32 @@ fn a_long_picture_makes_room_for_each_round_and_still_ends() {
 }
 
 #[test]
+fn a_picture_that_is_late_does_not_make_the_next_one_wait() {
+    let mut slow = Slow::new();
+    let mut waits = 0;
+    let mut starts = Vec::new();
+    while slow.now < 2_000 {
+        let now = Time::from_millis(slow.now);
+        if slow.schedule.begins_picture(now) {
+            starts.push(slow.now);
+        }
+        let is_waiting = slow.schedule.turn(now) == Turn::Nothing;
+        waits += u32::from(is_waiting && starts.len() > 1);
+        if slow.step(1).0 {
+            slow.picture.forget();
+        }
+    }
+    let longest = starts.windows(2).map(|pair| pair[1] - pair[0]).max();
+    assert!(longest > Some(40), "no picture was late: {starts:?}");
+    assert_eq!(waits, 0, "{starts:?}");
+}
+
+#[test]
 fn a_picture_that_stopped_for_the_water_leaves_nothing_out() {
     let mut slow = Slow::new();
     let mut rounds = 0;
     loop {
-        let (is_complete, is_round) = slow.step(2);
+        let (is_complete, is_round) = slow.step(4);
         rounds += usize::from(is_round);
         if is_complete {
             break;
@@ -103,7 +124,7 @@ fn a_picture_that_stopped_for_the_water_leaves_nothing_out() {
     }
     assert!(rounds > 2, "the picture did not stop");
     for _ in 0..4 {
-        while !slow.step(2).0 {}
+        while !slow.step(4).0 {}
     }
     let now = Time::from_millis(slow.now);
     let mut expected = vec![0; slow.display.len()];

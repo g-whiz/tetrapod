@@ -117,19 +117,30 @@ impl Shape {
 /// ```
 #[derive(Clone, Debug)]
 pub struct Picture {
-    shape: Shape,
-    line: Line,
+    wave: Wave,
     level: f32,
     random: Random,
+}
+
+/// What a [`Picture`] computes once for all of its places.
+#[derive(Clone, Copy, Debug)]
+enum Wave {
+    Noise(LowPass),
+    Sine(Clip),
+    Line(Line),
 }
 
 impl Picture {
     /// Begins the picture of a shape.
     #[must_use]
     pub fn new(shape: Shape) -> Self {
+        let wave = match shape {
+            Shape::Noise(width) => Wave::Noise(LowPass::new(width)),
+            Shape::Sine(clip) => Wave::Sine(Clip::new(clip, 0)),
+            Shape::Saw(_) | Shape::Pulse(_) => Wave::Line(Line::new(shape)),
+        };
         Self {
-            shape,
-            line: Line::new(shape),
+            wave,
             level: 0.0,
             random: Random::new(0),
         }
@@ -147,13 +158,13 @@ impl Picture {
     )]
     pub fn at(&mut self, turns: f32) -> f32 {
         let phase = to_phase(turns - (turns as u32 as f32));
-        match self.shape {
-            Shape::Noise(width) => {
-                self.level = LowPass::new(width).next(self.level, &mut self.random);
+        match self.wave {
+            Wave::Noise(low_pass) => {
+                self.level = low_pass.next(self.level, &mut self.random);
                 self.level.clamp(-1.0, 1.0)
             }
-            Shape::Sine(clip) => Clip::new(clip, 0).at(phase),
-            Shape::Saw(_) | Shape::Pulse(_) => self.line.value(phase),
+            Wave::Sine(clip) => clip.at(phase),
+            Wave::Line(line) => line.value(phase),
         }
     }
 }
@@ -836,7 +847,7 @@ impl LowPass {
 /// The sizes of the first and of the third harmonic of a clipped sine. Together they are the
 /// usual soft clip `(3 x - x^3) / 2` of a sine, mixed with the sine. Their difference is always
 /// 1, so the wave starts at -1.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Clip {
     first: f32,
     third: f32,

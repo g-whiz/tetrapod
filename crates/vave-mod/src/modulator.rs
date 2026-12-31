@@ -1,5 +1,6 @@
 mod clock;
 mod envelope;
+pub mod numbers;
 mod random;
 mod settings;
 mod tables;
