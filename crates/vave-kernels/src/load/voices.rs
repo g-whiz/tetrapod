@@ -228,7 +228,7 @@ impl Voice for Synth {
 
     fn render(&mut self, output: &mut Slice) {
         let [saw, pulse] = &mut self.oscillators;
-        saw.render(Shape::Saw, output);
+        saw.render(Shape::Saw(Width::MAX), output);
         pulse.add(Shape::Pulse(self.width), output);
         self.filter.process_mono(output);
     }

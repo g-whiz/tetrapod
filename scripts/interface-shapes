@@ -443,6 +443,15 @@ def draw_pulse(paper):
     paper.line((1, 19), (1, 5), (9, 5), (9, 19), (22, 19), (22, 5))
 
 
+def draw_sine(paper):
+    paper.line(*wave(lambda number: 12 - 8 * math.sin(number / 44 * 2 * math.pi)))
+
+
+def draw_noise_wave(paper):
+    rows = (12, 5, 15, 9, 20, 4, 17, 10, 19, 6, 13)
+    paper.line(*((1 + 2.2 * place, row) for place, row in enumerate(rows)))
+
+
 def draw_width(paper):
     paper.line((4, 14), (4, 3), (20, 3), (20, 14))
     paper.line((4, 20), (20, 20))
@@ -842,6 +851,8 @@ ICONS = [
     ("SMALL_ENVELOPE", draw_envelope, 14, 1.6),
     ("SAW", draw_saw, 34, 3),
     ("PULSE", draw_pulse, 34, 3),
+    ("SINE", draw_sine, 34, 3),
+    ("NOISE_WAVE", draw_noise_wave, 34, 3),
     *(
         (name, draw, 22, 2)
         for name, draw in (

@@ -1,6 +1,9 @@
 //! The first screen of a synthesizer, and the pages of the sounds.
 
-use vave_dsp::{exp2, log2};
+use vave_dsp::{
+    exp2, log2,
+    oscillator::{Picture as Wave, Shape},
+};
 use vave_mod::{Norm, Place};
 use vave_seq::TrackIndex;
 
@@ -9,7 +12,7 @@ use super::{
     drums,
     live::{CURVES, Live, Movable, Plot, crossed, live_curve, swept, widened},
     modulators,
-    plot::{LINE, curve, fall, fraction, root},
+    plot::{LINE, curve, fall, root},
     text_around, text_before, value,
 };
 use crate::{
@@ -19,7 +22,7 @@ use crate::{
     modulators::Destination,
     pages::{CARDS, MAIN_VALUES, Picture, SynthesizerPicture},
     shapes,
-    sound::{LEGATO, Sounds, SynthesizerSound},
+    sound::{LEGATO, SHAPES, Sounds, SynthesizerSound},
     theme::{self, TrackShades},
 };
 
@@ -186,18 +189,16 @@ fn synthesizer_picture(
             for (panel, number) in [(LEFT_PANEL, 0), (RIGHT_PANEL, 2)] {
                 let area = Area::new(panel.x + 11, 37, 92, 72);
                 canvas.fill(Area::new(area.x, 73, area.width, 1), look.guide());
-                let (is_pulse, _) = oscillator(&live.middle(), number);
-                let width = [number + 1];
                 let plot = Plot {
                     area,
                     step: 1,
                     layers: &look.line(),
                     ground: Some(look.back),
-                    numbers: if is_pulse { &width } else { &[] },
+                    numbers: &[number + 1],
                 };
                 live_curve(canvas, live, &plot, |sound| {
-                    let (is_pulse, width) = oscillator(sound, number);
-                    move |place| 0.5 + 0.5 * wave(is_pulse, width, place * 1.999)
+                    let mut wave = Wave::new(sound.shape(number));
+                    move |place| 0.5 + 0.5 * wave.at(place * 1.999)
                 });
             }
         }
@@ -233,21 +234,6 @@ fn synthesizer_picture(
     }
 }
 
-/// Returns whether an oscillator is a pulse, and its width from 0 to 1.
-fn oscillator(sound: &SynthesizerSound, number: u8) -> (bool, f32) {
-    (sound.is_on(number), sound.value(number + 1))
-}
-
-/// Returns a wave from -1 to 1 after a number of periods.
-fn wave(is_pulse: bool, width: f32, periods: f32) -> f32 {
-    let place = fraction(periods);
-    match (is_pulse, place < width) {
-        (false, _) => 2.0 * place - 1.0,
-        (true, true) => 1.0,
-        (true, false) => -1.0,
-    }
-}
-
 fn mix(
     canvas: &mut Canvas<'_>,
     live: &Live<SynthesizerSound>,
@@ -263,13 +249,13 @@ fn mix(
         numbers: &[1, 3, 4, 5],
     };
     live_curve(canvas, live, &plot, |sound| {
-        let [(first, first_width), (second, second_width)] = [0, 2].map(|n| oscillator(sound, n));
+        let [mut first, mut second] = [0, 2].map(|number| Wave::new(sound.shape(number)));
         let part = sound.stored(5).to_f32();
         let ratio = exp2(sound.value(4) / 12.0);
         move |place| {
             let place = place * periods;
-            let first = wave(first, first_width, place);
-            let second = wave(second, second_width, place * ratio);
+            let first = first.at(place);
+            let second = second.at(place * ratio);
             0.5 + 0.48 * (first + part * (second - first))
         }
     });
@@ -757,7 +743,7 @@ pub(super) fn live_tile<T: Movable>(
 /// Returns whether a turn of a value changes the sound at present.
 fn has_effect(sound: &SynthesizerSound, number: u8) -> bool {
     match number {
-        1 | 3 => sound.is_on(number - 1),
+        4 => !matches!(sound.shape(2), Shape::Noise(_)),
         RESONANCE => !matches!(filter_type(sound), (Pass::Low | Pass::High, Slope::Six)),
         17 | 18 => sound.stored(16) > Norm::ZERO,
         22 | 23 => sound.is_on(21),
@@ -862,10 +848,11 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
         }
         match symbol {
             Some(Symbol::Wave) => {
-                let shape = if stored.choice(2) == 1 {
-                    &shapes::PULSE
-                } else {
-                    &shapes::SAW
+                let shape = match stored.choice(SHAPES) {
+                    0 => &shapes::SINE,
+                    1 => &shapes::SAW,
+                    2 => &shapes::PULSE,
+                    _ => &shapes::NOISE_WAVE,
                 };
                 canvas.icon(shape, (area.x + 10, area.y + 20), text);
                 continue;

@@ -10,7 +10,10 @@
 7vave_ui5shown*6Strips4next
 8vave_dsp10distortion*7Channel11run_at_rest
 8vave_dsp10distortion4tone*4Tilt7process
+8vave_dsp10oscillator*5Shape18without_steep_part
 8vave_dsp10oscillator*10Oscillator6render
+8vave_dsp10oscillator*11ClippedSine3new
+8vave_dsp10oscillator*7LowPass3new
 8vave_dsp4gain*7FadeOut3add
 8vave_dsp4gain3run*3add*
 8vave_dsp6reverb*4Line4pass*7Lattice*4Rest*

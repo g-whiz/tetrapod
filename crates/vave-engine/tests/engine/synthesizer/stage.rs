@@ -41,6 +41,11 @@ pub(super) mod number {
     pub(in super::super) const SPREAD: u8 = 23;
 }
 
+/// The shapes of an oscillator beside the saw.
+pub(super) const SINE: Norm = Norm::for_choice(0, 4);
+pub(super) const PULSE: Norm = Norm::for_choice(2, 4);
+pub(super) const NOISE: Norm = Norm::for_choice(3, 4);
+
 /// Returns the setting of a share from 0 to 1.
 #[expect(
     clippy::cast_possible_truncation,

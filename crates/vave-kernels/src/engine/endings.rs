@@ -6,7 +6,7 @@ use vave_engine::{
 };
 use vave_mod::{Norm, VOICES};
 
-use super::{SetUp, State, create, play_chord, render_block, set_up};
+use super::{PULSE, SetUp, State, create, play_chord, render_block, set_up};
 use crate::{Event, Memory};
 
 /// A chord whose voices cost the same in each block, because nothing moves.
@@ -16,7 +16,7 @@ const SET_UP: SetUp = SetUp {
     connections: 0,
     voice_parameters: &[],
     track_parameters: &[],
-    settings: &[(2, Norm::ONE), (9, Norm::saturating(12_000))],
+    settings: &[(2, PULSE), (3, Norm::HALF), (9, Norm::saturating(12_000))],
 };
 
 /// The blocks that begin with the end of voices, and the number of voices that stay.

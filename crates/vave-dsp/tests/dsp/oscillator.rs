@@ -20,15 +20,39 @@ fn frequency(hertz: f32) -> Frequency {
     Frequency::new(hertz).unwrap()
 }
 
-fn pulse(width: f32) -> Shape {
-    Shape::Pulse(Width::new(width).unwrap())
+const RISING_SAW: Shape = Shape::Saw(Width::MAX);
+
+fn width(value: f32) -> Width {
+    Width::new(value).unwrap()
+}
+
+fn saw(peak: f32) -> Shape {
+    Shape::Saw(width(peak))
+}
+
+/// Returns a pulse that is high for a part of each cycle.
+fn pulse(part: f32) -> Shape {
+    Shape::Pulse(Width::limited((part - 0.05) / 0.9))
+}
+
+fn sine(clip: f32) -> Shape {
+    Shape::Sine(width(clip))
+}
+
+fn random_pitched_shape(random: &mut Random) -> Shape {
+    let width = width(random.between(0.0, 1.0));
+    match random.word() >> 30 {
+        0 => Shape::Sine(width),
+        1 => Shape::Pulse(width),
+        _ => Shape::Saw(width),
+    }
 }
 
 fn random_shape(random: &mut Random) -> Shape {
     if random.word() >> 30 == 0 {
-        Shape::Saw
+        Shape::Noise(width(random.between(0.0, 1.0)))
     } else {
-        pulse(random.between(0.05, 0.95))
+        random_pitched_shape(random)
     }
 }
 
@@ -67,38 +91,80 @@ fn assert_harmonics(shape: Shape, expected: impl Fn(f64) -> f64) {
 }
 
 /// One sample of an oscillator with parameters of its own.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Step {
     hertz: f32,
     shape: Shape,
 }
 
+/// Returns the plain value of a wave with a pitch at a place in its cycle.
+fn plain(shape: Shape, turn: f64) -> f64 {
+    match shape {
+        Shape::Saw(peak) => {
+            let peak = f64::from(peak.value());
+            if turn < peak {
+                2.0 * turn / peak - 1.0
+            } else {
+                2.0 * (1.0 - turn) / (1.0 - peak) - 1.0
+            }
+        }
+        Shape::Pulse(width) if turn < 0.05 + 0.9 * f64::from(width.value()) => 1.0,
+        Shape::Pulse(_) => -1.0,
+        Shape::Sine(width) => {
+            let sine = -(2.0 * PI * turn).cos();
+            let clipped = 1.5 * sine - 0.5 * sine.powi(3);
+            sine + f64::from(width.value()) * (clipped - sine)
+        }
+        Shape::Noise(_) => panic!("a noise has no cycle"),
+    }
+}
+
+/// Replaces the steep part of a saw by a step if it lasts less than half a sample.
+fn limited(shape: Shape, hertz: f32) -> Shape {
+    let shortest = hertz / vave_dsp::SAMPLE_RATE / 2.0;
+    match shape {
+        Shape::Saw(peak) if peak.value() < shortest => saw(0.0),
+        Shape::Saw(peak) if peak.value() > 1.0 - shortest => RISING_SAW,
+        _ => shape,
+    }
+}
+
 /// Averages the plain waveform around each sample with a triangle that reaches to
-/// the sample before and to the one after, which is what the correction stands for.
+/// the sample before and to the one after, which is what the correction stands for. A new
+/// shape waits for the end of a cycle.
 fn averaged(steps: &[Step]) -> Vec<f64> {
     const PARTS: u32 = 1024;
     let mut output = vec![0.0; steps.len() + 1];
     let mut phase = 0.0;
+    let mut turns = 0.0;
+    let mut shape = limited(steps[0].shape, steps[0].hertz);
     for (place, step) in steps.iter().enumerate() {
-        let increment = f64::from(step.hertz) / SAMPLE_RATE;
+        let increment = f64::from(step.hertz * (1.0 / vave_dsp::SAMPLE_RATE));
+        let next = limited(step.shape, step.hertz);
         for part in 0..PARTS {
             let time = (f64::from(part) + 0.5) / f64::from(PARTS);
-            let turn = (phase + increment * time).fract();
-            let value = match step.shape {
-                Shape::Saw => 2.0 * turn - 1.0,
-                Shape::Pulse(width) if turn < f64::from(width.value()) => 1.0,
-                Shape::Pulse(_) => -1.0,
+            let position = phase + increment * time;
+            let current = if position.floor() > turns {
+                next
+            } else {
+                shape
             };
+            let value = plain(current, position.fract());
             output[place] += value * (1.0 - time) / f64::from(PARTS);
             output[place + 1] += value * time / f64::from(PARTS);
         }
-        phase = (phase + increment).fract();
+        phase += increment;
+        if phase.floor() > turns {
+            turns = phase.floor();
+            shape = next;
+        }
     }
     output
 }
 
-/// Compares each sample with the averaged waveform. A change of the slope of a saw
-/// is not spread, so it leaves a difference of a sixth of the change.
+/// Compares each sample with the averaged waveform. A change of the slope by a new pitch
+/// is not spread, so it leaves a difference of a sixth of the change. The first sample is half
+/// of the plain value.
 fn assert_follows(steps: &[Step], tolerance: f64) {
     let mut oscillator = Oscillator::new(frequency(1.0));
     for (place, (step, expected)) in steps.iter().zip(averaged(steps)).enumerate() {
@@ -106,18 +172,117 @@ fn assert_follows(steps: &[Step], tolerance: f64) {
         oscillator.set(frequency(step.hertz));
         oscillator.render(step.shape, &mut sample);
         let error = f64::from(sample[0]) - expected;
-        assert!(error.abs() <= tolerance, "sample {place} is off by {error}");
+        assert!(
+            place == 0 || error.abs() <= tolerance,
+            "sample {place} is off by {error} for {step:?}"
+        );
     }
 }
 
 #[test]
 fn a_width_keeps_its_range() {
-    assert_range(Width::new, Width::value, 0.05, 0.95);
+    assert_range(Width::new, Width::value, 0.0, 1.0);
 }
 
 #[test]
 fn the_harmonics_of_a_saw_fall_with_their_number() {
-    assert_harmonics(Shape::Saw, |n| 2.0 / (PI * n));
+    for shape in [RISING_SAW, saw(0.0)] {
+        assert_harmonics(shape, |n| 2.0 / (PI * n));
+    }
+}
+
+#[test]
+fn a_width_moves_the_peak_of_a_saw() {
+    for peak in [0.1, 0.3, 0.9] {
+        assert_harmonics(saw(peak), |n| {
+            let peak = f64::from(peak);
+            2.0 * (PI * n * peak).sin().abs() / (PI * PI * n * n * peak * (1.0 - peak))
+        });
+    }
+}
+
+#[test]
+fn a_width_adds_low_odd_harmonics_to_a_sine() {
+    let sizes = |clip| {
+        let signal = steady(sine(clip));
+        [1.0, 2.0, 3.0, 5.0].map(|n| amplitude(&signal, n * f64::from(HERTZ)))
+    };
+    for (size, expected) in sizes(0.0).into_iter().zip([1.0, 0.0, 0.0, 0.0]) {
+        assert!((size - expected).abs() < 0.001, "{size} is not {expected}");
+    }
+    for (size, expected) in sizes(1.0).into_iter().zip([1.125, 0.0, 0.125, 0.0]) {
+        assert!((size - expected).abs() < 0.001, "{size} is not {expected}");
+    }
+}
+
+/// The third harmonic of the last two pitches would lie above half the sample rate.
+#[test]
+fn a_sine_follows_its_formula_at_every_pitch() {
+    for (hertz, third) in [
+        (27.5, 0.125),
+        (440.0, 0.125),
+        (5_000.0, 0.125),
+        (7_400.0, 0.0),
+        (12_543.9, 0.0),
+    ] {
+        let mut signal = [0.0; 1024];
+        let mut oscillator = Oscillator::new(frequency(hertz));
+        for tick in signal.chunks_mut(32) {
+            oscillator.render(sine(1.0), tick);
+        }
+        let increment = f64::from(hertz * (1.0 / vave_dsp::SAMPLE_RATE));
+        let mut turns = increment;
+        for (place, sample) in signal.iter().enumerate().skip(1) {
+            let sine = -(2.0 * PI * turns).cos();
+            let expected = (1.0 + third) * sine + third * (3.0 * sine - 4.0 * sine.powi(3));
+            let error = f64::from(*sample) - expected;
+            assert!(
+                error.abs() < 0.000_06,
+                "sample {place} at {hertz} Hz is off by {error}"
+            );
+            turns += increment;
+        }
+    }
+}
+
+#[test]
+fn a_width_sets_how_bright_a_noise_is_and_keeps_its_level() {
+    for (value, share) in [(0.0, 1.0 / 32.0), (0.5, 0.176_777), (1.0, 1.0)] {
+        let mut signal = vec![0.0; 1 << 17];
+        Oscillator::new(frequency(HERTZ)).render(Shape::Noise(width(value)), &mut signal);
+        let power = |signal: &[f32]| {
+            let squares = signal.iter().map(|sample| f64::from(*sample).powi(2));
+            squares.sum::<f64>()
+        };
+        let level = decibels((power(&signal) / 131_072.0).sqrt());
+        assert!(
+            (level + 7.87).abs() < 0.6,
+            "a width of {value} gives {level} dB"
+        );
+        let steps: Vec<f32> = signal.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        let brightness = power(&steps) / power(&signal);
+        let error = brightness / (2.0 * share) - 1.0;
+        assert!(error.abs() < 0.03, "a width of {value} is off by {error}");
+    }
+}
+
+#[test]
+fn every_seed_gives_a_noise_of_its_own() {
+    let noise = |seed| {
+        let mut signal = [0.0; 4096];
+        let oscillator = Oscillator::new(frequency(HERTZ));
+        oscillator
+            .with_seed(seed)
+            .render(Shape::Noise(Width::MAX), &mut signal);
+        signal
+    };
+    let (first, second) = (noise(1), noise(2));
+    let products = first
+        .iter()
+        .zip(&second)
+        .map(|(first, second)| first * second);
+    let likeness = products.sum::<f32>() / first.iter().map(|sample| sample * sample).sum::<f32>();
+    assert!(likeness.abs() < 0.06, "{likeness}");
 }
 
 #[test]
@@ -131,7 +296,9 @@ fn the_harmonics_of_a_pulse_depend_on_its_width() {
 
 #[test]
 fn the_aliases_of_a_saw_are_low() {
-    assert_aliases_are_low(Shape::Saw);
+    for peak in [0.0, 0.01, 0.2, 0.5, 0.97, 0.999, 1.0] {
+        assert_aliases_are_low(saw(peak));
+    }
 }
 
 #[test]
@@ -141,7 +308,7 @@ fn the_aliases_of_a_square_are_low() {
 
 #[test]
 fn pitch_modulation_at_audio_rate_leaves_every_step_smooth() {
-    for shape in [Shape::Saw, pulse(0.3)] {
+    for shape in [saw(0.3), pulse(0.3)] {
         let steps: Vec<Step> = (0..4096_u16)
             .map(|frame| Step {
                 hertz: 1600.0 + 1400.0 * (f32::from(frame) * 0.043).sin(),
@@ -153,20 +320,34 @@ fn pitch_modulation_at_audio_rate_leaves_every_step_smooth() {
 }
 
 #[test]
-fn random_jumps_of_every_parameter_leave_every_step_smooth() {
+fn random_jumps_of_the_pitch_and_the_width_leave_every_step_smooth() {
     let mut random = Random::new(0x0dd);
     let steps: Vec<Step> = (0..10_000)
         .map(|_| Step {
             hertz: random.between(1.0, 20_000.0),
-            shape: random_shape(&mut random),
+            shape: pulse(random.between(0.05, 0.95)),
         })
         .collect();
-    assert_follows(&steps, 0.16);
+    assert_follows(&steps, 0.003);
+}
+
+/// The oscillator plays a sine as it is and not averaged, which differs for high ones.
+#[test]
+fn a_new_shape_or_width_leaves_every_step_and_corner_smooth() {
+    let mut random = Random::new(0x5a4e);
+    for hertz in [40.0, 997.3, 4000.0, 12_543.9] {
+        let steps: Vec<Step> = (0..10_000)
+            .map(|_| random_pitched_shape(&mut random))
+            .filter(|shape| hertz < 1000.0 || !matches!(shape, Shape::Sine(_)))
+            .map(|shape| Step { hertz, shape })
+            .collect();
+        assert_follows(&steps, 0.02);
+    }
 }
 
 #[test]
 fn added_samples_are_those_that_are_written() {
-    for shape in [Shape::Saw, pulse(0.3)] {
+    for shape in [RISING_SAW, pulse(0.3)] {
         let mut writing = Oscillator::new(frequency(HERTZ));
         let mut adding = writing;
         let (mut written, mut sum) = ([9.0; 101], [0.25; 101]);
@@ -178,7 +359,7 @@ fn added_samples_are_those_that_are_written() {
 
 #[test]
 fn splits_change_nothing() {
-    for shape in [Shape::Saw, pulse(0.3)] {
+    for shape in [RISING_SAW, pulse(0.3)] {
         assert_splits_change_nothing(|| {
             let mut oscillator = Oscillator::new(frequency(HERTZ));
             move |left: &mut [f32], _: &mut [f32]| oscillator.render(shape, left)
@@ -192,7 +373,7 @@ fn the_output_stays_finite_while_every_parameter_jumps() {
     assert_stays_finite(|random, left, _| {
         oscillator.set(frequency(random.between(1.0, 20_000.0)));
         oscillator.render(random_shape(random), left);
-        assert!(left.iter().all(|sample| sample.abs() <= 1.5));
+        assert!(left.iter().all(|sample| sample.abs() <= 2.5));
     });
 }
 
@@ -205,7 +386,7 @@ fn the_state_fits_its_limit() {
 #[test]
 fn a_phase_starts_the_same_wave_at_a_later_place() {
     let frequency = frequency(vave_dsp::SAMPLE_RATE / 64.0);
-    for shape in [Shape::Saw, Shape::Pulse(Width::new(0.3).unwrap())] {
+    for shape in [RISING_SAW, pulse(0.3)] {
         let (mut early, mut late) = ([0.0; 128], [0.0; 128]);
         Oscillator::new(frequency).render(shape, &mut early);
         Oscillator::with_phase(frequency, 1 << 30).render(shape, &mut late);
@@ -224,7 +405,14 @@ fn a_long_run_gives_the_same_bits_as_single_samples() {
     for hertz in [
         1.0, 27.5, 997.3, 5512.5, 11_024.0, 11_025.0, 11_026.0, 14_700.0, 20_000.0,
     ] {
-        for shape in [Shape::Saw, pulse(0.05), pulse(0.5), pulse(0.95)] {
+        for shape in [
+            RISING_SAW,
+            saw(0.3),
+            pulse(0.05),
+            pulse(0.5),
+            pulse(0.95),
+            Shape::Noise(width(0.3)),
+        ] {
             for phase in [0, 1 << 30, u32::MAX - 7] {
                 let mut together = Oscillator::with_phase(frequency(hertz), phase);
                 let mut single = together;
@@ -241,10 +429,10 @@ fn a_long_run_gives_the_same_bits_as_single_samples() {
 
 #[test]
 fn a_blend_gives_the_same_bits_as_a_second_signal() {
-    for shape in [Shape::Saw, pulse(0.3)] {
+    for shape in [RISING_SAW, pulse(0.3)] {
         for amount in [0.0, 0.3, 1.0] {
             let mut first = [0.0; 101];
-            Oscillator::new(frequency(311.1)).render(Shape::Saw, &mut first);
+            Oscillator::new(frequency(311.1)).render(RISING_SAW, &mut first);
             let mut expected = first;
             let mut oscillator = Oscillator::new(frequency(HERTZ));
             let mut second = [0.0; 101];

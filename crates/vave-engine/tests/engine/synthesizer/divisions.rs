@@ -3,13 +3,15 @@ use vave_mod::{
     SlotIndex, Source,
 };
 
-use super::stage::{Press, Stage, TICK, down, number, plain, seconds, up};
+use super::stage::{PULSE, Press, Stage, TICK, down, number, plain, seconds, share, up};
 use crate::random::Random;
 
 fn settings() -> Vec<(u8, Norm)> {
     let mut settings = plain();
     settings.extend([
-        (number::SECOND_SHAPE, Norm::ONE),
+        (number::FIRST_WIDTH, share(0.3)),
+        (number::SECOND_SHAPE, PULSE),
+        (number::SECOND_WIDTH, Norm::HALF),
         (number::MIX, Norm::HALF),
         (number::INTERVAL, Norm::saturating(16_500)),
         (number::CUTOFF, Norm::HALF),

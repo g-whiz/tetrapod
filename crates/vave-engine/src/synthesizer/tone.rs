@@ -5,7 +5,7 @@ use vave_dsp::{
     filter::Filter,
     oscillator::{Oscillator, Shape},
 };
-use vave_mod::{Amount, Norm};
+use vave_mod::{Amount, Norm, hash};
 use vave_seq::{NoteStart, PreviousNote};
 
 use super::{
@@ -115,6 +115,8 @@ impl Tone {
         let pan = pan_of(settings, values, part, note_pan);
         let [left, right] = pan_gains(pan, Amount::ZERO).map(|gain| gain * level);
         let pitches = pitches(&glide, settings, values, part);
+        let [first, second] = pitches;
+        let seed = noise_seed(settings, note, part);
         let mut envelope = Envelope::new(
             settings.attack,
             settings.decay,
@@ -123,8 +125,9 @@ impl Tone {
         );
         envelope.start();
         Self {
-            oscillators: pitches
-                .map(|pitch| Oscillator::with_phase(frequency(pitch), part.phase())),
+            oscillators: [(first, seed), (second, seed.wrapping_add(1))].map(|(pitch, seed)| {
+                Oscillator::with_phase(frequency(pitch), part.phase()).with_seed(seed)
+            }),
             pitches,
             shapes: shapes(settings, values),
             mix: Ramp::new(values.mix),
@@ -313,15 +316,18 @@ fn pan_of(settings: &Settings, values: &Values, part: Part, note: Amount) -> f32
 }
 
 fn shapes(settings: &Settings, values: &Values) -> [Shape; 2] {
-    let [first, second] = settings.has_pulse;
+    let [first, second] = settings.shapes;
     let [first_width, second_width] = values.widths;
-    [(first, first_width), (second, second_width)].map(|(has_pulse, width)| {
-        if has_pulse {
-            Shape::Pulse(width)
-        } else {
-            Shape::Saw
-        }
-    })
+    [
+        first.with_width(first_width),
+        second.with_width(second_width),
+    ]
+}
+
+/// Returns a seed for the noise of a voice. That of its second oscillator is the next one.
+fn noise_seed(settings: &Settings, note: NoteStart, part: Part) -> u32 {
+    const PURPOSE: u32 = u32::from_be_bytes(*b"osc ");
+    hash(settings.seed, &[PURPOSE, note.count(), part.phase()])
 }
 
 fn pitches(glide: &Glide, settings: &Settings, values: &Values, part: Part) -> [f32; 2] {

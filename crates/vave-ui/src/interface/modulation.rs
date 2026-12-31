@@ -696,7 +696,7 @@ mod tests {
             for _ in 1..page {
                 device.tap(Button::OctaveUp);
             }
-            for (number, detents) in [(0, 1), (2, 1), (14, 3), (21, 1)] {
+            for (number, detents) in [(14, 3), (21, 1)] {
                 device.turn(Destination::of_instrument(number), detents);
             }
             pages.push((format!("synthesizer, page {page}"), device));

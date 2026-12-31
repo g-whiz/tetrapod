@@ -427,7 +427,7 @@ const CHECKSUMS: [u32; VIEWS.len()] = [
     0x5ca0_1843,
     0x4156_1cb8,
     0x23ec_f63a,
-    0x3221_789f,
+    0x6fb4_3dd7,
     0xeb0a_88f0,
     0x8ffa_a5ef,
     0xbbfb_e1dd,

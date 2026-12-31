@@ -3,7 +3,7 @@ use vave_mod::{
     SlotIndex, Source,
 };
 
-use super::stage::{Stage, down, largest, number, plain, up};
+use super::stage::{PULSE, Stage, down, largest, number, plain, up};
 use crate::random::Random;
 
 const PARAMETERS: u8 = 24;
@@ -53,7 +53,8 @@ fn a_filtered_pulse_that_falls_through_subnormal_numbers_sounds_again() {
     for choice in [3, 5, 6] {
         let mut settings = plain();
         settings.extend([
-            (number::FIRST_SHAPE, Norm::ONE),
+            (number::FIRST_SHAPE, PULSE),
+            (number::FIRST_WIDTH, Norm::HALF),
             (number::FILTER, Norm::for_choice(choice, 7)),
         ]);
         let sound = Stage::play(&settings, &[down(0, 0, 0, 128)], 30_000);

@@ -32,37 +32,62 @@ pub(crate) const KERNELS: &[Kernel] = &[
     Kernel::from_state(
         "synthesizer",
         |memory, emit| run(memory, &SET_UP, VOICES, emit),
-        (80, 0x0e62_b483_024a_3f99),
+        (80, 0xa702_dc99_ad12_c322),
     ),
     Kernel::from_state(
         "synthesizer-unison",
         |memory, emit| run(memory, &SET_UP, 1, emit),
-        (80, 0xcacb_6813_4ad3_3821),
+        (80, 0xdba0_0a77_3a55_24fe),
     ),
     Kernel::from_state(
         "synthesizer-plain",
         |memory, emit| run(memory, &PLAIN, VOICES, emit),
-        (80, 0xbea0_e0c8_2ffd_c6d2),
+        (80, 0x5fa6_9ed6_8ffe_527d),
+    ),
+    Kernel::from_state(
+        "synthesizer-saws",
+        |memory, emit| run(memory, &SAWS, VOICES, emit),
+        (80, 0x75c4_3c39_7bd2_3f58),
+    ),
+    Kernel::from_state(
+        "synthesizer-triangles",
+        |memory, emit| run(memory, &TRIANGLES, VOICES, emit),
+        (80, 0x3ccd_233d_0358_9377),
+    ),
+    Kernel::from_state(
+        "synthesizer-pulses",
+        |memory, emit| run(memory, &PULSES, VOICES, emit),
+        (80, 0x6eb4_711e_ec76_48d2),
+    ),
+    Kernel::from_state(
+        "synthesizer-sines",
+        |memory, emit| run(memory, &SINES, VOICES, emit),
+        (80, 0x13d0_e42e_1214_84bc),
+    ),
+    Kernel::from_state(
+        "synthesizer-noises",
+        |memory, emit| run(memory, &NOISES, VOICES, emit),
+        (80, 0xa728_7262_dfbb_6380),
     ),
     Kernel::from_state(
         "synthesizer-low-6",
         |memory, emit| run(memory, &LOW_6, VOICES, emit),
-        (80, 0xda02_30d9_e30c_8ccd),
+        (80, 0xfde4_5bb2_0390_bc71),
     ),
     Kernel::from_state(
         "synthesizer-low-24",
         |memory, emit| run(memory, &LOW_24, VOICES, emit),
-        (80, 0xfed1_19b3_c77e_e8dd),
+        (80, 0x2977_a631_0edf_7c0c),
     ),
     Kernel::from_state(
         "synthesizer-high-24",
         |memory, emit| run(memory, &HIGH_24, VOICES, emit),
-        (80, 0x4879_04a4_9014_cfbb),
+        (80, 0x5e4d_fee1_2d18_f4f1),
     ),
     Kernel::from_state(
         "synthesizer-endings",
         endings::run,
-        (162, 0x59be_26f8_6357_a471),
+        (162, 0x29ab_5942_a651_eeb2),
     ),
     Kernel::from_state("sampler", sampler::run, (80, 0xd96d_56cc_1686_e13d)),
     Kernel::from_state(
@@ -249,52 +274,52 @@ pub(crate) const KERNELS: &[Kernel] = &[
     Kernel::from_state(
         "song-slowest",
         |memory, emit| song::run(memory, &song::SLOWEST, Share::Both, emit),
-        (80, 0x6e51_c158_2620_403f),
+        (80, 0x520b_204d_1ce1_5249),
     ),
     Kernel::from_state(
         "song-slowest-cpu0",
         |memory, emit| song::run(memory, &song::SLOWEST, Share::Cpu0, emit),
-        (32, 0x9be5_d26f_e3ee_9fe5),
+        (32, 0xcc61_fac0_00cd_0c40),
     ),
     Kernel::from_state(
         "song-slowest-cpu1",
         |memory, emit| song::run(memory, &song::SLOWEST, Share::Cpu1, emit),
-        (64, 0x7dde_e79f_c8bd_165f),
+        (64, 0x46e8_3266_782b_eea9),
     ),
     Kernel::from_state(
         "song-busy",
         |memory, emit| song::run(memory, &song::BUSY, Share::Both, emit),
-        (80, 0x4f4f_5419_c37e_8b15),
+        (80, 0xfa5a_3301_7e77_54e7),
     ),
     Kernel::from_state(
         "song-busy-cpu0",
         |memory, emit| song::run(memory, &song::BUSY, Share::Cpu0, emit),
-        (32, 0x558d_2cd6_ba9f_724f),
+        (32, 0x53f4_3ce0_cd29_f7a6),
     ),
     Kernel::from_state(
         "song-busy-cpu1",
         |memory, emit| song::run(memory, &song::BUSY, Share::Cpu1, emit),
-        (64, 0x5387_753f_7cb4_5c59),
+        (64, 0x2cb4_3156_5791_8cb3),
     ),
     Kernel::from_state(
         "song-load",
         |memory, emit| song::run(memory, &song::LOAD, Share::Both, emit),
-        (80, 0x086f_826a_fd6a_e270),
+        (80, 0x7e0f_d7a0_d6de_b3a7),
     ),
     Kernel::from_state(
         "song-drums",
         |memory, emit| song::run(memory, &song::DRUMS, Share::Both, emit),
-        (80, 0x9263_9649_ba0a_4790),
+        (80, 0xd040_a251_e0d7_d1dd),
     ),
     Kernel::from_state(
         "song-drums-cpu0",
         |memory, emit| song::run(memory, &song::DRUMS, Share::Cpu0, emit),
-        (32, 0x54dd_de51_8396_1ab2),
+        (32, 0x5205_71d3_fb83_0838),
     ),
     Kernel::from_state(
         "song-drums-cpu1",
         |memory, emit| song::run(memory, &song::DRUMS, Share::Cpu1, emit),
-        (64, 0x87a6_5fbc_ab39_dd90),
+        (64, 0x9f9a_9753_d244_cfdd),
     ),
 ];
 
@@ -332,7 +357,7 @@ const EVERY_MODULATOR: [ModulatorKind; SLOTS] = [
     ModulatorKind::Random,
 ];
 
-/// A pulse beside the saw, and a long glide that settles. The parameters of the track are
+/// A pulse beside a triangle, and a long glide that settles. The parameters of the track are
 /// the times and the sustain level of the envelope, and the time of the glide.
 const SET_UP: SetUp = SetUp {
     module: &SYNTHESIZER,
@@ -341,7 +366,9 @@ const SET_UP: SetUp = SetUp {
     voice_parameters: &[1, 3, 4, 5, 6, 8, 9, 19, 20],
     track_parameters: &[10, 11, 12, 13, 16],
     settings: &[
-        (2, Norm::ONE),
+        (1, Norm::HALF),
+        (2, PULSE),
+        (3, Norm::HALF),
         (16, Norm::HALF),
         (17, Norm::ONE),
         (9, Norm::saturating(12_000)),
@@ -356,13 +383,81 @@ const PLAIN: SetUp = SetUp {
     connections: 2,
     voice_parameters: &[3, 8],
     track_parameters: &[],
-    settings: &[(2, Norm::ONE), (9, Norm::saturating(12_000))],
+    settings: &[(2, PULSE), (3, Norm::HALF), (9, Norm::saturating(12_000))],
+};
+
+/// The same with both oscillators at one shape. The width of the first one moves, except in a
+/// rising saw.
+const SAWS: SetUp = SetUp {
+    connections: 1,
+    voice_parameters: &[8],
+    settings: &[
+        (0, Norm::for_choice(1, 4)),
+        (1, Norm::ONE),
+        (2, Norm::for_choice(1, 4)),
+        (3, Norm::ONE),
+        (9, Norm::saturating(12_000)),
+    ],
+    ..PLAIN
+};
+
+const TRIANGLES: SetUp = SetUp {
+    connections: 2,
+    voice_parameters: &[8, 1],
+    settings: &[
+        (0, Norm::for_choice(1, 4)),
+        (1, Norm::HALF),
+        (2, Norm::for_choice(1, 4)),
+        (3, Norm::HALF),
+        (9, Norm::saturating(12_000)),
+    ],
+    ..PLAIN
+};
+
+const PULSES: SetUp = SetUp {
+    connections: 2,
+    voice_parameters: &[8, 1],
+    settings: &[
+        (0, PULSE),
+        (1, Norm::HALF),
+        (2, PULSE),
+        (3, Norm::HALF),
+        (9, Norm::saturating(12_000)),
+    ],
+    ..PLAIN
+};
+
+const SINES: SetUp = SetUp {
+    connections: 2,
+    voice_parameters: &[8, 1],
+    settings: &[
+        (0, Norm::for_choice(0, 4)),
+        (1, Norm::HALF),
+        (2, Norm::for_choice(0, 4)),
+        (3, Norm::HALF),
+        (9, Norm::saturating(12_000)),
+    ],
+    ..PLAIN
+};
+
+const NOISES: SetUp = SetUp {
+    connections: 2,
+    voice_parameters: &[8, 1],
+    settings: &[
+        (0, Norm::for_choice(3, 4)),
+        (1, Norm::HALF),
+        (2, Norm::for_choice(3, 4)),
+        (3, Norm::HALF),
+        (9, Norm::saturating(12_000)),
+    ],
+    ..PLAIN
 };
 
 /// The same with a filter of another slope.
 const LOW_6: SetUp = SetUp {
     settings: &[
-        (2, Norm::ONE),
+        (2, PULSE),
+        (3, Norm::HALF),
         (9, Norm::saturating(12_000)),
         (7, Norm::for_choice(0, FILTERS)),
     ],
@@ -371,7 +466,8 @@ const LOW_6: SetUp = SetUp {
 
 const LOW_24: SetUp = SetUp {
     settings: &[
-        (2, Norm::ONE),
+        (2, PULSE),
+        (3, Norm::HALF),
         (9, Norm::saturating(12_000)),
         (7, Norm::for_choice(2, FILTERS)),
     ],
@@ -380,12 +476,16 @@ const LOW_24: SetUp = SetUp {
 
 const HIGH_24: SetUp = SetUp {
     settings: &[
-        (2, Norm::ONE),
+        (2, PULSE),
+        (3, Norm::HALF),
         (9, Norm::saturating(12_000)),
         (7, Norm::for_choice(6, FILTERS)),
     ],
     ..PLAIN
 };
+
+/// The entry of the list of shapes for a pulse.
+const PULSE: Norm = Norm::for_choice(2, 4);
 
 /// The entries of the list of filters that the synthesizer has.
 const FILTERS: u8 = 7;

@@ -71,6 +71,24 @@ impl SteadySine {
         }
     }
 
+    /// Returns the sample that `advance` returns next.
+    #[inline]
+    pub(crate) const fn sample(&self) -> f32 {
+        self.sample
+    }
+
+    /// Returns the sample after that one.
+    #[inline]
+    pub(crate) const fn next_sample(&self) -> f32 {
+        self.sample + self.step
+    }
+
+    /// Returns `2 - 2 cos(increment)`.
+    #[inline]
+    pub(crate) const fn pull(&self) -> f32 {
+        self.pull
+    }
+
     /// Returns the next sample.
     ///
     /// The function is safe to call in the audio path.

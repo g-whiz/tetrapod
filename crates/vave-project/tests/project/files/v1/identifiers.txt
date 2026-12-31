@@ -21,17 +21,21 @@ instrument, module 1 with chops
 instrument, module 3
 instrument, module 3: first parameters 0-23
 instrument, module 3, parameter 0 Osc 1 shape: Track Choices
-instrument, module 3, parameter 0 Osc 1 shape: entry 0 Saw
-instrument, module 3, parameter 0 Osc 1 shape: entry 1 Pulse
+instrument, module 3, parameter 0 Osc 1 shape: entry 0 Sine
+instrument, module 3, parameter 0 Osc 1 shape: entry 1 Saw
+instrument, module 3, parameter 0 Osc 1 shape: entry 2 Pulse
+instrument, module 3, parameter 0 Osc 1 shape: entry 3 Noise
 instrument, module 3, parameter 0 Osc 1 shape: takes a lane
-instrument, module 3, parameter 1 Osc 1 width: Voice Linear { min: 0.05, max: 0.95 }
+instrument, module 3, parameter 1 Osc 1 width: Voice Linear { min: 0.0, max: 1.0 }
 instrument, module 3, parameter 1 Osc 1 width: takes a lane
 instrument, module 3, parameter 1 Osc 1 width: takes a connection
 instrument, module 3, parameter 2 Osc 2 shape: Track Choices
-instrument, module 3, parameter 2 Osc 2 shape: entry 0 Saw
-instrument, module 3, parameter 2 Osc 2 shape: entry 1 Pulse
+instrument, module 3, parameter 2 Osc 2 shape: entry 0 Sine
+instrument, module 3, parameter 2 Osc 2 shape: entry 1 Saw
+instrument, module 3, parameter 2 Osc 2 shape: entry 2 Pulse
+instrument, module 3, parameter 2 Osc 2 shape: entry 3 Noise
 instrument, module 3, parameter 2 Osc 2 shape: takes a lane
-instrument, module 3, parameter 3 Osc 2 width: Voice Linear { min: 0.05, max: 0.95 }
+instrument, module 3, parameter 3 Osc 2 width: Voice Linear { min: 0.0, max: 1.0 }
 instrument, module 3, parameter 3 Osc 2 width: takes a lane
 instrument, module 3, parameter 3 Osc 2 width: takes a connection
 instrument, module 3, parameter 4 Interval: Voice Linear { min: -24.0, max: 24.0 }

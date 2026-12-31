@@ -2,7 +2,7 @@ use vave_mod::Norm;
 
 use super::{
     pitches::{hertz, size_of_tone},
-    stage::{Stage, cutoff, down, number, plain, share},
+    stage::{NOISE, PULSE, SINE, Stage, cutoff, down, number, plain, share},
 };
 
 /// Returns the sizes of the harmonics with these numbers in a held note, after `change` was
@@ -60,7 +60,7 @@ fn each_oscillator_has_its_own_shape_and_width() {
         for (value, share_of_second) in [(0.5, 0.0), (0.25, 0.707)] {
             let pulse = [
                 (number::MIX, mix),
-                (shape, Norm::ONE),
+                (shape, PULSE),
                 (own, width(value)),
                 (other, width(0.75 - value)),
             ];
@@ -68,7 +68,52 @@ fn each_oscillator_has_its_own_shape_and_width() {
                 (second / first - share_of_second).abs() < 0.01
             });
         }
+        for (value, share_of_third) in [(0.0, 0.0), (1.0, 0.1111)] {
+            let sine = [
+                (number::MIX, mix),
+                (shape, SINE),
+                (own, share(value)),
+                (other, share(1.0 - value)),
+            ];
+            assert_harmonics(&sine, [1.0, 3.0], |[first, third]| {
+                (third / first - share_of_third).abs() < 0.01
+            });
+        }
     }
+}
+
+/// Equal noises add up to twice the amplitude, and different ones to twice the power.
+#[test]
+fn notes_and_oscillators_have_a_noise_of_their_own() {
+    let power = |mix, second_shape, keys: &[u8]| {
+        let mut settings = plain();
+        settings.extend([
+            (number::FIRST_SHAPE, NOISE),
+            (number::SECOND_SHAPE, second_shape),
+            (number::MIX, mix),
+        ]);
+        let presses: Vec<_> = keys
+            .iter()
+            .map(|key| down(0, *key, 45 + key, 128))
+            .collect();
+        let sound = Stage::play(&settings, &presses, 16_384);
+        let sound = &sound[1024..];
+        sound
+            .iter()
+            .map(|sample| f64::from(*sample).powi(2))
+            .sum::<f64>()
+    };
+    let one = power(Norm::ZERO, NOISE, &[0]);
+    let chord = power(Norm::ZERO, NOISE, &[0, 1]) / one;
+    assert!(
+        (chord - 2.0).abs() < 0.1,
+        "a chord has {chord} times the power"
+    );
+    let both = power(Norm::HALF, NOISE, &[0]) / one;
+    assert!(
+        (both - 0.5).abs() < 0.03,
+        "both have {both} times the power"
+    );
 }
 
 #[test]

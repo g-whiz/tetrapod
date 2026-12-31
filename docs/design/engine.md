@@ -762,7 +762,21 @@ Three proposals for a lower cost were rejected:
 
 ### 4.4. Virtual Analogue Synthesizer
 
-A voice adds two oscillators, each a saw or a pulse, filters the sum, and multiplies it by the amplitude envelope. The voice ends when the envelope has reached 0. With the envelope ahead of the filter, a high resonance would ring on after the note and occupy the voice for seconds.
+A voice adds two oscillators, each with one of four shapes, filters the sum, and multiplies it by the amplitude envelope. The voice ends when the envelope has reached 0. With the envelope ahead of the filter, a high resonance would ring on after the note and occupy the voice for seconds.
+
+Each oscillator has a shape and a width. On 2026-12-30, the owner decided on the noise and on what the width does to the saw and to the sine. The rest is a proposal:
+
+| Shape | What the width does from 0% to 100% |
+| --- | --- |
+| `Sine` | Clips the sine softly, from a pure sine to one with the third harmonic at -19 dB, which is the clip (3x - x^3) / 2. The level rises by 1 dB. The third harmonic fades out for a pitch between 5,880 and 7,350 Hz, so it makes no alias. |
+| `Saw` | Moves the peak through the cycle: a falling saw at 0%, a triangle at 50%, and a rising saw at 100%, which is the default |
+| `Pulse` | Sets the high part of the cycle from 5% to 95%, with a square at 50% |
+| `Noise` | Makes the noise brighter, from a low-pass filter of 6 dB per octave at about 220 Hz to white noise. The level stays the same, about 3 dB below a saw, and the pitch changes nothing. |
+
+- A new shape or width waits for the end of the cycle. There, the waves with a pitch all pass -1, so the change does not click. The lowest note, MIDI note 0, has a cycle of 122 ms (calculated).
+- The noise has no cycle. It follows its width at once, starts from the last sample of the old wave, and ends at once. The step at its end is as high as the noise at that moment (inferred).
+- Each oscillator of each voice has a noise of its own, from the seed of the patch and the number of the note, as in the drum kit.
+- If the steeper part of a saw takes less than half a sample, it becomes a step. At 100%, the saw therefore has one step in each cycle and no corner.
 
 The pitch of each oscillator is the pitch of the note after tuning and glide, plus the parameter `Pitch`, plus the interval of the second oscillator. The frequency is 440 x 2^((p - 69) / 12) Hz, limited to the range of `Frequency`.
 
@@ -783,12 +797,12 @@ The module `synthesizer` follows these rules, which are proposals:
 
 | 4 voices, slowest block | Kernel `synthesizer` | `load-track-synthesizer`, without its inserts |
 | --- | --- | --- |
-| Modulation | 36,166 | 38,167 |
-| Synthesizer | 102,943 | 58,674 |
+| Modulation | About 35,000 | About 38,000 |
+| Synthesizer | About 103,000 | About 63,000 |
 
-The slowest block of the kernel is the one in which 4 new notes take over all voices, and no other block needs more for either stage. The kernel first renders a block that it does not report, because the first tick of a new patch costs more modulation than any later one. The kernel does more than the load on purpose. All 32 connections are used, and each parameter that a modulator can move changes in each tick, so every gain, the mix, and the envelope settings move. The load has no amplitude envelope, no glide, no mix, and no gains for the level and the pan of a note. The full load therefore counts too little for a synthesizer until step 17 replaces its hand-made tracks (inferred). The fastest block of the kernel takes 116,701 cycles for both parts. The kernel `synthesizer-unison`, which plays one note on all voices, takes 30,565 and 101,771 in its slowest block.
+The slowest block of the kernel is the one in which 4 new notes take over all voices, and no other block needs more for either stage. The kernel first renders a block that it does not report, because the first tick of a new patch costs more modulation than any later one. The kernel does more than the load on purpose. All 32 connections are used, and each parameter that a modulator can move changes in each tick, so every gain, the mix, and the envelope settings move. The load has no amplitude envelope, no glide, no mix, and no gains for the level and the pan of a note. The full load therefore counts too little for a synthesizer until step 17 replaces its hand-made tracks (inferred). The fastest block of the kernel takes about 116,000 cycles for both parts. The kernel `synthesizer-unison`, which plays one note on all voices, takes about 30,000 and 101,000 in its slowest block.
 
-The kernel `synthesizer-plain` plays the same chords with an envelope that opens the filter and an LFO that moves the width of the pulse. Its slowest block takes 28,880 cycles for the modulation and 81,834 for the synthesizer. The frequency of an oscillator and the coefficient of a filter are calculated only when the pitch or the cutoff has changed. This saved about 1,800 cycles in that block of an earlier build, and cost about 150 where everything moves. Reading the parameters that no voice modulates only once for all voices was rejected. It saved less than 50 cycles there and cost 2,400 in the slowest block of the kernel `synthesizer`.
+The kernel `synthesizer-plain` plays the same chords with an envelope that opens the filter and an LFO that moves the width of the pulse. Its slowest block takes about 27,000 cycles for the modulation and 82,000 for the synthesizer. The kernels `synthesizer-saws`, `-triangles`, `-pulses`, `-sines`, and `-noises` play them with one shape on both oscillators. A voice with two saws or two pulses costs about the same. Two triangles cost about 4% more, two noises 11% more, and two sines 19% more, because a sine calculates two harmonics for each sample. Each shape has a loop of its own, which looks at the shape and the width only where a cycle begins. The list for the test build leaves out the functions that prepare a sine and a noise, because no song that it measures plays them. The frequency of an oscillator and the coefficient of a filter are calculated only when the pitch or the cutoff has changed. This saved about 1,800 cycles in that block of an earlier build, and cost about 150 where everything moves. Reading the parameters that no voice modulates only once for all voices was rejected. It saved less than 50 cycles there and cost 2,400 in the slowest block of the kernel `synthesizer`.
 
 The kernels use the most stack through the filter of a voice. Section 11.1 gives the limits.
 
@@ -843,7 +857,7 @@ The synthesizer gets a third oscillator for each voice, which usually plays belo
 - The pitch is that of the first oscillator, plus the octave and `Sub semi`. It therefore follows the glide and `Pitch`, but not `Interval`. It is limited to the range of `Frequency`, which starts at 1 Hz.
 - The sub oscillator joins the sum ahead of the filter. `Mix` does not change it.
 - At a level of 0 that nothing moves, the voice leaves it out. Present patches therefore sound the same.
-- `Square` is the pulse with a width of 0.5, and `Saw` the present saw. The sine comes from `vave-dsp`.
+- `Square` is the pulse with a width of 0.5, `Saw` the saw with a width of 1, and `Sine` the sine with a width of 0.
 
 A third oscillator with a saw or a pulse costs about 15,000 cycles per block with 4 voices (calculated). The sine and the tuning are not in this figure. The full load leaves no cycles for it at `"s"` (Section 5.5 of `docs/design/benchmark.md`), and the unit needs more time than the estimates say (Section 2.4 of `docs/research/hardware.md`). The synthesizer therefore has to be measured on the unit, with and without the sub oscillator, before it plays on all voices.
 
@@ -863,7 +877,7 @@ With `Unison` on, one note plays all voices that `Voices` allows, detuned agains
 - Takeover: a voice can get another place in the note, for example after `Voices` or the voice limit has changed. Its pan then moves by up to the whole width. Over one tick, that clicked at -40 to -22 dB (measured). Over 256 frames along a smooth curve, it stays below the limit of a release in Section 12.1. All parts together, this raised the synthesizer by about 1,200 cycles in the slowest block. The same holds for the pan of a note without unison.
 - Level: each voice has the gain 1 / sqrt(n). A note that starts on silence with 2 to 4 voices has the power of one voice to within 1.6 dB, and its fundamental to within 2.4 dB. This holds for the first 100 ms and for the first 2 s, with `Mix` at 0 and at 0.5, and with `Detune` from 0.05 to 0.3 (measured in the host tests). The peaks still grow, because the saws meet in phase from time to time.
 
-A note with 4 voices costs what a chord of 4 notes costs. A chord of supersaws would need more saws in each voice. By the calibrated estimate, one saw takes about 610 cycles per voice and tick, and its frequency about 120 more. With 4 voices, each further saw per voice then costs about 11,700 cycles per block, and 7 saws in place of 2 cost about 58,000 (calculated). That is 6% of a block of one core at 320 MHz and adds 45% to the cycles of the synthesizer. The state grows by 16 bytes for each saw. This form is not built, because the full load leaves almost no room for it.
+A note with 4 voices costs what a chord of 4 notes costs. A chord of supersaws would need more saws in each voice. By the calibrated estimate, one saw takes about 610 cycles per voice and tick, and its frequency about 120 more. With 4 voices, each further saw per voice then costs about 11,700 cycles per block, and 7 saws in place of 2 cost about 58,000 (calculated). That is 6% of a block of one core at 320 MHz and adds 45% to the cycles of the synthesizer. The state grows by 28 bytes for each saw. This form is not built, because the full load leaves almost no room for it.
 
 #### Desired Patches
 
@@ -1338,8 +1352,8 @@ Synthesizer:
 
 | Number | Name | Curve and range | Default | Kind |
 | --- | --- | --- | --- | --- |
-| 0, 2 | `Osc 1 shape`, `Osc 2 shape` | `Saw`, `Pulse` | `Saw` | Choice |
-| 1, 3 | `Osc 1 width`, `Osc 2 width` | `Linear`, 0.05 to 0.95 | 0.5 | Voice |
+| 0, 2 | `Osc 1 shape`, `Osc 2 shape` | `Sine`, `Saw`, `Pulse`, `Noise` | `Saw` | Choice |
+| 1, 3 | `Osc 1 width`, `Osc 2 width` | `Linear`, 0 to 1 | 1 | Voice |
 | 4 | `Interval` | `Linear`, -24 to 24 semitones | 0 | Voice |
 | 5 | `Mix` | `Linear`, 0 to 1 | 0.5 | Voice |
 | 6 | `Pitch` | `Linear`, -32 to 32 semitones | 0 | Voice |
@@ -1870,7 +1884,7 @@ The table is in `overload::costs`, with the origin of each figure, and nowhere e
 
 The fixed cost of a track is the sum of `CHANNEL` and one `InsertKind::cost` for each slot. The channel includes three empty slots. An EQ has two kinds, `EqAtRest` and `Eq`, because one whose bands move costs more than one at rest. A distortion has two as well, `Distortion` for the soft curve alone and `DistortionWithOptions` for everything else. The second one takes the figure of the dearest case, so it counts a type without other options too high. A filter with 24 dB per octave is a `SteepFilter`. A voice of a synthesizer costs up to 5 more with such a filter, so with a usual patch it counts as a `Synthesizer` and not as a `PlainSynthesizer`. The table does not cover such a voice if every parameter moves too. The caller of the plan has to say which one it is.
 
-The function `plan` relies on no value. The table rounds up to thousands, and to hundreds for a ring-down, for a channel, and for the plan itself. The examples below use the nearest figures of the synthesizer, which are 30 for a new voice and 25 for each later block if every parameter moves, and 25 and 20 with a usual patch.
+The function `plan` relies on no value. The table rounds up to thousands, and to hundreds for a ring-down, for a channel, and for the plan itself. The examples below use round figures near those of the synthesizer, which are 30 for a new voice and 25 for each later block if every parameter moves, and 25 and 20 with a usual patch.
 
 - The cost of a voice depends on the instrument, the model, and the settings, and not on a clock. Which settings of a synthesizer count as a usual patch is still open. The caller of the plan has to decide it.
 - A new voice is charged for its start, which includes 3 for the start of its modulators and, for a chop, the samples that the decoder has to pass. From its second block on, it is charged only its running cost. A held note therefore does not take room that it no longer needs.
@@ -2653,7 +2667,7 @@ pub fn patch_cost(patch: &Patch, chops: &Chops) -> Cycles;
 `patch_cost` gives what a track costs if all of its voices sound and none starts. It reads only the patch and the chops, and adds up the table of `overload::costs`:
 
 - A synthesizer has the voices of its `Voices`, a sampler one chop, and a kit its 4 dearest hits. If any chop is stretched, the sampler counts as stretched. A second chop is not counted, although one of another choke group can sound beside it, because all chops start in one group (Section 4.2.10). The estimate is then too low by one voice.
-- A voice has the lower cost of a usual patch only if nothing else moves than what the table names for it. A steep filter also makes a voice of a synthesizer a dear one.
+- A voice has the lower cost of a usual patch only if nothing else moves than what the table names for it. A steep filter or a sine also makes a voice of a synthesizer a dear one.
 - An insert that is switched off costs nothing. A distortion without options counts with half of its cost for noise, because the sound of an instrument takes the short path of its curve more often (estimated from the kernels `song-*`).
 
 A plan for each block needs `Track::next_cost(&self, input: &TrackInput<'_>) -> Cycles` in its place, which does not exist. It adds up the table of `overload::costs` for the sounding voices, the notes that start, the inserts, and the modulation. This is the same information as a `TrackLoad` (Section 10.1), so both come from one function. The time that the last block took was rejected as the estimate. It misses each start of a note, and the slowest block then took 5 to 77 thousand cycles more in a calculation. It would also make a late block hard to repeat.

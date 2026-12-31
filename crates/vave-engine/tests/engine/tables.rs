@@ -395,8 +395,11 @@ fn the_synthesizer_has_its_parameters() {
     ];
     assert_eq!(names(&SYNTHESIZER), (0..).zip(expected).collect::<Vec<_>>());
     for number in [1, 3] {
-        assert_curve(&SYNTHESIZER, number, [0.05, 0.95, 0.5]);
-        assert_eq!(choices(&SYNTHESIZER, number - 1), ["Saw", "Pulse"]);
+        assert_curve(&SYNTHESIZER, number, [0.0, 1.0, 1.0]);
+        assert_eq!(
+            choices(&SYNTHESIZER, number - 1),
+            ["Sine", "Saw", "Pulse", "Noise"]
+        );
         assert_choice(&SYNTHESIZER, number - 1, "Saw");
     }
     assert_curve(&SYNTHESIZER, 4, [-24.0, 24.0, 0.0]);

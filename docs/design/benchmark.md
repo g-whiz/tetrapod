@@ -35,7 +35,7 @@ All kernels are written from the cited descriptions, and no code is copied. The 
 
 | Kernel | Algorithm | State | Interface |
 | --- | --- | --- | --- |
-| Oscillator | Saw and pulse with a two-sample polynomial correction at each step (PolyBLEP) [BLEP] [STMLIB] | 32 bytes | `render(&mut self, shape: Shape, output: &mut [f32])` |
+| Oscillator | Saw with a movable peak and pulse, with a two-sample polynomial correction at each step (PolyBLEP) [BLEP] [STMLIB] and at each corner, which is the integral of the first one (calculated), a sine with its third harmonic, which together are a soft clip of degree 3, and noise through a filter with one pole | 32 bytes | `render(&mut self, shape: Shape, output: &mut [f32])` |
 | Filter | State-variable filter with trapezoidal integration, and low, band, and high outputs [SVF]. One pole gives 6 dB per octave, and a second stage 24. | 100 bytes | Stereo |
 | Distortion | Soft clip x - 4x^3/27 up to x = 1.5, and 1 beyond, with first-order antiderivative antialiasing [ADAA]. Below an input step of 0.01 it uses the curve at the midpoint. Section 7.3 of `docs/design/engine.md` describes the other types and options. | 172 bytes | Stereo |
 | Compressor | Feedforward, with a soft knee and smoothing in decibels [COMP]. The channels share one gain, computed every 8 frames and ramped. | 64 bytes | Stereo |
@@ -129,7 +129,7 @@ The test profile optimizes `vave-dsp`, because some tests run minutes of sound. 
 
 | Kernel | Acceptance limits |
 | --- | --- |
-| Oscillator | Saw near 1,000 Hz: harmonics up to 5 kHz within 0.5 dB of 1/n, and aliases below the fundamental by at least 60 dB up to 5 kHz and 50 dB up to 10 kHz (calculated from the sinc^2 response of the correction) |
+| Oscillator | Saw near 1,000 Hz, for several places of its peak: harmonics up to 5 kHz within 0.5 dB of the formula, and aliases below the fundamental by at least 60 dB up to 5 kHz and 50 dB up to 10 kHz (calculated from the sinc^2 response of the correction). While the shape and the width jump, each sample is within 0.02 of the plain wave averaged over two samples. |
 | Filter | Within 0.1 dB of the analytic response above -60 dB, from 20 Hz to 18 kHz, for cutoffs of 100 Hz, 1 kHz, and 8 kHz and Q of 0.5, 2, and 20. For a 440 Hz sine and a cutoff that moves on every control tick, everything from 2 kHz up is at least 60 dB below the sine. |
 | Distortion | A small signal keeps its level to 0.1 dB up to 1 kHz. Above, the antialiasing takes treble away: 0.6 dB at 5 kHz and 2.4 dB at 10 kHz, each to 0.1 dB. For a 1,245 Hz sine at 20 dB of drive, the aliases below 10 kHz have at least 10 dB less power than with the plain curve, for each of the 6 curves. |
 | Compressor | Within 0.1 dB of the static curve of [COMP] for constant inputs from -60 to 0 dBFS, and attack and release times within 5%. The limit applies to the time constant. The gain follows in groups of 8 frames, which may add up to 7 frames (0.16 ms, calculated). With jumping settings, within 0.00002 of a model of 64 bits. |
@@ -771,6 +771,7 @@ A modulator runs once for its track (OD-230). The songs had modulators for each 
 - All other figures of the songs in this section and in `docs/research/hardware.md` belong to modulators for each voice. This includes every time of a song on the unit up to 2026-12-29. A comparison of a new image with those times has to take off the differences of this table first. The unit has not run the songs in their new form.
 - The full load of Section 5.5 also has modulators of the track now. The modulation takes 141 of its slowest block. Before, the whole block took 30 more.
 - At level 4, `song-slowest` took 968 in place of 1,042, and `song-drums` 864 in place of 893.
+- With the four shapes of the oscillators and their width, the estimates for `song-slowest` and `song-busy` stay about the same. Both songs play saws and pulses. If all voices of the two synthesizers of `song-busy` played sines, they would take about 30 more (calculated from the kernels `synthesizer-sines` and `synthesizer-plain`), which leaves the song below the 1,114 of both cores.
 - `song-slowest` takes the whole 371 that CPU0 may use. With the 3% of Section 5.5 and the work of the other core, it still does not fit there (calculated).
 
 #### Limits

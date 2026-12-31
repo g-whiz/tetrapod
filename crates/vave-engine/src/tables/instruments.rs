@@ -75,12 +75,12 @@ pub static SYNTHESIZER: ModuleDescriptor =
     ModuleDescriptor::declare(ModuleKind::new(3), &SYNTHESIZER_PARAMETERS);
 
 static SYNTHESIZER_PARAMETERS: [Descriptor; 24] = [
-    choice(0, "Osc 1 shape", SHAPES, 0),
-    share(1, "Osc 1 width", WIDTH),
-    choice(2, "Osc 2 shape", SHAPES, 0),
-    share(3, "Osc 2 width", WIDTH),
+    choice(0, "Osc 1 shape", SHAPES, 1),
+    width(1, "Osc 1 width"),
+    choice(2, "Osc 2 shape", SHAPES, 1),
+    width(3, "Osc 2 width"),
     Descriptor::new(4, "Interval", Unit::Semitones, INTERVAL, Norm::HALF).per_voice(),
-    share(5, "Mix", SHARE),
+    Descriptor::new(5, "Mix", Unit::Percent, SHARE, Norm::HALF).per_voice(),
     pitch(6, "Pitch").per_voice(),
     choice(7, "Filter", FILTERS, 1),
     Descriptor::new(8, "Cutoff", Unit::Hertz, CUTOFF, Norm::saturating(21_845))
@@ -115,15 +115,11 @@ static SYNTHESIZER_PARAMETERS: [Descriptor; 24] = [
 ];
 
 const DETUNE: Curve = Curve::Square { max: 1.0 };
-const SHAPES: &[&str] = &["Saw", "Pulse"];
+const SHAPES: &[&str] = &["Sine", "Saw", "Pulse", "Noise"];
 const FILTERS: &[&str] = &[
     "Low 6", "Low 12", "Low 24", "Band", "High 6", "High 12", "High 24",
 ];
 const VOICE_COUNTS: &[&str] = &["1", "2", "3", "4"];
-const WIDTH: Curve = Curve::Linear {
-    min: 0.05,
-    max: 0.95,
-};
 const INTERVAL: Curve = Curve::Linear {
     min: -24.0,
     max: 24.0,
@@ -134,6 +130,8 @@ const _: () = assert!(
     "a synthesizer has a voice for each choice"
 );
 
-const fn share(number: u8, name: &'static str, curve: Curve) -> Descriptor {
-    Descriptor::new(number, name, Unit::Percent, curve, Norm::HALF).per_voice()
+/// Describes the width of an oscillator, whose default makes the saw rise through the whole
+/// cycle.
+const fn width(number: u8, name: &'static str) -> Descriptor {
+    Descriptor::new(number, name, Unit::Percent, SHARE, Norm::ONE).per_voice()
 }

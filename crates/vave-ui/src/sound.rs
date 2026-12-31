@@ -1,5 +1,6 @@
 //! The values that shape the sounds of the tracks, and how a knob moves them.
 
+use vave_dsp::oscillator::{Shape, Width};
 use vave_engine::{
     KIT, SYNTHESIZER,
     kit::{HitEngine, HitType, choice_of, entry_of, model_descriptor},
@@ -67,6 +68,20 @@ const SAMPLES: u8 = match KIT.parameters()[0].curve() {
     Curve::Choices(names) => names.len() as u8,
     _ => panic!("a hit chooses its sound from a list"),
 };
+/// The number of entries in the list of the shapes of an oscillator.
+pub(crate) const SHAPES: u8 = 4;
+
+const _: () = {
+    let list = SYNTHESIZER.parameters()[0].curve();
+    assert!(
+        matches!(list, Curve::Choices(names) if names.len() == SHAPES as usize),
+        "a synthesizer offers each shape"
+    );
+    assert!(
+        Shape::ALL.len() == SHAPES as usize,
+        "each entry has its shape"
+    );
+};
 
 /// The share of a value that a detent moves, in percent.
 const PERCENT_STEP: f32 = 0.02;
@@ -120,6 +135,13 @@ impl SynthesizerSound {
         self.stored(number).choice(2) == 1
     }
 
+    /// Returns the shape of an oscillator, whose number is `number`, at its width.
+    pub(crate) fn shape(&self, number: u8) -> Shape {
+        let shape = Shape::ALL.get(usize::from(self.stored(number).choice(SHAPES)));
+        let width = Width::limited(self.value(number + 1));
+        shape.map_or(Shape::Saw(width), |shape| shape.with_width(width))
+    }
+
     const fn new(changes: &[(u8, Norm)]) -> Self {
         let mut values = [Norm::ZERO; PARAMETERS];
         let mut place = 0;
@@ -136,15 +158,16 @@ impl SynthesizerSound {
     }
 
     const fn start(
-        second: (u8, u16),
+        second: (u8, Norm, u16),
         [cutoff, resonance]: [u16; 2],
         [attack, decay, sustain, release]: [u16; 4],
         voices: u8,
         level: u16,
     ) -> Self {
         Self::new(&[
-            (2, Norm::for_choice(second.0, 2)),
-            (4, Norm::saturating(second.1)),
+            (2, Norm::for_choice(second.0, SHAPES)),
+            (3, second.1),
+            (4, Norm::saturating(second.2)),
             (8, Norm::saturating(cutoff)),
             (9, Norm::saturating(resonance)),
             (10, Norm::saturating(attack)),
@@ -158,7 +181,7 @@ impl SynthesizerSound {
 
     /// A saw with a pulse an octave below, through a filter at 700 Hz.
     const BASS: Self = Self::start(
-        (1, 8192),
+        (2, Norm::HALF, 8192),
         [16_866, 8217],
         [463, 6130, 19_661, 2538],
         1,
@@ -166,7 +189,7 @@ impl SynthesizerSound {
     );
     /// Two saws that are slightly apart, with a slow attack, through a filter at 1,800 Hz.
     const PADS: Self = Self::start(
-        (0, 16_439),
+        (1, Norm::ONE, 16_439),
         [21_345, 2516],
         [5181, 10_362, 26_214, 9268],
         4,

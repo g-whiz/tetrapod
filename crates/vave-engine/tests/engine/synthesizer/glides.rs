@@ -1,7 +1,7 @@
 use vave_dsp::{
     Frequency,
     filter::{Cutoff, Filter, Resonance, Response},
-    oscillator::{Oscillator, Shape},
+    oscillator::{Oscillator, Shape, Width},
 };
 use vave_mod::Norm;
 
@@ -23,7 +23,7 @@ fn reference(length: usize, semitones: impl Fn(u32) -> f64) -> Vec<f32> {
     let mut samples = vec![0.0; length];
     for (tick, samples) in (0..).zip(samples.chunks_mut(TICK)) {
         oscillator.set(hertz(tick));
-        oscillator.render(Shape::Saw, samples);
+        oscillator.render(Shape::Saw(Width::MAX), samples);
         filter.process_mono(samples);
     }
     samples

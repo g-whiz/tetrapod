@@ -113,7 +113,11 @@ impl Reader<'_> {
         let filter = synthesizer_number::FILTER;
         let response = Response::ALL.get(usize::from(self.choice(place, filter)));
         let is_steep = matches!(response, Some(Response::Low24 | Response::High24));
-        let is_plain = !is_steep && !self.moves(place, |number| !PLAIN.contains(&number));
+        let has_sine = synthesizer_number::SHAPES
+            .iter()
+            .any(|number| self.choice(place, *number) == 0);
+        let is_plain =
+            !is_steep && !has_sine && !self.moves(place, |number| !PLAIN.contains(&number));
         let (kind, modulation) = if is_plain {
             (
                 VoiceKind::PlainSynthesizer,

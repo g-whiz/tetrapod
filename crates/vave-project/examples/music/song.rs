@@ -237,8 +237,8 @@ fn make_bass(project: &mut Project) -> Result<()> {
         Place::Instrument,
         &SYNTHESIZER,
         &[
-            ("Osc 1 shape", 0.0),
-            ("Osc 2 shape", 1.0),
+            ("Osc 1 shape", 1.0),
+            ("Osc 2 shape", 2.0),
             ("Osc 2 width", 0.5),
             ("Interval", 0.07),
             ("Mix", 0.45),
@@ -282,8 +282,8 @@ fn make_pads(project: &mut Project) -> Result<()> {
         Place::Instrument,
         &SYNTHESIZER,
         &[
-            ("Osc 2 width", 0.3),
-            ("Osc 2 shape", 1.0),
+            ("Osc 2 width", 0.278),
+            ("Osc 2 shape", 2.0),
             ("Interval", 0.12),
             ("Cutoff", 3200.0),
             ("Attack", 0.35),
@@ -333,8 +333,8 @@ fn make_plucks(project: &mut Project) -> Result<()> {
         Place::Instrument,
         &SYNTHESIZER,
         &[
-            ("Osc 1 shape", 1.0),
-            ("Osc 1 width", 0.35),
+            ("Osc 1 shape", 2.0),
+            ("Osc 1 width", 0.333),
             ("Interval", 12.0),
             ("Mix", 0.3),
             ("Cutoff", 700.0),

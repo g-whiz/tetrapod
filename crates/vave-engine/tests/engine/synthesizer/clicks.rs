@@ -15,7 +15,7 @@ use crate::{
     random::Random,
 };
 
-use super::stage::{Press, Stage, cutoff, down, number, plain, share, up};
+use super::stage::{PULSE, Press, Stage, cutoff, down, number, plain, share, up};
 
 const EVENT: u32 = 16_384;
 const TICK: usize = TICK_FRAMES as usize;
@@ -279,7 +279,10 @@ fn second_note(
 #[test]
 fn a_voice_that_has_just_started_rings_down_without_the_note_before_it() {
     let mut settings = plain();
-    settings.push((number::FIRST_SHAPE, Norm::for_choice(1, 2)));
+    settings.extend([
+        (number::FIRST_SHAPE, PULSE),
+        (number::FIRST_WIDTH, Norm::HALF),
+    ]);
     for start in (8160..8192).step_by(4) {
         let play = |has_first| second_note(&settings, &[], start, true, has_first);
         assert_eq!(play(true), play(false), "a start at {start}");

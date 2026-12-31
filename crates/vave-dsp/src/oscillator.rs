@@ -1,21 +1,32 @@
-//! An oscillator with a saw and a pulse, and its parameters.
+//! An oscillator with four shapes, and its parameters.
 //!
 //! [`Frequency`] sets the pitch.
 
-use core::{hint::cold_path, mem};
+use core::{f32::consts::SQRT_2, mem};
 
-use crate::{Frequency, SAMPLE_RATE, parameter::parameter};
+use crate::{
+    Frequency, SAMPLE_RATE, SteadySine, TICK_FRAMES, exp2, noise::Random, parameter::parameter,
+    sine,
+};
 
+/// The largest change of the slope of a wave that a corner spreads, for one sample.
+///
+/// Two corners of a steep part cancel each other in part. The limit keeps that bounded if a
+/// new pitch comes between them.
+const STEEPEST: f32 = 8.0;
+/// The slope of a saw that ends in a step, for one unit of the phase.
+const SAW_SLOPE: f32 = 2.0 / TURN;
 const TURN: f32 = 4_294_967_296.0;
+const QUARTER: u32 = 1 << 30;
 
-/// The number of samples that an oscillator computes at once where its wave has no step.
-const GROUP: u32 = 4;
+/// The level of the noise at its peaks while it is white, which puts it about 3 dB below a saw.
+const NOISE_LEVEL: f32 = 0.7;
+/// The octaves by which the width moves the low-pass filter of the noise.
+const NOISE_OCTAVES: f32 = 5.0;
 
 parameter! {
-    /// The part of a cycle for which a pulse is high, from 0.05 to 0.95.
-    ///
-    /// A value of 0.5 gives a square.
-    Width as value from 0.05 to 0.95
+    /// The width of a wave, from 0 to 1. What it does depends on the [`Shape`].
+    Width as value from 0.0 to 1.0
 }
 
 /// The waveform of an oscillator.
@@ -25,32 +36,139 @@ parameter! {
 )]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shape {
-    /// A line that rises from -1 to 1 in each cycle.
-    Saw,
-    /// A value of 1 for the part [`Width`] of each cycle, and of -1 for the rest.
+    /// A sine, which a larger width clips softly. This adds odd harmonics: at a width of 1, the
+    /// third is 19 dB below the fundamental, and the level rises by 1 dB. The third fades out
+    /// for a pitch above 5,880 Hz.
+    Sine(Width),
+    /// A line that rises from -1 to 1 for the part `Width` of each cycle and falls for the
+    /// rest. A width of 0 gives a falling saw, 0.5 a triangle, and 1 a rising saw.
+    Saw(Width),
+    /// A value of 1 for a part of each cycle, and of -1 for the rest. The width moves the part
+    /// from 0.05 to 0.95, and 0.5 gives a square.
     Pulse(Width),
+    /// Noise without a pitch. A larger width makes it brighter, from a low-pass filter at about
+    /// 220 Hz to white noise, at the same root mean square.
+    Noise(Width),
 }
 
 impl Shape {
-    fn value(self, phase: u32) -> f32 {
+    /// Every shape at the largest width, in the order of the lists that offer them.
+    pub const ALL: [Self; 4] = [
+        Self::Sine(Width::MAX),
+        Self::Saw(Width::MAX),
+        Self::Pulse(Width::MAX),
+        Self::Noise(Width::MAX),
+    ];
+
+    /// Returns the same shape with another width.
+    #[inline]
+    #[must_use]
+    pub const fn with_width(self, width: Width) -> Self {
         match self {
-            Self::Saw => saw(phase),
-            Self::Pulse(width) => pulse(phase, to_phase(width.value())),
+            Self::Sine(_) => Self::Sine(width),
+            Self::Saw(_) => Self::Saw(width),
+            Self::Pulse(_) => Self::Pulse(width),
+            Self::Noise(_) => Self::Noise(width),
+        }
+    }
+
+    /// Returns the place of the peak of a saw without a step, and 0 for every other wave.
+    #[inline]
+    fn peak(self) -> u32 {
+        match self {
+            Self::Saw(Width::MIN | Width::MAX) => 0,
+            Self::Saw(width) => to_phase(width.value()),
+            _ => 0,
+        }
+    }
+
+    /// Returns the shape with a step in place of a steeper part of a saw that would last less
+    /// than half a sample.
+    #[inline(never)]
+    fn without_steep_part(self, increment: u32) -> Self {
+        let Self::Saw(width) = self else {
+            return self;
+        };
+        if width == Width::MAX {
+            return self;
+        }
+        let (end, shortest) = (to_phase(width.value()), increment / 2);
+        if end <= shortest {
+            Self::Saw(Width::MIN)
+        } else if end >= u32::MAX - shortest {
+            Self::Saw(Width::MAX)
+        } else {
+            self
         }
     }
 }
 
-/// A source of a saw or a pulse with little aliasing.
+/// The plain wave of an [`Oscillator`], for a picture of it.
+///
+/// # Examples
+///
+/// ```
+/// use vave_dsp::oscillator::{Picture, Shape, Width};
+///
+/// let mut picture = Picture::new(Shape::Saw(Width::new(0.5)?));
+/// assert_eq!([0.0, 0.25, 0.5].map(|turns| picture.at(turns)), [-1.0, 0.0, 1.0]);
+/// # Ok::<(), vave_dsp::RangeError>(())
+/// ```
+#[derive(Clone, Debug)]
+pub struct Picture {
+    shape: Shape,
+    line: Line,
+    level: f32,
+    random: Random,
+}
+
+impl Picture {
+    /// Begins the picture of a shape.
+    #[must_use]
+    pub fn new(shape: Shape) -> Self {
+        Self {
+            shape,
+            line: Line::new(shape),
+            level: 0.0,
+            random: Random::new(0),
+        }
+    }
+
+    /// Returns the height of the wave after a number of cycles, from -1 to 1.
+    ///
+    /// A noise has no cycles. Each call then gives the next sample of the same noise, limited to
+    /// this range.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_precision_loss,
+        clippy::cast_sign_loss,
+        reason = "a picture shows a few cycles from 0 on"
+    )]
+    pub fn at(&mut self, turns: f32) -> f32 {
+        let phase = to_phase(turns - (turns as u32 as f32));
+        match self.shape {
+            Shape::Noise(width) => {
+                self.level = LowPass::new(width).next(self.level, &mut self.random);
+                self.level.clamp(-1.0, 1.0)
+            }
+            Shape::Sine(clip) => Clip::new(clip, 0).at(phase),
+            Shape::Saw(_) | Shape::Pulse(_) => self.line.value(phase),
+        }
+    }
+}
+
+/// A source of a wave with little aliasing.
 ///
 /// Aliasing is the false tones that appear when a waveform holds frequencies
-/// above half the sample rate. A plain step holds many, so the oscillator spreads
-/// each step over the sample before and the sample after it with a polynomial
-/// (`PolyBLEP`). To correct the sample before a step, the output is one sample
-/// late.
+/// above half the sample rate. A plain step or corner holds many, so the oscillator spreads
+/// each one over the sample before and the sample after it with a polynomial
+/// (`PolyBLEP` and `PolyBLAMP`). To correct the sample before a step, the output is one
+/// sample late.
 ///
-/// The pitch, the width, and the shape may change before each sample. The phase
-/// goes on from where it is, and a jump of the output is spread like any other
-/// step.
+/// The pitch may change before each sample, and the phase goes on from where it is. A new
+/// width or shape waits for the end of the cycle, where all waves with a pitch meet at -1, so
+/// it does not click. The noise has no cycle: its width changes at once, it starts at once from
+/// the last sample, and another shape replaces it at once.
 ///
 /// # Examples
 ///
@@ -59,7 +177,7 @@ impl Shape {
 ///
 /// let mut oscillator = Oscillator::new(Frequency::new(110.0)?);
 /// let mut block = [0.0; 128];
-/// oscillator.render(Shape::Saw, &mut block);
+/// oscillator.render(Shape::Saw(Width::MAX), &mut block);
 ///
 /// oscillator.set(Frequency::new(220.0)?);
 /// oscillator.render(Shape::Pulse(Width::new(0.5)?), &mut block);
@@ -70,20 +188,20 @@ impl Shape {
 pub struct Oscillator {
     phase: u32,
     increment: u32,
+    /// The next sample of the output.
     held: f32,
+    /// The same sample without the correction of a step.
+    level: f32,
+    /// The shape of the present cycle, or `None` before the first sample.
     shape: Option<Shape>,
+    random: Random,
 }
 
 impl Oscillator {
     /// Creates an oscillator at the start of a cycle.
     #[must_use]
-    pub fn new(frequency: Frequency) -> Self {
-        Self {
-            phase: 0,
-            increment: increment(frequency.hertz()),
-            held: 0.0,
-            shape: None,
-        }
+    pub const fn new(frequency: Frequency) -> Self {
+        Self::with_phase(frequency, 0)
     }
 
     /// Creates an oscillator at a place in its cycle, where 2 to the power of 32 is one
@@ -95,19 +213,35 @@ impl Oscillator {
     /// # Examples
     ///
     /// ```
-    /// use vave_dsp::{Frequency, oscillator::{Oscillator, Shape}};
+    /// use vave_dsp::{Frequency, oscillator::{Oscillator, Shape, Width}};
     ///
     /// let mut late = Oscillator::with_phase(Frequency::new(100.0)?, 1 << 31);
     /// let mut block = [0.0; 4];
-    /// late.render(Shape::Saw, &mut block);
+    /// late.render(Shape::Saw(Width::MAX), &mut block);
     /// assert!(block[3].abs() < 0.05);
     /// # Ok::<(), vave_dsp::RangeError>(())
     /// ```
     #[must_use]
-    pub fn with_phase(frequency: Frequency, phase: u32) -> Self {
+    pub const fn with_phase(frequency: Frequency, phase: u32) -> Self {
         Self {
             phase,
-            ..Self::new(frequency)
+            increment: increment(frequency.hertz()),
+            held: 0.0,
+            level: 0.0,
+            shape: None,
+            random: Random::new(0),
+        }
+    }
+
+    /// Returns the oscillator with the noise that belongs to `seed`.
+    ///
+    /// Two oscillators with the same seed play the same noise, which adds up to a louder one.
+    /// Every other seed gives different samples.
+    #[must_use]
+    pub const fn with_seed(self, seed: u32) -> Self {
+        Self {
+            random: Random::new(seed),
+            ..self
         }
     }
 
@@ -146,138 +280,612 @@ impl Oscillator {
 
     #[inline]
     fn run(&mut self, shape: Shape, output: &mut [f32], put: impl Fn(&mut f32, f32)) {
-        if self.shape != Some(shape) {
-            let before = self.shape.map_or(0.0, |old| old.value(self.phase));
-            self.held += 0.5 * (shape.value(self.phase) - before);
+        if let Shape::Noise(width) = shape {
             self.shape = Some(shape);
+            self.run_noise(width, output, put);
+            return;
         }
-        match shape {
-            Shape::Saw => self.run_saw(output, put),
-            Shape::Pulse(width) => self.run_pulse(to_phase(width.value()), output, put),
+        if matches!(self.shape, None | Some(Shape::Noise(_))) {
+            self.start(shape);
+        }
+        let mut rest = output;
+        while !rest.is_empty() {
+            rest = match self.shape {
+                Some(Shape::Saw(width @ (Width::MIN | Width::MAX))) => {
+                    self.run_saw(width, shape, rest, &put)
+                }
+                Some(Shape::Saw(width)) => {
+                    self.run_triangle(to_phase(width.value()), shape, rest, &put)
+                }
+                Some(Shape::Pulse(width)) => self.run_pulse(pulse_end(width), shape, rest, &put),
+                Some(Shape::Sine(clip)) => self.run_sine(clip, shape, rest, &put),
+                None | Some(Shape::Noise(_)) => return,
+            };
         }
     }
 
-    /// Returns the lowest phase from which the next [`GROUP`] samples can pass the end of a
-    /// turn. From every phase below it, none of them does.
-    #[inline]
-    fn wrap_limit(&self) -> u32 {
-        let distance = self.increment.checked_mul(GROUP);
-        distance.map_or(0, |distance| u32::MAX - distance)
+    /// Starts a wave at the present phase, with half of the step to it in the next sample.
+    #[cold]
+    #[inline(never)]
+    fn start(&mut self, shape: Shape) {
+        let shape = shape.without_steep_part(self.increment);
+        self.shape = Some(shape);
+        let level = self.plain(&Line::new(shape));
+        self.held += 0.5 * (level - self.level);
+        self.level = level;
     }
 
-    #[inline]
-    fn run_saw(&mut self, output: &mut [f32], put: impl Fn(&mut f32, f32)) {
-        let wrap_limit = self.wrap_limit();
-        let mut this = *self;
-        let (groups, rest) = output.as_chunks_mut();
-        for group in groups {
-            if this.phase < wrap_limit {
-                let [first, second, third, fourth]: &mut [f32; GROUP as usize] = group;
-                let mut next = || {
-                    this.phase += this.increment;
-                    saw(this.phase)
-                };
-                put(first, this.held);
-                put(second, next());
-                put(third, next());
-                put(fourth, next());
-                this.held = next();
+    /// Returns the present wave at the present phase.
+    #[inline(never)]
+    fn plain(&self, line: &Line) -> f32 {
+        match self.shape {
+            Some(Shape::Sine(clip)) => Clip::new(clip, self.increment).at(self.phase),
+            _ => line.value(self.phase),
+        }
+    }
+
+    /// Plays a saw that ends in a step up to the end of the output, or up to a cycle of another
+    /// wave, and returns the rest. The same holds for the functions of the other waves.
+    #[expect(
+        clippy::inline_always,
+        reason = "a call for each tick costs as much as a third of the samples"
+    )]
+    #[inline(always)]
+    fn run_saw<'a>(
+        &mut self,
+        width: Width,
+        shape: Shape,
+        output: &'a mut [f32],
+        put: impl Fn(&mut f32, f32),
+    ) -> &'a mut [f32] {
+        let increment = self.increment;
+        let speed = to_f32(increment);
+        let start = if width == Width::MAX { -1.0 } else { 1.0 };
+        let step = -start * SAW_SLOPE * speed;
+        let (mut phase, mut held, mut level) = (self.phase, self.held, self.level);
+        let mut rest = output;
+        loop {
+            let frames = frames_before(phase.wrapping_neg(), increment, rest.len());
+            let (even, after) = rest.split_at_mut(frames);
+            fill(even, &put, || {
+                level += step;
+                mem::replace(&mut held, level)
+            });
+            phase = moved(phase, increment, frames);
+            let Some((sample, after)) = after.split_first_mut() else {
+                (self.phase, self.held, self.level) = (phase, held, level);
+                return &mut [];
+            };
+            rest = after;
+            let next = phase.wrapping_add(increment);
+            if next >= increment {
+                put(sample, held);
+                level += step;
+                held = level;
+            } else if shape == Shape::Saw(width) {
+                let after = to_f32(next) / speed;
+                let before = 1.0 - after;
+                put(sample, held + start * (after * after));
+                level = start + step * after;
+                held = level - start * (before * before);
             } else {
-                cold_path();
-                for sample in group {
-                    put(sample, this.advance_saw());
+                (self.phase, self.held, self.level) = (phase, held, level);
+                put(sample, self.advance(shape));
+                return rest;
+            }
+            phase = next;
+        }
+    }
+
+    /// Plays a saw whose peak lies at `peak` in the cycle and which has no step.
+    #[expect(
+        clippy::inline_always,
+        reason = "a call for each tick costs as much as a third of the samples"
+    )]
+    #[inline(always)]
+    fn run_triangle<'a>(
+        &mut self,
+        peak: u32,
+        shape: Shape,
+        output: &'a mut [f32],
+        put: impl Fn(&mut f32, f32),
+    ) -> &'a mut [f32] {
+        let increment = self.increment;
+        let speed = to_f32(increment);
+        let mut peak = peak;
+        let [mut rise, mut fall] = slopes(peak).map(|slope| slope * speed);
+        let (mut phase, mut held, mut level) = (self.phase, self.held, self.level);
+        let mut rest = output;
+        loop {
+            let rises = phase < peak;
+            let (end, step) = if rises { (peak, rise) } else { (0, -fall) };
+            let frames = frames_before(end.wrapping_sub(phase), increment, rest.len());
+            let (even, after) = rest.split_at_mut(frames);
+            fill(even, &put, || {
+                level += step;
+                mem::replace(&mut held, level)
+            });
+            phase = moved(phase, increment, frames);
+            let Some((sample, after)) = after.split_first_mut() else {
+                (self.phase, self.held, self.level) = (phase, held, level);
+                return &mut [];
+            };
+            rest = after;
+            let next = phase.wrapping_add(increment);
+            let wraps = next < increment;
+            if !wraps && (next < peak || !rises) {
+                put(sample, held);
+                level += step;
+                held = level;
+                phase = next;
+                continue;
+            }
+            let mut next_peak = peak;
+            if wraps {
+                let shape = shape.without_steep_part(increment);
+                next_peak = shape.peak();
+                if !rises && next < next_peak {
+                    self.shape = Some(shape);
                 }
             }
+            if wraps && (rises || next >= next_peak) {
+                (self.phase, self.held, self.level) = (phase, held, level);
+                put(sample, self.advance(shape));
+                return rest;
+            }
+            let (past, start, slope);
+            if wraps {
+                let old_fall = fall;
+                if next_peak != peak {
+                    peak = next_peak;
+                    [rise, fall] = slopes(peak).map(|slope| slope * speed);
+                }
+                (past, start, slope) = (next, -1.0, rise);
+                level = rise + old_fall;
+            } else {
+                (past, start, slope) = (next.wrapping_sub(peak), 1.0, -fall);
+                level = -(rise + fall);
+            }
+            let after = to_f32(past) / speed;
+            let before = 1.0 - after;
+            let sixth = level.clamp(-STEEPEST, STEEPEST) * (1.0 / 6.0);
+            put(sample, held + after * after * after * sixth);
+            level = start + slope * after;
+            held = level + before * before * before * sixth;
+            phase = next;
         }
-        for sample in rest {
-            put(sample, this.advance_saw());
-        }
-        *self = this;
     }
 
     /// Plays a pulse that falls at `end`.
-    #[inline]
-    fn run_pulse(&mut self, end: u32, output: &mut [f32], put: impl Fn(&mut f32, f32)) {
-        let wrap_limit = self.wrap_limit();
-        let mut this = *self;
-        let mut level = pulse(this.phase, end);
-        let (groups, rest) = output.as_chunks_mut();
-        for group in groups {
-            if this.phase < wrap_limit && this.phase.wrapping_sub(end) < wrap_limit {
-                let [first, others @ ..]: &mut [f32; GROUP as usize] = group;
-                put(first, mem::replace(&mut this.held, level));
-                for sample in others {
-                    put(sample, level);
+    #[expect(
+        clippy::inline_always,
+        reason = "a call for each tick costs as much as a third of the samples"
+    )]
+    #[inline(always)]
+    fn run_pulse<'a>(
+        &mut self,
+        end: u32,
+        shape: Shape,
+        output: &'a mut [f32],
+        put: impl Fn(&mut f32, f32),
+    ) -> &'a mut [f32] {
+        let increment = self.increment;
+        let speed = to_f32(increment);
+        let mut end = end;
+        let (mut phase, mut held) = (self.phase, self.held);
+        let mut rest = output;
+        loop {
+            let is_high = phase < end;
+            let (goal, level) = if is_high { (end, 1.0) } else { (0, -1.0) };
+            let frames = frames_before(goal.wrapping_sub(phase), increment, rest.len());
+            let (even, after) = rest.split_at_mut(frames);
+            fill(even, &put, || mem::replace(&mut held, level));
+            phase = moved(phase, increment, frames);
+            let Some((sample, after)) = after.split_first_mut() else {
+                (self.phase, self.held, self.level) = (phase, held, level);
+                return &mut [];
+            };
+            rest = after;
+            let next = phase.wrapping_add(increment);
+            let past = if next < increment {
+                let next_end = match shape {
+                    Shape::Pulse(width) => pulse_end(width),
+                    _ => 0,
+                };
+                if is_high || next >= next_end {
+                    (self.phase, self.held, self.level) = (phase, held, level);
+                    put(sample, self.advance(shape));
+                    return rest;
                 }
-                this.phase += GROUP * this.increment;
+                self.shape = Some(shape);
+                end = next_end;
+                next
+            } else if is_high && next >= end {
+                next.wrapping_sub(end)
             } else {
-                cold_path();
-                for sample in group {
-                    put(sample, this.advance_pulse(end, &mut level));
-                }
+                put(sample, held);
+                held = level;
+                phase = next;
+                continue;
+            };
+            let after = to_f32(past) / speed;
+            let before = 1.0 - after;
+            put(sample, held - level * (after * after));
+            held = level * (before * before) - level;
+            phase = next;
+        }
+    }
+
+    #[expect(
+        clippy::inline_always,
+        reason = "a call for each tick costs as much as a third of the samples"
+    )]
+    #[inline(always)]
+    fn run_sine<'a>(
+        &mut self,
+        clip: Width,
+        shape: Shape,
+        output: &'a mut [f32],
+        put: impl Fn(&mut f32, f32),
+    ) -> &'a mut [f32] {
+        let mut clip = clip;
+        let mut rest = output;
+        loop {
+            let frames = if shape == Shape::Sine(clip) {
+                rest.len()
+            } else {
+                let distance = self.phase.wrapping_neg();
+                frames_before(distance, self.increment, rest.len())
+            };
+            let (even, after) = rest.split_at_mut(frames);
+            let mut held = self.held;
+            for part in even.chunks_mut(usize::from(TICK_FRAMES)) {
+                let start = self.phase.wrapping_add(self.increment);
+                let mut wave = ClippedSine::new(clip, start, self.increment);
+                self.phase = moved(self.phase, self.increment, part.len());
+                fill(part, &put, || mem::replace(&mut held, wave.advance()));
+            }
+            if frames > 0 {
+                (self.held, self.level) = (held, held);
+            }
+            if after.is_empty() {
+                return &mut [];
+            }
+            if let Shape::Sine(next) = shape {
+                self.shape = Some(shape);
+                clip = next;
+                rest = after;
+            } else {
+                let Some((sample, after)) = after.split_first_mut() else {
+                    return &mut [];
+                };
+                put(sample, self.advance(shape));
+                return after;
             }
         }
-        for sample in rest {
-            put(sample, this.advance_pulse(end, &mut level));
-        }
-        *self = this;
     }
 
     #[inline]
-    fn advance_saw(&mut self) -> f32 {
-        self.phase = self.phase.wrapping_add(self.increment);
-        let mut next = saw(self.phase);
-        if self.phase < self.increment {
-            cold_path();
-            next = self.spread(next, self.phase, -1.0);
-        }
-        mem::replace(&mut self.held, next)
+    fn run_noise(&mut self, width: Width, output: &mut [f32], put: impl Fn(&mut f32, f32)) {
+        let low_pass = LowPass::new(width);
+        let (mut held, mut level, mut random) = (self.held, self.level, self.random);
+        fill(output, put, || {
+            level = low_pass.next(level, &mut random);
+            mem::replace(&mut held, level)
+        });
+        (self.held, self.level, self.random) = (held, level, random);
     }
 
-    /// Moves one sample ahead in a pulse that falls at `end`. `level` holds its plain
-    /// value, which changes only at a step.
-    #[inline]
-    fn advance_pulse(&mut self, end: u32, level: &mut f32) -> f32 {
-        self.phase = self.phase.wrapping_add(self.increment);
-        let past_end = self.phase.wrapping_sub(end);
-        let mut next = *level;
-        if self.phase < self.increment || past_end < self.increment {
-            cold_path();
-            *level = pulse(self.phase, end);
-            next = *level;
-            if self.phase < self.increment {
-                next = self.spread(next, self.phase, 1.0);
-            }
-            if past_end < self.increment {
-                next = self.spread(next, past_end, -1.0);
+    /// Moves one sample ahead and takes a `shape` of another kind if the cycle ends.
+    #[cold]
+    #[inline(never)]
+    fn advance(&mut self, shape: Shape) -> f32 {
+        let speed = to_f32(self.increment);
+        let from = self.phase;
+        let mut line = self.shape.map_or(Line::LEVEL, Line::new);
+        self.phase = from.wrapping_add(self.increment);
+        let phase = self.phase;
+        let wraps = phase < self.increment;
+        let mut spread = Spread::NONE;
+        if from < line.end && (wraps || phase >= line.end) {
+            spread.add_end(phase, speed, &line);
+        }
+        if wraps {
+            let Line { last, fall, .. } = line;
+            let shape = shape.without_steep_part(self.increment);
+            self.shape = Some(shape);
+            line = Line::new(shape);
+            spread.add_step(phase, speed, line.start - last);
+            spread.add_corner(phase, speed, line.rise + fall);
+            if line.end > 0 && phase >= line.end {
+                spread.add_end(phase, speed, &line);
             }
         }
-        mem::replace(&mut self.held, next)
+        self.level = self.plain(&line);
+        mem::replace(&mut self.held, self.level + spread.after) + spread.before
+    }
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the phase wraps around, so the upper bits of a count change nothing"
+)]
+const fn moved(phase: u32, increment: u32, frames: usize) -> u32 {
+    phase.wrapping_add(increment.wrapping_mul(frames as u32))
+}
+
+/// Returns how many of the next `limit` samples end before the phase has moved by `distance`, or
+/// one less. A division of integers would be exact and cost five times as much.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the quotient is not negative, and a larger one than the type holds becomes its limit"
+)]
+#[inline]
+fn frames_before(distance: u32, increment: u32, limit: usize) -> usize {
+    const BELOW_ONE: f32 = 0.999_999;
+    if limit <= 32 && distance / 32 > increment {
+        return limit;
+    }
+    let frames = to_f32(distance) / to_f32(increment) * BELOW_ONE;
+    (frames as u32 as usize).min(limit)
+}
+
+/// Returns how fast a wave without steps rises to its peak and falls after it, for one unit of
+/// the phase.
+#[inline]
+fn slopes(peak: u32) -> [f32; 2] {
+    [2.0 / to_f32(peak), 2.0 / to_f32(peak.wrapping_neg())]
+}
+
+const fn pulse_end(width: Width) -> u32 {
+    to_phase(0.05 + 0.9 * width.value())
+}
+
+/// Puts the next samples into `output`, four in each pass, because a jump costs as much as
+/// three additions.
+#[inline]
+fn fill(output: &mut [f32], put: impl Fn(&mut f32, f32), mut next: impl FnMut() -> f32) {
+    let (groups, rest) = output.as_chunks_mut::<4>();
+    for [first, second, third, fourth] in groups {
+        put(first, next());
+        put(second, next());
+        put(third, next());
+        put(fourth, next());
+    }
+    for sample in rest {
+        put(sample, next());
+    }
+}
+
+/// A line up to a phase, and another one from there to the end of the cycle. With an `end` of 0,
+/// both are the same line through the whole cycle.
+#[derive(Clone, Copy, Debug)]
+struct Line {
+    /// The value at the start of the cycle.
+    start: f32,
+    /// The value at its end.
+    last: f32,
+    /// The slope of the first line, for one unit of the phase.
+    rise: f32,
+    /// How fast the second line falls.
+    fall: f32,
+    end: u32,
+}
+
+impl Line {
+    /// The ends of a sine, which are as level as those of a pulse.
+    const LEVEL: Self = Self {
+        start: -1.0,
+        last: -1.0,
+        rise: 0.0,
+        fall: 0.0,
+        end: 0,
+    };
+
+    /// Describes the wave of a shape.
+    #[inline(never)]
+    fn new(shape: Shape) -> Self {
+        match shape {
+            Shape::Sine(_) | Shape::Noise(_) => Self::LEVEL,
+            Shape::Saw(width) => Self::of_saw(width),
+            Shape::Pulse(width) => Self {
+                start: 1.0,
+                end: pulse_end(width),
+                ..Self::LEVEL
+            },
+        }
     }
 
-    /// Spreads a step of twice the height `half`, which the phase passed by `past`,
-    /// over the held sample and over `next`, which it returns.
     #[inline]
-    fn spread(&mut self, next: f32, past: u32, half: f32) -> f32 {
-        let after = to_f32(past) / to_f32(self.increment);
+    fn of_saw(width: Width) -> Self {
+        match to_phase(width.value()) {
+            0 => Self {
+                start: 1.0,
+                rise: -SAW_SLOPE,
+                fall: SAW_SLOPE,
+                ..Self::LEVEL
+            },
+            u32::MAX => Self {
+                last: 1.0,
+                rise: SAW_SLOPE,
+                fall: -SAW_SLOPE,
+                ..Self::LEVEL
+            },
+            end => Self {
+                rise: slopes(end)[0],
+                fall: slopes(end)[1],
+                end,
+                ..Self::LEVEL
+            },
+        }
+    }
+
+    #[inline]
+    fn value(&self, phase: u32) -> f32 {
+        if phase < self.end || self.end == 0 {
+            self.start + self.rise * to_f32(phase)
+        } else {
+            self.last + self.fall * to_f32(phase.wrapping_neg())
+        }
+    }
+}
+
+/// What the steps and corners between two samples add to both. The phase passed each one by
+/// `past`, and moves by `speed` in a sample.
+struct Spread {
+    before: f32,
+    after: f32,
+}
+
+impl Spread {
+    const NONE: Self = Self {
+        before: 0.0,
+        after: 0.0,
+    };
+
+    #[inline]
+    fn add_step(&mut self, past: u32, speed: f32, step: f32) {
+        let after = to_f32(past) / speed;
         let before = 1.0 - after;
-        self.held += half * after * after;
-        next - half * before * before
+        let half = 0.5 * step;
+        self.before += after * after * half;
+        self.after -= before * before * half;
+    }
+
+    /// Adds a growth of the slope.
+    #[inline]
+    fn add_corner(&mut self, past: u32, speed: f32, slope: f32) {
+        if slope == 0.0 {
+            return;
+        }
+        let after = to_f32(past) / speed;
+        let before = 1.0 - after;
+        let sixth = (slope * speed).clamp(-STEEPEST, STEEPEST) * (1.0 / 6.0);
+        self.before += after * after * after * sixth;
+        self.after += before * before * before * sixth;
+    }
+
+    /// Adds the fall of a pulse or the peak of a saw, for the present `phase`.
+    fn add_end(&mut self, phase: u32, speed: f32, line: &Line) {
+        let past = phase.wrapping_sub(line.end);
+        self.add_step(past, speed, line.last - line.start);
+        self.add_corner(past, speed, -(line.rise + line.fall));
+    }
+}
+
+/// The filter that takes the brightness from white noise.
+#[derive(Clone, Copy, Debug)]
+struct LowPass {
+    /// The part of the last sample in the next one.
+    rest: f32,
+    /// The factor for a random word.
+    gain: f32,
+}
+
+impl LowPass {
+    /// The new sample has the part `share` in the output, which keeps share / (2 - share) of
+    /// the power. The gain makes up for this.
+    #[inline(never)]
+    fn new(width: Width) -> Self {
+        const WORD: f32 = 2.0 / TURN;
+        let root = exp2(0.5 * NOISE_OCTAVES * (width.value() - 1.0));
+        let share = root * root;
+        let root_of_rest = SQRT_2 - share * (0.343_67 + share * 0.070_55);
+        Self {
+            rest: 1.0 - share,
+            gain: WORD * NOISE_LEVEL * root * root_of_rest,
+        }
+    }
+
+    #[inline]
+    fn next(self, last: f32, random: &mut Random) -> f32 {
+        last * self.rest + random.advance() * self.gain
+    }
+}
+
+/// The sizes of the first and of the third harmonic of a clipped sine. Together they are the
+/// usual soft clip `(3 x - x^3) / 2` of a sine, mixed with the sine. Their difference is always
+/// 1, so the wave starts at -1.
+#[derive(Clone, Copy)]
+struct Clip {
+    first: f32,
+    third: f32,
+}
+
+impl Clip {
+    /// The third harmonic fades out before it reaches half the sample rate, where it would come
+    /// back as an alias.
+    #[inline]
+    fn new(width: Width, increment: u32) -> Self {
+        const END: f32 = TURN / 6.0;
+        let room = (5.0 - to_f32(increment) * (5.0 / END)).clamp(0.0, 1.0);
+        let third = 0.125 * width.value() * room;
+        Self {
+            first: 1.0 + third,
+            third,
+        }
+    }
+
+    /// Returns the clipped sine at a phase, from its lowest point.
+    fn at(self, phase: u32) -> f32 {
+        let sine = sine(phase.wrapping_sub(QUARTER));
+        self.first * sine + self.third * tripled(sine)
+    }
+}
+
+/// Returns the sine of three times the angle.
+#[inline]
+fn tripled(sine: f32) -> f32 {
+    sine * (3.0 - 4.0 * sine * sine)
+}
+
+/// A clipped sine of a steady pitch. Each harmonic follows from its last two samples, by
+/// `sin(a + b) = 2 cos(b) sin(a) - sin(a - b)`. Rounding adds up, so each control tick starts a
+/// new one, which keeps every sample within `0.000_06` of the formula.
+struct ClippedSine {
+    first: [f32; 2],
+    first_turn: f32,
+    third: [f32; 2],
+    turn: f32,
+}
+
+impl ClippedSine {
+    #[inline(never)]
+    fn new(width: Width, phase: u32, increment: u32) -> Self {
+        let clip = Clip::new(width, increment);
+        let first = SteadySine::new(phase.wrapping_sub(QUARTER), increment);
+        let side = tripled(sine(increment >> 1));
+        Self {
+            third: [first.sample(), first.next_sample()].map(|sine| clip.third * tripled(sine)),
+            first: [first.sample(), first.next_sample()].map(|sine| clip.first * sine),
+            first_turn: 2.0 - first.pull(),
+            turn: 2.0 - 4.0 * side * side,
+        }
+    }
+
+    #[inline]
+    fn advance(&mut self) -> f32 {
+        let [third, next] = self.third;
+        self.third = [next, self.turn * next - third];
+        let [first, next] = self.first;
+        self.first = [next, self.first_turn * next - first];
+        first + third
     }
 }
 
 /// Returns the part of a turn by which a phase moves in one sample, where 2 to the
 /// power of 32 is one turn. `hertz` is at most half the sample rate.
-pub(crate) fn increment(hertz: f32) -> u32 {
+pub(crate) const fn increment(hertz: f32) -> u32 {
     to_phase(hertz * (1.0 / SAMPLE_RATE))
 }
 
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    reason = "every caller passes a part of a turn from 0 to below 1"
+    reason = "every caller passes a part of a turn from 0 to 1, and 1 gives the last phase"
 )]
-fn to_phase(turns: f32) -> u32 {
+const fn to_phase(turns: f32) -> u32 {
     (turns * TURN) as u32
 }
 
@@ -285,18 +893,6 @@ fn to_phase(turns: f32) -> u32 {
     clippy::cast_precision_loss,
     reason = "24 bits place a step far more finely than a sample can show"
 )]
-fn to_f32(phase: u32) -> f32 {
+const fn to_f32(phase: u32) -> f32 {
     phase as f32
-}
-
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "a phase rounded to 24 bits is as fine as the output"
-)]
-fn saw(phase: u32) -> f32 {
-    phase.wrapping_sub(1 << 31).cast_signed() as f32 * (2.0 / TURN)
-}
-
-fn pulse(phase: u32, end: u32) -> f32 {
-    if phase < end { 1.0 } else { -1.0 }
 }
