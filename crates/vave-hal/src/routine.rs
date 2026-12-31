@@ -70,7 +70,7 @@ const SPI_DATA: u32 = Register::SPI_DATA.address();
 
 const SPI_SPEED: u32 = 3;
 const SPI_SETTING: u32 = 0x5029;
-const SPI_ENABLE: u32 = 1 << 3;
+pub(crate) const SPI_ENABLE: u32 = 1 << 3;
 const SPI_RECEIVES: u32 = 1 << 12;
 const SPI_CLEAR: u32 = 1 << 14;
 pub(crate) const SPI_FINISHED: u32 = 1 << 15;
@@ -550,7 +550,7 @@ fn read_at<R: Registers, const COUNTS: bool, const ADDRESS: u32>(registers: &mut
     if COUNTS {
         registers.read_at::<ADDRESS>()
     } else {
-        registers.read(Register::at(ADDRESS))
+        registers.read(const { Register::at(ADDRESS) })
     }
 }
 
@@ -560,7 +560,7 @@ fn write_at<R: Registers, const COUNTS: bool, const ADDRESS: u32>(registers: &mu
     if COUNTS {
         registers.write_at::<ADDRESS>(word);
     } else {
-        registers.write(Register::at(ADDRESS), word);
+        registers.write(const { Register::at(ADDRESS) }, word);
     }
 }
 

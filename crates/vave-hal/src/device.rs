@@ -16,7 +16,7 @@ use vave_project::{FlashPlace, PLACE_BYTES};
 use crate::{
     HEADER_WORDS, Hardware, Refusal,
     registers::{RamWord, Register, Registers},
-    routine::{self, ERASE_SECTOR, Facts, Job, Look, PROGRAM_PAGE, SPI_FINISHED},
+    routine::{self, ERASE_SECTOR, Facts, Job, Look, PROGRAM_PAGE, SPI_ENABLE, SPI_FINISHED},
     step::{COMMAND, ON_ITS_WAY},
     store_range::{place_address, window_address},
 };
@@ -85,6 +85,46 @@ const fn to_next(number: i32, next: u32) -> u32 {
         "the step behind a byte looks like its end"
     );
     distance
+}
+
+/// Takes the step to r12, and goes to the label 3 if SPI0 is off or shows the end of a byte.
+macro_rules! take_step {
+    ($label:literal) => {
+        concat!(
+            "r12 = [{step}+0]\n",
+            "r11 = {control}\n",
+            "r11 = [r11+0]\n",
+            "if ((r11 & {finished}) != 0) goto 3f\n",
+            $label
+        )
+    };
+}
+
+/// Sends a byte with the instructions `$send` if the step in r12 fits, and stores the next step.
+/// It adds what `$compared` adds before the comparison, and what `$next` adds to the next step.
+/// In the end, r12 is 0 if the byte was sent.
+macro_rules! send_by_step {
+    ($compared:literal, $send:literal, $next:literal) => {
+        concat!(
+            "r11 = {to_mark}\n",
+            "r12 += r11\n",
+            $compared,
+            "if (r12 != {here}) goto 3f\n",
+            "r11 = 0\n",
+            "[{step}+0] = r11\n",
+            "r11 = {to_data}\n",
+            "r12 += r11\n",
+            $send,
+            "r12 -= r11\n",
+            "r11 = {to_next}\n",
+            "r12 += r11\n",
+            $next,
+            "[{step}+0] = r12\n",
+            "r12 = 0\n",
+            "r11 = 0\n",
+            "3:"
+        )
+    };
 }
 
 impl Registers for Direct {
@@ -365,29 +405,12 @@ impl Registers for Direct {
             // here by itself with the address of a byte that was just sent.
             unsafe {
                 asm!(
-                    "r12 = [{step}+0]",
-                    "r11 = {control}",
-                "r11 = [r11+0]",
-                    "if ((r11 & 0x8000) != 0) goto 3f",
-                    "if ((r11 & 8) == 0) goto 3f",
-                    "r11 = {to_mark}",
-                    "r12 += r11",
-                    "r12 += r13",
-                    "if (r12 != {here}) goto 3f",
-                    "r11 = 0",
-                    "[{step}+0] = r11",
-                    "r11 = {to_data}",
-                    "r12 += r11",
-                    "[r12++=-4] = r13",
-                    "r12 -= r11",
-                    "r11 = {to_next}",
-                    "r12 += r11",
-                    "[{step}+0] = r12",
-                    "r12 = 0",
-                    "r11 = 0",
-                    "3:",
+                    take_step!("if ((r11 & {enable}) == 0) goto 3f"),
+                    send_by_step!("r12 += r13\n", "[r12++=-4] = r13\n", ""),
                     step = in(reg) step,
                     control = const Register::SPI_CONTROL.address(),
+                    finished = const SPI_FINISHED,
+                    enable = const SPI_ENABLE,
                     out("r12") refused,
                     out("r11") _,
                     in("r13") u32::from(VALUE),
@@ -404,28 +427,12 @@ impl Registers for Direct {
             // erase and a program must not do. A jump to another transfer finds it in r13.
             unsafe {
                 asm!(
-                    "r12 = [{step}+0]",
-                    "r11 = {control}",
-                "r11 = [r11+0]",
-                    "if ((r11 & 0x8000) != 0) goto 3f",
-                    "if ((r11 & 8) == 0) goto 3f",
-                    "r11 = {to_mark}",
-                    "r12 += r11",
-                    "if (r12 != {here}) goto 3f",
-                    "r11 = 0",
-                    "[{step}+0] = r11",
-                    "r11 = {to_data}",
-                    "r12 += r11",
-                    "[r12+0] = {value}",
-                    "r12 -= r11",
-                    "r11 = {to_next}",
-                    "r12 += r11",
-                    "[{step}+0] = r12",
-                    "r12 = 0",
-                    "r11 = 0",
-                    "3:",
+                    take_step!("if ((r11 & {enable}) == 0) goto 3f"),
+                    send_by_step!("", "[r12+0] = {value}\n", ""),
                     step = in(reg) step,
                     control = const Register::SPI_CONTROL.address(),
+                    finished = const SPI_FINISHED,
+                    enable = const SPI_ENABLE,
                     out("r12") refused,
                     out("r11") _,
                     in("r13") u32::from(VALUE),
@@ -447,28 +454,12 @@ impl Registers for Direct {
         // SAFETY: As in `send`.
         unsafe {
             asm!(
-                "r12 = [{step}+0]",
-                "r11 = {control}",
-                "r11 = [r11+0]",
-                "if ((r11 & 0x8000) != 0) goto 3f",
-                "if ((r11 & 8) == 0) goto 3f",
-                "r11 = {to_mark}",
-                "r12 += r11",
-                "if (r12 != {here}) goto 3f",
-                "r11 = 0",
-                "[{step}+0] = r11",
-                "r11 = {to_data}",
-                "r12 += r11",
-                "[r12++=-4] = r13",
-                "r12 -= r11",
-                "r11 = {to_next}",
-                "r12 += r11",
-                "[{step}+0] = r12",
-                "r12 = 0",
-                "r11 = 0",
-                "3:",
+                take_step!("if ((r11 & {enable}) == 0) goto 3f"),
+                send_by_step!("", "[r12++=-4] = r13\n", ""),
                 step = in(reg) step,
                 control = const Register::SPI_CONTROL.address(),
+                finished = const SPI_FINISHED,
+                enable = const SPI_ENABLE,
                 out("r12") refused,
                 out("r11") _,
                 in("r13") byte,
@@ -488,16 +479,14 @@ impl Registers for Direct {
         // SAFETY: The assembly only reads the word and the control register of SPI0.
         unsafe {
             asm!(
-                "r12 = [{step}+0]",
-                "r11 = {control}",
-                "r11 = [r11+0]",
-                "if ((r11 & 0x8000) != 0) goto 3f",
-                "if ((r11 & 8) != 0) goto 4f",
+                take_step!("if ((r11 & {enable}) != 0) goto 4f"),
                 "3:",
                 "r12 = 0",
                 "4:",
                 step = in(reg) step,
                 control = const Register::SPI_CONTROL.address(),
+                finished = const SPI_FINISHED,
+                enable = const SPI_ENABLE,
                 out("r12") taken,
                 out("r11") _,
                 options(nostack),
@@ -519,26 +508,11 @@ impl Registers for Direct {
         unsafe {
             asm!(
                 "r12 -= r11",
-                "r11 = {to_mark}",
-                "r12 += r11",
-                "if (r12 != {here}) goto 3f",
-                "r11 = 0",
-                "[{step}+0] = r11",
-                "r11 = {to_data}",
-                "r12 += r11",
-                "[r12++=-4] = r13",
-                "1:",
-                ".pushsection .vave_address_marks, \"\", @progbits",
-                ".long 1b, 1",
-                ".popsection",
-                "r12 -= r11",
-                "r11 = {to_next}",
-                "r12 += r11",
-                "r12 += r13",
-                "[{step}+0] = r12",
-                "r12 = 0",
-                "r11 = 0",
-                "3:",
+                send_by_step!(
+                    "",
+                    "[r12++=-4] = r13\n1:\n.pushsection .vave_address_marks, \"\", @progbits\n.long 1b, 1\n.popsection\n",
+                    "r12 += r13\n"
+                ),
                 step = in(reg) step,
                 inout("r12") taken => refused,
                 inout("r11") before => _,
@@ -638,7 +612,7 @@ impl Registers for Direct {
                 "r13 = {address}",
                 "{word} = [r13+0]",
                 "r13 = 0",
-                address = const ADDRESS,
+                address = const Register::at(ADDRESS).address(),
                 word = out(reg) word,
                 out("r13") _,
                 options(nostack),
@@ -655,7 +629,7 @@ impl Registers for Direct {
                 "r11 = {address}",
                 "[r11+0] = {word}",
                 "r11 = 0",
-                address = const ADDRESS,
+                address = const Register::at(ADDRESS).address(),
                 word = in(reg) word,
                 out("r11") _,
                 options(nostack),

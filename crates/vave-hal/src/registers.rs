@@ -48,8 +48,39 @@ impl Register {
     /// The state of the cache of the window.
     pub const CACHE: Self = Self(0x01ee_e008);
 
+    const ALL: [Self; 20] = [
+        Self::FLASH_CONTROL,
+        Self::FLASH_BASE,
+        Self::DESCRAMBLING,
+        Self::PLAIN_LAST,
+        Self::PLAIN_FIRST,
+        Self::COPY_CONTROL,
+        Self::PORT_D_OUTPUT,
+        Self::PORT_D_DIRECTION,
+        Self::PIN_OWNER,
+        Self::CORE_RESET,
+        Self::TIMER4_COUNT,
+        Self::SPI_CONTROL,
+        Self::SPI_SPEED,
+        Self::SPI_DATA,
+        Self::AUDIO_CONTROL,
+        Self::AUDIO_BUFFER,
+        Self::AUDIO_HALF,
+        Self::EXCEPTION_ENTRY,
+        Self::CPU1_CONTROL,
+        Self::CACHE,
+    ];
+
+    /// Returns the register at an address, and fails while compiling if there is none.
     pub(crate) const fn at(address: u32) -> Self {
-        Self(address)
+        let mut rest: &[Self] = &Self::ALL;
+        while let [register, others @ ..] = rest {
+            if register.0 == address {
+                return *register;
+            }
+            rest = others;
+        }
+        panic!("no register has this address")
     }
 
     /// Returns the address.
