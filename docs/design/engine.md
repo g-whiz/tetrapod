@@ -300,7 +300,7 @@ Two chops at a time take these cycles in the slowest block of their kernels, wit
 
 A second stretched chop adds about 48,600 cycles to `sampler-stretch-alone` and to `sampler-stretch`, which is 5.2% of a block (calculated).
 
-By the call graph of the image, the function that renders a tick uses at most 1,208 bytes of stack, through the tail of a replaced chop. Its own frame has 284 bytes.
+The function that renders a tick uses the most stack through the tail of a replaced chop. Section 11.1 gives the limits.
 
 #### 4.2.5. Waveforms
 
@@ -509,8 +509,8 @@ Two voices fit beside the scenes of Section 8.2 of `docs/design/instrument.md`. 
 | The most expensive settings | Two stretched chops and a tail | 67.7% | 85.4% | 91.5% | At least 23 |
 
 - Every case stays below the limits of 97% with turning knobs and of 20 pictures a second, and no block is late.
-- The demo song of these builds starts a chop with the length of a bar every 8 steps, or every 4 steps for the rows with a tail. Section 8.2 there compares the chops of the unchanged demo song in one group and in none, which shows the cost of the second voice alone.
-- The mean rises by less than the second voice costs, because CPU0 waited for CPU1 in many blocks before. With the unchanged demo song, that wait falls from 5.1% to 8.6% of the time to 1.6% to 4.4%.
+- The demo song of these builds starts a chop with the length of a bar every 8 steps, or every 4 steps for the rows with a tail. Section 8.2 there gives the cost of the second voice alone, from the chops of the unchanged demo song in one group and in none.
+- The mean rises by less than the second voice costs, because CPU0 waited for CPU1 in many blocks before. With the unchanged demo song, that wait falls from about 5 to 9% of the time to about 2 to 4%.
 - On the unit, the model was up to 5% too low on CPU0. The dearest case would then need 96.1% (calculated), which is still below the limit. No build with two voices has run on the unit.
 
 The tracks do not use the plan for overload yet (Section 10.1). Until then, a late block has this effect, which is a proposal:
@@ -790,7 +790,7 @@ The slowest block of the kernel is the one in which 4 new notes take over all vo
 
 The kernel `synthesizer-plain` plays the same chords with an envelope that opens the filter and an LFO that moves the width of the pulse. Its slowest block takes 28,880 cycles for the modulation and 81,834 for the synthesizer. The frequency of an oscillator and the coefficient of a filter are calculated only when the pitch or the cutoff has changed. This saved about 1,800 cycles in that block of an earlier build, and cost about 150 where everything moves. Reading the parameters that no voice modulates only once for all voices was rejected. It saved less than 50 cycles there and cost 2,400 in the slowest block of the kernel `synthesizer`.
 
-By the call graph of the image, the kernels use at most 1,748 bytes of stack, through the filter of a voice. The function that renders a block has a frame of 888 bytes.
+The kernels use the most stack through the filter of a voice. Section 11.1 gives the limits.
 
 #### Filter Envelope and Key Tracking
 
@@ -1591,7 +1591,7 @@ A change of the insert runs the old and the new one for 256 frames, and a change
 
 The modulation is dearer in such a block, because the patch changes too. The other figures leave out this block. The kernel `inserts` changes three slots at once and takes 169,217 with the modulation in its slowest block. The other cases come from trials with other modules in it. A change of a filter's `Type` takes 10,400 more for the length of its fade (measured in an earlier build).
 
-Section 5.5 of `docs/design/benchmark.md` lists the quiet passage as a trial beside the load, and an estimate of the worst case has to add it. The kernel `inserts` needs 2,136 bytes of stack, by the frames of its functions in the linked image, of which 812 hold the values of all ticks and other variables of the kernel. The deepest path goes through a moving EQ. Section 11.1 lists its depth from the slot onwards.
+Section 5.5 of `docs/design/benchmark.md` lists the quiet passage as a trial beside the load, and an estimate of the worst case has to add it.
 
 The tests turn each knob by one step of 1/128 under a sine of 55 Hz, and change every insert but the distortion into every other one under 40 and 55 Hz. The values are the loudest clicks in the measure of Section 12.1, whose limit is -48.5 dB (measured in simulation):
 
@@ -1748,7 +1748,7 @@ These ideas were rejected:
 - Peaks from every second frame: a tone at a quarter of the sample rate can have all samples of one half at 0, so the error has no limit. The check for samples that are not finite needs every sample too.
 - The level of an effect as a factor in `Master`: it saves nothing in a block in which the user turns that level, so the worst case stays.
 
-By the call graph of the image, the kernel needs 2,240 bytes of stack, and its largest frame, that of the reverb, has 1,096 bytes. Both keep the limits of Section 11.1.
+The stack of the kernel and its largest frame, that of the reverb, keep the limits of Section 11.1.
 
 #### 8.2.4. DC Blocker
 
@@ -2240,29 +2240,13 @@ These limits are proposals. They hold for each core on which the engine runs:
 - Large values are built in place, in the static that holds them. A function that returns a large value, or takes one by value, can put a copy into the frame of each function on the way.
 - A function that builds a large value does not call the code that renders, because its frame would stay below all of it.
 
-On CPU0 the engine shares the main stack with the main loop. Of its 16 KiB (Section 7.1 of `docs/design/architecture.md`), 1 KiB stays unused. Section 5 of `docs/design/device-toolchain.md` gives the deepest path of the main stack with the engine in the release build. `Save::step`, the deepest function of the project store, takes 3,848 bytes (Section 9 of `docs/design/project-format.md`), so it must not be called from the code that renders. On CPU1, a stack of 8 KiB would hold the 6 KiB, the 1 KiB that stays unused, and 1 KiB for the worker.
+On CPU0 the engine shares the main stack with the main loop. Of its 16 KiB (Section 7.1 of `docs/design/architecture.md`), 1 KiB stays unused. `just check-device-stack-depth` prints the deepest path of each stack in both builds (Section 5 of `docs/design/device-toolchain.md`). `Save::step`, the deepest function of the project store, takes almost 4 KiB (Section 9 of `docs/design/project-format.md`), so it must not be called from the code that renders. On CPU1, a stack of 8 KiB would hold the 6 KiB, the 1 KiB that stays unused, and 1 KiB for the worker.
 
-The limits leave room for what exists. These depths include every function below the named one (calculated from linked device images with the firmware profile):
+The limits leave room for what exists. The deepest path of the engine goes through `Track::render`, `Kit::render`, and `Kit::start`, and takes a little more than half of the 6 KiB. The largest frames are those of `Instrument::replace`, which builds the new instrument of a load, of `Track::render`, of the delay, of `Kit::start`, and of the reverb. A new drum model adds to that of `Kit::start`, which builds each hit.
 
-| Function | Bytes |
-| --- | --- |
-| `Reverb::process` | 1,768 |
-| `TrackModulation::tick` | 588 |
-| `Synthesizer::render` | 768 |
-| `Sampler::render` | 624 |
-| `Kit::render`, the deepest of the three | 1,788, through `Kit::start` |
-| `InsertSlot::play` | 1,980, through a distortion whose type and mix change |
-| `Chain::apply_events` | 1,172 |
-| The function of the kernel `synthesizer` that makes a synthesizer in its place | 112 |
-| `Instrument::replace`, which starts a new instrument in its place | 164 |
-| `ReverbSend::run`, through `Reverb::render_next` | 1,772 |
-| `Track::render`, with the frame of the kernels `song-*`, into which the compiler puts it | 3,328, through `Kit::render` |
+`Synthesizer::new` returns the synthesizer by value, and a function that stores the result has a frame of 2,544 bytes, which is above the limit of 2 KiB. Only tests on the host use it. A track therefore starts from the constant `Synthesizer::EMPTY`, which then follows the patch. `Sampler::new` also returns by value, but `Instrument::replace`, which stores the result, keeps the limit. Rust does not promise that a constant reaches its place without a copy, so a new compiler can change this.
 
-The largest frames of the engine in these songs are those of `Instrument::replace` with 1,296 bytes, which builds the new instrument of a load, of `Track::render` with 1,232 bytes, of the delay with 1,100, of `Kit::start` with 1,004, and of the reverb with 892. A new drum model adds to that of `Kit::start`, which builds each hit.
-
-`Synthesizer::new` returns the synthesizer by value, and a function that stores the result has a frame of 2,544 bytes, which is above the limit of 2 KiB. Only tests on the host use it. A track therefore starts from the constant `Synthesizer::EMPTY`, which then follows the patch. `Sampler::new` also returns by value, but `Instrument::replace` has a frame of only 116 bytes. Rust does not promise that a constant reaches its place without a copy, so a new compiler can change these figures.
-
-`vave-dsp-check` uses up to 5,388 bytes (Section 5 of `docs/design/device-toolchain.md`). Its function `FullLoad::start_with` has a frame of 4,188 bytes, because it builds tracks and effects on the stack. The engine would exceed both limits if it started its modules that way.
+In `vave-dsp-check`, the function `FullLoad::start_with` has a frame of about 4 KiB, because it builds tracks and effects on the stack. The engine would exceed both limits if it started its modules that way.
 
 `just check-device-frame-sizes` checks each frame in `vave-dsp-check` and not their sum (Section 5 of `docs/design/device-toolchain.md`). `just check-device-stack-depth` covers the calls of the engine on CPU0 once the firmware contains it.
 

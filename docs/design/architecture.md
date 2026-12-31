@@ -497,7 +497,7 @@ This is the division that the project aims for. The owner decided on the end of 
 
 The four rows from `0x04000` to `0xE8000` are the application area, with 912 KiB. Breaks, drum hits, and wavetables have 256 KiB, which is 16 KiB more than the starting point of the owner for samples (OD-21). The wavetables share this space since OD-226. The figure for projects follows from their number (OD-58).
 
-The code of 2026-12-31 ends below `0x8E000`, which leaves 88 KiB for its growth (calculated). Two C firmwares have images of 492 and 563 KiB (Section 5.1 of `docs/research/feasibility.md`), so code size is a constraint and CI reports the size of each device image.
+The code has to end before `0xA4000`, and `just device-size` prints its present size. Two C firmwares have images of 492 and 563 KiB (Section 5.1 of `docs/research/feasibility.md`), so code size is a constraint and CI reports the size of each device image.
 
 The projects lie in `0xEA000..0xFE000` in every build that saves them, because projects that are stored at another place would be lost. Two steps are left to this division, and both come before the first release:
 
