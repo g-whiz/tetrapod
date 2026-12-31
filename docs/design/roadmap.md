@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-30 |
+| Date | 2026-12-31 |
 | Applies to | The order of the work, from the repository to the full feature set |
 
 ## Abstract
@@ -14,7 +14,7 @@ The work starts with the repository, a toolchain proof, and a safe way to recove
 
 The owner decided the milestones, their order, and the content of the first playable version on 2026-12-22, and added glide to that version on 2026-12-23 (OD-46). The acceptance criteria, the work on the recovery core before M4, the place of the battery answer, the bootstrap sessions, and the limits on flashing that Section 3 states are proposals. Section 6 marks the parts of its order that the owner decided. OD numbers refer to Section 3 of `docs/design/architecture.md`.
 
-Progress is recorded in Project Status of `AGENTS.md`, never here.
+Progress is recorded in the GitHub issues, never here.
 
 ## 2. Terminology
 

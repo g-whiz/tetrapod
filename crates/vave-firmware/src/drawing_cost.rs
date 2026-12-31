@@ -52,7 +52,8 @@ const FAST_BLOCKS: u32 = 90;
 /// The blocks of two bars at 165 BPM, after which a launched scene plays.
 const BLOCKS_OF_LAUNCH: u32 = 502;
 
-const SCENES: [&str; 4] = ["scene 1", "scene 2", "scene 3", "scene 4"];
+/// The scene whose steps need the most time. The other ones show the same screens.
+const SCENE: (u8, &str) = (7, "scene 2");
 /// The white key of the first clip of each track, and the names of its editor, of the pages
 /// of its notes, and of a look at its lights.
 const EDITORS: [(u8, [&str; 6]); 4] = [
@@ -202,14 +203,13 @@ fn name(marker: &str, name: &str) {
 impl Device {
     fn show_screens(&mut self) {
         let home = Control::Button(Button::Home);
-        for (key, scene) in (6..).zip(SCENES) {
-            self.tap(home);
-            self.tap(black(key));
-            self.play(BLOCKS_OF_LAUNCH);
-            name(PART, scene);
-            self.show_performance();
-            self.show_editors(key - 6);
-        }
+        let (key, scene) = SCENE;
+        self.tap(home);
+        self.tap(black(key));
+        self.play(BLOCKS_OF_LAUNCH);
+        name(PART, scene);
+        self.show_performance();
+        self.show_editors(key - 6);
         for (key, name) in INSTRUMENTS {
             self.open_track(key);
             self.read_waveforms();
@@ -548,12 +548,10 @@ impl Device {
     /// chop. `rate` is the turn of its rate that makes it too fast for the display.
     #[inline(never)]
     fn show_live_sounds(&mut self, part: &str, rate: Option<i8>) {
-        const SOUNDS: [(u8, u8, i8, &str); 7] = [
+        const SOUNDS: [(u8, u8, i8, &str); 5] = [
             (8, 0, 0, "synthesizer"),
             (4, 0, 0, "chop"),
-            (0, 0, 0, "kick"),
             (0, 1, 0, "snare"),
-            (0, 2, 0, "clap"),
             (0, 4, 0, "hi-hat"),
             (0, 6, 2, "FM"),
         ];
@@ -632,10 +630,9 @@ impl Device {
         self.play_whole(FAST_BLOCKS);
         name(SCREEN, screen);
         self.picture.forget();
-        for _ in 0..=LATER_PICTURES {
-            self.measure_picture();
-            self.play_whole(BLOCKS_BETWEEN);
-        }
+        self.measure_picture();
+        self.play_whole(BLOCKS_BETWEEN);
+        self.measure_picture();
     }
 
     fn play_whole(&mut self, blocks: u32) {

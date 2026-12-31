@@ -8,50 +8,62 @@ import signal
 import subprocess
 import sys
 import time
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from ci_plan import DOCUMENTS, GROUPS, HARMLESS, QUICK, PlanError, finished_groups, plan
 
 USAGE = """usage: ci-scope decide
        ci-scope hide-documents
        ci-scope report
 
-What the jobs of CI use to leave out checks that a run for another commit has done.
+What the workflow of CI uses to leave out checks that another run has done, and to share
+the others between jobs.
 
-decide looks for a complete run of the workflow in this repository for the files of
-HEAD, or for files that differ from them only in documents. Appends code=skip, with
-the reference commit and the number of its run, to the file GITHUB_OUTPUT when it
-finds one, and code=run in every other case, also when GitHub does not answer.
-Documents are AGENTS.md, CLAUDE.md, and the Markdown files under docs/. A run counts
-when all of this is true:
-- It was started by a push to this repository, and it succeeded in the last 7 days,
-  because the versions of some check tools are not pinned.
-- Each of its jobs succeeded, and none was skipped. A run that left out checks itself
-  therefore never counts, and a chain of changed documents leads back to a run that did
-  every check.
-The search looks at the newest 100 runs, those of the same branch first. It ends after
-the files of 10 complete runs, or after 5 minutes, and then every check runs.
+CI has two stages. The quick checks run for every push. The complete set, which is all groups
+of scripts/ci_plan.py, runs for each push to main, and before the merge of a branch that
+changed a file outside the harmless ones there.
+
+decide looks for each group for a run that counts for the files of HEAD, and plans the jobs of
+all other groups. It appends the jobs of both stages and the runs that count as JSON to the
+file GITHUB_OUTPUT. A run counts for a group when all of this is true:
+- A push or a person started it in this repository in the last 7 days, because the versions of
+  some check tools are not pinned.
+- Every job of the group ran in it and succeeded, whatever became of its other jobs.
+- HEAD differs from its commit only in documents. On a branch, the groups beside the quick one
+  allow any harmless file. A file that no rule names, also a new one, is not harmless.
+A run started by a person does every check. The search looks at the newest 100 runs, those of
+the same files, of the same branch, and of main first. It ends after the files of 8 runs,
+after the jobs of 25, or after a minute, because every push waits for it. Every group without
+a run that counts then runs, also when GitHub does not answer.
 
 hide-documents removes the documents from the working tree without a change that git
-status shows. The jobs that decide may skip run it first. A build, a test, or a check
-that reads a document then fails in them, so nothing that depends on a document can be
-left out unnoticed.
+status shows. The jobs with checks run it first. A build, a test, or a check that reads a
+document then fails in them, so nothing that depends on a document can be left out
+unnoticed.
 
 report is the last job. It reads the results of the others as JSON from NEEDS, writes
-to GITHUB_STEP_SUMMARY which checks ran for this commit and which commit the others
-count from, and fails unless each job succeeded, or was skipped because decide said so."""
+to GITHUB_STEP_SUMMARY which groups ran for this commit and which run the others count
+from, and fails unless each job succeeded, or had no checks to run. A complete set on main
+that a newer push replaced is reported as such, and does not count for any commit."""
 
 WORKFLOW = "ci.yml"
 SCOPE_JOB = "scope"
-# These run for every commit.
-ALWAYS = (SCOPE_JOB, "documents")
-# The name of the last job of a run that did every check, which the workflow repeats.
-COMPLETE = "Every check ran for this commit"
+STAGES = (QUICK, "complete")
+MAIN = "main"
+EVENTS = ("push", "workflow_dispatch")
 MAXIMUM_AGE = datetime.timedelta(days=7)
 # Each of these costs a fetch.
-MAXIMUM_COMPARED = 10
+MAXIMUM_COMPARED = 8
+# Each of these costs a request.
+MAXIMUM_READ = 25
 # A stalled connection must end long before the time limit of the job, which would fail.
 COMMAND_LIMIT_S = 60
 STOP_LIMIT_S = 5
-SEARCH_LIMIT_S = 300
-DOCUMENT = re.compile(r"(AGENTS|CLAUDE)\.md|docs/.+\.md")
+SEARCH_LIMIT_S = 60
+DOCUMENT = re.compile(DOCUMENTS)
 HIDDEN = ("/*", "!/AGENTS.md", "!/CLAUDE.md", "!/docs/**/*.md")
 OBJECT = re.compile(r"[0-9a-f]{40}")
 PLAIN_MODES = ("000000", "100644")
@@ -93,79 +105,81 @@ def github(path):
 
 
 def recent_runs(repository):
-    path = f"repos/{repository}/actions/workflows/{WORKFLOW}/runs?event=push&status=success&per_page=100"
     oldest = datetime.datetime.now(datetime.UTC) - MAXIMUM_AGE
     return [
         run
-        for run in github(path)["workflow_runs"]
-        if run["event"] == "push"
+        for run in github(f"repos/{repository}/actions/workflows/{WORKFLOW}/runs?status=completed&per_page=100")["workflow_runs"]
+        if run["event"] in EVENTS
         and run["status"] == "completed"
-        and run["conclusion"] == "success"
         and run["head_repository"]["full_name"] == repository
         and OBJECT.fullmatch(run["head_sha"])
         and datetime.datetime.fromisoformat(run["created_at"]) > oldest
     ]
 
 
-def is_complete(repository, run):
+def groups_of(repository, run):
     answer = github(f"repos/{repository}/actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100")
-    jobs = answer["jobs"]
-    return (
-        answer["total_count"] == len(jobs)
-        and all(job["conclusion"] == "success" for job in jobs)
-        and any(job["name"] == COMPLETE for job in jobs)
-    )
+    return finished_groups(answer["jobs"]) if answer["total_count"] == len(answer["jobs"]) else set()
 
 
-def differs_only_in_documents(tree, run):
-    commit = run["head_sha"]
+def changes_since(tree, commit):
+    """Returns the paths that differ, or None if the commit is gone or a path is no plain file."""
     try:
         output_of("git", "fetch", "--quiet", "--no-tags", "--depth=1", "--filter=blob:none", "origin", commit)
     except ScopeError as error:
         # A commit of a deleted branch can be gone, and another run may still count.
         print(f"ci-scope: {error}", file=sys.stderr)
-        return False
+        return None
     fields = output_of("git", "diff-tree", "-r", "-z", "--raw", "--no-renames", f"{commit}^{{tree}}", tree).split("\0")
-    changes = zip(fields[::2], fields[1::2])
-    return all(
-        all(mode in PLAIN_MODES for mode in change.lstrip(":").split()[:2]) and DOCUMENT.fullmatch(path)
-        for change, path in changes
-    )
+    if any(mode not in PLAIN_MODES for change in fields[:-1:2] for mode in change.lstrip(":").split()[:2]):
+        return None
+    return fields[1::2]
 
 
-def find_reference(repository):
-    """Returns the run that counts for HEAD and what it has in common with it, or None."""
+def find_references(repository):
+    """Returns for each group the run that counts for HEAD, if there is one."""
     end = time.monotonic() + SEARCH_LIMIT_S
     tree = output_of("git", "rev-parse", "HEAD^{tree}").strip()
-    runs = recent_runs(repository)
-    for run in runs:
-        if run["head_commit"]["tree_id"] == tree and is_complete(repository, run):
-            return run, "has the same files"
-    others = [run for run in runs if run["head_commit"]["tree_id"] != tree]
     branch = os.environ.get("GITHUB_REF_NAME")
-    others.sort(key=lambda run: run["head_branch"] != branch)
+    runs = recent_runs(repository)
+    runs.sort(key=lambda run: (run["head_commit"]["tree_id"] != tree, run["head_branch"] != branch, run["head_branch"] != MAIN))
+    found = {}
     compared = 0
-    for run in others:
-        if compared == MAXIMUM_COMPARED or time.monotonic() > end:
-            print(f"ci-scope: the search ended after it compared the files of {compared} complete runs", file=sys.stderr)
+    for run in runs[:MAXIMUM_READ]:
+        has_same_files = run["head_commit"]["tree_id"] == tree
+        if len(found) == len(GROUPS):
             break
-        if is_complete(repository, run):
+        if compared == MAXIMUM_COMPARED or time.monotonic() > end:
+            print(f"ci-scope: the search ended after it compared the files of {compared} runs", file=sys.stderr)
+            break
+        finished = groups_of(repository, run) - set(found)
+        if not finished:
+            continue
+        changes = []
+        if not has_same_files:
             compared += 1
-            if differs_only_in_documents(tree, run):
-                return run, "differs only in documents"
-    return None
+            changes = changes_since(tree, run["head_sha"])
+        if changes is None:
+            continue
+        for name in finished:
+            ignored = DOCUMENTS if name == QUICK or branch == MAIN else HARMLESS
+            if all(re.fullmatch(ignored, path) for path in changes):
+                found[name] = {"commit": run["head_sha"], "run": int(run["id"])}
+    return found
 
 
 def decide():
-    try:
-        found = find_reference(os.environ["GITHUB_REPOSITORY"])
-    except (ScopeError, LookupError, TypeError, ValueError) as error:
-        print(f"ci-scope: every check runs, because the runs cannot be read: {error!r}", file=sys.stderr)
-        found = None
-    lines = ["code=run"]
-    if found:
-        run, relation = found
-        lines = ["code=skip", f"commit={run['head_sha']}", f"run={int(run['id'])}", f"relation={relation}"]
+    found = {}
+    if os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
+        try:
+            found = find_references(os.environ["GITHUB_REPOSITORY"])
+        except (ScopeError, LookupError, TypeError, ValueError) as error:
+            print(f"ci-scope: every check runs, because the runs cannot be read: {error!r}", file=sys.stderr)
+    lines = []
+    for stage in STAGES:
+        names = [name for name in GROUPS if name not in found and (name == QUICK) == (stage == QUICK)]
+        lines.append(f"{stage}={json.dumps([{'name': job['name'], 'toolchain': job['toolchain'], 'work': json.dumps(job)} for job in plan(names)])}")
+    lines.append(f"counted={json.dumps(found)}")
     print("\n".join(lines))
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         output.write("\n".join(lines) + "\n")
@@ -182,27 +196,33 @@ def hide_documents():
 
 def report():
     needs = json.loads(os.environ["NEEDS"])
-    scope = needs[SCOPE_JOB]["outputs"]
-    has_skipped = scope.get("code") == "skip"
-    expected = {job: "skipped" if has_skipped and job not in ALWAYS else "success" for job in needs}
+    outputs = needs[SCOPE_JOB]["outputs"]
+    shards = {stage: json.loads(outputs.get(stage) or "null") for stage in STAGES}
+    counted = json.loads(outputs.get("counted") or "{}")
+    expected = {job: "skipped" if shards.get(job) == [] else "success" for job in needs}
+    is_replaced = os.environ.get("GITHUB_REF_NAME") == MAIN and needs["complete"]["result"] == "cancelled"
+    if is_replaced:
+        expected["complete"] = "cancelled"
     wrong = [job for job in needs if needs[job]["result"] != expected[job]]
     server, repository = os.environ["GITHUB_SERVER_URL"], os.environ["GITHUB_REPOSITORY"]
-    lines = ["| Job | Result |", "| --- | --- |"]
-    for job, state in needs.items():
-        result = state["result"]
-        if result == "skipped" and expected[job] == "skipped":
-            result = f"did not run, counts from {scope['commit']}"
-        lines.append(f"| {job} | {result} |")
-    if has_skipped:
-        lines += [
-            "",
-            f"Compared with this commit, {scope['commit']} {scope['relation']}. Every check ran for it in",
-            f"{server}/{repository}/actions/runs/{scope['run']}.",
-        ]
-    elif not wrong:
-        lines += ["", f"{COMPLETE}."]
+    lines = ["| Checks | Result |", "| --- | --- |"]
+    for name in GROUPS:
+        stage = QUICK if name == QUICK else "complete"
+        jobs = [shard for shard in shards[stage] or [] if shard["name"].startswith(f"{name} ")]
+        if name in counted:
+            run = counted[name]
+            result = f"count from {run['commit']} in {server}/{repository}/actions/runs/{run['run']}"
+        elif jobs:
+            result = f"{len(jobs)} jobs in the stage {stage}, which ended with {needs[stage]['result']}"
+        else:
+            result = "neither ran nor count from another run"
+            wrong.append(name)
+        lines.append(f"| {name} | {result} |")
+    lines += [f"| {job} | {state['result']} |" for job, state in needs.items() if job not in STAGES]
+    if is_replaced:
+        lines += ["", "The complete set was cancelled, by a newer push or by a person, so it does not count for this commit."]
     if wrong:
-        lines += ["", f"These jobs did not end as they must: {', '.join(wrong)}."]
+        lines += ["", f"These did not end as they must: {', '.join(wrong)}."]
     print("\n".join(lines))
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
         summary.write("\n".join(lines) + "\n")
@@ -221,7 +241,7 @@ def main(argv):
         return 2
     try:
         return COMMANDS[argv[0]]()
-    except ScopeError as error:
+    except (ScopeError, PlanError) as error:
         print(f"ci-scope: {error}", file=sys.stderr)
         return 1
 

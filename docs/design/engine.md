@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-30 |
+| Date | 2026-12-31 |
 | Applies to | The portable crate `vave-engine`, of which every step in Section 15 exists except a part of 15 and a part of 17: tracks, instruments, voices, inserts, sends, mixer, and safety limiter |
 
 ## Abstract
@@ -2569,7 +2569,7 @@ Steps 10 and 11 need no other source file, except the two modules beside the sam
 | 10 | `kit.rs`, `kit/` | `kit.rs`, `kit/` | 4.3, 5.6 |
 | 11 | `sampler.rs`, `sampler/`, `chops.rs`, `waveform.rs` | `sampler.rs`, `sampler/`, `chops.rs`, `waveforms.rs` | 4.2, 5.2 |
 
-A step that finds a fault in a shared module fixes it in a change of its own, which is merged first. The documentation of the crate in `lib.rs` and Project Status of `AGENTS.md` say which instruments do not exist. Each step corrects these sentences last, after it has taken over `main`.
+A step that finds a fault in a shared module fixes it in a change of its own, which is merged first. The documentation of the crate in `lib.rs` says which instruments exist. Each step corrects it last, after it has taken over `main`.
 
 The longest chain is 2, 3, 7, one of 9 to 11, 14, 15, 17, with step 8 beside step 7.
 

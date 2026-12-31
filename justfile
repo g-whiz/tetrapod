@@ -18,9 +18,17 @@ check: check-documents check-advisories check-code
 [group('checks')]
 check-documents: check-prose check-prose-self-test check-typos check-doc-references check-doc-references-self-test check-doctest-attributes check-doctest-attributes-self-test
 
-# Run the checks that read no Markdown: shell, the self-tests of the other checkers, TOML formatting, workflows, the jobs of CI, the map and the tables of the interface, the Rust checks that no target affects, and the Rust checks on the host
+# Run the checks that read no Markdown: shell, the short self-tests of the other checkers, TOML formatting, workflows, the jobs of CI, the map and the tables of the interface, the Rust checks that no target affects, the Rust checks on the host, the build with the declared Rust version, the host tool for the Raspberry Pi 2, and the page of the interface
 [group('checks')]
-check-code: check-shell check-commit-message-self-test check-rust-comments-self-test check-doc-headings-self-test check-feature-docs-self-test check-workflow-pins-self-test check-lint-tables-self-test merge-branch-self-test interface-page-self-test page-files-self-test publish-page-self-test flash-gate-self-test emulator-queue-self-test check-toml check-workflows check-workflow-pins check-ci-jobs check-ci-jobs-self-test ci-scope-self-test check-interface-map check-interface-map-self-test check-interface-controls check-breaks check-breaks-self-test check-interface-shapes check-rust check-host
+check-code: check-shell check-commit-message-self-test check-rust-comments-self-test check-doc-headings-self-test check-feature-docs-self-test check-workflow-pins-self-test check-lint-tables-self-test interface-page-self-test page-files-self-test publish-page-self-test check-toml check-workflows check-workflow-pins check-ci-jobs check-ci-jobs-self-test ci-scope-self-test check-interface-map check-interface-map-self-test check-interface-controls check-breaks check-breaks-self-test check-interface-shapes check-rust check-host check-host-msrv unit-build interface-page-build
+
+# Run the self-tests that need more than some seconds, and those of the device checks. CI runs them on main, and before the merge of a branch that changed more than harmless files
+[group('checks')]
+check-self-tests: merge-branch-self-test flash-gate-self-test emulator-queue-self-test check-device-tests check-device-self-test-others
+
+# Run the checks that take long and find a fault that can wait for a day. CI runs them when it runs check-self-tests
+[group('checks')]
+check-long: test-host-long coverage check-host-features check-device-log check-device-song-times check-device-core-times check-device-ram-reader check-device-ram-timing emulator-page-build
 
 # Check the prose of Markdown files and of Rust documentation comments in the given files, or in every Markdown and Rust file when none are given
 [group('checks')]
@@ -34,10 +42,10 @@ check-prose *paths:
 check-prose-self-test:
     @python3 -I scripts/self-test-checker check-prose
 
-# Run shellcheck on every shell script and on the shell inside every recipe
+# Run shellcheck on every shell script and on the shell inside every recipe, or only on the given files
 [group('checks')]
-check-shell:
-    @scripts/check-shell
+check-shell *paths:
+    @scripts/check-shell "$@"
 
 # Check a commit message file for attribution, non-ASCII text, and subject format
 [group('checks')]
@@ -145,22 +153,32 @@ check-workflow-pins *paths:
 check-workflow-pins-self-test:
     @python3 -I scripts/self-test-checker check-workflow-pins
 
-# Check that the jobs of CI together run every check of check and of check-device, and that the last job waits for every other one
+# Check that the groups of CI hold every check of check and of check-device once, that no group ignores a file that its checks need, and that the workflow runs what is planned
 [group('checks')]
 check-ci-jobs:
     @python3 -I scripts/check-ci-jobs
 
-# Check with changed copies of the workflow, the justfile, and a script that check-ci-jobs finds each check that no job runs
+# Check with changed copies of the workflow, the justfile, and the plan that check-ci-jobs finds each check that no job runs
 [group('checks')]
 check-ci-jobs-self-test:
     @python3 -I scripts/self-test-ci-jobs
+
+# Do the work of one job of CI with "run", or print the jobs that CI plans for the given groups of checks, or for all, with "plan"
+[group('checks')]
+ci-shard +ARGUMENTS:
+    @scripts/ci-shard "$@"
+
+# Write the measured times of the CI run with this number into scripts/ci-times.txt
+[group('checks')]
+ci-times RUN:
+    @scripts/ci-shard times "$1"
 
 # Carry out one step of the choice of jobs in CI: decide, hide-documents, or report. Only the workflow sets what decide and report read
 [group('checks')]
 ci-scope ACTION:
     @scripts/ci-scope "$1"
 
-# Check in a throwaway repository with a stand-in for gh that CI skips jobs only when a complete run counts for the commit, and that its last job fails when a check did not run
+# Check in a throwaway repository with a stand-in for gh that CI leaves out a group of checks only when a run of it counts for the commit, and that its last job fails when a check did not run
 [group('checks')]
 ci-scope-self-test:
     @python3 -I scripts/self-test-ci-scope
@@ -221,9 +239,9 @@ fmt:
     cargo fmt --all -- "${files[@]}"
     taplo fmt
 
-# Run the Rust checks that no target affects: comments, headings, doctest attributes, feature documentation, lint tables, formatting, and unused dependencies
+# Run the Rust checks that no target affects: comments, headings, feature documentation, lint tables, formatting, and unused dependencies
 [group('checks')]
-check-rust: check-rust-comments check-doc-headings check-doctest-attributes check-feature-docs check-lint-tables check-fmt check-unused-deps
+check-rust: check-rust-comments check-doc-headings check-feature-docs check-lint-tables check-fmt check-unused-deps
 
 # Run the Rust checks that compile for the host: Clippy, documentation, doctests, and tests
 [group('host')]
@@ -341,27 +359,35 @@ device-build IMAGE:
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-device-tests check-device-self-test check-device-images check-device-package check-device-scenes check-device-store-read check-device-store-sector check-device-store-projects
+check-device: check-device-builds check-device-tests check-device-self-test check-device-images check-device-package
 
-# Run the part of check-device that tests the emulator runner, the checks of the programs for download mode, and that a build gives the same image in every directory, which CI runs beside the other parts
+# Run the part of check-device that tests the emulator runner, the checks of the programs for download mode, and that a build gives the same image in every directory, with the other self-tests
 [group('device')]
 check-device-tests: check-emulator-runner test-emulator-runner check-device-ram-reader-self-test check-device-ram-timing-self-test ram-code-propose-self-test check-device-same-image
 
-# Run the part of check-device that checks the images, the RAM reader, and the timing program, and reports the image sizes
+# Build both images for the unit, and check their recovery core, clock switch, stacks, code in RAM, direct access to the flash, wide multiplies, crates, and sizes, all without the emulator. CI does this for every change of the code
 [group('device')]
-check-device-images: check-device-sound check-device-silence check-device-dsp check-device-cost-table check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-frame-sizes check-device-ram-code check-device-flash-code check-device-wide-math check-device-build-record check-device-prototype check-device-store check-device-song-times check-device-core-times device-drawing-cost check-device-ram-reader check-device-ram-timing device-size
+check-device-builds: check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-ram-code check-device-flash-code check-device-wide-math check-device-build-record device-size
 
-# Check that the release build starts the display with the whole list of commands, shows its screens and lights, obeys the keys, plays the song no louder than a quarter of full scale, answers status requests, that its emulator build also logs, and that its default build holds no address of the log register
+# Run the part of check-device that plays the images in the emulator, and check the frames of the engine
 [group('device')]
-check-device-sound: (device-build "vave-firmware") (device-build "vave-firmware-emulator")
+check-device-images: check-device-sound (check-device-scene "limit") check-device-dsp check-device-cost-table check-device-frame-sizes check-device-prototype device-drawing-cost check-device-store check-device-store-read check-device-store-sector check-device-store-projects
+
+# Check that the release build starts the display with the whole list of commands, shows its screens and lights, obeys the keys, plays the song no louder than a quarter of full scale, answers status requests, and that it holds no address of the log register
+[group('device')]
+check-device-sound: (device-build "vave-firmware")
     @scripts/emulator-runner run -- sound target/device/vave-firmware.bin
+
+# Check that the release build with the log of the emulator does the same as check-device-sound asks for, and writes its log
+[group('device')]
+check-device-log: (device-build "vave-firmware-emulator")
     @scripts/emulator-runner run -- sound-with-log target/device/vave-firmware-emulator.bin
 
-# Check that each scene of the song in the release build plays without a late block and with at least 15 pictures a second and with moving water in the time that the chip needs by the model of its caches, also with three insert effects on each track, and with four modulators on each track, and with both, where the modulators also move an equalizer on each track, and with stretched chops, steep filters, the distortion that needs the most time, and a macro that turns as well
+# For the figures of every setup, which CI does not need: check that each scene of the song in the release build plays without a late block and with at least 15 pictures a second and with moving water in the time that the chip needs by the model of its caches, also with three insert effects on each track, and with four modulators on each track, and with both, where the modulators also move an equalizer on each track, and with stretched chops, steep filters, the distortion that needs the most time, and a macro that turns as well
 [group('device')]
 check-device-scenes: (check-device-scene "sound") (check-device-scene "effects") (check-device-scene "modulation") (check-device-scene "everything") (check-device-scene "costliest")
 
-# Run one part of check-device-scenes, which CI runs beside the others: sound, effects, modulation, everything, or costliest
+# Run one part of check-device-scenes: sound, effects, modulation, everything, or costliest. The part limit plays only the two slowest scenes of costliest, which CI does because no other scene comes as close to the limits
 [group('device')]
 check-device-scene SETUP: (device-build "vave-firmware")
     @scripts/emulator-runner run -- "$1-in-time" target/device/vave-firmware.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
@@ -393,10 +419,10 @@ check-device-recovery-block: (device-build "vave-firmware") (device-build "vave-
     @scripts/emulator-runner run -- recovery-block target/device/vave-firmware.bin target/device/vave-firmware-test.bin target/device/vave-recovery-core.bin
     @scripts/recovery-hashes
 
-# Check that the clock switch of each firmware image is in RAM and stays there, and that its timing loops are aligned and hold only the additions that the firmware counts
+# Check that the clock switch of the release build and the test build is in RAM and stays there, and that its timing loops are aligned and hold only the additions that the firmware counts
 [group('device')]
-check-device-clock-code: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator")
-    @scripts/check-clock-code target/device/vave-firmware.elf target/device/vave-firmware-test.elf target/device/vave-firmware-emulator.elf
+check-device-clock-code: (device-build "vave-firmware") (device-build "vave-firmware-test")
+    @scripts/check-clock-code target/device/vave-firmware.elf target/device/vave-firmware-test.elf
 
 # Check that no path through the release build or the test build can use up the main stack or the stack of the interrupts
 [group('device')]
@@ -420,10 +446,10 @@ check-device-ram-code: (device-build "vave-firmware") (device-build "vave-firmwa
 check-device-wide-math: (device-build "vave-firmware") (device-build "vave-firmware-test")
     @scripts/check-wide-math target/device/vave-firmware.elf target/device/vave-firmware-test.elf
 
-# Check that no firmware image, and not the larger image of the interface, holds the storage routine of the board support crate or a direct constant that reaches the registers of the flash
+# Check that neither the release build nor the test build, the two images for the unit, holds the storage routine of the board support crate or a direct constant that reaches the registers of the flash
 [group('device')]
-check-device-flash-code: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-prototype")
-    @scripts/check-flash-code target/device/vave-firmware.elf target/device/vave-firmware-test.elf target/device/vave-firmware-emulator.elf target/device/vave-prototype.elf
+check-device-flash-code: (device-build "vave-firmware") (device-build "vave-firmware-test")
+    @scripts/check-flash-code target/device/vave-firmware.elf target/device/vave-firmware-test.elf
 
 # Build both images of the firmware once more in another directory with a copy of the toolchain, and check that they are the same byte for byte
 [group('device')]
@@ -502,22 +528,22 @@ check-device-store: (device-build "vave-store-check")
 
 # Check the linked code and the record of the test build that looks at the flash chip at its start and may write nothing. check-device-package-image runs its scenarios, also with a chip and a controller that fail
 [group('device')]
-check-device-store-read: (device-build "vave-firmware") (device-build "vave-firmware-store-read") (check-device-store-build "store-read")
+check-device-store-read: (check-device-store-build "vave-firmware-store-read")
 
 # Check the same of the test build that also writes one sector of the project area on request. check-device-package-image runs its scenarios, in which it writes only this sector and stops when the chip fails
 [group('device')]
-check-device-store-sector: (device-build "vave-firmware") (device-build "vave-firmware-store-sector") (check-device-store-build "store-sector")
+check-device-store-sector: (check-device-store-build "vave-firmware-store-sector")
 
-# Check one of the two test builds that use the flash driver, store-read or store-sector, which has to be built, as vave-firmware has to be
+# Check one of the two test builds that use the flash driver, vave-firmware-store-read or vave-firmware-store-sector
 [group('device')]
-check-device-store-build KIND:
-    @scripts/check-flash-code "--$1" "target/device/vave-firmware-$1.elf"
-    @scripts/check-build-record "target/device/vave-firmware-$1.record" "target/device/vave-firmware-$1.bin"
-    @scripts/check-crates "target/device/vave-firmware-$1.record"
-    @scripts/check-ram-code crates/vave-firmware/ram-code.txt "target/device/vave-firmware-$1.elf"
-    @scripts/check-clock-code "target/device/vave-firmware-$1.elf"
-    @scripts/check-stack-depth "target/device/vave-firmware-$1.elf"
-    @scripts/check-wide-math "target/device/vave-firmware-$1.elf"
+check-device-store-build IMAGE: (device-build "vave-firmware") (device-build IMAGE)
+    @scripts/check-flash-code "--${1#vave-firmware-}" "target/device/$1.elf"
+    @scripts/check-build-record "target/device/$1.record" "target/device/$1.bin"
+    @scripts/check-crates "target/device/$1.record"
+    @scripts/check-ram-code crates/vave-firmware/ram-code.txt "target/device/$1.elf"
+    @scripts/check-clock-code "target/device/$1.elf"
+    @scripts/check-stack-depth "target/device/$1.elf"
+    @scripts/check-wide-math "target/device/$1.elf"
 
 # Check the audible build that saves projects with the checks of a release build, that it writes only the project area, and what it does when a save fails or loses its power
 [group('device')]
@@ -548,7 +574,7 @@ recovery-inputs:
 
 # Check that the device checks reject images that they must not accept, and that the dependency hash changes with everything that can alter the recovery functions, and that the check of the build rejects unsafe code that the hashes do not show
 [group('device')]
-check-device-self-test: (check-device-self-test-rest "all")
+check-device-self-test: (check-device-self-test-rest "all") check-recovery-hashes-self-test check-build-record-self-test
 
 # Run the device checks on one image that they must reject after a run of every recovery scenario: download-mode or reset-stack, or one part of it with -1 or -2 at the end, which CI runs beside the others
 [group('device')]
@@ -564,14 +590,22 @@ check-device-self-test-part PART:
 recovery-failures PART: (check-device-self-test-part PART) (device-build "vave-firmware") (device-build "vave-firmware-test")
     @scripts/self-test-device-checks --print "$1"
 
-# Run the parts of check-device-self-test that need no run of every recovery scenario, which CI runs beside the others
+# Run the parts of check-device-self-test that need no run of every recovery scenario
 [group('device')]
-check-device-self-test-others: (check-device-self-test-rest "others")
+check-device-self-test-others: (check-device-self-test-rest "others") check-recovery-hashes-self-test check-build-record-self-test
 
 [private]
 check-device-self-test-rest PART: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype") (device-build "vave-store-check") (device-build "vave-firmware-store") (device-build "vave-firmware-store-read") (device-build "vave-firmware-store-sector")
     @scripts/self-test-device-checks "$1"
+
+# Check that the dependency hash changes with everything that can alter the recovery functions
+[group('device')]
+check-recovery-hashes-self-test: (device-build "vave-firmware") (device-build "vave-firmware-test")
     @scripts/self-test-recovery-hashes
+
+# Check that check-device-build-record rejects unsafe code that the recovery hashes do not show, and outside crates that somebody changed
+[group('device')]
+check-build-record-self-test: (device-build "vave-firmware") (device-build "vave-firmware-test")
     @scripts/self-test-build-record
 
 # Estimate the cycles of the slowest block and of a busy one, with each of their parts and its largest cost in any block, and of a frame of both decoders for samples, from the instructions that the emulator runs
@@ -637,7 +671,7 @@ core-times FILE:
 instruction-times FILE:
     @scripts/song-times-table --instructions "$1"
 
-# Estimate the cycles that each screen of the interface needs, for a whole picture, for a later one, and for the slowest step, from the instructions that the emulator runs. The four scenes of the demo play, then full clips, and then clips with long notes. Fails when a step needs more than 20 % of a block of audio
+# Estimate the cycles that each screen of the interface needs, for a whole picture, for a later one, and for the slowest step, from the instructions that the emulator runs. One scene of the demo plays, then full clips, and then clips with long notes. Fails when a step needs more than 20 % of a block of audio
 [group('device')]
 device-drawing-cost: (device-build "vave-drawing-cost")
     @scripts/emulator-runner run -- drawing-cost target/device/vave-drawing-cost.bin
@@ -646,7 +680,7 @@ device-drawing-cost: (device-build "vave-drawing-cost")
 pinned_toolchain := "1.100.1"
 
 # Build vave-unit, the program that talks to the unit, as a static binary for the Raspberry Pi 2 into target/armv7-unknown-linux-musleabihf/release/vave-unit. Installs the pinned Rust release for it when that is missing
-[group('device')]
+[group('host')]
 unit-build:
     @scripts/unit-build "{{ pinned_toolchain }}"
 
@@ -750,9 +784,9 @@ page-files-self-test:
 interface-page PORT="8643": interface-page-build
     @scripts/serve-page target/interface-page "$1"
 
-# Report the size of each device image
+# Report the size of the release build, the test build, and each other device image that was built before
 [group('device')]
-device-size: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-store") (device-build "vave-firmware-store-read") (device-build "vave-firmware-store-sector") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype") (device-build "vave-drawing-cost") (device-build "vave-store-check")
+device-size: (device-build "vave-firmware") (device-build "vave-firmware-test")
     @scripts/device-size
 
 # Run Clippy, rustdoc, and the feature documentation check on the emulator runner, which is a workspace of its own

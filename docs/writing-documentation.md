@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Living document |
-| Date | 2026-12-22 |
+| Date | 2026-12-31 |
 | Applies to | Every Markdown document and all API documentation in this repository |
 
 ## Abstract
@@ -70,7 +70,7 @@ A document has these sections in this order. An author omits an optional section
 
 A design document separates owner decisions from proposals. An author MUST NOT present a proposal as decided, because an agent then builds on a choice that the owner never made.
 
-A design document describes a design, never progress. Status, completion dates, and test counts go only into Project Status of `AGENTS.md`, because a copy in a design document goes stale with the next change.
+A design document describes a design, never progress. Status, completion dates, and test counts go only into the GitHub issues, because a copy in a design document goes stale with the next change. A design document may still say that a part is not built yet.
 
 The Security Considerations section states the threat model, what is out of scope, and the residual risk. For a crate it covers unsafe code, untrusted input, build scripts, and dependencies. The Operational Considerations section of a crate lists every Cargo feature with its default, the supported targets, and the failure modes with the recovery for each.
 

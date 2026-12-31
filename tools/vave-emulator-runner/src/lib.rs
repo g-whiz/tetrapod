@@ -93,7 +93,7 @@ pub use ram_timing_report::{TimingReport, report_ram_timing};
 pub use recovery::{Build, Part, RecoveryError, check_recovery, check_recovery_within};
 pub use results::{ResultsError, check_results};
 pub use saving::check_saving;
-pub use scenes::{SceneLoad, SceneSetup, check_scenes, record_scenes};
+pub use scenes::{ALL_SCENES, SLOWEST_SCENES, SceneLoad, SceneSetup, check_scenes, record_scenes};
 pub use song_times::{SongReport, measure_songs, measure_songs_in_time, record_songs};
 pub use step_times::{step_8, time_instructions};
 pub use store::{StoreError, check_store};

@@ -10,13 +10,14 @@ use std::{
 };
 
 use vave_emulator_runner::{
-    BlockCost, Build, CacheShape, ChipModel, Cost, CostFigure, ImageCost, InterruptModel,
-    MissCycles, Output, Package, Part, RamTimingCheck, SceneLoad, SceneSetup, ScreenCost,
-    SongReport, Step, StopAt, check_block, check_instrument, check_prototype, check_ram_reader,
-    check_ram_timing, check_recovery, check_results, check_saving, check_scenes, check_store,
-    compare_cost_table, emulator_package, holds_log_register, largest_stages, measure_cost,
-    measure_drawing, measure_songs, measure_songs_in_time, record, record_scenes, record_songs,
-    report_ram_timing, step_8, time_instructions,
+    ALL_SCENES, BlockCost, Build, CacheShape, ChipModel, Cost, CostFigure, ImageCost,
+    InterruptModel, MissCycles, Output, Package, Part, RamTimingCheck, SLOWEST_SCENES, SceneLoad,
+    SceneSetup, ScreenCost, SongReport, Step, StopAt, check_block, check_instrument,
+    check_prototype, check_ram_reader, check_ram_timing, check_recovery, check_results,
+    check_saving, check_scenes, check_store, compare_cost_table, emulator_package,
+    holds_log_register, largest_stages, measure_cost, measure_drawing, measure_songs,
+    measure_songs_in_time, record, record_scenes, record_songs, report_ram_timing, step_8,
+    time_instructions,
 };
 use vave_kernels::{BLOCK_FRAMES, RESULTS_END, load::Stage};
 use vave_ram_timing::{CASES, FIRST_COMMAND, IMAGE_START, RESULT_WORDS, RESULTS_START, Results};
@@ -35,6 +36,7 @@ const USAGE: &str = "usage: vave-emulator-runner CHECK IMAGE ...
        vave-emulator-runner effects-in-time IMAGE CODE DATA INTERRUPT
        vave-emulator-runner everything-in-time IMAGE CODE DATA INTERRUPT
        vave-emulator-runner costliest-in-time IMAGE CODE DATA INTERRUPT
+       vave-emulator-runner limit-in-time IMAGE CODE DATA INTERRUPT
        vave-emulator-runner ram-timing-estimate PROGRAM OUTPUT
        vave-emulator-runner ram-timing-executed PROGRAM OUTPUT
        vave-emulator-runner ram-timing-arguments
@@ -119,7 +121,8 @@ track, modulation-in-time after they have assigned four modulators on each track
 everything-in-time after both, where the modulators also move an equalizer on each
 track. costliest-in-time also stretches each chop and moves the cycles, makes each
 filter steep, chooses the distortion that needs the most time, and turns a macro that
-moves 8 values. With effects, the knobs also turn on their pages.
+moves 8 values. limit-in-time does the same as costliest-in-time with only the two
+slowest scenes. With effects, the knobs also turn on their pages.
 ram-timing-estimate writes the results that PROGRAM would give if the lowest
 estimate were right, in the form that ram-timing-report reads.
 ram-timing-executed runs the check ram-timing, and writes the address of each
@@ -142,12 +145,13 @@ const RECOVERY: [(&str, Option<Build>, Option<Part>); 7] = [
     ("recovery-test-1", Some(Build::Test), Some(Part::First)),
     ("recovery-test-2", Some(Build::Test), Some(Part::Second)),
 ];
-const IN_TIME: [&str; 5] = [
+const IN_TIME: [&str; 6] = [
     "sound-in-time",
     "effects-in-time",
     "modulation-in-time",
     "everything-in-time",
     "costliest-in-time",
+    "limit-in-time",
 ];
 const HOLDS_LOG_REGISTER: &str = "the image holds the address of the log register";
 
@@ -394,18 +398,23 @@ fn sound_in_time(
         "effects-in-time" => SceneSetup::Effects,
         "modulation-in-time" => SceneSetup::Modulators,
         "everything-in-time" => SceneSetup::Everything,
-        "costliest-in-time" => SceneSetup::Costliest,
+        "costliest-in-time" | "limit-in-time" => SceneSetup::Costliest,
         _ => SceneSetup::Plain,
+    };
+    let numbers = if check == "limit-in-time" {
+        SLOWEST_SCENES
+    } else {
+        ALL_SCENES
     };
     let image = match fs::read(path) {
         Ok(image) => image,
         Err(error) => return file_error(path, &error),
     };
-    let scenes = model.and_then(|model| check_scenes(&image, model, setup));
+    let scenes = model.and_then(|model| check_scenes(&image, model, setup, numbers));
     let line = |scene: &SceneLoad| format!("\n  {scene}");
     let summary = scenes.map(|scenes| {
         let lines: String = scenes.iter().map(line).collect();
-        format!("plays every scene without a late block in the time of the model{lines}")
+        format!("plays each of these scenes without a late block in the time of the model{lines}")
     });
     report(path, summary)
 }

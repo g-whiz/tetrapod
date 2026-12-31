@@ -314,7 +314,7 @@ The methods for the goals OD-23 and OD-24 are proposals: PROP-4 for the cores, a
 
 ## 4. Crates
 
-Project Status of `AGENTS.md` says which crates exist. The names of crates that do not exist yet are proposals.
+The directory `crates/` shows which crates exist. The names of crates that do not exist yet are proposals.
 
 | Crate | Kind | Content |
 | --- | --- | --- |

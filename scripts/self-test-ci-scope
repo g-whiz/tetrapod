@@ -11,13 +11,17 @@ from pathlib import Path
 USAGE = """usage: self-test-ci-scope
 
 Runs ci-scope in throwaway repositories with a program in place of gh, and fails
-unless it leaves out checks only when a complete run counts for the commit, hides
-each document, and fails for a job that did not run although it had to. Nothing
-reaches GitHub."""
+unless it leaves out a group of checks only when a run of this group counts for the
+commit, hides each document, and fails for a job that did not run although it had to.
+Nothing reaches GitHub."""
 
-SCOPE = Path(__file__).resolve().parent / "ci-scope"
+SCRIPTS = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPTS))
+sys.dont_write_bytecode = True
+
+from ci_plan import GROUPS, QUICK
+
 REPOSITORY = "owner/project"
-COMPLETE = "Every check ran for this commit"
 GH = """#!/usr/bin/env python3
 import json, os, sys
 answers = json.load(open(os.environ["FAKE_ANSWERS"]))
@@ -25,8 +29,27 @@ if sys.argv[1] != "api" or sys.argv[2] not in answers:
     sys.exit("gh: HTTP 404")
 print(json.dumps(answers[sys.argv[2]]))
 """
-RUNS = f"repos/{REPOSITORY}/actions/workflows/ci.yml/runs?event=push&status=success&per_page=100"
-JOBS = ("scope", "documents", "check", "device")
+RUNS = f"repos/{REPOSITORY}/actions/workflows/ci.yml/runs?status=completed&per_page=100"
+ALL = tuple(GROUPS)
+COMPLETE = tuple(name for name in ALL if name != QUICK)
+# What the plan of a group reads, with one recipe for each group.
+JUSTFILE = """
+check-code:
+    true
+check-device-builds:
+    true
+check-device-images:
+    true
+check-device-package-image PART:
+    true
+check-device-self-test-images PART:
+    true
+check-self-tests:
+    true
+check-long:
+    true
+"""
+PARTS = "#!/usr/bin/env bash\nprintf '%s\\n' one others\n"
 
 
 class Failure(Exception):
@@ -35,8 +58,11 @@ class Failure(Exception):
 
 class Case:
     def __init__(self, work):
-        self.scope = SCOPE
         self.work = work
+        self.scope = work / "scripts/ci-scope"
+        self.scope.parent.mkdir()
+        for name in ("ci-scope", "ci_plan.py"):
+            (self.scope.parent / name).write_text((SCRIPTS / name).read_text())
         self.origin = work / "origin"
         self.runs = []
         self.answers = {}
@@ -61,6 +87,8 @@ class Case:
         self.git(self.origin, "config", "uploadpack.allowAnySHA1InWant", "true")
         self.base = self.commit(
             {"AGENTS.md": "a", "CLAUDE.md": "a", "docs/one.md": "a", "docs/design/two.md": "a", "docs/map.toml": "a", "code/read.md": "a", "main.rs": "a"}
+            | {"crates/vave-ui/src/lib.rs": "a", "crates/vave-project/src/lib.rs": "a", "crates/vave-recovery/src/lib.rs": "a"}
+            | {"justfile": JUSTFILE, "scripts/ci-times.txt": "", "scripts/check-device-package": PARTS, "scripts/self-test-device-checks": PARTS}
         )
 
     def git(self, directory, *arguments):
@@ -81,7 +109,9 @@ class Case:
         self.git(self.origin, "commit", "--quiet", "--allow-empty", "--message", "Change")
         return self.git(self.origin, "rev-parse", "HEAD")
 
-    def add_run(self, commit, jobs=None, last=COMPLETE, total=None, **changes):
+    def add_run(self, commit, groups=ALL, states=None, jobs=None, total=None, **changes):
+        """Adds a run in which these groups succeeded, each in two jobs. `states` gives other
+        results of jobs, and `jobs` other jobs."""
         number = len(self.runs) + 1
         run = {
             "id": number,
@@ -96,9 +126,8 @@ class Case:
             **changes,
         }
         self.runs.insert(0, run)
-        results = [{"name": name, "conclusion": "success"} for name in (*JOBS, last)]
-        for result in results:
-            result["conclusion"] = (jobs or {}).get(result["name"], "success")
+        names = ["scope", "documents", *(f"stage / {name} {part} of 2" for name in groups for part in (1, 2)), "result"]
+        results = [{"name": name, "conclusion": (states or {}).get(name, "success")} for name in jobs or names]
         self.answers[f"repos/{REPOSITORY}/actions/runs/{number}/jobs?filter=latest&per_page=100"] = {
             "total_count": len(results) if total is None else total,
             "jobs": results,
@@ -120,94 +149,76 @@ class Case:
             check=False,
         )
 
-    def decide(self):
+    def expect(self, counted, **environment):
+        """Expects that these groups count from these commits, and that all others run."""
         self.answers.setdefault(RUNS, {"workflow_runs": self.runs})
         (self.work / "answers").write_text(json.dumps(self.answers))
-        result = self.call(self.clone(), "decide")
+        result = self.call(self.clone(), "decide", **environment)
         if result.returncode != 0:
             raise Failure(f"decide exited {result.returncode}: {result.stderr}")
-        return dict(line.split("=", 1) for line in (self.work / "output").read_text().splitlines())
+        found = dict(line.split("=", 1) for line in (self.work / "output").read_text().splitlines())
+        commits = {name: run["commit"] for name, run in json.loads(found["counted"]).items()}
+        planned = [{shard["name"].split(" ")[0] for shard in json.loads(found[stage])} for stage in ("quick", "complete")]
+        if commits != counted or planned != [{QUICK} - set(counted), set(COMPLETE) - set(counted)]:
+            raise Failure(f"expected {counted} to count, found {commits}, and jobs for {planned}")
 
-    def expect_skip(self, commit, relation):
-        found = self.decide()
-        if found.get("code") != "skip" or found["commit"] != commit or found["relation"] != relation:
-            raise Failure(f"expected to skip for {commit}, which {relation}, found {found}")
-
-    def expect_run(self):
-        found = self.decide()
-        if found != {"code": "run"}:
-            raise Failure(f"expected every check to run, found {found}")
+    def expect_all(self, commit, **environment):
+        self.expect(dict.fromkeys(ALL, commit), **environment)
 
 
 def no_run(case):
-    case.expect_run()
+    case.expect({})
 
 
 def same_files(case):
     # A squash gives another commit with the same files.
     case.add_run(case.base)
     case.commit_all()
-    case.expect_skip(case.base, "has the same files")
+    case.expect_all(case.base)
 
 
-def changed_document(case):
-    case.add_run(case.base)
-    case.commit({"AGENTS.md": "b", "docs/one.md": None, "docs/design/new.md": "b"})
-    case.expect_skip(case.base, "differs only in documents")
-
-
-def chain_of_documents(case):
-    case.add_run(case.base)
-    second = case.commit({"docs/one.md": "b"})
-    case.add_run(second, jobs={"device": "skipped"}, last="The checks of the code count from commit")
-    case.commit({"docs/one.md": "c"})
-    case.expect_skip(case.base, "differs only in documents")
-
-
-def long_chain_of_documents(case):
-    case.add_run(case.base)
-    for text in range(12):
-        commit = case.commit({"docs/one.md": f"{text}"})
-        case.add_run(commit, jobs={"device": "skipped"}, last="The checks of the code count from commit")
-    case.commit({"docs/one.md": "end"})
-    case.expect_skip(case.base, "differs only in documents")
-
-
-def many_complete_runs(own_branch):
+def changed(files, *counted):
     def test(case):
-        case.add_run(case.base, head_branch="feature/new" if own_branch else "feature/other")
-        for text in range(10):
-            case.add_run(case.commit({"main.rs": f"{text}"}))
-        case.commit({"main.rs": "a", "docs/one.md": "b"})
-        if own_branch:
-            case.expect_skip(case.base, "differs only in documents")
-        else:
-            case.expect_run()
+        case.add_run(case.base)
+        case.commit(files)
+        case.expect(dict.fromkeys(counted, case.base))
 
     return test
 
 
-def chain_without_its_start(case):
-    case.commit({"main.rs": "b"})
-    second = case.commit({"docs/one.md": "b"})
+def groups_of_several_runs(case):
+    """A change of the screens, then one of a document. The last commit counts from both runs."""
     case.add_run(case.base)
-    case.add_run(second, jobs={"device": "skipped"}, last="The checks of the code count from commit")
+    second = case.commit({"crates/vave-ui/src/lib.rs": "b"})
+    case.add_run(second, groups=["quick"])
+    case.commit({"docs/one.md": "b"})
+    case.expect({**dict.fromkeys(ALL, case.base), "quick": second})
+
+
+def chain_without_its_start(case):
+    """The run of the second commit left out what the first one changed."""
+    case.add_run(case.base)
+    case.commit({"crates/vave-recovery/src/lib.rs": "b"})
+    third = case.commit({"docs/one.md": "b"})
+    case.add_run(third, groups=["quick"])
     case.commit({"docs/one.md": "c"})
-    case.expect_run()
+    case.expect({"quick": third})
 
 
 def changed_back(case):
     case.add_run(case.base)
     case.commit({"main.rs": "b"})
     case.commit({"main.rs": "a"})
-    case.expect_skip(case.base, "has the same files")
+    case.expect_all(case.base)
 
 
-def changed(files):
+def many_runs(own_branch):
     def test(case):
-        case.add_run(case.base)
-        case.commit(files)
-        case.expect_run()
+        case.add_run(case.base, head_branch="feature/new" if own_branch else "feature/other")
+        for text in range(8):
+            case.add_run(case.commit({"main.rs": f"{text}"}))
+        case.commit({"main.rs": "a", "docs/one.md": "b"})
+        case.expect(dict.fromkeys(ALL, case.base) if own_branch else {})
 
     return test
 
@@ -217,35 +228,57 @@ def linked_document(case):
     (case.origin / "docs/one.md").unlink()
     (case.origin / "docs/one.md").symlink_to("../main.rs")
     case.commit_all()
-    case.expect_run()
+    case.expect({})
 
 
 def executable_document(case):
     case.add_run(case.base)
     (case.origin / "docs/one.md").chmod(0o755)
     case.commit_all()
-    case.expect_run()
+    case.expect({})
 
 
 def renamed_code(case):
     case.add_run(case.base)
     (case.origin / "main.rs").rename(case.origin / "docs/main.md")
     case.commit_all()
-    case.expect_run()
+    case.expect({})
 
 
 def other_run(**changes):
     def test(case):
         case.add_run(case.base, **changes)
-        case.expect_run()
+        case.expect({})
 
     return test
 
 
-def old_run(case):
-    created = datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=8)
-    case.add_run(case.base, created_at=created.isoformat())
-    case.expect_run()
+def failed_group(state):
+    """Another group of the same run still counts."""
+
+    def test(case):
+        case.add_run(case.base, conclusion="failure", states={"stage / recovery 2 of 2": state})
+        case.expect({name: case.base for name in ALL if name != "recovery"})
+
+    return test
+
+
+def created(days):
+    return (datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=days)).isoformat()
+
+
+def on_main(files, *counted):
+    def test(case):
+        case.add_run(case.base)
+        case.commit(files)
+        case.expect(dict.fromkeys(counted, case.base), GITHUB_REF_NAME="main")
+
+    return test
+
+
+def started_by_a_person(case):
+    case.add_run(case.base)
+    case.expect({}, GITHUB_EVENT_NAME="workflow_dispatch")
 
 
 def lost_commit(case):
@@ -253,27 +286,26 @@ def lost_commit(case):
     case.add_run(case.base)
     case.add_run(case.base, head_sha="0" * 40, head_commit={"tree_id": "0" * 40})
     case.commit({"docs/one.md": "b"})
-    case.expect_skip(case.base, "differs only in documents")
+    case.expect_all(case.base)
 
 
 def answer(value):
     def test(case):
         case.answers[RUNS] = value
-        case.expect_run()
+        case.expect({})
 
     return test
 
 
 def no_answer(case):
     (case.work / "bin/gh").write_text("#!/bin/sh\nexit 1\n")
-    case.expect_run()
+    case.expect({})
 
 
 def with_limit(case, name, seconds):
-    text, count = re.subn(rf"^{name} = \d+$", f"{name} = {seconds}", SCOPE.read_text(), flags=re.MULTILINE)
+    text, count = re.subn(rf"^{name} = \d+$", f"{name} = {seconds}", case.scope.read_text(), flags=re.MULTILINE)
     if count != 1:
         raise Failure(f"ci-scope holds no {name}")
-    case.scope = case.work / "ci-scope"
     case.scope.write_text(text)
 
 
@@ -281,7 +313,7 @@ def long_search(case):
     case.add_run(case.base)
     case.commit({"docs/one.md": "b"})
     with_limit(case, "SEARCH_LIMIT_S", -1)
-    case.expect_run()
+    case.expect({})
 
 
 def stalled(program):
@@ -295,7 +327,7 @@ def stalled(program):
         (case.work / "bin" / program).write_text(f"#!/bin/sh\n{stall}\n")
         (case.work / "bin" / program).chmod(0o755)
         with_limit(case, "COMMAND_LIMIT_S", 1)
-        case.expect_run()
+        case.expect({})
 
     return test
 
@@ -323,27 +355,24 @@ exec {real} "$@"
     )
     (case.work / "bin/git").chmod(0o755)
     with_limit(case, "COMMAND_LIMIT_S", 2)
-    case.expect_skip(case.base, "differs only in documents")
+    case.expect_all(case.base)
 
 
 def hides_documents(case):
     clone = case.clone()
     result = case.call(clone, "hide-documents")
     left = sorted(str(path.relative_to(clone)) for path in clone.rglob("*") if path.is_file() and ".git" not in path.parts)
-    if result.returncode != 0 or left != ["code/read.md", "docs/map.toml", "main.rs"]:
+    if result.returncode != 0 or left != sorted(HIDING_LEAVES):
         raise Failure(f"hide-documents exited {result.returncode} and left {left}: {result.stderr}")
     if case.git(clone, "status", "--porcelain"):
         raise Failure("hide-documents left a change")
 
 
-def reports(code, results, status, *texts):
+def reports(outputs, results, status, *texts, branch="feature/new"):
     def test(case):
-        outputs = {"code": code, "commit": "1" * 40, "run": "7", "relation": "has the same files"} if code == "skip" else {"code": code}
-        needs = {job: {"result": "success", "outputs": {}} for job in JOBS}
-        needs["scope"]["outputs"] = outputs
-        for job, result in results.items():
-            needs[job]["result"] = result
-        result = case.call(case.work, "report", NEEDS=json.dumps(needs))
+        needs = {job: {"result": results.get(job, "success"), "outputs": {}} for job in ("scope", "documents", "quick", "complete")}
+        needs["scope"]["outputs"] = {name: json.dumps(value) for name, value in outputs.items()}
+        result = case.call(case.work, "report", NEEDS=json.dumps(needs), GITHUB_REF_NAME=branch)
         summary = (case.work / "summary").read_text() if (case.work / "summary").exists() else ""
         if result.returncode != status or not all(text in summary for text in texts):
             raise Failure(f"report exited {result.returncode}: {summary}{result.stderr}")
@@ -351,32 +380,64 @@ def reports(code, results, status, *texts):
     return test
 
 
-SKIPPED = {"check": "skipped", "device": "skipped"}
+HIDING_LEAVES = [
+    "code/read.md",
+    "crates/vave-project/src/lib.rs",
+    "crates/vave-recovery/src/lib.rs",
+    "crates/vave-ui/src/lib.rs",
+    "docs/map.toml",
+    "justfile",
+    "main.rs",
+    "scripts/check-device-package",
+    "scripts/ci-times.txt",
+    "scripts/self-test-device-checks",
+]
+COUNTED = {name: {"commit": "1" * 40, "run": 7} for name in ALL}
+RAN = {"quick": [{"name": "quick 1 of 1"}], "complete": [{"name": f"{name} 1 of 1"} for name in COMPLETE], "counted": {}}
+SKIPPED = {"quick": [], "complete": [], "counted": COUNTED}
+MIXED = {
+    "quick": [{"name": "quick 1 of 1"}],
+    "complete": [],
+    "counted": {name: run for name, run in COUNTED.items() if name != QUICK},
+}
+LOST = {**MIXED, "counted": {}}
+NONE = {"quick": "skipped", "complete": "skipped"}
 CASES = {
     "no run": no_run,
     "the same files": same_files,
-    "a changed document": changed_document,
-    "a chain of changed documents": chain_of_documents,
-    "a chain longer than the number of compared runs": long_chain_of_documents,
-    "more complete runs of other branches than are compared": many_complete_runs(False),
-    "as many, and an older one of the same branch": many_complete_runs(True),
-    "a chain after a change that no run checked": chain_without_its_start,
-    "a change that was taken back": changed_back,
-    "a changed source": changed({"main.rs": "b", "docs/one.md": "b"}),
+    "a changed document": changed({"AGENTS.md": "b", "docs/one.md": None, "docs/design/new.md": "b"}, *ALL),
+    "a changed screen": changed({"crates/vave-ui/src/lib.rs": "b", "docs/one.md": "b"}, *COMPLETE),
+    "a changed project store": changed({"crates/vave-project/src/lib.rs": "b"}),
+    "a changed file of a harmless crate that saves projects": changed({"crates/vave-demo/src/keeper.rs": "b"}),
+    "a new file of a screen": changed({"crates/vave-ui/src/new.rs": "b"}, *COMPLETE),
+    "a new build script of the same crate": changed({"crates/vave-ui/build.rs": "b"}),
+    "a new crate": changed({"crates/vave-new/src/lib.rs": "b"}),
+    "a changed recovery core": changed({"crates/vave-recovery/src/lib.rs": "b"}),
+    "any other source": changed({"main.rs": "b", "docs/one.md": "b"}),
     "a changed Markdown file beside the code": changed({"code/read.md": "b"}),
     "a changed file under docs that is no Markdown": changed({"docs/map.toml": "b"}),
     "a new README": changed({"README.md": "b"}),
+    "groups that count from different runs": groups_of_several_runs,
+    "a chain after a change that no run checked": chain_without_its_start,
+    "a change that was taken back": changed_back,
+    "more runs of other branches than are compared": many_runs(False),
+    "as many, and an older one of the same branch": many_runs(True),
     "a document that became a link": linked_document,
     "a document that became executable": executable_document,
     "code that was renamed to a document": renamed_code,
     "a run of another repository": other_run(head_repository={"full_name": "someone/project"}),
     "a run for a pull request": other_run(event="pull_request"),
-    "a failed run": other_run(conclusion="failure"),
-    "a run with a skipped job": other_run(jobs={"device": "skipped"}),
-    "a run with a failed job": other_run(jobs={"device": "failure"}),
-    "a run without the last job": other_run(last="page"),
+    "a run that has not ended": other_run(status="in_progress"),
+    "a run without jobs of a group": other_run(jobs=["scope", "documents", "checks", "result"]),
+    "a run that lacks a job of a group": other_run(jobs=[f"stage / {name} 1 of 2" for name in ALL]),
     "a run with more jobs than the answer": other_run(total=101),
-    "an old run": old_run,
+    "a group with a failed job": failed_group("failure"),
+    "a group with a skipped job": failed_group("skipped"),
+    "a group with a cancelled job": failed_group("cancelled"),
+    "an old run": other_run(created_at=created(8)),
+    "a changed document on main": on_main({"docs/one.md": "b"}, *ALL),
+    "a changed screen on main": on_main({"crates/vave-ui/src/lib.rs": "b"}),
+    "a run that a person starts": started_by_a_person,
     "a commit that is gone": lost_commit,
     "no answer": no_answer,
     "a search that takes too long": long_search,
@@ -386,14 +447,18 @@ CASES = {
     "an answer without runs": answer({"message": "Not Found"}),
     "an answer of another form": answer({"workflow_runs": [{"id": 1}]}),
     "the documents": hides_documents,
-    "a report of every check": reports("run", {}, 0, COMPLETE),
-    "a report of skipped jobs": reports("skip", SKIPPED, 0, f"| device | did not run, counts from {'1' * 40} |", "/actions/runs/7"),
-    "a report of a job that was skipped without a decision": reports("run", {"device": "skipped"}, 1, "must: device"),
-    "a report of a failed job": reports("run", {"device": "failure"}, 1, "must: device"),
-    "a report of a cancelled job": reports("run", {"check": "cancelled"}, 1, "must: check"),
-    "a report of skipped documents": reports("skip", {**SKIPPED, "documents": "skipped"}, 1, "must: documents"),
-    "a report of failed documents": reports("skip", {**SKIPPED, "documents": "failure"}, 1, "must: documents"),
-    "a report without a decision": reports("", {"scope": "failure"}, 1, "must: scope"),
+    "a report of every group": reports(RAN, {}, 0, "| quick | 1 jobs"),
+    "a report without a job of the checks": reports(SKIPPED, NONE, 0, f"| long | count from {'1' * 40} ", "/actions/runs/7"),
+    "a report of the quick stage": reports(MIXED, {"complete": "skipped"}, 0, "| quick | 1 jobs", "| long | count from"),
+    "a report of groups that are lost": reports(LOST, {"complete": "skipped"}, 1, "must: device, recovery, self-tests, long"),
+    "a report of a stage that was skipped without a decision": reports(MIXED, NONE, 1, "must: quick"),
+    "a report of a failed stage": reports(RAN, {"complete": "failure"}, 1, "must: complete"),
+    "a report of a cancelled stage": reports(RAN, {"complete": "cancelled"}, 1, "must: complete"),
+    "a report of a complete set that was replaced on main": reports(RAN, {"complete": "cancelled"}, 0, "does not count", branch="main"),
+    "a report of cancelled quick checks on main": reports(RAN, {"quick": "cancelled"}, 1, "must: quick", branch="main"),
+    "a report of skipped documents": reports(SKIPPED, {**NONE, "documents": "skipped"}, 1, "must: documents"),
+    "a report of failed documents": reports(SKIPPED, {**NONE, "documents": "failure"}, 1, "must: documents"),
+    "a report without a decision": reports({}, {**NONE, "scope": "failure"}, 1, "must: scope"),
 }
 
 

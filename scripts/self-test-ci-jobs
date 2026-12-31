@@ -11,201 +11,185 @@ that it reads, and fails unless it reports exactly what each change breaks."""
 
 SCRIPTS = Path(__file__).resolve().parent
 WORKFLOW = ".github/workflows/ci.yml"
+CHECKS = ".github/workflows/checks.yml"
 JUSTFILE = "justfile"
+PLAN = "scripts/ci_plan.py"
 PARTS = "scripts/self-test-device-checks"
 PACKAGE = "scripts/device-package"
-PACKAGE_PARTS = "scripts/check-device-package"
-SCOPE_CONDITION = "if: ${{ !cancelled() && needs.scope.outputs.code != 'skip' }}"
+FILES = (
+    WORKFLOW,
+    CHECKS,
+    JUSTFILE,
+    PLAN,
+    PARTS,
+    PACKAGE,
+    "scripts/check-ci-jobs",
+    "scripts/check-device-package",
+    "scripts/ci-times.txt",
+    "scripts/recovery-dependencies.txt",
+    "scripts/rust_lexer.py",
+    "scripts/workflow_lines.py",
+)
+STEP = "needs a step with a name and then exactly:"
+DECIDE_STEP = f"the job scope {STEP} id: decide | env: | GH_TOKEN: ${{{{ github.token }}}} | run: just ci-scope decide"
+SHARD_STEP = f"the job checks {STEP} env: | SHARD: ${{{{ matrix.shard.work }}}} | run: just ci-shard run"
+REPORT_STEP = f"the job result {STEP} env: | NEEDS: ${{{{ toJSON(needs) }}}} | run: just ci-scope report"
+COMPLETE_CONDITION = "if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.complete != '[]' }}"
+MATRIX = "shard: ${{ fromJSON(inputs.shards) }}"
 
 # A name, the file, the old and the new text of its first place, and what to report, or the
-# message if the checker cannot read the file.
-DECIDE_STEP = (
-    "the job scope needs a step with a name and then exactly: "
-    "id: decide | env: | GH_TOKEN: ${{ github.token }} | run: just ci-scope decide"
-)
-REPORT_STEP = (
-    "the job result needs a step with a name and then exactly: env: | NEEDS: ${{ toJSON(needs) }} | run: just ci-scope report"
-)
+# message if the checker cannot read a file.
 CASES = [
-    ("a scene in no job", WORKFLOW, "          - check-device-scene effects\n", "", ["no job runs: just check-device-scene effects"]),
     (
-        "a part of the self-test in no job",
-        WORKFLOW,
-        "          - check-device-self-test-images reset-stack-2\n",
-        "",
-        ["no job runs: just check-device-self-test-images reset-stack-2"],
+        "a check that just check-device alone holds",
+        JUSTFILE,
+        "check-device: check-device-builds",
+        "check-device: samples check-device-builds",
+        ["no group holds: just samples"],
     ),
     (
-        "a job outside the list of recipes",
-        WORKFLOW,
-        "          - check-device-scene sound\n",
-        "          # - check-device-scene sound\n",
-        ["no job runs: just check-device-scene sound"],
+        "a check that nothing runs",
+        JUSTFILE,
+        " check-device-core-times check-device-ram-reader ",
+        " check-device-ram-reader ",
+        ["no group holds a call of: just check-device-core-times"],
     ),
     (
-        "an image whose recovery scenarios are in no job",
-        WORKFLOW,
-        "          - check-device-package-image vave-firmware\n",
-        "",
-        ["no job runs: just check-device-package-image vave-firmware"],
+        "a check in two groups",
+        JUSTFILE,
+        "check-long: test-host-long",
+        "check-long: test-host test-host-long",
+        ["2 groups or jobs hold: just test-host"],
     ),
     (
-        "a part of the scenarios of an image in no job",
-        WORKFLOW,
-        "          - check-device-package-image vave-firmware-test 2\n",
-        "",
-        ["no job runs: just check-device-package-image vave-firmware-test 2"],
+        "a group without its recipe",
+        PLAN,
+        '("check-code", "check-device-builds")',
+        '("check-code", "check-device-builds", "missing")',
+        "the justfile has no recipe missing",
+    ),
+    (
+        "a harmless file of the recovery core",
+        PLAN,
+        "canvas|demo",
+        "canvas|recovery|demo",
+        "a branch may change crates/vave-recovery/src/lib.rs, which the recovery core depends on, without the complete set",
     ),
     (
         "a new image for the unit without recovery scenarios",
         PACKAGE,
         "    vave-firmware | vave-firmware-store) image=",
         "    vave-firmware | vave-firmware-store | vave-firmware-new) image=",
-        ["no job runs: just check-device-package-image vave-firmware-new"],
+        ["no group holds the recovery scenarios of vave-firmware-new"],
     ),
+    ("a new part of the self-test, which the plan finds", PARTS, "parts=(", "parts=(new ", []),
     (
-        "a new scene in no job",
+        "an argument that just puts together",
         JUSTFILE,
-        'check-device-scenes: (check-device-scene "sound")',
-        'check-device-scenes: (check-device-scene "new") (check-device-scene "sound")',
-        ["no job runs: just check-device-scene new"],
+        'check-device-images: check-device-sound (check-device-scene "limit")',
+        'check-device-images: check-device-sound (check-device-scene justfile() + "x")',
+        "cannot read an argument of check-device-scene in check-device-images",
     ),
     (
-        "a new check in no job",
-        JUSTFILE,
-        "check: check-documents check-advisories check-code",
-        "check: check-documents check-advisories check-code samples",
-        ["no job runs: just samples"],
-    ),
-    (
-        "a new part of the self-test in no recipe",
-        PARTS,
-        "parts=(download-mode",
-        "parts=(new download-mode",
-        ["no job runs: just check-device-self-test-images new"],
-    ),
-    (
-        "a step with a condition",
+        "the checks of the documents in no job",
         WORKFLOW,
         "        run: just check-documents\n",
         "        if: github.ref == 'refs/heads/main'\n        run: just check-documents\n",
-        None,
+        ["no job runs: just check-documents"],
     ),
     ("a report whose failure is ignored", WORKFLOW, "just ci-scope report", "just ci-scope report || true", [REPORT_STEP]),
+    ("a shard whose failure is ignored", CHECKS, "just ci-shard run", "just ci-shard run || true", [SHARD_STEP]),
     (
-        "a report with a condition",
-        WORKFLOW,
-        "        run: just ci-scope report\n",
-        "        if: github.ref == 'refs/heads/main'\n        run: just ci-scope report\n",
-        [REPORT_STEP],
+        "a shard with a condition",
+        CHECKS,
+        "        run: just ci-shard run\n",
+        "        if: github.ref == 'refs/heads/main'\n        run: just ci-shard run\n",
+        [SHARD_STEP],
     ),
     (
-        "a decision by something else",
-        WORKFLOW,
-        "run: just ci-scope decide",
-        'run: echo code=skip >>"$GITHUB_OUTPUT"',
-        [DECIDE_STEP],
+        "checks that see the documents",
+        CHECKS,
+        "run: just ci-scope hide-documents",
+        "run: true",
+        [f"the job checks {STEP} run: just ci-scope hide-documents"],
     ),
+    ("a decision by something else", WORKFLOW, "run: just ci-scope decide", 'run: echo complete=[] >>"$GITHUB_OUTPUT"', [DECIDE_STEP]),
     (
         "an output that is no decision",
         WORKFLOW,
-        "code: ${{ steps.decide.outputs.code }}",
-        "code: skip",
-        ["the job scope needs the output 'code: ${{ steps.decide.outputs.code }}'"],
+        "complete: ${{ steps.decide.outputs.complete }}",
+        "complete: '[]'",
+        ["the job scope needs the output 'complete: ${{ steps.decide.outputs.complete }}'"],
+    ),
+    ("another matrix", CHECKS, MATRIX, "shard: [1]", [f"the matrix of the job checks needs exactly '{MATRIX}'"]),
+    (
+        "a part of the matrix left out",
+        CHECKS,
+        f"        {MATRIX}\n",
+        f"        {MATRIX}\n        exclude: [1]\n",
+        [f"the matrix of the job checks needs exactly '{MATRIX}'"],
+    ),
+    (
+        "another condition of the complete set",
+        WORKFLOW,
+        COMPLETE_CONDITION,
+        "if: ${{ false }}",
+        [f"the job complete needs '{COMPLETE_CONDITION}'"],
+    ),
+    (
+        "a stage that gets other jobs",
+        WORKFLOW,
+        "shards: ${{ needs.scope.outputs.complete }}",
+        "shards: '[]'",
+        ["the job complete needs 'shards: ${{ needs.scope.outputs.complete }}'"],
+    ),
+    (
+        "checks that may fail",
+        WORKFLOW,
+        f"    {COMPLETE_CONDITION}\n",
+        f"    {COMPLETE_CONDITION}\n    continue-on-error: true\n",
+        ["the job complete may fail unnoticed"],
     ),
     (
         "a job that the last one does not wait for",
         WORKFLOW,
-        "check, ci-only, coverage,",
-        "check, coverage,",
-        ["the job result does not wait for the job ci-only"],
+        "needs: [scope, documents, quick, complete]",
+        "needs: [scope, quick, complete]",
+        ["the job result does not wait for the job documents"],
     ),
     (
-        "another condition of a job",
-        WORKFLOW,
-        SCOPE_CONDITION,
-        "if: ${{ needs.scope.outputs.code == 'run' }}",
-        [f"the job check needs 'needs: scope' and '{SCOPE_CONDITION}'"],
-    ),
-    (
-        "a condition of a job that always runs",
-        WORKFLOW,
-        "    name: Run the checks of the documents",
-        "    if: github.ref == 'refs/heads/main'\n    name: Run the checks of the documents",
-        ["the job documents has a condition, and it has to run for every commit"],
-    ),
-    (
-        "a job that sees the documents",
-        WORKFLOW,
-        "      - *hide-documents\n",
-        "",
-        ["the job ci-only may be skipped after a change to documents, and does not hide them"],
-    ),
-    (
-        "a job with a comment that the last job does not wait for",
+        "a new job with a condition that the last job does not wait for",
         WORKFLOW,
         "\n  documents:\n",
-        "\n  extra: # a note\n    needs: scope\n    runs-on: ubuntu-latest\n\n  documents:\n",
+        '\n  "extra": # a note\n    if: false\n    runs-on: ubuntu-latest\n\n  documents:\n',
         [
+            "the job extra has a condition, and it has to run for every commit",
             "the job result does not wait for the job extra",
-            f"the job extra needs 'needs: scope' and '{SCOPE_CONDITION}'",
-            "the job extra may be skipped after a change to documents, and does not hide them",
-        ],
-    ),
-    (
-        "a job with a quoted name that the last job does not wait for",
-        WORKFLOW,
-        "\n  documents:\n",
-        '\n  "extra":\n    runs-on: ubuntu-latest\n\n  documents:\n',
-        [
-            "the job result does not wait for the job extra",
-            f"the job extra needs 'needs: scope' and '{SCOPE_CONDITION}'",
-            "the job extra may be skipped after a change to documents, and does not hide them",
         ],
     ),
     ("a line that no checker can read", WORKFLOW, "\n  documents:\n", "\n  ? extra\n  documents:\n", "cannot read the line"),
-    (
-        "an empty item in the list of recipes",
-        WORKFLOW,
-        "          - check-host-features\n",
-        "          - ''\n",
-        "an item of the list recipe is empty",
-    ),
     ("a first step without its dash", WORKFLOW, "    steps:\n", "    steps:\n      name: x\n", "the line belongs to no step"),
-    (
-        "an argument that just puts together",
-        JUSTFILE,
-        'check-device-scenes: (check-device-scene "sound")',
-        'check-device-scenes: (check-device-scene justfile() + "und")',
-        "cannot read an argument of check-device-scene in check-device-scenes",
-    ),
     (
         "another condition of the last job",
         WORKFLOW,
-        "if: ${{ !cancelled() }}",
-        "if: ${{ success() }}",
+        "    if: ${{ !cancelled() }}\n",
+        "    if: ${{ success() }}\n",
         ["the job result needs 'if: ${{ !cancelled() }}'"],
     ),
-    (
-        "another name of the last job",
-        WORKFLOW,
-        "|| 'Every check ran for this commit'",
-        "|| 'Done'",
-        ["the name of the job result lacks 'Every check ran for this commit', which marks a complete run"],
-    ),
+    ("times that nobody can read", "scripts/ci-times.txt", "\n1", "\none", "invalid literal"),
 ]
 
 
 def check(directory):
     result = subprocess.run(
-        [sys.executable, "-I", SCRIPTS / "check-ci-jobs"], cwd=directory, capture_output=True, text=True, check=False
+        [sys.executable, "-I", "scripts/check-ci-jobs"], cwd=directory, capture_output=True, text=True, check=False
     )
     return result.returncode, result.stdout.splitlines(), result.stderr
 
 
 def run_case(file, old, new, expected):
     with tempfile.TemporaryDirectory(prefix="ci-jobs-") as work:
-        for name in (WORKFLOW, JUSTFILE, PARTS, PACKAGE, PACKAGE_PARTS):
+        for name in FILES:
             text = (SCRIPTS.parent / name).read_text(encoding="utf-8")
             if name == file:
                 if old not in text:
@@ -215,13 +199,12 @@ def run_case(file, old, new, expected):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text, encoding="utf-8")
         status, findings, errors = check(work)
-    if isinstance(expected, str):
+    if isinstance(expected, str) and status == 1:
+        is_right = f"check-ci-jobs: {expected}" in findings
+    elif isinstance(expected, str):
         is_right = status == 2 and expected in errors and "Traceback" not in errors
-    elif expected is None:
-        # Each check of the documents is then in no job.
-        is_right = status == 1 and f"{WORKFLOW}: no job runs: just check-prose" in findings
     else:
-        is_right = status == (1 if expected else 0) and findings == [f"{WORKFLOW}: {text}" for text in expected]
+        is_right = status == (1 if expected else 0) and findings == [f"check-ci-jobs: {text}" for text in expected]
     return None if is_right else f"exit status {status}, {findings} {errors}"
 
 

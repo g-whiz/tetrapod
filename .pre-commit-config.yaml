@@ -32,7 +32,6 @@ repos:
         entry: just check-shell
         language: system
         files: (^|/)(justfile|scripts/)
-        pass_filenames: false
         stages: [pre-commit]
       - id: check-fmt
         name: check-fmt

@@ -768,7 +768,8 @@ fn the_values_of_the_macros_come_back() {
         let expected = [0, 1, 2, 3].map(|number| value(track, number));
         assert_eq!(session.modulation().track(track).macros(), &expected);
     }
-    assert!(stored(&session) == bytes_of(&project));
+    let is_same = stored(&session) == bytes_of(&project);
+    assert!(is_same);
 }
 
 /// Returns a change of a patch after which no screen shows all of it.
