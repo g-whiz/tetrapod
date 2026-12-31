@@ -616,6 +616,7 @@ impl Interface {
             (ProjectRequest::Copy(_, to), RequestOutcome::Done) => {
                 projects.selected = to;
                 self.show(Screen::Projects, session);
+                self.look_at_project(session);
             }
             (ProjectRequest::Delete(number), RequestOutcome::Done) => {
                 if projects.open == Some(number) {
@@ -634,6 +635,7 @@ impl Interface {
                     Screen::SaveQuestion | Screen::ProjectActions | Screen::DeleteQuestion
                 ) {
                     self.show(Screen::Projects, session);
+                    self.look_at_project(session);
                 }
             }
         }

@@ -742,7 +742,12 @@ fn a_copy_goes_to_the_first_empty_place_and_is_selected() {
         assert!(stage.is_lit(sel()));
         stage.tap(sel());
         assert_eq!(stage.interface.screen(), Screen::Projects);
+        let memory = stage.memory.take();
         stage.tap(sel());
+        let open = ProjectRequest::Open(place(to));
+        assert_eq!(stage.interface.project_request(), Some(open));
+        stage.memory = memory;
+        stage.turn(Knob::Select, 0);
         assert_eq!(stage.interface.screen(), Screen::Overview);
         assert!(has_notes(&stage), "place {to}");
     }
@@ -750,6 +755,33 @@ fn a_copy_goes_to_the_first_empty_place_and_is_selected() {
     assert!(!stage.is_lit(sel()), "no place is empty");
     stage.tap(sel());
     assert_eq!(stage.interface.screen(), Screen::ProjectActions);
+}
+
+/// The undo also works on the screen with the actions, and the list shows the open project.
+#[test]
+fn the_list_shows_the_song_of_an_undo_beside_a_copy() {
+    for (outcome, selected) in [(RequestOutcome::Done, 1), (RequestOutcome::Failed, 0)] {
+        let mut stage = Stage::with_projects();
+        stage.open(0, 0);
+        for step in 0..8 {
+            stage.tap(white(step));
+        }
+        stage.tap(home());
+        open_actions(&mut stage, 0);
+        stage.memory = None;
+        for _ in 0..8 {
+            stage.chord(button(Button::Glo), button(Button::OctaveDown));
+        }
+        stage.tap(sel());
+        stage.finish_request(outcome);
+        stage.wait(1_100);
+        let shown = stage.drawn_from(0);
+        stage.chord(button(Button::Glo), home());
+        stage.tap(home());
+        stage.turn(Knob::Select, -4);
+        stage.turn(Knob::Select, selected);
+        assert!(shown == stage.drawn_from(0), "{outcome:?}");
+    }
 }
 
 #[test]
