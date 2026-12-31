@@ -1,6 +1,8 @@
 use vave_mod::{Curve, Descriptor, ModuleDescriptor, ModuleKind, Norm, NoteValue, Unit};
 
-use super::{CUTOFF, FLAT, ON_OFF, RESONANCE, SHARE, choice, level, pan, pitch, time};
+use super::{
+    CHOKE_GROUPS, CUTOFF, FLAT, ON_OFF, RESONANCE, SHARE, choice, level, pan, pitch, time,
+};
 use crate::SYNTHESIZER_VOICES;
 
 /// The sampler, which plays chops of recordings.
@@ -32,7 +34,7 @@ static SAMPLER_PARAMETERS: [Descriptor; 5] = [
 ///
 /// The pitch in semitones, the level in decibels, and the pan add to those of [`SAMPLER`], which
 /// belong to all chops together. Its shifts in octaves multiply the cycle and the length.
-pub static CHOP: [Descriptor; 10] = [
+pub static CHOP: [Descriptor; 11] = [
     choice(0, "Speed", &["Fixed", "Tempo", "Stretch", "Free"], 0),
     pitch(1, "Pitch"),
     level(2, "Level", Norm::ONE),
@@ -43,6 +45,7 @@ pub static CHOP: [Descriptor; 10] = [
     time(7, "Release", 1.0, Norm::saturating(5734)),
     Descriptor::new(8, "Cycle", Unit::Seconds, CYCLE, Norm::saturating(23_211)),
     Descriptor::new(9, "Length", Unit::Percent, LENGTH, Norm::saturating(13_107)),
+    choice(10, "Choke", CHOKE_GROUPS, 1),
 ];
 
 /// The octaves between the ends of the ranges of a cycle and of a free length.

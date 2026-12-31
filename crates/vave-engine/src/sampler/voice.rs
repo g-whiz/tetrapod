@@ -106,8 +106,12 @@ impl Sound {
         }
     }
 
+    fn level(&self, values: &Values, note_gain: f32) -> f32 {
+        note_gain * self.level * values.level
+    }
+
     fn gains(&self, values: &Values, note_gain: f32, note_pan: Amount) -> [f32; 2] {
-        let level = note_gain * self.level * values.level;
+        let level = self.level(values, note_gain);
         pan_gains(self.pan + values.pan, note_pan).map(|gain| gain * level)
     }
 }
@@ -142,6 +146,8 @@ pub(super) struct Voice {
     /// The fine offset of the note in semitones.
     note_offset: f32,
     note_pan: Amount,
+    /// The level of the note and of the chop with the fade-out, but without the envelope.
+    level: f32,
     is_released: bool,
     has_ended: bool,
 }
@@ -152,6 +158,7 @@ impl Voice {
         let (note_gain, note_pan) = (level * level, note.pan().into());
         let sound = Sound::new(chop.settings());
         let [left, right] = sound.gains(values, note_gain, note_pan);
+        let level = sound.level(values, note_gain);
         let mut envelope = Envelope::new(sound.attack, Decay::MIN, Sustain::MAX, sound.release);
         envelope.start();
         let mut decoder = Decoder::new(Speed::MIN);
@@ -168,6 +175,7 @@ impl Voice {
             note_gain,
             note_offset: note.pitch().semitones() - f32::from(note.number().number()),
             note_pan,
+            level,
             is_released: false,
             has_ended: false,
         }
@@ -242,6 +250,7 @@ impl Voice {
             .map_or(0.0, |speed| speed.value() * f32::from(TICK_FRAMES));
         let rest = (self.samples_left(recording) - passed) / to_f32(samples.max(1));
         let fade = self.chop.settings().gain_before_end(rest);
+        self.level = self.sound.level(values, self.note_gain) * fade;
         self.gain.set(left * fade, right * fade);
     }
 
@@ -339,6 +348,18 @@ impl Voice {
             self.gain.add(sounding, left, right);
         }
         true
+    }
+
+    /// Returns how loud the chop is, by which the quietest one is found. A chop in its attack is
+    /// as loud as after it, and one in the fade before its end is silent.
+    pub(super) fn loudness(&self) -> f32 {
+        if self.fade.is_some() {
+            0.0
+        } else if self.envelope.is_rising() {
+            self.level
+        } else {
+            self.level * self.envelope.level()
+        }
     }
 
     /// Returns the gains between the samples of the chop and the output.

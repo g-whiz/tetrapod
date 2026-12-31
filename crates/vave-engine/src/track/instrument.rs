@@ -106,6 +106,15 @@ impl Instrument {
         }
     }
 
+    /// Takes the second voice from a sampler with two sounding chops, and returns whether it did.
+    /// Other instruments keep their voices.
+    pub(super) fn drop_voice(&mut self, modulation: &mut TrackModulation) -> bool {
+        match self {
+            Self::Sampler(sampler) => sampler.drop_voice(modulation),
+            Self::Empty | Self::Kit(_) | Self::Synthesizer(_) => false,
+        }
+    }
+
     pub(super) fn finish_tick(&mut self, modulation: &mut TrackModulation) {
         match self {
             Self::Empty => {}

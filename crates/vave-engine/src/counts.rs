@@ -13,6 +13,10 @@ pub const DRUM_TRACKS: usize = 2;
 /// replaced ones.
 pub const SOUNDING_HITS: usize = VOICES;
 
+/// The largest number of chops of a sampler that sound at once, apart from the ends of
+/// replaced ones.
+pub const SAMPLER_VOICES: usize = 2;
+
 /// The largest number of voices of a synthesizer.
 pub const SYNTHESIZER_VOICES: usize = VOICES;
 

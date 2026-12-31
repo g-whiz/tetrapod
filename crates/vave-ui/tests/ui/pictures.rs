@@ -121,7 +121,7 @@ fn charge(stage: &mut Stage, count: u16, is_host_connected: bool) {
     }
 }
 
-const VIEWS: [View; 63] = [
+const VIEWS: [View; 64] = [
     ("overview with a low battery and a host", |stage| {
         charge(stage, 540, true);
         stage.turn(Knob::Select, 1);
@@ -388,7 +388,7 @@ const VIEWS: [View; 63] = [
         stage.tap(button(Button::Sel));
     }),
     ("grid of the chops", |stage| {
-        open_chop_page(stage, 3);
+        open_chop_page(stage, 4);
         stage.turn(Knob::One, 1);
         stage.tap(button(Button::Home));
         stage.read_waveforms();
@@ -412,15 +412,20 @@ const VIEWS: [View; 63] = [
         stage.tap(button(Button::Edit));
     }),
     ("shot", |stage| {
-        open_chop_page(stage, 3);
+        open_chop_page(stage, 4);
         stage.turn(Knob::Two, 30);
         stage.read_waveforms();
     }),
     ("envelope of a chop", |stage| {
-        open_chop_page(stage, 3);
+        open_chop_page(stage, 4);
         stage.turn(Knob::One, 1);
         stage.turn(Knob::Three, 60);
         stage.turn(Knob::Four, 40);
+        stage.read_waveforms();
+    }),
+    ("choke of a chop", |stage| {
+        open_chop_page(stage, 3);
+        stage.turn(Knob::Three, 1);
         stage.read_waveforms();
     }),
 ];
@@ -487,11 +492,12 @@ const CHECKSUMS: [u32; VIEWS.len()] = [
     0xf2dc_05c2,
     0xbb51_2b9d,
     0xd779_642a,
-    0x0ca7_dcc0,
-    0x9c13_ef80,
+    0x2159_f8e7,
+    0x027e_70a7,
     0xb050_2e7e,
-    0xbfc6_5a56,
-    0xe5ba_f7bb,
+    0x5ace_c8d5,
+    0x8f78_0090,
+    0xcc2c_b5ee,
 ];
 
 fn checksum(picture: &[[u8; 2]]) -> u32 {
@@ -539,7 +545,7 @@ fn a_turn_on_a_page_of_a_sound_takes_few_steps() {
         1 + core::iter::from_fn(|| (!stage.draw_step().0).then_some(())).count()
     };
     let synthesizer = (1..8).map(|page| ("synthesizer", None, page));
-    let chop = (1..4).map(|page| ("chop", None, page));
+    let chop = (1..5).map(|page| ("chop", None, page));
     let hits = (0..8).flat_map(|hit| (1..5).map(move |page| ("hit", Some(hit), page)));
     let mut slow = Vec::new();
     for (name, hit, page) in synthesizer.chain(chop).chain(hits) {
@@ -561,7 +567,7 @@ fn a_turn_on_a_page_of_a_sound_takes_few_steps() {
             steps(&mut stage)
         });
         let most = [
-            if (name, page) == ("chop", 3) {
+            if (name, page) == ("chop", 4) {
                 MODE
             } else {
                 MOST

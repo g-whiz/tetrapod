@@ -277,7 +277,7 @@ impl Instrument {
             let placement = match self.kind {
                 Kind::Kit => self.voices.start_hit(event, 4, loudness),
                 Kind::Notes | Kind::Unison => self.voices.start_note(event, self.limit, loudness),
-                Kind::Chops => self.voices.start_chop(event),
+                Kind::Chops => self.voices.start_chop(event, 1, |_| true, loudness),
             };
             if let Placement::Started { voice, previous } = placement {
                 let is_replaced = self.kind == Kind::Kit && previous != Previous::Nothing;

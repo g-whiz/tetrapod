@@ -754,12 +754,46 @@ use = [
     "sound-knobs",
 ]
 controls = [
-    { control = "OCT+", does = "opens", to = "chop-envelope", light = "solid", what = "Shows the envelope", source = "code" },
+    { control = "OCT+", does = "opens", to = "chop-choke", light = "solid", what = "Shows the choke group", source = "code" },
     { control = "HOME", does = "opens", to = "track-sampler", light = "solid", what = "Leads to the grid", source = "OD-110" },
     { control = "ENV", does = "opens", to = "chop-envelope", light = "solid", what = "Opens the envelope of the chop", source = "OD-157" },
     { control = "OCT-", does = "opens", to = "chop-sound", light = "solid", what = "Shows the sound page", source = "code" },
     { control = "WHITE 1-16", does = "plays", sign = "The waveform changes to the played chop", what = "Play a chop and show it", source = "proposal" },
     { control = "KNOB 1", holding = "LFO", does = "nothing", what = "Nothing, because a modulator moves no speed", source = "code" },
+]
+
+[[context]]
+id = "chop-choke"
+name = "Choke page of a chop"
+level = 4
+parent = "track-sampler"
+built = true
+looks = "The number and the waveform, and one value with two joined rings"
+try = "SELECT 1, EDIT, OCT+, OCT+, OCT+"
+screen = "Sound"
+use = [
+    "top",
+    "undo",
+    "of-track",
+    "track",
+    "assign",
+    "sound",
+    "instrument",
+    "sound-knobs",
+]
+controls = [
+    { control = "OCT+", does = "opens", to = "chop-envelope", light = "solid", what = "Shows the envelope", source = "code" },
+    { control = "HOME", does = "opens", to = "track-sampler", light = "solid", what = "Leads to the grid", source = "OD-110" },
+    { control = "ENV", does = "opens", to = "chop-envelope", light = "solid", what = "Opens the envelope of the chop", source = "OD-157" },
+    { control = "OCT-", does = "opens", to = "chop-stretch", light = "solid", what = "Shows the values of the time-stretch", source = "code" },
+    { control = "WHITE 1-16", does = "plays", sign = "The waveform changes to the played chop", what = "Play a chop and show it", source = "proposal" },
+    { control = "KNOB 1", does = "nothing", what = "Nothing, because the page has one value", source = "proposal" },
+    { control = "KNOB 2", does = "nothing", what = "Nothing, because the page has one value", source = "proposal" },
+    { control = "KNOB 4", does = "nothing", what = "Nothing, because the page has one value", source = "proposal" },
+    { control = "KNOB 1", holding = "LFO", does = "nothing", what = "Nothing, because the knob has no value", source = "code" },
+    { control = "KNOB 2", holding = "LFO", does = "nothing", what = "Nothing, because the knob has no value", source = "code" },
+    { control = "KNOB 3", holding = "LFO", does = "nothing", what = "Nothing, because a modulator moves no choke group", source = "code" },
+    { control = "KNOB 4", holding = "LFO", does = "nothing", what = "Nothing, because the knob has no value", source = "code" },
 ]
 
 [[context]]
@@ -782,7 +816,7 @@ use = [
     "sound-knobs",
 ]
 controls = [
-    { control = "OCT-", does = "opens", to = "chop-stretch", light = "solid", what = "Shows the values of the time-stretch", source = "code" },
+    { control = "OCT-", does = "opens", to = "chop-choke", light = "solid", what = "Shows the choke group", source = "code" },
     { control = "HOME", does = "opens", to = "track-sampler", light = "solid", what = "Leads to the grid", source = "OD-110" },
     { control = "WHITE 1-16", does = "plays", sign = "The waveform changes to the played chop", what = "Play a chop and show it", source = "proposal" },
     { control = "KNOB 1", holding = "LFO", does = "nothing", what = "Nothing, because a modulator moves no value of the envelope", source = "code" },
@@ -891,6 +925,7 @@ parents = [
     "synth-pages",
     "chop-sound",
     "chop-stretch",
+    "chop-choke",
     "chop-envelope",
     "filter",
     "distortion",
@@ -911,6 +946,7 @@ controls = [
         "synth-pages",
         "chop-sound",
         "chop-stretch",
+        "chop-choke",
         "chop-envelope",
         "filter",
         "distortion",
@@ -1583,7 +1619,7 @@ reason = "The owner decided it. HOME leaves what is on before it leaves the scre
 rule = 6
 control = "SAVE"
 detail = "saves the sound"
-count = 8
+count = 9
 reason = "The owner decided it. SAVE saves what the screen shows."
 
 [[exception]]

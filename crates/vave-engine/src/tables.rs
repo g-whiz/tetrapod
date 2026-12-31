@@ -28,6 +28,8 @@ pub(crate) const PITCH: Curve = Curve::Linear {
     min: -32.0,
     max: 32.0,
 };
+/// The groups of hits or chops that end each other.
+const CHOKE_GROUPS: &[&str] = &["Off", "1", "2", "3", "4"];
 pub(crate) const SHARE: Curve = Curve::Linear { min: 0.0, max: 1.0 };
 const CUTOFF: Curve = Curve::Exponential {
     min: 20.0,

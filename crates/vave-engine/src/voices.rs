@@ -222,31 +222,50 @@ impl Voices {
         }
     }
 
-    /// Finds the voice for a chop, which is always the first one.
+    /// Finds the voice for a chop, of which at most `limit` sound at once.
     ///
-    /// A sounding chop gives way, and the caller moves it into a [`Tail`]. The new chop
-    /// is dropped if the sounding one started less than [`FadeOut::FRAMES`] frames before.
-    /// The tail of a chop that a note replaces therefore ends before the next such tail
-    /// begins. A chop that ends for another reason has no such guarantee. The function is
-    /// safe to call in the audio path.
-    pub fn start_chop(&mut self, note: NoteStart) -> Placement {
+    /// The chop ends the sounding ones for which `ends` is true, which are the one with the same
+    /// number and those that it chokes. It takes the voice of the first of them. If it ends none, it
+    /// gets the free voice with the lowest index while fewer than `limit` sound, and then that of
+    /// the quietest chop. Of equally loud ones, the oldest gives way.
+    ///
+    /// A chop is too young to give way until it is [`FadeOut::FRAMES`] frames old. The new one is
+    /// dropped if it would end such a chop, or if there is no other one to take the voice of.
+    ///
+    /// The caller moves the replaced chop into a [`Tail`] or ends it in another way. It also ends
+    /// the others, whose voices this function leaves as they are. The function is safe
+    /// to call in the audio path.
+    pub fn start_chop(
+        &mut self,
+        note: NoteStart,
+        limit: u8,
+        ends: impl Fn(VoiceIndex) -> bool,
+        loudness: impl Fn(VoiceIndex) -> f32,
+    ) -> Placement {
         if is_silent(note) {
             return Placement::Silent;
         }
-        let Some((voice, state)) = self.all().next() else {
-            return Placement::Dropped;
-        };
-        if let Some(sounding) = state {
+        let is_young = |sounding: &Sounding| {
             let start = sounding.frames.start.unwrap_or(0);
             let age = sounding
                 .age
                 .saturating_add(offset(note.frame()).into())
                 .saturating_sub(start.into());
-            if age < SHORTEST_CHOP {
-                return Placement::Dropped;
+            age < SHORTEST_CHOP
+        };
+        let mut ended = None;
+        for (voice, _, sounding) in self.sounding() {
+            if ends(voice) {
+                if is_young(sounding) {
+                    return Placement::Dropped;
+                }
+                ended = ended.or(Some(voice));
             }
         }
-        self.start(voice, note, None)
+        let voice = ended
+            .or_else(|| self.free(limit))
+            .or_else(|| self.quietest(&loudness, |sounding| !is_young(sounding)));
+        voice.map_or(Placement::Dropped, |voice| self.start(voice, note, None))
     }
 
     /// Finds the voice for a drum hit, of which at most `limit` sound at once.
@@ -304,6 +323,24 @@ impl Voices {
         };
         let previous_end = self.frames(voice).end;
         self.start(voice, note, previous_end)
+    }
+
+    /// Frees the voice of the quietest chop if more than `limit` sound, and returns it.
+    ///
+    /// Of equally loud ones, the oldest ends. The caller silences it at once, for example with a
+    /// [`RingDown`](vave_dsp::RingDown), and repeats the call until the result is `None`. The
+    /// function is safe to call in the audio path.
+    pub fn surplus_chop(
+        &mut self,
+        limit: u8,
+        loudness: impl Fn(VoiceIndex) -> f32,
+    ) -> Option<VoiceIndex> {
+        if !self.is_above(limit) {
+            return None;
+        }
+        let voice = self.quietest(loudness, |_| true)?;
+        self.end_voice(voice);
+        Some(voice)
     }
 
     /// Makes a drum hit leave if more than `limit` stay, and returns its voice.
@@ -606,17 +643,18 @@ impl Voices {
 
     /// Returns a voice that no staying note needs, if fewer than `limit` stay.
     fn vacant(&self, limit: u8, loudness: impl Fn(VoiceIndex) -> f32) -> Option<VoiceIndex> {
-        let limit = usize::from(limit);
-        if self.staying() >= limit {
+        if self.staying() >= usize::from(limit) {
             return None;
         }
-        let free = if self.sounding().count() < limit {
-            self.all().find(|(_, voice)| voice.is_none())
-        } else {
-            None
-        };
-        free.map(|(voice, _)| voice)
+        self.free(limit)
             .or_else(|| self.quietest(loudness, |sounding| sounding.is_leaving))
+    }
+
+    /// Returns the free voice with the lowest index if fewer than `limit` sound.
+    fn free(&self, limit: u8) -> Option<VoiceIndex> {
+        let has_room = self.sounding().count() < usize::from(limit);
+        let free = has_room.then(|| self.all().find(|(_, voice)| voice.is_none()));
+        free.flatten().map(|(voice, _)| voice)
     }
 
     /// Returns a voice that the plan ends. A leaving one counts only if fewer than `limit`

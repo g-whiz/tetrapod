@@ -1,0 +1,137 @@
+#!/usr/bin/env -S python3 -I
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+USAGE = """usage: self-test-host-tests
+
+Checks in a throwaway repository with the crates of this one, and with a stand-in for
+host-cargo, which crates host-tests chooses after a change, and that it runs every test
+when it cannot tell. Also checks that the source of no crate names a file of another one
+or of scripts/, because host-tests would then leave out a test. Exits 1 on a failure."""
+
+ROOT = Path(__file__).resolve().parent.parent
+EVERYTHING = ["--workspace", "--no-tests=fail"]
+UI = "crates/vave-ui/src/interface.rs"
+OUTSIDE = re.compile(r'"((?:\.\./)+[^"]*)"')
+
+
+def git(repository, *arguments):
+    identity = ("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.hooksPath=/dev/null")
+    subprocess.run(["git", *identity, *arguments], cwd=repository, check=True, capture_output=True)
+
+
+def packages(*names):
+    return [word for name in names for word in ("--package", f"vave-{name}")] + ["--no-tests=pass"]
+
+
+def create(repository):
+    listed = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True, text=True).stdout
+    for name in listed.split("\0"):
+        if re.fullmatch(r"Cargo\.(toml|lock)|crates/.+", name) and (ROOT / name).is_file():
+            (repository / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / name, repository / name)
+    (repository / "scripts").mkdir()
+    shutil.copy(ROOT / "scripts/host-tests", repository / "scripts/host-tests")
+    stand_in = repository / "scripts/host-cargo"
+    stand_in.write_text('#!/bin/sh\nfor word; do echo "$word"; done >calls\n')
+    stand_in.chmod(0o755)
+    (repository / ".gitignore").write_text("calls\n")
+    git(repository, "init", "--quiet", "--initial-branch=main")
+    git(repository, "add", "--all")
+    git(repository, "commit", "--quiet", "--message=start")
+    git(repository, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+
+def chosen(repository, *arguments, **environment):
+    """Returns the arguments that choose the crates, or None if nothing runs."""
+    calls = repository / "calls"
+    calls.unlink(missing_ok=True)
+    kept = {key: value for key, value in os.environ.items() if key != "CI"}
+    program = repository / "scripts/host-tests"
+    subprocess.run([program, *arguments], cwd=repository, env={**kept, **environment}, check=True, stderr=subprocess.DEVNULL)
+    if not calls.exists():
+        return None
+    return calls.read_text().split("default\n", 1)[1].split()
+
+
+def edit(repository, name):
+    path = repository / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a") as file:
+        file.write("\n")
+
+
+def cases(repository):
+    """Yields the name of each case, what host-tests chose, and what it should choose."""
+    of_ui = packages("app", "demo", "firmware", "ui", "web")
+    yield "nothing changed", chosen(repository), None
+    yield "all", chosen(repository, "all"), EVERYTHING
+    yield "CI", chosen(repository, CI="true"), ["--locked", *EVERYTHING]
+    edit(repository, "docs/design/new.md")
+    edit(repository, "scripts/new")
+    yield "a document and a script", chosen(repository), None
+    edit(repository, UI)
+    yield "an uncommitted change", chosen(repository), of_ui
+    git(repository, "add", "--all")
+    git(repository, "commit", "--quiet", "--message=change")
+    yield "a committed change", chosen(repository), of_ui
+    git(repository, "update-ref", "refs/remotes/origin/main", "HEAD")
+    edit(repository, "crates/vave-samples/tests/samples/new.rs")
+    yield "a new file", chosen(repository), packages("samples")
+    git(repository, "clean", "--quiet", "--force", "-d")
+    edit(repository, "crates/vave-project/src/store.rs")
+    # Only the tests of vave-demo use vave-project, so vave-web is not affected.
+    yield "a dependency of tests", chosen(repository), packages("app", "demo", "firmware", "kernels", "project", "ram-timing")
+    git(repository, "reset", "--quiet", "--hard")
+    git(repository, "mv", "crates/vave-unit/src/linux.rs", "crates/vave-samples/src/linux.rs")
+    yield "a moved file", chosen(repository), packages("samples", "unit")
+    git(repository, "reset", "--quiet", "--hard")
+    for name in ("Cargo.toml", "crates/vave-ui/Cargo.toml", "crates/vave-firmware/build.rs", "assets/new", "crates/new/src/lib.rs"):
+        edit(repository, name)
+        yield name, chosen(repository), EVERYTHING
+        git(repository, "reset", "--quiet", "--hard")
+        git(repository, "clean", "--quiet", "--force", "-d")
+    git(repository, "update-ref", "-d", "refs/remotes/origin/main")
+    yield "no origin/main", chosen(repository), EVERYTHING
+
+
+def outside_names():
+    """Returns the paths in the sources that leave their crate, apart from assets, whose
+    change runs every test."""
+    found = []
+    for source in ROOT.glob("crates/*/*/**/*.rs"):
+        crate = ROOT.joinpath(*source.relative_to(ROOT).parts[:2])
+        for name in OUTSIDE.findall(source.read_text()):
+            path = Path(os.path.normpath(source.parent / name))
+            if not path.is_relative_to(crate) and not path.is_relative_to(ROOT / "assets"):
+                found.append(f"{source.relative_to(ROOT)} names {name}")
+    return found
+
+
+def main(argv):
+    if argv:
+        print(USAGE, file=sys.stdout if argv in (["-h"], ["--help"]) else sys.stderr)
+        return 0 if argv in (["-h"], ["--help"]) else 2
+    failures = outside_names()
+    count = 0
+    with tempfile.TemporaryDirectory(prefix="host-tests-") as directory:
+        repository = Path(directory)
+        create(repository)
+        for name, found, expected in cases(repository):
+            count += 1
+            if found != expected:
+                failures.append(f"{name}: chose {found}, not {expected}")
+    for failure in failures:
+        print(f"FAIL {failure}")
+    if not failures:
+        print(f"host-tests self-test passed: {count} cases")
+    return bool(failures)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

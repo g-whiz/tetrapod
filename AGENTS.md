@@ -207,11 +207,14 @@ What changed decides which rows apply. Hard Rule 17 says which long checks the a
 | A shell script or a recipe | `just check-shell`, which takes the changed files as arguments |
 | A workflow, or a recipe that `check` or `check-device` runs | `just check-workflows`, `just check-workflow-pins`, `just check-ci-jobs` |
 | `scripts/ci-scope`, `scripts/ci-shard`, `scripts/ci_plan.py`, or `scripts/check-ci-jobs` | `just ci-scope-self-test`, `just check-ci-jobs-self-test`, `just check-shell` |
-| `scripts/emulator-queue` or `scripts/emulator-runner` | `just emulator-queue-self-test`, `just check-shell`. `just emulator-queue` shows what runs in all worktrees and what waits. |
+| `scripts/host-tests`, or a path in the source of a crate that leaves the crate | `just host-tests-self-test`, `just check-shell` |
+| `scripts/emulator-queue`, `scripts/emulator-runner`, or `scripts/host-cargo` | `just emulator-queue-self-test`, `just check-shell`. `just emulator-queue` shows what runs in all worktrees and what waits. |
 | The scripts of the flash gate | `just flash-gate-self-test`, `just check-shell` |
 | `scripts/interface-page` | `just interface-page-self-test`, `just check-shell` |
 | `scripts/publish-page`, or the scripts that build the pages | `just publish-page-self-test`, `just page-files-self-test`, `just interface-page-build`, `just emulator-page-build`, `just check-shell` |
 | A checker | Its recipe that ends in `-self-test` |
+
+`just test-host` runs only the tests of the crates that differ from `origin/main` and of those that depend on them. `just test-host all` runs every test, as CI does.
 
 `just check` needs network access for the advisory database, and its first run for Pillow. CI also runs `just check-self-tests` and `just check-long`, which `just check` leaves out. `just ci-shard plan` prints every job of CI. No run holds `test-host-store-search`.
 

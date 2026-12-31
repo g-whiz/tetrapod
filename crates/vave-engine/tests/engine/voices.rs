@@ -5,7 +5,7 @@ use vave_engine::{
     voices::{Placement, Previous, Tail, Voices},
 };
 use vave_mod::{TICK_FRAMES, VOICES, VoiceIndex};
-use vave_seq::TICKS;
+use vave_seq::{NoteStart, TICKS};
 
 use crate::{
     model::{Model, Rule, end, note, silent_note, started, surplus, voice},
@@ -20,6 +20,11 @@ const EVEN: [f32; VOICES] = [1.0; VOICES];
 fn first_frame(tick: u32) -> u8 {
     let ticks = u32::try_from(TICKS).unwrap();
     u8::try_from(tick % ticks * u32::from(TICK_FRAMES)).unwrap()
+}
+
+/// Starts a chop that ends every other one.
+fn start_single_chop(voices: &mut Voices, note: NoteStart) -> Placement {
+    voices.start_chop(note, 2, |_| true, |_| 1.0)
 }
 
 fn finish_ticks(voices: &mut Voices, count: u32) {
@@ -259,7 +264,7 @@ fn a_chop_is_replaced_from_one_fade_length_after_its_start_on() {
     for start in 0..tick {
         for (distance, is_dropped) in [(1, true), (fade - 1, true), (fade, false)] {
             let mut voices = Voices::new();
-            voices.start_chop(note(u8::try_from(start).unwrap(), 0, 0));
+            start_single_chop(&mut voices, note(u8::try_from(start).unwrap(), 0, 0));
             let second = start + distance;
             finish_ticks(&mut voices, second / tick);
             let frame = u8::try_from(second % tick).unwrap();
@@ -268,7 +273,7 @@ fn a_chop_is_replaced_from_one_fade_length_after_its_start_on() {
             } else {
                 started(0, Previous::Sounding)
             };
-            let placement = voices.start_chop(note(frame, 1, 1));
+            let placement = start_single_chop(&mut voices, note(frame, 1, 1));
             assert_eq!(placement, expected, "{start} and {distance}");
         }
     }
@@ -277,11 +282,11 @@ fn a_chop_is_replaced_from_one_fade_length_after_its_start_on() {
 #[test]
 fn a_chop_can_be_replaced_however_long_it_has_sounded() {
     let mut voices = Voices::new();
-    voices.start_chop(note(0, 0, 0));
+    start_single_chop(&mut voices, note(0, 0, 0));
     let ticks = u32::try_from(FadeOut::FRAMES).unwrap() / u32::from(TICK_FRAMES);
     finish_ticks(&mut voices, ticks);
     for _ in 0..5000 {
-        let placement = voices.clone().start_chop(note(1, 1, 1));
+        let placement = start_single_chop(&mut voices.clone(), note(1, 1, 1));
         assert_eq!(placement, started(0, Previous::Sounding));
         voices.finish_tick();
     }
@@ -302,7 +307,7 @@ fn count_tails(is_late: bool) -> (u32, u32) {
         let mut is_replaced = false;
         if random.below(3) == 0 {
             let frame = first_frame(tick) + random.byte_below(TICK_FRAMES.into());
-            let placement = voices.start_chop(note(frame, 0, random.byte_below(16)));
+            let placement = start_single_chop(&mut voices, note(frame, 0, random.byte_below(16)));
             is_replaced = placement == started(0, Previous::Sounding);
         }
         if is_replaced {

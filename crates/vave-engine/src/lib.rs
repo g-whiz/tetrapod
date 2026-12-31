@@ -66,8 +66,8 @@ pub mod waveform;
 pub use audio::{StereoBlock, TickAudio, TrackAudio};
 pub use cores::{Cores, OneCore, Work};
 pub use counts::{
-    DRUM_TRACKS, InstrumentLimit, PATCH_CHANGES, SAMPLER_TRACKS, SHOWN_PARAMETERS, SOUNDING_HITS,
-    SYNTHESIZER_VOICES, check_instruments,
+    DRUM_TRACKS, InstrumentLimit, PATCH_CHANGES, SAMPLER_TRACKS, SAMPLER_VOICES, SHOWN_PARAMETERS,
+    SOUNDING_HITS, SYNTHESIZER_VOICES, check_instruments,
 };
 pub(crate) use counts::{INSERT_SLOT_BYTES, INSTRUMENT_BYTES};
 pub use division::{BlockCosts, CorePart, CoreParts, Division, ReverbPlace};

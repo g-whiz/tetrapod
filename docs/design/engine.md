@@ -90,7 +90,7 @@ fn finish_tick(&mut self, modulation: &mut TrackModulation);
 fn limit_voices(&mut self, count: u8, modulation: &mut TrackModulation);
 ```
 
-- The sampler differs in two ways (proposal). Its `note_on` also takes the recordings, because only they show whether a chop can play (Section 4.2.2). It has no `limit_voices`, because its limit is always one chop. The track gets the recordings in `TrackInput`, which it does not own, so it can lend them to `note_on` while it changes its instrument and its modulation.
+- The sampler differs in two ways (proposal). Its `note_on` also takes the recordings, because only they show whether a chop can play (Section 4.2.2). It has no `limit_voices`, because its limit is `SAMPLER_VOICES` until `drop_voice` lowers it to 1 (Section 4.2.10). The track gets the recordings in `TrackInput`, which it does not own, so it can lend them to `note_on` while it changes its instrument and its modulation.
 - `Placement` comes from the choice of the voice (Section 5.1) and is `Started`, `Dropped`, or `Silent`. `Started` names the voice and says whether it was free, sounded, or would have started another note in the same tick. In the last case, that other note is lost. `Placement::has_lost_note` covers both ways to lose a note, and the track counts one dropped note for each (proposal).
 - `TickContext` holds the `TrackModulation`, the recordings, and the tempo in quarter notes per frame. `with_loops` adds the loops of Section 4.3.3, without which a hit of `Metal` is silent. `TickBuffer` is `[f32; TICK_FRAMES]`. `render` writes over both buffers.
 - `render` gets the report as an argument of its own, because only the tick shows whether a recording is missing (proposal). It counts one `Fault::SilentRecording` in the first tick of such a note. The sampler already drops a note without a recording in `note_on`, so it counts this fault only if the recording disappears between `note_on` and the tick. The rejected alternative was a report inside `TickContext`, which would make the context mutable for one counter.
@@ -110,9 +110,9 @@ A voice computes one channel, and its level and pan then place it in the stereo 
 
 The owner named this instrument (OD-90). It plays the breaks, and a recording is still called a break where it is one.
 
-The number of a note selects one of 16 chops. A chop is a part of a recording with a start and an end of its own (OD-91, OD-92). The sounding chop also stops when another note starts a chop and, with an envelope, when its note ends (Section 4.2.8). A repeat of its own number starts a chop if Section 5.2 allows it. If it starts none, it still ends a chop with an envelope, and a shot goes on.
+The number of a note selects one of 16 chops. A chop is a part of a recording with a start and an end of its own (OD-91, OD-92). A sounding chop also stops when a chop starts that ends it (Section 4.2.10) and, with an envelope, when its note ends (Section 4.2.8). A repeat of its own number starts a chop if Section 5.2 allows it. If it starts none, it still ends a chop with an envelope, and a shot goes on.
 
-- One chop sounds at a time, and the one that it replaces fades out as a tail. These are the 2 voices of OD-10. `vave-mod` sees one voice, because a tail reads no parameters.
+- Two chops sound at a time (OD-234), and a replaced one fades out as a tail beside them. `vave-mod` sees two voices, because a tail reads no parameters.
 - With the speed `Fixed`, the speed of the decoder is the sample rate of the recording divided by `SAMPLE_RATE`. With `Tempo`, it is length x q / (4 x bars), where q is the number of quarter notes per frame, so the whole recording would last as many bars as it states (OD-11). A chop therefore takes the tempo from the bars of its recording and not from its own length.
 - The sum p of the pitch of the chop, the parameter `Pitch`, and the pitch of the note multiplies both speeds by 2^(p / 12), and the limits of the speed apply last. With a time-stretch, p changes the pitch alone and not how fast the place in the chop moves (Section 4.2.6).
 
@@ -209,14 +209,14 @@ With equal parts, the attack of an early hit therefore belongs to the part befor
 
 | Case | Result |
 | --- | --- |
-| The chop is not set | `Placement::Silent`, and the sounding chop goes on |
-| The number of the note is 16 or more | `Placement::Dropped`, and the sounding chop goes on |
+| The chop is not set | `Placement::Silent`, and the sounding chops go on |
+| The number of the note is 16 or more | `Placement::Dropped`, and the sounding chops go on |
 | The recording is missing, has 4 bits, or ends before the start of the chop | The same |
 | The recording ends before the end of the chop | The chop ends with its recording |
 
 If the note repeats the number of the sounding chop and that chop has an envelope, the chop gets its release in every one of these cases, because the sequencer ends the old note first (Section 4.1). A shot goes on (Section 4.2.8).
 
-The rejected alternative was to find a missing recording in `render`, when the sounding chop has already given way and its note end is forgotten.
+The rejected alternative was to find a missing recording in `render`, when a sounding chop has already given way and its note end is forgotten.
 
 A sounding chop keeps the recording, the start, and the end that it had when its note started. An editor that moves them therefore plays the chop again to let the user hear the change. The sounding chop follows its settings from tick to tick. The proposal for the firmware has these rules:
 
@@ -289,6 +289,16 @@ A chop with a time-stretch (Section 4.2.6) takes these cycles in its slowest blo
 | `sampler-stretch-alone` | A stretched chop without a tail | 50,467 |
 
 A stretched chop reads its cycles at up to 2 samples for each frame, and an unstretched one up to 4, so the slowest blocks of both cost about the same. The plan for overload counts a stretched chop at 79,000 cycles with a tail and at 50,000 without one.
+
+Two chops at a time take these cycles in the slowest block of their kernels, with the modulation of the track (estimated in the same way):
+
+| Kernel | What sounds | Sampler and modulation |
+| --- | --- | --- |
+| `sampler-pair` | Two chops without a stretch | 127,660 |
+| `sampler-stretch-pair` | Two stretched chops | 130,786 |
+| `sampler-stretch-pair-tail` | Two stretched chops and the tail of a third one | 159,278 |
+
+A second stretched chop adds about 48,600 cycles to `sampler-stretch-alone` and to `sampler-stretch`, which is 5.2% of a block (calculated).
 
 By the call graph of the image, the function that renders a tick uses at most 1,208 bytes of stack, through the tail of a replaced chop. Its own frame has 284 bytes.
 
@@ -430,7 +440,7 @@ The owner wants a shot mode for each chop, in place of an envelope, with a setti
 
 These rules are proposals:
 
-- A new chop replaces the sounding one in both modes, which fades out as a tail (Section 5.2).
+- A chop that a new one ends (Section 4.2.10) fades out in both modes, as a tail (Section 5.2) or in the ring-down.
 - `release_all` and the end of a note do not end a shot. A repeat that starts nothing does not end it either.
 - A shot begins with the shortest attack of 1 ms (Section 6), which prevents a click.
 - The end of the note still counts for the modulation envelopes, which are released with the last held note of the track.
@@ -457,14 +467,60 @@ Each chop has a speed, a pitch, a level, and a pan of its own (OD-163), beside t
 | 7 | `Release` | `Square`, 0 to 1 s | 31 ms |
 | 8 | `Cycle` | `Exponential`, 3 to 96 ms | 35 ms |
 | 9 | `Length` | `Exponential`, 25 to 800% | 100% |
+| 10 | `Choke` | `Off`, `1`, `2`, `3`, `4` | `1` |
 
 - The parameters `Pitch`, `Level`, `Pan`, `Cycle`, and `Length` of the track are targets of modulators and lanes, and the engine value of a note moves the pitch. They have no knob. Their values add to those of the chop, in dB for the level and in octaves for the cycle and the length. The rejected alternative was to remove them, because a note could then no longer change the pitch of a chop.
 - The parameters `Speed`, `Attack`, and `Release` of the track do not exist any more. A lane can therefore not switch or move them.
+- `Choke` is the choke group (Section 4.2.10). It decides only when a chop starts, so a change of it ends no sounding chop.
 - The pitch has the steps of a `Norm`. The other seven values with a range have 240 steps, which one byte holds. For the cycle and the length, a step is a quarter of a detent.
 - The tail of a replaced chop keeps its last speed and gain and reads no settings, so the two chops may differ in all of them.
 - The list of the speed is to get entries for Freeze and Cycle too. A change of the speed reaches a chop that sounds already, as every setting does.
 
 The trial of Section 4.2.7 timed one sampler engine for the whole track. The cost of a tail beside a chop with another engine is therefore unknown.
+
+#### 4.2.10. Two Voices and Choke Groups
+
+The sampler plays up to two full chops at a time, so that a sample for an effect can sound over a break (OD-234). Everything else in this section is a proposal.
+
+Each chop has a choke group: `Off` or 1 to 4. All chops start in group 1, so each chop ends the others, and a break sounds the same as with one voice. The user takes a chop out of the group of the break to let it sound over the break.
+
+When a note starts a chop, the sampler takes these steps in order:
+
+1. It names the sounding chops that the new one ends: the one with the same number, and those in the same group. `Off` is no group, so such a chop ends only itself. The groups are those that the settings have now, also for a chop that started before a change.
+2. If one of these chops is younger than one fade length (Section 5.2), the new note is dropped and counted.
+3. It ends these chops and starts the new one in the voice of the first of them.
+4. If it ends none, the new chop takes a free voice.
+5. If both voices sound, the quieter chop ends, and the older one of two equally loud ones. A chop that is younger than one fade length is left out. If both are, the new note is dropped and counted.
+
+The loudness is that of Section 5.1, with the level of the chop, its envelope, and the parameter `Level`. A chop that is in its last fade counts as silent. A shot keeps its loudness from its start to its last fade, because the sampler does not measure the recording. The rejected alternatives were the peak of the last ticks, which would give the voice of a break away between two of its hits, and the older chop alone, which would end the break and not a quiet effect.
+
+An ended chop goes into the tail (Section 5.2). A sampler has one tail. If it still sounds, or if a note ends two chops at once, the further chop ends in the ring-down of Section 5.6. At most two voices, one tail, and one ring-down therefore sound together. The rejected alternative was a tail for each voice, which costs 31,000 cycles more in the slowest block.
+
+A chop ends itself also with `Off`, because two copies of the same recording a few steps apart add up to a comb filter. The kit has the same rule for a hit (Section 5.1).
+
+Two voices fit beside the scenes of Section 8.2 of `docs/design/instrument.md`. These are the highest shares of a block in the four scenes, and the lowest number of pictures a second (calculated by the model there, on 2026-12-31, for builds of commit `7bd9b1e75` with another demo song, and for the last row of commit `d58196951`):
+
+| Scenes | What the sampler plays | Mean block | Slowest block | Slowest block while knobs turn | Pictures a second |
+| --- | --- | --- | --- | --- | --- |
+| The defaults, no effect | Two stretched chops | 42.1% | 57.8% | 62.0% | At least 25 |
+| The defaults, no effect | Two stretched chops and a tail | 42.1% | 60.1% | 63.3% | At least 25 |
+| The most expensive settings | Two chops without a stretch | 66.5% | 80.4% | 87.1% | At least 23 |
+| The most expensive settings | Two stretched chops | 68.1% | 82.7% | 89.2% | At least 24 |
+| The most expensive settings | Two stretched chops and a tail | 67.7% | 85.4% | 91.5% | At least 23 |
+
+- Every case stays below the limits of 97% with turning knobs and of 20 pictures a second, and no block is late.
+- The demo song of these builds starts a chop with the length of a bar every 8 steps, or every 4 steps for the rows with a tail. Section 8.2 there compares the chops of the unchanged demo song in one group and in none, which shows the cost of the second voice alone.
+- The mean rises by less than the second voice costs, because CPU0 waited for CPU1 in many blocks before. With the unchanged demo song, that wait falls from 5.1% to 8.6% of the time to 1.6% to 4.4%.
+- On the unit, the model was up to 5% too low on CPU0. The dearest case would then need 96.1% (calculated), which is still below the limit. No build with two voices has run on the unit.
+
+The tracks do not use the plan for overload yet (Section 10.1). Until then, a late block has this effect, which is a proposal:
+
+- If two chops sound, `Track::drop_voice` ends the quieter one in the ring-down of Section 5.6, and the pads lose nothing. From then on, the sampler plays one chop at a time, so a new chop ends the sounding one whatever their groups are. The second voice comes back when the instrument starts anew, with a whole new patch or at the next start of the unit.
+- Otherwise the pads lose a voice, down to one.
+
+One block is late before this happens, because only a late block starts it. The rejected alternative was to let the second voice come back with the next note. Each such note could then make another block late, and the song would never settle. The ring-down was chosen in place of the tail, because it reads no samples and costs less. The rule chooses the quieter chop, as a third chop does. By the plan, the older chop would end first.
+
+The stored form is in Section 5.4 of `docs/design/project-format.md`.
 
 ### 4.3. Drum Kit
 
@@ -916,7 +972,7 @@ If the measurement shows room, a cheap warp, such as sync, could also be calcula
 
 | Instrument | Free voice | No free voice |
 | --- | --- | --- |
-| Sampler | The one voice, if it is silent | The sounding chop becomes a tail |
+| Sampler | That of a chop which the new one ends, and otherwise the lowest free index | The quieter chop, then the older one, becomes a tail (Section 4.2.10) |
 | Kit | The lowest free index, unless the same hit sounds | The same hit of the kit if it sounds, then the quietest, then the oldest, ends in the ring-down (PROP-18) |
 | Synthesizer | The lowest free index | The quietest released voice, then the oldest held one, is taken over |
 
@@ -933,13 +989,13 @@ If the measurement shows room, a cheap warp, such as sync, could also be calcula
 
 ### 5.2. Tails
 
-The sampler moves the replaced chop into a tail. The tail keeps its decoder, its gains, and its last values, and the fade kernel of `vave-dsp` lowers its gains to 0. If the chop was already fading out before its end, the tail goes on with that fade. The kit has no tails, because its hits end in the ring-down of Section 5.6. Both call `end_voice` and then `note_on` for the index, so the new note takes no value of the old one. A modulation envelope belongs to the track and goes on from its current level (Section 5 of `docs/design/modulation.md`).
+The sampler moves the replaced chop into a tail. The tail keeps its decoder, its gains, and its last values, and the fade kernel of `vave-dsp` lowers its gains to 0. If the chop was already fading out before its end, the tail goes on with that fade. A second chop that ends while the tail still sounds goes into the ring-down of Section 5.6. The kit has no tails, because its hits end in the ring-down. Both call `end_voice` and then `note_on` for the index, so the new note takes no value of the old one. A modulation envelope belongs to the track and goes on from its current level (Section 5 of `docs/design/modulation.md`).
 
 - The fade begins at the start of the tick that contains the new note, and the new note starts on its exact frame. The fade is thus up to one tick early, which keeps frame offsets out of the fade kernel.
-- A chop is too young to be replaced before it is one fade length old, counted from its exact first frame. The sampler has one voice, so it drops and counts a chop that starts within one fade length of one that still sounds. A chop that starts in a later tick than the one in which the last one has ended is not dropped. In the same tick the voice is not free yet, so a note in the last frames of that tick is dropped if the chop that ends is younger than one fade.
+- A chop is too young to be replaced before it is one fade length old, counted from its exact first frame. The sampler drops and counts a chop that would end a younger one (Section 4.2.10). A chop that starts in a later tick than the one in which the last one has ended is not dropped. In the same tick the voice is not free yet, so a note in the last frames of that tick is dropped if the chop that ends is younger than one fade.
 - The tail keeps the level that the envelope has when the fade begins, and stops at a missing or damaged recording. It counts no fault, because its note has started long before (proposal).
 
-The second rule guarantees that the tail is free whenever a note replaces a chop, so a new note never cuts a fade off. A `load` needs no tail, because the track fades out the whole instrument first (Section 9). The tail begins at or before the first frame of the chop that replaces it, and it lasts one fade length. For this, the sampler calls `Tail::start` before `Tail::add` in the tick of the new note. If it started the tail after that tick, some tails would be cut off, as a test shows. When that chop is old enough to be replaced, the tail has ended. The choice therefore does not ask whether the tail sounds. Because a fade lasts at least one tick, which the crate checks at compile time, a chop starts at most once per tick.
+If all chops are in one group, the second rule guarantees that the tail is free whenever a note replaces a chop. With several groups, the ring-down takes a chop for which the tail is not free. A new note therefore never cuts a fade off. A `load` needs no tail, because the track fades out the whole instrument first (Section 9). The tail begins at or before the first frame of the chop that replaces it, and it lasts one fade length. For this, the sampler calls `Tail::start` before `Tail::add` in the tick of the new note. If it started the tail after that tick, some tails would be cut off, as a test shows. When that chop is old enough to be replaced, the tail has ended. Because a fade lasts at least one tick, which the crate checks at compile time, each voice starts at most one chop per tick.
 
 The rejected alternative was a pool of tails with stealing. A stolen tail clicks, or needs a tail of its own.
 
@@ -1115,7 +1171,7 @@ The drum models suit the ring-down better than the FM tone does. A trial stopped
 
 The thump of the hi-hats, cymbal, and claps is at most -33 dB. No model clicks more than 0.4 dB louder than after a hard cut, and the bass drums click 20 to 56 dB less on average.
 
-The sampler uses the same kernel for a chop that a plan ends (Section 10.1). A chop that another chop replaces could use it too, because the one voice of the sampler also renders whole ticks. The sampler would then need no tail, and no chop would be too young. OD-62 covers drum hits only, so replaced chops keep their fade until question 8 in Section 16 is answered.
+The sampler uses the same kernel for a chop that a plan ends (Section 10.1). A chop that another chop replaces could use it too, because the sampler also renders whole ticks. The sampler would then need no tail, and no chop would be too young. OD-62 covers drum hits only, so replaced chops keep their fade until question 8 in Section 16 is answered.
 
 ## 6. Amplitude Envelopes
 
@@ -1857,7 +1913,7 @@ These consequences are readings of this project and not words of the owner:
 
 - A chord loses its oldest notes first, and its last note stays while any other voice can go. A note in unison loses one voice after another and keeps sounding.
 - A held bass is the newest held voice of its track, so step 1 never ends it, however old it is. The same holds for a note that rings out alone after its key is up.
-- The sampler plays one chop at a time, so step 1 never ends a chop.
+- If two chops of the sampler sound, step 1 can end the older one. The newer one is protected.
 - If each of the two tracks has one voice and a new note starts on one of them, step 1 ends the older voice of the same track. This is the change that is heard least, because the new note covers the end of the old one and nothing on the other track disappears.
 - If the new note starts on a silent track, both voices are protected. Step 2 then ends the voice of the other track, which can be a held bass. It happens only if one voice for each track does not fit.
 
@@ -1943,7 +1999,9 @@ The plan charges each track for the voices that can sound together after the new
 | --- | --- | --- |
 | `Hits` | Kit | The plan knows the number of each hit. A hit and its repetition (Section 5.1) count once, with the dearer one of both. Of more than 4 different hits, the 4 dearest count. Of the sounding and the new hits, as many end in the ring-down as cannot sound together at the end of the block. If the track says with `with_chokes` that a new hit is in the choke group of another one with a different number, the plan counts the end of every hit but one, because it does not know the groups. This adds at most 1.6 for each hit that does not end, so a voice can end too early in such a block |
 | `Voices` | Synthesizer | The planner cannot know which voice the instrument takes over, because that depends on the loudness. It counts the dearest voices among the sounding and the new ones, as many as may sound. A new note takes over a voice that has to go, so only what is left of these ends in the ring-down. |
-| `Single` | Sampler, and a synthesizer in unison | A new note replaces all voices but the leaving ones, and the end of these is a part of its cost. The leaving voices count beside it. Without a new note, all voices count. |
+| `Single` | Synthesizer in unison, and a sampler whose chops are all in one group (Section 4.2.10) | A new note replaces all voices but the leaving ones, and the end of these is a part of its cost. The leaving voices count beside it. Without a new note, all voices count. |
+
+A sampler with several choke groups fits none of these, because a new chop can end one, two, or no other chop. It needs a kind of its own before the tracks use the plan. That kind has to count two chops, and the end of every sounding and new chop but one in the ring-down, because the plan does not know the groups.
 
 - The sum is never too low if the costs are right, and a voice can end a little too early.
 - Each new note counts for its start, also if another one replaces it in the same block.
@@ -2120,7 +2178,7 @@ No function of the audio path returns an error or panics. Each fault has a count
 | Note without a voice, or with an unknown chop or hit | The note does not sound. A note on a track without an instrument is silent and is not counted (proposal). |
 | Patch change that `TrackModulation` refuses | It is skipped. The copies of the patch differ, so the firmware loads the whole patch. |
 | Unknown module kind | The slot or the place of the instrument stays empty. The fault is counted once for each such module. |
-| Sampler: the recording of a chop is missing, has the wrong format, or ends before the chop starts | The note is dropped, and the sounding chop goes on. If the recording disappears after `note_on`, the chop is silent. |
+| Sampler: the recording of a chop is missing, has the wrong format, or ends before the chop starts | The note is dropped, and the sounding chops go on. If the recording disappears after `note_on`, the chop is silent. |
 | Kit: missing recording, or `RecordingError` from a recording of the wrong format | The recording is silent for this note, and the tone of the hit plays on |
 | Output block of a track with a sample that is not finite | The block becomes silent, and the instrument and the inserts start anew |
 
@@ -2200,7 +2258,7 @@ The limits leave room for what exists. These depths include every function below
 | `ReverbSend::run`, through `Reverb::render_next` | 1,772 |
 | `Track::render`, with the frame of the kernels `song-*`, into which the compiler puts it | 3,328, through `Kit::render` |
 
-The largest frames of the engine in these songs are those of `Track::render` with 1,232 bytes, of the delay with 1,100, of `Kit::start` with 1,004, and of the reverb with 892. A new drum model adds to that of `Kit::start`, which builds each hit.
+The largest frames of the engine in these songs are those of `Instrument::replace` with 1,296 bytes, which builds the new instrument of a load, of `Track::render` with 1,232 bytes, of the delay with 1,100, of `Kit::start` with 1,004, and of the reverb with 892. A new drum model adds to that of `Kit::start`, which builds each hit.
 
 `Synthesizer::new` returns the synthesizer by value, and a function that stores the result has a frame of 2,544 bytes, which is above the limit of 2 KiB. Only tests on the host use it. A track therefore starts from the constant `Synthesizer::EMPTY`, which then follows the patch. `Sampler::new` also returns by value, but `Instrument::replace` has a frame of only 116 bytes. Rust does not promise that a constant reaches its place without a copy, so a new compiler can change these figures.
 
@@ -2247,7 +2305,7 @@ The tests of whole tracks drive the engine with a real `Sequencer`, because only
 - Tick length: the tests use `TICK_FRAMES` and no number, and pass with 32 and with 64 frames.
 - Clicks: a loud tone of 40 to 55 Hz is replaced, except in the kit (Section 5.6), released, taken over by a note of another level, and muted, each at its peak and at its zero crossing, and its instrument and inserts are changed. The kit gives a sine. So does the sampler, from a recording of 3 bits that plays at 4 times its speed. The noise of the format then lies more than 10 dB below the limit, and a test checks that. The synthesizer gives a saw through its low-pass filter, and the test compares it with the same sound without the event. The new sound is silent or subtracted. The energy of the difference stays below the limits of Section 12.1 for the event, in the same measure. A linear fade over 32 frames has to fail this test.
 - Replaced hits: `vave-dsp` holds the limits for the clicks and the thumps of the ring-down. In the engine, a replaced hit leaves the same bits as a `RingDown` that gets its last 64 samples, on any frame of a tick and at the edge of a block. One case is a hit that is replaced one tick after its start, after a loud one on the same voice. The clearing of the older buffer matters only there, and without it the output is wrong by up to 1.10 at full scale (measured in simulation).
-- Voices: for random notes, no more than 4 hits, 4 synthesizer voices, and 1 chop sound beside the ring-down and the tail, a note does not cut the tail off, and the replaced voice is the one that Section 5.1 names. Of 5 hits in one frame, 4 sound, and the one that gives way is counted. A repeat of a hit always replaces it.
+- Voices: for random notes, no more than 4 hits, 4 synthesizer voices, and 2 chops sound beside the ring-down and the tail, a note does not cut the tail off, and the replaced voice is the one that Section 5.1 names. Of 5 hits in one frame, 4 sound, and the one that gives way is counted. A repeat of a hit always replaces it.
 - No hanging sound: after `release_all`, each synthesizer and break voice falls to 0 by its release, and each hit by its two decays.
 - Parts of a hit: with equal decays, a hit gives the same sound as the sum of both parts under one envelope, apart from rounding. A hit ends with the longer decay, and with `Decay` alone if it has neither a recording nor noise, apart from the ring-down.
 - Plans: a synthesizer and a sampler carry out 6,400 random plans of two tracks, with random notes, limits, and unison. Each voice that the plan ends rings down or is taken over, each note that it leaves out is dropped, no note hangs, and no block costs more than its plan says, by the table of costs. The sum includes the ring-downs and tails of earlier blocks.
@@ -2324,6 +2382,7 @@ No function here allocates, and the crate forbids unsafe code.
 ```rust
 pub const SAMPLER_TRACKS: usize = 1;
 pub const DRUM_TRACKS: usize = 2;
+pub const SAMPLER_VOICES: usize = 2;
 pub const SOUNDING_HITS: usize = 4;
 pub const SYNTHESIZER_VOICES: usize = 4;
 pub const DELAY_SAMPLES: usize = 44_108;
@@ -2502,6 +2561,7 @@ pub fn check_instruments(kinds: [Option<ModuleKind>; TRACKS]) -> Result<(), Inst
 - `MixerChange` names a parameter by its number in Section 8.2. `Mixer::apply` returns `MixerError::UnknownParameter` for any other number and then changes nothing.
 - `Pressure` has the levels 0 to 3 and is in the module `overload`, whose other types Section 10.1 describes. `raised` and `lowered` move it by one level and stop at the ends.
 - `TrackReport` holds the counters of Section 10.2, the peak of each channel, the values of up to 12 shown parameters, as many as an insert has, and the position of each modulator after the last block, for its picture. `record` raises the counter of a `Fault`, which stays at its largest value once it is full. The peaks are those of the last block.
+- `SAMPLER_VOICES` is the number of chops that sound at a time beside the tail (Section 4.2.10).
 - `SOUNDING_HITS` and `SYNTHESIZER_VOICES` are the constant `VOICES` of `vave-mod`, so the number 4 is stated once, there.
 - `Recording::new` checks that the data consists of whole blocks of its format (Section 4.2.1), that the last stated sample lies in the last block, that every step index is at most 88, that the rate is above 0 and finite, and that there are 1 to 4 bars. It refuses a recording without samples and one with whole surplus blocks (proposal). The type `Samples` of each decoder reads the blocks, so that only the decoder knows their layout. `Recording::new` runs when a project or a sample set is loaded and not in the audio path.
 - The last block can hold up to 504 surplus samples, because a block has a fixed size. `render_three_bit` and `render_four_bit` play silence in their place. They are the only way to the samples of a `Recording`, so no instrument needs code for the end (proposal). `has_played` tells the sampler that the recording has ended, so that its voice becomes free. Finding the end takes up to about 2,000 cycles more in the block in which a recording ends. All 8 hits of the two kits need them in one block only if their recordings end in the same block.
@@ -2608,7 +2668,7 @@ pub fn patch_cost(patch: &Patch, chops: &Chops) -> Cycles;
 
 `patch_cost` gives what a track costs if all of its voices sound and none starts. It reads only the patch and the chops, and adds up the table of `overload::costs`:
 
-- A synthesizer has the voices of its `Voices`, a sampler one chop, and a kit its 4 dearest hits. If any chop is stretched, the sampler counts as stretched.
+- A synthesizer has the voices of its `Voices`, a sampler one chop, and a kit its 4 dearest hits. If any chop is stretched, the sampler counts as stretched. A second chop is not counted, although one of another choke group can sound beside it, because all chops start in one group (Section 4.2.10). The estimate is then too low by one voice.
 - A voice has the lower cost of a usual patch only if nothing else moves than what the table names for it. A steep filter also makes a voice of a synthesizer a dear one.
 - An insert that is switched off costs nothing. A distortion without options counts with half of its cost for noise, because the sound of an instrument takes the short path of its curve more often (estimated from the kernels `song-*`).
 

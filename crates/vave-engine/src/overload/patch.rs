@@ -21,7 +21,8 @@ use crate::{
 /// Returns what a track with `patch` costs in a block in which all of its voices sound and none
 /// starts, by the table of [`costs`].
 ///
-/// `chops` belongs to a sampler. A kit counts its 4 dearest hits. A patch counts as a usual one
+/// `chops` belongs to a sampler, which counts one chop, because all chops start in one choke
+/// group. A second chop of another group comes on top. A kit counts its 4 dearest hits. A patch counts as a usual one
 /// only if nothing else moves than what [`VoiceKind`] names for it. The result says how the tracks
 /// compare and is no limit: ring-downs, tails, and new notes come on top.
 ///

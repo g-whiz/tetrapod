@@ -85,7 +85,7 @@ A project whose recording is missing still loads (proposal). This crate does not
 | Other note effects (OD-25, OD-26, OD-33) | New parameter numbers in the note effects of the track, or a new kind for drums and breaks |
 | Adjustable glide curve (OD-47), sidechain source (OD-9, OD-44) | New parameter numbers |
 | The other sampler engines and features (OD-144) | New parameter numbers for the values of the track, which need no new format version (Section 8). The choice of the sampler engine is a field of the chop, together with the speed (Section 5.4). |
-| Direction and loop of each chop (OD-144) | Bits that the record of a chop reserves (Section 5.4) |
+| Direction and loop of each chop (OD-144) | Bits and a byte that the record of a chop reserves (Section 5.4) |
 | Wavetable engine (OD-224), other inserts and filters (OD-7, OD-8) | New kinds in the catalogue |
 | Envelope follower (OD-44) and other modulators | A new `ModulatorKind` with its number |
 | More clips or scenes (OD-37) | Their numbers have room in the records. The size has to be calculated again. |
@@ -311,16 +311,19 @@ The settings of a chop are the 12 bytes of `ChopSettings::to_bytes` (Section 4.2
 | Release, from 0 to 240 | 1 |
 | Cycle, from 0 to 240 | 1 |
 | Length, from 0 to 240 | 1 |
-| Reserved, 0. A loop point can take them (proposal). | 2 |
+| Reserved, 0. A loop point can take it (proposal). | 1 |
+| Choke group in bits 0 to 2: 0 to 3 for the groups 1 to 4, and 4 for none. Bits 3 to 7 are reserved and have to be 0. | 1 |
 
-A load refuses a loop, a direction, or a reserved byte that is not 0 with `LaterFeature` and every other value with `Range`. The seven values of one byte have 240 steps over the range that their entry in the table `CHOP` states, because 240 has the exact half that the centre of the pan needs, and gives the level steps of a quarter of a decibel (proposal). The largest step of the attack is 0.8 ms, and that of the release 8.3 ms (calculated).
+The group 1 has the byte 0, although it is the second choice of `Choke` in Section 4.2.9 of `docs/design/engine.md`. A project that was saved before the groups existed holds 0 there, and all of its chops end each other, so it still sounds the same. A firmware that knows no groups opens a project whose chops all are in group 1, and refuses any other one with `LaterFeature`. The groups therefore need no new version of the format.
+
+A load refuses a loop, a direction, or a reserved bit that is not 0 with `LaterFeature` and every other value with `Range`. The seven values of one byte have 240 steps over the range that their entry in the table `CHOP` states, because 240 has the exact half that the centre of the pan needs, and gives the level steps of a quarter of a decibel (proposal). The largest step of the attack is 0.8 ms, and that of the release 8.3 ms (calculated).
 
 Shot mode uses the fade-out, and a chop with an envelope uses the attack and the release. Each value has a byte of its own all the same, so switching between the two modes loses none. The table compares the sizes, with the largest body that chops on all 4 tracks give (calculated):
 
 | Record | Bytes | Largest body, of 15,872 allowed |
 | --- | --- | --- |
-| Without the cycle, the length, and a reserve | 16 | 15,243 |
-| Without a reserve | 18 | 15,371 |
+| Without the cycle, the length, and a reserve | 17 | 15,307 |
+| Without a reserve | 19 | 15,435 |
 | As built | 20 | 15,499 |
 
 In a preset, records of 20 bytes can exceed the 896 bytes that a sector with a header and a confirmation leaves (Section 8.2 of `docs/design/tetra.md`): the largest sampler takes 905 bytes without note effects and 980 with those of the largest size. A preset has a format of its own, so it can store the chops more tightly. Each new parameter of the sampler takes 2 more bytes.
@@ -988,8 +991,8 @@ The test normalizes the sequence numbers and the order of the project slots, so 
 
 | Search | States | Recipe |
 | --- | --- | --- |
-| 1 project slot, with each fault, and 2 without a fault | 4,000 to 29,000 each | `just test-host` |
-| 2 project slots, with each fault, and with a bad place and an interruption together, with and without refusals | 34,882 to 3,027,791 each | `just test-host-long` |
+| 1 project slot, with each fault alone | At most 29,000 each | `just test-host` |
+| 1 project slot with a bad place and an interruption together, with and without refusals, and 2 without a fault, with each fault, and with both together, with and without refusals | At most 3,027,791 each | `just test-host-long` |
 | 3 and 4 project slots, the same without refusals | The next table | `just test-host-store-search` |
 
 The searches with 4 project slots begin with a stored project in each, so one place is free. The others begin with empty slots.

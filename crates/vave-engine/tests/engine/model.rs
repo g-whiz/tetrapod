@@ -23,7 +23,16 @@ impl Rule {
     ) -> Placement {
         let loudness = |voice: VoiceIndex| loudness[usize::from(voice.number())];
         match self {
-            Self::Chops => voices.start_chop(note),
+            Self::Chops => {
+                let ends = |voice| {
+                    voices
+                        .number(voice)
+                        .is_some_and(|other| gives_way(note, other))
+                };
+                let ends = core::array::from_fn::<bool, VOICES, _>(|place| ends(voice_at(place)));
+                let ends = |voice: VoiceIndex| ends[usize::from(voice.number())];
+                voices.start_chop(note, limit, ends, loudness)
+            }
             Self::Hits => voices.start_hit(note, limit, loudness),
             Self::Notes => voices.start_note(note, limit, loudness),
         }
@@ -43,6 +52,17 @@ pub(crate) fn surplus(
         Rule::Hits => voices.surplus_hit(limit, loudness),
         Rule::Notes => voices.surplus_note(limit, loudness),
     }
+}
+
+/// Returns whether a new chop ends a sounding one in the tests of the rules. The numbers have
+/// the groups 0 to 3 in turn, and those in the group 0 end only themselves.
+fn gives_way(note: NoteStart, other: NoteNumber) -> bool {
+    let (number, other) = (note.number().number(), other.number());
+    number == other || !number.is_multiple_of(4) && number % 4 == other % 4
+}
+
+fn voice_at(place: usize) -> VoiceIndex {
+    voice(u8::try_from(place).unwrap())
 }
 
 pub(crate) fn note(frame: u8, id: u16, number: u8) -> NoteStart {
@@ -139,13 +159,24 @@ impl Model {
             .flatten();
         let is_full = staying >= limit.min(VOICES);
         let given_way = match rule {
-            Rule::Chops => match self.entries.first() {
-                Some(slice) if start - slice.start < u32::try_from(FadeOut::FRAMES).unwrap() => {
+            Rule::Chops => {
+                let is_young =
+                    |entry: &Entry| start - entry.start < u32::try_from(FadeOut::FRAMES).unwrap();
+                let ends = |entry: &Entry| gives_way(note, NoteNumber::new(entry.number).unwrap());
+                if self
+                    .entries
+                    .iter()
+                    .any(|entry| ends(entry) && is_young(entry))
+                {
                     self.lost += 1;
                     return Placement::Dropped;
                 }
-                slice => slice.map(|_| 0),
-            },
+                let places = 0..self.entries.len();
+                let ended = places.filter(|place| ends(&self.entries[*place]));
+                let ended = ended.min_by_key(|place| self.entries[*place].voice);
+                let old = || quietest(&self.entries, &|entry| !is_young(entry));
+                ended.or_else(|| is_full.then(old)?)
+            }
             Rule::Hits => {
                 let mut entries = self.entries.iter();
                 let same = entries.position(|entry| is_staying(entry) && entry.number == number);
@@ -169,11 +200,6 @@ impl Model {
         let given_way = given_way.map(|place| self.entries.remove(place));
         let voice = given_way.map(|entry| entry.voice).or_else(|| {
             let is_free = |voice: &usize| self.entries.iter().all(|entry| entry.voice != *voice);
-            let limit = if matches!(rule, Rule::Chops) {
-                1
-            } else {
-                limit
-            };
             (self.entries.len() < limit).then(|| (0..VOICES).find(is_free))?
         });
         let Some(voice) = voice else {

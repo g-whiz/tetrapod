@@ -11,7 +11,7 @@ const BLOCK: usize = 128;
 const CYCLE: usize = 48 * TICK;
 const TICK: usize = 32;
 
-/// A page of a chop, from 1 to 3, a knob on it, and its detents.
+/// A page of a chop, from 1 to 4, a knob on it, and its detents.
 type Turn = (u8, Knob, i8);
 
 /// Whether the key of the chop is still down when a knob turns.
@@ -117,9 +117,9 @@ fn a_chop_that_sounds_follows_each_of_its_knobs_without_a_jump() {
     use Change::{Gain, NextCycle, Reading};
     use ChopKey::{Held, Released};
 
-    let envelope = (3, Knob::One, 1);
-    let long_attack = [envelope, (3, Knob::Three, 90)];
-    let long_release = [envelope, (3, Knob::Four, 90)];
+    let envelope = (4, Knob::One, 1);
+    let long_attack = [envelope, (4, Knob::Three, 90)];
+    let long_release = [envelope, (4, Knob::Four, 90)];
     let is_quieter: fn(Levels) -> bool =
         |levels| levels.iter().all(|level| (0.5..0.95).contains(level));
     let is_further_right: fn(Levels) -> bool = |[left, right]| left < 0.98 && right > 1.02;
@@ -147,12 +147,12 @@ fn a_chop_that_sounds_follows_each_of_its_knobs_without_a_jump() {
             goes_on,
         ),
         ("mode", &[], Released, envelope, Gain, has_ended),
-        ("fade-out", &[], Held, (3, Knob::Two, 100), Gain, is_quieter),
+        ("fade-out", &[], Held, (4, Knob::Two, 100), Gain, is_quieter),
         (
             "attack",
             &long_attack,
             Held,
-            (3, Knob::Three, -2),
+            (4, Knob::Three, -2),
             Gain,
             goes_on,
         ),
@@ -160,7 +160,7 @@ fn a_chop_that_sounds_follows_each_of_its_knobs_without_a_jump() {
             "release",
             &long_release,
             Released,
-            (3, Knob::Four, -2),
+            (4, Knob::Four, -2),
             Gain,
             goes_on,
         ),

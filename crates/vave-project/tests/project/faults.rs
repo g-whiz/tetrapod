@@ -358,7 +358,7 @@ fn chops_outside_their_limits_are_refused() {
     assert_eq!(chops(&chop.repeat(2)), Err((LoadFault::Order, 20)));
     assert_eq!(chops(&chop[..7]), Err((LoadFault::Truncated, 5)));
     assert_eq!(chops(&chop[..19]), Err((LoadFault::Truncated, 8)));
-    for (place, byte) in [(8, 4), (8, 0x80), (10, 0x81), (11, 241), (17, 255)] {
+    for (place, byte) in [(8, 4), (8, 0x80), (10, 0x81), (11, 241), (17, 255), (19, 5)] {
         let mut chop = chop.clone();
         chop[place] = byte;
         assert_eq!(chops(&chop), range(8));
@@ -368,9 +368,9 @@ fn chops_outside_their_limits_are_refused() {
         chop[8] = loop_or_direction;
         assert_eq!(chops(&chop), Err((LoadFault::LaterFeature, 8)));
     }
-    for reserved in [18, 19] {
+    for (reserved, byte) in [(18, 1), (19, 8)] {
         let mut chop = chop.clone();
-        chop[reserved] = 1;
+        chop[reserved] = byte;
         assert_eq!(chops(&chop), Err((LoadFault::LaterFeature, 8)));
     }
 }

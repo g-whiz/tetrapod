@@ -8,8 +8,9 @@ use vave_mod::{Patch, Place, TrackModulation, VOICES, VoiceIndex};
 use vave_seq::{NoteEnd, NoteStart};
 
 use crate::{
-    Fault, INSTRUMENT_BYTES, Recording, SAMPLER, SampleFormat, TickBuffer, TrackReport,
-    chops::{Chop, Chops},
+    Fault, INSTRUMENT_BYTES, Recording, SAMPLER, SAMPLER_VOICES, SampleFormat, TickBuffer,
+    TrackReport,
+    chops::{Chop, ChopSettings, Chops},
     context::{ParameterTable, TickContext, table_size},
     note::note_values,
     overload::{Cycles, TrackPlan, VoiceLoad},
@@ -21,10 +22,13 @@ type Table = ParameterTable<{ table_size(&SAMPLER) }>;
 
 /// The state of a sampler with the parameters of [`SAMPLER`].
 ///
-/// The number of a note selects a chop, from 0 to 15. One chop sounds at a time. The next
-/// one replaces it, and it then fades out. A chop that reaches its end fades out before it,
-/// over up to [`FadeOut::FRAMES`](vave_dsp::FadeOut::FRAMES) frames, so what follows in the
-/// recording is never heard. The [settings](crate::chops::ChopSettings) of the chop say how it
+/// The number of a note selects a chop, from 0 to 15. At most [`SAMPLER_VOICES`] chops sound at a
+/// time. A chop that starts ends the sounding one with the same number and those in its
+/// [choke group](crate::chops::ChopSettings::choke_group). If both voices still sound then, the
+/// quieter chop ends, and the older one of two that are equally loud. An ended chop fades out, or
+/// goes on in a [`RingDown`] while the end of another chop fades out. A chop that reaches its end
+/// fades out before it, over up to [`FadeOut::FRAMES`](vave_dsp::FadeOut::FRAMES) frames, so what
+/// follows in the recording is never heard. The [settings](crate::chops::ChopSettings) of the chop say how it
 /// sounds until then, and a change of them reaches a chop that sounds already.
 ///
 /// In each control tick, the caller passes the notes, moves the modulation on, renders the
@@ -69,14 +73,51 @@ pub struct Sampler {
     table: Table,
     chops: Chops,
     voices: Voices,
-    voice: Option<Voice>,
-    next: Option<Next>,
+    /// How many chops may sound at once.
+    limit: u8,
+    slots: [Slot; SAMPLER_VOICES],
     tail: Tail,
-    last_ticks: LastTicks,
-    /// The place of the older one of the last two ticks in `last_ticks`.
+    /// The place of the older one of the last two ticks of each voice.
     older: usize,
     ring_down: RingDown,
 }
+
+/// The state of a voice.
+#[derive(Clone, Debug)]
+struct Slot {
+    voice: Option<Voice>,
+    next: Option<Next>,
+    last_ticks: LastTicks,
+}
+
+impl Slot {
+    const FREE: Self = Self {
+        voice: None,
+        next: None,
+        last_ticks: LastTicks::SILENT,
+    };
+
+    /// Returns the settings of the chop that sounds or starts, as they were in the last tick.
+    fn settings(&self) -> Option<ChopSettings> {
+        let next = self.next.map(|next| next.chop);
+        let chop = next.or_else(|| self.voice.as_ref().map(Voice::chop))?;
+        Some(chop.settings())
+    }
+
+    /// Ends the chop of the slot, which goes on in `ring_down`.
+    fn stop(&mut self, older: usize, ring_down: &mut RingDown) {
+        if let Some(voice) = self.voice.take() {
+            ring_down.stop(self.last_ticks.in_order(older), &voice.gain());
+        }
+    }
+
+    fn loudness(&self) -> f32 {
+        self.voice.as_ref().map_or(0.0, Voice::loudness)
+    }
+}
+
+#[expect(clippy::cast_possible_truncation, reason = "a sampler has few voices")]
+const LIMIT: u8 = SAMPLER_VOICES as u8;
 
 /// A note that starts in the present tick, and what it plays.
 #[derive(Clone, Copy, Debug)]
@@ -101,10 +142,9 @@ impl Sampler {
             table: Table::new(patch, Place::Instrument),
             chops: Chops::new(),
             voices: Voices::new(),
-            voice: None,
-            next: None,
+            limit: LIMIT,
+            slots: [Slot::FREE; SAMPLER_VOICES],
             tail: Tail::new(),
-            last_ticks: LastTicks::SILENT,
             older: 0,
             ring_down: RingDown::new(),
         }
@@ -126,8 +166,8 @@ impl Sampler {
     /// - The number of the note is not below [`Chops::COUNT`].
     /// - The recording of the chop is missing in `recordings`, has 4 bits, or ends before
     ///   the chop starts.
-    /// - The sounding chop started less than [`FadeOut::FRAMES`](vave_dsp::FadeOut::FRAMES)
-    ///   frames before.
+    /// - A chop that it would end started less than
+    ///   [`FadeOut::FRAMES`](vave_dsp::FadeOut::FRAMES) frames before.
     /// - The [plan](Self::follow_plan) of the block leaves the note out.
     ///
     /// The next [`TickContext`] has to hold the same recordings.
@@ -153,15 +193,49 @@ impl Sampler {
         if !can_play {
             return Placement::Dropped;
         }
-        let placement = self.voices.start_chop(start);
-        if let Placement::Started { voice, previous } = placement {
-            if previous != Previous::Nothing {
-                modulation.end_voice(voice);
+        let group = chop.settings().choke_group();
+        let mut gives_way = [false; SAMPLER_VOICES];
+        for ((voice, slot), gives_way) in VoiceIndex::all().zip(&self.slots).zip(&mut gives_way) {
+            let other = slot.settings().and_then(ChopSettings::choke_group);
+            let is_same = self.voices.number(voice) == Some(start.number());
+            *gives_way = is_same || group.is_some() && other == group;
+        }
+        let ends = |voice: VoiceIndex| gives_way.get(usize::from(voice.number())) == Some(&true);
+        let slots = &self.slots;
+        let loudness = |voice| loudness(slots, voice);
+        let placement = self.voices.start_chop(start, self.limit, ends, loudness);
+        let Placement::Started { voice, previous } = placement else {
+            return placement;
+        };
+        for other in VoiceIndex::all() {
+            if other != voice && ends(other) {
+                self.end_chop(other);
+                self.voices.end_voice(other);
+                modulation.end_voice(other);
             }
-            modulation.note_on(voice, &note_values(start));
-            self.next = Some(Next { note: start, chop });
+        }
+        if previous != Previous::Nothing {
+            self.end_chop(voice);
+            modulation.end_voice(voice);
+        }
+        modulation.note_on(voice, &note_values(start));
+        if let Some(slot) = self.slots.get_mut(usize::from(voice.number())) {
+            slot.next = Some(Next { note: start, chop });
         }
         placement
+    }
+
+    /// Lets a chop fade out in the tail. If that still holds the end of another chop, the ring-down
+    /// takes this one.
+    fn end_chop(&mut self, voice: VoiceIndex) {
+        let Some(slot) = self.slots.get_mut(usize::from(voice.number())) else {
+            return;
+        };
+        if self.tail.is_sounding() {
+            slot.stop(self.older, &mut self.ring_down);
+        } else if let Some(voice) = slot.voice.take() {
+            voice.fade_out(&mut self.tail);
+        }
     }
 
     /// Returns whether a note is [silent](Placement::Silent), so that a plan does not count
@@ -195,66 +269,60 @@ impl Sampler {
         left.fill(0.0);
         right.fill(0.0);
         let recordings = context.recordings();
-        let next = self.next.take();
-        if next.is_some()
-            && let Some(replaced) = self.voice.take()
-        {
-            replaced.fade_out(&mut self.tail);
-        }
         self.tail.add(recordings, left, right);
         self.ring_down.add(left, right);
-
-        let Some(index) = VoiceIndex::all().next() else {
-            return;
-        };
-        if next.is_none() && self.voice.is_none() {
-            return;
-        }
-        let values = Values::read(self.table, context.modulation(), index);
-        if let Some(next) = next {
-            self.voice = Some(Voice::new(next.note, next.chop, &values));
-            let [last, _] = self.last_ticks.parts_mut(self.older);
-            last.fill(0.0);
-        }
-        let Some(voice) = &mut self.voice else {
-            return;
-        };
-        let number = self.voices.number(index);
-        if let Some(chop) = number.and_then(|number| self.chops.get(number.number())) {
-            voice.follow(chop.settings());
-        }
-        let chop = voice.chop();
-        let recording = recordings.get(usize::from(chop.recording()));
-        let is_sounding = recording.is_some_and(|recording| {
-            let is_stretched = chop.settings().speed().is_stretched();
-            let shifts =
-                is_stretched.then(|| Shifts::read(self.table, context.modulation(), index));
-            let quarter_notes = context.quarter_notes_per_frame();
-            let speeds = voice.wanted_speeds(&values, shifts, recording, quarter_notes);
-            let recording = recording.up_to(chop.end());
-            let frames_left = voice.set_speeds(speeds, &recording);
-            voice.set_gains(&values, &recording);
-            let frames = self.voices.frames(index);
-            let [_, samples] = self.last_ticks.parts_mut(self.older);
-            voice.add(&recording, frames_left, frames, samples, [left, right])
-        });
-        self.older = 1 - self.older;
-        if !is_sounding {
-            self.voice = None;
-            if next.is_some() {
-                report.record(Fault::SilentRecording);
+        for (index, slot) in VoiceIndex::all().zip(&mut self.slots) {
+            let next = slot.next.take();
+            if next.is_none() && slot.voice.is_none() {
+                continue;
+            }
+            let values = Values::read(self.table, context.modulation(), index);
+            if let Some(next) = next {
+                slot.voice = Some(Voice::new(next.note, next.chop, &values));
+                let [last, _] = slot.last_ticks.parts_mut(self.older);
+                last.fill(0.0);
+            }
+            let Some(voice) = &mut slot.voice else {
+                continue;
+            };
+            let number = self.voices.number(index);
+            if let Some(chop) = number.and_then(|number| self.chops.get(number.number())) {
+                voice.follow(chop.settings());
+            }
+            let chop = voice.chop();
+            let recording = recordings.get(usize::from(chop.recording()));
+            let is_sounding = recording.is_some_and(|recording| {
+                let is_stretched = chop.settings().speed().is_stretched();
+                let shifts =
+                    is_stretched.then(|| Shifts::read(self.table, context.modulation(), index));
+                let quarter_notes = context.quarter_notes_per_frame();
+                let speeds = voice.wanted_speeds(&values, shifts, recording, quarter_notes);
+                let recording = recording.up_to(chop.end());
+                let frames_left = voice.set_speeds(speeds, &recording);
+                voice.set_gains(&values, &recording);
+                let frames = self.voices.frames(index);
+                let [_, samples] = slot.last_ticks.parts_mut(self.older);
+                voice.add(&recording, frames_left, frames, samples, [left, right])
+            });
+            if !is_sounding {
+                slot.voice = None;
+                if next.is_some() {
+                    report.record(Fault::SilentRecording);
+                }
             }
         }
+        self.older = 1 - self.older;
     }
 
-    /// Frees the voice if its chop has become silent.
+    /// Frees the voices whose chops have become silent.
     pub fn finish_tick(&mut self, modulation: &mut TrackModulation) {
-        if self.voice.as_ref().is_none_or(Voice::is_over) {
-            self.voice = None;
-            let voice = self.voices.oldest_first().next();
-            if let Some(voice) = voice {
-                self.voices.end_voice(voice);
-                modulation.end_voice(voice);
+        for (index, slot) in VoiceIndex::all().zip(&mut self.slots) {
+            if slot.voice.as_ref().is_none_or(Voice::is_over) {
+                slot.voice = None;
+                if self.voices.number(index).is_some() {
+                    self.voices.end_voice(index);
+                    modulation.end_voice(index);
+                }
             }
         }
         self.voices.finish_tick();
@@ -268,13 +336,36 @@ impl Sampler {
     /// [`note_on`](Self::note_on), without those that are [silent](Self::is_silent).
     pub fn follow_plan(&mut self, plan: TrackPlan, modulation: &mut TrackModulation) {
         self.voices.follow(plan);
-        while let Some(index) = self.voices.next_to_end(1, |_| 0.0) {
-            if let Some(voice) = self.voice.take() {
-                let last = self.last_ticks.in_order(self.older);
-                self.ring_down.stop(last, &voice.gain());
+        loop {
+            let slots = &self.slots;
+            let loudness = |voice| loudness(slots, voice);
+            let Some(index) = self.voices.next_to_end(self.limit, loudness) else {
+                return;
+            };
+            if let Some(slot) = self.slots.get_mut(usize::from(index.number())) {
+                slot.stop(self.older, &mut self.ring_down);
             }
             modulation.end_voice(index);
         }
+    }
+
+    /// Gives up the second voice if two chops sound, and returns whether it did.
+    ///
+    /// The quieter chop stops at once in a [`RingDown`], which costs less than a [`Tail`]. From
+    /// then on, a new note ends the sounding chop, whatever their choke groups are. The caller
+    /// uses the function between two blocks. It is safe to call in the audio path.
+    pub fn drop_voice(&mut self, modulation: &mut TrackModulation) -> bool {
+        let slots = &self.slots;
+        let loudness = |voice| loudness(slots, voice);
+        let Some(index) = self.voices.surplus_chop(1, loudness) else {
+            return false;
+        };
+        self.limit = 1;
+        if let Some(slot) = self.slots.get_mut(usize::from(index.number())) {
+            slot.stop(self.older, &mut self.ring_down);
+        }
+        modulation.end_voice(index);
+        true
     }
 
     /// Describes the voices for the plan of the next block, if a chop costs `cost` in a
@@ -297,4 +388,9 @@ impl Sampler {
     pub const fn is_ringing_down(&self) -> bool {
         !self.ring_down.is_silent()
     }
+}
+
+fn loudness(slots: &[Slot; SAMPLER_VOICES], voice: VoiceIndex) -> f32 {
+    let slot = slots.get(usize::from(voice.number()));
+    slot.map_or(0.0, Slot::loudness)
 }

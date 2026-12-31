@@ -1,0 +1,109 @@
+#!/usr/bin/env -S python3 -I
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+USAGE = """usage: host-tests [all]
+
+Runs the tests for this computer. Without all, only those of the crates with a change
+since the branch left origin/main, committed or not, and those of every crate that
+depends on one of them, also only in its tests. All tests run in CI, without origin/main,
+and after a change to any file that this script cannot assign, such as a manifest, a
+build script, or an asset. Documents, workflows, scripts, recipes, and the tools with a
+workspace of their own change no test here."""
+
+BASE = "origin/main"
+SOURCE = re.compile(r"crates/([a-z0-9-]+)/(src|tests|examples|benches)/.+")
+WITHOUT_TESTS = re.compile(r"(AGENTS|CLAUDE)\.md|docs/.+|\.github/.+|tools/.+|scripts/.+|justfile")
+CARGO = Path(__file__).resolve().parent / "host-cargo"
+RUN = ("nextest", "run", "--all-features", "--profile", "default")
+
+
+class SelectionError(Exception):
+    pass
+
+
+def output_of(*command):
+    try:
+        return subprocess.run(command, stdout=subprocess.PIPE, check=True).stdout.decode()
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise SelectionError(f"{' '.join(command[:2])} failed: {error}") from error
+
+
+def changed_files():
+    start = output_of("git", "merge-base", "HEAD", BASE).strip()
+    changed = output_of("git", "diff", "--name-only", "--no-renames", "-z", start)
+    new = output_of("git", "ls-files", "--others", "--exclude-standard", "-z")
+    return sorted({*changed.split("\0"), *new.split("\0")} - {""})
+
+
+def dependents():
+    """Returns for each crate of the workspace the crates that depend on it directly, each
+    with whether only its tests do."""
+    packages = json.loads(output_of("cargo", "metadata", "--no-deps", "--format-version", "1"))["packages"]
+    found = {package["name"]: {} for package in packages}
+    for package in packages:
+        for dependency in package["dependencies"]:
+            if dependency["name"] in found:
+                users = found[dependency["name"]]
+                users[package["name"]] = users.get(package["name"], True) and dependency["kind"] == "dev"
+    return found
+
+
+def selected_crates(files, users):
+    """Returns the crates to test, or the first file that asks for all of them."""
+    waiting = []
+    for name in files:
+        if WITHOUT_TESTS.fullmatch(name):
+            continue
+        match = SOURCE.fullmatch(name)
+        if not match or match[1] not in users:
+            return None, name
+        waiting.append(match[1])
+    built, only_tests = set(), set()
+    while waiting:
+        crate = waiting.pop()
+        if crate not in built:
+            built.add(crate)
+            waiting += [user for user, is_only_tests in users[crate].items() if not is_only_tests]
+            only_tests.update(user for user, is_only_tests in users[crate].items() if is_only_tests)
+    return sorted(built | only_tests), None
+
+
+def selection():
+    """Returns the arguments that choose the packages, or none if no test is affected."""
+    try:
+        crates, reason = selected_crates(changed_files(), dependents())
+    except SelectionError as error:
+        crates, reason = None, str(error)
+    if crates is None:
+        print(f"host-tests: every crate, because of {reason}", file=sys.stderr)
+        return ["--workspace"]
+    print(f"host-tests: {', '.join(crates) or 'no crate has changed'}", file=sys.stderr)
+    return [word for crate in crates for word in ("--package", crate)]
+
+
+def main(argv):
+    if argv in (["-h"], ["--help"]):
+        print(USAGE)
+        return 0
+    if argv not in ([], ["all"]):
+        print(USAGE, file=sys.stderr)
+        return 2
+    in_ci = bool(os.environ.get("CI"))
+    packages = ["--workspace"] if argv or in_ci else selection()
+    if not packages:
+        return 0
+    # A selected crate may have no tests, and the whole workspace always has some.
+    empty = "fail" if packages == ["--workspace"] else "pass"
+    locked = ["--locked"] if in_ci else []
+    os.environ["CARGO_BUILD_WARNINGS"] = "deny"
+    sys.stderr.flush()
+    os.execv(CARGO, [str(CARGO), *RUN, *locked, *packages, f"--no-tests={empty}"])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

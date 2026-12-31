@@ -1,7 +1,7 @@
 use vave_dsp::log2;
 use vave_mod::{Curve, Descriptor, ModuleDescriptor, ModuleKind, Norm, NoteValue, Unit};
 
-use super::{SHARE, choice, level, models::LONGEST_DECAY, pan, pitch, time};
+use super::{CHOKE_GROUPS, SHARE, choice, level, models::LONGEST_DECAY, pan, pitch, time};
 
 /// The drum kit, which has 15 parameters for each of its 8 hits and a pitch for all.
 ///
@@ -77,8 +77,6 @@ const SWEEP_TIME: Norm = Norm::saturating(7327);
 
 /// 0.4 s.
 const DECAY: Norm = Norm::saturating(10_362);
-
-const CHOKE_GROUPS: &[&str] = &["Off", "1", "2", "3", "4"];
 
 /// What a hit plays besides its tone.
 const SOUNDS: &[&str] = &[
