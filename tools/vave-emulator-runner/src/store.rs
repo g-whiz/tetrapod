@@ -1,12 +1,12 @@
 extern crate alloc;
 
 use alloc::collections::BTreeMap;
-use core::{error::Error, fmt};
+use core::{cmp::Reverse, error::Error, fmt};
 
 use fm1_core::Bus as _;
 use vave_hal::{
     Refusal,
-    simulated::{CHIP_BYTES, Command, Extent, FlashPort, Variant},
+    simulated::{CHIP_BYTES, Command, ERASE_REQUEST, Extent, FlashPort, PROGRAM_REQUEST, Variant},
     store_range::{Unit, address},
 };
 use vave_store_check::{
@@ -15,11 +15,14 @@ use vave_store_check::{
 };
 
 use crate::{
+    block::names_feature,
     board::{Board, Call, Stop},
     bus::{AUDIO_MEMORY, COPY_CONTROL, DOWNLOAD_MODE, FLASH_CONTROL},
     cpu1::{CPU1_CONTROL, EXCEPTION_VECTOR},
-    jumps::{self, Early, Jumps, Purpose, Start, Wrong, all_targets, few_targets, try_in_threads},
+    flash_sector,
+    jumps::{Early, Jumps, Purpose, Start, Wrong, all_targets, few_targets, try_in_threads},
     machine::{FLASH_WINDOW, describe_log},
+    saving,
     store_board::{
         APPLICATION_AREA_END, CACHE, Checked, FLASH_BASE, OLD_DATA, Scenario, StoreBoard, Use,
         VARIANT, WrongControl, chip, ensure, index, size_of_image, store_places,
@@ -56,9 +59,6 @@ enum End {
     Reset,
 }
 
-/// The numbers with which the driver asks its routine for an erase and for a program.
-const ERASE_REQUEST: u32 = 1_443;
-const PROGRAM_REQUEST: u32 = 1_739;
 const DONE: End = End::Answer(Answer::Done, 0);
 
 const fn refused(refusal: Refusal) -> End {
@@ -821,63 +821,109 @@ fn interruptions(image: &[u8], interrupt: impl Fn(Saver, u32) -> Checked<Saver>)
     Ok(())
 }
 
-/// Runs until one of the routines has turned the window off, and returns its start.
-fn next_start(unit: &mut Saver) -> Checked<Start> {
+/// Runs until one of the routines has turned the window off, and returns its start. The end of an
+/// interrupt also leads from the flash to RAM, so only a call counts.
+fn next_start(board: &mut Board, image: &[u8]) -> Checked<Start> {
+    const LONGEST_CALL: u32 = 6;
     let mut start = None;
-    let mut was_in_ram = false;
+    let mut last = board.cpu().pc;
     for _ in 0..MOST_INSTRUCTIONS {
-        let is_in_ram = unit.board.cpu().pc < FLASH_WINDOW;
-        if is_in_ram && !was_in_ram {
-            let port = unit.store()?.port.clone();
-            start = Some(Start::take(unit.board.cpu(), port));
+        let (pc, back) = (board.cpu().pc, board.cpu().rets);
+        let is_call = back.wrapping_sub(last) <= LONGEST_CALL;
+        if last >= FLASH_WINDOW && pc < FLASH_WINDOW && is_call {
+            let port = board.bus().store_board()?.port.clone();
+            start = Some(Start::take(board.cpu(), port));
         }
-        was_in_ram = is_in_ram;
-        if unit.store()?.is_window_off() {
+        last = pc;
+        if board.bus().store_board()?.is_window_off() {
             let start = start.ok_or_else(|| "no routine in RAM".to_owned())?;
-            let memory = unit.store()?.memory.clone();
-            let cycles = unit.board.soc().periph.cycles;
-            let bus = unit.board.bus();
-            return start.read(bus, &unit.image, &memory, cycles, FACTS.control);
+            let memory = board.bus().store_board()?.memory.clone();
+            let cycles = board.soc().periph.cycles;
+            let control = board.bus().store_board()?.facts.control;
+            return start.read(board.bus(), image, &memory, cycles, control);
         }
-        unit.step()?;
+        board.run(1)?;
     }
     Err("the window stays on".to_owned())
 }
 
-/// The name of an operation, what it changes, and its start.
-type Begun = (&'static str, Purpose, Start);
+/// Runs an image that is about to write, and returns the start of its next erase and of its next
+/// program.
+pub(crate) fn next_changes(board: &mut Board, image: &[u8]) -> Checked<Vec<Begun>> {
+    const LONGEST: usize = 100;
+    let kinds = [
+        ("erase", ERASE_REQUEST, Unit::Sector),
+        ("program", PROGRAM_REQUEST, Unit::Page),
+    ];
+    let mut starts: Vec<Begun> = Vec::new();
+    for _ in 0..LONGEST {
+        while board.bus().store_board()?.is_window_off() {
+            board.next_instruction()?;
+        }
+        let start = next_start(board, image)?;
+        let job = start.registers[0];
+        let words = [0, 4, 8].map(|offset| board.bus().read32(job + offset));
+        let kind = kinds.iter().find(|(_, request, _)| *request == words[0]);
+        if let Some((name, _, unit)) = kind
+            && starts.iter().all(|(other, ..)| other != name)
+        {
+            let place = address(words[1], *unit, words[2]);
+            let place = place.ok_or_else(|| "a wrong place".to_owned())?;
+            starts.push((name, Some((*unit, place)), start));
+        }
+        if starts.len() == kinds.len() {
+            return Ok(starts);
+        }
+    }
+    Err("the image does not both erase and program".to_owned())
+}
 
-/// Returns the starts of the routine that reads, of an erase, and of a program.
+/// The name of an operation, what it changes, and its start.
+pub(crate) type Begun = (&'static str, Purpose, Start);
+
+/// From here on, the second byte of an address has other bits.
+const LATER_PLACES: u32 = 0xf_0000;
+
+/// Adds each write again for a place behind [`LATER_PLACES`].
+fn with_later_place(mut starts: Vec<Begun>) -> Checked<Vec<Begun>> {
+    const LATER_PLACE: u32 = 2;
+    let mut others = Vec::new();
+    for (name, purpose, start) in &starts {
+        if let Some((unit, _)) = purpose {
+            let place = address(LATER_PLACE, *unit, 0);
+            let place = place.ok_or_else(|| "a wrong place".to_owned())?;
+            let mut start = start.clone();
+            let job = start.registers[0];
+            start.set_word(job + 4, LATER_PLACE);
+            start.set_word(job + 8, 0);
+            others.push((*name, Some((*unit, place)), start));
+        }
+    }
+    starts.extend(others);
+    Ok(starts)
+}
+
+/// Returns the starts of an erase and of a program, and those of the routine that reads in the image
+/// `vave-store-check`.
 ///
 /// A save in an empty store erases nothing, so the first of two makes the second one, which
 /// takes the next place, erase a sector.
 fn starts(image: &[u8]) -> Checked<Vec<Begun>> {
+    if names_feature(image, "store-sector") {
+        return flash_sector::with_write(image, |board| next_changes(board, image));
+    }
+    if names_feature(image, "store") {
+        let starts = saving::with_save(image, |board| next_changes(board, image));
+        return starts.and_then(with_later_place);
+    }
     let port = FlashPort::new(VARIANT, FACTS.status);
     let mut unit = Saver::power_on(image, chip(image, size_of_image(image)), port);
-    let mut starts = vec![("look", None, next_start(&mut unit)?)];
-    for (name, request, unit_of_change) in [
-        ("erase", ERASE_REQUEST, Unit::Sector),
-        ("program", PROGRAM_REQUEST, Unit::Page),
-    ] {
-        let mut unit = Saver::new(image)?;
-        unit.expect(save(0, b'A', false), DONE)?;
-        unit.begin(save(0, b'B', false));
-        loop {
-            let start = next_start(&mut unit)?;
-            let job = start.registers[0];
-            let words = [0, 4, 8].map(|offset| unit.word(job + offset));
-            if words[0] == request {
-                let place = address(words[1], unit_of_change, words[2]);
-                let place = place.ok_or_else(|| "a wrong place".to_owned())?;
-                starts.push((name, Some((unit_of_change, place)), start));
-                break;
-            }
-            while !unit.store()?.has_window() {
-                unit.step()?;
-            }
-        }
-    }
-    Ok(starts)
+    let mut starts = vec![("look", None, next_start(&mut unit.board, image)?)];
+    let mut unit = Saver::new(image)?;
+    unit.expect(save(0, b'A', false), DONE)?;
+    unit.begin(save(0, b'B', false));
+    starts.extend(next_changes(&mut unit.board, image)?);
+    with_later_place(starts)
 }
 
 fn describe_jumps(name: &str, start: &Start, purpose: Purpose, jumps: &Jumps) -> String {
@@ -900,8 +946,29 @@ fn describe_jumps(name: &str, start: &Start, purpose: Purpose, jumps: &Jumps) ->
         jumps.early,
         jumps.hits.len(),
     )];
-    let ends = jumps.ends.iter();
-    lines.extend(ends.map(|(end, count)| format!("  {count} ended with {end:?}")));
+    let ends = jumps.ends.iter().map(|(end, count)| {
+        let jump = jumps.examples.get(end);
+        let place = jump.map(|jump| format!("{:#x} to {:#x}", jump.from, jump.to));
+        format!(
+            "  {count} ended with {end:?}, first {}",
+            place.unwrap_or_default()
+        )
+    });
+    lines.extend(ends);
+    if !jumps.unknown.is_empty() {
+        let mut unknown: Vec<_> = jumps.unknown.iter().collect();
+        unknown.sort_by_key(|(_, count)| Reverse(**count));
+        let most = unknown.iter().take(5);
+        let most: Vec<_> = most
+            .map(|(address, count)| format!("{address:#x} in {count}"))
+            .collect();
+        lines.push(format!(
+            "  {} used one of {} addresses that the trial does not know, such as {}",
+            jumps.unknown.values().sum::<usize>(),
+            unknown.len(),
+            most.join(", ")
+        ));
+    }
     let wrong = wrong.iter();
     lines.extend(wrong.map(|(wrong, count)| format!("  {count} with {}", wrong.text())));
     for ((wrong, command), (jump, count)) in places {
@@ -942,7 +1009,7 @@ pub fn try_all_jumps(image: &[u8]) -> Result<Vec<String>, StoreError> {
 /// harm, and to some others.
 fn few_jumps(image: &[u8]) -> Checked {
     let mut starts = starts(image)?;
-    starts.retain(|(_, purpose, _)| purpose.is_some());
+    starts.retain(|(_, purpose, _)| purpose.is_some_and(|(_, place)| place >= LATER_PLACES));
     let targets = few_targets(starts.iter().map(|(_, purpose, start)| (start, *purpose)))?;
     jump_everywhere(&starts, |_| targets.clone(), 2).map(|_| ())
 }
@@ -959,11 +1026,12 @@ fn jump_everywhere(
         let jumps = try_in_threads(start, *purpose, &targets, threads)?;
         for (early, jumps) in Early::ALL.into_iter().zip(jumps) {
             is_wrong |= jumps.hits.iter().any(|hit| hit.wrong != Wrong::Foreign);
-            is_wrong |= purpose.is_some() && jumps.right == 0;
-            is_wrong |= jumps
-                .ends
-                .keys()
-                .any(|end| matches!(end, jumps::End::Unknown(_)));
+            if purpose.is_some() {
+                is_wrong |= jumps.ends.keys().any(|end| end.is_wrong());
+                ensure(jumps.right > 0, || {
+                    format!("no jump in the {name} left it whole, so the trial shows nothing")
+                })?;
+            }
             let text = describe_jumps(name, start, *purpose, &jumps);
             lines.push(format!("early byte {early:?}, {text}"));
         }

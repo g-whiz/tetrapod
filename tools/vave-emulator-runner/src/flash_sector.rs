@@ -1,12 +1,17 @@
 //! The scenarios in which a build writes one sector of the flash after a command of the host.
 
-use core::num::NonZeroU32;
+use core::{cell::Cell, num::NonZeroU32};
 
-use vave_hal::{Refusal, simulated::Variant, store_range::TEST_SECTOR};
+use vave_hal::{
+    Refusal,
+    simulated::{ERASE_REQUEST, Variant},
+    store_range::TEST_SECTOR,
+};
 use vave_project::{PLACE_BYTES, Project, ProjectSlot, crc32, write_copy};
 use vave_recovery::{SECTOR_MESSAGE, SectorAnswer, SectorState, WRITE_SECTOR_MESSAGE};
 
 use crate::{
+    board::Board,
     flash_look::store,
     recovery::{
         AFTER_MASKING, Images, MASK_AND_STOP, NO_REASON, QUICK_TO_CLEAR, REC, Scenario, answer,
@@ -146,7 +151,11 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         let mut unit = told(images, FULL_BATTERY)?;
         begin(&mut unit)?;
         let others = |request: u32| {
-            let right = if request == 1 { 1..2 } else { 16..32 };
+            let right = if request == ERASE_REQUEST {
+                1..2
+            } else {
+                16..32
+            };
             let mut pairs = pairs_of_numbers();
             pairs.extend((0..=255).map(|place| (place, right.start)));
             pairs.retain(|(place, number)| *place != PLACE || !right.contains(number));
@@ -225,6 +234,17 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         Ok(unit)
     }),
 ];
+
+/// Orders the write of the sector, and lets `run` do the rest.
+pub(crate) fn with_write<T>(
+    image: &[u8],
+    run: impl FnOnce(&mut Board) -> Result<T, String>,
+) -> Result<T, String> {
+    let boots = Cell::default();
+    let mut unit = told(&Images::new(image, image, &boots), FULL_BATTERY)?;
+    begin(&mut unit)?;
+    run(unit.board())
+}
 
 /// Expects that a start after an interrupted write tells how many operations had ended, and
 /// that the start does not write.

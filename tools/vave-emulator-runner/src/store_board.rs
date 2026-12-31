@@ -150,7 +150,7 @@ impl Beginning {
     reason = "each one is a fault or a state of its own, and they are independent"
 )]
 pub(crate) struct StoreBoard {
-    facts: Facts,
+    pub(crate) facts: Facts,
     use_of_chip: Use,
     /// Whether the image can use the chip now, so that every instruction has to be looked at.
     /// An image that looks at its start sets the entry of exceptions first, and once more later,
