@@ -16,10 +16,11 @@ Checks which bytes a routine of the flash driver gives SPI0. Follows every path 
 routine with the constants in its registers. Each constant that goes to the data register has
 to be a command that reads, 0x03, 0x05, 0x35, or 0x9F, or a byte that is sent while an answer
 comes in, 0x00 or 0xFF. Any other byte has to be one of an address, which held-address
-checks. With --writes, the commands that write are allowed too, 0x02, 0x04, 0x06, 0x20, 0x66,
+checks. A store has to go to an address that is a constant, to the stack, or to a place in
+what the routine gets from its caller in r0. With --writes, the commands that write are allowed too, 0x02, 0x04, 0x06, 0x20, 0x66,
 and 0x99, and so is any byte from a register, because the routine sends the contents of a page.
-TOOLS is the directory with the programs of LLVM. Prints the first other byte, or a write
-whose register the check cannot find out, and then exits 1."""
+TOOLS is the directory with the programs of LLVM. Prints the first other byte, or a store
+whose address the check cannot find out, and then exits 1."""
 
 DATA = SPI0[0] + 8
 READING = {0x03, 0x05, 0x35, 0x9F, 0x00, 0xFF}
@@ -28,7 +29,23 @@ NUMBER = r"-?(?:0x[0-9A-Fa-f]+|\d+)"
 CONSTANT = re.compile(rf"(r\d+) = ({NUMBER})")
 COPY = re.compile(r"(r\d+) = (r\d+)")
 SUM = re.compile(rf"(r\d+) = (r\d+) \+ ({NUMBER})")
-STORE = re.compile(rf"(?:([bh])?)\[(r\d+|sp)(?:\+({NUMBER}))?\] (\S*=) (r\d+|{NUMBER})")
+ANY_SUM = re.compile(r"(r\d+) = (r\d+) \+ (r\d+)")
+GROWTH = re.compile(r"(r\d+) \+= (r\d+)")
+COUNTDOWN = re.compile(r"--(r\d+)")
+LOAD = re.compile(rf"(r\d+) = \[sp(?:\+({NUMBER}))?\]")
+STORE = re.compile(
+    rf"(?P<width>[bhd]?)\[(?:(?P<base>r\d+|sp)(?:\+(?P<offset>{NUMBER}|r\d+))?|\+\+(?P<early>r\d+)=(?P<before>{NUMBER})"
+    rf"|(?P<late>r\d+)\+\+=(?P<then>{NUMBER}))\] (?P<operator>\S*=) (?P<value>r\d+(?:_r\d+)?|{NUMBER})"
+)
+# A bracket with no assignment before it is where an instruction stores.
+STORES = re.compile(r"(?:ifs? \(.*?\) )?[^=\[]*\[")
+# A store through any other copy of the pointer of the stack has an unknown address.
+MOVES_STACK = re.compile(r"^sp |\[--sp\]|\[sp\+\+\]")
+PUSH = re.compile(r"\[--sp\] = \{[^{}]*\}")
+BYTES = {"b": 1, "h": 2, "": 4, "d": 8}
+# Stands for an address in what the routine gets from its caller, which starts in r0.
+ARGUMENT = "argument"
+LONGEST_ARGUMENT = 0x1000
 # A result in one register, whose operands change nothing.
 RESULT = re.compile(r"(r\d+)(?:\.\w+)? \S*= [^={}]*")
 REGISTER = re.compile(r"\br(\d+)(?:-r(\d+)|_r(\d+))?")
@@ -36,9 +53,70 @@ REGISTER = re.compile(r"\br(\d+)(?:-r(\d+)|_r(\d+))?")
 CONDITIONAL = 4
 
 
+def add(value, number):
+    """Returns the sum of what a register holds and a number, or None if nobody knows it."""
+    if value == ARGUMENT:
+        return ARGUMENT if number is None or abs(number) < LONGEST_ARGUMENT else None
+    return None if value is None or number is None else value + number & 0xFFFFFFFF
+
+
+def add_registers(constants, one, other):
+    """Returns the sum of what two registers hold, or None if nobody knows it. A register with
+    an unknown number may count the bytes behind an address that the routine gets."""
+    values = [constants.get(one), constants.get(other)]
+    if values.count(ARGUMENT) == 2:
+        return None
+    if ARGUMENT in values:
+        values.remove(ARGUMENT)
+        return add(ARGUMENT, values[0])
+    return add(*values)
+
+
+def target_of(text, constants):
+    """Returns the address to which an instruction stores and what its base register holds then."""
+    store = STORE.fullmatch(text)
+    base = constants.get(store["early"] or store["late"] or store["base"])
+    if store["early"]:
+        base = add(base, int(store["before"], 0))
+        return base, base
+    if store["late"]:
+        return base, add(base, int(store["then"], 0))
+    offset = store["offset"] or "0"
+    if not offset.startswith("r"):
+        return add(base, int(offset, 0)), base
+    return add_registers(constants, store["base"], offset), base
+
+
+def after_store(text, constants, is_conditional):
+    """Returns what the registers and the words of the stack hold after a store."""
+    store, found = STORE.fullmatch(text), dict(constants)
+    if moved := store["early"] or store["late"]:
+        found.pop(moved, None)
+        base = target_of(text, constants)[1]
+        if base is not None and not is_conditional:
+            found[moved] = base
+    if store["base"] != "sp":
+        return found
+    offset = store["offset"] or "0"
+    if offset.startswith("r"):
+        return without_stack(found)
+    first = int(offset, 0)
+    for name in [name for name in found if isinstance(name, int)]:
+        if name < first + BYTES[store["width"]] and first < name + 4:
+            del found[name]
+    value = constants.get(store["value"])
+    if value is not None and not store["width"] and store["operator"] == "=" and not is_conditional:
+        found[first] = value
+    return found
+
+
+def without_stack(constants):
+    return {name: value for name, value in constants.items() if not isinstance(name, int)}
+
+
 def changed(text):
     """Returns the registers that an instruction can change, or more than these."""
-    if STORE.fullmatch(text) or text == "csync" or text.startswith(("if ", "ifs ", "flushinv ", "sp += ", "icfg = ")):
+    if text == "csync" or text.startswith(("if ", "ifs ", "flushinv ", "sp += ", "icfg = ")):
         return set()
     if (match := RESULT.fullmatch(text)) and "++" not in text and "--" not in text:
         return {match[1]}
@@ -52,7 +130,12 @@ def changed(text):
 
 
 def after(text, constants, is_conditional):
-    """Returns the constants in the registers after an instruction."""
+    """Returns the constants in the registers, and in the words of the stack by their distance
+    from its pointer, after an instruction."""
+    if STORE.fullmatch(text):
+        return after_store(text, constants, is_conditional)
+    if MOVES_STACK.search(text):
+        constants = without_stack(constants)
     found = {name: value for name, value in constants.items() if name not in changed(text)}
     if is_conditional:
         return found
@@ -61,8 +144,14 @@ def after(text, constants, is_conditional):
     elif (match := COPY.fullmatch(text)) and match[2] in constants:
         found[match[1]] = constants[match[2]]
     elif (match := SUM.fullmatch(text)) and match[2] in constants:
-        found[match[1]] = constants[match[2]] + int(match[3], 0) & 0xFFFFFFFF
-    return found
+        found[match[1]] = add(constants[match[2]], int(match[3], 0))
+    elif match := ANY_SUM.fullmatch(text):
+        found[match[1]] = add_registers(constants, match[2], match[3])
+    elif match := GROWTH.fullmatch(text):
+        found[match[1]] = add_registers(constants, match[1], match[2])
+    elif (match := LOAD.fullmatch(text)) and int(match[2] or "0", 0) in constants:
+        found[match[1]] = constants[int(match[2] or "0", 0)]
+    return {name: value for name, value in found.items() if value is not None}
 
 
 def constants_at(name, code, start):
@@ -74,7 +163,7 @@ def constants_at(name, code, start):
             left -= 1
         if text.endswith("{"):
             left = CONDITIONAL
-    known, waiting = {start: {}}, [start]
+    known, waiting = {start: {"r0": ARGUMENT}}, [start]
     while waiting:
         place = waiting.pop()
         if place not in code:
@@ -84,6 +173,8 @@ def constants_at(name, code, start):
         if text == "rts":
             continue
         if jump := JUMP.fullmatch(text):
+            counted = COUNTDOWN.findall(text)
+            constants = {name: value for name, value in constants.items() if name not in counted}
             targets = [following + int(jump[2])] + ([following] if jump[1] else [])
         else:
             constants, targets = after(text, constants, place in conditional), [following]
@@ -101,21 +192,21 @@ def check(name, code, start, marks, may_write):
     sent = 0
     for place, constants in constants_at(name, code, start).items():
         text, following = code[place]
+        if not STORES.match(text) or PUSH.fullmatch(text) or text.startswith("flushinv "):
+            continue
         store = STORE.fullmatch(text)
         if not store:
+            raise Rejection(f"the check does not know where {text!r} stores at {place:#x}")
+        if store["base"] == "sp":
             continue
-        width, base, offset, operator, value = store.groups()
-        if base == "sp":
-            continue
-        address = constants[base] + int(offset or "0", 0) if base in constants else None
+        address, _ = target_of(text, constants)
         if address is None:
-            # What the routine finds goes to an address that it gets.
-            if offset and int(offset, 0) == DATA - SPI0[0]:
-                raise Rejection(f"{name} writes at {place:#x} to a register that the check cannot find out")
+            raise Rejection(f"{name} writes at {place:#x} to a register that the check cannot find out")
+        # What the routine finds goes to an address that it gets.
+        if address == ARGUMENT or not DATA - BYTES[store["width"]] < address < DATA + 4:
             continue
-        if not DATA <= address < DATA + 4:
-            continue
-        if width or operator != "=":
+        value = store["value"]
+        if store["width"] or address != DATA or store["operator"] != "=":
             raise Rejection(f"{name} changes a part of the data register at {place:#x}")
         sent += 1
         if marks.get(following) == SENT:

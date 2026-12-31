@@ -418,9 +418,7 @@ fn compare(registers: &mut impl Registers, facts: &Facts, look: &mut Look) -> Re
                 return Err(Trouble::Unusable);
             }
         }
-        if is_same {
-            look.matches |= bit;
-        }
+        look.matches |= if is_same { bit } else { 0 };
         bit <<= 1;
     }
     Ok(())
