@@ -151,3 +151,16 @@ fn a_bus_that_fails_does_not_leave_the_application_scrambled() {
         assert_eq!(flash.fault(), refusal, "{bytes}");
     }
 }
+
+/// The same holds when nothing can take the application out of the plain range again.
+#[test]
+fn an_application_that_stays_in_the_plain_range_resets_the_cores() {
+    for probe in 0..4 {
+        let mut flash = device(|_| {});
+        let device = flash.hardware_mut();
+        device.keeps_cache_busy_after = Some(device.window_starts + 2 * probe + 1);
+        flash.prove_addresses();
+        let device = flash.hardware_mut();
+        assert_eq!((device.has_reset, device.resets), (true, 1), "{probe}");
+    }
+}

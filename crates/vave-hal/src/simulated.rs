@@ -28,6 +28,9 @@ const ENABLE: u32 = 1 << 3;
 const RECEIVES: u32 = 1 << 12;
 const CLEAR: u32 = 1 << 14;
 const FINISHED: u32 = 1 << 15;
+/// The mode and the speed with which the chip understands the bus, without the bits above.
+const MODE: u32 = 0x21;
+const SPEED: u32 = 3;
 
 /// Runs the reading routine with simulated registers, and returns its code.
 pub fn look(registers: &mut impl Registers, look: &mut Look) -> u32 {
@@ -71,6 +74,8 @@ pub struct Variant {
     pub erase_time: Option<u64>,
     /// How long a program takes, or `None` if it never ends.
     pub program_time: Option<u64>,
+    /// How long the chip obeys nothing after the command that resets it.
+    pub recovery_time: u64,
     /// Erases and programs take their time and change nothing.
     pub is_worn: bool,
     /// The chip takes no permission to write.
@@ -89,6 +94,7 @@ impl Variant {
             identifier: [0xb3, 0x60, 0x14],
             erase_time: Some(erase_time),
             program_time: Some(program_time),
+            recovery_time: 0,
             is_worn: false,
             ignores_permission: false,
             stuck_answer: None,
@@ -211,6 +217,8 @@ pub struct FlashPort {
     is_reset_enabled: bool,
     /// When the present operation ends. `None` stands for never.
     busy_until: Option<u64>,
+    /// When the chip obeys again after the command that resets it.
+    recovers_until: u64,
     operation: Option<Operation>,
     operations: u32,
 }
@@ -234,6 +242,7 @@ impl FlashPort {
             stored_status,
             is_reset_enabled: false,
             busy_until: Some(0),
+            recovers_until: 0,
             operation: None,
             operations: 0,
         }
@@ -286,6 +295,12 @@ impl FlashPort {
             Some(end) => now < end,
             None => true,
         }
+    }
+
+    /// Returns whether the chip still recovers from the command that resets it.
+    #[must_use]
+    pub const fn is_recovering(&self, now: u64) -> bool {
+        now < self.recovers_until
     }
 
     /// Returns the number of erases and programs that the chip has begun.
@@ -406,7 +421,8 @@ impl FlashPort {
         if self.code == 0x99 && self.bytes == 1 && is_reset_enabled {
             self.end(memory, Extent::Half);
             self.status = self.stored_status;
-            self.busy_until = Some(now);
+            self.recovers_until = now + self.variant.recovery_time;
+            self.busy_until = Some(self.recovers_until);
             return false;
         }
         if self.is_busy(now) {
@@ -453,7 +469,8 @@ impl FlashPort {
     }
 
     fn answer(&mut self, sent: u8, now: u64, memory: &[u8]) -> u8 {
-        if !self.is_selected {
+        let mode = self.control & !(ENABLE | RECEIVES | CLEAR | FINISHED);
+        if !self.is_selected || (mode, self.speed) != (MODE, SPEED) {
             return 0xff;
         }
         let index = self.bytes;

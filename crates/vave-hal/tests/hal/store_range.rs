@@ -2,21 +2,16 @@ extern crate alloc;
 
 use alloc::collections::BTreeSet;
 
-use vave_hal::store_range::{
-    STORE, Unit, address, page_address, place_address, sector_address, window_address,
-};
-use vave_project::{FlashPlace, PageIndex, SectorIndex};
+use vave_hal::store_range::{STORE, Unit, address, place_address, window_address};
+use vave_project::FlashPlace;
 
 #[test]
 fn sectors_and_pages_cover_the_store_once() {
-    let sectors: Vec<u32> = FlashPlace::all()
-        .flat_map(|place| SectorIndex::all().map(move |sector| sector_address(place, sector)))
-        .collect();
-    let pages: Vec<u32> = FlashPlace::all()
-        .flat_map(|place| PageIndex::all().map(move |page| page_address(place, page)))
-        .collect();
-    assert_eq!(sectors, STORE.step_by(0x1000).collect::<Vec<_>>());
-    assert_eq!(pages, STORE.step_by(0x100).collect::<Vec<_>>());
+    for (unit, count, bytes) in [(Unit::Sector, 4, 0x1000), (Unit::Page, 64, 0x100)] {
+        let addresses = (0..5)
+            .flat_map(|place| (0..count).map(move |number| address(place, unit, number).unwrap()));
+        assert!(addresses.eq(STORE.step_by(bytes)), "{unit:?}");
+    }
     let places: Vec<u32> = FlashPlace::all().map(place_address).collect();
     assert_eq!(places, [0xc_8000, 0xc_c000, 0xd_0000, 0xd_4000, 0xd_8000]);
 }

@@ -49,8 +49,13 @@ pub(crate) const KEY: u8 = 0x5a;
 const FLUSHINV: u16 = 0x0230;
 
 /// A chip that erases in 200 us and programs in 50 us, which is short, so that the check does
-/// not take long. The driver reads the end from the status.
-pub(crate) const VARIANT: Variant = Variant::new(CYCLES_PER_MS / 5, CYCLES_PER_MS / 20);
+/// not take long. The driver reads the end from the status. After its reset, the chip needs the
+/// time that its datasheet gives at most.
+pub(crate) const VARIANT: Variant = Variant {
+    recovery_time: RECOVERY_CYCLES,
+    ..Variant::new(CYCLES_PER_MS / 5, CYCLES_PER_MS / 20)
+};
+pub(crate) const RECOVERY_CYCLES: u64 = 12 * CYCLES_PER_MS;
 
 pub(crate) type Checked<T = ()> = Result<T, String>;
 
@@ -171,6 +176,8 @@ pub(crate) struct StoreBoard {
     shown: Vec<u8>,
     control: u32,
     wrong_reads: u32,
+    /// The mode and the speed of the bus when the image turned the window off.
+    bus_settings: [u32; 2],
     descrambling: u8,
     plain: Range<u32>,
     /// The lines of the application that the cache holds without the descrambling.
@@ -254,6 +261,7 @@ impl StoreBoard {
             shown: vec![0; index(STORE.end - STORE.start)],
             control: facts.control,
             wrong_reads: 0,
+            bus_settings: [0; 2],
             descrambling: 1,
             plain: 0..0,
             plain_lines: BTreeSet::new(),
@@ -398,6 +406,13 @@ impl StoreBoard {
                 .is_some_and(|answer| answer & 1 != 0);
         if address == TIMER4_COUNT && self.control == 0 && is_hopeless {
             soc.add_ticks(HOPELESS_CYCLES);
+        }
+    }
+
+    /// Notes a reset of the cores, after which the start reads the chip.
+    pub(crate) fn note_core_reset(&mut self, now: u64) {
+        if self.port.is_recovering(now) {
+            self.report("the cores are reset while the chip still recovers".to_owned());
         }
     }
 
@@ -553,6 +568,31 @@ impl StoreBoard {
         }
     }
 
+    /// Checks a write to the controller of the window, which turns the window on or off.
+    fn set_window(&mut self, value: u32, now: u64) {
+        if !self.is_in_ram {
+            self.report("code in flash writes the flash controller".to_owned());
+        }
+        if value != 0 && self.port.is_busy(now) {
+            self.report("the flash window comes back while the chip works".to_owned());
+        }
+        if value != 0 && self.control == 0 {
+            self.wrong_reads = self.wrong_control.map_or(0, |wrong| wrong.reads);
+        }
+        if (value == 0) != (self.control == 0) {
+            let settings = [0, 4].map(|offset| self.port.read(offset));
+            if value == 0 {
+                self.bus_settings = settings;
+            } else if settings != self.bus_settings {
+                self.report(format!(
+                    "the window comes back with the bus settings {settings:x?} and not {:x?}",
+                    self.bus_settings
+                ));
+            }
+        }
+        self.control = value;
+    }
+
     /// Takes a write, and returns whether the emulator does not need it.
     pub(crate) fn write(&mut self, soc: &mut Soc, address: u32, value: u32) -> bool {
         let now = soc.periph.cycles;
@@ -577,17 +617,8 @@ impl StoreBoard {
         }
         match address {
             FLASH_CONTROL => {
-                if !self.is_in_ram {
-                    self.report("code in flash writes the flash controller".to_owned());
-                }
-                if value != 0 && self.port.is_busy(now) {
-                    self.report("the flash window comes back while the chip works".to_owned());
-                }
-                if value != 0 && self.control == 0 {
-                    self.wrong_reads = self.wrong_control.map_or(0, |wrong| wrong.reads);
-                }
+                self.set_window(value, now);
                 soc.periph.skip_idle = value != 0 && self.skips_waits;
-                self.control = value;
             }
             EXCEPTION_VECTOR => {
                 self.is_watching |= !self.exception_is_set;
@@ -669,9 +700,11 @@ mod tests {
     use super::*;
 
     const SPI_CONTROL: u32 = SPI.start;
+    const SPI_SPEED: u32 = SPI.start + 4;
     const SPI_DATA: u32 = SPI.start + 8;
     const CLEAR: u32 = 1 << 14;
     const ENABLE: u32 = 1 << 3;
+    const MODE: u32 = 0x21;
 
     /// Sends a command with an address, as a routine in RAM would, and returns the complaint.
     fn complaint(use_of_chip: Use, may_write: bool, code: u8) -> Option<String> {
@@ -696,10 +729,11 @@ mod tests {
         board.is_watching = true;
         board.is_in_ram = true;
         board.write(&mut soc, FLASH_CONTROL, 0);
+        board.write(&mut soc, SPI_SPEED, 3);
         board.write(&mut soc, PORT_D_OUTPUT, 0b1100);
         let rest = core::iter::repeat_n(0xff, bytes);
         for byte in [code, high, middle, low].into_iter().chain(rest) {
-            board.write(&mut soc, SPI_CONTROL, CLEAR | ENABLE);
+            board.write(&mut soc, SPI_CONTROL, CLEAR | ENABLE | MODE);
             board.write(&mut soc, SPI_DATA, byte.into());
         }
         board.write(&mut soc, PORT_D_OUTPUT, 0b1101);

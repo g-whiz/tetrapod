@@ -1,8 +1,6 @@
 //! The range of flash that holds the projects.
 
-use vave_project::{
-    FlashPlace, PAGE_BYTES, PLACE_BYTES, PLACES, PageIndex, SECTOR_BYTES, SectorIndex,
-};
+use vave_project::{FlashPlace, PAGE_BYTES, PLACE_BYTES, PLACES, SECTOR_BYTES};
 
 /// The addresses of the store in flash, from the first byte to the one after the last.
 pub const STORE: core::ops::Range<u32> = START..END;
@@ -135,18 +133,6 @@ pub(crate) const fn address_within(
         }
         _ => None,
     }
-}
-
-/// Returns the flash address of a sector.
-#[must_use]
-pub const fn sector_address(place: FlashPlace, sector: SectorIndex) -> u32 {
-    place_address(place) + sector.number() as u32 * SECTOR
-}
-
-/// Returns the flash address of a page.
-#[must_use]
-pub const fn page_address(place: FlashPlace, page: PageIndex) -> u32 {
-    place_address(place) + page.number() as u32 * PAGE
 }
 
 /// Returns the flash address of the first byte of a place.

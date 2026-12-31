@@ -15,10 +15,12 @@ pub(crate) const CONTROL: u32 = 0x0020_0301;
 const STABLE: u32 = 0x0020_0f01;
 const ENTRY: u32 = 0x01c4_0000;
 const PARKING: u32 = 0x01c7_ef28;
-const AUDIO_BUFFER: u32 = 0x01c1_0000;
+pub(crate) const AUDIO_BUFFER: u32 = 0x01c1_0000;
 const AUDIO_HALF: u32 = 256;
 const GATES: u32 = 0x300;
 const KEY: u8 = 0x5a;
+/// What the bootloader leaves in the control word and in the speed of SPI0.
+const SPI: [u32; 2] = [0x20, 9];
 const HEADER: [u32; HEADER_WORDS] = [
     0x0200_0120,
     0x3_0000,
@@ -39,7 +41,12 @@ pub(crate) const FACTS: Facts = Facts {
 };
 
 /// A chip that erases in 20 ms and programs in 3 ms.
-pub(crate) const VARIANT: Variant = Variant::new(20 * 24_000, 3 * 24_000);
+///
+/// It recovers from a reset as slowly as other chips do.
+pub(crate) const VARIANT: Variant = Variant {
+    recovery_time: 12 * 24_000,
+    ..Variant::new(20 * 24_000, 3 * 24_000)
+};
 
 /// What a test finds in the place of a register or of the memory.
 #[derive(Clone, Debug)]
@@ -52,6 +59,7 @@ pub(crate) struct Settings {
     /// What the second processor says while it is not held.
     pub(crate) parked: u32,
     pub(crate) audio_control: u32,
+    pub(crate) audio_buffer: u32,
     pub(crate) audio_half: u32,
     pub(crate) audio: Vec<u32>,
     pub(crate) cache: u32,
@@ -65,6 +73,8 @@ pub(crate) struct Settings {
     pub(crate) report_delay: u32,
     /// An interrupt writes a sound into the audio buffer just before the gates close.
     pub(crate) plays_before_gates: bool,
+    /// The time that passes just before the gates close, without any report.
+    pub(crate) delay_before_gates: u32,
     /// The copy of the routine in RAM has a wrong bit.
     pub(crate) has_wrong_routine: bool,
     pub(crate) ignores_plain_range: bool,
@@ -109,6 +119,11 @@ pub(crate) struct SimulatedDevice {
     /// The bits that read wrong each time after the controller has been turned on, and how
     /// often.
     pub(crate) wrong_after_write: Option<(u32, u32)>,
+    /// The cache works without end once the controller has been turned on so often.
+    pub(crate) keeps_cache_busy_after: Option<u32>,
+    /// How often the controller has been turned on, and how often it has got its setting.
+    pub(crate) window_starts: u32,
+    pub(crate) window_settings: u32,
     /// The first erase or program with this code stops the counter of the crystal.
     pub(crate) stops_timer_in: Option<u8>,
     /// When the counter of the crystal stopped.
@@ -146,6 +161,7 @@ impl SimulatedDevice {
                 exception_entry: ENTRY,
                 parked: 0,
                 audio_control: 1 << 11,
+                audio_buffer: AUDIO_BUFFER,
                 audio_half: AUDIO_HALF,
                 audio: vec![0; 2 * usize::try_from(AUDIO_HALF).unwrap()],
                 cache: 1 << 14,
@@ -159,9 +175,10 @@ impl SimulatedDevice {
                 ],
                 report_delay: MILLISECOND,
                 plays_before_gates: false,
+                delay_before_gates: 0,
                 has_wrong_routine: false,
                 ignores_plain_range: false,
-                port_d: (0b1101, 0),
+                port_d: (0b1101, 1),
             },
             port,
             memory,
@@ -186,6 +203,9 @@ impl SimulatedDevice {
             plays_in: None,
             numbers: None,
             wrong_after_write: None,
+            keeps_cache_busy_after: None,
+            window_starts: 0,
+            window_settings: 0,
             stops_timer_in: None,
             stopped_at: None,
             holds: 0,
@@ -197,6 +217,9 @@ impl SimulatedDevice {
         };
         for line in STORE.step_by(32) {
             device.load_line(line);
+        }
+        for (offset, word) in [0, 4].into_iter().zip(SPI) {
+            device.port.write(offset, word, 0, &mut device.memory);
         }
         device.report();
         device
@@ -226,6 +249,10 @@ impl SimulatedDevice {
 
     pub(crate) fn reports(&self) -> &'static Reports {
         self.reports
+    }
+
+    pub(crate) const fn stop_timer(&mut self) {
+        self.stopped_at = Some(self.time);
     }
 
     fn now(&self) -> u32 {
@@ -295,6 +322,7 @@ impl SimulatedDevice {
             assert_eq!(self.gates, gates, "the gates stay closed");
             assert_eq!(self.owner, 1 << 5 | 0x8000);
             assert_eq!(self.settings.port_d, port_d);
+            assert_eq!([0, 4].map(|offset| self.port.read(offset)), SPI);
             assert!(
                 self.plain_lines.is_empty(),
                 "code in flash would be scrambled"
@@ -338,7 +366,7 @@ impl Registers for SimulatedDevice {
                 self.port.read(offset)
             }
             Register::AUDIO_CONTROL => self.settings.audio_control,
-            Register::AUDIO_BUFFER => AUDIO_BUFFER,
+            Register::AUDIO_BUFFER => self.settings.audio_buffer,
             Register::AUDIO_HALF => self.settings.audio_half,
             Register::EXCEPTION_ENTRY => self.settings.exception_entry,
             Register::CPU1_CONTROL => self.settings.cpu1_control,
@@ -357,6 +385,11 @@ impl Registers for SimulatedDevice {
                     "the chip works"
                 );
                 let was_off = core::mem::replace(&mut self.control, value) == 0;
+                self.window_settings += u32::from(value != 0);
+                self.window_starts += u32::from(value != 0 && was_off);
+                if self.keeps_cache_busy_after == Some(self.window_starts) {
+                    self.settings.cache = 0;
+                }
                 if let Some(wrong) = self.wrong_after_write
                     && value != 0
                     && was_off
@@ -366,7 +399,7 @@ impl Registers for SimulatedDevice {
             }
             Register::PORT_D_OUTPUT => {
                 self.settings.port_d.0 = value;
-                let is_selected = value & 1 == 0;
+                let is_selected = (value | self.settings.port_d.1) & 1 == 0;
                 assert!(!is_selected || self.control == 0, "the window is on");
                 let command = self.port.select(is_selected, self.time, &mut self.memory);
                 self.log.extend(command);
@@ -384,6 +417,7 @@ impl Registers for SimulatedDevice {
             Register::PIN_OWNER => self.owner = value,
             Register::CORE_RESET => {
                 assert_eq!(value, 0x110);
+                assert!(!self.port.is_recovering(self.time), "the chip recovers");
                 self.has_reset = true;
             }
             Register::SPI_CONTROL | Register::SPI_SPEED | Register::SPI_DATA => {
@@ -414,7 +448,7 @@ impl Registers for SimulatedDevice {
             return self.settings.parked;
         }
         let index = usize::try_from((word.address() - AUDIO_BUFFER) / 4).unwrap();
-        self.settings.audio[index]
+        self.settings.audio.get(index).copied().unwrap_or(0)
     }
 
     fn read_window(&mut self, flash: u32) -> u8 {
@@ -442,6 +476,7 @@ impl Registers for SimulatedDevice {
         if self.settings.plays_before_gates {
             self.settings.audio[300] = 1;
         }
+        self.time += u64::from(self.settings.delay_before_gates);
         core::mem::replace(&mut self.gates, 0)
     }
 

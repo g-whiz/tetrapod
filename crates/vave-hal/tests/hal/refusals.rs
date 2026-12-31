@@ -2,7 +2,7 @@ use vave_hal::{Facts, Refusal, Reporter, StoreFlash, simulated, store_range::STO
 use vave_project::SaveError;
 
 use crate::{
-    device::{CONTROL, FACTS, HeldFault, MILLISECOND, SimulatedDevice, USUAL_STATUS, VARIANT},
+    device::{FACTS, HeldFault, MILLISECOND, SimulatedDevice, USUAL_STATUS, VARIANT},
     unit::{Unit, can_change, project},
 };
 
@@ -141,7 +141,7 @@ fn check_save((refusal, change): Case) {
 
 #[test]
 fn a_refused_save_leaves_the_place_in_use() {
-    let cases: [Case; 17] = [
+    let cases: [Case; 20] = [
         (Refusal::SecondProcessor, |device| {
             device.settings.cpu1_control = 0;
         }),
@@ -158,6 +158,15 @@ fn a_refused_save_leaves_the_place_in_use() {
         (Refusal::Sound, |device| device.settings.audio_half = 513),
         (Refusal::Sound, |device| {
             device.settings.plays_before_gates = true;
+        }),
+        (Refusal::Sound, |device| {
+            device.settings.audio_buffer = 0x0200_0000;
+        }),
+        (Refusal::Sound, |device| {
+            device.settings.audio_buffer = 0x01c7_fc00;
+        }),
+        (Refusal::Watchdog, |device| {
+            device.settings.delay_before_gates = 600 * MILLISECOND;
         }),
         (Refusal::Routine, |device| {
             device.settings.has_wrong_routine = true;
@@ -465,10 +474,17 @@ fn a_byte_that_does_not_belong_to_the_checked_address_is_not_sent() {
 fn a_control_word_that_reads_wrong_is_written_again() {
     for (bits, times) in [(1 << 16, u32::MAX), (1 << 21, 2)] {
         let mut unit = Unit::new();
-        unit.device().wrong_after_write = Some((bits, times));
+        let device = unit.device();
+        device.wrong_after_write = Some((bits, times));
+        (device.window_starts, device.window_settings) = (0, 0);
         unit.save(0, &project("A", 0)).unwrap();
-        assert!(unit.device().has_window());
-        assert_eq!(CONTROL & bits != 0, bits == 1 << 21);
+        let device = unit.device();
+        assert!(device.has_window() && device.window_starts > 0);
+        let settings_per_start = if bits == 1 << 21 { 3 } else { 1 };
+        assert_eq!(
+            device.window_settings,
+            settings_per_start * device.window_starts
+        );
     }
 }
 
@@ -495,4 +511,28 @@ fn a_save_begins_when_the_counter_has_come_round_since_the_last_one() {
         unit.save(0, &project("New", 30)).unwrap();
         assert_eq!(unit.load(0).as_deref(), Some("New"));
     }
+}
+
+/// What the DMA does not play needs no silence.
+#[test]
+fn a_stopped_output_may_hold_a_sound() {
+    let mut unit = Unit::new();
+    unit.device().settings.audio.fill(1);
+    unit.device().settings.audio_control = 0;
+    unit.save(0, &project("A", 0)).unwrap();
+}
+
+#[test]
+fn a_timer_that_stops_between_two_operations_does_not_hold_the_driver() {
+    use vave_project::{FlashError, FlashPlace, ProjectFlash as _, SectorIndex};
+    let mut unit = Unit::new();
+    unit.flash().open().unwrap();
+    unit.device().stop_timer();
+    unit.device().settings.reporters.clear();
+    let (place, sector) = (FlashPlace::new(0).unwrap(), SectorIndex::new(0).unwrap());
+    let result = unit.flash().erase(place, sector);
+    assert_eq!(result, Err(FlashError::Refused));
+    assert_eq!(unit.last_refusal(), Some(Refusal::Reports));
+    let device = unit.device();
+    assert!(!device.has_reset && !device.has_writer);
 }

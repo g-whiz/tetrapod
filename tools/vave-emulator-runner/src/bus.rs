@@ -597,6 +597,10 @@ impl BoardBus {
         let changed = value ^ self.soc.read32(CORE_RESET);
         if changed == RESET_CORES {
             self.core_reset = Some(self.state());
+            let now = self.soc.periph.cycles;
+            if let Some(store) = &mut self.store {
+                store.note_core_reset(now);
+            }
         } else {
             self.misuse = Some(format!(
                 "the image changed the bits {changed:#x} of the core reset register"

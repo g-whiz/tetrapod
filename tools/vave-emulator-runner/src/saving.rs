@@ -25,8 +25,8 @@ use crate::{
     machine::NOMINAL_MHZ,
     prototype::{CLIP_KEYS, EDIT, FIRST_KEY, HOME, PLAY, SCENE_KEY, SEL, SELECT, Script},
     store_board::{
-        CYCLES_PER_MS, Checked, Scenario, StoreBoard, Use, chip, ensure, size_of_image,
-        store_places, test_places,
+        CYCLES_PER_MS, Checked, RECOVERY_CYCLES, Scenario, StoreBoard, Use, chip, ensure,
+        size_of_image, store_places, test_places,
     },
     unit::{BATTERY_CHANNEL, FULL_BATTERY, LOW_BATTERY},
 };
@@ -42,7 +42,10 @@ const START_MILLIS: u64 = 3_000;
 const LONGEST_SAVE_MILLIS: u64 = 12_000;
 const STEP_MILLIS: u64 = 20;
 /// A chip that needs 14.5 ms for an erase and 2.2 ms for a page, as the one of the unit does.
-const VARIANT: Variant = Variant::new(CYCLES_PER_MS * 29 / 2, CYCLES_PER_MS * 11 / 5);
+const VARIANT: Variant = Variant {
+    recovery_time: RECOVERY_CYCLES,
+    ..Variant::new(CYCLES_PER_MS * 29 / 2, CYCLES_PER_MS * 11 / 5)
+};
 const INSTRUCTIONS_PER_STEP: u32 = 20_000;
 
 /// The five places of a chip, which nothing can write.
