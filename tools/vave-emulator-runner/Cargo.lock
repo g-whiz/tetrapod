@@ -42,6 +42,7 @@ dependencies = [
  "vave-project",
  "vave-ram-timing",
  "vave-recovery",
+ "vave-seq",
  "vave-store-check",
  "vave-unit",
 ]

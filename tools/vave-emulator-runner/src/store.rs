@@ -382,10 +382,10 @@ fn check_refused_start((mut unit, end): (Saver, End), refusal: Refusal) -> Check
 
 fn refusals(image: &[u8]) -> Checked {
     let flags = [
-        (Refusal::Sound, SOUNDS),
-        (Refusal::Reports, AUDIO_STOPS),
-        (Refusal::Reports, USB_STOPS),
-        (Refusal::Reports, FEED_STOPS),
+        (Refusal::Sound, SOUNDS, 20),
+        (Refusal::Reports, AUDIO_STOPS, 20),
+        (Refusal::Reports, USB_STOPS, 20),
+        (Refusal::Reports, FEED_STOPS, 1_100),
     ];
     let words = [
         (Refusal::SecondProcessor, CPU1_CONTROL, 0),
@@ -414,9 +414,9 @@ fn refusals(image: &[u8]) -> Checked {
         letter += 1;
         Ok::<_, String>(())
     };
-    for (refusal, flag) in flags {
+    for (refusal, flag, millis) in flags {
         unit.set_word(FLAGS, flag);
-        unit.pass(20)?;
+        unit.pass(millis)?;
         check(&mut unit, refusal, &|unit| {
             unit.set_word(FLAGS, 0);
             unit.pass(20)

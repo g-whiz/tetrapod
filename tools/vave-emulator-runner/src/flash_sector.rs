@@ -18,6 +18,7 @@ const SECTOR: u32 = TEST_SECTOR.start;
 const PLACE: u32 = 3;
 const PAGE: u32 = 0x100;
 const OPERATIONS: u8 = 17;
+const TICKS_PER_MS: u32 = 24_000;
 /// An erase of 400 ms, and pages of 3 ms.
 const SLOW_CHIP: Variant = Variant::new(96_000_000, 720_000);
 /// Longer than 17 operations with their pauses take.
@@ -46,7 +47,14 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         begin(&mut unit)?;
         store(&mut unit)?.take_log()?;
         expect_done(&mut unit)?;
-        Ok(unit)
+        let answer = ask(&mut unit)?;
+        let times = [answer.erase_ticks, answer.longest_page_ticks];
+        let [erase, page] = times.map(|ticks| ticks / TICKS_PER_MS);
+        if (400..=410).contains(&erase) && (3..=5).contains(&page) {
+            Ok(unit)
+        } else {
+            Err(format!("the slow chip took {erase} ms and {page} ms"))
+        }
     }),
     ("start that is not told to write", |images| {
         let mut unit = images.running()?;
@@ -103,7 +111,18 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         let variant = Variant::new(u64::MAX / 2, 1);
         store(&mut unit)?.port.set_variant(variant);
         unit.expect_driver_reset(5_000)?;
-        expect_interrupted(unit)
+        expect_interrupted(unit, 0)
+    }),
+    ("write of one sector that ends after some pages", |images| {
+        let mut unit = told(images, FULL_BATTERY)?;
+        begin(&mut unit)?;
+        while store(&mut unit)?.port.operations() < 3 {
+            unit.expect_no_reset(SOON)?;
+        }
+        let variant = Variant::new(1, u64::MAX / 2);
+        store(&mut unit)?.port.set_variant(variant);
+        unit.expect_driver_reset(5_000)?;
+        expect_interrupted(unit, 3)
     }),
     ("wrong numbers in the routine for one sector", |images| {
         let mut unit = told(images, FULL_BATTERY)?;
@@ -128,7 +147,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         unit.expect_no_reset(SOON)?;
         unit.crash_without_window(1)?;
         unit.expect_watchdog_reset(0..=*AFTER_MASKING.end())?;
-        expect_interrupted(unit)
+        expect_interrupted(unit, 0)
     }),
     ("order to write before a start with REC held", |images| {
         let mut unit = ready(images, FULL_BATTERY)?;
@@ -189,11 +208,12 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
     }),
 ];
 
-/// Expects that a start after an interrupted erase says so, and that the start does not write.
-fn expect_interrupted(mut unit: Unit) -> Result<Unit, String> {
+/// Expects that a start after an interrupted write tells how many operations had ended, and
+/// that the start does not write.
+fn expect_interrupted(mut unit: Unit, operations: u8) -> Result<Unit, String> {
     unit.connect()?;
     unit.reach_main_loop()?;
-    expect_state(&mut unit, SectorState::Interrupted, 0)?;
+    expect_state_after(&mut unit, SectorState::Interrupted, 0, operations)?;
     let before = store(&mut unit)?.port.operations();
     unit.exchange()?;
     unit.expect_no_reset(1_000)?;

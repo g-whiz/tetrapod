@@ -1,6 +1,9 @@
 //! Saves projects with the firmware, as a user does at the panel.
 
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::{
+    num::NonZeroU32,
+    sync::atomic::{AtomicUsize, Ordering},
+};
 use std::{
     sync::{Mutex, PoisonError},
     thread,
@@ -10,12 +13,14 @@ use vave_hal::{
     Facts,
     simulated::{Extent, FlashPort, Variant},
 };
-use vave_project::{
-    CATALOGUE, FlashError, FlashPlace, PAGE_BYTES, PLACE_BYTES, PageIndex, ProjectFlash,
-    ProjectSlot, SectorIndex, SlotContent, Store,
-};
-
 use vave_mod::Patch;
+use vave_project::{
+    CATALOGUE, FlashError, FlashPlace, PAGE_BYTES, PLACE_BYTES, PageIndex, Project, ProjectFlash,
+    ProjectSlot, SectorIndex, SlotContent, Store, write_copy,
+};
+use vave_seq::{
+    ClipId, ClipIndex, ClipStep, Edit, Note, NoteLength, NoteNumber, Pitch, TrackIndex,
+};
 
 use crate::{
     block::{clock_ticks_at, with_clock_ticks},
@@ -38,8 +43,12 @@ const STEPS: [u8; 2] = [FIRST_KEY, FIRST_KEY + 2];
 const LIT: f32 = 0.03;
 /// Longer than the start takes, with its pictures and its looks at the flash.
 const START_MILLIS: u64 = 3_000;
-/// Longer than a small project takes, with the pause before each operation.
-const LONGEST_SAVE_MILLIS: u64 = 12_000;
+/// Longer than a small project takes with the slowest chip, with the pauses.
+const LONGEST_SAVE_MILLIS: u64 = 40_000;
+/// Longer than the slowest erase with its pause, after which a write has ended.
+const QUIET_MILLIS: u64 = 2_500;
+/// The oldest feed of the watchdog with which an operation may begin.
+const LONGEST_FEED_AGE: u64 = 1_000;
 const STEP_MILLIS: u64 = 20;
 /// A chip that needs 14.5 ms for an erase and 2.2 ms for a page, as the one of the unit does.
 const VARIANT: Variant = Variant {
@@ -73,19 +82,59 @@ impl ProjectFlash for Places<'_> {
     }
 }
 
-/// Returns the checksum of the project in the first slot of a chip, if there is one. Every check
-/// of a load has to accept it.
-fn first_project(memory: &[u8]) -> Checked<Option<u32>> {
+/// Returns the checksum of the project in a slot of a chip, if there is one. Every check of a
+/// load has to accept it.
+fn project_in(memory: &[u8], slot: u8) -> Checked<Option<u32>> {
     let (places, _) = memory[store_places()].as_chunks::<PLACE_BYTES>();
     let store = Store::scan(Places(places));
-    let slot = ProjectSlot::new(0).map_err(|error| error.to_string())?;
+    let slot = ProjectSlot::new(slot).map_err(|error| error.to_string())?;
     let state = store.slot(slot);
     if state.content() == SlotContent::Empty {
         return Ok(None);
     }
     let checked = store.check(slot, &CATALOGUE, &mut Patch::new());
-    checked.map_err(|error| format!("the first project does not load: {error}"))?;
+    checked.map_err(|error| format!("a project does not load: {error}"))?;
     Ok(state.checksum())
+}
+
+/// Returns a chip that holds nothing but a project with as many notes as a song can have, in the
+/// first slot.
+fn with_full_song(image: &[u8]) -> Checked<Vec<u8>> {
+    let mut project = Project::new();
+    let pitch = NoteNumber::new(60).map(Pitch::Note);
+    let pitch = pitch.map_err(|error| error.to_string())?;
+    let length = NoteLength::new(240).map_err(|error| error.to_string())?;
+    let clips = TrackIndex::all()
+        .flat_map(|track| ClipIndex::all().map(move |clip| ClipId::new(track, clip)));
+    for clip in clips {
+        for step in (0..32).filter_map(|step| ClipStep::new(step).ok()) {
+            let edit = Edit::Note(clip, Note::new(step, length, pitch));
+            if project.edit_song(&edit).is_err() {
+                break;
+            }
+        }
+    }
+    let slot = ProjectSlot::new(0).map_err(|error| error.to_string())?;
+    let mut bytes = [0; PLACE_BYTES];
+    ensure(
+        write_copy(&project, slot, NonZeroU32::MIN, &mut bytes),
+        || "the project does not fit in a place".to_owned(),
+    )?;
+    let mut memory = chip(image, size_of_image(image));
+    memory[store_places()][..PLACE_BYTES].copy_from_slice(&bytes);
+    Ok(memory)
+}
+
+/// How a unit went through the operations of a write.
+#[derive(Clone, Copy, Debug)]
+struct Pace {
+    operations: usize,
+    /// From the beginning of the first operation to that of the last one.
+    millis: u64,
+    /// The age of the last feed of the watchdog when an operation began, at most.
+    feed_age: u64,
+    /// The longest time between two feeds of the watchdog.
+    unfed: u64,
 }
 
 /// A unit with the firmware that saves projects.
@@ -184,11 +233,51 @@ impl<'a> Unit<'a> {
         self.await_end(first)
     }
 
-    /// Deletes the open project in the list.
-    fn delete(&mut self) -> Checked<u32> {
+    /// Copies the selected project in the list to the first empty place.
+    fn copy(&mut self) -> Checked<u32> {
         let first = self.operations()?;
         let choose = |script: &mut Script| {
-            script.tap(HOME)?;
+            script.tap(EDIT)?;
+            script.tap(SEL)
+        };
+        choose(&mut self.script).map_err(|error| error.to_string())?;
+        self.await_end(first)
+    }
+
+    /// Returns how the write went that ended last and began after `first` operations. No
+    /// operation may begin with an older feed than the driver accepts.
+    fn pace(&mut self, first: u32) -> Checked<Pace> {
+        let begun = self.store()?.begun_at.clone();
+        let begun = begun.get(usize::try_from(first).unwrap_or(usize::MAX)..);
+        let [start, .., end] = begun.unwrap_or_default() else {
+            return Err("the write has fewer than two operations".to_owned());
+        };
+        let fed = &self.script.board.bus().bridge.fed_at;
+        let ages = begun.unwrap_or_default().iter().map(|begin| {
+            let last = fed.iter().rfind(|fed| *fed <= begin);
+            begin - last.unwrap_or(&0)
+        });
+        let feed_age = ages.max().unwrap_or(u64::MAX) / CYCLES_PER_MS;
+        let gaps = fed.windows(2).map(|pair| pair[1] - pair[0]);
+        let pace = Pace {
+            operations: begun.unwrap_or_default().len(),
+            millis: (end - start) / CYCLES_PER_MS,
+            feed_age,
+            unfed: gaps.max().unwrap_or(u64::MAX) / CYCLES_PER_MS,
+        };
+        ensure(pace.feed_age <= LONGEST_FEED_AGE, || format!("{pace:?}"))?;
+        Ok(pace)
+    }
+
+    /// Deletes the open project in the list.
+    fn delete(&mut self) -> Checked<u32> {
+        self.tap(HOME)?;
+        self.delete_selected()
+    }
+
+    fn delete_selected(&mut self) -> Checked<u32> {
+        let first = self.operations()?;
+        let choose = |script: &mut Script| {
             script.tap(EDIT)?;
             script.turn(SELECT, 1)?;
             script.tap(SEL)?;
@@ -205,7 +294,7 @@ impl<'a> Unit<'a> {
             let operations = self.operations()?;
             if operations != last.0 {
                 last = (operations, passed);
-            } else if passed - last.1 > 1_500 {
+            } else if passed - last.1 > QUIET_MILLIS {
                 break;
             }
         }
@@ -214,7 +303,11 @@ impl<'a> Unit<'a> {
     }
 
     fn project(&mut self) -> Checked<Option<u32>> {
-        first_project(&self.store()?.memory)
+        self.project_in(0)
+    }
+
+    fn project_in(&mut self, slot: u8) -> Checked<Option<u32>> {
+        project_in(&self.store()?.memory, slot)
     }
 
     /// Switches the power off and on again.
@@ -260,8 +353,12 @@ fn saves_and_loads(image: &[u8]) -> Checked {
     let mut unit = Unit::new(image)?;
     unit.expect_save_light(false, "before any change")?;
     unit.change(STEPS[0])?;
-    let operations = unit.await_save()?;
-    ensure(operations > 1, || "the save writes nothing".to_owned())?;
+    unit.await_save()?;
+    let pace = unit.pace(0)?;
+    ensure(
+        (10..30).contains(&pace.operations) && pace.millis <= 700,
+        || format!("the save {pace:?}"),
+    )?;
     let saved = unit.project()?;
     ensure(saved.is_some(), || "no project is saved".to_owned())?;
     let mut unit = unit.restart(Extent::Full)?;
@@ -285,6 +382,81 @@ fn refuses(image: &[u8]) -> Checked {
         ..VARIANT
     });
     unit.expect_refusal("another chip")
+}
+
+/// Saves right after the song was stopped, while its last notes still sound.
+fn saves_while_notes_fade(image: &[u8]) -> Checked {
+    let mut unit = Unit::new(image)?;
+    unit.change(STEPS[0])?;
+    unit.tap(SCENE_KEY)?;
+    let mut level = 0;
+    for _ in 0..60 {
+        level = unit.wait(50)?;
+        if level >= LOUD {
+            break;
+        }
+    }
+    ensure(level >= LOUD, || {
+        format!("the loudest sample before the save is {level}")
+    })?;
+    unit.tap(PLAY)?;
+    unit.await_save()?;
+    ensure(unit.project()?.is_some(), || {
+        "no project is saved".to_owned()
+    })
+}
+
+/// Copies a project with a full song, and deletes the original.
+fn copies_and_deletes(image: &[u8]) -> Checked {
+    let port = FlashPort::new(VARIANT, Facts::fm1(0).status);
+    let mut unit = Unit::start(image, port, with_full_song(image)?)?;
+    let original = unit.project()?;
+    ensure(original.is_some() && unit.project_in(1)?.is_none(), || {
+        "the chip does not hold one project".to_owned()
+    })?;
+    unit.copy()?;
+    let copied = unit.pace(0)?;
+    let first = unit.operations()?;
+    ensure(
+        unit.project()? == original && unit.project_in(1)?.is_some(),
+        || "the copy is missing, or the original has changed".to_owned(),
+    )?;
+    let copy = unit.project_in(1)?;
+    unit.wait(200)?;
+    unit.tap(FIRST_KEY)?;
+    unit.delete_selected()?;
+    let deleted = unit.pace(first)?;
+    ensure(
+        unit.project()?.is_none() && unit.project_in(1)? == copy,
+        || "the deletion leaves the original, or takes the copy".to_owned(),
+    )?;
+    ensure(
+        copied.operations > 30 && copied.millis <= 1_800 && deleted.millis <= 200,
+        || format!("the copy {copied:?}, the deletion {deleted:?}"),
+    )
+}
+
+/// Saves on chips whose erases and pages take long, up to the limits of the driver. The
+/// watchdog must not expire.
+fn saves_with_slow_chips(image: &[u8]) -> Checked {
+    for (erase, page) in [(400, 3), (1_900, 45)] {
+        let mut unit = Unit::new(image)?;
+        unit.change(STEPS[0])?;
+        unit.store()?.port.set_variant(Variant {
+            erase_time: Some(erase * CYCLES_PER_MS),
+            program_time: Some(page * CYCLES_PER_MS),
+            ..VARIANT
+        });
+        unit.await_save()?;
+        ensure(unit.project()?.is_some(), || {
+            format!("no project is saved with erases of {erase} ms")
+        })?;
+        let pace = unit.pace(0)?;
+        ensure(pace.unfed <= LONGEST_FEED_AGE + erase + 400, || {
+            format!("erases of {erase} ms lead to {pace:?}")
+        })?;
+    }
+    Ok(())
 }
 
 /// What a chip holds after a loss of power, and the two projects of which it has to hold one.
@@ -390,8 +562,11 @@ fn resets(image: &[u8]) -> Checked {
     Err("a chip that stays busy leads to no reset".to_owned())
 }
 
-const SCENARIOS: [Scenario; 3] = [
+const SCENARIOS: [Scenario; 6] = [
     ("save and load", saves_and_loads),
+    ("save while notes fade", saves_while_notes_fade),
+    ("copy and deletion", copies_and_deletes),
+    ("slow chips", saves_with_slow_chips),
     ("refusals", refuses),
     ("chip that stays busy", resets),
 ];

@@ -35,6 +35,8 @@ pub(crate) struct Bridge {
     pub(crate) ignores_reset: bool,
     /// The number of times that the watchdog was fed.
     pub(crate) feeds: u32,
+    /// The cycle of each of these feeds.
+    pub(crate) fed_at: Vec<u64>,
     /// The number of times that the image read the flag of the 5 V supply.
     pub(crate) supply_reads: u32,
     used_while_busy: bool,
@@ -163,6 +165,7 @@ impl Bridge {
         }
         if self.address == P33::WDT_CON && byte & FEED != 0 {
             self.feeds += 1;
+            self.fed_at.push(soc.periph.cycles);
         }
         true
     }

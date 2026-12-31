@@ -30,6 +30,10 @@ const SPI: Range<u32> = 0x1_1c00..0x1_1c0c;
 pub(crate) const PORT_D_OUTPUT: u32 = 0x5_00c0;
 
 const CACHE_IDLE: u32 = 1 << 14;
+/// The bit of the control word of SPI0 that shows the end of a byte.
+const BYTE_IS_SENT: u32 = 1 << 15;
+/// How long SPI0 takes for a byte at 13.3 MHz, 0.6 us.
+const BYTE_CYCLES: u64 = CYCLES_PER_MS * 6 / 10_000;
 
 const WINDOW: Range<u32> = FLASH_WINDOW..FLASH_WINDOW + 0x0100_0000;
 const SHOWN: Range<u32> = window_address(STORE.start)..window_address(STORE.end);
@@ -176,13 +180,16 @@ pub(crate) struct StoreBoard {
     shown: Vec<u8>,
     control: u32,
     wrong_reads: u32,
+    /// When SPI0 has sent the last byte.
+    byte_ends: u64,
     /// The mode and the speed of the bus when the image turned the window off.
     bus_settings: [u32; 2],
     descrambling: u8,
     plain: Range<u32>,
     /// The lines of the application that the cache holds without the descrambling.
     plain_lines: BTreeSet<u32>,
-    begun: u32,
+    /// The cycle in which each erase and program has begun.
+    pub(crate) begun_at: Vec<u64>,
     /// Whether the emulator may skip up to 20 us of a waiting loop at a time, which it must not
     /// do while the window is off.
     skips_waits: bool,
@@ -261,11 +268,12 @@ impl StoreBoard {
             shown: vec![0; index(STORE.end - STORE.start)],
             control: facts.control,
             wrong_reads: 0,
+            byte_ends: 0,
             bus_settings: [0; 2],
             descrambling: 1,
             plain: 0..0,
             plain_lines: BTreeSet::new(),
-            begun: 0,
+            begun_at: Vec::new(),
             skips_waits: true,
             is_in_ram: false,
             exception_entry: 0,
@@ -548,15 +556,26 @@ impl StoreBoard {
                 self.stopped_timer_reads -= 1;
                 Some(0)
             }
-            _ if SPI.contains(&address) => Some(self.port.read(address - SPI.start)),
+            _ if SPI.contains(&address) => {
+                let word = self.port.read(address - SPI.start);
+                let is_sending = address == SPI.start && self.now < self.byte_ends;
+                Some(if is_sending {
+                    word & !BYTE_IS_SENT
+                } else {
+                    word
+                })
+            }
             _ => None,
         }
     }
 
     /// Notes that an erase or a program has begun.
     fn note_beginning(&mut self, now: u64) {
-        self.begun += 1;
-        if self.cut_in == Some(self.begun) {
+        self.begun_at.push(now);
+        if self
+            .cut_in
+            .is_some_and(|number| index(number) == self.begun_at.len())
+        {
             self.cut = Some((self.port.clone(), self.memory.clone(), now));
         }
         if self.keeps_beginnings {
@@ -668,6 +687,9 @@ impl StoreBoard {
                 return false;
             }
             _ if SPI.contains(&address) => {
+                if address == SPI.end - 4 {
+                    self.byte_ends = now + BYTE_CYCLES;
+                }
                 self.port
                     .write(address - SPI.start, value, now, &mut self.memory);
             }
