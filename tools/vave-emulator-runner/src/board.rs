@@ -710,6 +710,9 @@ impl Board {
 
 #[cfg(test)]
 mod tests {
+    use core::hash::Hasher as _;
+    use std::hash::DefaultHasher;
+
     use fm1_core::Bus as _;
     use fm1_soc::p33::P33;
 
@@ -1060,7 +1063,11 @@ mod tests {
                     assert_eq!(quiet_steps > 5, !checks_all, "{quiet_steps}");
                     let place = board.stepped;
                     let store = board.bus().store.as_mut().unwrap();
-                    let cut = store.cut.take().map(|(_, memory, cycle)| (memory, cycle));
+                    let cut = store.cut.take().map(|(_, memory, cycle)| {
+                        let mut hasher = DefaultHasher::new();
+                        hasher.write(&memory);
+                        (hasher.finish(), cycle)
+                    });
                     assert_eq!(cut.is_some(), erases);
                     (fault, place, store.begun_at.clone(), cut)
                 };
@@ -1072,7 +1079,7 @@ mod tests {
                 );
                 let last = ROUTINE + u32::try_from(routine.len()).unwrap() - 2;
                 assert_eq!(found.1, Some(last));
-                assert!(found == run(true));
+                assert_eq!(found, run(true));
             }
         }
     }
