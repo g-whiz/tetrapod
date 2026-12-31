@@ -143,7 +143,27 @@ pub(super) fn small(value: u128) -> u8 {
     u8::try_from(value).unwrap()
 }
 
+/// Where the slots that may be empty are in a key, after the copies.
+const MAY_BE_EMPTY_BIT: usize = 15 * PLACES;
+const MAY_BE_EMPTY: u128 = ((1 << PROJECTS) - 1) << MAY_BE_EMPTY_BIT;
+
 impl State {
+    /// Returns the part of a key that is the same for all states that differ only in the slots
+    /// that may be empty, of which the store knows nothing.
+    pub(super) const fn key_of_store(key: u128) -> u128 {
+        key & !MAY_BE_EMPTY
+    }
+
+    /// Returns the keys of the same state with fewer slots that may be empty.
+    pub(super) fn stricter_keys(key: u128) -> impl Iterator<Item = u128> {
+        let all = key & MAY_BE_EMPTY;
+        let mut slots = all;
+        core::iter::from_fn(move || {
+            slots = slots.checked_sub(1 << MAY_BE_EMPTY_BIT)? & all;
+            Some(State::key_of_store(key) | slots)
+        })
+    }
+
     pub(super) fn key(&self) -> u128 {
         let mut key = 0;
         let option = |value: Option<u8>| value.map_or(7, u128::from);

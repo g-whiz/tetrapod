@@ -32,7 +32,7 @@ pub const PATCH_CHANGES: usize = 32;
 pub(crate) const INSTRUMENT_BYTES: usize = if usize::BITS == 32 { 2816 } else { 2912 };
 
 /// The most memory that a slot for an insert may take, with the insert that leaves it.
-pub(crate) const INSERT_SLOT_BYTES: usize = 512;
+pub(crate) const INSERT_SLOT_BYTES: usize = 768;
 
 /// An instrument that too many tracks play.
 #[non_exhaustive]

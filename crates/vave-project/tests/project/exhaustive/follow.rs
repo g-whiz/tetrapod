@@ -64,7 +64,7 @@ pub(super) fn expand(
                     cuts.drain(..).map(cut).for_each(&mut restart);
                     if let End::Blocked(blocking) = end {
                         let can_be_kept =
-                            search.has_damage || search.has_interruption && search.has_bad_place;
+                            search.has_damage || after.is_spent && state.bad_place.is_some();
                         assert!(can_be_kept, "no copy can be in the way");
                         assert_ne!(replace, Some(blocking), "a yes has no effect");
                         if replace.is_none() {
@@ -87,8 +87,9 @@ pub(super) fn expand(
             damage(search, state, place, emit);
         }
     }
-    if search.has_bad_place && state.bad_place.is_none() {
-        for place in 0..=search.slots {
+    if state.bad_place.is_none() {
+        let used = |place: &u8| *place <= search.slots;
+        for place in search.bad_places.iter().copied().filter(used) {
             emit(State {
                 bad_place: Some(place),
                 ..state

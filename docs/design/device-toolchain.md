@@ -110,13 +110,14 @@ The verifier itself crashes now and then while it builds `core` (Section 2.2 of 
 | `vave-firmware-store-read` | The firmware with `recovery-test` and `store-read`, a test build that reads the flash chip at its start (Section 7.1 of `docs/design/flash-storage.md`) |
 | `vave-firmware-store-sector` | The same with `store-sector`, a test build that can write one sector |
 | `vave-firmware-store` | The firmware with `store`, an audible build that saves projects |
+| `vave-firmware-load` | The same with `load-report`, which also measures the time of its blocks and counts its pictures, with the real sound. Nobody plays it. |
 | `vave-firmware-emulator` | The firmware with `emulator-log` |
 | `vave-dsp-check` | The binary `vave-dsp-check` with `emulator-log` |
 | `vave-prototype` | The binary `vave-prototype` with `emulator-prototype`, for the emulator only (`docs/design/interface-code.md`) |
 | `vave-drawing-cost` | The binary `vave-drawing-cost` with `emulator-prototype`, which draws each screen of the interface for `just device-drawing-cost`, for the emulator only |
 | `vave-store-check` | The package `vave-store-check` with `emulator-log`, for the emulator only (`docs/design/flash-storage.md`) |
 
-For the first five images, the recipe also writes `target/device/IMAGE.record`, which lists the crates, the features, and the files with unsafe code of the image. For that, the compiler checks the code a second time during the build (Section 5.1 of `docs/design/flash-gate.md`).
+For the first six images, the recipe also writes `target/device/IMAGE.record`, which lists the crates, the features, and the files with unsafe code of the image. For that, the compiler checks the code a second time during the build (Section 5.1 of `docs/design/flash-gate.md`).
 
 One commit gives the same image in each directory, also with the toolchain in another place. A worktree, the copy of the flash gate, and CI therefore check and flash the same bytes. For commit `7e726369d`, both images had the same SHA-256 on a development computer and in CI (measured by this project on 2026-12-30). The run of the flash gate is inferred, because it builds with the same script.
 
@@ -132,7 +133,7 @@ A build leaves the file `target/device/IMAGE.stamp`. It holds a hash of everythi
 
 `just device-check` compiles both images only as far as the errors and warnings of the compiler need it. It does not link, so it finds neither a missing function for the code in RAM nor an image that is too large.
 
-Builds in one worktree take a lock and run one at a time. The first five images come from the same binary name, so a second build could otherwise replace the binary before the first one has copied it.
+Builds in one worktree take a lock and run one at a time. The first six images come from the same binary name, so a second build could otherwise replace the binary before the first one has copied it.
 
 The image tool `fm1-cli` of fm1-rust was rejected for raw images, because its command `fm1 package --app-only` also writes a `.fwsc` package, and only `just device-package` may make one. The flash gate uses it as the packager for that reason (Section 4.1 of `docs/design/flash-gate.md`). The bytes from `llvm-objcopy` equalled those from `fm1-cli` for both images of the trial.
 
@@ -426,9 +427,9 @@ The fix is to limit the seconds before a plain multiplication (proposal): `if se
 
 - Every scene in every setup, where the group `device` plays the two slowest scenes of the most expensive setup.
 - Every scene and sound in the check of the time to draw, where that group draws the slowest scene.
-- 23 wrong names for the code in RAM, where `just check-self-tests` tries 5.
+- 23 wrong names for the code in RAM, where `just check-build-tests` tries 5.
 
-It also holds two checks that find little: the report of the coverage, which has no limit that could fail, and the release build with the log of the emulator, which nobody flashes.
+It also holds three checks that find little: the report of the coverage, which has no limit that could fail, the release build with the log of the emulator, which nobody flashes, and the build `vave-firmware-load`, which `just check-device-load` builds, packs, and runs in about 3 minutes.
 
 CI has two stages. `scripts/ci_plan.py` divides the checks into groups:
 
@@ -439,6 +440,8 @@ CI has two stages. `scripts/ci_plan.py` divides the checks into groups:
 | Complete | `recovery` | The packages with the recovery scenarios, and one scenario for each recovery function on images that must fail | As above |
 | Complete | `self-tests` | `just check-self-tests` | As above |
 | Complete | `scripts` | `just check-script-tests`, the self-tests of the flash gate, of `just merge`, and of the queue in Section 8.2 | As above, if more than `crates/`, `assets/`, and `tools/emulator-page/` has changed since the last run. The job hides these directories, so a test that reads them fails |
+| Complete | `builds` | `just check-build-tests`, the self-tests of the scripts that build and record an image, and the check that a build gives the same image in every directory | As above, if more than the sources of the crates without access to hardware and of the runner, `assets/`, and `tools/emulator-page/` has changed since the last run |
+| Complete | `store` | `just check-store`, the searches of the project store with 1 and 2 projects, and its long tests with faults of the flash | As above, if more than the sources of the other crates and of the tools and `assets/` has changed since the last run |
 | Complete | `long` | `just check-long` | As above |
 | Complete | `daily` | `just check-daily` | Once a day, at 03:17 UTC, if `main` has changed since the last such run in more than documents, and in a run that a person starts |
 
@@ -453,7 +456,7 @@ A branch is merged after the quick stage, and the complete set follows on `main`
 
 Every other file needs the complete set before the merge. Among these are the recovery core, the firmware, the linker scripts, the lists of the code in RAM, the project store, the manifests, and the scripts and parts of the runner with which the flash gate checks an image. A new crate, script, or part of the runner counts as one of them until somebody adds it to the list.
 
-On `main`, one complete set runs and at most one waits. A newer push replaces the waiting one. GitHub runs 20 jobs of the free plan at the same time [GH-LIMITS]. The complete set of a push to `main` runs at most 8 jobs at once, and that of a branch or of the daily run at most 4, or 2 if another complete set runs or waits at that moment. Beside `main` and two branches, 6 places are therefore free for quick stages. Each further branch with a complete set takes 2 of these. GitHub starts jobs in the order in which they become ready, so the few jobs of the branches also keep the line before `main` short.
+On `main`, one complete set runs and at most one waits. A newer push replaces the waiting one. GitHub runs 20 jobs of the free plan at the same time [GH-LIMITS]. The complete set of a push to `main` runs at most 8 jobs at once, and that of a branch or of the daily run at most 8, or 6 if another complete set runs or waits at that moment, or 2 if there are more of them. Beside `main` and one branch that starts after it, 6 places are therefore free for quick stages, which take 3 each. Each further branch with a complete set takes 2 of these. GitHub starts jobs in the order in which they become ready, so the few jobs of the branches also keep the line before `main` short.
 
 A complete set of a push to `main` that has started is never cancelled by a later push. However often somebody merges, one set after the other therefore reaches its end. `just merge` cancels the unfinished runs of the branch that it has merged.
 
@@ -509,14 +512,19 @@ A run counts for a group when all of these conditions hold:
 - Every job of the group ran in it and succeeded. Its other groups may have failed.
 - It has ended. On `main`, another run on `main` that has not ended counts too, as long as no job of the group has failed. The job `result` then waits for its end and fails if a job of the group fails.
 - Its commit differs from the new one only in documents. On a branch, the groups of the complete set also allow other harmless files. On `main` they do not.
+- For the groups `scripts`, `builds`, and `store`, the table in Section 8 names more files that may differ, because the checks of these groups do not test them. `UNRELATED` in `scripts/ci_plan.py` lists their paths, and any other file, such as a new crate, tool, or script, starts the group. The job of `scripts` hides the files that it allows. A change of a file that `builds` or `store` allows could still break one of their checks, because both compile such files. The daily run therefore allows only documents for all three.
 
-Each comparison is with a commit for which the group ran, so several pushes cannot add up to a change that no run has seen. The search reads the newest 100 runs, those of the same files, of the same branch, and of `main` first. It ends after the files of 8 runs, after the jobs of 25, or after a minute, because every push waits for it.
+Each comparison is with a commit for which the group ran, so several pushes cannot add up to a change that no run has seen. The search reads the newest 100 runs, those of the same files, of the same branch, and of `main` first. It ends after the files of 8 runs, after the jobs of 25, or after a minute, because every push waits for it. For the groups `scripts`, `builds`, and `store`, it then looks for the last run on `main` that holds the group, up to 50 runs back.
 
 Documents are `AGENTS.md`, `CLAUDE.md`, and the Markdown files under `docs/`. Any other Markdown file, a link, or an executable file is no document. Every job of a stage removes the documents first, so a check that reads one fails there. Such a check belongs into `just check-documents`.
 
-A person can start a run by hand with `gh workflow run ci.yml --ref BRANCH`, and it then does every check. With `-f groups=self-tests`, or with several names, it does only these groups. That tries a changed check before the merge, where the quick stage does not run it.
+Before a commit is written to the unit, `builds` and `store` need a run with exactly its code. The table of the job `result` says for each of them that it ran for this commit, that the other run has the same code, or that other code has changed since. In the last case, it also prints the call of `just ci-run` that is needed. A change of the version number changes the manifest, so both groups run for it without that.
 
-The job `result` fails if a job failed or was skipped without that decision. Its summary says for each group whether it ran, or from which commit and run it counts. If a newer push replaced the complete set of a commit on `main`, the summary says so, and that set counts for no commit, also not for one whose run waited for it.
+`just ci-run COMMIT` starts every check for a commit of `main`, or only the groups named after it, and prints the address of the run. It uses a branch that it deletes as soon as the run exists, because `main` can move on meanwhile.
+
+A person can start a run for the head of a branch with `gh workflow run ci.yml --ref BRANCH`, and it then does every check. With `-f groups=self-tests`, or with several names, it does only these groups. That tries a changed check before the merge, where the quick stage does not run it.
+
+The job `result` fails if a job failed or was skipped without that decision. Its summary and its log say for each group whether it ran, or from which commit and run it counts. If a newer push replaced the complete set of a commit on `main`, the summary says so, and that set counts for no commit, also not for one whose run waited for it.
 
 ### 8.2. Queue of the Emulator Runs
 
@@ -533,7 +541,7 @@ Each processor is one place, except the last quarter, which stays free for build
 - A file of a run without a record, for example after a full disk, stops nobody. The other runs name it once and leave that run out.
 - A run that has to wait says so once, with its position in the queue and what runs now. The checks measure time in the emulator, so waiting does not count towards their limits.
 - A build of the runner takes no place.
-- The builds and tests for the host, which `scripts/host-cargo` starts, wait in a line of their own and start in their order. Each one waits until the last quarter of the processors is free. It takes every other free place too, unless a run of the emulator waits. While a flash waits, none starts. Most of them end after a few minutes and delay the emulator only briefly. `just test-host-long` takes about 10 minutes in CI.
+- The builds and tests for the host, which `scripts/host-cargo` starts, wait in a line of their own and start in their order. Each one waits until the last quarter of the processors is free. It takes every other free place too, unless a run of the emulator waits. While a flash waits, none starts. Most of them end after a few minutes and delay the emulator only briefly.
 - A build of a device image, outside a flash, waits in the same line and takes two places, because the compiler links an image with one thread. If no run of the emulator waits, it takes the last quarter only after the other places, because these processors are often the slowest. On the development computer, they reach 3.5 GHz and the others at least 4.6 GHz (read by this project on 2026-12-31). A build that waits for another one in its worktree holds no place.
 - A check runs on the files as they were when it began to wait. Before that, `scripts/emulator-queue` copies the runner and the images into `target/emulator-runner/pinned/`, into a directory with the SHA-256 of their contents as its name. The output of the check shows this path. A later run deletes the copies that no run uses, and nothing else. It writes a copy again if its contents have changed. The script refuses a directory that is not empty and holds no file `guard`, because it is no such store.
 - The tests of the runner are not copied. Cargo builds them again at their start if the source has changed, so their result holds for the source at that time.
@@ -587,7 +595,7 @@ The remaining risk is a malicious pinned release or an unread build script. This
 
 ## 12. Operational Considerations
 
-The Cargo features are `emulator-log`, `emulator-prototype`, and `recovery-test` of `vave-firmware`, and `measurement` of `vave-app`, which `recovery-test` turns on. All are off by default. Section 10 of `docs/design/recovery-core.md` describes `recovery-test`. The images build for `pi32v2-none`. `vave-kernels` also builds for the host, and so does `vave-firmware`, but only so that the host checks can compile it. The toolchain needs x86-64 Linux with glibc 2.39 or later, and a C linker for build scripts. The runner needs the host's stable Rust, and its checks need `cargo-nextest` and `cargo-deny`.
+The Cargo features are `emulator-log`, `emulator-prototype`, `load-report`, `recovery-test`, `store`, `store-read`, and `store-sector` of `vave-firmware`, and `load-report` and `measurement` of `vave-app`. `recovery-test` turns on `measurement`, and `load-report` of `vave-app` is turned on by `measurement` and by the feature of the same name. All are off by default. Section 10 of `docs/design/recovery-core.md` describes `recovery-test`. The images build for `pi32v2-none`. `vave-kernels` also builds for the host, and so does `vave-firmware`, but only so that the host checks can compile it. The toolchain needs x86-64 Linux with glibc 2.39 or later, and a C linker for build scripts. The runner needs the host's stable Rust, and its checks need `cargo-nextest` and `cargo-deny`.
 
 | Failure | Recovery |
 | --- | --- |

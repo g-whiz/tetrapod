@@ -33,6 +33,12 @@ repos:
         language: system
         files: (^|/)(justfile|scripts/)
         stages: [pre-commit]
+      - id: check-rust-comments
+        name: check-rust-comments
+        entry: just check-rust-comments
+        language: system
+        files: \.rs$
+        stages: [pre-commit]
       - id: check-fmt
         name: check-fmt
         entry: just check-fmt

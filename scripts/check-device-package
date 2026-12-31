@@ -14,7 +14,8 @@ vave-firmware then takes part as it was linked.
 Deletes the package at the end, so that nobody can flash it by mistake. Both images must
 be built.
 
---parts prints one line for each call that CI has to make, with its arguments.
+--parts prints one line for each call that CI has to make for each push, with its
+arguments. just check-device-load makes the one for vave-firmware-load.
 EOF
 }
 
@@ -28,7 +29,7 @@ case "$#:${1:-}" in
             vave-firmware-store vave-firmware-store-read vave-firmware-store-sector
         exit 0
         ;;
-    1:vave-firmware | 1:vave-firmware-store) audio=sound scenarios=recovery-release ;;
+    1:vave-firmware | 1:vave-firmware-store | 1:vave-firmware-load) audio=sound scenarios=recovery-release ;;
     1:vave-firmware-test | 1:vave-firmware-store-read | 1:vave-firmware-store-sector)
         audio=silence scenarios=recovery-test
         ;;

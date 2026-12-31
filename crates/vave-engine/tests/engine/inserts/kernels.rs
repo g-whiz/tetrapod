@@ -2,7 +2,7 @@ use vave_dsp::{
     Frequency, compressor,
     compressor::Compressor,
     distortion::{Bias, Distortion, Drive, Kind, Mix as DistortionMix, Options, Tone},
-    eq::{BandFrequency, Eq, Gain, Peak, Quality, Shelf},
+    eq::{BandFrequency, Bell, EdgeType, Eq, Gain, MiddleType, Quality, Shelf},
     gate,
     gate::Gate,
     ring_modulator::{Mix, RingModulator},
@@ -34,6 +34,11 @@ fn assert_bits(module: &'static ModuleDescriptor, mut kernel: impl FnMut(&Rack, 
             if let Some(mix) = added_mix(module.kind()) {
                 rack.set(mix, Norm::ONE);
             }
+            if module.kind() == EQ.kind() {
+                for (number, entry) in [(12, 3), (13, 1), (14, 3), (15, 3)] {
+                    rack.set(number, Norm::for_choice(entry, 4));
+                }
+            }
         }
         let level = if tick % 20 < 10 { 1.0 } else { 0.01 };
         let input = tone(110.0, 0.1, tick).map(|channel| channel.map(|sample| level * sample));
@@ -46,6 +51,7 @@ fn assert_bits(module: &'static ModuleDescriptor, mut kernel: impl FnMut(&Rack, 
     assert!(changed > 400, "{changed}");
 }
 
+/// All four bands ask for the steepest slope of their type, and only the lowest gets it.
 #[test]
 fn the_equalizer_gives_the_bits_of_its_kernel() {
     let mut eq = None;
@@ -53,10 +59,12 @@ fn the_equalizer_gives_the_bits_of_its_kernel() {
         let frequency = |number| BandFrequency::new(rack.value(number)).unwrap();
         let gain = |number| Gain::new(rack.value(number)).unwrap();
         let quality = |number| Quality::new(rack.value(number)).unwrap();
-        let low = Shelf::new(frequency(1), gain(2));
-        let first = Peak::new(frequency(3), gain(4), quality(5));
-        let second = Peak::new(frequency(6), gain(7), quality(8));
-        let high = Shelf::new(frequency(9), gain(10));
+        let low = Shelf::new(frequency(1), gain(2)).with_type(EdgeType::Cut24);
+        let first = Bell::new(frequency(3), gain(4), quality(5));
+        let first = first.with_type(MiddleType::Bell6);
+        let second = Bell::new(frequency(6), gain(7), quality(8));
+        let second = second.with_type(MiddleType::Notch6);
+        let high = Shelf::new(frequency(9), gain(10)).with_type(EdgeType::Cut12);
         let eq = eq.get_or_insert_with(|| Eq::new(low, first, second, high));
         eq.set(low, first, second, high);
         eq.process(left, right);

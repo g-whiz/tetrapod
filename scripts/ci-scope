@@ -1,6 +1,7 @@
 #!/usr/bin/env -S python3 -I
 import contextlib
 import datetime
+import functools
 import json
 import os
 import re
@@ -13,7 +14,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from ci_plan import DAILY, DOCUMENTS, GROUPS, HARMLESS, HIDDEN, QUICK, UNRELATED, PlanError, groups_in, plan
+from ci_plan import DAILY, DOCUMENTS, FLASH_GROUPS, GROUPS, HARMLESS, HIDDEN, QUICK, UNRELATED, PlanError, groups_in, plan
 
 USAGE = """usage: ci-scope decide
        ci-scope hide-documents
@@ -35,7 +36,9 @@ same time, and the groups that do not run, with the reason, as JSON to the file 
 - Every job of the group ran in it and succeeded, whatever became of its other jobs.
 - HEAD differs from its commit only in documents. On a branch, the groups beside the quick one
   allow any harmless file. A file that no rule names, also a new one, is not harmless.
-  The group scripts allows the crates everywhere, because its self-tests cannot read them.
+  UNRELATED there names more files for the groups that few changes concern. For these, the
+  last run on main counts too, however many runs came after it. The daily run allows only
+  documents for them.
 On main, another run on main that has not ended counts too, if no job of the group has failed. The last job
 then waits for its end.
 A run started by a person does every check, or those of the groups that the variable ASKED names. The search looks at the newest 100 runs, those of
@@ -50,7 +53,8 @@ unnoticed.
 
 report is the last job. It reads the results of the others as JSON from NEEDS, writes
 to GITHUB_STEP_SUMMARY which groups ran for this commit and which run the others count
-from, and fails unless each job succeeded, or had no checks to run. It waits
+from. For the groups that a commit needs for its own code before it is written to the unit, it
+says whether the other run had the same code, and how to start them if not. It fails unless each job succeeded, or had no checks to run. It waits
 for the groups that another run still does. A complete set on main that a newer push replaced is
 reported as such, and does not count for any commit."""
 
@@ -64,15 +68,17 @@ MAXIMUM_AGE = datetime.timedelta(days=7)
 MAXIMUM_COMPARED = 8
 # Each of these costs a request.
 MAXIMUM_READ = 25
+# More than main gets in a day, after which the daily run does every group again.
+MAXIMUM_ON_MAIN = 50
 # A stalled connection must end long before the time limit of the job, which would fail.
 COMMAND_LIMIT_S = 60
 STOP_LIMIT_S = 5
 SEARCH_LIMIT_S = 60
-# GitHub runs 20 jobs at once. Main and two branches together leave 6 of them for quick checks,
-# and few jobs of a branch wait in line before those of main.
+# GitHub runs 20 jobs at once. Main and one branch that starts later leave 6 of them for quick
+# checks, and few jobs of a branch wait in line before those of main.
 PLACES_ON_MAIN = 8
-PLACES = 4
-PLACES_BESIDE_ANOTHER = 2
+# For a branch or the daily run, by the number of other complete sets that have not ended.
+PLACES = (8, 6, 2)
 # The wait for the groups that another run does.
 WAIT_LIMIT_S = 90 * 60
 WAIT_STEP_S = 60
@@ -151,6 +157,11 @@ def daily_runs(repository):
     return sorted(runs, key=lambda run: run["created_at"], reverse=True)
 
 
+@functools.cache
+def finished_jobs_of(repository, number):
+    return jobs_of(repository, number)
+
+
 def jobs_of(repository, number):
     answer = github(f"repos/{repository}/actions/runs/{int(number)}/jobs?filter=latest&per_page=100")
     return answer["jobs"] if answer["total_count"] == len(answer["jobs"]) else []
@@ -181,14 +192,17 @@ def is_harmless_branch(repository, tree):
 
 
 def places_beside(repository, active):
-    """Returns how many jobs of the complete set may run beside another complete set."""
+    """Returns how many jobs of the complete set may run at once beside those of other runs."""
     branch = os.environ.get("GITHUB_REF_NAME")
+    others = 0
     for run in active:
         if run["head_branch"] == branch and branch != MAIN:
             continue
         if any(job["name"].startswith("complete / ") and job["conclusion"] is None for job in jobs_of(repository, run["id"])):
-            return PLACES_BESIDE_ANOTHER
-    return PLACES
+            others += 1
+        if others == len(PLACES) - 1:
+            break
+    return PLACES[others]
 
 
 def find_references(repository, tree, wanted, completed, active):
@@ -207,7 +221,8 @@ def find_references(repository, tree, wanted, completed, active):
             print(f"ci-scope: the search ended after it compared the files of {compared} runs", file=sys.stderr)
             break
         is_active = run["status"] != "completed"
-        finished = groups_in(jobs_of(repository, run["id"]), UNFINISHED if is_active else ("success",)) & set(wanted) - set(found)
+        jobs = jobs_of(repository, run["id"]) if is_active else finished_jobs_of(repository, run["id"])
+        finished = groups_in(jobs, UNFINISHED if is_active else ("success",)) & set(wanted) - set(found)
         if not finished:
             continue
         changes = []
@@ -217,9 +232,40 @@ def find_references(repository, tree, wanted, completed, active):
         if changes is None:
             continue
         for name in finished:
-            ignored = [UNRELATED.get(name, DOCUMENTS), *([HARMLESS] if name != QUICK and branch != MAIN else [])]
-            if all(any(re.fullmatch(files, path) for files in ignored) for path in changes):
-                found[name] = {"commit": run["head_sha"], "run": int(run["id"]), "is_active": is_active}
+            if does_count(name, changes):
+                found[name] = reference(run, changes, is_active)
+    return found
+
+
+def reference(run, changes, is_active):
+    has_same_code = all(DOCUMENT.fullmatch(path) for path in changes)
+    return {"commit": run["head_sha"], "run": int(run["id"]), "is_active": is_active, "has_same_code": has_same_code}
+
+
+def does_count(name, changes):
+    """Tells whether a run of a group counts for HEAD, which differs from its commit in these files."""
+    is_daily = os.environ.get("GITHUB_EVENT_NAME") == "schedule"
+    ignored = [DOCUMENTS if is_daily else UNRELATED.get(name, DOCUMENTS)]
+    if name != QUICK and os.environ.get("GITHUB_REF_NAME") != MAIN:
+        ignored.append(HARMLESS)
+    return all(any(re.fullmatch(files, path) for files in ignored) for path in changes)
+
+
+def find_last_on_main(repository, tree, wanted, completed):
+    """Returns for each of these groups, which few changes concern, its last run on main if that
+    counts for HEAD. It can be further back than find_references looks."""
+    end = time.monotonic() + SEARCH_LIMIT_S
+    wanted = set(wanted)
+    found = {}
+    for run in [run for run in completed if run["head_branch"] == MAIN][:MAXIMUM_ON_MAIN]:
+        if not wanted or time.monotonic() > end:
+            break
+        finished = groups_in(finished_jobs_of(repository, run["id"])) & wanted
+        changes = changes_since(tree, run["head_sha"]) if finished else None
+        wanted -= finished
+        for name in finished:
+            if changes is not None and does_count(name, changes):
+                found[name] = reference(run, changes, False)
     return found
 
 
@@ -233,7 +279,7 @@ def groups_left_out(repository, wanted):
         last = find_references(repository, tree, [DAILY], daily_runs(repository), [])
         if last:
             reason = f"did not run, because main has not changed since the daily checks in run {last[DAILY]['run']}"
-            return {name: {"reason": reason} for name in wanted}, PLACES
+            return {name: {"reason": reason} for name in wanted}, PLACES[0]
         left_out = {}
         wanted = [name for name in wanted if name != DAILY]
     else:
@@ -243,13 +289,14 @@ def groups_left_out(repository, wanted):
         left_out |= {name: {"reason": "run on main after the merge, because the branch changed only harmless files"} for name in wanted if name != QUICK}
         wanted = [QUICK]
     left_out |= find_references(repository, tree, wanted, completed, active)
+    left_out |= find_last_on_main(repository, tree, set(wanted) & set(UNRELATED) - set(left_out), completed)
     if is_push_to_main(os.environ.get("GITHUB_EVENT_NAME"), branch) or set(GROUPS) - set(left_out) <= {QUICK}:
         return left_out, PLACES_ON_MAIN
     return left_out, places_beside(repository, active)
 
 
 def decide():
-    left_out, places = {}, PLACES
+    left_out, places = {}, PLACES[1]
     asked = os.environ.get("ASKED", "").split()
     if set(asked) - set(GROUPS):
         raise ScopeError(f"the groups are {' '.join(GROUPS)}, not {' '.join(asked)}")
@@ -313,11 +360,14 @@ def report():
     wrong = [job for job in needs if needs[job]["result"] != expected[job]]
     server, repository = os.environ["GITHUB_SERVER_URL"], os.environ["GITHUB_REPOSITORY"]
     lines = ["| Checks | Result |", "| --- | --- |"]
+    missing = []
     for name in GROUPS:
         stage = QUICK if name == QUICK else "complete"
         jobs = [shard for shard in shards[stage] or [] if shard["name"].startswith(f"{name} ")]
         if "reason" in left_out.get(name, {}):
             result = left_out[name]["reason"]
+            if name in FLASH_GROUPS:
+                missing.append(name)
         elif name in left_out:
             run = left_out[name]
             did_pass = wait_for_group(repository, name, run["run"]) if run["is_active"] else True
@@ -326,8 +376,12 @@ def report():
                 wrong.append(name)
             verb = {True: "count from", False: "did not pass in", None: "were cancelled in"}[did_pass]
             result = f"{verb} {run['commit']}, {server}/{repository}/actions/runs/{run['run']}"
+            if name in FLASH_GROUPS and did_pass:
+                result += ", which has the same code" if run["has_same_code"] else ", but other code has changed since"
+                if not run["has_same_code"]:
+                    missing.append(name)
         elif jobs:
-            result = f"{len(jobs)} jobs in the stage {stage}, which ended with {needs[stage]['result']}"
+            result = f"ran for this commit, {len(jobs)} jobs in the stage {stage}, which ended with {needs[stage]['result']}"
         else:
             result = "neither ran nor count from another run"
             wrong.append(name)
@@ -335,6 +389,8 @@ def report():
     lines += [f"| {job} | {state['result']} |" for job, state in needs.items() if job not in STAGES]
     if is_replaced:
         lines += ["", "The complete set was cancelled, by a newer push or by a person, so it does not count for this commit."]
+    if missing:
+        lines += ["", f"Before this commit is written to the unit, `just ci-run {os.environ['GITHUB_SHA']} {' '.join(missing)}` has to succeed."]
     if wrong:
         lines += ["", f"These did not end as they must: {', '.join(wrong)}."]
     print("\n".join(lines))

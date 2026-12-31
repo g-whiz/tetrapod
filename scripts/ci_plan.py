@@ -17,7 +17,7 @@ DOCUMENTS = r"(AGENTS|CLAUDE)\.md|docs/.+\.md"
 HARMLESS = (
     rf"{DOCUMENTS}"
     r"|justfile|\.github/workflows/.+|\.config/nextest\.toml|\.pre-commit-config\.yaml|\.claude/.+"
-    r"|(clippy|deny|taplo|typos)\.toml|scripts/ci-(scope|shard|times\.txt)|scripts/ci_plan\.py"
+    r"|(clippy|deny|taplo|typos)\.toml|scripts/ci-(run|scope|shard|times\.txt)|scripts/ci_plan\.py"
     r"|scripts/self-test-.+|scripts/fixtures/.+"
     r"|scripts/check-(breaks-files|ci-jobs|commit-message|doc-headings|doc-references|doctest-attributes"
     r"|feature-docs|lint-tables|prose|rust-comments|same-image|shell|workflow-pins)"
@@ -37,6 +37,8 @@ HIDDEN = ("/*", "!/AGENTS.md", "!/CLAUDE.md", "!/docs/**/*.md")
 UNREAD = ("crates", "assets", "tools/emulator-page")
 QUICK = "quick"
 SCRIPTS_GROUP = "scripts"
+BUILDS_GROUP = "builds"
+STORE_GROUP = "store"
 # Runs once a day and by hand, not for a push.
 DAILY = "daily"
 
@@ -60,17 +62,43 @@ GROUPS = {
     ),
     "self-tests": Group(("check-self-tests",)),
     SCRIPTS_GROUP: Group(("check-script-tests",)),
+    BUILDS_GROUP: Group(("check-build-tests",)),
+    STORE_GROUP: Group(("check-store",)),
     "long": Group(("check-long",)),
     DAILY: Group(("check-daily",)),
 }
-# The files of which a change on main needs no new run of a group, beside the documents.
-UNRELATED = {SCRIPTS_GROUP: rf"{DOCUMENTS}|({'|'.join(UNREAD)})/.+"}
+# The files of which a push needs no new run of a group, beside the documents. A file that none
+# of these names, also a new crate, tool, or script, starts the group. The group scripts proves
+# that it does not read its files. For the other two, a change of such a file can still break a
+# check, so the daily run ignores the lists, and so does FLASH_GROUPS.
+UNRELATED = {
+    SCRIPTS_GROUP: rf"{DOCUMENTS}|({'|'.join(UNREAD)})/.+",
+    # They change copies of the firmware to see what the scripts say.
+    BUILDS_GROUP: rf"{DOCUMENTS}|crates/vave-(app|canvas|demo|dsp|engine|kernels|mod|panel|project|samples|seq|ui|unit|web)/(src|tests|examples|benches)/.+"
+    r"|assets/.+|tools/emulator-page/.+|tools/vave-emulator-runner/(src|tests)/.+",
+    # The engine and the sequencer only fill the projects that these tests save.
+    STORE_GROUP: rf"{DOCUMENTS}|crates/vave-(app|canvas|demo|dsp|engine|firmware|hal|kernels|mod|panel|ram-timing|recovery|recovery-core|samples|seq|store-check|ui|unit|web)"
+    r"/(src|tests|examples|benches)/.+"
+    r"|assets/.+|tools/(emulator-page|ram-reader)/.+|tools/vave-emulator-runner/(src|tests)/.+",
+}
+# A commit that is written to the unit needs these for its own code, whatever UNRELATED says.
+FLASH_GROUPS = (BUILDS_GROUP, STORE_GROUP)
 # These run for every commit, in a job of their own.
 ALWAYS = ("check-documents", "check-advisories")
 
 SLOTS = 4
 # What a job may take after its setup, if more jobs can make it shorter, and the most jobs.
-LIMITS = {QUICK: (240, 4), "device": (400, 3), "recovery": (600, 7), "self-tests": (600, 2), SCRIPTS_GROUP: (600, 1), "long": (600, 3), DAILY: (1200, 4)}
+LIMITS = {
+    QUICK: (240, 4),
+    "device": (480, 3),
+    "recovery": (600, 7),
+    "self-tests": (600, 2),
+    SCRIPTS_GROUP: (600, 1),
+    BUILDS_GROUP: (600, 2),
+    STORE_GROUP: (600, 4),
+    "long": (600, 2),
+    DAILY: (1200, 4),
+}
 # A check that nobody has measured.
 UNKNOWN = (120, SLOTS)
 

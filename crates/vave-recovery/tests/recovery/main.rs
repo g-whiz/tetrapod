@@ -7,6 +7,8 @@ mod code_windows;
 #[cfg(test)]
 mod connection;
 #[cfg(test)]
+mod crash_mark;
+#[cfg(test)]
 mod failing_starts;
 #[cfg(test)]
 mod load_report;

@@ -59,6 +59,7 @@ mod image_code;
 mod instrument;
 mod jumps;
 mod load;
+mod load_watch;
 mod machine;
 mod package;
 mod panel;

@@ -12,7 +12,7 @@ use crate::{
     COMPRESSOR, DISTORTION, EQ, FILTER, GATE, KIT, RING_MODULATOR, SAMPLER, SAMPLER_LEVEL,
     SAMPLER_PAN, SYNTHESIZER, added_mix,
     chops::Chops,
-    insert::ON,
+    insert::{ON, is_steep},
     kit::{has_noise, number as hit_number},
     synthesizer::number as synthesizer_number,
     tables::{inserts, kit, models::Model},
@@ -21,8 +21,8 @@ use crate::{
 /// Returns what a track with `patch` costs in a block in which all of its voices sound and none
 /// starts, by the table of [`costs`].
 ///
-/// `chops` belongs to a sampler, which counts one chop, because all chops start in one choke
-/// group. A second chop of another group comes on top. A kit counts its 4 dearest hits. A patch counts as a usual one
+/// `chops` belongs to a sampler, which counts one chop, or two at their dearest if two can sound at
+/// once. A kit counts its 4 dearest hits. A patch counts as a usual one
 /// only if nothing else moves than what [`VoiceKind`] names for it. The result says how the tracks
 /// compare and is no limit: ring-downs, tails, and new notes come on top.
 ///
@@ -151,7 +151,8 @@ impl Reader<'_> {
         } else {
             kind
         };
-        modulation.plus(kind.cost().running())
+        let voices = if chops.can_overlap() { 2 } else { 1 };
+        modulation.plus(kind.cost().running().times(voices))
     }
 
     fn kit(self) -> Cycles {
@@ -238,10 +239,14 @@ impl Reader<'_> {
             let is_moving = self.moves(place, |number| {
                 number != ON && Some(number) != added_mix(kind)
             });
-            Some(if is_moving {
-                InsertKind::Eq
-            } else {
-                InsertKind::EqAtRest
+            let types = inserts::EQ_TYPES;
+            let is_steep = is_steep(types.map(|number| self.choice(place, number)))
+                || self.moves(place, |number| types.contains(&number));
+            Some(match (is_steep, is_moving) {
+                (false, false) => InsertKind::EqAtRest,
+                (false, true) => InsertKind::Eq,
+                (true, false) => InsertKind::SteepEqAtRest,
+                (true, true) => InsertKind::SteepEq,
             })
         } else if kind == COMPRESSOR.kind() {
             Some(InsertKind::Compressor)

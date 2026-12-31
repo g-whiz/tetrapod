@@ -1,6 +1,6 @@
 use vave_dsp::{
     compressor::{Attack, Compressor, Knee, Makeup, Ratio, Release, Threshold},
-    eq::{BandFrequency, Eq, Gain, Peak, Quality, Shelf},
+    eq::{BandFrequency, Bell, Eq, Gain, Quality, Shelf},
 };
 
 /// Returns a compressor with a soft knee, at the threshold and the ratio.
@@ -36,7 +36,7 @@ pub(super) fn set_equalizer(eq: &mut Eq, frequencies: [f32; 4], gains: [f32; 4])
     eq.set(low, first, second, high);
 }
 
-fn bands(frequencies: [f32; 4], gains: [f32; 4]) -> (Shelf, Peak, Peak, Shelf) {
+fn bands(frequencies: [f32; 4], gains: [f32; 4]) -> (Shelf, Bell, Bell, Shelf) {
     let [low, first, second, high] = frequencies.map(|hertz| {
         let limited = hertz.clamp(40.0, 16_000.0);
         BandFrequency::new(limited).unwrap_or(BandFrequency::MIN)
@@ -46,8 +46,8 @@ fn bands(frequencies: [f32; 4], gains: [f32; 4]) -> (Shelf, Peak, Peak, Shelf) {
     let quality = Quality::new(1.0).unwrap_or(Quality::MIN);
     (
         Shelf::new(low, low_gain),
-        Peak::new(first, first_gain, quality),
-        Peak::new(second, second_gain, quality),
+        Bell::new(first, first_gain, quality),
+        Bell::new(second, second_gain, quality),
         Shelf::new(high, high_gain),
     )
 }

@@ -76,8 +76,8 @@ CASES = [
     (
         "a new image for the unit without recovery scenarios",
         PACKAGE,
-        "    vave-firmware | vave-firmware-store) image=",
-        "    vave-firmware | vave-firmware-store | vave-firmware-new) image=",
+        "    vave-firmware | vave-firmware-store | vave-firmware-load) image=",
+        "    vave-firmware | vave-firmware-store | vave-firmware-load | vave-firmware-new) image=",
         ["no group holds the recovery scenarios of vave-firmware-new"],
     ),
     (

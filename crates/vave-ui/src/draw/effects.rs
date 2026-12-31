@@ -3,14 +3,14 @@
 use vave_dsp::{
     compressor::{self, Knee, Makeup, Ratio, Threshold},
     distortion::{BentWave, Bias, Drive, Kind},
-    eq::{self, BandFrequency, Gain, Peak, Quality, Shelf},
+    eq::{self, BandFrequency, BandTypes, Bell, EdgeType, Gain, MiddleType, Quality, Shelf},
     exp2,
 };
 use vave_mod::{Curve, Descriptor, Norm, Place, Sum};
 
 use super::{
     CARD_RADIUS, COLUMN, COLUMN_WIDTH, GAP, PANEL_RADIUS, card,
-    live::{CURVES, Live, Plot, live_curve, swept, widened},
+    live::{CURVES, FAST_STEP, Live, Plot, live_curve, swept, widened},
     modulators,
     plot::{LINE, curve, fall, root, sine_of},
     sound::{
@@ -233,7 +233,7 @@ pub(super) fn insert_page(canvas: &mut Canvas<'_>, interface: &Interface, sessio
     });
 }
 
-/// Returns whether a turn of a value changes the sound at present.
+/// Returns whether a value changes the sound at present.
 fn has_effect(effect: &Effect, number: u8) -> bool {
     match (effect.kind(), number) {
         (Some(EffectKind::Filter), filter::RESONANCE | filter::SLOPE) => {
@@ -243,6 +243,7 @@ fn has_effect(effect: &Effect, number: u8) -> bool {
                 Pass::Low | Pass::High => number == filter::SLOPE || slope != Slope::Six,
             }
         }
+        (Some(EffectKind::Eq), _) => band_has_effect(effect, number),
         (Some(EffectKind::Distortion), distortion::BIAS) => distortion_kind(effect) != Kind::Rate,
         _ => true,
     }
@@ -260,6 +261,36 @@ fn filter_type(effect: &Effect) -> (Pass, Slope) {
         _ => Slope::TwentyFour,
     };
     (pass, slope)
+}
+
+/// Returns whether a value of an equalizer changes the sound: a gain needs a type that uses it,
+/// and a type may be steeper than the band can sound.
+fn band_has_effect(effect: &Effect, number: u8) -> bool {
+    let wanted = band_types(effect);
+    let limited = wanted.limited();
+    let ([first, second], [first_limited, second_limited]) = (wanted.middle, limited.middle);
+    match number {
+        band::LOW_GAIN => wanted.low == EdgeType::Shelf,
+        band::FIRST_GAIN => has_gain(first),
+        band::SECOND_GAIN => has_gain(second),
+        band::HIGH_GAIN => wanted.high == EdgeType::Shelf,
+        band::LOW_TYPE => wanted.low == limited.low,
+        band::FIRST_TYPE => first == first_limited,
+        band::SECOND_TYPE => second == second_limited,
+        band::HIGH_TYPE => wanted.high == limited.high,
+        _ => true,
+    }
+}
+
+/// Returns the type of a band from the number of its parameter and from all types that it can
+/// have.
+fn chosen<T: Copy + Default>(types: &[T], effect: &Effect, number: u8) -> T {
+    let kind = types.get(usize::from(effect.choice(number)));
+    kind.copied().unwrap_or_default()
+}
+
+const fn has_gain(middle: MiddleType) -> bool {
+    matches!(middle, MiddleType::Bell6 | MiddleType::Bell12)
 }
 
 fn distortion_kind(effect: &Effect) -> Kind {
@@ -390,10 +421,14 @@ fn value_in(
     }
 }
 
-/// Returns the icon of a value of an insert effect. The two peaks of an equalizer share theirs.
+/// Returns the icon of a value of an insert effect. The two bells of an equalizer share theirs.
 pub(super) const fn insert_icon(kind: EffectKind, number: u8) -> &'static Icon {
     match (kind, number) {
-        (EffectKind::Filter, filter::TYPE) => &shapes::FILTER,
+        (EffectKind::Filter, filter::TYPE)
+        | (
+            EffectKind::Eq,
+            band::LOW_TYPE | band::FIRST_TYPE | band::SECOND_TYPE | band::HIGH_TYPE,
+        ) => &shapes::FILTER,
         (EffectKind::Filter, filter::CUTOFF) => &shapes::CUTOFF,
         (EffectKind::Filter, filter::RESONANCE) => &shapes::RESONANCE,
         (EffectKind::Filter, filter::SLOPE) => &shapes::SLOPE,
@@ -457,31 +492,66 @@ fn level_height(decibels: f32) -> f32 {
     0.5 + decibels / (2.0 * RANGE)
 }
 
+/// Returns the types that the knobs of an equalizer ask for.
+fn band_types(effect: &Effect) -> BandTypes {
+    BandTypes {
+        low: chosen(&EdgeType::ALL, effect, band::LOW_TYPE),
+        middle: [band::FIRST_TYPE, band::SECOND_TYPE]
+            .map(|number| chosen(&MiddleType::ALL, effect, number)),
+        high: chosen(&EdgeType::ALL, effect, band::HIGH_TYPE),
+    }
+}
+
 /// Returns what an equalizer does to each frequency.
 fn equalizer(effect: &Effect) -> eq::Response {
     let frequency = |number| BandFrequency::limited(effect.value(number));
     let gain = |number| Gain::limited(effect.value(number));
     let shelf =
         |[of_frequency, of_gain]: [u8; 2]| Shelf::new(frequency(of_frequency), gain(of_gain));
-    let peak = |[of_frequency, of_gain, of_width]: [u8; 3]| {
+    let bell = |[of_frequency, of_gain, of_width]: [u8; 3]| {
         let quality = Quality::limited(effect.value(of_width));
-        Peak::new(frequency(of_frequency), gain(of_gain), quality)
+        Bell::new(frequency(of_frequency), gain(of_gain), quality)
     };
+    let types = band_types(effect).limited();
+    let [first, second] = types.middle;
     eq::Response::new(
-        shelf([band::LOW_FREQUENCY, band::LOW_GAIN]),
-        peak([band::FIRST_FREQUENCY, band::FIRST_GAIN, band::FIRST_WIDTH]),
-        peak([
+        shelf([band::LOW_FREQUENCY, band::LOW_GAIN]).with_type(types.low),
+        bell([band::FIRST_FREQUENCY, band::FIRST_GAIN, band::FIRST_WIDTH]).with_type(first),
+        bell([
             band::SECOND_FREQUENCY,
             band::SECOND_GAIN,
             band::SECOND_WIDTH,
-        ]),
-        shelf([band::HIGH_FREQUENCY, band::HIGH_GAIN]),
+        ])
+        .with_type(second),
+        shelf([band::HIGH_FREQUENCY, band::HIGH_GAIN]).with_type(types.high),
     )
 }
 
+/// Returns the places of the notches of an equalizer, which can lie between two computed places
+/// of the picture.
+fn notches(effect: &Effect) -> [Option<f32>; 2] {
+    let [first, second] = band_types(effect).middle;
+    [
+        (first, band::FIRST_FREQUENCY),
+        (second, band::SECOND_FREQUENCY),
+    ]
+    .map(|(middle, number)| (!has_gain(middle)).then(|| FREQUENCIES.place_of(effect.value(number))))
+}
+
+/// Returns half the way from one computed place of a picture to the next.
+fn half_step(columns: usize, area: Area) -> f32 {
+    f32::from(u16::try_from(columns).unwrap_or(1)) / f32::from(2 * area.width)
+}
+
 /// Returns the function that gives the lowest and the highest place of some equalizers. It joins
-/// their peaks, which can be narrower than the way from one to the next.
-fn equalizer_range(effects: &[Effect; CURVES]) -> impl Fn(f32) -> (f32, f32) + use<> {
+/// their peaks, which can be narrower than the way from one to the next, and lets a notch reach
+/// the lower edge also between two computed places.
+fn equalizer_range(
+    effects: &[Effect; CURVES],
+    half_step: f32,
+) -> impl Fn(f32) -> (f32, f32) + use<> {
+    let [first, ..] = effects;
+    let are_notches = band_types(first).middle.map(|middle| !has_gain(middle));
     let responses = effects.each_ref().map(equalizer);
     let peaks = [band::FIRST_FREQUENCY, band::SECOND_FREQUENCY].map(|number| {
         let mut peaks = [(0.0, 0.0); CURVES];
@@ -494,8 +564,20 @@ fn equalizer_range(effects: &[Effect; CURVES]) -> impl Fn(f32) -> (f32, f32) + u
     });
     move |place| {
         let (low, high) = eq::Response::range(&responses, hertz(place));
-        let peaks = peaks.iter().filter_map(|peaks| between(peaks, place));
-        peaks.fold((level_height(low), level_height(high)), widened)
+        let joined = peaks.iter().filter_map(|peaks| between(peaks, place));
+        let mut range = joined.fold((level_height(low), level_height(high)), widened);
+        for (peaks, is_notch) in peaks.iter().zip(are_notches) {
+            if !is_notch {
+                continue;
+            }
+            let is_near = |(notch, _): &(f32, f32)| (place - notch).abs() <= half_step;
+            if peaks.iter().all(is_near) {
+                range = (0.0, 0.0);
+            } else if peaks.iter().any(is_near) {
+                range.0 = 0.0;
+            }
+        }
+        range
     }
 }
 
@@ -546,12 +628,21 @@ fn insert_picture(
 /// Draws the level of each frequency behind an equalizer.
 fn levels(canvas: &mut Canvas<'_>, live: &Live<Effect>, plot: &Plot<'_>) {
     if live.is_fast(plot.numbers) {
-        swept(canvas, plot, || equalizer_range(&live.along()));
+        let half_step = half_step(FAST_STEP, plot.area);
+        swept(canvas, plot, || equalizer_range(&live.along(), half_step));
         return;
     }
+    let half_step = half_step(plot.step, plot.area);
     live_curve(canvas, live, plot, |effect| {
         let response = equalizer(effect);
-        move |place| level_height(response.decibels(hertz(place)))
+        let notches = notches(effect);
+        move |place| {
+            let is_near = |notch: &f32| (place - notch).abs() <= half_step;
+            if notches.iter().flatten().any(is_near) {
+                return 0.0;
+            }
+            level_height(response.decibels(hertz(place)))
+        }
     });
 }
 
@@ -681,5 +772,77 @@ fn repeats(canvas: &mut Canvas<'_>, area: Area, level: f32, feedback: f32, colou
         let radius = (height / 2).min(5);
         canvas.rounded(Area::new(x, y, distance - 12, height), radius, colour);
         share *= feedback;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with_types(types: [(u8, u8); 2]) -> Effect {
+        let mut effect = Effect::new(Some(EffectKind::Eq));
+        for (number, entry) in types {
+            effect.set(number, Norm::for_choice(entry, 4));
+        }
+        effect
+    }
+
+    /// The gain of each band and its type, and the entries of the types that have that gain.
+    #[test]
+    fn a_gain_is_dim_for_a_type_that_ignores_it() {
+        for (gain, kind, with_gain) in [
+            (band::LOW_GAIN, band::LOW_TYPE, 1),
+            (band::FIRST_GAIN, band::FIRST_TYPE, 2),
+            (band::SECOND_GAIN, band::SECOND_TYPE, 2),
+            (band::HIGH_GAIN, band::HIGH_TYPE, 1),
+        ] {
+            for entry in 0..4 {
+                let effect = with_types([(kind, entry); 2]);
+                assert_eq!(
+                    has_effect(&effect, gain),
+                    entry < with_gain,
+                    "{gain} {entry}"
+                );
+                assert!(has_effect(&effect, kind), "{kind} {entry}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_second_steep_band_is_dim_and_drawn_with_the_slope_that_sounds() {
+        for (number, steep) in [
+            (band::FIRST_TYPE, 1),
+            (band::SECOND_TYPE, 3),
+            (band::HIGH_TYPE, 3),
+        ] {
+            let [wanted, sounding] =
+                [steep, steep - 1].map(|entry| with_types([(band::LOW_TYPE, 3), (number, entry)]));
+            assert!(!has_effect(&wanted, number) && has_effect(&wanted, band::LOW_TYPE));
+            assert!(has_effect(&sounding, number));
+            for hertz in [150.0, 900.0, 3_000.0, 12_000.0] {
+                let [wanted, sounding] =
+                    [&wanted, &sounding].map(|effect| equalizer(effect).decibels(hertz));
+                assert!((wanted - sounding).abs() < 0.001, "{number} at {hertz} Hz");
+            }
+        }
+    }
+
+    /// The notch moves between two computed places, which are close to only some of its positions.
+    #[test]
+    fn the_area_of_a_slightly_moving_notch_reaches_the_lower_edge() {
+        let half_step = 0.01;
+        let effects = [0, 20, 40, 60, 80].map(|steps| {
+            let mut effect = with_types([(band::FIRST_TYPE, 2); 2]);
+            effect.set(band::FIRST_FREQUENCY, Norm::saturating(16_000 + steps));
+            effect
+        });
+        let [left, right] = [&effects[0], &effects[4]]
+            .map(|effect| FREQUENCIES.place_of(effect.value(band::FIRST_FREQUENCY)));
+        assert!(right > left && right - left < half_step / 2.0);
+        let range = equalizer_range(&effects, half_step);
+        for place in [left - 0.9 * half_step, right + 0.9 * half_step] {
+            let (low, high) = range(place);
+            assert!(low <= 0.0 && high > 0.0, "{low} to {high} at {place}");
+        }
     }
 }

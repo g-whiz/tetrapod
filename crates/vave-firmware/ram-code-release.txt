@@ -14,6 +14,8 @@
 8vave_dsp2eq*7BandRun4rest*7Neither*
 8vave_dsp2eq*7BandRun6follow*5Below*
 8vave_dsp2eq*7BandRun6follow*7Neither*
+8vave_dsp2eq*4pair*7PairRun4rest*
+8vave_dsp2eq*4pair*7PairRun6follow*
 8vave_dsp6reverb*4Line4pass*7Lattice*4Rest*
 8vave_dsp6reverb*4Line4read*5Taken*4Rest*
 8vave_dsp6reverb*4Tank5cross*4Rest*

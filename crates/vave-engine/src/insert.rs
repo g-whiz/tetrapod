@@ -24,6 +24,7 @@ use crate::{
 use compressor::CompressorInsert;
 use distortion::DistortionInsert;
 use eq::EqInsert;
+pub(crate) use eq::is_steep;
 use filter::FilterInsert;
 use gate::GateInsert;
 use ring_modulator::RingModulatorInsert;
@@ -219,6 +220,16 @@ impl Insert {
             Kernel::Compressor(_) => kind == Some(COMPRESSOR.kind()),
             Kernel::Gate(_) => kind == Some(GATE.kind()),
             Kernel::RingModulator(_) => kind == Some(RING_MODULATOR.kind()),
+        }
+    }
+
+    /// Returns whether this effect can follow `values` without a click, which a new type of a band
+    /// of an equalizer would cause.
+    #[inline]
+    pub(crate) fn can_follow(&self, values: &InsertValues) -> bool {
+        match &self.kernel {
+            Kernel::Eq(eq) => eq.has_types_of(values),
+            _ => true,
         }
     }
 

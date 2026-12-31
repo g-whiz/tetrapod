@@ -7,12 +7,12 @@ usage: device-package IMAGE DIRECTORY
 
 Packs the linked file target/device/IMAGE.elf into DIRECTORY/IMAGE.fwsc, the
 format that M-Flasher installs, and writes the application that the package holds
-to DIRECTORY/IMAGE.bin. The applications of vave-firmware and vave-firmware-store include the recorded
-breaks, and that of vave-firmware-test a table for its measurements. Both start at a
+to DIRECTORY/IMAGE.bin. The applications of vave-firmware, vave-firmware-store, and vave-firmware-load include
+the recorded breaks, and that of vave-firmware-test a table for its measurements. Both start at a
 sector of their own. Leaves neither file when the package fails its check.
-IMAGE is vave-firmware, vave-firmware-store, vave-firmware-test,
+IMAGE is vave-firmware, vave-firmware-store, vave-firmware-load, vave-firmware-test,
 vave-firmware-store-read, or vave-firmware-store-sector. The package names the first
-two FM-1_901 and the three test builds FM-1_902. No other image may be flashed, because the
+three FM-1_901 and the three test builds FM-1_902. No other image may be flashed, because the
 emulator log writes to a register that reports faults on the chip. Removes an
 earlier package of these images from DIRECTORY first, so that nobody can take
 the wrong one. Flashes nothing.
@@ -24,7 +24,7 @@ case "${1:-}" in
         usage
         exit 0
         ;;
-    vave-firmware | vave-firmware-store) image="$1" options=(--product-id FM-1_901) ;;
+    vave-firmware | vave-firmware-store | vave-firmware-load) image="$1" options=(--product-id FM-1_901) ;;
     vave-firmware-test | vave-firmware-store-read | vave-firmware-store-sector) image="$1" options=(--product-id FM-1_902) ;;
     *)
         usage >&2
@@ -42,7 +42,7 @@ use_packager
 
 mkdir -p -- "$2"
 directory="$(cd -- "$2" && pwd)"
-rm -f -- "${directory:?}"/{vave-firmware,vave-firmware-store,vave-firmware-test,vave-firmware-store-read,vave-firmware-store-sector}.{fwsc,bin}
+rm -f -- "${directory:?}"/{vave-firmware,vave-firmware-store,vave-firmware-load,vave-firmware-test,vave-firmware-store-read,vave-firmware-store-sector}.{fwsc,bin}
 work="$(mktemp -d)"
 trap 'rm -rf -- "${work:?}"' EXIT
 

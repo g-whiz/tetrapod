@@ -10,7 +10,8 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-measurement = ["dep:vave-kernels"]
+load-report = []
+measurement = ["load-report", "dep:vave-kernels"]
 
 [dependencies]
 static_cell.workspace = true

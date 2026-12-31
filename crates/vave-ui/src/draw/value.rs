@@ -10,8 +10,11 @@ pub(super) fn text(parameter: &Descriptor, value: Norm) -> (Label, &'static str)
         (_, Curve::Choices(names)) => {
             let count = u8::try_from(names.len()).unwrap_or(u8::MAX);
             let name = names.get(usize::from(value.choice(count))).unwrap_or(&"");
-            let unit = if name.ends_with(" dB") { "dB" } else { "" };
-            (Label::new(format_args!("{}", short(name))), unit)
+            let (name, unit) = match name.split_once(' ') {
+                Some(parts) if name.ends_with(" dB") => parts,
+                _ => (short(name), ""),
+            };
+            (Label::new(format_args!("{name}")), unit)
         }
         _ if sound::is_decibels(parameter) => {
             let label = match parameter.curve() {
@@ -103,7 +106,7 @@ fn side(place: f32) -> Label {
 
 #[cfg(test)]
 mod tests {
-    use vave_engine::{KIT, SYNTHESIZER};
+    use vave_engine::{EQ, FILTER, KIT, SYNTHESIZER};
     use vave_mod::{Curve, Descriptor, Norm, Unit};
 
     use super::text;
@@ -182,6 +185,22 @@ mod tests {
         for (value, expected) in [(28_672, "-5"), (30_720, "-2.5"), (22_118, "-13")] {
             assert_text(&level, Norm::saturating(value), (expected, "dB"));
         }
+    }
+
+    #[test]
+    fn the_slope_of_a_type_stands_in_place_of_the_unit() {
+        for (number, entry, expected) in [
+            (12, 0, ("Shelf", "")),
+            (13, 1, ("Bell", "12 dB")),
+            (15, 3, ("Low", "24 dB")),
+        ] {
+            assert_text(
+                &EQ.parameters()[number],
+                Norm::for_choice(entry, 4),
+                expected,
+            );
+        }
+        assert_text(&FILTER.parameters()[4], Norm::ONE, ("24", "dB"));
     }
 
     #[test]

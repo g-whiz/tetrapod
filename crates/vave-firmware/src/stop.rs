@@ -68,6 +68,7 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
         halt()
     }
     mask_and_blank();
+    crate::recovery::note_panic();
     if crate::recovery::STARTS_SECOND_CORE {
         crate::recovery::hold_second_core();
     }

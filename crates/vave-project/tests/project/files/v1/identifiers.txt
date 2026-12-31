@@ -1674,6 +1674,34 @@ insert, module 3, parameter 10 High gain: takes a connection
 insert, module 3, parameter 11 Mix: Track Linear { min: 0.0, max: 1.0 }
 insert, module 3, parameter 11 Mix: takes a lane
 insert, module 3, parameter 11 Mix: takes a connection
+insert, module 3, parameter 12 Low type: Track Choices
+insert, module 3, parameter 12 Low type: entry 0 Shelf
+insert, module 3, parameter 12 Low type: entry 1 High 6 dB
+insert, module 3, parameter 12 Low type: entry 2 High 12 dB
+insert, module 3, parameter 12 Low type: entry 3 High 24 dB
+insert, module 3, parameter 12 Low type: entry 0 by default
+insert, module 3, parameter 12 Low type: takes a lane
+insert, module 3, parameter 13 Mid 1 type: Track Choices
+insert, module 3, parameter 13 Mid 1 type: entry 0 Bell 6 dB
+insert, module 3, parameter 13 Mid 1 type: entry 1 Bell 12 dB
+insert, module 3, parameter 13 Mid 1 type: entry 2 Notch 6 dB
+insert, module 3, parameter 13 Mid 1 type: entry 3 Notch 12 dB
+insert, module 3, parameter 13 Mid 1 type: entry 0 by default
+insert, module 3, parameter 13 Mid 1 type: takes a lane
+insert, module 3, parameter 14 Mid 2 type: Track Choices
+insert, module 3, parameter 14 Mid 2 type: entry 0 Bell 6 dB
+insert, module 3, parameter 14 Mid 2 type: entry 1 Bell 12 dB
+insert, module 3, parameter 14 Mid 2 type: entry 2 Notch 6 dB
+insert, module 3, parameter 14 Mid 2 type: entry 3 Notch 12 dB
+insert, module 3, parameter 14 Mid 2 type: entry 0 by default
+insert, module 3, parameter 14 Mid 2 type: takes a lane
+insert, module 3, parameter 15 High type: Track Choices
+insert, module 3, parameter 15 High type: entry 0 Shelf
+insert, module 3, parameter 15 High type: entry 1 Low 6 dB
+insert, module 3, parameter 15 High type: entry 2 Low 12 dB
+insert, module 3, parameter 15 High type: entry 3 Low 24 dB
+insert, module 3, parameter 15 High type: entry 0 by default
+insert, module 3, parameter 15 High type: takes a lane
 insert, module 4
 insert, module 4: first parameters 0-7
 insert, module 4, parameter 0 On: Track Choices

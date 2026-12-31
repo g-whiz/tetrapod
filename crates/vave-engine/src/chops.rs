@@ -203,6 +203,19 @@ impl Chops {
         chops.any(|chop| chop.settings().speed().is_stretched())
     }
 
+    /// Returns whether two chops can sound at once, because not all chops share one
+    /// [choke group](ChopSettings::choke_group).
+    #[must_use]
+    pub fn can_overlap(&self) -> bool {
+        let mut groups = self
+            .0
+            .iter()
+            .flatten()
+            .map(|chop| chop.settings().choke_group());
+        let first = groups.next().flatten();
+        groups.any(|group| group.is_none() || group != first)
+    }
+
     /// Sets chop `number`, or empties it with `None`. The others stay as they are.
     ///
     /// The function is safe to call in the audio path.

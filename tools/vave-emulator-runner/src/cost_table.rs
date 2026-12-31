@@ -445,6 +445,8 @@ fn inserts(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableError> 
         ),
         ("insert-eq-at-rest", InsertKind::EqAtRest),
         ("insert-eq", InsertKind::Eq),
+        ("insert-eq-steep-at-rest", InsertKind::SteepEqAtRest),
+        ("insert-eq-steep", InsertKind::SteepEq),
         ("insert-compressor", InsertKind::Compressor),
         ("insert-gate", InsertKind::Gate),
         ("insert-ring-modulator", InsertKind::RingModulator),

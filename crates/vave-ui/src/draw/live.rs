@@ -110,7 +110,7 @@ impl<T: Movable> Live<T> {
 
 /// The columns between the computed places of what a detailed curve crosses. Smooth curves
 /// have them further apart, because five of them take too long for one step of a picture.
-const FAST_STEP: usize = 4;
+pub(super) const FAST_STEP: usize = 4;
 
 /// Where and how a curve is drawn.
 #[derive(Clone, Copy)]

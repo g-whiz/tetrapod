@@ -12,15 +12,21 @@ use crate::Recording;
 
 /// Returns the item that an entry of a list of choices stands for, or `fallback` for one that
 /// the list does not have.
+#[inline]
+pub(crate) fn chosen<T: Copy>(items: &[T], entry: f32, fallback: T) -> T {
+    let place = usize::from(entry_of(entry));
+    items.get(place).copied().unwrap_or(fallback)
+}
+
+/// Returns the entry of a list of choices that the value of a parameter stands for.
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     reason = "a value that does not fit gives an entry that the list does not have"
 )]
 #[inline]
-pub(crate) fn chosen<T: Copy>(items: &[T], entry: f32, fallback: T) -> T {
-    let place = usize::from((entry + 0.5) as u8);
-    items.get(place).copied().unwrap_or(fallback)
+pub(crate) fn entry_of(value: f32) -> u8 {
+    (value + 0.5) as u8
 }
 
 /// The modulation of the track after the present tick, the recordings, and the tempo.

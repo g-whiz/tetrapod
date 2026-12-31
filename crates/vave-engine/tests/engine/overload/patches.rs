@@ -2,7 +2,7 @@ use core::iter;
 
 use vave_engine::{
     COMPRESSOR, DISTORTION, EQ, FILTER, GATE, KIT, RING_MODULATOR, SAMPLER, SYNTHESIZER, added_mix,
-    chops::{Chop, ChopSpeed, Chops},
+    chops::{Chop, ChopSettings, ChopSpeed, Chops},
     overload::{
         Cycles,
         costs::{
@@ -134,6 +134,33 @@ fn a_sampler_counts_one_chop_of_the_dearest_kind() {
 }
 
 #[test]
+fn a_sampler_counts_a_second_chop_if_two_can_sound_at_once() {
+    let patch = patch(INSTRUMENT, &SAMPLER);
+    let cost = |groups: &[u8]| {
+        let mut chops = Chops::new();
+        for (number, group) in (0..).zip(groups) {
+            let chop = Chop::new(0, 0, 1000).unwrap();
+            let settings = chop.settings();
+            let settings = settings.with(ChopSettings::CHOKE, Norm::for_choice(*group, 5));
+            chops
+                .set(number, Some(chop.with_settings(settings)))
+                .unwrap();
+        }
+        patch_cost(&patch, &chops)
+    };
+    let of = |count| {
+        let voices = voices(count, VoiceKind::PlainChop);
+        cycles([CHANNEL, PLAIN_SAMPLER_MODULATION, voices])
+    };
+    for groups in [&[][..], &[0], &[1], &[1, 1, 1], &[4, 4]] {
+        assert_eq!(cost(groups), of(1), "{groups:?}");
+    }
+    for groups in [&[0, 0][..], &[0, 1], &[1, 0], &[1, 1, 2]] {
+        assert_eq!(cost(groups), of(2), "{groups:?}");
+    }
+}
+
+#[test]
 fn a_kit_counts_its_four_dearest_hits() {
     let mut patch = patch(INSTRUMENT, &KIT);
     let empty = cycles([CHANNEL, EMPTY_KIT, PLAIN_KIT_MODULATION]);
@@ -259,6 +286,31 @@ fn each_insert_counts_only_while_it_is_on() {
             connect(&mut patch, place, number);
             assert_eq!(cost(&patch), CHANNEL.plus(kind.cost()));
         }
+    }
+}
+
+#[test]
+fn an_equalizer_with_a_steep_band_costs_more() {
+    let place = Place::Insert(InsertIndex::new(0).unwrap());
+    for (number, steep) in [(12, [3, 3]), (13, [1, 3]), (14, [1, 3]), (15, [3, 3])] {
+        for entry in 0..4 {
+            let mut patch = patch(place, &EQ);
+            set(&mut patch, place, number, Norm::for_choice(entry, 4));
+            let (rests, moves) = if steep.contains(&entry) {
+                (InsertKind::SteepEqAtRest, InsertKind::SteepEq)
+            } else {
+                (InsertKind::EqAtRest, InsertKind::Eq)
+            };
+            assert_eq!(cost(&patch), CHANNEL.plus(rests.cost()), "{number} {entry}");
+            connect(&mut patch, place, 4);
+            assert_eq!(cost(&patch), CHANNEL.plus(moves.cost()), "{number} {entry}");
+        }
+        let mut patch = patch(place, &EQ);
+        let target = patch.parameter(place, number).unwrap();
+        let lane = PatchChange::Lane(LaneIndex::new(0).unwrap(), Some(Lane::new(target)));
+        patch.apply(&lane).unwrap();
+        let moves = InsertKind::SteepEq.cost();
+        assert_eq!(cost(&patch), CHANNEL.plus(moves), "a lane on {number}");
     }
 }
 

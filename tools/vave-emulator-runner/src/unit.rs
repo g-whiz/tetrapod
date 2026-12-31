@@ -5,6 +5,7 @@ use core::ops::RangeInclusive;
 
 use fm1_core::Bus as _;
 use fm1_soc::{Action, Soc, p33::P33};
+use vave_recovery::CrashMark;
 
 use vave_hal::simulated::{ERASE_REQUEST, PROGRAM_REQUEST};
 
@@ -412,6 +413,19 @@ impl Unit {
 
     pub(crate) fn raise_exception(&mut self) {
         self.soc().illegal(0);
+    }
+
+    /// Stops the timer of the service interrupt, which then never comes again.
+    pub(crate) fn stop_service_interrupt(&mut self) {
+        const TIMER2_CONTROL: u32 = 0x1_0600;
+        self.soc().write32(TIMER2_CONTROL, 0);
+    }
+
+    /// Returns the words in which a stop of the image leaves its reason.
+    pub(crate) fn crash_mark(&mut self) -> [u32; CrashMark::WORDS] {
+        const PLACE: u32 = 0x01c7_f190;
+        const { assert!(PLACE as usize == CrashMark::ADDRESS) };
+        [PLACE, PLACE + 4, PLACE + 8].map(|address| self.soc().read32(address))
     }
 
     /// Leaves a transfer open on the bridge to the power domain, once the core

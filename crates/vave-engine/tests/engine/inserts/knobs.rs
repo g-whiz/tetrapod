@@ -219,6 +219,41 @@ fn a_new_effect_of_the_same_kind_does_not_click() {
     }
 }
 
+/// Each case gives one band another type, near the frequency of the tone. A low cut lies a little
+/// below it, because the measure compares the click with what is left of the tone.
+#[test]
+fn a_new_type_of_a_band_does_not_click() {
+    for (number, frequency, before, after) in [
+        (12, 1, 0, 1),
+        (12, 1, 0, 3),
+        (12, 1, 3, 2),
+        (13, 3, 0, 1),
+        (13, 3, 0, 3),
+        (14, 6, 3, 2),
+        (15, 9, 0, 3),
+        (15, 9, 3, 1),
+    ] {
+        let make = || {
+            let mut rack = Rack::new(Some(&EQ));
+            prepare(&mut rack, &EQ);
+            rack.set(frequency, position(if number == 12 { 2 } else { 20 }));
+            rack.set(number, Norm::for_choice(before, 4));
+            rack
+        };
+        let mut worst = f64::NEG_INFINITY;
+        for_each_phase(|hertz, phase| {
+            worst = worst.max(click_of(hertz, phase, &make, &|rack| {
+                rack.set(number, Norm::for_choice(after, 4));
+            }));
+        });
+        println!("number {number} from {before} to {after}: {worst:.1} dB");
+        assert!(
+            worst.is_finite() && worst < LIMIT,
+            "{worst} dB for {number}"
+        );
+    }
+}
+
 /// The parameters are a threshold of -40 dBFS and a makeup gain of 24 dB.
 #[test]
 fn a_change_into_a_compressor_with_much_makeup_gain_does_not_click() {

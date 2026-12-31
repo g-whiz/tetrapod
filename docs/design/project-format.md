@@ -166,7 +166,7 @@ The largest body follows from the counts in `vave-seq` and `vave-mod`, with 4 sl
 | Body | | 14,527 | 3,632 |
 | Flash place, with 512 bytes for the pages of the header and the confirmation | | 15,039 | 4,144 |
 
-`Catalogue::new` calculates the largest body for the modules of a catalogue. That of `CATALOGUE` is 13,432 bytes. The slots above count the 8 parameters that a slot may have. The step modulator has the largest record of all kinds and only 5 parameters, so with otherwise full places the calculation gives 14,431 bytes. Only one track can have a sampler (OD-49), so the chops count once. With chops on all 4 tracks, the body would take 15,499 bytes and still fit.
+`Catalogue::new` calculates the largest body for the modules of a catalogue. That of `CATALOGUE` is 13,528 bytes. The slots above count the 8 parameters that a slot may have. The step modulator has the largest record of all kinds and only 5 parameters, so with otherwise full places the calculation gives 14,431 bytes. Only one track can have a sampler (OD-49), so the chops count once. With chops on all 4 tracks, the body would take 15,499 bytes and still fit.
 
 The typical project is an assumption, because no project exists yet. Its modules are those of `docs/design/engine.md`:
 
@@ -931,7 +931,7 @@ The kernels `store-usual` and `store-largest` save, check, and load a project of
 
 ## 10. Host Tests
 
-Most tests use a catalogue of their own with small and full modules, and a simulated flash. Random tests use fixed seeds and the kind of generator that the tests of `vave-seq` have, without a new dependency. `just test-host` runs a short form, and `just test-host-long` the full number of cases.
+Most tests use a catalogue of their own with small and full modules, and a simulated flash. Random tests use fixed seeds and the kind of generator that the tests of `vave-seq` have, without a new dependency. `just test-host` runs a short form. The full number of cases runs in `just check-store` for the store with faults of the flash, and in `just test-host-long` for the format.
 
 - Round trip: 10,000 random valid projects give an equal project after save and load, apart from the order of notes and the exact value of choices. Saving the loaded project gives the same bytes. The empty and the largest project are named cases, and the largest has the body size that `Catalogue::new` calculates.
 - Example files: `tests/project/files/` holds images of a flash place for each version: an empty project, a typical one, one with the codes of the lists, places, notes, and lanes, and the largest one. A test builds the same project in code and compares. A file of a fixed version is never written again. The current version also has to encode to the same bytes. The files come from the tests and not from a unit.
@@ -982,17 +982,22 @@ These properties hold in every state:
 
 - Each project slot shows the last version that was reported as saved, or a later one whose save did not end. It shows no project only if it held none, or if a deletion has begun.
 - A refusal ends a save or a deletion with `FlashRefused` and leaves a state in which all these properties hold.
-- A save or a deletion fails only in a run with a fault, and `DamagedCopy` appears only with damage, or with a bad place and an interruption together.
+- A save or a deletion fails only in a run with a fault, and `DamagedCopy` appears only with damage, or after a bad place and an interruption together.
 - With damage, the damaged project slot may show anything until its next save or deletion that ends with `Done`, and from then on the first property holds for it too.
 - With damage, no other project than the damaged one changes. The newest confirmed copy of the damaged one, if its body is damaged, stays as it is until a save or a deletion of the same slot, or one with `replace`.
 - A save or a deletion after `Done` that repeats the last one writes nothing, unless the deletion had to erase.
 
 The test normalizes the sequence numbers and the order of the project slots, so that the number of states is finite. The notes of the store follow the copies. With 1 or 2 project slots, the numbers keep their order and their distances up to 3. With 3 or 4, those up to the highest number in a header without weak bits keep only their order. This is an approximation, because an interrupted erase can weaken that header later, and the distance to the next lower number then decides which copy is newer. The test fails if it reaches a limit on the states before it has visited all.
 
+Two rules save time and lose no fault:
+
+- Each kind of fault may also stay away in a search. A search with refusals, a bad place, and an interruption therefore visits every state of the searches with only some of them, and these do not run on their own with 2 project slots.
+- The search leaves out a state if it has seen the same one with fewer project slots that may be empty. The store cannot tell the two apart, and everything that is wrong in the first is also wrong in the second. The figures of the large searches below are from before this rule.
+
 | Search | States | Recipe |
 | --- | --- | --- |
 | 1 project slot, with each fault alone | At most 29,000 each | `just test-host` |
-| 1 project slot with a bad place and an interruption together, with and without refusals, and 2 without a fault, with each fault, and with both together, with and without refusals | At most 3.1 million each | `just test-host-long` |
+| 1 project slot with refusals, a bad place, and an interruption together, 2 with damage, and 2 with refusals, an interruption, and each of the 3 places as the bad one | About a million for each bad place | `just check-store` |
 | 3 and 4 project slots, the same without refusals | The next table | `just test-host-store-search` |
 
 The searches with 4 project slots begin with a stored project in each, so one place is free. The others begin with empty slots.

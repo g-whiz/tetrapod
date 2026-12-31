@@ -1,99 +1,120 @@
 # Seconds and processors of each build and check in CI, from which the jobs are planned.
 # just ci-times RUN writes this file.
-4 4 check-breaks
-1 1 check-breaks-self-test
-100 2 check-build-record-self-test code
-180 2 check-build-record-self-test crates
-180 2 check-build-record-self-test ram
-75 2 check-build-record-self-test record
-75 2 check-build-record-self-test stamp
-1 1 check-ci-jobs
-5 1 check-ci-jobs-self-test
-1 1 check-commit-message-self-test
+1 2 check-breaks
+0 1 check-breaks-self-test
+217 2 check-build-record-self-test code
+244 2 check-build-record-self-test crates
+251 1 check-build-record-self-test ram
+191 2 check-build-record-self-test record
+171 2 check-build-record-self-test stamp
+0 1 check-ci-jobs
+2 1 check-ci-jobs-self-test
+0 1 check-commit-message-self-test
 1 1 check-device-build-record
-4 1 check-device-clock-code
-249 1 check-device-core-times
-109 1 check-device-cost-table
-3 1 check-device-dsp
-4 1 check-device-flash-code
-2 1 check-device-frame-sizes
+2 1 check-device-clock-code
+100 2 check-device-core-times
+109 2 check-device-cost-table
+7 1 check-device-dsp
+2 1 check-device-flash-code
+3 1 check-device-frame-sizes
 214 1 check-device-log
-86 2 check-device-package-image vave-firmware
-220 3 check-device-package-image vave-firmware-test
-55 4 check-device-self-test-images
-2 1 check-device-panic-calls
+43 2 check-device-package-image vave-firmware
+62 2 check-device-package-image vave-firmware-store
+236 4 check-device-package-image vave-firmware-store-read
+378 4 check-device-package-image vave-firmware-store-sector
+129 3 check-device-package-image vave-firmware-test
+1 1 check-device-panic-calls
 12 1 check-device-prototype
-46 1 check-device-ram-code
-20 4 check-device-ram-reader
-5 1 check-device-ram-reader-self-test
-69 2 check-device-ram-timing
-90 3 check-device-ram-timing-self-test
-39 3 check-device-recovery-block
-86 2 check-device-same-image
+8 1 check-device-ram-code
+0 1 check-device-ram-reader
+15 1 check-device-ram-reader-self-test
+26 3 check-device-ram-timing
+165 4 check-device-ram-timing-self-test
+24 4 check-device-recovery-block
+107 2 check-device-same-image
 879 4 check-device-scene costliest
 1021 4 check-device-scene effects
 907 4 check-device-scene everything
-510 2 check-device-scene limit
+345 2 check-device-scene limit
 664 4 check-device-scene modulation
 419 4 check-device-scene sound
-118 3 check-device-self-test-rest others
-161 1 check-device-song-times
-129 1 check-device-sound
-32 1 check-device-stack-depth
-6 1 check-device-wide-math
-1 1 check-doc-headings
+80 4 check-device-self-test-images
+97 3 check-device-self-test-rest others
+177 1 check-device-song-times
+75 1 check-device-sound
+4 1 check-device-stack-depth
+27 4 check-device-store
+10 1 check-device-store-build vave-firmware-store-read
+7 1 check-device-store-build vave-firmware-store-sector
+465 2 check-device-store-projects
+482 2 check-device-store-scene limit
+1 1 check-device-wide-math
+3 1 check-doc-headings
 1 1 check-doc-headings-self-test
-5 2 check-emulator-runner
-1 1 check-feature-docs
+5 1 check-driver-record-self-test
+7 2 check-emulator-runner
+0 1 check-feature-docs
 1 1 check-feature-docs-self-test
-2 1 check-fmt
-18 4 check-host-clippy
-7 4 check-host-doc
-17 4 check-host-doctest
-15 2 check-host-features
-4 1 host-tests-self-test
-4 1 once-self-test
-30 4 check-host-msrv
-27 2 check-interface-controls
-1 1 check-interface-map
-3 1 check-interface-map-self-test
-5 1 check-interface-shapes
-1 1 check-lint-tables
-1 1 check-lint-tables-self-test
+5 1 check-fmt
+9 4 check-host-clippy
+5 3 check-host-doc
+30 2 check-host-doctest
+36 2 check-host-features
+25 2 check-host-msrv
+48 1 check-interface-controls
+0 1 check-interface-map
+8 1 check-interface-map-self-test
+7 1 check-interface-shapes
+0 1 check-lint-tables
+0 1 check-lint-tables-self-test
 400 4 check-ram-code-names-self-test
-6 2 check-recovery-hashes-self-test
-1 1 check-rust-comments
-1 1 check-rust-comments-self-test
-8 2 check-shell
-1 1 check-toml
-1 1 check-unused-deps
-1 1 check-workflow-pins
-2 1 check-workflow-pins-self-test
-1 1 check-workflows
-9 1 ci-scope-self-test
+8 3 check-recovery-hashes-self-test
+3 1 check-rust-comments
+2 1 check-rust-comments-self-test
+8 3 check-shell
+0 1 check-toml
+0 3 check-unused-deps
+0 1 check-workflow-pins
+6 1 check-workflow-pins-self-test
+0 2 check-workflows
+51 1 ci-scope-self-test
 471 4 coverage
-41 2 device-build vave-drawing-cost
-17 2 device-build vave-dsp-check
-86 2 device-build vave-firmware
-28 2 device-build vave-firmware-emulator
-40 1 device-build vave-firmware-test
-23 1 device-build vave-prototype
-288 1 device-drawing-cost
+23 2 device-build vave-drawing-cost
+30 2 device-build vave-dsp-check
+59 2 device-build vave-firmware
+24 2 device-build vave-firmware-emulator
+35 2 device-build vave-firmware-store
+23 1 device-build vave-firmware-store-read
+24 1 device-build vave-firmware-store-sector
+31 2 device-build vave-firmware-test
+42 1 device-build vave-prototype
+14 2 device-build vave-store-check
+289 1 device-drawing-cost
 620 1 device-drawing-cost-every-scene
 0 1 device-size
-83 2 emulator-page-build
-53 1 emulator-queue-self-test
-278 2 flash-gate-self-test
-20 4 interface-page-build
-1 1 interface-page-self-test
-18 1 merge-branch-self-test
+120 1 emulator-page-build
+86 1 emulator-queue-self-test
+220 3 flash-gate-self-test
+4 1 host-tests-self-test
+22 2 interface-page-build
+2 1 interface-page-self-test
+73 1 merge-branch-self-test
+8 1 once-self-test
 1 1 page-files-self-test
-2 1 publish-page-self-test
-6 1 ram-code-propose-self-test
+6 1 publish-page-self-test
+17 1 ram-code-propose-self-test
 0 1 ram-reader-build
-16 2 ram-timing-build 3
-29 2 ram-timing-build s
-61 3 test-emulator-runner
-114 4 test-host
-723 4 test-host-long
-20 4 unit-build
+19 2 ram-timing-build 3
+36 2 ram-timing-build s
+76 3 test-emulator-runner
+88 4 test-host
+400 4 test-host-long
+344 4 test-host-store 0
+403 4 test-host-store 1
+309 4 test-host-store 2
+205 2 test-host-store rest
+5 1 unit-build
+5 1 version-number-self-test
+53 2 device-build vave-firmware-load
+6 1 check-device-load-code
+170 4 check-device-package-image vave-firmware-load

@@ -60,6 +60,10 @@ check-long:
     true
 check-script-tests:
     true
+check-build-tests:
+    true
+check-store:
+    true
 check-daily:
     true
 """
@@ -274,11 +278,12 @@ def own_run(case):
     case.expect({}, GITHUB_REF_NAME="main", GITHUB_RUN_ID="1")
 
 
-def places(expected, branch, state=None, daily=False, **environment):
+def places(expected, branch, state=None, daily=False, more=False, **environment):
     def test(case):
         case.commit({"main.rs": "b"})
         states = {"complete / recovery 1 of 1": state}
-        case.add_run(case.base, status="in_progress", jobs=["scope", "complete / recovery 1 of 1"], states=states, head_branch=branch)
+        for name in [branch, *(["main"] if more else [])]:
+            case.add_run(case.base, status="in_progress", jobs=["scope", "complete / recovery 1 of 1"], states=states, head_branch=name)
         case.expect({}, places=expected, daily=daily, **environment)
 
     return test
@@ -300,7 +305,7 @@ def chain_without_its_start(case):
     third = case.commit({"docs/one.md": "b"})
     case.add_run(third, groups=["quick"])
     case.commit({"docs/one.md": "c"})
-    case.expect({"quick": third, "scripts": case.base})
+    case.expect({"quick": third, "scripts": case.base, "store": case.base})
 
 
 def changed_back(case):
@@ -317,6 +322,34 @@ def many_runs(own_branch):
             case.add_run(case.commit({"main.rs": f"{text}"}))
         case.commit({"main.rs": "a", "docs/one.md": "b"})
         case.expect(dict.fromkeys(ALL, case.base) if own_branch else {})
+
+    return test
+
+
+def told(files, has_same_code):
+    def test(case):
+        case.add_run(case.base, head_branch="main")
+        case.commit(files)
+        case.answers[RUNS] = {"workflow_runs": case.runs}
+        head = case.git(case.origin, "rev-parse", "HEAD")
+        (case.work / "answers").write_text(json.dumps(case.answers))
+        case.call(case.clone(), "decide", GITHUB_SHA=head, GITHUB_REF_NAME="main")
+        found = dict(line.split("=", 1) for line in (case.work / "output").read_text().splitlines())
+        left_out = json.loads(found["left_out"])
+        if [left_out.get(name, {}).get("has_same_code") for name in ("builds", "store")] != [has_same_code] * 2:
+            raise Failure(f"expected {has_same_code} for builds and store, found {found['left_out']}")
+
+    return test
+
+
+def long_ago(files, *counted):
+    def test(case):
+        case.add_run(case.base, head_branch="main")
+        for text in range(12):
+            commit = case.commit({"crates/vave-ui/src/lib.rs": f"{text}"})
+            case.add_run(commit, groups=("quick", "device", "recovery", "self-tests", "long"), head_branch="main")
+        case.commit(files)
+        case.expect(dict.fromkeys(counted, case.base), GITHUB_REF_NAME="main")
 
     return test
 
@@ -478,7 +511,7 @@ def hides_documents(case):
         raise Failure("hide-documents left a change")
 
 
-def reports(outputs, results, status, *texts, branch="feature/new", others=(), other_branch="feature/other"):
+def reports(outputs, results, status, *texts, branch="feature/new", others=(), other_branch="feature/other", without=None):
     def test(case):
         needs = {job: {"result": results.get(job, "success"), "outputs": {}} for job in ("scope", "documents", "quick", "complete")}
         decided = {name: {DAILY: {"reason": "run once a day"}, **value} if name == "left_out" else value for name, value in outputs.items()}
@@ -490,14 +523,15 @@ def reports(outputs, results, status, *texts, branch="feature/new", others=(), o
         }
         (case.work / "answers").write_text(json.dumps(answers))
         with_limit(case, "WAIT_STEP_S", 0)
-        result = case.call(case.work, "report", NEEDS=json.dumps(needs), GITHUB_REF_NAME=branch)
+        result = case.call(case.work, "report", NEEDS=json.dumps(needs), GITHUB_REF_NAME=branch, GITHUB_SHA=HEAD)
         summary = (case.work / "summary").read_text() if (case.work / "summary").exists() else ""
-        if result.returncode != status or not all(text in summary for text in texts):
+        if result.returncode != status or not all(text in summary for text in texts) or without and without in summary:
             raise Failure(f"report exited {result.returncode}: {summary}{result.stderr}")
 
     return test
 
 
+HEAD = "2" * 40
 HIDING_LEAVES = [
     "code/read.md",
     "crates/vave-project/src/lib.rs",
@@ -509,7 +543,7 @@ HIDING_LEAVES = [
     "scripts/check-device-package",
     "scripts/ci-times.txt",
 ]
-COUNTED = {name: {"commit": "1" * 40, "run": 7, "is_active": False} for name in ALL}
+COUNTED = {name: {"commit": "1" * 40, "run": 7, "is_active": False, "has_same_code": True} for name in ALL}
 RAN = {"quick": [{"name": "quick 1 of 1"}], "complete": [{"name": f"{name} 1 of 1"} for name in COMPLETE], "left_out": {}}
 SKIPPED = {"quick": [], "complete": [], "left_out": COUNTED}
 MIXED = {
@@ -519,6 +553,7 @@ MIXED = {
 }
 LOST = {**MIXED, "left_out": {}}
 LATER = {**MIXED, "left_out": {name: {"reason": "run on main after the merge"} for name in COMPLETE}}
+OLDER = {**MIXED, "left_out": {**MIXED["left_out"], "store": {**COUNTED["store"], "has_same_code": False}}}
 RUNNING = {**MIXED, "left_out": {name: {**COUNTED[name], "is_active": True} for name in COMPLETE}}
 NONE = {"quick": "skipped", "complete": "skipped"}
 CASES = {
@@ -526,12 +561,19 @@ CASES = {
     "the same files": same_files,
     "a changed document": changed({"AGENTS.md": "b", "docs/one.md": None, "docs/design/new.md": "b"}, *ALL),
     "a changed screen": changed({"crates/vave-ui/src/lib.rs": "b", "docs/one.md": "b"}, *COMPLETE),
-    "a changed project store": changed({"crates/vave-project/src/lib.rs": "b"}, "scripts"),
-    "a changed file of a harmless crate that saves projects": changed({"crates/vave-demo/src/keeper.rs": "b"}, "scripts"),
+    "a changed project store": changed({"crates/vave-project/src/lib.rs": "b"}, "scripts", "builds"),
+    "a changed file of a harmless crate that saves projects": changed({"crates/vave-demo/src/keeper.rs": "b"}, "scripts", "builds", "store"),
     "a new file of a screen": changed({"crates/vave-ui/src/new.rs": "b"}, *COMPLETE),
     "a new build script of the same crate": changed({"crates/vave-ui/build.rs": "b"}, "scripts"),
     "a new crate": changed({"crates/vave-new/src/lib.rs": "b"}, "scripts"),
-    "a changed recovery core": changed({"crates/vave-recovery/src/lib.rs": "b"}, "scripts"),
+    "a changed recovery core": changed({"crates/vave-recovery/src/lib.rs": "b"}, "scripts", "store"),
+    "a changed script of the flash gate": changed({"scripts/flash-gate": "b"}),
+    "a new script": changed({"scripts/new": "b"}),
+    "a new tool": changed({"tools/new/src/main.rs": "b"}),
+    "a new kind of file in a known crate": changed({"crates/vave-ui/new.toml": "b"}, "scripts"),
+    "the code of the reference, which is the same": told({"docs/one.md": "b"}, True),
+    "the code of the reference, which is not the same": told({"crates/vave-ui/src/lib.rs": "b"}, False),
+    "a changed script of CI": changed({"scripts/ci-shard": "b"}, *COMPLETE),
     "any other source": changed({"main.rs": "b", "docs/one.md": "b"}),
     "a changed Markdown file beside the code": changed({"code/read.md": "b"}),
     "a changed file under docs that is no Markdown": changed({"docs/map.toml": "b"}),
@@ -563,11 +605,12 @@ CASES = {
     "a running run for a branch": running("main"),
     "the run itself": own_run,
     "the places of a push to main": places(8, "feature/other", GITHUB_REF_NAME="main"),
-    "the places of a branch beside main": places(2, "main"),
-    "the places of a branch beside another": places(2, "feature/other"),
-    "the places of a daily run beside main": places(2, "main", daily=True, GITHUB_REF_NAME="main", GITHUB_EVENT_NAME="schedule"),
-    "the places of a branch beside one that has ended": places(4, "feature/other", state="success"),
-    "the places of a branch beside its own older run": places(4, "feature/new"),
+    "the places of a branch beside main": places(6, "main"),
+    "the places of a branch beside another": places(6, "feature/other"),
+    "the places of a branch beside two others": places(2, "feature/other", more=True),
+    "the places of a daily run beside main": places(6, "main", daily=True, GITHUB_REF_NAME="main", GITHUB_EVENT_NAME="schedule"),
+    "the places of a branch beside one that has ended": places(8, "feature/other", state="success"),
+    "the places of a branch beside its own older run": places(8, "feature/new"),
     "a run without jobs of a group": other_run(jobs=["scope", "documents", "checks", "result"]),
     "a run that lacks a job of a group": other_run(jobs=[f"stage / {name} 1 of 2" for name in ALL]),
     "a run with more jobs than the answer": other_run(total=101),
@@ -576,13 +619,16 @@ CASES = {
     "a group with a cancelled job": failed_group("cancelled"),
     "an old run": other_run(created_at=created(8)),
     "a changed document on main": on_main({"docs/one.md": "b"}, *ALL),
-    "a changed screen on main": on_main({"crates/vave-ui/src/lib.rs": "b"}, "scripts"),
+    "a changed screen on main": on_main({"crates/vave-ui/src/lib.rs": "b"}, "scripts", "builds", "store"),
+    "a group that ran many pushes ago on main": long_ago({"crates/vave-ui/src/lib.rs": "z"}, "scripts", "builds", "store"),
+    "the same after a change that concerns it": long_ago({"crates/vave-project/src/lib.rs": "z"}, "scripts", "builds"),
     "a changed lock file on main": on_main({"Cargo.lock": "b"}),
     "a run that a person starts": started_by_a_person,
     "a run of one group that a person starts": asked_for_groups,
     "a run of an unknown group": asked_for_an_unknown_group,
     "a commit that is gone": lost_commit,
     "a daily run after a change": scheduled({"main.rs": "b"}),
+    "a daily run after a change that few groups concern": scheduled({"crates/vave-ui/src/lib.rs": "b"}),
     "a daily run after a change of a document": scheduled({"docs/one.md": "b"}, daily=False),
     "a daily run after one that failed": scheduled({}, *ALL, states={f"stage / {DAILY} 1 of 2": "failure"}),
     "no answer": no_answer,
@@ -593,10 +639,16 @@ CASES = {
     "an answer without runs": answer({"message": "Not Found"}),
     "an answer of another form": answer({"workflow_runs": [{"id": 1}]}),
     "the documents": hides_documents,
-    "a report of every group": reports(RAN, {}, 0, "| quick | 1 jobs"),
+    "a report of every group": reports(RAN, {}, 0, "| quick | ran for this commit, 1 jobs"),
     "a report without a job of the checks": reports(SKIPPED, NONE, 0, f"| long | count from {'1' * 40}, ", "/actions/runs/7"),
-    "a report of the quick stage": reports(MIXED, {"complete": "skipped"}, 0, "| quick | 1 jobs", "| long | count from"),
-    "a report of groups that are lost": reports(LOST, {"complete": "skipped"}, 1, "must: device, recovery, self-tests, scripts, long"),
+    "a report of the quick stage": reports(MIXED, {"complete": "skipped"}, 0, "| quick | ran for this commit, 1 jobs", "| long | count from"),
+    "a report of groups with the same code": reports(
+        MIXED, {"complete": "skipped"}, 0, f"| store | count from {'1' * 40}, ", "| builds | count from", "/actions/runs/7, which has the same code |", without="Before this commit"
+    ),
+    "a report of a group whose run had other code": reports(OLDER, {"complete": "skipped"}, 0, "but other code has changed since |", f"`just ci-run {HEAD} store` has"),
+    "a report of groups that a person left out": reports(LATER, {"complete": "skipped"}, 0, f"`just ci-run {HEAD} builds store` has"),
+    "a report of every group for the unit": reports(RAN, {}, 0, "| builds | ran for this commit, 1 jobs", "| store | ran for this commit, 1 jobs", without="Before this commit"),
+    "a report of groups that are lost": reports(LOST, {"complete": "skipped"}, 1, "must: device, recovery, self-tests, scripts, builds, store, long"),
     "a report of a stage that was skipped without a decision": reports(MIXED, NONE, 1, "must: quick"),
     "a report of groups that wait for the merge": reports(LATER, {"complete": "skipped"}, 0, "| long | run on main after the merge |"),
     "a report that waits for another run": reports(RUNNING, {"complete": "skipped"}, 0, "| long | count from", others=(None, None, "success")),

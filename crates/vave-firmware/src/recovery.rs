@@ -98,6 +98,12 @@ pub(crate) fn report(path: Path) {
     crate::flash_store::note(path);
 }
 
+/// Tells the next start that this one has panicked.
+#[cfg(target_os = "none")]
+pub(crate) fn note_panic() {
+    crate::retained::note_crash(vave_recovery::CrashMark::Panic);
+}
+
 /// Holds the second processor unless it is held already, and returns whether the hold reads
 /// back. The caller has masked interrupts.
 #[inline(never)]

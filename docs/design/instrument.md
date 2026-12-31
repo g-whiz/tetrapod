@@ -43,7 +43,8 @@ The sounds are the four tracks and the mixer of `vave-engine`, which `vave-demo`
 | `advance` | Lets the time pass, once a millisecond |
 | `lights` | Tells which lights are on and which ones pulse, one bit for each key and button, or that the whole panel is dark, which it is during the measurement of Section 3.2. None of them pulses yet, because the interface shows its slow pulse by switching the light on and off. |
 | `draw_next` | Prepares the next part of a waveform, or draws the next step of a picture when it is due, and passes on each region that changed. The next picture is due 40 ms after the start of the last one, or once the water has been drawn if that takes longer. When both are due, they take turns, so a knob that turns all the time does not stop the pictures. In the 40 ms, it moves the water of the overview until all of it is new. The load report counts these steps like those of a picture, and does not count the water as a picture. |
-| `note_block`, `take_load` | Collect and return the figures of the load report (Section 4.1 of `docs/design/clock-and-status.md`) |
+| `note_block`, `take_load` | Collect and return the figures of the load report (Section 4.1 of `docs/design/clock-and-status.md`). `note_block` exists only with the feature `load-report`. |
+| `note_start` | Takes the fourth value of the report (Section 3.1) |
 | `play_demo` | Starts a scene as its key does, for the test command `17`. In the test build, the second call starts the measurement of Section 3.2. |
 
 The crate exists so that most changes stay out of the dependency hash. The hash covers `main.rs`, but no safe crate of the workspace except `vave-recovery`, `vave-panel`, and the files `lib.rs`, `lights.rs`, and `limit.rs` of `vave-app`. The service interrupt uses `lights.rs` (Section 5.1). `lib.rs` is covered because it decides which functions the firmware calls. The interface can let a light pulse without a new bootstrap session, because `App::lights` is not covered. Of the crates with sounds and screens, `main.rs` names only `vave-app`, so other sounds and screens need no new bootstrap session, as long as `lib.rs` stays the same. The list of the functions that run from RAM is not covered either (OD-198). Section 3.5 of `docs/design/device-toolchain.md` gives its limits.
@@ -71,13 +72,13 @@ A version of the crate can measure instead of running the interface, without a n
 - Memory: `vave-app` defines the type `Storage`. All statics of the image together have 476 KiB. A static whose start value is not all zero is stored in the image as a whole, zeros included, and counts for the part from `0x01C40000` on, which has 220 KiB. Large values therefore start uninitialized in a `StaticCell` and are set up at run time. A value that the compiler does not build in place is first built on the stack or copied from a constant in flash. `just check-device-stack-depth` finds the first kind and `just device-size` the second.
 - Other uses of this memory: the measurement of Section 3.2 takes the tracks, the mixer, and the memory of the delay and the reverb from the instrument, which it replaces for good, and it plays the songs with the sequencer of the session, which loses its project. The code in RAM takes up to 92 KiB of both figures (Section 3.5 of `docs/design/device-toolchain.md`).
 - Values: the status message carries the blocks since the start and four numbers of 28 bits that `vave-app` chooses. `vave-app` also fills the numbers of the blocks and both times, so a measurement can use them for its results.
-- Time: `App::new` takes a function that returns the ticks of the 24 MHz crystal. The present version gives two times in these ticks as the first two values: the longest input, and the longest call of `draw_next` with its transfer to the display, each since the last answer. Bits 0 to 7 of the third value tell what has gone wrong since the start: bit 0 means that the demo song is not whole, bit 1 that an instrument has refused a setting, and bit 2 that CPU1 does not render, so both synthesizers and the reverb are silent (Section 6.1). Bit 2 is also set after a start that carries out a step of the test of CPU1. Bits 8 and 9 tell of the headphone jack: bit 8 is the raw state of its switch, 1 for a plug, and bit 9 is 1 while the output is stereo (Section 6). The checks of the instrument in the emulator accept only 0 while no plug is in. The fourth value is the setting of the counters of stalls that the last reset has left, in a test build outside of a measurement (Section 5.9 of `docs/design/benchmark.md`). It is 0 in every other case.
+- Time: `App::new` takes a function that returns the ticks of the 24 MHz crystal. With the feature `load-report`, the first two values are times in these ticks: the longest input, and the longest call of `draw_next` with its transfer to the display, each since the last answer. Without it, both are 0 and nothing reads the clock. Bits 0 to 7 of the third value tell what has gone wrong since the start: bit 0 means that the demo song is not whole, bit 1 that an instrument has refused a setting, and bit 2 that CPU1 does not render, so both synthesizers and the reverb are silent (Section 6.1). Bit 2 is also set after a start that carries out a step of the test of CPU1. The checks of the instrument in the emulator accept only 0. The fourth value says why the last run stopped itself (Section 10 of `docs/design/recovery-core.md`). If it did not, the value is below 2^26. It is then the lower 26 bits of the setting of the counters of stalls that the last reset has left in a test build (Section 5.9 of `docs/design/benchmark.md`), and 0 in every other build. During a measurement, all four values are those of Section 3.2.
 
 ### 3.2. Measurement of the Real Engine
 
 The second test command `17` since the start replaces the instrument with a measurement, until the next reset. `vave-app` then plays silence, takes no input, and leaves the whole panel dark, also PLAY and the test lights of Section 5.1. It draws only for the cases beside a transfer in step 6. The recovery core, USB, and the status message go on as before. Nothing writes to the flash.
 
-Only the test build holds the measurement. The feature `recovery-test` of `vave-firmware` turns on the feature `measurement` of `vave-app`, without which the crate has no dependency on `vave-kernels`. The image names only the features of `vave-firmware`, so `check-build-record` refuses a build in which another crate of the workspace has a feature, apart from this one and those of `vave-hal` in the three builds that use its driver (Section 5.1 of `docs/design/flash-gate.md`). `just device-size` prints the flash and the static RAM of both builds, and Section 5 of `docs/design/device-toolchain.md` gives the limit for the flash. The memory is lent once, so only one `App` of a program can measure.
+Only the test build holds the measurement. The feature `recovery-test` of `vave-firmware` turns on the feature `measurement` of `vave-app`, which turns on `load-report`, and without which the crate has no dependency on `vave-kernels`. The image names only the features of `vave-firmware`, so `check-build-record` refuses a build in which another crate of the workspace has a feature, apart from these two, `load-report` in `vave-firmware-load`, and those of `vave-hal` in the builds that use its driver (Section 5.1 of `docs/design/flash-gate.md`). `just device-size` prints the flash and the static RAM of both builds, and Section 5 of `docs/design/device-toolchain.md` gives the limit for the flash. The memory is lent once, so only one `App` of a program can measure.
 
 `SongPlayer` of `vave-kernels` plays the songs `song-busy`, `song-load`, `song-drums`, and `song-slowest` (Section 5.6 of `docs/design/benchmark.md`), one block of 128 frames in each call of `advance`. `Probes` of the same crate runs small cases, of which none uses the engine, so their times stay comparable when the engine changes. The audio output and the messages get their turn between two steps. A round consists of these steps:
 
@@ -358,7 +359,7 @@ With a plug in the jack, each output plays its own channel:
 - The switch bounces for about 150 ms, so the output becomes stereo only after a plug has been in for 250 ms without a break (proposal). It becomes mono as soon as one reading says that no plug is in.
 - Each change fades over one block, which is 5.8 ms, so that it does not click.
 - Mono is the state at the start. An input that wavers keeps the output mono, because it never stays at one level for 250 ms.
-- An input that stays at 0 without a plug would give stereo, and the speaker would lose the right channel again. The firmware sets no pull on this pin, and nobody has read it on the unit yet. The status message tells its raw state (Section 3.1), so it can be checked there first.
+- An input that stays at 0 without a plug would give stereo, and the speaker would lose the right channel again. The firmware sets no pull on this pin, and nobody has read it on the unit yet. No message tells its state, so it can only be heard.
 
 The last stage of a block depends on the build:
 
@@ -419,13 +420,13 @@ These files on the dependency list of the recovery core differ from those of com
 
 ### 6.2. A Division for Each Block
 
-The owner decided on 2026-12-30 that a small scheduler shares the work of each block between both cores (OD-236). This section proposes how the firmware does it. Steps 1 to 5 of the table below are built, but step 5 is switched off: the constant `DIVIDING` in `crates/vave-demo/src/sound.rs` keeps the fixed division of Section 6.1 until the kept division itself has run there. Tracks have moved on the unit without a wrong block on 2026-12-31 (Section 2.5.15 of `docs/research/hardware.md`). With `Dividing::ByPatches` in its place, the firmware chooses the division by the patches. The first choice then comes with the first block, before any track sounds, and a later change of a patch can move a track while it sounds. Section 14.3 of `docs/design/engine.md` holds the jobs, what they wait for, and the function that chooses a division.
+The owner decided on 2026-12-30 that a small scheduler shares the work of each block between both cores (OD-236). This section proposes how the firmware does it. Steps 1 to 5 of the table below are built, but step 5 is switched off: the constant `DIVIDING` in `crates/vave-demo/src/sound.rs` keeps the fixed division of Section 6.1. The kept division ran on the unit on 2026-12-31 without a wrong block and was faster in all eight songs, but it missed one limit of step 5 by 0.14 points (Section 2.5.16 of `docs/research/hardware.md`). Whether it is switched on in spite of this is open, and the owner decides it. With `Dividing::ByPatches` in its place, the firmware chooses the division by the patches. The first choice then comes with the first block, before any track sounds, and a later change of a patch can move a track while it sounds. Section 14.3 of `docs/design/engine.md` holds the jobs, what they wait for, and the function that chooses a division.
 
 #### Expected Gain
 
 A simulation compared the ways to divide the work. All of its figures are calculated:
 
-- The first four songs use the times of each track on the unit (Section 2.5.15 of `docs/research/hardware.md`). For the fixed division, the simulated mean is within 2% of the unit, and the slowest block within 4%.
+- The first four songs use the times of each track on the unit (Section 2.5.15 of `docs/research/hardware.md`). The column "Fixed" gives the drums and the sampler, or both kits, to CPU0. This is the division by instrument that the unit has run (Section 5.9 of `docs/design/benchmark.md`), and the simulated mean is within 2% of the unit, and the slowest block within 4%. `Division::FIXED` divides these songs in another way, because their tracks have another order than those of the firmware.
 - The other rows use the table of costs of the engine, which is an estimate. Four voices sound on each track, and 65.6 thousand cycles are added for the work of CPU0 before the tracks, which is the mean of the demo song on the unit.
 - Each estimate of a job is wrong by a random amount of up to 10%. The table differs from the measured tracks by up to 14% (Section 14.3 of `docs/design/engine.md`).
 - CPU0 needs 1.07 times as long as CPU1, where the unit showed 1.05 to 1.11, and each exchange costs 1.5 thousand cycles. That is inferred from the 1.2 to 2.0 thousand cycles that CPU0 waited where the other core was done first (Section 2.5.14 of `docs/research/hardware.md`).
@@ -466,28 +467,62 @@ A simpler way chooses the division once from the patches, as if all voices sound
 | 3 kits and a sampler, expensive patches | 851, 1,067, 15% | 827, 1,035, 12% | 781, 995, 2% |
 | 4 kits, expensive patches | 912, 1,111, 43% | 871, 1,090, 27% | 828, 1,032, 8% |
 
-In the measured songs, the kept division gives most of the gain or all of it, because their voices hardly change. For usual patches, no way has a late block. The choice for each block pays only with expensive patches and changing notes. Both ways need the same exchanges and the same marks for lost tracks, so the kept division is built first, and the choice for each block follows if the unit confirms its gain.
+In the measured songs, the kept division gives most of the gain or all of it, because their voices hardly change. For usual patches, no way has a late block. The choice for each block pays only with expensive patches and changing notes. Both ways need the same exchanges and the same marks for lost tracks, so the kept division was built first. The next section says why the choice for each block is not built.
 
-The division that the firmware would keep comes from its table and not from a random error. In the times of the unit, it gives these blocks (calculated):
+The division that the firmware would keep comes from its table and not from a random error. In the times of the unit, it gives these blocks (calculated), beside those of `Division::FIXED` and of the division by instrument:
 
-| Song | Fixed | Kept | CPU1 gets, then the reverb beside the sum | Shorter mean | Expected before the run |
-| --- | --- | --- | --- | --- | --- |
-| `song-busy` | 453, 499 | 413, 483 | The drums and the sampler | 41 | 43 |
-| `song-load` | 461, 525 | 414, 486 | The drums and the sampler | 47 | 47 |
-| `song-drums` | 533, 566 | 473, 512 | One kit and one synthesizer | 60 | 59 |
-| `song-slowest` | 563, 640 | 527, 594 | One kit and one synthesizer | 36 | 24 |
+| Song | Fixed | By instrument | Kept | CPU1 gets, then the reverb beside the sum | Shorter mean than by instrument | Expected before the run |
+| --- | --- | --- | --- | --- | --- | --- |
+| `song-busy` | 517, 556 | 453, 499 | 413, 483 | The drums and the sampler | 41 | 43 |
+| `song-load` | 518, 558 | 461, 525 | 414, 486 | The drums and the sampler | 47 | 47 |
+| `song-drums` | 586, 619 | 533, 566 | 473, 512 | One kit and one synthesizer | 60 | 59 |
+| `song-slowest` | 618, 673 | 563, 640 | 527, 594 | One kit and one synthesizer | 36 | 24 |
 
-**The gain that was calculated before the run still holds.** The mean block gets 6% to 11% shorter, and the slowest one 3% to 10%. For these songs, the table finds the division with the shortest mean of all 48. The figures do not include misses that come when both cores run the code of the same instruments from the flash.
+**The gain that was calculated before the run still holds.** The mean block gets 6% to 11% shorter than with the division by instrument, and the slowest one 3% to 10%. Against `Division::FIXED`, it is 15% to 20% and 12% to 17%. In the firmware, tracks 1 and 2 are the drums and the sampler, so for the instruments of `song-busy` and `song-load` the smaller gain is the one to expect. For these songs, the table finds the division with the shortest mean of all 48. The figures do not include misses that come when both cores run the code of the same instruments from the flash.
+
+**The unit confirmed most of the gain in the mean, but not in the slowest block.** The mean of the four songs fell by 4.9% to 10.4%, and the slowest block by 1.7% to 8.0% (measured, Section 2.5.16 of `docs/research/hardware.md`, which also has the predictions).
+
+#### What a Choice for Each Block Could Still Win
+
+This calculation of 2026-12-31 asks what the best division of the same tracks would reach. The estimate of each track in each of the 8 blocks comes from the emulator. In the first five songs, it is scaled to the mean and the slowest block that the unit measured for the track on each core. No such times exist for the other three, so their tracks have the factors of the same instruments in the first four songs and one factor for the measured mean, which makes them less certain. Each cell gives the mean and the slowest block in thousands of cycles, all calculated. The last column knows each time exactly and leaves out the choice itself, which costs about 3 thousand cycles in each block (estimated):
+
+| Song | Kept by the table of costs | Best kept for the mean | Best in each block |
+| --- | --- | --- | --- |
+| `song-busy` | 408, 495 | The same | 404, 469 |
+| `song-load` | 418, 493 | The same | 414, 486 |
+| `song-drums` | 461, 499 | The same | The same |
+| `song-slowest` | 511, 555 | The same | The same |
+| `Changing` | 677, 736 | The same | 653, 703 |
+| `TwoChops` | 448, 538 | The same | 445, 509 |
+| `ThreeKits` | 694, 734 | 667, 728 | 662, 728 |
+| `KitWithChop` | 613, 708 | 590, 637 | 590, 637 |
+
+For the kept division, the calculated mean is up to 3% below the unit. The slowest block lies between 5% below and 5% above it.
+
+- **The slowest block of `song-busy` gains little because its two dear tracks stay together.** In block 4, a chop with a tail and new hits start at once. The sampler then takes 174 thousand cycles on CPU1 instead of about 82, and the drums take 223 instead of about 197. The present division has both on CPU0, and the kept one moves both to CPU1. This saves only what CPU1 is faster. In the other blocks, the sampler is cheap, so the same pair balances the cores and the mean falls by 8%.
+- The table of costs cannot see this, because it gives the sampler one cost for all blocks.
+- For that block, the drums and one synthesizer on CPU1 would be best, with 469 by the times of single tracks. The unit also timed this pair together, and from that time the block takes 497 (calculated). The gain is then about 2% and not 5%, before the cost of the choice.
+- **In the first four songs, a choice for each block wins at most about 1% of the mean.** Its own cost takes most of this away, and in `song-drums` and `song-slowest` nothing is left to win.
+- **Only `Changing` has a gain that the choice does not use up**, about 3% of the mean and 4% of the slowest block. The same model puts its slowest block with `Division::FIXED` 7% below the unit, so the calculation does not prove this gain.
+- **`ThreeKits` and `KitWithChop` need better estimates and not more choices.** Another kept division would shorten their mean by about 4%, and the slowest block of `KitWithChop` by 10%.
+
+**Step 6, a choice for each block, is not built.** In the main songs it wins 1% to 2% at most, and the choice itself costs most of that. A better estimate for `patch_cost` comes first (proposal), because it needs no work in the blocks.
+
+It is worth another look when a song on the unit has late blocks with the kept division, and in these blocks one track costs far more than its mean. The load report of a silent test build counts the late blocks, and the measurement of single tracks shows the cost of each track (Section 5.9 of `docs/design/benchmark.md`). None of the measured songs has a late block, so none of them can test it. The work would then be:
+
+- a function `Track::next_cost`, which estimates the next block of a track (Section 14.3 of `docs/design/engine.md`)
+- a call of `Division::best` in each block, within about 3 thousand cycles
+- a run on the unit, in which the song has fewer late blocks than with the kept division
 
 #### Before the First Exchange
 
 A better division shortens only what follows the first exchange. In the demo song, CPU0 works 65.6 thousand cycles before it in the mean, which is 7% of a block, and once 231.4, which is 25% (measured, Section 2.5.15 of `docs/research/hardware.md`).
 
-- The first block of the scene is the most likely one. In the emulator, which counts instructions, it takes the most of all 1,024, with 52.3 against a mean of 27.1. The unit needs 4.4 times as long for the largest one but only 2.4 times as long for the mean (calculated). The rest is probably code and constants that the cache does not hold yet, because this block runs the start of the scene and the sequencer for the first time (inferred).
-- Later blocks stand out less. In the emulator, the largest one after the first 16 blocks is block 1,002 with 39.9. The third bar of the song starts there (calculated from its 165 BPM). On a computer, block 1,002 is also the largest one after the first, with 2.3 times the mean, and an eighth note begins in every block above 1.5 times the mean (measured). Such a block can therefore come again throughout a song, and most likely where a bar starts.
-- The interrupts cannot explain it, because they take a few percent of the time.
+- **The largest time belongs to the first block of the scene.** In three later runs, block 0 took 231.0 to 232.0 (measured, Section 2.5.16 there). The emulator, which counts instructions, gives 52.3 for this block against a mean of 27.1. The rest is probably code and constants that the cache does not hold yet, because this block runs the start of the scene and the sequencer for the first time (inferred).
+- **Later blocks take at most about 130.** After the first 16 blocks, the largest times of the three runs were 123.3 to 129.8, each in another block. That is 14% of a block, and it can come again throughout a song.
+- The interrupts cannot explain the first block, because they take a few percent of the time.
 
-The build of commit `0cce7fb0d` cannot tell the two apart. The measurement now reports the number of the slowest block, and the largest time after the first 16 blocks with its number. If the later time is also high, this code belongs into RAM, because `follow` and the sequencer run from the flash.
+Whether `follow` and the sequencer belong into RAM, because they run from the flash, is open. It would shorten the later blocks too.
 
 #### Plan or Stealing
 
@@ -574,13 +609,13 @@ Each step is a change of its own and leaves a firmware that works.
 | --- | --- | --- | --- |
 | 1, built | The barrier before CPU1 reads a job, and a way of the measurement in which each track changes its core in every block (Section 5.9 of `docs/design/benchmark.md`) | The digests of the new way are those of one core | The unit reports 0 wrong blocks. It did on 2026-12-31. |
 | 2, built | The costs of a track and the function for the division in `vave-engine`, without a caller in the firmware | Section 14.3 of `docs/design/engine.md` | The estimates are within 10% of the unit for the four songs. They are for the usual patches. In `song-slowest`, one synthesizer has -13%, and the kits have +12% and +14%. |
-| 3, built | A second bus for the reverb, and the reverb beside the sum and the delay as a second place, with the fixed tracks | The same bits in all three places of the reverb | On the unit, the new place makes the mean block of `song-busy` about 20 shorter and that of `song-drums` about 9 longer |
+| 3, built | A second bus for the reverb, and the reverb beside the sum and the delay as a second place, with the tracks divided by instrument | The same bits in all three places of the reverb | On the unit, the new place makes the mean block of `song-busy` about 20 shorter and that of `song-drums` about 9 longer |
 | 4, built | Marks for lost tracks in place of the fixed pair | A loss in each exchange, for each of the 16 divisions, leaves no read of a lost part | The tests pass |
-| 5, built and switched off | A division that is kept until a patch changes | Another division in each block gives the same bits. The song changes between blocks. | The mean blocks of the four songs fall to about 413, 414, 473, and 527, and no slowest block gets longer |
-| 6 | A division for each block | The same | A new song with expensive patches and changing notes has fewer late blocks than with step 5 |
+| 5, built, measured, and switched off | A division that is kept until a patch changes | Another division in each block gives the same bits. The song changes between blocks. | In each of the four songs, the mean block falls by at least 5%, and the slowest one gets at most 2% longer. In no other song of the measurement does the mean or the slowest block get more than 3% longer. All of this is against the present division, which is the one by instrument in the first five songs and `Division::FIXED` in the other three. The run of 2026-12-31 says off, because the mean of `song-slowest` fell by 4.86%. All other limits are met. |
+| 6, not built | A division for each block | The same | A new song with expensive patches and changing notes has fewer late blocks than with step 5 |
 | 7 | The common budget (Section 10.1 of `docs/design/engine.md`) | A block with too many voices ends within the limit by the table of costs | The unit has no late block in a song with expensive patches |
 
-Step 3 changes nothing for the listener. It is the condition for step 5, which brings most of the gain. If step 6 fails its condition, the firmware keeps step 5. The four measured songs cannot decide step 6, because one division fits all of their blocks, so the measurement also plays a song with expensive patches and changing notes (Section 5.9 of `docs/design/benchmark.md`).
+Step 3 changes nothing for the listener. It is the condition for step 5, which brings most of the gain. Step 6 waits for a song with late blocks, as described above under "What a Choice for Each Block Could Still Win".
 
 #### What to Measure on the Unit
 
@@ -595,8 +630,8 @@ The test build measures all of these with `just unit-measure-cores`, but only fo
 1. The digests with moving tracks, first for 20 rounds, which succeeded on 2026-12-31, and then for 60 minutes.
 2. The time of each track alone on each core. This is done.
 3. Reads of 4 KiB and of 64 KiB of RAM. This is done.
-4. The time before the first exchange. The mean is known, and which block takes longest is not.
-5. The mean and the slowest block of each song with the fixed division, with the reverb beside the sum, and with the kept division. The measurement does this too. The plan for each block does not exist.
+4. The time before the first exchange. This is done.
+5. The mean and the slowest block of each song with the present and with the kept division, also in three more songs (Section 5.9 of `docs/design/benchmark.md`). This is done, and `just core-times` applies the condition of step 5. The plan for each block does not exist.
 
 ## 7. Without a Cable
 
@@ -627,10 +662,22 @@ Host tests cover `vave-app`, with every value of the measurement for a clock tha
 - No sample is louder than a quarter of full scale, also with MASTER and the levels of all tracks at their ends. After the turn of each of the knobs 1 to 4, the overview has to show the level of its track at its end, and those of the later tracks not yet. The loudest one must then be above an eighth, so that a missing division shows. In the test build every sample is 0.
 - The song goes on when the cable is put in or pulled, and when the battery is empty.
 - Both channels play, they are the same in the release build, and the song has no gap as long as a block.
-- No block is late in the time of the emulator, which knows no caches, and the status message shows pictures.
+- No block is late in the time of the emulator, which knows no caches, and the display gets pictures.
+- The status message holds times and counts of blocks and pictures if the image names `load-report` or `recovery-test`, and zeros otherwise. A release image that measures is refused this way, as far as the message shows it.
+- While the switch of the headphone jack bounces, and for 240 ms after that, both channels play the same. They differ once the plug has settled, and are the same again from 50 ms after the plug has gone. Only an audible build is checked for this. A test build has to stay silent with a plug.
 - In the release build, each of the four scenes plays on the overview without a late block and with at least 15 pictures in every second, and moves the water at least every 60 ms, in the time that the chip needs by the model of its caches (Section 8.2).
 
 The tests of the runner plant a fault in each byte of the start-up, in its waits, and in its length, and send each forbidden command. `just check-device-self-test` changes the table in a whole image. The scenarios of `just check-device-recovery` cover the rest of Section 7. In some of them the display fails at the start or during a song. The song must go on, and only a failure during the song may cause a late block, one at most. In another one, a key goes up while the queue of the panel is full, and the firmware must notice the release.
+
+The runner also measures the load of an image from outside, so that a check does not need a measurement in the image. It follows the reads and writes of the main loop at the registers of the audio output, the display, and the headphone jack. The scenarios with a failed display use these figures:
+
+| Figure | What the runner sees |
+| --- | --- |
+| Time of a block | From the last look at the audio output after the copy of a block to the next read of the headphone switch or of the audio output |
+| Late block | The output has played more than one half of its buffer since the last refill, or goes on to the next half during the copy |
+| Picture | The image waits for the end of a transfer to the display and then asks the audio output without another transfer, because nothing is left to draw. A region that does not lie below the last one also ends the picture before it. |
+
+The figure means pictures that changed the display. The firmware also counts a picture that changes nothing, but its end leaves the same accesses to the registers as a main loop that rests, so the runner cannot see it. A check therefore compares the figure with a limit only for a second in which something on the screen moves all the time. A page that is left before it is complete counts as one picture too many. The end of a picture is missed if the next one follows at once and begins further down.
 
 The emulator does not show the picture as a real panel does, the colours of the lights, or the speed of the chip.
 
@@ -663,7 +710,8 @@ The number of pictures does not show whether the display skips, because it leave
 - Now each round of 40 ms draws one whole move of the water and then the picture (Section 3.4 of `docs/design/interface-code.md`). Behind the picture, a move came later in a round in which the lines of several clips changed.
 - A gap at an edge of the measurement counts too, from its start to the first move and from the last move to its end. Water that stands still from some time on therefore fails the check.
 - The check fails if a gap is longer than 60 ms. This is one and a half rounds. A move that is left out makes a gap of 80 ms, and a move that only waits for a block or for many clips stays below 60 ms. The limit is a proposal.
-- The check fails if the page of the drum kit is not complete 400 ms after ENV goes down.
+- The check also measures the time from a button to the complete page: the page of the drum kit, the page of each of its effects, and the way back to the overview. It fails if one takes longer than 270 ms. In a block that is nearly full, little time is left to draw, and only this measurement finds a page that opens too slowly. The slowest page of commit `e129dcb64` took 265 ms in the scenes of `limit` (calculated by the model). The limit is a proposal and may only fall.
+- The pictures while a macro turns are counted from a second after the last change of the page, because the report of the image tells of its last complete second. Before that, a second with half a change of the page counted as one of the macro.
 - The blocks are those that CPU0 counts, with its waits. They have 256 frames. A job of CPU1 stands for 128 frames, and its share is that of these 128.
 - The breaks are the recorded ones, which the sampler reads from the flash. The list for the code in RAM comes from the scenes with effects and modulators, also with stretched chops, so the scenes without them take more than the least that is possible.
 - For the blocks while knobs turn, one of the four value knobs turns by one step every 20 ms, for about a second on each screen, and for half of that with `limit`. The check also fails if a block is late then.
@@ -675,7 +723,7 @@ The next run has one modulator of each kind on each track. Each one moves anothe
 
 The run after that has both. In addition, the four modulators of each track, the sampler included, move four values of its equalizer. An equalizer whose bands move is the most expensive one, so this is close to the largest load that the controls can make. A band that rests beside a moving one costs what it costs at rest.
 
-The last run also chooses the most expensive settings that the controls reach. The filters of the first slot and of both synthesizers have 24 dB per octave, and the distortion is a sine fold with a bias and a tone. Every effect has a mix of 50%. All 16 chops of the sampler play with `Free` at about three times their length and at the highest pitch, so they read 2 samples for each frame, which is the most that a stretched chop may read (Section 4.2.6 of `docs/design/engine.md`). Their cycles have 3 ms, the shortest length, so a crossfade starts in every block. Every chop is in no choke group, so two chops sound where the notes of the demo song overlap (Section 4.2.10 of `docs/design/engine.md`). The first modulator also moves these cycles by a quarter of the range of `Cycle`. Macro 1 of the pads moves four values of their sound and four of their equalizer. After the pages of the effects, the check arms this track on the overview and turns the macro.
+The last run also chooses the most expensive settings that the controls reach. The filters of the first slot and of both synthesizers have 24 dB per octave, and the distortion is a sine fold with a bias and a tone. The first middle band of each EQ is a bell with 12 dB per octave, and the modulators move the frequencies of its bands. Every effect has a mix of 50%. All 16 chops of the sampler play with `Free` at about three times their length and at the highest pitch, so they read 2 samples for each frame, which is the most that a stretched chop may read (Section 4.2.6 of `docs/design/engine.md`). Their cycles have 3 ms, the shortest length, so a crossfade starts in every block. Every chop is in no choke group, so two chops sound where the notes of the demo song overlap (Section 4.2.10 of `docs/design/engine.md`). The first modulator also moves these cycles by a quarter of the range of `Cycle`. Macro 1 of the pads moves four values of their sound and four of their equalizer. After the pages of the effects, the check arms this track on the overview and turns the macro.
 
 - The model was up to 5% too low on CPU0, so a block can need more on the unit than the recipe prints. With two voices of the sampler, a block with turning knobs needed up to about 93% by the model, and would need about 98% with this error (calculated for commit `7bd9b1e75`). No build with these settings has been timed on the unit.
 - While knobs turn, the second voice of the sampler adds up to 5.1% of a block. The same image was compared with all chops in one choke group and in none (calculated by the same model, on 2026-12-31).
@@ -722,8 +770,7 @@ What to try:
 - [ ] The black keys 7 to 10, counted from the left, start the four scenes at the next bar. Black key 11 plays a fill while it is held.
 - [ ] Each group of four white keys starts the clips of one track: the drums, the breaks, the bass, and the pads. A second press takes back a start that waits.
 - [ ] The knobs 1 to 4 set the levels of the tracks. MASTER sets the volume.
-- [ ] Sounds that are panned hard to the right are as loud from the speaker as those panned hard to the left.
-- [ ] Before anything is in the jack, `just unit status` prints a third value in which bits 8 and 9 are 0. If they are not, the pin cannot be trusted.
+- [ ] With nothing in the jack, sounds that are panned hard to the right are as loud from the speaker as those panned hard to the left. If the speaker loses them, the pin of the switch cannot be trusted, because the output is then stereo without a plug.
 - [ ] Black key 2 opens the mixer. SELECT picks the row for the knobs. The four white keys of a track are mute, solo, and the throws into the delay and the reverb.
 - [ ] SELECT chooses a track on the overview, and a tap on EDIT opens it. Play it on the keys, while the song is stopped and while it runs. Does the sound come at once? OCT- and OCT+ shift the keys of the bass and the pads.
 - [ ] REC on the overview arms the selected track (OD-204). All keys then play only this track, also over a running song. REC again or HOME ends it.

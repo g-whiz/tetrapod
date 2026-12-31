@@ -234,7 +234,7 @@ None of the existing functions for these resets stops the watchdog. In `fm1`, `e
 
 The panic handler of the firmware masks interrupts, switches the lights of the panel off, and stops. The service interrupt then no longer runs, so the watchdog resets the chip. `fm1` can also panic inside its USB poll, and the same path covers that. The core has a panic handler of its own that does the same, without the lights. The panic handler of the firmware also holds CPU1 through the core, because CPU1 could otherwise run on until the reset. If CPU1 itself panics, it only stops, and it touches no light. The entry for exceptions and the command `13` hold nothing. A fault of CPU1 can reach CPU0 too, and a hold could then stop CPU1 before it has stored the fault that step 7 looks for.
 
-The processor takes an exception, such as an illegal instruction, through vector 1. Both cores share this vector. The glue installs an entry there that masks interrupts. It then reads the number of its core. On CPU0 it clears the four light bits and the run bit of the audio output (Section 5.3 of `docs/design/instrument.md`) and stops. On CPU1 it stores the causes and the address in the mailbox at `0x01C7F700` and stops. The entry uses no stack, because the stack pointer may be the fault.
+The processor takes an exception, such as an illegal instruction, through vector 1. Both cores share this vector. The glue installs an entry there that masks interrupts. It then reads the number of its core. On CPU0 it stores the cause and the address for the next start (Section 10), clears the four light bits and the run bit of the audio output (Section 5.3 of `docs/design/instrument.md`) and stops. On CPU1 it stores the causes and the address in the mailbox at `0x01C7F700` and stops. The entry uses no stack, because the stack pointer may be the fault.
 
 The glue installs the entry with the highest priority, directly after `Board::from_reset()`, which clears the interrupt configuration. It first clears the causes that the bootloader may have left, as felucca-bsp does [BSP-IRQ].
 
@@ -273,6 +273,15 @@ The test of CPU1 has two more records. The mark of 3 words at `0x01C7F110..0x01C
 
 The build `vave-firmware-store-sector` keeps a mark of 2 words at `0x01C7F180..0x01C7F188`, the second one the complement of the first (Section 7.1 of `docs/design/flash-storage.md`). Of all these records, the core reads only the boot record.
 
+A panic of CPU0, an exception of CPU0, and a service interrupt that no longer comes leave a mark of 3 words at `0x01C7F190..0x01C7F19C`: the marker `VBCR`, the cause, and an address. The cause is 1 for a panic, 2 for the lost interrupt, and 3 for an exception. Only an exception has an address, at which CPU0 would have gone on. The next start that creates the instrument clears the mark and puts one number into the status message, with the cause from bit 26 up and the address below, or 2^26 - 1 for a larger one (Section 3.1 of `docs/design/instrument.md`). A reset by the watchdog alone leaves no mark, and neither does a panic of the core. For uniformly random words after a loss of power, the chance that they pass for a mark is 3 in 2^64 (calculated).
+
+These points matter for whoever reads the mark:
+
+- The cause of an exception lies a little before the address, because the address is where CPU0 would have gone on.
+- An address inside `vave_exception_entry` means a second exception, which came while CPU0 handled the first one.
+- A fault of CPU1 leaves no mark only if it stays on CPU1. If it also reaches CPU0, the mark names an exception of CPU0 at an address that has nothing to do with the fault, such as `0x01C7225C` in the emulator. The words of the fault of CPU1 at `0x01C7F710` therefore come first, and the address counts only if they hold no fault. Each start of CPU1 clears them, so only a read in download mode before that start can show them.
+- After a flash, the mark may belong to the image before. It survives failed starts and download mode, and only the creation of the instrument clears it. The address then has to be looked up in that image.
+
 A test build answers the requests `05` and `07` with the commands `06` and `08`. Each answer is as long as the status message. Together they hold the record of the core, the result of the last step, whether the marker of the mailbox is there, and whether a hold has failed.
 
 The glue ignores the commands `15`, `16`, and `18` to `1D` unless the count in the boot record is 0. Otherwise the core would reach its limit early, and a failure would be left over for the next build.
@@ -287,9 +296,10 @@ A new mode of `tools/vave-emulator-runner`, run by `just check-device`, boots th
 | --- | --- |
 | Cold start with zeroed RAM, and with random retained RAM | Normal start, count 1 |
 | Boot record of another project, or with a wrong check word | Normal start, count 1 |
-| Commands `10`, `12`, `13`, and `14`, one run each, and a processor exception | Watchdog reset within the time of Section 5.3, and the cause in the answer. For `12`, no block is late while the feed runs out. For `13`, `14`, and the exception, the audio output also stops within 20 ms and stays off. |
+| Commands `10`, `12`, `13`, and `14`, one run each, and a processor exception | Watchdog reset within the time of Section 5.3, and the cause in the answer. For `12`, no block is late while the feed runs out. For `13`, `14`, and the exception, the audio output also stops within 20 ms and stays off. After `14` and the exception, the status names the reason, and its mark is gone. After `13`, it names none. |
+| Service interrupt that no longer comes | The same as for the exception |
 | Commands `10` and `14` during the demo song of command `17` | The same, and the audio output holds only zeros before, during, and after the reset |
-| Display that never answers the release build, that stops during the start-up of the test build, and that stops during its song | No reset, no further late block, the keys work, the status message says that the display is lost, and the `7D` message leads to download mode |
+| Display that never answers the release build, that stops during the start-up of the test build, and that stops during its song | No reset, no further late block, the keys work, no picture reaches the display, the status message says that it is lost, and the `7D` message leads to download mode |
 | Exception causes set before the start | Normal start, and no cause is set after it |
 | Command `11` | No reset |
 | Command `11` with `14` right behind it | Watchdog reset 2 s later than for `14` alone, because feeding ended during the hold |
@@ -379,9 +389,9 @@ A second check compares the block in the test build with the one in the release 
 
 ### 11.3. Flash Code
 
-Of the images that can be flashed, `vave-firmware-store-sector` and `vave-firmware-store` link code that erases or programs flash. The features `flash-storage` and `firmware-update` of `fm1` stay off. `scripts/check-flash-code` fails if the linked file contains the symbol `fm1_storage_ram_transfer` or a non-empty section `.fm1_storage_ram`, which hold the flash routine of `fm1` [BSP-RAM], or the symbol `vave_store_write` or a non-empty section `.vave_write`, which hold that of `vave-hal`. It also fails on a direct constant that reaches the registers of the flash. Other code could compute the address, so the proof lies in the check of the unsafe code, and Section 5.1 of `docs/design/flash-gate.md` says what each check covers. The self-test runs on files that contain these things.
+Of the images that can be flashed, `vave-firmware-store-sector`, `vave-firmware-store`, and `vave-firmware-load` link code that erases or programs flash. The features `flash-storage` and `firmware-update` of `fm1` stay off. `scripts/check-flash-code` fails if the linked file contains the symbol `fm1_storage_ram_transfer` or a non-empty section `.fm1_storage_ram`, which hold the flash routine of `fm1` [BSP-RAM], or the symbol `vave_store_write` or a non-empty section `.vave_write`, which hold that of `vave-hal`. It also fails on a direct constant that reaches the registers of the flash. Other code could compute the address, so the proof lies in the check of the unsafe code, and Section 5.1 of `docs/design/flash-gate.md` says what each check covers. The self-test runs on files that contain these things.
 
-The flash routine of `fm1` checks no address and is an exported symbol [BSP-RAM], so the project has its own driver (`docs/design/flash-storage.md`). The image `vave-store-check` links the whole driver, and it runs in the emulator only. The test build `vave-firmware-store-read` links the routine that reads, and `vave-firmware-store-sector` also the one that writes, limited to one sector. The audible build `vave-firmware-store` links both for the whole store.
+The flash routine of `fm1` checks no address and is an exported symbol [BSP-RAM], so the project has its own driver (`docs/design/flash-storage.md`). The image `vave-store-check` links the whole driver, and it runs in the emulator only. The test build `vave-firmware-store-read` links the routine that reads, and `vave-firmware-store-sector` also the one that writes, limited to one sector. The audible builds `vave-firmware-store` and `vave-firmware-load` link both for the whole store.
 
 ### 11.4. What the Emulator Cannot Show
 

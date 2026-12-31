@@ -1,12 +1,13 @@
 use core::num::NonZeroU32;
 
+use vave_engine::EQ;
 use vave_mod::{
     Curve, Descriptor, InsertIndex, ModuleDescriptor, ModuleKind, Norm, Patch, PatchChange, Place,
     Unit,
 };
 use vave_project::{
-    Catalogue, LoadError, LoadFault, ModuleLists, PLACE_BYTES, Project, ProjectSlot, SharedModule,
-    StoredCopy, write_copy,
+    CATALOGUE, Catalogue, LoadError, LoadFault, ModuleLists, PLACE_BYTES, Project, ProjectSlot,
+    SharedModule, StoredCopy, write_copy,
 };
 use vave_seq::TrackIndex;
 
@@ -59,12 +60,16 @@ fn set_insert(project: &mut Project, number: u8, value: Norm) {
 
 /// Saves a project and loads it with the modules of another firmware.
 fn load_with(module: &'static ModuleDescriptor, project: &Project) -> Result<Project, LoadError> {
+    load_from(&catalogue(module), project)
+}
+
+fn load_from(catalogue: &Catalogue, project: &Project) -> Result<Project, LoadError> {
     let mut bytes = Box::new([0; PLACE_BYTES]);
     let slot = ProjectSlot::new(0).unwrap();
     assert!(write_copy(project, slot, NonZeroU32::MIN, &mut bytes));
     let copy = StoredCopy::read(&bytes).unwrap();
     let mut loaded = Project::new();
-    copy.load(&catalogue(module), &mut Patch::new(), &mut loaded)?;
+    copy.load(catalogue, &mut Patch::new(), &mut loaded)?;
     Ok(loaded)
 }
 
@@ -115,4 +120,57 @@ fn a_first_parameter_is_stored_at_its_default_too() {
     ]);
     let loaded = load_with(&OTHER_DEFAULT, &with(&OLD)).unwrap();
     assert_eq!(values(&loaded, 0), [Norm::HALF; 2]);
+}
+
+#[test]
+fn an_equalizer_from_before_its_types_keeps_its_shelves_and_bells() {
+    const TYPES: [(u8, &str); 4] = [
+        (12, "Shelf"),
+        (13, "Bell 6 dB"),
+        (14, "Bell 6 dB"),
+        (15, "Shelf"),
+    ];
+    let (first, types) = EQ.parameters().split_at(12);
+    let before = Box::leak(Box::new(ModuleDescriptor::declare(EQ.kind(), first)));
+    let lists = ModuleLists::new().with_inserts(Vec::from([&*before]).leak());
+    let old_catalogue = Catalogue::new(lists).unwrap();
+
+    let track = TrackIndex::new(0).unwrap();
+    let mut old = Project::new();
+    let change = PatchChange::Module(insert(), Some(before));
+    old.change_patch(track, &change).unwrap();
+    for number in 1..12 {
+        set_insert(
+            &mut old,
+            number,
+            Norm::saturating(2_000 * u16::from(number)),
+        );
+    }
+
+    let new = load_from(&CATALOGUE, &old).unwrap();
+    let value = |project: &Project, number| {
+        let patch = &project.patches()[0];
+        patch.base(patch.parameter(insert(), number).unwrap())
+    };
+    for number in 0..12 {
+        assert_eq!(value(&new, number), value(&old, number), "number {number}");
+    }
+    assert_eq!(types.len(), TYPES.len());
+    for (descriptor, (number, name)) in types.iter().zip(TYPES) {
+        let Curve::Choices(names) = descriptor.curve() else {
+            panic!("number {number} has no list");
+        };
+        let entry = value(&new, number).choice(u8::try_from(names.len()).unwrap());
+        assert_eq!(
+            (descriptor.number(), names[usize::from(entry)]),
+            (number, name)
+        );
+    }
+
+    let again = load_from(&old_catalogue, &new).unwrap();
+    assert_eq!(value(&again, 11), value(&old, 11));
+    let mut steep = new;
+    set_insert(&mut steep, 13, Norm::for_choice(1, 4));
+    let fault = load_from(&old_catalogue, &steep).unwrap_err().fault();
+    assert_eq!(fault, LoadFault::UnknownParameter);
 }

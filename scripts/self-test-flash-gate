@@ -1854,11 +1854,19 @@ case_check_features_for_the_flash_chip() {
         unattended 1 flash-gate check vave-firmware-store-sector
         contains output "refused: the features are not those of vave-firmware-store-sector"
     done
-    for features in none recovery-test,store store-read store-sector emulator-log,store; do
+    for features in none recovery-test,store store-read store-sector emulator-log,store load-report,store; do
         fake features "features = ${features}"
         unattended 1 flash-gate check vave-firmware-store
         contains output "refused: the features are not those of vave-firmware-store"
     done
+    for features in store load-report load-report,recovery-test; do
+        fake features "features = ${features}"
+        unattended 1 flash-gate check vave-firmware-load
+        contains output "refused: the features are not those of vave-firmware-load"
+    done
+    fake features "features = load-report"
+    unattended 1 flash-gate check vave-firmware
+    contains output "refused: the features are not those of vave-firmware"
     fake features "features = store"
     unattended 1 flash-gate check vave-firmware
     contains output "refused: the features are not those of vave-firmware"
@@ -1890,6 +1898,14 @@ case_check_the_build_that_saves_projects() {
     contains fake/commands "check saving application of vave-firmware-store,"
     contains output "audible"
     contains "${stamp}-store" "checks = silence sound recovery-block recovery saving"
+}
+case_check_the_build_that_measures_its_load() {
+    unattended 0 flash-gate check vave-firmware-load
+    in_order "check-build-record record of vave-firmware-load raw vave-firmware-load" \
+        "check-flash-code --store-sector linked vave-firmware-load"
+    emulates "application of vave-firmware-load," "raw vave-firmware-test,"
+    contains fake/commands "check saving application of vave-firmware-load,"
+    contains output "audible"
 }
 case_check_projects_that_are_not_saved() {
     fake check-saving "the project on the chip is another one"

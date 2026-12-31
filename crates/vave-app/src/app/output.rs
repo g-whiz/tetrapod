@@ -34,10 +34,6 @@ impl Output {
         self.is_stereo = is_stereo;
     }
 
-    pub(super) const fn is_stereo(&self) -> bool {
-        self.is_stereo
-    }
-
     pub(super) fn set_headphones(&mut self, is_inserted: bool, now: Time) {
         self.inserted = is_inserted.then(|| self.inserted.unwrap_or(now));
         self.is_stereo = self
@@ -184,7 +180,7 @@ mod tests {
         let mut output = Output::new();
         let mut at = |millis, is_inserted| {
             output.set_headphones(is_inserted, Time::from_millis(millis));
-            output.is_stereo()
+            output.is_stereo
         };
         for millis in 0..150 {
             assert!(!at(millis, millis % 7 < 5));

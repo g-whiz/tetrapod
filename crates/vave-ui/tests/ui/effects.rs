@@ -142,7 +142,7 @@ fn each_page_gives_each_knob_its_value() {
     let pages: [&[[u8; 4]]; 6] = [
         &[[1, 2, 3, 4], [0, 0, 0, 5]],
         &[[2, 3, 4, 5], [6, 0, 0, 0]],
-        &[[2, 4, 7, 10], [1, 3, 6, 9], [0, 5, 8, 11]],
+        &[[2, 4, 7, 10], [1, 3, 6, 9], [0, 5, 8, 11], [12, 13, 14, 15]],
         &[[1, 2, 3, 6], [4, 5, 0, 7]],
         &[[1, 3, 4, 5], [2, 0, 0, 6]],
         &[[1, 2, 0, 0]],
@@ -173,6 +173,46 @@ fn each_page_gives_each_knob_its_value() {
             }
             stage.tap(button(Button::OctaveUp));
         }
+    }
+}
+
+/// The picture leaves out the knobs. A gain that a type does not have moves nothing there.
+#[test]
+fn each_type_of_a_band_has_its_own_curve_and_undo_brings_it_back() {
+    let mut stage = chain(1);
+    stage.turn(Knob::Algorithm, 3);
+    stage.tap(button(Button::Edit));
+    for knob in KNOBS {
+        stage.turn(knob, 20);
+    }
+    let picture = |stage: &Stage| stage.drawn_from(0)[..240 * 130].to_vec();
+    for (column, knob) in KNOBS.into_iter().enumerate() {
+        let is_edge = column % 3 == 0;
+        let start = values(&stage, 1, 0);
+        let first = picture(&stage);
+        let mut pictures = vec![first.clone()];
+        for kind in 1..4 {
+            for _ in 0..3 {
+                stage.tap(button(Button::OctaveUp));
+            }
+            stage.turn(knob, 1);
+            for _ in 0..3 {
+                stage.tap(button(Button::OctaveDown));
+            }
+            let before = picture(&stage);
+            stage.turn(knob, -9);
+            let has_gain = !is_edge && kind == 1;
+            assert_eq!(picture(&stage) != before, has_gain, "{knob:?}, type {kind}");
+            stage.turn(knob, 9);
+            pictures.push(before);
+        }
+        pictures.sort_unstable();
+        pictures.dedup();
+        assert_eq!(pictures.len(), 4, "{knob:?}");
+        while values(&stage, 1, 0) != start {
+            undo(&mut stage);
+        }
+        assert_eq!(picture(&stage), first);
     }
 }
 

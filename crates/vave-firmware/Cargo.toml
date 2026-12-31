@@ -17,6 +17,7 @@ emulator-prototype = [
     "dep:vave-seq",
     "dep:vave-ui",
 ]
+load-report = ["vave-app/load-report"]
 recovery-test = ["vave-app/measurement"]
 store = ["dep:vave-hal", "dep:vave-project", "vave-hal/flash-store"]
 store-read = ["recovery-test", "dep:vave-hal", "vave-hal/flash-read"]

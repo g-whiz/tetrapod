@@ -9,6 +9,7 @@ pub(crate) const PLAY: u8 = 39;
 /// The colour of a lost track, as the display gets it.
 const RED: [u8; 2] = 0xe249_u16.to_be_bytes();
 /// The ticks of the 24 MHz crystal that a block lasts.
+#[cfg(feature = "load-report")]
 const BLOCK_TICKS: u32 = 139_264;
 
 thread_local! {
@@ -121,6 +122,7 @@ fn a_picture_is_drawn_once_in_40_ms_and_only_where_it_changed() {
 }
 
 /// The water is all that changes in the last three strips of the first screen.
+#[cfg(feature = "load-report")]
 #[test]
 fn the_water_moves_and_is_neither_a_picture_nor_missing_in_the_load() {
     const FIRST_ROW: u16 = 216;
@@ -359,6 +361,7 @@ fn the_light_of_play_is_on_without_the_song_and_flashes_with_it() {
     assert!((11..=13).contains(&changes), "{changes} changes in 2.3 s");
 }
 
+#[cfg(feature = "load-report")]
 #[test]
 fn the_load_is_reported_by_the_second() {
     let mut app = new_app();
@@ -384,6 +387,7 @@ fn the_load_is_reported_by_the_second() {
     assert_eq!(app.take_load().slowest_permille, 30_840);
 }
 
+#[cfg(feature = "load-report")]
 #[test]
 fn the_longest_input_and_the_longest_step_of_a_picture_are_reported() {
     let mut app = new_app();
@@ -399,6 +403,18 @@ fn the_longest_input_and_the_longest_step_of_a_picture_are_reported() {
     draw(&mut app, Time::from_millis(0));
     assert_eq!(app.take_load().values, [0, 200, 0, 0]);
     assert_eq!(app.take_load().values, [0; 4]);
+}
+
+#[test]
+fn late_blocks_and_what_the_start_found_stay_in_every_report() {
+    let mut app = new_app();
+    app.note_start(7);
+    app.give_way();
+    app.give_way();
+    for _ in 0..2 {
+        let report = app.take_load();
+        assert_eq!((report.late_blocks, report.values[3]), (2, 7));
+    }
 }
 
 #[test]

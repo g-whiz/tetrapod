@@ -8,13 +8,13 @@ use vave_kernels::{PlayedSong, SongPlayer};
 
 use crate::app::new_app;
 
-const REPORTS: u32 = 85;
+const REPORTS: u32 = 90;
 const SONGS: usize = 5;
 /// Each song has 5 parts of 3 values each.
 const PAIRS: usize = SONGS * 5 * 3;
 const ALONE: usize = PAIRS + 4 * 4 * 2;
 const WRONG: usize = ALONE + 4;
-/// The values of the songs that are divided as in the firmware: 2 places of the reverb, and 5
+/// The values of the songs that are divided by instrument: 2 places of the reverb, and 5
 /// parts of 3 values each.
 const DIVIDED: usize = WRONG + 1;
 /// The songs whose tracks change the processor in every block: the wrong blocks, and then each song
@@ -23,13 +23,16 @@ const MOVED_WRONG: usize = DIVIDED + SONGS * 2 * 5 * 3;
 const MOVED: usize = MOVED_WRONG + 1;
 /// The time before the first exchange of the demo song, and the times of the reads.
 const DEMO: usize = MOVED + SONGS * 2 * 4 * 3;
-/// The whole block of each song in 2 more ways, with 3 values each, and then the number of the
-/// division by the patches of each song.
+/// The whole block of each song with 3 values for the fixed division and 3 for the one by the patches,
+/// and then the number of the latter for each song.
 const WHOLE: usize = DEMO + 4;
 const KEPT: usize = WHOLE + SONGS * 2 * 3;
 /// The block of the demo song that takes longest before its first exchange, and the time and the
 /// number of the longest one after its start.
 const LONGEST: usize = KEPT + SONGS;
+/// The same for the songs that only compare these two divisions.
+const COMPARED: usize = LONGEST + 3;
+const COMPARED_KEPT: usize = COMPARED + PlayedSong::COMPARED.len() * 2 * 3;
 /// The joins of the demo song, which the measurement plays before the first song.
 const DEMO_JOINS: u32 = 1024;
 const ROUNDS: u32 = 8;
@@ -146,18 +149,30 @@ fn both_processors_render_the_songs_as_one_does() {
     };
     assert_eq!([mean, largest], [16 * HERE_TICKS, HERE_TICKS]);
     assert_eq!([near, far], [16 * HERE_TICKS; 2]);
-    for part in values[WHOLE..KEPT].chunks(3) {
-        assert!(part[0] >= 16 * 4 * HERE_TICKS, "{part:?}");
-        assert!(part[1] >= part[0] && 16 * part[2] >= part[1], "{part:?}");
+    let compared = values[WHOLE..KEPT].chunks(3);
+    let compared = compared.chain(values[COMPARED..COMPARED_KEPT].chunks(3));
+    for (number, part) in compared.enumerate() {
+        if number % 2 == 0 {
+            let ticks = 7 * HERE_TICKS;
+            assert_eq!(part, [16 * ticks, 16 * ticks, ticks], "fixed part {number}");
+        } else {
+            assert!(part[0] >= 16 * 4 * HERE_TICKS, "{part:?}");
+            assert!(part[1] >= part[0] && 16 * part[2] >= part[1], "{part:?}");
+        }
     }
     for (number, song) in values[KEPT..LONGEST].iter().zip(PlayedSong::ON_BOTH_CORES) {
         assert_eq!(*number, SongPlayer::kept_division(song).number().into());
     }
-    let [longest, later, place] = values[LONGEST..] else {
-        panic!("three values are left");
+    let [longest, later, place] = values[LONGEST..COMPARED] else {
+        panic!("three values belong to the demo song");
     };
     assert!(longest < DEMO_JOINS && (16..DEMO_JOINS).contains(&place));
     assert!(later > 0 && later <= values[DEMO + 1]);
+    let kept = PlayedSong::COMPARED.map(|song| SongPlayer::kept_division(song).number().into());
+    assert_eq!(
+        values[COMPARED_KEPT..],
+        [kept[0], kept[1], kept[2], 0, 0, 0, 0]
+    );
 }
 
 /// Returns the joins of a block of the first song with the division by its patches.
@@ -190,12 +205,12 @@ fn a_wrong_block_after_a_change_of_the_processor_has_a_count_of_its_own() {
     assert_eq!([values[WRONG], values[MOVED_WRONG]], [7, 7]);
 }
 
-/// The joins of the first song in which the tracks and the reverb are where the firmware has
-/// them, with 8 joins for each of the first two places of the reverb and 16 for the third one.
-const DIVIDED_JOINS: RangeInclusive<u32> = DEMO_JOINS + 17..=DEMO_JOINS + 48;
+/// The joins of the first song with its tracks divided by instrument, for both places of the reverb,
+/// and then with the fixed division, which are 8 joins for each of the three.
+const DIVIDED_JOINS: RangeInclusive<u32> = DEMO_JOINS + 17..=DEMO_JOINS + 40;
 
 #[test]
-fn a_wrong_block_counts_also_when_it_is_divided_as_in_the_firmware() {
+fn a_wrong_block_counts_also_when_no_track_changes_the_processor() {
     let mut app = new_app();
     let mut cores = Threads {
         idle: DIVIDED_JOINS,
@@ -224,12 +239,12 @@ fn a_loss_during_the_reverb_ends_the_measurement() {
 
 #[test]
 fn a_loss_of_the_tracks_before_the_sum_ends_the_measurement() {
-    assert_loss_ends_the_measurement(DEMO_JOINS + 35);
+    assert_loss_ends_the_measurement(DEMO_JOINS + 43);
 }
 
 #[test]
 fn a_loss_beside_the_sum_ends_the_measurement() {
-    assert_loss_ends_the_measurement(DEMO_JOINS + 36);
+    assert_loss_ends_the_measurement(DEMO_JOINS + 44);
 }
 
 #[test]

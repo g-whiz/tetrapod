@@ -5,6 +5,8 @@ mod blocks;
 #[cfg(test)]
 mod cases;
 #[cfg(test)]
+mod divisions;
+#[cfg(test)]
 mod load;
 #[cfg(test)]
 mod record;
