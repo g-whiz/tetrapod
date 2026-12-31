@@ -24,9 +24,11 @@ RUN = "_RNvNtCs1_8vave_dsp4tone3run"
 ADD = "_RNvNtCs1_8vave_dsp4tone3add"
 REST = "_RNvNtCs1_8vave_dsp4tone4rest"
 MAIN = "_RNvCs2_13vave_firmware3run"
+FAR = "_RNvCs3_11vave_canvas4draw"
 # The functions in the RAM and in the flash, with their places in the section and sizes.
 IN_RAM = {RUN: (0, 0x1000), ADD: (0x1000, 0x2000), REST: (0x3000, 0x100)}
-IN_FLASH = {MAIN: (0, 0x100), COPY: (0x5D000, 4)}
+IN_FLASH = {MAIN: (0, 0x100), COPY: (0x5D000, 4), FAR: (0x5E000, 0x100)}
+FAR_TEXT = range(FLASH + 0x5E000, FLASH + 0x5E100)
 PATTERNS = ["8vave_dsp4tone3add", "8vave_dsp4tone3run", "8vave_dsp4tone4rest"]
 # The first function copies memory with the last of its instructions.
 CALLS = [((RUN, 0xFFC), (COPY, 0))]
@@ -62,16 +64,22 @@ class Trial:
             start = address(source)
             code[start] = f"{jump} {address(target) - start - CALL} <{target[0]}>"
             code.setdefault(start + CALL, "nop")
-        for name in (".ram_code", ".text"):
-            places = RAM if name == ".ram_code" else FLASH
-            inside = [f" {place:x}:\t{text}" for place, text in sorted(code.items()) if 0 <= place - places < 0x100000]
+        sections = {".ram_code": [], ".text": [], ".far_text": []}
+        for place, text in sorted(code.items()):
+            name = ".far_text" if place in FAR_TEXT else ".text" if place >= FLASH else ".ram_code"
+            sections[name].append(f" {place:x}:\t{text}")
+        for name, inside in sections.items():
             (self.work / name).write_text("\n".join(inside) + "\n", encoding="utf-8")
         objdump = self.work / "llvm-objdump"
         objdump.write_text(
             "#!/usr/bin/env bash\n"
+            'cd "$(dirname "$0")"\n'
+            "parts=()\n"
             'for option in "$@"; do\n'
-            '    [[ "${option}" != --section=* ]] || cat "$(dirname "$0")/${option#--section=}"\n'
-            "done\n",
+            '    [[ "${option}" != --section=* ]] || parts+=("${option#--section=}")\n'
+            "done\n"
+            "[[ ${#parts[@]} -gt 0 ]] || parts=(.text .far_text)\n"
+            'cat "${parts[@]}"\n',
             encoding="utf-8",
         )
         objdump.chmod(0o755)
@@ -107,6 +115,8 @@ def main(argv):
         trial.refuse("too little room", f"by only {least} bytes, and {least + 1} are needed", "--least", str(least + 1))
         into = [((MAIN, 0x80), (REST, 0))]
         trial.expect("a call into the RAM", f"may grow by {room(*into[0])} bytes", "--least", "1", calls=into)
+        far_call = ((FAR, 0x80), (REST, 0))
+        trial.expect("a call from another section", f"may grow by {room(*far_call)} bytes", "--least", "1", calls=[*into, far_call])
         trial.expect("no call between both", "no call connects", "--least", "1", calls=[((RUN, 0), (ADD, 0))])
         trial.expect("no call in the constants", "no call connects", "--least", "1", calls=[((MAIN, 0x90010), (RUN, 0))])
         trial.expect("no call outside the functions", "no call connects", "--least", "1", calls=[((MAIN, 0x8F000), (RUN, 0))])

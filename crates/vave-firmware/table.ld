@@ -12,3 +12,17 @@ SECTIONS {
   } > table
 } INSERT AFTER .ram_code;
 ASSERT(SIZEOF(.fm1_assets) > 0, "the image does not hold the table as a segment of its own")
+/* Puts code that neither calls the code in RAM nor is called by it behind the constants.
+   A call reaches 4 MiB, so all other code then lies lower and stays in reach for longer.
+   Only the small cases and the drawing of shapes are large enough to matter. A call that
+   reaches too far still fails the link. */
+SECTIONS {
+  .far_text : {
+    *(.text._R*12vave_kernels5probe4code*)
+    *(.text._R*12vave_kernels5probe12instructions*)
+    *(.text._R*12vave_kernels5probe5mixed*)
+    *(.text._R*11vave_canvas*)
+    . = ALIGN(4);
+  } > flash
+} INSERT AFTER .text;
+ASSERT(SIZEOF(.far_text) > 0, "no function fits the names of the code that lies behind the constants")
