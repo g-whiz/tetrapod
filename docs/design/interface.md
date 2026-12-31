@@ -106,9 +106,9 @@ SELECT and the first four white keys choose a project (OD-171):
 
 The light of the selected project's key pulses, and the lights of the other three keys are solid, also for empty places (OD-171). The slow pulse of Section 3.20 is the project's reading of "pulse". On a button it has another meaning (OD-217).
 
-EDIT opens the project actions of the selected project, and HOME leads back to the list. The owner's comment named no exact place, so this is the project's reading (OD-173). Section 5.12 proposes what the actions are.
+EDIT opens the project actions of the selected project: copying it, and deleting it after a question (OD-242). HOME leads back to the list (the project's reading of OD-173). Section 5.12 proposes the details.
 
-When the user opens another project, the unit first saves the changes of the open one. If a setting of the unit is on, it asks instead (OD-59). Section 4.1 describes the question.
+When the user opens another project, the unit first saves the changes of the open one over the version saved before. If a setting of the unit is on, it asks instead (OD-59). Section 4.1 describes the question.
 
 ### 3.6. Overview
 
@@ -141,7 +141,9 @@ The palette combines two published ones (OD-83). Tokyo Night [TOKYO] gives the d
 
 ### 3.8. Start Without a Saved Project
 
-If no project is saved, the list of projects does not appear after switch-on, and the unit starts with an empty project. Its tracks 1 to 4 have the drum kit, the sampler, the synthesizer, and the synthesizer again (OD-119). A demo project that the owner will make replaces the empty one later (OD-60).
+If no project is saved, the list of projects does not appear after switch-on, and the unit starts with an empty project. Its tracks 1 to 4 have the drum kit, the sampler, the synthesizer, and the synthesizer again (OD-119).
+
+The demo song is to be an ordinary project in one of the four slots, and a deleted demo does not come back (OD-241). If the last project is deleted, the unit starts with the empty project, even if the deleted one was the demo (the project's reading of OD-241). The owner will make a demo project later (OD-60).
 
 ### 3.9. Step Editor
 
@@ -414,8 +416,8 @@ The levels are proposals. A way that cites an owner decision (OD) is decided.
 | Level | Screen | Reached from |
 | --- | --- | --- |
 | 1 | List of projects | The overview, with a tap on HOME (OD-110) |
-| 2 | The project actions | The list of projects, with EDIT for the selected project (the project's reading of OD-173) |
-| 2 | Overview of one project | The list of projects, any level below, with GLO held and HOME (proposal), or, once the demo project exists, switch-on without a saved project (Section 5.2) |
+| 2 | The project actions | The list of projects, with EDIT for the selected project (OD-242) |
+| 2 | Overview of one project | The list of projects, or any level below, with GLO held and HOME (proposal) |
 | 2 | The other screens for performing, such as the mixer | Their screen keys (OD-77) |
 | 3 | A track | The overview, with EDIT alone, which opens the selected track, or switch-on with the empty project (Section 5.2) |
 | 3 | The step editor of a clip | The overview, with the key of the clip held and EDIT |
@@ -451,11 +453,9 @@ A tap on HOME leads from each screen to the one above it (OD-110). What it does 
 
 After switch-on, the animation with the large breakwater plays first (OD-54). Section 5.15 proposes how it ends.
 
-With saved projects, the list of projects appears after switch-on (OD-60). The last project is already selected, and one press of SEL or of its white key opens it. At present the first one is selected, because nothing stores which project was the last.
+With saved projects, the list of projects appears after switch-on, and the unit does not remember which project was used last (OD-60). In the present version, the first project is selected. The owner has not decided this. One press of SEL or of its white key opens it.
 
 Without a saved project, the unit opens the empty project (Section 3.8) inside its first track. Every track of that project has an instrument, so the keys play at once, as the owner wished (Section 4.3). HOME leads to the overview, where the keys are silent as long as the clips are empty and no track is armed (Section 3.25).
-
-Once the demo project replaces the empty one, the unit starts on the overview instead, where every clip key starts music.
 
 ### 5.3. Saving and Loading
 
@@ -506,7 +506,7 @@ The name of a button says what it opens, on every screen (OD-157). What this is 
 | Button | Function |
 | --- | --- |
 | HOME | A tap goes up one level, and in the overview it opens the list of projects, or only ends the arming of a track (OD-204). With GLO held, it leads to the overview (proposal). In the picker (OD-140) and in the question about unsaved changes (OD-172), it cancels. |
-| EDIT | Opens whatever is selected (OD-109) or held (OD-66). While GLO is held, it opens the global values (OD-218). In the list of projects, it opens the project actions and not the project (the project's reading of OD-173). |
+| EDIT | Opens whatever is selected (OD-109) or held (OD-66). While GLO is held, it opens the global values (OD-218). In the list of projects, it opens the project actions and not the project (OD-242). |
 | SEQ | Is only held (assumption, Section 5.17). With EDIT, it opens the steps of the clip, and on the overview the scenes. While a knob turns, it opens the curve of the knob's value on every page of the sound (OD-157, OD-191). |
 | ENV | Opens how a sound changes over time (OD-157): the envelope of the synthesizer, the decay of a drum hit, or the shot mode, the fade-out, the attack, and the release of a chop (OD-164) |
 | LFO | Is only held (assumption, Section 5.17). With EDIT, it opens the view of the four modulators of a track (OD-157, OD-206), from the overview or from inside a track (Section 5.10.2). On a screen with parameters, it assigns a modulator with a knob (OD-108). |
@@ -1004,7 +1004,7 @@ The size of the budget and the form of the display are open until the measuremen
 
 ### 5.12. Tetra, Projects, and Presets
 
-The content and the controls of the list of projects are decided (Section 3.5), and so are the way to the seed with GLO (OD-157) and the ways to the presets (OD-211, Section 3.18). The rest is a proposal. The screens with a Tetra use the signs and sizes of Section 7 of `docs/design/tetra.md`, by which a preset is a head inside a round knob.
+The content and the controls of the list of projects are decided (Section 3.5), and so are the two project actions with the question before a deletion (OD-242), the way to the seed with GLO (OD-157), and the ways to the presets (OD-211, Section 3.18). The rest is a proposal. The screens with a Tetra use the signs and sizes of Section 7 of `docs/design/tetra.md`, by which a preset is a head inside a round knob.
 
 | Screen | Content |
 | --- | --- |
@@ -1309,7 +1309,7 @@ The owner answers these questions, unless one names another way.
 7. Which modes of OD-34 remain once the levels are fixed, which performance effects are there, and do they get one of the six screens of Section 5.6? The first two parts are question 14 in Section 10 of `docs/design/architecture.md`. The owner has put off the performance effects.
 8. Which unit do the values in the editor of a chop have, how large are the coarse and fine steps, and from which zoom on do the values have decimals? A trial on the unit can settle the steps and the zoom.
 9. Answered by OD-119 (Section 3.8).
-10. Where does the unit store its settings, such as the one of OD-59, and which project was the last one (Section 5.2)? Both belong to no project and need a place in flash. A design for the storage answers this.
+10. Where does the unit store its settings, such as the one of OD-59? They belong to no project and need a place in flash. A design for the storage answers this.
 11. Does EDIT take back the launch of the held clip, as Section 5.4 proposes and the interface does? GLO is held first by the proposal of Section 5.17, so its key launches nothing. These cases are open for EDIT:
     - Does it take back the stop of a playing clip, as Section 5.4 proposes? If the bar begins before the button is pressed, the clip has already stopped.
     - On a stopped unit, the key starts playback at once. The interface stops it again when EDIT is pressed. Does this suit the owner?
@@ -1354,7 +1354,7 @@ The owner answers these questions, unless one names another way.
 49. Answered by OD-187 (Section 3.9).
 50. Answered by OD-178 (Section 3.21).
 51. Answered by OD-179 (Section 3.21). Question 21 in Section 16 of `docs/design/engine.md` asks about its details.
-52. Did the owner mean the way to the project actions with "edit/home" (OD-173)? Are copying and deleting the right actions (Section 5.12)? EDIT does nothing on an empty place in the present version.
+52. Is it right that EDIT does nothing on an empty place in the list of projects, as in the present version? OD-242 answers which actions EDIT opens (Section 3.5).
 53. Answered by OD-171 (Section 3.5).
 54. Answered by OD-211 (Section 3.18). Question 64 asks about the readings of that decision.
 55. Do the black keys in the step editors of drums and chops also play the hit or the chop that they choose? Does their order from the left suit the owner (Section 5.6)?

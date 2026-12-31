@@ -232,7 +232,7 @@ controls = [
         "overview",
         "save-question",
     ], light = "solid", active = "pulse", sign = "Lit keys, and the selected one pulses", what = "Select a project. A second press opens it.", replaces = "the open project", safe = "asks", source = "OD-171" },
-    { control = "EDIT", does = "opens", to = "project-actions", light = "solid", when = "stored", what = "Opens the actions of the selected project", source = "OD-173" },
+    { control = "EDIT", does = "opens", to = "project-actions", light = "solid", when = "stored", what = "Opens the actions of the selected project", source = "OD-242" },
 ]
 
 [[context]]
@@ -268,7 +268,7 @@ controls = [
     { control = "SEL", does = "opens", to = [
         "projects",
         "project-delete",
-    ], light = "solid", what = "Copies the project into the first empty place, or asks before it deletes it", source = "proposal" },
+    ], light = "solid", what = "Copies the project into the first empty place, or asks before it deletes it", source = "OD-242, and proposal for the control and the place" },
 ]
 
 [[context]]
@@ -283,7 +283,7 @@ screen = "DeleteQuestion"
 use = ["top"]
 controls = [
     { control = "HOME", does = "opens", to = "project-actions", light = "solid", what = "Cancels", source = "proposal" },
-    { control = "SEL", does = "removes", to = "projects", light = "solid", what = "Deletes the project", replaces = "a project", safe = "asks", source = "proposal" },
+    { control = "SEL", does = "removes", to = "projects", light = "solid", what = "Deletes the project", replaces = "a project", safe = "asks", source = "OD-242, and proposal for the control" },
 ]
 
 [[context]]
