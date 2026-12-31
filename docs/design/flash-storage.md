@@ -405,7 +405,7 @@ The first save, the copy, and the deletion also have a limit on their time and o
 
 In each scenario, the runner also makes checks 1, 3, and 4 below, and fails if CPU1 leaves the RAM while the window is off.
 
-The check of the sound plays the demo song, which this build holds only until it opens a project. It therefore gives the build an unknown chip, so that the driver refuses and the song stays. The four recovery scenarios that need the song of a release build do the same, and all others run with the blank chip.
+The checks of the sound and of its time play the demo song, which this build holds only until it opens a project. They therefore give the build an unknown chip, so that the driver refuses and the song stays. The four recovery scenarios that need the song of a release build do the same, and all others run with the blank chip.
 
 1. Commands: The runner keeps a log of every byte that goes to the flash chip. It fails on a command that Section 5.3 does not name, on an address of an erase or program outside the store, and on an erase or program without the steps of Section 4.3. A build that only reads may send nothing but `9F`, `05`, `35`, and `03`, also `vave-firmware-store-sector` until the host has asked for the write. No image may send `01`, `11`, `31`, or `50`.
 2. Wrong addresses: The runner calls the linked writing routine directly, with every number from 0 to 255 and with single bits as the place, each with some numbers of a sector and a page, and the other way round. It expects no `06` for a value outside the ranges. The host tests all combinations of the calculation.

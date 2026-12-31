@@ -413,7 +413,7 @@ check-device-short: check-device-dsp check-device-cost-table check-device-frame-
 
 # Run the part of check-device that plays the images in the emulator for minutes
 [group('device')]
-check-device-images: check-device-sound (check-device-scene "limit") device-drawing-cost check-device-store check-device-store-read check-device-store-sector check-device-store-projects
+check-device-images: check-device-sound (check-device-scene "limit") device-drawing-cost check-device-store check-device-store-read check-device-store-sector check-device-store-projects (check-device-store-scene "limit")
 
 # Check that the release build starts the display with the whole list of commands, shows its screens and lights, obeys the keys, plays the song no louder than a quarter of full scale, answers status requests, and that it holds no address of the log register
 [group('device')]
@@ -434,7 +434,7 @@ check-device-scenes: (check-device-scene "sound") (check-device-scene "effects")
 check-device-scene SETUP: (device-build "vave-firmware")
     @scripts/emulator-runner run -- "$1-in-time" target/device/vave-firmware.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
 
-# Run one part of check-device-scenes, or limit, with the release build that saves projects. The emulator gives it an unknown flash chip, so that it keeps its song
+# Run one part of check-device-scenes, or limit, with the release build that saves projects, whose code lies at other places of the flash and therefore misses the cache at other moments. The emulator gives it an unknown flash chip, so that it keeps its song
 [group('device')]
 check-device-store-scene SETUP: (device-build "vave-firmware-store")
     @scripts/emulator-runner run -- "$1-in-time" target/device/vave-firmware-store.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
@@ -598,7 +598,7 @@ check-device-store-build IMAGE: (device-build "vave-firmware") (device-build IMA
     @scripts/check-stack-depth "target/device/$1.elf"
     @scripts/check-wide-math "target/device/$1.elf"
 
-# Check the linked code and the record of the audible build that saves projects as those of a release build, that it writes only the project area, and what it does when a save fails or loses its power. The time of its sound is not checked, because its sound engine and the functions in RAM are those of the release build, for which check-device-scene does that
+# Check the linked code and the record of the audible build that saves projects as those of a release build, that it writes only the project area, and what it does when a save fails or loses its power. check-device-store-scene checks the time of its sound
 [group('device')]
 check-device-store-projects: (device-build "vave-firmware-store") (device-build "vave-firmware-test")
     @scripts/check-flash-code --store-sector target/device/vave-firmware-store.elf
