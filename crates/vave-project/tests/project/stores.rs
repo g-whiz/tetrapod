@@ -306,6 +306,73 @@ fn no_confirmation_follows_a_header_that_reads_wrong() {
     assert_eq!(state(&unit, 0).0, ready("A"));
 }
 
+/// The confirmation itself is right, so a load would take the copy, but a page of the place does
+/// not hold what was written.
+#[test]
+fn a_wrong_bit_behind_the_confirmation_counts_against_the_place() {
+    let mut other = Unit::new(1);
+    let mut unit = Unit::new(1);
+    for unit in [&mut other, &mut unit] {
+        unit.save(0, &named("A")).unwrap();
+    }
+    other.save(0, &named("B")).unwrap();
+    let mut bytes = other.place(1).clone();
+    bytes[2 * PAGE_BYTES - 1] ^= 1;
+    unit.set_place_after(CONFIRMATION + 1, 1, bytes);
+    assert_eq!(unit.save(0, &named("B")), Err(SaveError::Verify));
+    unit.save(0, &named("C")).unwrap();
+    assert_eq!(unit.erased().last(), Some(&2), "place 1 has failed");
+}
+
+/// An erase reports a success and leaves one of the first two pages. The save ends before it
+/// writes the copy, and makes both pages invalid.
+#[test]
+fn a_page_that_an_erase_leaves_ends_the_save_before_the_copy() {
+    for page in [0, 1] {
+        let mut unit = Unit::new(1);
+        for _ in 0..PLACES {
+            unit.save(0, &named("A")).unwrap();
+            unit.save(0, &named("B")).unwrap();
+        }
+        unit.keep_page(page);
+        let writes = unit.writes();
+        assert_eq!(unit.save(0, &named("C")), Err(SaveError::Flash));
+        assert_eq!(unit.writes(), writes + 4, "page {page}");
+        let place = *unit.erased().last().unwrap();
+        assert_eq!(unit.place(place)[..2 * PAGE_BYTES], [0; 2 * PAGE_BYTES]);
+        assert_eq!(state(&unit, 0).0, ready("B"));
+    }
+}
+
+/// No mark can be written, so the deletion erases. The last erase fails and leaves the header of
+/// the project readable, but the zeros after it hold.
+#[test]
+fn a_deletion_forgets_a_header_that_came_back_before_the_zeros() {
+    let ready_to_erase = || {
+        let mut unit = Unit::new(1);
+        for number in 0..4 {
+            unit.save(number, &named("A")).unwrap();
+        }
+        unit.kill_places(vec![4]);
+        assert_eq!(unit.save(1, &named("B")), Err(SaveError::NoGoodPlace));
+        unit.kill_places(Vec::new());
+        unit
+    };
+    let mut unit = ready_to_erase();
+    let copy = unit.place(0).clone();
+    let before = unit.writes();
+    unit.delete(0).unwrap();
+    let writes = unit.writes() - before;
+    let mut unit = ready_to_erase();
+    assert_eq!(unit.place(0), &copy);
+    unit.fail_after(writes - 1, Fault::Error);
+    unit.set_place_after(writes, 0, copy);
+    unit.delete(0).unwrap();
+    assert_eq!(unit.erased().last(), Some(&0));
+    assert_eq!(unit.writes(), before + writes + 2, "zeros over two pages");
+    assert_eq!(state(&unit, 0).0, EMPTY);
+}
+
 /// A deletion that has to erase, because no mark can be written, does not begin to erase
 /// after a refusal.
 #[test]

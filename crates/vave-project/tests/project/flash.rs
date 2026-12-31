@@ -56,6 +56,8 @@ pub(crate) struct RamFlash {
     read_only: RefCell<Vec<(u8, bool)>>,
     /// The places in which every erase reports a success and changes nothing.
     unerasable: RefCell<Vec<u8>>,
+    /// The page that each erase of its sector leaves as it was, although it reports a success.
+    kept_page: Cell<Option<usize>>,
     /// The places in which the zeros over a header leave weak bits, although they report a
     /// success and read back as zeros until the next start.
     fading: RefCell<Vec<u8>>,
@@ -88,6 +90,7 @@ impl RamFlash {
             dead: RefCell::default(),
             read_only: RefCell::default(),
             unerasable: RefCell::default(),
+            kept_page: Cell::default(),
             fading: RefCell::default(),
             bad_sector: Cell::default(),
             later: RefCell::default(),
@@ -259,12 +262,19 @@ impl ProjectFlash for RamFlash {
         let start = sector * SECTOR_BYTES;
         let place_index = usize::from(place_number);
         let is_zeroed = self.places[place_index][..PAGE_BYTES] == [0; PAGE_BYTES];
-        let result = self.write(place, start, &[0xff; SECTOR_BYTES], is_bad);
+        let kept_page = self.kept_page.get().map(|page| page * PAGE_BYTES);
+        let kept_page = kept_page.filter(|page| *page / SECTOR_BYTES == sector);
+        let mut erased = [0xff; SECTOR_BYTES];
+        if let Some(page) = kept_page {
+            let kept = &self.places[place_index][page..][..PAGE_BYTES];
+            erased[page - start..][..PAGE_BYTES].copy_from_slice(kept);
+        }
+        let result = self.write(place, start, &erased, is_bad);
         let place = place_index;
         if sector == 0 {
             self.has_noise[place] = is_zeroed && result.is_err();
         }
-        self.has_failed_erase[place] = result.is_err();
+        self.has_failed_erase[place] = result.is_err() || kept_page.is_some();
         if result.is_ok() {
             let pages = SECTOR_BYTES / PAGE_BYTES;
             self.is_programmed[place][sector * pages..][..pages].fill(false);
@@ -422,6 +432,11 @@ impl Unit {
     /// Lets each erase in these places report a success and change nothing.
     pub(crate) fn ignore_erases(&self, places: Vec<u8>) {
         self.flash().unerasable.replace(places);
+    }
+
+    /// Lets each erase report a success and leave this page as it was.
+    pub(crate) fn keep_page(&self, page: usize) {
+        self.flash().kept_page.set(Some(page));
     }
 
     /// Lets the zeros over a header in these places hold only until the next start.

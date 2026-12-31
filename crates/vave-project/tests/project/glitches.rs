@@ -28,6 +28,10 @@ struct Glitchy {
     /// The place that reads wrong until an erase, and the numbers of the reads that do.
     glitch: (u8, Range<usize>),
     reads: Cell<usize>,
+    /// Whether a cache answers every read until the store refreshes a place. The numbers of the
+    /// glitch then count how often it has done so.
+    is_cached: bool,
+    refreshes: usize,
     erased: Vec<u8>,
 }
 
@@ -43,6 +47,8 @@ impl Glitchy {
             wrong,
             glitch,
             reads: Cell::new(0),
+            is_cached: false,
+            refreshes: 0,
             erased: Vec::new(),
         }
     }
@@ -58,13 +64,16 @@ impl Glitchy {
 impl ProjectFlash for Glitchy {
     fn bytes(&self, place: FlashPlace) -> &[u8; PLACE_BYTES] {
         let read = self.reads.replace(self.reads.get() + 1);
+        let read = if self.is_cached { self.refreshes } else { read };
         let place = place.number();
         let is_wrong = self.glitch.0 == place && self.glitch.1.contains(&read);
         let places = if is_wrong { &self.wrong } else { &self.places };
         &places[usize::from(place)]
     }
 
-    fn refresh(&mut self, _: FlashPlace) {}
+    fn refresh(&mut self, _: FlashPlace) {
+        self.refreshes += 1;
+    }
 
     fn erase(&mut self, place: FlashPlace, sector: SectorIndex) -> Result<(), FlashError> {
         self.erased.push(place.number());
@@ -140,6 +149,21 @@ fn one_wrong_read_of_a_header_loses_no_project() {
                 assert_same(&load(&store, number), &named(name));
             }
         }
+    }
+}
+
+/// The cache holds a header with a wrong bit. The start fetches the place again before it takes the
+/// slot for empty.
+#[test]
+fn a_wrong_header_in_the_cache_is_fetched_again() {
+    let unit = full();
+    for (place, name) in (0..).zip(["A", "B", "C", "D"]) {
+        let first_look = usize::from(place) + 1;
+        let mut flash = Glitchy::new(&unit, (place, 0..first_look + 1));
+        flash.is_cached = true;
+        let store = Store::scan(flash);
+        assert_eq!(store.slot(slot(place)).content(), SlotContent::Ready);
+        assert_same(&load(&store, place), &named(name));
     }
 }
 
