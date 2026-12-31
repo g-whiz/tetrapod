@@ -23,7 +23,9 @@ pub enum Turn {
 ///
 /// A round starts every 40 ms with the decoration. A picture follows. If it is not complete when
 /// the next round is due, it stops for the decoration of that round and then goes on, but it gets
-/// at least 20 ms in each round. Decoration that moves once in each round therefore shows every
+/// at least 20 ms in each round. The next picture then begins at once, without waiting for another
+/// round, because a display that is a little too slow would otherwise show only every second
+/// picture. Decoration that moves once in each round therefore shows every
 /// move, and never two at once. It comes first because it takes about the same time in each round. After a
 /// picture, it would come later in a round in which much changes, and the move would look uneven.
 #[derive(Clone, Copy, Debug)]
@@ -34,6 +36,10 @@ pub struct Schedule {
     start: Option<Time>,
     /// The time of the last step of the decoration.
     decorated: Time,
+    /// Whether the present picture began in an earlier round.
+    is_behind: bool,
+    /// Whether the next step begins a picture in the middle of a round.
+    begins_at_once: bool,
 }
 
 impl Default for Schedule {
@@ -50,6 +56,8 @@ impl Schedule {
             turn: Turn::Nothing,
             start: None,
             decorated: Time::from_millis(0),
+            is_behind: false,
+            begins_at_once: false,
         }
     }
 
@@ -77,12 +85,15 @@ impl Schedule {
         }
     }
 
-    /// Returns whether the next step at the time `now` begins a round. The caller then gives the
-    /// picture of the round its values with
+    /// Returns whether the next step at the time `now` begins what leads to a new picture: a
+    /// round, or the picture itself after one that took longer than its round. The caller then
+    /// gives the picture its values with
     /// [`Session::sample_values`](crate::Session::sample_values).
     #[must_use]
-    pub const fn begins_round(self, now: Time) -> bool {
-        matches!(self.turn, Turn::Nothing) && matches!(self.turn(now), Turn::Decoration)
+    pub const fn begins_picture(self, now: Time) -> bool {
+        let begins_round =
+            matches!(self.turn, Turn::Nothing) && matches!(self.turn(now), Turn::Decoration);
+        begins_round || self.begins_at_once
     }
 
     /// Returns the time of the round, which is 40 ms after the last one unless the display was
@@ -104,9 +115,11 @@ impl Schedule {
         show: impl FnOnce(Region<'_>),
     ) -> bool {
         let turn = self.turn(now);
+        self.begins_at_once = false;
         if turn != self.turn {
             if self.turn == Turn::Picture {
                 picture.pause();
+                self.is_behind = true;
             }
             let on_time = self
                 .start
@@ -126,7 +139,10 @@ impl Schedule {
             Turn::Picture => {
                 let is_complete = picture.draw_next(shown, draw, show);
                 if is_complete {
-                    self.turn = Turn::Nothing;
+                    self.begins_at_once = core::mem::take(&mut self.is_behind);
+                    if !self.begins_at_once {
+                        self.turn = Turn::Nothing;
+                    }
                 }
                 is_complete
             }

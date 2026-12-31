@@ -182,7 +182,7 @@ impl Interface {
         let Some((parameter, old)) = effect.get(number) else {
             return Ok(());
         };
-        let effect = effect.with(number, sound::turned(&parameter, old, detents));
+        let effect = effect.with(number, sound::turned(parameter, old, detents));
         session.set_effect(self.track, slot, effect)
     }
 

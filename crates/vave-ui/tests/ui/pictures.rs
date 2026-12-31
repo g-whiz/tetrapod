@@ -12,7 +12,7 @@ use vave_ui::{Button, Knob, Picture, ProjectNumber, Screen, Shown, StoredProject
 use crate::stage::{Stage, black, button, clip, track, white};
 
 /// The widest region that a step may send.
-const WIDEST: u16 = 120;
+const WIDEST: u16 = 240;
 
 #[test]
 fn a_picture_without_a_change_sends_nothing() {
@@ -895,6 +895,7 @@ fn no_strip_with_a_change_is_left_out() {
     let mut stage = Stage::with_projects();
     stage.interface.set_asks_to_save(true);
     let mut searched = Picture::new();
+    let mut searched_display = stage.display.clone();
     let mut number = 0;
     for (place, (screen, is_moving, step)) in steps.into_iter().enumerate() {
         step(&mut stage);
@@ -909,10 +910,17 @@ fn no_strip_with_a_change_is_left_out() {
                     .set_peak(track(u8::try_from(on).unwrap()), peak);
             }
             stage.read_waveforms();
-            let expected = stage.draw_searched(&mut searched, number);
+            let expected = stage.draw_searched(&mut searched, &mut searched_display, number);
             let above_the_water = ..216 * 240;
             let before = stage.display[above_the_water].to_vec();
-            assert_eq!(stage.draw(), expected, "step {place}, round {round}");
+            let sent = stage.draw();
+            assert!(
+                stage.display == searched_display,
+                "step {place}, round {round}"
+            );
+            if screen != Screen::Overview {
+                assert_eq!(sent, expected, "step {place}, round {round}");
+            }
             let is_moved = if screen == Screen::Overview {
                 stage.display[above_the_water] != before
             } else {

@@ -288,10 +288,10 @@ impl Effect {
     }
 
     /// Returns the value with this number, and what describes it.
-    pub(crate) fn get(&self, number: u8) -> Option<(Descriptor, Norm)> {
+    pub(crate) fn get(&self, number: u8) -> Option<(&'static Descriptor, Norm)> {
         let parameters = self.kind?.module().parameters();
         let descriptor = parameters.get(usize::from(number))?;
-        Some((*descriptor, self.stored(number)))
+        Some((descriptor, self.stored(number)))
     }
 
     /// Returns the same effect with another value.

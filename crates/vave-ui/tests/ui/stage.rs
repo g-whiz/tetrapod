@@ -366,16 +366,7 @@ impl Stage {
         let shown = self.interface.shown(&self.session, now);
         let draw = |canvas: &mut Canvas<'_>| self.interface.draw(canvas, &self.session, now);
         let show = |region: Region<'_>| {
-            let width = usize::from(region.width());
-            let (pixels, []) = region.bytes().as_chunks::<2>() else {
-                panic!("a region ends in the middle of a pixel");
-            };
-            assert_eq!(pixels.len(), width * 8);
-            for (row, pixels) in pixels.chunks(width).enumerate() {
-                let start = (usize::from(region.y()) + row) * 240 + usize::from(region.x());
-                self.display[start..start + width].copy_from_slice(pixels);
-            }
-            sent = pixels.len();
+            sent = put(&mut self.display, &region);
         };
         let is_complete = if is_decoration {
             self.picture.decorate_next(shown, draw, show)
@@ -385,9 +376,14 @@ impl Stage {
         (is_complete, sent)
     }
 
-    /// Draws a round with a picture that looks for a change in every strip, and returns
-    /// how many pixels it sends. `number` differs from call to call.
-    pub(crate) fn draw_searched(&self, picture: &mut Picture, number: u32) -> usize {
+    /// Draws a round on `display` with a picture that looks for a change in every strip, and
+    /// returns how many pixels it sends. `number` differs from call to call.
+    pub(crate) fn draw_searched(
+        &self,
+        picture: &mut Picture,
+        display: &mut [[u8; 2]],
+        number: u32,
+    ) -> usize {
         let now = self.time();
         let mut sent = 0;
         let mut is_complete = false;
@@ -395,9 +391,23 @@ impl Stage {
             is_complete = picture.draw_next(
                 Shown::other(number),
                 |canvas| self.interface.draw(canvas, &self.session, now),
-                |region| sent += usize::from(region.width()) * 8,
+                |region| sent += put(display, &region),
             );
         }
         sent
     }
+}
+
+/// Shows a region on a display, and returns the number of its pixels.
+fn put(display: &mut [[u8; 2]], region: &Region<'_>) -> usize {
+    let width = usize::from(region.width());
+    let (pixels, []) = region.bytes().as_chunks::<2>() else {
+        panic!("a region ends in the middle of a pixel");
+    };
+    assert_eq!(pixels.len(), width * 8);
+    for (row, pixels) in pixels.chunks(width).enumerate() {
+        let start = (usize::from(region.y()) + row) * 240 + usize::from(region.x());
+        display[start..start + width].copy_from_slice(pixels);
+    }
+    pixels.len()
 }

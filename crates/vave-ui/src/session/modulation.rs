@@ -90,7 +90,10 @@ impl Session {
                 parameter.map(|parameter| (*parameter, parameter.default_value()))
             }
             Place::Instrument => self.sounds.get(track, destination.number),
-            Place::Insert(slot) => self.effects.slot(track, slot).get(destination.number),
+            Place::Insert(slot) => {
+                let value = self.effects.slot(track, slot).get(destination.number);
+                value.map(|(parameter, stored)| (*parameter, stored))
+            }
             Place::Channel => {
                 let row = MixerRow::of_number(destination.number)?;
                 Some((*row.descriptor(), self.mixer.strip(track).stored(row)))

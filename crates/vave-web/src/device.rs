@@ -178,7 +178,7 @@ impl Device {
         if self.schedule.turn(now) == Turn::Nothing {
             return true;
         }
-        if self.schedule.begins_round(now) {
+        if self.schedule.begins_picture(now) {
             self.session.sample_values();
         }
         if self.schedule.is_late(now) {

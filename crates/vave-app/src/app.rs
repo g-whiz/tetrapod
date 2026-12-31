@@ -569,7 +569,7 @@ impl App {
             if turn == Turn::Nothing {
                 return false;
             }
-            if self.schedule.begins_round(now) {
+            if self.schedule.begins_picture(now) {
                 self.session.sample_values();
             }
             let parts = (&mut *self.picture, &mut self.schedule);
