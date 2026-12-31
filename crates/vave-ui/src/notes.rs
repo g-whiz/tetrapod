@@ -252,7 +252,7 @@ impl NumberRange {
 
     /// Returns the row of a number from the top, if the range lies in the middle of `rows`.
     pub(crate) fn row(self, number: NoteNumber, rows: u8) -> u8 {
-        let number = number.number().clamp(self.lowest, self.highest);
+        let number = number.number().max(self.lowest).min(self.highest);
         let row = if self.is_melody {
             self.highest - number
         } else {

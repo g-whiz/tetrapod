@@ -189,7 +189,7 @@ If later counts exceed 15,872 bytes, these are the options, in the order in whic
 3. A larger store at the cost of samples or code. Five flash places of 5 sectors take 100 KiB. This changes the allow-list in Section 9.2 of `docs/design/device-access.md`, so the owner decides.
 4. Fewer projects. Four flash places of 5 sectors take 80 KiB and hold 3 projects.
 
-In RAM, `Project` takes about 15.3 KiB on the device: 10,384 bytes for `Song`, 4 x 944 for the `Patch` and 4 x 320 for the chops of each track, and about 260 for the rest. Saving and loading also need one `Patch` for checks. The buffers on the stack are in Section 9.
+In RAM, `Project` takes about 15.3 KiB on the device: 10,368 bytes for `Song`, 4 x 944 for the `Patch` and 4 x 320 for the chops of each track, and about 260 for the rest. Saving and loading also need one `Patch` for checks. The buffers on the stack are in Section 9.
 
 No buffer holds a whole project. Of the room that Section 4 of `docs/design/sequencer.md` leaves free in the 56 KiB for both projects, saving and loading therefore take only the 944 bytes of that `Patch`.
 

@@ -71,6 +71,7 @@ When a lint fires, fix the code first. An exception is right only when the code 
 | TYPE-7 | No `_` arm on enums of the same crate. |
 | TYPE-8 | Newtypes separate units, such as frames, hertz, and decibels. |
 | TYPE-9 | An index or length from outside the crate is read with `get`, a slice pattern, or an iterator. |
+| TYPE-10 | The compiler can see that an index or a length is in range, so no code is left for a failure that cannot happen. A loop uses iterators, `zip`, or a slice that is split once, a small fixed range is an enum inside a newtype, and a count is limited where it is read, with a `debug_assert!` if the limit could hide a mistake. |
 | OWN-1 | Borrow what is read, and take by value what is stored. |
 | OWN-3 | Elide lifetimes where possible. |
 | OWN-6 | No `.clone()` to satisfy the borrow checker. |

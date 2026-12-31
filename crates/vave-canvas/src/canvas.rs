@@ -799,10 +799,8 @@ impl<'pixels> Canvas<'pixels> {
             }
             left = end;
         }
-        let place = |coordinate: i16| usize::try_from(coordinate).unwrap_or(0);
-        let columns = self.columns_of(area.x..left);
-        let columns = place(columns.start)..place(columns.end);
-        let rows = place(rows.start - self.top)..place(rows.end - self.top);
+        let columns = places::<WIDTH>(self.columns_of(area.x..left));
+        let rows = places::<ROWS>(rows.start - self.top..rows.end - self.top);
         if let Target::Pixels(pixels) = &mut self.target
             && let Some([first, others @ ..]) = pixels.get_mut(rows)
             && let Some(first) = first.get(columns.clone())
@@ -821,9 +819,8 @@ impl<'pixels> Canvas<'pixels> {
         let Target::Pixels(pixels) = &mut self.target else {
             return;
         };
-        let place = |coordinate: i16| usize::try_from(coordinate).unwrap_or(0);
-        let rows = place(rows.start - self.top)..place(rows.end - self.top);
-        let columns = place(columns.start)..place(columns.end);
+        let rows = places::<ROWS>(rows.start - self.top..rows.end - self.top);
+        let columns = places::<WIDTH>(columns);
         let pixel = colour.to_pixel();
         for row in pixels.get_mut(rows).unwrap_or_default() {
             fill(row.get_mut(columns.clone()).unwrap_or_default(), pixel);
@@ -1086,8 +1083,9 @@ impl<'pixels> Canvas<'pixels> {
             .unwrap_or_default()
             .chunks_exact(bytes);
         let first = place(rows.start - self.top);
+        let drawn = places::<WIDTH>(columns.clone());
         for (row, numbers) in pixels.iter_mut().skip(first).take(rows.len()).zip(numbers) {
-            let row = row.get_mut(place(columns.start)..place(columns.end));
+            let row = row.get_mut(drawn.clone());
             for (pixel, column) in row.unwrap_or_default().iter_mut().zip(columns.start - x..) {
                 let column = place(column);
                 let column = if is_mirrored {
@@ -1132,8 +1130,9 @@ impl<'pixels> Canvas<'pixels> {
         };
         let (crest, below) = (crest.to_pixel(), colour.to_pixel());
         let first = place(rows.start - self.top);
+        let columns = places::<WIDTH>(columns);
         for (row, pixels) in rows.zip(pixels.iter_mut().skip(first)) {
-            let pixels = pixels.get_mut(place(columns.start)..place(columns.end));
+            let pixels = pixels.get_mut(columns.clone());
             for (pixel, surface) in pixels.unwrap_or_default().iter_mut().zip(surface) {
                 let surface = i16::from(*surface);
                 if row > surface {
@@ -1190,9 +1189,7 @@ impl<'pixels> Canvas<'pixels> {
         let row = pixels
             .get_mut(place(y - self.top))
             .map_or(&mut [][..], |row| &mut row[..]);
-        let row = row
-            .get_mut(place(columns.start)..place(columns.end))
-            .unwrap_or_default();
+        let row = row.get_mut(places::<WIDTH>(columns)).unwrap_or_default();
         if weight >= SOLID {
             fill(row, colour.to_pixel());
             return;
@@ -1228,6 +1225,15 @@ impl<'pixels> Canvas<'pixels> {
             };
         }
     }
+}
+
+/// Returns the places of these rows or columns among `COUNT` of them. The limits show the
+/// compiler that a slice with these places needs no check.
+#[inline]
+fn places<const COUNT: usize>(range: Range<i16>) -> Range<usize> {
+    let place = |coordinate: i16| usize::try_from(coordinate).unwrap_or(0);
+    let end = place(range.end).min(COUNT);
+    place(range.start).min(end)..end
 }
 
 /// Gives all pixels of a row the same value.
@@ -1285,8 +1291,9 @@ fn draw_bar(
         return;
     }
     let full = colour.to_pixel();
-    let place = |row: i16| usize::from(row.unsigned_abs());
-    let rows = place(upper / 16)..place((lower + 15) / 16);
+    let rows = places::<ROWS>(upper / 16..(lower + 15) / 16);
+    let end = columns.end.min(WIDTH);
+    let columns = columns.start.min(end)..end;
     let tops = (upper / 16 * 16..).step_by(16);
     for (row, top) in pixels
         .get_mut(rows)

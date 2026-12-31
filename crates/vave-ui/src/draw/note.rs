@@ -93,7 +93,7 @@ impl Place {
     /// step in which it sounds.
     pub(super) fn columns(self) -> (i16, i16) {
         let start = notes::start(self.note).max(self.first);
-        let end = self.end.clamp(start + 1, self.end_of_page());
+        let end = self.end.max(start + 1).min(self.end_of_page());
         let last = (end - 1 - self.first) / STEP_PULSES;
         let right = self.left_of(last) - 2 * self.inset + STEP_WIDTH;
         (self.column(start), right)

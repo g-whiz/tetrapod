@@ -30,7 +30,7 @@ impl Scene {
 
     /// Returns what the scene does to a track.
     #[must_use]
-    pub fn launch(&self, track: TrackIndex) -> Launch {
+    pub fn launch(self, track: TrackIndex) -> Launch {
         self.launches
             .get(track.position())
             .copied()
@@ -39,7 +39,7 @@ impl Scene {
 
     /// Returns the key and the mode that the scene sets.
     #[must_use]
-    pub const fn mode(&self) -> Option<(Key, Mode)> {
+    pub const fn mode(self) -> Option<(Key, Mode)> {
         self.mode
     }
 }

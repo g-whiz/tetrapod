@@ -23,7 +23,8 @@ pub struct Switch {
     is_wanted: bool,
     /// The end to which the gain moves, or at which it rests.
     is_on: bool,
-    points: usize,
+    /// The points of the curve that are still to come.
+    rest: &'static [f32],
 }
 
 impl Switch {
@@ -36,7 +37,7 @@ impl Switch {
         Self {
             is_wanted: is_on,
             is_on,
-            points: FADE_SHAPE.len(),
+            rest: &[],
         }
     }
 
@@ -53,20 +54,19 @@ impl Switch {
     /// Returns whether the gain stays where it is until the next choice of the other end.
     #[must_use]
     pub const fn is_resting(&self) -> bool {
-        self.points >= FADE_SHAPE.len() && self.is_wanted == self.is_on
+        self.rest.is_empty() && self.is_wanted == self.is_on
     }
 
     /// Moves one part of the curve ahead and returns the gain at its end.
     ///
     /// The function is safe to call in the audio path.
     pub fn advance(&mut self) -> f32 {
-        if self.points >= FADE_SHAPE.len() && self.is_wanted != self.is_on {
+        if self.rest.is_empty() && self.is_wanted != self.is_on {
             self.is_on = self.is_wanted;
-            self.points = 0;
+            self.rest = &FADE_SHAPE;
         }
-        let rest = FADE_SHAPE.get(self.points).copied().unwrap_or(0.0);
-        self.points = (self.points + 1).min(FADE_SHAPE.len());
-        if self.is_on { 1.0 - rest } else { rest }
+        let point = self.rest.split_off_first().copied().unwrap_or(0.0);
+        if self.is_on { 1.0 - point } else { point }
     }
 }
 

@@ -1,3 +1,5 @@
+use core::num::NonZero;
+
 /// A set of the numbers below 32 times `WORDS`, which holds every byte if nothing else is
 /// asked for. It takes no larger number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,7 +21,7 @@ impl<const WORDS: usize> Bits<WORDS> {
     /// Returns the lowest and the highest number, or `None` if the set is empty.
     pub(crate) fn range(&self) -> Option<(u8, u8)> {
         let words = (0_u32..).step_by(32).zip(self.0);
-        let mut words = words.filter(|(_, word)| *word != 0);
+        let mut words = words.filter_map(|(first, word)| Some((first, NonZero::new(word)?)));
         let first = words.next()?;
         let last = words.last().unwrap_or(first);
         let lowest = first.0 + first.1.trailing_zeros();

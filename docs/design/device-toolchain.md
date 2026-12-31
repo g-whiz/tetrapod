@@ -386,6 +386,8 @@ The check makes one more exception, for the loops `instructions::whole` and `mix
 
 The check does not see the recovery core, whose bytes lie in both images without symbols. The core has two such multiplies, both in `tick` and from `saturating_mul(1000)` in `crates/vave-recovery/src/parameters.rs`. A load of 16 bits stands before the first one. A change to them changes the core hash, so the owner has to decide about it (Section 5.2 of `docs/design/device-access.md`).
 
+`check-device-panic-calls` counts the calls in the release build that end in a panic, and fails when there are more than the limit in the `justfile`. Each one is a check that the compiler could not leave out, although nothing can go wrong there. A change that needs one more has to show the compiler its range instead (TYPE-10 of `docs/rust-coding-standards.md`), and a change that removes some lowers the limit. It takes 2 seconds after the build, and no other check finds such code. It does not see a `get` that returns a fallback, which takes room too, and it does not see the recovery core. On 2026-12-31, the release build of commit `121f4769a` had 78 such calls. A build in which no such check and no fallback of a `get` was left was 8,452 bytes smaller, which is the most that can be gained (measured with the sections of both images).
+
 ## 8. Recipes and CI
 
 `just check` runs on the host. `just check-device` needs the device toolchain and holds these checks:

@@ -356,6 +356,26 @@ other:
     r0 = r1 * r2
 EOF
 "${root}/scripts/check-wide-math" "${work}/narrow.elf" "${work}/toolchain.elf" >/dev/null
+assemble "${work}/panics.elf" <<'EOF'
+    .macro function name
+    .globl \name
+    .type \name,@function
+\name:
+    .endm
+    function _RNvNtCs1_4core9panicking5panic
+    call _RNvNtCs1_4core9panicking9panic_fmt
+    function _RNvNtCs1_4core9panicking9panic_fmt
+    rts
+    function _RNvNtNtCs1_4core5slice5index16slice_index_fail
+    call _RNvNtCs1_4core9panicking9panic_fmt
+    function _RNvNtCs1_4core3fmt5write
+    rts
+    function other
+    call _RNvNtCs1_4core3fmt5write
+    call _RNvNtCs1_4core9panicking5panic
+    rts
+    call _RNvNtNtCs1_4core5slice5index16slice_index_fail
+EOF
 assemble_function "${work}/exempt.elf" __muldf3 <<<"    r1_r0 = r2 * r3 (u)"
 assemble_function "${work}/product.elf" other <<<"    r1_r0 = r2 * r3 (s)"
 assemble_function "${work}/sum.elf" other <<<"    r1_r0 += r2 * r3 (u)"
@@ -894,6 +914,10 @@ for wide in product sum division; do
 done
 expect_failure "no symbols of functions" "${root}/scripts/check-wide-math" "${work}/none.elf"
 expect_failure "only functions that are exceptions" "${root}/scripts/check-wide-math" "${work}/exempt.elf"
+
+"${root}/scripts/check-panic-calls" 2 "${work}/panics.elf" >/dev/null
+expect_failure "2 calls end in a panic, and at most 1 may" "${root}/scripts/check-panic-calls" 1 "${work}/panics.elf"
+expect_failure "holds no function" "${root}/scripts/check-panic-calls" 0 "${work}/data-only.elf"
 
 # Writes the reports and the estimates of songs in which every part takes another time. The
 # interrupts take 5% of the time, and the net factor is 1.00, except in the song drums, where
