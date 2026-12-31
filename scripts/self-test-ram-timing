@@ -125,6 +125,10 @@ done
 change word:0x0205ff01 word:0x02051101
 reject_code "its data holds the address 0x2051101"
 
+# An address in the curve of a row, where no word is exempt.
+change $'.4byte 0x3f800000, 0, 0x0205ff01' $'.4byte 0x02200000, 0, 0x0205ff01'
+reject_code "its data holds the address 0x2200000"
+
 change csync csync
 sed --in-place '/:(\.rodata\.cst4)$/d' "${work}/changed.map"
 reject_code "its map does not fit at"
