@@ -55,10 +55,13 @@ impl Silence {
 
 #[cfg(test)]
 mod tests {
-    use super::{SILENT_BLOCKS, Silence};
+    use super::Silence;
     use crate::{BLOCK_FRAMES, Block};
 
     const LOUD: i32 = 1 << 23;
+    /// What an output with two buffers can still play or repeat: both of them, and the block
+    /// that waits for its turn.
+    const HELD: usize = 3;
 
     fn played(silence: &mut Silence, is_wanted: bool) -> Block {
         let mut block = [[LOUD, -LOUD]; BLOCK_FRAMES];
@@ -77,11 +80,16 @@ mod tests {
             last = left;
         }
         assert_eq!(last, 0);
-        for _ in 0..SILENT_BLOCKS {
-            assert!(!silence.is_reached());
-            assert_eq!(played(&mut silence, true), [[0; 2]; BLOCK_FRAMES]);
+        let mut held = [[[LOUD; 2]; BLOCK_FRAMES]; HELD];
+        let mut blocks = 0;
+        while !silence.is_reached() {
+            held.rotate_right(1);
+            held[0] = played(&mut silence, true);
+            assert_eq!(held[0], [[0; 2]; BLOCK_FRAMES]);
+            blocks += 1;
+            assert!(blocks < 10, "the silence never counts");
         }
-        assert!(silence.is_reached());
+        assert_eq!(held, [[[0; 2]; BLOCK_FRAMES]; HELD]);
         for [left, _] in played(&mut silence, false) {
             assert!((0..=LOUD / 256).contains(&(left - last)));
             last = left;

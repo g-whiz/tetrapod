@@ -249,6 +249,50 @@ fn the_projects_are_offered_and_saved() {
 }
 
 #[test]
+fn between_two_steps_of_a_save_the_panel_and_the_display_go_on_and_nothing_is_obeyed() {
+    const SAVE: u8 = 36;
+    let start = Time::from_millis(0);
+    let (mut flash, mut memory) = (Box::new(RamFlash::new()), Box::new(KeeperMemory::new()));
+    let mut projects = Keeper::new(&mut *flash, &mut memory);
+    let mut app = new_app();
+    let packet = |kind: PacketKind, number, value| {
+        Input::from_packet([kind as u8, number, value, 0]).unwrap()
+    };
+    assert!(app.offer_projects(&mut projects));
+    app.take(packet(PacketKind::Turn, 3, 1), start);
+    app.take(packet(PacketKind::Press, SAVE, 0), start);
+    loudest(&mut app, 10);
+    let (mut steps, mut regions, mut volumes) = (0, 0, 0);
+    let is_served = app.serve_projects(&mut projects, |pause| {
+        steps += 1;
+        let now = Time::from_millis(steps * 40);
+        pause.advance(now);
+        for input in [
+            packet(PacketKind::Release, SAVE, 0),
+            packet(PacketKind::Turn, 3, 5),
+            packet(PacketKind::Press, 2, 0),
+            packet(PacketKind::Release, 2, 0),
+        ] {
+            assert!(pause.take(input, now).is_none());
+        }
+        volumes += u32::from(matches!(
+            pause.take(Input::Volume(0.5), now),
+            Some(Input::Volume(_))
+        ));
+        assert_ne!(pause.lights(now).on, [0; 2]);
+        for _ in 0..40 {
+            pause.draw_next(now, |_| regions += 1);
+        }
+    });
+    assert!(is_served, "nothing was saved");
+    assert_eq!((volumes, steps > 1, regions > 0), (steps, true, true));
+    let is_dark = |app: &App| app.lights(start).unwrap().on[1] & 1 << (SAVE - 32) == 0;
+    assert!(is_dark(&app), "a turn has changed the saved project");
+    app.take(packet(PacketKind::Turn, 3, 5), start);
+    assert!(!is_dark(&app));
+}
+
+#[test]
 fn a_saved_project_can_be_chosen_at_the_next_start() {
     const SEL: u8 = 30;
     let start = Time::from_millis(0);
