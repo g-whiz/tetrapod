@@ -17,7 +17,9 @@ use crate::{
     voices::{LastTicks, Placement, Previous, TickSum, Voices},
 };
 use hit::{Entrance, Hit, Narrow, Note, Squares};
+pub(crate) use parts::has_noise;
 use settings::Parameters;
+pub(crate) use settings::number;
 
 pub use crate::tables::models::{HitEngine, HitType, choice_of, entry_of, model_descriptor};
 

@@ -26,7 +26,8 @@
 //! A change of the instrument, and a whole new patch, first fade out the old instrument, as
 //! [`TrackInput`] describes.
 //!
-//! [`overload`] decides which voices end if a core has too much to do. Nothing calls it yet.
+//! [`overload`] decides which voices end if a core has too much to do. Nothing calls that
+//! decision yet. A [`Division`] says which of two cores renders each track and the reverb.
 //!
 //! The crate is portable. It builds on `vave-dsp`, `vave-mod`, and `vave-seq`, uses only
 //! `core`, allocates nothing, and holds no unsafe code. It is meant for the firmware.
@@ -44,6 +45,7 @@ pub mod chops;
 pub mod context;
 mod cores;
 mod counts;
+mod division;
 mod engine;
 mod insert;
 pub mod kit;
@@ -68,6 +70,7 @@ pub use counts::{
     SYNTHESIZER_VOICES, check_instruments,
 };
 pub(crate) use counts::{INSERT_SLOT_BYTES, INSTRUMENT_BYTES};
+pub use division::{BlockCosts, CorePart, CoreParts, Division, ReverbPlace};
 pub use engine::Engine;
 pub use insert::added_mix;
 pub use recording::{Recording, RecordingError, SampleFormat};

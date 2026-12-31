@@ -2,8 +2,9 @@
 //!
 //! Its four parts [`ReverbSend`], [`Sum`], [`DelaySend`], and [`Master`] run in this order.
 //! The reverb needs only what the tracks sent in the last block, so it can also run beside the
-//! tracks. [`Mixer::mix`] runs all parts. [`Mixer::reverb_work`] and [`Mixer::finish`] do the
-//! same on two cores, and [`Mixer::split`] lends the parts to a caller that times each one.
+//! tracks, or beside the sum and the delay. [`Mixer::mix`] runs all parts. Two cores do the same
+//! with [`Mixer::reverb_work`] and [`Mixer::finish`], or with [`Mixer::works`] and
+//! [`Mixer::end`]. [`Mixer::split`] lends the parts to a caller that times each one.
 
 mod level;
 mod master;
@@ -27,7 +28,7 @@ pub use sum::Sum;
 pub const DELAY_SAMPLES: usize = 44_108;
 
 /// The most memory that the mixer may take.
-const MIXER_BYTES: usize = 6144;
+const MIXER_BYTES: usize = 7168;
 
 const _: () = assert!(
     size_of::<Mixer>() <= MIXER_BYTES,
@@ -176,6 +177,31 @@ impl ReverbWork<'_> {
     }
 }
 
+/// The sum of the tracks and the delay of a block, which can run at the same time as the
+/// [`ReverbWork`] of that block.
+#[derive(Debug)]
+pub struct SumWork<'a> {
+    sum: sum::NextSum<'a>,
+    delay: &'a mut DelaySend,
+    line: &'a mut [i16; DELAY_SAMPLES],
+}
+
+impl SumWork<'_> {
+    /// Adds the tracks and renders the repeats, once for each block.
+    ///
+    /// `events` belongs to the same block and gives the tempo. The function is safe to call in
+    /// the audio path.
+    pub fn run(
+        &mut self,
+        tracks: [&TrackAudio; TRACKS],
+        performance: &Performance,
+        events: &BlockOutput,
+    ) {
+        self.sum.run(tracks, performance);
+        self.delay.run(self.sum.buses.delay(), events, self.line);
+    }
+}
+
 /// What became of the [`ReverbWork`] of a block.
 #[expect(
     clippy::exhaustive_enums,
@@ -249,7 +275,7 @@ impl Mixer {
     /// does not declare, and then changes nothing.
     pub fn apply(&mut self, change: MixerChange) -> Result<(), MixerError> {
         let MixerChange { number, value } = change;
-        let is_known = self.sum.mutes.set(number, value)
+        let is_known = self.sum.buses.mutes.set(number, value)
             || self.delay.values.set(number, value)
             || self.reverb.values.set(number, value)
             || self.master.values.set(number, value);
@@ -302,6 +328,58 @@ impl Mixer {
         }
     }
 
+    /// Lends both works of the next block that may run at the same time, after its tracks.
+    ///
+    /// [`end`](Self::end) follows them. The lines hold zeros before the first block, and the same
+    /// memory afterwards. The function is safe to call in the audio path.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::thread;
+    ///
+    /// use vave_dsp::reverb::Reverb;
+    /// use vave_engine::{
+    ///     StereoBlock, TrackAudio,
+    ///     mixer::{DELAY_SAMPLES, Echoes, Lines, Mixer, Performance},
+    /// };
+    /// use vave_seq::BlockOutput;
+    ///
+    /// let (mut delay, mut reverb) = (vec![0; DELAY_SAMPLES], vec![0; Reverb::LINE_SAMPLES]);
+    /// let mut lines = Lines::new(
+    ///     delay.as_mut_slice().try_into()?,
+    ///     reverb.as_mut_slice().try_into()?,
+    /// );
+    /// let mut mixer = Mixer::new();
+    /// let (tracks, events) = ([&TrackAudio::SILENT; 4], BlockOutput::new());
+    /// let (mut sum, mut reverb) = mixer.works(&mut lines);
+    /// thread::scope(|scope| {
+    ///     scope.spawn(|| reverb.run());
+    ///     sum.run(tracks, &Performance::NONE, &events);
+    /// });
+    /// let mut output = StereoBlock::SILENT;
+    /// mixer.end(&events, Echoes::Rendered, &mut output);
+    /// assert!(output.left().iter().all(|sample| *sample == 0.0));
+    /// # Ok::<(), Box<dyn core::error::Error>>(())
+    /// ```
+    pub const fn works<'a>(
+        &'a mut self,
+        lines: &'a mut Lines<'_>,
+    ) -> (SumWork<'a>, ReverbWork<'a>) {
+        let (sum, last) = self.sum.split();
+        let sum = SumWork {
+            sum,
+            delay: &mut self.delay,
+            line: lines.delay,
+        };
+        let reverb = ReverbWork {
+            last,
+            send: &mut self.reverb,
+            line: lines.reverb,
+        };
+        (sum, reverb)
+    }
+
     /// Writes the mix of a block over `output`, after its reverb.
     ///
     /// `line` is the memory of the delay, which holds zeros before the first block. Once echoes
@@ -340,10 +418,22 @@ impl Mixer {
         echoes: Echoes,
         output: &mut StereoBlock,
     ) {
+        let mut sum = SumWork {
+            sum: self.sum.split().0,
+            delay: &mut self.delay,
+            line,
+        };
+        sum.run(tracks, performance, events);
+        self.end(events, echoes, output);
+    }
+
+    /// Writes the mix of a block over `output`, after both works of the block.
+    ///
+    /// `events` belongs to the same block and gives the clicks. Once echoes were lost, they are
+    /// lost in every later block too. The function is safe to call in the audio path.
+    pub fn end(&mut self, events: &BlockOutput, echoes: Echoes, output: &mut StereoBlock) {
         static SILENT: StereoBlock = StereoBlock::SILENT;
 
-        self.sum.run(tracks, performance);
-        self.delay.run(self.sum.delay(), events, line);
         let echoes = match echoes {
             Echoes::Rendered => self.reverb.output(),
             Echoes::Lost => &SILENT,

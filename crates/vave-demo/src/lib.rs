@@ -28,4 +28,4 @@ mod shown;
 mod sound;
 
 pub use cores::Job;
-pub use sound::{Breaks, ComputedBreaks, Frame, Memory, Parts, Sound};
+pub use sound::{Breaks, ComputedBreaks, Dividing, Frame, Memory, Parts, Sound};

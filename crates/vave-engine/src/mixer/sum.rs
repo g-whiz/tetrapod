@@ -27,8 +27,21 @@ const BUSES: usize = 3;
 /// A mute, a solo, and a throw move the gains of their tracks along the curve of a
 /// [`Switch`], so none of them clicks. They act on what the shared effects hear and not on
 /// the effects, whose sound rings on.
+///
+/// The bus of the reverb exists twice, because the reverb of a block reads what the tracks sent
+/// in the block before. The two change places with each block, so the sum never writes what the
+/// reverb reads.
 #[derive(Clone, Debug)]
 pub struct Sum {
+    pub(super) buses: Buses,
+    reverbs: [StereoBlock; 2],
+    /// The place of the bus of the reverb that the last block has filled.
+    newest: usize,
+}
+
+/// The gains of the tracks, and the sums that only the core with the sum uses.
+#[derive(Clone, Debug)]
+pub(super) struct Buses {
     pub(super) mutes: Values<8, TRACKS>,
     /// How each track goes to the buses, or `None` before the first block.
     strips: Option<[Strip; TRACKS]>,
@@ -36,7 +49,23 @@ pub struct Sum {
     gains: [[f32; TRACKS]; BUSES],
     dry: StereoBlock,
     delay: StereoBlock,
-    reverb: StereoBlock,
+}
+
+/// The sum of a block, apart from the bus that the reverb of the block reads.
+#[derive(Debug)]
+pub(super) struct NextSum<'a> {
+    pub(super) buses: &'a mut Buses,
+    reverb: &'a mut StereoBlock,
+    newest: &'a mut usize,
+    /// The place of the bus that this sum fills.
+    place: usize,
+}
+
+impl NextSum<'_> {
+    pub(super) fn run(&mut self, tracks: [&TrackAudio; TRACKS], performance: &Performance) {
+        self.buses.fill(self.reverb, tracks, performance);
+        *self.newest = self.place;
+    }
 }
 
 /// How a track goes to the buses.
@@ -98,23 +127,31 @@ impl Strip {
     }
 }
 
-impl Sum {
-    pub(super) const fn new() -> Self {
-        Self {
-            mutes: Values::new(),
-            strips: None,
-            gains: [[0.0; TRACKS]; BUSES],
-            dry: StereoBlock::SILENT,
-            delay: StereoBlock::SILENT,
-            reverb: StereoBlock::SILENT,
-        }
+impl Buses {
+    const NEW: Self = Self {
+        mutes: Values::new(),
+        strips: None,
+        gains: [[0.0; TRACKS]; BUSES],
+        dry: StereoBlock::SILENT,
+        delay: StereoBlock::SILENT,
+    };
+
+    pub(super) const fn dry(&self) -> &StereoBlock {
+        &self.dry
     }
 
-    /// Adds the block of every track.
-    ///
-    /// The function is safe to call in the audio path.
+    pub(super) const fn delay(&self) -> &StereoBlock {
+        &self.delay
+    }
+
+    /// Adds the block of every track to the buses, of which `reverb` is the last one.
     #[inline(never)]
-    pub fn run(&mut self, tracks: [&TrackAudio; TRACKS], performance: &Performance) {
+    fn fill(
+        &mut self,
+        reverb: &mut StereoBlock,
+        tracks: [&TrackAudio; TRACKS],
+        performance: &Performance,
+    ) {
         let mutes = self.mutes.get();
         let states: [_; TRACKS] = array::from_fn(|track| {
             let is_mute = mutes.get(track).is_some_and(|mute| *mute > 0.5);
@@ -145,7 +182,7 @@ impl Sum {
                 let after = gains_of(strips);
                 let lefts = tracks.map(|track| part_of(track.left.as_flattened(), part));
                 let rights = tracks.map(|track| part_of(track.right.as_flattened(), part));
-                let buses = [&mut self.dry, &mut self.delay, &mut self.reverb];
+                let buses = [&mut self.dry, &mut self.delay, &mut *reverb];
                 for ((bus, before), after) in buses.into_iter().zip(&self.gains).zip(&after) {
                     if let Some(output) = parts_mut(&mut bus.left).get_mut(part) {
                         mix(lefts, before, after, output);
@@ -159,23 +196,58 @@ impl Sum {
             }
         }
     }
+}
+
+impl Sum {
+    pub(super) const fn new() -> Self {
+        Self {
+            buses: Buses::NEW,
+            reverbs: [StereoBlock::SILENT; 2],
+            newest: 0,
+        }
+    }
+
+    /// Adds the block of every track.
+    ///
+    /// The function is safe to call in the audio path.
+    pub fn run(&mut self, tracks: [&TrackAudio; TRACKS], performance: &Performance) {
+        self.split().0.run(tracks, performance);
+    }
+
+    /// Lends the sum of the next block, and beside it what the tracks sent in the last one.
+    pub(super) const fn split(&mut self) -> (NextSum<'_>, &StereoBlock) {
+        let [first, second] = &mut self.reverbs;
+        let (last, reverb, place) = if self.newest == 0 {
+            (first, second, 1)
+        } else {
+            (second, first, 0)
+        };
+        let next = NextSum {
+            buses: &mut self.buses,
+            reverb,
+            newest: &mut self.newest,
+            place,
+        };
+        (next, last)
+    }
 
     /// Returns the sum of the tracks for the master.
     #[must_use]
     pub const fn dry(&self) -> &StereoBlock {
-        &self.dry
+        self.buses.dry()
     }
 
     /// Returns what the tracks send to the delay.
     #[must_use]
     pub const fn delay(&self) -> &StereoBlock {
-        &self.delay
+        self.buses.delay()
     }
 
-    /// Returns what the tracks send to the reverb.
+    /// Returns what the tracks sent to the reverb in the last block.
     #[must_use]
     pub const fn reverb(&self) -> &StereoBlock {
-        &self.reverb
+        let [first, second] = &self.reverbs;
+        if self.newest == 0 { first } else { second }
     }
 }
 

@@ -10,6 +10,14 @@ pub(crate) mod mix {
     pub(crate) const GATE: u8 = 6;
 }
 
+/// The number of the slope of [`FILTER`], and its entry for 24 dB per octave.
+pub(crate) const SLOPE: u8 = 4;
+pub(crate) const STEEP: u8 = 2;
+
+/// The type, the bias, the tone, and the mix of [`DISTORTION`]. With the first type and the
+/// defaults of the others, it only bends the signal.
+pub(crate) const DISTORTION_OPTIONS: [u8; 4] = [1, 3, 4, 5];
+
 /// The filter as an insert effect.
 pub static FILTER: ModuleDescriptor =
     ModuleDescriptor::declare(ModuleKind::new(1), &FILTER_PARAMETERS);
@@ -19,7 +27,7 @@ static FILTER_PARAMETERS: [Descriptor; 6] = [
     choice(1, "Type", &["Low", "Band", "High"], 0),
     Descriptor::new(2, "Cutoff", Unit::Hertz, CUTOFF, Norm::ONE),
     Descriptor::new(3, "Resonance", Unit::None, RESONANCE, FLAT),
-    choice(4, "Slope", &["6 dB", "12 dB", "24 dB"], 1),
+    choice(SLOPE, "Slope", &["6 dB", "12 dB", "24 dB"], 1),
     wet(mix::FILTER),
 ];
 

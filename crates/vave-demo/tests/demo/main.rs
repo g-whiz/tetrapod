@@ -8,6 +8,8 @@
 #[cfg(test)]
 mod chops;
 #[cfg(test)]
+mod divisions;
+#[cfg(test)]
 mod effects;
 #[cfg(test)]
 mod hits;

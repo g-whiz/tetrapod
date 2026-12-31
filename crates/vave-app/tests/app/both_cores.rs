@@ -2,19 +2,37 @@ use core::cell::Cell;
 use core::ops::RangeInclusive;
 use std::thread;
 
-use vave_app::{App, BothCores, Cores, Job};
+use vave_app::{App, BLOCK_FRAMES, BothCores, Cores, Job};
+use vave_engine::ReverbPlace;
+use vave_kernels::{PlayedSong, SongPlayer};
 
 use crate::app::new_app;
 
-const REPORTS: u32 = 44;
-/// 4 songs with 5 parts of 3 values each.
-const PAIRS: usize = 4 * 5 * 3;
+const REPORTS: u32 = 85;
+const SONGS: usize = 5;
+/// Each song has 5 parts of 3 values each.
+const PAIRS: usize = SONGS * 5 * 3;
 const ALONE: usize = PAIRS + 4 * 4 * 2;
 const WRONG: usize = ALONE + 4;
-/// The values of the songs that are divided as in the firmware: 4 songs, 2 places of the
-/// reverb, and 5 parts of 3 values each.
+/// The values of the songs that are divided as in the firmware: 2 places of the reverb, and 5
+/// parts of 3 values each.
 const DIVIDED: usize = WRONG + 1;
-const ROUNDS: u32 = 20;
+/// The songs whose tracks change the processor in every block: the wrong blocks, and then each song
+/// on 2 processors with 4 tracks of 3 values each.
+const MOVED_WRONG: usize = DIVIDED + SONGS * 2 * 5 * 3;
+const MOVED: usize = MOVED_WRONG + 1;
+/// The time before the first exchange of the demo song, and the times of the reads.
+const DEMO: usize = MOVED + SONGS * 2 * 4 * 3;
+/// The whole block of each song in 2 more ways, with 3 values each, and then the number of the
+/// division by the patches of each song.
+const WHOLE: usize = DEMO + 4;
+const KEPT: usize = WHOLE + SONGS * 2 * 3;
+/// The block of the demo song that takes longest before its first exchange, and the time and the
+/// number of the longest one after its start.
+const LONGEST: usize = KEPT + SONGS;
+/// The joins of the demo song, which the measurement plays before the first song.
+const DEMO_JOINS: u32 = 1024;
+const ROUNDS: u32 = 8;
 /// Each piece of work takes as long as one read of the clock.
 const THERE_TICKS: u32 = 5;
 const HERE_TICKS: u32 = 7;
@@ -105,22 +123,76 @@ fn both_processors_render_the_songs_as_one_does() {
         assert!(number >= 4 || pair[1] == 0, "pair {number}: {pair:?}");
     }
     assert!(values[ALONE..WRONG].iter().all(|time| *time > 0));
-    for (number, part) in values[DIVIDED..][..4 * 2 * 5 * 3].chunks(3).enumerate() {
+    for (number, part) in values[DIVIDED..MOVED_WRONG].chunks(3).enumerate() {
         let is_reverb_there = number / 5 % 2 == 1;
         let ticks = match number % 5 {
-            0 => 4 * HERE_TICKS,
-            2 => THERE_TICKS,
+            0 => 7 * HERE_TICKS,
+            1 => 3 * HERE_TICKS,
+            2 => 3 * THERE_TICKS,
             3 if is_reverb_there => THERE_TICKS,
             _ => HERE_TICKS,
         };
         let ticks = [16 * ticks, 16 * ticks, ticks];
         assert_eq!(part, ticks, "divided part {number}");
     }
+    assert_eq!(values[MOVED_WRONG], 0);
+    for (number, track) in values[MOVED..DEMO].chunks(3).enumerate() {
+        let is_there = number / 4 % 2 == 1;
+        let ticks = if is_there { THERE_TICKS } else { HERE_TICKS };
+        assert_eq!(track, [16 * ticks, 16 * ticks, ticks], "track {number}");
+    }
+    let [mean, largest, near, far, ..] = values[DEMO..] else {
+        panic!("the last values are missing");
+    };
+    assert_eq!([mean, largest], [16 * HERE_TICKS, HERE_TICKS]);
+    assert_eq!([near, far], [16 * HERE_TICKS; 2]);
+    for part in values[WHOLE..KEPT].chunks(3) {
+        assert!(part[0] >= 16 * 4 * HERE_TICKS, "{part:?}");
+        assert!(part[1] >= part[0] && 16 * part[2] >= part[1], "{part:?}");
+    }
+    for (number, song) in values[KEPT..LONGEST].iter().zip(PlayedSong::ON_BOTH_CORES) {
+        assert_eq!(*number, SongPlayer::kept_division(song).number().into());
+    }
+    let [longest, later, place] = values[LONGEST..] else {
+        panic!("three values are left");
+    };
+    assert!(longest < DEMO_JOINS && (16..DEMO_JOINS).contains(&place));
+    assert!(later > 0 && later <= values[DEMO + 1]);
+}
+
+/// Returns the joins of a block of the first song with the division by its patches.
+fn joins_of_kept_block() -> u32 {
+    let division = SongPlayer::kept_division(PlayedSong::Busy);
+    let is_beside = division.reverb() == ReverbPlace::SecondBesideSum;
+    let has_tracks = division.are_second().contains(&true);
+    u32::from(has_tracks || division.reverb() == ReverbPlace::Second) + u32::from(is_beside)
+}
+
+/// Returns the joins of the first song in which each block has another division than the one
+/// before. In this round, every other one of its 8 blocks leaves nothing to the second processor,
+/// and the others have 2 joins and 1 in turn. Once a job did nothing, all later
+/// blocks are wrong too.
+fn moving_joins() -> RangeInclusive<u32> {
+    let before = *DIVIDED_JOINS.end() + 8 * joins_of_kept_block();
+    before + 1..=before + 6
+}
+
+#[test]
+fn a_wrong_block_after_a_change_of_the_processor_has_a_count_of_its_own() {
+    let mut app = new_app();
+    let mut cores = Threads {
+        idle: moving_joins(),
+        ..Threads::WORKING
+    };
+    let ended = run(&mut app, &mut cores);
+    assert_eq!(ended, BothCores::Ended { wrong_blocks: 7 });
+    let (_, values) = values(&mut app);
+    assert_eq!([values[WRONG], values[MOVED_WRONG]], [7, 7]);
 }
 
 /// The joins of the first song in which the tracks and the reverb are where the firmware has
-/// them, with 8 joins for each place of the reverb.
-const DIVIDED_JOINS: RangeInclusive<u32> = 17..=32;
+/// them, with 8 joins for each of the first two places of the reverb and 16 for the third one.
+const DIVIDED_JOINS: RangeInclusive<u32> = DEMO_JOINS + 17..=DEMO_JOINS + 48;
 
 #[test]
 fn a_wrong_block_counts_also_when_it_is_divided_as_in_the_firmware() {
@@ -130,29 +202,44 @@ fn a_wrong_block_counts_also_when_it_is_divided_as_in_the_firmware() {
         ..Threads::WORKING
     };
     let ended = run(&mut app, &mut cores);
-    assert_eq!(ended, BothCores::Ended { wrong_blocks: 16 });
+    assert_eq!(ended, BothCores::Ended { wrong_blocks: 24 });
     let (_, values) = values(&mut app);
-    assert_eq!(values[WRONG], 16);
+    assert_eq!([values[WRONG], values[MOVED_WRONG]], [24, 0]);
 }
 
 #[test]
 fn a_loss_while_both_processors_mix_ends_the_measurement() {
-    assert_loss_ends_the_measurement(10);
+    assert_loss_ends_the_measurement(DEMO_JOINS + 10);
 }
 
 #[test]
 fn a_loss_beside_the_reverb_ends_the_measurement() {
-    assert_loss_ends_the_measurement(20);
+    assert_loss_ends_the_measurement(DEMO_JOINS + 20);
 }
 
 #[test]
 fn a_loss_during_the_reverb_ends_the_measurement() {
-    assert_loss_ends_the_measurement(28);
+    assert_loss_ends_the_measurement(DEMO_JOINS + 28);
+}
+
+#[test]
+fn a_loss_of_the_tracks_before_the_sum_ends_the_measurement() {
+    assert_loss_ends_the_measurement(DEMO_JOINS + 35);
+}
+
+#[test]
+fn a_loss_beside_the_sum_ends_the_measurement() {
+    assert_loss_ends_the_measurement(DEMO_JOINS + 36);
 }
 
 #[test]
 fn a_loss_in_a_later_song_ends_the_measurement() {
-    assert_loss_ends_the_measurement(100);
+    assert_loss_ends_the_measurement(DEMO_JOINS + 100);
+}
+
+#[test]
+fn a_loss_after_a_change_of_the_processor_ends_the_measurement() {
+    assert_loss_ends_the_measurement(moving_joins().start() + 2);
 }
 
 /// Loses the second processor at a join. The measurement starts once in each program, so each
@@ -170,4 +257,20 @@ fn assert_loss_ends_the_measurement(join: u32) {
     );
     assert_eq!(cores.joins, join);
     assert!(!app.begin_split());
+    let mut second = new_app();
+    assert!(!second.begin_split(), "a program measures once");
+}
+
+#[test]
+fn nobody_hears_the_demo_song_of_the_measurement() {
+    let mut app = new_app();
+    let mut cores = Threads::WORKING;
+    assert!(app.begin_split());
+    for _ in 0..200 {
+        assert_eq!(app.step_split(&mut cores), BothCores::Runs);
+        let mut block = [[1; 2]; BLOCK_FRAMES];
+        app.render(&mut block, &mut cores);
+        assert_eq!(block, [[0; 2]; BLOCK_FRAMES]);
+    }
+    assert_eq!(cores.joins, 200, "only the measurement plays blocks");
 }

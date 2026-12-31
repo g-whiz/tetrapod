@@ -198,6 +198,13 @@ impl Chops {
         self.0.get(usize::from(number)).copied().flatten()
     }
 
+    /// Returns whether any chop is stretched, which costs more than any other speed.
+    #[must_use]
+    pub fn has_stretched(&self) -> bool {
+        let mut chops = self.0.iter().flatten();
+        chops.any(|chop| chop.settings().speed().is_stretched())
+    }
+
     /// Sets chop `number`, or empties it with `None`. The others stay as they are.
     ///
     /// The function is safe to call in the audio path.

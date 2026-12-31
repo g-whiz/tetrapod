@@ -68,7 +68,7 @@
 8vave_mod9modulator6random*8settings14RandomSettings4pair
 8vave_mod5curve*5Curve5apply
 11vave_engine6tables6models8entry_of
-11vave_engine5mixer3sum*3Sum3run
+11vave_engine5mixer3sum*5Buses4fill
 8vave_dsp4exp24exp2
 11vave_engine3kit*3Kit5start
 11vave_engine5chops8settings*12ChopSettings7applied

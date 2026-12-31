@@ -1,3 +1,5 @@
+use core::sync::atomic::{Ordering, fence};
+
 use vave_demo::Job as SoundJob;
 use vave_engine::{Cores, Work};
 
@@ -20,12 +22,16 @@ pub enum Job<'a, 'b> {
 
 impl Job<'_, '_> {
     /// Does the work. A measurement times it with `now`.
+    ///
+    /// A fence comes before the first read of the job, so everything that another processor wrote
+    /// before it passed the job on is visible here.
     #[inline]
     #[cfg_attr(
         not(feature = "measurement"),
         expect(unused_variables, reason = "only a measurement reads the clock")
     )]
     pub fn run(&mut self, now: impl Fn() -> u32) {
+        fence(Ordering::SeqCst);
         match self {
             Self::Sound(job) => job.run(),
             #[cfg(feature = "measurement")]

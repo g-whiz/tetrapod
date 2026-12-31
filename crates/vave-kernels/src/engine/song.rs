@@ -1,15 +1,16 @@
-use core::{hint::black_box, ops::Range};
+use core::{array::from_fn, hint::black_box, ops::Range};
 
 use vave_dsp::{
     FadeOut, SAMPLE_RATE,
     drums::metal::{LOOP_SAMPLES, Loops},
 };
 use vave_engine::{
-    CHANNEL, Cores, DISTORTION, Engine, FILTER, Fault, KIT, Recording, SAMPLER, SYNTHESIZER,
-    SampleFormat, StereoBlock, Track, TrackInput,
+    BlockCosts, CHANNEL, CorePart, Cores, DISTORTION, Division, EQ, Engine, FILTER, Fault, KIT,
+    Recording, ReverbPlace, SAMPLER, SYNTHESIZER, SampleFormat, StereoBlock, Track, TrackInput,
     chops::{Chop, Chops},
     kit::model_descriptor,
-    mixer::{DELAY_SAMPLES, Echoes, Mixer, MixerChange, Performance, ReverbWork},
+    mixer::{DELAY_SAMPLES, Echoes, Lines, Mixer, MixerChange, Performance, ReverbWork},
+    overload::{Cycles, patch_cost},
 };
 use vave_mod::{
     Amount, Connection, ConnectionIndex, InsertIndex, Modulator, ModulatorKind, ModuleDescriptor,
@@ -54,11 +55,28 @@ pub(super) struct Song {
     drums: [&'static [u8]; 2],
     /// The level of every note.
     level: u8,
+    /// The notes of each block, instead of a chord every few blocks.
+    turns: Option<&'static Turns>,
     /// Whether the levels and the times of the mixer move in each block.
     moves_mixer: bool,
     /// The track whose whole patch is loaded in the block of the second beat, when its old
     /// instrument has faded out.
     loaded: Option<usize>,
+}
+
+/// What each track does at the start of each block of a song: its notes go on, or they all end
+/// and this many others start.
+type Turns = [[Option<u8>; TRACKS]; BLOCKS as usize];
+
+/// The insert effects of a track.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Inserts {
+    /// Empty slots.
+    None,
+    /// A distortion without its options, a filter, and another such distortion.
+    Usual,
+    /// A steep filter, a distortion with all of its options, and an equalizer that moves.
+    Dear,
 }
 
 /// What a track plays.
@@ -68,7 +86,7 @@ struct Sound {
     settings: &'static [(u8, Norm)],
     /// What the modulators move, one after another.
     moved: &'static [(Part, u8)],
-    has_inserts: bool,
+    inserts: Inserts,
     /// Whether the track gets any note.
     plays: bool,
 }
@@ -107,13 +125,28 @@ macro_rules! moved {
     };
 }
 
+/// The parameters of an instrument, and some of the dear insert effects.
+macro_rules! dear {
+    ($($number:literal)*) => {
+        &[
+            $((Part::Instrument, $number),)*
+            (Part::Insert(0), 2),
+            (Part::Insert(1), 2),
+            (Part::Insert(2), 2),
+            (Part::Insert(2), 4),
+            (Part::Insert(2), 7),
+            (Part::Insert(2), 10),
+        ]
+    };
+}
+
 /// Every parameter of the synthesizer that a modulator can move.
 const FULL_SYNTHESIZER: Sound = Sound {
     module: &SYNTHESIZER,
     modulators: &EVERY_MODULATOR,
     settings: SYNTHESIZER_SETTINGS,
     moved: moved![1 3 4 5 6 8 9 19 20 1 3 4 5 6 8 9 10 11 12 13 16 22],
-    has_inserts: true,
+    inserts: Inserts::Usual,
     plays: true,
 };
 
@@ -123,7 +156,7 @@ const FULL_KIT: Sound = Sound {
     modulators: &EVERY_MODULATOR,
     settings: &[],
     moved: moved![1 2 3 4 9 12 17 18 19 20 25 28 33 34 35 36 41 44 49 50 51 52],
-    has_inserts: true,
+    inserts: Inserts::Usual,
     plays: true,
 };
 
@@ -134,7 +167,7 @@ const PLAIN_SYNTHESIZER: Sound = Sound {
     modulators: &[ModulatorKind::Lfo, ModulatorKind::Envelope],
     settings: &[(2, Norm::ONE), (9, Norm::saturating(12_000))],
     moved: &[(Part::Instrument, 3), (Part::Instrument, 8)],
-    has_inserts: true,
+    inserts: Inserts::Usual,
     plays: true,
 };
 
@@ -153,7 +186,7 @@ const PLAIN_KIT: Sound = Sound {
         (Part::Instrument, 50),
         (Part::Instrument, 57),
     ],
-    has_inserts: true,
+    inserts: Inserts::Usual,
     plays: true,
 };
 
@@ -163,7 +196,7 @@ const PLAIN_SAMPLER: Sound = Sound {
     modulators: &[ModulatorKind::Lfo, ModulatorKind::Envelope],
     settings: &[],
     moved: &[(Part::Instrument, 1), (Part::Instrument, 0)],
-    has_inserts: true,
+    inserts: Inserts::Usual,
     plays: true,
 };
 
@@ -171,7 +204,7 @@ const PLAIN_SAMPLER: Sound = Sound {
 /// either, and then no notes.
 const BARE_SYNTHESIZERS: [Sound; 3] = {
     const NO_INSERTS: Sound = Sound {
-        has_inserts: false,
+        inserts: Inserts::None,
         ..PLAIN_SYNTHESIZER
     };
     const STILL: Sound = Sound {
@@ -187,14 +220,14 @@ const BARE_SYNTHESIZERS: [Sound; 3] = {
 };
 
 const BARE_SAMPLER: Sound = Sound {
-    has_inserts: false,
+    inserts: Inserts::None,
     ..PLAIN_SAMPLER
 };
 
 /// The usual kit without inserts, and then without hits.
 const BARE_KITS: [Sound; 2] = {
     const NO_INSERTS: Sound = Sound {
-        has_inserts: false,
+        inserts: Inserts::None,
         ..PLAIN_KIT
     };
     const SILENT: Sound = Sound {
@@ -213,6 +246,7 @@ pub(super) const SLOWEST: Song = Song {
     tracks: [&FULL_SYNTHESIZER, &FULL_SYNTHESIZER, &FULL_KIT, &FULL_KIT],
     drums: [ALL_HITS; 2],
     level: 128,
+    turns: None,
     moves_mixer: true,
     loaded: None,
 };
@@ -228,6 +262,7 @@ pub(super) const BUSY: Song = Song {
     ],
     drums: [ALL_HITS, &[0, 1]],
     level: 128,
+    turns: None,
     moves_mixer: false,
     loaded: None,
 };
@@ -249,8 +284,59 @@ pub(super) const DRUMS: Song = Song {
     ],
     drums: [ALL_HITS; 2],
     level: 64,
+    turns: None,
     moves_mixer: false,
     loaded: None,
+};
+
+/// Expensive sounds whose notes change in most blocks and are over soon, so another core is the
+/// busier one from block to block.
+const CHANGING: Song = {
+    const SYNTHESIZER: Sound = Sound {
+        settings: &[
+            (2, Norm::ONE),
+            (16, Norm::HALF),
+            (17, Norm::ONE),
+            (9, Norm::saturating(12_000)),
+            (13, Norm::ZERO),
+        ],
+        inserts: Inserts::Dear,
+        moved: dear![1 3 4 5 6 8 9 19 20],
+        ..FULL_SYNTHESIZER
+    };
+    const KIT: Sound = Sound {
+        settings: &[
+            (9, Norm::ZERO),
+            (12, Norm::ZERO),
+            (25, Norm::ZERO),
+            (28, Norm::ZERO),
+            (41, Norm::ZERO),
+            (44, Norm::ZERO),
+            (57, Norm::ZERO),
+            (60, Norm::ZERO),
+        ],
+        inserts: Inserts::Dear,
+        moved: dear![1 2 3 4 17 18 19 20 33 34 35 36 49 50 51 52],
+        ..FULL_KIT
+    };
+    const ON: Option<u8> = None;
+    Song {
+        tracks: [&SYNTHESIZER, &SYNTHESIZER, &KIT, &KIT],
+        drums: [ALL_HITS; 2],
+        level: 128,
+        turns: Some(&[
+            [Some(4), Some(4), Some(1), Some(0)],
+            [ON, ON, ON, ON],
+            [Some(1), ON, Some(4), Some(4)],
+            [ON, Some(0), ON, ON],
+            [Some(4), Some(1), Some(0), Some(4)],
+            [ON, Some(4), ON, ON],
+            [Some(0), ON, Some(4), Some(1)],
+            [ON, Some(1), Some(4), ON],
+        ]),
+        moves_mixer: false,
+        loaded: None,
+    }
 };
 
 /// The usual synthesizer beside the same one with fewer parts.
@@ -293,6 +379,9 @@ pub enum PlayedSong {
     Drums,
     /// The largest load of a song.
     Slowest,
+    /// Two synthesizers and two drum kits with expensive patches, whose notes change in most
+    /// blocks. Only the measurement of both processors plays it.
+    Changing,
     /// A synthesizer with a usual patch, the same one without inserts, then also without
     /// modulation, and then also without notes.
     Synthesizers,
@@ -305,12 +394,34 @@ impl PlayedSong {
     /// The songs that kernels play too. The others only show what the parts of a track cost.
     pub const ALL: [Self; 4] = [Self::Busy, Self::Load, Self::Drums, Self::Slowest];
 
+    /// The songs of the measurement of both processors.
+    pub const ON_BOTH_CORES: [Self; 5] = [
+        Self::Busy,
+        Self::Load,
+        Self::Drums,
+        Self::Slowest,
+        Self::Changing,
+    ];
+
+    /// Returns what each track costs by the table of the engine, as
+    /// [`patch_cost`](vave_engine::overload::patch_cost) adds it up, and the stage of its kernel
+    /// that times this track and all others with the same instrument.
+    #[must_use]
+    pub fn track_costs(self) -> [(Stage, Cycles); TRACKS] {
+        self.song().tracks.map(|sound| {
+            let mut patch = Patch::new();
+            set_up(&mut patch, sound);
+            (stage(&patch), patch_cost(&patch, const { &Chops::new() }))
+        })
+    }
+
     const fn song(self) -> &'static Song {
         match self {
             Self::Busy => &BUSY,
             Self::Load => &LOAD,
             Self::Drums => &DRUMS,
             Self::Slowest => &SLOWEST,
+            Self::Changing => &CHANGING,
             Self::Synthesizers => &SYNTHESIZERS,
             Self::Others => &OTHERS,
         }
@@ -415,17 +526,20 @@ impl State {
 
 #[inline(never)]
 fn set_up(patch: &mut Patch, sound: &Sound) {
-    let inserts = [&DISTORTION, &FILTER, &DISTORTION];
+    let inserts: &[&'static ModuleDescriptor] = match sound.inserts {
+        Inserts::None => &[],
+        Inserts::Usual => &[&DISTORTION, &FILTER, &DISTORTION],
+        Inserts::Dear => &[&FILTER, &DISTORTION, &EQ],
+    };
     change(
         patch,
         &PatchChange::Module(Place::Instrument, Some(sound.module)),
     );
     change(patch, &PatchChange::Module(Place::Channel, Some(&CHANNEL)));
-    let inserts = inserts.into_iter().filter(|_| sound.has_inserts);
     for (index, module) in InsertIndex::all().zip(inserts) {
         change(
             patch,
-            &PatchChange::Module(Place::Insert(index), Some(module)),
+            &PatchChange::Module(Place::Insert(index), Some(*module)),
         );
     }
     for (slot, kind) in SlotIndex::all().zip(sound.modulators) {
@@ -444,10 +558,32 @@ fn set_up(patch: &mut Patch, sound: &Sound) {
             set(patch, Place::Insert(index), number, value);
         }
     }
+    if sound.inserts == Inserts::Dear {
+        set_up_dear_inserts(patch);
+    }
     for send in [6, 7] {
         set(patch, Place::Channel, send, Norm::saturating(25_000));
     }
     connect(patch, sound);
+}
+
+/// Switches the insert effects on, with a mix of half the signal where the slot adds it, a slope of
+/// 24 dB, and a value of its own for each option of the distortion.
+fn set_up_dear_inserts(patch: &mut Patch) {
+    let values = [
+        (0, 4, Norm::ONE),
+        (0, 5, Norm::HALF),
+        (1, 1, Norm::for_choice(3, 8)),
+        (1, 3, Norm::saturating(20_000)),
+        (1, 4, Norm::saturating(20_000)),
+        (1, 5, Norm::saturating(20_000)),
+        (2, 11, Norm::HALF),
+    ];
+    for (index, number, value) in values {
+        if let Ok(index) = InsertIndex::new(index) {
+            set(patch, Place::Insert(index), number, value);
+        }
+    }
 }
 
 /// Gives the first hits a cymbal and three snares.
@@ -534,6 +670,38 @@ fn start_notes(song: &Song, sequencer: &mut Sequencer, block: u32) {
                 let result = sequencer.note_on(track, note, arrival);
                 debug_assert!(result.is_ok(), "the note gave {result:?}");
             }
+        }
+    }
+}
+
+/// Ends and starts the notes of the block `number`. A note that starts replaces the one before
+/// with the same key.
+#[inline(never)]
+fn take_turns(song: &Song, turns: &Turns, sequencer: &mut Sequencer, number: u32) {
+    let (Some(turns), Ok(level)) = (turns.get(number as usize), Level::new(song.level)) else {
+        return;
+    };
+    let arrival = Frames::new(number * u32::from(BLOCK_FRAMES));
+    let tracks = TrackIndex::all().zip(song.tracks).zip(turns);
+    for ((track, sound), notes) in tracks {
+        let Some(notes) = *notes else {
+            continue;
+        };
+        for key in 0..VOICES {
+            let source = NoteSource::Key(VOICES * track.number() + key);
+            let pitch = if sound.module == &KIT {
+                key
+            } else {
+                45 + 4 * key + (number % 2) as u8
+            };
+            let result = match NoteNumber::new(pitch) {
+                Ok(pitch) if key < notes => {
+                    let note = LiveNote::new(source, Pitch::Note(pitch), level);
+                    sequencer.note_on(track, note, arrival)
+                }
+                _ => sequencer.note_off(source, arrival),
+            };
+            debug_assert!(result.is_ok(), "the note gave {result:?}");
         }
     }
 }
@@ -666,7 +834,7 @@ impl<'a> SongPlayer<'a> {
         for track in &mut self.tracks {
             **track = const { Track::new() };
         }
-        *self.mixer = Mixer::new();
+        *self.mixer = const { Mixer::new() };
         self.state.patches.fill(const { Patch::new() });
         *self.events = BlockOutput::new();
         self.state.chops = const { Chops::new() };
@@ -732,7 +900,9 @@ impl<'a> SongPlayer<'a> {
 
     /// Does what comes before the tracks of a block, and returns which of them load a patch.
     fn prepare(&mut self, song: &Song, sequencer: SongSequencer<'_>, block: u32) -> [bool; TRACKS] {
-        if block.is_multiple_of(super::BLOCKS_PER_CHORD) {
+        if let Some(turns) = song.turns {
+            take_turns(song, turns, sequencer.sequencer, block);
+        } else if block.is_multiple_of(super::BLOCKS_PER_CHORD) {
             start_notes(song, sequencer.sequencer, block);
         }
         if song.moves_mixer {
@@ -740,7 +910,7 @@ impl<'a> SongPlayer<'a> {
         }
         self.next_events(sequencer);
         debug_assert!(
-            holds_every_chord(song, self.events, block),
+            song.turns.is_some() || holds_every_chord(song, self.events, block),
             "a chord lost a note"
         );
         let mut loads = [false; TRACKS];
@@ -841,49 +1011,104 @@ impl<'a> SongPlayer<'a> {
         })
     }
 
-    /// Plays the block `number` of `song` as the firmware does, with the drums and the sampler
-    /// here and the synthesizers on the second processor. The reverb runs behind the
-    /// synthesizers, or behind the drums and the sampler, so its time beside other work can be
-    /// compared. The result is the same as that of [`play_block`](Self::play_block). Returns
-    /// nothing when the second processor does not finish.
+    /// Returns the division of the firmware for `song`, with the reverb in another place: the drums
+    /// and the sampler on the first processor, and the synthesizers on the second one.
+    #[must_use]
+    pub fn firmware_division(song: PlayedSong, reverb: ReverbPlace) -> Division {
+        let tracks = song.song().tracks;
+        let are_second = tracks.map(|sound| sound.module.kind() == SYNTHESIZER.kind());
+        Division::new(are_second, reverb)
+    }
+
+    /// Returns the division that the table of costs gives for the patches of `song`.
+    ///
+    /// It takes longer than a block, so it is not for the audio path.
+    #[inline(never)]
+    #[must_use]
+    pub fn kept_division(song: PlayedSong) -> Division {
+        Division::best(&BlockCosts::of_tracks(
+            song.track_costs().map(|(_, cost)| cost),
+        ))
+    }
+
+    /// Reads one sample of each cache line in the first `bytes` of the line of the delay again
+    /// and again, 4096 samples in all, and returns the ticks. `bytes` is a power of two.
+    ///
+    /// The number of reads and of instructions does not depend on `bytes`, so a longer time for
+    /// more memory comes from a cache. The line has room for 64 KiB.
+    #[inline(never)]
+    pub fn time_reads(&self, bytes: usize, now: &mut impl FnMut() -> u32) -> u32 {
+        const READS: usize = 4096;
+        const STEP: usize = 64 / size_of::<i16>();
+
+        let mask = black_box(bytes / size_of::<i16>()).wrapping_sub(1);
+        let line = black_box(&*self.lines.0);
+        let read = || {
+            (0..READS).fold(0_i16, |sum, number| {
+                sum ^ line.get((number * STEP) & mask).copied().unwrap_or(0)
+            })
+        };
+        black_box(read());
+        let start = now();
+        black_box(read());
+        now().wrapping_sub(start)
+    }
+
+    /// Plays the block `number` of `song` with the tracks and the reverb where `division` has
+    /// them. The result is the same as that of [`play_block`](Self::play_block). Returns nothing when the second processor does not
+    /// finish.
     pub fn play_divided_block(
         &mut self,
         song: PlayedSong,
         sequencer: SongSequencer<'_>,
         number: u32,
-        reverb: ReverbPlace,
+        division: Division,
         cores: &mut impl for<'job> Cores<Job<'job>>,
         now: &mut impl FnMut() -> u32,
     ) -> Option<DividedTimes> {
-        let song = song.song();
-        let loads = self.prepare(song, sequencer, number);
+        let loads = self.prepare(song.song(), sequencer, number);
         let start = now();
+        let mut times = self.render_divided(loads, division, start, cores, now)?;
+        let (reverb, wait) = self.sum_divided(division, start, cores, now)?;
+        times.reverb = reverb.unwrap_or(times.reverb);
+        times.wait += wait;
+        self.mixer
+            .end(self.events, Echoes::Rendered, &mut self.state.output);
+        times.total = now().wrapping_sub(start);
+        times.digest = self.digest();
+        Some(times)
+    }
+
+    /// Renders the tracks of a block, and the reverb unless it runs beside the sum. The total and
+    /// the digest are still 0.
+    fn render_divided(
+        &mut self,
+        loads: [bool; TRACKS],
+        division: Division,
+        start: u32,
+        cores: &mut impl for<'job> Cores<Job<'job>>,
+        now: &mut impl FnMut() -> u32,
+    ) -> Option<DividedTimes> {
         let shared = Shared::new(self.events, self.state, (self.recording, self.loops), loads);
-        let is_there = song
-            .tracks
-            .map(|sound| sound.module.kind() == SYNTHESIZER.kind());
-        let work = self.mixer.reverb_work(self.lines.1);
-        let [mut here, mut there] = [const { [const { None }; TRACKS] }; 2];
-        let places = here.iter_mut().zip(&mut there).zip(is_there);
-        for ((number, track), ((here, there), is_there)) in
-            self.tracks.iter_mut().enumerate().zip(places)
-        {
-            *(if is_there { there } else { here }) = Some((number, &mut **track));
-        }
-        let (mut own, lent) = match reverb {
-            ReverbPlace::First => (Some(work), None),
-            ReverbPlace::Second => (None, Some(work)),
-        };
-        let mut job = Job::new(Work::Divided(DividedWork {
-            tracks: there,
-            shared,
-            reverb: lent,
-            tracks_end: 0,
-        }));
+        let mut numbered = self.tracks.iter_mut().enumerate();
+        let tracks = from_fn(|_| {
+            numbered
+                .next()
+                .map(|(number, track)| (number, &mut **track))
+        });
+        let parts = division.share(tracks, Some(self.mixer.reverb_work(self.lines.1)));
+        let CorePart {
+            tracks: mut here,
+            reverb: mut own,
+        } = parts.first;
         let (mut first, mut ready) = (0, 0);
-        let render_here = || {
-            for (number, track) in here.iter_mut().flatten() {
-                shared.render(*number, track, 1, &mut |_| {});
+        let mut ends = [0; TRACKS];
+        let mut render_here = || {
+            for (place, end) in here.iter_mut().zip(&mut ends) {
+                if let Some((number, track)) = place {
+                    shared.render(*number, track, 1, &mut |_| {});
+                    *end = now().wrapping_sub(start);
+                }
             }
             first = now().wrapping_sub(start);
             if let Some(work) = &mut own {
@@ -891,29 +1116,67 @@ impl<'a> SongPlayer<'a> {
             }
             ready = now().wrapping_sub(start);
         };
-        if !cores.join(render_here, &mut job) {
-            return None;
+        let (mut there, mut there_ends, mut lent) = (0, [0; TRACKS], None);
+        if let Some(CorePart { tracks, reverb }) = parts.second {
+            let is_reverb_lent = reverb.is_some();
+            let mut job = Job::new(Work::Divided(DividedWork {
+                tracks,
+                shared,
+                reverb,
+                ends: [0; TRACKS],
+                tracks_end: 0,
+            }));
+            if !cores.join(render_here, &mut job) {
+                return None;
+            }
+            if let Work::Divided(work) = job.work() {
+                (there, there_ends) = (work.tracks_end, work.ends);
+                lent = is_reverb_lent.then(|| job.ticks() - there);
+            }
+        } else {
+            render_here();
         }
-        let joined = now().wrapping_sub(start);
-        let (job_ticks, second) = job.divided_ticks();
-        let audio = self.tracks.each_ref().map(|track| track.audio());
-        let (events, line) = (&*self.events, &mut *self.lines.0);
-        let output = &mut self.state.output;
-        let echoes = Echoes::Rendered;
-        self.mixer
-            .finish(audio, &Performance::NONE, events, line, echoes, output);
-        let total = now().wrapping_sub(start);
+        let wait = now().wrapping_sub(start) - ready;
+        let mut tracks = durations(ends);
+        for (ticks, there) in tracks.iter_mut().zip(durations(there_ends)) {
+            *ticks += there;
+        }
         Some(DividedTimes {
-            total,
+            total: 0,
             here: first,
-            there: second,
-            reverb: match reverb {
-                ReverbPlace::First => ready - first,
-                ReverbPlace::Second => job_ticks - second,
-            },
-            wait: joined - ready,
-            digest: self.digest(),
+            there,
+            tracks,
+            reverb: lent.unwrap_or(ready - first),
+            wait,
+            digest: 0,
         })
+    }
+
+    /// Adds the tracks and runs the delay. Returns the time of the reverb if it runs beside
+    /// this, and how long the first processor then waits for it.
+    fn sum_divided(
+        &mut self,
+        division: Division,
+        start: u32,
+        cores: &mut impl for<'job> Cores<Job<'job>>,
+        now: &mut impl FnMut() -> u32,
+    ) -> Option<(Option<u32>, u32)> {
+        let audio = self.tracks.each_ref().map(|track| track.audio());
+        let mut lines = Lines::new(self.lines.0, self.lines.1);
+        let (mut sum, reverb) = self.mixer.works(&mut lines);
+        let mut ready = 0;
+        let mut sum_here = || {
+            sum.run(audio, &Performance::NONE, self.events);
+            ready = now().wrapping_sub(start);
+        };
+        if division.reverb() != ReverbPlace::SecondBesideSum {
+            sum_here();
+            return Some((None, 0));
+        }
+        let mut job = Job::new(Work::Reverb(reverb));
+        let is_done = cores.join(sum_here, &mut job);
+        let wait = now().wrapping_sub(start) - ready;
+        is_done.then_some((Some(job.ticks()), wait))
     }
 
     fn render_tracks(
@@ -968,29 +1231,21 @@ pub struct SplitTimes {
     pub digest: u32,
 }
 
-/// Where [`play_divided_block`](SongPlayer::play_divided_block) renders the reverb.
-#[expect(clippy::exhaustive_enums, reason = "the chip has two processors")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReverbPlace {
-    /// On the first processor, after the drums and the sampler.
-    First,
-    /// On the second processor, after the synthesizers.
-    Second,
-}
-
-/// The times of a block that both processors render as the firmware does.
+/// The times of a block that both processors render as a [`Division`] says.
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct DividedTimes {
     /// From the start of the block to the end of the mixer.
     pub total: u32,
-    /// The drums and the sampler.
+    /// The tracks of the first processor.
     pub here: u32,
-    /// The synthesizers, on the second processor.
+    /// Those of the second one.
     pub there: u32,
+    /// Each track on its processor.
+    pub tracks: [u32; TRACKS],
     /// The reverb, on its processor.
     pub reverb: u32,
-    /// The time in which the first processor waits for the second one.
+    /// The time in which the first processor waits for the second one, in all exchanges.
     pub wait: u32,
     /// The digest of the output.
     pub digest: u32,
@@ -1066,28 +1321,29 @@ impl TracksWork<'_> {
     }
 }
 
-/// The part of the second processor in a block that is divided as in the firmware.
+/// The part of the second processor in a block that is divided as a [`Division`] says.
 pub(crate) struct DividedWork<'a> {
     tracks: [Option<(usize, &'a mut Track)>; TRACKS],
     shared: Shared<'a>,
     reverb: Option<ReverbWork<'a>>,
+    /// The ticks from the start of the work to the end of each track that it renders.
+    ends: [u32; TRACKS],
     /// The ticks from the start of the work to the end of the tracks.
     tracks_end: u32,
 }
 
 impl DividedWork<'_> {
     pub(crate) fn run(&mut self, start: u32, now: impl Fn() -> u32) {
-        for (number, track) in self.tracks.iter_mut().flatten() {
-            self.shared.render(*number, track, 1, &mut |_| {});
+        for (place, end) in self.tracks.iter_mut().zip(&mut self.ends) {
+            if let Some((number, track)) = place {
+                self.shared.render(*number, track, 1, &mut |_| {});
+                *end = now().wrapping_sub(start);
+            }
         }
         self.tracks_end = now().wrapping_sub(start);
         if let Some(reverb) = &mut self.reverb {
             reverb.run();
         }
-    }
-
-    pub(crate) const fn tracks_end(&self) -> u32 {
-        self.tracks_end
     }
 }
 
@@ -1127,6 +1383,17 @@ impl MixWork<'_> {
             emit(Event::StageEnd(Stage::Limiter));
         }
     }
+}
+
+/// Returns the time of each track from the ends of those that a processor renders one after
+/// another. A track that it does not render has the end 0 and gets the time 0.
+fn durations(ends: [u32; TRACKS]) -> [u32; TRACKS] {
+    let mut start = 0;
+    ends.map(|end| {
+        let ticks = end.saturating_sub(start);
+        start = end.max(start);
+        ticks
+    })
 }
 
 /// Returns the stage that stands for a whole track with the instrument of `patch`.

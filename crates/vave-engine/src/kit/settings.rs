@@ -16,17 +16,17 @@ use crate::tables::{
 };
 
 /// The numbers of the parameters of a hit. A drum model gives most of them another meaning.
-pub(super) mod number {
-    pub(in super::super) const SAMPLE: u8 = 0;
+pub(crate) mod number {
+    pub(crate) const SAMPLE: u8 = 0;
     pub(super) const SAMPLE_LEVEL: u8 = 1;
-    pub(super) const SAMPLE_PITCH: u8 = 2;
+    pub(crate) const SAMPLE_PITCH: u8 = 2;
     pub(super) const TONE_LEVEL: u8 = 3;
     pub(super) const TONE_FREQUENCY: u8 = 4;
     pub(super) const SWEEP: u8 = 5;
     pub(super) const SWEEP_TIME: u8 = 6;
     pub(super) const RATIO: u8 = 7;
     pub(super) const INDEX: u8 = 8;
-    pub(super) const DECAY: u8 = 9;
+    pub(crate) const DECAY: u8 = 9;
     pub(in super::super) const LEVEL: u8 = 10;
     pub(in super::super) const PAN: u8 = 11;
     pub(super) const SAMPLE_DECAY: u8 = 12;

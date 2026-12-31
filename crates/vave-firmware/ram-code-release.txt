@@ -47,7 +47,7 @@
 11vave_engine6insert*6Insert13process_mixed
 8vave_dsp2eq*2Eq7process
 8vave_dsp10distortion*10Distortion13process_plain
-9vave_demo5cores*6Shared6render
+9vave_demo5cores*10TracksWork3run
 8vave_dsp10distortion*10Distortion13process_other
 11vave_engine5tempo*5Tempo6follow
 8vave_dsp5drums4kick*4Kick6render
@@ -126,7 +126,7 @@
 7vave_ui9interface10modulation*9Interface12is_assigning
 7vave_ui7session*7Session4kind
 7vave_ui9interface*9Interface5sound
-11vave_engine5mixer3sum*3Sum3run
+11vave_engine5mixer3sum*5Buses4fill
 11vave_engine4slot*10InsertSlot4play
 11vave_engine11synthesizer4tone*4Tone8add_part
 8vave_dsp4exp24exp2

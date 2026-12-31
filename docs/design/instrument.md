@@ -411,6 +411,187 @@ Drawing gets the time that is left. CPU0 draws one step of a picture only in a p
 
 These files on the dependency list of the recovery core differ from those of commit `b549b84f`, so the dependency hash of a build is another one: `build.rs`, `main.rs`, `ram_code.rs`, `retained.rs`, `recovery.rs`, `stop.rs`, `vector.rs`, and `second_core.rs` with `device.rs` and `steps.rs` in `vave-firmware`, `lib.rs` of `vave-app`, and the scripts `check-ram-code` and `device-build`. The code of the recovery core itself stays as it was attested.
 
+### 6.2. A Division for Each Block
+
+The owner decided on 2026-12-30 that a small scheduler shares the work of each block between both cores (OD-236). This section proposes how the firmware does it. Steps 1 to 5 of the table below are built, but step 5 is switched off: the constant `DIVIDING` in `crates/vave-demo/src/sound.rs` keeps the fixed division of Section 6.1 until the kept division itself has run there. Tracks have moved on the unit without a wrong block on 2026-12-31 (Section 2.5.15 of `docs/research/hardware.md`). With `Dividing::ByPatches` in its place, the firmware chooses the division by the patches. The first choice then comes with the first block, before any track sounds, and a later change of a patch can move a track while it sounds. Section 14.3 of `docs/design/engine.md` holds the jobs, what they wait for, and the function that chooses a division.
+
+#### Expected Gain
+
+A simulation compared the ways to divide the work. All of its figures are calculated:
+
+- The first four songs use the times of each track on the unit (Section 2.5.15 of `docs/research/hardware.md`). For the fixed division, the simulated mean is within 2% of the unit, and the slowest block within 4%.
+- The other rows use the table of costs of the engine, which is an estimate. Four voices sound on each track, and 65.6 thousand cycles are added for the work of CPU0 before the tracks, which is the mean of the demo song on the unit.
+- Each estimate of a job is wrong by a random amount of up to 10%. The table differs from the measured tracks by up to 14% (Section 14.3 of `docs/design/engine.md`).
+- CPU0 needs 1.07 times as long as CPU1, where the unit showed 1.05 to 1.11, and each exchange costs 1.5 thousand cycles. That is inferred from the 1.2 to 2.0 thousand cycles that CPU0 waited where the other core was done first (Section 2.5.14 of `docs/research/hardware.md`).
+- Slowdowns by the shared cache are not included.
+
+Each cell gives the mean and the slowest block in thousands of cycles. A block has 928.8.
+
+| Tracks | Fixed | Plan, one exchange | Plan, two exchanges | Two exchanges and stealing | Lower bound |
+| --- | --- | --- | --- | --- | --- |
+| `song-busy` | 453, 499 | 449, 518 | 417, 518 | 416, 519 | 400, 455 |
+| `song-load` | 461, 525 | 454, 546 | 419, 516 | 417, 506 | 406, 476 |
+| `song-drums` | 533, 566 | 517, 581 | 480, 549 | 471, 548 | 460, 502 |
+| `song-slowest` | 563, 640 | 572, 676 | 536, 628 | 526, 598 | 514, 576 |
+| 4 synthesizers, usual patches | 560, 609 | 562, 609 | 512, 565 | 502, 555 | 492, 540 |
+| 4 kits, usual patches | 671, 724 | 673, 722 | 630, 688 | 620, 678 | 607, 658 |
+| 4 samplers, usual patches | 466, 535 | 469, 535 | 412, 486 | 402, 476 | 396, 464 |
+| 2 kits and 2 synthesizers, expensive patches | 1,040, 1,106 | 954, 1,025 | 919, 991 | 897, 964 | 882, 941 |
+| Expensive synthesizers, usual kit and sampler | 817, 876 | 693, 765 | 683, 740 | 682, 757 | 630, 688 |
+| 4 kits, expensive patches | 1,086, 1,157 | 1,089, 1,189 | 1,063, 1,141 | 1,040, 1,114 | 1,021, 1,084 |
+
+- **The plan with two exchanges shortens the mean block of the measured songs by 5% to 10%.** Their slowest block does not reliably get shorter. It changes by -3% to +4%, because a wrong estimate can choose a worse division. With exact estimates it falls by 3% to 9%.
+- **The large gain is in songs whose expensive tracks share a core today.** With 2 kits and 2 synthesizers with expensive patches, every block is late today, and 16% are late with the plan. With expensive synthesizers beside usual tracks, the slowest block falls by 16%.
+- **One exchange alone is hardly worth it for the measured songs.** They need the reverb beside the sum and the delay, and also other tracks on each core. Either change alone gives less or nothing.
+- No division helps 4 kits with expensive patches. That song needs more than both cores have, so notes have to end.
+- With errors of up to 30%, the plan still has the shorter mean in the measured songs, but their slowest blocks get 9% to 20% longer than with the fixed division. The estimates therefore have to be checked against the unit before the firmware uses the plan.
+
+#### One Division for a Song or for Each Block
+
+A simpler way chooses the division once from the patches, as if all voices sounded, and keeps it until a patch changes. The figures are calculated as above, with errors of up to 10%, but the lower rows have 0 to 4 voices for each track. Each cell gives the mean, the slowest block, and the share of late blocks:
+
+| Tracks | Fixed | Kept for the song | Chosen for each block |
+| --- | --- | --- | --- |
+| `song-busy` | 453, 499, 0% | 427, 486, 0% | 417, 518, 0% |
+| `song-drums` | 533, 566, 0% | 476, 533, 0% | 480, 549, 0% |
+| 4 synthesizers, usual patches | 478, 582, 0% | 433, 528, 0% | 419, 526, 0% |
+| 4 kits, usual patches | 551, 682, 0% | 506, 653, 0% | 478, 609, 0% |
+| 2 kits and 2 synthesizers, expensive patches | 817, 1,067, 15% | 773, 954, 0.9% | 746, 957, 0.2% |
+| 3 kits and a sampler, expensive patches | 851, 1,067, 15% | 827, 1,035, 12% | 781, 995, 2% |
+| 4 kits, expensive patches | 912, 1,111, 43% | 871, 1,090, 27% | 828, 1,032, 8% |
+
+In the measured songs, the kept division gives most of the gain or all of it, because their voices hardly change. For usual patches, no way has a late block. The choice for each block pays only with expensive patches and changing notes. Both ways need the same exchanges and the same marks for lost tracks, so the kept division is built first, and the choice for each block follows if the unit confirms its gain.
+
+The division that the firmware would keep comes from its table and not from a random error. In the times of the unit, it gives these blocks (calculated):
+
+| Song | Fixed | Kept | CPU1 gets, then the reverb beside the sum | Shorter mean | Expected before the run |
+| --- | --- | --- | --- | --- | --- |
+| `song-busy` | 453, 499 | 413, 483 | The drums and the sampler | 41 | 43 |
+| `song-load` | 461, 525 | 414, 486 | The drums and the sampler | 47 | 47 |
+| `song-drums` | 533, 566 | 473, 512 | One kit and one synthesizer | 60 | 59 |
+| `song-slowest` | 563, 640 | 527, 594 | One kit and one synthesizer | 36 | 24 |
+
+**The gain that was calculated before the run still holds.** The mean block gets 6% to 11% shorter, and the slowest one 3% to 10%. For these songs, the table finds the division with the shortest mean of all 48. The figures do not include misses that come when both cores run the code of the same instruments from the flash.
+
+#### Before the First Exchange
+
+A better division shortens only what follows the first exchange. In the demo song, CPU0 works 65.6 thousand cycles before it in the mean, which is 7% of a block, and once 231.4, which is 25% (measured, Section 2.5.15 of `docs/research/hardware.md`).
+
+- The first block of the scene is the most likely one. In the emulator, which counts instructions, it takes the most of all 1,024, with 52.3 against a mean of 27.1. The unit needs 4.4 times as long for the largest one but only 2.4 times as long for the mean (calculated). The rest is probably code and constants that the cache does not hold yet, because this block runs the start of the scene and the sequencer for the first time (inferred).
+- Later blocks stand out less. In the emulator, the largest one after the first 16 blocks is block 1,002 with 39.9. The third bar of the song starts there (calculated from its 165 BPM). On a computer, block 1,002 is also the largest one after the first, with 2.3 times the mean, and an eighth note begins in every block above 1.5 times the mean (measured). Such a block can therefore come again throughout a song, and most likely where a bar starts.
+- The interrupts cannot explain it, because they take a few percent of the time.
+
+The build of commit `0cce7fb0d` cannot tell the two apart. The measurement now reports the number of the slowest block, and the largest time after the first 16 blocks with its number. If the later time is also high, this code belongs into RAM, because `follow` and the sequencer run from the flash.
+
+#### Plan or Stealing
+
+The recommendation is a plan without stealing.
+
+- A core that takes any free job makes `song-busy` slower than today, with 475 in the mean. CPU0 then takes the reverb and starts the sum late.
+- Stealing has to be allowed only if the estimates promise an earlier end. With errors of 10%, this gives the same blocks as two lists without the wait between the two exchanges. The gain of up to 22 over the plan comes from that missing wait and not from stealing.
+- With errors of 30%, stealing shortens the slowest block of `song-drums` and `song-slowest` by 5% to 7%. Better estimates avoid the same loss with less risk.
+- Stealing needs a list that both cores change, a claim for each job, and a pointer to each track that both cores hold. The compiler can then no longer prove that one core owns a track. The claim needs new unsafe code in `device.rs`, so the dependency hash changes.
+
+If the measurement on the unit shows blocks that end late because of wrong estimates, the question opens again. These are the ways to claim a job:
+
+| Way | For it | Against it |
+| --- | --- | --- |
+| `testset` with `csync` before and after it | It locks one byte, and no other code uses that byte. A core that is held in between blocks only this job. | The compiler never emits it, so it needs assembly. Nobody has tested on an FM-1 whether it excludes the other core. |
+| A read-modify-write of `core::sync::atomic` | Safe Rust, and its lock has been tested on another FM-1 | It takes `lockset`, which all such accesses share. If CPU1 is held while it has the lock, CPU0 could wait for ever at its next one. The worker of CPU1 therefore uses none (Section 4.2 of `docs/design/benchmark.md`). |
+| Loads and stores alone, as in the algorithm of Peterson | No lock | It needs an order between a store and a later load of the other word, which no source promises |
+
+Section 2.7 of `docs/research/hardware.md` has the sources. A model check of the claim would use `loom` 0.7.3 on the host, which has the MIT licence. `deny.toml` needs exceptions for it and for its dependencies, whose licences nobody has checked yet. The plan needs no model check of its own, because it claims nothing.
+
+#### Course of a Block
+
+1. CPU0 brings in the changes of the screens and computes the events, as today.
+2. CPU0 estimates the jobs and chooses the division.
+3. First exchange: CPU1 gets a job with its tracks, and with the reverb if the division says so. CPU0 renders the other tracks, and the reverb if it is there.
+4. Second exchange, if the reverb is left: CPU1 renders it, and CPU0 adds the tracks and runs the delay.
+5. CPU0 mixes both effects into the output and limits it.
+
+Both exchanges are calls of `Cores::join`, which exists. If CPU1 gets no track and no reverb, CPU0 makes no exchange.
+
+#### Who Owns What
+
+| Memory | First exchange | Second exchange | Otherwise |
+| --- | --- | --- | --- |
+| A track with its voices, inserts, and audio | The core that renders it | CPU0 reads the audio of all | CPU0 |
+| Events, patches, changes, chops, recordings, loops | Both read | Nobody | CPU0 writes |
+| State and line of the reverb, and its echoes | The core that renders it | CPU1 | CPU0 |
+| What the tracks sent in the last block | The core with the reverb reads | CPU1 reads | CPU0 |
+| What the tracks send in this block | Nobody | CPU0 writes | CPU0 |
+| Sum, delay, and its line | Nobody | CPU0 | CPU0 |
+
+The types enforce this without unsafe code. The four tracks are split into two lists of `&mut Track`, so a track is in one list or in the other. The job borrows its list until `join` returns. For the second exchange, the mixer splits itself into a part for the sum and one for the reverb, each with its own bus. The compiler refuses a program in which both cores hold the same part.
+
+`render` returns only after both exchanges. A change of the song, a load, a new instrument, a control, or a write to the flash therefore never meets a job that runs. No such rule has to be added.
+
+#### Memory Order
+
+A track that changes its core always passes through CPU0 at an exchange. The barriers are these:
+
+| Direction | The core that gives | The core that takes | Exists |
+| --- | --- | --- | --- |
+| CPU0 to CPU1 | `csync` between the job and the request | `csync` after it has read the request and before it reads the job | Both |
+| CPU1 to CPU0 | `csync` between the end of the job and the number that reports it | `csync` after it has read the number and before it reads the track | Both |
+
+The barrier after the request is a `fence(SeqCst)` at the start of `Job::run` in `crates/vave-app/src/cores.rs`, which the pinned compiler turns into `csync`. The check word covers only the three words of the request and not the data of the job. The builds that ran on the unit up to 2026-12-30 lack this barrier, and no error has been seen from that. The file is not on the dependency list, so the barrier changes no hash.
+
+The RAM of the engine goes through no data cache that reads could show (Section 2.5.15 of `docs/research/hardware.md`), so no cache has to be flushed.
+
+#### Hold, Loss, and Watchdog
+
+- `Cores::join` stays as it is, with its limit of 20 ms after CPU0 has finished, its hold, and its stop of the image if the hold fails. A CPU1 that was lost is never asked again, so one block waits at most once.
+- The watchdog is fed as today. Two exchanges add no wait to a block without a failure, except the one that the table above counts.
+- After a loss in the first exchange, the tracks and the reverb of that job may be half written. CPU0 never reads them again. With the fixed division, these are always tracks 3 and 4 and the reverb. With another one it is any set, so `Sound` keeps a mark for each track and one for the reverb, and the screen shows the marked tracks in red. CPU0 goes on with a reverb that was not part of the job.
+- After a loss in the second exchange, only the reverb is lost, and all four tracks are whole.
+- CPU0 alone cannot render four tracks in time. If fewer than two tracks are lost, CPU0 silences further ones, the last track first, until two are left (proposal). If CPU1 had three tracks, only one is left, which is worse than today.
+- A hold that reads back shows that CPU1 no longer writes. CPU0 could then create the lost tracks anew and choose which two go on. This would make the result of a loss the same in every block. It is a question for the owner (question 9 in Section 9).
+
+#### Memory, Stacks, and Hashes
+
+| Item | Effect |
+| --- | --- |
+| RAM | 1,024 bytes for the second bus of the reverb, and less than 100 bytes for the division and the marks. The test build has 38 KiB between its data and its code in RAM (linked images of 2026-12-30). |
+| Stack of CPU1 | Its deepest path takes 3,940 of 11,008 bytes in the test build with the second exchange, 4 more than before it (Section 5 of `docs/design/device-toolchain.md`). |
+| Unsafe code | None |
+| Files on `scripts/recovery-dependencies.txt` | None |
+| Hash of the core, and dependency hash | Both stay the same |
+| Code in RAM | The lists name `Buses::fill` in place of `Sum::run`, and that of the release build `TracksWork::run` in place of `Shared::render`. They have to be recorded again before `Dividing::ByPatches` is switched on, because each core then runs every instrument. |
+
+#### Steps
+
+Each step is a change of its own and leaves a firmware that works.
+
+| Step | Change | Test on the host | Goes on if |
+| --- | --- | --- | --- |
+| 1, built | The barrier before CPU1 reads a job, and a way of the measurement in which each track changes its core in every block (Section 5.9 of `docs/design/benchmark.md`) | The digests of the new way are those of one core | The unit reports 0 wrong blocks. It did on 2026-12-31. |
+| 2, built | The costs of a track and the function for the division in `vave-engine`, without a caller in the firmware | Section 14.3 of `docs/design/engine.md` | The estimates are within 10% of the unit for the four songs. They are for the usual patches. In `song-slowest`, one synthesizer has -13%, and the kits have +12% and +14%. |
+| 3, built | A second bus for the reverb, and the reverb beside the sum and the delay as a second place, with the fixed tracks | The same bits in all three places of the reverb | On the unit, the new place makes the mean block of `song-busy` about 20 shorter and that of `song-drums` about 9 longer |
+| 4, built | Marks for lost tracks in place of the fixed pair | A loss in each exchange, for each of the 16 divisions, leaves no read of a lost part | The tests pass |
+| 5, built and switched off | A division that is kept until a patch changes | Another division in each block gives the same bits. The song changes between blocks. | The mean blocks of the four songs fall to about 413, 414, 473, and 527, and no slowest block gets longer |
+| 6 | A division for each block | The same | A new song with expensive patches and changing notes has fewer late blocks than with step 5 |
+| 7 | The common budget (Section 10.1 of `docs/design/engine.md`) | A block with too many voices ends within the limit by the table of costs | The unit has no late block in a song with expensive patches |
+
+Step 3 changes nothing for the listener. It is the condition for step 5, which brings most of the gain. If step 6 fails its condition, the firmware keeps step 5. The four measured songs cannot decide step 6, because one division fits all of their blocks, so the measurement also plays a song with expensive patches and changing notes (Section 5.9 of `docs/design/benchmark.md`).
+
+#### What to Measure on the Unit
+
+The test build measures all of these with `just unit-measure-cores`, but only for 8 rounds. For the fourth one, it plays about 3 s of the demo song without sound. A run of 60 minutes does not exist. It needs all of these:
+
+- a permission of the owner beyond OD-235, whose measurement takes about a minute
+- a message and a mode of its own with far more rounds, which probably change files on the dependency list
+- a longer limit in `vave-unit`, which now waits 20 minutes at most
+- keep-alive messages for the whole hour, because the test build enters download mode after 300 s without one
+- a decision about the battery, which has to last for the hour
+
+1. The digests with moving tracks, first for 20 rounds, which succeeded on 2026-12-31, and then for 60 minutes.
+2. The time of each track alone on each core. This is done.
+3. Reads of 4 KiB and of 64 KiB of RAM. This is done.
+4. The time before the first exchange. The mean is known, and which block takes longest is not.
+5. The mean and the slowest block of each song with the fixed division, with the reverb beside the sum, and with the kept division. The measurement does this too. The plan for each block does not exist.
+
 ## 7. Without a Cable
 
 A release build plays with no host. These parts could stop it:
@@ -664,6 +845,7 @@ If the sound stops and the lights go out, the firmware has crashed. It starts ag
 6. Does the pulse look soft on the unit, and which of the steady lights of the test build flicker (Section 5.1)?
 7. How long are the edges at the shift registers on the unit, and does each column show and read only its own keys and lights (Section 5.2)? Section 8.1 checks the second part.
 8. What does bit 3 of `0x13100` do? Every source sets it.
+9. For the owner: may CPU0 create lost tracks anew after a hold of CPU1 that reads back, and which two tracks should go on (Section 6.2)?
 
 ## 10. Security Considerations
 

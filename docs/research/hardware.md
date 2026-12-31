@@ -783,7 +783,7 @@ The test build of commit `504e81346` timed the songs again on 2026-12-30, with i
 - **The reverb slows no track.** The means of the tracks of both cores change by at most 0.4% (calculated). The shared cache for code therefore costs nothing that these songs can show. Their busiest code is in RAM.
 - The reverb itself takes 3% to 6% less time on CPU1 (calculated). The interrupts run on CPU0, which probably explains it (inferred).
 - The emulator gave 27 to 69 thousand cycles for the same image, without the misses of the cache. It was too low in every song.
-- The songs have no insert effects, so this does not measure the scenes of the release build.
+- Each track of the songs has three insert effects, a filter between two distortions without options. The scenes of the release build have others, so this does not measure them.
 
 The silent test build of commit `0cce7fb0d` of the branch `feature/block-scheduler` repeated this on 2026-12-31 (measured, 20 rounds at 320 MHz, 0 wrong blocks). The figures are in the same units, with the reverb on CPU0 and then on CPU1:
 
@@ -809,6 +809,35 @@ The test of the shared cache ran again with the build of commit `504e81346`. Fac
 | 12 KiB of constants | 1.04 | 1.12 |
 
 The large code still becomes many times slower, so the cache for code is shared. Twice 12 KiB cost nothing this time, so the slowdown of Section 2.5.13 may depend on where the linker puts the functions (inferred).
+
+#### 2.5.15. Tracks That Change the Core
+
+The silent test build of commit `0cce7fb0d` ran on the unit on 2026-12-31, for 20 rounds at 320 MHz. For the first time, every track and the reverb changed the core in every block. No block had a wrong digest (measured). The figures are thousands of cycles for a block of 928.8, for CPU0 and then for CPU1:
+
+| Song | Track | Mean | Slowest | CPU0 to CPU1, mean (calculated) |
+| --- | --- | --- | --- | --- |
+| `song-busy` | Sampler | 116.9, 107.5 | 166.3, 155.8 | 1.09 |
+| `song-busy` | Synthesizer | 152.9, 140.9 | 175.6, 159.1 | 1.09 |
+| `song-busy` | Synthesizer | 150.2, 139.3 | 168.7, 156.6 | 1.08 |
+| `song-busy` | Drums | 221.1, 207.4 | 242.6, 227.2 | 1.07 |
+| `song-load` | Sampler | 120.4, 108.8 | 170.8, 158.0 | 1.11 |
+| `song-load` | Synthesizer, which loads a patch | 163.2, 150.7 | 210.0, 195.4 | 1.08 |
+| `song-load` | Synthesizer | 150.2, 139.7 | 170.2, 157.3 | 1.08 |
+| `song-load` | Drums | 222.4, 207.9 | 241.0, 228.6 | 1.07 |
+| `song-drums` | Synthesizers | 160.9, 151.1 and 153.1, 144.1 | 190.9, 178.9 and 177.2, 165.8 | 1.06, 1.06 |
+| `song-drums` | Drums | 222.6, 208.8 and 218.0, 205.6 | 242.5, 226.0 and 230.5, 219.5 | 1.07, 1.06 |
+| `song-slowest` | Synthesizers | 200.8, 189.4 and 186.6, 176.9 | 238.9, 225.8 and 217.3, 205.5 | 1.06, 1.05 |
+| `song-slowest` | Drums | 228.7, 214.0 and 222.3, 209.9 | 250.5, 234.9 and 240.7, 229.7 | 1.07, 1.06 |
+
+- **A move costs a track no time that these figures show.** The drums and the sampler of `song-busy` took 338.0 on CPU0 while they moved and 339.9 where they stayed, and both synthesizers 280.2 and 283.1 on CPU1 (the sums are calculated from the means).
+- A track takes 1.05 to 1.11 times as long on CPU0. The interrupts explain only a part of it, as in Section 2.7.
+- 4,096 reads of RAM took 68.38 thousand cycles from 4 KiB and 68.32 from 64 KiB (measured). More memory costs nothing, so no data cache of up to 32 KiB lies in front of the RAM of the engine (inferred).
+
+The same run timed the two fixed ways again (Section 2.5.14).
+
+The demo song took 65.6 thousand cycles in the mean from the start of a block to its first exchange, and 231.4 at most, in 1,024 blocks (measured). The emulator gave 26.8 and 52.1 for the same image, without the misses of the cache. Which block took 231.4 is not known, because this build reports only the largest time. Section 6.2 of `docs/design/instrument.md` has what is known about it.
+
+In the test of the shared cache, other work of the same size on CPU1 made 20 KiB of code 12.51 times as slow, 12 KiB of code 1.40 times, 20 KiB of constants 1.35 times, and 12 KiB of constants 1.12 times (measured). Two cores that run much different code from the flash at once are therefore the danger, and not the move of a track.
 
 ### 2.6. CPU1, TIMER4, and RAM at a Reset
 
@@ -838,6 +867,38 @@ The second session repeated these steps with a loop that also stores the control
 - **CPU0 works beside an endless loop on CPU1.** The unit answered for 14 s, and the loop went on. The `7D` message then led to download mode. CPU1 was held there, and its counter stood still. Whether a core reset without a hold stops CPU1 was not tested.
 - **CPU1 takes the exception for its own illegal instruction, and CPU0 does not.** CPU1 stored the cause 2 from `0x01EEF2D4` and the address `0x01C5BBC8`, which lies in the code of the worker in RAM. The register for faults that both cores share read 0. CPU0 went on and reported the fault without a reset. Other kinds of faults were not tried.
 - **After 12 s without power, nothing was left.** The reset cause was power-on, the count of starts was 1, and the mailbox had lost its mark (step 9).
+
+### 2.7. Data That Passes Between the Cores
+
+A core that takes over data from the other one needs two things. No cache may hold an old copy, and the word that announces the data must not become visible before the data.
+
+| Finding | Source | Evidence | Confidence |
+| --- | --- | --- | --- |
+| The cache for constants serves the flash. After 7 of its 8 ways were taken away, reads of more than 16 KiB of the flash took 57 times as long. | [BSP] `chip/fm1_cache_ram.h`, measured by the project Optimist | Code | Medium |
+| The SDK gives an address below `0x4000000` no second address that bypasses the cache. It gives one to the addresses above, where external RAM lies. The main RAM is at `0x01C00000`. | [JL-CPU] `NO_CACHE_ADDR` | Code | High for the macro |
+| The main RAM goes through no data cache. | Reads from 4 KiB and from 64 KiB take the same time (Section 2.5.15). It is also inferred from both rows above, and from the audio output: its DMA unit reads blocks from the main RAM that CPU0 has written with no other step than `csync` ([RUST-BSP] `fm1/src/audio.rs`), and the unit plays them. | Inferred | Medium |
+| The registers of the caches exist once for both cores | [BSP] `chip/fm1_cache_ram.h` | Code | High |
+| 1,000 messages from CPU0 to CPU1 arrived with no old data, with `csync` around the data and without it. The exchange around them used `csync` in both cases, so this proves no rule. | [ISA-APP4], measured by that project | Web | Medium |
+| 1,000 runs in which each core stored a word and then read that of the other one never gave two old values, with the same limit | [ISA-APP4], measured by that project | Web | Medium |
+| `lockset` keeps the other core out until `lockclr`. With it, two cores raised a counter 2,000 times without a loss, and without it to 1,455. | [ISA-APP4], measured by that project | Web | High for one FM-1 |
+| Whether `lockset` orders other accesses, whether it is fair, and what happens if a core is held while it has the lock | [ISA-GAPS] calls the first two open. No source names the third. | - | - |
+| `testset b[ADDRESS]` followed by `ifeq` is the lock of the SDK, with `csync` before and after it | [JL-CPU] `arch_spin_lock` | Code | High for the use, none for a test on an FM-1 |
+| The pinned compiler turns `fence(SeqCst)` into `csync`. It adds no `csync` to a load or a store of any ordering. A read-modify-write calls a function that masks interrupts, takes `lockset`, and runs `csync` before and after the access. | Compiled and disassembled by this project on 2026-12-30 | Code | High |
+
+If the main RAM did go through the one cache that both cores share, both cores would still see the same lines (inferred). What remains open is the order in which one core sees the writes of the other one.
+
+The runs of Section 2.5.14 show this for the exchange of this project:
+
+- 1,920 blocks were rendered on both cores in three ways, and each had the bits of the block of one core (calculated from 20 rounds of 4 songs with 8 blocks).
+- In each block, CPU1 read events, patches, and blocks of sound that CPU0 had just written, and CPU0 read the sound of two tracks and the echoes that CPU1 had just written.
+- At each of the 240 starts, CPU0 had created and rendered all tracks, and CPU1 then went on with the state of two of them, 11,872 bytes each. These are 480 moves of a running track from CPU0 to CPU1.
+- No running track moved from CPU1 to CPU0, because each start overwrites everything. The reverb and its line did not move back and forth either. They stay on one core during a song, and only what was sent and the echoes pass between the cores.
+
+The run of 2026-12-31 closed the gap of the last point (Section 2.5.15). In 640 blocks, each of the four tracks changed its core at every exchange between two blocks of a song. These are 280 moves of each track in each direction (calculated), and each block had the bits of the block of one core.
+
+The runs therefore show no error of the exchange on this unit. They do not prove an order, and they lasted seconds.
+
+The runs also give the speed of the cores. The same track took 1.05 to 1.11 times as long on CPU0 as on CPU1 (Section 2.5.15). The interrupts of 3.8% explain only a part of it.
 
 ## 3. FFT and Other DSP Units
 
@@ -1097,10 +1158,10 @@ The other projects therefore show whether a USB host has configured the unit, in
 
 ## 11. Open Questions
 
-Questions 1 to 9 and 13 to 16 need the unit. The first five shape the design.
+Questions 1 to 9 and 13 to 18 need the unit. The first five shape the design.
 
 1. Which panel revision does this unit have? The clock that M-Bootloader 3.1 sets, which was also part of this question, is in Section 2.3.
-2. Does its CPU1 misread shared RAM in a long two-core memory test? In two runs of 20 rounds of the songs it did not (Sections 2.5.13 and 2.5.14).
+2. Does its CPU1 misread shared RAM in a long two-core memory test? In three runs of 20 rounds of the songs it did not (Sections 2.5.13 to 2.5.15).
 3. How fast can code stream samples from flash while code also runs from flash?
 4. What do the FFT unit and the hardware EQ cost from Rust, and what does `f32` code cost at 320 MHz from flash on CPU1? Section 2.5 answers the last part for the sound engine, with its busiest code in RAM and on both cores.
 5. Does 10-channel USB audio run while the DAC plays?
@@ -1115,6 +1176,8 @@ Questions 1 to 9 and 13 to 16 need the unit. The first five shape the design.
 14. Which clock does the flash of this unit use? The read mode and the divider are known (Section 4.2).
 15. Are the bits of the counters of stalls safe in an application for a longer time (Section 2.5.12)?
 16. What does `pfetch` cost and save? The cases of Section 2.5.12 do not show it.
+17. Does a running track that moves from CPU1 to CPU0 keep every bit over a long run (Section 2.7)?
+18. Does `testset` exclude the other core on an FM-1, and what happens to `lockset` when the hold stops a core that has it (Section 2.7)? Only a claim by both cores would need the answer.
 
 ## 12. References
 
@@ -1146,11 +1209,13 @@ Pages were read on 2026-12-22 unless an entry says otherwise. A date in an entry
 - [HORTATOR-BATT] Hortator, at 44c9ad4, read on 2026-12-27, <https://github.com/DeadActive/hortator/blob/44c9ad4aa57bebf63f412bd552e57143c30b4065/firmware/src/ui_draw.c>.
 - [ISA] pi32v2-isa, main, <https://github.com/jvitkauskas/pi32v2-isa>.
 - [ISA-PROBE] pi32v2-isa, exception and timing probe, 2026-11-15, <https://raw.githubusercontent.com/jvitkauskas/pi32v2-isa/main/hw/fm1-2026-11-15-excprobe/README.md>.
+- [ISA-APP4] pi32v2-isa, `hw/fm1-2026-10-24-app4/README.md`, "Shared lock and finite ordering probes", at afcf24b, read on 2026-12-30, <https://github.com/jvitkauskas/pi32v2-isa>.
 - [ISA-GAPS] pi32v2-isa, `docs/GAPS.md`, at 705af5e, read on 2026-12-23, <https://github.com/jvitkauskas/pi32v2-isa>.
 - [ISA-PAIRS] pi32v2-isa, hardware run on an SMK-37, 2026-12-10, at 705af5e, read on 2026-12-23, <https://github.com/jvitkauskas/pi32v2-isa/blob/main/hw/smk37-2026-12-10-fp-pairs/README.md>.
 - [ISA-LLVM] pi32v2-isa, `docs/LLVM.md`, "Instruction costs" and "Waits for a result", 2026-12-20, at 705af5e, read on 2026-12-23, <https://github.com/jvitkauskas/pi32v2-isa>.
 - [JL-BENCH] JieLi, BenchMark, undated, read on 2026-12-23, <https://doc.zh-jieli.com/AC79/zh-cn/master/module_example/system/BenchMark.html>.
 - [JL-BOARD] JieLi, overview of the board, undated, read on 2026-12-23, <https://doc.zh-jieli.com/AC79/zh-cn/master/board_description/board_overview/index.html>.
+- [JL-CPU] JieLi SDK V1.0.3, `include_lib/driver/cpu/wl82/asm/cpu.h`, third-party mirror, read on 2026-12-30, <https://raw.githubusercontent.com/jeffreywugz/fw-AC79_AIoT_SDK/release/AC79NN_SDK_V1.0.3/include_lib/driver/cpu/wl82/asm/cpu.h>.
 - [JL-CACHE] JieLi SDK V1.2.0, `cache.h`, read on 2026-12-23, <https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK/tree/release/AC79NN_SDK_V1.2.0>.
 - [JL-CLOCK] JieLi, system clock, undated, <https://doc.zh-jieli.com/AC79/zh-cn/master/module_example/system/system_clock.html>.
 - [JL-DEBUG] JieLi SDK V1.2.0, `cpu_effic_init` in `cpu/wl82/debug.c`, read on 2026-12-23, <https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK/blob/release/AC79NN_SDK_V1.2.0/cpu/wl82/debug.c>.

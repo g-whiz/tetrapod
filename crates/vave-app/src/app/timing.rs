@@ -10,7 +10,7 @@ use vave_ui::Session;
 
 use crate::clock::Clock;
 
-pub(super) use both_cores::SplitTimer;
+pub(super) use both_cores::{Demo, SplitTimer};
 
 const BLOCKS: usize = SongPlayer::BLOCKS as usize;
 const SONGS: usize = PlayedSong::ALL.len();
@@ -77,12 +77,11 @@ fn state(cell: &'static StaticCell<SongState>) -> &'static mut SongState {
     cell.init_with(|| const { SongState::new() })
 }
 
-/// Sets up the player of the songs, which takes the engine from `sound`. Returns nothing when
-/// this program has already set one up, or when the recording of the sampler is refused, which
-/// does not happen.
+/// Sets up the player of the songs, which takes the engine from `sound`. Only the caller that has
+/// taken the probes of [`MEMORY`] may do this. Returns nothing when the recording of the sampler is
+/// refused, which does not happen.
 #[inline(never)]
-fn set_up(sound: &mut Option<Sound>) -> Option<(SongPlayer<'static>, &'static mut Probes)> {
-    let probes = MEMORY.probes.try_take()?;
+fn set_up(sound: &mut Option<Sound>) -> Option<SongPlayer<'static>> {
     let Parts {
         tracks,
         mixer,
@@ -92,8 +91,7 @@ fn set_up(sound: &mut Option<Sound>) -> Option<(SongPlayer<'static>, &'static mu
         reverb,
     } = sound.take()?.into_parts();
     let state = state(&MEMORY.state);
-    let player = SongPlayer::new(tracks, mixer, events, state, loops, (delay, reverb))?;
-    Some((player, probes))
+    SongPlayer::new(tracks, mixer, events, state, loops, (delay, reverb))
 }
 
 /// Makes the sequencer of the instrument new. The project is lost with it.
@@ -333,7 +331,8 @@ impl SongTimer {
     /// Sets the measurement up. Returns nothing when this program has already set one up.
     #[inline(never)]
     pub(super) fn start(sound: &mut Option<Sound>, clock: Clock) -> Option<Self> {
-        let (player, probes) = set_up(sound)?;
+        let probes = MEMORY.probes.try_take()?;
+        let player = set_up(sound)?;
         Some(Self {
             player,
             probes,

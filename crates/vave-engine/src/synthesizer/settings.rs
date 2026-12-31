@@ -10,15 +10,15 @@ use super::Table;
 use crate::context::chosen;
 
 /// The numbers of the parameters.
-pub(super) mod number {
-    pub(in super::super) const VOICES: u8 = 14;
+pub(crate) mod number {
+    pub(crate) const VOICES: u8 = 14;
     pub(super) const SHAPES: [u8; 2] = [0, 2];
-    pub(super) const WIDTHS: [u8; 2] = [1, 3];
+    pub(crate) const WIDTHS: [u8; 2] = [1, 3];
     pub(super) const INTERVAL: u8 = 4;
     pub(super) const MIX: u8 = 5;
     pub(super) const PITCH: u8 = 6;
-    pub(super) const FILTER: u8 = 7;
-    pub(super) const CUTOFF: u8 = 8;
+    pub(crate) const FILTER: u8 = 7;
+    pub(crate) const CUTOFF: u8 = 8;
     pub(super) const RESONANCE: u8 = 9;
     pub(super) const ATTACK: u8 = 10;
     pub(super) const DECAY: u8 = 11;

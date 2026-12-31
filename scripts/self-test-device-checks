@@ -248,7 +248,7 @@ replace_function() {
 }
 replace_function vave-prototype 4draw7content "rts" "${work}/blind.bin"
 replace_function vave-prototype 6Device10take_input "rts" "${work}/deaf.bin"
-replace_function vave-prototype 3Sum3run "rts" "${work}/mute.bin"
+replace_function vave-prototype 5Buses4fill "rts" "${work}/mute.bin"
 replace_function vave-prototype 6Device10take_input $'r0 = 0x10000\n[r0+0] |= 0x10\n1:\ngoto 1b' "${work}/reset.bin"
 replace_function vave-prototype 6Device10take_input $'r0 = 0\ngoto r0' "${work}/fault.bin"
 # The same work with 5,000 more passes of a loop in each call, so that the kernels still
@@ -975,9 +975,10 @@ write("new-times.txt", times, rounds=0)
 write("more-times.txt", [*times, 16_000])
 
 
-def write_steps(name, count, unit, wrong_place):
+def write_steps(name, count, unit, wrong_place, last=()):
     values = [(place + 1) * unit for place in range(count)]
     values[wrong_place] = 0
+    values[count - len(last) :] = last
     padding = [0] * (-count % 5)
     write(f"{name}.txt", [*values, *padding])
     write(f"short-{name}.txt", values[: count // 5 * 5 - 5])
@@ -985,9 +986,10 @@ def write_steps(name, count, unit, wrong_place):
     write(f"wrong-{name}.txt", [*values, *padding])
 
 
-# Of the values for both cores, the 97th one is the number of wrong blocks. The wrong results
-# of the instructions follow their nine times.
-write_steps("cores", 217, 12_288, 96)
+# Of the values for both cores, the 112th one is the number of wrong blocks, and the last
+# ones are the numbers of the divisions by the patches and three about the demo song. The
+# wrong results of the instructions follow their nine times.
+write_steps("cores", 425, 12_288, 111, last=(28, 44, 0, 15, 47, 7, 24_000, 439))
 write_steps("instructions", 32, 384, 9)
 
 
@@ -1050,10 +1052,19 @@ expect_lines "${work}/table.txt" \
     "busy one core 10.2 20.5 491.5 0.02" \
     "busy both cores 41.0 51.2 983.0 0.06 0.40" \
     "drums CPU1 409.6 419.8 6881.3 0.45" \
-    "busy block 1003.5 1157.1 1013.8 1167.4 1.09 1.26 1.15" \
-    "drums reverb 1710.1 1863.7 1720.3 1873.9 1.85 2.02 1.09" \
-    "constants 12 KiB held 61.44 0.00 1.00" \
-    "constants 12 KiB other 58.24 4416.00 0.95"
+    "busy block 1157.1 1310.7 1167.4 1321.0 1.26 1.42 1.13" \
+    "changing reverb 2478.1 2631.7 2488.3 2641.9 2.68 2.84 1.06" \
+    "busy 3973.1 4003.8 3983.4 4014.1 CPU1 has 3 4, reverb on CPU1" \
+    "drums 4096.0 4126.7 4106.2 4137.0 CPU1 has no track, reverb on CPU0" \
+    "changing 4218.9 4249.6 4229.1 4259.8 CPU1 has 1 2 3 4, reverb on CPU1 beside the sum" \
+    "each track on CPU0 and on CPU1, which it changes in every block, 3231744 wrong blocks" \
+    "busy Sampler 1 2703.4 2826.2 2713.6 2836.5 0.96" \
+    "changing Drums 4 3778.6 3901.4 3788.8 3911.7 0.97" \
+    "the demo song before its first exchange: 3932.2 in the mean, 63078.4 at most" \
+    "the largest one is in block 7, and after the first 16 blocks it is 320.0 in block 439" \
+    "4096 reads of RAM from 4 KiB: 3952.64, from 64 KiB: 3962.88, factor 1.00" \
+    "constants 12 KiB held 71.04 0.00 1.00" \
+    "constants 12 KiB other 67.84 5136.00 0.95"
 "${table}" --instructions "${work}/instructions.txt" >"${work}/table.txt"
 expect_lines "${work}/table.txt" \
     "smallest cycles for each element, 2 rounds, 0 wrong results" \
@@ -1067,7 +1078,7 @@ expect_lines "${work}/table.txt" \
     "128 lines of code 11136 11520 11904 12288"
 expect_failure "both cores computed 3 blocks in another way than one" "${table}" --cores "${work}/wrong-cores.txt"
 expect_failure "3 results are wrong" "${table}" --instructions "${work}/wrong-instructions.txt"
-expect_failure "lacks the reports [42, 43]" "${table}" --cores "${work}/short-cores.txt"
+expect_failure "lacks the reports [84]" "${table}" --cores "${work}/short-cores.txt"
 expect_failure "lacks the reports [5, 6]" "${table}" --instructions "${work}/short-instructions.txt"
 sed '/^song-busy-cpu1 /d' "${work}/cost.txt" >"${work}/one-core.txt"
 sed '/^song-busy-cpu1 /,/^song/{/^  Drums /d}' "${work}/cost.txt" >"${work}/no-stage.txt"

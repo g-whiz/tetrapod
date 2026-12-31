@@ -7,7 +7,7 @@ use vave_engine::overload::{
     Cycles,
     costs::{self, InsertKind, VoiceKind},
 };
-use vave_kernels::load::Stage;
+use vave_kernels::{PlayedSong, load::Stage};
 
 use crate::ImageCost;
 
@@ -31,6 +31,9 @@ const MARGIN: u64 = 10;
 /// The same for what is much smaller than a voice. These figures cover the dearest case, and
 /// the kernels do not play it.
 const SMALL_MARGIN: u64 = 80;
+
+/// The same for a whole track, whose voices the table counts at their dearest.
+const TRACK_MARGIN: u64 = 25;
 
 /// How far the table may lie below an estimate, in percent.
 const SHORTFALL: u64 = 2;
@@ -165,7 +168,8 @@ pub fn compare_cost_table(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, C
     figures.extend(kits(kernels)?);
     figures.extend(single_hits(kernels)?);
     figures.extend(inserts(kernels)?);
-    figures.push(mixer(kernels)?);
+    figures.extend(mixer(kernels)?);
+    figures.extend(songs(kernels)?);
     figures.extend(plans(kernels)?);
     Ok(figures)
 }
@@ -453,7 +457,36 @@ fn inserts(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableError> 
     Ok(figures)
 }
 
-fn mixer(kernels: &[KernelCycles]) -> Result<CostFigure, CostTableError> {
+/// Compares the costs of whole tracks, by which the engine divides them between the cores, with
+/// the dearest block of a song in which no voice starts or rings down. The kernels time all
+/// tracks with the same instrument together.
+fn songs(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableError> {
+    let mut figures = Vec::new();
+    for (name, song) in [
+        ("song-busy", PlayedSong::Busy),
+        ("song-drums", PlayedSong::Drums),
+        ("song-slowest", PlayedSong::Slowest),
+    ] {
+        let kernel = find(kernels, name)?;
+        for stage in [Stage::Synthesizer, Stage::Sampler, Stage::Drums] {
+            let tracks = song.track_costs().into_iter();
+            let tracks = tracks.filter(|(known, _)| *known == stage);
+            let costs: Vec<Cycles> = tracks.map(|(_, cost)| cost).collect();
+            if costs.is_empty() {
+                continue;
+            }
+            let table = costs.into_iter().fold(Cycles::ZERO, Cycles::plus);
+            let estimate = kernel.largest(stage, is_after_tail)?;
+            figures.push(CostFigure {
+                margin: TRACK_MARGIN,
+                ..figure(format!("{name}, {stage:?}"), table, estimate)
+            });
+        }
+    }
+    Ok(figures)
+}
+
+fn mixer(kernels: &[KernelCycles]) -> Result<[CostFigure; 3], CostTableError> {
     let mixer = find(kernels, "mixer")?;
     let load = find(kernels, "load")?;
     let mut estimate = 0;
@@ -463,7 +496,14 @@ fn mixer(kernels: &[KernelCycles]) -> Result<CostFigure, CostTableError> {
     for stage in [Stage::MasterEq, Stage::MasterCompressor] {
         estimate += load.largest(stage, any)?;
     }
-    Ok(figure("mixer", costs::MIXER, estimate))
+    let song = find(kernels, "song-slowest")?;
+    let of_sum = song.largest(Stage::Mix, any)? + song.largest(Stage::Delay, any)?;
+    let of_reverb = mixer.largest(Stage::Reverb, any)?;
+    Ok([
+        figure("mixer", costs::MIXER, estimate),
+        figure("sum and delay", costs::SUM_AND_DELAY, of_sum),
+        figure("reverb", costs::REVERB, of_reverb),
+    ])
 }
 
 /// Compares the plans, whose real cost lies well below the table for some instruments.

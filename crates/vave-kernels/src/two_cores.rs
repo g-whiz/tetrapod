@@ -1,3 +1,5 @@
+use vave_engine::mixer::ReverbWork;
+
 use crate::{
     engine::song::{DividedWork, MixWork, TracksWork},
     probe::Passes,
@@ -22,6 +24,7 @@ pub(crate) enum Work<'a> {
     Tracks(TracksWork<'a>),
     Mix(MixWork<'a>),
     Divided(DividedWork<'a>),
+    Reverb(ReverbWork<'a>),
     Passes(Passes<'a>),
 }
 
@@ -38,22 +41,18 @@ impl<'a> Job<'a> {
             Work::Tracks(tracks) => tracks.run(),
             Work::Mix(mix) => mix.run(1, &mut |_| {}),
             Work::Divided(divided) => divided.run(start, &now),
+            Work::Reverb(reverb) => reverb.run(),
             Work::Passes(passes) => passes.run(),
         }
         self.ticks = now().wrapping_sub(start);
     }
 
+    pub(crate) const fn work(&self) -> &Work<'a> {
+        &self.work
+    }
+
     /// Returns the ticks that the last run took.
     pub(crate) const fn ticks(&self) -> u32 {
         self.ticks
-    }
-
-    /// Returns the ticks that the last run took, and those up to the end of its tracks.
-    pub(crate) const fn divided_ticks(&self) -> (u32, u32) {
-        let tracks = match &self.work {
-            Work::Divided(divided) => divided.tracks_end(),
-            Work::Tracks(_) | Work::Mix(_) | Work::Passes(_) => 0,
-        };
-        (self.ticks, tracks)
     }
 }

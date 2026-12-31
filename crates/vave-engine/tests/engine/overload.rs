@@ -12,6 +12,7 @@ use vave_seq::{Frame, NOTE_STARTS, NoteNumber};
 
 mod instrument;
 mod loads;
+mod patches;
 mod pressure;
 pub(crate) mod reference;
 

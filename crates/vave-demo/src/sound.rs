@@ -1,4 +1,4 @@
-use core::{fmt, mem};
+use core::{array::from_fn, fmt, mem};
 
 use static_cell::{ConstStaticCell, StaticCell};
 use vave_dsp::{
@@ -6,8 +6,10 @@ use vave_dsp::{
     reverb::Reverb,
 };
 use vave_engine::{
-    Cores, Fault, OneCore, Recording, StereoBlock, Track, TrackAudio,
-    mixer::{DELAY_SAMPLES, Echoes, MixerChange, Performance},
+    BlockCosts, CorePart, Cores, Division, Fault, OneCore, Recording, ReverbPlace, StereoBlock,
+    Track, TrackAudio,
+    mixer::{DELAY_SAMPLES, Echoes, Lines, MixerChange, Performance},
+    overload::patch_cost,
 };
 use vave_mod::{Patch, SLOTS};
 use vave_seq::{BLOCK_FRAMES, BlockOutput, EditError, TRACKS, TrackIndex};
@@ -16,7 +18,7 @@ use vave_ui::{Effects, Interface, Mixer, Modulation, ProjectMemory, Session, Sou
 use crate::{
     breaks,
     changes::{self, Behind, Changes, Screens},
-    cores::{FIRST_TRACKS, Job, Shared},
+    cores::{Job, Shared, TracksWork},
     recorded,
     shown::ShownParameters,
 };
@@ -27,10 +29,76 @@ pub type Frame = [i32; 2];
 /// The voices of the pads, which [`Sound::drop_voice`] takes away one by one.
 const PAD_VOICES: u8 = 4;
 const PADS: u8 = 3;
-const _: () = assert!(
-    FIRST_TRACKS <= PADS as usize,
-    "the second processor plays the pads"
-);
+
+/// The tracks that one processor can render in time beside the mixer.
+const TRACKS_ALONE: usize = 2;
+
+/// How a new [`Sound`] divides its blocks between two processors.
+///
+/// Every block has the same division, because the time of a division by the patches is not
+/// measured on the unit. As a constant, it keeps the code of the other way out of the image.
+const DIVIDING: Dividing = Dividing::Always(Division::FIXED);
+
+/// How a [`Sound`] divides its blocks between two processors.
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "a program chooses one of the only two ways"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dividing {
+    /// Every block in the same way.
+    Always(Division),
+    /// In the way whose block ends first if all voices of the present patches sound. It stays
+    /// until a patch or a chop changes.
+    ByPatches,
+}
+
+/// The last division by the patches.
+#[derive(Clone, Copy, Debug)]
+struct KeptDivision {
+    division: Division,
+    /// Whether a patch has changed since then.
+    has_old_patch: bool,
+    has_stretched_chop: bool,
+}
+
+/// What is silent for good because the second processor was lost.
+#[derive(Clone, Copy, Debug)]
+struct Losses {
+    is_alone: bool,
+    tracks: [bool; TRACKS],
+    reverb: bool,
+}
+
+impl Losses {
+    const NONE: Self = Self {
+        is_alone: false,
+        tracks: [false; TRACKS],
+        reverb: false,
+    };
+
+    /// Marks what the lost processor had borrowed and may have left half written. If the first
+    /// one cannot render the other tracks in time, it gives up the last ones too.
+    fn add(&mut self, tracks: [bool; TRACKS], reverb: bool) {
+        self.is_alone = true;
+        self.reverb |= reverb;
+        for (is_silent, is_lost) in self.tracks.iter_mut().zip(tracks) {
+            *is_silent |= is_lost;
+        }
+        let playing = self.tracks.iter().filter(|is_silent| !**is_silent).count();
+        let others = self.tracks.iter_mut().rev();
+        let others = others.filter(|is_silent| !**is_silent);
+        for is_silent in others.take(playing.saturating_sub(TRACKS_ALONE)) {
+            *is_silent = true;
+        }
+    }
+
+    /// Returns the tracks that play, each with its number.
+    fn playing<T>(self, tracks: &[T; TRACKS]) -> impl Iterator<Item = (usize, &T)> {
+        let tracks = tracks.iter().zip(self.tracks).enumerate();
+        tracks.filter_map(|(number, (track, is_silent))| (!is_silent).then_some((number, track)))
+    }
+}
 
 /// Everything that a [`Sound`] keeps outside of the stack.
 ///
@@ -239,9 +307,8 @@ pub struct Sound {
     has_refused: bool,
     /// The refused changes that the tracks have counted.
     refusals: u32,
-    /// The number of tracks that sound, which falls to [`FIRST_TRACKS`] for good when the
-    /// second processor is lost.
-    playing: usize,
+    losses: Losses,
+    kept: KeptDivision,
     peaks: [f32; TRACKS],
     /// Whether the meters skip the next block, so that they fall at half the rate.
     skips_meters: bool,
@@ -324,7 +391,12 @@ impl Sound {
             pad_voices: PAD_VOICES,
             has_refused: has_refused || !is_set,
             refusals: 0,
-            playing: TRACKS,
+            losses: Losses::NONE,
+            kept: KeptDivision {
+                division: Division::FIXED,
+                has_old_patch: true,
+                has_stretched_chop: false,
+            },
             peaks: [0.0; TRACKS],
             skips_meters: false,
             shown: [ShownParameters::NONE; TRACKS],
@@ -412,16 +484,17 @@ impl Sound {
         self.patches
     }
 
-    /// Returns whether the second processor was lost, so the synthesizers and the reverb are
-    /// silent for good.
+    /// Returns whether the second processor was lost, so some tracks or the reverb are silent for
+    /// good.
     #[must_use]
     pub const fn is_alone(&self) -> bool {
-        self.playing == FIRST_TRACKS
+        self.losses.is_alone
     }
 
-    /// Returns the tracks that are silent without the second processor.
-    pub fn tracks_of_second_processor() -> impl Iterator<Item = TrackIndex> {
-        TrackIndex::all().skip(FIRST_TRACKS)
+    /// Returns the tracks that are silent for good because the second processor was lost.
+    pub fn lost_tracks(&self) -> impl Iterator<Item = TrackIndex> {
+        let tracks = TrackIndex::all().zip(self.losses.tracks);
+        tracks.filter_map(|(track, is_lost)| is_lost.then_some(track))
     }
 
     /// Sets the volume of both channels, from 0 to 1.
@@ -456,14 +529,26 @@ impl Sound {
         self.render_on(&mut OneCore, session, frames);
     }
 
-    /// Does what [`render`](Self::render) does with two processors. The drums, the sampler, and
-    /// the mixer stay on this one, apart from the reverb. The output has the same bits.
+    /// Does what [`render`](Self::render) does with two processors. The output has the same bits.
     ///
-    /// If the second processor is lost, both synthesizers and the reverb are silent from
-    /// this block on, and `cores` is not asked again. The drums, the sampler, and the delay
-    /// play on.
+    /// If the second processor is lost, everything that it had borrowed in that block is silent
+    /// from this block on, which are some tracks, the reverb, or both. `cores` is not asked again.
+    /// Of the other tracks, the first two at most play on.
     pub fn render_on(
         &mut self,
+        cores: &mut impl for<'job> Cores<Job<'job>>,
+        session: &mut Session,
+        frames: &mut [Frame],
+    ) {
+        self.render_divided(DIVIDING, cores, session, frames);
+    }
+
+    /// Does what [`render_on`](Self::render_on) does, and divides each block as `dividing` says.
+    /// The way changes no bit of the output, and each call may have another one.
+    #[inline]
+    pub fn render_divided(
+        &mut self,
+        dividing: Dividing,
         cores: &mut impl for<'job> Cores<Job<'job>>,
         session: &mut Session,
         frames: &mut [Frame],
@@ -471,8 +556,9 @@ impl Sound {
         for block in frames.as_chunks_mut::<{ BLOCK_FRAMES as usize }>().0 {
             self.follow(session);
             session.next_block(self.patches, self.parts.events);
-            self.render_tracks(cores, session);
-            self.mix(session);
+            let division = self.division(dividing, session);
+            self.render_tracks(cores, session, division);
+            self.mix(cores, session, division);
             let channels = self.mixed.left().iter().zip(self.mixed.right());
             for (frame, (left, right)) in block.iter_mut().zip(channels) {
                 *frame = [to_sample(*left), to_sample(*right)];
@@ -538,7 +624,43 @@ impl Sound {
         }
     }
 
-    fn render_tracks(&mut self, cores: &mut impl for<'job> Cores<Job<'job>>, session: &Session) {
+    /// Returns the division of the next block, whose changes the patches already have.
+    #[inline]
+    fn division(&mut self, dividing: Dividing, session: &Session) -> Division {
+        if self.losses.is_alone {
+            return const { Division::new([false; TRACKS], ReverbPlace::First) };
+        }
+        match dividing {
+            Dividing::Always(division) => division,
+            Dividing::ByPatches => self.division_by_patches(session),
+        }
+    }
+
+    #[inline(never)]
+    fn division_by_patches(&mut self, session: &Session) -> Division {
+        let has_stretched = session.chops().has_stretched();
+        let mut changes = self.changes.iter();
+        let is_new = self.kept.has_old_patch
+            || self.kept.has_stretched_chop != has_stretched
+            || changes.any(|changes| !changes.list().is_empty());
+        if is_new {
+            let costs = self.patches.each_ref();
+            let costs = costs.map(|patch| patch_cost(patch, session.chops()));
+            self.kept = KeptDivision {
+                division: Division::best(&BlockCosts::of_tracks(costs)),
+                has_old_patch: false,
+                has_stretched_chop: has_stretched,
+            };
+        }
+        self.kept.division
+    }
+
+    fn render_tracks(
+        &mut self,
+        cores: &mut impl for<'job> Cores<Job<'job>>,
+        session: &Session,
+        division: Division,
+    ) {
         let tracks = TrackIndex::all().zip(&*self.patches);
         for (shown, (track, patch)) in self.shown.iter_mut().zip(tracks) {
             *shown = ShownParameters::of(patch, session.shown_parameters(track));
@@ -552,54 +674,71 @@ impl Sound {
             loops: self.parts.loops,
             shown: &self.shown,
         };
-        let is_alone = self.is_alone();
-        let [drums, sampler, bass, pads] = &mut self.parts.tracks;
+        let playing = self.parts.tracks.iter_mut().zip(self.losses.tracks);
+        let mut playing = playing.map(|(track, is_lost)| (!is_lost).then_some(&mut **track));
+        let tracks = from_fn(|_| playing.next().flatten());
+        let reverb = self.parts.mixer.reverb_work(self.parts.reverb);
+        let parts = division.share(tracks, (!self.losses.reverb).then_some(reverb));
+        let CorePart {
+            tracks: list,
+            reverb: mut own,
+        } = parts.first;
+        let mut here = TracksWork { list, shared };
         let mut here = || {
-            shared.render(0, drums);
-            shared.render(1, sampler);
+            here.run();
+            if let Some(reverb) = &mut own {
+                reverb.run();
+            }
         };
-        if is_alone {
+        let Some(CorePart {
+            tracks: list,
+            reverb,
+        }) = parts.second
+        else {
             here();
             return;
-        }
+        };
+        let is_reverb_lent = reverb.is_some();
         let mut there = Job {
-            tracks: [bass, pads],
-            shared,
-            reverb: self.parts.mixer.reverb_work(self.parts.reverb),
+            tracks: Some(TracksWork { list, shared }),
+            reverb,
         };
         if !cores.join(here, &mut there) {
-            self.playing = FIRST_TRACKS;
+            self.losses.add(division.are_second(), is_reverb_lent);
         }
     }
 
-    /// Adds the tracks and both effects. What a lost processor has left may be half written, so
-    /// nothing reads its tracks or its echoes again.
-    fn mix(&mut self, session: &Session) {
+    /// Adds the tracks and both effects, and renders the reverb if the tracks have not waited for
+    /// it. What a lost processor has left may be half written, so nothing reads its tracks or its
+    /// echoes again.
+    fn mix(
+        &mut self,
+        cores: &mut impl for<'job> Cores<Job<'job>>,
+        session: &Session,
+        division: Division,
+    ) {
         static SILENT: TrackAudio = TrackAudio::SILENT;
 
-        let is_alone = self.is_alone();
         let Parts {
             tracks,
             mixer,
             events,
             delay,
+            reverb,
             ..
         } = &mut self.parts;
-        let echoes = if is_alone {
-            Echoes::Lost
-        } else {
-            Echoes::Rendered
-        };
         let mut audio = [&SILENT; TRACKS];
         let mut refusals = 0_u32;
-        let places = audio.iter_mut().zip(&mut self.peaks);
-        for (index, ((place, peak), track)) in
-            TrackIndex::all().zip(places.zip(tracks.iter().take(self.playing)))
-        {
-            *place = track.audio();
+        for (number, track) in self.losses.playing(tracks) {
+            if let Some(place) = audio.get_mut(number) {
+                *place = track.audio();
+            }
             let report = track.report();
             refusals = refusals.saturating_add(report.count(Fault::RefusedChange));
-            if session.mixer().is_heard(index) {
+            if let Some(index) = TrackIndex::all().nth(number)
+                && let Some(peak) = self.peaks.get_mut(number)
+                && session.mixer().is_heard(index)
+            {
                 let [left, right] = report.peaks();
                 *peak = peak.max(left).max(right);
             }
@@ -607,23 +746,47 @@ impl Sound {
         self.has_refused |= refusals > self.refusals;
         self.refusals = refusals;
         let performance = &self.performance;
-        mixer.finish(audio, performance, events, delay, echoes, self.mixed);
+        let mut lines = Lines::new(delay, reverb);
+        let (mut sum, mut reverb) = mixer.works(&mut lines);
+        let mut sum = || sum.run(audio, performance, events);
+        if division.reverb() != ReverbPlace::SecondBesideSum || self.losses.reverb {
+            sum();
+        } else if self.losses.is_alone {
+            reverb.run();
+            sum();
+        } else {
+            let mut there = Job {
+                tracks: None,
+                reverb: Some(reverb),
+            };
+            if !cores.join(sum, &mut there) {
+                self.losses.add([false; TRACKS], true);
+            }
+        }
+        let echoes = if self.losses.reverb {
+            Echoes::Lost
+        } else {
+            Echoes::Rendered
+        };
+        mixer.end(events, echoes, self.mixed);
     }
 
     /// Does what a finished block leads to.
     fn finish(&mut self, session: &mut Session) {
-        let tracks = self.parts.tracks.iter().take(self.playing);
-        for ((index, track), shown) in TrackIndex::all().zip(tracks).zip(&self.shown) {
-            let report = track.report();
-            session.set_modulator_positions(index, *report.modulators());
-            session.set_shown_values(index, shown.values(report.shown()));
-        }
-        for lost in TrackIndex::all().skip(self.playing) {
-            session.set_modulator_positions(lost, [None; SLOTS]);
-            session.set_shown_values(lost, []);
+        let tracks = self.parts.tracks.iter().zip(self.losses.tracks);
+        for ((index, (track, is_lost)), shown) in TrackIndex::all().zip(tracks).zip(&self.shown) {
+            if is_lost {
+                session.set_modulator_positions(index, [None; SLOTS]);
+                session.set_shown_values(index, []);
+            } else {
+                let report = track.report();
+                session.set_modulator_positions(index, *report.modulators());
+                session.set_shown_values(index, shown.values(report.shown()));
+            }
         }
         for (index, patch) in TrackIndex::all().zip(&mut *self.patches) {
             for change in self.parts.events.patch_changes(index) {
+                self.kept.has_old_patch = true;
                 self.has_refused |= patch.apply(&change).is_err();
             }
         }
