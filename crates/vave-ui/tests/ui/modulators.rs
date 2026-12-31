@@ -847,6 +847,36 @@ fn the_area_of_a_fast_filter_reaches_from_its_lowest_to_its_highest_response() {
     }
 }
 
+/// The notch keeps its frequency, which lies at another distance from the computed places in each
+/// case, while a modulator moves the gain of the highest band.
+#[test]
+fn a_still_notch_reaches_the_lower_edge_beside_a_fast_value() {
+    const END: usize = 124;
+    for detents in 0..8 {
+        let mut stage = open_effect(2, 3);
+        stage.tap(button(Button::OctaveUp));
+        stage.turn(Knob::Two, detents);
+        stage.tap(button(Button::OctaveUp));
+        stage.turn(Knob::Two, 127);
+        stage.tap(button(Button::OctaveUp));
+        stage.turn(Knob::Two, 2);
+        for _ in 0..3 {
+            stage.tap(button(Button::OctaveDown));
+        }
+        assign(&mut stage, &[(Knob::Four, 60)]);
+        for block in 0..280_usize {
+            stage.play_without_advance(1);
+            let value = [-6.0, 12.0][block / 5 % 2];
+            stage.session.set_shown_values(track(2), [Some(value)]);
+        }
+        stage.wait(40);
+        stage.draw();
+        let edge = upper_edge(&stage.display);
+        let lowest = edge.iter().max().unwrap();
+        assert_eq!(*lowest, END, "{detents} detents: {edge:?}");
+    }
+}
+
 #[test]
 fn a_modulator_moves_the_pitch_the_level_and_the_pan_of_all_chops() {
     let mut stage = first_screen(1);

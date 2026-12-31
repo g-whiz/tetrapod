@@ -18,6 +18,9 @@ pub(crate) const STEEP: u8 = 2;
 /// defaults of the others, it only bends the signal.
 pub(crate) const DISTORTION_OPTIONS: [u8; 4] = [1, 3, 4, 5];
 
+/// The types of the four bands of [`EQ`].
+pub(crate) const EQ_TYPES: [u8; 4] = [12, 13, 14, 15];
+
 /// The filter as an insert effect.
 pub static FILTER: ModuleDescriptor =
     ModuleDescriptor::declare(ModuleKind::new(1), &FILTER_PARAMETERS);
@@ -61,10 +64,11 @@ const BIAS: Curve = Curve::Linear {
     max: 1.0,
 };
 
-/// The equalizer as an insert effect: a low shelf, two peaks, and a high shelf.
+/// The equalizer as an insert effect: a low shelf or cut, two bells or notches, and a high
+/// shelf or cut.
 pub static EQ: ModuleDescriptor = ModuleDescriptor::declare(ModuleKind::new(3), &EQ_PARAMETERS);
 
-static EQ_PARAMETERS: [Descriptor; 12] = [
+static EQ_PARAMETERS: [Descriptor; 16] = [
     choice(0, "On", ON_OFF, 0),
     band_frequency(1, "Low freq", Norm::saturating(5_011)),
     band_gain(2, "Low gain"),
@@ -77,7 +81,15 @@ static EQ_PARAMETERS: [Descriptor; 12] = [
     band_frequency(9, "High freq", Norm::saturating(28_977)),
     band_gain(10, "High gain"),
     wet(mix::EQ),
+    choice(12, "Low type", LOW_TYPES, 0).added_later(),
+    choice(13, "Mid 1 type", MIDDLE_TYPES, 0).added_later(),
+    choice(14, "Mid 2 type", MIDDLE_TYPES, 0).added_later(),
+    choice(15, "High type", HIGH_TYPES, 0).added_later(),
 ];
+
+const LOW_TYPES: &[&str] = &["Shelf", "High 6 dB", "High 12 dB", "High 24 dB"];
+const MIDDLE_TYPES: &[&str] = &["Bell 6 dB", "Bell 12 dB", "Notch 6 dB", "Notch 12 dB"];
+const HIGH_TYPES: &[&str] = &["Shelf", "Low 6 dB", "Low 12 dB", "Low 24 dB"];
 
 const fn band_frequency(number: u8, name: &'static str, default: Norm) -> Descriptor {
     let curve = Curve::Exponential {

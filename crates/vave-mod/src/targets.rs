@@ -608,22 +608,21 @@ impl Targets {
                 is_new = entry.to_bits() != new.to_bits();
                 *entry = new;
             }
-            let row = match lane.role {
-                LaneRole::Alone | LaneRole::Linked(_) => continue,
-                LaneRole::Voices(row) => row,
-                LaneRole::Slot(slot) => {
-                    if is_new {
-                        moved.insert(slot);
-                    }
-                    continue;
+            if let LaneRole::Slot(slot) = lane.role {
+                if is_new {
+                    moved.insert(slot);
                 }
-                LaneRole::Macro(number) => {
-                    if let Some(entry) = self.macros.get_mut(number.position()) {
-                        *entry = value;
-                    }
-                    moved.macros = true;
-                    continue;
+                continue;
+            }
+            if let LaneRole::Macro(number) = lane.role {
+                if let Some(entry) = self.macros.get_mut(number.position()) {
+                    *entry = value;
                 }
+                moved.macros = true;
+                continue;
+            }
+            let LaneRole::Voices(row) = lane.role else {
+                continue;
             };
             let row = row.position();
             if let Some(target) = row.and_then(|row| self.voice_list.get_mut(row))

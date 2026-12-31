@@ -764,10 +764,11 @@ The page of an insert has no switch (Section 3.24). It shows a curve and up to f
 | EQ, page 1 | The gain at each frequency, with a numbered dot for each band | Gain of the low shelf | Gain of peak 1 | Gain of peak 2 | Gain of the high shelf |
 | EQ, page 2 | As on page 1 | Frequency of the low shelf | Frequency of peak 1 | Frequency of peak 2 | Frequency of the high shelf |
 | EQ, page 3 | As on page 1 | - | Width of peak 1 | Width of peak 2 | Mix |
+| EQ, page 4 | As on page 1 | Type of the low band | Type of the first middle band | Type of the second middle band | Type of the high band |
 
 - Filter: The slope is 6, 12, or 24 dB (OD-208, and Section 8.1 of `docs/design/engine.md`).
 - Distortion: The owner wants more options (OD-207), and the project proposes 8 types. A row at the top of the page shows them, and SELECT chooses one. Section 7.3 of `docs/design/engine.md` lists them and says what the engine lacks.
-- EQ: The owner misses an equalizer (OD-209). The engine has one with a low shelf, two peaks, and a high shelf. Each knob stands for the same band on every page. The shelves have no width.
+- EQ: The owner misses an equalizer (OD-209). The engine has one with a low shelf, two bells, and a high shelf. Each knob stands for the same band on every page. The shelves have no width. Each band has a choice of types, and all types except the shelves have a choice of slopes, as issue 59 of 2026-12-29 asks. One knob chooses the type and the slope together (proposal), as on the page of the filter of a synthesizer. Only one band of an EQ sounds with the steepest slope of its type, because each one costs time (proposal).
 
 Section 3.6 of `docs/design/interface-code.md` lists the pages that exist.
 

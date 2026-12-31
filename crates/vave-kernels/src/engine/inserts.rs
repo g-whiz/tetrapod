@@ -6,9 +6,9 @@ use vave_engine::{
     slot::{InsertTicks, Inserts},
 };
 use vave_mod::{
-    Access, Amount, Connection, ConnectionIndex, Descriptor, INSERTS, InsertIndex, Modulator,
-    ModulatorKind, ModuleDescriptor, Norm, PatchChange, Place, SlotIndex, SongPosition, Source,
-    TrackModulation,
+    Access, Amount, Connection, ConnectionIndex, Curve, Descriptor, INSERTS, InsertIndex,
+    Modulator, ModulatorKind, ModuleDescriptor, Norm, PatchChange, Place, SlotIndex, SongPosition,
+    Source, TrackModulation,
 };
 use vave_seq::TICKS;
 
@@ -149,6 +149,20 @@ pub(super) const ONE_EQ_AT_REST: Single = Single {
 };
 
 pub(super) const ONE_EQ: Single = Single::moving(&EQ);
+
+/// A band with a steep type, which is all that an equalizer may have: a bell with 12 dB per octave.
+const STEEP: &[(u8, Norm)] = &[(13, Norm::for_choice(1, 4))];
+
+pub(super) const STEEP_EQ: Single = Single {
+    settings: STEEP,
+    ..ONE_EQ
+};
+
+pub(super) const STEEP_EQ_AT_REST: Single = Single {
+    settings: STEEP,
+    ..ONE_EQ_AT_REST
+};
+
 pub(super) const ONE_COMPRESSOR: Single = Single::moving(&COMPRESSOR);
 pub(super) const ONE_GATE: Single = Single::moving(&GATE);
 pub(super) const ONE_RING_MODULATOR: Single = Single::moving(&RING_MODULATOR);
@@ -239,12 +253,18 @@ fn is_usual(module: &ModuleDescriptor, number: u8) -> bool {
     module.kind() != DISTORTION.kind() || matches!(number, 2 | 6)
 }
 
-/// Returns the numbers of all parameters of an insert, except its switch and a mix that is added
-/// behind it. That mix has the same cost for each insert and a kernel of its own.
+/// Returns the numbers of all parameters of an insert, except its switch, the types of an
+/// equalizer, and a mix that is added behind it. That mix has the same cost for each insert and a
+/// kernel of its own.
 fn numbers(module: &ModuleDescriptor) -> impl Iterator<Item = u8> {
     let added = added_mix(module.kind());
-    let parameters = module.parameters().iter().map(Descriptor::number);
-    parameters.filter(move |number| *number != 0 && Some(*number) != added)
+    let is_eq = module.kind() == EQ.kind();
+    let is_type =
+        move |parameter: &Descriptor| is_eq && matches!(parameter.curve(), Curve::Choices(_));
+    let parameters = module.parameters().iter();
+    let numbers = parameters.filter(move |parameter| !is_type(parameter));
+    let numbers = numbers.map(Descriptor::number);
+    numbers.filter(move |number| *number != 0 && Some(*number) != added)
 }
 
 /// Gives the slots their modules and moves the parameters that a modulator can move.

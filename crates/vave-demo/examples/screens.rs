@@ -513,7 +513,7 @@ fn show_effects(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> 
     let kinds = [
         ("filter", 2),
         ("distortion", 2),
-        ("eq", 3),
+        ("eq", 4),
         ("compressor", 2),
         ("gate", 2),
         ("ring", 1),
@@ -576,7 +576,7 @@ fn show_effects(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> 
     Ok(())
 }
 
-/// Shows the slopes of the filter and the types of the distortion, which come with a bias at
+/// Shows the slopes of the filter, the types of an equalizer, and those of the distortion, which come with a bias at
 /// the end.
 fn show_options(device: &mut Device, kind: &str) -> io::Result<()> {
     match kind {
@@ -590,6 +590,14 @@ fn show_options(device: &mut Device, kind: &str) -> io::Result<()> {
                     device.save(&format!("insert-filter-{pass}-{slope}"))?;
                 }
                 device.event(Event::Turn(Knob::One, 1));
+            }
+        }
+        "eq" => {
+            for number in 1..=3 {
+                for knob in [Knob::One, Knob::Two, Knob::Three, Knob::Four] {
+                    device.event(Event::Turn(knob, 1));
+                }
+                device.save(&format!("insert-eq-types-{number}"))?;
             }
         }
         "distortion" => {

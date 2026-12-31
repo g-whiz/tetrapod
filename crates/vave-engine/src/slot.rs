@@ -18,8 +18,9 @@ use crate::{
 /// One of the places of a track for an insert effect.
 ///
 /// The slot follows the patch of the track. When the patch gets another kind of effect, when
-/// [`renew`](Self::renew) announces a new one of the same kind, or when `On` changes, the old
-/// and the new effect process the same signal, and the output moves from one to the other
+/// [`renew`](Self::renew) announces a new one of the same kind, when a band of an equalizer gets
+/// another type, or when `On` changes, the old and the new effect process the same signal, and
+/// the output moves from one to the other
 /// over [`Crossfade::FRAMES`] frames. A new equalizer first processes the signal for as many
 /// frames without being heard. The old effect keeps the parameters that it had. A change
 /// during this time waits until it is over, and then only the newest one counts. An effect
@@ -248,7 +249,9 @@ impl InsertSlot {
         if tick.is_renewed && self.module != Module::First {
             self.module = Module::New;
         }
-        let is_same = self.present.is(wanted) && (wanted.is_none() || self.module == Module::Known);
+        let is_same = self.present.is(wanted)
+            && (wanted.is_none() || self.module == Module::Known)
+            && self.present.can_follow(tick.values());
         if is_same {
             self.module = Module::Known;
             self.present.set(tick.values());

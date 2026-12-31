@@ -2,7 +2,7 @@ use core::hint::black_box;
 
 use vave_dsp::{
     RangeError,
-    eq::{BandFrequency, Eq, Gain, Peak, Quality, Shelf},
+    eq::{BandFrequency, Bell, Eq, Gain, Quality, Shelf},
 };
 
 use crate::{Kernel, LINE_SAMPLES, Process};
@@ -33,8 +33,8 @@ fn shelf(hertz: f32, decibels: f32) -> Result<Shelf, RangeError> {
     ))
 }
 
-fn peak(hertz: f32, decibels: f32, quality: f32) -> Result<Peak, RangeError> {
-    Ok(Peak::new(
+fn peak(hertz: f32, decibels: f32, quality: f32) -> Result<Bell, RangeError> {
+    Ok(Bell::new(
         BandFrequency::new(black_box(hertz))?,
         Gain::new(black_box(decibels))?,
         Quality::new(black_box(quality))?,

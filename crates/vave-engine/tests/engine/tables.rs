@@ -510,6 +510,10 @@ fn the_equalizer_has_its_parameters() {
         "High freq",
         "High gain",
         "Mix",
+        "Low type",
+        "Mid 1 type",
+        "Mid 2 type",
+        "High type",
     ];
     assert_eq!(names(&EQ), (0..).zip(expected).collect::<Vec<_>>());
     for (number, default) in [(1, 100.0), (3, 500.0), (6, 2500.0), (9, 8000.0)] {
@@ -518,6 +522,21 @@ fn the_equalizer_has_its_parameters() {
     }
     for number in [5, 8] {
         assert_curve(&EQ, number, [0.25, 4.0, 1.0]);
+    }
+    assert_eq!(
+        choices(&EQ, 12),
+        ["Shelf", "High 6 dB", "High 12 dB", "High 24 dB"]
+    );
+    assert_eq!(
+        choices(&EQ, 15),
+        ["Shelf", "Low 6 dB", "Low 12 dB", "Low 24 dB"]
+    );
+    for number in [13, 14] {
+        assert_eq!(
+            choices(&EQ, number),
+            ["Bell 6 dB", "Bell 12 dB", "Notch 6 dB", "Notch 12 dB"]
+        );
+        assert_choice(&EQ, number, "Bell 6 dB");
     }
 }
 

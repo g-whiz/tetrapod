@@ -2,7 +2,7 @@ use core::f64::consts::{SQRT_2, TAU};
 
 use vave_dsp::{
     RangeError,
-    eq::{self, BandFrequency, Eq, Gain, Peak, Quality, Shelf},
+    eq::{self, BandFrequency, Bell, EdgeType, Eq, Gain, MiddleType, Quality, Shelf},
 };
 
 use crate::support::{
@@ -38,7 +38,7 @@ fn a_band_keeps_its_setting() -> Result<(), RangeError> {
     let quality = Quality::new(1.5)?;
     let shelf = Shelf::new(frequency, gain);
     assert_eq!((shelf.frequency(), shelf.gain()), (frequency, gain));
-    let peak = Peak::new(frequency, gain, quality);
+    let peak = Bell::new(frequency, gain, quality);
     assert_eq!(
         (peak.frequency(), peak.gain(), peak.quality()),
         (frequency, gain, quality)
@@ -59,8 +59,8 @@ fn shelf([frequency, gain, _]: Band) -> Shelf {
     )
 }
 
-fn peak([frequency, gain, quality]: Band) -> Peak {
-    Peak::new(
+fn peak([frequency, gain, quality]: Band) -> Bell {
+    Bell::new(
         BandFrequency::new(frequency).unwrap(),
         Gain::new(gain).unwrap(),
         Quality::new(quality).unwrap(),
@@ -223,12 +223,13 @@ fn a_jump_of_the_gain_sets_in_without_a_click() {
 #[test]
 fn a_gain_moves_in_equal_steps_that_reach_the_end_of_each_group() {
     const GROUP: u8 = 16;
-    for place in 0..4 {
-        let mut bands = [FLAT; 4];
+    for (place, kind) in [(0, 0), (1, 0), (2, 0), (3, 0), (1, 1)] {
+        let (mut bands, mut types) = ([FLAT; 4], [0; 4]);
+        types[place] = kind;
         bands[place][1] = 12.0;
         let added = |frame: u8| {
-            let mut kernel = eq([FLAT; 4]);
-            set(&mut kernel, bands);
+            let mut kernel = new_typed(typed([FLAT; 4], types));
+            set_typed(&mut kernel, typed(bands, types));
             let mut output = [0.0; TICK];
             output[usize::from(frame)] = 1.0;
             kernel.process(&mut output, &mut [0.0; TICK]);
@@ -403,11 +404,12 @@ fn an_equalizer_falls_silent_under_every_periodic_movement() {
 #[test]
 fn an_equalizer_starts_again_after_a_sample_that_is_not_finite() {
     let bands = [[500.0, 12.0, 1.0]; 4];
-    for first in [bands, [[2000.0, -6.0, 2.0]; 4]] {
+    let other = [[2000.0, -6.0, 2.0]; 4];
+    for (first, types) in [(bands, [0; 4]), (other, [0; 4]), (other, STEEP)] {
         for (place, bad) in [(0, f32::NAN), (31, f32::INFINITY), (31, f32::NAN)] {
             for is_left in [true, false] {
-                let mut kernel = eq(first);
-                set(&mut kernel, bands);
+                let mut kernel = new_typed(typed(first, types));
+                set_typed(&mut kernel, typed(bands, types));
                 let (mut hit, mut other) = ([0.5; TICK], [0.5; TICK]);
                 hit[place] = bad;
                 if is_left {
@@ -415,7 +417,7 @@ fn an_equalizer_starts_again_after_a_sample_that_is_not_finite() {
                 } else {
                     kernel.process(&mut other, &mut hit);
                 }
-                let mut fresh = eq(bands);
+                let mut fresh = new_typed(typed(bands, types));
                 let [mut output, mut expected] = [[[0.5; TICK]; 2]; 2];
                 for (kernel, [left, right]) in
                     [(&mut kernel, &mut output), (&mut fresh, &mut expected)]
@@ -432,12 +434,16 @@ fn an_equalizer_starts_again_after_a_sample_that_is_not_finite() {
 #[test]
 fn an_equalizer_falls_silent_without_subnormal_numbers() {
     let mut random = Random::new(0x51e7);
-    for bands in [
-        [[40.0, 18.0, 1.0], [40.0, 18.0, 4.0], FLAT, FLAT],
-        [[16_000.0, 18.0, 1.0], [40.0, -18.0, 4.0], FLAT, FLAT],
-        [[40.0, 18.0, 1.0]; 4],
+    for (bands, types) in [
+        ([[40.0, 18.0, 1.0], [40.0, 18.0, 4.0], FLAT, FLAT], [0; 4]),
+        (
+            [[16_000.0, 18.0, 1.0], [40.0, -18.0, 4.0], FLAT, FLAT],
+            [0; 4],
+        ),
+        ([[40.0, 18.0, 1.0]; 4], [0; 4]),
+        ([FLAT, FLAT, [40.0, 18.0, 4.0], FLAT], [0, 0, 1, 0]),
     ] {
-        let mut kernel = eq(bands);
+        let mut kernel = new_typed(typed(bands, types));
         let (mut left, mut right) = ([0.0; 4096], [0.0; 4096]);
         random.fill(&mut left);
         random.fill(&mut right);
@@ -453,23 +459,29 @@ fn an_equalizer_falls_silent_without_subnormal_numbers() {
 
 #[test]
 fn a_ramp_of_the_bands_gives_the_same_result_for_any_split() {
+    for types in [[0; 4], STEEP] {
+        assert_splits_of_a_ramp_change_nothing(types);
+    }
+}
+
+fn assert_splits_of_a_ramp_change_nothing(types: [usize; 4]) {
     let mut random = Random::new(0x3417);
-    let mut kernels = [eq([FLAT; 4]), eq([FLAT; 4])];
+    let mut kernels = [(); 2].map(|()| new_typed(typed([FLAT; 4], types)));
     for pieces in [
         [5, 7, 11, 9],
         [2, 15, 3, 12],
         [16, 13, 1, 2],
         [10, 6, 14, 2],
     ] {
-        let bands = random_bands(&mut random);
+        let bands = typed(random_bands(&mut random), types);
         let [mut left, mut right] = [[0.0; TICK]; 2];
         random.fill(&mut left);
         random.fill(&mut right);
         let (mut split_left, mut split_right) = (left, right);
         let [whole, split] = &mut kernels;
-        set(whole, bands);
+        set_typed(whole, bands);
         whole.process(&mut left, &mut right);
-        set(split, bands);
+        set_typed(split, bands);
         let mut start = 0;
         for frames in pieces {
             let piece = start..start + frames;
@@ -571,7 +583,7 @@ fn an_equalizer_stays_finite_and_falls_silent() {
 
 #[test]
 fn the_state_of_an_equalizer_is_small() {
-    assert!(size_of::<Eq>() <= 204);
+    assert!(size_of::<Eq>() <= 332);
 }
 
 #[test]
@@ -598,6 +610,130 @@ fn the_picture_of_an_equalizer_has_its_analytic_response() {
             let level = response.decibels(hertz);
             assert!((lowest - level.min(0.0)).abs() < 0.001);
             assert!((highest - level.max(0.0)).abs() < 0.001);
+        }
+    }
+}
+
+/// Entries of the types with which every band has a second filter.
+const STEEP: [usize; 4] = [3, 1, 3, 3];
+
+type Bands = (Shelf, Bell, Bell, Shelf);
+
+fn typed([low, first, second, high]: [Band; 4], types: [usize; 4]) -> Bands {
+    (
+        shelf(low).with_type(EdgeType::ALL[types[0]]),
+        peak(first).with_type(MiddleType::ALL[types[1]]),
+        peak(second).with_type(MiddleType::ALL[types[2]]),
+        shelf(high).with_type(EdgeType::ALL[types[3]]),
+    )
+}
+
+fn new_typed((low, first, second, high): Bands) -> Eq {
+    Eq::new(low, first, second, high)
+}
+
+fn set_typed(kernel: &mut Eq, (low, first, second, high): Bands) {
+    kernel.set(low, first, second, high);
+}
+
+/// The level of one band of a type other than the default, from the response of a Butterworth
+/// low-pass whose frequency is mapped to that of the band.
+fn typed_level(place: usize, kind: usize, [frequency, gain, quality]: Band, hertz: f64) -> f64 {
+    let warped = |hertz: f64| (TAU / 2.0 * hertz / SAMPLE_RATE).tan();
+    let ratio = warped(hertz) / warped(frequency.into());
+    let power = if place == 0 || place == 3 {
+        let ratio = if place == 0 { ratio.recip() } else { ratio };
+        1.0 / (1.0 + ratio.powi([0, 2, 4, 8][kind]))
+    } else {
+        let distance = (f64::from(quality) * (ratio - ratio.recip())).abs();
+        let order = [2, 4, 2, 4][kind];
+        let gain = 10.0_f64.powf(f64::from(gain) / 20.0);
+        let raised = if kind < 2 { gain } else { 0.0 };
+        let lowered = if kind < 2 { gain.recip() } else { 1.0 };
+        (distance.powi(order) + raised) / (distance.powi(order) + lowered)
+    };
+    10.0 * power.log10()
+}
+
+#[test]
+fn each_type_has_its_analytic_response_also_in_the_picture() {
+    for place in 0..4 {
+        for kind in 1..4 {
+            for band in [
+                [40.0, 18.0, 4.0],
+                [300.0, -18.0, 0.25],
+                [2000.0, 7.0, 0.7],
+                [5000.0, -18.0, 4.0],
+                [16_000.0, 18.0, 0.25],
+            ] {
+                let (mut bands, mut types) = ([FLAT; 4], [0; 4]);
+                (bands[place], types[place]) = (band, kind);
+                let settings = typed(bands, types);
+                println!("{settings:?}");
+                let expected = |hertz| typed_level(place, kind, band, hertz);
+                let mut kernel = new_typed(settings);
+                Response::of(1000, |left, right| kernel.process(left, right))
+                    .assert_matches(expected, 0.1);
+                let (low, first, second, high) = settings;
+                let picture = eq::Response::new(low, first, second, high);
+                for hertz in [20.0_f32, 130.0, 1900.0, 9000.0, 20_000.0] {
+                    let expected = expected(hertz.into()).max(-119.0);
+                    let level = f64::from(picture.decibels(hertz)).max(-119.0);
+                    assert!((level - expected).abs() < 0.05, "{hertz} Hz: {level}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn every_type_falls_silent_while_its_values_move_at_random() {
+    let mut random = Random::new(0x7e57);
+    for round in 0..64 {
+        let types = [(); 4].map(|()| (random.word() % 4) as usize);
+        let mut kernel = new_typed(typed(random_bands(&mut random), types));
+        let ticks = 1 + round % 20;
+        let mut last = 0.0_f32;
+        for tick in 0..2756 {
+            if tick % ticks == 0 {
+                set_typed(&mut kernel, typed(random_bands(&mut random), types));
+            }
+            let [mut left, mut right] = [[0.0; TICK]; 2];
+            left[0] = if tick == 0 { 1.0 } else { 0.0 };
+            kernel.process(&mut left, &mut right);
+            last = left.iter().fold(0.0, |peak, sample| peak.max(sample.abs()));
+            assert!(last < 1000.0, "{types:?}, tick {tick}: {last}");
+        }
+        assert!(last < 1e-3, "{types:?} for {ticks} ticks: {last}");
+    }
+}
+
+/// The steep types have two filters whose angles move apart, which would click if one of them
+/// moved before the other.
+#[test]
+#[expect(clippy::cast_possible_truncation, reason = "the kernel takes f32")]
+fn a_small_step_of_a_steep_band_stays_quiet_under_a_low_tone() {
+    for place in 0..4 {
+        for kind in [1, 3] {
+            for frequency in [100.0, 500.0, 3000.0] {
+                let settings = [1.0, 1.048].map(|ratio| {
+                    let (mut bands, mut types) = ([FLAT; 4], [0; 4]);
+                    (bands[place], types[place]) = ([frequency * ratio, 12.0, 1.0], kind);
+                    typed(bands, types)
+                });
+                let mut kernel = new_typed(settings[0]);
+                let mut output: Vec<f32> = (0..32_768_u32)
+                    .map(|frame| (TAU * 40.0 / SAMPLE_RATE * f64::from(frame)).sin() as f32)
+                    .collect();
+                for (block, samples) in output.chunks_mut(512).enumerate() {
+                    set_typed(&mut kernel, settings[block % 2]);
+                    kernel.process(samples, &mut [0.0; 512]);
+                }
+                let power = Spectrum::new(&output[16_384..]).power(500.0..22_000.0, &[]);
+                let clicks = 10.0 * power.log10();
+                println!("band {place}, type {kind}, {frequency} Hz: {clicks:.1} dB");
+                assert!(clicks < -48.5, "the clicks have {clicks} dB");
+            }
         }
     }
 }

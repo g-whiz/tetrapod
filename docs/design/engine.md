@@ -1406,6 +1406,9 @@ The numbers from 24 to 127 are free. Section 4.4 proposes 24 for the key trackin
 | EQ | 2, 4, 7, 10 | `Low gain`, `Mid 1 gain`, `Mid 2 gain`, `High gain` | `Linear`, -18 to 18 dB | 0 dB |
 | EQ | 5, 8 | `Mid 1 Q`, `Mid 2 Q` | `Exponential`, 0.25 to 4 | 1 |
 | EQ | 11 | `Mix` | `Linear`, 0 to 1 | 1 |
+| EQ | 12 | `Low type` | Choice of `Shelf`, `High 6 dB`, `High 12 dB`, `High 24 dB` | `Shelf` |
+| EQ | 13, 14 | `Mid 1 type`, `Mid 2 type` | Choice of `Bell 6 dB`, `Bell 12 dB`, `Notch 6 dB`, `Notch 12 dB` | `Bell 6 dB` |
+| EQ | 15 | `High type` | Choice of `Shelf`, `Low 6 dB`, `Low 12 dB`, `Low 24 dB` | `Shelf` |
 | Compressor | 1 | `Threshold` | `Linear`, -60 to 0 dBFS | 0 dBFS |
 | Compressor | 2 | `Ratio` | `Exponential`, 1 to 20 | 4 |
 | Compressor | 3 | `Knee` | `Linear`, 0 to 24 dB | 6 dB |
@@ -1428,12 +1431,15 @@ The numbers from 24 to 127 are free. Section 4.4 proposes 24 for the key trackin
 | Channel | 5 | `Pan` | `Linear`, -1 to 1 | 0 |
 | Channel | 6, 7 | `Delay send`, `Reverb send` | `Decibels`, -60 to 0 dB | 0, which is silent |
 
-The kinds are 1 for the filter, 2 for the distortion, 3 for the EQ, 4 for the compressor, 5 for the gate, and 6 for the ring modulator. The rows from the EQ to the ring modulator are proposals. Every parameter but `On`, `Type`, and `Slope` takes modulators.
+The kinds are 1 for the filter, 2 for the distortion, 3 for the EQ, 4 for the compressor, 5 for the gate, and 6 for the ring modulator. The rows from the EQ to the ring modulator are proposals. Every parameter but `On`, `Slope`, and the types takes modulators.
 
 - A new insert leaves a sound almost as it is, so it changes the sound only when a knob turns. The compressor already turns peaks above -3 dBFS down a little, because of its knee, and the gate closes below -80 dBFS.
 - `Floor` is the gain of the closed gate. The gate opens at the threshold and closes 6 dB below it, once the hold time has passed. This distance is fixed. A hold of half a period keeps the gate open for a low tone, which is 13 ms for 40 Hz.
 - The time constants are those of the gain. After this time, 63% of the change has taken effect.
-- The EQ uses 12 of the 16 places that `INSERT_PARAMETERS` allows.
+- The EQ uses all 16 places that `INSERT_PARAMETERS` allows.
+- The number in the name of a type of the EQ is its slope in dB per octave. `High` lets the high frequencies pass, and `Low` the low ones, as in the filter of the synthesizer. The slope of a bell or a notch is that of its sides, and its Q sets the width at each slope (proposal).
+- A bell or a notch has no slope of 24 dB per octave (proposal). It would need four filters in place of the two of 12 dB.
+- One band of an EQ may have the steepest slope of its type, which needs a second filter. Each further one above the lowest such band sounds with the next lower slope. `BandTypes::limited` of `vave-dsp` says so to the engine and to the picture. The costliest scene of the emulator checks plays one steep bell on each track, and `just check-device-scenes` prints the time of its blocks. The project keeps the wanted type.
 - `Mix` is the share of the changed signal, and the rest is the input. The owner asked for it in every effect on 2026-12-29. Its default is 1, so a new effect sounds as it did without this value. That of the ring modulator is 0 (proposal), because it would otherwise bend every sound at once. A new ring modulator is therefore not heard until its `Mix` turns up.
 - Decibels that are no level have a `Linear` curve and no unit in their descriptor, as `Drive` does.
 
@@ -1443,7 +1449,7 @@ The owner named three wishes for the inserts:
 
 - More options for the distortion (OD-207). They exist and are described below.
 - A choice of the filter's slope, if the computing power allows it (OD-208). It exists, and Section 8.1 gives the cost.
-- An equalizer with 3 or 4 fixed bands (OD-209). The EQ of the table has a low shelf, two peaks, and a high shelf, and its pages exist.
+- An equalizer with 3 or 4 fixed bands (OD-209). The EQ of the table has these four bands, and its pages exist. Each band also has a choice of types, with slopes for all types except the shelves, as issue 59 of 2026-12-29 asks.
 
 The project took the parameters of the distortion from a review of the distortions of Bitwig Studio [BITWIG-DEST]. This document has no source for other plug-ins, which the owner also named. The order of the signal is `Drive`, `Bias`, `Type`, `Tone`, `Mix`, and `Level`:
 
@@ -1529,12 +1535,13 @@ A new insert needs its table, its type, and a variant with its arms in `Kernel`.
 - A new slot takes the insert of the patch in its first tick without a crossfade, so the first note of a project already has its effect (proposal).
 - `PatchChange::Module` crossfades also to a module of the same kind. The slot cannot see this in the patch, so the track calls `InsertSlot::renew`.
 - A `load` crossfades only the slots whose kind changes. In the others, the new values of the whole patch move over one tick, which can click (question 19 in Section 16).
-- A new value of a parameter moves over a tick and starts no crossfade, whether a knob, a lane, or a modulator causes it. The `Type` and the `Slope` of the filter and the `Type` of the distortion are the exceptions, because their kernels fade from the old one to the new one over 256 frames. A crossfade of the slot for `Type` was rejected. With the filter of the click test, it clicks 0 to 4 dB less, but it needs a second filter, and it adds 18,000 cycles in place of 10,400 for the length of the fade. Other filters turn this around: of 792 cases at a high resonance, 12 miss the limit of -48.5 dB with the fade in the kernel, and 159 with the crossfade of the slot (measured in a review).
+- A new value of a parameter moves over a tick and starts no crossfade, whether a knob, a lane, or a modulator causes it. The `Type` and the `Slope` of the filter and the `Type` of the distortion are exceptions, because their kernels fade from the old one to the new one over 256 frames. A crossfade of the slot for `Type` was rejected. With the filter of the click test, it clicks 0 to 4 dB less, but it needs a second filter, and it adds 18,000 cycles in place of 10,400 for the length of the fade. Other filters turn this around: of 792 cases at a high resonance, 12 miss the limit of -48.5 dB with the fade in the kernel, and 159 with the crossfade of the slot (measured in a review).
+- A new type of a band of the EQ starts a crossfade of the slot. `Insert::can_follow` tells the slot that the present EQ cannot take the new values.
 - A module of an unknown kind acts as none and counts one `UnknownModule` when it enters the slot.
 
 The slots run from the flash, so the length of their code counts as much as its instructions (Section 2.5.10 of `docs/research/hardware.md`). `InsertSlot::play` therefore holds only what each tick needs. The start of an insert and the fade are functions of their own, and the loops of the mix are not unrolled. This took `play` from 4,982 to 2,610 bytes, and the mix takes about 0.5 KiB. When the mix first came with the rare parts still inside, the mean block rose by 1.2% to 1.5% of its length with three effects on each track, although every mix rested at 1 (calculated by the model of the caches).
 
-A slot takes 476 bytes on the device with both states, their mixes, and the crossfade (calculated from 452 bytes without the mixes), of the 512 that Section 11 allows. The EQ is the largest insert.
+A slot takes 740 bytes on the device with both states, their mixes, and the crossfade, of the 768 that Section 11 allows. The EQ is the largest insert. The second filters of its steep types and the numbers of these filters take 128 bytes of each state.
 
 `just device-cost` estimates these costs of the slots in one block, by the calibrated value at `opt-level = 3`. One slot holds the insert, and the other two are empty. The input is noise, and for the distortion quiet noise, which costs it the most. "Still" means that no parameter moves, and "moving" that every parameter that a modulator can move changes in each tick:
 
@@ -1594,9 +1601,23 @@ With the default `Resonance` of 0.7, the filter with 24 dB per octave raises the
 
 A second stage therefore costs 8,800 to 10,700 cycles more for each slot, which is about 1% of the 929,000 cycles that one core has in a block at 320 MHz, and about 4,400 to 5,300 more for each voice. A synthesizer with 4 voices needs 2% more of a core with it. The loops for 6 and 24 dB per octave are shared by the inserts and the voices and jump once for every two samples, because the test build has little room in the flash (Section 5 of `docs/design/device-toolchain.md`). A version with loops of their own took 7 KB more and saved up to 6% of these costs. The songs `song-*` take 0.1% to 0.2% less than with the filter before it.
 
+The bands of the EQ have a choice of types. These are the costs of one EQ in a block, less the empty slot (estimated with `just device-cost`). A steep type, which is a cut with 24 dB per octave or a bell or notch with 12 dB, needs a second filter:
+
+| EQ | All bands at rest | All bands moving |
+| --- | --- | --- |
+| Before the choice of types | 28,760 | 40,460 |
+| Shelves and bells with 6 dB | 28,260 | 40,080 |
+| One bell with 12 dB | 33,850 | 50,490 |
+| One low cut with 24 dB | 36,080 | 48,590 |
+| One high cut with 24 dB | 35,190 | 48,880 |
+
+A steep bell therefore costs 5,600 more at rest and 10,400 more while all bands move. A cut with 6 or 12 dB and a notch with 6 dB run one filter, like a shelf or a bell.
+
+The two filters of a steep bell or notch run in one loop of their own (`eq/pair.rs`). Their frequencies lie at the same distance above and below that of the band, and they share their damping. The product of two bells is written as a sum, so that neither filter needs its low-pass or its high-pass for the output. With B1 and B2 for their band-passes, the response is 1 + c B1 + c B2 (1 + k B1), in which c and k follow from the two widths of the band (derived, and equal to the product in the tests of the response). A sample is therefore loaded and stored once. With two loops, one for each filter, the bell cost 9,800 more at rest and 13,900 more moving. Both functions of this loop run from RAM, where they take 2.5 KB. This shortens the slowest block of the costliest scene of the emulator checks by 2% of its length (calculated by the model of the caches). The second filter of a cut with 24 dB has a pass behind the first one, which an EQ without such a cut leaves out. In a single loop over both filters of each band, the EQ at rest took 32,110 to 32,840, because the preparation of each band grew. A new type runs two equalizers for 512 frames, so it costs their figure twice for this time.
+
 The filter does not need the FFT unit that the owner asked about. A filter through the FFT has to collect a block of samples first, so it would add a delay of a block or more.
 
-A change of the insert runs the old and the new one for 256 frames, and a change to the EQ for 512. The new EQ hears the input for the first 256 of them without being heard, because it starts at rest and rings at the frequencies that it raises. This makes the change longer and no block dearer. These figures are for the block in which the change begins, with the creation of the new kernel:
+A change of the insert runs the old and the new one for 256 frames, and a change to the EQ for 512. A new type of a band is such a change, from the EQ to a new one, because a band that takes another type at once clicks. The new EQ hears the input for the first 256 of them without being heard, because it starts at rest and rings at the frequencies that it raises. This makes the change longer and no block dearer. These figures are for the block in which the change begins, with the creation of the new kernel:
 
 | Change | Slots | Slots and modulation |
 | --- | --- | --- |
@@ -1607,11 +1628,13 @@ A change of the insert runs the old and the new one for 256 frames, and a change
 | One slot, from the compressor to the gate | 28,851 | 50,383 |
 | One slot, from the gate to the ring modulator | 27,335 | 46,258 |
 | One slot, from a distortion to a new one | 42,505 | 61,123 |
-| One slot, from an EQ to a new one, the dearest of one slot | 78,943 | 104,925 |
+| One slot, from an EQ to a new one, the dearest of one slot without a steep band | 78,943 | 104,925 |
 | Three slots at once, from three EQs to a new EQ, a filter, and a compressor | 176,084 | 210,982 |
 | Three slots at once, from three EQs to three distortions | 163,214 | 188,398 |
 | Three slots at once, from three distortions to three EQs | 192,706 | 237,181 |
 | Three slots at once, from three EQs to three new ones, the dearest | 231,809 | 276,284 |
+
+The EQs of this table have no steep band. With a steep bell in the old and in the new one, a change takes about 16,000 more for each slot, because the old one rests and the new one moves (calculated from the table of the types above).
 
 The modulation is dearer in such a block, because the patch changes too. The other figures leave out this block. The kernel `inserts` changes three slots at once and takes 169,217 with the modulation in its slowest block. The other cases come from trials with other modules in it. A change of a filter's `Type` takes 10,400 more for the length of its fade (measured in an earlier build).
 
@@ -1892,7 +1915,7 @@ The table is in `overload::costs`, with the origin of each figure, and nowhere e
 - the end of a bass drum, whose ring-down costs more than that of the hits in the kernels
 - the level, the pan, and the settings of a single hit, and the start of its modulators, for which it adds a constant
 
-The fixed cost of a track is the sum of `CHANNEL` and one `InsertKind::cost` for each slot. The channel includes three empty slots. An EQ has two kinds, `EqAtRest` and `Eq`, because one whose bands move costs more than one at rest. A distortion has two as well, `Distortion` for the soft curve alone and `DistortionWithOptions` for everything else. The second one takes the figure of the dearest case, so it counts a type without other options too high. A filter with 24 dB per octave is a `SteepFilter`. A voice of a synthesizer costs up to 5 more with such a filter, so with a usual patch it counts as a `Synthesizer` and not as a `PlainSynthesizer`. The table does not cover such a voice if every parameter moves too. The caller of the plan has to say which one it is.
+The fixed cost of a track is the sum of `CHANNEL` and one `InsertKind::cost` for each slot. The channel includes three empty slots. An EQ has four kinds, `EqAtRest` and `Eq`, because one whose bands move costs more than one at rest, and `SteepEqAtRest` and `SteepEq` for one in which any band has a second filter. These two take the figure of the dearest steep type, which is a low cut at rest and a bell while the bands move. A distortion has two as well, `Distortion` for the soft curve alone and `DistortionWithOptions` for everything else. The second one takes the figure of the dearest case, so it counts a type without other options too high. A filter with 24 dB per octave is a `SteepFilter`. A voice of a synthesizer costs up to 5 more with such a filter, so with a usual patch it counts as a `Synthesizer` and not as a `PlainSynthesizer`. The table does not cover such a voice if every parameter moves too. The caller of the plan has to say which one it is.
 
 The function `plan` relies on no value. The table rounds up to thousands, and to hundreds for a ring-down, for a channel, and for the plan itself. The examples below use round figures near those of the synthesizer, which are 30 for a new voice and 25 for each later block if every parameter moves, and 25 and 20 with a usual patch.
 
@@ -2187,7 +2210,7 @@ An ordinary song has fewer voices than `song-busy` and does not start all of the
 Stealing frees only voices. On CPU1, 225 for the mixer and 129 for the channels of two tracks with two distortions and a filter each are fixed, which is 48% of its limit. On CPU0, 129 are fixed, which is 35%. These costs also stay:
 
 - The modulation. If all connections are used, two synthesizer tracks take 46 for it.
-- A change of an insert, in which the old and the new one both run. The dearest one, from an EQ to a new one, takes 79 in one slot, against 44 after it (Section 8.1). A movement of the reverb decay also stays.
+- A change of an insert, in which the old and the new one both run. The dearest one, from an EQ to a new one, takes 79 in one slot, or about 95 with a steep band in both (calculated), against 44 after it (Section 8.1). A movement of the reverb decay also stays.
 - The sequencer, whose cost on the unit is unknown, and cache misses.
 - Dear inserts, such as several EQs on one track.
 
@@ -2217,8 +2240,8 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 | Part | Limit in bytes | Basis |
 | --- | --- | --- |
 | `TrackModulation` | 6,144 | 5,624 with 4 voices (Section 6 of `docs/design/modulation.md`) |
-| Two instruments | 5,632 | 2 x 2,816. The kit is the largest one, as described below. |
-| Three insert slots, two states each | 1,536 | 6 x 256. The EQ, the largest kernel, has 204. |
+| An instrument, and room that is left of a second one | 4,864 | 2,816 + 2,048. The kit is the largest one, as described below. |
+| Three insert slots, two states each | 2,304 | 6 x 384. The EQ, the largest kernel, has 332. |
 | Output block with the send levels | 1,088 | 2 x 128 x 4, and 2 levels per tick |
 | Channel with its parameter indices, and report | 512 | 2 bytes for each number, up to the largest one of the module. An instrument holds its own indices, and an insert finds its parameters by the first one. |
 | Reserved for the delay lines of inserts | 9,216 | 768 stereo frames of 16 bits, or 17 ms, in each of 3 slots |
@@ -2226,20 +2249,20 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 | Reserve | 448 | |
 | Total | 32,768 | |
 
-These sizes hold for a target with addresses of 32 bits. They were measured with `size_of`, except the calculated ones:
+These sizes hold for a target with addresses of 32 bits. They were measured with `size_of`:
 
 | Type | Bytes |
 | --- | --- |
-| `Engine` | 52,864 |
-| `Track` | 11,480, of the 15,360 that the limits allow without the reserved rows |
+| `Engine` | 56,080 |
+| `Track` | 12,272, of the 15,360 that the limits allow without the reserved rows |
 | `TrackModulation` | 5,624 |
 | `Kit`, `Synthesizer`, `Sampler` | 2,796, 2,620, and 1,304 |
-| `InsertSlot` | 476 |
+| `InsertSlot` | 740 |
 | `TrackAudio` | 1,056 |
-| `TrackReport`, `Channel` | 128 (calculated) and 104 |
+| `TrackReport`, `Channel` | 192 and 104 |
 | `Mixer`, without the lines of the delay and the reverb | 6,928 |
 
-A track has one instrument, because the old one fades out before the new one starts (Section 9). The second instrument of the table is therefore free. The fade and what waits for its end take 272 bytes of the track (calculated).
+A track has one instrument, because the old one fades out before the new one starts (Section 9). The room for a second one in the table is therefore free, and the slots took 768 bytes of it for the types of the EQ. The fade and what waits for its end take 272 bytes of the track (calculated).
 
 The largest parts of the kit are the last two ticks of its 4 voices, with 1,024 bytes, and the state of 4 hits, with 372 each. The largest model, `Metal`, takes 328 bytes. A hit shares its memory between a model and the parts of a hybrid hit, because it never has both, and the noise shares the memory of the decoder. The kit needs no `ParameterTable`, because its parameters follow each other in the patch.
 
@@ -2568,7 +2591,7 @@ pub fn check_instruments(kinds: [Option<ModuleKind>; TRACKS]) -> Result<(), Inst
 - `Sampler`, `Chops`, and `Waveform` are described in Sections 4.2.2 to 4.2.5.
 - `MixerChange` names a parameter by its number in Section 8.2. `Mixer::apply` returns `MixerError::UnknownParameter` for any other number and then changes nothing.
 - `Pressure` has the levels 0 to 3 and is in the module `overload`, whose other types Section 10.1 describes. `raised` and `lowered` move it by one level and stop at the ends.
-- `TrackReport` holds the counters of Section 10.2, the peak of each channel, the values of up to 12 shown parameters, as many as an insert has, and the position of each modulator after the last block, for its picture. `record` raises the counter of a `Fault`, which stays at its largest value once it is full. The peaks are those of the last block.
+- `TrackReport` holds the counters of Section 10.2, the peak of each channel, the values of up to 16 shown parameters, as many as an insert has, and the position of each modulator after the last block, for its picture. `record` raises the counter of a `Fault`, which stays at its largest value once it is full. The peaks are those of the last block.
 - `SAMPLER_VOICES` is the number of chops that sound at a time beside the tail (Section 4.2.10).
 - `SOUNDING_HITS` and `SYNTHESIZER_VOICES` are the constant `VOICES` of `vave-mod`, so the number 4 is stated once, there.
 - `Recording::new` checks that the data consists of whole blocks of its format (Section 4.2.1), that the last stated sample lies in the last block, that every step index is at most 88, that the rate is above 0 and finite, and that there are 1 to 4 bars. It refuses a recording without samples and one with whole surplus blocks (proposal). The type `Samples` of each decoder reads the blocks, so that only the decoder knows their layout. `Recording::new` runs when a project or a sample set is loaded and not in the audio path.

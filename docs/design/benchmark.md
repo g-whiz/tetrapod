@@ -39,7 +39,7 @@ All kernels are written from the cited descriptions, and no code is copied. The 
 | Filter | State-variable filter with trapezoidal integration, and low, band, and high outputs [SVF]. One pole gives 6 dB per octave, and a second stage 24. | 100 bytes | Stereo |
 | Distortion | Soft clip x - 4x^3/27 up to x = 1.5, and 1 beyond, with first-order antiderivative antialiasing [ADAA]. Below an input step of 0.01 it uses the curve at the midpoint. Section 7.3 of `docs/design/engine.md` describes the other types and options. | 172 bytes | Stereo |
 | Compressor | Feedforward, with a soft knee and smoothing in decibels [COMP]. The channels share one gain, computed every 8 frames and ramped. | 64 bytes | Stereo |
-| EQ | Low shelf, two peaks, and high shelf with the responses of [COOKBOOK], as state-variable filters with trapezoidal integration [SVF] | 204 bytes | Stereo |
+| EQ | Low shelf, two bells, and high shelf with the responses of [COOKBOOK], or cuts and notches, as state-variable filters with trapezoidal integration [SVF] | 332 bytes | Stereo |
 | Gate | Opens at a peak of the louder channel, and closes 6 dB below the threshold after a hold time. The channels share one gain, which follows an exponential curve, computed every 8 frames and ramped. | 64 bytes | Stereo |
 | Ring modulator | Product of the signal and a sine from `sine` of `vave-dsp`, mixed with the signal | 32 bytes | Stereo |
 | Delay | 16-bit line at half the rate, with a half-band filter, interpolation from 8 points, and feedback | 128 bytes | Stereo, plus `line: &mut [i16]` |
@@ -70,6 +70,17 @@ The filter computes its coefficients for groups of 8 frames, and only while a pa
 The EQ computes its coefficients for groups of 16 frames, and only while a band moves. What each filter adds to its input moves with every frame, because stairs of 16 frames would add a tone to a jump of a gain.
 
 Its bands are filters like the one of the row `Filter` [SVF]. Without an input, the sum of the squares of the two states of such a band cannot grow: it falls in each frame by the square of the band-pass, times 4, the angle, and the damping (calculated). This holds for any order of angles and dampings above 0, so no movement of a parameter makes the EQ unstable.
+
+The other types use the same filters (calculated by this project):
+
+| Type | Filters |
+| --- | --- |
+| Cut with 6 dB per octave | One, with a damping of 2 and a zero that hides one of its two poles |
+| Cut with 12 or 24 dB per octave | One or two, with the dampings of a Butterworth filter |
+| Notch with 6 dB per octave | One, that of a bell whose numerator has no width |
+| Bell or notch with 12 dB per octave | Two, whose frequencies lie at the same distance above and below that of the band. They come from a Butterworth low-pass of two poles that is moved to the frequency of the band. |
+
+A cut is thus a shelf that leaves nothing, and a cut with up to 12 dB per octave takes the same time as a shelf. A bell has half its decibels at two frequencies, and a notch lowers the level by 3 dB at two. At each slope, their distance is the frequency of the band divided by Q.
 
 Biquads were rejected. Their state holds a part of the output, and a peak that jumped between 1,803 and 55 Hz made them grow by 453 dB in 2 s (measured on the host). While a parameter moves, the bands are a trade against biquads whose coefficients hold for groups of 8 frames:
 
@@ -133,7 +144,7 @@ The test profile optimizes `vave-dsp`, because some tests run minutes of sound. 
 | Filter | Within 0.1 dB of the analytic response above -60 dB, from 20 Hz to 18 kHz, for cutoffs of 100 Hz, 1 kHz, and 8 kHz and Q of 0.5, 2, and 20. For a 440 Hz sine and a cutoff that moves on every control tick, everything from 2 kHz up is at least 60 dB below the sine. |
 | Distortion | A small signal keeps its level to 0.1 dB up to 1 kHz. Above, the antialiasing takes treble away: 0.6 dB at 5 kHz and 2.4 dB at 10 kHz, each to 0.1 dB. For a 1,245 Hz sine at 20 dB of drive, the aliases below 10 kHz have at least 10 dB less power than with the plain curve, for each of the 6 curves. |
 | Compressor | Within 0.1 dB of the static curve of [COMP] for constant inputs from -60 to 0 dBFS, and attack and release times within 5%. The limit applies to the time constant. The gain follows in groups of 8 frames, which may add up to 7 frames (0.16 ms, calculated). With jumping settings, within 0.00002 of a model of 64 bits. |
-| EQ | Within 0.1 dB of the analytic response from 20 Hz to 18 kHz, for bands from 40 Hz, Q up to 4, and gains of -18, 0, and 18 dB. For steps of 1/128 of a band under a full tone of 40 Hz, everything from 500 Hz up is below -48.5 dB, apart from the gain of the low shelf, which changes the level of the tone itself. |
+| EQ | Within 0.1 dB of the analytic response from 20 Hz to 18 kHz, for bands from 40 Hz, Q up to 4, and gains of -18, 0, and 18 dB, and the same for every type. For steps of 1/128 of a band under a full tone of 40 Hz, everything from 500 Hz up is below -48.5 dB, apart from the gain of the low shelf, which changes the level of the tone itself. |
 | Gate | Within 0.00002 of a model of 64 bits, for noise whose level and settings jump. Attack, hold, and release times within 5%, with up to 16 frames for the groups. Silence stays exactly silent. |
 | Ring modulator | Within 0.0001 of the formula in 64 bits over 256 frames, with a change of both parameters. Silence stays exactly silent. |
 | Delay, reverb | An impulse returns from the delay at the set frame. A repeat at any time, also between two frames, loses at most 1 dB at 8 kHz. For a 1 kHz sine at -6, -26, and -40 dBFS, the level after 30 repeats at a feedback of 0.9 is within 5% of the set fall in decibels, and the decay time of the reverb is within 20% of the setting. After 60 s of noise at the longest decay, the output is finite and then falls to exactly 0. |
@@ -188,7 +199,7 @@ The constructor `new` takes the parameters in the order of this table. A functio
 | `filter` | `Filter` | `Response`, `Cutoff`, `Resonance` |
 | `distortion` | `Distortion` | `Drive`, and `Options` with `Kind`, `Bias`, `Tone`, and `Mix` |
 | `compressor` | `Compressor` | `Threshold`, `Ratio`, `Knee`, `Attack`, `Release`, `Makeup` |
-| `eq` | `Eq` | `Shelf` (low), `Peak`, `Peak`, `Shelf` (high) |
+| `eq` | `Eq` | `Shelf` (low), `Bell`, `Bell`, `Shelf` (high) |
 | `gate` | `Gate` | `Threshold`, `Floor`, `Attack`, `Hold`, `Release` |
 | `ring_modulator` | `RingModulator` | `Frequency`, `Mix` |
 | `delay` | `Delay` | `Time`, `Feedback` |

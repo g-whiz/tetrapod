@@ -137,6 +137,7 @@ impl EffectKind {
                 [Some(2), Some(4), Some(7), Some(10)],
                 [Some(1), Some(3), Some(6), Some(9)],
                 [None, Some(5), Some(8), Some(11)],
+                [Some(12), Some(13), Some(14), Some(15)],
             ],
             Self::Compressor => &[
                 [Some(1), Some(2), Some(3), Some(6)],
@@ -168,7 +169,8 @@ pub(crate) mod distortion {
     pub(crate) const LEVEL: u8 = 6;
 }
 
-/// The two shelves have a frequency and a gain, and the two peaks between them a width too.
+/// The lowest and the highest band have a frequency and a gain, and the two between them a width
+/// too. Every band has a type.
 pub(crate) mod eq {
     pub(crate) const LOW_FREQUENCY: u8 = 1;
     pub(crate) const LOW_GAIN: u8 = 2;
@@ -181,6 +183,10 @@ pub(crate) mod eq {
     pub(crate) const HIGH_FREQUENCY: u8 = 9;
     pub(crate) const HIGH_GAIN: u8 = 10;
     pub(crate) const MIX: u8 = 11;
+    pub(crate) const LOW_TYPE: u8 = 12;
+    pub(crate) const FIRST_TYPE: u8 = 13;
+    pub(crate) const SECOND_TYPE: u8 = 14;
+    pub(crate) const HIGH_TYPE: u8 = 15;
 }
 
 pub(crate) mod compressor {

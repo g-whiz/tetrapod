@@ -215,6 +215,10 @@ pub enum InsertKind {
     EqAtRest,
     /// An equalizer of which any band moves.
     Eq,
+    /// An equalizer whose bands rest, of which one has the steepest slope of its type.
+    SteepEqAtRest,
+    /// Such an equalizer of which any band moves.
+    SteepEq,
     /// A compressor.
     Compressor,
     /// A gate.
@@ -227,7 +231,8 @@ impl InsertKind {
     /// Returns what an insert of this kind costs in a slot, without its modulation.
     ///
     /// The figures come from the kernels `insert-*`, without [`INSERT_MIX`]. All parameters move, except those of
-    /// [`EqAtRest`](Self::EqAtRest) and the options of [`Distortion`](Self::Distortion). A
+    /// [`EqAtRest`](Self::EqAtRest) and [`SteepEqAtRest`](Self::SteepEqAtRest) and the options of
+    /// [`Distortion`](Self::Distortion). A
     /// distortion gets the signal that takes the longest. While an insert changes, the
     /// old and the new one both count.
     #[must_use]
@@ -238,7 +243,9 @@ impl InsertKind {
             Self::Distortion => 22_200,
             Self::DistortionWithOptions => 69_300,
             Self::EqAtRest => 28_800,
-            Self::Eq => 40_500,
+            Self::Eq => 40_900,
+            Self::SteepEqAtRest => 36_100,
+            Self::SteepEq => 50_500,
             Self::Compressor => 9_800,
             Self::RingModulator => 9_400,
             Self::Gate => 6_600,

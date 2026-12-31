@@ -29,6 +29,10 @@ const START_MILLIS: u64 = 1_500;
 const PRESS_MILLIS: u64 = 50;
 /// A new page is complete after this time.
 const PAGE_MILLIS: u64 = 300;
+/// The longest time from a button to a complete page. It may only fall.
+const LONGEST_PAGE_MILLIS: u64 = 270;
+/// The time after which an incomplete page is given up.
+const PAGE_LOOK_MILLIS: u64 = 2 * LONGEST_PAGE_MILLIS;
 /// The time in which the sounds of a scene come in.
 const LAUNCH_MILLIS: u64 = 1_700;
 /// The image counts its pictures in each second, so each of these looks takes a bit longer.
@@ -70,6 +74,12 @@ const STEEP: i32 = 1;
 /// The turns of SELECT from the first type of a distortion to the sine fold, which needs the most
 /// cycles.
 const SINE_FOLD: i32 = 4;
+/// The page of an equalizer with the frequencies of its bands, and the one with their types.
+const FREQUENCY_PAGE: usize = 1;
+const TYPE_PAGE: usize = 3;
+/// The knob of a bell of an equalizer, and its turns to 12 dB per octave. No equalizer sounds with
+/// more than one steep band.
+const STEEP_PEAK: (u8, i32) = (VALUE_KNOBS[1], 1);
 /// The turns from a whole mix to one of a half, which needs the unchanged signal too.
 const HALF_MIX: i32 = -25;
 /// The page of a synthesizer with its filter, and the turns of its first knob that lead to the
@@ -133,9 +143,9 @@ pub enum SceneSetup {
     /// They do both, and let the modulators also move an equalizer on each track.
     Everything,
     /// They do both, stretch each chop, let two chops sound beside the tail of a third one, move
-    /// the cycles, make each filter steep, choose the
-    /// distortion that needs the most time, with a bias and a tone, and mix each effect with the
-    /// unchanged signal. A macro of a synthesizer moves 8 values.
+    /// the cycles, make each filter and a band of an equalizer steep, move the frequencies of
+    /// all its bands, choose the distortion that needs the most time, with a bias and a tone, and
+    /// mix each effect with the unchanged signal. A macro of a synthesizer moves 8 values.
     Costliest,
 }
 
@@ -212,9 +222,18 @@ fn assign_modulators(script: &mut Script) -> Result<(), PrototypeError> {
     script.turn(SELECT, 1 - TRACKS)
 }
 
-/// Lets each modulator of every track move a value of the equalizer in the last slot, and selects
-/// the first track again.
-fn move_effects(script: &mut Script) -> Result<(), PrototypeError> {
+/// Turns the pages of an effect up.
+fn open_page(script: &mut Script, page: usize) -> Result<(), PrototypeError> {
+    for _ in 0..page {
+        script.tap(OCTAVE_UP)?;
+        script.expect_new_value("a page of an effect")?;
+    }
+    Ok(())
+}
+
+/// Lets each modulator of every track move a value on this page of the equalizer in the last slot,
+/// and selects the first track again.
+fn move_effects(script: &mut Script, page: usize) -> Result<(), PrototypeError> {
     for track in 0..TRACKS {
         if track > 0 {
             script.turn(SELECT, 1)?;
@@ -223,6 +242,7 @@ fn move_effects(script: &mut Script) -> Result<(), PrototypeError> {
         script.turn(SELECT, LAST_SLOT)?;
         script.tap(EDIT)?;
         script.expect_new_screen("EDIT on an effect")?;
+        open_page(script, page)?;
         assign_each_knob(script)?;
         script.expect_new_screen("LFO and the knobs on an effect")?;
         script.key(LFO, false)?;
@@ -256,6 +276,7 @@ fn assign_macro(script: &mut Script) -> Result<(), PrototypeError> {
     script.turn(SELECT, LAST_SLOT)?;
     script.tap(EDIT)?;
     script.expect_new_screen("EDIT on an equalizer")?;
+    open_page(script, FREQUENCY_PAGE)?;
     script.key(LFO, true)?;
     assign(script)?;
     for _ in 0..3 {
@@ -308,8 +329,9 @@ fn stretch_chops(script: &mut Script) -> Result<(), PrototypeError> {
     script.turn(SELECT, -1)
 }
 
-/// Makes the filters in the first slot and in the synthesizers steep, and gives the distortion in
-/// the second slot its slowest type and all of its options. Selects the first track again.
+/// Makes the filters in the first slot and in the synthesizers and one band of the equalizer in the
+/// last slot steep, and gives the distortion in the second slot its slowest type and all of its
+/// options. Selects the first track again.
 fn choose_costliest(script: &mut Script) -> Result<(), PrototypeError> {
     let [first, bias, tone, last] = VALUE_KNOBS;
     for track in 0..TRACKS {
@@ -337,6 +359,15 @@ fn choose_costliest(script: &mut Script) -> Result<(), PrototypeError> {
             script.turn(knob, HALF_MIX)?;
         }
         script.expect_new_value("the mixes of a filter and an equalizer")?;
+        script.turn(SELECT, 1)?;
+        script.tap(EDIT)?;
+        script.expect_new_screen("EDIT on the bands of an equalizer")?;
+        open_page(script, TYPE_PAGE)?;
+        let (knob, turns) = STEEP_PEAK;
+        script.turn(knob, turns)?;
+        script.expect_new_value("the types of an equalizer")?;
+        script.tap(HOME)?;
+        script.expect_new_screen("HOME from an equalizer to the slots")?;
         for _ in 0..2 {
             script.tap(HOME)?;
         }
@@ -396,6 +427,9 @@ pub struct SceneLoad {
     pub gaps: usize,
     /// The time from the button to the complete page of the drum kit, in milliseconds.
     pub page: u64,
+    /// The same for the page of each insert effect of the drum kit and for the way back to the
+    /// overview, if the drum kit has effects.
+    pub further_pages: Option<[u64; 4]>,
 }
 
 impl fmt::Display for SceneLoad {
@@ -422,6 +456,12 @@ impl fmt::Display for SceneLoad {
             write!(
                 f,
                 ". The slowest block takes {first}, {second}, and {third} while knobs turn on the pages of the three effects"
+            )?;
+        }
+        if let Some([first, second, third, overview]) = self.further_pages {
+            write!(
+                f,
+                ", the pages of the effects are complete after {first}, {second}, and {third} ms, and the overview after {overview} ms"
             )?;
         }
         if let Some((slowest, pictures)) = self.macros {
@@ -458,14 +498,14 @@ impl ChipScript {
             SceneSetup::Everything => {
                 add_effects(&mut script)?;
                 assign_modulators(&mut script)?;
-                move_effects(&mut script)
+                move_effects(&mut script, 0)
             }
             SceneSetup::Costliest => {
                 add_effects(&mut script)?;
                 assign_modulators(&mut script)?;
                 stretch_chops(&mut script)?;
                 choose_costliest(&mut script)?;
-                move_effects(&mut script)?;
+                move_effects(&mut script, FREQUENCY_PAGE)?;
                 assign_macro(&mut script)
             }
         });
@@ -540,10 +580,13 @@ impl ChipScript {
     }
 
     /// Arms the track with the macro on the overview, and turns the macro from one end to the
-    /// other. Returns the slowest block and the fewest pictures in a second.
+    /// other. Returns the slowest block and the fewest pictures in a second. It waits before the
+    /// first turn, because a report tells of the last complete second, and this must not be one
+    /// in which the page before was still drawn.
     fn turn_macro(&mut self, scene: usize) -> Result<(u16, u8), String> {
         self.turn(SELECT, MACRO_TRACK, PRESS_MILLIS)?;
         self.tap(REC)?;
+        self.wait(LOOK_MILLIS, |_| ())?;
         self.load()?;
         let (mut slowest, mut pictures) = (0, u8::MAX);
         let turns_in_a_look = usize::try_from(LOOK_MILLIS / TURN_MILLIS).unwrap_or(MACRO_TURNS);
@@ -573,6 +616,31 @@ impl ChipScript {
         self.wait(PAGE_MILLIS, |_| ())
     }
 
+    /// Presses a button that opens a page, and returns the time until this is complete.
+    fn open(&mut self, id: u8, scene: usize, page: &str) -> Result<u64, String> {
+        self.display.forget();
+        let start = self.script.board.soc().periph.ms();
+        self.tap(id)?;
+        loop {
+            let now = self.script.board.soc().periph.ms();
+            match self.display.page_after(start, now) {
+                Some(millis) if millis <= LONGEST_PAGE_MILLIS => return Ok(millis),
+                Some(millis) => {
+                    return Err(format!(
+                        "scene {scene} takes {millis} ms to show {page}, and {LONGEST_PAGE_MILLIS} are allowed"
+                    ));
+                }
+                None if now - start > PAGE_LOOK_MILLIS => {
+                    return Err(format!(
+                        "scene {scene} has not completed {page} after {} ms, and {LONGEST_PAGE_MILLIS} are allowed",
+                        now - start
+                    ));
+                }
+                None => self.wait(TURN_MILLIS, |_| ())?,
+            }
+        }
+    }
+
     /// Turns the knobs on the overview, on the first page of the drum kit, and on the page of
     /// each of its effects, and a macro of an armed track. Notes the slowest blocks, and how long the first page takes to open.
     fn turn_all_knobs(
@@ -582,34 +650,26 @@ impl ChipScript {
         extent: SceneExtent,
     ) -> Result<(), String> {
         let overview = self.turn_knobs(result.scene, extent)?;
-        self.display.forget();
-        let start = self.script.board.soc().periph.ms();
-        self.tap(ENV)?;
-        let now = self.script.board.soc().periph.ms();
-        result.page = self.display.page_after(start, now).ok_or_else(|| {
-            format!(
-                "scene {} shows no complete page of the drum kit after ENV",
-                result.scene
-            )
-        })?;
+        result.page = self.open(ENV, result.scene, "a page of the drum kit")?;
         result.turning = [overview, self.turn_knobs(result.scene, extent)?];
         if !setup.has_effects() {
             return Ok(());
         }
         self.tap(HOME)?;
         self.tap(FX)?;
-        let mut slowest = [0; 3];
-        for (slot, slowest) in slowest.iter_mut().enumerate() {
+        let (mut slowest, mut pages) = ([0; 3], [0; 4]);
+        for (slot, (slowest, page)) in slowest.iter_mut().zip(&mut pages).enumerate() {
             let clicks = if slot == 0 { -LAST_SLOT } else { 1 };
             self.turn(SELECT, clicks, PRESS_MILLIS)?;
-            self.tap(EDIT)?;
+            let name = format!("the page of effect {}", slot + 1);
+            *page = self.open(EDIT, result.scene, &name)?;
             *slowest = self.turn_knobs(result.scene, extent)?;
             self.tap(HOME)?;
         }
-        result.effects = Some(slowest);
+        self.tap(HOME)?;
+        pages[3] = self.open(HOME, result.scene, "the overview")?;
+        (result.effects, result.further_pages) = (Some(slowest), Some(pages));
         if setup == SceneSetup::Costliest {
-            self.tap(HOME)?;
-            self.tap(HOME)?;
             result.macros = Some(self.turn_macro(result.scene)?);
         }
         Ok(())
@@ -638,6 +698,7 @@ impl ChipScript {
             gap_strips: (0, 0),
             gaps: 0,
             page: 0,
+            further_pages: None,
         };
         self.display.forget();
         let start = self.script.board.soc().periph.ms();

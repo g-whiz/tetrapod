@@ -237,6 +237,16 @@ pub(crate) const KERNELS: &[Kernel] = &[
         (20, 0xcdee_117d_da6c_9a19),
     ),
     Kernel::from_state(
+        "insert-eq-steep-at-rest",
+        |memory, emit| inserts::run_single(memory, &inserts::STEEP_EQ_AT_REST, emit),
+        (20, 0xd8a0_21fb_1c13_c25b),
+    ),
+    Kernel::from_state(
+        "insert-eq-steep",
+        |memory, emit| inserts::run_single(memory, &inserts::STEEP_EQ, emit),
+        (20, 0x88a7_4fbc_dde0_3b61),
+    ),
+    Kernel::from_state(
         "insert-compressor",
         |memory, emit| inserts::run_single(memory, &inserts::ONE_COMPRESSOR, emit),
         (20, 0xbcc6_6c0b_48d9_1964),
