@@ -228,25 +228,47 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
     }),
 ];
 
-/// The scenario of a build that also looks beside the running second processor. A build that
+/// The scenarios of a build that also looks beside the running second processor. A build that
 /// writes the sector never turns the flash window off while that one runs.
-pub(crate) const BESIDE_SCENARIOS: &[Scenario] = &[(
-    "exception of the second processor while the flash window is off",
-    |images| {
-        let mut unit = images.test(PATIENT);
-        unit.crash_cpu1_without_window()?;
-        let mut unit = starts_normally(unit)?;
-        unit.reach_main_loop()?;
-        let found = ask(&mut unit)?;
-        if found.refusal == Refusal::SecondProcessor as u8 {
-            Ok(unit)
-        } else {
-            Err(format!(
-                "the look beside a stopped processor gives {found:?}"
-            ))
-        }
-    },
-)];
+pub(crate) const BESIDE_SCENARIOS: &[Scenario] = &[
+    (
+        "exception of the second processor while the flash window is off",
+        |images| {
+            let mut unit = images.test(PATIENT);
+            unit.crash_cpu1_without_window()?;
+            let mut unit = starts_normally(unit)?;
+            unit.reach_main_loop()?;
+            let found = ask(&mut unit)?;
+            if found.refusal == Refusal::SecondProcessor as u8 {
+                Ok(unit)
+            } else {
+                Err(format!(
+                    "the look beside a stopped processor gives {found:?}"
+                ))
+            }
+        },
+    ),
+    (
+        "flash chip that changes beside the second processor",
+        |images| {
+            let mut unit = images.test(PATIENT);
+            let first = COMMANDS_PER_LOOK * usize::from(LOOKS);
+            unit.run_until_store(|store| !store.is_window_off() && store.log.len() > first)?;
+            store(&mut unit)?.port.set_variant(Variant {
+                identifier: [0x85, 0x60, 0x14],
+                ..Variant::new(1, 1)
+            });
+            let mut unit = starts_normally(unit)?;
+            unit.reach_main_loop()?;
+            let found = ask(&mut unit)?;
+            if (found.refusal, found.looks) == (Refusal::Chip as u8, LOOKS) {
+                Ok(unit)
+            } else {
+                Err(format!("the chip that has changed late gives {found:?}"))
+            }
+        },
+    ),
+];
 
 pub(crate) fn store(unit: &mut Unit) -> Result<&mut StoreBoard, String> {
     unit.bus().store_board()
