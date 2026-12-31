@@ -51,7 +51,11 @@ There is one FM-1, called the unit, and no spare. An agent MUST read `docs/desig
     - A branch is merged when its quick checks have passed, without waiting for the complete CI run. Step 5 of "Workflow" lists the code that also needs a full review and the complete CI run before the merge. The owner decided this on 2026-12-31.
     - If the complete CI run on `main` fails, its repair goes before all other work, and nothing else is merged until then.
     - Nothing is flashed to the unit from a commit without a complete successful CI run. `just flash-check` is still needed.
-    - The owner's go-ahead in the current session is needed to open a pull request that is ready for review, mark a draft ready, post a comment or a review, resolve a thread, and create a release or a tag.
+    - The owner's go-ahead in the current session is needed to open a pull request that is ready for review, mark a draft ready, post a comment or a review, resolve a thread, and create a release or a tag, except as the next item says.
+    - Each new playable version written to the unit gets a version number, a tag, and release notes. Silent test builds and repeated writes of a tagged commit get none of them. The owner decided this on 2026-12-31.
+      - The agent runs `just version-bump VERSION` before the complete CI run and `just flash-check`, because the number changes the bytes of the image. After the bump, `just toolchain-install` runs once per computer.
+      - After the verified write, the coordinating agent runs `just version-tag COMMIT "YYYY-MM-DD HH:MM"` with the time of the write in UTC, and then publishes the release notes as a GitHub pre-release without attached files. Neither step needs another go-ahead.
+      - The release notes address the player in the sections New, Changed, Fixed, and Known Problems. They name no person, computer, or device identifier.
     - `just interface-page-publish COMMIT` publishes the pages of the simulation and of the emulator, and everyone can see them. COMMIT is the commit of `main` that was reviewed for publishing. The owner approved publishing the simulation on 2026-12-24, and the emulator with the image `vave-prototype` on 2026-12-26. Before each deploy, the conditions in Section 5.3 of `docs/design/interface-code.md` MUST be true. A new kind of content on a page needs the owner's approval again.
     - Nobody force-pushes `main`.
 12. Documents, API documentation, commit messages, and recipe help use Canadian English and ASCII punctuation.
@@ -208,6 +212,7 @@ What changed decides which rows apply. Hard Rule 17 says which long checks the a
 | `scripts/once` | `just once-self-test`, `just check-shell` |
 | `scripts/emulator-queue`, `scripts/emulator-runner`, or `scripts/host-cargo` | `just emulator-queue-self-test`, `just check-shell`. `just emulator-queue` shows what runs in all worktrees and what waits. |
 | The scripts of the flash gate | `just flash-gate-self-test`, `just check-shell` |
+| `scripts/version-number` | `just version-number-self-test`, `just check-shell` |
 | `scripts/interface-page` | `just interface-page-self-test`, `just check-shell` |
 | `scripts/publish-page`, or the scripts that build the pages | `just publish-page-self-test`, `just page-files-self-test`, `just interface-page-build`, `just emulator-page-build`, `just check-shell` |
 | A checker | Its recipe that ends in `-self-test` |
