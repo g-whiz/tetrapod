@@ -881,7 +881,7 @@ unit-step NUMBER:
 unit-step-unattended NUMBER:
     @scripts/flash-gate step-unattended "$1"
 
-# Time the songs of the test build on both processors, with nobody at a terminal, and print the table of core-times. Only the coordinating agent runs it, after a flash of vave-firmware-test that the owner has approved in the chat of the current session. It carries out only step 8 of the test of the second processor, writes no flash, and restarts the unit once through its watchdog. It refuses after any other write, after one whose record names no approval, after a stop, and below a battery count of 565. After an end that starts with failed, nobody sends anything more to the unit, and the owner is told
+# Time the songs of the test build on both processors, with nobody at a terminal, and print the table of core-times. Only the coordinating agent runs it, after a flash of vave-firmware-test that the owner has approved in the chat of the current session. It carries out only step 8 of the test of the second processor, which also plays about 3 s of the demo song without sound, writes no flash, and restarts the unit once at the start through its watchdog, as planned. It refuses after any other write, after one whose record names no approval, after a stop, and below a battery count of 565. After an end that starts with failed, nobody sends anything more to the unit, and the owner is told
 [group('unit')]
 unit-measure-cores:
     @scripts/flash-gate measure-cores

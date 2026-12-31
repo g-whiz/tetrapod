@@ -10,17 +10,20 @@
 //! exactly the voices that the plan names, and leaves out the notes that the plan skips. The
 //! voices end before the first tick, except those of a synthesizer that new notes take over.
 //!
-//! The functions read no clock and change nothing but their own state. Nothing calls them
-//! yet.
+//! The functions read no clock and change nothing but their own state. Nothing calls the plan
+//! yet. [`patch_cost`] estimates a whole track from its patch, for
+//! [`Division::best`](crate::Division::best).
 
 pub mod costs;
 mod cycles;
 mod load;
+mod patch;
 mod plan;
 mod pressure;
 mod tally;
 
 pub use cycles::Cycles;
 pub use load::{NewNote, Sharing, TrackLoad, VoiceLoad, VoiceState};
+pub use patch::patch_cost;
 pub use plan::{CorePlan, TrackPlan, plan};
 pub use pressure::{Budget, Pressure, PressureState};

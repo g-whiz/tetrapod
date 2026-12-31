@@ -32,7 +32,7 @@ use pause::draw_step;
 use silence::Silence;
 use timing::SongTimer;
 #[cfg(feature = "measurement")]
-use timing::SplitTimer;
+use timing::{Demo, SplitTimer};
 
 /// The number of frames that [`App::render`] fills.
 pub const BLOCK_FRAMES: usize = 256;
@@ -160,7 +160,18 @@ pub struct App {
     measurement: Option<SongTimer>,
     /// The same for the measurement of both processors.
     #[cfg(feature = "measurement")]
-    split: Option<SplitTimer>,
+    split: Option<Split>,
+}
+
+/// The parts of the measurement of both processors, one after the other.
+#[cfg(feature = "measurement")]
+#[derive(Debug)]
+enum Split {
+    Demo(Demo),
+    Songs(SplitTimer),
+    /// The songs could not begin, which does not happen. It counts as a wrong block, so that
+    /// nobody takes the times for good.
+    Failed,
 }
 
 /// How far the measurement of both processors is.
@@ -265,8 +276,12 @@ impl App {
         if self.is_measuring() {
             return false;
         }
-        self.split = SplitTimer::start(&mut self.sound, self.clock);
-        self.split.is_some()
+        let Some(demo) = Demo::start(self.clock) else {
+            return false;
+        };
+        self.press_demo_scene(Time::from_millis(0));
+        self.split = Some(Split::Demo(demo));
+        true
     }
 
     /// Takes the next step of the measurement of both processors, of which the longest one
@@ -276,9 +291,22 @@ impl App {
     /// further calls time the first one alone.
     #[cfg(feature = "measurement")]
     pub fn step_split(&mut self, cores: &mut impl for<'a, 'b> Cores<Job<'a, 'b>>) -> BothCores {
-        self.split.as_mut().map_or(BothCores::Off, |split| {
-            split.step(self.session, &mut Inner(cores))
-        })
+        match &mut self.split {
+            None => BothCores::Off,
+            Some(Split::Songs(songs)) => songs.step(self.session, &mut Inner(cores)),
+            Some(Split::Failed) => BothCores::Ended { wrong_blocks: 1 },
+            Some(Split::Demo(demo)) => {
+                let goes_on = self
+                    .sound
+                    .as_mut()
+                    .is_some_and(|sound| demo.step(sound, self.session, &mut Inner(cores)));
+                if !goes_on {
+                    let songs = demo.finish(&mut self.sound);
+                    self.split = Some(songs.map_or(Split::Failed, Split::Songs));
+                }
+                BothCores::Runs
+            }
+        }
     }
 
     /// Returns whether the whole demo song fits and has all of its sounds and breaks. What
@@ -388,6 +416,10 @@ impl App {
             return;
         }
         self.plays_demo = true;
+        self.press_demo_scene(now);
+    }
+
+    fn press_demo_scene(&mut self, now: Time) {
         if let Some(key) = Control::from_number(DEMO_SCENE_KEY) {
             for event in [Event::Press(key), Event::Release(key)] {
                 self.interface.handle(event, self.session, now);
@@ -397,12 +429,14 @@ impl App {
 
     /// Replaces `block` with the next one, which both processors render, and moves the song on.
     ///
-    /// Once the second processor is lost, its tracks stay silent, the overview marks them, and
-    /// each later [`LoadReport`] tells it.
+    /// Once the second processor is lost, the tracks that it had borrowed stay silent, and so may
+    /// others that the first one cannot render in time. The overview marks them, and each later
+    /// [`LoadReport`] tells the loss.
     ///
     /// It is safe to call in the audio path.
     pub fn render(&mut self, block: &mut Block, cores: &mut impl for<'a, 'b> Cores<Job<'a, 'b>>) {
-        let Some(sound) = &mut self.sound else {
+        let is_measuring = self.is_measuring();
+        let Some(sound) = self.sound.as_mut().filter(|_| !is_measuring) else {
             *block = [[0; 2]; BLOCK_FRAMES];
             return;
         };
@@ -413,7 +447,7 @@ impl App {
         }
         if sound.is_alone() && !self.load.has_fault(Fault::Processor) {
             self.load.add_fault(Fault::Processor);
-            for track in Sound::tracks_of_second_processor() {
+            for track in sound.lost_tracks() {
                 self.interface.set_lost(track);
             }
         }
@@ -450,7 +484,8 @@ impl App {
     /// It is safe to call in the audio path.
     pub fn give_way(&mut self) {
         self.load.add_late_block();
-        if let Some(sound) = &mut self.sound {
+        let is_measuring = self.is_measuring();
+        if let Some(sound) = self.sound.as_mut().filter(|_| !is_measuring) {
             sound.drop_voice();
         }
     }
@@ -558,7 +593,7 @@ impl App {
     pub fn take_load(&mut self) -> LoadReport {
         let report = self.load.take_report();
         #[cfg(feature = "measurement")]
-        if let Some(split) = &mut self.split {
+        if let Some(Split::Songs(split)) = &mut self.split {
             return split.take_report(report);
         }
         match &mut self.measurement {

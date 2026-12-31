@@ -59,7 +59,7 @@ mod two_cores;
 pub use blocks::{BLOCK_FRAMES, BlockKernel, LINE_SAMPLES, Process};
 pub use digest::Digest;
 pub use engine::song::{
-    DividedTimes, PlayedSong, ReverbPlace, SongPlayer, SongSequencer, SongState, SplitTimes,
+    DividedTimes, PlayedSong, SongPlayer, SongSequencer, SongState, SplitTimes,
 };
 pub use memory::{EngineMemory, Memory};
 pub use probe::{Beside, Misses, Probes};

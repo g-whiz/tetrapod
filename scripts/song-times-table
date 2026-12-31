@@ -28,8 +28,11 @@ The program prints both beside each other.
 
 With --cores, TIMES holds the output of step 8 of the test of the second processor. The
 program prints what one core alone and both together take for each song, what they take
-as the firmware divides them, with the reverb on each core, and how long work from the
-flash takes on CPU0 beside work of CPU1.
+as the firmware divides them, with the reverb on each core, and what each track takes on
+each core while it changes the core in every block. It also prints the whole block with the
+reverb beside the sum, and with the division that the table of costs gives for the patches.
+Then follow the time before the first exchange, how long reads of more and of less RAM take,
+and how long work from the flash takes on CPU0 beside work of CPU1.
 
 With --instructions, TIMES holds the answers to at least 7 status requests, some seconds
 after the test command time-instructions. The program prints the times of the instructions,
@@ -44,6 +47,9 @@ TRACKS = {
     "drums": ("Synthesizer", "Synthesizer", "Drums", "Drums"),
     "slowest": ("Synthesizer", "Synthesizer", "Drums", "Drums"),
 }
+# The song with changing notes, which only the measurement of both cores plays.
+CORES_SONGS = (*SONGS, "changing")
+CORES_TRACKS = {**TRACKS, "changing": TRACKS["slowest"]}
 MIXER = ("Reverb", "Mix", "Delay", "Limiter")
 PARTS = 11
 LOOP = len(SONGS) * PARTS
@@ -206,6 +212,15 @@ def cycles_of(ticks):
     return ticks * 320 / CRYSTAL_MHZ
 
 
+def division_name(number):
+    """Returns the tracks of CPU1 and the place of the reverb in the division with a number."""
+    places = "on CPU0", "on CPU1", "on CPU1 beside the sum"
+    if number >= 16 * len(places):
+        fail(f"no division has the number {number}")
+    tracks = [str(track + 1) for track in range(4) if number >> track & 1]
+    return f"CPU1 has {' '.join(tracks) or 'no track'}, reverb {places[number // 16]}"
+
+
 def show_cores(path):
     """Prints the measurement of both processors beside each other."""
     parts = "one core", "both cores", "CPU0", "CPU1", "mixer"
@@ -213,15 +228,21 @@ def show_cores(path):
     others = "no work", "reads RAM", "the same", "other"
     divided = "block", "CPU0 tracks", "CPU1 tracks", "reverb", "CPU0 waits"
     places = "CPU0", "CPU1"
-    of_songs = len(SONGS) * len(parts) * 3
+    of_songs = len(CORES_SONGS) * len(parts) * 3
     of_pairs = len(others) * len(works) * 2
     first_divided = of_songs + of_pairs + len(works) + 1
-    of_divided = len(SONGS) * len(places) * len(divided) * 3
-    rounds, values = read_values(path, first_divided + of_divided, "both_cores.rs")
+    of_divided = len(CORES_SONGS) * len(places) * len(divided) * 3
+    moved_wrong = first_divided + of_divided
+    first_track = moved_wrong + 1
+    demo = first_track + len(CORES_SONGS) * len(places) * 4 * 3
+    reads = demo + 2
+    whole = reads + 2
+    kept = whole + len(CORES_SONGS) * 2 * 3
+    rounds, values = read_values(path, kept + len(CORES_SONGS) + 3, "both_cores.rs")
     wrong = values[of_songs + of_pairs + len(works)]
     print(f"thousands of cycles for a block of 128 frames, {rounds} rounds, {wrong} wrong blocks")
     print(f"{'song':<8} {'part':<11} {'mean':>7} {'slowest':>7} {'largest':>7} {'of block':>8} {'gain':>5}")
-    for number, song in enumerate(SONGS):
+    for number, song in enumerate(CORES_SONGS):
         alone = None
         for place, part in enumerate(parts):
             start = (number * len(parts) + place) * 3
@@ -235,7 +256,7 @@ def show_cores(path):
             )
     print("\nthe same songs as the firmware divides them, with the reverb on CPU0 and on CPU1")
     print(f"{'song':<8} {'part':<11} {'mean':>15} {'slowest':>15} {'of block':>11} {'CPU1/CPU0':>9}")
-    for number, song in enumerate(SONGS):
+    for number, song in enumerate(CORES_SONGS):
         for place, part in enumerate(divided):
             both = []
             for way in range(len(places)):
@@ -248,6 +269,38 @@ def show_cores(path):
                 f"{song:<8} {part:<11} {mean_0:7.1f} {mean_1:7.1f} {slowest_0:7.1f} {slowest_1:7.1f}"
                 f" {shares[0]:5.2f} {shares[1]:5.2f} {factor}"
             )
+    print("\nthe whole block with the reverb beside the sum, and with the division by the patches")
+    print(f"{'song':<8} {'mean':>15} {'slowest':>15}  division by the patches")
+    for number, song in enumerate(CORES_SONGS):
+        starts = [whole + (number * 2 + way) * 3 for way in range(2)]
+        means, slowest = (
+            [cycles_of(values[start + place] / FRACTION) / 1000 for start in starts] for place in range(2)
+        )
+        print(
+            f"{song:<8} {means[0]:7.1f} {means[1]:7.1f} {slowest[0]:7.1f} {slowest[1]:7.1f}"
+            f"  {division_name(values[kept + number])}"
+        )
+    print(f"\neach track on CPU0 and on CPU1, which it changes in every block, {values[moved_wrong]} wrong blocks")
+    print(f"{'song':<8} {'track':<13} {'mean':>15} {'slowest':>15} {'CPU0/CPU1':>9}")
+    for number, song in enumerate(CORES_SONGS):
+        for track, kind in enumerate(CORES_TRACKS[song]):
+            starts = [first_track + ((number * 2 + way) * 4 + track) * 3 for way in range(len(places))]
+            means, slowest = (
+                [cycles_of(values[start + place] / FRACTION) / 1000 for start in starts] for place in range(2)
+            )
+            factor = f"{means[0] / means[1]:9.2f}" if means[1] else f"{'-':>9}"
+            print(
+                f"{song:<8} {f'{kind} {track + 1}':<13} {means[0]:7.1f} {means[1]:7.1f}"
+                f" {slowest[0]:7.1f} {slowest[1]:7.1f} {factor}"
+            )
+    before, largest = cycles_of(values[demo] / FRACTION) / 1000, cycles_of(values[demo + 1]) / 1000
+    place, later, later_place = values[kept + len(CORES_SONGS) :][:3]
+    later = cycles_of(later) / 1000
+    print(f"\nthe demo song before its first exchange: {before:.1f} in the mean, {largest:.1f} at most")
+    print(f"the largest one is in block {place}, and after the first 16 blocks it is {later:.1f} in block {later_place}")
+    near, far = (cycles_of(value / FRACTION) / 1000 for value in values[reads : reads + 2])
+    factor = f"{far / near:.2f}" if near else "-"
+    print(f"4096 reads of RAM from 4 KiB: {near:.2f}, from 64 KiB: {far:.2f}, factor {factor}")
     print("\nthousands of cycles of a run on CPU0, and the runs of CPU1 meanwhile")
     print(f"{'CPU0':<17} {'CPU1':<10} {'time':>7} {'runs':>7} {'factor':>6}")
     for place, work in enumerate(works):

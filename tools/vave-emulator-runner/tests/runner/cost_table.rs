@@ -3,7 +3,7 @@ use vave_engine::overload::{
     Cycles,
     costs::{self, InsertKind, VoiceKind},
 };
-use vave_kernels::load::Stage;
+use vave_kernels::{PlayedSong, load::Stage};
 
 const VOICES: u64 = 4;
 
@@ -107,6 +107,28 @@ fn inserts() -> [KernelCycles; 11] {
     ]
 }
 
+/// Returns a song in which each track costs what the table says. Its first two blocks have new
+/// notes and the ends of others.
+fn song(name: &'static str, song: PlayedSong) -> KernelCycles {
+    let mut tracks: Vec<(Stage, u64)> = Vec::new();
+    for (stage, cost) in song.track_costs() {
+        match tracks.iter_mut().find(|(known, _)| *known == stage) {
+            Some((_, sum)) => *sum += number(cost),
+            None => tracks.push((stage, number(cost))),
+        }
+    }
+    let dear: Vec<_> = tracks
+        .iter()
+        .map(|(stage, cost)| (*stage, 2 * cost))
+        .collect();
+    let of_sum = number(costs::SUM_AND_DELAY) / 2;
+    tracks.extend([(Stage::Mix, of_sum), (Stage::Delay, of_sum)]);
+    KernelCycles {
+        name,
+        blocks: vec![dear.clone(), dear, tracks.clone(), tracks],
+    }
+}
+
 /// Returns the costs of an image that the table describes exactly.
 fn exact() -> Vec<KernelCycles> {
     use VoiceKind::{
@@ -140,7 +162,9 @@ fn exact() -> Vec<KernelCycles> {
     of_voices[3] = 3 * voice + later;
     of_voices[4] = voice + two_ends;
     of_voices[5] = voice + later;
-    let of_mixer = number(costs::MIXER) / 5;
+    let of_sum = number(costs::SUM_AND_DELAY) / 2;
+    let of_reverb = number(costs::REVERB);
+    let of_master = (number(costs::MIXER) - 2 * of_sum - of_reverb) / 2;
     let mut kernels = vec![
         synthesizer("synthesizer", Synthesizer, costs::SYNTHESIZER_MODULATION),
         synthesizer(
@@ -184,15 +208,15 @@ fn exact() -> Vec<KernelCycles> {
             "mixer",
             &[
                 (Stage::Channel, 4 * (number(costs::CHANNEL) - EMPTY_SLOTS)),
-                (Stage::Mix, of_mixer),
-                (Stage::Delay, of_mixer),
-                (Stage::Reverb, of_mixer),
-                (Stage::Limiter, of_mixer),
+                (Stage::Mix, of_sum),
+                (Stage::Delay, of_sum),
+                (Stage::Reverb, of_reverb),
+                (Stage::Limiter, of_master),
             ],
         ),
         one_block(
             "load",
-            &[(Stage::MasterEq, of_mixer), (Stage::MasterCompressor, 0)],
+            &[(Stage::MasterEq, of_master), (Stage::MasterCompressor, 0)],
         ),
         one_block(
             "voice-plan-quiet",
@@ -208,6 +232,11 @@ fn exact() -> Vec<KernelCycles> {
         },
     ];
     kernels.extend(inserts());
+    kernels.extend([
+        song("song-busy", PlayedSong::Busy),
+        song("song-drums", PlayedSong::Drums),
+        song("song-slowest", PlayedSong::Slowest),
+    ]);
     kernels
 }
 
@@ -237,7 +266,7 @@ fn wrong(kernels: &[KernelCycles]) -> Vec<String> {
 fn a_table_that_equals_the_estimates_is_right() {
     let kernels = exact();
     assert_eq!(wrong(&kernels), <[String; 0]>::default());
-    assert_eq!(compare_cost_table(&kernels).unwrap().len(), 70);
+    assert_eq!(compare_cost_table(&kernels).unwrap().len(), 79);
 }
 
 #[test]
@@ -271,6 +300,8 @@ fn each_part_that_costs_more_than_the_table_says_is_too_low() {
         ("insert-eq", Stage::Distortion),
         ("insert-gate", Stage::Distortion),
         ("mixer", Stage::Reverb),
+        ("mixer", Stage::Delay),
+        ("song-drums", Stage::Drums),
         ("voice-plan-quiet", Stage::Modulation),
     ] {
         let mut kernels = exact();

@@ -1927,7 +1927,8 @@ A chop that ends for a note on another track has at most -49.5 dB in the measure
 
 #### Two Cores
 
-- Each core has its own budget: 371 for CPU0 and 742 for CPU1 (PROP-5), less 3% for the error of the estimate, less what the work of the other core adds, which is 18 and 36, and less 2 for the quick sum of the plan. That leaves 340 and 682. A common budget was rejected, because a voice that ends on one core does not help a late block on the other one.
+- These rules are for a division that stays the same while the song plays. With the plan of Section 14.3, the part "A Common Budget" below replaces the budgets of the cores and the pairs of tracks.
+- Each core has its own budget: 371 for CPU0 and 742 for CPU1 (PROP-5), less 3% for the error of the estimate, less what the work of the other core adds, which is 18 and 36, and less 2 for the quick sum of the plan. That leaves 340 and 682. A common budget was rejected for this division, because a voice that ends on one core does not help a late block on the other one.
 - The order therefore applies among the tracks of one core. The owner said "for anyone", and a voice on the other core is the exception. The owner has been told this and has neither objected nor confirmed it (question 17 in Section 16). The division of Section 5.6 of `docs/design/benchmark.md` puts 2 tracks on each core.
 - Each core plans its own two tracks before it renders them, so CPU0 pays only for its own plan. It needs the events of the block and nothing from the other core, so no load goes through the mailbox.
 - Before a block, a track reports one `TrackLoad`: how its voices give way, its fixed cost, whether a ring-down sounds, each voice with its age, number, cost, and state, and the notes that start.
@@ -2009,6 +2010,28 @@ What the user notices is a proposal too, like the division itself:
 - In a song with one kit, one sampler, and two synthesizers, the sampler and one synthesizer are a pair, and the kit and the other synthesizer are the other one. A new drum hit can then end an old note of the second synthesizer, and never one of the first.
 - The pair on CPU0 has about a third of the cycles of both cores, so its voices end first.
 - The pairs stay the same while the song plays, because a track changes its core only while the audio is stopped (Section 14.1). A new instrument on a track therefore keeps the pair of that track until then.
+
+#### A Common Budget
+
+This part is a proposal for the time after the plan of Section 14.3 exists. The reason against a common budget is that a track cannot leave its core. The plan removes this reason, but not completely, because a track still stays whole.
+
+A calculation let one voice of 25 end on a random track of a block with expensive patches. Both columns give by how much the block gets shorter:
+
+| Tracks | Fixed division | Best division of each block |
+| --- | --- | --- |
+| 2 kits and 2 synthesizers | 11.8 in the mean, nothing in 50% of the blocks | 13.3 in the mean, nothing in 17% |
+| 4 synthesizers | 11.9, nothing in 49% | 13.8, nothing in 6% |
+| One track with three distortions and three usual ones | 13.1, nothing in 50% | 12.3, nothing in 25% |
+
+- With a fixed division, a voice frees all or nothing. With the plan it nearly always frees something, but about half of its cost, because both cores share the gain.
+- The sum of all jobs is therefore the wrong measure. The plan has to compare the predicted end of the best division with the limit of the block.
+- The limit is the length of a block, less what CPU0 does before the tracks, less a reserve for the error of the costs. Both have to be measured first (Section 6.2 of `docs/design/instrument.md`).
+- The function goes through the notes and voices of all four tracks in the order above. It keeps one if the best division with it still ends within the limit. A voice that frees nothing for the block therefore stays.
+- This works without a search among the voices only if a dearer track never gives an earlier end. The best of all divisions has this property. A list that takes the longest job first does not have it in general [GRAHAM].
+- A note can then take a voice from any track, which is what the owner said ("for anyone", OD-94). Question 17 in Section 16 would be answered by this, and the owner has to be told.
+- One pressure for the whole block takes the place of one for each core.
+- The voices that end depend only on the table of costs and the events, and never on a measured time. A measured time would make the sound differ from run to run.
+- CPU0 plans all four tracks before the first exchange. Today's decision takes up to 45 for two kits with 16 new notes each. The cost for four tracks is not known, and a kernel has to give it before this is built.
 
 #### Pressure
 
@@ -2111,7 +2134,7 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 
 | Part | Limit in bytes | Basis |
 | --- | --- | --- |
-| `TrackModulation` | 6,144 | 5,540 with 4 voices (Section 6 of `docs/design/modulation.md`) |
+| `TrackModulation` | 6,144 | 5,624 with 4 voices (Section 6 of `docs/design/modulation.md`) |
 | Two instruments | 5,632 | 2 x 2,816. The kit is the largest one, as described below. |
 | Three insert slots, two states each | 1,536 | 6 x 256. The EQ, the largest kernel, has 204. |
 | Output block with the send levels | 1,088 | 2 x 128 x 4, and 2 levels per tick |
@@ -2125,14 +2148,14 @@ These sizes hold for a target with addresses of 32 bits. They were measured with
 
 | Type | Bytes |
 | --- | --- |
-| `Engine` | 53,388 |
-| `Track` | 11,872, of the 15,360 that the limits allow without the reserved rows |
-| `TrackModulation` | 5,540 |
+| `Engine` | 52,864 |
+| `Track` | 11,480, of the 15,360 that the limits allow without the reserved rows |
+| `TrackModulation` | 5,624 |
 | `Kit`, `Synthesizer`, `Sampler` | 2,796, 2,620, and 1,304 |
 | `InsertSlot` | 476 |
 | `TrackAudio` | 1,056 |
 | `TrackReport`, `Channel` | 128 (calculated) and 104 |
-| `Mixer`, without the lines of the delay and the reverb | 5,900 |
+| `Mixer`, without the lines of the delay and the reverb | 6,928 |
 
 A track has one instrument, because the old one fades out before the new one starts (Section 9). The second instrument of the table is therefore free. The fade and what waits for its end take 272 bytes of the track (calculated).
 
@@ -2489,13 +2512,13 @@ The engine offers eight units of work and does not decide which core runs them:
 
 1. The 4 tracks, in any order and at the same time.
 2. `ReverbSend::run`, before the sum, also beside the tracks.
-3. `Sum::run`, after all tracks and the reverb.
+3. `Sum::run`, after all tracks. The reverb may run beside it, if the caller uses `Mixer::works`.
 4. `DelaySend::run`, after the sum.
 5. `Master::run`, after the delay.
 
 The reverb runs before the sum and still answers on time (PROP-20). Its echoes come from 14 places in its line. The nearest one lies 88 samples back at half the sample rate, which is 176 frames (calculated), and a block has 128. What a track sends in a block is therefore never heard in the echoes of that block. `ReverbSend::run` works in this order:
 
-1. It feeds the line with what the tracks sent in the last block, which the sum still holds.
+1. It feeds the line with what the tracks sent in the last block, which the sum still holds. The sum has two buses for the reverb that change places in each block, so the next sum never overwrites it.
 2. It takes the present values of the decay and the level.
 3. It computes the echoes of the present block.
 
@@ -2503,9 +2526,15 @@ The output has the same bits as that of a reverb that runs after the sum. In the
 
 A send that answers within the same block, such as a chorus, cannot run this way.
 
-`Mixer::mix` runs all parts of the mixer on one core. For two cores, `Mixer::reverb_work` lends the reverb as a `ReverbWork`, and `Mixer::finish` does the rest. A `ReverbWork` borrows the whole mixer, so the compiler refuses `finish` and `apply` while it exists. `finish` takes an `Echoes`, which says whether the reverb was rendered or lost with its core. Lost echoes are silent.
+`Mixer::mix` runs all parts of the mixer on one core. For two cores, `Mixer::reverb_work` lends the reverb as a `ReverbWork`, and `Mixer::finish` does the rest. A `ReverbWork` borrows the whole mixer, so the compiler refuses `finish` and `apply` while it exists. `finish` takes an `Echoes`, which says whether the reverb was rendered or lost with its core. Lost echoes are silent. `Mixer::works` lends two works that may run at the same time, a `SumWork` with the sum and the delay and a `ReverbWork`, and `Mixer::end` then runs the master.
 
-The firmware renders two tracks on each core, the reverb on CPU1, and the rest of the mixer on CPU0 (Section 6.1 of `docs/design/instrument.md`). Another one changes only the firmware. A unit of work stays on its core while audio runs, because no source establishes the memory order between the cores (HW-7). A new division therefore needs a stop of the audio.
+The firmware renders two tracks on each core, the reverb on CPU1, and the rest of the mixer on CPU0 (Section 6.1 of `docs/design/instrument.md`). A `Division` names any other one, and `Sound::render_divided` of `vave-demo` takes it for a block (Section 14.3).
+
+In the present firmware, each unit of work stays on its core while audio runs. An earlier version of this section required this, because no source establishes the memory order between the cores (HW-7). That reason does not tell a track from the other data. The events, the patches, the sound of two tracks, and the echoes already pass between the cores in every block, through the same exchange, and an exchange that ordered these wrongly would damage the sound today. A track may therefore move at an exchange (proposal), under these conditions:
+
+- It moves only between two jobs, and never while one runs.
+- The core that gives it away runs `csync` before it writes the word that announces it. The other core runs `csync` after it has read that word and before it reads the track. Section 6.2 of `docs/design/instrument.md` lists both for each direction.
+- The test of the moving tracks in the same section has passed on the unit. It passed on 2026-12-31, for 20 rounds (Section 2.5.15 of `docs/research/hardware.md`).
 
 The rejected alternative was a division by voices, which balances better but needs an exchange between the cores within each tick.
 
@@ -2526,6 +2555,76 @@ The rejected alternative was a division by voices, which balances better but nee
 | `track`, `mixer`, `engine` | The units of work and their owner. The enum `Instrument` is a submodule of `track`. |
 
 The modules `chops`, `waveform`, `voices`, `context`, `note`, `sampler`, `kit`, `synthesizer`, `slot`, `overload`, `channel`, and `mixer` are public (proposal). The tests of the crate use its public interface and test each instrument before a track exists.
+
+### 14.3. Division of Each Block
+
+The owner decided on 2026-12-30 that a small scheduler shares the work of each block between both cores (OD-236). Everything else in this section is a proposal. The jobs, both exchanges, the choice, and a division that is kept until a patch changes exist. The firmware still uses the fixed division (Section 6.2 of `docs/design/instrument.md`), and nothing plans each block.
+
+#### Jobs
+
+| Job | Waits for | Cores | Cost in `song-busy` |
+| --- | --- | --- | --- |
+| Track 1 to 4 | The events and changes of the block | Any | 108 to 207 |
+| Reverb | What the tracks sent in the last block | Any | 81 |
+| Sum and delay | All four tracks | CPU0 | 69 |
+| Master | The delay and the reverb | CPU0 | 13 |
+
+Costs are thousands of cycles on CPU1 in the mean block, from Section 2.5.15 of `docs/research/hardware.md`, where the tracks are measured and the rest is calculated from the shares. The sum and the delay are one job, because nothing can run between them. They stay on CPU0, because the reverb is the only job that can run beside them, and because the tempo and the levels of the mixer are there.
+
+A block has two exchanges:
+
+1. Each core renders its tracks. The reverb runs behind the tracks of one core, or not yet.
+2. CPU0 runs the sum and the delay. If the reverb has not run, CPU1 runs it at the same time.
+
+CPU0 then runs the master. A block whose reverb runs in the first part has no second exchange.
+
+The reverb may run beside the sum only if the two use different memory. The mixer therefore has two buses for what the tracks send to the reverb, and they change places in each block. The second one takes 1,024 bytes. The mixer needs 6,928, and its limit is 7,168. The rejected alternative was to split the reverb into its feed and its echoes, which saves the bus but adds a job.
+
+#### Choice
+
+The tracks can be divided in 16 ways, and the reverb has 3 places. The function calculates the end of the block for each of these 48 divisions from the costs and takes the earliest one. If two are equal, the first one in a fixed order counts, and the present division is the first of all. The function adds 7% to all work of CPU0, where the unit showed 5% to 11% (Section 2.5.15 of `docs/research/hardware.md`).
+
+Taking the longest job first, for the core that is free first, was rejected. It needs fewer steps, but in `song-busy` and `song-slowest` its blocks are longer than those of the present division (Section 6.2 of `docs/design/instrument.md`). With four tracks, all divisions can be tried.
+
+```rust
+pub struct BlockCosts {
+    pub tracks: [Cycles; TRACKS],
+    pub reverb: Cycles,
+    pub sum_and_delay: Cycles,
+}
+pub enum ReverbPlace { First, Second, SecondBesideSum }
+impl Division {
+    pub const FIXED: Self;
+    pub fn best(costs: &BlockCosts) -> Self;
+    pub fn are_second(self) -> [bool; TRACKS];
+    pub fn share<T, R>(self, tracks: [Option<T>; TRACKS], reverb: Option<R>) -> CoreParts<T, R>;
+    pub fn reverb(self) -> ReverbPlace;
+    pub fn end(self, costs: &BlockCosts) -> Cycles;
+}
+pub fn patch_cost(patch: &Patch, chops: &Chops) -> Cycles;
+```
+
+`share` gives each core its tracks and the reverb. The firmware and the measurement in the test build both use it, so the measurement times the blocks that the firmware plays.
+
+`patch_cost` gives what a track costs if all of its voices sound and none starts. It reads only the patch and the chops, and adds up the table of `overload::costs`:
+
+- A synthesizer has the voices of its `Voices`, a sampler one chop, and a kit its 4 dearest hits. If any chop is stretched, the sampler counts as stretched.
+- A voice has the lower cost of a usual patch only if nothing else moves than what the table names for it. A steep filter also makes a voice of a synthesizer a dear one.
+- An insert that is switched off costs nothing. A distortion without options counts with half of its cost for noise, because the sound of an instrument takes the short path of its curve more often (estimated from the kernels `song-*`).
+
+A plan for each block needs `Track::next_cost(&self, input: &TrackInput<'_>) -> Cycles` in its place, which does not exist. It adds up the table of `overload::costs` for the sounding voices, the notes that start, the inserts, and the modulation. This is the same information as a `TrackLoad` (Section 10.1), so both come from one function. The time that the last block took was rejected as the estimate. It misses each start of a note, and the slowest block then took 5 to 77 thousand cycles more in a calculation. It would also make a late block hard to repeat.
+
+With `Dividing::ByPatches`, `vave-demo` calls the function only when a patch or the speed of a chop changes, with the costs of `patch_cost`, and keeps the division until the next change. The call for each block follows if the unit confirms its gain (Section 6.2 of `docs/design/instrument.md`).
+
+The estimate decides only which core does a job. A wrong one costs time and changes no bit of the sound.
+
+#### Tests
+
+- Each of the 48 divisions, another one in each block, gives the bits of one core, with two threads in `vave-engine` and with a song that changes meanwhile in `vave-demo`.
+- `Division::best` gives the same end as a search that the test writes in another way, for random costs, for zero, and for the largest costs.
+- A dearer job never gives an earlier end.
+- `just check-device-cost-table` compares `patch_cost` with the tracks of three kernels `song-*`, all tracks with the same instrument together, in the dearest block in which no voice starts and none rings down. The table may be 2% lower and 25% higher, because it counts the voices at their dearest. The estimate leaves out what the unit adds for the cache. Against the mean of each track on CPU1 (Section 2.5.15 of `docs/research/hardware.md`), `patch_cost` is 3% to 4% too low for the sampler, 1% to 8% for a usual synthesizer, 4% to 5% for a usual kit, and 7% to 13% for an expensive synthesizer. For an expensive kit, it is 12% to 14% too high (all calculated).
+- A loss in each exchange of each division gives the same output whether the lost core has done the job or not, so nothing reads what it left.
 
 ## 15. Order of Implementation
 
@@ -2589,7 +2688,7 @@ Questions for the owner, which need listening or taste:
 | 12 | Do drum hits sound better with noise shaping, as the breaks have it (Section 4.2.1)? | No shaping |
 | 13 | Do drum hits sound good in 3 bits? | 4 bits |
 | 16 | Does a chop click in the ring-down when the budget ends it for a note on another track (Section 10.1)? The ring-down misses the limit for a release with a low synthesizer voice, at -38.5 and -37.7 dB against -44.5 dB. The owner heard no click in it there, but has not heard it with a chop. | The ring-down, once the owner has heard it |
-| 17 | Under overload, may a new note end only voices on the two tracks of its own core (Section 10.1)? The owner has been told this and has not confirmed it. | Yes |
+| 17 | Under overload, may a new note end only voices on the two tracks of its own core (Section 10.1)? The owner has been told this and has not confirmed it. The common budget proposed there would let it end voices on every track. | Yes, until the common budget exists |
 | 20 | Does the cutoff follow the glide with key tracking, is 0 the right default, and is the owner's C2 the MIDI note 36 (Section 4.4)? OD-177 decides the range and the reference note C2. | Yes to all three |
 | 21 | Do the proposed ranges and shapes of the sub oscillator suit the owner, and does its third knob set semitones or a fine tuning (Section 4.4)? Does it go through the filter or past it, and does each voice of a unison play its own? | The parameters of the table with semitones, through the filter, and one for each voice |
 
@@ -2625,6 +2724,7 @@ The crate has no Cargo features and supports the host and the device. Section 10
 - [AMIGO-MANUAL] Potenza DSP, manual of Amigo, October 2024, pages 5 to 7, read on 2026-12-29, <https://potenzadsp.com/wp-content/uploads/2024/10/Amigo-Manual.pdf>.
 - [AMIGO-CDM] CDM, article on Amigo, March 2024, read on 2026-12-25, <https://cdm.link/2024/03/amigo-sampler-amiga-plugin/>.
 - [BITWIG-DEST] Bitwig Studio User Guide, "Destruction", read on 2026-12-29, <https://www.bitwig.com/userguide/latest/destruction>.
+- [GRAHAM] Graham, "Bounds on Multiprocessing Timing Anomalies", SIAM Journal on Applied Mathematics 17(2), 1969, <https://doi.org/10.1137/0117039>. The paper was not read. Its examples are described in Wikipedia, "List scheduling", read on 2026-12-30, <https://en.wikipedia.org/wiki/List_scheduling>. A search by this project also found such a case for the jobs of a block.
 - [IMA] IMA, "Recommended Practices for Enhancing Digital Audio Compatibility in Multimedia Systems", 1992-10-21, <http://www.cs.columbia.edu/~hgs/audio/dvi/IMA_ADPCM.pdf>.
 - [LCG-WIKI] Wikipedia, "Linear congruential generator", read on 2026-12-23, <https://en.wikipedia.org/wiki/Linear_congruential_generator>. It gives the conditions after Hull and Dobell, "Random Number Generators", SIAM Review 4(3), 1962, whose text was not read.
 - [MURMUR] Appleby, `src/MurmurHash3.cpp` of SMHasher, function `fmix32`, read on 2026-12-23, <https://github.com/aappleby/smhasher>.

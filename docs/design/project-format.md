@@ -188,9 +188,9 @@ If later counts exceed 15,872 bytes, these are the options, in the order in whic
 3. A larger store at the cost of samples or code. Five flash places of 5 sectors take 100 KiB. This changes the allow-list in Section 9.2 of `docs/design/device-access.md`, so the owner decides.
 4. Fewer projects. Four flash places of 5 sectors take 80 KiB and hold 3 projects.
 
-In RAM, `Project` takes about 15.4 KiB on the device: 10,384 bytes for `Song`, 4 x 968 for the `Patch` and 4 x 320 for the chops of each track, and about 250 for the rest. Saving and loading also need one `Patch` for checks. The buffers on the stack are in Section 9.
+In RAM, `Project` takes 16,008 bytes on the device: 10,384 for `Song`, 4 x 964 for the `Patch` and 4 x 384 for the chops of each track, and 232 for the rest. Saving and loading also need one `Patch` for checks. The buffers on the stack are in Section 9.
 
-No buffer holds a whole project. Of the room that Section 4 of `docs/design/sequencer.md` leaves free in the 56 KiB for both projects, saving and loading therefore take only the 968 bytes of that `Patch`.
+No buffer holds a whole project. Of the room that Section 4 of `docs/design/sequencer.md` leaves free in the 56 KiB for both projects, saving and loading therefore take only the 964 bytes of that `Patch`.
 
 ## 5. Byte Format
 
@@ -752,11 +752,11 @@ The firmware holds a second `Project` in RAM. It loads the next project there be
 | Memory | Bytes |
 | --- | --- |
 | Room for both projects, 56 KiB | 57,344 |
-| Song, patches, and state of `vave-seq`, with 4,160 bytes for the history of the undo | 34,768 |
-| Settings, chops, and shared modules of the open project | 1,772 |
-| Scratch `Patch` of a check | 968 |
-| Second `Project` | 16,028 |
-| Free, for the state of the screen | 3,808 |
+| Song, patches, and state of `vave-seq`, with 4,160 bytes for the history of the undo | 34,752 |
+| Settings, chops, and shared modules of the open project | 1,768 |
+| Scratch `Patch` of a check | 964 |
+| Second `Project` | 16,008 |
+| Free, for the state of the screen | 3,852 |
 
 The sizes are calculated for the device. Section 7.1 of `docs/design/architecture.md` proposes the 56 KiB as one row for both projects. The history belongs to the open project and is emptied by a switch, so it needs no second one.
 
@@ -1073,7 +1073,7 @@ Technical questions:
 
 Later questions for the owner:
 
-11. Does the design of Section 7.9 for switching projects during playback (OD-118) suit the owner? The second project takes 16,028 bytes of RAM. Also, an old project with changes blocks the next switch until playback stops. The alternative is a short pause for each load.
+11. Does the design of Section 7.9 for switching projects during playback (OD-118) suit the owner? The second project takes 16,008 bytes of RAM. Also, an old project with changes blocks the next switch until playback stops. The alternative is a short pause for each load.
 12. Do modulators and automation need a target for the speed, the attack, and the release of a sampler? These belong to each chop, and nothing but the user moves them (Section 4.2.9 of `docs/design/engine.md`).
 13. Does the sequencer hold back the notes of the new song until each track has its new patch (Section 7.9)? Otherwise the notes that come before the turn of a track are lost, which can be up to 9 blocks, or 26 ms, for the last of four tracks that sound (calculated). Held notes would start late instead.
 

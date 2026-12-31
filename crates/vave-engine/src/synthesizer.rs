@@ -16,7 +16,8 @@ use crate::{
     overload::{Cycles, TrackPlan, VoiceLoad},
     voices::{LastTicks, Placement, TickSum, Voices, is_silent},
 };
-use settings::{Settings, VoiceValues, number};
+pub(crate) use settings::number;
+use settings::{Settings, VoiceValues};
 use tone::Tone;
 use unison::Part;
 

@@ -219,13 +219,13 @@ The sizes in this table are those that the pinned compiler gives for the device:
 | Prepared slots with the state of each modulator | 4 x 76 | 304 |
 | Source values of the track, source and note values of 4 voices | 16 x 4 + 19 x 4 x 4 | 368 |
 | Modules, the start of the last note, lists of targets, places of the voices, times, the seed, and what has changed | 40 + 82 | 122 |
-| `TrackModulation` | 17% of the 32 KiB of a track | 5,540 |
+| `TrackModulation` | 17% of the 32 KiB of a track | 5,624 |
 | Ramps of the engine for the values per voice | 19 x 4 x 12 | 912 |
-| Total | 20% of the 32 KiB of a track | 6,452 |
+| Total | 20% of the 32 KiB of a track | 6,536 |
 
 The ramps belong to `vave-engine` and are not part of `TrackModulation`, but they use the same 32 KiB. The table leaves out the ramps for the parameters of the inserts and the channel, because their number is known only with those effects.
 
-The `Patch` of CPU0 takes 940 more bytes per track, in the memory of the open project. A `TrackModulation` belongs in a static. A function that creates one at run time also puts temporary copies of its parts on the stack, and a single copy already exceeds the largest frame that Section 11.1 of `docs/design/engine.md` allows.
+The `Patch` of CPU0 takes 964 more bytes per track, in the memory of the open project. A `TrackModulation` belongs in a static. A function that creates one at run time also puts temporary copies of its parts on the stack, and a single copy already exceeds the largest frame that Section 11.1 of `docs/design/engine.md` allows.
 
 The figures below are counted instructions and not measured cycles. They come from the image `vave-dsp-check` with the sound engine at `opt-level = 3`, as in the firmware (2026-12-30), which `just device-cost` runs in the emulator of `docs/design/device-toolchain.md` one instruction at a time.
 

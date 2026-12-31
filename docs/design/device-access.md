@@ -108,6 +108,8 @@ The owner decided on 2026-12-30 that the coordinating agent may start the measur
 
 The owner was also told that the measurement takes less than about a minute, which was an estimate. The first run on the unit took 66 s (measured on 2026-12-30). It begins with one planned reset by the watchdog, as Section 7.5 of `docs/design/flash-gate.md` describes.
 
+On 2026-12-31, the owner extended the permission to the measurement with moving tracks. The coordinating agent had told them that all four tracks and the reverb change their core in every block, that it takes about a minute, that it begins with one planned restart, and that it plays about 3 s of the demo song without sound. The owner answered: "flash and run the tests when ready". The coordinating agent passed this on. All limits above stay as they are. A run of 60 minutes is not covered.
+
 Only the coordinating agent MAY run the recipe. The recipe refuses if the record of the last write names no approval of the owner. It cannot check that the approval belongs to the current session, so the agent has to know that. If the recipe ends with `failed:`, the agent MUST NOT send anything more to the unit, and it tells the owner, because CPU1 may still run. Section 7.5 of `docs/design/flash-gate.md` describes the checks and the ends of the recipe.
 
 The rest of this section is a proposal for unattended flashing. Nobody can hold REC then, so the way back rests on the recovery functions. Only the unit can show that they work. Agents flash a build unattended only if a bootstrap session has proven its recovery core. A new session is needed for that in these cases:

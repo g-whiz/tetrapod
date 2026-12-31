@@ -1,15 +1,21 @@
-use core::fmt;
+use core::{array::from_fn, fmt};
 
 use static_cell::ConstStaticCell;
-use vave_demo::Sound;
-use vave_engine::Cores;
-use vave_kernels::{Beside, DividedTimes, Event, Job, PlayedSong, Probes, ReverbPlace, SongPlayer};
+use vave_demo::{Job as SoundJob, Sound};
+use vave_engine::{Cores, Division, ReverbPlace};
+use vave_kernels::{
+    BLOCK_FRAMES, Beside, DividedTimes, Event, Job, PlayedSong, Probes, SongPlayer,
+};
 use vave_recovery::LoadReport;
 use vave_ui::Session;
 
-use super::{BLOCKS, PER_REPORT, SONGS, STAGES, Sum, Times, pack, renew, sequencer, set_up};
+use super::{
+    BLOCKS, MEMORY, PER_REPORT, STAGES, Sum, TRACKS, Times, pack, renew, sequencer, set_up,
+};
 use crate::{BothCores, clock::Clock};
 
+const PLAYED: [PlayedSong; 5] = PlayedSong::ON_BOTH_CORES;
+const SONGS: usize = PLAYED.len();
 /// The time of a block on one processor, that on both, the share of each one, and the mixer.
 const PARTS: usize = 5;
 /// The time of a block that is divided as in the firmware, the first processor's tracks, those
@@ -17,13 +23,32 @@ const PARTS: usize = 5;
 const DIVIDED_PARTS: usize = 5;
 const BESIDE: [Beside; 4] = [Beside::Nothing, Beside::Ram, Beside::Same, Beside::Other];
 const PAIRS: usize = BESIDE.len() * Probes::SHARED;
-const ROUNDS: u32 = 20;
+const ROUNDS: u32 = 8;
+/// The blocks of the demo song before the first song, which are about three seconds of music.
+const DEMO_BLOCKS: u32 = 1024;
+/// The first blocks of the demo song, in which the scene starts and the code runs for the first
+/// time.
+const START_BLOCKS: u32 = 16;
+/// The bytes of RAM that are read again and again: far fewer than a cache holds, and twice as many
+/// as the one for constants holds.
+const READ_BYTES: [usize; 2] = [4 * 1024, 64 * 1024];
+
+/// The ways in which only the whole block is timed: the reverb beside the sum, and the division by
+/// the patches.
+const WHOLE_WAYS: usize = 2;
 
 const PAIR_VALUES: usize = SONGS * PARTS * 3;
 const ALONE_VALUES: usize = PAIR_VALUES + PAIRS * 2;
 const WRONG_VALUE: usize = ALONE_VALUES + Probes::SHARED;
 const DIVIDED_VALUES: usize = WRONG_VALUE + 1;
-const VALUES: usize = DIVIDED_VALUES + SONGS * 2 * DIVIDED_PARTS * 3;
+const MOVED_WRONG_VALUE: usize = DIVIDED_VALUES + SONGS * 2 * DIVIDED_PARTS * 3;
+const TRACK_VALUES: usize = MOVED_WRONG_VALUE + 1;
+const DEMO_VALUES: usize = TRACK_VALUES + SONGS * 2 * TRACKS * 3;
+const READ_VALUES: usize = DEMO_VALUES + 2;
+const WHOLE_VALUES: usize = READ_VALUES + READ_BYTES.len();
+const KEPT_VALUES: usize = WHOLE_VALUES + SONGS * WHOLE_WAYS * 3;
+const LARGEST_VALUES: usize = KEPT_VALUES + SONGS;
+const VALUES: usize = LARGEST_VALUES + 3;
 const REPORTS: usize = VALUES.div_ceil(PER_REPORT);
 
 static RESULTS: ConstStaticCell<Results> = ConstStaticCell::new(Results::NONE);
@@ -41,6 +66,61 @@ struct Results {
     alone: [Sum; Probes::SHARED],
     /// The blocks that both processors rendered in another way than one.
     wrong: u32,
+    /// Those of them in which every track had just changed its processor.
+    moved_wrong: u32,
+    /// Each track of each song on the first processor, and then on the second one, while it
+    /// changes the processor in every block.
+    tracks: [[[Times; TRACKS]; 2]; SONGS],
+    /// What the demo song does before its tracks can start.
+    before: Before,
+    reads: [Sum; READ_BYTES.len()],
+    /// The whole block of each song with the reverb beside the sum, and with the division by the
+    /// patches.
+    whole: [[Times; WHOLE_WAYS]; SONGS],
+    /// The number of that division, plus one, or 0 before it is known.
+    kept: [u8; SONGS],
+}
+
+/// The time of the first processor from the start of a block to the exchange.
+#[derive(Clone, Copy)]
+struct Before {
+    sum: Sum,
+    largest: Largest,
+    /// The largest time without that of the first [`START_BLOCKS`].
+    later: Largest,
+}
+
+/// The largest time of some blocks, and the number of its block.
+#[derive(Clone, Copy)]
+struct Largest {
+    ticks: u32,
+    block: u32,
+}
+
+impl Largest {
+    const NONE: Self = Self { ticks: 0, block: 0 };
+
+    const fn add(&mut self, block: u32, ticks: u32) {
+        if ticks > self.ticks {
+            *self = Self { ticks, block };
+        }
+    }
+}
+
+impl Before {
+    const NONE: Self = Self {
+        sum: Sum::NONE,
+        largest: Largest::NONE,
+        later: Largest::NONE,
+    };
+
+    fn add(&mut self, block: u32, ticks: u32) {
+        self.sum.add(ticks);
+        self.largest.add(block, ticks);
+        if block >= START_BLOCKS {
+            self.later.add(block, ticks);
+        }
+    }
 }
 
 impl Results {
@@ -51,6 +131,12 @@ impl Results {
         pairs: [[Sum::NONE; 2]; PAIRS],
         alone: [Sum::NONE; _],
         wrong: 0,
+        moved_wrong: 0,
+        tracks: [const { [const { [Times::NONE; TRACKS] }; 2] }; SONGS],
+        before: Before::NONE,
+        reads: [Sum::NONE; _],
+        whole: [const { [Times::NONE; WHOLE_WAYS] }; SONGS],
+        kept: [0; SONGS],
     };
 
     fn add(&mut self, song: usize, block: usize, part: usize, ticks: u32) {
@@ -68,6 +154,7 @@ impl Results {
     ) {
         let ways = self.divided.get_mut(song);
         let Some(parts) = ways.and_then(|ways| ways.get_mut(reverb as usize)) else {
+            self.add_whole(song, 0, block, times.total);
             return;
         };
         let all = [
@@ -82,6 +169,39 @@ impl Results {
         }
     }
 
+    fn add_whole(&mut self, song: usize, way: usize, block: usize, ticks: u32) {
+        let ways = self.whole.get_mut(song);
+        if let Some(times) = ways.and_then(|ways| ways.get_mut(way)) {
+            times.add(block, ticks);
+        }
+    }
+
+    /// Returns the division by the patches of a song, which it looks up once.
+    fn kept_division(&mut self, song: usize, played: PlayedSong) -> Division {
+        let known = self.kept.get_mut(song);
+        let number = known.as_ref().and_then(|known| known.checked_sub(1));
+        number.and_then(Division::from_number).unwrap_or_else(|| {
+            let division = SongPlayer::kept_division(played);
+            if let Some(known) = known {
+                *known = division.number() + 1;
+            }
+            division
+        })
+    }
+
+    fn add_tracks(&mut self, song: usize, block: usize, division: Division, ticks: [u32; TRACKS]) {
+        let Some(cores) = self.tracks.get_mut(song) else {
+            return;
+        };
+        let tracks = division.are_second().into_iter().zip(ticks).enumerate();
+        for (track, (is_there, ticks)) in tracks {
+            let times = cores.get_mut(usize::from(is_there));
+            if let Some(times) = times.and_then(|tracks| tracks.get_mut(track)) {
+                times.add(block, ticks);
+            }
+        }
+    }
+
     /// Returns the value with this number, or 0 after the last one.
     fn value(&self, number: usize) -> u32 {
         let mut parts = self.songs.iter().flatten();
@@ -91,6 +211,32 @@ impl Results {
         }
         if number == WRONG_VALUE {
             return self.wrong;
+        }
+        if let Some(number) = number.checked_sub(LARGEST_VALUES) {
+            let Before { largest, later, .. } = self.before;
+            let values = [largest.block, later.ticks, later.block];
+            return values.get(number).copied().unwrap_or(0);
+        }
+        if let Some(number) = number.checked_sub(KEPT_VALUES) {
+            let known = self.kept.get(number);
+            return known.map_or(0, |known| known.saturating_sub(1).into());
+        }
+        if let Some(number) = number.checked_sub(WHOLE_VALUES) {
+            let times = self.whole.iter().flatten().nth(number / 3);
+            return times.map_or(0, |times| times.report()[number % 3]);
+        }
+        if let Some(number) = number.checked_sub(READ_VALUES) {
+            return self.reads.get(number).map_or(0, |sum| sum.mean());
+        }
+        if let Some(number) = number.checked_sub(DEMO_VALUES) {
+            return [self.before.sum.mean(), self.before.largest.ticks][number % 2];
+        }
+        if let Some(number) = number.checked_sub(TRACK_VALUES) {
+            let times = self.tracks.iter().flatten().flatten().nth(number / 3);
+            return times.map_or(0, |times| times.report()[number % 3]);
+        }
+        if number == MOVED_WRONG_VALUE {
+            return self.moved_wrong;
         }
         if let Some(number) = number.checked_sub(DIVIDED_VALUES) {
             let times = self.divided.iter().flatten().flatten().nth(number / 3);
@@ -107,6 +253,8 @@ enum Step {
     Start(usize, Way),
     /// Times a block of it.
     Block(usize, Way, u32),
+    /// Times the reads of RAM.
+    Reads,
     /// Times the work with this number beside other work of the second processor.
     Pair(usize),
     /// The second processor is held, or was lost.
@@ -118,9 +266,87 @@ enum Step {
 enum Way {
     One,
     Both,
-    /// Both, with the tracks and the reverb where the firmware has them, or with the reverb
-    /// on the first processor.
+    /// Both, with the tracks where the firmware has them and the reverb in this place.
     Divided(ReverbPlace),
+    /// Both, with the division by the patches.
+    Kept,
+    /// Both, and every track and the reverb change the processor in every block.
+    Moving,
+}
+
+/// The demo song before the measurement of the other songs.
+#[derive(Debug)]
+pub(in crate::app) struct Demo {
+    /// Whoever holds them is the only measurement of the program.
+    probes: Option<&'static mut Probes>,
+    clock: Clock,
+    before: Before,
+    blocks: u32,
+}
+
+impl fmt::Debug for Before {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Before").finish_non_exhaustive()
+    }
+}
+
+impl Demo {
+    /// Returns nothing when this program has already begun a measurement.
+    pub(in crate::app) fn start(clock: Clock) -> Option<Self> {
+        Some(Self {
+            probes: Some(MEMORY.probes.try_take()?),
+            clock,
+            before: Before::NONE,
+            blocks: 0,
+        })
+    }
+
+    /// Plays a block that nobody hears, and returns whether another one follows. None does once
+    /// the second processor is lost.
+    #[inline(never)]
+    pub(in crate::app) fn step(
+        &mut self,
+        sound: &mut Sound,
+        session: &mut Session,
+        cores: &mut impl for<'job> Cores<SoundJob<'job>>,
+    ) -> bool {
+        let mut watched = Watched {
+            cores,
+            clock: self.clock,
+            exchange: None,
+        };
+        let start = self.clock.now();
+        let mut block = [[0; 2]; BLOCK_FRAMES];
+        sound.render_on(&mut watched, session, &mut block);
+        if let Some(exchange) = watched.exchange {
+            self.before.add(self.blocks, exchange.wrapping_sub(start));
+        }
+        self.blocks += 1;
+        self.blocks < DEMO_BLOCKS && !sound.is_alone()
+    }
+
+    /// Gives the engine of `sound` to the measurement of the other songs. Returns nothing the
+    /// second time, or when their recording is refused, and neither happens.
+    pub(in crate::app) fn finish(&mut self, sound: &mut Option<Sound>) -> Option<SplitTimer> {
+        let timer = SplitTimer::start(sound, self.probes.take()?, self.clock)?;
+        timer.results.before = self.before;
+        Some(timer)
+    }
+}
+
+/// Notes when a block passes its first work on.
+struct Watched<'a, C> {
+    cores: &'a mut C,
+    clock: Clock,
+    exchange: Option<u32>,
+}
+
+impl<'b, C: for<'a> Cores<SoundJob<'a>>> Cores<SoundJob<'b>> for Watched<'_, C> {
+    fn join(&mut self, here: impl FnOnce(), there: &mut SoundJob<'b>) -> bool {
+        let clock = self.clock;
+        self.exchange.get_or_insert_with(|| clock.now());
+        self.cores.join(here, there)
+    }
 }
 
 /// Times the songs on one processor and on both, and then how much each one slows the other
@@ -143,10 +369,9 @@ impl fmt::Debug for SplitTimer {
 }
 
 impl SplitTimer {
-    /// Sets the measurement up. Returns nothing when this program has already set one up.
     #[inline(never)]
-    pub(in crate::app) fn start(sound: &mut Option<Sound>, clock: Clock) -> Option<Self> {
-        let (player, probes) = set_up(sound)?;
+    fn start(sound: &mut Option<Sound>, probes: &'static mut Probes, clock: Clock) -> Option<Self> {
+        let player = set_up(sound)?;
         Some(Self {
             player,
             probes,
@@ -170,26 +395,37 @@ impl SplitTimer {
     ) -> BothCores {
         let next = match self.step {
             Step::Start(song, way) => {
-                if let Some(played) = PlayedSong::ALL.get(song) {
+                if let Some(played) = PLAYED.get(song) {
+                    if matches!(way, Way::Kept) {
+                        self.results.kept_division(song, *played);
+                    }
                     renew(session);
                     self.player.start(*played, sequencer(session));
                 }
                 Some(Step::Block(song, way, 0))
             }
             Step::Block(song, way, block) => {
-                let is_timed = PlayedSong::ALL.get(song).is_none_or(|played| {
+                let is_timed = PLAYED.get(song).is_none_or(|played| {
                     let song = (song, *played);
-                    let reverb = match way {
+                    match way {
                         Way::One => {
                             self.time_one(session, song, block);
-                            return true;
+                            true
                         }
-                        Way::Both => None,
-                        Way::Divided(reverb) => Some(reverb),
-                    };
-                    self.time_both(session, song, block, reverb, cores)
+                        Way::Both => self.time_split(session, song, block, cores),
+                        Way::Divided(_) | Way::Kept | Way::Moving => {
+                            self.time_divided(session, song, block, way, cores)
+                        }
+                    }
                 });
                 is_timed.then(|| after_block(song, way, block))
+            }
+            Step::Reads => {
+                let clock = self.clock;
+                for (sum, bytes) in self.results.reads.iter_mut().zip(READ_BYTES) {
+                    sum.add(self.player.time_reads(bytes, &mut || clock.now()));
+                }
+                Some(Step::Pair(0))
             }
             Step::Pair(number) => self.time_pair(number, cores).then(|| {
                 if number + 1 < PAIRS {
@@ -226,10 +462,21 @@ impl SplitTimer {
     /// Then come the mean times without the second processor, and the number of blocks that
     /// both processors rendered in another way than one.
     ///
-    /// The last values belong to the songs with the tracks where the firmware has them, first
+    /// The next values belong to the songs with the tracks where the firmware has them, first
     /// with the reverb on the first processor and then on the second one. The parts are the
     /// whole block, the tracks of the first processor, those of the second one, the reverb, and
     /// the wait of the first processor.
+    ///
+    /// The following values belong to the songs whose tracks and reverb change the processor in every
+    /// block. First comes the number of these blocks that differ from those of one processor,
+    /// which the other number also counts. Then come three values for each track on the first
+    /// processor, and for each one on the second. The mean and the largest time follow that the
+    /// demo song takes before its tracks can start, and the mean times of the same number of
+    /// reads from 4 KiB and from 64 KiB of RAM. Last come three values for the whole block of each
+    /// song with the reverb beside the sum, three with the division by the patches, and then the
+    /// number of that division for each song. The last three belong to the demo song again: the
+    /// number of its block with the largest time, the largest time after the first 16 blocks, and
+    /// the number of that block.
     pub(in crate::app) fn take_report(&mut self, report: LoadReport) -> LoadReport {
         let number = self.next_report;
         self.next_report = (number + 1) % REPORTS;
@@ -261,48 +508,74 @@ impl SplitTimer {
         }
     }
 
-    /// Times a block on both processors, with the tracks and the reverb as in the firmware if
-    /// `reverb` gives a place. Returns whether the second processor finished.
-    fn time_both(
+    /// Times a block whose tracks both processors render and whose mixer the second one runs
+    /// afterwards. Returns whether the second processor finished.
+    fn time_split(
         &mut self,
         session: &mut Session,
         (song, played): (usize, PlayedSong),
         block: u32,
-        reverb: Option<ReverbPlace>,
         cores: &mut impl for<'job> Cores<Job<'job>>,
     ) -> bool {
         let clock = self.clock;
         let now = &mut || clock.now();
         let sequencer = sequencer(session);
-        let results = &mut *self.results;
-        let place = block as usize;
-        let digest = if let Some(reverb) = reverb {
-            let times = self
-                .player
-                .play_divided_block(played, sequencer, block, reverb, cores, now);
-            times.map(|times| {
-                results.add_divided((song, reverb), place, &times);
-                times.digest
-            })
-        } else {
-            let times = self
-                .player
-                .play_split_block(played, sequencer, block, cores, now);
-            times.map(|times| {
-                let parts = [times.total, times.here, times.there, times.mix];
-                for (part, ticks) in (1..).zip(parts) {
-                    results.add(song, place, part, ticks);
-                }
-                times.digest
-            })
-        };
-        let Some(digest) = digest else {
+        let times = self
+            .player
+            .play_split_block(played, sequencer, block, cores, now);
+        let Some(times) = times else {
             return false;
         };
-        if results.digests.get(place) != Some(&digest) {
-            results.wrong += 1;
+        let parts = [times.total, times.here, times.there, times.mix];
+        for (part, ticks) in (1..).zip(parts) {
+            self.results.add(song, block as usize, part, ticks);
+        }
+        self.check(block as usize, times.digest);
+        true
+    }
+
+    /// Times a block with the tracks and the reverb as `way` divides them. Returns whether the
+    /// second processor finished.
+    fn time_divided(
+        &mut self,
+        session: &mut Session,
+        (song, played): (usize, PlayedSong),
+        block: u32,
+        way: Way,
+        cores: &mut impl for<'job> Cores<Job<'job>>,
+    ) -> bool {
+        let clock = self.clock;
+        let now = &mut || clock.now();
+        let sequencer = sequencer(session);
+        let division = match way {
+            Way::Divided(reverb) => SongPlayer::firmware_division(played, reverb),
+            Way::Kept => self.results.kept_division(song, played),
+            Way::One | Way::Both | Way::Moving => moving_division(self.rounds, block),
+        };
+        let times = self
+            .player
+            .play_divided_block(played, sequencer, block, division, cores, now);
+        let Some(times) = times else {
+            return false;
+        };
+        let place = block as usize;
+        let is_right = self.check(place, times.digest);
+        match way {
+            Way::Divided(reverb) => self.results.add_divided((song, reverb), place, &times),
+            Way::Kept => self.results.add_whole(song, 1, place, times.total),
+            Way::One | Way::Both | Way::Moving => {
+                self.results.add_tracks(song, place, division, times.tracks);
+                self.results.moved_wrong += u32::from(!is_right);
+            }
         }
         true
+    }
+
+    /// Returns whether a block has the digest that one processor gave it, and counts it if not.
+    fn check(&mut self, block: usize, digest: u32) -> bool {
+        let is_right = self.results.digests.get(block) == Some(&digest);
+        self.results.wrong += u32::from(!is_right);
+        is_right
     }
 
     fn time_pair(&mut self, number: usize, cores: &mut impl for<'job> Cores<Job<'job>>) -> bool {
@@ -340,17 +613,42 @@ impl SplitTimer {
     }
 }
 
+/// Returns the division of a block whose tracks and reverb were all on the other processor in
+/// the block before. The rounds go through all divisions of the tracks, and the reverb alternates
+/// between both of its places on the second one.
+fn moving_division(round: u32, block: u32) -> Division {
+    /// One of each two opposite divisions. Each track is on either processor in half of them, so
+    /// every block has times of it on both.
+    const TRACKS_OF_ROUND: [u8; ROUNDS as usize] = [
+        0b0000, 0b1110, 0b1101, 0b1011, 0b1000, 0b0011, 0b0101, 0b0110,
+    ];
+
+    let is_flipped = !block.is_multiple_of(2);
+    let tracks = TRACKS_OF_ROUND.get(round as usize).copied().unwrap_or(0);
+    let are_second = from_fn(|track| (tracks >> track & 1 == 1) != is_flipped);
+    let reverb = match (is_flipped, (round + block / 2).is_multiple_of(2)) {
+        (false, _) => ReverbPlace::First,
+        (true, false) => ReverbPlace::Second,
+        (true, true) => ReverbPlace::SecondBesideSum,
+    };
+    Division::new(are_second, reverb)
+}
+
 /// Returns the step after a block. Each song is played by one processor, and then by both in
-/// three ways.
+/// six ways.
 const fn after_block(song: usize, way: Way, block: u32) -> Step {
     if block + 1 < SongPlayer::BLOCKS {
         return Step::Block(song, way, block + 1);
     }
-    match way {
-        Way::One => Step::Start(song, Way::Both),
-        Way::Both => Step::Start(song, Way::Divided(ReverbPlace::First)),
-        Way::Divided(ReverbPlace::First) => Step::Start(song, Way::Divided(ReverbPlace::Second)),
-        Way::Divided(ReverbPlace::Second) if song + 1 < SONGS => Step::Start(song + 1, Way::One),
-        Way::Divided(ReverbPlace::Second) => Step::Pair(0),
-    }
+    let next = match way {
+        Way::One => Way::Both,
+        Way::Both => Way::Divided(ReverbPlace::First),
+        Way::Divided(ReverbPlace::First) => Way::Divided(ReverbPlace::Second),
+        Way::Divided(ReverbPlace::Second) => Way::Divided(ReverbPlace::SecondBesideSum),
+        Way::Divided(ReverbPlace::SecondBesideSum) => Way::Kept,
+        Way::Kept => Way::Moving,
+        Way::Moving if song + 1 < SONGS => return Step::Start(song + 1, Way::One),
+        Way::Moving => return Step::Reads,
+    };
+    Step::Start(song, next)
 }

@@ -49,7 +49,7 @@ enum Sample {
 }
 
 /// Returns whether an entry of `Sample` adds noise to the tone.
-fn has_noise(entry: u8) -> bool {
+pub(crate) fn has_noise(entry: u8) -> bool {
     entry == NOISE || Model::of(entry).is_some()
 }
 

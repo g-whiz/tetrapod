@@ -113,7 +113,7 @@ fn fake(unit: Unit) -> (Fake, Shared) {
         if message == STATUS_REQUEST {
             let uptime = state.earlier + world.now().saturating_sub(state.started);
             let report = state.next_report;
-            state.next_report = (report + 1) % 44;
+            state.next_report = (report + 1) % 85;
             state.answers += 1;
             if !(state.loses)(state.answers) {
                 world.answer_after(3, &status(uptime, report));
@@ -265,7 +265,7 @@ fn step_8_prints_the_reports_after_its_end() {
     let (fake, _) = fake(Unit::ending(StepOutcome::Passed));
     let (result, output) = fake.run(&["step", "8"]);
     result.expect("the step passes");
-    assert_eq!(reports(&output), (0..44).collect());
+    assert_eq!(reports(&output), (0..85).collect());
 }
 
 #[test]
@@ -279,7 +279,7 @@ fn step_8_prints_the_times_also_when_it_fails() {
         let failure = result.expect_err("the step fails");
         assert_eq!(failure.exit_code(), 15);
         assert!(failure.to_string().contains(reason), "{failure}");
-        assert_eq!(reports(&output), (0..44).collect());
+        assert_eq!(reports(&output), (0..85).collect());
 
         let mut unit = Unit::ending(outcome);
         unit.loses = |answer| answer.is_multiple_of(2);
@@ -304,9 +304,9 @@ fn step_8_asks_again_for_the_reports_whose_answers_get_lost() {
     let (lossy, _) = fake(unit);
     let (result, output) = lossy.run(&["step", "8"]);
     result.expect("the step passes");
-    assert_eq!(reports(&output), (0..44).collect());
+    assert_eq!(reports(&output), (0..85).collect());
 
-    unit.loses = |answer| answer.is_multiple_of(2);
+    unit.loses = |answer| answer.is_multiple_of(85);
     let (never, _) = fake(unit);
     fails(
         &never,

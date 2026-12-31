@@ -256,6 +256,20 @@ pub const CHANNEL: Cycles = Cycles::new(9200);
 /// The sum of the tracks, both sends, and the master, from the kernels `mixer` and `load`.
 pub const MIXER: Cycles = Cycles::thousands(225);
 
+/// The reverb alone, on the core that renders it, from the kernel `mixer`.
+pub const REVERB: Cycles = Cycles::thousands(85);
+
+/// The sum of the tracks and the delay alone, from the kernel `song-slowest`.
+pub const SUM_AND_DELAY: Cycles = Cycles::thousands(78);
+
+/// An [`InsertKind::Distortion`] with the sound of an instrument, from the kernels `song-*`.
+/// Noise, which the figure of the insert covers, takes about twice as long.
+pub const USUAL_DISTORTION: Cycles = Cycles::thousands(11);
+
+/// The handover of a job to the other core and back, without the wait for its end. It is inferred
+/// from how long the first core waits on the unit when the other one is done before it.
+pub const EXCHANGE: Cycles = Cycles::new(1500);
+
 /// The modulation of a synthesizer track with all connections in use and 4 voices, without
 /// the start of a note, from the kernel `synthesizer`.
 pub const SYNTHESIZER_MODULATION: Cycles = Cycles::thousands(23);
