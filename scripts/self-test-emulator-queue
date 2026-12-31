@@ -164,6 +164,25 @@ def small_runs_keep_their_order(case):
     case.expect_no_start("all")
 
 
+def limited_run_keeps_only_its_processors(case):
+    # A run that taskset started on one processor waits for that one, and all others go on.
+    processors = sorted(os.sched_getaffinity(0))
+    os.sched_setaffinity(0, processors[:1])
+    try:
+        case.run("holder")
+        case.wait_in_queue("limited")
+    finally:
+        os.sched_setaffinity(0, processors)
+    for name in ("one", "two"):
+        case.run(name)
+    case.wait_in_queue("three")
+    case.end("one")
+    case.expect_start("three")
+    case.expect_no_start("limited")
+    case.end("holder")
+    case.expect_start("limited")
+
+
 @contextlib.contextmanager
 def held_file(case, name, text):
     path = case.directory / "vave-emulator-queue" / name
@@ -180,6 +199,14 @@ OTHER_RUN = {"check": "sound-in-time", "first": False, "pid": os.getpid(), "dire
 
 def ticket_of_a_run_that_never_looks(case, index=0, **more):
     return held_file(case, f"ticket-{index:03}", json.dumps({**OTHER_RUN, "ticket": index, **more}))
+
+
+def passing_a_limited_run_is_no_overtaking(case):
+    place = sorted(os.sched_getaffinity(0))[0]
+    case.run("holder")
+    with ticket_of_a_run_that_never_looks(case, index=0, least=1, places=[place], overtaken=0) as path:
+        case.run("small", "silence")
+        expect(json.loads(path.read_text())["overtaken"] == 0, "the run counts as overtaking")
 
 
 def nobody_takes_what_the_first_can_use(case):
@@ -273,6 +300,27 @@ def host_runs_take_every_free_place(case):
     case.expect_start("last")
 
 
+def device_builds_take_few_places(case):
+    # Of the 4 processors, one is the place for builds, and nobody else wants the others.
+    case.run("build", "device-build")
+    expect(case.processors("build") == 2, f"build ran on {case.processors('build')} processors")
+    case.run("other", "device-build")
+    case.wait_in_queue("tests", "host")
+    case.wait_in_queue("late", "device-build")
+    case.end("build")
+    case.expect_start("tests")
+    case.expect_no_start("late")
+    case.end("tests")
+    case.expect_start("late")
+
+
+def device_build_takes_the_place_for_builds(case):
+    case.run("holder", "sound-in-time")
+    case.wait_in_queue("sound", "sound-in-time")
+    case.run("build", "device-build")
+    expect(case.processors("build") == 1, f"build ran on {case.processors('build')} processors")
+
+
 def host_runs_let_a_flash_pass(case):
     case.run("tests", "host")
     case.wait_in_queue("next", "host")
@@ -293,7 +341,7 @@ def host_cargo_waits_except_in_ci(case):
     (programs / "cargo").write_text('#!/bin/sh\necho "cargo $*" >&2\n')
     (programs / "cargo").chmod(0o755)
     environment = {key: value for key, value in case.environment.items() if key != "CI"}
-    environment["PATH"] = f"{programs}:{environment['PATH']}"
+    environment |= {"PATH": f"{programs}:{environment['PATH']}", "CHECK_AGAIN": "1"}
     command = [SCRIPTS / "host-cargo", "nextest", "run"]
     case.run("tests", "host")
     in_ci = subprocess.run(command, env={**environment, "CI": "true"}, capture_output=True, text=True, timeout=LIMIT_S)
@@ -583,7 +631,7 @@ def runner_calls(case, root, *arguments, **environment):
     programs.mkdir(exist_ok=True)
     runner = root / "target/emulator-runner/release/vave-emulator-runner"
     runner.parent.mkdir(parents=True, exist_ok=True)
-    for path, name in ((programs / "cargo", "cargo"), (scripts / "emulator-queue", "queue"), (runner, "runner")):
+    for path, name in ((programs / "cargo", "cargo"), (scripts / "emulator-queue", "queue"), (scripts / "once", "once"), (runner, "runner")):
         path.write_text(f'#!/bin/sh\necho {name}${{FM1_FLASH_CUT:+ with FM1_FLASH_CUT}} "$@" >>"{calls}"\n')
         path.chmod(0o755)
     kept = {key: value for key, value in case.environment.items() if key != "CI"}
@@ -603,10 +651,11 @@ def is_called_by_the_runner(case):
     pinned = "--pin target/emulator-runner/pinned"
     usual, flash = case.directory / "usual", case.directory / "usual/target/flash/run/source"
     expected = [
-        (usual, ["run", "--", "sound", "a.bin"], {}, [build, f"queue run {pinned} sound {program} sound a.bin"]),
-        (flash, ["run", "--", "sound", "a.bin"], {}, [build, f"queue run --first {pinned} sound {program} sound a.bin"]),
+        (usual, ["run", "--", "sound", "a.bin"], {}, [build, f"once files scripts/emulator-queue run {pinned} sound {program} sound a.bin"]),
+        (flash, ["run", "--", "sound", "a.bin"], {}, [build, f"once files scripts/emulator-queue run --first {pinned} sound {program} sound a.bin"]),
+        (usual, ["run", "--", "step-8", "a.bin"], {}, [build, f"queue run {pinned} step-8 {program} step-8 a.bin"]),
         (usual, ["run", "--", "sound", "a.bin"], {"CI": "true"}, [build, "runner sound a.bin"]),
-        (usual, ["nextest", "run"], {}, [f"cargo nextest run --no-run {manifest}", f"queue run tests cargo nextest run {manifest}"]),
+        (usual, ["nextest", "run"], {}, [f"cargo nextest run --no-run {manifest}", f"once tree scripts/emulator-queue run tests cargo nextest run {manifest}"]),
         (usual, ["nextest", "run"], {"CI": "true"}, [f"cargo nextest run {manifest}"]),
         (usual, ["clippy"], {}, [f"cargo clippy {manifest}"]),
     ]
@@ -654,6 +703,7 @@ CASES = [
     starts_in_order,
     one_place_overtakes_until_the_limit,
     small_runs_keep_their_order,
+    limited_run_keeps_only_its_processors,
     nobody_takes_what_the_first_can_use,
     nobody_overtakes_a_flash,
     nobody_overtakes_an_earlier_version,
@@ -662,6 +712,9 @@ CASES = [
     counts_threads,
     takes_what_is_free,
     host_runs_take_every_free_place,
+    device_builds_take_few_places,
+    device_build_takes_the_place_for_builds,
+    passing_a_limited_run_is_no_overtaking,
     host_runs_let_a_flash_pass,
     host_cargo_waits_except_in_ci,
     killed_holder,

@@ -1,0 +1,192 @@
+#!/usr/bin/env -S python3 -I
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+USAGE = """usage: self-test-once
+
+Checks in a throwaway repository when once runs a command again and when it only repeats
+the output of the run before. Exits 1 on a failure."""
+
+ONCE = Path(__file__).resolve().parent / "once"
+PROGRAM = 'echo run >>"$RUNS"; printf "a\\nb"; echo message >&2; exit "$(cat status)"'
+
+
+class Case:
+    def __init__(self, directory):
+        self.root = directory / "checkout"
+        self.runs = directory / "runs"
+        self.once = self.root / "scripts/once"
+        self.once.parent.mkdir(parents=True)
+        shutil.copy(ONCE, self.once)
+        (self.root / "docs").mkdir()
+        for name, text in {"source": "1", "status": "0", "docs/a.md": "1", "AGENTS.md": "1", ".gitignore": "target\nignored\n"}.items():
+            (self.root / name).write_text(text)
+        self.git("init", "--quiet")
+        self.git("add", "--all")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "--message=start")
+        self.failures = []
+
+    def git(self, *arguments):
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *arguments], cwd=self.root, check=True)
+
+    def expect(self, what, is_run, *arguments, status=0, once=None, **environment):
+        """Calls once, and compares whether the command ran, its status, and its output."""
+        self.runs.write_text("")
+        words = arguments or ("tree", "bash", "-c", PROGRAM)
+        kept = {name: value for name, value in os.environ.items() if name not in ("CI", "CHECK_AGAIN")}
+        kept["RUNS"] = str(self.runs)
+        result = subprocess.run([once or self.once, *words], cwd=self.root, env={**kept, **environment}, capture_output=True, text=True)
+        found = (bool(self.runs.read_text()), result.returncode, result.stdout, "message\n" in result.stderr)
+        if found != (is_run, status, "a\nb", True):
+            self.failures.append(f"{what}: {found}, {result.stderr}")
+
+
+def check(case):
+    root = case.root
+    case.expect("the first call", True)
+    case.expect("the second call", False)
+    case.expect("CHECK_AGAIN", True, CHECK_AGAIN="1")
+    case.expect("CI", True, CI="true")
+    for name in ("CARGO_TERM_COLOR", "RUSTFLAGS", "FM1_FLASH_CUT", "NEXTEST_PROFILE", "VERBOSE"):
+        case.expect(f"the variable {name}", True, **{name: "x"})
+    home = root.parent / "cargo-home"
+    home.mkdir()
+    for text in ("a = 1", "a = 2"):
+        (home / "config.toml").write_text(text)
+        case.expect(f"the configuration {text}", True, CARGO_HOME=str(home))
+    case.expect("the same configuration", False, CARGO_HOME=str(home))
+    case.expect("another argument", True, "tree", "bash", "-c", PROGRAM, "more")
+    for name in ("docs/a.md", "AGENTS.md", "ignored"):
+        (root / name).write_text("2")
+        case.expect(f"a change of {name}", False)
+    (root / "source").write_text("2")
+    case.expect("a change of a file", True)
+    case.git("add", "source")
+    case.expect("the same change in the index", False)
+    (root / "source").write_text("1")
+    case.expect("the first files again", False)
+    (root / "new").write_text("1")
+    case.expect("a new file", True)
+    (root / "new").chmod(0o755)
+    case.expect("another mode", True)
+    (root / "new").unlink()
+    case.expect("a deleted new file", False)
+    (root / "status").write_text("3")
+    case.expect("a failure", True, status=3)
+    case.expect("a failure again", True, status=3)
+    (root / "status").write_text("0")
+    changing = ("tree", "bash", "-c", f"echo >>source; {PROGRAM}")
+    case.expect("a file that changes during the run", True, *changing)
+    case.git("checkout", "--quiet", "HEAD", "source")
+    case.expect("the files from before that run", True, *changing)
+    files = ("files", "bash", "-c", PROGRAM, "source", "ignored")
+    case.git("checkout", "--quiet", "HEAD", "source")
+    case.expect("the first call for files", True, *files)
+    (root / "status").write_text("0\n")
+    case.expect("a change of a file that is no argument", False, *files)
+    (root / "ignored").write_text("3")
+    case.expect("a change of an argument", True, *files)
+    for passed in (root / "target/passed").glob("*/passed"):
+        os.utime(passed, (0, 0))
+    case.expect("an old result", True, *files)
+    case.expect("another variable for files", True, *files, FM1_FLASH_CUT="x")
+    keeps_nothing_after_an_error(case)
+    deletes_old_results(case)
+    flash = root / "target/flash/run/source/scripts/once"
+    flash.parent.mkdir(parents=True)
+    shutil.copy(ONCE, flash)
+    for _ in range(2):
+        case.expect("a flash", True, *files, once=flash)
+    ends_with_once(case)
+
+
+def keeps_nothing_after_an_error(case):
+    program = case.root / "ignored"
+    program.write_text("4")
+    files = ("files", "bash", "-c", PROGRAM, "ignored")
+    removes = ("files", "bash", "-c", f'rm "$0"; {PROGRAM}', "ignored")
+    case.expect("an argument that is gone at the end", True, *removes)
+    program.write_text("4")
+    case.expect("the same argument again", True, *removes)
+    program.write_text("4")
+    store = case.root / "target/passed"
+    store.rename(case.root / "target/aside")
+    store.write_text("")
+    for _ in range(2):
+        case.expect("a store that cannot be written", True, *files)
+    store.unlink()
+    (case.root / "target/aside").rename(store)
+    # The reader ends first, and the command has more to say.
+    reads, writes = os.pipe()
+    os.close(reads)
+    loud = ["files", "bash", "-c", 'echo run >>"$RUNS"; echo a; echo b', "loud"]
+    kept = {name: value for name, value in os.environ.items() if name not in ("CI", "CHECK_AGAIN")}
+    case.runs.write_text("")
+    for output in (writes, writes, subprocess.PIPE):
+        result = subprocess.run([case.once, *loud], cwd=case.root, env={**kept, "RUNS": str(case.runs)}, stdout=output, stderr=subprocess.PIPE)
+        if result.returncode or b"Traceback" in result.stderr:
+            case.failures.append(f"a closed output: {result}")
+    os.close(writes)
+    if case.runs.read_text().count("run") != 3:
+        case.failures.append("a result with a closed output counts")
+    # The other run stores first, which a directory that cannot be removed stands for.
+    case.expect("a first result", True, *files)
+    result = max(store.glob("*/passed"), key=lambda path: path.stat().st_mtime_ns).parent
+    result.chmod(0o500)
+    case.expect("a result that cannot be replaced", True, *files, CHECK_AGAIN="1")
+    result.chmod(0o700)
+
+
+def deletes_old_results(case):
+    store = case.root / "target/passed"
+    old, recent = store / "old", store / "recent"
+    for directory in (old, recent):
+        directory.mkdir()
+    os.utime(old, (0, 0))
+    case.expect("another input", True, "files", "bash", "-c", PROGRAM, "yet another")
+    if old.exists() or not recent.exists():
+        case.failures.append("the wrong results are deleted")
+
+
+def ends_with_once(case):
+    """Whoever stops a check stops only once, and the check must not run on alone."""
+    mark = case.root / "ignored"
+    mark.write_text("")
+    process = subprocess.Popen([case.once, "tree", "bash", "-c", 'echo "$$" >ignored; sleep 30 & wait'], cwd=case.root)
+    end = time.monotonic() + 20
+    while not mark.read_text().strip() and time.monotonic() < end:
+        time.sleep(0.05)
+    child = int(mark.read_text())
+    process.send_signal(signal.SIGKILL)
+    process.wait()
+    while time.monotonic() < end:
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.05)
+    case.failures.append("the command went on after the end of once")
+
+
+def main(argv):
+    if argv:
+        print(USAGE, file=sys.stdout if argv in (["-h"], ["--help"]) else sys.stderr)
+        return 0 if argv in (["-h"], ["--help"]) else 2
+    with tempfile.TemporaryDirectory(prefix="once-") as directory:
+        case = Case(Path(directory))
+        check(case)
+    for failure in case.failures:
+        print(f"FAIL {failure}")
+    if not case.failures:
+        print("once self-test passed")
+    return bool(case.failures)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

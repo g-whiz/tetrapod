@@ -58,7 +58,9 @@ reject() {
     count=$((count + 1))
 }
 
+# Without the stamp, which would leave out a build whose sources are the same.
 build() {
+    rm -f -- "${image}.stamp"
     scripts/device-build vave-firmware-test 2>"${work}/errors" || die "a copy does not build:"$'\n'"$(<"${work}/errors")"
 }
 
@@ -156,6 +158,71 @@ call_from_unlisted() {
     ! cmp --silent "${work}/unlisted.rs" "${unlisted}" || die "the call has no place in ${unlisted}"
 }
 
+# When device-build does nothing, and what its option --check does.
+stamp_and_check() {
+    is_left_out() {
+        scripts/device-build vave-firmware-test 2>"${work}/errors" || die "a copy does not build:"$'\n'"$(<"${work}/errors")"
+        grep --quiet --fixed-strings "has not changed since its last build" "${work}/errors"
+    }
+    builds_again_after() {
+        ! is_left_out || die "a build is left out after $1"
+        is_left_out || die "a build without a change is not left out after $1"
+        count=$((count + 1))
+    }
+    is_left_out || die "a build without a change is not left out"
+    printf 'x' >>"${image}.bin"
+    builds_again_after "a change of the image"
+    cmp -- "${root}/${image}.bin" "${image}.bin" || die "a build does not repair a changed image"
+    rm -- "${image}.record"
+    builds_again_after "the loss of the record"
+    printf '\n' >>scripts/application-area-end.txt
+    builds_again_after "a change of a script"
+    cp -- "${root}/scripts/application-area-end.txt" scripts/application-area-end.txt
+    chmod u+x assets/breaks/breaks.bin
+    builds_again_after "another mode of a file"
+    chmod u-x assets/breaks/breaks.bin
+    ln -s nowhere crates/.#open.rs
+    builds_again_after "a link to nothing"
+    rm -- crates/.#open.rs
+    ln -s . crates/loop
+    for _ in 1 2; do
+        ! is_left_out || die "a build is left out although an input cannot be read"
+    done
+    rm -- crates/loop
+    count=$((count + 1))
+    # A change while the build runs, which the program that reads the messages of Cargo makes.
+    sed --in-place "s|^import json|open('${copy}/scripts/application-area-end.txt', 'a').write('\\\\n')\\n&|" scripts/build-record
+    ! is_left_out || die "a build is left out after a change of a script"
+    [[ ! -e "${image}.stamp" ]] || die "a build leaves a stamp although an input changed meanwhile"
+    cp -- "${root}"/scripts/{build-record,application-area-end.txt} scripts/
+    count=$((count + 1))
+    VAVE_EVERY_DRAWING=1 is_left_out && die "a build is left out with another variable of the firmware"
+    builds_again_after "the loss of that variable"
+    sed --in-place "s|^import json|&\nimport sys\nif 'lint-record' in sys.argv[-1]: sys.exit('the lint stopped')|" scripts/build-record
+    fails_to_build "the lint stopped"
+    [[ ! -e "${image}.stamp" ]] || die "a build without its lint leaves a stamp"
+    cp -- "${root}/scripts/build-record" scripts/build-record
+
+    # The check without an image.
+    build
+    results=("${image}".{elf,bin,record,stamp})
+    sha256sum -- "${results[@]}" >"${work}/results"
+    only_checks() {
+        local status=0
+        scripts/device-build --check "$2" 2>"${work}/errors" || status=$?
+        [[ ${status} -eq $1 ]] || die "device-build --check $2 exited ${status}, expected $1:"$'\n'"$(<"${work}/errors")"
+        sha256sum --check --quiet -- "${work}/results" || die "device-build --check changes a result"
+        count=$((count + 1))
+    }
+    only_checks 0 vave-firmware-test
+    only_checks 2 vave-prototype
+    printf '\n#[expect(dead_code, reason = "a self-test")]\nfn unlisted() {\n    unsafe { core::hint::unreachable_unchecked() }\n}\n' \
+        >>crates/vave-firmware/src/main.rs
+    only_checks 101 vave-firmware-test
+    grep --quiet 'usage of an .unsafe. block' "${work}/errors" || die "device-build --check fails for another reason"
+    cp -- "${root}/crates/vave-firmware/src/main.rs" crates/vave-firmware/src/main.rs
+}
+
 unchanged_builds() {
     scripts/check-build-record "${image}.record" "${image}.bin" >"${work}/output" || die "the unchanged build is rejected"
     [[ "$(tail -n 1 "${work}/output")" == "features = recovery-test" ]] || die "the unchanged build has other features"
@@ -171,6 +238,7 @@ unchanged_builds() {
     }
     build
     same_record "a build in another directory"
+    stamp_and_check
     # Messages of another expand-crate must not count.
     printf 'another\n' >target/device/expand-crate.sha256
     touch target/device/cargo/old

@@ -167,6 +167,7 @@ class Image:
             start = self.sections[CORE][0]
             self.core = {name: self.word(start + place) for place, name in CORE_FUNCTIONS.items()}
         self.decoded, self.before = {}, {}
+        self.listings, self.addresses_held = {}, None
 
     def section(self, address):
         for name, (start, _, size) in self.sections.items():
@@ -204,8 +205,10 @@ class Image:
     def decode(self, address):
         """Returns the text of the instruction and the address after it."""
         if address not in self.decoded:
-            section, (_, _, end) = self.section(address), self.function(address)
-            found = disassemble(self.directory, self.elf, address, end, "--disassemble-all", f"--section={section}")
+            section, (_, first, end) = self.section(address), self.function(address)
+            found = self.listed(section, first, end) if address == first and section != CORE else None
+            if found is None:
+                found = disassemble(self.directory, self.elf, address, end, "--disassemble-all", f"--section={section}")
             for place, instruction, after in found:
                 # An instruction without a name looks like a label.
                 text = instruction if instruction == "<unknown>" else LABEL.sub("", instruction)
@@ -215,16 +218,34 @@ class Image:
                 raise Rejection(f"it has no instruction at {address:#x}")
         return self.decoded[address]
 
+    def listed(self, section, first, end):
+        """Returns the instructions of a function from a listing of its whole section, which
+        takes one run of llvm-objdump for all functions, or None if the listing does not
+        start again at the function."""
+        if section not in self.listings:
+            start, _, size = self.sections[section]
+            found = list(
+                disassemble(self.directory, self.elf, start, start + size, "--disassemble-all", f"--section={section}")
+            )
+            self.listings[section] = [place for place, _, _ in found], found
+        places, found = self.listings[section]
+        index, after = bisect.bisect_left(places, first), bisect.bisect_left(places, end)
+        if index == after or places[index] != first:
+            return None
+        place, text, _ = found[after - 1]
+        return [*found[index : after - 1], (place, text, end)]
+
     def held(self, pattern):
         """Returns the functions with a matching name whose address the image holds, in
         its data or as a constant of an instruction."""
-        found = set()
-        for start, offset, size in self.sections.values():
-            for place in range(offset, offset + size - 3, 2):
-                address = struct.unpack_from("<I", self.file, place)[0]
-                if re.fullmatch(pattern, self.names.get(address, "")):
-                    found.add(address)
-        return sorted(found)
+        if self.addresses_held is None:
+            self.addresses_held = set()
+            for _, offset, size in self.sections.values():
+                for shift in (0, 2):
+                    count = max(0, size - shift) // 4
+                    words = struct.unpack_from(f"<{count}I", self.file, offset + shift)
+                    self.addresses_held.update(self.names.keys() & set(words))
+        return sorted(address for address in self.addresses_held if re.fullmatch(pattern, self.names[address]))
 
     def loaded(self, address, pattern):
         """Returns the fields of the last instruction before an address that matches."""

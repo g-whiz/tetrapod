@@ -162,7 +162,7 @@ What changed decides which rows apply. Hard Rule 17 says which long checks the a
 
 | When | Command |
 | --- | --- |
-| Quick checks of a change of code, locally before the push or in CI, about 5 minutes | `just device-build vave-firmware`, `just device-build vave-firmware-test`, `just check-device-dsp`, `just test-host`, `just check-host-clippy`, and the short checks in the rows below for what changed, and no others |
+| Quick checks of a change of code, locally before the push or in CI, about 5 minutes | `just device-check`, `just check-device-dsp`, `just test-host`, `just check-host-clippy`, and the short checks in the rows below for what changed, and no others. CI links both images, so `just device-build` is only needed locally for the size of an image or for a check that reads one. |
 | Quick checks of a change of documents only | `just check-documents` |
 | Before every merge | A successful CI run of the branch. It holds the quick checks, and also the complete set if the branch changed code that step 5 of "Workflow" lists, or a file that `scripts/ci_plan.py` does not know. For all other branches, that set follows on `main`. |
 | Once per clone, and after `scripts/device-pins.bash` or either `Cargo.lock` changes | `just toolchain-install`, which each `check-device-*` recipe needs |
@@ -205,6 +205,7 @@ What changed decides which rows apply. Hard Rule 17 says which long checks the a
 | A workflow, or a recipe that `check` or `check-device` runs | `just check-workflows`, `just check-workflow-pins`, `just check-ci-jobs` |
 | `scripts/ci-scope`, `scripts/ci-shard`, `scripts/ci_plan.py`, or `scripts/check-ci-jobs` | `just ci-scope-self-test`, `just check-ci-jobs-self-test`, `just check-shell` |
 | `scripts/host-tests`, or a path in the source of a crate that leaves the crate | `just host-tests-self-test`, `just check-shell` |
+| `scripts/once` | `just once-self-test`, `just check-shell` |
 | `scripts/emulator-queue`, `scripts/emulator-runner`, or `scripts/host-cargo` | `just emulator-queue-self-test`, `just check-shell`. `just emulator-queue` shows what runs in all worktrees and what waits. |
 | The scripts of the flash gate | `just flash-gate-self-test`, `just check-shell` |
 | `scripts/interface-page` | `just interface-page-self-test`, `just check-shell` |
@@ -212,6 +213,8 @@ What changed decides which rows apply. Hard Rule 17 says which long checks the a
 | A checker | Its recipe that ends in `-self-test` |
 
 `just test-host` runs only the tests of the crates that differ from `origin/main` and of those that depend on them. `just test-host all` runs every test, as CI does.
+
+A long check that has passed does not run again for the same files, except in CI and for a flash. It says so and repeats its output (Section 8.3 of `docs/design/device-toolchain.md`). `CHECK_AGAIN=1` in front of the command runs it again.
 
 `just check` needs network access for the advisory database, and its first run for Pillow. CI also runs `just check-self-tests` and `just check-long`, which `just check` leaves out, and once a day `just check-daily`, if `main` has changed. `just ci-shard plan` prints every job of CI. No run holds `test-host-store-search`.
 

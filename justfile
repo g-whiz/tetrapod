@@ -20,7 +20,7 @@ check-documents: check-prose check-prose-self-test check-typos check-doc-referen
 
 # Run the checks that read no Markdown: shell, the short self-tests of the other checkers, TOML formatting, workflows, the jobs of CI, the map and the tables of the interface, the Rust checks that no target affects, the Rust checks on the host, the build with the declared Rust version, the host tool for the Raspberry Pi 2, and the page of the interface
 [group('checks')]
-check-code: check-shell check-commit-message-self-test check-rust-comments-self-test check-doc-headings-self-test check-feature-docs-self-test check-workflow-pins-self-test check-lint-tables-self-test interface-page-self-test page-files-self-test publish-page-self-test check-toml check-workflows check-workflow-pins check-ci-jobs check-ci-jobs-self-test ci-scope-self-test host-tests-self-test check-interface-map check-interface-map-self-test check-interface-controls check-breaks check-breaks-self-test check-interface-shapes check-rust check-host check-host-msrv unit-build interface-page-build
+check-code: check-shell check-commit-message-self-test check-rust-comments-self-test check-doc-headings-self-test check-feature-docs-self-test check-workflow-pins-self-test check-lint-tables-self-test interface-page-self-test page-files-self-test publish-page-self-test check-toml check-workflows check-workflow-pins check-ci-jobs check-ci-jobs-self-test ci-scope-self-test host-tests-self-test once-self-test check-interface-map check-interface-map-self-test check-interface-controls check-breaks check-breaks-self-test check-interface-shapes check-rust check-host check-host-msrv unit-build interface-page-build
 
 # Run the self-tests that need more than some seconds, and those of the device checks. CI runs them on main, and before the merge of a branch that changed more than harmless files
 [group('checks')]
@@ -189,7 +189,7 @@ ci-scope ACTION:
 # Check in a throwaway repository with a stand-in for gh that CI leaves out a group of checks only when a run of it counts for the commit, and that its last job fails when a check did not run
 [group('checks')]
 ci-scope-self-test:
-    @python3 -I scripts/self-test-ci-scope
+    @scripts/once tree python3 -I scripts/self-test-ci-scope
 
 # Check that code and configuration cite no project document, section, or rule identifier, in the given files or in every Rust, TOML, YAML, and JSON file, the justfile, and every file under scripts/ except the cases of this checker when none are given
 [group('checks')]
@@ -221,7 +221,7 @@ worktree-prune:
 # Check in throwaway repositories that merge and worktree-prune lose no work and report the state they leave
 [group('git')]
 merge-branch-self-test:
-    @scripts/self-test-merge-branch
+    @scripts/once tree scripts/self-test-merge-branch
 
 # Format the Rust code of the workspace, every Rust file that git tracks or does not ignore, which includes the files that a crate pulls in with include!, and every TOML file
 [group('rust')]
@@ -303,10 +303,15 @@ test-host *all:
 host-tests-self-test:
     @python3 -I scripts/self-test-host-tests
 
+# Check in a throwaway repository that a check that has passed is left out only for the same input
+[group('checks')]
+once-self-test:
+    @python3 -I scripts/self-test-once
+
 # Run the long tests of the instrument, the sound engine, the sequencer, and the projects on the host, with optimization and overflow checks, run by CI only
 [group('host')]
 test-host-long:
-    CARGO_BUILD_WARNINGS=deny CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo nextest run ${CI:+--locked} --release --package vave-app --package vave-engine --package vave-seq --package vave-project --run-ignored only --no-tests=fail -E 'not test(/::large_/)'
+    CARGO_BUILD_WARNINGS=deny CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true scripts/host-cargo nextest run ${CI:+--locked} --release --package vave-app --package vave-engine --package vave-seq --package vave-project --run-ignored only --no-tests=fail -E 'not test(/::large_/)'
 
 # Search the states of the project store with 3 and 4 projects, which takes hours, after a change to the store
 [group('host')]
@@ -341,12 +346,12 @@ check-unused-deps:
 # Check that every combination of Cargo features compiles for the host, run by CI only
 [group('host')]
 check-host-features:
-    CARGO_BUILD_WARNINGS=deny cargo hack check ${CI:+--locked} --workspace --all-targets --feature-powerset
+    CARGO_BUILD_WARNINGS=deny scripts/host-cargo hack check ${CI:+--locked} --workspace --all-targets --feature-powerset
 
 # Check that the workspace builds for the host with the toolchain of its declared rust-version, run by CI only
 [group('host')]
 check-host-msrv:
-    CARGO_BUILD_WARNINGS=deny cargo hack check ${CI:+--locked} --workspace --all-targets --rust-version
+    CARGO_BUILD_WARNINGS=deny scripts/host-cargo hack check ${CI:+--locked} --workspace --all-targets --rust-version
 
 # Turn a part of a WAV file into compressed samples, by default of 3 bits at 22,050 Hz. The breaks of the firmware need --shaping 0.5. ARGUMENTS are the options, the WAV file, and the file to write, with paths from the current directory. --help prints the options
 [group('host')]
@@ -368,6 +373,12 @@ toolchain-install:
 [group('device')]
 device-build IMAGE:
     @scripts/device-build "$@"
+
+# Find the errors and warnings of the compiler in both images for the unit, in seconds and without a linked image
+[group('device')]
+device-check:
+    @scripts/device-build --check vave-firmware
+    @scripts/device-build --check vave-firmware-test
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
@@ -476,7 +487,7 @@ check-device-flash-code: (device-build "vave-firmware") (device-build "vave-firm
 # Build both images of the firmware once more in another directory with a copy of the toolchain, and check that they are the same byte for byte
 [group('device')]
 check-device-same-image: (device-build "vave-firmware") (device-build "vave-firmware-test")
-    @scripts/check-same-image
+    @scripts/once tree scripts/check-same-image
 
 # Check that the recovery hashes cover the unsafe code and the outside crates of the release build and the test build, and that the files of these crates are the pinned ones, and print the features of both
 [group('device')]
@@ -521,7 +532,7 @@ ram-timing-unexecuted LEVEL: (ram-timing-build LEVEL)
 # Check that the checks of the timing program reject changed programs
 [group('device')]
 check-device-ram-timing-self-test: (ram-timing-build "s")
-    @scripts/self-test-ram-timing
+    @scripts/once tree scripts/self-test-ram-timing
 
 # Pack vave-firmware or vave-firmware-test for M-Flasher into target/device/package and check the package, without flashing anything
 [group('device')]
@@ -581,22 +592,22 @@ check-device-self-test-others: (check-device-self-test-rest "others") check-reco
 
 [private]
 check-device-self-test-rest PART: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype")
-    @scripts/self-test-device-checks "$1"
+    @scripts/once tree scripts/self-test-device-checks "$1"
 
 # Check that the dependency hash changes with everything that can alter the recovery functions
 [group('device')]
 check-recovery-hashes-self-test: (device-build "vave-firmware") (device-build "vave-firmware-test")
-    @scripts/self-test-recovery-hashes
+    @scripts/once tree scripts/self-test-recovery-hashes
 
 # Check that no function outside the crates that may run from RAM can enter the list of the code in RAM, with every kind of name, where check-build-record-self-test tries five
 [group('device')]
 check-ram-code-names-self-test: (device-build "vave-firmware") (device-build "vave-firmware-test")
-    @scripts/self-test-build-record names
+    @scripts/once tree scripts/self-test-build-record names
 
 # Check that check-device-build-record rejects unsafe code that the recovery hashes do not show, and outside crates that somebody changed. PART is code, ram, or crates
 [group('device')]
 check-build-record-self-test PART: (device-build "vave-firmware") (device-build "vave-firmware-test")
-    @scripts/self-test-build-record "$1"
+    @scripts/once tree scripts/self-test-build-record "$1"
 
 # Estimate the cycles of the slowest block and of a busy one, with each of their parts and its largest cost in any block, and of a frame of both decoders for samples, from the instructions that the emulator runs
 [group('device')]
@@ -621,8 +632,8 @@ ram-code-order IMAGE="vave-firmware-test": (device-build IMAGE)
 # Check that the choice of the functions for RAM saves the most, stays within its limit, names nothing outside the crates that may run from RAM, and refuses recordings and builds that it cannot read, and that the order of these functions leaves the code in the flash the most room
 [group('device')]
 ram-code-propose-self-test: (device-build "vave-firmware-test")
-    @scripts/self-test-ram-code-choice
-    @scripts/self-test-ram-code-reach
+    @scripts/once tree scripts/self-test-ram-code-choice
+    @scripts/once tree scripts/self-test-ram-code-reach
 
 # Let the test build time the songs of the real engine in the emulator, collect its reports as the host does, and check that the instructions of each song are within 3 % of those of device-cost
 [group('device')]
@@ -810,7 +821,7 @@ emulator-queue:
 # Check with small programs in place of the emulator that its runs keep to the limit and to their order, that a killed run frees its place, and that a flash goes first
 [group('device')]
 emulator-queue-self-test:
-    @python3 -I scripts/self-test-emulator-queue
+    @scripts/once tree python3 -I scripts/self-test-emulator-queue
 
 # Build, package, and check vave-firmware or vave-firmware-test as before a flash write, without the attestation and without contact to the recovery computer
 [group('unit')]
@@ -895,4 +906,4 @@ unit-timing LEVEL: unit-build
 # Check with fake programs that the flash scripts refuse in every case in which they must, and that no failed check or failed write leads to another write or a restart
 [group('unit')]
 flash-gate-self-test:
-    @scripts/self-test-flash-gate
+    @scripts/once tree scripts/self-test-flash-gate

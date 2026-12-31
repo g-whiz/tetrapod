@@ -13,7 +13,8 @@ the crates that toolchain-install fetched:
                        the same as in any other workspace
 Except in CI, the checks and the tests of all worktrees share a limit and wait in
 one queue, and those of a flash go first. emulator-queue describes it. A check then
-runs on the images as they were when it began to wait.
+runs on the images as they were when it began to wait. One that has passed for the same
+runner and images only repeats its output, as once describes.
 EOF
 }
 
@@ -43,10 +44,11 @@ manifest="${runner}/Cargo.toml"
 export CARGO_TARGET_DIR="${root}/target/emulator-runner"
 # Runs a program once the queue has places for its check. A flash works on its own copy
 # of the commit, and only it uses this path.
+remember=()
 wait_and_run() {
     local options=()
     [[ "${root}" != */target/flash/run/source ]] || options=(--first)
-    exec "${scripts}/emulator-queue" run "${options[@]}" "$@"
+    exec "${remember[@]}" "${scripts}/emulator-queue" run "${options[@]}" "$@"
 }
 
 case "${command}" in
@@ -56,12 +58,19 @@ case "${command}" in
         # A build holds no place of the queue.
         cargo build --quiet --release --locked --manifest-path "${manifest}"
         [[ -z "${CI:-}" ]] || exec "${program}" "$@"
+        case "${1:-}" in
+            # They write a file that somebody reads later.
+            package | emulator-package | record-* | song-times* | step-8 | time-instructions) ;;
+            ram-timing-estimate | ram-timing-executed) ;;
+            *) remember=("${scripts}/once" files) ;;
+        esac
         wait_and_run --pin "${CARGO_TARGET_DIR}/pinned" "${1:-}" "${program}" "$@"
         ;;
     clippy | doc) exec cargo "${command}" --locked --manifest-path "${manifest}" "$@" ;;
     nextest)
         [[ -z "${CI:-}" ]] || exec cargo nextest "$@" --locked --manifest-path "${manifest}"
         cargo nextest run --no-run --locked --manifest-path "${manifest}"
+        remember=("${scripts}/once" tree)
         wait_and_run tests cargo nextest "$@" --locked --manifest-path "${manifest}"
         ;;
 esac

@@ -668,6 +668,11 @@ picture="$("${toolchain}/llvm/bin/llvm-nm" --format=just-symbols "${images}/vave
     "${images}/vave-firmware-test.elf" "${work}/function-in-flash.elf"
 expect_failure "is not in RAM" \
     "${root}/scripts/check-ram-code" "${work}/function-in-flash.txt" "${work}/function-in-flash.elf"
+# The compiler names a copy of a function so.
+"${toolchain}/llvm/bin/llvm-objcopy" --redefine-sym "${picture}=_RNvCs1_11vave_engine8in_flash.llvm.1" \
+    "${images}/vave-firmware-test.elf" "${work}/copy-in-flash.elf"
+expect_failure "is not in RAM" \
+    "${root}/scripts/check-ram-code" "${work}/function-in-flash.txt" "${work}/copy-in-flash.elf"
 expect_failure "no pattern names" \
     "${root}/scripts/check-ram-code" "${work}/function-too-few.txt" "${images}/vave-firmware-test.elf"
 expect_failure "it has no section for code in RAM" \

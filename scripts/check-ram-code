@@ -50,6 +50,8 @@ for pattern in "${patterns[@]}"; do
         || die "$1: rejected, ${pattern@Q} names no function that may run from RAM"
 done
 shift
+any_pattern="$(printf '%s\n' "${patterns[@]//\*/[^ ]*}" | paste --serial --delimiters='|')"
+any_pattern="^_R[^ ]*(${any_pattern})([.][^ ]*)? "
 # A mangled name starts with the path of the function, whose first crate defines it. The
 # default method of a trait is the exception. Its name, with a Y, starts with the type, and
 # another crate can define the trait, so no such method may be in RAM.
@@ -63,6 +65,11 @@ for file in "$@"; do
     start="$((16#${section% *}))"
     end="$((start + 16#${section#* }))"
     symbols="$("${toolchain}/llvm/bin/llvm-nm" --defined-only --format=posix "${file}")"
+    # The loop over all patterns is slow, so it sees only the names that fit one of them.
+    declare -A fitting=()
+    while read -r name _; do
+        fitting["${name}"]=yes
+    done < <(grep --extended-regexp "${any_pattern}" <<<"${symbols}" || true)
     found=()
     functions=0
     places=()
@@ -71,7 +78,7 @@ for file in "$@"; do
         in_ram=no
         [[ "${address}" -lt "${start}" || "${address}" -ge "${end}" ]] || in_ram=yes
         named=no
-        for index in "${!patterns[@]}"; do
+        [[ -z "${fitting["${name}"]:-}" ]] || for index in "${!patterns[@]}"; do
             # The compiler gives a copy of a function a suffix after a dot.
             # shellcheck disable=SC2053
             [[ "${name}" == _R*${patterns[index]} || "${name}" == _R*${patterns[index]}.* ]] || continue

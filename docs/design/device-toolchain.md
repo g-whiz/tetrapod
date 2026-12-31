@@ -112,7 +112,7 @@ The verifier itself crashes now and then while it builds `core` (Section 2.2 of 
 | `vave-prototype` | The binary `vave-prototype` with `emulator-prototype`, for the emulator only (`docs/design/interface-code.md`) |
 | `vave-drawing-cost` | The binary `vave-drawing-cost` with `emulator-prototype`, which draws each screen of the interface for `just device-drawing-cost`, for the emulator only |
 
-For `vave-firmware` and `vave-firmware-test`, the recipe also writes `target/device/IMAGE.record`, which lists the crates, the features, and the files with unsafe code of the image. For that, the compiler checks the code a second time after the build (Section 5.1 of `docs/design/flash-gate.md`).
+For `vave-firmware` and `vave-firmware-test`, the recipe also writes `target/device/IMAGE.record`, which lists the crates, the features, and the files with unsafe code of the image. For that, the compiler checks the code a second time during the build (Section 5.1 of `docs/design/flash-gate.md`).
 
 One commit gives the same image in each directory, also with the toolchain in another place. A worktree, the copy of the flash gate, and CI therefore check and flash the same bytes. For commit `7e726369d`, both images had the same SHA-256 on a development computer and in CI (measured by this project on 2026-12-30). The run of the flash gate is inferred, because it builds with the same script.
 
@@ -123,6 +123,10 @@ Only one path had entered the images. Cargo mixes the path of `RUSTC_WORKSPACE_W
 Two other solutions were rejected. `--remap-path-prefix` left the metadata values different (measured), because it changes only the paths in the text of an image, and the images hold none. A mount namespace or one fixed directory for all builds needs permissions that not every computer grants, or lets only one worktree build at a time.
 
 The recipe links the program `vave-recovery-core` first and writes it to `target/device/vave-recovery-core.bin`. The build of the firmware embeds these bytes.
+
+A build leaves the file `target/device/IMAGE.stamp`. It holds a hash of everything in the checkout that a build can read, which is `Cargo.toml`, `Cargo.lock`, `crates/`, `assets/`, and `scripts/`, with the names of the toolchain and of the fetched crates, the variables whose names start with `VAVE_`, and the SHA-256 of each result. The options of the compiler are in `scripts/`. If all of these still agree, the next call does nothing and ends after 0.3 s (measured by this project on 2026-12-31). A flash builds in a new copy of the commit, which has no stamp, and the script reads none there.
+
+`just device-check` compiles both images only as far as the errors and warnings of the compiler need it. It does not link, so it finds neither a missing function for the code in RAM nor an image that is too large.
 
 Builds in one worktree take a lock and run one at a time. The first three images come from the same binary name, so a second build could otherwise replace the binary before the first one has copied it.
 
@@ -491,19 +495,32 @@ Each processor is one place, except the last quarter, which stays free for build
 
 - The runs start in the order in which they came, with one exception. While the first run waits for more places than are free, a run of one place may take one of them. If enough places for the first run are free, nobody else takes them.
 - At most three runs overtake the same waiting run, so none waits forever because of them. Nobody overtakes a flash or a run of one place.
+- A run that `taskset` started on a few processors waits only for these. Later runs pass it on all other places.
 - `recovery-release` takes two places, because one of its scenarios needs more time than all others of that build together (measured on 2026-12-30). More threads would not end it earlier.
 - The runs of a flash check and of a flash go before all others that wait, and they may also use the processors for builds. The script recognizes them by the path of the copy that the flash gate works on. They do not stop a run that has started.
 - Only a steady row of flashes could keep another run waiting forever.
 - A file of a run without a record, for example after a full disk, stops nobody. The other runs name it once and leave that run out.
 - A run that has to wait says so once, with its position in the queue and what runs now. The checks measure time in the emulator, so waiting does not count towards their limits.
 - A build of the runner takes no place.
-- The builds and tests for the host, which `scripts/host-cargo` starts for `just test-host`, `just check-host-clippy`, `just check-host-doc`, and `just check-host-doctest`, wait in a line of their own and start in their order. Each one waits until the last quarter of the processors is free. It takes every other free place too, unless a run of the emulator waits. While a flash waits, none starts. A host run ends after a few minutes at most, so it delays the emulator only briefly.
+- The builds and tests for the host, which `scripts/host-cargo` starts, wait in a line of their own and start in their order. Each one waits until the last quarter of the processors is free. It takes every other free place too, unless a run of the emulator waits. While a flash waits, none starts. Most of them end after a few minutes and delay the emulator only briefly. `just test-host-long` takes about 10 minutes in CI.
+- A build of a device image, outside a flash, waits in the same line and takes two places, because the compiler links an image with one thread. If no run of the emulator waits, it takes the last quarter only after the other places, because these processors are often the slowest. On the development computer, they reach 3.5 GHz and the others at least 4.6 GHz (read by this project on 2026-12-31). A build that waits for another one in its worktree holds no place.
 - A check runs on the files as they were when it began to wait. Before that, `scripts/emulator-queue` copies the runner and the images into `target/emulator-runner/pinned/`, into a directory with the SHA-256 of their contents as its name. The output of the check shows this path. A later run deletes the copies that no run uses, and nothing else. It writes a copy again if its contents have changed. The script refuses a directory that is not empty and holds no file `guard`, because it is no such store.
 - The tests of the runner are not copied. Cargo builds them again at their start if the source has changed, so their result holds for the source at that time.
 
 Each place is a file that a process locks with `flock`, and so is the ticket of each waiting run. The kernel releases both when the process ends, also after `kill -9`. The run keeps the locks of its places across `exec`, so the emulator holds them itself. The test processes of the runner inherit them, because they are the emulator runs, so a place stays taken until the last one of them has ended.
 
 The files lie in `vave-emulator-queue` in `$XDG_RUNTIME_DIR`, in `/run/user/`, or, without both, in a directory under `/tmp` that only the user can enter. Nothing deletes them. `just emulator-queue` shows what runs and what waits.
+
+### 8.3. Checks That Have Passed
+
+Outside CI, `scripts/once` remembers for 7 days that a check has passed, and what it wrote. If somebody starts the check again for the same input, the script repeats the standard output and the end of the messages, and names the directory in `target/passed/` that holds all of them. It never remembers a failure. A flash works in a copy of the commit, and the script always runs the command there, so each check of a flash runs as before. Only the stamp of Section 5.2 of `docs/design/flash-gate.md` can stand for the emulator scenarios.
+
+| Input | Checks | What it holds |
+| --- | --- | --- |
+| The arguments | The checks of the emulator runner that write no file | The runner and each image, by their contents |
+| The tree | The Cargo commands of `scripts/host-cargo`, the tests of the runner, `just check-device-same-image`, and the self-tests that take more than about 10 s | Every file that git tracks or does not ignore, apart from the documents, the compiler, Cargo with its subcommands, and the configuration files of Cargo outside the checkout |
+
+The key also holds the command and the variables of Cargo, the compiler, and the emulator. A result does not count if its input changed during the run, or if the script could not write all of the output. `just once-self-test` tests these rules.
 
 ## 9. What the Checks Cannot Show
 

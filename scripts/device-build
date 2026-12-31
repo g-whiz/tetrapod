@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-usage: device-build IMAGE
+usage: device-build [--check] IMAGE
 
 Builds one device image with the pinned toolchain and writes it to
 target/device/IMAGE.elf and, as the raw contents of the application flash, to
@@ -22,9 +22,23 @@ vave-firmware. For the first two images, also writes target/device/IMAGE.record,
 which says which crates and features the image holds and which files bring unsafe code
 or nightly features into it. An image of vave-firmware has to pass check-ram-code before
 it replaces the one of before.
+
+If neither the sources nor the results have changed since the last build of the image,
+does nothing. A build in the copy of a flash never relies on that. Except there and in
+CI, a build waits for its processors in the line of scripts/emulator-queue.
+
+With --check, only compiles the code of an image of vave-firmware as far as the errors
+and warnings of the compiler need it, writes no image, and finds no fault of the linker.
 EOF
 }
 
+arguments=("$@")
+only_check=no
+if [[ "${1:-}" == --check ]]; then
+    only_check=yes
+    shift
+fi
+recorded=no
 case "${1:-}" in
     -h | --help)
         usage
@@ -33,10 +47,12 @@ case "${1:-}" in
     vave-firmware)
         selection=(--bin vave-firmware)
         ram_code=ram-code-release.txt
+        recorded=yes
         ;;
     vave-firmware-test)
         selection=(--bin vave-firmware --features recovery-test)
         ram_code=ram-code.txt
+        recorded=yes
         # At level 3, the calls between the flash and the code in RAM have too little reach left.
         selection+=(--config "profile.firmware.package.vave-canvas.opt-level=\"s\"")
         ;;
@@ -61,6 +77,10 @@ case "${1:-}" in
         ;;
 esac
 image="$1"
+if [[ "${only_check}" == yes && "${recorded}" == no ]]; then
+    usage >&2
+    exit 2
+fi
 if [[ -n "${ram_code:-}" ]]; then
     # The test build also holds the timed songs, the kernels, and the test of the second core.
     # A package holds no more than the linker allows, so what is not timed is built for size.
@@ -72,14 +92,59 @@ fi
 
 # shellcheck source=scripts/device-toolchain.bash
 source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
-use_device_cargo
+use_toolchain
 
 output="${root}/target/device"
+stamp="${output}/${image}.stamp"
 mkdir -p "${output}"
+
+# The variables that the firmware reads, and everything in the checkout that a build can
+# read, with the kind, the mode, and the target of each entry, because the build scripts
+# refuse links. Editors leave links to nothing beside open files. Fails if an entry cannot be
+# read, for example a file that has just been deleted, and no stamp then counts or is written.
+hash_inputs() {
+    (
+        cd "${root}"
+        inputs=(Cargo.toml Cargo.lock crates assets scripts)
+        printf '%s\n' "${toolchain}" "${ready}"
+        env | { grep '^VAVE_' || true; } | LC_ALL=C sort
+        find "${inputs[@]}" -name __pycache__ -prune -o -printf '%y %m %p %l\n' | LC_ALL=C sort
+        find "${inputs[@]}" -name __pycache__ -prune -o ! -type d ! -xtype l -print0 | LC_ALL=C sort --zero-terminated |
+            xargs --null sha256sum
+    ) 2>/dev/null | sha256sum
+}
+hash_results() {
+    local results=("${output}/${image}".{elf,bin} "${output}/vave-recovery-core.bin")
+    [[ "${recorded}" == no ]] || results+=("${output}/${image}.record")
+    sha256sum -- "${results[@]}"
+}
+is_flash=no
+[[ "${root}" != */target/flash/run/source ]] || is_flash=yes
+leave_if_unchanged() {
+    local results
+    inputs_hash="$(hash_inputs)" || inputs_hash=""
+    [[ -n "${inputs_hash}" && "${only_check}" == no && "${is_flash}" == no && -f "${stamp}" ]] || return 0
+    results="$(hash_results 2>/dev/null)" || return 0
+    if [[ "$(<"${stamp}")" == "${inputs_hash}"$'\n'"${results}" ]]; then
+        say "${image} has not changed since its last build"
+        exit 0
+    fi
+}
+leave_if_unchanged
 # Several images come from one binary name, so another build must not run between
-# Cargo and the copy.
-exec 9>"${output}/lock"
-flock 9
+# Cargo and the copy. Whoever waits for that holds no places of the queue, so the lock comes
+# first, and descriptor 9 keeps it while the queue starts this script again.
+if [[ -z "${DEVICE_BUILD_HAS_PLACES:-}" || ! /proc/self/fd/9 -ef "${output}/lock" ]]; then
+    exec 9>"${output}/lock"
+    flock 9
+    leave_if_unchanged
+    if [[ -z "${CI:-}" && "${is_flash}" == no ]]; then
+        export DEVICE_BUILD_HAS_PLACES=yes
+        exec "${scripts}/emulator-queue" run device-build bash "${scripts}/device-build" "${arguments[@]}"
+    fi
+fi
+unset DEVICE_BUILD_HAS_PLACES
+use_device_cargo
 
 # Cargo repeats what expand-crate said about a crate that it does not compile again, and
 # does not notice that expand-crate has changed.
@@ -91,12 +156,13 @@ fi
 
 built="${output}/cargo/pi32v2-none/firmware"
 record="${output}/${image}.record.part"
+lint_record="${output}/${image}.lint-record.part"
 run_cargo() {
-    "${cargo}" "$1" "${device_options[@]}" --message-format=json --target-dir "${output}/$2" "${@:3}" |
-        "${scripts}/build-record" "${root}" "${toolchain}" "${record}"
+    "${cargo}" "$1" "${device_options[@]}" --message-format=json --target-dir "${output}/$2" "${@:4}" |
+        "${scripts}/build-record" "${root}" "${toolchain}" "$3"
 }
 build() {
-    run_cargo build cargo "$@"
+    run_cargo build cargo "${record}" "$@"
 }
 # The lint then reports unsafe code even where the source expects it. It would also
 # turn the error for all other unsafe code into a warning, so the build of the image
@@ -104,7 +170,7 @@ build() {
 # to memory without unsafe code.
 list_unsafe_code() {
     local CARGO_TARGET_PI32V2_NONE_RUSTFLAGS="${CARGO_TARGET_PI32V2_NONE_RUSTFLAGS} --force-warn=unsafe_code --force-warn=unstable_features"
-    run_cargo check cargo-lint "$@"
+    run_cargo check cargo-lint "${lint_record}" "$@"
 }
 extract() {
     "${PI32V2_BIN}/llvm-objcopy" --output-target=binary "$1" "$2"
@@ -122,20 +188,34 @@ else
 fi
 
 # The core hash covers the recovery core, so the record leaves it out.
-rm -f -- "${record}"
+rm -f -- "${record}" "${lint_record}"
+if [[ "${only_check}" == yes ]]; then
+    # Without the options of list_unsafe_code, so that unexpected unsafe code is an error.
+    run_cargo check cargo-check "${lint_record}" --package vave-firmware "${selection[@]}"
+    rm -f -- "${lint_record}"
+    exit 0
+fi
+rm -f -- "${stamp}"
 # Nothing checks the record of an image for the emulator.
-if [[ "${image}" == vave-firmware || "${image}" == vave-firmware-test ]]; then
-    list_unsafe_code --package vave-firmware "${selection[@]}"
+if [[ "${recorded}" == yes ]]; then
+    # At the same time as the build, which compiles for another directory.
+    list_unsafe_code --package vave-firmware "${selection[@]}" 2>"${output}/lint-messages" &
+    lint=$!
     # Expands each crate in the same run that compiles it. Another run has other variables,
     # and `env!` could make the source include another file there.
     # Cargo mixes the path of a wrapper into the names of all symbols, and the linker sorts
     # by them. A plain name gives the same image in every directory.
-    PATH="${scripts}:${PATH}" RUSTC_WORKSPACE_WRAPPER=expand-crate build --package vave-firmware "${selection[@]}"
-    recorded=yes
+    PATH="${scripts}:${PATH}" RUSTC_WORKSPACE_WRAPPER=expand-crate build --package vave-firmware "${selection[@]}" ||
+        { status=$?; wait "${lint}" || true; exit "${status}"; }
+    if ! wait "${lint}"; then
+        cat -- "${output}/lint-messages" >&2
+        exit 1
+    fi
+    cat -- "${record}" >>"${lint_record}"
+    mv -- "${lint_record}" "${record}"
 else
     build --package vave-firmware "${selection[@]}"
     rm -f -- "${record}" "${output}/${image}.record"
-    recorded=no
 fi
 cp -- "${built}/${selection[1]}" "${output}/${image}.elf.part"
 extract "${output}/${image}.elf.part" "${output}/${image}.bin.part"
@@ -147,3 +227,8 @@ fi
 [[ "${recorded}" == no ]] || mv -- "${record}" "${output}/${image}.record"
 mv -- "${output}/${image}.elf.part" "${output}/${image}.elf"
 mv -- "${output}/${image}.bin.part" "${output}/${image}.bin"
+# A source that changed during the build may or may not be in the image.
+if [[ -n "${inputs_hash}" && "$(hash_inputs)" == "${inputs_hash}" ]]; then
+    { printf '%s\n' "${inputs_hash}"; hash_results; } >"${stamp}.part"
+    mv -- "${stamp}.part" "${stamp}"
+fi
