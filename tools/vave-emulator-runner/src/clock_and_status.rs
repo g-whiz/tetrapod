@@ -292,13 +292,15 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
             keep_alive_s: 4,
             ..PATIENT
         });
+        unit.run_in_time();
         unit.connect()?;
         unit.reach_main_loop()?;
+        unit.run_quietly();
         for _ in 0..6 {
             unit.status()?;
             unit.expect_no_reset(80)?;
         }
-        expect_download_mode_at(&mut unit, 4_000)?;
+        expect_download_mode_at(&mut unit, 4_000, images)?;
         Ok(unit)
     }),
     ("command behind status requests", |images| {
@@ -370,11 +372,14 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
     (
         "flood of status requests without a keep-alive message",
         |images| {
-            let mut unit = images.connected(Parameters {
+            let mut unit = images.test(Parameters {
                 keep_alive_s: 6,
                 ..PATIENT
-            })?;
+            });
+            unit.run_in_time();
+            unit.connect()?;
             unit.reach_main_loop()?;
+            unit.run_quietly();
             let mut feeds = 0;
             for ms in 0..FLOOD_MS {
                 if ms == FLOOD_MS - 300 {
@@ -389,7 +394,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
             if unit.bus().bridge.feeds == feeds {
                 return Err("the core stops feeding the watchdog during the flood".to_owned());
             }
-            expect_download_mode_at(&mut unit, 6_000)?;
+            expect_download_mode_at(&mut unit, 6_000, images)?;
             Ok(unit)
         },
     ),
@@ -686,9 +691,9 @@ fn refuses_disturbance(
 }
 
 /// Expects download mode for want of a keep-alive message, `ms` after the first start.
-fn expect_download_mode_at(unit: &mut Unit, ms: u64) -> Result<(), String> {
+fn expect_download_mode_at(unit: &mut Unit, ms: u64, images: &Images<'_>) -> Result<(), String> {
     let left = ms.saturating_sub(unit.ms());
-    unit.expect_download_mode(left..=left + 100, Some(KEEP_ALIVE))
+    unit.expect_download_mode(left..=left + 100 + images.masked_ms(), Some(KEEP_ALIVE))
 }
 
 fn expect_origin(unit: &mut Unit, origin: u8) -> Result<(), String> {

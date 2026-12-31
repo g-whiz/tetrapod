@@ -309,6 +309,15 @@ impl<'a> Images<'a> {
         Ok(unit)
     }
 
+    /// Returns the most milliseconds that the recovery core misses in a start, because the test
+    /// build looks at the flash chip again and again beside the second processor, with interrupts
+    /// masked. The core counts its limits without this time.
+    pub(crate) fn masked_ms(&self) -> u64 {
+        let looks_beside =
+            names_feature(self.test, "store-read") && !names_feature(self.test, "store-sector");
+        if looks_beside { 50 } else { 0 }
+    }
+
     /// Returns a unit that has run for a while, so that every path has reported.
     pub(crate) fn running(&self) -> Result<Unit, String> {
         let mut unit = self.connected(PATIENT)?;
@@ -799,7 +808,8 @@ const SCENARIOS: &[Scenario] = &[
     }),
     ("no keep-alive message", |images| {
         let mut unit = images.test(QUICK_KEEP_ALIVE);
-        unit.expect_download_mode(1_000..=1_100, Some(KEEP_ALIVE))?;
+        unit.run_in_time();
+        unit.expect_download_mode(1_000..=1_100 + images.masked_ms(), Some(KEEP_ALIVE))?;
         starts_again(unit, KEEP_ALIVE)
     }),
     ("keep-alive messages in time", |images| {
