@@ -12,7 +12,7 @@ This standard defines how Rust is written for the firmware. Tools enforce what t
 
 ## 1. Introduction
 
-An agent reads the sections for its change before it writes code. A reviewer checks each change against the rules and cites their identifiers.
+An agent reads the sections for its change before it writes code. A reviewer checks each change against the rules and cites their identifiers. "Workflow" in `AGENTS.md` decides when this review happens.
 
 | Change | Sections |
 | --- | --- |
@@ -30,7 +30,7 @@ Best Current Practice (BCP) 14 defines the key words in this section.
 
 The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all capitals, as shown here.
 
-The rules in the tables are written as statements. A change that breaks one is not merged until it is fixed or the reviewer accepts a stated reason.
+The rules in the tables are written as statements. A change that breaks one is fixed, unless the reviewer accepts a stated reason. The time of the review (Section 1) decides whether this happens before the merge.
 
 ### 2.1. Terminology
 

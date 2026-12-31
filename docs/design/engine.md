@@ -2529,7 +2529,7 @@ The modules `chops`, `waveform`, `voices`, `context`, `note`, `sampler`, `kit`, 
 
 ## 15. Order of Implementation
 
-Each step is a change of its own that passes CI, is reviewed, and is merged before a step that depends on it starts. A step brings its own tests from Section 12 and updates the documents that it makes wrong.
+Each step is a change of its own that is merged before a step that depends on it starts. "Workflow" in `AGENTS.md` decides when its CI run and its review happen. A step brings its own tests from Section 12 and updates the documents that it makes wrong.
 
 | Step | Content | After step |
 | --- | --- | --- |

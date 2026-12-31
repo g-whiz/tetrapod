@@ -38,7 +38,7 @@ There is one FM-1, called the unit, and no spare. An agent MUST read `docs/desig
 
 1. Documentation changes with the code. In the same change, the agent MUST update every statement that the change makes false, because the next agent builds on it. A fact is stated in one place and cited from the others.
 2. All documents and API documentation follow `docs/writing-documentation.md` and `docs/avoiding-claudelish.md`.
-3. All Rust code follows `docs/rust-coding-standards.md`, and a reviewer checks each change against it.
+3. All Rust code follows `docs/rust-coding-standards.md`, and the review in step 5 of "Workflow" checks each change against it.
 4. Deterministic checks belong to tools. An agent does not review by hand what a configured tool checks. A new rule that a tool can check goes into the tool.
 5. Comments are rare. Rust source holds API documentation and safety comments only. A crate that accesses hardware and is listed in `scripts/rust-comment-exceptions.txt` may also hold short comments that explain why. No file contains a `TODO` or a `FIXME`.
 6. Lint exceptions use `#[expect]`, and each one gives a reason. `#[allow]` is not used, and no agent weakens a configuration to make a check pass.
@@ -48,6 +48,9 @@ There is one FM-1, called the unit, and no spare. An agent MUST read `docs/desig
 10. The only documents are `AGENTS.md`, `CLAUDE.md`, and the `docs/` tree, which also holds the map of the interface as a TOML file. The agent writes no README until the owner asks for one.
 11. Files change only in a git worktree under `.worktrees/`, on a branch named `feature/<short-description>`. Publishing follows these limits:
     - Without asking, an agent may commit, push a branch, open a draft pull request, squash-merge locally with `just merge BRANCH`, and push `main` after that merge.
+    - A branch is merged when its quick checks have passed, without waiting for the complete CI run. Step 5 of "Workflow" lists the code that also needs a full review before the merge, and the part of it that waits for the complete CI run. The owner decided this on 2026-12-31.
+    - If the complete CI run on `main` fails, its repair goes before all other work, and nothing else is merged until then.
+    - Nothing is flashed to the unit from a commit without a complete successful CI run. `just flash-check` is still needed.
     - The owner's go-ahead in the current session is needed to open a pull request that is ready for review, mark a draft ready, post a comment or a review, resolve a thread, and create a release or a tag.
     - `just interface-page-publish COMMIT` publishes the pages of the simulation and of the emulator, and everyone can see them. COMMIT is the commit of `main` that was reviewed for publishing. The owner approved publishing the simulation on 2026-12-24, and the emulator with the image `vave-prototype` on 2026-12-26. Before each deploy, the conditions in Section 5.3 of `docs/design/interface-code.md` MUST be true. A new kind of content on a page needs the owner's approval again.
     - Nobody force-pushes `main`.
@@ -56,6 +59,12 @@ There is one FM-1, called the unit, and no spare. An agent MUST read `docs/desig
 14. Code and configuration name no file under `docs/`, no section, and no rule identifier. Code states the reason itself. The `justfile` may pass the path of the map of the interface to its checker. `check-doc-references` checks this.
 15. The repository is public. The agent MUST NOT commit what Section 6 of `docs/writing-documentation.md` lists, such as hostnames, device identifiers, flash dumps, vendor binaries, or recordings other than the seven in `assets/breaks/breaks.bin`, because a push cannot be taken back.
 16. Licences are checked before reuse. The firmware is GPL-3.0-or-later, except the breaks in `assets/breaks/`, which are not under the licence of this project. Section 2 of `docs/research/prior-art.md` says which code may be reused. Code of GPL-3.0-only firmware is studied and never copied.
+17. Checks and tests are as short as they can be. The owner decided this on 2026-12-31.
+    - A check of more than about 3 minutes needs a reason why a shorter one would miss a fault. Without one, the agent shortens it, runs it only when its inputs change, or removes it. A long measurement uses only the few most expensive cases.
+    - An agent MUST NOT run locally a check of more than about 3 minutes that CI runs for the same commit, unless a decision before the push needs the result. No check runs twice on the same bytes.
+    - A change that adds a check states how long it takes and which fault only this check finds.
+    - The checks that protect the unit are never left out before a flash: the flash gate with the recovery scenarios in `just flash-check`, the backups, the comparison of the bytes, and the limits of the addresses. A pass for the same bytes counts. They may become faster if they still find each fault that they find today, and a planted fault shows this.
+    - This rule is no reason to raise a limit or to skip a failing check.
 
 ## Project Status
 
@@ -167,22 +176,35 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 
 1. Read the section of the design document that covers the change. A new crate gets its design document in `docs/design/` first.
 2. Make the change in a worktree, and update the documents that it affects.
-3. Run the checks that the next section names for the time before a push, and fix what they report.
+3. Run the quick checks that the next section names, within the limits of Hard Rule 17, or leave them to CI. Fix what they report.
 4. Commit in small commits. The subject is in the imperative mood, and the body says why.
-5. Fix every important review finding, and list the smaller ones in the report.
-6. Push the branch once, after the review fixes, because each new push cancels the run of the one before.
-7. Read the log of a job as soon as it fails, while the others still run. Wait until the CI run for the last commit has succeeded. Its job `result` has to succeed, and its name and summary say whether every check ran for this commit or from which commit the checks of the code count.
+5. Review the change. What it touches decides how:
+   - Code that could damage the unit or lose projects gets a full code review with several agents before the merge. Fix every important finding before the merge, and list the smaller ones in the report. This code is:
+     - the recovery core and its glue, and the clock switch, which also wait for a successful complete CI run before the merge, because its long checks prove their safety
+     - anything that writes or erases flash
+     - the project store and the stored format
+     - the flash gate and its scripts
+     - the memory layout and the linker scripts
+     - unsafe code
+   - For every other change, the author reads the diff once before the merge. These changes are reviewed together before a release, and the important findings are fixed before it.
+6. Push the branch once, after the fixes of step 5, because each new push cancels the run of the one before.
+7. Make sure that the quick checks have passed, locally or in CI, and the complete CI run where step 5 asks for it. Read the log of a CI job as soon as it fails, while the others still run.
 8. Run `just merge BRANCH` from the main checkout. It squash-merges the branch, removes its worktree and branch, and pushes `main`.
+9. Check the complete CI run on `main` when it has ended. Its job `result` has to succeed, and its name and summary say whether every check ran for this commit or from which commit the checks of the code count. If the run fails, Hard Rule 11 applies.
+
+An agent that waits for a check goes on with its next task and does not poll.
 
 `just hooks-install` installs the git hooks once per clone.
 
 ## Validating Changes
 
+What changed decides which rows apply. Hard Rule 17 says which long checks the agent leaves to CI.
+
 | When | Command |
 | --- | --- |
-| Before a push that changes code | `just device-build vave-firmware`, `just device-build vave-firmware-test`, `just test-host`, and the rows below for what changed, and no others |
-| Before a push that changes only documents | `just check-documents` |
-| Before every merge | A successful CI run, which holds all of `just check` and `just check-device`. Nobody has to run these two locally. |
+| Quick checks of a change of code, locally before the push or in CI, about 5 minutes | `just device-build vave-firmware`, `just device-build vave-firmware-test`, `just test-host`, `just check-host-clippy`, and the short checks in the rows below for what changed, and no others |
+| Quick checks of a change of documents only | `just check-documents` |
+| Before every merge | The quick checks, and for the recovery core, its glue, and the clock switch also the complete CI run. For all other changes, that run follows on `main`. It holds all of `just check` and `just check-device`, and nobody has to run these two locally. |
 | Once per clone, and after `scripts/device-pins.bash` or either `Cargo.lock` changes | `just toolchain-install`, which each `check-device-*` recipe needs |
 | The recovery core, its glue, the clock switch, the status message, or their scenarios | `just check-device-recovery`, `just check-device-recovery-block`, `just check-device-clock-code`. `just recovery-inputs` shows why the dependency hash changed. |
 | A new, renamed, or changed recovery scenario | `just check-device-self-test-images` with `download-mode` and `reset-stack`. `just recovery-failures` with the same names prints the lists in `scripts/fixtures/recovery-failures/` from a run, for a person to compare. |
