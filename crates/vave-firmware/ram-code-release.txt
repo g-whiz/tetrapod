@@ -14,6 +14,8 @@
 8vave_dsp4gain*7FadeOut3add
 8vave_dsp4gain3run*3add*
 8vave_dsp6reverb*4Line4pass*7Lattice*4Rest*
+8vave_dsp6reverb*4Line4read*5Taken*4Rest*
+8vave_dsp6reverb*4Line4read*5Taken*5Glide*
 8vave_dsp6reverb*4Tank5cross*4Rest*
 8vave_dsp7limiter*7Limiter7process
 8vave_dsp8playbackINt*8PlaybackKjc0_Kj3_E4skip*
@@ -149,7 +151,6 @@
 8vave_seq4song8location*4Song7note_in
 8vave_dsp9three_bit*7Decoder14render_samples
 8vave_dsp5delay*5Delay3run
-8vave_dsp6reverb*6Reverb3run
 8vave_seq5track*5Track11clear_lanes
 8vave_seq4clip*4Page4part
 8vave_seq6status*6Status5track
@@ -157,5 +158,7 @@
 7vave_ui5shown*5Shown15has_same_curves
 11vave_engine6voices4tail*4Tail3add
 8vave_seq6output*11TrackOutput12push_segment
+8vave_dsp6reverb*6Reverb11render_next
+8vave_dsp6reverb*3Way3new
 11vave_engine7sampler*7Sampler6render
 11vave_engine6voices6reader*4Left4fade

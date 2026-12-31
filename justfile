@@ -809,6 +809,11 @@ unit-step NUMBER:
 unit-step-unattended NUMBER:
     @scripts/flash-gate step-unattended "$1"
 
+# Time the songs of the test build on both processors, with nobody at a terminal, and print the table of core-times. Only the coordinating agent runs it, after a flash of vave-firmware-test that the owner has approved in the chat of the current session. It carries out only step 8 of the test of the second processor, writes no flash, and restarts the unit once through its watchdog. It refuses after any other write, after one whose record names no approval, after a stop, and below a battery count of 565. After an end that starts with failed, nobody sends anything more to the unit, and the owner is told
+[group('unit')]
+unit-measure-cores:
+    @scripts/flash-gate measure-cores
+
 # Build and check the timing program with the optimization level s or 3 from a clean commit, run it in the RAM of the unit in download mode, start the firmware of the unit again, and print each measured cost beside the published one and the estimate. It writes no flash. If the unit hangs, a person has to switch it off and on
 [group('unit')]
 unit-timing LEVEL: unit-build

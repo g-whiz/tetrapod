@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=scripts/fixtures/flash-gate/fake.bash
+source "${FAKE_LIBRARY}"
+[[ $# -eq 2 && "$1" == --cores ]]
+record "song-times-table --cores $(<"$2")"
+[[ "$(value song-times-table good)" == good ]] || exit 1
+printf 'the table of both cores\n'

@@ -911,7 +911,7 @@ SONGS = {
     "drums": ("Synthesizer", "Synthesizer", "Drums", "Drums"),
     "slowest": ("Synthesizer", "Synthesizer", "Drums", "Drums"),
 }
-MIXER = "Mix", "Delay", "Reverb", "Limiter"
+MIXER = "Reverb", "Mix", "Delay", "Limiter"
 NET = {("drums", "CPU0"): 1.02, ("drums", "CPU1"): 0.99}
 work = Path(sys.argv[1])
 groups, costs = [], []
@@ -985,9 +985,9 @@ def write_steps(name, count, unit, wrong_place):
     write(f"wrong-{name}.txt", [*values, *padding])
 
 
-# Of the values for both cores, the last one is the number of wrong blocks. The wrong results
+# Of the values for both cores, the 97th one is the number of wrong blocks. The wrong results
 # of the instructions follow their nine times.
-write_steps("cores", 97, 12_288, 96)
+write_steps("cores", 217, 12_288, 96)
 write_steps("instructions", 32, 384, 9)
 
 
@@ -1025,8 +1025,8 @@ expect_lines "${work}/table.txt" \
     "drums CPU0 48.4 48.8 52.0 57.2 1.07 1.02 371 0.14 0.06" \
     "drums CPU1 93.1 90.9 97.0 106.7 1.04 0.99 742 0.13 0.10" \
     "drums Drums 3+4 67.5 66.6 71.0 78.1 1.05 1.00" \
-    "busy Delay 5.7 5.6 6.0 6.6 1.05 1.00" \
-    "Reverb 70.0 52.5 35.0 0.50" \
+    "busy Mix 5.7 5.6 6.0 6.6 1.05 1.00" \
+    "Delay 70.0 52.5 35.0 0.50" \
     "code again code(40) 50.01 49.51" \
     "tracks last kit, no hits 10.12"
 "${table}" "${work}/times.txt" "${work}/cost.txt" >"${work}/table.txt"
@@ -1041,7 +1041,7 @@ cmp "${work}/plain-table.txt" "${work}/table.txt"
 "${table}" --model "${work}/times.txt" "${work}/slower-times.txt" >"${work}/table.txt"
 expect_lines "${work}/table.txt" \
     "busy CPU0 66.67 73.33 +10.0%" \
-    "run 2 Mix 50.00 55.00 +10.0%" \
+    "run 2 Reverb 50.00 55.00 +10.0%" \
     "code again code(40) smallest 66.01 72.61 +10.0%" \
     "tracks last kit, no hits 13.50 14.85 +10.0%"
 "${table}" --cores "${work}/cores.txt" >"${work}/table.txt"
@@ -1050,6 +1050,8 @@ expect_lines "${work}/table.txt" \
     "busy one core 10.2 20.5 491.5 0.02" \
     "busy both cores 41.0 51.2 983.0 0.06 0.40" \
     "drums CPU1 409.6 419.8 6881.3 0.45" \
+    "busy block 1003.5 1157.1 1013.8 1167.4 1.09 1.26 1.15" \
+    "drums reverb 1710.1 1863.7 1720.3 1873.9 1.85 2.02 1.09" \
     "constants 12 KiB held 61.44 0.00 1.00" \
     "constants 12 KiB other 58.24 4416.00 0.95"
 "${table}" --instructions "${work}/instructions.txt" >"${work}/table.txt"
@@ -1065,7 +1067,7 @@ expect_lines "${work}/table.txt" \
     "128 lines of code 11136 11520 11904 12288"
 expect_failure "both cores computed 3 blocks in another way than one" "${table}" --cores "${work}/wrong-cores.txt"
 expect_failure "3 results are wrong" "${table}" --instructions "${work}/wrong-instructions.txt"
-expect_failure "lacks the reports [18, 19]" "${table}" --cores "${work}/short-cores.txt"
+expect_failure "lacks the reports [42, 43]" "${table}" --cores "${work}/short-cores.txt"
 expect_failure "lacks the reports [5, 6]" "${table}" --instructions "${work}/short-instructions.txt"
 sed '/^song-busy-cpu1 /d' "${work}/cost.txt" >"${work}/one-core.txt"
 sed '/^song-busy-cpu1 /,/^song/{/^  Drums /d}' "${work}/cost.txt" >"${work}/no-stage.txt"

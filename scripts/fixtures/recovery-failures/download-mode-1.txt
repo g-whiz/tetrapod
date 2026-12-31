@@ -22,7 +22,6 @@ keep-alive messages in time: the image did not wait for the hold to take effect
 panic: the image did not wait for the hold to take effect
 record lost over a watchdog reset while the second processor runs: Idles: the image did not wait for the hold to take effect
 record lost over a watchdog reset: the ROM would read "usb_update_modf\x00" and not the request for download mode
-reset command while the second processor computes songs: the image did not wait for the hold to take effect
 second processor that never answers: the image did not wait for the hold to take effect
 second processor that runs on although its hold reads back: the image did not wait for the hold to take effect
 second processor that runs on through step 4: the image did not wait for the hold to take effect

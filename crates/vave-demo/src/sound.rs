@@ -7,7 +7,7 @@ use vave_dsp::{
 };
 use vave_engine::{
     Cores, Fault, OneCore, Recording, StereoBlock, Track, TrackAudio,
-    mixer::{DELAY_SAMPLES, Lines, MixerChange, Performance},
+    mixer::{DELAY_SAMPLES, Echoes, MixerChange, Performance},
 };
 use vave_mod::{Patch, SLOTS};
 use vave_seq::{BLOCK_FRAMES, BlockOutput, EditError, TRACKS, TrackIndex};
@@ -412,7 +412,8 @@ impl Sound {
         self.patches
     }
 
-    /// Returns whether the second processor was lost, so the synthesizers are silent for good.
+    /// Returns whether the second processor was lost, so the synthesizers and the reverb are
+    /// silent for good.
     #[must_use]
     pub const fn is_alone(&self) -> bool {
         self.playing == FIRST_TRACKS
@@ -456,10 +457,11 @@ impl Sound {
     }
 
     /// Does what [`render`](Self::render) does with two processors. The drums, the sampler, and
-    /// the mixer stay on this one. The output has the same bits.
+    /// the mixer stay on this one, apart from the reverb. The output has the same bits.
     ///
-    /// If the second processor is lost, both synthesizers are silent from this block on, and
-    /// `cores` is not asked again.
+    /// If the second processor is lost, both synthesizers and the reverb are silent from
+    /// this block on, and `cores` is not asked again. The drums, the sampler, and the delay
+    /// play on.
     pub fn render_on(
         &mut self,
         cores: &mut impl for<'job> Cores<Job<'job>>,
@@ -563,25 +565,31 @@ impl Sound {
         let mut there = Job {
             tracks: [bass, pads],
             shared,
+            reverb: self.parts.mixer.reverb_work(self.parts.reverb),
         };
         if !cores.join(here, &mut there) {
             self.playing = FIRST_TRACKS;
         }
     }
 
-    /// Adds the tracks. What a lost processor has left may be half written, so nothing reads
-    /// its tracks again.
+    /// Adds the tracks and both effects. What a lost processor has left may be half written, so
+    /// nothing reads its tracks or its echoes again.
     fn mix(&mut self, session: &Session) {
         static SILENT: TrackAudio = TrackAudio::SILENT;
 
+        let is_alone = self.is_alone();
         let Parts {
             tracks,
             mixer,
             events,
             delay,
-            reverb,
             ..
         } = &mut self.parts;
+        let echoes = if is_alone {
+            Echoes::Lost
+        } else {
+            Echoes::Rendered
+        };
         let mut audio = [&SILENT; TRACKS];
         let mut refusals = 0_u32;
         let places = audio.iter_mut().zip(&mut self.peaks);
@@ -598,8 +606,8 @@ impl Sound {
         }
         self.has_refused |= refusals > self.refusals;
         self.refusals = refusals;
-        let mut lines = Lines::new(delay, reverb);
-        mixer.mix(audio, &self.performance, events, &mut lines, self.mixed);
+        let performance = &self.performance;
+        mixer.finish(audio, performance, events, delay, echoes, self.mixed);
     }
 
     /// Does what a finished block leads to.

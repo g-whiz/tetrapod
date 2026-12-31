@@ -216,6 +216,11 @@ impl<const COUNT: usize, const FRAMES: u16> Ramps<COUNT, FRAMES> {
         self.target
     }
 
+    /// Returns the values `frames` frames ago, if the ramps have moved since then.
+    pub(crate) fn values_before(&self, frames: u16) -> [f32; COUNT] {
+        self.values_before_end(self.remaining.saturating_add(frames))
+    }
+
     /// Returns how many of the next `limit` frames move. Those after them rest. Ramps without
     /// a step rest from the start.
     #[inline]

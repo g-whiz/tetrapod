@@ -119,26 +119,27 @@ impl ReverbSend {
         }
     }
 
-    /// Replaces the output with the echoes of `input`.
+    /// Replaces the output with the echoes of the present block, before the tracks have sent
+    /// anything in it.
     ///
-    /// `line` holds zeros before the first block, and the same memory afterwards. The
-    /// function is safe to call in the audio path.
+    /// `last` is what they sent in the block before. The echoes never depend on what is sent in
+    /// the same block. `line` holds zeros before the first block, and the same memory
+    /// afterwards. The caller runs this once for each block. The function is safe to call in
+    /// the audio path.
     #[inline(never)]
-    pub fn run(&mut self, input: &StereoBlock, line: &mut [i16; Reverb::LINE_SAMPLES]) {
+    pub fn run(&mut self, last: &StereoBlock, line: &mut [i16; Reverb::LINE_SAMPLES]) {
         /// Many echoes add up at a long decay, so the return is quieter than the sends.
         const RETURN: f32 = 0.25;
         let [decay, level] = self.values.get();
         let decay = decay.clamp(Decay::MIN.seconds(), Decay::MAX.seconds());
         let decay = Decay::new(decay).unwrap_or(Decay::MIN);
         let level = RETURN * level;
+        let last = self.effect.is_some().then_some([&last.left, &last.right]);
         let effect = self
             .effect
             .get_or_insert_with(|| Effect::new(Reverb::new(decay), level));
-        effect.kernel.set(decay);
         let StereoBlock { left, right } = &mut self.output;
-        effect
-            .kernel
-            .render([&input.left, &input.right], left, right, line);
+        effect.kernel.render_next(last, decay, left, right, line);
         effect.level.process(level, &[1.0; TICKS], left, right);
     }
 

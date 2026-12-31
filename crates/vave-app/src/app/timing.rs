@@ -15,7 +15,7 @@ pub(super) use both_cores::SplitTimer;
 const BLOCKS: usize = SongPlayer::BLOCKS as usize;
 const SONGS: usize = PlayedSong::ALL.len();
 
-/// The four tracks, and then the mix, the delay, the reverb, and the limiter.
+/// The four tracks, and then the reverb, the mix, the delay, and the limiter.
 const STAGES: usize = 8;
 /// The number of stages that CPU0 renders, which are the first ones.
 const CPU0_STAGES: usize = 2;

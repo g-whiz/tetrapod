@@ -27,8 +27,9 @@ With --model, MODEL holds the same reports from the emulator with a model of the
 The program prints both beside each other.
 
 With --cores, TIMES holds the output of step 8 of the test of the second processor. The
-program prints what one core alone and both together take for each song, and how long
-work from the flash takes on CPU0 beside work of CPU1.
+program prints what one core alone and both together take for each song, what they take
+as the firmware divides them, with the reverb on each core, and how long work from the
+flash takes on CPU0 beside work of CPU1.
 
 With --instructions, TIMES holds the answers to at least 7 status requests, some seconds
 after the test command time-instructions. The program prints the times of the instructions,
@@ -43,7 +44,7 @@ TRACKS = {
     "drums": ("Synthesizer", "Synthesizer", "Drums", "Drums"),
     "slowest": ("Synthesizer", "Synthesizer", "Drums", "Drums"),
 }
-MIXER = ("Mix", "Delay", "Reverb", "Limiter")
+MIXER = ("Reverb", "Mix", "Delay", "Limiter")
 PARTS = 11
 LOOP = len(SONGS) * PARTS
 GROUPS = LOOP + 10
@@ -210,9 +211,13 @@ def show_cores(path):
     parts = "one core", "both cores", "CPU0", "CPU1", "mixer"
     works = "code 20 KiB", "code 12 KiB", "constants 20 KiB", "constants 12 KiB"
     others = "no work", "reads RAM", "the same", "other"
+    divided = "block", "CPU0 tracks", "CPU1 tracks", "reverb", "CPU0 waits"
+    places = "CPU0", "CPU1"
     of_songs = len(SONGS) * len(parts) * 3
     of_pairs = len(others) * len(works) * 2
-    rounds, values = read_values(path, of_songs + of_pairs + len(works) + 1, "both_cores.rs")
+    first_divided = of_songs + of_pairs + len(works) + 1
+    of_divided = len(SONGS) * len(places) * len(divided) * 3
+    rounds, values = read_values(path, first_divided + of_divided, "both_cores.rs")
     wrong = values[of_songs + of_pairs + len(works)]
     print(f"thousands of cycles for a block of 128 frames, {rounds} rounds, {wrong} wrong blocks")
     print(f"{'song':<8} {'part':<11} {'mean':>7} {'slowest':>7} {'largest':>7} {'of block':>8} {'gain':>5}")
@@ -227,6 +232,21 @@ def show_cores(path):
             print(
                 f"{song:<8} {part:<11} {mean / 1000:7.1f} {slowest / 1000:7.1f}"
                 f" {cycles_of(largest) / 1000:7.1f} {slowest / BLOCK_CYCLES:8.2f}{gain}"
+            )
+    print("\nthe same songs as the firmware divides them, with the reverb on CPU0 and on CPU1")
+    print(f"{'song':<8} {'part':<11} {'mean':>15} {'slowest':>15} {'of block':>11} {'CPU1/CPU0':>9}")
+    for number, song in enumerate(SONGS):
+        for place, part in enumerate(divided):
+            both = []
+            for way in range(len(places)):
+                start = first_divided + ((number * len(places) + way) * len(divided) + place) * 3
+                both.append([cycles_of(value / FRACTION) / 1000 for value in values[start : start + 2]])
+            [[mean_0, slowest_0], [mean_1, slowest_1]] = both
+            shares = [1000 * slowest / BLOCK_CYCLES for slowest in (slowest_0, slowest_1)]
+            factor = f"{mean_1 / mean_0:9.2f}" if mean_0 and mean_1 else f"{'-':>9}"
+            print(
+                f"{song:<8} {part:<11} {mean_0:7.1f} {mean_1:7.1f} {slowest_0:7.1f} {slowest_1:7.1f}"
+                f" {shares[0]:5.2f} {shares[1]:5.2f} {factor}"
             )
     print("\nthousands of cycles of a run on CPU0, and the runs of CPU1 meanwhile")
     print(f"{'CPU0':<17} {'CPU1':<10} {'time':>7} {'runs':>7} {'factor':>6}")

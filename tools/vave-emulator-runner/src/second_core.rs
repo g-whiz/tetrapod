@@ -272,7 +272,9 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         "reset command while the second processor computes songs",
         |images| {
             let mut unit = measuring(images, None)?;
-            unit.expect_no_reset(5_000)?;
+            unit.expect_no_reset(DURING_THE_SONGS)?;
+            let report = unit.step_report()?;
+            expect(report, Step::BothCores, RUNS)?;
             unit.send_command(MASK_AND_STOP);
             unit.expect_watchdog_reset(AFTER_MASKING)?;
             unit.expect_no_reset(500)?;

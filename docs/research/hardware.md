@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Living document |
-| Date | 2026-12-29 |
+| Date | 2026-12-30 |
 | Applies to | The M-VAVE FM-1, for the design of the firmware and of the hardware crates |
 
 ## Abstract
@@ -289,6 +289,13 @@ The owner played this build on the same day and noticed no dropouts of the sound
 - No block had been late.
 
 Nobody recorded whether a song played at that moment, so these values cannot be compared with the model for a scene either.
+
+At about 03:13 UTC on 2026-12-31, the release build of commit `dd77b7a55` was written. It renders the reverb on CPU0. In the first 38 s after its start, the status message gave these values (measured):
+
+- The mean block took 29.7% of its length and the slowest one 32.9%. No block was late.
+- The display had 25 pictures per second.
+
+Nobody recorded whether a song played, so these values cannot be compared with the model for a scene either.
 
 ### 2.5. The Sound Engine Compared With the Estimate and With a Model of the Cache
 
@@ -759,6 +766,48 @@ The runs of CPU1 also count those during the four runs with which CPU0 fills the
 - A second core that reads RAM costs nothing that these cases can show.
 - The songs do not show the effect because their busiest code is in RAM (inferred). Code from the flash that runs on one core can push out the code of the other one.
 
+#### 2.5.14. The Reverb on Each Core
+
+The test build of commit `504e81346` timed the songs again on 2026-12-30, with its present engine and with the reverb on each core (measured, 20 rounds at 320 MHz, 0 wrong blocks). In both ways, CPU0 renders the drums and the sampler and CPU1 the synthesizers. The rest of the mixer follows on CPU0. The figures are thousands of cycles for a block of 928.8, with the reverb on CPU0 and then on CPU1:
+
+| Song | Block, mean | Block, slowest | Saved in the slowest block | Tracks of CPU0, mean | Tracks of CPU1, mean | Reverb, mean | CPU0 waits, mean |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `song-busy` | 534.5, 473.6 | 617.7, 528.0 | 89.7 | 358.3, 359.0 | 297.3, 297.0 | 86.4, 81.5 | 1.2, 26.3 |
+| `song-load` | 540.9, 486.8 | 618.5, 540.7 | 77.8 | 364.0, 363.6 | 310.4, 309.7 | 86.9, 81.5 | 1.4, 34.7 |
+| `song-drums` | 640.9, 556.1 | 691.9, 603.6 | 88.3 | 465.0, 466.5 | 304.8, 304.2 | 86.4, 82.2 | 1.2, 1.2 |
+| `song-slowest` | 693.3, 607.0 | 754.4, 673.3 | 81.1 | 493.0, 494.9 | 402.1, 401.2 | 99.9, 96.6 | 1.7, 13.1 |
+
+- **The reverb on CPU1 shortens the slowest block of every song**, by 78 to 90 thousand cycles, which is 8.4% to 9.7% of a block (calculated). The slowest song then takes 0.72 of a block and not 0.81.
+- **The reverb slows no track.** The means of the tracks of both cores change by at most 0.4% (calculated). The shared cache for code therefore costs nothing that these songs can show. Their busiest code is in RAM.
+- The reverb itself takes 3% to 6% less time on CPU1 (calculated). The interrupts run on CPU0, which probably explains it (inferred).
+- The emulator gave 27 to 69 thousand cycles for the same image, without the misses of the cache. It was too low in every song.
+- The songs have no insert effects, so this does not measure the scenes of the release build.
+
+The silent test build of commit `0cce7fb0d` of the branch `feature/block-scheduler` repeated this on 2026-12-31 (measured, 20 rounds at 320 MHz, 0 wrong blocks). The figures are in the same units, with the reverb on CPU0 and then on CPU1:
+
+| Song | Block, mean | Block, slowest | Saved in the slowest block | Tracks of CPU0, mean | Tracks of CPU1, mean | Reverb, mean | CPU0 waits, mean |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `song-busy` | 516.1, 458.4 | 593.0, 504.6 | 88.4 | 339.9, 339.9 | 283.1, 283.1 | 85.8, 80.9 | 1.6, 29.6 |
+| `song-load` | 520.0, 467.7 | 593.8, 504.7 | 89.1 | 343.3, 341.7 | 293.7, 292.5 | 86.1, 80.9 | 1.5, 37.0 |
+| `song-drums` | 621.5, 536.0 | 665.5, 577.8 | 87.7 | 446.2, 445.6 | 289.7, 289.0 | 85.6, 81.9 | 1.6, 1.5 |
+| `song-slowest` | 656.7, 564.7 | 709.3, 621.8 | 87.5 | 455.3, 456.5 | 359.2, 357.6 | 100.3, 95.5 | 2.0, 8.7 |
+
+- In both builds, the reverb on CPU1 makes the mean block of a song 10% to 14% shorter (calculated).
+- The tracks do not change here either. Their means differ by at most 0.5% (calculated).
+
+With the older division of Section 2.5.13, in which CPU1 also computes the mixer, the slowest blocks of the build of commit `504e81346` took 582.5, 583.6, 643.4, and 710.3. They are 4% to 6% longer than with the build of that section (calculated). The engine has changed since then, and which change costs this time is not measured.
+
+The test of the shared cache ran again with the build of commit `504e81346`. Factors are to a held CPU1 (measured):
+
+| CPU0 | Other work, equally large, on 2026-12-28 | The same on 2026-12-30 |
+| --- | --- | --- |
+| 20 KiB of code | 22.02 | 14.46 |
+| 12 KiB of code | 1.34 | 1.01 |
+| 20 KiB of constants | 1.15 | 1.22 |
+| 12 KiB of constants | 1.04 | 1.12 |
+
+The large code still becomes many times slower, so the cache for code is shared. Twice 12 KiB cost nothing this time, so the slowdown of Section 2.5.13 may depend on where the linker puts the functions (inferred).
+
 ### 2.6. CPU1, TIMER4, and RAM at a Reset
 
 This project measured these values on 2026-12-28 with the test builds of commits `5882dd4d` and `b549b84f`, in the sessions of Sections 4.10 and 4.11 of `docs/research/device-safety.md`. The table holds the first session. The recovery core reads the registers at each start before it changes them.
@@ -1049,7 +1098,7 @@ The other projects therefore show whether a USB host has configured the unit, in
 Questions 1 to 9 and 13 to 16 need the unit. The first five shape the design.
 
 1. Which panel revision does this unit have? The clock that M-Bootloader 3.1 sets, which was also part of this question, is in Section 2.3.
-2. Does its CPU1 misread shared RAM in a long two-core memory test? In 20 rounds of the songs it did not (Section 2.5.13).
+2. Does its CPU1 misread shared RAM in a long two-core memory test? In two runs of 20 rounds of the songs it did not (Sections 2.5.13 and 2.5.14).
 3. How fast can code stream samples from flash while code also runs from flash?
 4. What do the FFT unit and the hardware EQ cost from Rust, and what does `f32` code cost at 320 MHz from flash on CPU1? Section 2.5 answers the last part for the sound engine, with its busiest code in RAM and on both cores.
 5. Does 10-channel USB audio run while the DAC plays?

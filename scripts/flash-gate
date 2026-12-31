@@ -16,6 +16,7 @@ usage: flash-gate check IMAGE
        flash-gate prove NAME
        flash-gate step NUMBER
        flash-gate step-unattended NUMBER
+       flash-gate measure-cores
        flash-gate timing LEVEL
 
 Checks a build of this project and writes it to the unit, through the recovery
@@ -63,6 +64,16 @@ vave-firmware-test.
   step-unattended
              the same without the owner and without step 9, only for the build of an
              unattended session
+  measure-cores
+             after a verified write of the test build that the owner approved, in the
+             chat or at a terminal, start only step 8 of that test, which times the
+             songs on both processors, copy its answers to target/cores, and print the
+             table. It begins with one planned reset by the watchdog. Needs nobody at a
+             terminal, and refuses after a write whose record names no approval. Nothing
+             here can check that the approval belongs to the current session. A
+             measurement that fails or ends in an unknown way stops every later command
+             until the owner lifts the stop. A refusal leaves no stop, and neither does a
+             failure to copy the answers or to print the table.
   prove      in a bootstrap session, trigger the recovery function NAME, check
              what the unit did, and store the result there for flash-attest.
              Uses only the programs that bootstrap has copied there.
@@ -107,7 +118,7 @@ case "$#:${action}" in
         [[ "$2" =~ ^[0-9a-f]{64}$ ]] || wrong_usage
         image=vave-firmware-test
         ;;
-    1:repeat | 1:restart) ;;
+    1:repeat | 1:restart | 1:measure-cores) ;;
     2:prove) [[ "$2" =~ ^(watchdog|failed-starts|usb-recovery|keep-alive|rec)$ ]] || wrong_usage ;;
     2:step) [[ "$2" =~ ^[1345789]$ ]] || wrong_usage ;;
     2:step-unattended) [[ "$2" =~ ^[134578]$ ]] || wrong_usage ;;
@@ -640,13 +651,52 @@ flasher_command() {
     return "${status}"
 }
 
+# Copies the file $1 of the recovery computer to $2, whole or not at all.
+fetch() {
+    mkdir -p -- "$(dirname "$2")"
+    if ! remote cat "$1" >"$2.part"; then
+        rm -- "$2.part"
+        return 1
+    fi
+    mv -- "$2.part" "$2"
+}
+
+# Runs flash-unit there with the arguments from $5 on, and shows what it prints. Sets file
+# to the path that it names in the line "$1 = path", which has to lie in a directory of runs
+# whose name begins with $2. $3 says what has happened after a success, and $4 what to do
+# when the connection ends.
+run_for_file() {
+    local key="$1" prefix="$2" success="$3" lost="$4" output status=0
+    output="$(remote_unit "${@:5}")" || status=$?
+    [[ -z "${output}" ]] || printf '%s\n' "${output}"
+    [[ "${status}" -ne 255 ]] || fail "${lost}"
+    [[ "${status}" -eq 0 ]] || exit 1
+    file="$(sed -n "s/^${key} = //p" <<<"${output}")"
+    [[ "${file}" == "${settings[host_directory]}/runs/${prefix}-"* && "${file}" =~ ^[A-Za-z0-9._/@-]+$ ]] \
+        || fail "${success}, but the recovery computer named no ${key}"
+}
+
+measure_cores() {
+    local file answers
+    read_settings
+    step "the measurement takes about a minute, and the watchdog resets the unit once at its start"
+    run_for_file answers measure-cores "the measurement has passed" \
+        "the connection failed or ended, so nobody knows whether the measurement runs. If it does, it goes on alone. Do not repeat it, and send nothing to the unit. First read messages, errors.txt, and step.txt in the newest directory of runs on the recovery computer whose name begins with measure-cores-. A directory from before this call says nothing about it" \
+        measure-cores "${settings[host_directory]}"
+    answers="${root}/target/cores/$(date +%Y%m%d-%H%M%S).txt"
+    fetch "${file}" "${answers}" \
+        || fail "the measurement has passed, but its answers could not be copied. They are in ${file} on the recovery computer"
+    step "the answers are in ${answers}"
+    "${scripts}/song-times-table" --cores "${answers}" \
+        || fail "the measurement has passed, but its table could not be made. The answers are in ${answers}"
+}
+
 # Runs a program that writes no flash, so it needs neither the attestation nor the
 # owner. It must come from a commit and pass its checks in this run.
 timing() {
-    local level="$1" status=0 name="ram-timing-$1" directory output file results
+    local level="$1" name="ram-timing-$1" file results
     local -a arguments
     read_settings
-    directory="${settings[host_directory]}"
     prepare_export
     "${scripts}/ram-timing-build" "${level}" || refuse "the build of the timing program failed"
     run_check "${scripts}/check-crates" || refuse "a crate is not the pinned one"
@@ -663,23 +713,14 @@ timing() {
     copy_program "${unit_tool}"
     copy_program "${built}/ram-reader.bin"
     copy_program "${flash_unit}"
-    output="$(remote_unit timing "${directory}" "${settings[host_m_flasher]}" "${settings[m_flasher_sha256]}" \
+    run_for_file results timing "the timing program has run" \
+        "the connection ended, but the run goes on alone and restarts the unit. Repeat the same command in a few minutes" \
+        timing "${settings[host_directory]}" "${settings[host_m_flasher]}" "${settings[m_flasher_sha256]}" \
         "${settings[uhubctl_location]}" "${settings[uhubctl_port]}" "${level}" "${copied[${name}.bin]}" \
-        "${copied[vave-unit]}" "${copied[ram-reader.bin]}" "${copied[flash-unit]}" "${arguments[@]}")" || status=$?
-    [[ -z "${output}" ]] || printf '%s\n' "${output}"
-    [[ "${status}" -ne 255 ]] \
-        || fail "the connection ended, but the run goes on alone and restarts the unit. Repeat the same command in a few minutes"
-    [[ "${status}" -eq 0 ]] || exit 1
-    file="$(sed -n 's/^results = //p' <<<"${output}")"
-    [[ "${file}" == "${directory}"/runs/timing-* && "${file}" =~ ^[A-Za-z0-9._/@-]+$ ]] \
-        || fail "the timing program has run, but the recovery computer named no results"
+        "${copied[vave-unit]}" "${copied[ram-reader.bin]}" "${copied[flash-unit]}" "${arguments[@]}"
     results="${root}/target/timing/${commit:0:12}-${level}-$(date +%Y%m%d-%H%M%S).bin"
-    mkdir -p -- "$(dirname "${results}")"
-    if ! remote cat "${file}" >"${results}.part"; then
-        rm -- "${results}.part"
-        fail "the timing program has run, but its results could not be copied. They are in ${file} on the recovery computer"
-    fi
-    mv -- "${results}.part" "${results}"
+    fetch "${file}" "${results}" \
+        || fail "the timing program has run, but its results could not be copied. They are in ${file} on the recovery computer"
     cp -- "${built}/${name}.bin" "${results%.bin}.program"
     step "the results are in ${results}"
     "${scripts}/emulator-runner" run -- ram-timing-report "${built}/${name}.bin" "${results}" \
@@ -766,5 +807,6 @@ case "${action}" in
     unit) unit_command "${@:2}" ;;
     restart | prove | step-unattended) flasher_command "$@" ;;
     step) step_command "$2" ;;
+    measure-cores) measure_cores ;;
     timing) timing "$2" ;;
 esac

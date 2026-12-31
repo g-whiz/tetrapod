@@ -19,7 +19,7 @@ case "$1" in
         [[ "${unit}" != stock ]] || exit 8
         [[ "${unit}" == running ]] || exit 3
         status="$(printf 'time = %s\nclock_mhz = 320.0\nbattery = %s' "$(($(date +%s) - $(value status-age 0)))" "$(value battery 700)")"
-        printf '%s\n' "${status}"
+        printf '%s\ntest_build = %s\nuptime_s = %s\n' "${status}" "$(value test-build yes)" "$(value uptime 0)"
         ;;
     download-mode)
         [[ "$(value download-mode good)" == good ]] || exit 3
@@ -28,8 +28,9 @@ case "$1" in
         ;;
     step)
         [[ "${unit}" == running ]] || exit 3
-        printf 'sent = second-core-%s\n' "$2"
         status="$(value step-exit 0)"
+        [[ "$(value step-sends yes)" == no ]] || printf 'sent = second-core-%s\n' "$2"
+        [[ "$(value step-kills no)" == no ]] || kill -KILL "${PPID}"
         if [[ "${status}" -ne 0 ]]; then
             printf 'vave-unit: stopped and undecided\n' >&2
             exit "${status}"

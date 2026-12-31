@@ -173,12 +173,12 @@ fn render_block(
         emit(Event::StageEnd(Stage::Channel));
     }
     let (sum, delay, reverb, master) = mixer.split();
+    reverb.run(sum.reverb(), lent.line);
+    emit(Event::StageEnd(Stage::Reverb));
     sum.run(tracks.each_ref(), performance);
     emit(Event::StageEnd(Stage::Mix));
     delay.run(sum.delay(), events, lent.delay);
     emit(Event::StageEnd(Stage::Delay));
-    reverb.run(sum.reverb(), lent.line);
-    emit(Event::StageEnd(Stage::Reverb));
     master.run(sum.dry(), delay.output(), reverb.output(), None, output);
     emit(Event::StageEnd(Stage::Limiter));
     let mut digest = Digest::new();

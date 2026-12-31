@@ -47,10 +47,11 @@ Section 2 of `docs/design/architecture.md` defines block, control tick, track, i
 | --- | --- | --- |
 | `Track`, 4 times | `TrackModulation`, instrument, inserts, channel, and its output block | Nothing |
 | `Sum` | The gains with which each track goes to the master and to the sends, with mute, solo, and throws | The output of all tracks |
-| `DelaySend`, `ReverbSend` | A kernel, its return level, and its block | The sum |
+| `DelaySend` | A kernel, its return level, and its block | The sum |
+| `ReverbSend` | The same | The sum of the last block |
 | `Master` | The clicks of the metronome, master level, DC blocker, and safety limiter | The sum and both sends, and the click of the block |
 
-`Mixer` holds the last three rows. The crate uses `vave-dsp`, `vave-mod`, and `vave-seq`, because `BlockOutput` and its events belong to `vave-seq`. The rejected alternative was an event type of the engine, which the firmware would have to fill by copying every event.
+`Mixer` holds the last four rows. The crate uses `vave-dsp`, `vave-mod`, and `vave-seq`, because `BlockOutput` and its events belong to `vave-seq`. The rejected alternative was an event type of the engine, which the firmware would have to fill by copying every event.
 
 ### 3.2. Order of a Tick
 
@@ -1669,13 +1670,13 @@ The kernel `mixer` plays 8 blocks of noise on four tracks. Level, pan, and sends
 | Four channels, with the peaks | 40,480 | 19,512 | 29,732 | 15,968 |
 | `Sum` | 40,028 | 16,732 | 41,110 | 16,730 |
 | `DelaySend` | 84,868 | 76,430 | 50,219 | 41,396 |
-| `ReverbSend` | 115,620 | 101,496 | 86,243 | 79,332 |
+| `ReverbSend` | 115,620 | 101,496 | 84,660 | 82,566 |
 | `Master` | 16,315 | 9,896 | 13,838 | 8,175 |
-| All | 297,311 | 224,066 | 221,142 | 161,601 |
+| All | 297,311 | 224,066 | 219,559 | 164,835 |
 
-The hand-made stages belong to `vave-kernels`, which stays at `"s"`.
+The hand-made stages belong to `vave-kernels`, which stays at `"s"`. The columns at 3 of the reverb come from the version that gives its echoes before it takes its input. In the songs `song-busy`, `song-load`, and `song-drums`, this order costs about 2,900 cycles more than the one before (estimated), because one loop reads the echoes and another one feeds the line, where a single loop did both (inferred).
 
-With the real stages, the slowest block of the full load therefore costs at most about 73,000 cycles more at `"s"` and 60,000 more at 3 (calculated from the table, and not from a load with these stages). That is the worst case of the kernel, in which all gains, the decay, and all levels move, and it adds up stages that need the most in different blocks. `Sum` uses a shorter loop for each bus whose gains rest, adds without a product while no track is muted, and clears a bus to which no track goes.
+With the real stages, the slowest block of the full load therefore costs at most about 73,000 cycles more at `"s"` and 55,000 more at 3 (calculated from the table, and not from a load with these stages). That is the worst case of the kernel, in which all gains, the decay, and all levels move, and it adds up stages that need the most in different blocks. `Sum` uses a shorter loop for each bus whose gains rest, adds without a product while no track is muted, and clears a bus to which no track goes.
 
 These changes saved cycles without a change of any bit of the output. The figures are for the slowest block of an earlier version of the kernel, in which no mute moved, so they are lower than those of the first table:
 
@@ -2164,19 +2165,19 @@ The limits leave room for what exists. These depths include every function below
 
 | Function | Bytes |
 | --- | --- |
-| `Reverb::process` | 1,488 |
+| `Reverb::process` | 1,768 |
 | `TrackModulation::tick` | 588 |
 | `Synthesizer::render` | 768 |
 | `Sampler::render` | 624 |
 | `Kit::render`, the deepest of the three | 1,788, through `Kit::start` |
-| `InsertSlot::play` | 1,956, through a distortion whose type and mix change |
+| `InsertSlot::play` | 1,980, through a distortion whose type and mix change |
 | `Chain::apply_events` | 1,172 |
 | The function of the kernel `synthesizer` that makes a synthesizer in its place | 112 |
 | `Instrument::replace`, which starts a new instrument in its place | 164 |
-| `ReverbSend::run` | 1,804 |
-| `Track::render`, with the frame of the kernels `song-*`, into which the compiler puts it | 2,912, through `Kit::render` |
+| `ReverbSend::run`, through `Reverb::render_next` | 1,772 |
+| `Track::render`, with the frame of the kernels `song-*`, into which the compiler puts it | 3,328, through `Kit::render` |
 
-The largest frames of the engine in these songs are those of `Track::render` with 1,124 bytes, of the delay and the reverb with 1,100 and 1,096, and of `Kit::start` with 1,000. A new drum model adds to that of `Kit::start`, which builds each hit.
+The largest frames of the engine in these songs are those of `Track::render` with 1,232 bytes, of the delay with 1,100, of `Kit::start` with 1,004, and of the reverb with 892. A new drum model adds to that of `Kit::start`, which builds each hit.
 
 `Synthesizer::new` returns the synthesizer by value, and a function that stores the result has a frame of 2,544 bytes, which is above the limit of 2 KiB. Only tests on the host use it. A track therefore starts from the constant `Synthesizer::EMPTY`, which then follows the patch. `Sampler::new` also returns by value, but `Instrument::replace` has a frame of only 116 bytes. Rust does not promise that a constant reaches its place without a copy, so a new compiler can change these figures.
 
@@ -2218,7 +2219,8 @@ The tests of whole tracks drive the engine with a real `Sequencer`, because only
 
 - Same output for any division: with constant parameters and without sweep, glide, and plans, a note that starts on any frame of a block gives the same bits as one that starts on frame 0, shifted by that number of frames. With free modulators, a whole sequence that is shifted by any number of ticks gives the same track output, shifted by as many ticks. The mix of four tracks with the delay does the same. The test of the mix leaves out the reverb, whose echoes move with the time since its start, and the modulators that belong to a track.
 - Parts of a track: for random songs, a track gives the same bits as its modulation, instrument, slots, and channel, which a test joins by itself in the order of Section 3.2.
-- Any split between the cores: every order of the 4 tracks, and every order of the delay and the reverb, gives the same bits. So does each of the 16 divisions of the tracks between two threads, with the sends on different threads and with copies of what passes between them.
+- Any split between the cores: every order of the 4 tracks, with the reverb at any place before the mixer finishes the block, gives the same bits. So does each of the 16 divisions of the tracks between two threads, with the reverb on the other thread.
+- The reverb ahead of the sum against one behind it: the same bits in 24,000 blocks with changing tracks, sends, throws, decay, and level, with silence, and with the values of a new song. If its echoes are lost, they are silent and everything else plays on.
 - Tick length: the tests use `TICK_FRAMES` and no number, and pass with 32 and with 64 frames.
 - Clicks: a loud tone of 40 to 55 Hz is replaced, except in the kit (Section 5.6), released, taken over by a note of another level, and muted, each at its peak and at its zero crossing, and its instrument and inserts are changed. The kit gives a sine. So does the sampler, from a recording of 3 bits that plays at 4 times its speed. The noise of the format then lies more than 10 dB below the limit, and a test checks that. The synthesizer gives a saw through its low-pass filter, and the test compares it with the same sound without the event. The new sound is silent or subtracted. The energy of the difference stays below the limits of Section 12.1 for the event, in the same measure. A linear fade over 32 frames has to fail this test.
 - Replaced hits: `vave-dsp` holds the limits for the clicks and the thumps of the ring-down. In the engine, a replaced hit leaves the same bits as a `RingDown` that gets its last 64 samples, on any frame of a tick and at the edge of a block. One case is a hit that is replaced one tick after its start, after a loud one on the same voice. The clearing of the older buffer matters only there, and without it the output is wrong by up to 1.10 at full scale (measured in simulation).
@@ -2306,6 +2308,7 @@ pub const PATCH_CHANGES: usize = 32;
 
 pub enum Pressure { Zero, One, Two, Three }
 pub struct MixerChange { number: u8, value: Norm }
+pub enum Echoes { Rendered, Lost }
 #[non_exhaustive]
 pub enum MixerError { UnknownParameter }
 pub struct Lines<'a> {
@@ -2337,6 +2340,11 @@ impl Mixer {
     pub fn apply(&mut self, change: MixerChange) -> Result<(), MixerError>;
     pub const fn split(&mut self) -> (&mut Sum, &mut DelaySend, &mut ReverbSend, &mut Master);
     pub fn mix(&mut self, tracks: [&TrackAudio; TRACKS], performance: &Performance, events: &BlockOutput, lines: &mut Lines<'_>, output: &mut StereoBlock);
+    pub const fn reverb_work<'a>(&'a mut self, line: &'a mut [i16; Reverb::LINE_SAMPLES]) -> ReverbWork<'a>;
+    pub fn finish(&mut self, tracks: [&TrackAudio; TRACKS], performance: &Performance, events: &BlockOutput, line: &mut [i16; DELAY_SAMPLES], echoes: Echoes, output: &mut StereoBlock);
+}
+impl ReverbWork<'_> {
+    pub fn run(&mut self);
 }
 impl Performance {
     pub const NONE: Self;
@@ -2480,13 +2488,24 @@ pub fn check_instruments(kinds: [Option<ModuleKind>; TRACKS]) -> Result<(), Inst
 The engine offers eight units of work and does not decide which core runs them:
 
 1. The 4 tracks, in any order and at the same time.
-2. `Sum::run`, after all tracks.
-3. `DelaySend::run` and `ReverbSend::run`, after the sum, in any order and at the same time.
-4. `Master::run`, after both sends.
+2. `ReverbSend::run`, before the sum, also beside the tracks.
+3. `Sum::run`, after all tracks and the reverb.
+4. `DelaySend::run`, after the sum.
+5. `Master::run`, after the delay.
 
-`Mixer::mix` runs the sum, both sends, and the master in order on one core. The firmware uses `Mixer::split` only for a division that gives a send to the other core.
+The reverb runs before the sum and still answers on time (PROP-20). Its echoes come from 14 places in its line. The nearest one lies 88 samples back at half the sample rate, which is 176 frames (calculated), and a block has 128. What a track sends in a block is therefore never heard in the echoes of that block. `ReverbSend::run` works in this order:
 
-The firmware renders two tracks on each core and runs the whole mixer on CPU0 (Section 6.1 of `docs/design/instrument.md`). Another one changes only the firmware. A unit of work stays on its core while audio runs, because no source establishes the memory order between the cores (HW-7). A new division therefore needs a stop of the audio.
+1. It feeds the line with what the tracks sent in the last block, which the sum still holds.
+2. It takes the present values of the decay and the level.
+3. It computes the echoes of the present block.
+
+The output has the same bits as that of a reverb that runs after the sum. In the first block, nothing was sent before, so step 1 is left out. A feed of silence would shift the movement of the diffusers by a block and change nearly every sample. The rejected alternatives were a second job after the sum, which saves only as much time as the delay takes, and echoes that come one block later.
+
+A send that answers within the same block, such as a chorus, cannot run this way.
+
+`Mixer::mix` runs all parts of the mixer on one core. For two cores, `Mixer::reverb_work` lends the reverb as a `ReverbWork`, and `Mixer::finish` does the rest. A `ReverbWork` borrows the whole mixer, so the compiler refuses `finish` and `apply` while it exists. `finish` takes an `Echoes`, which says whether the reverb was rendered or lost with its core. Lost echoes are silent.
+
+The firmware renders two tracks on each core, the reverb on CPU1, and the rest of the mixer on CPU0 (Section 6.1 of `docs/design/instrument.md`). Another one changes only the firmware. A unit of work stays on its core while audio runs, because no source establishes the memory order between the cores (HW-7). A new division therefore needs a stop of the audio.
 
 The rejected alternative was a division by voices, which balances better but needs an exchange between the cores within each tick.
 

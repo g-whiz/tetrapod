@@ -1,5 +1,5 @@
 use crate::{
-    engine::song::{MixWork, TracksWork},
+    engine::song::{DividedWork, MixWork, TracksWork},
     probe::Passes,
 };
 
@@ -21,6 +21,7 @@ impl core::fmt::Debug for Job<'_> {
 pub(crate) enum Work<'a> {
     Tracks(TracksWork<'a>),
     Mix(MixWork<'a>),
+    Divided(DividedWork<'a>),
     Passes(Passes<'a>),
 }
 
@@ -36,6 +37,7 @@ impl<'a> Job<'a> {
         match &mut self.work {
             Work::Tracks(tracks) => tracks.run(),
             Work::Mix(mix) => mix.run(1, &mut |_| {}),
+            Work::Divided(divided) => divided.run(start, &now),
             Work::Passes(passes) => passes.run(),
         }
         self.ticks = now().wrapping_sub(start);
@@ -44,5 +46,14 @@ impl<'a> Job<'a> {
     /// Returns the ticks that the last run took.
     pub(crate) const fn ticks(&self) -> u32 {
         self.ticks
+    }
+
+    /// Returns the ticks that the last run took, and those up to the end of its tracks.
+    pub(crate) const fn divided_ticks(&self) -> (u32, u32) {
+        let tracks = match &self.work {
+            Work::Divided(divided) => divided.tracks_end(),
+            Work::Tracks(_) | Work::Mix(_) | Work::Passes(_) => 0,
+        };
+        (self.ticks, tracks)
     }
 }

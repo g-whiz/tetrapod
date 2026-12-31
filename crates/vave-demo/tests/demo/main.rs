@@ -477,6 +477,19 @@ impl Cores<Job<'_>> for Swapped {
     }
 }
 
+/// Loses the second processor after its work, before it reports the end.
+struct Unreported(Swapped);
+
+impl Cores<Job<'_>> for Unreported {
+    fn join(&mut self, here: impl FnOnce(), there: &mut Job<'_>) -> bool {
+        if !self.0.join(here, there) {
+            there.run();
+            return false;
+        }
+        true
+    }
+}
+
 /// Plays tracks of the demo song, and returns its frames and whether the second processor was
 /// lost.
 fn play_on(
@@ -484,11 +497,23 @@ fn play_on(
     tracks: impl IntoIterator<Item = u8>,
     seconds: usize,
 ) -> (Vec<Frame>, bool) {
+    play_changed_on(cores, tracks, seconds, |_| {})
+}
+
+/// Does what [`play_on`] does after `change`, which starts on the first screen.
+fn play_changed_on(
+    cores: &mut impl for<'a> Cores<Job<'a>>,
+    tracks: impl IntoIterator<Item = u8>,
+    seconds: usize,
+    change: impl FnOnce(&mut dyn FnMut(Event)),
+) -> (Vec<Frame>, bool) {
     let mut session = Box::new(Session::new());
     let memory = Box::leak(Box::new(Memory::new()));
     let breaks = Breaks::Computed(Box::leak(Box::new(ComputedBreaks::new())));
     let (mut sound, filled) = Sound::with_demo(memory, breaks, &mut session);
     filled.unwrap();
+    let mut interface = Interface::new();
+    change(&mut |event| interface.handle(event, &mut session, Time::from_millis(0)));
     for track in tracks {
         let launch = Launch::Start(ClipIndex::new(0).unwrap());
         session.command(Command::Launch(TrackIndex::new(track).unwrap(), launch));
@@ -752,11 +777,53 @@ fn the_patches_accept_every_connection_that_the_screens_offer() {
 }
 
 #[test]
-fn a_lost_processor_leaves_only_the_echoes_of_the_synthesizers() {
+fn a_lost_processor_leaves_only_the_repeats_of_the_synthesizers() {
     let (frames, is_alone) = play_on(&mut Swapped::new(344), 2..4, 12);
     assert!(is_alone);
     assert!(peak(&frames[..SECOND]) > 1 << 14);
     assert_eq!(peak(&frames[11 * SECOND..]), 0);
+}
+
+#[test]
+fn a_lost_processor_takes_the_reverb_and_nothing_else_from_the_drums_and_the_sampler() {
+    const LOSS: usize = 344;
+    let throw = |send: &mut dyn FnMut(Event)| {
+        press(send, Key::black(1).unwrap());
+        for track in 0..2 {
+            send(Event::Press(Control::Key(mixer_key(track, 3))));
+        }
+    };
+    let (whole, _) = play_changed_on(&mut OneCore, 0..2, 6, throw);
+    let (lost, is_alone) = play_changed_on(&mut Swapped::new(LOSS), 0..2, 6, throw);
+    let (without, _) = play_changed_on(&mut Swapped::new(0), 0..2, 6, throw);
+    assert!(is_alone);
+    let before = LOSS * 128;
+    assert!(
+        first_difference(&lost[..before], &whole[..before]).is_none(),
+        "the loss changes what came before"
+    );
+    assert!(
+        difference(&lost[..before], &without[..before]) > 1 << 12,
+        "the reverb was never heard"
+    );
+    let settled = before + SECOND;
+    assert!(peak(&lost[settled..]) > 1 << 16);
+    let rest = difference(&lost[settled..], &without[settled..]);
+    assert!(rest <= 8, "the outputs differ by {rest}");
+    let mut unreported = Unreported(Swapped::new(LOSS));
+    let (written, _) = play_changed_on(&mut unreported, 0..2, 6, throw);
+    assert!(
+        first_difference(&written, &lost).is_none(),
+        "echoes of a lost processor are heard"
+    );
+}
+
+fn difference(one: &[Frame], other: &[Frame]) -> u32 {
+    let pairs = one.iter().flatten().zip(other.iter().flatten());
+    pairs
+        .map(|(one, other)| one.abs_diff(*other))
+        .max()
+        .unwrap_or(0)
 }
 
 /// Plays one track of the demo song for a second and a half after `change`, which starts on the

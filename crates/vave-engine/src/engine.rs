@@ -6,8 +6,8 @@ use crate::{Track, mixer::Mixer};
 ///
 /// A caller renders each track of a block with [`Track::render`] and then mixes their
 /// [`audio`](Track::audio) with [`Mixer::mix`]. The tracks can run in any order and on
-/// several cores, and so can the two effects that [`Mixer::split`] lends. The output has the
-/// same bits in each case.
+/// several cores. [`Mixer::reverb_work`] lends the reverb, which can run beside them, and the
+/// rest of the mixer runs after both. The output has the same bits in each case.
 ///
 /// The value takes several tens of KiB, so it belongs into a static or a box.
 ///

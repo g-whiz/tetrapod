@@ -24,6 +24,7 @@ usage: flash-unit prepare DIRECTORY
        flash-unit session DIRECTORY
        flash-unit prove DIRECTORY M_FLASHER SHA256 LOCATION PORT NAME
        flash-unit step-unattended DIRECTORY M_FLASHER SHA256 LOCATION PORT NUMBER
+       flash-unit measure-cores DIRECTORY
        flash-unit timing DIRECTORY M_FLASHER SHA256 LOCATION PORT LEVEL PROGRAM_SHA256 PROGRAMS FLASH_UNIT_SHA256 ARGUMENT ...
 
 Runs on the recovery computer, which the unit is connected to. flash-gate copies
@@ -81,6 +82,12 @@ copied into DIRECTORY.
   step-unattended
                   the same, but only for the build of an unattended session, and
                   without step 9
+  measure-cores   time the songs on both processors, which is step 8 of that test,
+                  outside a bootstrap session and with nobody at the unit. Only for a
+                  test build that the last write has verified, whose record names the
+                  owner's approval, and that still answers. Print answers = and the
+                  file of its answers. The command makes the watchdog reset the unit
+                  once. Sends nothing else but requests and keep-alive messages.
   timing          run DIRECTORY/ram-timing-LEVEL.bin in the RAM of the unit, with
                   the arguments of M-Flasher that load and command it, print
                   results = and the file of its results, and leave the unit with
@@ -117,6 +124,7 @@ battery_age_s=600
 permission_date=2026-12-28
 step_proofs=(watchdog failed-starts usb-recovery keep-alive)
 power_message="the 5 V of the USB ports is off, so the unit does not charge. To charge it: just unit-power on"
+keep_alive_message="nothing sends keep-alive messages any more, so a test build enters download mode 300 s after its last start or message"
 # The kernel driver asks for the supply state every 2 s, and only then logs it.
 log_delay_s=3
 # Each limit in tenths of a second is far longer than the step takes.
@@ -1125,7 +1133,7 @@ open_attempt() {
 keep_power_off() {
     switch_power off || refuse "the 5 V is still on"
     trap 'say "${power_message}"
-    [[ -z "${keep_alive_ended}" ]] || say "nothing sends keep-alive messages any more, so a test build enters download mode 300 s after its last start"' EXIT
+    [[ -z "${keep_alive_ended}" ]] || say "${keep_alive_message}"' EXIT
 }
 
 # Without the owner, a unit starts again only from an end that belongs to the session: the
@@ -1486,6 +1494,100 @@ run_step() {
     say "step ${number} has passed"
 }
 
+# Sets last to the attempt that was the last to begin a write.
+find_last_write() {
+    local file
+    last=""
+    for file in "${directory}"/runs/*/*/started; do
+        [[ -e "${file}" ]] || continue
+        [[ -n "${last}" && ! "${file}" -nt "${last}/started" ]] || last="$(dirname "${file}")"
+    done
+    [[ -n "${last}" ]] || refuse "no write has begun from this computer, so nobody knows which build the unit holds"
+}
+
+# The answers of the unit name no build. Only the record of the last write does, and an
+# uptime from before that write shows that the record is not about this unit or this start.
+check_measurable() {
+    local text status=0 uptime age
+    count_usb_units
+    [[ "${units}" -eq 0 ]] \
+        || refuse "the unit is in download mode, so the measurement was not started. To start the unit: just unit-restart"
+    text="$(unit_tool status 2>&7)" || status=$?
+    [[ "${status}" -eq 0 ]] \
+        || refuse "the unit does not answer as a build of this project, and vave-unit ended with status ${status}. The measurement was not started"
+    [[ "$(sed -n 's/^test_build = //p' <<<"${text}")" == yes ]] \
+        || refuse "the unit does not say that it runs a silent test build, so the measurement was not started"
+    uptime="$(sed -n 's/^uptime_s = \([0-9]\{1,10\}\)$/\1/p' <<<"${text}")"
+    age=$(($(date +%s) - $(stat --format=%Y -- "${last}/started")))
+    [[ -n "${uptime}" && "$((10#${uptime:-0}))" -le "${age}" ]] \
+        || refuse "the unit has run for longer than since the last write, so it does not hold that build. The measurement was not started"
+    judge_battery "${text}"
+    [[ "${verdict}" == ok ]] || refuse "${battery_message}"
+}
+
+# The firmware needs no earlier step for this one, and the watchdog begins it with a reset.
+measure_cores() {
+    local last status=0 state sender=no answers
+    take_lock
+    if read_marker; then
+        refuse "a write is incomplete, so the unit gets no message that restarts it"
+    fi
+    check_no_stop
+    find_last_write
+    [[ "$(head -n 1 -- "${last}/result" 2>/dev/null)" == "done: "* ]] \
+        || refuse "the last write did not end well, so nobody knows which build runs on the unit. Its files are in ${last}"
+    [[ "$(value_in kind "${last}/expected")" == test ]] \
+        || refuse "the last write was not that of the silent test build"
+    [[ "$(value_in owner "${last}/expected")" =~ ^(chat|yes)$ ]] \
+        || refuse "the record of the last write names no approval of the owner, and the measurement needs one"
+    [[ ! -e "${directory}/bootstrap" && "$(value_in mode "${last}/expected")" == normal ]] \
+        || refuse "the unit holds the build of a bootstrap session, whose steps have an order of their own, so the owner carries out the step: just unit-step 8"
+    make_attempt measure-cores
+    # These programs passed the checks together with the build.
+    run="$(dirname "${last}")"
+    check_measurable
+    ! tmux has-session -t =vave-keep-alive 2>/dev/null 9>&- || sender=yes
+    stop_keep_alive
+    keep_alive_ended="${sender#no}"
+    trap '[[ -z "${keep_alive_ended}" ]] || say "${keep_alive_message}"' EXIT
+    begin_guard
+    # The measurement goes on when the connection to this computer ends.
+    trap '' PIPE
+    say "the last write was that of the test build of commit $(value_in commit "${last}/expected")"
+    say "its package has the SHA-256 $(value_in package_sha256 "${last}/expected")"
+    answers="${attempt}/step.txt"
+    unit_tool step 8 >"${answers}" 2>&7 || status=$?
+    if [[ "${status}" -eq 10 ]]; then
+        end_guard
+        keep_alive_ended=""
+        refuse "the unit has entered download mode, so the measurement was not started. To start the unit: just unit-restart"
+    fi
+    if [[ "${status}" -ne 0 ]]; then
+        logs=("${answers}")
+        case "${status}:$(grep --count '^sent = ' "${answers}")" in
+            [3-9]:0)
+                end_guard
+                refuse "the measurement was not started, and the unit got only requests. vave-unit ended with status ${status}"
+                ;;
+            16:*) state="nobody knows what the unit does now. If its firmware hangs, the watchdog restarts it after about 11 s, and without messages it enters download mode after 300 s" ;;
+            11:0 | 15:0) state="the measurement was not started, because the unit reports a fault" ;;
+            15:*) state="the unit answers, but the measurement did not pass" ;;
+            17:*) state="the unit answers and the measurement has passed, but some of its times did not arrive" ;;
+            *) state="nobody knows whether the measurement was started and what the unit does now" ;;
+        esac
+        fail "${state}. vave-unit ended with status ${status}"
+    fi
+    end_guard
+    say "the measurement has passed, and the second processor is held until the next start of the unit"
+    if [[ "${sender}" == yes ]]; then
+        keep_alive_ended=""
+        start_keep_alive
+    else
+        say "nothing sends keep-alive messages, so the unit enters download mode 300 s after the last one"
+    fi
+    printf 'answers = %s\n' "${answers}"
+}
+
 # A unit that stays away or answers wrongly for 60 s ends the session. The status 10 names
 # download mode, which a unit reaches by itself after 300 s without a message, and the others
 # say nothing about the unit.
@@ -1649,6 +1751,10 @@ main() {
         7:step-unattended)
             directory="$2" m_flasher="$3" location="$5" port="$6"
             carry_out_step nobody "$7" "$4"
+            ;;
+        2:measure-cores)
+            directory="$2"
+            measure_cores
             ;;
         [1-9][0-9]:timing | 1[0-9][0-9]:timing)
             directory="$2" m_flasher="$3" location="$5" port="$6"
