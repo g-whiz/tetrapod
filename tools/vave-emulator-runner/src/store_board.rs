@@ -36,7 +36,7 @@ pub(crate) const PORT_D_OUTPUT: u32 = 0x5_00c0;
 
 const CACHE_IDLE: u32 = 1 << 14;
 /// The bit of the control word of SPI0 that shows the end of a byte.
-const BYTE_IS_SENT: u32 = 1 << 15;
+pub(crate) const BYTE_IS_SENT: u32 = 1 << 15;
 /// How long SPI0 takes for a byte at 13.3 MHz, 0.6 us.
 pub(crate) const BYTE_CYCLES: u64 = CYCLES_PER_MS * 6 / 10_000;
 
@@ -176,6 +176,8 @@ pub(crate) struct StoreBoard {
     /// Registers that read as these words, whatever the image writes.
     pub(crate) fixed: BTreeMap<u32, u32>,
     pub(crate) wrong_control: Option<WrongControl>,
+    /// What the image reads in place of the control register of SPI0.
+    pub(crate) spi_fault: Option<fn(u32) -> u32>,
     pub(crate) ignores_plain_range: bool,
     /// How often the count of the crystal reads the same after the image has set the entry of
     /// exceptions. It does so just before it starts the driver.
@@ -271,6 +273,7 @@ impl StoreBoard {
             log: Vec::new(),
             fixed: BTreeMap::from([(FLASH_BASE, 0x4000), (CACHE, CACHE_IDLE)]),
             wrong_control: None,
+            spi_fault: None,
             ignores_plain_range: false,
             stopped_timer_reads: 0,
             cut_in: None,
@@ -580,11 +583,13 @@ impl StoreBoard {
             _ if SPI.contains(&address) => {
                 let word = self.port.read(address - SPI.start);
                 let is_sending = address == SPI.start && self.now < self.byte_ends;
-                Some(if is_sending {
+                let word = if is_sending {
                     word & !BYTE_IS_SENT
                 } else {
                     word
-                })
+                };
+                let fault = self.spi_fault.filter(|_| address == SPI.start);
+                Some(fault.map_or(word, |fault| fault(word)))
             }
             _ => None,
         }

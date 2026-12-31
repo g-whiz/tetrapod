@@ -387,7 +387,7 @@ pub(crate) fn with_closed_gates<R: Registers>(
     let gates = registers.close_gates();
     let code = write(registers);
     if code != RESET {
-        registers.restore_gates_with_window(gates);
+        registers.restore_gates(gates);
     }
     code
 }

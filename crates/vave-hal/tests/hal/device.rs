@@ -719,15 +719,6 @@ impl Registers for SimulatedDevice {
         core::mem::replace(&mut self.gates, 0)
     }
 
-    fn restore_gates_with_window(&mut self, setting: u32) {
-        assert_ne!(
-            self.control & 1,
-            0,
-            "the interrupts come back without the window"
-        );
-        self.restore_gates(setting);
-    }
-
     fn restore_gates(&mut self, setting: u32) {
         self.gates = setting;
         self.opened = self.time;
@@ -793,7 +784,12 @@ impl Hardware for SimulatedDevice {
         if let Some((place, number)) = self.numbers {
             simulated::set_numbers(job, place, number);
         }
-        self.run(|device| simulated::write(device, job))
+        let code = self.run(|device| simulated::write(device, job));
+        assert!(
+            self.has_reset || self.has_window(),
+            "the interrupts come back without the window"
+        );
+        code
     }
 
     fn remove_writer(&mut self) {

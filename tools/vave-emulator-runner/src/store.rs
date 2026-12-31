@@ -20,12 +20,14 @@ use crate::{
     bus::{AUDIO_MEMORY, COPY_CONTROL, DOWNLOAD_MODE, FLASH_CONTROL},
     cpu1::{CPU1_CONTROL, EXCEPTION_VECTOR},
     flash_sector,
-    jumps::{Early, Jumps, Purpose, Start, Wrong, all_targets, few_targets, try_in_threads},
+    jumps::{
+        Early, Jumps, Purpose, SPI_ENABLE, Start, Wrong, all_targets, few_targets, try_in_threads,
+    },
     machine::{FLASH_WINDOW, describe_log},
     saving,
     store_board::{
-        APPLICATION_AREA_END, CACHE, Checked, FLASH_BASE, OLD_DATA, Scenario, StoreBoard, Use,
-        VARIANT, WrongControl, chip, ensure, index, size_of_image, store_places,
+        APPLICATION_AREA_END, BYTE_IS_SENT, CACHE, Checked, FLASH_BASE, OLD_DATA, Scenario,
+        StoreBoard, Use, VARIANT, WrongControl, chip, ensure, index, size_of_image, store_places,
     },
 };
 
@@ -630,6 +632,16 @@ fn faults(image: &[u8]) -> Checked {
             .collect();
         ensure(last == [0x99, 0x66], || {
             format!("the last commands to a busy chip are {last:x?}")
+        })?;
+    }
+    let spi_faults: [(&str, fn(u32) -> u32); 2] = [
+        ("an SPI0 that is off", |control| control & !SPI_ENABLE),
+        ("an old end of a byte", |control| control | BYTE_IS_SENT),
+    ];
+    for (what, fault) in spi_faults {
+        let log = check_reset(image, what, |store| store.spi_fault = Some(fault))?;
+        ensure(log.iter().all(|command| command.bytes == 0), || {
+            format!("the chip gets a byte from {what}: {log:?}")
         })?;
     }
     check_reset(image, "a wrong controller", |store| {

@@ -167,10 +167,6 @@ pub trait Registers {
     fn close_gates(&mut self) -> u32;
     /// Brings back a setting that [`close_gates`](Self::close_gates) returned.
     fn restore_gates(&mut self, setting: u32);
-    /// Does the same if [`Register::FLASH_CONTROL`] shows the window. Otherwise the gates stay
-    /// closed, because the handlers need the window. On the device, the setting is calculated
-    /// from that register.
-    fn restore_gates_with_window(&mut self, setting: u32);
     /// Returns the number of this processor.
     fn processor(&mut self) -> u32;
     /// Discards the 32 bytes at an address of the window from the cache.

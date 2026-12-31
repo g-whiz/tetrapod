@@ -238,34 +238,6 @@ impl Registers for Direct {
     }
 
     #[inline(always)]
-    fn restore_gates_with_window(&mut self, setting: u32) {
-        // SAFETY: The assembly reads the control of the window and copies its first bit to all
-        // others. The setting comes from `close_gates` on the same processor, and without the
-        // window its gates are closed.
-        unsafe {
-            asm!(
-                "r12 = {control}",
-                "r1 = [r12+0]",
-                "r1 = r1 << 31",
-                "r1 = r1 >>> 31",
-                "r12 = r12 >> 9",
-                "if (r12 == {block}) goto 1f",
-                "r1 = 0",
-                "1:",
-                "r1 = r1 & {setting}",
-                "icfg = r1",
-                "csync",
-                control = const Register::FLASH_CONTROL.address(),
-                block = const Register::FLASH_CONTROL.address() >> 9,
-                setting = in(reg) setting,
-                out("r12") _,
-                out("r1") _,
-                options(nostack),
-            );
-        };
-    }
-
-    #[inline(always)]
     fn processor(&mut self) -> u32 {
         let number: u32;
         // SAFETY: The instruction only copies a register.

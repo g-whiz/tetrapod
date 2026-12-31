@@ -79,7 +79,7 @@ const POLLS: u32 = 3;
 /// More looks at the timer and at SPI0 than a routine has in a row outside a wait. After so
 /// many, the next look finds the end of the byte, which spares the ones between.
 const LOOKS_OF_NO_WAIT: u32 = 3;
-const SPI_ENABLE: u32 = 1 << 3;
+pub(crate) const SPI_ENABLE: u32 = 1 << 3;
 /// The bit of the setting `icfg` without which no interrupt comes.
 const FIRST_GATE: u32 = 1 << 8;
 const FEW: usize = 128;
