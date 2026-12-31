@@ -113,12 +113,46 @@ pub trait Registers {
     fn processor(&mut self) -> u32;
     /// Discards the 32 bytes at an address of the window from the cache.
     fn discard(&mut self, line: u32);
+    /// Returns an address divided by 4,096. The device does it in one instruction that the
+    /// compiler does not merge with the checks around it, which would need more registers.
+    fn sector(&mut self, address: u32) -> u32;
     /// Takes both copies of an address into registers of the processor. The code between this
     /// call and [`send_held`](Self::send_held) checks them and reads no memory, which a check
     /// of the linked code confirms.
     fn hold(&mut self, address: u32, inverse: u32) -> (u32, u32);
+    /// Does the same as [`hold`](Self::hold) with both copies of an address, a byte of it, and
+    /// the step of its transfer.
+    fn hold_all(&mut self, words: [u32; 4]) -> [u32; 4];
     /// Gives SPI0 a byte of an address that [`hold`](Self::hold) has returned.
     fn send_held(&mut self, byte: u32);
+    /// Reads a word of the caller from RAM, and not from a register of the processor.
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "the word has to stay in RAM"
+    )]
+    fn load(&mut self, word: &u32) -> u32;
+    /// Writes a word of the caller to RAM.
+    fn store(&mut self, word: &mut u32, value: u32);
+    /// Gives SPI0 the byte `VALUE` if `step` is `HERE`, and returns `NEXT` then. Otherwise it
+    /// sends nothing and returns 0, which is no step.
+    ///
+    /// The byte and the step are one instruction on the device, so that neither happens
+    /// without the other, wherever the processor jumps to. Before it, the device compares the
+    /// sum of the step and the byte, because a jump can leave another byte in the register.
+    /// All methods that send have the byte in the same register, so that a jump from one of
+    /// them over the comparison of another one finds its own byte.
+    fn send<const HERE: i32, const NEXT: i32, const VALUE: u8>(&mut self, step: u32) -> u32;
+    /// Does the same with any byte, and leaves the step as it is.
+    fn send_any<const HERE: i32>(&mut self, step: u32, byte: u32) -> u32;
+    /// Does the same as [`send`](Self::send) with a byte of an address that [`hold`](Self::hold) has returned. The step
+    /// has to be the sum of `HERE` and the byte `before`, and the sum of `NEXT` and `byte`
+    /// comes back.
+    fn send_held_counted<const HERE: i32, const NEXT: i32>(
+        &mut self,
+        step: u32,
+        before: u32,
+        byte: u32,
+    ) -> u32;
     /// Waits for the reset of the cores. On the device, the function does not return.
     fn await_reset(&mut self);
 }

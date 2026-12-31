@@ -573,11 +573,16 @@ check-device-package-image IMAGE: (device-build "vave-firmware") (device-build "
 check-device-prototype: (device-build "vave-prototype")
     @scripts/emulator-runner run -- prototype target/device/vave-prototype.bin
 
-# Check with a simulated flash chip in the emulator that the store saves, deletes, and loads projects, that it writes nothing else, and that it refuses or resets the cores at each fault, also at a loss of power. The image writes flash, so it is for the emulator only and is never flashed
+# Check with a simulated flash chip in the emulator that the store saves, deletes, and loads projects, that it writes nothing else, and that it refuses or resets the cores at each fault, also at a loss of power or when the processor jumps by itself. The image writes flash, so it is for the emulator only and is never flashed
 [group('device')]
 check-device-store: (device-build "vave-store-check")
     @scripts/check-flash-code --store target/device/vave-store-check.elf
     @scripts/emulator-runner run -- store target/device/vave-store-check.bin
+
+# Let the processor jump by itself, from each instruction of an erase and of a page at which the flash chip may write, to each halfword of the routine, and check that nothing outside the store changes. It takes about 1.5 minutes. check-device-store does it with the places where a jump is most likely to do harm, so this is for a change of the routine
+[group('device')]
+device-store-jumps: (device-build "vave-store-check")
+    @scripts/emulator-runner run -- store-jumps target/device/vave-store-check.bin
 
 # Check the linked code and the record of the test build that looks at the flash chip at its start and may write nothing. check-device-package-image runs its scenarios, also with a chip and a controller that fail
 [group('device')]

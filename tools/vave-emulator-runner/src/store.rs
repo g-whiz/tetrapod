@@ -1,3 +1,6 @@
+extern crate alloc;
+
+use alloc::collections::BTreeMap;
 use core::{error::Error, fmt};
 
 use fm1_core::Bus as _;
@@ -15,6 +18,7 @@ use crate::{
     board::{Board, Call, Stop},
     bus::{AUDIO_MEMORY, COPY_CONTROL, DOWNLOAD_MODE, FLASH_CONTROL},
     cpu1::{CPU1_CONTROL, EXCEPTION_VECTOR},
+    jumps::{Jumps, Purpose, Start, all_targets, few_targets, try_in_threads},
     machine::{FLASH_WINDOW, describe_log},
     store_board::{
         APPLICATION_AREA_END, CACHE, Checked, FLASH_BASE, OLD_DATA, Scenario, StoreBoard, Use,
@@ -810,6 +814,145 @@ fn interruptions(image: &[u8], interrupt: impl Fn(Saver, u32) -> Checked<Saver>)
     Ok(())
 }
 
+/// Runs until one of the routines has turned the window off, and returns its start.
+fn next_start(unit: &mut Saver) -> Checked<Start> {
+    let mut start = None;
+    let mut was_in_ram = false;
+    for _ in 0..MOST_INSTRUCTIONS {
+        let is_in_ram = unit.board.cpu().pc < FLASH_WINDOW;
+        if is_in_ram && !was_in_ram {
+            let store = unit.store()?;
+            let port = store.port.clone();
+            start = Some(Start::take(unit.board.cpu(), port, Vec::new()));
+        }
+        was_in_ram = is_in_ram;
+        if unit.store()?.is_window_off() {
+            let mut start = start.ok_or_else(|| "no routine in RAM".to_owned())?;
+            start.memory.clone_from(&unit.store()?.memory);
+            let cycles = unit.board.soc().periph.cycles;
+            let image = core::mem::take(&mut unit.image);
+            return start.read(unit.board.bus(), &image, cycles, FACTS.control);
+        }
+        unit.step()?;
+    }
+    Err("the window stays on".to_owned())
+}
+
+/// The name of an operation, what it changes, and its start.
+type Begun = (&'static str, Purpose, Start);
+
+/// Returns the starts of the routine that reads, of an erase, and of a program.
+fn starts(image: &[u8]) -> Checked<Vec<Begun>> {
+    let mut store = StoreBoard::new(
+        FACTS,
+        Use::Saves,
+        FlashPort::new(VARIANT, FACTS.status),
+        chip(image, size_of_image(image)),
+    );
+    store.fixed.insert(CPU1_CONTROL, HOLDS_CPU1);
+    let mut unit = Saver {
+        image: image.to_vec(),
+        board: Board::power_on_with_store(image, MHZ, store),
+        first: Vec::new(),
+    };
+    let mut starts = vec![("look", None, next_start(&mut unit)?)];
+    for (name, request, unit_of_change) in [("erase", 1, Unit::Sector), ("program", 2, Unit::Page)]
+    {
+        let mut unit = Saver::new(image)?;
+        // A save in an empty store erases nothing, and the second one takes the next place.
+        unit.expect(save(0, b'A', false), DONE)?;
+        unit.begin(save(0, b'B', false));
+        loop {
+            let start = next_start(&mut unit)?;
+            let job = start.registers[0];
+            let words = [0, 4, 8].map(|offset| unit.word(job + offset));
+            if words[0] == request {
+                let place = address(words[1], unit_of_change, words[2]);
+                let place = place.ok_or_else(|| "a wrong place".to_owned())?;
+                starts.push((name, Some((unit_of_change, place)), start));
+                break;
+            }
+            unit.image = image.to_vec();
+            while !unit.store()?.has_window() {
+                unit.step()?;
+            }
+        }
+    }
+    Ok(starts)
+}
+
+fn describe_jumps(name: &str, start: &Start, purpose: Purpose, jumps: &Jumps) -> String {
+    let mut places = BTreeMap::new();
+    for hit in &jumps.hits {
+        let command = &hit.command;
+        let bytes = command.bytes.min(5);
+        let key = (hit.has_changed, command.code, command.address, bytes);
+        places.entry(key).or_insert_with(|| (hit.clone(), 0)).1 += 1;
+    }
+    let place = purpose.map_or_else(String::new, |(_, place)| format!(" at {place:#07x}"));
+    let mut lines = vec![format!(
+        "{name}{place}: {} jumps from {} places in {} bytes, {} to the right place, {} to another in the store, {} wrong",
+        jumps.tried,
+        jumps.sources,
+        start.code.len(),
+        jumps.right,
+        jumps.elsewhere,
+        jumps.hits.len(),
+    )];
+    for ((has_changed, code, address, bytes), (hit, count)) in places {
+        let effect = if has_changed { "a change" } else { "no change" };
+        lines.push(format!(
+            "  {count} with {effect} by {code:#04x} and {bytes} bytes at {address:x?}, first from {:#x} after {} bytes to {:#x}",
+            hit.from, hit.bytes, hit.to
+        ));
+    }
+    lines.join("\n")
+}
+
+/// Lets the processor jump from each instruction of the routines at which the chip may write to
+/// each halfword of them, and returns a line for each routine.
+///
+/// # Errors
+///
+/// Returns a [`StoreError`] if a jump erases or programs outside the store.
+pub fn try_all_jumps(image: &[u8]) -> Result<Vec<String>, StoreError> {
+    let threads = std::thread::available_parallelism().map_or(1, |count| count.get().min(8));
+    starts(image)
+        .and_then(|starts| jump_everywhere(&starts, all_targets, threads))
+        .map_err(|reason| StoreError {
+            scenario: "jumps".to_owned(),
+            reason,
+        })
+}
+
+/// Tries the jumps in the two routines that write to the places where one is most likely to do
+/// harm, and to some others.
+fn few_jumps(image: &[u8]) -> Checked {
+    let mut starts = starts(image)?;
+    starts.retain(|(_, purpose, _)| purpose.is_some());
+    let targets = few_targets(starts.iter().map(|(_, purpose, start)| (start, *purpose)))?;
+    jump_everywhere(&starts, |_| targets.clone(), 2).map(|_| ())
+}
+
+fn jump_everywhere(
+    starts: &[Begun],
+    targets: impl Fn(&Start) -> Vec<u32>,
+    threads: usize,
+) -> Checked<Vec<String>> {
+    let mut lines = Vec::new();
+    let mut is_wrong = false;
+    for (name, purpose, start) in starts {
+        let jumps = try_in_threads(start, *purpose, &targets(start), threads)?;
+        is_wrong |= jumps.hits.iter().any(|hit| hit.has_changed);
+        ensure(purpose.is_none() || jumps.right > 0, || {
+            format!("no jump in the {name} left it whole")
+        })?;
+        lines.push(describe_jumps(name, start, *purpose, &jumps));
+    }
+    ensure(!is_wrong, || lines.join("\n"))?;
+    Ok(lines)
+}
+
 /// Boots the image that saves projects with a model of the flash chip, and checks each erase,
 /// each program, and what the driver does after a fault.
 ///
@@ -821,7 +964,7 @@ fn interruptions(image: &[u8], interrupt: impl Fn(Saver, u32) -> Checked<Saver>)
 ///
 /// Returns the first [`StoreError`] of the scenarios.
 pub fn check_store(image: &[u8]) -> Result<(), StoreError> {
-    let scenarios: [Scenario; 14] = [
+    let scenarios: [Scenario; 15] = [
         ("saves, deletions, and restarts", saves),
         ("old data in the store", old_data),
         ("faults at the start", starts_with_faults),
@@ -836,6 +979,7 @@ pub fn check_store(image: &[u8]) -> Result<(), StoreError> {
         ("an exception", exception),
         ("losses of power", power_cuts),
         ("resets by the watchdog", watchdog_resets),
+        ("jumps", few_jumps),
     ];
     std::thread::scope(|scope| {
         let running =

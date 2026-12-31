@@ -84,6 +84,14 @@ pub(crate) struct Settings {
 /// What a fault makes of an address and its inverse.
 pub(crate) type HeldFault = fn(u32, u32) -> (u32, u32);
 
+/// A step that does not return to that in front of a command, as after a jump over its reset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StepFault {
+    /// After so many more commands.
+    After(u32),
+    Lost,
+}
+
 /// A device with a simulated chip, whose time is the count of the crystal.
 #[derive(Clone, Debug)]
 pub(crate) struct SimulatedDevice {
@@ -138,6 +146,12 @@ pub(crate) struct SimulatedDevice {
     /// The cache keeps every line from the discard with this number on, counted from 0.
     pub(crate) loses_discards_from: Option<u32>,
     pub(crate) discards: u32,
+    /// The end of a command after which the step stays as it is.
+    pub(crate) step_fault: Option<StepFault>,
+    /// The step in front of a command, once one has been sent.
+    first_step: Option<u32>,
+    /// The bytes since the chip was selected, or nothing if it is not.
+    sent: Option<u32>,
     /// The erases and programs that the chip has begun.
     begun: u32,
     reports: &'static Reports,
@@ -215,6 +229,9 @@ impl SimulatedDevice {
             held_fault: None,
             loses_discards_from: None,
             discards: 0,
+            step_fault: None,
+            first_step: None,
+            sent: None,
             begun: 0,
             reports: Box::leak(Box::default()),
         };
@@ -404,6 +421,9 @@ impl Registers for SimulatedDevice {
                 self.settings.port_d.0 = value;
                 let is_selected = (value | self.settings.port_d.1) & 1 == 0;
                 assert!(!is_selected || self.control == 0, "the window is on");
+                let is_step_lost = self.step_fault == Some(StepFault::Lost);
+                assert!(!is_selected || !is_step_lost, "the step is wrong");
+                self.sent = is_selected.then_some(self.sent.unwrap_or(0));
                 let command = self.port.select(is_selected, self.time, &mut self.memory);
                 self.log.extend(command);
                 let has_begun = command.is_some_and(|command| command.has_effect);
@@ -476,8 +496,70 @@ impl Registers for SimulatedDevice {
         }
     }
 
+    fn hold_all(&mut self, [address, inverse, byte, step]: [u32; 4]) -> [u32; 4] {
+        let (address, inverse) = self.hold(address, inverse);
+        [address, inverse, byte, step]
+    }
+
     fn send_held(&mut self, byte: u32) {
         Registers::write(self, Register::SPI_DATA, byte);
+    }
+
+    fn load(&mut self, word: &u32) -> u32 {
+        *word
+    }
+
+    fn store(&mut self, word: &mut u32, value: u32) {
+        if self.first_step == Some(value) {
+            assert_eq!(self.sent, None, "the step returns while the chip listens");
+            self.step_fault = match self.step_fault {
+                Some(StepFault::After(1)) => Some(StepFault::Lost),
+                Some(StepFault::After(ends)) => Some(StepFault::After(ends - 1)),
+                Some(StepFault::Lost) | None => None,
+            };
+            if self.step_fault == Some(StepFault::Lost) {
+                return;
+            }
+        }
+        *word = value;
+    }
+
+    fn sector(&mut self, address: u32) -> u32 {
+        address >> 12
+    }
+
+    fn send_any<const HERE: i32>(&mut self, step: u32, byte: u32) -> u32 {
+        if step != HERE.cast_unsigned() {
+            return 0;
+        }
+        self.sent = self.sent.map(|sent| sent + 1);
+        Registers::write(self, Register::SPI_DATA, byte);
+        step
+    }
+
+    fn send<const HERE: i32, const NEXT: i32, const VALUE: u8>(&mut self, step: u32) -> u32 {
+        if step != HERE.cast_unsigned() {
+            return 0;
+        }
+        if self.sent == Some(0) {
+            self.first_step = Some(step);
+        }
+        self.sent = self.sent.map(|sent| sent + 1);
+        Registers::write(self, Register::SPI_DATA, VALUE.into());
+        NEXT.cast_unsigned()
+    }
+
+    fn send_held_counted<const HERE: i32, const NEXT: i32>(
+        &mut self,
+        step: u32,
+        before: u32,
+        byte: u32,
+    ) -> u32 {
+        if step != HERE.cast_unsigned().wrapping_add(before) {
+            return 0;
+        }
+        Registers::write(self, Register::SPI_DATA, byte);
+        NEXT.cast_unsigned().wrapping_add(byte)
     }
 
     fn close_gates(&mut self) -> u32 {

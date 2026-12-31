@@ -57,6 +57,7 @@ mod host_reads;
 #[cfg(test)]
 mod image_code;
 mod instrument;
+mod jumps;
 mod load;
 mod machine;
 mod package;
@@ -101,4 +102,4 @@ pub use scenes::{
 };
 pub use song_times::{SongReport, measure_songs, measure_songs_in_time, record_songs};
 pub use step_times::{step_8, time_instructions};
-pub use store::{StoreError, check_store};
+pub use store::{StoreError, check_store, try_all_jumps};

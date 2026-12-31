@@ -23,6 +23,7 @@ use crate::{
 /// Both gates of the interrupts in the register `icfg`. The first one alone lets interrupts of
 /// the highest priority through.
 const GATES: u32 = 0x300;
+const DATA_ADDRESS: u32 = Register::SPI_DATA.address();
 const HEADER: usize = 0x0200_0004;
 
 /// The flash controller, the flash chip, and what the driver has to know about the rest of the
@@ -159,6 +160,28 @@ impl Registers for Direct {
     }
 
     #[inline(always)]
+    fn hold_all(&mut self, [address, inverse, byte, step]: [u32; 4]) -> [u32; 4] {
+        let [mut held, mut held_inverse, mut held_byte, mut held_step] =
+            [address, inverse, byte, step];
+        // SAFETY: As in `hold`.
+        unsafe {
+            asm!(
+                "/* {held} {held_inverse} {held_byte} {held_step} */",
+                "1:",
+                ".pushsection .vave_address_marks, \"\", @progbits",
+                ".long 1b, 0",
+                ".popsection",
+                held = inout(reg) held,
+                held_inverse = inout(reg) held_inverse,
+                held_byte = inout(reg) held_byte,
+                held_step = inout(reg) held_step,
+                options(nostack),
+            );
+        };
+        [held, held_inverse, held_byte, held_step]
+    }
+
+    #[inline(always)]
     fn send_held(&mut self, byte: u32) {
         self.write(Register::SPI_DATA, byte);
         // SAFETY: As in `hold`.
@@ -171,6 +194,131 @@ impl Registers for Direct {
                 options(nostack),
             );
         };
+    }
+
+    #[inline(always)]
+    fn load(&mut self, word: &u32) -> u32 {
+        // SAFETY: The reference is valid. The volatile read keeps the compiler from using a
+        // copy in a register.
+        unsafe { read_volatile(word) }
+    }
+
+    #[inline(always)]
+    fn store(&mut self, word: &mut u32, value: u32) {
+        // SAFETY: The reference is valid and the only one.
+        unsafe { (&raw mut *word).write_volatile(value) };
+    }
+
+    #[inline(always)]
+    fn send<const HERE: i32, const NEXT: i32, const VALUE: u8>(&mut self, step: u32) -> u32 {
+        let mut step = step;
+        // SAFETY: The assembly writes only the data register of SPI0, as `write` does, and the
+        // word before it, the speed of SPI0, if the processor comes here by itself with the
+        // step of a byte that was just sent.
+        unsafe {
+            asm!(
+                "r11 = {way}",
+                "r12 += r13",
+                "if (r12 != {here}) goto 3f",
+                "r12 += r11",
+                "[r12++=-4] = r13",
+                "r12 -= r11",
+                "r12 = r12 + {on}",
+                "goto 4f",
+                "3:",
+                "r12 = 0",
+                "4:",
+                inout("r12") step,
+                out("r11") _,
+                way = const DATA_ADDRESS.wrapping_sub((HERE + VALUE as i32).cast_unsigned()),
+                in("r13") u32::from(VALUE),
+                here = const HERE + VALUE as i32,
+                on = const NEXT - HERE - VALUE as i32 + 4,
+                options(nostack),
+            );
+        };
+        step
+    }
+
+    #[inline(always)]
+    fn send_any<const HERE: i32>(&mut self, step: u32, byte: u32) -> u32 {
+        let mut step = step;
+        // SAFETY: As in `send`.
+        unsafe {
+            asm!(
+                "r11 = {way}",
+                "if (r12 != {here}) goto 3f",
+                "r12 += r11",
+                "[r12++=-4] = r13",
+                "r12 -= r11",
+                "r12 = r12 + 4",
+                "goto 4f",
+                "3:",
+                "r12 = 0",
+                "4:",
+                inout("r12") step,
+                out("r11") _,
+                way = const DATA_ADDRESS.wrapping_sub(HERE.cast_unsigned()),
+                in("r13") byte,
+                here = const HERE,
+                options(nostack),
+            );
+        };
+        step
+    }
+
+    #[inline(always)]
+    fn sector(&mut self, address: u32) -> u32 {
+        let sector;
+        // SAFETY: The assembly only calculates.
+        unsafe {
+            asm!(
+                "{sector} = {address} >> 12",
+                sector = lateout(reg) sector,
+                address = in(reg) address,
+                options(nomem, nostack, preserves_flags, pure),
+            );
+        };
+        sector
+    }
+
+    #[inline(always)]
+    fn send_held_counted<const HERE: i32, const NEXT: i32>(
+        &mut self,
+        step: u32,
+        before: u32,
+        byte: u32,
+    ) -> u32 {
+        let mut step = step;
+        // SAFETY: As in `send`, with the note of `send_held`.
+        unsafe {
+            asm!(
+                "r12 -= r11",
+                "r11 = {way}",
+                "if (r12 != {here}) goto 3f",
+                "r12 += r11",
+                "[r12++=-4] = r13",
+                "1:",
+                ".pushsection .vave_address_marks, \"\", @progbits",
+                ".long 1b, 1",
+                ".popsection",
+                "r12 -= r11",
+                "r12 += r13",
+                "r12 = r12 + {on}",
+                "goto 4f",
+                "3:",
+                "r12 = 0",
+                "4:",
+                inout("r12") step,
+                inout("r11") before => _,
+                way = const DATA_ADDRESS.wrapping_sub(HERE.cast_unsigned()),
+                in("r13") byte,
+                here = const HERE,
+                on = const NEXT - HERE + 4,
+                options(nostack),
+            );
+        };
+        step
     }
 
     #[inline(always)]

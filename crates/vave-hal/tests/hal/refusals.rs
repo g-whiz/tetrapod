@@ -2,7 +2,7 @@ use vave_hal::{Facts, Refusal, Reporter, StoreFlash, simulated, store_range::STO
 use vave_project::{FlashError, FlashPlace, PageIndex, ProjectFlash as _, SaveError, SectorIndex};
 
 use crate::{
-    device::{FACTS, HeldFault, MILLISECOND, SimulatedDevice, USUAL_STATUS, VARIANT},
+    device::{FACTS, HeldFault, MILLISECOND, SimulatedDevice, StepFault, USUAL_STATUS, VARIANT},
     unit::{Unit, can_change, project},
 };
 
@@ -596,6 +596,24 @@ fn no_address_in_the_place_of_the_right_one_reaches_the_chip() {
         }
     }
     assert!(unit.device().is_untouched_outside());
+}
+
+/// The step of the last command stays, as after a jump over its reset. The chip is then not even
+/// selected for the next command.
+#[test]
+fn a_step_that_is_not_the_first_keeps_the_chip_unselected() {
+    for lost in 1..=4 {
+        let mut unit = Unit::new();
+        unit.save(0, &project("A", 0)).unwrap();
+        unit.flash().open().unwrap();
+        unit.take_log();
+        unit.device().step_fault = Some(StepFault::After(lost));
+        let place = FlashPlace::new(2).unwrap();
+        let result = unit.flash().erase(place, SectorIndex::new(0).unwrap());
+        assert_eq!(result, Err(FlashError::Refused), "{lost}");
+        assert_eq!(unit.last_refusal(), Some(Refusal::Bus), "{lost}");
+        assert!(!unit.take_log().iter().any(|command| command.code == ERASE));
+    }
 }
 
 /// Some bits may change by themselves, and one that must not can read wrong for a moment.

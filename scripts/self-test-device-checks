@@ -505,6 +505,11 @@ assemble_reads "${work}/sends-reading.elf" <<<$'    [r5+8] = 0x9f\n    r4 = 0x35
 "${root}/scripts/check-flash-code" --store-read "${work}/sends-reading.elf" >/dev/null
 assemble_reads "${work}/sends-found.elf" <<<$'    r4 = r0 + 40\n    b[r4++=1] = r3\n    [r0+24] = r3\n    [sp+8] = r5\n    r5 = [sp+8]\n    [r5+8] = 0x3'
 "${root}/scripts/check-flash-code" --store-read "${work}/sends-found.elf" >/dev/null
+# A jump that compares a register with a number tells what the register holds behind it.
+for place in compared:1f:"r4 = 0x35" uncompared:2f:"r4 = 0x35" compared-status:1f:"r4 = 0x31"; do
+    assemble_reads "${work}/sends-${place%%:*}.elf" <<<$'    r3 = [r0+4]\n    '"${place##*:}"$'\n    if (r3 != 0x64) goto '"$(cut -d: -f2 <<<"${place}")"$'\n2:\n    r3 = r3 + 0x11ba4\n    [r3+0] = r4\n1:'
+done
+"${root}/scripts/check-flash-code" --store-read "${work}/sends-compared.elf" >/dev/null
 assemble_reads "${work}/window-before.elf" "" "" "r1 = [r1+0]" "r1 = 0x2000400" </dev/null
 "${root}/scripts/check-flash-code" --store-read "${work}/window-before.elf" >/dev/null
 assemble_reads "${work}/window-entry.elf" "r1 = 0x2000400" </dev/null
@@ -1067,7 +1072,8 @@ for change in stack pop unchecked around behind return leave; do
 done
 expect_store_failure "vave_store_write marks fewer than three bytes" "${work}/address-none.elf"
 for file in "permission:sends 0x06" "status:sends 0x01" "behind:sends 0x20" "return:sends 0x20" "leave:sends 0x20" "loaded:neither a command nor a part of an address" \
-    "either:neither a command nor a part of an address" "elsewhere:to a register that the check cannot find out" \
+    "either:neither a command nor a part of an address" "compared-status:sends 0x31" \
+    "uncompared:to a register that the check cannot find out" "elsewhere:to a register that the check cannot find out" \
     "base:to a register that the check cannot find out" "joined:to a register that the check cannot find out" \
     "increment:sends 0x20" "spilled:sends 0x20" "shifted:the check does not know where"; do
     expect_failure "${file#*:}" "${root}/scripts/check-flash-code" --store-read "${work}/sends-${file%%:*}.elf"
