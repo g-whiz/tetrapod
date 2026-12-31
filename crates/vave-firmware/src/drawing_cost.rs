@@ -47,8 +47,18 @@ const FAST_BLOCKS: u32 = 90;
 /// The blocks of two bars at 165 BPM, after which a launched scene plays.
 const BLOCKS_OF_LAUNCH: u32 = 502;
 
-/// The scene whose steps need the most time. The other ones show the same screens.
-const SCENE: (u8, &str) = (7, "scene 2");
+/// Whether the image was built to draw every scene and sound. Otherwise it leaves out those whose
+/// steps never need the most time.
+const DRAWS_ALL: bool = option_env!("VAVE_EVERY_DRAWING").is_some();
+/// The black keys of the scenes and their names.
+const SCENES: [(u8, &str); 4] = [
+    (6, "scene 1"),
+    (7, "scene 2"),
+    (8, "scene 3"),
+    (9, "scene 4"),
+];
+/// The place of the scene whose steps need the most time.
+const SLOWEST_SCENE: usize = 1;
 /// The white key of the first clip of each track, and the names of its editor, of the pages
 /// of its notes, and of a look at its lights.
 const EDITORS: [(u8, [&str; 6]); 4] = [
@@ -197,13 +207,17 @@ fn name(marker: &str, name: &str) {
 impl Device {
     fn show_screens(&mut self) {
         let home = Control::Button(Button::Home);
-        let (key, scene) = SCENE;
-        self.tap(home);
-        self.tap(black(key));
-        self.play(BLOCKS_OF_LAUNCH);
-        name(PART, scene);
-        self.show_performance();
-        self.show_editors(key - 6);
+        for (place, (key, scene)) in SCENES.into_iter().enumerate() {
+            if !DRAWS_ALL && place != SLOWEST_SCENE {
+                continue;
+            }
+            self.tap(home);
+            self.tap(black(key));
+            self.play(BLOCKS_OF_LAUNCH);
+            name(PART, scene);
+            self.show_performance();
+            self.show_editors(key - 6);
+        }
         for (key, name) in INSTRUMENTS {
             self.open_track(key);
             self.read_waveforms();
@@ -542,10 +556,12 @@ impl Device {
     /// chop. `rate` is the turn of its rate that makes it too fast for the display.
     #[inline(never)]
     fn show_live_sounds(&mut self, part: &str, rate: Option<i8>) {
-        const SOUNDS: [(u8, u8, i8, &str); 5] = [
+        const SOUNDS: [(u8, u8, i8, &str); 7] = [
             (8, 0, 0, "synthesizer"),
             (4, 0, 0, "chop"),
             (0, 1, 0, "snare"),
+            (0, 0, 0, "kick"),
+            (0, 2, 0, "clap"),
             (0, 4, 0, "hi-hat"),
             (0, 6, 2, "FM"),
         ];
@@ -555,6 +571,9 @@ impl Device {
         name(PART, part);
         let mut last = None;
         for (track, key, clicks, sound) in SOUNDS {
+            if !DRAWS_ALL && matches!(sound, "kick" | "clap") {
+                continue;
+            }
             self.open_track(track);
             if let Some(rate) = rate.filter(|_| last != Some(track)) {
                 self.press(Some(lfo));
@@ -624,8 +643,10 @@ impl Device {
         self.play_whole(FAST_BLOCKS);
         name(SCREEN, screen);
         self.picture.forget();
-        self.measure_picture();
-        self.play_whole(BLOCKS_BETWEEN);
+        for _ in 0..if DRAWS_ALL { LATER_PICTURES } else { 1 } {
+            self.measure_picture();
+            self.play_whole(BLOCKS_BETWEEN);
+        }
         self.measure_picture();
     }
 

@@ -4,13 +4,19 @@ on:
   pull_request:
   push:
     branches: [main, "feature/**"]
+  schedule:
+    - cron: "17 3 * * *"
   workflow_dispatch:
+    inputs:
+      groups:
+        description: The groups of checks to run, with spaces between them, or nothing for all
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 defaults:
@@ -28,7 +34,8 @@ jobs:
     outputs:
       quick: ${{ steps.decide.outputs.quick }}
       complete: ${{ steps.decide.outputs.complete }}
-      counted: ${{ steps.decide.outputs.counted }}
+      places: ${{ steps.decide.outputs.places }}
+      left_out: ${{ steps.decide.outputs.left_out }}
     steps:
       - &checkout
         name: Check out the repository
@@ -45,6 +52,7 @@ jobs:
         id: decide
         env:
           GH_TOKEN: ${{ github.token }}
+          ASKED: ${{ inputs.groups }}
         run: just ci-scope decide
 
   documents:
@@ -74,30 +82,33 @@ jobs:
       shards: ${{ needs.scope.outputs.quick }}
       parallel: 5
 
-  # On main, one complete set runs and one waits, and a newer push replaces the one that waits.
-  # The limit leaves places of the 20 for the quick checks of other branches.
+  # One complete set of the pushes to main runs and one waits, and a newer push replaces the one that waits.
   complete:
     name: complete
     needs: scope
     if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.complete != '[]' }}
     concurrency:
-      group: complete-${{ github.ref }}
+      group: complete-${{ github.ref }}-${{ github.event_name }}
       cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
     uses: ./.github/workflows/checks.yml
     with:
       shards: ${{ needs.scope.outputs.complete }}
-      parallel: 10
+      parallel: ${{ fromJSON(needs.scope.outputs.places) }}
 
   result:
     name: Every group of checks ran or counts for this commit
     needs: [scope, documents, quick, complete]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
     steps:
       - *checkout
       - *install-just
       - name: Compare the results with what had to run
         env:
+          GH_TOKEN: ${{ github.token }}
           NEEDS: ${{ toJSON(needs) }}
         run: just ci-scope report

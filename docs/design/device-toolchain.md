@@ -369,7 +369,7 @@ There are two exceptions to the raw comparison:
 
 A test of the runner flips one bit in a result of each kernel in turn and passes only if the comparison rejects each one.
 
-`check-device-dsp` is a quick check, because no other quick check runs code of the device compiler. In CI, its build takes 22 s and the comparison 4 s (`scripts/ci-times.txt`). Until 2026-12-31 it ran only in the complete set, so a change was merged with which `vave-dsp-check` refused every project that it had stored, while all tests on the host passed.
+`check-device-dsp` is a quick check, because no other quick check compares the results of the device compiler with those of the host. In CI, its build takes 22 s and the comparison 4 s (`scripts/ci-times.txt`). Until 2026-12-31 it ran only in the complete set, so a change was merged with which `vave-dsp-check` refused every project that it had stored, while all tests on the host passed.
 
 The chip can get a multiply with a 64-bit result wrong (Section 9 of `docs/research/hardware.md`), and the emulator cannot show that. `check-device-dsp` therefore also rejects the image if a function multiplies or divides 64-bit numbers. The functions of the compiler and the kernel for 64-bit arithmetic are exceptions. The check sees only code that a kernel uses.
 
@@ -401,21 +401,40 @@ The check does not see the recovery core, whose bytes lie in both images without
 
 `just check-long` holds the slow checks whose faults can wait for the run on `main`. Among them are the tests of the RAM reader and of the timing program, the measurements in the test build, and the long tests of the host.
 
+`just check-daily` holds the long versions of checks that the groups above do in a shorter form. A late block or a slow drawing that only they find is noticed up to a day after the merge:
+
+- Every scene in every setup, where the group `device` plays the two slowest scenes of the most expensive setup.
+- Every scene and sound in the check of the time to draw, where that group draws the slowest scene.
+- 23 wrong names for the code in RAM, where `just check-self-tests` tries 5.
+
+It also holds two checks that find little: the report of the coverage, which has no limit that could fail, and the release build with the log of the emulator, which nobody flashes.
+
 CI has two stages. `scripts/ci_plan.py` divides the checks into groups:
 
 | Stage | Group | Contents | When |
 | --- | --- | --- | --- |
-| Quick | `quick` | `just check-code`, and `just check-device-builds`, which builds both images for the unit and checks them without the emulator, and `just check-device-dsp` (Section 7) | Every push that changes code |
-| Complete | `device` | `just check-device-images`, which plays the images in the emulator | Each push to `main`, and a branch that changed more than harmless files |
+| Quick | `quick` | `just check-code`, and `just check-device-builds`, which builds both images for the unit, checks them without the emulator, and runs Clippy on the runner, and `just check-device-short`, which holds the checks of the kernels and of the image of the interface, and the self-test of the recovery hashes | Every push that changes code |
+| Complete | `device` | `just check-device-images`, which plays the images in the emulator for minutes | Each push to `main`, and a branch that changed more than harmless files since it left `main` |
 | Complete | `recovery` | The packages with the recovery scenarios, and the same scenarios on images that must fail | As above |
 | Complete | `self-tests` | `just check-self-tests` | As above |
+| Complete | `scripts` | `just check-script-tests`, the self-tests of the flash gate, of `just merge`, and of the queue in Section 8.2 | As above, if more than `crates/`, `assets/`, and `tools/emulator-page/` has changed since the last run. The job hides these directories, so a test that reads them fails |
 | Complete | `long` | `just check-long` | As above |
+| Complete | `daily` | `just check-daily` | Once a day, at 03:17 UTC, if `main` has changed since the last such run in more than documents, and in a run that a person starts |
 
 The two steps `just check-documents` and `just check-advisories` run for every push, in the job `documents`.
 
-A branch is merged after the quick stage, and the complete set follows on `main`. A file is harmless if a change to it can neither damage the unit nor lose a project. These are the documents, the map of the interface, the sources of the portable crates for sound and screen, `assets/`, and `tools/emulator-page/`. `HARMLESS` in `scripts/ci_plan.py` lists them. A new file or crate, the recovery core, the firmware, the linker scripts, the lists of the code in RAM, the project store, the scripts, and the workflows are not in the list, so they need the complete set before the merge.
+A branch is merged after the quick stage, and the complete set follows on `main`. A file is harmless if a change to it can neither damage the unit nor lose a project. `HARMLESS` in `scripts/ci_plan.py` lists them:
 
-On `main`, one complete set runs and at most one waits. A newer push replaces the waiting one. At most 10 jobs of a complete set run at once, because GitHub runs 20 jobs of the free plan at the same time [GH-LIMITS] and the quick stage of another branch needs a place.
+- The documents, the map of the interface, `assets/`, and `tools/emulator-page/`.
+- The sources of the portable crates for sound and screen, and the programs of `vave-firmware` that run only in the emulator.
+- The `justfile`, the workflows, the configuration of the check tools, and the scripts that only check, test, or draw something.
+- The tests of the emulator runner, and its parts for sound, screens, and times.
+
+Every other file needs the complete set before the merge. Among these are the recovery core, the firmware, the linker scripts, the lists of the code in RAM, the project store, the manifests, and the scripts and parts of the runner with which the flash gate checks an image. A new crate, script, or part of the runner counts as one of them until somebody adds it to the list.
+
+On `main`, one complete set runs and at most one waits. A newer push replaces the waiting one. GitHub runs 20 jobs of the free plan at the same time [GH-LIMITS]. The complete set of a push to `main` runs at most 8 jobs at once, and that of a branch or of the daily run at most 4, or 2 if another complete set runs or waits at that moment. Beside `main` and two branches, 6 places are therefore free for quick stages. Each further branch with a complete set takes 2 of these. GitHub starts jobs in the order in which they become ready, so the few jobs of the branches also keep the line before `main` short.
+
+A complete set of a push to `main` that has started is never cancelled by a later push. However often somebody merges, one set after the other therefore reaches its end. `just merge` cancels the unfinished runs of the branch that it has merged.
 
 `just ci-shard plan` prints the jobs and their checks. The plan follows from `scripts/ci-times.txt`, which holds the measured seconds and processors of each check and each build. `just ci-times RUN` writes this file from the logs of a run. A check without a time counts as 120 s on all processors. The plan puts checks that use the same image into one job, and takes one more job as long as a group misses its target time. Each job builds what its checks need, one after the other, and then runs the checks beside each other. Its summary lists the time of each check, with a mark at those above 3 minutes.
 
@@ -445,21 +464,22 @@ The other jobs do not depend on the device toolchain, so a fault in a community 
 
 ### 8.1. Checks That CI Leaves Out
 
-The first job of the workflow, `scope`, looks for each group for a run that counts for the commit. The group is then left out. Every other group runs, also when GitHub does not answer. `scripts/ci-scope` holds the rules, and `just ci-scope-self-test` tests them with a program in place of `gh`.
+The first job of the workflow, `scope`, compares a branch with the commit at which it left `main`. If it changed only harmless files, the complete set does not run. For every other group, the job looks for a run that counts for the commit, and leaves the group out if there is one. All groups that are left run, also when GitHub does not answer. `scripts/ci-scope` holds the rules, and `just ci-scope-self-test` tests them with a program in place of `gh`.
 
 A run counts for a group when all of these conditions hold:
 
-- A push to this repository or a person started it, and it is less than 7 days old. Some check tools and the stable Rust release are not pinned, so an older result says less.
+- A push to this repository, the daily schedule, or a person started it, and it is less than 7 days old. Some check tools and the stable Rust release are not pinned, so an older result says less.
 - Every job of the group ran in it and succeeded. Its other groups may have failed.
+- It has ended. On `main`, another run on `main` that has not ended counts too, as long as no job of the group has failed. The job `result` then waits for its end and fails if a job of the group fails.
 - Its commit differs from the new one only in documents. On a branch, the groups of the complete set also allow other harmless files. On `main` they do not.
 
 Each comparison is with a commit for which the group ran, so several pushes cannot add up to a change that no run has seen. The search reads the newest 100 runs, those of the same files, of the same branch, and of `main` first. It ends after the files of 8 runs, after the jobs of 25, or after a minute, because every push waits for it.
 
 Documents are `AGENTS.md`, `CLAUDE.md`, and the Markdown files under `docs/`. Any other Markdown file, a link, or an executable file is no document. Every job of a stage removes the documents first, so a check that reads one fails there. Such a check belongs into `just check-documents`.
 
-A person can start a run by hand with `gh workflow run ci.yml`, and it then does every check.
+A person can start a run by hand with `gh workflow run ci.yml --ref BRANCH`, and it then does every check. With `-f groups=self-tests`, or with several names, it does only these groups. That tries a changed check before the merge, where the quick stage does not run it.
 
-The job `result` fails if a job failed or was skipped without that decision. Its summary says for each group whether it ran, or from which commit and run it counts. If a newer push replaced the complete set of a commit on `main`, the summary says so, and that set counts for no commit.
+The job `result` fails if a job failed or was skipped without that decision. Its summary says for each group whether it ran, or from which commit and run it counts. If a newer push replaced the complete set of a commit on `main`, the summary says so, and that set counts for no commit, also not for one whose run waited for it.
 
 ### 8.2. Queue of the Emulator Runs
 

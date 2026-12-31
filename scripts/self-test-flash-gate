@@ -4664,7 +4664,8 @@ run_case() {
 }
 
 make_repository
-limit=$(nproc)
+# The cases mostly wait for the programs that they start.
+limit=$((3 * $(nproc)))
 running=0
 for name in "${cases[@]}"; do
     if ((running >= limit)); then

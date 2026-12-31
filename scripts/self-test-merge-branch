@@ -30,6 +30,19 @@ git config --global user.name Test
 git config --global user.email test@example.com
 git config --global init.defaultBranch main
 
+# No case reaches GitHub. The list is what gh prints for the runs that have not ended.
+mkdir "${work}/gh"
+cat >"${work}/gh/gh" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>../gh-calls
+case "$2" in
+    list) [[ ! -e ../runs ]] || cat ../runs ;;
+    cancel) [[ "$3" != 13 ]] ;;
+esac
+FAKE
+chmod +x "${work}/gh/gh"
+PATH="${work}/gh:${PATH}"
+
 fail() {
     printf 'assertion failed: %s\n' "$*" >&2
     exit 1
@@ -244,6 +257,23 @@ case_hook_that_fixes_files() {
     assert_untouched
     assert_clean
     same "$(git worktree list | wc -l)" 2
+}
+
+case_unfinished_runs_are_cancelled() {
+    printf '12\n13\n14\n' >../runs
+    merge 0 feature/x
+    contains "${log}" "cancelled the run 12 of feature/x"
+    contains "${log}" "cannot cancel the run 13 of feature/x"
+    contains "${log}" "cancelled the run 14 of feature/x"
+    contains ../gh-calls "run list --branch feature/x"
+}
+
+case_runs_go_on_for_a_branch_with_more_commits_on_origin() {
+    commit ../trees/feature/x later later "Add more"
+    git push --quiet origin feature/x
+    git -C ../trees/feature/x reset --quiet --hard "${tip}"
+    merge 0 feature/x
+    [[ ! -e ../gh-calls ]] || fail "gh was called"
 }
 
 case_files_that_the_hooks_have_checked() {

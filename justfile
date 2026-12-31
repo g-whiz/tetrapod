@@ -24,11 +24,19 @@ check-code: check-shell check-commit-message-self-test check-rust-comments-self-
 
 # Run the self-tests that need more than some seconds, and those of the device checks. CI runs them on main, and before the merge of a branch that changed more than harmless files
 [group('checks')]
-check-self-tests: merge-branch-self-test flash-gate-self-test emulator-queue-self-test check-device-tests check-device-self-test-others
+check-self-tests: check-device-tests (check-device-self-test-rest "others") (check-build-record-self-test "code") (check-build-record-self-test "ram") (check-build-record-self-test "crates")
+
+# Run the self-tests of scripts that work in a throwaway repository and read no crate. CI runs them only when something other than a crate has changed
+[group('checks')]
+check-script-tests: merge-branch-self-test flash-gate-self-test emulator-queue-self-test
 
 # Run the checks that take long and find a fault that can wait for a day. CI runs them when it runs check-self-tests
 [group('checks')]
-check-long: test-host-long coverage check-host-features check-device-log check-device-song-times check-device-core-times check-device-ram-reader check-device-ram-timing emulator-page-build
+check-long: test-host-long check-host-features check-device-song-times check-device-core-times check-device-ram-reader check-device-ram-timing emulator-page-build
+
+# Run the slow versions of checks that CI does in a shorter form for each push to main: every scene in every setup, every drawing, and every wrong name for the code in RAM. The coverage of the tests and the image with a log are among them too. CI does this once a day if main has changed, and in a run that somebody starts
+[group('checks')]
+check-daily: coverage check-device-log check-device-scenes device-drawing-cost-every-scene check-ram-code-names-self-test
 
 # Check the prose of Markdown files and of Rust documentation comments in the given files, or in every Markdown and Rust file when none are given
 [group('checks')]
@@ -363,19 +371,23 @@ device-build IMAGE:
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-device-builds check-device-dsp check-device-tests check-device-self-test check-device-images check-device-package
+check-device: check-device-builds check-device-short check-device-tests check-device-self-test check-device-images check-device-package
 
 # Run the part of check-device that tests the emulator runner, the checks of the programs for download mode, and that a build gives the same image in every directory, with the other self-tests
 [group('device')]
-check-device-tests: check-emulator-runner test-emulator-runner check-device-ram-reader-self-test check-device-ram-timing-self-test ram-code-propose-self-test check-device-same-image
+check-device-tests: test-emulator-runner check-device-ram-reader-self-test check-device-ram-timing-self-test ram-code-propose-self-test check-device-same-image
 
-# Build both images for the unit, and check their recovery core, clock switch, stacks, code in RAM, direct access to the flash, wide multiplies, calls that end in a panic, crates, and sizes, all without the emulator. CI does this for every change of the code
+# Build both images for the unit, and check their recovery core, clock switch, stacks, code in RAM, direct access to the flash, wide multiplies, calls that end in a panic, crates, and sizes, all without the emulator, and run Clippy on the runner. CI does this for every change of the code
 [group('device')]
-check-device-builds: check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-ram-code check-device-flash-code check-device-wide-math check-device-panic-calls check-device-build-record device-size
+check-device-builds: check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-ram-code check-device-flash-code check-device-wide-math check-device-panic-calls check-device-build-record check-emulator-runner device-size
 
-# Run the part of check-device that plays the images in the emulator, and check the frames of the engine
+# Run the part of check-device that ends soon and that a change of the engine, the interface, or a dependency can make fail: the results, costs, and frames of the kernels, the image of the interface, and the self-test of the recovery hashes. CI does this for every change of the code
 [group('device')]
-check-device-images: check-device-sound (check-device-scene "limit") check-device-cost-table check-device-frame-sizes check-device-prototype device-drawing-cost
+check-device-short: check-device-dsp check-device-cost-table check-device-frame-sizes check-device-prototype check-recovery-hashes-self-test
+
+# Run the part of check-device that plays the images in the emulator for minutes
+[group('device')]
+check-device-images: check-device-sound (check-device-scene "limit") device-drawing-cost
 
 # Check that the release build starts the display with the whole list of commands, shows its screens and lights, obeys the keys, plays the song no louder than a quarter of full scale, answers status requests, and that it holds no address of the log register
 [group('device')]
@@ -387,11 +399,11 @@ check-device-sound: (device-build "vave-firmware")
 check-device-log: (device-build "vave-firmware-emulator")
     @scripts/emulator-runner run -- sound-with-log target/device/vave-firmware-emulator.bin
 
-# For the figures of every setup, which CI does not need: check that each scene of the song in the release build plays without a late block and with at least 15 pictures a second and with moving water in the time that the chip needs by the model of its caches, also with three insert effects on each track, and with four modulators on each track, and with both, where the modulators also move an equalizer on each track, and with stretched chops, steep filters, the distortion that needs the most time, and a macro that turns as well
+# Check that each scene of the song in the release build plays without a late block and with at least 15 pictures a second and with moving water in the time that the chip needs by the model of its caches, also with three insert effects on each track, and with four modulators on each track, and with both, where the modulators also move an equalizer on each track, and with stretched chops, steep filters, the distortion that needs the most time, and a macro that turns as well
 [group('device')]
 check-device-scenes: (check-device-scene "sound") (check-device-scene "effects") (check-device-scene "modulation") (check-device-scene "everything") (check-device-scene "costliest")
 
-# Run one part of check-device-scenes: sound, effects, modulation, everything, or costliest. The part limit plays only the two slowest scenes of costliest, which CI does because no other scene comes as close to the limits
+# Run one part of check-device-scenes: sound, effects, modulation, everything, or costliest. The part limit plays only the two slowest scenes of costliest, which CI does for each push to main because no other scene comes as close to the limits
 [group('device')]
 check-device-scene SETUP: (device-build "vave-firmware")
     @scripts/emulator-runner run -- "$1-in-time" target/device/vave-firmware.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0
@@ -546,7 +558,7 @@ recovery-inputs:
 
 # Check that the device checks reject images that they must not accept, and that the dependency hash changes with everything that can alter the recovery functions, and that the check of the build rejects unsafe code that the hashes do not show
 [group('device')]
-check-device-self-test: (check-device-self-test-rest "all") check-recovery-hashes-self-test check-build-record-self-test
+check-device-self-test: (check-device-self-test-rest "all") check-recovery-hashes-self-test (check-build-record-self-test "code") (check-build-record-self-test "ram") (check-build-record-self-test "crates")
 
 # Run the device checks on one image that they must reject after a run of every recovery scenario: download-mode or reset-stack, or one part of it with -1 or -2 at the end, which CI runs beside the others
 [group('device')]
@@ -564,7 +576,7 @@ recovery-failures PART: (check-device-self-test-part PART) (device-build "vave-f
 
 # Run the parts of check-device-self-test that need no run of every recovery scenario
 [group('device')]
-check-device-self-test-others: (check-device-self-test-rest "others") check-recovery-hashes-self-test check-build-record-self-test
+check-device-self-test-others: (check-device-self-test-rest "others") check-recovery-hashes-self-test (check-build-record-self-test "code") (check-build-record-self-test "ram") (check-build-record-self-test "crates")
 
 [private]
 check-device-self-test-rest PART: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype")
@@ -575,10 +587,15 @@ check-device-self-test-rest PART: (device-build "vave-firmware") (device-build "
 check-recovery-hashes-self-test: (device-build "vave-firmware") (device-build "vave-firmware-test")
     @scripts/self-test-recovery-hashes
 
-# Check that check-device-build-record rejects unsafe code that the recovery hashes do not show, and outside crates that somebody changed
+# Check that no function outside the crates that may run from RAM can enter the list of the code in RAM, with every kind of name, where check-build-record-self-test tries five
 [group('device')]
-check-build-record-self-test: (device-build "vave-firmware") (device-build "vave-firmware-test")
-    @scripts/self-test-build-record
+check-ram-code-names-self-test: (device-build "vave-firmware") (device-build "vave-firmware-test")
+    @scripts/self-test-build-record names
+
+# Check that check-device-build-record rejects unsafe code that the recovery hashes do not show, and outside crates that somebody changed. PART is code, ram, or crates
+[group('device')]
+check-build-record-self-test PART: (device-build "vave-firmware") (device-build "vave-firmware-test")
+    @scripts/self-test-build-record "$1"
 
 # Estimate the cycles of the slowest block and of a busy one, with each of their parts and its largest cost in any block, and of a frame of both decoders for samples, from the instructions that the emulator runs
 [group('device')]
@@ -646,6 +663,12 @@ instruction-times FILE:
 # Estimate the cycles that each screen of the interface needs, for a whole picture, for a later one, and for the slowest step, from the instructions that the emulator runs. One scene of the demo plays, then full clips, and then clips with long notes. Fails when a step needs more than 20 % of a block of audio
 [group('device')]
 device-drawing-cost: (device-build "vave-drawing-cost")
+    @scripts/emulator-runner run -- drawing-cost target/device/vave-drawing-cost.bin
+
+# Do the same as device-drawing-cost with all four scenes of the demo, with the kick and the clap, and with more pictures of fast values. The image stays in target/device until device-drawing-cost builds its own again
+[group('device')]
+device-drawing-cost-every-scene:
+    @VAVE_EVERY_DRAWING=1 scripts/device-build vave-drawing-cost
     @scripts/emulator-runner run -- drawing-cost target/device/vave-drawing-cost.bin
 
 # The Rust release that builds vave-unit for the Raspberry Pi 2 and the WebAssembly of both pages. Rustup checks each download against the published SHA-256.

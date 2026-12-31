@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -12,17 +13,18 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from ci_plan import GROUPS, SLOTS, TIMES, UNKNOWN, PlanError, output_of, plan, read_times
+from ci_plan import GROUPS, HIDDEN, SLOTS, TIMES, UNKNOWN, PlanError, output_of, plan, read_times
 
 USAGE = """usage: ci-shard run
        ci-shard plan [GROUP ...]
        ci-shard times RUN
 
 run does the work of one job of CI. It reads the job from the variable SHARD as JSON,
-builds what the checks need, one after the other, and then runs the checks beside each
-other, as many as there are processors for by scripts/ci-times.txt. Every check runs, also
-after one has failed. It prints the output of each check in one piece, and writes the time
-of each one to GITHUB_STEP_SUMMARY, with a mark at those above 3 minutes.
+leaves the directories that its checks must not read out of the working tree, builds what
+the checks need, one after the other, and then runs the checks beside each other, as many
+as there are processors for by scripts/ci-times.txt. Every check runs, also after one has
+failed. It prints the output of each check in one piece, and writes the time of each one to
+GITHUB_STEP_SUMMARY, with a mark at those above 3 minutes.
 
 plan prints the jobs of these groups, or of all, with their expected times.
 
@@ -95,6 +97,8 @@ def summary_of(name, results):
 def run():
     job = json.loads(os.environ["SHARD"])
     times = read_times()
+    if job["hidden"]:
+        output_of("git", "sparse-checkout", "set", "--no-cone", *HIDDEN, *(f"!/{directory}/" for directory in job["hidden"]))
     shard = Shard()
     for need in job["needs"]:
         shard.report(need, run_call(need))
@@ -142,8 +146,8 @@ def write_times(number):
             match = TIME_LINE.search(line)
             if match and match[3] in known:
                 measured.setdefault(match[3], []).append((int(match[1]), int(match[2])))
-    # Several jobs build the same image, and some of these builds find a part of it done.
-    times |= {call: max(values) for call, values in measured.items()}
+    # Several jobs build the same image, on computers of different speed.
+    times |= {call: statistics.median_high(values) for call, values in measured.items()}
     lines = [f"{seconds} {threads} {call}\n" for call, (seconds, threads) in sorted(times.items())]
     Path(TIMES).write_text(HEADER + "".join(lines), encoding="utf-8")
     print(f"ci-shard: wrote {len(measured)} measured times and {len(times)} in all")

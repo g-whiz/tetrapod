@@ -12,13 +12,33 @@ DOCUMENTS = r"(AGENTS|CLAUDE)\.md|docs/.+\.md"
 # What a branch may change and still be merged after the quick checks alone, because it can
 # neither damage the unit nor lose a project. Every other file, also a new one, asks for the
 # complete set before the merge. The list of the code in RAM is left out for its memory layout,
-# and vave-project for the store.
+# vave-project for the store, and the scripts and the parts of the runner with which the flash
+# gate checks an image for that gate. Three programs of vave-firmware run only in the emulator. The recipes only call the scripts.
 HARMLESS = (
     rf"{DOCUMENTS}"
+    r"|justfile|\.github/workflows/.+|\.config/nextest\.toml|\.pre-commit-config\.yaml|\.claude/.+"
+    r"|(clippy|deny|taplo|typos)\.toml|scripts/ci-(scope|shard|times\.txt)|scripts/ci_plan\.py"
+    r"|scripts/self-test-.+|scripts/fixtures/.+"
+    r"|scripts/check-(breaks-files|ci-jobs|commit-message|doc-headings|doc-references|doctest-attributes"
+    r"|feature-docs|lint-tables|prose|rust-comments|same-image|shell|workflow-pins)"
+    r"|scripts/(claude-hook-prose|device-size|host-cargo|host-tests|interface-map|interface-page|interface-shapes|justfile-recipes"
+    r"|merge-branch|page-common\.bash|prose-wordlist\.txt|publish-page|rust-comment-exceptions\.txt"
+    r"|rust_lexer\.py|serve-page|shape-model\.json|song-times-table|workflow_lines\.py|worktree-prune|worktrees\.bash)"
+    r"|tools/vave-emulator-runner/src/(cost|cost_table|display_watch|drawing|lib|prototype|scenes|song_times|step_times)\.rs"
+    r"|tools/vave-emulator-runner/tests/.+"
     r"|crates/vave-(canvas|demo|dsp|engine|kernels|mod|samples|seq|ui|web)/(src|tests|examples|benches)/.+"
+    r"|crates/vave-firmware/src/(drawing_cost\.rs|dsp_check\.rs|prototype/.+)"
     r"|docs/design/interface-map\.toml|assets/.+|tools/emulator-page/.+"
 )
+# The patterns with which git leaves the documents out of the working tree.
+HIDDEN = ("/*", "!/AGENTS.md", "!/CLAUDE.md", "!/docs/**/*.md")
+# What the self-tests of scripts in throwaway repositories do not read. Their job hides these
+# directories, so a test that reads one fails there.
+UNREAD = ("crates", "assets", "tools/emulator-page")
 QUICK = "quick"
+SCRIPTS_GROUP = "scripts"
+# Runs once a day and by hand, not for a push.
+DAILY = "daily"
 
 
 @dataclass(frozen=True)
@@ -32,7 +52,7 @@ class Group:
 
 # The complete set is all of them.
 GROUPS = {
-    QUICK: Group(("check-code", "check-device-builds", "check-device-dsp")),
+    QUICK: Group(("check-code", "check-device-builds", "check-device-short")),
     "device": Group(("check-device-images",)),
     "recovery": Group(
         parts=(
@@ -41,8 +61,12 @@ GROUPS = {
         ),
     ),
     "self-tests": Group(("check-self-tests",)),
+    SCRIPTS_GROUP: Group(("check-script-tests",)),
     "long": Group(("check-long",)),
+    DAILY: Group(("check-daily",)),
 }
+# The files of which a change on main needs no new run of a group, beside the documents.
+UNRELATED = {SCRIPTS_GROUP: rf"{DOCUMENTS}|({'|'.join(UNREAD)})/.+"}
 # These run for every commit, in a job of their own.
 ALWAYS = ("check-documents", "check-advisories")
 # Belongs to the recipe that runs the other self-tests of the device checks.
@@ -50,7 +74,7 @@ OTHER_PART = "others"
 
 SLOTS = 4
 # What a job may take after its setup, if more jobs can make it shorter, and the most jobs.
-LIMITS = {QUICK: (200, 4), "device": (400, 3), "recovery": (600, 5), "self-tests": (600, 2), "long": (900, 3)}
+LIMITS = {QUICK: (240, 4), "device": (400, 3), "recovery": (600, 7), "self-tests": (600, 2), SCRIPTS_GROUP: (600, 1), "long": (600, 3), DAILY: (1200, 4)}
 # A check that nobody has measured.
 UNKNOWN = (120, SLOTS)
 
@@ -172,6 +196,7 @@ def plan(names):
                     "name": f"{name} {number} of {len(shards)}",
                     "toolchain": any({"group": "device"} in recipes[call[0]]["attributes"] for call in (*shard.needs, *shard.checks)),
                     "seconds": shard.seconds(times),
+                    "hidden": list(UNREAD) if name == SCRIPTS_GROUP else [],
                     "needs": [" ".join(need) for need in shard.needs],
                     "checks": [" ".join(check) for check in shard.checks],
                 }
@@ -179,8 +204,8 @@ def plan(names):
     return jobs
 
 
-def finished_groups(jobs):
-    """Returns the groups of which every job of a run succeeded."""
+def groups_in(jobs, conclusions=("success",)):
+    """Returns the groups of which a run has every job, each with one of these conclusions."""
     found = {}
     for job in jobs:
         # The name of the job that calls the workflow with the checks stands before it.
@@ -191,5 +216,5 @@ def finished_groups(jobs):
         name
         for name, shards in found.items()
         if sorted(number for number, _, _ in shards) == list(range(1, shards[0][1] + 1))
-        and all(count == shards[0][1] and conclusion == "success" for _, count, conclusion in shards)
+        and all(count == shards[0][1] and conclusion in conclusions for _, count, conclusion in shards)
     }
