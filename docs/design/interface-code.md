@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-30 |
+| Date | 2026-12-31 |
 | Applies to | The crates `vave-canvas`, `vave-ui`, `vave-demo`, and `vave-web`, the image `vave-prototype`, and the two pages |
 
 ## Abstract
@@ -167,7 +167,7 @@ Four pages hold the settings of the selected chop. All show its number and its w
 
 Every waveform of a chop is as high as the chop is loud there, by its level, its fade-out, or its attack and release (OD-154). With an envelope, the picture takes a note that ends so early that the release is over at the end of the chop (proposal). In the editor and on the four pages, the waveform of the recording stays behind it and is very dim. The grid has no room for that. `Interface::prepare` computes the gains of the columns once for each change of the settings or the tempo, because their exponential function would take too long in every strip of a picture. The gains of the 16 cells follow only while the grid shows, so they never slow another screen down.
 
-`Interface::prepare` reads the waveforms, 505 samples in each call. The caller calls it in the time that is left until it returns `false`. The editor shows the last finished waveform until the next one is ready. The markers belong to the same view as the waveform, so both move together. A block of samples costs at most 23,315 cycles with the calibrated costs, which is 2.5% of a block of 128 frames.
+`Interface::prepare` reads the waveforms, 505 samples in each call. The caller calls it in the time that is left until it returns `false`. The editor shows the last finished waveform until the next one is ready. The markers belong to the same view as the waveform, so both move together. A block of samples costs about 2.5% of a block of 128 frames with the calibrated costs.
 
 ### 3.2. The Time to Draw
 
@@ -191,7 +191,7 @@ Each change of what the interface shows drops the known curves. If the content c
 
 If the content changes between the stages 2 and 3, the checksum no longer fits the drawn tile. The tile then loses it and is drawn again in the next round.
 
-Every event and every change of the song or the mixer names all strips, even an event that changes nothing on the display. On the overview of the demo, such an event costs 31 or 32 steps for the 30 strips, 1.3 million cycles in all, and sends nothing. Only what moves by itself and a turn of a macro on the overview name fewer. Such a turn changes only the strip of the macros, so `Interface::shown` leaves its event and its change of the session out of the counts, and `Shown` counts it by itself. The tests compare this with a search through all strips, on every screen, and a test with random events compares the display with a full drawing. A caller that puts another `Session` in the place of the old one has to call `Picture::forget`, because the counts of changes of two sessions can be equal.
+Every event and every change of the song or the mixer names all strips, even an event that changes nothing on the display. On the overview of the demo, such an event costs about one step for each of the 30 strips and sends nothing. Only what moves by itself and a turn of a macro on the overview name fewer. Such a turn changes only the strip of the macros, so `Interface::shown` leaves its event and its change of the session out of the counts, and `Shown` counts it by itself. The tests compare this with a search through all strips, on every screen, and a test with random events compares the display with a full drawing. A caller that puts another `Session` in the place of the old one has to call `Picture::forget`, because the counts of changes of two sessions can be equal.
 
 When another screen opens, the drawing starts again at the top. The old screen stays below until the drawing arrives there, so the change is a wipe from the top to the bottom, and no region appears half drawn.
 
@@ -214,69 +214,13 @@ Each screen without another rule in this list is drawn four times, 46 ms apart, 
 
 CPU0 has about 928,800 cycles in a block of 128 frames (calculated for 320 MHz). A step may need 20% of them, which is a proposal, because the audio needs most of a block. The recipe fails if any step needs more, and `just check-device` runs it.
 
-The table holds estimates with the firmware profile, each for the dearest scene of the demo. A later picture is the dearest of the three after the first one. The last three columns are the slowest step with full clips, long notes, and full rolls. Since this table was made, the pages for effects, modulators, and chops have come, and the values of the older screens have moved a little. In the build that joins them, the slowest step of all screens needs 18.3% of a block, on a page of a snare whose values move too fast for the display (estimated on 2026-12-30). In a single run with the sign of a count-in over each page whose values move, which no recipe repeats, it was 19.2%. Higher shares in these tables come from earlier builds:
+The recipe prints the present estimates for each screen, with the firmware profile: the cycles of a whole picture and of a later one, and the slowest step as a part of a block. The steps that come closest to the limit are those on pages whose values move too fast for the display, and those under the sign of a count-in. No recipe draws the sign of a count-in over each page whose values move. A single run of this kind on 2026-12-30 needed 19.2% (estimated).
 
-| Screen | Whole picture, million cycles | Later picture, million cycles | Most tiles of a later picture | Slowest step, part of a block | Full clips | Long notes | Full rolls |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Overview | 5.94 | 1.14 | 17 | 10.9% | 9.2% | 11.1% | not measured |
-| Overview, with the loudest hits in the water | 5.96 | 0.39 | 18 | 11.7% | not measured | not measured | not measured |
-| Overview, with a low battery | 6.06 | 1.04 | 22 | 10.0% | not measured | not measured | not measured |
-| Mixer | 3.54 | 0.15 | 7 | 9.3% | 9.4% | not measured | not measured |
-| Steps of the drums | 5.77 | 4.06 | 60 | 11.1% | 12.5% | 12.8% | 16.3% |
-| Steps of the break | 5.58 | 3.05 | 64 | 11.1% | 13.4% | 12.6% | 16.2% |
-| Steps of the bass | 4.87 | 2.29 | 52 | 11.4% | 13.7% | 12.0% | 16.8% |
-| Steps of the pads | 4.85 | 2.48 | 52 | 12.3% | 13.8% | 12.1% | 16.9% |
-| Large view of a drum hit | 5.45 | 2.18 | 30 | 11.9% | 14.1% | 12.8% | 17.2% |
-| Large view of a slice of the break | 6.26 | 2.52 | 30 | 11.6% | 14.3% | 12.7% | 16.3% |
-| Large view of a note of the bass | 4.54 | 1.66 | 30 | 11.6% | 13.5% | 14.3% | 17.0% |
-| Large view of a note of the pads | 4.42 | 2.04 | 28 | 12.5% | 13.5% | 14.3% | 17.0% |
-| First page of a note | 3.57 | 0.005 | 0 | 9.9% | 9.7% | 10.2% | 9.1% |
-| Second page of a note | 3.05 | 0.005 | 0 | 8.4% | 8.8% | 9.3% | 10.0% |
-| Grid of the sampler | 5.64 | 0.006 | 2 | 10.1% | not measured | not measured | not measured |
-| Editor of a chop | 6.23 | 5.13, while it scrolls | 156 | 12.2% | not measured | not measured | not measured |
-| Projects, with four full demos | 7.84 | 0.005 | 0 | 14.6% | not measured | not measured | not measured |
-| Global values | 3.65 | 0.01 | 0 | 9.6% | not measured | not measured | not measured |
-| Question about unsaved changes | 2.51 | 0.005 | 0 | 10.2% | not measured | not measured | not measured |
-| Settings of a recording | 2.78 | 0.01 | 0 | 11.0% | not measured | not measured | not measured |
-| First screen of a synthesizer under the sign of a count-in | 6.31 | 3.11 | 34 | 18.6% | not measured | not measured | not measured |
+A test limits the steps after a turn of a knob on the pages to 40, or 0.12 s with one step in each block. The steps include the unpacking of characters that are new on the display. The slowest turn of the synthesizers is the one that switches the unison, because it changes the whole page. The mode of a chop changes all four values and the waveform with one turn, so there the limit is 54 steps, or 0.16 s (proposal). The limits allow for characters that have to be unpacked first, which the smaller image is worth.
 
-For the screens of the sounds, this table also gives the most steps of a later picture, which follows a turn of one knob. The last of these steps looks for decoration that moved (Section 3.4) and finds none:
+A turn of a macro alone draws only the strip of the macros, in 4 steps. With one step in each block of 256 frames, it is drawn within 24 ms (calculated). It takes far longer while the lines around the playing clips with full rolls move at the same time (inferred).
 
-| Screen | Whole picture, million cycles | Later picture, million cycles | Steps of a later picture | Slowest step, part of a block |
-| --- | --- | --- | --- | --- |
-| First screen of a synthesizer | 3.40 to 3.78 | 0.005 | 2 | 11.2% |
-| Pages of a synthesizer | 3.28 to 4.68 | 1.00 to 3.02 | 19 to 39 | 8.7 to 15.5% |
-| Pages of a synthesizer while an LFO moves four values | 3.39 to 5.78 | 1.12 to 3.40 | 19 to 43 | 11.2 to 16.5% |
-| The same pages while the LFO is too fast for the display | 3.47 to 5.76 | 0.72 to 3.50 | 9 to 49 | 11.0 to 17.4% |
-| Choice of an engine | 4.27 | 3.04 | 45 | 12.9% |
-| First screen of the drum kit | 4.25 | 0.005 | 2 | 11.0% |
-| Pages of a hit | 4.05 to 6.72 | 1.09 to 3.03 | 16 to 38 | 11.4 to 17.9% |
-| Pages of a hit while an LFO moves four values | 4.18 to 6.84 | 0.46 to 4.33 | 5 to 46 | 12.7 to 18.2% |
-| The same pages while the LFO is too fast for the display | 4.87 to 9.19 | 0.03 | 2 | 13.1 to 18.2% |
-| Pages of a chop | 5.45 to 7.47 | 2.26 to 3.80 | 22 to 41 | 16.2 to 16.6% |
-| Pages of a chop while an LFO moves its values, slow or fast | 5.12 to 10.59 | 0.02 to 3.77 | 2 to 38 | 10.6 to 17.0% |
-| Slots of a track, with one to three effects | 3.26 to 4.74 | 1.18, after a turn of a mix | 16 | 9.8 to 14.2% |
-| Slots of a track while an LFO moves every mix | 4.67 | 0.92 | 12 | 15.1% |
-| Pages of the insert effects, the delay, and the reverb | 2.81 to 4.56 | 1.57 to 4.44 | 23 to 63 | 11.9 to 18.1% |
-| Page of an insert effect while an LFO moves four values | 3.90 to 4.67 | 0.89 to 2.29 | 13 to 27 | 14.0 to 17.1% |
-| The same page while the LFO is too fast for the display | 5.70 to 6.47 | 0.03 | 2 | 15.0 to 16.5% |
-| Mixer while all 16 values move | 4.74 | 1.46 | 19 | 14.6% |
-| Amounts of a modulator, while LFO is held | 5.63 | 0.69, while the point and four marks move | 10 | 15.7% |
-| Page of a sound whose four values move | 5.64 | 3.37 | 41 | 18.0% |
-| Amounts of a modulator, while LFO is held, with all four modulators on each of the four values | 5.69 to 5.80 | 0.64 | 8 to 9 | 15.6 to 15.7% |
-| Page of an effect or a sound with all four modulators on each of the four values | 5.34 to 5.65 | 0.03 | 2 | 15.3 to 17.4% |
-| Connections of a modulator | 3.37 | 0.01 | 2 | 9.3% |
-| Overview with an armed track, with full rolls, while its macros stand still | 9.99 | 2.40 | 57 | 10.1% |
-| The same overview while a macro shows its value and the song plays | 10.16 | 3.75 | 93 | 10.1% |
-| The same overview after a turn of the macro, while nothing else moves | 10.17 | 0.18 | 4 | 10.1% |
-| Modulators of a track | 4.51 | 1.99, while all four points move | 25 | 12.9% |
-| Pages of a modulator | 3.75 to 4.45 | 3.75 to 4.45 | 62 | 13.1 to 16.9% |
-
-With one step in each block, a turn of a knob on a page shows within 0.11 s, on a page of a chop within 0.13 s, and a turn in the choice of an engine within 0.13 s (calculated). The slowest turn of the synthesizers is the one that switches the unison, because it changes the whole page. These times leave out characters that are new on the display and have to be unpacked. A test, which includes them, limits the steps of a turn on the pages to 40, or 0.12 s. The mode of a chop changes all four values and the waveform with one turn, so there the limit is 54 steps, or 0.16 s (proposal). In the test, the slowest turns take 39 and 52 steps. The limits were 38 and 48 steps before the characters were packed, and they are higher now because a turn can bring characters that have to be unpacked first, which the smaller image is worth.
-
-A turn of a macro alone draws only the strip of the macros, in 4 steps. With one step in each block of 256 frames, it is drawn within 24 ms (calculated). The 93 steps come from the lines around the playing clips with full rolls, which move at the same time (inferred), and would take 0.54 s in this way (calculated).
-
-With full rolls, a picture costs up to 21 million cycles, so it appears late, and the audio does not wait for it.
+With full rolls, a picture appears late, and the audio does not wait for it.
 
 These parts of `vave-canvas` keep the shapes cheap:
 
@@ -288,7 +232,7 @@ A pass through a step editor puts the notes of the clip into the at most two row
 
 A change of the screen has about 60 to 100 steps in the demo. With one step in each block of 128 frames, it would take 170 to 290 ms (calculated). The firmware has blocks of 256 frames and draws as many steps as the time of a block allows (Section 6 of `docs/design/instrument.md`), and no estimate exists for that. The transfer of a whole picture takes at least 86 ms (Section 4.2 of `docs/design/instrument.md`), and with DMA it runs at the same time. Section 2.4 of `docs/research/hardware.md` has the pictures per second that the unit reached.
 
-In a step editor, the lit column of the playhead moves by one step, which changes up to 64 tiles in the demo. That is 21 ms of transfer (calculated) and up to 4.1 million cycles for each step of the clip, which lasts 125 ms at 120 BPM.
+In a step editor, the lit column of the playhead moves by one step, which changes up to 64 tiles in the demo. That is 21 ms of transfer (calculated) for each step of the clip, which lasts 125 ms at 120 BPM.
 
 The firmware builds `vave-canvas` at `opt-level = 3` and `vave-ui` at `"s"`. The next table compares the levels in the first scene, with a build of `vave-drawing-cost` that draws only overviews. It was made before the overview had the breakwater:
 
@@ -313,18 +257,7 @@ The 360 icons and characters have 90,386 pixels. With 4 bits for each, the pixel
 
 A strong model that learns while it packs, and that uses the same kinds of neighbours, took about 11,440 bytes for 361 shapes (estimated). The packed ones took 11,785 bytes then, which is 3% more. This is no lower bound for a description of another kind, such as outlines.
 
-This table compares screens with many icons, before and after the change. The first drawing includes the unpacking of every shape that was not there yet. The figures come from a build of `vave-drawing-cost` that draws only these screens (estimated on 2026-12-31):
-
-| Screen | First drawing before, million cycles | After | Slowest step before, part of a block | After |
-| --- | --- | --- | --- | --- |
-| First screen of the drum kit | 5.19 | 9.89 | 12.6% | 15.0% |
-| First screen of a synthesizer | 4.52 | 5.27 | 12.5% | 12.5% |
-| Page 1 of a snare whose values are too fast for the display | 5.24 | 11.41 | 13.5% | 15.7% |
-| Page of an EQ | 4.10 | 4.60 | 18.2% | 18.2% |
-| Question about unsaved changes | 2.79 | 4.91 | 10.7% | 10.1% |
-| Settings of a recording | 2.78 | 3.38 | 11.0% | 12.0% |
-
-The other tables of Section 3.2 were made before the shapes were packed. A first drawing now costs up to 6.2 million cycles more in the measured screens, and the slowest step of these screens is as long as before.
+The first drawing of a screen includes the unpacking of every shape that is not there yet. With the packed shapes, it costs up to 6.2 million cycles more in six screens with many icons, and the slowest step of these screens is as long as before (estimated on 2026-12-31).
 
 ### 3.3. The Projects
 
@@ -362,10 +295,10 @@ The water has the lowest priority of all drawing:
 
 - `Picture::draw_next` leaves out strips in which only the water moved. A picture therefore takes as many steps as without the water, which a test checks.
 - `Schedule` starts a round every 40 ms. A round draws the water to its end with `Picture::decorate_next`, a step at a time, and then the picture. After that, it moves the water once for the next round. The water comes first because its time hardly changes from round to round. Behind a picture, it came later in each round in which many clips changed, and stood still for up to 65 ms with effects and modulators on each track (calculated by the model of Section 8.2 of `docs/design/instrument.md`). If the picture is not complete when the next round is due, it stops for one move of the water and then goes on at the same strip. It gets at least 20 ms in each round, so it always ends. No move is left out and none is cut in two. A change of the screen waits for at most one move of the water.
-- Before 2026-12-29, the water had a clock of its own, and a picture that was due interrupted it. Two clocks of about 40 ms drift against each other, so some moves were never drawn, and the owner saw the display skip. Section 8.2 of `docs/design/instrument.md` has the figures.
+- Before 2026-12-29, the water had a clock of its own, and a picture that was due interrupted it. Two clocks of about 40 ms drift against each other, so some moves were never drawn, and the owner saw the display skip. Section 8.2 of `docs/design/instrument.md` gives the limit for a gap between two moves.
 - `Picture::decorate_next` still lets a picture interrupt it, for a caller without `Schedule`. The water then goes on at the tile where it stopped, and what has changed before that tile waits until the other strips had their turn. A single step in each break therefore reaches all the water, which a test checks.
 - The selected track has a frame that reaches into the first strip of the breakwater. A change of the frame counts as a part of the picture and not as water.
-- The sound comes before both, because a step of the water has the same limit as any other step. The table in Section 3.2 has a row for the loudest hits. The computation of a move comes on top, with 25,000 to 42,000 cycles or 2.6 to 4.5% of a block (estimated by `just device-drawing-cost`).
+- The sound comes before both, because a step of the water has the same limit as any other step. `just device-drawing-cost` prints the cost of the overview with the loudest hits, and that of the computation of a move, which comes on top.
 
 The owner chose waves that show bass, mids, and treble in different ways (OD-222, Section 5.15 of `docs/design/interface.md`). They are not built, and this section describes the present water, which follows only the loudness. The new waves need three things that the code does not have:
 

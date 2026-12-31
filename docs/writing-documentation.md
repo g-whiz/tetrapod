@@ -72,6 +72,8 @@ A design document separates owner decisions from proposals. An author MUST NOT p
 
 A design document describes a design, never progress. Status, completion dates, and test counts go only into the GitHub issues, because a copy in a design document goes stale with the next change. A design document may still say that a part is not built yet.
 
+For a figure that a check or another recipe prints, such as the size of an image or the depth of a stack, a document gives the limit and the recipe, never the present value. Nearly every branch changes such values, so each copy causes merge conflicts. A rough value may stay where a decision depends on it, and measurements on the unit stay exact.
+
 The Security Considerations section states the threat model, what is out of scope, and the residual risk. For a crate it covers unsafe code, untrusted input, build scripts, and dependencies. The Operational Considerations section of a crate lists every Cargo feature with its default, the supported targets, and the failure modes with the recovery for each.
 
 ### 3.3. Research Documents

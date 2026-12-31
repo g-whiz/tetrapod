@@ -1158,7 +1158,7 @@ A flash of lightning, the moving clouds, the brightening sky, and the fade to fu
 
 The display of a test build reached only 0 to 2 pictures per second there during playback (measured by this project on 2026-12-27, Section 2.4 of `docs/research/hardware.md`). As long as this is so, the water has few steps there and moves in jumps.
 
-The slowest step of drawing the overview with the strip stays below the proposed limit of 20% of a block on CPU0, also with the loudest hits. Section 3.2 of `docs/design/interface-code.md` gives the estimates.
+The slowest step of drawing the overview with the strip stays below the proposed limit of 20% of a block on CPU0, also with the loudest hits. `just device-drawing-cost` checks this and prints the estimates (Section 3.2 of `docs/design/interface-code.md`).
 
 The animation at the start does not depend on playback. It waits for the test of the drawing speed and for space in flash.
 

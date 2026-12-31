@@ -905,13 +905,13 @@ The kernels `store-usual` and `store-largest` save, check, and load a project of
 | `Store::delete` | 2,000 | | |
 | `Delete::step` | 2,376 | | |
 
-- The largest project has the size that `Catalogue::new` calculates (Section 4). The usual one is the typical project of Section 4 with a synthesizer in place of the drum kit, and its body takes 3,437 bytes. The table comes from a build without the settings of a recording, without `Mix` in four of the inserts, and without the time-stretch of the chops, when it took 3,360 bytes. With the kit, one record grows by 206 bytes. The other 4 places hold copies of the same size, so every reading of the states takes as long as it can.
+- The largest project has the size that `Catalogue::new` calculates (Section 4). The usual one is the typical project of Section 4 with a synthesizer in place of the drum kit. The table comes from an earlier build, and `just device-cost` prints the present values. The other 4 places hold copies of the same size, so every reading of the states takes as long as it can.
 - At 320 MHz, a load takes 5.3 ms for the usual project and 20.3 ms for the largest one (calculated). A whole save takes 25 and 98 ms, and its longest step 1.4 and 4.7 ms, without the time of the flash.
 - No step reads the states of all places more than once, also after a write that failed. With the usual project, the longest step of a save with faults takes 1.4 ms, and that of a deletion 1.7 ms (estimated from `store-faults`). When each place holds the largest project, one reading takes 3.8 ms.
 - The longest call for the largest project is the `Store::save` that returns `AlreadySaved`, with 22.0 ms. It writes nothing and compares the whole project with flash.
 - The cycles leave out the misses of the caches, for code and for the bytes in flash, so the unit is slower.
 - The stack counts from the caller down, with everything that the function calls, and is the largest value of three kernels. The third one, `store-faults`, runs saves, deletions, checks, and loads while erases or programs fail, a page gets a wrong bit, copies are damaged, or the flash changes during a load. None of these paths goes deeper than the others, except that a failed deletion needs the 2,376 bytes of the table.
-- The stack stays within the 6,308 bytes that Section 11.1 of `docs/design/engine.md` leaves for the screen, the controls, and saving. No function of this crate has a frame above 2 KiB. The largest ones are the encoder with 1,644 bytes and the decoder with 868, without the registers that they save (measured in the linked image).
+- No function of this crate has a frame above 2 KiB (measured in the linked image). The encoder has the largest one.
 
 Once the firmware saves projects, `just check-device-stack-depth` also covers the paths that the kernels do not reach (Section 5 of `docs/design/device-toolchain.md`). That check stops at calls through a pointer until they are listed, and the encoder and the decoder have such calls.
 
@@ -991,8 +991,8 @@ The test normalizes the sequence numbers and the order of the project slots, so 
 
 | Search | States | Recipe |
 | --- | --- | --- |
-| 1 project slot, with each fault alone | 1,491 to 6,179 each | `just test-host` |
-| 1 project slot with a bad place and an interruption together, and 2 without a fault, with each fault, and with both together | 14,257 to 1,797,778 each | `just test-host-long` |
+| 1 project slot, with each fault alone | About 1,500 to 6,200 each | `just test-host` |
+| 1 project slot with a bad place and an interruption together, and 2 without a fault, with each fault, and with both together | About 14,000 to 1.8 million each | `just test-host-long` |
 | 3 and 4 project slots, the same | The next table | `just test-host-store-search` |
 
 The searches with 4 project slots begin with a stored project in each, so one place is free. The others begin with empty slots.

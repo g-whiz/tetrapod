@@ -701,8 +701,6 @@ The profile of the firmware builds the sound engine at `opt-level = 3` and the c
 | --- | --- | --- |
 | Slowest load, at `"s"` from an earlier image | 1,145 | 958 |
 | Kernel `synthesizer`, stage of the synthesizer | 144 | 116 |
-| `vave-dsp-check`, before the sequencer played repeats and recorded notes and without the newer inserts | 733,552 bytes | 813,504 bytes |
-| `vave-firmware`, which held only the test tone then | 18,588 bytes | 18,588 bytes |
 | Program of `docs/design/ram-timing.md` | 277,548 bytes | 309,836 bytes |
 
 - Recovery core: its bytes and the core hash stay the same. The dependency hash changes, because it covers the profile. The change came before the first bootstrap session, so it cost no extra session.
@@ -819,7 +817,7 @@ On 2026-12-27, the unit timed these songs with the engine of the third image, wh
 
 #### Code in RAM
 
-The test build runs 78 functions of the engine from RAM (Section 3.5 of `docs/design/device-toolchain.md`), and it has the panel scan of Section 5.2 of `docs/design/instrument.md`. The model of Section 2.5.9 of `docs/research/hardware.md` gives these figures for the slowest block, in thousands of cycles, with the interrupts (estimates). The engine of the first row is that of the third image, and the other rows have the faster loops of this section, the smaller functions of the drum kit, and an earlier list of 81 functions. They come from before the load of a patch was spread over two blocks:
+The test build runs the busiest functions of the engine from RAM (Section 3.5 of `docs/design/device-toolchain.md`), and it has the panel scan of Section 5.2 of `docs/design/instrument.md`. The model of Section 2.5.9 of `docs/research/hardware.md` gives these figures for the slowest block, in thousands of cycles, with the interrupts (estimates). The engine of the first row is that of the third image, and the other rows have the faster loops of this section, the smaller functions of the drum kit, and an earlier list of functions. They come from before the load of a patch was spread over two blocks:
 
 | Build | Part | `song-busy` | `song-load` | `song-drums` | `song-slowest` | Limit |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -838,8 +836,6 @@ The test build runs 78 functions of the engine from RAM (Section 3.5 of `docs/de
 
 - By the model, `song-busy` fits, with 0.74 times the 1,114 of both cores and the same part of each limit. `song-drums` fits too, with 0.87 times the 1,114, 0.91 times the limit of CPU0, and 0.84 times that of CPU1.
 - `song-load` needed 0.84 times the 1,114, but its share of CPU0 needed 1.01 times the 371. This is closer than the error of the model, and the unit then took 1.10 times. The next part describes the change that makes it fit. `song-slowest` needs 1.04 times the 1,114 and 1.24 times what CPU0 has. Its share of CPU0 does not fit even without a miss.
-- Before the kit was split into smaller functions, the same build with 74 functions in 92,972 bytes took 875, 977, 1,016, and 1,219 for both cores, and 274, 371, 342, and 459 for CPU0.
-- With the engine before the faster loops and the list for it, the same build took 1,014, 1,110, 1,164, and 1,320 for both cores.
 - For the third image, the model is within 1.5% of the unit for both cores. For one core it is off by up to 7%, which is CPU0 in `song-slowest`, and single stages by more: the second synthesizer comes out up to 12% too low, and the short stages of the mixer too high, by up to 59% (Section 2.5.9 there). For the code in RAM, it is within 4% for both cores, and up to 8% too low for CPU0 (Section 2.5.11 there).
 - The figures are for one core that does all the work alone. The cores share the cache for code, so code that both run from the flash adds misses. With the busiest code in RAM, the songs did not become slower through this (Section 2.5.13 of `docs/research/hardware.md`).
 - `just ram-code-propose` chose the functions (Section 3.5 of `docs/design/device-toolchain.md`), from a build without code in RAM. The same program took another list from a build that already had code in RAM. The songs then took from 1.7% less to 4.4% more, so the list is good but not proven to be the best one.
@@ -849,10 +845,10 @@ The test build runs 78 functions of the engine from RAM (Section 3.5 of `docs/de
 On 2026-12-28, `song-load` was the only song beside `song-slowest` that did not fit on CPU0: its slowest block took 408 on the unit (Section 2.5.11 of `docs/research/hardware.md`). 120 of them came from the synthesizer that loads its patch. About 70 of this were missing lines. The model traced 49 to the control tick, which held the preparation of the targets, and 28 to the code of the track, against 4 and 11 in `song-busy`. These changes keep every bit of the sound:
 
 - The track does most of the load at the end of the fade, one block earlier (Section 9 of `docs/design/engine.md`).
-- The preparation of the targets is loops over what is in use, without copies that the compiler had unrolled. Its code went from 15,062 to 4,370 bytes. The test build got 7,840 bytes smaller.
+- The preparation of the targets is loops over what is in use, without copies that the compiler had unrolled.
 - The values at rest are computed for each module and not for each of the 240 parameters.
 - An instrument of the same kind is cleared in place. A copy of an empty one takes 2,796 bytes from the flash.
-- The list for the code in RAM is new. It has 78 functions with 94,036 bytes in place of 81 with 92,948, now with the code of the track and the control tick, and without a filter, the start of a synthesizer voice, the sum of the mixer, and the end of a tick of the sampler. `just ram-code-propose` chose it, and then functions that mostly the load needs made room for the control tick.
+- The list for the code in RAM is new, now with the code of the track and the control tick, and without a filter, the start of a synthesizer voice, the sum of the mixer, and the end of a tick of the sampler. `just ram-code-propose` chose it, and then functions that mostly the load needs made room for the control tick.
 
 The model gives these figures for the slowest blocks before and after, with 20 s of the time of the chip and with the interrupts (estimates):
 
@@ -870,23 +866,9 @@ The model gives these figures for the slowest blocks before and after, with 20 s
 - The function that starts the patch after the fade would save about 12 in RAM, for 1,692 bytes. The preparation of the targets would save 8 in the block at the end of the fade, for 4,370 bytes (estimates from the misses). No room is left for them.
 - On the unit, CPU0 took 279, 288, 347, and 455 for the slowest blocks of the four songs, while CPU1 worked beside it (Section 2.5.13 of `docs/research/hardware.md`). The model is 1% too low for `song-load` and 4% to 5% for the others (calculated). For one core that does everything, it is 3% to 4% too low.
 
-##### Earlier Lists
+##### Misses That Stay
 
-An earlier form of the engine and of the model, with 520 cycles for each miss, compared these variants (estimates):
-
-| Variant | `song-busy`, both | `song-slowest`, both |
-| --- | --- | --- |
-| None in RAM, old scan | 2,208 | 3,419 |
-| 10 KiB, old scan | 1,934 | 2,727 |
-| 30 KiB, old scan | 1,649 | 2,325 |
-| 64 KiB, old scan | 1,346 | 1,909 |
-| 64 KiB, of which 8 KiB for the service interrupt, old scan | 1,347 | 1,837 |
-| 64 KiB, new scan | 1,201 | 1,714 |
-| 92 KiB, new scan | 1,013 | 1,338 |
-
-- Of the 14.2% that the interrupts took at 64 KiB with the old scan by that model, 5.0% were a wait of 10 us in each scan.
-
-The interrupts stay in the flash. The figures of this part and of the traced misses below come from the engine and the list of 74 functions before the kit was split. The present model gives this for the slowest block of each song, with USB and the recovery core (estimates):
+The interrupts stay in the flash. The figures of this part and of the traced misses below come from the engine and the list before the kit was split. The present model gives this for the slowest block of each song, with USB and the recovery core (estimates):
 
 | Build | Share of the time | Cycles of an interrupt | Missing lines in each |
 | --- | --- | --- | --- |
@@ -1166,7 +1148,7 @@ The rules of Section 4.2 apply. These choices complete them:
 | Place of the start | After the clock switch and `fail_start_if_told()`, before `Board::from_reset()` | The watchdog already runs, and no interrupt or audio does |
 | Exceptions | The glue installs its entry in vector 1 before the start of CPU1, and again after `Board::from_reset()`, which clears the configuration of the interrupts | Without the first one, a fault of CPU1 runs into the entry of the bootloader (Section 9 of `docs/design/recovery-core.md`) |
 | Mark of a command | Three words: a marker, the number of the step, and a check word. The next start removes the mark before it acts on it. | Random RAM must not start CPU1, and a start that hangs happens only once |
-| Stacks | 11,264 bytes and 768 for the start and for exceptions, for the real worker only. The limit registers of CPU1 cover both, less the lowest 256 bytes. | The largest sum for CPU1 in Section 5 of `docs/design/device-toolchain.md` fits. The RAM there is free. |
+| Stacks | 11,264 bytes and 768 for the start and for exceptions, for the real worker only. The limit registers of CPU1 cover both, less the lowest 256 bytes. | `just check-device-stack-depth` prints the largest sum for CPU1 and fails if it does not fit (Section 5 of `docs/design/device-toolchain.md`). The RAM there is free. |
 | Fill pattern | The firmware fills the stacks before the start, because nothing clears this RAM. CPU0 checks the pattern after each job. | A stack that is too small damages other data without a fault |
 | Wait | 20 ms by TIMER4, and a limited number of polls | It is far below the 8 s of the watchdog |
 | After each start | CPU0 restores bit 3 of `0x10008`, the entry word at `0x01C7FFF8`, and the limits of the program counter, after a success too. If CPU1 does not answer or a new fault is there, it also holds CPU1, stores the reason, and goes on with one core. | felucca-bsp, fm1-rust, and MC-1 restore the first and the last after a success, and fm1-rust also the entry word (code, High). An open gate or an old entry word could start CPU1 again. |

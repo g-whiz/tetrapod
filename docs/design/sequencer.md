@@ -710,8 +710,6 @@ The note effects take a large part of this work, because the notes of several st
 | `status`, with 4 clips | 1,809 | 4,263 | 0.5% |
 | `Edit::Split`, in a clip that has 126 notes afterwards | 28,400 | 86,800 | 9% |
 
-The stack frame of `status` has 256 bytes. The deepest path of a split without the history takes 1,100 bytes, and the frame of `next_block` has 724 (read from the code of the same image).
-
 The owner answers the other questions. Questions 2 and 3 concern the undo of Section 6.3. The crate leaves the rules for a gesture and the controls to the interface. The code that sends an old value of a `Patch` to CPU1 is still missing.
 
 2. Is it acceptable that the first undo covers clips, scenes, tunings, the seed, chops, and the values of the instruments, or does it have to include the mixer from the start?
