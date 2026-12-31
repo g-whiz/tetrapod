@@ -399,7 +399,7 @@ All other jumps change nothing or only the right place. Many of them end with th
 - The cores are reset while the chip works. A jump into the calculation of the reset can meet numbers in the registers that give its address too early. The recipe fails if more than 1 of 2,000 jumps does this. No source says what the boot ROM does with a chip that is busy. Switching the unit off and on should help, because the chip then has nothing left to do.
 - The routine returns, or leads to an address outside it, while the window is off. Code in the flash cannot run then, so the processor stops, and the watchdog resets the unit.
 - The routine waits for ever with the window off. This happens, for example, when a jump into the wait for the reset loses the place of the time. The watchdog resets the unit after 8 s, and an operation that was running has ended by then. A chip that is still selected with a whole command begins its operation at the reset, at the right place, so that the boot ROM meets a busy chip here too.
-- The bytes in the middle of an instruction are no instruction, or one that the emulator does not know, such as a breakpoint. The trial ends there. It does not know what the processor would do, so it proves nothing for these jumps.
+- The bytes in the middle of an instruction are no instruction, or one that the emulator does not know, such as a breakpoint. The trial ends there. It does not know what the processor would do, so it proves nothing about what follows. This holds for about 1 of 6 jumps.
 - The routine uses an address that the trial does not know. The trial goes on once with 0 as the answer and once with a word of ones, and both have to be harmless.
 
 The trial also says nothing about these cases:
