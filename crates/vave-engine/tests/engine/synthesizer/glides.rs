@@ -5,25 +5,30 @@ use vave_dsp::{
 };
 use vave_mod::Norm;
 
-use super::stage::{MONO, Press, Stage, TICK, down, frames, number, plain, up};
+use super::stage::{MONO, Press, Stage, TICK, cutoff, down, frames, number, plain, share, up};
 
 const START: u32 = 4096;
 
-/// Renders a saw through an open filter, whose pitch follows `semitones`, which gets the
-/// number of the tick.
+/// Renders a saw through a filter. The pitch and the cutoff follow `semitones` and `cutoff`, which
+/// get the number of the tick.
 #[expect(clippy::cast_possible_truncation, reason = "a frequency is an f32")]
-fn reference(length: usize, semitones: impl Fn(u32) -> f64) -> Vec<f32> {
+fn reference(
+    length: usize,
+    semitones: impl Fn(u32) -> f64,
+    cutoff: impl Fn(u32) -> Cutoff,
+) -> Vec<f32> {
     let hertz = |tick| {
         let hertz = 440.0 * ((semitones(tick) - 69.0) / 12.0).exp2();
         Frequency::new(hertz as f32).unwrap()
     };
     let mut oscillator = Oscillator::new(hertz(0));
     let flat = Resonance::new(0.7).unwrap();
-    let mut filter = Filter::new(Response::Low12, Cutoff::MAX, flat);
+    let mut filter = Filter::new(Response::Low12, cutoff(0), flat);
     let mut samples = vec![0.0; length];
     for (tick, samples) in (0..).zip(samples.chunks_mut(TICK)) {
         oscillator.set(hertz(tick));
         oscillator.render(Shape::Saw(Width::MAX), samples);
+        filter.set(Response::Low12, cutoff(tick), flat);
         filter.process_mono(samples);
     }
     samples
@@ -31,7 +36,15 @@ fn reference(length: usize, semitones: impl Fn(u32) -> f64) -> Vec<f32> {
 
 /// Compares the sound of one voice with a pitch for each tick.
 fn assert_glide(sound: &[f32], semitones: impl Fn(u32) -> f64) {
-    let expected = reference(sound.len(), semitones);
+    assert_filtered_glide(sound, semitones, |_| Cutoff::MAX);
+}
+
+fn assert_filtered_glide(
+    sound: &[f32],
+    semitones: impl Fn(u32) -> f64,
+    cutoff: impl Fn(u32) -> Cutoff,
+) {
+    let expected = reference(sound.len(), semitones, cutoff);
     let gain = 0.5_f32.sqrt();
     for (frame, (sample, expected)) in sound.iter().zip(expected).enumerate().skip(64) {
         let expected = gain * expected;
@@ -143,4 +156,20 @@ fn a_note_after_a_rest_glides_only_if_it_may() {
             57.0 - if glides { 12.0 * rest } else { 0.0 }
         });
     }
+}
+
+#[test]
+#[expect(clippy::cast_possible_truncation, reason = "a cutoff is an f32")]
+fn the_key_tracking_of_the_filter_follows_a_glide() {
+    let mut settings = gliding(SHORT.0, 0);
+    settings.extend([
+        (number::CUTOFF, cutoff(100.0)),
+        (number::KEY_TRACK, share(2.0 / 2.5)),
+    ]);
+    let sound = Stage::play(&settings, &overlapping(45, 57), 12_000);
+    let pitch = |tick| 45.0 + 12.0 * progress(tick, SHORT.1);
+    assert_filtered_glide(&sound, pitch, |tick| {
+        let hertz = 100.0 * (2.0 * (pitch(tick) - 36.0) / 12.0).exp2();
+        Cutoff::new(hertz as f32).unwrap()
+    });
 }

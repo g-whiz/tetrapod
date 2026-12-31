@@ -423,7 +423,7 @@ Depth of sound design comes first (OD-5). If 4 tracks do not fit, the full load 
 
 ### 5.4. Modulation
 
-Section 6 of `docs/design/modulation.md` gives the counted instructions of each item, which are not measured cycles. With its 13 voices, the slowest load has 16 modulators, 272 connections, and 419 targets and lanes per control tick, and 4 control ticks per block. With the measured average costs m, c, and t and the cost e of an empty track, a block takes 4 x (16m + 272c + 419t + 4e) cycles. A slot whose parameters move costs more than m, because `vave-mod` then computes its settings again, and no case has such a slot. Cases of their own time each modulator type and an exponential target.
+Section 6 of `docs/design/modulation.md` gives the counted instructions of connections, targets, and lanes, which are not measured cycles, and names the kernels that show those of the modulators. With its 13 voices, the slowest load has 16 modulators, 272 connections, and 419 targets and lanes per control tick, and 4 control ticks per block. With the measured average costs m, c, and t and the cost e of an empty track, a block takes 4 x (16m + 272c + 419t + 4e) cycles. A slot whose parameters move costs more than m, because `vave-mod` then computes its settings again, and no case has such a slot. Cases of their own time each modulator type and an exponential target.
 
 One more case times the first control tick after a change to modules, slots, or connections, which also prepares the targets and connections. It reports the largest time for a track with all 35 targets and 8 lanes active, and `docs/design/modulation.md` gets the result.
 
@@ -727,11 +727,12 @@ The kernels `song-*` play four tracks on the engine of `vave-engine`, with the s
 | Kernel | Tracks | Conditions |
 | --- | --- | --- |
 | `song-slowest` | 2 synthesizers, 2 kits | All voices are taken over in one block. All 8 modulators run, and 32 connections move parameters of the instrument, the inserts, and the channel. The mixer moves its levels and times in each block. The kits play a cymbal and three snares. Four cymbals took 64 more in each kit in an earlier build (Section 5.5). |
+| `song-tracking` | As `song-slowest` | As `song-slowest`, and connections also move `Key track` of both synthesizers. It exists so that `just check-device-cost-table` compares the plan of such a track with the real engine. |
 | `song-busy` | 1 sampler, 2 synthesizers, 1 kit | Each instrument has a usual patch, with 2 to 8 connections. A second beat replaces the chop, both chords, and 2 of the 4 hits. The mixer rests. |
 | `song-load` | As `song-busy` | As `song-busy`, and one synthesizer fades out over two blocks and gets a whole patch in the block of the second beat |
 | `song-drums` | 2 synthesizers, 2 kits | The usual patches of `song-busy`. The second beat replaces all chords and hits. |
 | `song-*-cpu0` | The first two tracks | The share of CPU0 |
-| `song-*-cpu1` | The other two tracks and the mixer | The share of CPU1. `song-load` has no kernels for the shares. |
+| `song-*-cpu1` | The other two tracks and the mixer | The share of CPU1. `song-load` and `song-tracking` have no kernels for the shares. |
 
 The inserts of each track are a distortion, a filter, and a distortion. Each kernel plays 8 blocks after one that is not counted, because the first tick of a new patch costs more than any other. The sequencer runs outside the counted part. `just check-device-dsp` compares the digest of each kernel with the host.
 

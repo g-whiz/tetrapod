@@ -407,7 +407,7 @@ fn every_value_on_the_pages_of_a_synthesizer_is_heard() {
     ];
     let with_all = play(SECOND / 32, &all);
     for (page, knob) in (0..7).flat_map(|page| KNOBS.map(|knob| (page, knob))) {
-        let is_free = matches!((page, knob), (1 | 3 | 4, Knob::Four) | (4, Knob::Three));
+        let is_free = matches!((page, knob), (1 | 4, Knob::Four) | (4, Knob::Three));
         let (detents, is_restart) = match (page, knob) {
             (0, Knob::One | Knob::Two | Knob::Three) | (5, Knob::One | Knob::Two) => (-1, false),
             (6, Knob::Four) => (1, true),
@@ -1165,7 +1165,7 @@ fn a_modulator_moves_each_value_of_an_effect_that_is_no_choice() {
 fn many_changes_at_once_arrive_like_changes_one_by_one() {
     let turns: Vec<(u8, Knob)> = (0..6)
         .flat_map(|page| KNOBS.map(|knob| (page, knob)))
-        .filter(|turn| !matches!(turn, (1 | 3 | 4, Knob::Four) | (4, Knob::Three)))
+        .filter(|turn| !matches!(turn, (1 | 4, Knob::Four) | (4, Knob::Three)))
         .collect();
     assert!(turns.len() > 16);
     let play = |blocks_between: usize| {

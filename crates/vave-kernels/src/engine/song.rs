@@ -196,6 +196,12 @@ const FULL_SYNTHESIZER: Sound = Sound {
     plays: true,
 };
 
+/// The same with key tracking of the filter, which moves too.
+const TRACKING_SYNTHESIZER: Sound = Sound {
+    moved: moved![1 3 4 5 6 8 9 19 20 24 3 4 5 6 8 9 10 11 12 13 16 22],
+    ..FULL_SYNTHESIZER
+};
+
 /// The brightness, the levels, the frequency, and the decay of each hit.
 const FULL_KIT: Sound = Sound {
     module: &KIT,
@@ -296,6 +302,17 @@ pub(super) const SLOWEST: Song = Song {
     moves_mixer: true,
     chops: SongChops::Plain,
     loaded: None,
+};
+
+/// The same while the key tracking of the filters moves too.
+pub(super) const TRACKING: Song = Song {
+    tracks: [
+        &TRACKING_SYNTHESIZER,
+        &TRACKING_SYNTHESIZER,
+        &FULL_KIT,
+        &FULL_KIT,
+    ],
+    ..SLOWEST
 };
 
 /// What music can produce: each instrument with a usual patch, and a second beat that
@@ -508,6 +525,8 @@ pub enum PlayedSong {
     Drums,
     /// The largest load of a song.
     Slowest,
+    /// The same while the key tracking of the filters moves too. Only a kernel plays it.
+    Tracking,
     /// Two synthesizers and two drum kits with expensive patches, whose notes change in most
     /// blocks. Only the measurement of both processors plays it.
     Changing,
@@ -529,7 +548,7 @@ pub enum PlayedSong {
 }
 
 impl PlayedSong {
-    /// The songs that kernels play too. The others only show what the parts of a track cost.
+    /// The songs of which the test build times each stage.
     pub const ALL: [Self; 4] = [Self::Busy, Self::Load, Self::Drums, Self::Slowest];
 
     /// The songs of the measurement of both processors.
@@ -564,6 +583,7 @@ impl PlayedSong {
             Self::Load => &LOAD,
             Self::Drums => &DRUMS,
             Self::Slowest => &SLOWEST,
+            Self::Tracking => &TRACKING,
             Self::Changing => &CHANGING,
             Self::TwoChops => &TWO_CHOPS,
             Self::ThreeKits => &THREE_KITS,

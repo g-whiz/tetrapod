@@ -305,7 +305,7 @@ fn a_detent_moves_the_output_of_a_step_equally_far_with_both_polarities() {
 }
 
 #[test]
-fn a_connection_beyond_the_last_free_one_is_refused_and_turns_the_modulators_red() {
+fn a_connection_beyond_the_last_free_one_is_refused_with_a_sign_and_turns_the_modulators_red() {
     let mut stage = first_screen(0);
     open_modulators(&mut stage);
     stage.turn(Knob::Algorithm, 1);
@@ -330,7 +330,13 @@ fn a_connection_beyond_the_last_free_one_is_refused_and_turns_the_modulators_red
     let before = stage.drawn_from(0);
     stage.turn(Knob::One, 3);
     assert_eq!(assignments(&stage, 0), full);
-    assert!(before != stage.drawn_from(0), "the numbers turn red");
+    let refused = stage.drawn_from(0);
+    let changed = |rows: core::ops::Range<usize>| {
+        let rows = 240 * rows.start..240 * rows.end;
+        before[rows.clone()] != refused[rows]
+    };
+    assert!(changed(12..30), "the numbers turn red");
+    assert!(changed(67..103), "a sign says that all are in use");
     stage.turn(Knob::Algorithm, 0);
     assert!(before == stage.drawn_from(0), "the red is gone");
 }

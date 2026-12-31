@@ -2,8 +2,8 @@
 //! moved values.
 
 use vave_mod::{
-    Amount, ModulatorCurve, ModulatorKind, ModulatorPosition, Norm, Place, Polarity, SLOTS,
-    SlotIndex, Source,
+    Amount, CONNECTIONS, ModulatorCurve, ModulatorKind, ModulatorPosition, Norm, Place, Polarity,
+    SLOTS, SlotIndex, Source,
 };
 use vave_seq::TrackIndex;
 
@@ -398,7 +398,8 @@ fn beside(interface: &Interface) -> impl Iterator<Item = Source> {
         .filter(move |source| is_assigning || is_slot(*source) == shows_slots)
 }
 
-/// Draws the panel with the selected source, and the badges of those beside it.
+/// Draws the panel with the selected source, and the badges of those beside it. After a turn that
+/// found no free connection, it also says how many are in use.
 fn panel(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     if !canvas.shows(PANEL.y, PANEL.height) {
         return;
@@ -410,9 +411,20 @@ fn panel(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     canvas.rounded(PANEL, PANEL_RADIUS, look.back);
     badges(canvas, interface, session, 12, beside(interface));
     match interface.source() {
-        Source::Slot(_) => {}
-        source => return other_source(canvas, session, interface.track(), source, &look),
+        Source::Slot(_) => slot(canvas, interface, session, &look),
+        source => other_source(canvas, session, interface.track(), source, &look),
     }
+    if interface.has_no_free_connection() {
+        canvas.begin_part(0);
+        canvas.rounded(Area::new(70, 67, 100, 36), CARD_RADIUS, theme::FULL);
+        let count = Label::new(format_args!("{CONNECTIONS}/{CONNECTIONS}"));
+        let x = 120 - shapes::LARGE.width(count.as_str()) / 2;
+        canvas.text(&shapes::LARGE, count.as_str(), (x, 85), theme::INK);
+    }
+}
+
+/// Draws the curve of the selected modulator, and the selected one of its steps.
+fn slot(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, look: &Look) {
     let mut plot = Plot::new(session, interface.track(), interface.modulator());
     if let Movement::Cycles { count, .. } = plot.movement
         && interface.selects_steps(session)
@@ -426,7 +438,7 @@ fn panel(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
             canvas.rounded(area, 2, theme::RAISED);
         }
     }
-    plot.draw(canvas, LARGE, &look);
+    plot.draw(canvas, LARGE, look);
 }
 
 /// Draws the value that a macro or a value of a note has for each place of its knob or its note. A

@@ -87,7 +87,7 @@ fn the_pages_of_a_synthesizer_give_each_knob_its_value() {
         [Some(0), Some(1), Some(2), Some(3)],
         [Some(6), Some(4), Some(5), None],
         [Some(10), Some(11), Some(12), Some(13)],
-        [Some(7), Some(8), Some(9), None],
+        [Some(7), Some(8), Some(9), Some(24)],
         [Some(19), Some(20), None, None],
         [Some(14), Some(21), Some(22), Some(23)],
         [Some(16), Some(17), Some(18), Some(15)],

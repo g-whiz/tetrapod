@@ -2,6 +2,7 @@ mod clicks;
 mod divisions;
 mod extremes;
 mod glides;
+mod key_tracking;
 mod levels;
 mod modulators;
 mod pitches;

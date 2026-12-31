@@ -81,7 +81,7 @@ Section 5.11 of `docs/design/interface.md` describes the first screens of the dr
 | 1 | The two waves | `Osc 1 shape`, `Osc 1 width`, `Osc 2 shape`, `Osc 2 width` | Waves |
 | 2 | Both waves together | `Pitch`, `Interval`, `Mix`, free for a sub oscillator, which the engine does not have | Waves |
 | 3 | The envelope of the loudness, with a loudspeaker as its sign | `Attack`, `Decay`, `Sustain`, `Release` | Loudness |
-| 4 | The filter | `Filter`, `Cutoff`, `Resonance`, free until the filter has a parameter for key tracking | Filter |
+| 4 | The filter | `Filter`, `Cutoff`, `Resonance`, `Key track` | Filter |
 | 5 | The output | `Level`, `Pan`, free, free | Loudness |
 | 6 | The notes that can sound at once, and the voices of each | `Mode`, `Unison`, `Detune`, `Spread` | Voices |
 | 7 | The glide, with the pitch and the loudness of two notes | `Glide time`, `Glide curve`, `Glide when`, legato | Voices |
@@ -442,7 +442,7 @@ Each track has four modulators, and `Modulation` in the session holds their kind
 - The white keys select a step on page 1 of the steps, and play the instrument on every other page.
 - LFO held alone only lights EDIT. After the first turn of ALGORITHM or of a knob that has a parameter there, the screen shows the curve of the selected modulator and the amounts in place of the values. A knob without one changes nothing.
 - One detent changes an amount by 1%. An amount of 0 removes the connection. A connection that finds no free place is refused.
-- All four modulators share the 32 connections, whatever their kinds. After a refused connection, the numbers and the dots of the modulators that use up the connections are red until the next turn or press (proposal).
+- All four modulators share the 32 connections, whatever their kinds. After a refused connection, the numbers and the dots of the modulators that use up the connections are red until the next turn or press, and a red sign over the curve reads "32/32" (proposal).
 - A dot on the card of a modulator stands for each value that it moves. With more than 8 values, the card shows their number.
 - A yellow bar over each value that a modulator moves shows the range that the modulators can reach together. It follows the polarity and `Range` of each modulator.
 - A line on that bar marks the value that the user set, and a yellow dot the present one. The number stays at the set value.
@@ -509,7 +509,7 @@ Each track has four macros, and a connection can read a macro or the pitch of a 
 | `modulators::follow` in `vave-demo` | Passes the source of each connection on, and sends the values of the macros as parameters 0 to 3 of the channel |
 
 - `Interface::destinations` returns nothing on the overview while a track is armed, because its knobs then turn macros, which no source can move.
-- A connection from key tracking to a value of the synthesizer runs once for each voice. `vave-mod` allows 16 of these per track, and the synthesizer has only 9 values that key tracking can move for each voice. The interface therefore needs no message for this limit, and a test fails if the engine gets more than 16 such values.
+- A connection from key tracking to a value of the synthesizer runs once for each voice. `vave-mod` allows 16 of these per track, and the synthesizer has only 10 values that key tracking can move for each voice. The interface therefore needs no message for this limit, and a test fails if the engine gets more than 16 such values.
 - A turn of a macro is one step of the undo, together with the turns that follow at once.
 - A macro that moves a value of the chops starts no chop. A chop that sounds already follows the turn from its place in the recording.
 - During a take, a knob of the armed track turns its macro and records nothing. The undo takes the turn back before the notes that were played earlier (Section 6.4 of `docs/design/sequencer.md`). The sign of a count-in lies above the strip of the macros, so both show together.

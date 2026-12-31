@@ -478,6 +478,11 @@ fn a_full_table_refuses_a_macro_and_marks_the_sources_that_fill_it() {
     };
     assert_eq!([0, 1, 2, 3].map(changed), [false; 4], "the modulators");
     assert_eq!([4, 5, 6, 7].map(changed), [true, true, false, false]);
+    let sign = 240 * 67..240 * 103;
+    assert!(
+        before[sign.clone()] != refused[sign],
+        "a sign says that all are in use"
+    );
 }
 
 #[test]

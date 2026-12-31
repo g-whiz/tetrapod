@@ -468,6 +468,7 @@ fn songs(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableError> {
         ("song-busy", PlayedSong::Busy),
         ("song-drums", PlayedSong::Drums),
         ("song-slowest", PlayedSong::Slowest),
+        ("song-tracking", PlayedSong::Tracking),
     ] {
         let kernel = find(kernels, name)?;
         for stage in [Stage::Synthesizer, Stage::Sampler, Stage::Drums] {

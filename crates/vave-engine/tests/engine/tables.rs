@@ -133,7 +133,7 @@ fn the_screen_shows_each_parameter_in_its_unit() {
             .collect()
     };
     let synthesizer = [Unit::Hertz, Unit::Seconds, Unit::Semitones, Unit::Percent];
-    let expected: [&[u8]; 4] = [&[8], &[10, 11, 13, 16], &[4, 6, 22], &[1, 3, 5, 12, 23]];
+    let expected: [&[u8]; 4] = [&[8], &[10, 11, 13, 16], &[4, 6, 22], &[1, 3, 5, 12, 23, 24]];
     assert_eq!(
         synthesizer.map(|unit| in_unit(&SYNTHESIZER, unit)),
         expected
@@ -192,7 +192,7 @@ fn only_some_parameters_have_a_value_for_each_voice() {
     let expected: [&[u8]; 11] = [
         &[0, 1, 2, 3, 4],
         &[15],
-        &[1, 3, 4, 5, 6, 8, 9, 19, 20],
+        &[1, 3, 4, 5, 6, 8, 9, 19, 20, 24],
         &[],
         &[],
         &[],
@@ -392,6 +392,7 @@ fn the_synthesizer_has_its_parameters() {
         "Unison",
         "Detune",
         "Spread",
+        "Key track",
     ];
     assert_eq!(names(&SYNTHESIZER), (0..).zip(expected).collect::<Vec<_>>());
     for number in [1, 3] {
@@ -416,6 +417,7 @@ fn the_synthesizer_has_its_parameters() {
     assert_curve(&SYNTHESIZER, 20, PAN);
     assert_curve(&SYNTHESIZER, 22, [0.0, 1.0, 0.16]);
     assert_curve(&SYNTHESIZER, 23, [0.0, 1.0, 0.5]);
+    assert_curve(&SYNTHESIZER, 24, [0.0, 2.5, 0.0]);
     assert_eq!(choices(&SYNTHESIZER, 21), ["1", "2", "3", "4"]);
     let filters = [
         "Low 6", "Low 12", "Low 24", "Band", "High 6", "High 12", "High 24",

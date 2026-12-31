@@ -154,7 +154,7 @@ The largest body follows from the counts in `vave-seq` and `vave-mod`, with 4 sl
 | Shared modules | 8 x (3 + 12 x 2) | 216 | 27 |
 | User tunings | 4 x (1 + 12 x 2) | 100 | 0 |
 | Scenes | 4 x 7 | 28 | 28 |
-| Modules of the tracks | 4 x ((3 + 128 x 2) + 3 x (3 + 16 x 2) + (3 + 36 x 2) + (3 + 8 x 2)) | 1,832 | 604 |
+| Modules of the tracks | 4 x ((3 + 128 x 2) + 3 x (3 + 16 x 2) + (3 + 36 x 2) + (3 + 8 x 2)) | 1,832 | 608 |
 | Slots | 4 x 4 x (4 + 8 x 2 + 1 + 16 x 2) | 848 | 272 |
 | Connections | 4 x 32 x 7 | 896 | 224 |
 | Clip records | 16 x 5 | 80 | 40 |
@@ -163,14 +163,14 @@ The largest body follows from the counts in `vave-seq` and `vave-mod`, with 4 sl
 | Lane values | 64 x 16 x 2 | 2,048 | 256 |
 | Chops | 16 x 20 | 320 | 320 |
 | Section headers | 21 x 4 | 84 | 80 |
-| Body | | 14,527 | 3,632 |
-| Flash place, with 512 bytes for the pages of the header and the confirmation | | 15,039 | 4,144 |
+| Body | | 14,527 | 3,636 |
+| Flash place, with 512 bytes for the pages of the header and the confirmation | | 15,039 | 4,148 |
 
-`Catalogue::new` calculates the largest body for the modules of a catalogue. That of `CATALOGUE` is 13,560 bytes. The slots above count the 8 parameters that a slot may have. The step modulator has the largest record of all kinds and only 6 parameters, so with otherwise full places the calculation gives 14,463 bytes. Only one track can have a sampler (OD-49), so the chops count once. With chops on all 4 tracks, the body would take 15,499 bytes and still fit.
+`Catalogue::new` calculates the largest body for the modules of a catalogue. That of `CATALOGUE` is 13,562 bytes. The slots above count the 8 parameters that a slot may have. The step modulator has the largest record of all kinds and only 6 parameters, so with otherwise full places the calculation gives 14,463 bytes. Only one track can have a sampler (OD-49), so the chops count once. With chops on all 4 tracks, the body would take 15,499 bytes and still fit.
 
 The typical project is an assumption, because no project exists yet. Its modules are those of `docs/design/engine.md`:
 
-- A sampler with 5 values and all 16 chops, a drum kit with 127, and 2 synthesizers with 24 each. Each track has a filter with 6 values, a distortion with 7, and a channel with 8. The synthesizer tracks also have the 4 values of `MELODIC_EFFECTS`.
+- A sampler with 5 values and all 16 chops, a drum kit with 127, and 2 synthesizers with 25 each. Each track has a filter with 6 values, a distortion with 7, and a channel with 8. The synthesizer tracks also have the 4 values of `MELODIC_EFFECTS`.
 - 2 LFOs, 2 envelopes, and 8 connections per track.
 - 8 clips in all, each with 16 notes and 2 lanes of 8 values.
 - The mixer with 12 values, and no user tuning.
@@ -179,7 +179,7 @@ The drum kit is the largest module of the first version. Its numbers go up to 12
 
 A flash place has 4 sectors, which is 16,384 bytes, so its body can take 15,872. The largest body leaves 1,345 bytes. A flash place of 3 sectors would be too small, because its body could take only 11,776 bytes.
 
-The store has 5 flash places, for 4 projects (OD-58) and 1 free place. That is 20 sectors, or 80 KiB. A typical project fits in one sector. Section 7.2 of `docs/design/architecture.md` gives the place of the store, and uses the other 16 KiB of the 96 KiB that were planned before for presets.
+The store has 5 flash places, for 4 projects (OD-58) and 1 free place. That is 20 sectors, or 80 KiB. A typical project takes 2 sectors. Section 7.2 of `docs/design/architecture.md` gives the place of the store, and uses the other 16 KiB of the 96 KiB that were planned before for presets.
 
 If later counts exceed 15,872 bytes, these are the options, in the order in which this document recommends them:
 
@@ -199,7 +199,7 @@ No buffer holds a whole project. Of the room that Section 4 of `docs/design/sequ
 | | Fixed layout | Tagged sections (recommended) |
 | --- | --- | --- |
 | Structure | Every item at a fixed offset, and empty items take their full size | Sections with an identifier and a length, which hold only what exists |
-| Size of a typical project | As the largest, 4 sectors | 1 sector |
+| Size of a typical project | As the largest, 4 sectors | 2 sectors |
 | Save time | Always that of the largest | Follows the content |
 | New feature | A reserved gap, or a new layout for everything after it | A new section or a new record |
 | Reading an old version | A separate copy of the whole layout | The same readers, except for the sections that changed |
@@ -589,7 +589,7 @@ After two interruptions, a project can be lost, or an older version or a deleted
 - A completed save of another project can do the last damage, because it may erase the only sound copy.
 - An older version can come back even if the project was saved without a fault between the two interruptions.
 
-If both cuts come at a random moment of a save, the chance that the first hits step 7 and the second hits the zeros of step 1 is 1.70 / 47 x 1.70 / 47 = 0.13% for the typical project. For the largest one, it is 1.70 / 172 x 1.70 / 172 = 0.01% (calculated from Section 7.7). The weak bits then still have to change in the wrong order. A low battery or a failing sector makes such interruptions repeat, so they are not independent.
+If both cuts come at a random moment of a save, the chance that the first hits step 7 and the second hits the zeros of step 1 is 1.70 / 65 x 1.70 / 65 = 0.07% for the typical project. For the largest one, it is 1.70 / 172 x 1.70 / 172 = 0.01% (calculated from Section 7.7). The weak bits then still have to change in the wrong order. A low battery or a failing sector makes such interruptions repeat, so they are not independent.
 
 Accepting this gap is a proposal. Programming the confirmation again at the next start was rejected, because an interruption of that write could weaken a sound confirmation. The firmware reduces the risk instead (proposal): it starts no save and no deletion while the battery count is below a limit, or without a count. The limit is 565 for now (Section 5.6 of `docs/design/flash-storage.md`), and 527 is the proposal for a finished firmware, where a warning and a last question to save come first, at higher counts (Section 5.14 of `docs/design/interface.md`). No measurement says which count is safe (question 9 in Section 12).
 
@@ -706,7 +706,7 @@ The hardware layer has these duties:
 - `erase` and `program` return only when the chip has finished or a timeout has passed, and their code and data are in RAM (HW-3 and HW-5 in Section 9 of `docs/rust-coding-standards.md`).
 - After a write, `bytes` returns what the flash holds, and not stale cache lines. The slice may point into the window through which the chip reads flash. No slice lives during a write, because `erase` and `program` borrow the flash as mutable.
 
-With the figures of Section 4.2 of `docs/research/hardware.md`, 18 ms per sector and 1.70 ms per page, the largest project takes 4 x 18 + 59 x 1.70 = 172 ms to write, and the typical one 18 + 17 x 1.70 = 47 ms (calculated). These times are for erasing and programming alone, with the zeros of step 1. A call of `step` that erases sector 0 also programs the zeros and takes 19.7 ms (calculated). The first save after a start takes up to 5 x (18 + 1.70) = 99 ms more for the cleaning (calculated). On this unit, one erase took 14.5 ms and the longest page 2.15 ms (Section 7.1 of `docs/design/flash-storage.md`). With these values, the largest project takes 185 ms, the typical one 51 ms, and the longest call 16.7 ms (calculated).
+With the figures of Section 4.2 of `docs/research/hardware.md`, 18 ms per sector and 1.70 ms per page, the largest project takes 4 x 18 + 59 x 1.70 = 172 ms to write, and the typical one 2 x 18 + 17 x 1.70 = 65 ms (calculated). These times are for erasing and programming alone, with the zeros of step 1. A call of `step` that erases sector 0 also programs the zeros and takes 19.7 ms (calculated). The first save after a start takes up to 5 x (18 + 1.70) = 99 ms more for the cleaning (calculated). On this unit, one erase took 14.5 ms and the longest page 2.15 ms (Section 7.1 of `docs/design/flash-storage.md`). With these values, the largest project takes 185 ms, the typical one 66 ms, and the longest call 16.7 ms (calculated).
 
 Both data sheets give a page of 256 bytes. Their times are typical and maximum values (page 11 of [P25Q80H] and page 53 of [UC25HQ80]):
 

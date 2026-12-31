@@ -805,6 +805,7 @@ fn symbol(number: u8) -> Option<Symbol> {
         UNISON => &shapes::UNISON,
         DETUNE => &shapes::DETUNE,
         WIDTH => &shapes::SPREAD,
+        24 => &shapes::KEY_TRACK,
         _ => return None,
     }))
 }

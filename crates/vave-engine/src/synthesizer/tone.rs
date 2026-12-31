@@ -133,9 +133,11 @@ impl Tone {
         let note_gain = gain_of(note, part);
         let note_pan = note.pan().into();
         let level = note_gain * values.level;
+        let semitones = glide.semitones();
+        let cutoff = values.cutoff_at(semitones);
         let pan = pan_of(settings, values, part, note_pan);
         let [left, right] = pan_gains(pan, Amount::ZERO).map(|gain| gain * level);
-        let pitches = pitches(&glide, settings, values, part);
+        let pitches = pitches(semitones, settings, values, part);
         let [first, second] = pitches;
         let seed = noise_seed(settings, note, part);
         let mut envelope = Envelope::new(
@@ -153,7 +155,7 @@ impl Tone {
             shapes: shapes(settings, values),
             mix: Ramp::new(values.mix),
             mix_target: values.mix,
-            filter: Filter::new(settings.response, values.cutoff, values.resonance),
+            filter: Filter::new(settings.response, cutoff, values.resonance),
             envelope,
             gain: StereoGain::new(left, right),
             level,
@@ -175,7 +177,8 @@ impl Tone {
     )]
     fn set(&mut self, settings: &Settings, values: &Values, frames: usize) {
         self.glide.advance(to_f32(frames), settings);
-        let pitches = pitches(&self.glide, settings, values, self.part);
+        let semitones = self.glide.semitones();
+        let pitches = pitches(semitones, settings, values, self.part);
         for ((oscillator, pitch), old) in self.oscillators.iter_mut().zip(pitches).zip(self.pitches)
         {
             if pitch != old {
@@ -188,8 +191,8 @@ impl Tone {
             self.mix.set_target(values.mix, TICK_FRAMES);
             self.mix_target = values.mix;
         }
-        self.filter
-            .set(settings.response, values.cutoff, values.resonance);
+        let cutoff = values.cutoff_at(semitones);
+        self.filter.set(settings.response, cutoff, values.resonance);
         self.envelope.set(
             settings.attack,
             settings.decay,
@@ -351,8 +354,8 @@ fn noise_seed(settings: &Settings, note: &NoteStart, part: Part) -> u32 {
     hash(settings.seed, &[PURPOSE, note.count(), part.phase()])
 }
 
-fn pitches(glide: &Glide, settings: &Settings, values: &Values, part: Part) -> [f32; 2] {
-    let pitch = glide.semitones() + part.place() * settings.detune;
+fn pitches(semitones: f32, settings: &Settings, values: &Values, part: Part) -> [f32; 2] {
+    let pitch = semitones + part.place() * settings.detune;
     values.intervals().map(|interval| pitch + interval)
 }
 

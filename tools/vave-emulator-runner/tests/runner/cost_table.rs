@@ -244,6 +244,7 @@ fn exact() -> Vec<KernelCycles> {
         song("song-busy", PlayedSong::Busy),
         song("song-drums", PlayedSong::Drums),
         song("song-slowest", PlayedSong::Slowest),
+        song("song-tracking", PlayedSong::Tracking),
     ]);
     kernels
 }
@@ -274,7 +275,7 @@ fn wrong(kernels: &[KernelCycles]) -> Vec<String> {
 fn a_table_that_equals_the_estimates_is_right() {
     let kernels = exact();
     assert_eq!(wrong(&kernels), <[String; 0]>::default());
-    assert_eq!(compare_cost_table(&kernels).unwrap().len(), 81);
+    assert_eq!(compare_cost_table(&kernels).unwrap().len(), 83);
 }
 
 #[test]

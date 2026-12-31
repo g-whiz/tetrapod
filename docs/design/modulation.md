@@ -248,11 +248,10 @@ A tick leaves out work whose inputs have not changed:
 - Without a lane, the tick skips the lanes.
 - The macros are read again only after one of them has moved.
 
-This saves nothing in a tick in which all of these inputs move. The figures for the modulators hold for parameters that do not move.
+This saves nothing in a tick in which all of these inputs move.
 
 | Item, per tick | Instructions, once per track | Instructions, per voice |
 | --- | --- | --- |
-| LFO, envelope, steps, random | 105, 67, 77, 92 | None |
 | Connection without a scaling source | 14 | None |
 | Connection that key tracking scales | None | 13 |
 | Target with the curve `Linear`, computed again | 34 | 19 |
@@ -260,7 +259,7 @@ This saves nothing in a tick in which all of these inputs move. The figures for 
 | `Smooth` lane to a parameter that only it moves | 73 | None |
 | Track without any of these | 115 | None |
 
-The figures per voice are averages over 4 voices.
+The figures per voice are averages over 4 voices. `just device-cost` prints what a modulator of each kind takes, in the kernels `mod-lfo-track`, `mod-envelope-track`, `mod-steps-track`, and `mod-random-track`, whose parameters do not move. Each kernel fills all 4 slots with one kind, so what it has above the kernel `mod-empty` is 4 modulators in the 4 ticks of a block.
 
 A full track uses all 4 slots with one of each modulator, all 32 connections, of which 16 run per voice, 35 targets, and 8 `Smooth` lanes to other parameters, with four curves in turn:
 

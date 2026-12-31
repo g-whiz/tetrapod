@@ -96,6 +96,12 @@ fn a_synthesizer_with_more_motion_a_steep_filter_or_a_sine_costs_more() {
         set(&mut patch, INSTRUMENT, number, Norm::for_choice(0, 4));
         assert_eq!(cost(&patch), full);
     }
+    let still = cost(&patch(INSTRUMENT, &SYNTHESIZER));
+    let mut tracked = patch(INSTRUMENT, &SYNTHESIZER);
+    set(&mut tracked, INSTRUMENT, 24, Norm::ONE);
+    assert_eq!(cost(&tracked), still, "the cutoff moves in both");
+    connect(&mut tracked, INSTRUMENT, 24);
+    assert_eq!(cost(&tracked), full);
     let mut patch = patch(INSTRUMENT, &SYNTHESIZER);
     connect(&mut patch, INSTRUMENT, 19);
     assert_eq!(cost(&patch), full);

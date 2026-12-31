@@ -134,7 +134,7 @@ pub(crate) static SYNTHESIZER: [Page; CARD_OF_PAGE.len()] = [
     ),
     page(
         Picture::Synthesizer(SynthesizerPicture::Filter),
-        [Some(7), Some(8), Some(9), None],
+        [Some(7), Some(8), Some(9), Some(24)],
     ),
     page(
         Picture::Synthesizer(SynthesizerPicture::Output),

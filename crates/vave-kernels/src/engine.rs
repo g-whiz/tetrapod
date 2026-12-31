@@ -297,6 +297,11 @@ pub(crate) const KERNELS: &[Kernel] = &[
         (64, 0x46e8_3266_782b_eea9),
     ),
     Kernel::from_state(
+        "song-tracking",
+        |memory, emit| song::run(memory, &song::TRACKING, Share::Both, emit),
+        (80, 0x8130_7867_341c_e867),
+    ),
+    Kernel::from_state(
         "song-busy",
         |memory, emit| song::run(memory, &song::BUSY, Share::Both, emit),
         (80, 0xfa5a_3301_7e77_54e7),

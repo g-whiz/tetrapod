@@ -292,8 +292,39 @@ fn show_chop_pages(device: &mut Device) -> Result<(), Box<dyn core::error::Error
     Ok(())
 }
 
+/// Shows an assignment that finds no place, because all connections of the track are in use.
+fn show_full_connections(
+    device: &mut Device,
+    sound: &Sound,
+) -> Result<(), Box<dyn core::error::Error>> {
+    let [edit, lfo] = [Button::Edit, Button::Lfo].map(Control::Button);
+    device.session = Session::new();
+    device.interface = Interface::new();
+    let mut projects = new_projects();
+    sound.set_up(&mut device.session, &mut device.interface, &mut projects)?;
+    device.tap(edit);
+    for detents in [0, 1] {
+        device.event(Event::Press(lfo));
+        device.event(Event::Turn(Knob::Algorithm, detents));
+        device.event(Event::Release(lfo));
+        for hit in 0..8 {
+            device.tap(Control::Key(Key::white(hit).ok_or("no such key")?));
+            device.event(Event::Press(lfo));
+            for knob in [Knob::One, Knob::Two, Knob::Three, Knob::Four] {
+                device.event(Event::Turn(knob, 20));
+            }
+            if detents == 1 && hit == 7 {
+                device.save("assign-full")?;
+            }
+            device.event(Event::Release(lfo));
+        }
+    }
+    Ok(())
+}
+
 /// Shows the assignment of modulators to a synthesizer and to a hit, and the modulators.
 fn show_modulators(device: &mut Device, sound: &Sound) -> Result<(), Box<dyn core::error::Error>> {
+    show_full_connections(device, sound)?;
     let [edit, lfo] = [Button::Edit, Button::Lfo].map(Control::Button);
     device.session = Session::new();
     device.interface = Interface::new();

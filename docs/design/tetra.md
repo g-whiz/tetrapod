@@ -199,22 +199,22 @@ This calculation uses the records of Section 5.4 of `docs/design/project-format.
 
 | Part | Arithmetic | Drum kit | Sampler | Synthesizer |
 | --- | --- | --- | --- | --- |
-| Instrument | 3 + 2 x 127, 3 + 2 x 5, 3 + 2 x 24 | 257 | 13 | 51 |
+| Instrument | 3 + 2 x 127, 3 + 2 x 5, 3 + 2 x 25 | 257 | 13 | 53 |
 | Inserts | 3 x (3 + 16 x 2) | 105 | 105 | 105 |
 | Modulators | 4 x (4 + 8 x 2 + 1 + 16 x 2) | 212 | 212 | 212 |
 | Connections | 32 x 7 | 224 | 224 | 224 |
 | Chops | 16 x 20 | 0 | 320 | 0 |
 | Section headers | 3 x 4, or 4 x 4 with chops | 12 | 16 | 12 |
-| Sum in bytes | | 810 | 890 | 604 |
-| With the look (4) and the 4 macros (3 + 4 x 2) | | 825 | 905 | 619 |
-| Also with note effects of the largest size (3 + 36 x 2) | | 900 | 980 | 694 |
+| Sum in bytes | | 810 | 890 | 606 |
+| With the look (4) and the 4 macros (3 + 4 x 2) | | 825 | 905 | 621 |
+| Also with note effects of the largest size (3 + 36 x 2) | | 900 | 980 | 696 |
 
 The largest preset of each instrument therefore fits in 1 KiB. The present inserts have at most 16 values, those of the EQ, and the present step modulator, which has the largest record, has 6 beside its steps. Real presets are therefore smaller.
 
 Two limits apply:
 
 - A sector of 4 KiB holds 4 presets of 1 KiB only if nothing else is in it. If each sector gets a header and a confirmation on pages of their own, as in the project store, they take 512 bytes. Each preset then has 896 bytes. The drum kit with note effects of the largest size exceeds this by 4 bytes, and the sampler by 84. With the 4 note effects that exist, the kit takes 836 bytes and fits. The sampler takes 916 and does not fit, and even without note effects it takes 905 (calculated). The chops therefore need a tighter form in a preset, or the header and the confirmation less room (open).
-- A new parameter of an instrument adds 2 bytes. The key tracking of the filter (OD-177) and the 4 proposed parameters of the sub oscillator (OD-179) therefore take the largest synthesizer preset from 694 to 704 bytes (calculated). The planned engines of the sampler (OD-144) add some. The parameters of the wavetable engine (OD-224) are not designed, so the size of its presets is unknown. A sampler with all 128 values that the project format allows would take 1,136 bytes without look and macros, and would not fit in 1 KiB.
+- A new parameter of an instrument adds 2 bytes. The 4 proposed parameters of the sub oscillator (OD-179) therefore take the largest synthesizer preset from 696 to 704 bytes (calculated). The planned engines of the sampler (OD-144) add some. The parameters of the wavetable engine (OD-224) are not designed, so the size of its presets is unknown. A sampler with all 128 values that the project format allows would take 1,136 bytes without look and macros, and would not fit in 1 KiB.
 
 The build should check the largest preset of the catalogue, as `Catalogue::new` does for projects.
 

@@ -112,6 +112,11 @@ impl Interface {
         self.modulation.is_refused && session.modulation().track(self.track).count(source) > 0
     }
 
+    /// Returns whether the track had no free connection for the last turn.
+    pub(crate) const fn has_no_free_connection(&self) -> bool {
+        self.modulation.is_refused
+    }
+
     /// Keeps whether a turn of an assignment was refused, and the error that it gave.
     fn note_assignment(&mut self, result: Result<bool, HistoryError>) {
         self.modulation.is_refused = result == Ok(true);

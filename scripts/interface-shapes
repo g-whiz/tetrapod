@@ -492,6 +492,12 @@ def draw_resonance(paper):
     paper.line(*wave(lambda number: 20 - 17 * math.exp(-(((number - 22) / 6.5) ** 2))))
 
 
+def draw_key_track(paper):
+    paper.line((2, 13), (22, 2))
+    for x in (3, 9, 15, 21):
+        paper.line((x, 17), (x, 22))
+
+
 def draw_attack(paper):
     paper.quiet_line((13, 4), (22, 4))
     paper.line((2, 21), (13, 4))
@@ -863,6 +869,7 @@ ICONS = [
             ("FILTER", draw_filter),
             ("CUTOFF", draw_cutoff),
             ("RESONANCE", draw_resonance),
+            ("KEY_TRACK", draw_key_track),
             ("ATTACK", draw_attack),
             ("DECAY", draw_decay),
             ("SUSTAIN", draw_sustain),

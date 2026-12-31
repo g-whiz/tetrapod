@@ -1,6 +1,7 @@
 use vave_dsp::{
     SAMPLE_RATE,
     envelope::{Attack, Decay, Release, Sustain},
+    exp2,
     filter::{Cutoff, Resonance, Response},
     oscillator::{Shape, Width},
 };
@@ -35,6 +36,7 @@ pub(crate) mod number {
     pub(super) const PAN: u8 = 20;
     pub(super) const DETUNE: u8 = 22;
     pub(super) const SPREAD: u8 = 23;
+    pub(super) const KEY_TRACK: u8 = 24;
 }
 
 /// The course of a glide.
@@ -101,20 +103,23 @@ pub(super) struct Values {
     pitch: f32,
     interval: f32,
     pub(super) mix: f32,
-    pub(super) cutoff: Cutoff,
+    cutoff: Cutoff,
+    /// The octaves by which the cutoff rises with each octave of the pitch.
+    key_track: f32,
     pub(super) resonance: Resonance,
     pub(super) level: f32,
     pub(super) pan: f32,
 }
 
 impl Values {
-    const NUMBERS: [u8; 9] = [
+    const NUMBERS: [u8; 10] = [
         number::FIRST_WIDTH,
         number::SECOND_WIDTH,
         number::PITCH,
         number::INTERVAL,
         number::MIX,
         number::CUTOFF,
+        number::KEY_TRACK,
         number::RESONANCE,
         number::LEVEL,
         number::PAN,
@@ -123,6 +128,19 @@ impl Values {
     /// Returns the distances of the oscillators from the pitch of the note, in semitones.
     pub(super) fn intervals(&self) -> [f32; 2] {
         [self.pitch, self.pitch + self.interval]
+    }
+
+    /// Returns the cutoff for a note with this pitch, as a note number with a fraction.
+    #[inline]
+    pub(super) fn cutoff_at(&self, pitch: f32) -> Cutoff {
+        /// The pitch at which the key tracking changes nothing, which is C2.
+        const CENTRE: f32 = 36.0;
+        if self.key_track > 0.0 {
+            let octaves = self.key_track * (pitch - CENTRE) * (1.0 / 12.0);
+            Cutoff::limited(self.cutoff.hertz() * exp2(octaves))
+        } else {
+            self.cutoff
+        }
     }
 
     #[inline]
@@ -135,6 +153,7 @@ impl Values {
             number::INTERVAL => self.interval = value,
             number::MIX => self.mix = value,
             number::CUTOFF => self.cutoff = Cutoff::limited(value),
+            number::KEY_TRACK => self.key_track = value,
             number::RESONANCE => self.resonance = Resonance::limited(value),
             number::LEVEL => self.level = value,
             number::PAN => self.pan = value,
@@ -165,6 +184,7 @@ impl<'a> VoiceValues<'a> {
                 interval: 0.0,
                 mix: 0.0,
                 cutoff: Cutoff::MIN,
+                key_track: 0.0,
                 resonance: Resonance::MIN,
                 level: 0.0,
                 pan: 0.0,
@@ -187,6 +207,7 @@ impl<'a> VoiceValues<'a> {
             interval: value(number::INTERVAL),
             mix: value(number::MIX),
             cutoff: Cutoff::limited(value(number::CUTOFF)),
+            key_track: value(number::KEY_TRACK),
             resonance: Resonance::limited(value(number::RESONANCE)),
             level: value(number::LEVEL),
             pan: value(number::PAN),

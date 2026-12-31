@@ -811,7 +811,7 @@ The kernels use the most stack through the filter of a voice. Section 11.1 gives
 
 The synthesizer has no envelope and no amount of its own for the filter. A modulator with a connection to `Cutoff` moves it, and a preset brings both with it (OD-175). The patches below show this.
 
-The filter gets a parameter for key tracking (OD-177), which lets the cutoff follow the pitch of the note. It is not built. The range and the reference note are decided, and the rest is a proposal:
+The filter gets a parameter for key tracking (OD-177), which lets the cutoff follow the pitch of the note. The range and the reference note are decided, and the rest is a proposal:
 
 | Property | Value |
 | --- | --- |
@@ -825,8 +825,8 @@ The filter gets a parameter for key tracking (OD-177), which lets the cutoff fol
 
 - For a pitch p in semitones and the value K, the voice multiplies the cutoff by 2^(K x (p - 36) / 12). With each octave of the note, the cutoff rises by one octave at 100%, and by 2.5 octaves at 250%. At MIDI note 36, key tracking changes nothing, and below it, the cutoff falls.
 - This comes after all modulation, and the result is limited to the range of `Cutoff`, 20 Hz to 20 kHz. High notes reach the limit soon at 250%. With `Cutoff` at its default of 2,000 Hz, this happens from note 52 on, and at 100% from note 76 on. With 200 Hz and 250%, it happens from note 68 on (calculated). Above that, the cutoff stays at 20 kHz and no longer follows the note.
-- The pitch is that of the note after tuning and glide, without `Pitch`, `Interval`, and the detuning of unison. During a glide, the cutoff thus moves with the pitch. The filter then needs new coefficients in each tick, and nobody has measured what this costs.
-- If the parameter comes after version 1 of the project format is fixed, it carries the mark `Descriptor::added_later`, and a project that leaves it at 0 still opens in an older firmware (Section 8 of `docs/design/project-format.md`). Before that, it can join the first parameters.
+- The pitch is that of the note after tuning and glide, without `Pitch`, `Interval`, and the detuning of unison. During a glide, the cutoff thus moves with the pitch, and the filter needs new coefficients in each tick. While the parameter is 0, the voice takes the cutoff as it is, so the sound keeps each of its bits. The plan of Section 10.1 counts a fixed `Key track` as no extra cost, because the cutoff of a plain patch already moves in each tick. A trial with the kernel `synthesizer-plain`, 125%, and a glide on every note stayed within the limits of `just check-device-cost-table`. If something moves `Key track`, the synthesizer counts as one whose parameters all move. The kernel `song-tracking` plays this case on the real engine, and the same check compares it with the plan.
+- The parameter carries the mark `Descriptor::added_later`. A project without it gets 0, and a project that leaves it at 0 still opens in an older firmware (Section 8 of `docs/design/project-format.md`).
 
 The modulation source "Key tracking" of `vave-mod` (Section 5 of `docs/design/modulation.md`) stays as it is, with note 60 as its centre (proposal). It can move any parameter, and with this centre its range from -1 to 1 covers the notes 0 to 120 evenly. Another centre would also change every patch that uses it.
 
@@ -862,7 +862,7 @@ The synthesizer gets a third oscillator for each voice, which usually plays belo
 
 A third oscillator with a saw or a pulse costs about 15,000 cycles per block with 4 voices (calculated). The sine and the tuning are not in this figure. The full load leaves no cycles for it at `"s"` (Section 5.5 of `docs/design/benchmark.md`), and the unit needs more time than the estimates say (Section 2.4 of `docs/research/hardware.md`). The synthesizer therefore has to be measured on the unit, with and without the sub oscillator, before it plays on all voices.
 
-The parameters from 24 to 28 raise the synthesizer from 24 to 29 values. In a stored project or preset, that is 3 + 2 x 29 = 61 bytes in place of 51 (calculated). In RAM, the table of the parameters grows by 2 bytes for each, and the arrays of a `Patch` already have room for 128 values.
+The parameters from 25 to 28 raise the synthesizer from 25 to 29 values. In a stored project or preset, that is 3 + 2 x 29 = 61 bytes in place of 53 (calculated). In RAM, the table of the parameters grows by 2 bytes for each, and the arrays of a `Patch` already have room for 128 values.
 
 #### Unison
 
@@ -1384,8 +1384,9 @@ Synthesizer:
 | 21 | `Unison` | `1` to `4` | `1` | Choice |
 | 22 | `Detune` | `Square`, 0 to 1 semitone | 0.16 semitones | Track |
 | 23 | `Spread` | `Linear`, 0 to 1 | 0.5 | Track |
+| 24 | `Key track` | `Linear`, 0 to 2.5 | 0 | Voice |
 
-The numbers from 24 to 127 are free. Section 4.4 proposes 24 for the key tracking of the filter (OD-177), and 25 to 28 for the sub oscillator (OD-179). `Retrigger` is to be called `Legato` (OD-178).
+The numbers from 25 to 127 are free. Section 4.4 proposes 25 to 28 for the sub oscillator (OD-179). `Retrigger` is to be called `Legato` (OD-178).
 
 ### 7.3. Tables of the Inserts and the Channel
 

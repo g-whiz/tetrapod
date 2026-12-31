@@ -112,6 +112,10 @@ instrument, module 3, parameter 22 Detune: takes a connection
 instrument, module 3, parameter 23 Spread: Track Linear { min: 0.0, max: 1.0 }
 instrument, module 3, parameter 23 Spread: takes a lane
 instrument, module 3, parameter 23 Spread: takes a connection
+instrument, module 3, parameter 24 Key track: Voice Linear { min: 0.0, max: 2.5 }
+instrument, module 3, parameter 24 Key track: Norm(0) by default
+instrument, module 3, parameter 24 Key track: takes a lane
+instrument, module 3, parameter 24 Key track: takes a connection
 instrument, module 3 on 1 of 4 tracks
 instrument, module 3 on 2 of 4 tracks
 instrument, module 3 on 3 of 4 tracks

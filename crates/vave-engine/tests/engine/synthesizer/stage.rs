@@ -39,6 +39,7 @@ pub(super) mod number {
     pub(in super::super) const UNISON: u8 = 21;
     pub(in super::super) const DETUNE: u8 = 22;
     pub(in super::super) const SPREAD: u8 = 23;
+    pub(in super::super) const KEY_TRACK: u8 = 24;
 }
 
 /// The setting with which one note sounds at a time.

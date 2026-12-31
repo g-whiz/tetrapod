@@ -816,7 +816,7 @@ The user assigns a macro as a modulator, on the same screens:
 - The knob of a value sets the amount, and an amount of 0 removes the connection.
 - A macro has a badge with its number, as a modulator has. The badge of a modulator is round, and that of a macro is square. Key tracking has a badge with a piano key. The shapes differ, so nobody needs a colour to tell them apart.
 - Key tracking is a choice only for a synthesizer (Section 5 of `docs/design/modulation.md`). On the other tracks, ALGORITHM stops at macro 4. If key tracking is selected and the knob belongs to a drum track or a sampler, as on the mixer, the knob does nothing, and the selected track stays.
-- A track has at most 32 connections. If the last turn found no room, the badges of the sources that use up the connections are red, as for the modulators today.
+- A track has at most 32 connections. If the last turn found no room, the badges of the sources that use up the connections are red, as for the modulators, and a red sign over the curve reads "32/32" (proposal). Both stay until the next turn or press. The sign says what is full without the colour.
 - LFO with EDIT opens the four modulators, as before. If a macro is selected, or key tracking on a synthesizer, it opens the list of what this source moves, because such a source has no page. HOME leads from there to the four modulators, and the modulator in the frame is then the selected source again. EDIT stays a press and LFO a hold, so the rule of OD-217 holds.
 
 While a track is armed, the overview shows its macros:
@@ -869,7 +869,8 @@ The present code changes `Mix`, `Release`, `Cutoff`, and `Detune` with knobs 1 t
 
 - `Mode` and `Unison` are decided (OD-239). The left half of page 7 draws a line for each voice. The lines of one note begin together and drift apart, and the notes that can sound at once lie above each other. With `Poly`, a note symbol with a number says how many these are: 4, 2, 1, and 1 for a `Unison` from 1 to 4. The user thus sees why a chord gets thinner. The right half shows where the voices of one note stand between left and right. The card of the voices has the same lines without the number (proposal).
 - The filter also has a choice of its slope (OD-208). Knob 1 of the page of the filter chooses the type and the slope together, as in "Low 6, Low 12, Low 24, Band...".
-- `Key track` and the four values of the sub oscillator do not exist yet. Their names and details are proposals in Section 4.4 of `docs/design/engine.md`.
+- The four values of the sub oscillator do not exist yet. Their names and details, and those of `Key track`, are proposals in Section 4.4 of `docs/design/engine.md`.
+- The picture of the filter shows the cutoff that is set, which a note at C2 has. It does not move with `Key track`, because the notes of a chord have different cutoffs (proposal).
 - While `Sub level` is 0, the other three values of page 3 have no effect and are dim (proposal).
 - `Glide when` has the entries `Always` and `Connected`. With `Connected`, only connected notes glide.
 - `Legato` depends on connected notes too. With `On`, the envelope of the loudness goes on through connected notes.

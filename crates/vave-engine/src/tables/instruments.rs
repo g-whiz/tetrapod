@@ -74,7 +74,10 @@ const fn octaves(number: u8, name: &'static str) -> Descriptor {
 pub static SYNTHESIZER: ModuleDescriptor =
     ModuleDescriptor::declare(ModuleKind::new(3), &SYNTHESIZER_PARAMETERS);
 
-static SYNTHESIZER_PARAMETERS: [Descriptor; 24] = [
+/// The octaves by which the cutoff rises with each octave of the pitch.
+const KEY_TRACK: Curve = Curve::Linear { min: 0.0, max: 2.5 };
+
+static SYNTHESIZER_PARAMETERS: [Descriptor; 25] = [
     choice(0, "Osc 1 shape", SHAPES, 1),
     width(1, "Osc 1 width"),
     choice(2, "Osc 2 shape", SHAPES, 1),
@@ -112,6 +115,9 @@ static SYNTHESIZER_PARAMETERS: [Descriptor; 24] = [
         Norm::saturating(13_107),
     ),
     Descriptor::new(23, "Spread", Unit::Percent, SHARE, Norm::HALF),
+    Descriptor::new(24, "Key track", Unit::Percent, KEY_TRACK, Norm::ZERO)
+        .per_voice()
+        .added_later(),
 ];
 
 const DETUNE: Curve = Curve::Square { max: 1.0 };
