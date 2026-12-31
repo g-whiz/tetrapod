@@ -66,6 +66,6 @@ pub use projects::{
     Miniature, ProjectMemory, ProjectNumber, ProjectRequest, RequestOutcome, StoredProject,
 };
 pub use schedule::{Schedule, Turn};
-pub use session::{Session, SessionParts, TrackKind};
+pub use session::{NotShown, Session, SessionParts, TrackKind};
 pub use shown::Shown;
 pub use sound::{HitIndex, HitKind, KitSound, Sounds, SynthesizerSound};

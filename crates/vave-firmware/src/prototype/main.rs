@@ -21,6 +21,10 @@ mod service;
 mod stop;
 #[path = "../vector.rs"]
 mod vector;
+#[cfg_attr(
+    feature = "store",
+    expect(dead_code, reason = "this image keeps no projects in the flash")
+)]
 #[path = "../zeros.rs"]
 mod zeros;
 

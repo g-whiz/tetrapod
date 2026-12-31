@@ -10,7 +10,10 @@ use vave_ui::{
     Interface, Miniature, ProjectNumber, ProjectRequest, RequestOutcome, Session, StoredProject,
 };
 
-use crate::stored::{open_project, write_project};
+use crate::{
+    KeepError,
+    stored::{open_project, write_project},
+};
 
 /// What a [`Keeper`] keeps outside of the stack.
 pub struct KeeperMemory {
@@ -69,6 +72,7 @@ impl Default for KeeperMemory {
 pub struct Keeper<'a, F> {
     store: Store<F>,
     memory: &'a mut KeeperMemory,
+    last_error: Option<KeepError>,
 }
 
 impl<'a, F: ProjectFlash> Keeper<'a, F> {
@@ -77,6 +81,7 @@ impl<'a, F: ProjectFlash> Keeper<'a, F> {
         Self {
             store: Store::scan(flash),
             memory,
+            last_error: None,
         }
     }
 
@@ -89,6 +94,12 @@ impl<'a, F: ProjectFlash> Keeper<'a, F> {
     #[must_use]
     pub fn into_flash(self) -> F {
         self.store.into_flash()
+    }
+
+    /// Returns why the last request has failed, or nothing if it has not.
+    #[must_use]
+    pub const fn last_error(&self) -> Option<KeepError> {
+        self.last_error
     }
 
     /// Lets the interface show the list of projects if there is one, and the empty project in
@@ -104,19 +115,27 @@ impl<'a, F: ProjectFlash> Keeper<'a, F> {
         interface.offer_projects(&stored, is_new.then(ProjectNumber::default));
     }
 
-    /// Saves the session as the first project of an erased flash, and offers it as the open one.
-    /// Returns `false` if it could not be saved, and offers it all the same.
-    pub fn offer_as_first(&mut self, interface: &mut Interface, session: &mut Session) -> bool {
+    /// Saves the session as the first project of an erased flash, and offers it as the open one,
+    /// also after an error.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason why the session could not be saved.
+    pub fn offer_as_first(
+        &mut self,
+        interface: &mut Interface,
+        session: &mut Session,
+    ) -> Result<(), KeepError> {
         let first = ProjectNumber::default();
-        let is_saved =
-            write_project(session, &mut self.memory.project) && self.save(first, &mut || ());
+        let saved = write_project(session, &mut self.memory.project)
+            .and_then(|()| self.save(first, &mut || ()));
         let mut stored = [StoredProject::Empty; 4];
-        if is_saved {
+        if saved.is_ok() {
             stored[0] = StoredProject::Ready(Miniature::of(session.song()));
             session.set_saved();
         }
         interface.offer_projects(&stored, Some(first));
-        is_saved
+        saved
     }
 
     /// Reads a project from the flash, which leaves it in the memory if it can be read.
@@ -127,7 +146,7 @@ impl<'a, F: ProjectFlash> Keeper<'a, F> {
         let is_empty = state.is_some_and(|state| state.content() == SlotContent::Empty);
         if is_empty && !is_older {
             StoredProject::Empty
-        } else if !self.load(number) {
+        } else if self.load(number).is_err() {
             StoredProject::Unreadable
         } else {
             let miniature = Miniature::of(self.memory.project.song());
@@ -142,7 +161,7 @@ impl<'a, F: ProjectFlash> Keeper<'a, F> {
     /// Does what the interface asks for, while the song is stopped. The caller calls this after
     /// each event.
     ///
-    /// `between` runs after each step of a write. A step erases one sector or writes one page at
+    /// `between` runs between two steps of a write. A step erases one sector or writes one page at
     /// most, so the caller can do what cannot wait for the end. The interface takes no presses
     /// and no turns meanwhile, so the session stays as it is.
     pub fn serve(
@@ -153,30 +172,32 @@ impl<'a, F: ProjectFlash> Keeper<'a, F> {
     ) {
         while let Some(request) = interface.project_request() {
             let place = request.place();
-            let (is_done, stored) = match request {
+            let (result, stored) = match request {
                 ProjectRequest::Save(number) => {
-                    let is_done = write_project(session, &mut self.memory.project)
-                        && self.save(number, &mut || between(interface, session));
-                    (is_done, self.look_at(place))
+                    let result = write_project(session, &mut self.memory.project)
+                        .and_then(|()| self.save(number, &mut || between(interface, session)));
+                    (result, self.look_at(place))
                 }
                 ProjectRequest::Open(number) => self.open(number, session),
                 ProjectRequest::Copy(from, to) => {
-                    let is_done =
-                        self.load(from) && self.save(to, &mut || between(interface, session));
-                    (is_done, self.look_at(place))
+                    let result = self
+                        .load(from)
+                        .and_then(|()| self.save(to, &mut || between(interface, session)));
+                    (result, self.look_at(place))
                 }
                 ProjectRequest::Delete(number) => {
-                    let is_done = self.delete(number, &mut || between(interface, session));
-                    (is_done, self.look_at(place))
+                    let result = self.delete(number, &mut || between(interface, session));
+                    (result, self.look_at(place))
                 }
             };
-            let outcome = if is_done {
+            self.last_error = result.err();
+            let outcome = if result.is_ok() {
                 RequestOutcome::Done
             } else {
                 RequestOutcome::Failed
             };
             interface.finish_project_request(session, outcome, &stored);
-            if !is_done {
+            if result.is_err() {
                 self.look_at_others(place, interface);
             }
         }
@@ -198,43 +219,45 @@ impl<'a, F: ProjectFlash> Keeper<'a, F> {
         }
     }
 
-    fn load(&mut self, number: ProjectNumber) -> bool {
+    fn load(&mut self, number: ProjectNumber) -> Result<(), KeepError> {
         let KeeperMemory { project, scratch } = &mut *self.memory;
-        slot(number).is_some_and(|slot| {
-            let load = self.store.load(slot, &CATALOGUE, scratch, project);
-            load.is_ok()
-        })
+        let slot = slot(number).ok_or(KeepError::Unreadable)?;
+        let load = self.store.load(slot, &CATALOGUE, scratch, project);
+        load.map_err(|_reason| KeepError::Unreadable)
     }
 
     /// Returns whether the project is open now, and what its place holds.
-    fn open(&mut self, number: ProjectNumber, session: &mut Session) -> (bool, StoredProject) {
+    fn open(
+        &mut self,
+        number: ProjectNumber,
+        session: &mut Session,
+    ) -> (Result<(), KeepError>, StoredProject) {
         let stored = self.look_at(number);
-        let is_open = match stored {
+        let result = match stored {
             StoredProject::Empty => {
                 session.open_empty();
-                true
+                Ok(())
             }
             StoredProject::Ready(_) | StoredProject::Older(_) => {
                 open_project(&self.memory.project, session)
             }
-            StoredProject::Unreadable => false,
+            StoredProject::Unreadable => Err(KeepError::Unreadable),
         };
-        (is_open, stored)
+        (result, stored)
     }
 
     /// Saves the project of the memory. The user asked to save over what the place holds, so this
     /// also replaces a damaged newer version of the same place, but none of another one.
     #[inline(never)]
-    fn save(&mut self, number: ProjectNumber, between: &mut impl FnMut()) -> bool {
-        let Some(slot) = slot(number) else {
-            return false;
-        };
-        match self.save_over(slot, None, between) {
+    fn save(&mut self, number: ProjectNumber, between: &mut impl FnMut()) -> Result<(), KeepError> {
+        let slot = slot(number).ok_or(KeepError::NoGoodPlace)?;
+        let result = match self.save_over(slot, None, between) {
             Err(SaveError::DamagedCopy(copy)) if copy.slot() == slot => {
-                self.save_over(slot, Some(copy), between).is_ok()
+                self.save_over(slot, Some(copy), between)
             }
-            result => result.is_ok(),
-        }
+            result => result,
+        };
+        Ok(result?)
     }
 
     fn save_over(
@@ -254,26 +277,28 @@ impl<'a, F: ProjectFlash> Keeper<'a, F> {
     }
 
     #[inline(never)]
-    fn delete(&mut self, number: ProjectNumber, between: &mut impl FnMut()) -> bool {
-        slot(number).is_some_and(|slot| match self.store.delete(slot, None) {
-            None => true,
-            Some(mut delete) => finish(|| delete.step(), between).is_ok(),
-        })
+    fn delete(
+        &mut self,
+        number: ProjectNumber,
+        between: &mut impl FnMut(),
+    ) -> Result<(), KeepError> {
+        let slot = slot(number).ok_or(KeepError::NoGoodPlace)?;
+        if let Some(mut delete) = self.store.delete(slot, None) {
+            finish(|| delete.step(), between)?;
+        }
+        Ok(())
     }
 }
 
-/// Goes through the steps of a write.
+/// Goes through the steps of a write, with `between` only where another step follows.
 fn finish<E>(
     mut step: impl FnMut() -> Result<Progress, E>,
     between: &mut impl FnMut(),
 ) -> Result<(), E> {
-    loop {
-        let progress = step();
+    while step()? == Progress::Working {
         between();
-        if progress? == Progress::Done {
-            return Ok(());
-        }
     }
+    Ok(())
 }
 
 fn slot(number: ProjectNumber) -> Option<ProjectSlot> {

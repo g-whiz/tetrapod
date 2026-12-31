@@ -27,27 +27,47 @@ pub struct SessionParts<'a> {
     pub settings: [Command; 3],
 }
 
+/// A stored project has something that no screen shows, so the next save would lose it.
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "the refusal has no other reason, and none that names the part"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotShown;
+
+impl core::fmt::Display for NotShown {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.write_str("project with parts that no screen shows")
+    }
+}
+
+impl core::error::Error for NotShown {}
+
 impl Session {
     /// Returns the commands that give a sequencer the tempo of the session, the key and the
     /// mode of its project, and the time for which its launches wait.
     #[must_use]
     pub fn settings(&self) -> [Command; 3] {
+        self.playback().commands()
+    }
+
+    pub(super) fn playback(&self) -> Playback {
         let status = self.status(NO_SOUND);
-        let (key, mode) = self.mode;
-        [
-            Command::Tempo(status.tempo()),
-            Command::Mode(key, mode),
-            Command::Quantization(status.quantization()),
-        ]
+        Playback {
+            tempo: status.tempo(),
+            mode: self.mode,
+            quantization: status.quantization(),
+        }
     }
 
     /// Stops playback and replaces the project by a stored one. The breaks stay.
     ///
-    /// Returns `false` and changes nothing if a patch has something that no screen shows, such
-    /// as another instrument or the value of a macro.
-    #[must_use = "a refused project is not open"]
+    /// # Errors
+    ///
+    /// Returns [`NotShown`] and changes nothing if a patch has something that no screen shows,
+    /// such as another instrument or the value of a macro.
     #[inline(never)]
-    pub fn open_parts(&mut self, parts: &SessionParts<'_>) -> bool {
+    pub fn open_parts(&mut self, parts: &SessionParts<'_>) -> Result<(), NotShown> {
         let tracks = || TrackIndex::all().zip(parts.patches);
         let can_read = tracks().all(|(track, patch)| {
             Sounds::can_read(track, patch)
@@ -55,7 +75,7 @@ impl Session {
                 && Modulation::can_read(patch)
         });
         if !can_read {
-            return false;
+            return Err(NotShown);
         }
         self.sequencer.reset();
         self.history.clear();
@@ -69,7 +89,7 @@ impl Session {
             self.modulation.read(track, patch);
         }
         self.finish_opening(parts.settings);
-        true
+        Ok(())
     }
 
     /// Stops playback and opens an empty project. The breaks stay.

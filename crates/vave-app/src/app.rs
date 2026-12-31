@@ -306,10 +306,11 @@ impl App {
     }
 
     /// Saves the song as the first of the `projects`, whose flash is erased. The interface
-    /// offers them from then on. Returns `false` if the song could not be saved.
+    /// offers them from then on. Returns whether the song could be saved.
     pub fn offer_projects<F: ProjectFlash>(&mut self, projects: &mut Keeper<'_, F>) -> bool {
         self.interface.set_asks_to_save(true);
-        projects.offer_as_first(self.interface, self.session)
+        let saved = projects.offer_as_first(self.interface, self.session);
+        saved.is_ok()
     }
 
     /// Lets the user choose one of the saved `projects`, or starts with an empty one if there

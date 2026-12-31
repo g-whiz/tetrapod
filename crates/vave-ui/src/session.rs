@@ -2,7 +2,7 @@ mod live;
 mod modulation;
 mod parts;
 
-pub use parts::SessionParts;
+pub use parts::{NotShown, SessionParts};
 
 use vave_engine::{
     Recording,
@@ -471,18 +471,13 @@ impl Session {
     /// caller goes on.
     #[inline(never)]
     pub(crate) fn copy_to(&self, content: &mut Content) {
-        let status = self.status(NO_SOUND);
         content.song.clone_from(&self.song);
         content.mixer = self.mixer.without_throws();
         content.chops.clone_from(&self.chops);
         content.sounds.clone_from(&self.sounds);
         content.modulation.copy_from(&self.modulation);
         content.effects = self.effects;
-        content.playback = Playback {
-            tempo: status.tempo(),
-            mode: self.mode,
-            quantization: status.quantization(),
-        };
+        content.playback = self.playback();
     }
 
     /// Stops playback and replaces the project, by an empty one if there is no content.

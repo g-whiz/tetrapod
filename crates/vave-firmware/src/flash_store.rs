@@ -109,13 +109,10 @@ fn keep(answer: &FlashAnswer) {
     }
 }
 
-/// Tells the host why the driver has refused the last write, or that it has not.
-pub(crate) fn note_refusal(refusal: Option<Refusal>) {
+/// Tells the host why the last write or the last look has failed, or 0 if it has not.
+pub(crate) fn note_reason(refusal: u8) {
     if let Some(answer) = FlashAnswer::from_message(answer()) {
-        keep(&FlashAnswer {
-            refusal: refusal.map_or(0, |refusal| refusal as u8),
-            ..answer
-        });
+        keep(&FlashAnswer { refusal, ..answer });
     }
 }
 
@@ -140,8 +137,8 @@ pub(crate) fn look_beside(flash: &mut StoreFlash<Device>, player: &mut Player) {
             flash.turn_off(Refusal::SecondProcessor);
         }
     }
-    if flash.fault().is_some() {
-        note_refusal(flash.fault());
+    if let Some(refusal) = flash.fault() {
+        note_reason(refusal as u8);
     }
 }
 

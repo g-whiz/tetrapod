@@ -7,6 +7,7 @@ use vave_seq::{Command, TRACKS, TrackIndex};
 use vave_ui::{Effects, Mixer, Session, SessionParts, Strip, TrackKind};
 
 use crate::{
+    KeepError,
     changes::{self, MASTER_LEVEL, Screens},
     sound::PAD_VOICES,
 };
@@ -14,14 +15,17 @@ use crate::{
 /// The shared place of the mixer.
 const MIXER_PLACE: usize = 0;
 
-/// Writes the session to `project`, whatever it held. Returns `false` if a part of the session
-/// does not fit, and then `project` is not whole.
+/// Writes the session to `project`, whatever it held.
 ///
 /// The project gets neither the solos nor the throws, nor the settings of a kind of modulator
 /// that a slot does not use. It takes far longer than a block.
-#[must_use = "a project that is not whole must not be saved"]
+///
+/// # Errors
+///
+/// Returns [`KeepError::DoesNotFit`] if a part of the session does not fit. Then `project` is
+/// not whole.
 #[inline(never)]
-pub fn write_project(session: &Session, project: &mut Project) -> bool {
+pub fn write_project(session: &Session, project: &mut Project) -> Result<(), KeepError> {
     let screens = Screens {
         sounds: session.sounds(),
         mixer: session.mixer(),
@@ -55,7 +59,11 @@ pub fn write_project(session: &Session, project: &mut Project) -> bool {
     }
     let shared = project.shared_mut();
     *shared = [SharedModule::EMPTY; SHARED_PLACES];
-    is_whole & write_mixer(session, &mut shared[MIXER_PLACE])
+    if is_whole & write_mixer(session, &mut shared[MIXER_PLACE]) {
+        Ok(())
+    } else {
+        Err(KeepError::DoesNotFit)
+    }
 }
 
 fn write_mixer(session: &Session, place: &mut SharedModule) -> bool {
@@ -95,14 +103,17 @@ fn can_read_channels(project: &Project, strips: &[Strip; TRACKS]) -> bool {
     })
 }
 
-/// Opens `project` in the session, which stops and keeps its breaks. Returns `false` and
-/// changes nothing if the project has something that no screen shows.
-#[must_use = "a refused project is not open"]
+/// Opens `project` in the session, which stops and keeps its breaks.
+///
+/// # Errors
+///
+/// Returns [`KeepError::NotShown`] and changes nothing if the project has something that no
+/// screen shows.
 #[inline(never)]
-pub fn open_project(project: &Project, session: &mut Session) -> bool {
+pub fn open_project(project: &Project, session: &mut Session) -> Result<(), KeepError> {
     let mixer = &project.shared()[MIXER_PLACE];
     if !can_read_shared(project.shared()) {
-        return false;
+        return Err(KeepError::NotShown);
     }
     let mut tracks = TrackIndex::all().zip(project.patches());
     let strips = [(); TRACKS].map(|()| {
@@ -112,7 +123,7 @@ pub fn open_project(project: &Project, session: &mut Session) -> bool {
         })
     });
     if !can_read_channels(project, &strips) {
-        return false;
+        return Err(KeepError::NotShown);
     }
     let sends = Effects::default();
     let sends = sends.sends().fold(sends, |effects, (number, value)| {
@@ -120,14 +131,17 @@ pub fn open_project(project: &Project, session: &mut Session) -> bool {
     });
     let mut chops = Session::KINDS.iter().zip(project.chops());
     let Some((_, chops)) = chops.find(|(kind, _)| **kind == TrackKind::Sampler) else {
-        return false;
+        return Err(KeepError::NotShown);
     };
-    session.open_parts(&SessionParts {
+    let parts = SessionParts {
         song: project.song(),
         patches: project.patches(),
         chops,
         mixer: Mixer::new(strips),
         sends,
         settings: project.settings().commands(),
-    })
+    };
+    session
+        .open_parts(&parts)
+        .map_err(|_not_shown| KeepError::NotShown)
 }

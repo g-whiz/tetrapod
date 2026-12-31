@@ -16,6 +16,10 @@ mod panel_lines {
 #[cfg(target_os = "none")]
 #[path = "no_recovery.rs"]
 mod recovery;
+#[cfg_attr(
+    feature = "store",
+    expect(dead_code, reason = "this image keeps no projects in the flash")
+)]
 mod zeros;
 
 use core::hint::black_box;

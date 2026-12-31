@@ -2,15 +2,15 @@
 
 use core::{cell::Cell, num::NonZeroU32};
 
-use vave_demo::{Frame, Keeper, KeeperMemory, RamFlash, write_project};
-use vave_engine::{CHANNEL, MIXER, chops::Chop};
+use vave_demo::{Frame, KeepError, Keeper, KeeperMemory, RamFlash, open_project, write_project};
+use vave_engine::{CHANNEL, KIT, MIXER, chops::Chop};
 use vave_mod::{
     Amount, Connection, ConnectionIndex, Curve, MacroIndex, Modulator, ModulatorKind, Norm, Patch,
     PatchChange, Place, Scope, SlotIndex, Source,
 };
 use vave_project::{
-    FlashError, FlashPlace, PAGE_BYTES, PLACE_BYTES, PageIndex, Project, ProjectFlash, ProjectSlot,
-    SectorIndex, SharedModule, write_copy,
+    FlashError, FlashPlace, PAGE_BYTES, PLACE_BYTES, PageIndex, Progress, Project, ProjectFlash,
+    ProjectSlot, SectorIndex, SharedModule, Store, write_copy,
 };
 use vave_seq::{ClipIndex, Command, Key as MusicalKey, Launch, Mode, TRACKS, TrackIndex};
 use vave_ui::canvas::{Canvas, Colour, Pixels, ROWS, WIDTH};
@@ -149,7 +149,7 @@ impl Device {
 /// Returns the project that a save would write.
 fn project_of(session: &Session) -> Box<Project> {
     let mut project = Box::new(Project::new());
-    assert!(write_project(session, &mut project));
+    write_project(session, &mut project).unwrap();
     project
 }
 
@@ -344,8 +344,8 @@ fn modulators_that_move_the_mixer_and_an_effect_come_back() {
     assert!(is_same);
     let mut other = Box::new(later.session.clone());
     let mut project = Box::new(Project::new());
-    assert!(write_project(&device.session, &mut project));
-    assert!(vave_demo::open_project(&project, &mut other));
+    write_project(&device.session, &mut project).unwrap();
+    open_project(&project, &mut other).unwrap();
     let is_same = play(&other) == play(&later.session);
     assert!(is_same);
 }
@@ -712,7 +712,7 @@ fn a_save_over_a_damaged_newer_version_ends_the_fault() {
 /// Returns whether a project is refused, or a save after it writes the same bytes.
 fn is_refused_or_kept(project: &Project) -> (bool, bool) {
     let mut session = Box::new(Session::new());
-    if !vave_demo::open_project(project, &mut session) {
+    if open_project(project, &mut session).is_err() {
         return (true, true);
     }
     (false, stored(&session) == bytes_of(project))
@@ -765,6 +765,84 @@ fn a_project_with_the_value_of_a_macro_is_refused() {
             );
         }
     }
+}
+
+/// Returns a change of a patch after which no screen shows all of it.
+type Change = fn(&Patch) -> PatchChange;
+
+#[test]
+fn a_project_that_no_screen_can_show_is_refused_and_changes_nothing() {
+    let changes: [(&str, Change); 3] = [
+        ("another instrument", |_| {
+            PatchChange::Module(Place::Instrument, Some(&KIT))
+        }),
+        ("an unknown insert", |_| {
+            let insert = vave_mod::InsertIndex::new(0).unwrap();
+            PatchChange::Module(Place::Insert(insert), Some(&CHANNEL))
+        }),
+        ("an unknown connection", |patch| {
+            let level = patch.parameter(Place::Channel, 4).unwrap();
+            let connection = Connection::new(Source::NoteLevel, level, Amount::new(5).unwrap());
+            PatchChange::Connection(ConnectionIndex::new(0).unwrap(), Some(connection))
+        }),
+    ];
+    let mut session = Box::new(Session::new());
+    fill_with_demo(&mut session).unwrap();
+    let before = stored(&session);
+    let empty = project_of(&Session::new());
+    for (what, change) in changes {
+        let mut project = empty.clone();
+        let patch = &mut project.parts_mut().1[1];
+        let change = change(patch);
+        patch.apply(&change).unwrap();
+        let opened = open_project(&project, &mut session);
+        assert_eq!(opened, Err(KeepError::NotShown), "{what}");
+        let is_same = stored(&session) == before;
+        assert!(is_same, "{what}");
+    }
+}
+
+#[test]
+fn a_failed_request_tells_why_until_the_next_one_works() {
+    for (failure, reason) in [
+        (Failure::Refuses, KeepError::FlashRefused),
+        (Failure::DoesNothing, KeepError::NoGoodPlace),
+    ] {
+        let mut device = Device::with_failure(Box::new(RamFlash::new()), failure);
+        fill_with_demo(&mut device.session).unwrap();
+        device.turn(Knob::One, 1);
+        device.writes.set(0);
+        device.tap(Button::Save);
+        assert_eq!(device.keeper.last_error(), Some(reason), "{failure:?}");
+        device.writes.set(u32::MAX);
+        device.time += 1_100;
+        device.tap(Button::Save);
+        assert_eq!(device.keeper.last_error(), None, "{failure:?}");
+    }
+}
+
+#[test]
+fn the_caller_gets_a_turn_only_between_two_steps_of_a_write() {
+    let mut device = Device::new(Box::new(RamFlash::new()));
+    fill_with_demo(&mut device.session).unwrap();
+    device.turn(Knob::One, 1);
+    device.tap(Button::Save);
+    let mut flash = device.keeper.into_flash().flash;
+    let mut device = Device::new(copy_of(&*flash));
+    let mut store = Store::scan(&mut *flash);
+    let mut delete = store.delete(ProjectSlot::new(0).unwrap(), None).unwrap();
+    let mut steps = 1;
+    while delete.step().unwrap() == Progress::Working {
+        steps += 1;
+    }
+    device.tap(Button::Edit);
+    device.turn(Knob::Select, 1);
+    device.tap(Button::Sel);
+    assert_eq!(device.interface.screen(), Screen::DeleteQuestion);
+    device.steps = 0;
+    device.tap(Button::Sel);
+    assert_eq!(device.interface.screen(), Screen::Projects);
+    assert_eq!(device.steps, steps - 1);
 }
 
 #[test]
@@ -860,7 +938,7 @@ fn a_new_project_does_not_get_the_key_of_the_one_before() {
     let mut project = project_of(&session);
     let settings = project.settings_mut();
     *settings = settings.with_mode(MusicalKey::new(2).unwrap(), Mode::Dorian);
-    assert!(vave_demo::open_project(&project, &mut session));
+    open_project(&project, &mut session).unwrap();
     session.open_empty();
     let is_empty = stored(&session) == empty;
     assert!(is_empty);

@@ -420,8 +420,8 @@ impl Sound {
     ) -> Result<(), EditError> {
         session.set_breaks(self.breaks);
         vave_ui::fill_with_demo(session)?;
-        let is_saved = projects.offer_as_first(interface, session);
-        debug_assert!(is_saved, "the demo fits into a project");
+        let saved = projects.offer_as_first(interface, session);
+        debug_assert!(saved.is_ok(), "the demo fits into a project");
         interface.set_asks_to_save(true);
         Ok(())
     }

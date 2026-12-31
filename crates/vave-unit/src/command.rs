@@ -66,7 +66,10 @@ Talks to the FM-1 that is connected to this computer over USB MIDI.
                  unit off for at least 10 s and on again
   flash-chip     ask a build that has looked at the flash chip at its start what
                  it has found, and print the answer. The refusal is 0 when
-                 every look has passed, or the number of a refusal of vave-hal
+                 every look has passed, or the number of a refusal of vave-hal.
+                 In a build that saves projects, it is the reason why the last
+                 request for a project has failed, and from 64 on that is the
+                 number of a KeepError of vave-demo
   write-sector   print the state of a build that may write one sector of the flash,
                  and send it the command. The first one restarts the unit, which
                  is then prepared, and the count of starts has to be 0. The second

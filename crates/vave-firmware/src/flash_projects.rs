@@ -6,7 +6,6 @@
 
 use core::{
     cell::Cell,
-    mem,
     sync::atomic::{AtomicU32, Ordering},
 };
 
@@ -16,7 +15,7 @@ use fm1::{
     time::cycles,
 };
 use static_cell::{ConstStaticCell, StaticCell};
-use vave_app::{App, BLOCK_FRAMES, Block, Input, Keeper, KeeperMemory, Pause, Time};
+use vave_app::{App, BLOCK_FRAMES, Block, Input, KeepError, Keeper, KeeperMemory, Pause, Time};
 use vave_hal::{Device, Refusal, StoreFlash};
 use vave_project::{
     FlashError, FlashPlace, PAGE_BYTES, PLACE_BYTES, PageIndex, ProjectFlash, SectorIndex,
@@ -24,20 +23,14 @@ use vave_project::{
 use vave_recovery::Path;
 
 use crate::{
-    end_step,
+    LIGHTS_MILLIS, end_step,
     flash_store::{self, BATTERY_LIMIT, PAUSE_TICKS, in_the_dark},
     now, recovery, scanner,
     second_core::Player,
-    send,
+    send, zeros,
 };
 
-/// Zeros take no room in the flash, where an empty project would take 16.7 KB. The start-up code
-/// writes them before anything else runs.
-static MEMORY: ConstStaticCell<KeeperMemory> = ConstStaticCell::new(ZEROS);
-#[expect(unsafe_code, reason = "Rust has no safe form of a value of zeros")]
-// SAFETY: The compiler checks the value of a constant, and refuses one with a field that zeros do
-// not fit.
-const ZEROS: KeeperMemory = unsafe { mem::zeroed() };
+static MEMORY: ConstStaticCell<KeeperMemory> = ConstStaticCell::new(zeros::KEEPER);
 /// When the last operation ended, or when the flash was opened.
 static LAST_END: AtomicU32 = AtomicU32::new(0);
 
@@ -133,17 +126,18 @@ impl Projects {
         };
         if !request.writes() {
             app.serve_projects(&mut self.0, |_| ());
+            self.note_reason();
             return true;
         }
         let output = self.0.flash_mut().output;
         output.stream.set(stream.take());
         player.park();
         if let Err(refusal) = self.open() {
-            flash_store::note_refusal(Some(refusal));
+            flash_store::note_reason(refusal as u8);
             app.refuse_request(&mut self.0);
         } else {
             let mut volume = None;
-            let mut last = now();
+            let mut last = Moments::default();
             app.serve_projects(&mut self.0, |pause| {
                 output.rest(|| {
                     go_on(pause, display, &mut last, &mut volume);
@@ -152,12 +146,26 @@ impl Projects {
             if let Some(volume) = volume {
                 app.take(volume, now());
             }
-            flash_store::note_refusal(self.0.flash_mut().flash.last_refusal());
+            self.note_reason();
         }
         self.0.flash_mut().flash.close();
         *stream = output.stream.take();
         player.resume();
         true
+    }
+
+    /// Tells the host why the last request has failed. A fault that keeps the driver off comes
+    /// first.
+    fn note_reason(&mut self) {
+        let error = self.0.last_error();
+        let flash = &self.0.flash_mut().flash;
+        let refusal = match error {
+            Some(KeepError::FlashRefused) => flash.last_refusal(),
+            _ => flash.fault(),
+        };
+        flash_store::note_reason(
+            refusal.map_or_else(|| error.map_or(0, KeepError::code), |refusal| refusal as u8),
+        );
     }
 
     fn open(&mut self) -> Result<(), Refusal> {
@@ -190,16 +198,24 @@ impl Output {
     }
 }
 
-/// Takes what the panel tells once a millisecond, and draws.
+/// When the panel was read last during a write, and when its lights were set.
+#[derive(Default)]
+struct Moments {
+    inputs: Option<Time>,
+    lights: Option<Time>,
+}
+
+/// Takes what the panel tells once a millisecond, sets its lights as often as the main loop does,
+/// and draws.
 fn go_on(
     pause: &mut Pause<'_>,
     display: &mut Option<Display>,
-    last: &mut Time,
+    last: &mut Moments,
     volume: &mut Option<Input>,
 ) {
     let now = now();
-    if *last != now {
-        *last = now;
+    if last.inputs != Some(now) {
+        last.inputs = Some(now);
         pause.advance(now);
         for _ in 0..scanner::INPUT_PACKETS {
             let Some(packet) = scanner::INPUTS.pop() else {
@@ -209,7 +225,13 @@ fn go_on(
                 *volume = pause.take(input, now).or(*volume);
             }
         }
-        scanner::set_lights(Some(pause.lights(now)));
+        if last
+            .lights
+            .is_none_or(|last| now.millis_since(last) >= LIGHTS_MILLIS)
+        {
+            last.lights = Some(now);
+            scanner::set_lights(Some(pause.lights(now)));
+        }
     }
     if let Some(shown) = display {
         let mut is_sent = true;
