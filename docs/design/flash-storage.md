@@ -407,7 +407,7 @@ The trial also says nothing about these cases:
 - Two faults at once, or a jump together with a fault of the chip.
 - A jump from the routine to other code, or from other code into it. In front of a write, the window is still on, and the routine then checks everything again only if it starts at its beginning.
 
-In the image `vave-store-check`, the recipe also tries the jumps in the reading routine. A jump there can send a command that Section 5.3 does not name. The chip permits no write then, so nothing changes, and the trial only counts these commands.
+In the image `vave-store-check`, the recipe also tries the jumps in the reading routine. A jump there can send a command that Section 5.3 does not name. The chip permits no write then, so nothing changes, and the trial only counts these commands. It also only counts the runs that it cuts off there after 400,000 instructions.
 
 ## 6. Tests
 

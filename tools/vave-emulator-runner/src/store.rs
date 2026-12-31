@@ -27,7 +27,8 @@ use crate::{
     saving,
     store_board::{
         APPLICATION_AREA_END, BYTE_IS_SENT, CACHE, Checked, FLASH_BASE, OLD_DATA, Scenario,
-        StoreBoard, Use, VARIANT, WrongControl, chip, ensure, index, size_of_image, store_places,
+        SpiFault, StoreBoard, Use, VARIANT, WrongControl, chip, ensure, index, size_of_image,
+        store_places,
     },
 };
 
@@ -634,7 +635,7 @@ fn faults(image: &[u8]) -> Checked {
             format!("the last commands to a busy chip are {last:x?}")
         })?;
     }
-    let spi_faults: [(&str, fn(u32) -> u32); 2] = [
+    let spi_faults: [(&str, SpiFault); 2] = [
         ("an SPI0 that is off", |control| control & !SPI_ENABLE),
         ("an old end of a byte", |control| control | BYTE_IS_SENT),
     ];

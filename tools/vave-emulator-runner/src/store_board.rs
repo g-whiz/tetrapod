@@ -48,6 +48,8 @@ const LINE: u32 = 32;
 pub(crate) const CYCLES_PER_MS: u64 = 240_000;
 /// How many cycles pass at each read of the timer while the image waits for nothing, 40 us.
 const HOPELESS_CYCLES: u64 = 9_600;
+/// Returns what the image reads in place of the control register of SPI0.
+pub(crate) type SpiFault = fn(u32) -> u32;
 /// After so many looks at the timer without a write, a routine waits for a reset. Each wait for the
 /// chip ends sooner.
 const LOOKS_OF_A_LONG_WAIT: u32 = 1_000;
@@ -176,8 +178,7 @@ pub(crate) struct StoreBoard {
     /// Registers that read as these words, whatever the image writes.
     pub(crate) fixed: BTreeMap<u32, u32>,
     pub(crate) wrong_control: Option<WrongControl>,
-    /// What the image reads in place of the control register of SPI0.
-    pub(crate) spi_fault: Option<fn(u32) -> u32>,
+    pub(crate) spi_fault: Option<SpiFault>,
     pub(crate) ignores_plain_range: bool,
     /// How often the count of the crystal reads the same after the image has set the entry of
     /// exceptions. It does so just before it starts the driver.
