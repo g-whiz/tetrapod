@@ -7,7 +7,7 @@ use vave_dsp::{
 use vave_engine::{
     BlockCosts, CHANNEL, CorePart, Cores, DISTORTION, Division, EQ, Engine, FILTER, Fault, KIT,
     Recording, ReverbPlace, SAMPLER, SYNTHESIZER, SampleFormat, StereoBlock, Track, TrackInput,
-    chops::{Chop, Chops},
+    chops::{Chop, ChopSettings, ChopSpeed, Chops},
     kit::model_descriptor,
     mixer::{DELAY_SAMPLES, Echoes, Lines, Mixer, MixerChange, Performance, ReverbWork},
     overload::{Cycles, patch_cost},
@@ -59,9 +59,53 @@ pub(super) struct Song {
     turns: Option<&'static Turns>,
     /// Whether the levels and the times of the mixer move in each block.
     moves_mixer: bool,
+    chops: SongChops,
     /// The track whose whole patch is loaded in the block of the second beat, when its old
     /// instrument has faded out.
     loaded: Option<usize>,
+}
+
+/// The chops of the samplers of a song.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SongChops {
+    /// One chop at the speed of its recording, which each note starts anew.
+    Plain,
+    /// The same with the dearest time-stretch.
+    Stretched,
+    /// Two such chops at once, of which a third one replaces one, whose tail fades out.
+    Pair,
+}
+
+impl SongChops {
+    /// The numbers of the chops that start together, first and every other time.
+    const fn numbers(self, is_first: bool) -> &'static [u8] {
+        match (self, is_first) {
+            (Self::Pair, true) => &[0, 1],
+            (Self::Pair, false) => &[2],
+            (Self::Plain | Self::Stretched, _) => &[0],
+        }
+    }
+
+    /// Returns the chops, which all play the whole recording.
+    fn chops(self) -> Chops {
+        let settings = if self == Self::Plain {
+            ChopSettings::DEFAULT
+        } else {
+            ChopSettings::DEFAULT
+                .with_speed(ChopSpeed::Free)
+                .with(ChopSettings::PITCH, Norm::ONE)
+                .with(ChopSettings::CYCLE, Norm::ZERO)
+                .with(ChopSettings::CHOKE, Norm::ZERO)
+        };
+        let mut chops = const { Chops::new() };
+        let chop = Chop::new(0, 0, SAMPLES).map(|chop| chop.with_settings(settings));
+        let count = if self == Self::Pair { 3 } else { 1 };
+        for number in 0..count {
+            let is_set = chop.is_ok_and(|chop| chops.set(number, Some(chop)).is_ok());
+            debug_assert!(is_set, "the chop was refused");
+        }
+        chops
+    }
 }
 
 /// What each track does at the start of each block of a song: its notes go on, or they all end
@@ -250,6 +294,7 @@ pub(super) const SLOWEST: Song = Song {
     level: 128,
     turns: None,
     moves_mixer: true,
+    chops: SongChops::Plain,
     loaded: None,
 };
 
@@ -266,6 +311,7 @@ pub(super) const BUSY: Song = Song {
     level: 128,
     turns: None,
     moves_mixer: false,
+    chops: SongChops::Plain,
     loaded: None,
 };
 
@@ -288,57 +334,138 @@ pub(super) const DRUMS: Song = Song {
     level: 64,
     turns: None,
     moves_mixer: false,
+    chops: SongChops::Plain,
     loaded: None,
 };
 
+/// The synthesizer with the dear insert effects, all of which move.
+const DEAR_SYNTHESIZER: Sound = Sound {
+    settings: &[
+        (2, Norm::ONE),
+        (16, Norm::HALF),
+        (17, Norm::ONE),
+        (9, Norm::saturating(12_000)),
+        (13, Norm::ZERO),
+    ],
+    inserts: Inserts::Dear,
+    moved: dear![1 3 4 5 6 8 9 19 20],
+    ..FULL_SYNTHESIZER
+};
+
+/// The kit with the same insert effects.
+const DEAR_KIT: Sound = Sound {
+    inserts: Inserts::Dear,
+    moved: dear![1 2 3 4 17 18 19 20 33 34 35 36 49 50 51 52],
+    ..FULL_KIT
+};
+
+/// The same with hits that are over soon.
+const SHORT_KIT: Sound = Sound {
+    settings: &[
+        (9, Norm::ZERO),
+        (12, Norm::ZERO),
+        (25, Norm::ZERO),
+        (28, Norm::ZERO),
+        (41, Norm::ZERO),
+        (44, Norm::ZERO),
+        (57, Norm::ZERO),
+        (60, Norm::ZERO),
+    ],
+    ..DEAR_KIT
+};
+
+/// Every parameter of the sampler moves, with the usual insert effects.
+const FULL_SAMPLER: Sound = Sound {
+    module: &SAMPLER,
+    modulators: &EVERY_MODULATOR,
+    settings: &[],
+    moved: moved![1 0 2 3 4],
+    inserts: Inserts::Usual,
+    plays: true,
+};
+
+const DEAR_SAMPLER: Sound = Sound {
+    moved: dear![1 0 2 3 4],
+    inserts: Inserts::Dear,
+    ..FULL_SAMPLER
+};
+
+/// The notes of a track go on.
+const ON: Option<u8> = None;
+
 /// Expensive sounds whose notes change in most blocks and are over soon, so another core is the
 /// busier one from block to block.
-const CHANGING: Song = {
-    const SYNTHESIZER: Sound = Sound {
-        settings: &[
-            (2, Norm::ONE),
-            (16, Norm::HALF),
-            (17, Norm::ONE),
-            (9, Norm::saturating(12_000)),
-            (13, Norm::ZERO),
-        ],
-        inserts: Inserts::Dear,
-        moved: dear![1 3 4 5 6 8 9 19 20],
-        ..FULL_SYNTHESIZER
-    };
-    const KIT: Sound = Sound {
-        settings: &[
-            (9, Norm::ZERO),
-            (12, Norm::ZERO),
-            (25, Norm::ZERO),
-            (28, Norm::ZERO),
-            (41, Norm::ZERO),
-            (44, Norm::ZERO),
-            (57, Norm::ZERO),
-            (60, Norm::ZERO),
-        ],
-        inserts: Inserts::Dear,
-        moved: dear![1 2 3 4 17 18 19 20 33 34 35 36 49 50 51 52],
-        ..FULL_KIT
-    };
-    const ON: Option<u8> = None;
-    Song {
-        tracks: [&SYNTHESIZER, &SYNTHESIZER, &KIT, &KIT],
-        drums: [ALL_HITS; 2],
-        level: 128,
-        turns: Some(&[
-            [Some(4), Some(4), Some(1), Some(0)],
-            [ON, ON, ON, ON],
-            [Some(1), ON, Some(4), Some(4)],
-            [ON, Some(0), ON, ON],
-            [Some(4), Some(1), Some(0), Some(4)],
-            [ON, Some(4), ON, ON],
-            [Some(0), ON, Some(4), Some(1)],
-            [ON, Some(1), Some(4), ON],
-        ]),
-        moves_mixer: false,
-        loaded: None,
-    }
+const CHANGING: Song = Song {
+    tracks: [&DEAR_SYNTHESIZER, &DEAR_SYNTHESIZER, &SHORT_KIT, &SHORT_KIT],
+    drums: [ALL_HITS; 2],
+    level: 128,
+    turns: Some(&[
+        [Some(4), Some(4), Some(1), Some(0)],
+        [ON, ON, ON, ON],
+        [Some(1), ON, Some(4), Some(4)],
+        [ON, Some(0), ON, ON],
+        [Some(4), Some(1), Some(0), Some(4)],
+        [ON, Some(4), ON, ON],
+        [Some(0), ON, Some(4), Some(1)],
+        [ON, Some(1), Some(4), ON],
+    ]),
+    moves_mixer: false,
+    chops: SongChops::Plain,
+    loaded: None,
+};
+
+/// The sounds of the busy song around a sampler that plays as much as it can.
+const TWO_CHOPS: Song = Song {
+    tracks: [
+        &PLAIN_KIT,
+        &FULL_SAMPLER,
+        &PLAIN_SYNTHESIZER,
+        &PLAIN_SYNTHESIZER,
+    ],
+    drums: [ALL_HITS; 2],
+    chops: SongChops::Pair,
+    ..BUSY
+};
+
+/// Three expensive kits and an expensive sampler. Two of the kits play more hits in the first half,
+/// and the third one in the second half, so no division fits both.
+const THREE_KITS: Song = Song {
+    tracks: [&DEAR_KIT, &DEAR_KIT, &DEAR_KIT, &DEAR_SAMPLER],
+    turns: Some(&[
+        [Some(4), Some(4), Some(1), Some(1)],
+        [ON; TRACKS],
+        [ON; TRACKS],
+        [ON; TRACKS],
+        [Some(1), Some(1), Some(4), Some(1)],
+        [ON; TRACKS],
+        [ON; TRACKS],
+        [ON; TRACKS],
+    ]),
+    chops: SongChops::Stretched,
+    ..BUSY
+};
+
+/// An expensive kit and an expensive sampler whose notes start again together, while the chords
+/// of two synthesizers go on.
+const KIT_WITH_CHOP: Song = Song {
+    tracks: [
+        &DEAR_KIT,
+        &DEAR_SAMPLER,
+        &PLAIN_SYNTHESIZER,
+        &PLAIN_SYNTHESIZER,
+    ],
+    turns: Some(&[
+        [Some(4), Some(1), Some(4), Some(4)],
+        [ON; TRACKS],
+        [ON; TRACKS],
+        [ON; TRACKS],
+        [Some(4), Some(1), ON, ON],
+        [ON; TRACKS],
+        [ON; TRACKS],
+        [ON; TRACKS],
+    ]),
+    chops: SongChops::Stretched,
+    ..BUSY
 };
 
 /// The usual synthesizer beside the same one with fewer parts.
@@ -384,6 +511,15 @@ pub enum PlayedSong {
     /// Two synthesizers and two drum kits with expensive patches, whose notes change in most
     /// blocks. Only the measurement of both processors plays it.
     Changing,
+    /// One drum kit and two synthesizers with usual patches, and a sampler that plays two
+    /// stretched chops and the tail of a third one. Only the measurement of both processors
+    /// plays it and the next two.
+    TwoChops,
+    /// Three drum kits and a sampler with a stretched chop, all with expensive patches.
+    ThreeKits,
+    /// A drum kit and a sampler with expensive patches whose notes start in the same block, and
+    /// two synthesizers with usual patches whose chords go on.
+    KitWithChop,
     /// A synthesizer with a usual patch, the same one without inserts, then also without
     /// modulation, and then also without notes.
     Synthesizers,
@@ -405,15 +541,20 @@ impl PlayedSong {
         Self::Changing,
     ];
 
+    /// The songs for which that measurement only compares two divisions.
+    pub const COMPARED: [Self; 3] = [Self::TwoChops, Self::ThreeKits, Self::KitWithChop];
+
     /// Returns what each track costs by the table of the engine, as
     /// [`patch_cost`](vave_engine::overload::patch_cost) adds it up, and the stage of its kernel
     /// that times this track and all others with the same instrument.
     #[must_use]
     pub fn track_costs(self) -> [(Stage, Cycles); TRACKS] {
-        self.song().tracks.map(|sound| {
+        let song = self.song();
+        let chops = song.chops.chops();
+        song.tracks.map(|sound| {
             let mut patch = Patch::new();
             set_up(&mut patch, sound);
-            (stage(&patch), patch_cost(&patch, const { &Chops::new() }))
+            (stage(&patch), patch_cost(&patch, &chops))
         })
     }
 
@@ -424,6 +565,9 @@ impl PlayedSong {
             Self::Drums => &DRUMS,
             Self::Slowest => &SLOWEST,
             Self::Changing => &CHANGING,
+            Self::TwoChops => &TWO_CHOPS,
+            Self::ThreeKits => &THREE_KITS,
+            Self::KitWithChop => &KIT_WITH_CHOP,
             Self::Synthesizers => &SYNTHESIZERS,
             Self::Others => &OTHERS,
         }
@@ -659,7 +803,7 @@ fn start_notes(song: &Song, sequencer: &mut Sequencer, block: u32) {
         } else if sound.module == &KIT {
             song.drums[usize::from(!is_first)]
         } else if sound.module == &SAMPLER {
-            &[0]
+            song.chops.numbers(is_first)
         } else {
             &chord
         };
@@ -691,10 +835,10 @@ fn take_turns(song: &Song, turns: &Turns, sequencer: &mut Sequencer, number: u32
         };
         for key in 0..VOICES {
             let source = NoteSource::Key(VOICES * track.number() + key);
-            let pitch = if sound.module == &KIT {
-                key
-            } else {
+            let pitch = if sound.module == &SYNTHESIZER {
                 45 + 4 * key + (number % 2) as u8
+            } else {
+                key
             };
             let result = match NoteNumber::new(pitch) {
                 Ok(pitch) if key < notes => {
@@ -877,9 +1021,7 @@ impl<'a> SongPlayer<'a> {
     /// Sets a new state up. It plays a block that no event reports, because the first tick
     /// of a new patch costs more than any other.
     fn set_up(&mut self, song: &Song, sequencer: SongSequencer<'_>) {
-        let chop = Chop::new(0, 0, SAMPLES);
-        let is_set = chop.is_ok_and(|chop| self.state.chops.set(0, Some(chop)).is_ok());
-        debug_assert!(is_set, "the chop was refused");
+        self.state.chops = song.chops.chops();
         for (patch, sound) in self.state.patches.iter_mut().zip(song.tracks) {
             set_up(patch, sound);
         }
@@ -1013,10 +1155,13 @@ impl<'a> SongPlayer<'a> {
         })
     }
 
-    /// Returns the division of the firmware for `song`, with the reverb in another place: the drums
-    /// and the sampler on the first processor, and the synthesizers on the second one.
+    /// Returns the division of `song` by instrument: the drums and the sampler on the first
+    /// processor, and the synthesizers on the second one, with the reverb in this place.
+    ///
+    /// With the reverb on the second processor, [`Division::FIXED`] is the same one for a song
+    /// whose first two tracks are the drums and the sampler, and another one for any other song.
     #[must_use]
-    pub fn firmware_division(song: PlayedSong, reverb: ReverbPlace) -> Division {
+    pub fn division_by_instrument(song: PlayedSong, reverb: ReverbPlace) -> Division {
         let tracks = song.song().tracks;
         let are_second = tracks.map(|sound| sound.module.kind() == SYNTHESIZER.kind());
         Division::new(are_second, reverb)

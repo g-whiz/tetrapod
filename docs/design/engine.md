@@ -511,7 +511,8 @@ Two voices fit beside the scenes of Section 8.2 of `docs/design/instrument.md`. 
 - Every case stays below the limits of 97% with turning knobs and of 20 pictures a second, and no block is late.
 - The demo song of these builds starts a chop with the length of a bar every 8 steps, or every 4 steps for the rows with a tail. Section 8.2 there gives the cost of the second voice alone, from the chops of the unchanged demo song in one group and in none.
 - The mean rises by less than the second voice costs, because CPU0 waited for CPU1 in many blocks before. With the unchanged demo song, that wait falls from about 5 to 9% of the time to about 2 to 4%.
-- On the unit, the model was up to 5% too low on CPU0. The dearest case would then need 96.1% (calculated), which is still below the limit. No build with two voices has run on the unit.
+- On the unit, the model was up to 5% too low on CPU0. The dearest case would then need 96.1% (calculated), which is still below the limit. The demo song with two voices has not run on the unit.
+- On the unit, two full voices fit beside a busy song without the display. With the time before the tracks, no block of `PlayedSong::TwoChops` took more than 785.2 thousand cycles of 928.8, which is 84.5% (measured, Section 2.5.16 of `docs/research/hardware.md`).
 
 The tracks do not use the plan for overload yet (Section 10.1). Until then, a late block has this effect, which is a proposal:
 
@@ -2649,7 +2650,7 @@ The modules `chops`, `waveform`, `voices`, `context`, `note`, `sampler`, `kit`, 
 
 ### 14.3. Division of Each Block
 
-The owner decided on 2026-12-30 that a small scheduler shares the work of each block between both cores (OD-236). Everything else in this section is a proposal. The jobs, both exchanges, the choice, and a division that is kept until a patch changes exist. The firmware still uses the fixed division (Section 6.2 of `docs/design/instrument.md`), and nothing plans each block.
+The owner decided on 2026-12-30 that a small scheduler shares the work of each block between both cores (OD-236). Everything else in this section is a proposal. The jobs, both exchanges, the choice, and a division that is kept until a patch changes exist. Nothing plans each block. The firmware still uses the fixed division, because the kept one missed a limit on the unit by 0.14 points, and the owner has not decided yet (Section 6.2 of `docs/design/instrument.md`).
 
 #### Jobs
 
@@ -2699,13 +2700,14 @@ pub fn patch_cost(patch: &Patch, chops: &Chops) -> Cycles;
 
 `patch_cost` gives what a track costs if all of its voices sound and none starts. It reads only the patch and the chops, and adds up the table of `overload::costs`:
 
-- A synthesizer has as many voices as `Mode` and `Unison` let sound, or all of them if a lane moves one of the two. A limit from outside is not counted. A sampler has one chop, and a kit has its 4 dearest hits. If any chop is stretched, the sampler counts as stretched. A second chop is not counted, although one of another choke group can sound beside it, because all chops start in one group (Section 4.2.10). The estimate is then too low by one voice.
+- A synthesizer has as many voices as `Mode` and `Unison` let sound, or all of them if a lane moves one of the two. A limit from outside is not counted. A kit has its 4 dearest hits. A sampler has one chop, or two if its chops are not all in one choke group, because two can then sound at once (Section 4.2.10). If any chop is stretched, every counted chop counts as stretched.
+- The second chop counts with its full cost. The share of the time in which two chops sound depends on the notes and on the lengths of the chops, and `patch_cost` reads no notes. For a song that rarely plays two at once, the estimate is therefore too high by up to one voice.
 - A voice has the lower cost of a usual patch only if nothing else moves than what the table names for it. A steep filter or a sine also makes a voice of a synthesizer a dear one.
 - An insert that is switched off costs nothing. A distortion without options counts with half of its cost for noise, because the sound of an instrument takes the short path of its curve more often (estimated from the kernels `song-*`).
 
 A plan for each block needs `Track::next_cost(&self, input: &TrackInput<'_>) -> Cycles` in its place, which does not exist. It adds up the table of `overload::costs` for the sounding voices, the notes that start, the inserts, and the modulation. This is the same information as a `TrackLoad` (Section 10.1), so both come from one function. The time that the last block took was rejected as the estimate. It misses each start of a note, and the slowest block then took 5 to 77 thousand cycles more in a calculation. It would also make a late block hard to repeat.
 
-With `Dividing::ByPatches`, `vave-demo` calls the function only when a patch or the speed of a chop changes, with the costs of `patch_cost`, and keeps the division until the next change. The call for each block follows if the unit confirms its gain (Section 6.2 of `docs/design/instrument.md`).
+With `Dividing::ByPatches`, `vave-demo` calls the function only when a patch changes, when the first chop is stretched or none is any more, or when two chops can sound at once or no longer can, with the costs of `patch_cost`, and keeps the division until the next change. A call for each block has little to win in the measured songs (calculated, Section 6.2 of `docs/design/instrument.md`).
 
 The estimate decides only which core does a job. A wrong one costs time and changes no bit of the sound.
 

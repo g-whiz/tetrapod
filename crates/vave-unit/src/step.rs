@@ -28,9 +28,12 @@ const MEASUREMENT_LIMIT: Duration = Duration::from_mins(20);
 const WATCH_TIME: Duration = Duration::from_secs(14);
 const ARRIVAL_LIMIT: Duration = Duration::from_secs(20);
 /// The reports of the measurement. Each status answer holds the next one.
-const REPORTS: usize = 85;
-/// The status answers after which the reports count as lost.
-const REPORT_ANSWERS: usize = 3 * REPORTS;
+const REPORTS: usize = 90;
+/// The time after which no further report is asked for. A last request can take as long as
+/// [`SILENCE_LIMIT`] more, so all of them together end within 3 minutes.
+const REPORTS_LIMIT: Duration = Duration::from_mins(2);
+/// The time from one keep-alive message to the next while the reports come.
+const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(10);
 /// The time after the measurement in which the unit times its last four cases alone.
 const LAST_CASES_TIME: Duration = Duration::from_secs(5);
 const OFF_TIME: Duration = Duration::from_secs(10);
@@ -133,7 +136,6 @@ fn undecided(error: Error) -> Error {
 /// The answers of one look at the unit.
 struct Look {
     uptime: Duration,
-    status: Status,
     answer: SecondCoreAnswer,
 }
 
@@ -158,16 +160,16 @@ impl<C: Computer> Run<'_, C> {
 
     /// Waits for the end of the step whose command the unit has got.
     fn finish(&mut self, step: Step) -> Result<(), Error> {
-        let answer = self.wait_for_end(step)?;
+        let Look { uptime, answer } = self.wait_for_end(step)?;
         self.report(Shown(answer))?;
         check_hold(answer)?;
         let outcome = answer.report.map(|report| report.outcome);
         match (step, outcome) {
             (Step::EndlessWork, Some(StepOutcome::Runs)) => self.leave_beside_work(answer),
-            (Step::BothCores, Some(StepOutcome::Passed)) => self.print_reports(),
+            (Step::BothCores, Some(StepOutcome::Passed)) => self.print_reports(uptime),
             (_, Some(StepOutcome::Passed)) => Ok(()),
             (Step::BothCores, Some(outcome @ (StepOutcome::WrongResult | StepOutcome::Late))) => {
-                match self.print_reports() {
+                match self.print_reports(uptime) {
                     Ok(()) | Err(Error::TimesIncomplete) => Err(wrong(outcome_text(outcome))),
                     Err(error) => Err(error),
                 }
@@ -179,7 +181,7 @@ impl<C: Computer> Run<'_, C> {
 
     /// Waits for a start after the command whose answer names the end of `step`. Endless
     /// work has come to its end when it runs.
-    fn wait_for_end(&mut self, step: Step) -> Result<SecondCoreAnswer, Error> {
+    fn wait_for_end(&mut self, step: Step) -> Result<Look, Error> {
         let limit = if step == Step::BothCores {
             MEASUREMENT_LIMIT
         } else {
@@ -187,11 +189,11 @@ impl<C: Computer> Run<'_, C> {
         };
         while self.since_start() < limit {
             self.computer.sleep(POLL);
-            let Look { uptime, answer, .. } = self.exchange()?;
-            if uptime > self.since_start() {
+            let look = self.exchange()?;
+            if look.uptime > self.since_start() {
                 continue;
             }
-            let Some(report) = answer.report.filter(|report| report.step == step) else {
+            let Some(report) = look.answer.report.filter(|report| report.step == step) else {
                 return Err(wrong(
                     "the unit started again and did not carry the step out",
                 ));
@@ -202,7 +204,7 @@ impl<C: Computer> Run<'_, C> {
                 _ => false,
             };
             if !goes_on {
-                return Ok(answer);
+                return Ok(look);
             }
         }
         Err(wrong("the step did not end in time"))
@@ -214,10 +216,15 @@ impl<C: Computer> Run<'_, C> {
     /// A device can refuse to open while the computer still sets it up, so a failure of the
     /// computer counts only once it lasts.
     fn exchange(&self) -> Result<Look, Error> {
+        self.ask_until_answered(Self::try_exchange)
+    }
+
+    /// Calls `ask` until it gives an answer.
+    fn ask_until_answered<T>(&self, ask: impl Fn(&Self) -> Result<T, Error>) -> Result<T, Error> {
         let last = self.computer.elapsed();
         loop {
             let found = match downloads(self.computer) {
-                Ok(0) => self.try_exchange(),
+                Ok(0) => ask(self),
                 Ok(_) => {
                     return Err(Error::Undecided(
                         "it is in download mode without a request".into(),
@@ -226,7 +233,7 @@ impl<C: Computer> Run<'_, C> {
                 Err(error) => Err(error),
             };
             let failure = match found {
-                Ok(look) => return Ok(look),
+                Ok(answer) => return Ok(answer),
                 Err(
                     failure @ (Error::NoAnswer
                     | Error::DamagedAnswer
@@ -252,7 +259,6 @@ impl<C: Computer> Run<'_, C> {
         let answer = Connection::open(self.computer, Firmware::Own)?.ask_second_core()?;
         Ok(Look {
             uptime: Duration::from_secs(status.uptime_s().into()),
-            status,
             answer,
         })
     }
@@ -298,18 +304,45 @@ impl<C: Computer> Run<'_, C> {
     }
 
     /// Prints the answers that hold the times, until each report has come. Each request takes
-    /// one report, so a lost answer comes again only after all others.
-    fn print_reports(&mut self) -> Result<(), Error> {
+    /// one report, so a lost answer comes again only after all others. The number in each answer
+    /// shows which report it holds, and a line before it says when this is not the expected one.
+    ///
+    /// A start of the unit clears the times, and `uptime` is the one of an answer before the
+    /// first report, so a lower one ends the step.
+    fn print_reports(&mut self, mut uptime: Duration) -> Result<(), Error> {
         self.computer.sleep(LAST_CASES_TIME);
-        let mut missing = [true; REPORTS];
-        for _ in 0..REPORT_ANSWERS {
-            let Look { status, .. } = self.exchange()?;
-            self.report(status)?;
-            let number = status.report_number().map(usize::from);
-            if let Some(place) = number.and_then(|number| missing.get_mut(number)) {
-                *place = false;
+        let mut reports = Reports::NONE;
+        let mut alive: Option<Duration> = None;
+        let begun = self.computer.elapsed();
+        while self.computer.elapsed().saturating_sub(begun) < REPORTS_LIMIT {
+            let now = self.computer.elapsed();
+            if alive.is_none_or(|last| now.saturating_sub(last) >= KEEP_ALIVE_INTERVAL) {
+                self.ask_until_answered(|run| ask::<_, KeepAlive>(run.computer))?;
+                alive = Some(now);
+                continue;
             }
-            if !missing.contains(&true) {
+            let status: Status = self.ask_until_answered(|run| ask(run.computer))?;
+            let last = uptime;
+            uptime = Duration::from_secs(status.uptime_s().into());
+            if uptime < last {
+                self.report(status)?;
+                return Err(wrong(
+                    "the unit started again while its times were read, so they are lost",
+                ));
+            }
+            if let Some(number) = status.report_number() {
+                match reports.take(number.into()) {
+                    Order::Next => Ok(()),
+                    Order::After { lost } => {
+                        self.report(format_args!("reports_skipped = {lost}\n"))
+                    }
+                    Order::Repeated => self.report(format_args!("report_repeated = {number}\n")),
+                    Order::Late => self.report(format_args!("report_late = {number}\n")),
+                    Order::Unknown => self.report(format_args!("report_unknown = {number}\n")),
+                }?;
+            }
+            self.report(status)?;
+            if reports.are_complete() {
                 return Ok(());
             }
         }
@@ -369,6 +402,61 @@ impl<C: Computer> Run<'_, C> {
 
     fn report(&mut self, text: impl Display) -> Result<(), Error> {
         print(self.output, text)
+    }
+}
+
+/// The reports that have come, by the numbers in their answers.
+struct Reports {
+    missing: [bool; REPORTS],
+    /// The number that the next answer should have, which follows the last one.
+    next: Option<usize>,
+}
+
+/// How the number of an answer follows the one before.
+enum Order {
+    Next,
+    /// It leaves this many numbers out.
+    After {
+        lost: usize,
+    },
+    /// It is the same.
+    Repeated,
+    /// It is an earlier one.
+    Late,
+    /// No report has it.
+    Unknown,
+}
+
+impl Reports {
+    const NONE: Self = Self {
+        missing: [true; REPORTS],
+        next: None,
+    };
+
+    /// Notes the report with this number. The numbers go round, so a number less than half a round
+    /// ahead counts as a later one, and any other as an earlier one.
+    fn take(&mut self, number: usize) -> Order {
+        let Some(place) = self.missing.get_mut(number) else {
+            return Order::Unknown;
+        };
+        *place = false;
+        let ahead = (number + REPORTS - self.next.unwrap_or(number)) % REPORTS;
+        if ahead == REPORTS - 1 {
+            return Order::Repeated;
+        }
+        if ahead >= REPORTS / 2 {
+            return Order::Late;
+        }
+        self.next = Some((number + 1) % REPORTS);
+        if ahead == 0 {
+            Order::Next
+        } else {
+            Order::After { lost: ahead }
+        }
+    }
+
+    fn are_complete(&self) -> bool {
+        !self.missing.contains(&true)
     }
 }
 

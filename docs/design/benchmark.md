@@ -1077,7 +1077,7 @@ The order is 1, 3, 4, 5 with 6, 8, and 7. Each step has a command and a start of
 | 5 | The real worker gets a job that never ends. CPU0 gives up after 100 ms, reports it, and goes on without a hold. | The unit answers for 14 s, the uptime never goes back, the fill pattern of the stacks is intact, and the counter still moves at the end | One of these is not true |
 | 6 | The same command of the host sends `7D` while the job runs. In download mode, it reads the records, and the counter of the job twice, 2 s apart. | Reason 1, a hold bit that was clear before the hold and set after it, and two equal values | Anything else |
 | 7, after 8 | The real worker runs an illegal instruction | CPU0 goes on and reports the fault, or the watchdog resets the chip and the next start reports it | No stored fault. If the fourth value is 1, the watchdog has reset the chip, so CPU0 alone took the exception. That answers the question of this step and needs no new build. |
-| 8 | The songs on one core and on both, and then the test of the shared cache | All 85 reports arrive, without a finding of the last column | A wrong result or a job after its deadline, after which the host still collects the 85 reports. Also a damaged fill pattern, or other settings of the flash controller or the supplies |
+| 8 | The songs on one core and on both, and then the test of the shared cache | All 90 reports arrive, without a finding of the last column | A wrong result or a job after its deadline, after which the host still collects the 90 reports. Also a damaged fill pattern, or other settings of the flash controller or the supplies |
 | 9 | With the 5 V of the USB ports off, the owner switches the unit off for at least 10 s and on again | P33 register `0x12` names power-on, the count is 1, and neither the marker of the mailbox nor a result is left | Any other start |
 
 No step has the number 2. Step 3 reports a failure of the hold before any reset. Each of steps 1, 3, and 4 needs two resets by the watchdog, the first of which begins the step.
@@ -1108,7 +1108,7 @@ All steps start only by a command of the host, and only in a test build. A build
 #### Rules for the Host
 
 - `just unit-step NUMBER` carries out one step, and `just unit-step-unattended NUMBER` does so without the owner. Both keep the order and refuse a step before its predecessor has passed (Section 7.3 of `docs/design/flash-gate.md`).
-- `just unit-measure-cores` carries out step 8 alone, outside a session, with nobody at a terminal (OD-235, Section 7.5 of `docs/design/flash-gate.md`). Step 8 plays the five songs and, before them, about 3 s of the demo song, both without sound. The firmware needs only a count of starts of 0 for this step. The recipe does not check that the proofs or the steps before it have passed with the build on the unit.
+- `just unit-measure-cores` carries out step 8 alone, outside a session, with nobody at a terminal (OD-235, Section 7.5 of `docs/design/flash-gate.md`). Step 8 plays its eight songs and, before them, about 3 s of the demo song, both without sound. The firmware needs only a count of starts of 0 for this step. The recipe does not check that the proofs or the steps before it have passed with the build on the unit.
 - A step waits until the count of starts is 0. Then the host sends the command and prints the result. The firmware refuses the command while the count is not 0, because a planned reset would add to earlier ones, and the third one ends in download mode. The `7D` message of step 6 needs no count, so step 6 follows at once.
 - The command sends keep-alive messages while it runs. Between two steps, less than 300 s may pass, or the core enters download mode. With the owner, the next step then refuses without a stop, and `just unit-restart` starts the unit again.
 - One rule holds for every step after its command. If no answer comes for 60 s, or the unit is in download mode without a request, the step is stopped and undecided. The host sends nothing more, and it leaves a stop that refuses every later write, restart, and step. The owner switches the unit off for at least 10 s and starts it with REC held. The command prints this.
@@ -1245,17 +1245,39 @@ Step 8 plays the four songs of Section 5.8 and a fifth one in seven ways in each
 | Both cores | The first two tracks | The other two, and then the mixer, which waits for the tracks of both cores | The block, both shares, and the mixer |
 | Reverb on CPU0 | The drums and the sampler, the reverb, and then the rest of the mixer | The synthesizers | The block, the tracks of each core, the reverb, and the wait of CPU0 |
 | Reverb on CPU1 | The drums and the sampler, and then the rest of the mixer | The synthesizers, and then the reverb | The same |
-| Reverb beside the sum | The drums and the sampler, and then the sum and the delay | The synthesizers, and then the reverb beside the sum | The block |
+| Fixed division | The first two tracks, and then the rest of the mixer | The other two, and then the reverb | The block |
 | Kept division | What the division by the patches of the song gives it (Section 14.3 of `docs/design/engine.md`) | The rest | The block, and the number of the division |
 | Moving | Other tracks in each block, in half of the blocks the reverb, and then the rest of the mixer | The other tracks, and the reverb in the other half of the blocks | Each track on each core |
 
-The fourth way is that of the firmware (Section 6.1 of `docs/design/instrument.md`), and it differs from the third one only in the place of the reverb. The third way is not that of the firmware before PROP-20, in which CPU0 ran the reverb after the wait for CPU1 and the sum. If the shared cache for code costs time, the reverb or the tracks of CPU0 take longer in the fourth way than in the third one. The emulator cannot show this, because its time counts instructions. The unit showed no such cost on 2026-12-30 with the test build of commit `504e81346`: the tracks of CPU0 took the same time to within 0.4%, and the slowest block of each song became 78 to 90 thousand cycles shorter (measured, Section 2.5.14 of `docs/research/hardware.md`).
+The third and the fourth way divide the tracks by instrument. The fixed division is the constant `Division::FIXED`, with which the firmware renders each block (Section 6.1 of `docs/design/instrument.md`). The two differ in all five songs, because the tracks of these songs have another order than those of the firmware:
 
-In the last way, every track and the reverb change the core in every block, for the scheduler (Section 6.2 of `docs/design/instrument.md`). Each round takes one of the 8 pairs of opposite divisions of the tracks, and the blocks take both in turn. On CPU1, the reverb runs behind the tracks and beside the sum in turn. In 8 rounds, all 16 divisions occur in each song, and each block of each song renders each track 4 times on either core. Earlier builds had 20 rounds. With seven ways and five songs, these would take about 100 s (estimated), which is more than the owner was told. This is the only way in which CPU0 goes on with a track that CPU1 has rendered, and it moves each track about 140 times in each direction (calculated). Its wrong blocks also have a count of their own. The step passes only if no way has a wrong block.
+| Tracks 1 to 4 | Division by instrument, with the reverb on CPU1 | Fixed division |
+| --- | --- | --- |
+| Drums, sampler, and two synthesizers, as in the firmware | CPU0 has the drums and the sampler | The same |
+| `song-busy` and `song-load`: sampler, two synthesizers, and drums | CPU0 has the drums and the sampler | CPU0 has the sampler and a synthesizer |
+| `song-drums`, `song-slowest`, and the fifth song: two synthesizers and two kits | CPU0 has both kits | CPU0 has both synthesizers |
+
+For the instruments of `song-busy` and `song-load`, the fourth way is therefore what the firmware does. The other three songs have two kits, which the firmware cannot have. Section 2.5.16 of `docs/research/hardware.md` has times of all of these divisions. The earlier sections have only the division by instrument.
+
+The fourth way differs from the third one only in the place of the reverb. The third way is not that of the firmware before PROP-20, in which CPU0 ran the reverb after the wait for CPU1 and the sum. If the shared cache for code costs time, the reverb or the tracks of CPU0 take longer in the fourth way than in the third one. The emulator cannot show this, because its time counts instructions. The unit showed no such cost on 2026-12-30 with the test build of commit `504e81346`: the tracks of CPU0 took the same time to within 0.4%, and the slowest block of each song became 78 to 90 thousand cycles shorter (measured, Section 2.5.14 of `docs/research/hardware.md`).
+
+In the last way, every track and the reverb change the core in every block, for the scheduler (Section 6.2 of `docs/design/instrument.md`). Each round takes one of the 8 pairs of opposite divisions of the tracks, and the blocks take both in turn. On CPU1, the reverb runs behind the tracks and beside the sum in turn. In 8 rounds, all 16 divisions occur in each song, and each block of each song renders each track 4 times on either core. Earlier builds had 20 rounds. With all ways of five songs, these would take too long. This is the only way in which CPU0 goes on with a track that CPU1 has rendered, and it moves each track about 140 times in each direction (calculated). Its wrong blocks also have a count of their own. The step passes only if no way has a wrong block.
 
 The last way also gives the time of each track alone on each core, beside whatever the other core does in that block. No other way tells the two tracks of a core apart.
 
 The fifth song, `PlayedSong::Changing`, is only for this measurement. It has two synthesizers and two drum kits with expensive patches: a steep filter, a distortion with all of its options, and an equalizer that moves, on each track. Its notes end soon, and in seven of its eight blocks some tracks start or end notes, so the dearest tracks are not the same ones from block to block. One division cannot fit all of its blocks, so the song can show whether a plan for each block is worth it. No kernel plays it.
+
+Three more songs only compare the fixed division with the kept one, so step 8 plays each of them in three ways: on one core for the digest, with the first two tracks on CPU0 and the others with the reverb on CPU1, and with the division by the patches. They have no times of single tracks:
+
+| Song | Tracks 1 to 4 | Notes | Question |
+| --- | --- | --- | --- |
+| `PlayedSong::TwoChops` | A usual drum kit, a sampler of which every parameter moves, and two usual synthesizers | Two chops with the dearest time-stretch start together. After four blocks, a third one replaces one of them, whose tail fades out. | Do two full voices of the sampler fit beside a busy song? |
+| `PlayedSong::ThreeKits` | Three drum kits and a sampler with a stretched chop, all with the expensive effects of the fifth song | The first two kits play four hits and the third one a single hit. After four blocks, it is the other way round. | Is the kept division worse than the fixed one when it does not fit the notes? |
+| `PlayedSong::KitWithChop` | A drum kit and a sampler with a stretched chop, both with these effects, and two usual synthesizers | Four hits and the chop start again in the same block, while both chords go on | How much does the kept division save when both dear tracks belong to CPU0? |
+
+The time of each block starts at its tracks, so the time before the first exchange comes on top. The table of costs counts both chops of `TwoChops` (Section 14.3 of `docs/design/engine.md`), so its kept division gives the sampler and the kit to different cores.
+
+The step takes about 50 s from the command to the last report (estimated). Three runs in a row started 55 and 50 s apart (measured). About 19 s of these are the 90 reports. `vave-unit` makes one exchange for each report, and an exchange takes about 0.21 s. In the runs of 2026-12-30 and 2026-12-31 on the Raspberry Pi 2, four exchanges for each report took about 0.84 s together (measured).
 
 Step 8 also measures these, on CPU0:
 
@@ -1266,7 +1288,7 @@ Step 8 also measures these, on CPU0:
 
 The demo song has no late notes, no lanes that move, and no input of the panel, so a session of a person can take longer before the exchange.
 
-`just core-times FILE` prints the table from the output of the step. `just unit-measure-cores` prints it at its end.
+`just core-times FILE` prints the tables from the output of the step, and `just unit-measure-cores` prints them at its end. The last table compares the present division with the kept one in all eight songs. The present one is the division by instrument in the first five songs, and the fixed one in the others, whose tracks need no other order. A table before it has the fixed division for the first five songs too and decides nothing. Below the last table, the program says whether the threshold of step 5 is met (Section 6.2 of `docs/design/instrument.md`), and whether two chops at once fit into a block. If the first run is too near to a limit, two more follow, and `just core-times FIRST SECOND THIRD` decides by the median. It refuses an output from which it cannot decide, and `scripts/song-times-table --help` lists the reasons.
 
 #### Test of the Shared Cache
 

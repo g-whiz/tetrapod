@@ -770,7 +770,7 @@ The runs of CPU1 also count those during the four runs with which CPU0 fills the
 
 #### 2.5.14. The Reverb on Each Core
 
-The test build of commit `504e81346` timed the songs again on 2026-12-30, with its present engine and with the reverb on each core (measured, 20 rounds at 320 MHz, 0 wrong blocks). In both ways, CPU0 renders the drums and the sampler and CPU1 the synthesizers. The rest of the mixer follows on CPU0. The figures are thousands of cycles for a block of 928.8, with the reverb on CPU0 and then on CPU1:
+The test build of commit `504e81346` timed the songs again on 2026-12-30, with its present engine and with the reverb on each core (measured, 20 rounds at 320 MHz, 0 wrong blocks). In both ways, CPU0 renders the drums and the sampler and CPU1 the synthesizers. In `song-drums` and `song-slowest`, CPU0 has two kits. The rest of the mixer follows on CPU0. The figures are thousands of cycles for a block of 928.8, with the reverb on CPU0 and then on CPU1:
 
 | Song | Block, mean | Block, slowest | Saved in the slowest block | Tracks of CPU0, mean | Tracks of CPU1, mean | Reverb, mean | CPU0 waits, mean |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -833,11 +833,39 @@ The silent test build of commit `0cce7fb0d` ran on the unit on 2026-12-31, for 2
 - A track takes 1.05 to 1.11 times as long on CPU0. The interrupts explain only a part of it, as in Section 2.7.
 - 4,096 reads of RAM took 68.38 thousand cycles from 4 KiB and 68.32 from 64 KiB (measured). More memory costs nothing, so no data cache of up to 32 KiB lies in front of the RAM of the engine (inferred).
 
-The same run timed the two fixed ways again (Section 2.5.14).
+The same run timed the division by instrument again, with the reverb on each core (Section 2.5.14).
 
-The demo song took 65.6 thousand cycles in the mean from the start of a block to its first exchange, and 231.4 at most, in 1,024 blocks (measured). The emulator gave 26.8 and 52.1 for the same image, without the misses of the cache. Which block took 231.4 is not known, because this build reports only the largest time. Section 6.2 of `docs/design/instrument.md` has what is known about it.
+The demo song took 65.6 thousand cycles in the mean from the start of a block to its first exchange, and 231.4 at most, in 1,024 blocks (measured). The emulator gave 26.8 and 52.1 for the same image, without the misses of the cache. This build does not report which block took 231.4. The next one does (Section 2.5.16).
 
 In the test of the shared cache, other work of the same size on CPU1 made 20 KiB of code 12.51 times as slow, 12 KiB of code 1.40 times, 20 KiB of constants 1.35 times, and 12 KiB of constants 1.12 times (measured). Two cores that run much different code from the flash at once are therefore the danger, and not the move of a track.
+
+#### 2.5.16. The Division by the Patches
+
+The silent test build of commit `1dd219a7b` ran on the unit on 2026-12-31, three times for 8 rounds at 320 MHz. It compared the present division of the tracks with the one that the table of costs gives for the patches of a song (Section 5.9 of `docs/design/benchmark.md`). No block of the three runs had a wrong digest (measured).
+
+Each cell gives the mean and the slowest block in thousands of cycles, as the median of the three runs. In the first five songs, the present division gives the drums and the sampler, or both kits, to CPU0. In the others, it gives tracks 1 and 2 to CPU0. The changes are the medians of the changes in each run. They were predicted before the run by a simulation from the times of single tracks, and by the emulator:
+
+| Song | Present division | By the patches | Change (measured) | Change by the simulation | Change by the emulator |
+| --- | --- | --- | --- | --- | --- |
+| `song-busy` | 452.0, 514.8 | 414.3, 507.9 | -8.3%, -1.7% | -9.0%, -3.3% | -7.6%, -6.7% |
+| `song-load` | 467.3, 532.6 | 428.1, 508.6 | -8.4%, -4.5% | -10.1%, -7.4% | -8.3%, -7.5% |
+| `song-drums` | 527.2, 570.2 | 471.4, 524.7 | -10.4%, -8.0% | -11.3%, -9.5% | -9.7%, -8.6% |
+| `song-slowest` | 550.8, 606.4 | 524.0, 582.4 | -4.9%, -4.0% | -6.3%, -7.2% | -5.2%, -4.2% |
+| `Changing` | 736.5, 791.2 | 682.6, 757.7 | -7.3%, -4.2% | None | -10.3%, -4.0% |
+| `TwoChops` | 500.3, 543.5 | 453.9, 512.4 | -9.3%, -5.7% | -11%, -11% | -9.1%, -9.0% |
+| `ThreeKits` | 720.4, 787.8 | 693.7, 770.0 | -3.6%, -2.3% | -5%, -4% | -0.6%, -0.6% |
+| `KitWithChop` | 684.5, 747.2 | 624.4, 707.8 | -8.8%, -5.3% | -18%, -19% to -23% | -4.9%, -7.0% |
+
+- **Every song gets shorter, in the mean and in the slowest block.** The three runs agree within 0.6 points in each mean. The slowest block of `Changing` varies most, from -3.0% to -6.9%.
+- **The mean of `song-slowest` misses the limit of -5% that was set before the run.** The three runs gave -4.77%, -4.86%, and -4.94%. The predictions were -5.2% and -6.3%.
+- **The gain of the slowest block was predicted too high in most songs.** For `song-busy`, -3.3% and -6.7% were predicted, and -1.7% was measured. Section 6.2 of `docs/design/instrument.md` explains this block.
+- For the songs with expensive effects, the simulation used the table of costs, because no times of their tracks exist. It gave 779 to 800 for the mean of `ThreeKits` with the division by the patches, and the emulator gave 646. The unit took 693.7. For `KitWithChop`, the two gave 588 to 599 and 528, and the unit took 624.4.
+
+With tracks 1 and 2 on CPU0 (`Division::FIXED`), the first five songs took 521.6, 523.8, 582.1, 617.4, and 726.1 in the mean, and 589.1, 586.0, 623.9, 662.3, and 831.3 in the slowest block. The firmware has its tracks in another order, so these figures do not describe it.
+
+**Two full voices of the sampler fit beside a busy song.** With the time before the first exchange, `TwoChops` took at most 785.2 with the present division and 753.6 with the one by the patches, the highest value of the three runs. A block has 928.8.
+
+The demo song took 76.7 to 76.8 thousand cycles in the mean before its first exchange, and 231.0 to 232.0 at most, always in block 0. After the first 16 blocks, the largest times were 125.0, 123.3, and 129.8, in the blocks 188, 62, and 877 (measured).
 
 ### 2.6. CPU1, TIMER4, and RAM at a Reset
 
@@ -1205,7 +1233,7 @@ The other projects therefore show whether a USB host has configured the unit, in
 Questions 1 to 9 and 13 to 18 need the unit. The first five shape the design.
 
 1. Which panel revision does this unit have? The clock that M-Bootloader 3.1 sets, which was also part of this question, is in Section 2.3.
-2. Does its CPU1 misread shared RAM in a long two-core memory test? In three runs of 20 rounds of the songs it did not (Sections 2.5.13 to 2.5.15).
+2. Does its CPU1 misread shared RAM in a long two-core memory test? In three runs of 20 rounds and three of 8 rounds of the songs it did not (Sections 2.5.13 to 2.5.16).
 3. How fast can code stream samples from flash while code also runs from flash?
 4. What do the FFT unit and the hardware EQ cost from Rust, and what does `f32` code cost at 320 MHz from flash on CPU1? Section 2.5 answers the last part for the sound engine, with its busiest code in RAM and on both cores.
 5. Does 10-channel USB audio run while the DAC plays?

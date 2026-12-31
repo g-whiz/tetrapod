@@ -1,11 +1,12 @@
 #!/usr/bin/env -S python3 -I
 import re
+import statistics
 import sys
 from pathlib import Path
 
 USAGE = """usage: song-times-table [--emulator] TIMES COST
        song-times-table --model TIMES MODEL
-       song-times-table --cores TIMES
+       song-times-table --cores TIMES [SECOND THIRD]
        song-times-table --instructions TIMES
 
 Prints what the songs of the real engine take, beside the estimate. TIMES holds the
@@ -28,11 +29,32 @@ The program prints both beside each other.
 
 With --cores, TIMES holds the output of step 8 of the test of the second processor. The
 program prints what one core alone and both together take for each song, what they take
-as the firmware divides them, with the reverb on each core, and what each track takes on
-each core while it changes the core in every block. It also prints the whole block with the
-reverb beside the sum, and with the division that the table of costs gives for the patches.
-Then follow the time before the first exchange, how long reads of more and of less RAM take,
-and how long work from the flash takes on CPU0 beside work of CPU1.
+with the tracks divided by instrument and the reverb on each core, and what each track takes
+on each core while it changes the core in every block. Then follow the time before the first
+exchange, how long reads of more and of less RAM take, and how long work from the flash takes
+on CPU0 beside work of CPU1.
+
+At the end, it compares the present division with the kept one, which the table of costs gives
+for the patches. The present one has the reverb on CPU1. In busy, load, drums, slowest, and
+changing, whose tracks have another order than those of the firmware, CPU0 has the drums and
+the sampler, as it has there. In the other songs, CPU0 has the first two tracks. The line
+"threshold" then says "on", "off", or "undecided". It is on if all of these are true for the
+kept division:
+
+  busy, load, drums, slowest   The mean falls by at least 5 percent, and the slowest block
+                               grows by at most 2 percent.
+  the other songs              Neither the mean nor the slowest block grows by more than
+                               3 percent.
+  every song                   The largest block, plus the largest time before the first
+                               exchange, is late only if that of the present division is too.
+
+The slowest block is the mean over the rounds, as above. If a change lies within 1 point of
+its limit, two more runs follow. With the files of all three, the median of each figure decides.
+For the first five songs, a table shows the division with the first two tracks on CPU0 too.
+
+A file is refused, and decides nothing, if a report in it was skipped, repeated, late, or
+unknown, if the uptime falls, if a report comes twice with different values, if a block was
+wrong, or if a song has another kept division than the one that the threshold was made for.
 
 With --instructions, TIMES holds the answers to at least 7 status requests, some seconds
 after the test command time-instructions. The program prints the times of the instructions,
@@ -50,6 +72,25 @@ TRACKS = {
 # The song with changing notes, which only the measurement of both cores plays.
 CORES_SONGS = (*SONGS, "changing")
 CORES_TRACKS = {**TRACKS, "changing": TRACKS["slowest"]}
+# The songs that this measurement only plays with two divisions.
+COMPARED_SONGS = ("two-chops", "three-kits", "kit-with-chop")
+# The numbers of the kept divisions for which the threshold was made.
+KEPT_DIVISIONS = {
+    "busy": 41,
+    "load": 41,
+    "drums": 37,
+    "slowest": 37,
+    "changing": 37,
+    "two-chops": 37,
+    "three-kits": 35,
+    "kit-with-chop": 5,
+}
+# By how many percent the mean and the slowest block may change at most, for the songs that have to
+# gain and for the others, and how near to its limit a change needs two more runs, in points.
+GAIN_LIMITS = (-5, 2)
+OTHER_LIMITS = (3, 3)
+NEAR = 1
+SIGNS = ("reports_skipped", "report_repeated", "report_late", "report_unknown")
 MIXER = ("Reverb", "Mix", "Delay", "Limiter")
 PARTS = 11
 LOOP = len(SONGS) * PARTS
@@ -91,9 +132,9 @@ def read_cases():
     return cases, count
 
 
-def read_values(path, count, source):
+def read_values(path, count, source, may_change=True):
     """Returns the finished rounds and the `count` values of the reports, whose number and
-    order `source` sets.
+    order `source` sets. A report that comes twice has the same values unless it `may_change`.
 
     An answer from before the measurement gives other values in the same lines. One whose
     number belongs to no report shows that every answer up to it is such an answer."""
@@ -114,7 +155,10 @@ def read_values(path, count, source):
             held = {}
             number = first & 0xFF
             if number < expected:
-                reports[number] = (first >> 8, [*values, blocks, mean << 14 | slowest])
+                report = first >> 8, [*values, blocks, mean << 14 | slowest]
+                if not may_change and reports.get(number, report) != report:
+                    fail(f"undecided, {path} holds the report {number} twice with different values")
+                reports[number] = report
             elif len(reports) == expected:
                 fail(f"{path} holds other cases than {source}")
             else:
@@ -221,8 +265,111 @@ def division_name(number):
     return f"CPU1 has {' '.join(tracks) or 'no track'}, reverb {places[number // 16]}"
 
 
-def show_cores(path):
-    """Prints the measurement of both processors beside each other."""
+def check_order(path):
+    """Refuses answers that did not come one after the other from one start of the unit."""
+    last = 0
+    for line in Path(path).read_text().splitlines():
+        match = re.fullmatch(r"\s*(\w+) = (\d+)\s*", line)
+        if match and match[1] in SIGNS:
+            fail(f"undecided, {path} holds the line {line.strip()}")
+        if match and match[1] == "uptime_s":
+            if int(match[2]) < last:
+                fail(f"undecided, the uptime falls in {path}, so the unit started again")
+            last = int(match[2])
+
+
+def change_of(pair):
+    earlier, later = pair
+    return 100 * (later / earlier - 1)
+
+
+def show_changes(rows):
+    """Prints the times of two divisions for each song, and by how much they change."""
+    width = max(map(len, rows))
+    print(
+        f"{'song':<{width}} {'mean':>15} {'change':>7} {'slowest':>15} {'change':>7} {'largest':>15}"
+        "  division by the patches"
+    )
+    for song, both in rows.items():
+        text = ""
+        for place, pair in enumerate(zip(*both)):
+            fraction = 1 if place == 2 else FRACTION
+            text += "".join(f" {cycles_of(ticks / fraction) / 1000:7.1f}" for ticks in pair)
+            text += f" {change_of(pair):+6.1f}%" if place < 2 else ""
+        print(f"{song:<{width}}{text}  {division_name(KEPT_DIVISIONS[song])}")
+
+
+def decide(runs):
+    """Returns what the threshold says. Each run has the three times of two divisions for each
+    song, and the largest time before the first exchange."""
+
+    def figures_of(run):
+        rows, (_, before) = run
+        changes = {}
+        ends = {}
+        for song, both in rows.items():
+            means, slowest, largest = zip(*both)
+            limits = GAIN_LIMITS if song in SONGS else OTHER_LIMITS
+            for name, pair, limit in zip(("mean", "slowest block"), (means, slowest), limits):
+                changes[f"the {name} of {song}", limit] = change_of(pair)
+            ends[song] = [cycles_of(before + ticks) for ticks in largest]
+        return changes, ends
+
+    def texts(changes, is_named):
+        return [
+            f"{name} changes by {change:+.2f}% with a limit of {limit:+}%"
+            for (name, limit), change in changes.items()
+            if is_named(change - limit)
+        ]
+
+    figures = [figures_of(run) for run in runs]
+    changes, ends = figures[0]
+    near = texts(changes, lambda over: abs(over) <= NEAR)
+    if near and len(runs) == 1:
+        return f"undecided, two more runs have to follow, because {', and '.join(near)}"
+    if near:
+        changes = {key: statistics.median(run[key] for run, _ in figures) for key in changes}
+        ends = {song: [statistics.median(way) for way in zip(*(run[song] for _, run in figures))] for song in ends}
+    reasons = texts(changes, lambda over: over > 0)
+    reasons += [
+        f"the largest block of {song} is late only with the kept division"
+        for song, (present, kept) in ends.items()
+        if kept > BLOCK_CYCLES >= present
+    ]
+    return f"off, because {', and '.join(reasons)}" if reasons else "on"
+
+
+def show_two_chops(rows, before):
+    """Prints whether a busy song with two chops at once fits into a block with both divisions."""
+    ends = []
+    for name, times in zip(("present", "kept"), rows["two-chops"]):
+        mean = cycles_of((times[0] + before[0]) / FRACTION)
+        largest = cycles_of(times[2] + before[1])
+        ends += [mean, largest]
+        print(f"two chops with the {name} division: {mean / 1000:.1f} in the mean, {largest / 1000:.1f} at most")
+    fits = "fit" if max(ends) < BLOCK_CYCLES else "do not fit"
+    print(f"two chops at once {fits} into a block of {BLOCK_CYCLES / 1000:.1f}, with the time before the first exchange")
+
+
+def show_decision(paths):
+    """Prints one measurement of both processors, or only the comparison of the divisions of
+    three, and what the threshold says about them."""
+    runs = [show_cores(path, is_whole=len(paths) == 1) for path in paths]
+    for path, (rows, by_number, before) in zip(paths, runs):
+        name = f" in {path}" if len(paths) > 1 else ""
+        print(f"\nthe whole block with the first two tracks on CPU0 and with the kept division, which decides nothing{name}")
+        show_changes(by_number)
+        print(f"\nthe whole block with the present division and with the kept one{name}")
+        show_changes(rows)
+        show_two_chops(rows, before)
+    print(f"\nthreshold: {decide([(rows, before) for rows, _, before in runs])}")
+    return 0
+
+
+def show_cores(path, is_whole):
+    """Prints the measurement of both processors if it `is_whole`. Returns the three times of the
+    present and of the kept division for each song, the same for the songs that are also divided by
+    the numbers of their tracks, and the mean and the largest time before the first exchange."""
     parts = "one core", "both cores", "CPU0", "CPU1", "mixer"
     works = "code 20 KiB", "code 12 KiB", "constants 20 KiB", "constants 12 KiB"
     others = "no work", "reads RAM", "the same", "other"
@@ -238,8 +385,33 @@ def show_cores(path):
     reads = demo + 2
     whole = reads + 2
     kept = whole + len(CORES_SONGS) * 2 * 3
-    rounds, values = read_values(path, kept + len(CORES_SONGS) + 3, "both_cores.rs")
+    compared = kept + len(CORES_SONGS) + 3
+    compared_kept = compared + len(COMPARED_SONGS) * 2 * 3
+    end = compared_kept + len(COMPARED_SONGS)
+    check_order(path)
+    rounds, values = read_values(path, end, "both_cores.rs", may_change=False)
     wrong = values[of_songs + of_pairs + len(works)]
+    if wrong:
+        fail(f"undecided, both cores computed {wrong} blocks in another way than one")
+    numbers = [*values[kept : kept + len(CORES_SONGS)], *values[compared_kept:end]]
+    for (song, expected), number in zip(KEPT_DIVISIONS.items(), numbers):
+        if number != expected:
+            fail(
+                f"undecided, the kept division of {song} has the number {number}, and the threshold"
+                f" was made for {expected}"
+            )
+    starts = [whole + number * 6 for number in range(len(CORES_SONGS))]
+    starts += [compared + number * 6 for number in range(len(COMPARED_SONGS))]
+    rows = {song: (values[start:][:3], values[start + 3 :][:3]) for song, start in zip(KEPT_DIVISIONS, starts)}
+    by_number = {song: rows[song] for song in CORES_SONGS}
+    for number, song in enumerate(CORES_SONGS):
+        by_instrument = values[first_divided + (number * 2 + 1) * len(divided) * 3 :][:3]
+        rows[song] = by_instrument, by_number[song][1]
+    if not all(times[0] and times[1] for both in (*rows.values(), *by_number.values()) for times in both):
+        fail(f"undecided, {path} holds no time for a division")
+    figures = rows, by_number, values[demo : demo + 2]
+    if not is_whole:
+        return figures
     print(f"thousands of cycles for a block of 128 frames, {rounds} rounds, {wrong} wrong blocks")
     print(f"{'song':<8} {'part':<11} {'mean':>7} {'slowest':>7} {'largest':>7} {'of block':>8} {'gain':>5}")
     for number, song in enumerate(CORES_SONGS):
@@ -254,7 +426,7 @@ def show_cores(path):
                 f"{song:<8} {part:<11} {mean / 1000:7.1f} {slowest / 1000:7.1f}"
                 f" {cycles_of(largest) / 1000:7.1f} {slowest / BLOCK_CYCLES:8.2f}{gain}"
             )
-    print("\nthe same songs as the firmware divides them, with the reverb on CPU0 and on CPU1")
+    print("\nthe same songs with their tracks divided by instrument, with the reverb on CPU0 and on CPU1")
     print(f"{'song':<8} {'part':<11} {'mean':>15} {'slowest':>15} {'of block':>11} {'CPU1/CPU0':>9}")
     for number, song in enumerate(CORES_SONGS):
         for place, part in enumerate(divided):
@@ -269,17 +441,7 @@ def show_cores(path):
                 f"{song:<8} {part:<11} {mean_0:7.1f} {mean_1:7.1f} {slowest_0:7.1f} {slowest_1:7.1f}"
                 f" {shares[0]:5.2f} {shares[1]:5.2f} {factor}"
             )
-    print("\nthe whole block with the reverb beside the sum, and with the division by the patches")
-    print(f"{'song':<8} {'mean':>15} {'slowest':>15}  division by the patches")
-    for number, song in enumerate(CORES_SONGS):
-        starts = [whole + (number * 2 + way) * 3 for way in range(2)]
-        means, slowest = (
-            [cycles_of(values[start + place] / FRACTION) / 1000 for start in starts] for place in range(2)
-        )
-        print(
-            f"{song:<8} {means[0]:7.1f} {means[1]:7.1f} {slowest[0]:7.1f} {slowest[1]:7.1f}"
-            f"  {division_name(values[kept + number])}"
-        )
+
     print(f"\neach track on CPU0 and on CPU1, which it changes in every block, {values[moved_wrong]} wrong blocks")
     print(f"{'song':<8} {'track':<13} {'mean':>15} {'slowest':>15} {'CPU0/CPU1':>9}")
     for number, song in enumerate(CORES_SONGS):
@@ -315,9 +477,7 @@ def show_cores(path):
                 f"{work:<17} {other:<10} {cycles_of(time / FRACTION**2) / 1000:7.2f}"
                 f" {runs / FRACTION**2:7.2f} {factor}"
             )
-    if wrong:
-        fail(f"both cores computed {wrong} blocks in another way than one")
-    return 0
+    return figures
 
 
 def show_instructions(path):
@@ -361,8 +521,8 @@ def show_instructions(path):
 def main(argv):
     if argv[:1] == ["--model"] and len(argv) == 3:
         return compare(*argv[1:])
-    if argv[:1] == ["--cores"] and len(argv) == 2:
-        return show_cores(argv[1])
+    if argv[:1] == ["--cores"] and len(argv) in (2, 4):
+        return show_decision(argv[1:])
     if argv[:1] == ["--instructions"] and len(argv) == 2:
         return show_instructions(argv[1])
     emulated = argv[:1] == ["--emulator"]

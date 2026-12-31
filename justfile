@@ -736,10 +736,10 @@ song-times-model FILE CODE="32:8:64:lru:746/484" DATA="32:8:64:lru:473/473" INTE
     @scripts/emulator-runner run -- song-times-with-caches target/device/vave-firmware-test.bin target/device/song-times-model.txt "$2" "$3" "$4"
     @scripts/song-times-table --model "$1" target/device/song-times-model.txt
 
-# Print what both cores of the unit take for the songs together, beside one alone, and how the work of one slows the other one down. FILE holds the output of just unit-step 8, and the source has to be that of the image
+# Print what both cores of the unit take for the songs together, beside one alone, and how the work of one slows the other one down. Then say whether the kept division meets its threshold. FILES holds the output of just unit-step 8, or three of them when the first one is too near to a limit, and the source has to be that of the image
 [group('device')]
-core-times FILE:
-    @scripts/song-times-table --cores "$1"
+core-times +FILES:
+    @scripts/song-times-table --cores "$@"
 
 # Print the times of single instructions, of the interrupt, and what the counters of stalls count. FILE holds the answers to at least 7 status requests, some seconds after just unit test time-instructions
 [group('device')]

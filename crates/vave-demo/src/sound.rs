@@ -38,8 +38,8 @@ const TRACKS_ALONE: usize = 2;
 
 /// How a new [`Sound`] divides its blocks between two processors.
 ///
-/// Every block has the same division, because the time of a division by the patches is not
-/// measured on the unit. As a constant, it keeps the code of the other way out of the image.
+/// Every block has the same division, because the one by the patches missed a limit that was set
+/// for its gain on the unit. As a constant, it keeps the code of the other way out of the image.
 const DIVIDING: Dividing = Dividing::Always(Division::FIXED);
 
 /// How a [`Sound`] divides its blocks between two processors.
@@ -63,6 +63,7 @@ struct KeptDivision {
     /// Whether a patch has changed since then.
     has_old_patch: bool,
     has_stretched_chop: bool,
+    has_two_chops: bool,
 }
 
 /// What is silent for good because the second processor was lost.
@@ -419,6 +420,7 @@ impl Sound {
                 division: Division::FIXED,
                 has_old_patch: true,
                 has_stretched_chop: false,
+                has_two_chops: false,
             },
             peaks: [0.0; TRACKS],
             skips_meters: false,
@@ -668,9 +670,11 @@ impl Sound {
     #[inline(never)]
     fn division_by_patches(&mut self, session: &Session) -> Division {
         let has_stretched = session.chops().has_stretched();
+        let has_two = session.chops().can_overlap();
         let mut changes = self.changes.iter();
         let is_new = self.kept.has_old_patch
             || self.kept.has_stretched_chop != has_stretched
+            || self.kept.has_two_chops != has_two
             || changes.any(|changes| !changes.list().is_empty());
         if is_new {
             let costs = self.patches.each_ref();
@@ -679,6 +683,7 @@ impl Sound {
                 division: Division::best(&BlockCosts::of_tracks(costs)),
                 has_old_patch: false,
                 has_stretched_chop: has_stretched,
+                has_two_chops: has_two,
             };
         }
         self.kept.division

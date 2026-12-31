@@ -40,6 +40,9 @@ struct Unit {
     /// The number of the next report of times, and which status answers get lost.
     next_report: u8,
     loses: fn(u32) -> bool,
+    /// What the unit sends for each of them: after how many milliseconds, and the report that many
+    /// numbers later.
+    sends: fn(u32) -> &'static [(u64, i8)],
     answers: u32,
     /// Which answers about the second processor get lost, by their number and their half.
     loses_half: fn(u32, usize) -> bool,
@@ -64,6 +67,7 @@ impl Unit {
             has_failed_hold: false,
             next_report: 7,
             loses: |_| false,
+            sends: |_| &[(3, 0)],
             answers: 0,
             loses_half: |_, _| false,
             damages_half: |_| false,
@@ -113,10 +117,13 @@ fn fake(unit: Unit) -> (Fake, Shared) {
         if message == STATUS_REQUEST {
             let uptime = state.earlier + world.now().saturating_sub(state.started);
             let report = state.next_report;
-            state.next_report = (report + 1) % 85;
+            state.next_report = (report + 1) % 90;
             state.answers += 1;
             if !(state.loses)(state.answers) {
-                world.answer_after(3, &status(uptime, report));
+                for (delay, later) in (state.sends)(state.answers) {
+                    let report = report.strict_add_signed(*later);
+                    world.answer_after(*delay, &status(uptime, report));
+                }
             }
         } else if message == KEEP_ALIVE {
             let mut answer = ALIVE;
@@ -265,7 +272,7 @@ fn step_8_prints_the_reports_after_its_end() {
     let (fake, _) = fake(Unit::ending(StepOutcome::Passed));
     let (result, output) = fake.run(&["step", "8"]);
     result.expect("the step passes");
-    assert_eq!(reports(&output), (0..85).collect());
+    assert_eq!(reports(&output), (0..90).collect());
 }
 
 #[test]
@@ -279,7 +286,7 @@ fn step_8_prints_the_times_also_when_it_fails() {
         let failure = result.expect_err("the step fails");
         assert_eq!(failure.exit_code(), 15);
         assert!(failure.to_string().contains(reason), "{failure}");
-        assert_eq!(reports(&output), (0..85).collect());
+        assert_eq!(reports(&output), (0..90).collect());
 
         let mut unit = Unit::ending(outcome);
         unit.loses = |answer| answer.is_multiple_of(2);
@@ -304,9 +311,9 @@ fn step_8_asks_again_for_the_reports_whose_answers_get_lost() {
     let (lossy, _) = fake(unit);
     let (result, output) = lossy.run(&["step", "8"]);
     result.expect("the step passes");
-    assert_eq!(reports(&output), (0..85).collect());
+    assert_eq!(reports(&output), (0..90).collect());
 
-    unit.loses = |answer| answer.is_multiple_of(85);
+    unit.loses = |answer| answer.is_multiple_of(90);
     let (never, _) = fake(unit);
     fails(
         &never,
@@ -314,6 +321,145 @@ fn step_8_asks_again_for_the_reports_whose_answers_get_lost() {
         17,
         "the step passed, but its times are incomplete",
     );
+}
+
+/// Lets a unit whose measurement has passed answer, and returns the output and the lines about the
+/// order of its reports.
+fn order_of_reports(unit: Unit) -> (String, Vec<String>) {
+    let (fake, _) = fake(unit);
+    let (result, output) = fake.run(&["step", "8"]);
+    result.expect("the step passes");
+    assert_eq!(reports(&output), (0..90).collect());
+    let lines = output.lines().filter(|line| line.starts_with("report"));
+    let lines = lines.map(str::to_owned).collect();
+    (output, lines)
+}
+
+/// The number of a status answer while the reports come. The first answers belong to the wait for
+/// the end of the step.
+const TWENTIETH: u32 = 20;
+
+#[test]
+fn reports_in_order_need_one_request_each() {
+    let (output, lines) = order_of_reports(Unit::ending(StepOutcome::Passed));
+    assert!(lines.is_empty(), "{lines:?}");
+    assert_eq!(output.matches("\nvalues = ").count(), 90);
+}
+
+#[test]
+fn a_missing_answer_shows_and_comes_again() {
+    let mut unit = Unit::ending(StepOutcome::Passed);
+    unit.loses = |answer| answer == TWENTIETH;
+    let (output, lines) = order_of_reports(unit);
+    assert_eq!(lines, ["reports_skipped = 1"]);
+    assert!(output.matches("\nvalues = ").count() > 90);
+}
+
+/// The second copy comes just after the next request, so it stands where the next report should.
+#[test]
+fn an_answer_that_comes_twice_shows_and_hides_no_report() {
+    let mut unit = Unit::ending(StepOutcome::Passed);
+    unit.sends = |answer| {
+        if answer == TWENTIETH {
+            &[(3, 0), (206, 0)]
+        } else {
+            &[(3, 0)]
+        }
+    };
+    let (_, lines) = order_of_reports(unit);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].starts_with("report_repeated = "), "{lines:?}");
+    assert_eq!(lines[1], "reports_skipped = 1");
+}
+
+#[test]
+fn two_answers_in_the_wrong_order_show_and_both_count() {
+    let mut unit = Unit::ending(StepOutcome::Passed);
+    unit.sends = |answer| match answer {
+        TWENTIETH => &[(3, 1)],
+        21 => &[(3, -1)],
+        _ => &[(3, 0)],
+    };
+    let (output, lines) = order_of_reports(unit);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines[0], "reports_skipped = 1");
+    assert!(lines[1].starts_with("report_late = "), "{lines:?}");
+    assert_eq!(output.matches("\nvalues = ").count(), 90);
+}
+
+#[test]
+fn a_unit_that_stops_answering_between_two_reports_is_undecided() {
+    let mut unit = Unit::ending(StepOutcome::Passed);
+    unit.loses = |answer| answer > TWENTIETH;
+    let (silent, _) = fake(unit);
+    fails(&silent, "8", 16, "it has not answered for 60 s");
+}
+
+/// The unit starts again between two reports, which takes 10 s without an answer.
+#[test]
+fn a_restart_between_two_reports_ends_the_step_at_once() {
+    for outcome in [StepOutcome::Passed, StepOutcome::WrongResult] {
+        let (fake, unit) = fake(Unit::ending(outcome));
+        fake.world().after(20_000, |world| world.names.clear());
+        fake.world().after(30_000, move |world| {
+            world.names = vec!["vave-breaker"];
+            unit.borrow_mut().started = world.now();
+        });
+        let (result, output) = fake.run(&["step", "8"]);
+        let error = result.expect_err("the times are lost");
+        assert_eq!(error.exit_code(), 15);
+        assert!(
+            error
+                .to_string()
+                .contains("the unit started again while its times were read"),
+            "{error}"
+        );
+        let found = reports(&output).len();
+        assert!((1..90).contains(&found), "{found} reports");
+        assert!(fake.elapsed() < Duration::from_secs(35));
+    }
+}
+
+#[test]
+fn the_reports_have_a_limit_of_three_minutes() {
+    /// The time from the command to the first report: the reset, and then the last cases.
+    const BEFORE: Duration = Duration::from_secs(20);
+
+    let mut unit = Unit::ending(StepOutcome::Passed);
+    unit.loses = |answer| answer.is_multiple_of(90);
+    let (never, _) = fake(unit);
+    fails(&never, "8", 17, "its times are incomplete");
+    assert!(never.elapsed() < BEFORE + Duration::from_mins(2));
+
+    unit.loses = |answer| answer.is_multiple_of(90) || answer > 400;
+    let (silent, _) = fake(unit);
+    fails(&silent, "8", 16, "it has not answered for 60 s");
+    assert!(silent.elapsed() < BEFORE + Duration::from_mins(3));
+}
+
+#[test]
+fn keep_alive_messages_go_on_until_the_last_report() {
+    for loses in [|_| false, |answer: u32| answer.is_multiple_of(7)] {
+        let mut unit = Unit::ending(StepOutcome::Passed);
+        unit.loses = loses;
+        let (fake, _) = fake(unit);
+        let (result, _) = fake.run(&["step", "8"]);
+        result.expect("the step passes");
+        let world = fake.world();
+        let command = world
+            .sent
+            .iter()
+            .position(|(_, message)| message[4] == 0x1d);
+        let sent = &world.sent[command.expect("the command was sent")..];
+        let is_kept = |message: &[u8]| message == KEEP_ALIVE || message[4] == 0x1d;
+        let kept = sent.iter().filter(|(_, message)| is_kept(message));
+        let mut times: Vec<_> = kept.map(|(time, _)| *time).collect();
+        times.push(world.now());
+        for pair in times.windows(2) {
+            let gap = pair[1].saturating_sub(pair[0]);
+            assert!(gap < Duration::from_secs(15), "{gap:?}");
+        }
+    }
 }
 
 #[test]

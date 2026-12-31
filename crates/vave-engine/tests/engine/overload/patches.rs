@@ -2,7 +2,7 @@ use core::iter;
 
 use vave_engine::{
     COMPRESSOR, DISTORTION, EQ, FILTER, GATE, KIT, RING_MODULATOR, SAMPLER, SYNTHESIZER, added_mix,
-    chops::{Chop, ChopSpeed, Chops},
+    chops::{Chop, ChopSettings, ChopSpeed, Chops},
     overload::{
         Cycles,
         costs::{
@@ -131,6 +131,33 @@ fn a_sampler_counts_one_chop_of_the_dearest_kind() {
     let voice = voices(1, VoiceKind::StretchedChop);
     let expected = cycles([CHANNEL, SAMPLER_MODULATION, voice]);
     assert_eq!(patch_cost(&patch, &chops), expected);
+}
+
+#[test]
+fn a_sampler_counts_a_second_chop_if_two_can_sound_at_once() {
+    let patch = patch(INSTRUMENT, &SAMPLER);
+    let cost = |groups: &[u8]| {
+        let mut chops = Chops::new();
+        for (number, group) in (0..).zip(groups) {
+            let chop = Chop::new(0, 0, 1000).unwrap();
+            let settings = chop.settings();
+            let settings = settings.with(ChopSettings::CHOKE, Norm::for_choice(*group, 5));
+            chops
+                .set(number, Some(chop.with_settings(settings)))
+                .unwrap();
+        }
+        patch_cost(&patch, &chops)
+    };
+    let of = |count| {
+        let voices = voices(count, VoiceKind::PlainChop);
+        cycles([CHANNEL, PLAIN_SAMPLER_MODULATION, voices])
+    };
+    for groups in [&[][..], &[0], &[1], &[1, 1, 1], &[4, 4]] {
+        assert_eq!(cost(groups), of(1), "{groups:?}");
+    }
+    for groups in [&[0, 0][..], &[0, 1], &[1, 0], &[1, 1, 2]] {
+        assert_eq!(cost(groups), of(2), "{groups:?}");
+    }
 }
 
 #[test]

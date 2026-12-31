@@ -420,13 +420,13 @@ These files on the dependency list of the recovery core differ from those of com
 
 ### 6.2. A Division for Each Block
 
-The owner decided on 2026-12-30 that a small scheduler shares the work of each block between both cores (OD-236). This section proposes how the firmware does it. Steps 1 to 5 of the table below are built, but step 5 is switched off: the constant `DIVIDING` in `crates/vave-demo/src/sound.rs` keeps the fixed division of Section 6.1 until the kept division itself has run there. Tracks have moved on the unit without a wrong block on 2026-12-31 (Section 2.5.15 of `docs/research/hardware.md`). With `Dividing::ByPatches` in its place, the firmware chooses the division by the patches. The first choice then comes with the first block, before any track sounds, and a later change of a patch can move a track while it sounds. Section 14.3 of `docs/design/engine.md` holds the jobs, what they wait for, and the function that chooses a division.
+The owner decided on 2026-12-30 that a small scheduler shares the work of each block between both cores (OD-236). This section proposes how the firmware does it. Steps 1 to 5 of the table below are built, but step 5 is switched off: the constant `DIVIDING` in `crates/vave-demo/src/sound.rs` keeps the fixed division of Section 6.1. The kept division ran on the unit on 2026-12-31 without a wrong block and was faster in all eight songs, but it missed one limit of step 5 by 0.14 points (Section 2.5.16 of `docs/research/hardware.md`). Whether it is switched on in spite of this is open, and the owner decides it. With `Dividing::ByPatches` in its place, the firmware chooses the division by the patches. The first choice then comes with the first block, before any track sounds, and a later change of a patch can move a track while it sounds. Section 14.3 of `docs/design/engine.md` holds the jobs, what they wait for, and the function that chooses a division.
 
 #### Expected Gain
 
 A simulation compared the ways to divide the work. All of its figures are calculated:
 
-- The first four songs use the times of each track on the unit (Section 2.5.15 of `docs/research/hardware.md`). For the fixed division, the simulated mean is within 2% of the unit, and the slowest block within 4%.
+- The first four songs use the times of each track on the unit (Section 2.5.15 of `docs/research/hardware.md`). The column "Fixed" gives the drums and the sampler, or both kits, to CPU0. This is the division by instrument that the unit has run (Section 5.9 of `docs/design/benchmark.md`), and the simulated mean is within 2% of the unit, and the slowest block within 4%. `Division::FIXED` divides these songs in another way, because their tracks have another order than those of the firmware.
 - The other rows use the table of costs of the engine, which is an estimate. Four voices sound on each track, and 65.6 thousand cycles are added for the work of CPU0 before the tracks, which is the mean of the demo song on the unit.
 - Each estimate of a job is wrong by a random amount of up to 10%. The table differs from the measured tracks by up to 14% (Section 14.3 of `docs/design/engine.md`).
 - CPU0 needs 1.07 times as long as CPU1, where the unit showed 1.05 to 1.11, and each exchange costs 1.5 thousand cycles. That is inferred from the 1.2 to 2.0 thousand cycles that CPU0 waited where the other core was done first (Section 2.5.14 of `docs/research/hardware.md`).
@@ -467,28 +467,62 @@ A simpler way chooses the division once from the patches, as if all voices sound
 | 3 kits and a sampler, expensive patches | 851, 1,067, 15% | 827, 1,035, 12% | 781, 995, 2% |
 | 4 kits, expensive patches | 912, 1,111, 43% | 871, 1,090, 27% | 828, 1,032, 8% |
 
-In the measured songs, the kept division gives most of the gain or all of it, because their voices hardly change. For usual patches, no way has a late block. The choice for each block pays only with expensive patches and changing notes. Both ways need the same exchanges and the same marks for lost tracks, so the kept division is built first, and the choice for each block follows if the unit confirms its gain.
+In the measured songs, the kept division gives most of the gain or all of it, because their voices hardly change. For usual patches, no way has a late block. The choice for each block pays only with expensive patches and changing notes. Both ways need the same exchanges and the same marks for lost tracks, so the kept division was built first. The next section says why the choice for each block is not built.
 
-The division that the firmware would keep comes from its table and not from a random error. In the times of the unit, it gives these blocks (calculated):
+The division that the firmware would keep comes from its table and not from a random error. In the times of the unit, it gives these blocks (calculated), beside those of `Division::FIXED` and of the division by instrument:
 
-| Song | Fixed | Kept | CPU1 gets, then the reverb beside the sum | Shorter mean | Expected before the run |
-| --- | --- | --- | --- | --- | --- |
-| `song-busy` | 453, 499 | 413, 483 | The drums and the sampler | 41 | 43 |
-| `song-load` | 461, 525 | 414, 486 | The drums and the sampler | 47 | 47 |
-| `song-drums` | 533, 566 | 473, 512 | One kit and one synthesizer | 60 | 59 |
-| `song-slowest` | 563, 640 | 527, 594 | One kit and one synthesizer | 36 | 24 |
+| Song | Fixed | By instrument | Kept | CPU1 gets, then the reverb beside the sum | Shorter mean than by instrument | Expected before the run |
+| --- | --- | --- | --- | --- | --- | --- |
+| `song-busy` | 517, 556 | 453, 499 | 413, 483 | The drums and the sampler | 41 | 43 |
+| `song-load` | 518, 558 | 461, 525 | 414, 486 | The drums and the sampler | 47 | 47 |
+| `song-drums` | 586, 619 | 533, 566 | 473, 512 | One kit and one synthesizer | 60 | 59 |
+| `song-slowest` | 618, 673 | 563, 640 | 527, 594 | One kit and one synthesizer | 36 | 24 |
 
-**The gain that was calculated before the run still holds.** The mean block gets 6% to 11% shorter, and the slowest one 3% to 10%. For these songs, the table finds the division with the shortest mean of all 48. The figures do not include misses that come when both cores run the code of the same instruments from the flash.
+**The gain that was calculated before the run still holds.** The mean block gets 6% to 11% shorter than with the division by instrument, and the slowest one 3% to 10%. Against `Division::FIXED`, it is 15% to 20% and 12% to 17%. In the firmware, tracks 1 and 2 are the drums and the sampler, so for the instruments of `song-busy` and `song-load` the smaller gain is the one to expect. For these songs, the table finds the division with the shortest mean of all 48. The figures do not include misses that come when both cores run the code of the same instruments from the flash.
+
+**The unit confirmed most of the gain in the mean, but not in the slowest block.** The mean of the four songs fell by 4.9% to 10.4%, and the slowest block by 1.7% to 8.0% (measured, Section 2.5.16 of `docs/research/hardware.md`, which also has the predictions).
+
+#### What a Choice for Each Block Could Still Win
+
+This calculation of 2026-12-31 asks what the best division of the same tracks would reach. The estimate of each track in each of the 8 blocks comes from the emulator. In the first five songs, it is scaled to the mean and the slowest block that the unit measured for the track on each core. No such times exist for the other three, so their tracks have the factors of the same instruments in the first four songs and one factor for the measured mean, which makes them less certain. Each cell gives the mean and the slowest block in thousands of cycles, all calculated. The last column knows each time exactly and leaves out the choice itself, which costs about 3 thousand cycles in each block (estimated):
+
+| Song | Kept by the table of costs | Best kept for the mean | Best in each block |
+| --- | --- | --- | --- |
+| `song-busy` | 408, 495 | The same | 404, 469 |
+| `song-load` | 418, 493 | The same | 414, 486 |
+| `song-drums` | 461, 499 | The same | The same |
+| `song-slowest` | 511, 555 | The same | The same |
+| `Changing` | 677, 736 | The same | 653, 703 |
+| `TwoChops` | 448, 538 | The same | 445, 509 |
+| `ThreeKits` | 694, 734 | 667, 728 | 662, 728 |
+| `KitWithChop` | 613, 708 | 590, 637 | 590, 637 |
+
+For the kept division, the calculated mean is up to 3% below the unit. The slowest block lies between 5% below and 5% above it.
+
+- **The slowest block of `song-busy` gains little because its two dear tracks stay together.** In block 4, a chop with a tail and new hits start at once. The sampler then takes 174 thousand cycles on CPU1 instead of about 82, and the drums take 223 instead of about 197. The present division has both on CPU0, and the kept one moves both to CPU1. This saves only what CPU1 is faster. In the other blocks, the sampler is cheap, so the same pair balances the cores and the mean falls by 8%.
+- The table of costs cannot see this, because it gives the sampler one cost for all blocks.
+- For that block, the drums and one synthesizer on CPU1 would be best, with 469 by the times of single tracks. The unit also timed this pair together, and from that time the block takes 497 (calculated). The gain is then about 2% and not 5%, before the cost of the choice.
+- **In the first four songs, a choice for each block wins at most about 1% of the mean.** Its own cost takes most of this away, and in `song-drums` and `song-slowest` nothing is left to win.
+- **Only `Changing` has a gain that the choice does not use up**, about 3% of the mean and 4% of the slowest block. The same model puts its slowest block with `Division::FIXED` 7% below the unit, so the calculation does not prove this gain.
+- **`ThreeKits` and `KitWithChop` need better estimates and not more choices.** Another kept division would shorten their mean by about 4%, and the slowest block of `KitWithChop` by 10%.
+
+**Step 6, a choice for each block, is not built.** In the main songs it wins 1% to 2% at most, and the choice itself costs most of that. A better estimate for `patch_cost` comes first (proposal), because it needs no work in the blocks.
+
+It is worth another look when a song on the unit has late blocks with the kept division, and in these blocks one track costs far more than its mean. The load report of a silent test build counts the late blocks, and the measurement of single tracks shows the cost of each track (Section 5.9 of `docs/design/benchmark.md`). None of the measured songs has a late block, so none of them can test it. The work would then be:
+
+- a function `Track::next_cost`, which estimates the next block of a track (Section 14.3 of `docs/design/engine.md`)
+- a call of `Division::best` in each block, within about 3 thousand cycles
+- a run on the unit, in which the song has fewer late blocks than with the kept division
 
 #### Before the First Exchange
 
 A better division shortens only what follows the first exchange. In the demo song, CPU0 works 65.6 thousand cycles before it in the mean, which is 7% of a block, and once 231.4, which is 25% (measured, Section 2.5.15 of `docs/research/hardware.md`).
 
-- The first block of the scene is the most likely one. In the emulator, which counts instructions, it takes the most of all 1,024, with 52.3 against a mean of 27.1. The unit needs 4.4 times as long for the largest one but only 2.4 times as long for the mean (calculated). The rest is probably code and constants that the cache does not hold yet, because this block runs the start of the scene and the sequencer for the first time (inferred).
-- Later blocks stand out less. In the emulator, the largest one after the first 16 blocks is block 1,002 with 39.9. The third bar of the song starts there (calculated from its 165 BPM). On a computer, block 1,002 is also the largest one after the first, with 2.3 times the mean, and an eighth note begins in every block above 1.5 times the mean (measured). Such a block can therefore come again throughout a song, and most likely where a bar starts.
-- The interrupts cannot explain it, because they take a few percent of the time.
+- **The largest time belongs to the first block of the scene.** In three later runs, block 0 took 231.0 to 232.0 (measured, Section 2.5.16 there). The emulator, which counts instructions, gives 52.3 for this block against a mean of 27.1. The rest is probably code and constants that the cache does not hold yet, because this block runs the start of the scene and the sequencer for the first time (inferred).
+- **Later blocks take at most about 130.** After the first 16 blocks, the largest times of the three runs were 123.3 to 129.8, each in another block. That is 14% of a block, and it can come again throughout a song.
+- The interrupts cannot explain the first block, because they take a few percent of the time.
 
-The build of commit `0cce7fb0d` cannot tell the two apart. The measurement now reports the number of the slowest block, and the largest time after the first 16 blocks with its number. If the later time is also high, this code belongs into RAM, because `follow` and the sequencer run from the flash.
+Whether `follow` and the sequencer belong into RAM, because they run from the flash, is open. It would shorten the later blocks too.
 
 #### Plan or Stealing
 
@@ -575,13 +609,13 @@ Each step is a change of its own and leaves a firmware that works.
 | --- | --- | --- | --- |
 | 1, built | The barrier before CPU1 reads a job, and a way of the measurement in which each track changes its core in every block (Section 5.9 of `docs/design/benchmark.md`) | The digests of the new way are those of one core | The unit reports 0 wrong blocks. It did on 2026-12-31. |
 | 2, built | The costs of a track and the function for the division in `vave-engine`, without a caller in the firmware | Section 14.3 of `docs/design/engine.md` | The estimates are within 10% of the unit for the four songs. They are for the usual patches. In `song-slowest`, one synthesizer has -13%, and the kits have +12% and +14%. |
-| 3, built | A second bus for the reverb, and the reverb beside the sum and the delay as a second place, with the fixed tracks | The same bits in all three places of the reverb | On the unit, the new place makes the mean block of `song-busy` about 20 shorter and that of `song-drums` about 9 longer |
+| 3, built | A second bus for the reverb, and the reverb beside the sum and the delay as a second place, with the tracks divided by instrument | The same bits in all three places of the reverb | On the unit, the new place makes the mean block of `song-busy` about 20 shorter and that of `song-drums` about 9 longer |
 | 4, built | Marks for lost tracks in place of the fixed pair | A loss in each exchange, for each of the 16 divisions, leaves no read of a lost part | The tests pass |
-| 5, built and switched off | A division that is kept until a patch changes | Another division in each block gives the same bits. The song changes between blocks. | The mean blocks of the four songs fall to about 413, 414, 473, and 527, and no slowest block gets longer |
-| 6 | A division for each block | The same | A new song with expensive patches and changing notes has fewer late blocks than with step 5 |
+| 5, built, measured, and switched off | A division that is kept until a patch changes | Another division in each block gives the same bits. The song changes between blocks. | In each of the four songs, the mean block falls by at least 5%, and the slowest one gets at most 2% longer. In no other song of the measurement does the mean or the slowest block get more than 3% longer. All of this is against the present division, which is the one by instrument in the first five songs and `Division::FIXED` in the other three. The run of 2026-12-31 says off, because the mean of `song-slowest` fell by 4.86%. All other limits are met. |
+| 6, not built | A division for each block | The same | A new song with expensive patches and changing notes has fewer late blocks than with step 5 |
 | 7 | The common budget (Section 10.1 of `docs/design/engine.md`) | A block with too many voices ends within the limit by the table of costs | The unit has no late block in a song with expensive patches |
 
-Step 3 changes nothing for the listener. It is the condition for step 5, which brings most of the gain. If step 6 fails its condition, the firmware keeps step 5. The four measured songs cannot decide step 6, because one division fits all of their blocks, so the measurement also plays a song with expensive patches and changing notes (Section 5.9 of `docs/design/benchmark.md`).
+Step 3 changes nothing for the listener. It is the condition for step 5, which brings most of the gain. Step 6 waits for a song with late blocks, as described above under "What a Choice for Each Block Could Still Win".
 
 #### What to Measure on the Unit
 
@@ -596,8 +630,8 @@ The test build measures all of these with `just unit-measure-cores`, but only fo
 1. The digests with moving tracks, first for 20 rounds, which succeeded on 2026-12-31, and then for 60 minutes.
 2. The time of each track alone on each core. This is done.
 3. Reads of 4 KiB and of 64 KiB of RAM. This is done.
-4. The time before the first exchange. The mean is known, and which block takes longest is not.
-5. The mean and the slowest block of each song with the fixed division, with the reverb beside the sum, and with the kept division. The measurement does this too. The plan for each block does not exist.
+4. The time before the first exchange. This is done.
+5. The mean and the slowest block of each song with the present and with the kept division, also in three more songs (Section 5.9 of `docs/design/benchmark.md`). This is done, and `just core-times` applies the condition of step 5. The plan for each block does not exist.
 
 ## 7. Without a Cable
 

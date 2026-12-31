@@ -21,8 +21,8 @@ use crate::{
 /// Returns what a track with `patch` costs in a block in which all of its voices sound and none
 /// starts, by the table of [`costs`].
 ///
-/// `chops` belongs to a sampler, which counts one chop, because all chops start in one choke
-/// group. A second chop of another group comes on top. A kit counts its 4 dearest hits. A patch counts as a usual one
+/// `chops` belongs to a sampler, which counts one chop, or two at their dearest if two can sound at
+/// once. A kit counts its 4 dearest hits. A patch counts as a usual one
 /// only if nothing else moves than what [`VoiceKind`] names for it. The result says how the tracks
 /// compare and is no limit: ring-downs, tails, and new notes come on top.
 ///
@@ -151,7 +151,8 @@ impl Reader<'_> {
         } else {
             kind
         };
-        modulation.plus(kind.cost().running())
+        let voices = if chops.can_overlap() { 2 } else { 1 };
+        modulation.plus(kind.cost().running().times(voices))
     }
 
     fn kit(self) -> Cycles {
