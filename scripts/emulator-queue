@@ -33,9 +33,11 @@ contents. It is an error if one of them is missing. The copies run, so nothing t
 built in the meantime takes part. It then deletes the copies that no run uses, and
 nothing else. DIRECTORY has to be empty or missing, or to be such a store already.
 show prints what runs and what waits.
-CHECK is host for the builds and tests of scripts/host-cargo. These wait in a line of
-their own, start in their order, and need as many places as builds have. They take every
-other free place too, unless a run of the emulator waits, and none while a flash waits.
+CHECK is host for the builds and tests of scripts/host-cargo, and device-build for a build
+of scripts/device-build. These wait in a line of their own and start in their order, but
+not while a flash waits. While a run of the emulator waits, they use only the places for
+builds. host needs as many places as those, and takes every other free one too.
+device-build takes two, and the last processors, which are for builds, only after the others.
 The places and the tickets of the waiting runs are files that their process locks with
 flock. They lie in one directory for each user, in XDG_RUNTIME_DIR, /run/user, or
 /tmp. Nothing deletes them, because another process may be about to lock one."""
@@ -67,7 +69,10 @@ THREADS = {
     "store": (4, 8),
     "tests": (4, 8),
 }
-HOST = "host"
+# The least and the most places of the runs in the line for builds, or None for host, which
+# depends on the processors. The compiler links a device image with one thread, and more
+# than two places do not make a build of it shorter.
+BUILDS = {"host": None, "device-build": (2, 2)}
 # These start no emulator.
 WITHOUT_EMULATOR = ("package", "emulator-package", "ram-timing-arguments", "recovery-block")
 # These read only their first file. What follows is a file that they write, or a parameter.
@@ -188,6 +193,12 @@ class Queue:
                 held[processor] = descriptor
         return held
 
+    def count_free(self, places):
+        held = self.take(places, len(places))
+        for descriptor in held.values():
+            os.close(descriptor)
+        return len(held)
+
     def count_overtaking(self, records):
         """Writes over the tickets of other runs in one step each. A run that dies in between
         must not leave one empty, and a ticket never gets shorter by a larger count."""
@@ -209,16 +220,26 @@ def may_overtake(record, ahead):
     )
 
 
+def unwanted_places(places, ahead):
+    """Returns those places that no run ahead can use, because it was started on other
+    processors only. A ticket of an earlier version of this script names no places."""
+    return [place for place in places if all(place not in other.get("places", places) for other in ahead)]
+
+
 def usual_places(processors):
     return processors[: len(processors) - len(processors) // 4]
 
 
-def host_places(processors, waiting):
-    """Returns the places that builds and tests may take beside these waiting runs of the emulator."""
+def host_places(check, processors, waiting):
+    """Returns the places that a build or the tests may take beside these waiting runs of the
+    emulator, those to take first at the front."""
     if any(other["first"] for other in waiting):
         return []
     for_builds = processors[len(usual_places(processors)) :]
-    return for_builds if waiting else [*for_builds, *usual_places(processors)]
+    if waiting:
+        return for_builds
+    # The last processors are often slower ones, which matters most to a build with few threads.
+    return [*usual_places(processors), *for_builds] if BUILDS[check] else [*for_builds, *usual_places(processors)]
 
 
 def pin_file(store, source, held):
@@ -297,19 +318,23 @@ def wait_for_places(check, is_first):
     if is_first:
         places = processors
     least, most = (min(threads, len(places)) for threads in THREADS.get(check, (1, 1)))
-    if check == HOST:
-        least, most = max(1, len(processors) - len(places)), len(processors)
+    is_build = check in BUILDS
+    if is_build:
+        for_builds = max(1, len(processors) - len(places))
+        least, most = BUILDS[check] or (for_builds, len(processors))
+        least = min(least, for_builds)
     record = {
         "check": check,
         "first": is_first,
         "least": least,
+        "places": places,
         "overtaken": 0,
         "pid": os.getpid(),
         "directory": os.getcwd(),
         "since": time.time(),
     }
     emulator = Queue()
-    queue = Queue("host") if check == HOST else emulator
+    queue = Queue("host") if is_build else emulator
     with queue.guard():
         ticket = queue.draw(record)
     message = None
@@ -317,19 +342,23 @@ def wait_for_places(check, is_first):
         with queue.guard():
             waiting = queue.waiting()
             ahead = [other for other in waiting if order(other) < order(record)]
+            passed = ahead
             held = {}
-            if check == HOST:
-                places = host_places(processors, emulator.waiting())
+            if is_build:
+                places = host_places(check, processors, emulator.waiting())
             if not ahead:
                 held = queue.take(places, most)
-            elif check != HOST and may_overtake(record, ahead):
+            elif not is_build and queue.count_free(unwanted := unwanted_places(places, ahead)) >= least:
+                held = queue.take(unwanted, most)
+                passed = []
+            elif not is_build and may_overtake(record, ahead):
                 held = queue.take(places, ahead[0]["least"])
                 # So many free places are enough for the first run, which takes them soon.
                 kept = 0 if len(held) == ahead[0]["least"] else 1
                 for processor in list(held)[kept:]:
                     os.close(held.pop(processor))
             if len(held) >= least:
-                queue.count_overtaking(ahead)
+                queue.count_overtaking(passed)
                 for descriptor in held.values():
                     write(descriptor, {**record, "since": time.time()})
                 os.close(ticket)

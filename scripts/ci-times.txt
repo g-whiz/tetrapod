@@ -58,6 +58,7 @@
 17 4 check-host-doctest
 15 2 check-host-features
 4 1 host-tests-self-test
+4 1 once-self-test
 30 4 check-host-msrv
 27 2 check-interface-controls
 1 1 check-interface-map

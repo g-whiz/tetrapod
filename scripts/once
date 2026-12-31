@@ -1,0 +1,215 @@
+#!/usr/bin/env -S python3 -I
+import contextlib
+import ctypes
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+USAGE = """usage: once tree|files COMMAND [ARGUMENT ...]
+
+Runs a check, unless it has already passed in this checkout for the same input within
+the last 7 days. Then only repeats what it wrote to its standard output, and the end of
+its standard error. A failure is never remembered. The input is the command, the
+variables of Cargo, the compiler, the emulator, and the self-tests, and one of these:
+  tree    every file of the checkout, committed or not, apart from the documents and
+          what git ignores, the compiler, Cargo with its subcommands, and the
+          configuration files of Cargo outside the checkout
+  files   the contents of each argument that is a file
+If the input or the result cannot be read or written, the result does not count.
+Always runs the command in CI, in the copy of a flash, and when CHECK_AGAIN is set. A
+command that writes files may only be used here if nobody needs them later.
+The results lie in target/passed, one directory for each input."""
+
+ROOT = Path(__file__).resolve().parent.parent
+STORE = ROOT / "target/passed"
+DOCUMENTS = ("AGENTS.md", "CLAUDE.md", ":(glob)docs/**/*.md")
+VARIABLES = re.compile(r"(CARGO|RUST|FM1_|NEXTEST|VAVE_).*|VERBOSE")
+PROGRAMS = ("cargo", "cargo-nextest", "cargo-hack")
+MAXIMUM_AGE_S = 7 * 24 * 3600
+LAST_LINES = 6
+PR_SET_PDEATHSIG = 1
+
+
+def output_of(*command, **environment):
+    return subprocess.run(
+        command, cwd=ROOT, env={**os.environ, **environment}, check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+    ).stdout.decode()
+
+
+def tree():
+    """Returns the git tree of the files as they are now, without a change to the
+    repository or its index."""
+    git = Path(output_of("git", "rev-parse", "--absolute-git-dir").strip())
+    objects = output_of("git", "rev-parse", "--path-format=absolute", "--git-path", "objects").strip()
+    with tempfile.TemporaryDirectory(prefix="once-") as directory:
+        environment = {
+            "GIT_INDEX_FILE": f"{directory}/index",
+            "GIT_OBJECT_DIRECTORY": directory,
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES": objects,
+        }
+        # Its times spare git from reading each file.
+        shutil.copy2(git / "index", f"{directory}/index")
+        output_of("git", "add", "--all", **environment)
+        output_of("git", "rm", "-r", "--quiet", "--cached", "--ignore-unmatch", "--", *DOCUMENTS, **environment)
+        return output_of("git", "write-tree", **environment).strip()
+
+
+def contents(arguments):
+    """Returns the arguments with the name and the contents of a file in place of its path,
+    because some checks work in a directory with a new name each time."""
+    return [
+        [os.path.basename(name), hashlib.sha256(Path(name).read_bytes()).hexdigest()] if os.path.isfile(name) else name
+        for name in arguments
+    ]
+
+
+def configuration():
+    """Returns the files outside the tree that change what Cargo does."""
+    home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
+    files = [
+        directory / name
+        for directory in (home, *(parent / ".cargo" for parent in (ROOT, *ROOT.parents)))
+        for name in ("config", "config.toml")
+    ]
+    return [[str(file), hashlib.sha256(file.read_bytes()).hexdigest()] for file in files if file.is_file()]
+
+
+def programs():
+    found = []
+    for path in filter(None, map(shutil.which, PROGRAMS)):
+        status = os.stat(path)
+        found.append([os.path.realpath(path), status.st_size, status.st_mtime_ns])
+    return found
+
+
+def key(kind, command):
+    variables = sorted((name, value) for name, value in os.environ.items() if VARIABLES.fullmatch(name))
+    if kind == "tree":
+        given = [command, os.getcwd(), tree(), output_of("rustc", "-vV"), programs(), configuration()]
+    else:
+        given = contents(command)
+    return hashlib.sha256(json.dumps([kind, variables, given]).encode()).hexdigest()
+
+
+def repeat(result):
+    """Repeats a stored result, or returns False if there is none that counts."""
+    try:
+        passed = (result / "passed").stat().st_mtime
+        output, messages = ((result / name).read_bytes() for name in ("stdout", "stderr"))
+    except OSError:
+        return False
+    if time.time() - passed > MAXIMUM_AGE_S:
+        return False
+    sys.stdout.buffer.write(output)
+    sys.stdout.flush()
+    end = b"".join(messages.splitlines(keepends=True)[-LAST_LINES:])
+    sys.stderr.buffer.write(end)
+    minutes = (time.time() - passed) / 60
+    print(f"once: this passed {minutes:.0f} min ago for the same input, with the output in {result}. CHECK_AGAIN=1 runs it again", file=sys.stderr)
+    return True
+
+
+def write(descriptor, data):
+    while data:
+        data = data[os.write(descriptor, data) :]
+
+
+def copy(source, descriptors, errors):
+    """Copies to both. After an error it goes on with the other one, so that the command never
+    finds a closed pipe."""
+    with source:
+        while data := source.read1(65536):
+            for descriptor in list(descriptors):
+                try:
+                    write(descriptor, data)
+                except OSError as error:
+                    errors.append(error)
+                    descriptors.remove(descriptor)
+
+
+def end_with_parent():
+    ctypes.CDLL(None).prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
+
+
+def run(command, output, messages, errors):
+    """Runs the command, copies what it writes to both files, and returns its status."""
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, preexec_fn=end_with_parent)
+    copies = [
+        threading.Thread(target=copy, args=(process.stdout, [1, output.fileno()], errors)),
+        threading.Thread(target=copy, args=(process.stderr, [2, messages.fileno()], errors)),
+    ]
+    for thread in copies:
+        thread.start()
+    for thread in copies:
+        thread.join()
+    return process.wait()
+
+
+def delete_old():
+    for entry in STORE.iterdir():
+        # Another run may have just renamed or deleted it.
+        with contextlib.suppress(FileNotFoundError):
+            if time.time() - entry.stat().st_mtime > MAXIMUM_AGE_S:
+                shutil.rmtree(entry, ignore_errors=True)
+
+
+def say_not_kept(error):
+    with contextlib.suppress(OSError):
+        print(f"once: the result is not kept: {error}", file=sys.stderr, flush=True)
+
+
+def main(argv):
+    if argv in (["-h"], ["--help"]):
+        print(USAGE)
+        return 0
+    if len(argv) < 2 or argv[0] not in ("tree", "files"):
+        print(USAGE, file=sys.stderr)
+        return 2
+    kind, *command = argv
+    if os.environ.get("CI") or "/target/flash/" in f"{ROOT}/":
+        os.execvp(command[0], command)
+    try:
+        before = key(kind, command)
+        result = STORE / before
+        if not os.environ.get("CHECK_AGAIN") and repeat(result):
+            return 0
+        STORE.mkdir(parents=True, exist_ok=True)
+        delete_old()
+        directory = Path(tempfile.mkdtemp(prefix="part-", dir=STORE))
+        output, messages = (open(directory / name, "wb") for name in ("stdout", "stderr"))
+    except (OSError, subprocess.CalledProcessError) as error:
+        say_not_kept(error)
+        os.execvp(command[0], command)
+    try:
+        errors = []
+        with output, messages:
+            status = run(command, output, messages, errors)
+        if status == 0:
+            try:
+                if errors:
+                    raise errors[0]
+                # A file that changed meanwhile may or may not have been read before.
+                if key(kind, command) == before:
+                    (directory / "passed").touch()
+                    shutil.rmtree(result, ignore_errors=True)
+                    directory.rename(result)
+            except (OSError, subprocess.CalledProcessError) as error:
+                say_not_kept(error)
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
+    return status if status >= 0 else 128 - status
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -7,7 +7,8 @@ usage: host-cargo COMMAND [ARGUMENT ...]
 
 Runs a Cargo command for this computer. Except in CI, the commands of all worktrees wait
 in one line for processors, so that together they start no more threads than the computer
-has processors. emulator-queue describes the line.
+has processors. emulator-queue describes the line. A command that has succeeded for the
+same files does not run again, as once describes.
 EOF
 }
 
@@ -23,4 +24,5 @@ case "${1:-}" in
 esac
 
 [[ -z "${CI:-}" ]] || exec cargo "$@"
-exec "$(dirname "${BASH_SOURCE[0]}")/emulator-queue" run host cargo "$@"
+scripts="$(dirname "${BASH_SOURCE[0]}")"
+exec "${scripts}/once" tree "${scripts}/emulator-queue" run host cargo "$@"
