@@ -154,6 +154,26 @@ fn a_turn_to_the_right_switches_legato_on() {
     assert!(stage.drawn_from(0) == first, "legato is off again");
 }
 
+/// The picture lies above the cards of the values, which start at row 146.
+#[test]
+fn the_picture_of_a_wave_follows_its_shape_and_its_width() {
+    const PICTURE: usize = 240 * 146;
+    let mut stage = first_screen(2);
+    stage.tap(button(Button::Edit));
+    stage.turn(Knob::One, -10);
+    let mut seen = Vec::new();
+    for shape in 0..4 {
+        for detents in [-60, 30, 60] {
+            stage.turn(Knob::Two, detents);
+            let mut picture = stage.drawn_from(0);
+            picture.truncate(PICTURE);
+            assert!(!seen.contains(&picture), "shape {shape} after {detents}");
+            seen.push(picture);
+        }
+        stage.turn(Knob::One, 1);
+    }
+}
+
 #[test]
 fn both_synthesizers_have_their_own_values() {
     let mut stage = first_screen(3);
@@ -199,7 +219,7 @@ fn a_detent_leads_to_a_round_number_and_the_ends_hold() {
         let mut values = values(stage, 2).into_iter();
         values.find(|(other, _)| *other == number).unwrap().1
     };
-    let width = |percent: u32| u16::try_from(((percent - 5) * 32_768 + 45) / 90).unwrap();
+    let width = |percent: u32| u16::try_from((percent * 32_768 + 50) / 100).unwrap();
     stage.turn(Knob::Four, 1);
     assert_eq!(value(&stage, 3), width(52));
     stage.turn(Knob::Four, 100);

@@ -67,7 +67,8 @@ impl VoiceCost {
 pub enum VoiceKind {
     /// A synthesizer voice whose parameters all move.
     Synthesizer,
-    /// A synthesizer voice in whose patch only the cutoff and the width of the pulse move.
+    /// A synthesizer voice without a sine and without a steep filter, in whose patch only the
+    /// cutoff and the widths move.
     PlainSynthesizer,
     /// A chop that starts while no other one sounds.
     Chop,
@@ -149,7 +150,7 @@ impl VoiceKind {
     #[must_use]
     pub const fn cost(self) -> VoiceCost {
         match self {
-            Self::Synthesizer => VoiceCost::thousands(30, 25),
+            Self::Synthesizer => VoiceCost::thousands(30, 26),
             Self::PlainSynthesizer => VoiceCost::thousands(25, 20),
             Self::Chop => VoiceCost::thousands(50, 40),
             Self::ReplacingChop => VoiceCost::thousands(82, 40),

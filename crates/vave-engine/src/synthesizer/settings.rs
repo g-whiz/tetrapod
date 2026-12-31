@@ -2,7 +2,7 @@ use vave_dsp::{
     SAMPLE_RATE,
     envelope::{Attack, Decay, Release, Sustain},
     filter::{Cutoff, Resonance, Response},
-    oscillator::Width,
+    oscillator::{Shape, Width},
 };
 use vave_mod::{TrackModulation, VOICES, VoiceIndex};
 
@@ -12,7 +12,7 @@ use crate::context::chosen;
 /// The numbers of the parameters.
 pub(crate) mod number {
     pub(crate) const VOICES: u8 = 14;
-    pub(super) const SHAPES: [u8; 2] = [0, 2];
+    pub(crate) const SHAPES: [u8; 2] = [0, 2];
     pub(crate) const WIDTHS: [u8; 2] = [1, 3];
     pub(super) const INTERVAL: u8 = 4;
     pub(super) const MIX: u8 = 5;
@@ -45,7 +45,10 @@ pub(super) enum GlideCurve {
 /// The parameters that all voices share in a tick.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Settings {
-    pub(super) has_pulse: [bool; 2],
+    /// The shapes of the oscillators, without their widths.
+    pub(super) shapes: [Shape; 2],
+    /// The seed of the patch.
+    pub(super) seed: u32,
     pub(super) response: Response,
     pub(super) attack: Attack,
     pub(super) decay: Decay,
@@ -67,7 +70,9 @@ impl Settings {
         let value = |number| table.track_value(modulation, number);
         let is_first = |number| value(number) < 0.5;
         Self {
-            has_pulse: number::SHAPES.map(|number| !is_first(number)),
+            shapes: number::SHAPES
+                .map(|number| chosen(&Shape::ALL, value(number), Shape::Saw(Width::MAX))),
+            seed: modulation.patch().seed(),
             response: chosen(&Response::ALL, value(number::FILTER), Response::Low12),
             attack: Attack::limited(value(number::ATTACK)),
             decay: Decay::limited(value(number::DECAY)),

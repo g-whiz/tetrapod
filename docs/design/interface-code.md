@@ -87,6 +87,7 @@ Section 5.11 of `docs/design/interface.md` describes the first screens of the dr
 | 7 | The glide, with the pitch and the loudness of two notes | `Glide time`, `Glide curve`, `Glide when`, legato | Voices |
 
 - EDIT opens the first page of the selected card: page 1, 3, 4, or 6. HOME leads back to the card of the page in view.
+- Page 1 draws each wave at its present width, from `Picture` of `vave-dsp`, which calculates it as the engine does. Knobs 1 and 3 choose from `Sine`, `Saw`, `Pulse`, and `Noise`, each with an icon. The width keeps its value when the shape changes, so a rising saw becomes a pulse of 95% (proposal). The picture of the noise stands still (proposal).
 - Legato is the opposite of the parameter `Retrigger` (OD-178). It is on when `Retrigger` is off, and the loudness then carries on from one connected note to the next. A turn to the right switches it on. The engine and stored values keep the meaning of `Retrigger`.
 - The sounds of `vave-demo` have no filter envelope. A user can make one of a modulator (Section 3.7), and presets are to bring theirs with them.
 

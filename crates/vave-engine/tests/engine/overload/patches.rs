@@ -75,7 +75,7 @@ fn a_synthesizer_counts_all_of_its_voices() {
 }
 
 #[test]
-fn a_synthesizer_with_more_motion_or_a_steep_filter_costs_more() {
+fn a_synthesizer_with_more_motion_a_steep_filter_or_a_sine_costs_more() {
     let full = cycles([
         CHANNEL,
         SYNTHESIZER_MODULATION,
@@ -84,6 +84,11 @@ fn a_synthesizer_with_more_motion_or_a_steep_filter_costs_more() {
     for entry in [2, 6] {
         let mut patch = patch(INSTRUMENT, &SYNTHESIZER);
         set(&mut patch, INSTRUMENT, 7, Norm::for_choice(entry, 7));
+        assert_eq!(cost(&patch), full);
+    }
+    for number in [0, 2] {
+        let mut patch = patch(INSTRUMENT, &SYNTHESIZER);
+        set(&mut patch, INSTRUMENT, number, Norm::for_choice(0, 4));
         assert_eq!(cost(&patch), full);
     }
     let mut patch = patch(INSTRUMENT, &SYNTHESIZER);

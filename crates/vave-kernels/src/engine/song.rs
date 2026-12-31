@@ -22,7 +22,7 @@ use vave_seq::{
 };
 
 use super::{
-    BLOCKS, EVERY_MODULATOR, VOICES,
+    BLOCKS, EVERY_MODULATOR, PULSE, VOICES,
     kit::{CYMBAL, SNARE, SOUNDS},
 };
 use crate::{
@@ -98,9 +98,11 @@ enum Part {
     Channel,
 }
 
-/// A pulse beside the saw, a resonance, and a long glide that settles.
+/// A pulse beside a triangle, a resonance, and a long glide that settles.
 const SYNTHESIZER_SETTINGS: &[(u8, Norm)] = &[
-    (2, Norm::ONE),
+    (1, Norm::HALF),
+    (2, PULSE),
+    (3, Norm::HALF),
     (16, Norm::HALF),
     (17, Norm::ONE),
     (9, Norm::saturating(12_000)),
@@ -165,7 +167,7 @@ const FULL_KIT: Sound = Sound {
 const PLAIN_SYNTHESIZER: Sound = Sound {
     module: &SYNTHESIZER,
     modulators: &[ModulatorKind::Lfo, ModulatorKind::Envelope],
-    settings: &[(2, Norm::ONE), (9, Norm::saturating(12_000))],
+    settings: &[(2, PULSE), (3, Norm::HALF), (9, Norm::saturating(12_000))],
     moved: &[(Part::Instrument, 3), (Part::Instrument, 8)],
     inserts: Inserts::Usual,
     plays: true,

@@ -407,7 +407,7 @@ fn every_value_on_the_pages_of_a_synthesizer_is_heard() {
     for (page, knob) in (0..7).flat_map(|page| KNOBS.map(|knob| (page, knob))) {
         let is_free = matches!((page, knob), (1 | 3 | 4, Knob::Four) | (4, Knob::Three));
         let (detents, is_restart) = match (page, knob) {
-            (0, Knob::One | Knob::Three) | (5, Knob::One | Knob::Two) => (-1, false),
+            (0, Knob::One | Knob::Two | Knob::Three) | (5, Knob::One | Knob::Two) => (-1, false),
             (6, Knob::Four) => (1, true),
             _ => (1, false),
         };

@@ -28,7 +28,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
             |load, _, drive| render(load, Instrument::Synthesizer, drive),
             Cores::Either,
         ),
-        (208, 0x218a_2f79_24b5_b124),
+        (208, 0xfef9_0885_488c_85f6),
     ),
 ];
 

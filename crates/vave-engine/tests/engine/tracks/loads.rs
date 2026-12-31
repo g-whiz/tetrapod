@@ -489,7 +489,7 @@ fn play_over_a_load(change: impl Fn(usize, &mut Player<'_>)) -> Sound {
 
 fn turn(player: &mut Player<'_>) {
     player.set(Place::Instrument, CUTOFF, Norm::saturating(9_000));
-    player.set(Place::Instrument, SHAPE, Norm::ONE);
+    player.set(Place::Instrument, SHAPE, Norm::for_choice(2, 4));
 }
 
 /// Plays over a load whose patch has the changes of [`turn`] from the start.

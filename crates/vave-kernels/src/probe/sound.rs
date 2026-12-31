@@ -4,7 +4,7 @@ use vave_dsp::{
     Frequency, exp2,
     filter::{Cutoff, Filter, Resonance, Response},
     limiter::Limiter,
-    oscillator::{Oscillator, Shape},
+    oscillator::{Oscillator, Shape, Width},
 };
 
 const FRAMES: usize = 128;
@@ -79,7 +79,9 @@ impl Signal {
                     state.limiter.process(left, right);
                 }
             }
-            (Part::Oscillator, Some((oscillator, _))) => oscillator.render(Shape::Saw, left),
+            (Part::Oscillator, Some((oscillator, _))) => {
+                oscillator.render(Shape::Saw(Width::MAX), left);
+            }
             (Part::Filter, Some((_, filter))) => filter.process(left, right),
             (Part::Exp2, _) => {
                 for sample in &mut *left {
