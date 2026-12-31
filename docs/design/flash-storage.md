@@ -117,7 +117,7 @@ The image is a package of its own. Cargo joins the features of all crates that i
 4. In the routine, close both gates of the interrupts. Then check again what could have changed since step 1 (Section 5.3).
 5. Wait until the cache and the controller are idle. Save the registers, and compare the saved control word of the controller with the expected one (see below). Turn the controller off, and take the pins.
 6. Calculate the address, and compare it with the range of the store. Read the identifier and both status registers, which have to be the expected ones. Only then send `06`, and read the first status register again. It has to show the permission to write, not busy, and otherwise the usual value. If it is anything else, send `04` and go to step 10 with an error.
-7. Send `20` with the address, or `02` with the address and the page.
+7. Send `20` with the address, or `02` with the address and the page. In all of steps 6 to 8, each byte goes out only at its place in its command (Section 5.7).
 8. Read the status until the chip is ready. Then send `04`, so that no permission to write remains, and read the identifier once more. A chip that no longer gives it counts as one that stays busy.
 9. Discard the cache lines of the sector or page.
 10. Restore the registers and the pins. Write the saved control word of the controller, which turns it on, and read it back. If it is not the expected one, write it again, at most 3 times in all. Then open the gates as they were.
@@ -287,6 +287,7 @@ The raw transfers of checks 1, 4, and 6 stop both cores for a short time, so the
 | Vector 1 points to the entry in RAM | In the writing routine |
 | The address, calculated in the routine from place and sector or page, lies in the store. An erase begins on a sector, and a program covers one whole page. | In the writing routine, before `06` |
 | Before each of the three bytes of the address, the address equals the inverse of its inverse, lies in the limits, and begins a sector or a page. Both are first loaded into registers, and the byte goes to SPI0 from there without another load. For an erase and a program, the routine calculates the byte before the comparison, and the byte has to equal that of the second copy. The bytes sent before it have to be those of the same address. Otherwise the command ends before the chip has a whole address, and the routine sends `04`. | In the writing routine, after `06` |
+| Each byte is the one that its command needs at this place, and the chip is selected only for a new command (Section 5.7) | In the writing routine, before each byte |
 | The control word of the controller is the expected one | In the writing routine, before the controller goes off |
 | The identifier and both status registers are the expected ones, and after `06` the first one shows the permission to write and an idle chip | In the writing routine, before the erase or program |
 
@@ -333,22 +334,12 @@ The data sheet leaves these points open:
 
 The protection costs two more commands in the routine. After `06` instead of `50`, `01` would write the settings for good. Step 2 and the order in the routine prevent this, but a fault in either could still make the protection permanent. A protected boot area could then still be read, so the unit would start, and M-Bootloader would clear the bits before its next write. M-Flasher can then write again, because it writes through M-Bootloader (inferred from [MBOOT-FLASH]).
 
-The alternatives are protection from the start until the power goes off, and none. The first also covers faults outside a save, but there no routine that sends `06` is in RAM (Section 4.7), and it writes the register at every start. The second leaves the comparison of the address in the routine as the only barrier in front of the boot area.
+The alternatives are protection from the start until the power goes off, and none. The first also covers faults outside a save, but there no routine that sends `06` is in RAM (Section 4.7), and it writes the register at every start. The second leaves the comparison of the address (Section 5.3) and the step (Section 5.7) as the only barriers in front of the boot area.
 
 ### 5.5. What Remains
 
-- Other code: A fault can still write to the registers of SPI0, or jump into the writing routine behind its check during a save. The debug unit could help, because felucca-bsp uses it to set ranges that CPU0 cannot write [BSP-GUARD]. This project does not plan to use it. Whether a range can cover the registers of SPI0 is unknown, and a test needs a record of the cause of an exception, which the recovery core does not keep.
-- A jump during an erase: The chip already has the command and the first byte of the address, `0E` or `0F`, before the other two are sent. If the processor jumps by itself at that moment to the code that reads a status or an answer, the bytes `05`, `35`, or `FF` become the rest of the address. In trials with the linked routine and one random jump in each, 90 of 5,775 erases at `0xEE000` and 21 of 4,316 at `0xF6000` went to a sector outside the store. These erases reached `0xE0000`, `0xE3000`, `0xE4000`, and `0xFF000`, and none of them reached the boot area or `0xE8000..0xEA000`. REC brings back the first three, which belong to the application. Only a backup of this unit brings back `0xFF000`. No way is known in which the software makes such a jump.
-- A jump during a program: This one can reach the boot area. Once the chip has the command `02` and no byte of the address, a jump into the loop that sends the page makes bytes of the page the address. The loop then has no pointer to the page yet, so it reads them from the code. A jump to the place before the command sends a second `02`, which becomes the first byte of the address. On 2026-12-31, 4,344 pages at `0xF2000` and `0xF2200` were programmed in the emulator, each with one random jump around the command, by the linked routine, which is the same byte for byte in `vave-firmware-store`. In 41 runs, bytes outside the store changed:
-
-  | Address | Runs |
-  | --- | --- |
-  | `0x00000`, the boot area, with 252 changed bytes | 6 |
-  | `0x1000B`, the application | 7 |
-  | `0x20000`, `0x20F20`, and `0x20F22`, the application | 28 |
-
-  About 20 more runs programmed one byte at `0xFFFFF`, which changed nothing there. The jumps were chosen to hit this moment, so the numbers are no probability for the unit. No way is known in which the software makes such a jump. REC does not bring back the boot area.
-- Another order against these jumps: Preparing and checking the whole address before the command byte would not help, because the chip still gets the bytes one after the other, and the jump can come between any two. Raising chip select at the start of each reading function would catch only the jumps to that start, and not those behind it. Both would change the routine that wrote on the unit, so it stays as it is.
+- Other code: A fault in other code can still write to the registers of SPI0, or jump into the writing routine behind its check during a save. The debug unit could help, because felucca-bsp uses it to set ranges that CPU0 cannot write [BSP-GUARD]. This project does not plan to use it. Whether a range can cover the registers of SPI0 is unknown, and a test needs a record of the cause of an exception, which the recovery core does not keep.
+- Jumps of the processor: A processor that jumps by itself could once send a wrong command or a wrong address. Section 5.7 says what now stops it, what the trials found, and what they do not cover.
 - Resets during an operation: The checks of Section 5.3 keep the watchdog away for a normal operation. A cut of the power, a voltage drop, or a watchdog whose real period is much shorter than 8 s can still hit one. The period on this unit has not been measured.
 - The address after its last check: The routine checks the address before each of its three bytes (Section 5.3). A fault that changes a register of the processor between the comparison and the write to SPI0 stays unseen. So does one that changes the address and its inverse to match each other while the address stays in the limits, if it does so for all three bytes.
 - A fault on the bus: A wrong bit in the address after the comparison goes to the chip unseen. Only the protection of Section 5.4, which is not built, would keep such a command away from the boot area.
@@ -360,12 +351,55 @@ Section 7.3 of `docs/design/project-format.md` asks for a battery count below wh
 
 The builds of steps 2 and 3 also refuse without a reading. It takes the last count and does not know its age. The interrupt that reads the count also polls USB, and the driver refuses when that poll has stopped (Section 5.3).
 
+### 5.7. The Step of a Command
+
+If the processor jumps by itself while the chip listens, code of another transfer goes on with the present command. No way is known in which the software makes such a jump. Until 2026-12-31, it could change bytes outside the store, and a random jump in the emulator did so with the linked routine:
+
+| Operation | Trials | Outside the store |
+| --- | --- | --- |
+| Erase at `0xEE000` and `0xF6000` | 10,091 | 111, at `0xE0000`, `0xE3000`, `0xE4000`, and `0xFF000` |
+| Page at `0xF2000` and `0xF2200` | 4,344 | 41, of which 6 changed 252 bytes at `0x00000`, the boot area, and the others `0x1000B` and addresses from `0x20000` on |
+
+The writing routine therefore keeps a word in RAM, the step, that says which byte of which command the chip expects next. These rules apply to it:
+
+1. Each transfer has a step of its own, and the byte goes out only if the word holds it. A command also needs its own code: the routine compares the sum of the step and the byte. The bytes of an address are added to the next step, so the next transfer sees whether the chip has the right one.
+2. If the step does not fit, nothing is sent. The routine sets chip select high, and refuses or resets the cores as after an error of SPI0.
+3. The word is 0 while a transfer runs. The byte and the change of the step are one instruction, a store that also changes the register with its address, which was calculated from the step. The word returns to its first value only after chip select is high.
+4. The routine selects the chip only if chip select is high and the word has its first value.
+
+A plain count of the bytes was not enough, because a jump can lead to the same number in another command, to the place between the comparison and the byte, or over the byte.
+
+The steps lie 300 apart, which is more than a byte, so a wrong byte never looks like another step. All transfers keep the byte in the same register. A jump into the middle of a comparison skips it, and otherwise found the byte of another transfer there.
+
+`just device-store-jumps` tries the jumps one after the other: from each instruction of an erase and of a page at which the chip may write and has at most 6 bytes, to each halfword of the routine. A jump fails if it changes something outside the store, or if a command other than those of Section 5.3 reaches a chip that may write, such as `01`. These were the results on 2026-12-31:
+
+| Routine | Operation | Jumps | Right place | Elsewhere in the store | Wrong |
+| --- | --- | --- | --- | --- | --- |
+| Without the step | Erase | 868,824 | 70,458 | 1,685 | 8,394 |
+| Without the step | Page | 1,088,224 | 254,130 | 2,042 | 8,354 |
+| With the step | Erase | 1,560,168 | 138,274 | 0 | 0 |
+| With the step | Page | 1,923,648 | 366,674 | 0 | 0 |
+
+All other jumps changed nothing. A page at the right place can hold wrong bytes, which the store finds when it reads back.
+
+@@RANDOM@@
+
+The reading routine has no step. The same trial made 763,968 jumps in it. In 6,624 of them, the chip got a command that the routine must not send, such as `FF`, `00`, `20` without an address, or `01`, but none of them changed the chip, because the routine never sends `06` and the chip did not have the permission to write.
+
+These cases remain:
+
+- The trials make one jump. Two faults at once, or a jump together with a changed register, can still get through.
+- The trials keep the registers as they are at the jump, and cover the start of a page of 256 bytes, not the jumps in the rest of it. A jump there finds the step of the contents, and the chip already has the right address.
+- The routine without the step wrote one sector on the unit in step 2 of Section 7.1. The one with it has only run in the emulator and on the host.
+- The trials use the model of the chip in the emulator, with all code of the routine and none of the rest of the firmware.
+- A jump from other code into the writing routine during a save finds the step in its place on the stack only by chance. The trials do not cover it.
+
 ## 6. Tests
 
 ### 6.1. On the Host
 
 - Every place with every sector and every page gives an address in the store, each address occurs once, and together they cover the store.
-- The driver runs with a simulated chip that knows the commands. The chip refuses a command without `06`, wraps inside a page, and stays busy for a time. The tests save, delete, and load projects with it, make each check fail in turn, change the address before each of its bytes, let SPI0 fail at bytes from the start of a save on, and cut the power in each erase and each program, before, in the middle of, and after its effect.
+- The driver runs with a simulated chip that knows the commands. The chip refuses a command without `06`, wraps inside a page, and stays busy for a time. The tests save, delete, and load projects with it, make each check fail in turn, change the address before each of its bytes, let SPI0 fail at bytes from the start of a save on, leave the step at the end of a command as it was, and cut the power in each erase and each program, before, in the middle of, and after its effect.
 
 ### 6.2. In the Emulator
 
@@ -427,7 +461,8 @@ The checks of the sound and of its time play the demo song, which this build hol
 9. Routine in RAM: Before the first step of a save and after the last one, also after an error, the buffer of the routine holds only zeros.
 10. Wrong answers: A chip that gives a wrong identifier or status, or always the same byte, gets no erase or program. If it does so after an operation has begun, the cores are reset.
 11. Control word: A register that reads another word once, or always, in a stable bit leads to the repetition or the reset. A changed bit that U1 found unstable leads to nothing.
-12. Whole store: The firmware saves, deletes, and loads projects over many restarts. The emulator cuts the power at each erase and each program in turn, and the store has to load the old or the new version.
+12. Jumps: The processor jumps from each instruction that Section 5.7 names to the halfwords around each transfer and to each 16th of the others. The full trial takes 1.4 minutes, and this part of it about 25 s beside the other checks. No other check finds a transfer that leaves out its step.
+13. Whole store: The firmware saves, deletes, and loads projects over many restarts. The emulator cuts the power at each erase and each program in turn, and the store has to load the old or the new version.
 
 ### 6.3. What the Emulator Cannot Show
 
@@ -512,7 +547,7 @@ REC can bring back a damaged application, but not the boot area. No sector of th
 
 #### 7.1.5. The Build That Saves
 
-This is step 3. `vave-firmware-store` is the release build with the feature `store`. It takes the place of `vave-firmware`, so it is audible, and the owner has to be present. It is flashed only after steps 1 and 2 have succeeded and all its checks have passed. For version 0.12.0, the owner decided that it needs neither the protection of Section 5.4 nor a tested recovery dongle (OD-240), and accepted that REC cannot bring back a damaged boot area. After the trials of a program had changed what the owner had been told, the owner gave the same answer again, with a condition: the image counts the bytes that it sends to the chip, and the trials show that the count works. A build that saves without it is not flashed. The build of step 1 from the same commit should run once more before it, because it also tests that CPU1 can wait (Section 4.6), and it holds no routine that writes. The owner does these tests in this order:
+This is step 3. `vave-firmware-store` is the release build with the feature `store`. It takes the place of `vave-firmware`, so it is audible, and the owner has to be present. It is flashed only after steps 1 and 2 have succeeded and all its checks have passed. For version 0.12.0, the owner decided that it needs neither the protection of Section 5.4 nor a tested recovery dongle (OD-240), and accepted that REC cannot bring back a damaged boot area. After the trials of a program had changed what the owner had been told, the owner gave the same answer again, with a condition: the image counts the bytes that it sends to the chip, and the trials show that the count works. A build that saves without it is not flashed. The routine counts with the step of Section 5.7, which stands for the number of bytes and also names the command. The build of step 1 from the same commit should run once more before it, because it also tests that CPU1 can wait (Section 4.6), and it holds no routine that writes. The owner does these tests in this order:
 
 1. Start the unit. The interface shows an empty project, because the store holds no project. It holds old data of the stock firmware (Section 7.1.9). SAVE is dark. A red sign at the start means that the driver refuses, and the test ends.
 2. Set a note, stop the song, and press SAVE, which is lit. A green sign shows during the save, and SAVE is dark afterwards. A red sign means that nothing was saved.
@@ -589,7 +624,7 @@ Questions for the owner:
 
 1. Answered on 2026-12-29: the owner allowed the three steps of Section 7.1 (OD-228).
 2. Answered on 2026-12-29: the unit is switched off once during a save, as the last test of step 3 (OD-228).
-3. Answered for step 2 on 2026-12-30: the driver does not protect the boot area with the protection bits of the chip (Section 5.4). The owner gave the same answer for step 3 as version 0.12.0 on 2026-12-31 (OD-240), before the trials of a program in Section 5.5 were known. The question for version 0.12.0 was therefore asked again.
+3. Answered for step 2 on 2026-12-30: the driver does not protect the boot area with the protection bits of the chip (Section 5.4). The owner gave the same answer for step 3 as version 0.12.0 on 2026-12-31 (OD-240), before the trials of a program without the step (Section 5.7) were known. The question for version 0.12.0 was therefore asked again.
 4. Answered for the same steps on the same days: no recovery dongle is built and tested before them. For version 0.12.0, this question was asked again for the same reason. Nothing that has been tried so far can repair a damaged boot area.
 
    New answer to questions 3 and 4 for version 0.12.0, on 2026-12-31: neither is needed, on the condition that the image counts the bytes that it sends to the chip and that the trials show that the count works (OD-240).
@@ -641,7 +676,7 @@ The threat is a fault in this firmware, not an attacker. A crafted project canno
 
 - The module `device` holds unsafe code for registers, for the assembly instructions, and for the slice of the window. Every other part is safe code.
 - The driver adds no dependency and no build script. If code is taken over from `fm1` or felucca-bsp, its licence allows it.
-- Section 5.5 states the residual risk.
+- Sections 5.5 and 5.7 state the residual risk.
 - Question 9 is the one place where the content of a project could matter outside the store.
 - The key of the chip is never read or written. The tests in the emulator use a key of their own.
 

@@ -507,7 +507,7 @@ assemble_reads "${work}/sends-found.elf" <<<$'    r4 = r0 + 40\n    b[r4++=1] = 
 "${root}/scripts/check-flash-code" --store-read "${work}/sends-found.elf" >/dev/null
 # A jump that compares a register with a number tells what the register holds behind it.
 for place in compared:1f:"r4 = 0x35" uncompared:2f:"r4 = 0x35" compared-status:1f:"r4 = 0x31"; do
-    assemble_reads "${work}/sends-${place%%:*}.elf" <<<$'    r3 = [r0+4]\n    '"${place##*:}"$'\n    if (r3 != 0x64) goto '"$(cut -d: -f2 <<<"${place}")"$'\n2:\n    r3 = r3 + 0x11ba4\n    [r3+0] = r4\n1:'
+    assemble_reads "${work}/sends-${place%%:*}.elf" <<<$'    r3 = [r0+4]\n    '"${place##*:}"$'\n    if (r3 != 0x64) goto '"$(cut -d: -f2 <<<"${place}")"$'\n2:\n    r2 = 0x11ba4\n    r3 += r2\n    [r3+0] = r4\n1:'
 done
 "${root}/scripts/check-flash-code" --store-read "${work}/sends-compared.elf" >/dev/null
 assemble_reads "${work}/window-before.elf" "" "" "r1 = [r1+0]" "r1 = 0x2000400" </dev/null
