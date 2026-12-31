@@ -35,7 +35,7 @@
 879 4 check-device-scene costliest
 1021 4 check-device-scene effects
 907 4 check-device-scene everything
-345 2 check-device-scene limit
+70 1 check-device-scene limit
 664 4 check-device-scene modulation
 419 4 check-device-scene sound
 80 4 check-device-self-test-images
@@ -47,7 +47,7 @@
 10 1 check-device-store-build vave-firmware-store-read
 7 1 check-device-store-build vave-firmware-store-sector
 465 2 check-device-store-projects
-482 2 check-device-store-scene limit
+78 1 check-device-store-scene limit
 1 1 check-device-wide-math
 3 1 check-doc-headings
 1 1 check-doc-headings-self-test

@@ -425,7 +425,7 @@ The fix is to limit the seconds before a plain multiplication (proposal): `if se
 
 `just check-daily` holds the long versions of checks that the groups above do in a shorter form. A late block or a slow drawing that only they find is noticed up to a day after the merge:
 
-- Every scene in every setup, where the group `device` plays the two slowest scenes of the most expensive setup.
+- Every scene in every setup, where the group `device` plays only the slowest scene of the most expensive setup, with turning knobs on one page in place of all of them.
 - Every scene and sound in the check of the time to draw, where that group draws the slowest scene.
 - 23 wrong names for the code in RAM, where `just check-build-tests` tries 5.
 

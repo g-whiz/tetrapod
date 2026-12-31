@@ -699,7 +699,7 @@ U3 needs a start after U2, because the measurement takes no input until the next
 
 ### 8.2. Time of the Scenes in the Release Build
 
-The time of the emulator says nothing about the caches, so `just check-device-scenes` plays each scene of the demo song in the time of the model in Section 2.5.9 of `docs/research/hardware.md`. Each scene runs on a board of its own, for three looks of about a second and then with turning knobs. CI does this once a day. For each push to `main`, it plays only the two slowest scenes of the most expensive setup, for two looks, with `just check-device-scene limit`, and with `just check-device-store-scene limit` in the build that saves projects. The check fails if a block is late, if the scene does not sound, if any look has fewer than 15 pictures a second, or if the water skips. The limits are proposals.
+The time of the emulator says nothing about the caches, so `just check-device-scenes` plays each scene of the demo song in the time of the model in Section 2.5.9 of `docs/research/hardware.md`. Each scene runs on a board of its own, for three looks of about a second and then with turning knobs. CI does this once a day. For each push to `main`, it plays only scene 2 with the most expensive setup, for one look and with turning knobs on the page of the drum kit, with `just check-device-scene limit`, and with `just check-device-store-scene limit` in the build that saves projects. The check fails if a block is late, if the scene does not sound, if any look has fewer than 15 pictures a second, or if the water skips. The limits are proposals.
 
 In this model, each core takes the time of its own instructions and of its own missing lines, and both share the caches. The recipe prints the present values for each scene: the mean and the slowest block, the slowest blocks while knobs turn, the wait of CPU0 for CPU1, the work and the longest job of CPU1, the pictures a second, and the longest gap of the water.
 
@@ -710,11 +710,12 @@ The number of pictures does not show whether the display skips, because it leave
 - Now each round of 40 ms draws one whole move of the water and then the picture (Section 3.4 of `docs/design/interface-code.md`). Behind the picture, a move came later in a round in which the lines of several clips changed.
 - A gap at an edge of the measurement counts too, from its start to the first move and from the last move to its end. Water that stands still from some time on therefore fails the check.
 - The check fails if a gap is longer than 60 ms. This is one and a half rounds. A move that is left out makes a gap of 80 ms, and a move that only waits for a block or for many clips stays below 60 ms. The limit is a proposal.
-- The check also measures the time from a button to the complete page: the page of the drum kit, the page of each of its effects, and the way back to the overview. It fails if one takes longer than 270 ms. In a block that is nearly full, little time is left to draw, and only this measurement finds a page that opens too slowly. The slowest page of commit `e129dcb64` took 265 ms in the scenes of `limit` (calculated by the model). The limit is a proposal and may only fall.
-- The pictures while a macro turns are counted from a second after the last change of the page, because the report of the image tells of its last complete second. Before that, a second with half a change of the page counted as one of the macro.
+- The check also measures the time from a button to the complete page: the page of the drum kit, the page of each of its effects, and the way back to the overview, of which `limit` measures only the first. It fails if one takes longer than 270 ms. In a block that is nearly full, little time is left to draw, and only this measurement finds a page that opens too slowly. The slowest page of commit `e129dcb64` took 265 ms in the scenes of `limit` (calculated by the model). The limit is a proposal and may only fall.
+- The pictures while a macro turns are counted for the first time after more than a second of turning, because the figure tells of the last second. A change of the page therefore never counts as part of the macro.
 - The blocks are those that CPU0 counts, with its waits. They have 256 frames. A job of CPU1 stands for 128 frames, and its share is that of these 128.
 - The breaks are the recorded ones, which the sampler reads from the flash. The list for the code in RAM comes from the scenes with effects and modulators, also with stretched chops, so the scenes without them take more than the least that is possible.
-- For the blocks while knobs turn, one of the four value knobs turns by one step every 20 ms, for about a second on each screen, and for half of that with `limit`. The check also fails if a block is late then.
+- For the blocks while knobs turn, one of the four value knobs turns by one step every 20 ms, for about a second on each screen, and for 160 ms with `limit`. The check also fails if a block is late then.
+- The controls prepare the scene before it plays, and the check waits for the answer of the firmware after each input and not for a fixed time. This part, the start of the scene, and the ways between the screens run without the model, because nothing is measured there. The simulated caches then get 100 ms to fill.
 - In the first run, the slots for insert effects are empty, and the four LFOs of each track move nothing.
 
 The recipe then plays the scenes again with a filter, a distortion, and an equalizer on each track, all with their defaults. These are the most expensive kinds, and the controls of the front panel put them there. The check fails for the same reasons.
@@ -744,6 +745,27 @@ The reverb runs on CPU1 (PROP-20). Two images that differ only in the core of th
 - The mean block of scene 2 gains most in every run. There CPU0 has the most to do, and the blocks come closest to their end.
 - Further work of CPU0 fits into the wait, but further work of CPU1 makes each of these blocks longer.
 - The model lets both cores load missing lines at the same time (see the end of this section). The reverb runs beside the drums and the sampler, so this error could hide a cost. The songs of the test build showed none on the unit, and their slowest blocks became shorter by 8.4% to 9.7% of a block (measured on 2026-12-30, Section 2.5.14 of `docs/research/hardware.md`). They have no insert effects, so the scenes with effects are not measured on the unit.
+
+#### The Slowest Block
+
+The slowest block is the one in which a bar begins, because the notes of all tracks then start together. How slow it is depends on where in the block the bar begins. A block lasts 15.319 pulses at the 165 BPM of the song, so a bar lasts 250.669 blocks and three bars last 752.006 (calculated). Each group of three bars therefore repeats the same places.
+
+The following values are those of scene 2 with the most expensive setup while knobs turn, in an earlier build (calculated by the model):
+
+| Place of the bar in its block | Time of the slowest block |
+| --- | --- |
+| At the start | 91.5% to 95.9% |
+| After a third | 85.0% to 90.9% |
+| After two thirds | 80.6% to 86.8% |
+| At the end of the block before | 81.2% to 84.9%, with the rest of the time in the next block |
+
+Whether a bar can begin exactly with a block depends on the part of a pulse that the clock has left when the song starts. It must be at most 0.082 of a pulse for the third bar. This part follows from the number of blocks since power-on, because the clock runs from the first block on. Without a choice, the slowest block on the overview was between 80.9% and 92.9% in six runs that differed only in the time of the start.
+
+- The check takes the number of blocks from the count that the runner keeps from outside (Section 8), and presses the key of the scene in a block from which the part is small enough. The song started in the planned block in 10 of 10 runs that differed only in the time of the start (read from the RAM of the emulator).
+- Each part of the measurement then comes at such a third bar. In six runs of `just check-device-scene limit` on an earlier build that differed only in the time of the start, the slowest block took 89.5% to 91.6% without a knob and 90.6% to 93.8% on the page of the drum kit.
+- This makes the figures repeatable, but it does not find the largest value of all. The notes and the turns of the knobs differ from bar to bar. A longer run of an earlier version of the check, which did not aim at a bar, found 95.1% on the page of the drum kit, where the check now finds 93.8% in the same image.
+- `limit` measures one screen of one scene. A change that makes only another scene, a page of an effect, the way back to the overview, the overview with turning knobs, or a turning macro slower is noticed only by the daily check.
+- The tempo of the song and the length of a block are constants of the check. A change of either one needs a change there, or the check misses the slowest block without a message.
 
 #### The Model Against the Unit
 

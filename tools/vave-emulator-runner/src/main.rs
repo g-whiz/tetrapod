@@ -11,7 +11,7 @@ use std::{
 
 use vave_emulator_runner::{
     ALL_SCENES, BlockCost, Build, CacheShape, ChipModel, Cost, CostFigure, ImageCost,
-    InterruptModel, MissCycles, Output, Package, RamTimingCheck, SLOWEST_SCENES, SceneLoad,
+    InterruptModel, MissCycles, Output, Package, RamTimingCheck, SLOWEST_SCENE, SceneLoad,
     SceneSetup, ScreenCost, Selection, SongReport, Step, StopAt, check_block, check_instrument,
     check_prototype, check_ram_reader, check_ram_timing, check_recovery, check_results,
     check_saving, check_scenes, check_store, compare_cost_table, emulator_package,
@@ -120,8 +120,10 @@ track, modulation-in-time after they have assigned four modulators on each track
 everything-in-time after both, where the modulators also move an equalizer on each
 track. costliest-in-time also stretches each chop and moves the cycles, makes each
 filter steep, chooses the distortion that needs the most time, and turns a macro that
-moves 8 values. limit-in-time does the same as costliest-in-time with only the two
-slowest scenes. With effects, the knobs also turn on their pages.
+moves 8 values. With effects, the knobs also turn on their pages. limit-in-time does the
+same as costliest-in-time with only the slowest scene, for one second and then with knobs
+that turn on the first page of the drum kit. Each part of these checks comes at a bar
+that begins with a block, because the first block of such a bar takes the most time.
 ram-timing-estimate writes the results that PROGRAM would give if the lowest
 estimate were right, in the form that ram-timing-report reads.
 ram-timing-executed runs the check ram-timing, and writes the address of each
@@ -398,7 +400,7 @@ fn sound_in_time(
         _ => SceneSetup::Plain,
     };
     let numbers = if check == "limit-in-time" {
-        SLOWEST_SCENES
+        SLOWEST_SCENE
     } else {
         ALL_SCENES
     };

@@ -448,7 +448,7 @@ check-device-log: (device-build "vave-firmware-emulator")
 [group('device')]
 check-device-scenes: (check-device-scene "sound") (check-device-scene "effects") (check-device-scene "modulation") (check-device-scene "everything") (check-device-scene "costliest")
 
-# Run one part of check-device-scenes: sound, effects, modulation, everything, or costliest. The part limit plays only the two slowest scenes of costliest, which CI does for each push to main because no other scene comes as close to the limits
+# Run one part of check-device-scenes: sound, effects, modulation, everything, or costliest. The part limit plays only the slowest scene of costliest, for a second and with knobs that turn on the page of the drum kit, which CI does for each push to main because no other block comes as close to the limits
 [group('device')]
 check-device-scene SETUP: (device-build "vave-firmware")
     @scripts/emulator-runner run -- "$1-in-time" target/device/vave-firmware.bin 32:8:64:lru:746/484 32:8:64:lru:473/473 12:0

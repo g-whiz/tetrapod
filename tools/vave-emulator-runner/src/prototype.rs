@@ -14,7 +14,7 @@ const EMPTY_BATTERY: u16 = 500;
 
 const LOG: &[u8] = b"vave-prototype: started\n";
 const INSTRUCTIONS_PER_STEP: u32 = 20_000;
-const PIXELS: usize = 240 * 240;
+pub(crate) const PIXELS: usize = 240 * 240;
 /// Fewer than the frames that the output plays in a millisecond.
 const FRAMES_PER_MILLI: u32 = 44;
 /// The frames of a block of audio.
@@ -197,6 +197,21 @@ impl Script {
     /// Returns the answer to the last request, which has to be the only message since then.
     pub(crate) fn take_status(&mut self) -> Result<StatusAnswer, String> {
         read_only_status(&self.board.bus().soc.usb.midi_take())
+    }
+
+    /// Asks for the status and runs until the answer has come, which is soon.
+    pub(crate) fn next_status(&mut self) -> Result<StatusAnswer, PrototypeError> {
+        const LONGEST_MILLIS: u32 = 200;
+        self.request_status();
+        for _ in 0..LONGEST_MILLIS {
+            self.wait(1)?;
+            let messages = self.board.bus().soc.usb.midi_take();
+            if !messages.is_empty() {
+                return read_only_status(&messages).map_err(PrototypeError::Fault);
+            }
+        }
+        let silence = "the image does not answer a request".to_owned();
+        Err(PrototypeError::Fault(silence))
     }
 
     /// Runs for this many milliseconds and returns the loudest sample.

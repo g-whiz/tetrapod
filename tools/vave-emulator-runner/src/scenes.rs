@@ -10,10 +10,8 @@ use crate::{
     display_watch::DisplayWatch,
     load_watch::SeenLoad,
     machine::power_on_firmware,
-    prototype::{
-        ALGORITHM, EDIT, ENV, FIRST_KEY, FX, HOME, Heard, LFO, OCTAVE_UP, PrototypeError, REC,
-        SELECT, Script,
-    },
+    prototype::{EDIT, ENV, FIRST_KEY, FX, HOME, Heard, REC, SELECT, Script},
+    scene_setup::{LAST_SLOT, MACRO_TRACK, SceneSetup, VALUE_KNOBS, prepare},
     song_times::Executed,
 };
 
@@ -33,17 +31,51 @@ const PAGE_MILLIS: u64 = 300;
 const LONGEST_PAGE_MILLIS: u64 = 270;
 /// The time after which an incomplete page is given up.
 const PAGE_LOOK_MILLIS: u64 = 2 * LONGEST_PAGE_MILLIS;
-/// The time in which the sounds of a scene come in.
-const LAUNCH_MILLIS: u64 = 1_700;
-/// The image counts its pictures in each second, so each of these looks takes a bit longer.
+/// The time in which the sounds of a scene come in, apart from [`WARM_MILLIS`].
+const LAUNCH_MILLIS: u64 = 1_600;
+/// The tempo of the demo song, in hundredths of a quarter note per minute.
+const TEMPO: u64 = 16_500;
+/// The units of the clock of the image in a pulse, and those in a frame for each hundredth of a
+/// quarter note per minute.
+const UNITS_PER_PULSE: u64 = 4_687_500;
+const UNITS_PER_TEMPO_STEP: u64 = 17;
+const BLOCK_FRAMES: u64 = 256;
+const UNITS_PER_BLOCK: u64 = BLOCK_FRAMES * UNITS_PER_TEMPO_STEP * TEMPO;
+/// Three bars of the demo song.
+///
+/// The block in which the notes of a bar begin takes the most time, and more so the earlier in
+/// this block they begin. A bar lasts 250 blocks and two thirds of one, so each third bar can
+/// begin with a block, and this block is then the slowest of all.
+const SLOWEST_BAR_UNITS: u64 = 3 * 4 * 960 * UNITS_PER_PULSE;
+const SLOWEST_BAR_MICROS: u64 = 3 * 4 * 60 * 100 * 1_000_000 / TEMPO;
+/// The clock goes on in part of a pulse when a song starts. The third bar begins with a block only
+/// if this part is at most what three bars last longer than whole blocks. Otherwise, the bar
+/// begins at the end of the block before, and two blocks share the time.
+const LARGEST_REST_UNITS: u64 = SLOWEST_BAR_UNITS % UNITS_PER_BLOCK;
+/// About the time from the press of a key to the start of its scene.
+const START_OF_SCENE_MILLIS: u64 = 7;
+/// The time after the start of a block at which a key goes down. The scanner and the main loop need
+/// up to 6 ms for a key, so every press from about 3 ms after the start of a block to 1 ms after
+/// the next one starts its scene in the same block. This lies in the middle.
+const PRESS_IN_BLOCK_MILLIS: u64 = 5;
+/// The time before the slowest bar at which the looks begin.
+const BEFORE_BAR_MILLIS: u64 = 200;
+/// The time before the slowest bar at which the knobs begin to turn, with the time until the load
+/// is read.
+const TURNS_BEFORE_BAR_MILLIS: u64 = 4 * TURN_MILLIS + ANSWER_MILLIS;
+/// The time in which the simulated caches fill after a part that the model leaves out.
+const WARM_MILLIS: u64 = 100;
+/// The mean and the pictures are those of the last second, so each of these looks takes a bit
+/// longer.
 const LOOK_MILLIS: u64 = 1_050;
+/// The time before the slowest bar at which the part with the macro begins, so that the bar comes
+/// while the macro turns.
+const MACRO_BEFORE_BAR_MILLIS: u64 = 700;
 /// The 128 frames that a piece of work of the second processor stands for, at 44,100 frames in a
 /// second and 240 emulated cycles in a microsecond.
 const PIECE_CYCLES: u64 = 128 * 240_000_000 / 44_100;
-/// The time for the answer to a status request.
+/// The time after the last input until the load is read, in which its last block ends.
 const ANSWER_MILLIS: u64 = 30;
-/// The knobs that change a value on the overview and on the page of a sound.
-const VALUE_KNOBS: [u8; 4] = [2, 3, 4, 5];
 /// The time between two turns of a knob, which is faster than a hand turns one.
 const TURN_MILLIS: u64 = 20;
 /// A macro has 100 values, so each of these turns changes it.
@@ -58,53 +90,6 @@ const LONGEST_GAP_MILLIS: u64 = 60;
 /// The loudest sample of a scene is at least this, of 32,768.
 const LEAST_LEVEL: u16 = 500;
 
-/// The turns of ALGORITHM from an empty slot that lead to a filter, a distortion, and an
-/// equalizer. These are the most expensive kinds, and each one goes into a slot of its own.
-const EFFECTS: [i32; 3] = [1, 2, 3];
-/// The turns of SELECT from the first slot to the last one. The screen opens with the slot that
-/// was selected last.
-const LAST_SLOT: i32 = 2;
-const LAST_MODULATOR: i32 = 3;
-/// The turns of ALGORITHM from the first modulator to the first macro.
-const FIRST_MACRO: i32 = 4;
-/// The turns of SELECT from the first track to the synthesizer whose macro turns.
-const MACRO_TRACK: i32 = 2;
-/// The turns from a filter with 12 dB per octave to one with 24 dB.
-const STEEP: i32 = 1;
-/// The turns of SELECT from the first type of a distortion to the sine fold, which needs the most
-/// cycles.
-const SINE_FOLD: i32 = 4;
-/// The page of an equalizer with the frequencies of its bands, and the one with their types.
-const FREQUENCY_PAGE: usize = 1;
-const TYPE_PAGE: usize = 3;
-/// The knob of a bell of an equalizer, and its turns to 12 dB per octave. No equalizer sounds with
-/// more than one steep band.
-const STEEP_PEAK: (u8, i32) = (VALUE_KNOBS[1], 1);
-/// The turns from a whole mix to one of a half, which needs the unchanged signal too.
-const HALF_MIX: i32 = -25;
-/// The page of a synthesizer with its filter, and the turns of its first knob that lead to the
-/// first of its types and from there to the low-pass with 24 dB per octave.
-const FILTER_PAGE: usize = 3;
-const FIRST_TYPE: i32 = -6;
-const LOW_24: i32 = 2;
-const TRACKS: i32 = 4;
-/// The white keys that select the 16 chops, in semitones from the first one.
-const CHOP_KEYS: [u8; 16] = [0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26];
-/// The turns from any speed of a chop to the first one, and from there to a stretch with a
-/// length of its own.
-const FIRST_SPEED: i32 = -3;
-const STRETCHED: i32 = 3;
-/// The turns to the highest pitch. A stretched chop reads at most 2 samples for each frame, which
-/// a break at 22 kHz reaches 2 octaves up.
-const HIGHEST_PITCH: i32 = 32;
-/// The turns to the shortest cycle, with which a crossfade starts in every block.
-const SHORTEST_CYCLE: i32 = -60;
-/// The turns to three times the length, in semitones, and from the first choke group to none.
-const TRIPLE_LENGTH: i32 = 19;
-const NO_CHOKE: i32 = -1;
-/// The turns that let a modulator move the cycle over a quarter of the range of its parameter.
-const HALF_CYCLES: i32 = 25;
-
 /// How much of the demo song a check plays.
 #[derive(Clone, Copy, Debug)]
 pub struct SceneExtent {
@@ -114,6 +99,9 @@ pub struct SceneExtent {
     looks: usize,
     /// The turns of the value knobs on each screen.
     turns: usize,
+    /// Whether the knobs turn on every screen, and a macro as well, or only on the first page of
+    /// the drum kit.
+    has_all_screens: bool,
 }
 
 const NUMBERS: &[usize] = &[1, 2, 3, 4];
@@ -122,272 +110,16 @@ pub const ALL_SCENES: SceneExtent = SceneExtent {
     scenes: NUMBERS,
     looks: 3,
     turns: 50,
+    has_all_screens: true,
 };
-/// The scenes whose slowest block takes the most time of all with the costliest setup.
-pub const SLOWEST_SCENES: SceneExtent = SceneExtent {
-    scenes: &[2, 3],
-    looks: 2,
-    turns: 24,
+/// The scene and the screen whose slowest block takes the most time of all with the costliest
+/// setup, for as long as this block needs.
+pub const SLOWEST_SCENE: SceneExtent = SceneExtent {
+    scenes: &[2],
+    looks: 1,
+    turns: 8,
+    has_all_screens: false,
 };
-
-/// What the controls of the front panel do before a scene plays.
-#[expect(clippy::exhaustive_enums, reason = "a check measures only these cases")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SceneSetup {
-    /// Nothing, so the scene plays as it starts.
-    Plain,
-    /// They put three effects on each track.
-    Effects,
-    /// They assign one modulator of each kind on every track.
-    Modulators,
-    /// They do both, and let the modulators also move an equalizer on each track.
-    Everything,
-    /// They do both, stretch each chop, let two chops sound beside the tail of a third one, move
-    /// the cycles, make each filter and a band of an equalizer steep, move the frequencies of
-    /// all its bands, choose the distortion that needs the most time, with a bias and a tone, and
-    /// mix each effect with the unchanged signal. A macro of a synthesizer moves 8 values.
-    Costliest,
-}
-
-impl SceneSetup {
-    const fn has_effects(self) -> bool {
-        matches!(self, Self::Effects | Self::Everything | Self::Costliest)
-    }
-}
-
-/// Puts three effects on each track, with the controls that a user has, and selects the first
-/// track again.
-fn add_effects(script: &mut Script) -> Result<(), PrototypeError> {
-    for track in 0..TRACKS {
-        if track > 0 {
-            script.turn(SELECT, 1)?;
-        }
-        script.tap(FX)?;
-        script.expect_new_screen("FX on a track")?;
-        script.turn(SELECT, -LAST_SLOT)?;
-        for (slot, kind) in EFFECTS.into_iter().enumerate() {
-            if slot > 0 {
-                script.turn(SELECT, 1)?;
-            }
-            script.turn(ALGORITHM, kind)?;
-        }
-        script.expect_new_screen("three effects")?;
-        script.tap(HOME)?;
-        script.tap(HOME)?;
-        script.expect_new_screen("HOME from the slots")?;
-    }
-    script.turn(SELECT, 1 - TRACKS)
-}
-
-/// Holds LFO and lets each modulator of the track on the screen move the value of another knob. LFO
-/// stays held.
-fn assign_each_knob(script: &mut Script) -> Result<(), PrototypeError> {
-    script.key(LFO, true)?;
-    script.turn(ALGORITHM, -LAST_MODULATOR)?;
-    for (number, knob) in VALUE_KNOBS.into_iter().enumerate() {
-        if number > 0 {
-            script.turn(ALGORITHM, 1)?;
-        }
-        script.turn(knob, 25)?;
-    }
-    Ok(())
-}
-
-/// Lets each modulator of every track move the value of another knob, chooses a kind for each,
-/// and selects the first track again. The first knob of the sampler has no value that moves.
-fn assign_modulators(script: &mut Script) -> Result<(), PrototypeError> {
-    for (track, page) in (0..TRACKS).zip([Some(EDIT), Some(OCTAVE_UP), None, None]) {
-        if track > 0 {
-            script.turn(SELECT, 1)?;
-        }
-        script.tap(EDIT)?;
-        if let Some(button) = page {
-            script.tap(button)?;
-        }
-        script.expect_new_screen("EDIT on a track")?;
-        assign_each_knob(script)?;
-        script.expect_new_screen("LFO and the knobs")?;
-        script.tap(EDIT)?;
-        script.key(LFO, false)?;
-        script.expect_new_screen("LFO and EDIT")?;
-        script.turn(SELECT, -LAST_MODULATOR)?;
-        for kind in 1..=LAST_MODULATOR {
-            script.turn(SELECT, 1)?;
-            script.turn(ALGORITHM, kind)?;
-        }
-        script.tap(HOME)?;
-        script.tap(HOME)?;
-        script.expect_new_screen("HOME from the modulators")?;
-    }
-    script.turn(SELECT, 1 - TRACKS)
-}
-
-/// Turns the pages of an effect up.
-fn open_page(script: &mut Script, page: usize) -> Result<(), PrototypeError> {
-    for _ in 0..page {
-        script.tap(OCTAVE_UP)?;
-        script.expect_new_value("a page of an effect")?;
-    }
-    Ok(())
-}
-
-/// Lets each modulator of every track move a value on this page of the equalizer in the last slot,
-/// and selects the first track again.
-fn move_effects(script: &mut Script, page: usize) -> Result<(), PrototypeError> {
-    for track in 0..TRACKS {
-        if track > 0 {
-            script.turn(SELECT, 1)?;
-        }
-        script.tap(FX)?;
-        script.turn(SELECT, LAST_SLOT)?;
-        script.tap(EDIT)?;
-        script.expect_new_screen("EDIT on an effect")?;
-        open_page(script, page)?;
-        assign_each_knob(script)?;
-        script.expect_new_screen("LFO and the knobs on an effect")?;
-        script.key(LFO, false)?;
-        for _ in 0..3 {
-            script.tap(HOME)?;
-        }
-        script.expect_new_screen("HOME from an effect")?;
-    }
-    script.turn(SELECT, 1 - TRACKS)
-}
-
-/// Lets the first macro of a synthesizer move four values of its sound and four of the equalizer in
-/// the last slot, and selects the first track again.
-fn assign_macro(script: &mut Script) -> Result<(), PrototypeError> {
-    let assign = |script: &mut Script| {
-        for knob in VALUE_KNOBS {
-            script.turn(knob, 25)?;
-        }
-        script.expect_new_screen("LFO and the knobs for a macro")?;
-        script.key(LFO, false)
-    };
-    script.turn(SELECT, MACRO_TRACK)?;
-    script.tap(EDIT)?;
-    script.expect_new_screen("EDIT on a synthesizer")?;
-    script.key(LFO, true)?;
-    script.turn(ALGORITHM, -LAST_MODULATOR)?;
-    script.turn(ALGORITHM, FIRST_MACRO)?;
-    assign(script)?;
-    script.tap(HOME)?;
-    script.tap(FX)?;
-    script.turn(SELECT, LAST_SLOT)?;
-    script.tap(EDIT)?;
-    script.expect_new_screen("EDIT on an equalizer")?;
-    open_page(script, FREQUENCY_PAGE)?;
-    script.key(LFO, true)?;
-    assign(script)?;
-    for _ in 0..3 {
-        script.tap(HOME)?;
-    }
-    script.expect_new_screen("HOME from an equalizer")?;
-    script.turn(SELECT, -MACRO_TRACK)
-}
-
-/// Stretches every chop of the sampler with the shortest cycle, at the pitch that needs the most
-/// samples, lets the first modulator move their cycles, and selects the first track again. Each
-/// chop lasts about three times as long as it is, and none ends another one, so each new one
-/// replaces the older of two.
-fn stretch_chops(script: &mut Script) -> Result<(), PrototypeError> {
-    let [speed, pitch, cycle, length] = VALUE_KNOBS;
-    let choke = cycle;
-    script.turn(SELECT, 1)?;
-    script.tap(EDIT)?;
-    script.tap(OCTAVE_UP)?;
-    script.tap(OCTAVE_UP)?;
-    script.expect_new_screen("the stretch of a chop")?;
-    for key in CHOP_KEYS {
-        script.tap(FIRST_KEY + key)?;
-        script.turn(speed, FIRST_SPEED)?;
-        script.expect_new_value("the first speed of a chop")?;
-        script.turn(speed, STRETCHED)?;
-        script.expect_new_value("the speed of a chop")?;
-        script.turn(pitch, HIGHEST_PITCH)?;
-        script.expect_new_value("the pitch of a chop")?;
-        script.turn(cycle, SHORTEST_CYCLE)?;
-        script.expect_new_value("the cycle of a chop")?;
-        script.turn(length, TRIPLE_LENGTH)?;
-        script.expect_new_value("the length of a chop")?;
-    }
-    script.key(LFO, true)?;
-    script.turn(ALGORITHM, -LAST_MODULATOR)?;
-    script.turn(cycle, HALF_CYCLES)?;
-    script.expect_new_screen("LFO and the cycle")?;
-    script.key(LFO, false)?;
-    script.tap(OCTAVE_UP)?;
-    script.expect_new_screen("the choke group of a chop")?;
-    for key in CHOP_KEYS {
-        script.tap(FIRST_KEY + key)?;
-        script.turn(choke, NO_CHOKE)?;
-        script.expect_new_value("the choke group of a chop")?;
-    }
-    script.tap(HOME)?;
-    script.tap(HOME)?;
-    script.expect_new_screen("HOME from the stretch")?;
-    script.turn(SELECT, -1)
-}
-
-/// Makes the filters in the first slot and in the synthesizers and one band of the equalizer in the
-/// last slot steep, and gives the distortion in the second slot its slowest type and all of its
-/// options. Selects the first track again.
-fn choose_costliest(script: &mut Script) -> Result<(), PrototypeError> {
-    let [first, bias, tone, last] = VALUE_KNOBS;
-    for track in 0..TRACKS {
-        if track > 0 {
-            script.turn(SELECT, 1)?;
-        }
-        script.tap(FX)?;
-        script.turn(SELECT, -LAST_SLOT)?;
-        script.tap(EDIT)?;
-        script.expect_new_screen("EDIT on a filter")?;
-        script.turn(last, STEEP)?;
-        script.expect_new_value("the slope of a filter")?;
-        script.tap(HOME)?;
-        script.turn(SELECT, 1)?;
-        script.tap(EDIT)?;
-        script.expect_new_screen("EDIT on a distortion")?;
-        script.turn(SELECT, SINE_FOLD)?;
-        for (knob, clicks) in [(bias, 25), (tone, 25), (last, -25)] {
-            script.turn(knob, clicks)?;
-        }
-        script.expect_new_value("the options of a distortion")?;
-        script.tap(HOME)?;
-        script.expect_new_screen("HOME from a distortion to the slots")?;
-        for knob in [first, tone] {
-            script.turn(knob, HALF_MIX)?;
-        }
-        script.expect_new_value("the mixes of a filter and an equalizer")?;
-        script.turn(SELECT, 1)?;
-        script.tap(EDIT)?;
-        script.expect_new_screen("EDIT on the bands of an equalizer")?;
-        open_page(script, TYPE_PAGE)?;
-        let (knob, turns) = STEEP_PEAK;
-        script.turn(knob, turns)?;
-        script.expect_new_value("the types of an equalizer")?;
-        script.tap(HOME)?;
-        script.expect_new_screen("HOME from an equalizer to the slots")?;
-        for _ in 0..2 {
-            script.tap(HOME)?;
-        }
-        script.expect_new_screen("HOME from a distortion")?;
-        if track >= 2 {
-            script.tap(EDIT)?;
-            for _ in 0..FILTER_PAGE {
-                script.tap(OCTAVE_UP)?;
-            }
-            script.expect_new_screen("the filter of a synthesizer")?;
-            script.turn(first, FIRST_TYPE)?;
-            script.turn(first, LOW_24)?;
-            script.expect_new_value("the type of a filter")?;
-            script.tap(HOME)?;
-            script.tap(HOME)?;
-            script.expect_new_screen("HOME from the filter")?;
-        }
-    }
-    script.turn(SELECT, 1 - TRACKS)
-}
 
 /// What a scene needs while it plays on the overview.
 #[non_exhaustive]
@@ -409,9 +141,11 @@ pub struct SceneLoad {
     /// The longest piece of work of the second processor, in thousandths of the time that it
     /// stands for.
     pub longest: u64,
-    /// The time of the slowest block while knobs are turned on the overview and on the page of
-    /// a sound of the drum kit, in thousandths of its length.
-    pub turning: [u16; 2],
+    /// The time of the slowest block while knobs are turned on the page of a sound of the drum
+    /// kit, in thousandths of its length.
+    pub kit: u16,
+    /// The same on the overview, if knobs turn there.
+    pub overview: Option<u16>,
     /// The same on the page of each insert effect of the drum kit, if it has any.
     pub effects: Option<[u16; 3]>,
     /// The same while the macro of an armed track moves 8 values, if one does, with the fewest
@@ -428,7 +162,7 @@ pub struct SceneLoad {
     /// The time from the button to the complete page of the drum kit, in milliseconds.
     pub page: u64,
     /// The same for the page of each insert effect of the drum kit and for the way back to the
-    /// overview, if the drum kit has effects.
+    /// overview, if they are measured.
     pub further_pages: Option<[u64; 4]>,
 }
 
@@ -436,7 +170,7 @@ impl fmt::Display for SceneLoad {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "scene {}: a block takes {} thousandths of its length, the slowest {}, with at least {} pictures a second, CPU0 waits for {} thousandths of the time, and CPU1 works for {}, its longest piece for {} of its length. The slowest block takes {} while knobs turn on the overview, and {} on a page of the drum kit. The water stands still for at most {} ms, while {} other strips from strip {} on are drawn, {} times for more than 60 ms, and the page of the drum kit is complete after {} ms",
+            "scene {}: a block takes {} thousandths of its length, the slowest {}, with at least {} pictures a second, CPU0 waits for {} thousandths of the time, and CPU1 works for {}, its longest piece for {} of its length. The slowest block takes {} while knobs turn on a page of the drum kit. The water stands still for at most {} ms, while {} other strips from strip {} on are drawn, {} times for more than 60 ms, and the page of the drum kit is complete after {} ms",
             self.scene,
             self.mean,
             self.slowest,
@@ -444,14 +178,19 @@ impl fmt::Display for SceneLoad {
             self.waiting,
             self.second,
             self.longest,
-            self.turning[0],
-            self.turning[1],
+            self.kit,
             self.gap,
             self.gap_strips.1,
             self.gap_strips.0,
             self.gaps,
             self.page
         )?;
+        if let Some(slowest) = self.overview {
+            write!(
+                f,
+                ". The slowest block takes {slowest} while knobs turn on the overview"
+            )?;
+        }
         if let Some([first, second, third]) = self.effects {
             write!(
                 f,
@@ -479,10 +218,13 @@ struct ChipScript {
     script: Script,
     time: ChipTime,
     display: DisplayWatch,
+    /// The time in milliseconds at which the scene started.
+    started: u64,
 }
 
 impl ChipScript {
-    /// Starts the image and one scene of its song, and waits until all of its sounds play.
+    /// Starts the image and one scene of its song, and waits until all of its sounds play. Each
+    /// third bar of the scene begins with a block.
     fn playing(image: &[u8], model: ChipModel, key: u8, setup: SceneSetup) -> Result<Self, String> {
         let mut board = power_on_firmware(image);
         if let Some(store) = &mut board.bus().store {
@@ -491,40 +233,96 @@ impl ChipScript {
         let mut script = Script::new(board, b"");
         script.board.bus().soc.usb_plug();
         let started = script.wait(START_MILLIS);
-        let prepared = started.and_then(|_| match setup {
-            SceneSetup::Plain => Ok(()),
-            SceneSetup::Effects => add_effects(&mut script),
-            SceneSetup::Modulators => assign_modulators(&mut script),
-            SceneSetup::Everything => {
-                add_effects(&mut script)?;
-                assign_modulators(&mut script)?;
-                move_effects(&mut script, 0)
-            }
-            SceneSetup::Costliest => {
-                add_effects(&mut script)?;
-                assign_modulators(&mut script)?;
-                stretch_chops(&mut script)?;
-                choose_costliest(&mut script)?;
-                move_effects(&mut script, FREQUENCY_PAGE)?;
-                assign_macro(&mut script)
-            }
-        });
+        let prepared = started.and_then(|_| prepare(&mut script, setup));
         prepared.map_err(|error| error.to_string())?;
         script.board.bus().soc.lcd_timed = true;
         let mut playing = Self {
             display: DisplayWatch::new(script.board.soc()),
             time: ChipTime::new(model),
+            started: 0,
             script,
         };
+        playing.go_to_exact_block()?;
+        playing.started = playing.script.board.soc().periph.ms() + START_OF_SCENE_MILLIS;
         for (is_down, millis) in [(true, PRESS_MILLIS), (false, LAUNCH_MILLIS)] {
             let key = Action::Key {
                 id: key,
                 down: is_down,
             };
             playing.script.board.bus().soc.periph.apply(&key);
-            playing.wait(millis, |_| ())?;
+            playing.pass(millis)?;
         }
         Ok(playing)
+    }
+
+    /// Lets the time pass without the model, which is much faster, where nothing is measured.
+    fn pass(&mut self, millis: u64) -> Result<(), String> {
+        let passed = self.script.wait(millis);
+        passed.map(|_| ()).map_err(|error| error.to_string())
+    }
+
+    /// Runs until the time to press the key of a scene, so that each third bar of it begins with a
+    /// block. The scene starts in the next block that the image renders.
+    fn go_to_exact_block(&mut self) -> Result<(), String> {
+        const MOST_BLOCKS: u32 = 200;
+        for _ in 0..MOST_BLOCKS {
+            self.go_to_next_block()?;
+            self.pass(PRESS_IN_BLOCK_MILLIS)?;
+            let blocks = u64::from(self.script.board.bus().take_load().blocks);
+            if blocks * UNITS_PER_BLOCK % UNITS_PER_PULSE <= LARGEST_REST_UNITS {
+                return Ok(());
+            }
+        }
+        Err("no bar of the song can begin with a block".to_owned())
+    }
+
+    fn go_to_next_block(&mut self) -> Result<(), String> {
+        const LONGEST_MILLIS: u32 = 100;
+        let played = self.played_blocks();
+        for _ in 0..LONGEST_MILLIS {
+            self.pass(1)?;
+            if self.played_blocks() != played {
+                return Ok(());
+            }
+        }
+        Err("the image stopped its output".to_owned())
+    }
+
+    fn played_blocks(&self) -> u64 {
+        self.script.board.soc().periph.audio.len() as u64 / (2 * BLOCK_FRAMES)
+    }
+
+    /// Lets the time pass until `millis` before the next slowest bar begins.
+    fn go_before_slowest_bar(&mut self, millis: u64) -> Result<(), String> {
+        let now = self.script.board.soc().periph.ms() - self.started;
+        self.pass(until_slowest_bar(now + WARM_MILLIS + millis))?;
+        self.warm_up()
+    }
+
+    fn warm_up(&mut self) -> Result<(), String> {
+        self.wait(WARM_MILLIS, |_| ())
+    }
+
+    /// Presses some buttons one after the other without the model.
+    fn go_to(&mut self, buttons: &[u8]) -> Result<(), String> {
+        for &id in buttons {
+            for (down, millis) in [(true, PRESS_MILLIS), (false, PRESS_MILLIS + PAGE_MILLIS)] {
+                let key = Action::Key { id, down };
+                self.script.board.bus().soc.periph.apply(&key);
+                self.pass(millis)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Turns SELECT without the model.
+    fn select(&mut self, clicks: i32) -> Result<(), String> {
+        let turn = Action::Enc {
+            enc: SELECT,
+            clicks,
+        };
+        self.script.board.bus().soc.periph.apply(&turn);
+        self.pass(PRESS_MILLIS)
     }
 
     /// Lets the time pass, and calls `each` after each instruction.
@@ -545,6 +343,7 @@ impl ChipScript {
 
     /// Turns the knobs one after the other on the present screen, and returns the slowest block.
     fn turn_knobs(&mut self, scene: usize, extent: SceneExtent) -> Result<u16, String> {
+        self.go_before_slowest_bar(TURNS_BEFORE_BAR_MILLIS)?;
         self.load()?;
         for (turn, enc) in VALUE_KNOBS
             .into_iter()
@@ -579,13 +378,11 @@ impl ChipScript {
     }
 
     /// Arms the track with the macro on the overview, and turns the macro from one end to the
-    /// other. Returns the slowest block and the fewest pictures in a second. It waits before the
-    /// first turn, because a report tells of the last complete second, and this must not be one
-    /// in which the page before was still drawn.
+    /// other. Returns the slowest block and the fewest pictures in a second.
     fn turn_macro(&mut self, scene: usize) -> Result<(u16, u8), String> {
-        self.turn(SELECT, MACRO_TRACK, PRESS_MILLIS)?;
-        self.tap(REC)?;
-        self.wait(LOOK_MILLIS, |_| ())?;
+        self.select(MACRO_TRACK)?;
+        self.go_to(&[REC])?;
+        self.go_before_slowest_bar(MACRO_BEFORE_BAR_MILLIS)?;
         self.load()?;
         let (mut slowest, mut pictures) = (0, u8::MAX);
         let turns_in_a_look = usize::try_from(LOOK_MILLIS / TURN_MILLIS).unwrap_or(MACRO_TURNS);
@@ -641,31 +438,34 @@ impl ChipScript {
     }
 
     /// Turns the knobs on the overview, on the first page of the drum kit, and on the page of
-    /// each of its effects, and a macro of an armed track. Notes the slowest blocks, and how long the first page takes to open.
+    /// each of its effects, and a macro of an armed track. Notes the slowest blocks, and how long
+    /// the pages take to open.
     fn turn_all_knobs(
         &mut self,
         result: &mut SceneLoad,
         setup: SceneSetup,
         extent: SceneExtent,
     ) -> Result<(), String> {
-        let overview = self.turn_knobs(result.scene, extent)?;
+        if extent.has_all_screens {
+            result.overview = Some(self.turn_knobs(result.scene, extent)?);
+        }
         result.page = self.open(ENV, result.scene, "a page of the drum kit")?;
-        result.turning = [overview, self.turn_knobs(result.scene, extent)?];
-        if !setup.has_effects() {
+        result.kit = self.turn_knobs(result.scene, extent)?;
+        if !setup.has_effects() || !extent.has_all_screens {
             return Ok(());
         }
-        self.tap(HOME)?;
-        self.tap(FX)?;
+        self.go_to(&[HOME, FX])?;
         let (mut slowest, mut pages) = ([0; 3], [0; 4]);
         for (slot, (slowest, page)) in slowest.iter_mut().zip(&mut pages).enumerate() {
-            let clicks = if slot == 0 { -LAST_SLOT } else { 1 };
-            self.turn(SELECT, clicks, PRESS_MILLIS)?;
+            self.select(if slot == 0 { -LAST_SLOT } else { 1 })?;
+            self.warm_up()?;
             let name = format!("the page of effect {}", slot + 1);
             *page = self.open(EDIT, result.scene, &name)?;
             *slowest = self.turn_knobs(result.scene, extent)?;
-            self.tap(HOME)?;
+            self.go_to(&[HOME])?;
         }
-        self.tap(HOME)?;
+        self.go_to(&[HOME])?;
+        self.warm_up()?;
         pages[3] = self.open(HOME, result.scene, "the overview")?;
         (result.effects, result.further_pages) = (Some(slowest), Some(pages));
         if setup == SceneSetup::Costliest {
@@ -680,6 +480,7 @@ impl ChipScript {
         setup: SceneSetup,
         extent: SceneExtent,
     ) -> Result<SceneLoad, String> {
+        self.go_before_slowest_bar(BEFORE_BAR_MILLIS)?;
         self.load()?;
         let first = self.script.board.soc().periph.audio.len();
         let mut result = SceneLoad {
@@ -690,7 +491,8 @@ impl ChipScript {
             waiting: 0,
             second: 0,
             longest: 0,
-            turning: [0; 2],
+            kit: 0,
+            overview: None,
             effects: None,
             macros: None,
             gap: 0,
@@ -774,6 +576,12 @@ impl ChipScript {
     }
 }
 
+/// Returns the milliseconds from `millis` after the start of a scene to the next slowest bar.
+const fn until_slowest_bar(millis: u64) -> u64 {
+    let bars = (millis * 1_000).div_ceil(SLOWEST_BAR_MICROS);
+    bars * SLOWEST_BAR_MICROS / 1_000 - millis
+}
+
 /// Runs `of` on each of these scenes, each on a board of its own and all at the same time.
 fn for_each_scene<T: Send>(
     scenes: &[usize],
@@ -830,6 +638,7 @@ pub fn record_scenes(image: &[u8], model: ChipModel) -> Result<Vec<u32>, String>
     for setup in [SceneSetup::Everything, SceneSetup::Costliest] {
         scenes.extend(for_each_scene(NUMBERS, |_, key| {
             let mut script = ChipScript::playing(image, model, key, setup)?;
+            script.warm_up()?;
             let [first, second] = RECORDED_MILLIS;
             let mut executed = Executed::new();
             let first = script.record(first, &mut executed)?;
@@ -844,4 +653,32 @@ pub fn record_scenes(image: &[u8], model: ChipModel) -> Result<Vec<u32>, String>
         executed.add(of_scene);
     }
     Ok(words.chain(executed.words()).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        LARGEST_REST_UNITS, SLOWEST_BAR_MICROS, SLOWEST_BAR_UNITS, UNITS_PER_BLOCK,
+        until_slowest_bar,
+    };
+
+    #[test]
+    fn a_larger_rest_moves_the_slowest_bar_into_the_block_before() {
+        let block_of_bar = |rest| (SLOWEST_BAR_UNITS - rest) / UNITS_PER_BLOCK;
+        assert_eq!(block_of_bar(0), 752);
+        assert_eq!(block_of_bar(LARGEST_REST_UNITS), 752);
+        assert_eq!(block_of_bar(LARGEST_REST_UNITS + 1), 751);
+    }
+
+    #[test]
+    fn a_measurement_waits_for_the_next_slowest_bar() {
+        let bar = SLOWEST_BAR_MICROS / 1_000;
+        assert_eq!(until_slowest_bar(0), 0);
+        assert_eq!(until_slowest_bar(1), bar - 1);
+        assert_eq!(until_slowest_bar(bar), 0);
+        assert_eq!(
+            until_slowest_bar(bar + 1),
+            2 * SLOWEST_BAR_MICROS / 1_000 - bar - 1
+        );
+    }
 }

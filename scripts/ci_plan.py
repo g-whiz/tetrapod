@@ -24,7 +24,7 @@ HARMLESS = (
     r"|scripts/(claude-hook-prose|device-size|host-cargo|host-tests|interface-map|interface-page|interface-shapes|justfile-recipes"
     r"|merge-branch|page-common\.bash|prose-wordlist\.txt|publish-page|rust-comment-exceptions\.txt"
     r"|rust_lexer\.py|serve-page|shape-model\.json|song-times-table|version-number|workflow_lines\.py|worktree-prune|worktrees\.bash)"
-    r"|tools/vave-emulator-runner/src/(cost|cost_table|display_watch|drawing|lib|prototype|scenes|song_times|step_times)\.rs"
+    r"|tools/vave-emulator-runner/src/(cost|cost_table|display_watch|drawing|lib|prototype|scene_setup|scenes|song_times|step_times)\.rs"
     r"|tools/vave-emulator-runner/tests/.+"
     r"|(?!crates/vave-demo/src/(keeper|stored)\.rs)crates/vave-(canvas|demo|dsp|engine|kernels|mod|samples|seq|ui|web)/(src|tests|examples|benches)/.+"
     r"|crates/vave-firmware/src/(drawing_cost\.rs|dsp_check\.rs|prototype/.+)"
