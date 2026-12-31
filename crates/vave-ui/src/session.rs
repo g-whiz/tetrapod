@@ -3,7 +3,7 @@ mod modulation;
 
 use vave_engine::{
     Recording,
-    chops::{Chop, ChopLength, Chops},
+    chops::{Chop, ChopLength, ChopSpeed, Chops},
     kit::{HitEngine, HitType, choice_of},
 };
 use vave_mod::{Descriptor, InsertIndex, ModulatorPosition, Norm, Patch, Place, SLOTS};
@@ -477,7 +477,8 @@ impl Session {
             let divided = self.chops.divide(0, first, ChopLength::Eighth);
             debug_assert!(divided.is_ok(), "a break has eighths that are long enough");
             for number in (0..=u8::MAX).take(Chops::COUNT) {
-                let chop = self.chops.get(number).map(chop::in_time);
+                let chop = self.chops.get(number);
+                let chop = chop.map(|chop| chop::with_speed(chop, ChopSpeed::Tempo));
                 let set = self.chops.set(number, chop);
                 debug_assert!(set.is_ok(), "the number is that of a chop");
             }
@@ -485,9 +486,9 @@ impl Session {
     }
 
     /// Puts one bar of the breaks on each of the first 11 places, the quarters of the first
-    /// bar on the next 4, and its first half on the last one. Returns `false` and changes
-    /// nothing if the breaks have another number of bars.
-    pub(crate) fn place_bars(&mut self) -> bool {
+    /// bar on the next 4, and its first half on the last one, each with this speed. Returns `false`
+    /// and changes nothing if the breaks have another number of bars.
+    pub(crate) fn place_bars(&mut self, speed: ChopSpeed) -> bool {
         const BARS: usize = 11;
         let part = |recording: u8, samples: u32, (first, end, count): (u32, u32, u32)| {
             Chop::new(recording, samples / count * first, samples / count * end)
@@ -505,7 +506,7 @@ impl Session {
         let parts = parts.map(|(start, end)| part(0, first.samples(), (start, end, quarters)));
         let mut chops = Chops::new();
         for (number, chop) in (0..).zip(bars.chain(parts)) {
-            let set = chop.and_then(|chop| chops.set(number, Some(chop::in_time(chop))));
+            let set = chop.and_then(|chop| chops.set(number, Some(chop::with_speed(chop, speed))));
             debug_assert!(set.is_ok(), "a quarter of a bar is long enough");
         }
         self.chops = chops;
@@ -563,7 +564,7 @@ impl Session {
             self.sounds = Sounds::new();
             self.modulation.copy_from(const { &Modulation::new() });
             self.effects = Effects::START;
-            if !self.place_bars() {
+            if !self.place_bars(ChopSpeed::Tempo) {
                 self.cut_first_break();
             }
             NEW_SETTINGS

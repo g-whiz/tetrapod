@@ -1,7 +1,6 @@
 //! The first screen of a synthesizer, and the pages of the sounds.
 
 use vave_dsp::{exp2, log2};
-use vave_engine::chops::{Chop, ChopSettings};
 use vave_mod::{Norm, Place};
 use vave_seq::TrackIndex;
 
@@ -787,9 +786,7 @@ pub(super) fn value_of(session: &Session, track: TrackIndex, number: u8) -> (Opt
     if let Some(sound) = session.sounds().synthesizer(track) {
         (symbol(number), has_effect(sound, number))
     } else if Session::kind(track) == TrackKind::Sampler {
-        let ChopValue { chop, setting } = ChopValue::from_number(number);
-        let settings = session.chops().get(chop).map(Chop::settings);
-        let (icon, has_effect) = chops::symbol(settings.unwrap_or(ChopSettings::DEFAULT), setting);
+        let (icon, has_effect) = chops::symbol(session, track, ChopValue::from_number(number));
         (icon.map(Symbol::Icon), has_effect)
     } else {
         let icon = drums::icon(session.sounds().kit(), number);

@@ -75,9 +75,11 @@ const LOW_24: i32 = 2;
 const TRACKS: i32 = 4;
 /// The white keys that select the 16 chops, in semitones from the first one.
 const CHOP_KEYS: [u8; 16] = [0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26];
-/// The turns from a chop at the tempo to a stretched one, and to the highest pitch. A stretched
-/// chop reads at most 2 samples for each frame, which a break at 22 kHz reaches 2 octaves up.
-const STRETCHED: i32 = 1;
+/// The turns from any speed of a chop to the first one, and from there to a stretch to the tempo.
+const FIRST_SPEED: i32 = -3;
+const STRETCHED: i32 = 2;
+/// The turns to the highest pitch. A stretched chop reads at most 2 samples for each frame, which
+/// a break at 22 kHz reaches 2 octaves up.
 const HIGHEST_PITCH: i32 = 32;
 /// The turns to the shortest cycle, with which a crossfade starts in every block.
 const SHORTEST_CYCLE: i32 = -60;
@@ -208,6 +210,8 @@ fn stretch_chops(script: &mut Script) -> Result<(), PrototypeError> {
     script.expect_new_screen("the stretch of a chop")?;
     for key in CHOP_KEYS {
         script.tap(FIRST_KEY + key)?;
+        script.turn(speed, FIRST_SPEED)?;
+        script.expect_new_value("the first speed of a chop")?;
         script.turn(speed, STRETCHED)?;
         script.expect_new_value("the speed of a chop")?;
         script.turn(pitch, HIGHEST_PITCH)?;

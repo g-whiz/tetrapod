@@ -1,11 +1,22 @@
 //! The grid of the sampler and the editor of a chop.
 
-use vave_engine::chops::{Chop, ChopMode, ChopSettings, ChopSpeed};
+use std::sync::LazyLock;
+
+use vave_engine::{
+    Recording, SampleFormat,
+    chops::{Chop, ChopMode, ChopSettings, ChopSpeed},
+};
 use vave_mod::Norm;
 use vave_seq::{ClipStep, Command, Edit, Note, NoteLength, NoteNumber, Pitch, Tempo};
-use vave_ui::{Button, Knob, Screen};
+use vave_ui::{Button, Knob, Screen, Session};
 
-use crate::stage::{BREAK_SAMPLES, Stage, button, clip, white};
+use crate::{
+    note_looks::brightness,
+    stage::{BREAK_SAMPLES, Stage, button, clip, white},
+};
+
+/// The track and the number of each start of a note.
+type Starts = Vec<(u8, u8)>;
 
 const START: Knob = Knob::One;
 const FINE: Knob = Knob::Two;
@@ -393,6 +404,24 @@ fn a_chop_of_a_break_follows_the_tempo_and_plays_to_its_end() {
 }
 
 #[test]
+fn the_chops_of_the_demo_song_are_stretched_if_there_are_eleven_bars() {
+    static DATA: [u8; 193 * 192] = [0; _];
+    static BREAKS: LazyLock<[Recording<'static>; 3]> = LazyLock::new(|| {
+        [4, 4, 3].map(|bars| {
+            let format = SampleFormat::ThreeBit;
+            Recording::new(format, &DATA, 22_050.0, 97_000, bars).unwrap()
+        })
+    });
+    let mut session = Session::new();
+    session.set_breaks(&*BREAKS);
+    vave_ui::fill_with_demo(&mut session).unwrap();
+    for number in 0..16 {
+        let settings = session.chops().get(number).unwrap().settings();
+        assert_eq!(settings.speed(), ChopSpeed::Stretch, "chop {number}");
+    }
+}
+
+#[test]
 fn a_moved_edge_and_another_break_keep_the_settings() {
     let mut stage = sound_page(5, 0);
     stage.turn(Knob::Two, 3);
@@ -450,26 +479,139 @@ fn a_sign_in_the_grid_tells_the_mode_of_a_chop() {
     assert!(changed.iter().filter(|pixel| is_in_sign(pixel)).count() > 20);
 }
 
-#[test]
-fn a_turn_plays_the_chop_only_while_the_song_is_stopped() {
-    let mut stage = sound_page(5, 0);
-    stage.starts.clear();
-    stage.turn(Knob::Two, 1);
-    assert_eq!(stage.starts_within(50), [(1, 5)]);
-    stage.tap(button(Button::Home));
-    stage.play(100);
-    assert_eq!(stage.sounding(), []);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChopKey {
+    Free,
+    Held,
+}
 
-    let play_song = |detents| {
-        let mut stage = sound_page(5, 0);
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Song {
+    Stopped,
+    Playing,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Turns {
+    Made,
+    LeftOut,
+}
+
+/// Turns a knob on a page of a chop and takes the turns back and forth, unless they are left out.
+/// Returns the notes that start in the meantime.
+fn starts_during_turns((page, knob): (u8, Knob), key: ChopKey, song: Song, turns: Turns) -> Starts {
+    let mut stage = sound_page(5, page);
+    if song == Song::Playing {
         stage.tap(button(Button::Play));
-        stage.play(300);
-        let before = settings(&stage, 5);
-        stage.turn(Knob::Two, detents);
-        assert_eq!(settings(&stage, 5) == before, detents == 0);
-        stage.starts_within(700)
+    }
+    if key == ChopKey::Held {
+        stage.press(white(5));
+    }
+    stage.play(300);
+    let before = settings(&stage, 5);
+    stage.starts.clear();
+    let detents = if (page, knob) == (0, Knob::Three) {
+        -1
+    } else {
+        1
     };
-    assert_eq!(play_song(1), play_song(0));
+    for _ in 0..2 {
+        if turns == Turns::Made {
+            stage.turn(knob, detents);
+        }
+        stage.play(150);
+    }
+    let after = settings(&stage, 5);
+    assert_eq!(
+        after != before,
+        turns == Turns::Made,
+        "page {page}, {knob:?}"
+    );
+    if key == ChopKey::Held {
+        stage.release(white(5));
+    }
+    for (control, expected) in [(Button::OctaveDown, before), (Button::OctaveUp, after)] {
+        if turns == Turns::Made {
+            stage.chord(button(Button::Glo), button(control));
+        }
+        stage.play(150);
+        assert_eq!(settings(&stage, 5), expected, "page {page}, {knob:?}");
+    }
+    stage.starts
+}
+
+#[test]
+fn no_knob_of_a_chop_starts_it_and_no_undo_does() {
+    let knobs = [Knob::One, Knob::Two, Knob::Three, Knob::Four];
+    for knob in (0..3).flat_map(|page| knobs.map(|knob| (page, knob))) {
+        for key in [ChopKey::Free, ChopKey::Held] {
+            assert_eq!(
+                starts_during_turns(knob, key, Song::Stopped, Turns::Made),
+                []
+            );
+            assert_eq!(
+                starts_during_turns(knob, key, Song::Playing, Turns::Made),
+                starts_during_turns(knob, key, Song::Playing, Turns::LeftOut),
+                "{knob:?}, key {key:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_undo_on_the_settings_page_starts_no_chop() {
+    let mut stage = sound_page(5, 1);
+    let before = settings(&stage, 5);
+    stage.turn(Knob::Two, 1);
+    let after = settings(&stage, 5);
+    assert_ne!(after, before);
+    stage.chord(button(Button::Glo), button(Button::Edit));
+    assert_eq!(stage.interface.screen(), Screen::Settings);
+    stage.play(300);
+    stage.starts.clear();
+    for (control, expected) in [(Button::OctaveDown, before), (Button::OctaveUp, after)] {
+        stage.chord(button(Button::Glo), button(control));
+        stage.play(150);
+        assert_eq!(settings(&stage, 5), expected);
+    }
+    assert_eq!(stage.starts, []);
+}
+
+/// Returns the brightest pixel on the card of the cycle.
+fn light_of_the_cycle(stage: &Stage) -> u32 {
+    let picture = stage.drawn_from(0);
+    let rows = picture.as_chunks::<240>().0.iter().skip(170).take(50);
+    let pixels = rows.flat_map(|row| &row[124..176]);
+    pixels.map(|pixel| brightness(*pixel)).max().unwrap()
+}
+
+#[test]
+fn the_cycle_is_bright_only_while_a_turn_of_it_changes_the_sound() {
+    let mut stage = sound_page(5, 1);
+    stage.turn(Knob::One, -3);
+    let dim = light_of_the_cycle(&stage);
+    stage.turn(Knob::One, 1);
+    assert_eq!(light_of_the_cycle(&stage), dim, "Tempo");
+    stage.turn(Knob::One, 1);
+    let bright = light_of_the_cycle(&stage);
+    assert!(bright > dim, "Stretch: {bright} against {dim}");
+    stage.turn(Knob::One, 1);
+    assert_eq!(settings(&stage, 5).speed(), ChopSpeed::Free);
+    assert_eq!(light_of_the_cycle(&stage), dim, "Free");
+    for knob in [Knob::Two, Knob::Four] {
+        for (detents, expected) in [(1, bright), (-1, dim), (-1, bright), (1, dim)] {
+            stage.turn(knob, detents);
+            assert_eq!(light_of_the_cycle(&stage), expected, "{knob:?}, {detents}");
+        }
+        stage.press(button(Button::Lfo));
+        stage.turn(knob, 5);
+        stage.release(button(Button::Lfo));
+        assert_eq!(light_of_the_cycle(&stage), bright, "{knob:?} with an LFO");
+        stage.press(button(Button::Lfo));
+        stage.turn(knob, -5);
+        stage.release(button(Button::Lfo));
+        assert_eq!(light_of_the_cycle(&stage), dim, "{knob:?} without an LFO");
+    }
 }
 
 #[test]

@@ -1,3 +1,4 @@
+use vave_engine::chops::ChopSpeed;
 use vave_seq::{
     ClipId, ClipIndex, ClipSettings, ClipStep, Command, Condition, Edit, EditError, Level, Note,
     NoteLength, NoteNumber, Pitch, StepCount, StepLength, Tempo, TrackIndex,
@@ -183,7 +184,8 @@ const BROKEN_CHORD: [DemoNote; 8] = [
 /// Fills an empty session with a song at 165 BPM: a beat, a break, a bass, and pads.
 ///
 /// If the session has breaks with 11 bars together, each of the first 11 chops becomes a
-/// bar, and the others become parts of the first bar.
+/// bar, and the others become parts of the first bar. All of them are stretched to the tempo, so
+/// they keep the pitch of their recordings.
 ///
 /// # Errors
 ///
@@ -204,7 +206,7 @@ pub fn fill_with_demo(session: &mut Session) -> Result<(), EditError> {
         let notes = pages.flat_map(|(page, rows)| hits(page, rows));
         add(session, (0, clip), notes)?;
     }
-    if session.place_bars() {
+    if session.place_bars(ChopSpeed::Stretch) {
         for (clip, notes) in (0..).zip(BARS) {
             let last = notes.last().map_or(0, |(step, ..)| step / 16);
             let notes = always(notes.iter().copied());

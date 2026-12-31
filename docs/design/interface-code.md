@@ -144,7 +144,7 @@ The editor shows the waveform with its start and its end, and above it the whole
 
 The steps of knobs 1 and 2 depend on the zoom. A detent of knob 2 moves the edge by at least one column, and by a little more if a column holds no whole number of samples. In the closest view, a column is one sample. This and the milliseconds are proposals. A chop keeps at least 256 samples, the smallest length of `vave-engine`.
 
-While an edge moves, the interface plays the chop again, at most every 100 ms and once after the last change.
+While an edge moves or PRESETS takes another break, the interface plays the chop again, at most every 100 ms and once after the last change. OD-237 names only the values on the pages, and this stays as it is, because the new start is what the user wants to hear then (proposal).
 
 Three pages hold the settings of the selected chop. All show its number and its waveform above the values:
 
@@ -154,12 +154,14 @@ Three pages hold the settings of the selected chop. All show its number and its 
 | 2 | OCT+ from page 1 | Speed, pitch, cycle, length |
 | 3 | ENV, or OCT+ from page 2 | Mode, fade-out, attack, release (OD-169) |
 
-- The values that the mode does not use are dim and still turn (OD-169). So are the cycle and the length if the speed does not use them.
+- The values that the mode does not use are dim and still turn (OD-169). So are the cycle and the length if the speed does not use them. With `Free`, the cycle is also dim while the length is 100%, the pitch is 0, and no modulator moves either for the track, because each cycle then goes on where the last one ended. The symbol does not regard two other cases. A note with a pitch of its own makes the cycle audible although it is dim. With `Stretch` at the tempo of the recording, the cycle changes nothing although it is bright.
 - Page 2 holds what belongs to the time-stretch. The speed and the pitch keep their knobs there (proposal).
 - The speed has the entries `Fixed`, `Tempo`, `Stretch`, and `Free`. The last two stretch the chop in cycles, so the pitch and the length are independent (Section 4.2.6 of `docs/design/engine.md`). With them, the pitch does not change the length of an attack or a release in the picture.
-- A chop that sounds follows each turn. While the song is stopped, a turn plays the chop again, as a moving edge does (proposal).
+- No turn on these pages starts the chop, also while the song is stopped, and no undo or redo of one of these values does (OD-237). A chop that sounds already follows each turn, whether a held key, the shot mode, or the song plays it.
+- Section 4.2.6 of `docs/design/engine.md` says when a chop that sounds takes over another cycle or length. Every other value moves at the next control tick. The attack is heard only while the chop still rises, the release once the note has ended, and the fade-out in the last part of the chop that it covers.
+- If the speed changes from `Stretch` to `Tempo` while the chop sounds, the chop reads on from the place that its cycle has reached. It is then up to a part of a cycle away from the beat until its next start.
 - Each value has an undo of its own. An undo of the start or the end of a chop leaves its settings alone.
-- A new chop that the program cuts from a break has the speed `Tempo`, so that a break keeps the time of the song.
+- A new chop that the program cuts from a break has the speed `Tempo`, so that a break keeps the time of the song. Those of the demo song have `Stretch` if the breaks have 11 bars together (Section 4). With the computed breaks, they keep `Tempo`.
 - A modulator that is assigned to the pitch, the level, or the pan of a chop moves the parameter of the track with that name, and with it all chops (proposal). The same applies to the cycle and the length. The other values of a chop take no modulator.
 
 Every waveform of a chop is as high as the chop is loud there, by its level, its fade-out, or its attack and release (OD-154). With an envelope, the picture takes a note that ends so early that the release is over at the end of the chop (proposal). In the editor and on the three pages, the waveform of the recording stays behind it and is very dim. The grid has no room for that. `Interface::prepare` computes the gains of the columns once for each change of the settings or the tempo, because their exponential function would take too long in every strip of a picture. The gains of the 16 cells follow only while the grid shows, so they never slow another screen down.
@@ -528,7 +530,9 @@ The owner heard "some weird ringing / harmonics" in the computed breaks, and nam
 | Interpolation | With the straight line of that build, the error lies 37 dB or more below the kick up to 300 ms, and 33 dB from 300 to 400 ms. The present filter has a smaller error (Section 4.2.1 of `docs/design/engine.md`). |
 | Drive | It raises the band from 200 to 600 Hz by about 18 dB against the lowest band, which are harmonics of the kick. The echo raises the same band by another 5 to 11 dB. |
 
-With 11 bars of breaks, `fill_with_demo` puts one bar on each of the first 11 chops, the quarters of the first bar on the next 4, and its first half on the last one (proposal). The sampler follows the tempo of the song. The cuts are even divisions, and the owner makes the final ones by hand (OD-91).
+With 11 bars of breaks, `fill_with_demo` puts one bar on each of the first 11 chops, the quarters of the first bar on the next 4, and its first half on the last one (proposal). All 16 have the speed `Stretch` with cycles of 35 ms, so they keep the pitch of their recordings at the 165 BPM of the song, and a turn of the cycle is heard (proposal).
+
+An empty project puts the same bars on the chops, with the speed `Tempo`. The cuts are even divisions, and the owner makes the final ones by hand (OD-91).
 
 ## 5. The Pages
 

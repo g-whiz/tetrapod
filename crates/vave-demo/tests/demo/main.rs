@@ -6,6 +6,8 @@
 )]
 
 #[cfg(test)]
+mod chops;
+#[cfg(test)]
 mod effects;
 #[cfg(test)]
 mod hits;
@@ -14,7 +16,7 @@ mod moved_hits;
 
 use vave_demo::{Breaks, ComputedBreaks, Frame, Job, Memory, Sound};
 use vave_dsp::{decoder::Speed, three_bit::Decoder};
-use vave_engine::{Cores, OneCore, Recording};
+use vave_engine::{Cores, OneCore, Recording, chops::ChopSpeed};
 use vave_mod::{
     Connection, Modulator, ModulatorCurve, ModulatorKind, ModulatorPosition, Patch, Place,
     SlotIndex, Source,
@@ -261,9 +263,15 @@ fn each_project_has_its_own_chops() {
         send(&tap(sel));
         send(&tap(sel))
     };
+    let mut at_the_tempo = first.clone();
+    for (number, chop) in (0..16).map(|number| (number, first.get(number).unwrap())) {
+        let settings = chop.settings().with_speed(ChopSpeed::Tempo);
+        let chop = chop.with_settings(settings);
+        at_the_tempo.set(number, Some(chop)).unwrap();
+    }
     assert_eq!(
         open(1),
-        first,
+        at_the_tempo,
         "an empty project has the chops of the breaks"
     );
     assert_eq!(open(-1), changed, "the first project is as it was saved");

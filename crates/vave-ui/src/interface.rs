@@ -1966,23 +1966,16 @@ impl Interface {
         }
     }
 
-    /// Changes the value of the sound that a knob has on the present screen.
-    /// A stopped song lets the user hear a changed chop. A chop that plays changes at once.
-    fn turn_sound(&mut self, knob: usize, detents: i8, session: &mut Session, now: Time) {
+    /// Changes the value of the sound that a knob has on the present screen. What sounds already
+    /// follows it, and nothing starts.
+    fn turn_sound(&mut self, knob: usize, detents: i8, session: &mut Session) {
         let knobs = self.sound_knobs(session);
         let Some(Some(number)) = knobs.and_then(|knobs| knobs.get(knob).copied()) else {
             return;
         };
         if Sounds::can_turn(self.track, number) {
-            let before = session.value(self.track, number);
             let result = session.turn_sound(self.track, number, detents);
             self.note(result);
-            if self.shows_chop_pages()
-                && !session.is_running()
-                && session.value(self.track, number) != before
-            {
-                self.let_hear(session, now);
-            }
         }
     }
 
@@ -2035,7 +2028,7 @@ impl Interface {
             Screen::Mixer => change_strip(number, self.mixer_row, detents, session),
             Screen::Steps | Screen::Note => self.change_notes(number, detents, session),
             Screen::Chop => self.turn_chop(number, detents, session, now),
-            Screen::Track | Screen::Sound => self.turn_sound(number.into(), detents, session, now),
+            Screen::Track | Screen::Sound => self.turn_sound(number.into(), detents, session),
             Screen::Modulator => self.turn_field(number.into(), detents, session),
             Screen::Connections if number == 0 => self.turn_connection(detents, session),
             Screen::Inserts | Screen::Insert | Screen::Sends => {

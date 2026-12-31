@@ -1,16 +1,19 @@
 //! The waveforms of the chops, which are as loud as the chops play them.
 
 use vave_engine::{
-    chops::{ChopMode, ChopSettings, ChopSpeed},
+    SAMPLER_LENGTH, SAMPLER_PITCH,
+    chops::{Chop, ChopMode, ChopSettings, ChopSpeed},
     waveform::Column,
 };
+use vave_seq::TrackIndex;
 
 use super::{Label, live::crossed, sound::PANEL, text_before};
 use crate::{
     Interface, Session,
     canvas::{Area, Canvas, Colour, Icon},
-    chop,
+    chop::{self, ChopValue},
     loudness::WHOLE,
+    modulators::Destination,
     shapes, theme,
 };
 
@@ -182,9 +185,15 @@ pub(super) const fn sign(mode: ChopMode) -> &'static Icon {
 
 /// Returns what stands for a value of a chop, and whether a turn of it changes the sound at
 /// present.
-pub(super) fn symbol(settings: ChopSettings, number: u8) -> (Option<&'static Icon>, bool) {
+pub(super) fn symbol(
+    session: &Session,
+    track: TrackIndex,
+    ChopValue { chop, setting }: ChopValue,
+) -> (Option<&'static Icon>, bool) {
+    let settings = session.chops().get(chop).map(Chop::settings);
+    let settings = settings.unwrap_or(ChopSettings::DEFAULT);
     let is_shot = settings.mode() == ChopMode::Shot;
-    let icon = match number {
+    let icon = match setting {
         ChopSettings::SPEED => &shapes::SPEED,
         ChopSettings::PITCH => &shapes::PITCH,
         ChopSettings::LEVEL => &shapes::SOUND_LEVEL,
@@ -198,12 +207,31 @@ pub(super) fn symbol(settings: ChopSettings, number: u8) -> (Option<&'static Ico
         ChopSettings::LENGTH => &shapes::LENGTH,
         _ => return (None, false),
     };
-    let has_effect = match number {
+    let has_effect = match setting {
         ChopSettings::FADE_OUT => is_shot,
         ChopSettings::ATTACK | ChopSettings::RELEASE => !is_shot,
-        ChopSettings::CYCLE => settings.speed().is_stretched(),
+        ChopSettings::CYCLE => match settings.speed() {
+            ChopSpeed::Free => !plays_as_recorded(session, track, settings),
+            speed => speed.is_stretched(),
+        },
         ChopSettings::LENGTH => settings.speed() == ChopSpeed::Free,
         _ => true,
     };
     (Some(icon), has_effect)
+}
+
+/// Returns whether a chop with [`ChopSpeed::Free`] has the length and the pitch of its recording,
+/// and no modulator moves them. Its cycles then follow each other without a gap or a repeat.
+fn plays_as_recorded(session: &Session, track: TrackIndex, settings: ChopSettings) -> bool {
+    let is_moved = |number| {
+        let way = session.way(track, Destination::of_instrument(number));
+        way.is_some_and(|(low, high)| low < high)
+    };
+    let is_own = |setting| settings.value(setting) == ChopSettings::DEFAULT.value(setting);
+    [
+        (ChopSettings::LENGTH, SAMPLER_LENGTH),
+        (ChopSettings::PITCH, SAMPLER_PITCH),
+    ]
+    .into_iter()
+    .all(|(setting, number)| is_own(setting) && !is_moved(number))
 }

@@ -921,7 +921,7 @@ These details are proposals:
 - If the type changes, the engine stays if it has a sound for the new type. Otherwise the hit gets the first engine in the table below that has one.
 - ALGORITHM stops only at engines that have a sound for the type. If there is only one, it does nothing.
 - The new sound starts with its default values. `Level`, `Pan`, and `Choke` stay.
-- While the song is stopped, the hit plays once with each change. While it plays, the clip lets the user hear the change.
+- While the song is stopped, the hit plays once with each change. While it plays, the clip lets the user hear the change. OD-237 leaves this as it is (proposal).
 - Undo takes back a whole turn in one step, with all values that the change replaced. A turn ends one second after its last click, or when the user uses another control.
 
 The next table shows which engine has a sound for which type. The names of the types and their order are proposals:
@@ -1007,7 +1007,8 @@ OD-163, OD-164, and OD-169 decide which values these pages hold, and that the va
 - All pages act on the highlighted chop. A white key highlights and plays another one (proposal).
 - OCT- leads from the sound page back to the grid (proposal).
 - The envelope page shows the waveform of the chop, shaped by the values in use (proposal). In shot mode, attack and release are dim. With an envelope, the fade-out is dim (OD-169).
-- The stretch page has the values of the time-stretch (OD-229). The cycle and the length are dim if the speed does not use them.
+- A turn on these pages does not start the chop, and a chop that sounds already follows it (OD-237).
+- The stretch page has the values of the time-stretch (OD-229). The cycle and the length are dim if the speed does not use them. The cycle is also dim with `Free` while the length is 100%, the pitch is 0, and no modulator moves either, because a turn then changes nothing (Section 3.1 of `docs/design/interface-code.md`).
 
 Section 3.1 of `docs/design/interface-code.md` describes the code, and Section 4.2.9 of `docs/design/engine.md` the values.
 
@@ -1328,6 +1329,9 @@ The owner answers these questions, unless one names another way.
 67. Do the details of the armed track suit the owner (Section 5.16)? Should the keys that play something be lit while nobody presses them? Should the user reach the mixer without ending the arming?
 68. Are SEQ and LFO only held, with EDIT to open their screens, and do the keys of empty steps and slots stay dark? The project assumes both (Section 5.17). Does the owner accept the other solutions in `docs/design/interface-map.toml` and the proposed rules of Section 5.17? The solutions would change OD-104, OD-106, OD-110, OD-157, OD-185, and OD-186.
 69. Do the types of a drum hit, their order, and the other proposals of Section 5.11.5 suit the owner? What does knob 1 on the last page of a hit do, now that it is free?
+71. Should one action give the present value of a knob to all chops of the track (Section 5.13)? The project recommends this, because a turn changes one chop only, which is hard to hear while the song plays. The action needs a control that has no other function on these pages (OD-217 to OD-219).
+72. What should a turn of the cycle do on a chop that is not stretched (Section 5.13)? It could change the speed to `Stretch`, or the screen could say why the turn changes nothing. At present, the value moves and stays dim.
+73. Should the waveform on the stretch page show the cycles? At present, the picture does not change with the speed or the cycle, apart from an envelope.
 
 ## 7. Security Considerations
 

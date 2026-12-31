@@ -322,7 +322,7 @@ The owner wants the sampler to have a flexibility like that of the plug-in Amigo
 
 A cycle is rounded to ticks of 32 frames and has at least 4 of them, which are 2.9 ms. Its rate is then heard as a tone of its own, at most 345 Hz (calculated). The cycle lasts no longer than the chop can read.
 
-The parameters `Cycle` and `Length` of the track shift both values for all chops by -5 to 5 octaves, so a modulator or a lane can move either from any place of its range to any other one. The shift of the length applies only to `Free`. The rejected alternative was a target for each chop, which would take 32 parameters. A sounding chop takes over a new cycle when its present one ends, and a new length at the next tick.
+The parameters `Cycle` and `Length` of the track shift both values for all chops by -5 to 5 octaves, so a modulator or a lane can move either from any place of its range to any other one. The shift of the length applies only to `Free`. The rejected alternative was a target for each chop, which would take 32 parameters. A sounding chop takes over a new cycle when its present one ends, after at most 96 ms. A new length moves the place from the next tick on, and is heard with the next cycle.
 
 These rules are proposals:
 
