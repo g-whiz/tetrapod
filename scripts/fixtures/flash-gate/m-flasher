@@ -108,13 +108,13 @@ case "$1" in
                 ;;
             held) wait_for_release ;;
         esac
-        printf 'Sent the restart (a 34-byte program at 0x01C28000); waiting for the unit to reset\n'
-        if [[ "$(value restart-effect some)" == none ]]; then
-            printf 'The unit is still in download mode\n'
-        else
+        # vave-unit starts to look at the unit as soon as it reads the line about the restart.
+        if [[ "$(value restart-effect some)" != none ]]; then
             value sg-late-after-restart 0 >"${FAKE}/set/sg-late"
             value after-restart running >"${FAKE}/unit"
         fi
+        printf 'Sent the restart (a 34-byte program at 0x01C28000); waiting for the unit to reset\n'
+        [[ "$(value restart-effect some)" != none ]] || printf 'The unit is still in download mode\n'
         touch "${FAKE}/restarted"
         exec /bin/sleep 20
         ;;

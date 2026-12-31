@@ -2,9 +2,11 @@
 # just ci-times RUN writes this file.
 4 4 check-breaks
 1 1 check-breaks-self-test
-220 2 check-build-record-self-test code
+100 2 check-build-record-self-test code
 180 2 check-build-record-self-test crates
 180 2 check-build-record-self-test ram
+75 2 check-build-record-self-test record
+75 2 check-build-record-self-test stamp
 1 1 check-ci-jobs
 5 1 check-ci-jobs-self-test
 1 1 check-commit-message-self-test

@@ -175,7 +175,7 @@ def main(argv):
         print(USAGE, file=sys.stderr)
         return 2
     kind, *command = argv
-    if os.environ.get("CI") or "/target/flash/" in f"{ROOT}/":
+    if os.environ.get("CI") or "/target/flash/run/" in f"{ROOT}/":
         os.execvp(command[0], command)
     try:
         before = key(kind, command)

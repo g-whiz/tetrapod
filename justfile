@@ -24,7 +24,7 @@ check-code: check-shell check-commit-message-self-test check-rust-comments-self-
 
 # Run the self-tests that need more than some seconds, and those of the device checks. CI runs them on main, and before the merge of a branch that changed more than harmless files
 [group('checks')]
-check-self-tests: check-device-tests (check-device-self-test-rest "others") (check-build-record-self-test "code") (check-build-record-self-test "ram") (check-build-record-self-test "crates")
+check-self-tests: check-device-tests (check-device-self-test-rest "others") (check-build-record-self-test "code") (check-build-record-self-test "stamp") (check-build-record-self-test "record") (check-build-record-self-test "ram") (check-build-record-self-test "crates")
 
 # Run the self-tests of scripts that work in a throwaway repository and read no crate. CI runs them only when something other than a crate has changed
 [group('checks')]
@@ -585,7 +585,7 @@ recovery-inputs:
 
 # Check that the device checks reject images that they must not accept, and that the dependency hash changes with everything that can alter the recovery functions, and that the check of the build rejects unsafe code that the hashes do not show
 [group('device')]
-check-device-self-test: (check-device-self-test-rest "all") check-recovery-hashes-self-test (check-build-record-self-test "code") (check-build-record-self-test "ram") (check-build-record-self-test "crates")
+check-device-self-test: (check-device-self-test-rest "all") check-recovery-hashes-self-test (check-build-record-self-test "code") (check-build-record-self-test "stamp") (check-build-record-self-test "record") (check-build-record-self-test "ram") (check-build-record-self-test "crates")
 
 # Run one recovery scenario for each recovery function on images with a fault in one of them, and check that exactly those of the lists in scripts/fixtures/recovery-failures/ fail
 [group('device')]
@@ -599,7 +599,7 @@ recovery-failures: (device-build "vave-firmware") (device-build "vave-firmware-t
 
 # Run the parts of check-device-self-test that need no recovery scenario
 [group('device')]
-check-device-self-test-others: (check-device-self-test-rest "others") check-recovery-hashes-self-test (check-build-record-self-test "code") (check-build-record-self-test "ram") (check-build-record-self-test "crates")
+check-device-self-test-others: (check-device-self-test-rest "others") check-recovery-hashes-self-test (check-build-record-self-test "code") (check-build-record-self-test "stamp") (check-build-record-self-test "record") (check-build-record-self-test "ram") (check-build-record-self-test "crates")
 
 [private]
 check-device-self-test-rest PART: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype")
@@ -615,7 +615,7 @@ check-recovery-hashes-self-test: (device-build "vave-firmware") (device-build "v
 check-ram-code-names-self-test: (device-build "vave-firmware") (device-build "vave-firmware-test")
     @scripts/once tree scripts/self-test-build-record names
 
-# Check that check-device-build-record rejects unsafe code that the recovery hashes do not show, and outside crates that somebody changed. PART is code, ram, or crates
+# Check that check-device-build-record rejects unsafe code that the recovery hashes do not show, and outside crates that somebody changed. PART is code, stamp, record, ram, or crates
 [group('device')]
 check-build-record-self-test PART: (device-build "vave-firmware") (device-build "vave-firmware-test")
     @scripts/once tree scripts/self-test-build-record "$1"

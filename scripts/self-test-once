@@ -98,11 +98,12 @@ def check(case):
     case.expect("another variable for files", True, *files, FM1_FLASH_CUT="x")
     keeps_nothing_after_an_error(case)
     deletes_old_results(case)
-    flash = root / "target/flash/run/source/scripts/once"
-    flash.parent.mkdir(parents=True)
-    shutil.copy(ONCE, flash)
-    for _ in range(2):
-        case.expect("a flash", True, *files, once=flash)
+    for name in ("source", "test-source"):
+        flash = root / "target/flash/run" / name / "scripts/once"
+        flash.parent.mkdir(parents=True)
+        shutil.copy(ONCE, flash)
+        for _ in range(2):
+            case.expect(f"a flash in {name}", True, *files, once=flash)
     ends_with_once(case)
 
 

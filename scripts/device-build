@@ -119,7 +119,7 @@ hash_results() {
     sha256sum -- "${results[@]}"
 }
 is_flash=no
-[[ "${root}" != */target/flash/run/source ]] || is_flash=yes
+! is_flash_copy || is_flash=yes
 leave_if_unchanged() {
     local results
     inputs_hash="$(hash_inputs)" || inputs_hash=""

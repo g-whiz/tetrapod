@@ -16,7 +16,15 @@ Everything in this document is a proposal, except where it cites an owner decisi
 
 One run builds, checks, and writes. It exports the current commit with `git archive` into the directory `target/flash/run/`, which it empties first and which only one run can use at a time. One commit gives the same image there, in each worktree, and in CI, so the checks of the other two hold for the image that is flashed (Section 3.4 of `docs/design/device-toolchain.md`). Everything is built there with empty target directories, and the scripts of the export run the checks, so a stale result cannot let a package through. A run shares these things with earlier ones: the pinned device toolchain, the crates that `toolchain-install` fetched (Section 5.1), the Rust release and the Cargo settings of the user, which build `vave-unit` and the emulator runner, a recent battery count, and for `flash-approved` the stamp of Section 5.2.
 
-This needs about 1.5 minutes more than a build in the worktree. A build there is not safe, because Cargo compares the times of files and keeps two target directories for the image and for the lint. This project tried it on 2026-12-24: flash code in `tone.rs`, a build that was interrupted before the lint, and the old file put back with its old time. The next build in the worktree kept the image with the flash code, and its record showed none.
+The parts that do not need each other run side by side:
+
+- Both images are built at the same time, the test build in a second copy of the export, `target/flash/run/test-source/`, because Cargo lets only one build use a target directory. `device-build` reads no stamp in either copy. Meanwhile the run builds `vave-unit`, and builds and checks the RAM reader, which also builds the emulator runner.
+- The emulator checks of the images run beside each other and beside the checks that read the linked files. They still start after the check of the package, and on the application in it.
+- `flash-gate` waits for each of these programs and reads its status and its output. The first refusal in the fixed order of the checks ends the run. At its end, also after a signal, the run stops every program that still runs. It kills one that needs more than 5 s and names it. It deletes the copies only when none of these programs is left.
+
+On the development computer, which other work kept busy, `just flash-check` took 266 s for the test build and 443 s for the release build when each part waited for the one before. With this order, two runs for the test build took 231 s and 315 s, and two for the release build took 196 s and 219 s (measured by this project on 2026-12-31). The slowest run waited 65 s for places in the emulator, and its recovery scenarios then got 4 threads in place of 8.
+
+A build in the worktree is not safe, because Cargo compares the times of files and keeps two target directories for the image and for the lint. This project tried it on 2026-12-24: flash code in `tone.rs`, a build that was interrupted before the lint, and the old file put back with its old time. The next build in the worktree kept the image with the flash code, and its record showed none.
 
 ## 2. Terminology
 
@@ -36,7 +44,7 @@ Section 3 of `docs/design/device-access.md` defines the unit, download mode, the
 | `scripts/check-package` | Shell | Development computer | Compares the application in the package with the linked file (Section 4.3) |
 | `scripts/build-record`, `scripts/expand-crate`, and `scripts/check-build-record` | Python | Development computer | Record what a build consists of, and refuse what the two hashes do not cover (Section 5.1) |
 | `scripts/check-crates` | Python | Development computer | Compares the files of the outside crates with the pinned ones (Section 5.1) |
-| `scripts/flash-gate` | Shell | Development computer | Runs the checks in order, copies the files to the Raspberry Pi 2, and starts the write |
+| `scripts/flash-gate` | Shell | Development computer | Runs the checks, copies the files to the Raspberry Pi 2, and starts the write |
 | `scripts/flash-confirm` | Shell | Development computer | Asks the owner at the keyboard (Section 7) |
 | `scripts/flash-attest` | Shell | Development computer | Writes the attestation from the results on the Raspberry Pi 2 and the owner's answers (Section 6.2) |
 | `scripts/flash-forget-failure` | Shell | Development computer | Clears a stored failure of a recovery function, or the stop of a session, for the owner (Sections 7.2 and 7.3) |
@@ -669,7 +677,7 @@ A flash write in the same session should work afterwards, because the loader ins
 
 `just flash-gate-self-test` is part of `just check`. It runs the five scripts in a throwaway repository and puts fake programs first in `PATH`, among them `ssh`, `scp`, `tmux`, `m-flasher`, `vave-unit`, `lsusb`, `uhubctl`, `vcgencmd`, and `dmesg`. The scripts that build and check an image are fakes there too. Like Cargo, the fake build takes what an earlier one has left, and one case leaves another build and a change that git does not show. Neither may reach the package. The fake `m-flasher` prints the texts of the real one and logs its arguments. The gate itself has no switch for tests, so no setting turns a check off.
 
-- One good case for each mode has to reach the write, with the expected commands in order.
+- One good case for each mode has to reach the write, with the expected commands. The emulator checks may run in any order, but before the first write.
 - For each message of Sections 5 and 6, one bad case has to refuse with that message before `m-flasher` receives `--yes`. The copies of the scripts log the line of each refusal, failure, and unknown outcome, and the test fails if no case reached one of them.
 - A write with a wrong status, a missing success text, or a lost `tmux` session must not lead to `restart` or to a new attempt.
 - A start that arrives after the cancellation must not write, and an open outcome must not look like a refusal.
@@ -677,6 +685,7 @@ A flash write in the same session should work afterwards, because the loader ins
 - `flash` has to write an audible build and a test build with foreign hashes or features only after the owner's answers, also with the first part of the attestation alone. With one foreign hash, it has to refuse without a terminal, with piped answers, with variables that name the owner, inside `tmux`, and after each wrong answer. With a stored failure, it has to refuse in each case, also if the failure cannot be read.
 - `flash-approved` has to write an audible build and a test build with foreign hashes, and to record `owner = chat`. It has to refuse a wrong SHA-256, a missing, old, or low battery count, a worktree with changes, a failed check, a stored failure, and an incomplete write. The repetition of its write has to refuse without the owner.
 - A valid stamp of `flash-check` has to leave out exactly the four checks of Section 5.2, and only for `flash-approved`. All four have to run after a stamp that is missing, too old, from the future, incomplete, or half written, and after one from another commit, package, image, or program. A run that fails or is killed has to leave no stamp of either image. No variable of the emulator may reach a check, and a check that succeeds without its success text has to count as failed.
+- A refusal has to stop the builds and the emulator checks that still run and to wait for none of them, and a signal has to stop the checks. A program that ignores the end has to be killed and named. A check that fails later than the others has to count.
 - A line that a check prints has to appear before the check ends.
 - `flash-attest` has to write the file only after the last `yes`, and to replace one only after another. Without a terminal, inside `tmux`, with two different backups, with a missing proof, with proofs of another build, or with a wrong value it has to refuse.
 - `flash-forget-failure` has to delete the failure and every proof of its build, and nothing of another build. Without a terminal, inside `tmux` or `herdr`, with a wrong code, without the `yes`, or during a check it has to change nothing.
