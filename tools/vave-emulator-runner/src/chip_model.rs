@@ -2,7 +2,7 @@
 
 use crate::{
     cache::{Cache, CacheShape},
-    cost::Meter,
+    cost::ChipMeter,
 };
 
 /// The clock of the chip and that of the emulator, in MHz.
@@ -65,7 +65,7 @@ pub struct ChipModel {
 /// The time of one processor, and what it did last.
 #[derive(Default)]
 pub(crate) struct CoreTime {
-    pub(crate) meter: Meter,
+    pub(crate) meter: ChipMeter,
     /// The line of the last instruction, and the constants that were missing last.
     last: [Option<u32>; 2],
     /// Whether the last instruction belonged to an interrupt.
@@ -130,7 +130,7 @@ impl ChipTime {
     pub(crate) fn pass(
         &mut self,
         code: Option<(u32, u32)>,
-        data: &[(u32, u32)],
+        data: impl IntoIterator<Item = (u32, u32)>,
         is_interrupted: bool,
     ) -> u64 {
         let Self { first, caches, .. } = self;
@@ -139,7 +139,11 @@ impl ChipTime {
 
     /// Lets the second processor take the time of an instruction, which includes the cycle that
     /// the emulator counts itself.
-    pub(crate) fn pass_on_second(&mut self, code: Option<(u32, u32)>, data: &[(u32, u32)]) {
+    pub(crate) fn pass_on_second(
+        &mut self,
+        code: Option<(u32, u32)>,
+        data: impl IntoIterator<Item = (u32, u32)>,
+    ) {
         let Self { second, caches, .. } = self;
         let passed = 1 + second.pass(caches, code, data, false);
         self.behind = self.behind.saturating_sub_unsigned(passed);
@@ -153,6 +157,17 @@ impl ChipTime {
         if self.is_waiting {
             self.work.waited += passed;
         }
+    }
+
+    /// Lets the time of the first processor pass while the second one rests without work, after
+    /// both had the same time.
+    pub(crate) const fn follow_at_rest(&mut self, passed: u64) {
+        self.work.passed += passed;
+    }
+
+    /// Returns whether both processors have the same time.
+    pub(crate) const fn is_level(&self) -> bool {
+        self.behind == 0
     }
 
     pub(crate) const fn is_behind(&self) -> bool {
@@ -191,7 +206,7 @@ impl CoreTime {
         &mut self,
         caches: &mut Caches,
         code: Option<(u32, u32)>,
-        data: &[(u32, u32)],
+        data: impl IntoIterator<Item = (u32, u32)>,
         is_interrupted: bool,
     ) -> u64 {
         let mut cycles = 0;
@@ -204,9 +219,9 @@ impl CoreTime {
             cycles += caches.use_code(first, last, last_code);
         }
         for (first, last) in data {
-            cycles += caches.use_constants(*first, *last, last_data);
+            cycles += caches.use_constants(first, last, last_data);
         }
-        let now = self.meter.chip_tenths();
+        let now = self.meter.tenths();
         let mut tenths = now - self.counted;
         self.counted = now;
         if is_interrupted {
@@ -295,17 +310,17 @@ mod tests {
     #[test]
     fn a_missing_line_lets_three_emulated_cycles_pass_for_four_of_the_chip() {
         let mut time = with(Some("4:1:64:lru"), PLAIN);
-        assert_eq!(time.pass(Some((0, 3)), &[], false), 299);
-        assert_eq!(time.pass(Some((4, 5)), &[(0, 3)], false), 599);
-        assert_eq!(time.pass(Some((62, 65)), &[(0, 3)], false), 299);
+        assert_eq!(time.pass(Some((0, 3)), [], false), 299);
+        assert_eq!(time.pass(Some((4, 5)), [(0, 3)], false), 599);
+        assert_eq!(time.pass(Some((62, 65)), [(0, 3)], false), 299);
     }
 
     #[test]
     fn a_shared_cache_holds_code_and_constants() {
         let mut time = with(None, PLAIN);
-        assert_eq!(time.pass(Some((0, 3)), &[(0, 3)], false), 299);
-        assert_eq!(time.pass(Some((0, 3)), &[(4096, 4099)], false), 599);
-        assert_eq!(time.pass(Some((0, 3)), &[], false), 299);
+        assert_eq!(time.pass(Some((0, 3)), [(0, 3)], false), 299);
+        assert_eq!(time.pass(Some((0, 3)), [(4096, 4099)], false), 599);
+        assert_eq!(time.pass(Some((0, 3)), [], false), 299);
     }
 
     #[test]
@@ -313,9 +328,9 @@ mod tests {
         let mut time = with(Some("4:1:64:lru"), PLAIN);
         time.caches.model.code_miss.in_order = 40;
         time.caches.model.data_miss.in_order = 80;
-        assert_eq!(time.pass(Some((0, 3)), &[(0, 3)], false), 899);
-        assert_eq!(time.pass(Some((64, 67)), &[(64, 67)], false), 89);
-        assert_eq!(time.pass(Some((256, 259)), &[(256, 259)], false), 899);
+        assert_eq!(time.pass(Some((0, 3)), [(0, 3)], false), 899);
+        assert_eq!(time.pass(Some((64, 67)), [(64, 67)], false), 89);
+        assert_eq!(time.pass(Some((256, 259)), [(256, 259)], false), 899);
     }
 
     #[test]
@@ -333,18 +348,18 @@ mod tests {
                 time.first.meter.add(0x100, 0x102, || OPERATION).unwrap();
             }
             let expected = u64::from(RUNS) * tenths * 3 / 40 - 1;
-            assert_eq!(time.pass(None, &[], is_interrupted), expected);
+            assert_eq!(time.pass(None, [], is_interrupted), expected);
         }
     }
 
     #[test]
     fn a_line_that_one_processor_has_loaded_is_there_for_the_other_one() {
         let mut time = with(None, PLAIN);
-        assert_eq!(time.pass(Some((0, 3)), &[], false), 299);
+        assert_eq!(time.pass(Some((0, 3)), [], false), 299);
         time.follow(300);
-        time.pass_on_second(Some((0, 3)), &[]);
+        time.pass_on_second(Some((0, 3)), []);
         assert_eq!(time.behind, 299);
-        time.pass_on_second(Some((64, 67)), &[]);
+        time.pass_on_second(Some((64, 67)), []);
         assert!(!time.is_behind(), "{}", time.behind);
         time.note_work(false, false);
         assert_eq!(time.take_work().second, 300);
@@ -372,11 +387,11 @@ mod tests {
                 lines: 3,
             },
         );
-        assert_eq!(time.pass(Some((256, 259)), &[], false), 299);
-        assert_eq!(time.pass(Some((256, 259)), &[], true), 899);
-        assert_eq!(time.pass(Some((256, 259)), &[], true), 0);
-        assert_eq!(time.pass(Some((256, 259)), &[], false), 0);
-        assert_eq!(time.pass(Some((256, 259)), &[], true), 0);
-        assert_eq!(time.pass(Some((0, 3)), &[], false), 296);
+        assert_eq!(time.pass(Some((256, 259)), [], false), 299);
+        assert_eq!(time.pass(Some((256, 259)), [], true), 899);
+        assert_eq!(time.pass(Some((256, 259)), [], true), 0);
+        assert_eq!(time.pass(Some((256, 259)), [], false), 0);
+        assert_eq!(time.pass(Some((256, 259)), [], true), 0);
+        assert_eq!(time.pass(Some((0, 3)), [], false), 296);
     }
 }

@@ -51,6 +51,8 @@ mod drawing;
 mod emulator_package;
 mod hold;
 mod host_reads;
+#[cfg(test)]
+mod image_code;
 mod instrument;
 mod load;
 mod machine;

@@ -120,6 +120,42 @@ fn a_loaded_address_is_ready_three_cycles_after_its_load() {
 }
 
 #[test]
+fn a_new_result_ends_the_wait_for_the_one_before() {
+    /// `r4 = [r0+0]`
+    const LOAD_FACTOR: (u64, u32) = (0x6004, 2);
+    /// `r4 = r10 * r6 (f)`
+    const MULTIPLY: (u64, u32) = (0x46a2_e53f, 4);
+    /// `r1 = [r4+0]`
+    const LOAD_BEHIND: (u64, u32) = (0x6041, 2);
+    assert_eq!(cost(&[LOAD_FACTOR, LOAD_BEHIND]).waits(), 3);
+    assert_eq!(cost(&[LOAD_FACTOR, MULTIPLY, LOAD_BEHIND]).waits(), 0);
+}
+
+#[test]
+fn a_short_delay_does_not_hide_a_longer_one() {
+    /// `r4 = r10 * r6 (f)`, which takes 2 cycles and has no delay.
+    const MULTIPLY: (u64, u32) = (0x46a2_e53f, 4);
+    assert_eq!(cost(&[LOAD_ADDRESS, MULTIPLY, LOAD]).waits(), 1);
+}
+
+#[test]
+fn instructions_128_kib_apart_keep_their_own_costs() {
+    let mut meter = Meter::default();
+    let mut reads = 0;
+    for _ in 0..3 {
+        for (address, (window, length)) in [(0x0200_0120, STORE), (0x0202_0120, MOVE)] {
+            let read = || {
+                reads += 1;
+                window
+            };
+            meter.add(address, address + length, read).unwrap();
+        }
+    }
+    assert_eq!(reads, 2);
+    assert_eq!(meter.take().calibrated_cycles(), 3 * 2 + 3);
+}
+
+#[test]
 fn jumps_are_counted_with_the_registers_that_they_save() {
     /// `[--sp] = {r7-r4}`
     const SAVE: (u64, u32) = (0x0467, 2);

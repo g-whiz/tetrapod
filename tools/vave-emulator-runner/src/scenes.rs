@@ -486,7 +486,7 @@ impl ChipScript {
     /// Lets the time pass, and calls `each` after each instruction.
     fn wait(&mut self, millis: u64, mut each: impl FnMut(&Script)) -> Result<(), String> {
         let end = self.script.board.soc().periph.ms() + millis;
-        while self.script.board.soc().periph.ms() < end {
+        while !self.script.board.has_reached(end) {
             self.script.board.step_in_time(&mut self.time)?;
             self.display.note(self.script.board.soc());
             each(&self.script);

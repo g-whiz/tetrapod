@@ -7,7 +7,8 @@ use fm1_core::{Bus, Cpu};
 use fm1_soc::{Soc, machine::Core1Bus};
 
 use crate::{
-    bus::{RECORD_ADDRESS, Timer4, is_in_flash},
+    board::STACK_RESERVE,
+    bus::{RAM, RECORD_ADDRESS, Timer4, is_in_flash, window},
     chip_model::ChipTime,
     cpu1_bus::{WatchedBus, forbidden_words},
 };
@@ -100,12 +101,11 @@ const WORKER: [Range<u32>; 3] = [
 ];
 /// The memory of the image whose start value is zero begins here, and it ends below the code of
 /// the program that waits for work, which the linker puts first behind it.
-const IMAGE_RAM: u32 = 0x01c0_0000;
+const IMAGE_RAM: u32 = RAM.start;
 /// The numbers of the last piece of work that the firmware has handed over and of the last one
 /// that the processor has finished.
-const REQUESTED_WORK: u32 = 0x01c7_ef00;
+pub(crate) const REQUESTED_WORK: u32 = 0x01c7_ef00;
 pub(crate) const FINISHED_WORK: u32 = 0x01c7_ef24;
-const RAM: Range<u32> = IMAGE_RAM..0x01c8_0000;
 /// The stack of the main loop, which waits while a piece of work that lies there runs. That of
 /// its interrupts lies directly below.
 const MAIN_STACK: Range<u32> = 0x01c7_8000..0x01c7_c000;
@@ -172,6 +172,11 @@ pub(crate) struct Cpu1 {
     /// The state after the last jump back, and the words that were read since, while the
     /// processor writes nothing.
     round: Option<(State, Vec<(u32, u32)>)>,
+    /// The words that the last instruction has read, if somebody asked for them.
+    reads: Vec<u32>,
+    /// The processor has used something else than the RAM and the flash, or has raised an
+    /// exception, since somebody cleared this.
+    pub(crate) has_used_devices: bool,
     /// The instructions that it has run more than the first processor.
     ahead: u32,
     /// What TIMER4 shows, which the board sets before each turn.
@@ -201,20 +206,29 @@ impl Cpu1 {
 
     /// Returns the processor as the ROM hands it to the code of the image at `entry`, which may
     /// write only to the places that its task needs.
+    ///
+    /// Compiled code leaves the reserve of the main stack to the bus, so that the emulator counts
+    /// each write there for the check of the board.
     pub(crate) fn at(soc: &mut Soc, entry: u32, rules: Rules) -> Self {
         let mut cpu = Cpu::new(entry);
         cpu.core_id = 1;
         soc.cpu1_running = true;
-        let mut allowed = MAILBOX.to_vec();
-        if entry != SMALL_PROGRAM {
-            allowed.extend(WORKER);
-        }
-        if rules.work_shares_ram {
-            allowed.extend([IMAGE_RAM..entry, MAIN_STACK]);
-        }
-        let flags =
-            (entry != SMALL_PROGRAM).then(|| forbidden_words(RAM.start, soc.ram.len(), &allowed));
+        let is_small = entry == SMALL_PROGRAM;
+        let places = |main_stack: Range<u32>| {
+            let shared = rules
+                .work_shares_ram
+                .then_some([IMAGE_RAM..entry, main_stack]);
+            let of_worker = (!is_small).then_some(WORKER);
+            let places = shared.into_iter().flatten();
+            let places = places.chain(of_worker.into_iter().flatten());
+            places.chain(MAILBOX).collect::<Vec<_>>()
+        };
+        let flags = (!is_small).then(|| {
+            let above_reserve = MAIN_STACK.start + STACK_RESERVE..MAIN_STACK.end;
+            forbidden_words(RAM.start, soc.ram.len(), &places(above_reserve))
+        });
         cpu.jit_on = flags.is_some();
+        let allowed = places(MAIN_STACK);
         Self {
             cpu,
             allowed: Some(allowed),
@@ -223,6 +237,8 @@ impl Cpu1 {
             has_stopped: false,
             waits_for: None,
             round: None,
+            reads: Vec::new(),
+            has_used_devices: false,
             ahead: 0,
             timer4: Timer4::default(),
         }
@@ -292,8 +308,8 @@ impl Cpu1 {
             && !soc.reset_due()
             && !soc.cpu1_idle
         {
-            let (ran, reads) = self.turn(soc, left, rules, false)?;
-            is_silent &= reads.is_some();
+            let (ran, was_silent) = self.turn(soc, left, rules, false)?;
+            is_silent &= was_silent;
             left = left.saturating_sub(ran);
             if core::mem::take(&mut soc.periph.core1_polls) || soc.waits[1].take().is_some() {
                 break;
@@ -355,6 +371,10 @@ impl Cpu1 {
     /// Runs one instruction in the time that it takes by a model, or lets the processor rest if
     /// it is held or waits.
     ///
+    /// `may_run` says that nothing holds the processor, which saves asking the registers. Returns
+    /// whether this is still certain, which it is not from the first use of a device on until
+    /// somebody clears [`has_used_devices`](Self::has_used_devices).
+    ///
     /// # Errors
     ///
     /// Returns a description as [`run`](Self::run) does, or of an instruction whose cost no
@@ -364,14 +384,16 @@ impl Cpu1 {
         soc: &mut Soc,
         rules: Rules,
         time: &mut ChipTime,
-    ) -> Result<(), String> {
-        let is_held = !rules.ignores_hold && Self::is_held(soc);
-        if self.is_at_rest(soc, 0, rules) || is_held || soc.reset_due() || soc.cpu1_idle {
+        may_run: bool,
+    ) -> Result<bool, String> {
+        let may_run = may_run
+            || (rules.ignores_hold || !Self::is_held(soc)) && !soc.reset_due() && !soc.cpu1_idle;
+        if self.is_at_rest(soc, 0, rules) || !may_run {
             time.rest();
-            return Ok(());
+            return Ok(may_run);
         }
         let address = self.cpu.pc;
-        let (ran, reads) = self.turn(soc, 1, rules, true)?;
+        let (ran, is_silent) = self.turn(soc, 1, rules, true)?;
         if ran != 1 {
             return Err(format!(
                 "the second processor ran {ran} instructions at once at {address:#010x}"
@@ -379,53 +401,53 @@ impl Cpu1 {
         }
         soc.periph.core1_polls = false;
         soc.waits[1] = None;
-        time.second.meter.add(address, self.cpu.pc, || {
-            (0..3).fold(0, |window, place| {
-                let half = soc.read16(address + 2 * place);
-                window | u64::from(half) << (16 * place)
-            })
-        })?;
-        let constants: Vec<_> = reads
+        time.second
+            .meter
+            .add(address, self.cpu.pc, || window(soc, address))?;
+        let reads: &[u32] = if is_silent { &self.reads } else { &[] };
+        let constants = reads
             .iter()
-            .flatten()
             .filter(|address| is_in_flash(**address))
-            .map(|address| (*address, address + 3))
-            .collect();
+            .map(|address| (*address, address + 3));
         let code = is_in_flash(address).then_some((address, time.second.meter.end() - 1));
-        time.pass_on_second(code, &constants);
-        self.note_round(soc, address, reads);
-        Ok(())
+        time.pass_on_second(code, constants);
+        self.note_round(soc, address, is_silent);
+        Ok(!self.has_used_devices)
     }
 
-    /// Finds out whether the instruction at `address`, which has read these words, ends a round
-    /// of a loop that changes nothing.
-    fn note_round(&mut self, soc: &mut Soc, address: u32, reads: Option<Vec<u32>>) {
-        let Some(reads) = reads.filter(|reads| reads.iter().all(|word| RAM.contains(word))) else {
+    /// Finds out whether the instruction at `address`, which has read the words in `reads` and
+    /// has written nothing if it is silent, ends a round of a loop that changes nothing.
+    fn note_round(&mut self, soc: &mut Soc, address: u32, is_silent: bool) {
+        if !is_silent || !self.reads.iter().all(|word| RAM.contains(word)) {
             self.round = None;
             return;
-        };
+        }
         if let Some((_, words)) = &mut self.round {
-            words.extend(reads.into_iter().map(|word| (word, soc.read32(word))));
+            words.extend(self.reads.iter().map(|word| (*word, soc.read32(*word))));
         }
         if self.cpu.pc <= address {
             let state = self.state();
             match self.round.take() {
                 Some((before, words)) if before == state => self.waits_for = Some(words),
-                _ => self.round = Some((state, Vec::new())),
+                Some((_, mut words)) => {
+                    words.clear();
+                    self.round = Some((state, words));
+                }
+                None => self.round = Some((state, Vec::new())),
             }
         }
     }
 
     /// Runs at least one instruction and takes the exception that the last one raises. Also
-    /// returns the words that were read if `notes_reads` is set, or nothing after a write or an
-    /// exception.
+    /// returns whether nothing was written and no exception came. The words that were read are in
+    /// `reads` then, if `notes_reads` is set.
     fn turn(
         &mut self,
         soc: &mut Soc,
         left: u32,
         rules: Rules,
         notes_reads: bool,
-    ) -> Result<(u32, Option<Vec<u32>>), String> {
+    ) -> Result<(u32, bool), String> {
         let causes = core::mem::take(&mut soc.emu_cause);
         let was_pending = soc.periph.exc_pending;
         let mut bus = Core1Bus {
@@ -434,19 +456,20 @@ impl Cpu1 {
             until: None,
             spent: 0,
         };
-        let (ran, reads) = self.advance(&mut bus, left, notes_reads)?;
+        let (ran, is_silent) = self.advance(&mut bus, left, notes_reads)?;
         self.ran += u64::from(ran);
         let raised = core::mem::replace(&mut soc.emu_cause, causes);
         if raised == 0 {
-            return Ok((ran, reads));
+            return Ok((ran, is_silent));
         }
+        self.has_used_devices = true;
         if rules.misses_faults || !rules.faults_reach_cpu0 {
             soc.periph.exc_pending = was_pending;
         }
         if !rules.misses_faults {
             self.fault(soc, raised)?;
         }
-        Ok((ran, None))
+        Ok((ran, false))
     }
 
     /// Runs a few more instructions, until the processor comes back to a state from before
@@ -458,10 +481,9 @@ impl Cpu1 {
         self.round = None;
         for _ in 0..LONGEST {
             let address = self.cpu.pc;
-            let (ran, reads) = self.turn(soc, 1, rules, true)?;
+            let (ran, is_silent) = self.turn(soc, 1, rules, true)?;
             self.ahead += ran;
-            let is_silent = reads.is_some();
-            self.note_round(soc, address, reads);
+            self.note_round(soc, address, is_silent);
             if !is_silent || self.waits_for.is_some() {
                 break;
             }
@@ -489,41 +511,54 @@ impl Cpu1 {
     }
 
     /// Runs at least one instruction, and stops after one that raises an exception. Also
-    /// returns the words that were read if `notes_reads` is set and nothing was written.
+    /// returns whether it is known that nothing was written, and notes the words that were read if
+    /// `notes_reads` is set.
     fn advance(
         &mut self,
         bus: &mut Core1Bus<'_>,
         left: u32,
         notes_reads: bool,
-    ) -> Result<(u32, Option<Vec<u32>>), String> {
+    ) -> Result<(u32, bool), String> {
         let Self {
             cpu,
             allowed,
             flags,
             timer4,
+            reads,
+            has_used_devices,
             ..
         } = self;
+        reads.clear();
         let Some(allowed) = allowed else {
-            return Ok((Self::advance_on(cpu, bus, left)?, None));
+            *has_used_devices = true;
+            return Ok((Self::advance_on(cpu, bus, left)?, false));
         };
         let mut watched = WatchedBus::new(bus, allowed, *timer4);
         if notes_reads {
-            watched.note_reads();
+            watched.note_reads(reads);
         } else if let Some(flags) = flags {
             watched.allow_compiled_code(flags);
         }
         let ran = Self::advance_on(cpu, &mut watched, left)?;
+        *has_used_devices |= watched.has_used_devices();
         if let Some(address) = watched.forbidden_write() {
             return Err(format!(
                 "the second processor wrote to {address:#010x} before pc {:#010x}, which its program must not touch",
                 cpu.pc
             ));
         }
-        Ok((ran, watched.into_silent_reads()))
+        Ok((ran, !watched.has_written()))
     }
 
+    /// Runs at least one instruction. A single one skips the search for its block, except where
+    /// compiled code may run, because the bus does not see what that writes.
     fn advance_on(cpu: &mut Cpu, bus: &mut impl Bus, left: u32) -> Result<u32, String> {
-        let ran = match cpu.run_fast(bus, left) {
+        let in_blocks = if left == 1 && bus.jit_mem().is_none() {
+            Ok((0, false))
+        } else {
+            cpu.run_fast(bus, left)
+        };
+        let ran = match in_blocks {
             Ok((0, _)) => cpu.step(bus).map(|()| 1),
             Ok((ran, _)) => Ok(ran),
             Err(error) => Err(error),
@@ -555,24 +590,20 @@ mod tests {
     use fm1_soc::Soc;
 
     use super::{
-        CPU1_CONTROL, CPU1_HOLD, CPU1_RUN, Cpu1, ENTRY_WORD, EXCEPTION_CAUSES, EXCEPTION_VECTOR,
-        PROGRAM_ADDRESS, Program, Rules, SMALL_PROGRAM,
+        CPU1_CONTROL, Cpu1, EXCEPTION_CAUSES, EXCEPTION_VECTOR, PROGRAM_ADDRESS, Program, Rules,
+        SMALL_PROGRAM,
     };
     use crate::{
         board::Board,
         bus::{ACCESS_TOGGLE, BoardBus, INTERRUPT_CONFIGURATION},
-        chip_model::{ChipModel, ChipTime, InterruptModel, MissCycles},
-        clock::{BUS_DIVIDERS, START_CPU1},
+        image_code::{ENDLESS_LOOP, HELD, chip_time, start_writes, store},
         machine::{ENTRY_OFFSET, FLASH_WINDOW, NOMINAL_MHZ},
+        unit::TIMER4_COUNT,
     };
 
     const RAM_BYTES: usize = 512 * 1024;
-    const DIVIDERS: u32 = 0x0001_0200;
-    const RELEASED: u32 = 1 << 24;
-    const HELD: u32 = RELEASED | CPU1_HOLD;
     const MARK_ADDRESS: u32 = 0x01c7_f700;
     const MARK: u32 = 0x4d41_524b;
-    const ENDLESS_LOOP: [u8; 2] = [0xf7, 0x9f];
     /// The bytes of one [`store`].
     const STORE_BYTES: u32 = 14;
 
@@ -592,29 +623,6 @@ mod tests {
         bootloader_holds: false,
         work_shares_ram: false,
     };
-
-    /// `r0 = address; r1 = value; [r0+0] = r1`
-    fn store(address: u32, value: u32) -> Vec<u8> {
-        [
-            &[0xc0, 0xff][..],
-            &address.to_le_bytes(),
-            &[0xc1, 0xff],
-            &value.to_le_bytes(),
-            &[0x81, 0x60],
-        ]
-        .concat()
-    }
-
-    /// The writes with which an image starts the processor at `entry`.
-    const fn start_writes(entry: u32) -> [(u32, u32); 5] {
-        [
-            (ENTRY_WORD, entry),
-            (BUS_DIVIDERS, DIVIDERS | START_CPU1),
-            (CPU1_CONTROL, HELD | CPU1_RUN),
-            (CPU1_CONTROL, RELEASED),
-            (BUS_DIVIDERS, DIVIDERS),
-        ]
-    }
 
     /// Runs an image that starts the second processor, which stores a mark, and returns what
     /// it finds at the place of the mark.
@@ -714,27 +722,15 @@ mod tests {
 
     #[test]
     fn a_wait_takes_no_time_of_its_own() {
-        let shape = "32:8:64:lru".parse().unwrap();
-        let miss = MissCycles {
-            apart: 746,
-            in_order: 484,
-        };
-        let mut time = ChipTime::new(ChipModel {
-            code: shape,
-            data: None,
-            code_miss: miss,
-            data_miss: miss,
-            interrupt: InterruptModel {
-                tenths: 10,
-                lines: 0,
-            },
-        });
+        let mut time = chip_time("32:8:64:lru");
         let (mut soc, mut cpu1) = waiting();
+        let mut may_run = false;
         let mut run = |soc: &mut Soc| {
             time.follow(1_000);
             let mut steps = 0;
             while time.is_behind() {
-                cpu1.step_in_time(soc, SHARING, &mut time).unwrap();
+                may_run = cpu1.step_in_time(soc, SHARING, &mut time, may_run).unwrap();
+                assert!(may_run);
                 steps += 1;
             }
             steps
@@ -745,6 +741,87 @@ mod tests {
         soc.write32(FLAG, 1);
         run(&mut soc);
         assert_eq!(soc.read32(MARK_ADDRESS), MARK);
+    }
+
+    /// Lets the processor take one step of `program`, and returns whether it surely may take
+    /// the next one.
+    fn may_go_on_after(program: [u8; 2]) -> bool {
+        let (mut soc, mut cpu1) = waiting();
+        for (place, byte) in (PROGRAM_ADDRESS..).zip(program) {
+            soc.write8(place, byte);
+        }
+        let mut time = chip_time("32:8:64:lru");
+        time.follow(1);
+        cpu1.cpu.regs[0] = TIMER4_COUNT;
+        cpu1.cpu.regs[1] = MARK_ADDRESS;
+        cpu1.step_in_time(&mut soc, SHARING, &mut time, true)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_step_that_uses_a_device_ends_the_certainty() {
+        /// `r2 = [r1+0]`
+        const READ_RAM: [u8; 2] = [0x12, 0x60];
+        /// `r2 = [r0+0]`
+        const READ_DEVICE: [u8; 2] = [0x02, 0x60];
+        /// `lockset`
+        const LOCK: [u8; 2] = [0x41, 0x00];
+        /// `idle`
+        const IDLE: [u8; 2] = [0x01, 0x00];
+        assert!(may_go_on_after(READ_RAM));
+        for program in [READ_DEVICE, LOCK, IDLE] {
+            assert!(!may_go_on_after(program), "{program:x?}");
+        }
+    }
+
+    #[test]
+    fn a_held_processor_takes_no_step() {
+        let mut time = chip_time("32:8:64:lru");
+        let (mut soc, mut cpu1) = waiting();
+        soc.write32(CPU1_CONTROL, HELD);
+        time.follow(1_000);
+        let may_run = cpu1.step_in_time(&mut soc, SHARING, &mut time, false);
+        assert_eq!((may_run, cpu1.ran), (Ok(false), 0));
+        assert!(!time.is_behind());
+    }
+
+    /// Returns the processor before a loop that writes the rounds that are left in every round.
+    fn counting(rounds: u32) -> (Soc, Cpu1) {
+        /// `1: [r0+0] = r5; if (--r5 != 0) goto 1b; 2: goto 2b`
+        const COUNT_DOWN: [u8; 8] = [0x85, 0x60, 0x05, 0xea, 0xfd, 0xff, 0xf7, 0x9f];
+        let (mut soc, mut cpu1) = waiting();
+        for (place, byte) in (PROGRAM_ADDRESS..).zip(COUNT_DOWN) {
+            soc.write8(place, byte);
+        }
+        cpu1.cpu.regs[0] = MARK_ADDRESS;
+        cpu1.cpu.regs[5] = rounds;
+        cpu1.cpu.profile = true;
+        (soc, cpu1)
+    }
+
+    #[test]
+    fn compiled_code_runs_as_many_instructions_as_it_should() {
+        const ROUNDS: u32 = 5_000;
+        for turns in [1, 7, 60] {
+            let (mut soc, mut cpu1) = counting(ROUNDS);
+            for _ in 0..turns {
+                cpu1.run(&mut soc, 128, SHARING).unwrap();
+            }
+            let ran = 128 * turns + cpu1.ahead;
+            assert_eq!([cpu1.ran, cpu1.cpu.insn_count], [u64::from(ran); 2]);
+            assert_eq!(cpu1.cpu.regs[5], ROUNDS - ran / 2);
+        }
+    }
+
+    #[test]
+    fn a_turn_of_one_instruction_also_runs_compiled() {
+        let (mut soc, mut cpu1) = counting(5_000);
+        cpu1.run(&mut soc, 1_000, SHARING).unwrap();
+        let before = cpu1.cpu.jit_insns;
+        for _ in 0..100 {
+            cpu1.run(&mut soc, 1, SHARING).unwrap();
+        }
+        assert!(cpu1.cpu.jit_insns > before, "each instruction ran alone");
     }
 
     #[test]

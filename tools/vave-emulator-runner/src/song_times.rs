@@ -100,7 +100,7 @@ pub fn measure_songs_in_time(image: &[u8], model: ChipModel) -> Result<Vec<SongR
     let mut time = ChipTime::new(model);
     let mut wait = |script: &mut Script, millis| {
         let end = script.board.soc().periph.ms() + millis;
-        while script.board.soc().periph.ms() < end {
+        while !script.board.has_reached(end) {
             script.board.step_in_time(&mut time)?;
         }
         Ok(())
@@ -133,7 +133,7 @@ pub fn record_songs(
     let mut executed = Executed::new();
     let mut run = |script: &mut Script, millis| {
         let end = script.board.soc().periph.ms() + millis;
-        while script.board.soc().periph.ms() < end {
+        while !script.board.has_reached(end) {
             script.board.step_in_time(&mut time)?;
             let Some((address, is_interrupted)) = script.board.last_step() else {
                 continue;
