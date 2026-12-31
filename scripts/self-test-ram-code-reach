@@ -62,16 +62,16 @@ class Trial:
             start = address(source)
             code[start] = f"{jump} {address(target) - start - CALL} <{target[0]}>"
             code.setdefault(start + CALL, "nop")
-        for name in (".ram_code", ".text"):
+        for name in (".ram_code", "flash"):
             places = RAM if name == ".ram_code" else FLASH
             inside = [f" {place:x}:\t{text}" for place, text in sorted(code.items()) if 0 <= place - places < 0x100000]
             (self.work / name).write_text("\n".join(inside) + "\n", encoding="utf-8")
         objdump = self.work / "llvm-objdump"
         objdump.write_text(
             "#!/usr/bin/env bash\n"
-            'for option in "$@"; do\n'
-            '    [[ "${option}" != --section=* ]] || cat "$(dirname "$0")/${option#--section=}"\n'
-            "done\n",
+            "part=flash\n"
+            '[[ " $* " != *" --section=.ram_code "* ]] || part=.ram_code\n'
+            'cat "$(dirname "$0")/${part}"\n',
             encoding="utf-8",
         )
         objdump.chmod(0o755)

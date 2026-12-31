@@ -20,9 +20,11 @@ __vave_write_load = LOADADDR(.vave_write);
 
 NOCROSSREFS_TO(.entry .vave_look)
 NOCROSSREFS_TO(.text .vave_look)
+NOCROSSREFS_TO(.far_text .vave_look)
 NOCROSSREFS_TO(.data .vave_look)
 NOCROSSREFS_TO(.entry .vave_write)
 NOCROSSREFS_TO(.text .vave_write)
+NOCROSSREFS_TO(.far_text .vave_write)
 NOCROSSREFS_TO(.data .vave_write)
 
 /* The packager takes nothing that reaches 0xE0000 of the flash, which the window shows at this

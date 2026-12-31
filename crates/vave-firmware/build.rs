@@ -66,18 +66,22 @@ fn features() -> String {
 /// does not run yet at that time. The firmware copies it from `__ram_code_load` on to
 /// `__ram_code_start`. A name that fits no function stops the link.
 ///
-/// The routines of the flash driver come before the section in both memories. Without an
-/// address of its own there, the section would keep their distance in RAM also in the flash.
+/// The routines of the flash driver come before the section in both memories. In RAM, the section
+/// moves up behind them if they need the room, and a free word keeps the mark of their end out of
+/// it. Without an address of its own in the flash, it would keep their distance in RAM also there.
 fn ram_code_script(list: &str, names: &str, has_driver: bool) -> Result<String, String> {
-    let (load, region) = if has_driver {
-        let end = "LOADADDR(.vave_write) + SIZEOF(.vave_write)";
-        (format!("AT(ALIGN({end}, 4)) "), "ram")
+    let (below, load, region) = if has_driver {
+        (
+            "ADDR(.vave_write) + SIZEOF(.vave_write) + 4",
+            "AT(ALIGN(LOADADDR(.vave_write) + SIZEOF(.vave_write), 4)) ",
+            "ram",
+        )
     } else {
-        (String::new(), "ram AT> flash")
+        ("__data_end", "", "ram AT> flash")
     };
     let most = RAM_CODE_BYTES + RESERVED_BYTES;
     let mut script = format!(
-        "SECTIONS {{\n  .ram_code MAX(ALIGN(__data_end, 4), __interrupt_stack_end - {most}) : {load}ALIGN(4) {{\n"
+        "SECTIONS {{\n  .ram_code MAX(ALIGN({below}, 4), __interrupt_stack_end - {most}) : {load}ALIGN(4) {{\n"
     );
     for name in names.lines().filter(|line| !line.starts_with('#')) {
         let is_known = RAM_CODE_CRATES.iter().any(|start| name.starts_with(start));

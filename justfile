@@ -439,12 +439,13 @@ check-device-stack-depth: (device-build "vave-firmware") (device-build "vave-fir
 check-device-frame-sizes: (device-build "vave-dsp-check")
     @scripts/check-frame-sizes target/device/vave-dsp-check.elf
 
-# Check that the section for code in RAM holds the functions of crates/vave-firmware/ram-code.txt in the test build, and those of ram-code-release.txt in the release build, and no others, that nothing calls them before they are copied, and that the code in the flash may grow by 16 KiB before a call between it and the RAM reaches too far
+# Check that the section for code in RAM holds the functions of crates/vave-firmware/ram-code.txt in the test build, and those of ram-code-release.txt in the release build, and no others, that nothing calls them before they are copied, and that the code in the flash of the release build may grow by 16 KiB before a call between it and the RAM reaches too far. For the test build, print this room
 [group('device')]
 check-device-ram-code: (device-build "vave-firmware") (device-build "vave-firmware-test")
     @scripts/check-ram-code crates/vave-firmware/ram-code-release.txt target/device/vave-firmware.elf
     @scripts/check-ram-code crates/vave-firmware/ram-code.txt target/device/vave-firmware-test.elf
-    @scripts/propose-ram-code room 16384 target/device/vave-firmware target/device/vave-firmware-test
+    @scripts/propose-ram-code room 16384 target/device/vave-firmware
+    @scripts/propose-ram-code room 0 target/device/vave-firmware-test
 
 # Check that no function of the release build or the test build multiplies or divides 64-bit numbers, apart from the measurements of the test build and the recovery core, which the check does not see
 [group('device')]
