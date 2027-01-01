@@ -5,9 +5,8 @@ use vave_seq::{
     BLOCK_FRAMES, BuiltInTuning, Chance, ClipId, ClipIndex, ClipSettings, ClipStep, Command,
     Condition, Degree, Edit, Event, Frames, Key, LaneSettings, Launch, LaunchQuantization, Level,
     LiveNote, MELODIC_EFFECTS, MidiChannel, Mode, Note, NoteLength, NoteNumber, NoteSource,
-    PassCycle, PhantomStep, Pitch, RecordSettings, RepeatLevel, Repeats, STEPS_PER_PAGE,
-    SceneIndex, Song, Status, StepCount, StepLength, Tempo, TickIndex, TrackIndex, Tuning,
-    UserTuningIndex,
+    PassSet, PhantomStep, Pitch, RecordSettings, RepeatLevel, Repeats, STEPS_PER_PAGE, SceneIndex,
+    Song, Status, StepCount, StepLength, Tempo, TickIndex, TrackIndex, Tuning, UserTuningIndex,
 };
 
 use super::{
@@ -233,13 +232,13 @@ fn fill_clip(state: &mut State, random: &mut Random, place: usize, clip: ClipId)
 }
 
 fn condition(random: &mut Random) -> Condition {
-    let cycle = PassCycle::new(1 + random.below(2), 2);
-    let cycle = cycle.map_or(Condition::Always, Condition::Cycle);
+    let one_of_two = item(random, [0b0101, 0b1010]);
+    let one_of_two = PassSet::new(one_of_two).map_or(Condition::Always, Condition::Passes);
     let conditions = [
         Condition::Always,
         Condition::Always,
         Condition::NotFirstPass,
-        cycle,
+        one_of_two,
         Condition::Fill,
         Condition::NotFill,
     ];
@@ -741,7 +740,7 @@ fn fill_dense_clip(state: &mut State, clip: ClipId, dense: Dense) {
     if has_effects {
         let mode = if dense.has_high_degrees() { 6 } else { 16 };
         fill_effect_lanes(state, clip, mode);
-        condition = PassCycle::new(1, 2).map_or(condition, Condition::Cycle);
+        condition = PassSet::new(0b0101).map_or(condition, Condition::Passes);
     }
     for step in ClipStep::all().take(steps.number().into()) {
         for note in 0..8_u8 {

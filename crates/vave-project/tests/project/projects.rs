@@ -8,9 +8,9 @@ use vave_project::{Project, Settings, SharedModule};
 use vave_seq::{
     Balance, Chance, ClipId, ClipIndex, ClipSettings, ClipStep, Condition, Degree, Edit,
     FineOffset, Key, LaneSettings, Launch, LaunchQuantization, Level, MELODIC_EFFECTS, Mode, Note,
-    NoteLength, NoteNumber, PassCycle, PhantomStep, Pitch, RecordQuantization, RecordSettings,
-    RepeatLevel, Repeats, SceneIndex, StepCount, StepLength, Tempo, TrackIndex, Tuning,
-    TuningOffset, UserTuningIndex,
+    NoteLength, NoteNumber, PassCycle, PassSet, PhantomStep, Pitch, RecordQuantization,
+    RecordSettings, RepeatLevel, Repeats, SceneIndex, StepCount, StepLength, Tempo, TrackIndex,
+    Tuning, TuningOffset, UserTuningIndex,
 };
 
 use crate::{
@@ -649,7 +649,9 @@ fn random_note(random: &mut Random) -> Note {
     };
     let passes = 2 + random.byte_below(7);
     let cycle = PassCycle::new(1 + random.byte_below(passes.into()), passes).unwrap();
-    let conditions = conditions(cycle);
+    let sets = (0..16).filter_map(|bits| PassSet::new(bits).ok());
+    let sets = sets.map(Condition::Passes);
+    let conditions: Vec<_> = conditions(cycle).into_iter().chain(sets).collect();
     let length = 1 + random.below(61_440);
     let length = NoteLength::new(u16::try_from(length).unwrap()).unwrap();
     let balance = |random: &mut Random| {

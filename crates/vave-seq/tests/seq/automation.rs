@@ -3,9 +3,10 @@ use vave_mod::{
     Norm, ParameterIndex, PatchChange, Place, SlotIndex, Source, TICK_FRAMES, TrackModulation,
 };
 use vave_seq::{
-    BLOCK_FRAMES, BlockOutput, ClipId, ClipSettings, ClipStep, Clock, Command, Degree, Edit, Event,
-    Key, LaneSettings, Launch, LaunchQuantization, Mode, Note, NoteLength, NoteSource, PhantomStep,
-    Pitch, SceneIndex, SongTime, StepCount, StepLength, Swing, SwingGrid, TICKS, Tempo, TickIndex,
+    BLOCK_FRAMES, BlockOutput, ClipId, ClipSettings, ClipStep, Clock, Command, Condition, Degree,
+    Edit, Event, Key, LaneSettings, Launch, LaunchQuantization, Mode, Note, NoteLength, NoteSource,
+    PassSet, PhantomStep, Pitch, SceneIndex, SongTime, StepCount, StepLength, Swing, SwingGrid,
+    TICKS, Tempo, TickIndex,
 };
 
 use crate::{
@@ -684,6 +685,50 @@ fn a_take_after_a_count_in_and_its_playback_have_the_same_random_values() {
     assert!(other != take, "a new seed gives new values");
     assert!(play(false, 77) == other, "the playback of the second take");
     assert!(play(false, 0) == take, "the playback of the take");
+}
+
+/// A random modulator moves the rate of an LFO, and a lane moves the speed of this modulator.
+#[test]
+fn the_passes_of_the_notes_change_no_random_value_and_no_lane() {
+    let values = |restart, bits: Option<u8>| {
+        let mut stage = Stage::new();
+        let [slot, moved] = [0, 1].map(|number| SlotIndex::new(number).unwrap());
+        let patch = &mut stage.patches[0];
+        for (slot, kind) in [(slot, ModulatorKind::Random), (moved, ModulatorKind::Lfo)] {
+            let change = PatchChange::Slot(slot, Some(Modulator::new(kind)));
+            patch.apply(&change).unwrap();
+        }
+        let parameter = |place, number| patch.parameter(place, number).unwrap();
+        let [speed, choice] = [0, 5].map(|number| parameter(Place::Slot(slot), number));
+        let rate = parameter(Place::Slot(moved), 1);
+        let connection = Connection::new(Source::Slot(slot), rate, Amount::ONE);
+        let connection =
+            PatchChange::Connection(ConnectionIndex::new(0).unwrap(), Some(connection));
+        let restart = PatchChange::Base(choice, Norm::for_choice(restart, 3));
+        for change in [restart, connection] {
+            patch.apply(&change).unwrap();
+        }
+        add_lane(&mut stage, 0, 0, speed, &[(0, 20_000), (8, 30_000)]);
+        let condition = bits.map_or(Condition::Always, |bits| {
+            Condition::Passes(PassSet::new(bits).unwrap())
+        });
+        let notes = [0, 5, 9].map(|step| note(step, 200, 60).with_condition(condition));
+        stage.add_notes(0, 0, notes);
+        let mut engine = Engine::new(&stage);
+        engine.load(&mut stage, rate, Some(0));
+        stage.play(1);
+        let blocks = (0..3_000).flat_map(|_| engine.block(&mut stage, rate));
+        blocks.map(f32::to_bits).collect::<Vec<_>>()
+    };
+    for restart in [1, 2] {
+        let expected = values(restart, None);
+        let changes = expected.windows(2).filter(|pair| pair[0] != pair[1]);
+        assert!(changes.count() > 5);
+        for bits in [0b0000, 0b0100, 0b1010] {
+            let is_same = values(restart, Some(bits)) == expected;
+            assert!(is_same, "restart {restart}, passes {bits:04b}");
+        }
+    }
 }
 
 #[test]

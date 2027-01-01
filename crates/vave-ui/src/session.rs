@@ -13,7 +13,7 @@ use vave_mod::{Descriptor, InsertIndex, ModulatorPosition, Norm, Patch, Place, S
 use vave_seq::{
     BLOCK_FRAMES, BlockOutput, Changed, ClipId, ClipIndex, ClipPosition, ClipView, Command, Edit,
     EditError, Frames, History, HistoryError, Key as Root, Launch, LaunchQuantization, Level,
-    LiveNote, Mode, NoteNumber, NoteSource, OTHER_BYTES, Other, PULSES_PER_QUARTER, Pitch,
+    LiveNote, Mode, Note, NoteNumber, NoteSource, OTHER_BYTES, Other, PULSES_PER_QUARTER, Pitch,
     RecordQuantization, RecordSettings, RecordStatus, Sequencer, Song, Status, TRACKS, Tempo,
     TrackIndex,
 };
@@ -761,10 +761,26 @@ impl Session {
     /// Returns the place in a clip that plays, or `None` while another clip of its
     /// track plays, or none.
     pub(crate) fn position(&self, clip: ClipId) -> Option<ClipPosition> {
-        let playing = self.sequencer.clip(clip.track());
-        (playing == Some(clip.clip()))
+        self.is_playing(clip)
             .then(|| self.sequencer.position(clip.track()))
             .flatten()
+    }
+
+    fn is_playing(&self, clip: ClipId) -> bool {
+        self.sequencer.clip(clip.track()) == Some(clip.clip())
+    }
+
+    /// Returns the present pass of a clip in its group of 4, counted from 0, or `None` while it
+    /// does not play.
+    pub(crate) fn pass(&self, clip: ClipId) -> Option<u8> {
+        self.is_playing(clip)
+            .then(|| self.sequencer.pass(clip.track()))
+            .flatten()
+    }
+
+    /// Returns whether a note of a clip plays in the present pass.
+    pub(crate) fn plays_note(&self, clip: ClipId, note: Note) -> bool {
+        self.sequencer.plays(&self.song, clip, note)
     }
 
     /// Changes the tempo, a launch, or another part of the playback.

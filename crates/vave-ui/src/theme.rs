@@ -77,6 +77,8 @@ pub(crate) const PLAYED_STEP: Colour = Colour::new(105, 110, 119);
 
 /// The line on which a dot shows how early or late a note plays.
 pub(crate) const SHIFT_LINE: Colour = BACKGROUND.mixed(TEXT, 110);
+/// The dot of a pass in which a note is silent.
+pub(crate) const SILENT_PASS: Colour = Colour::new(82, 87, 96);
 
 /// A note of full level in the centre, fully on the left, and fully on the right.
 const NOTE_CENTRE: Colour = TEXT;

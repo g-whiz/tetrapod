@@ -6,7 +6,7 @@ use crate::{
     SceneIndex, Song, SongTime, TRACKS, Tempo, TickIndex, TrackIndex,
     live::{Action, Inbox},
     output::TrackOutput,
-    playing::Fill,
+    playing::{Fill, Playing},
     recording::{RecordSettings, RecordStatus, Recorded, Recorder},
     status::{Status, TrackStatus},
     track::{Context, LaneRefresh, Pulse, Shared, Track, Waiting, WaitingMode},
@@ -584,9 +584,37 @@ impl Sequencer {
     }
 
     fn position_on(&self, track: &Track) -> Option<ClipPosition> {
+        Some(self.playing_on(track)?.position(self.time))
+    }
+
+    /// Returns the clip that plays on a track, or `None` before the first block after a start.
+    fn playing_on<'track>(&self, track: &'track Track) -> Option<&'track Playing> {
         let is_playing = self.transport == Transport::Playing && !self.has_jumped;
-        let playing = track.playing.filter(|_| is_playing)?;
-        Some(playing.position(self.time))
+        track.playing.as_ref().filter(|_| is_playing)
+    }
+
+    /// Returns which pass of each group of 4 the playing clip of a track is in, counted from 0
+    /// like the bits of a [`PassSet`](crate::PassSet).
+    ///
+    /// When an early note of the first step sounds before the end of the clip, it already
+    /// belongs to the next pass.
+    #[must_use]
+    pub fn pass(&self, track: TrackIndex) -> Option<u8> {
+        Some(self.playing_on(self.track(track)?)?.pass(self.time))
+    }
+
+    /// Returns whether a note of a clip plays in the present pass, by its condition and its
+    /// chance. The result is `false` while the track does not play the clip.
+    ///
+    /// The fill switch counts as it is now, also for a note that has already started.
+    #[must_use]
+    pub fn plays(&self, song: &Song, clip: ClipId, note: Note) -> bool {
+        let track = self.track(clip.track());
+        let playing = track.and_then(|track| self.playing_on(track));
+        playing.is_some_and(|playing| {
+            playing.clip == clip.clip()
+                && playing.plays(note, self.time, clip, (song.seed(), self.fill))
+        })
     }
 
     /// Returns the clip that a track plays, or that the next start would play if no

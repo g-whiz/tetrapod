@@ -1,7 +1,8 @@
 use vave_mod::{Norm, hash};
 
 use crate::{
-    Chance, ClipId, ClipIndex, ClipSettings, ClipStep, Condition, Note, SongTime, TickTime,
+    Chance, ClipId, ClipIndex, ClipSettings, ClipStep, Condition, Note, PassSet, SongTime,
+    TickTime,
     span::{PlaceInClip, step_number},
     status::ClipPosition,
 };
@@ -103,6 +104,37 @@ impl Playing {
         }
     }
 
+    /// Returns the pass at `now` in its group of [`PassSet::PASSES`], counted from 0.
+    pub(crate) fn pass(&self, now: SongTime) -> u8 {
+        let [pass, ..] = (self.passes(now) % u32::from(PassSet::PASSES)).to_le_bytes();
+        pass
+    }
+
+    /// Returns whether a note of the clip plays in the pass at `now`.
+    pub(crate) fn plays(
+        &self,
+        note: Note,
+        now: SongTime,
+        clip: ClipId,
+        (seed, fill): (u32, Fill),
+    ) -> bool {
+        let step = Step {
+            number: note.step(),
+            pass: self.passes(now),
+            start: now,
+        };
+        step.plays(note, clip, seed, fill)
+    }
+
+    /// Returns the passes that have ended at `now`.
+    fn passes(&self, now: SongTime) -> u32 {
+        if now.pulses_since(self.origin) < 0 {
+            0
+        } else {
+            now.passes_since(self.origin, self.settings.pulses().into())
+        }
+    }
+
     /// Returns the place of a tick in the clip.
     pub(crate) fn place(&self, tick: TickTime) -> PlaceInClip {
         PlaceInClip::new(self.settings, self.origin, tick)
@@ -150,6 +182,7 @@ impl Step {
             Condition::Cycle(cycle) => {
                 self.pass.checked_rem(cycle.passes().into()) == Some(u32::from(cycle.pass()) - 1)
             }
+            Condition::Passes(passes) => passes.contains(self.pass),
             Condition::Fill => fill == Fill::Held,
             Condition::NotFill => fill == Fill::Released,
         };

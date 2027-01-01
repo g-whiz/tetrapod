@@ -90,7 +90,8 @@ impl Place {
     }
 
     /// Draws the note in some rows. The brightness shows the level, also that of each
-    /// repeat, and a chance below 100% cuts the upper right corner off.
+    /// repeat, and a chance below 100% cuts the upper right corner off. A note that plays in
+    /// no pass is darker than the quietest one.
     pub(super) fn draw(self, canvas: &mut Canvas<'_>, y: i16, height: i16, hue: Colour) {
         let (left, right) = self.columns();
         let area = Area::new(left, y, right - left, height);
@@ -98,7 +99,9 @@ impl Place {
             return;
         }
         let repeats = self.shown_repeats();
-        if repeats.count() == 1 {
+        if self.note.has_no_pass() {
+            canvas.fill(area, theme::quiet_shade(hue));
+        } else if repeats.count() == 1 {
             canvas.fill(area, theme::shade(hue, self.note.level()));
         } else {
             let start = notes::start(self.note);

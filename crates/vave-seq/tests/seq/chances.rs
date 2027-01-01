@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use vave_seq::{
     Chance, ClipId, ClipSettings, Command, Condition, Edit, NoteId, NoteSource, NoteStart,
-    PassCycle, StepCount, StepLength, Tempo,
+    PassCycle, PassSet, StepCount, StepLength, Tempo,
 };
 
 use crate::stage::{Stage, clip, note, track};
@@ -56,6 +56,56 @@ fn a_condition_chooses_the_passes() {
     for (condition, expected) in cases {
         assert_eq!(passes(condition, 8), expected, "{condition:?}");
     }
+}
+
+#[test]
+fn each_of_the_16_sets_plays_in_its_passes() {
+    for bits in 0..16 {
+        let set = Condition::Passes(PassSet::new(bits).unwrap());
+        let expected: Vec<_> = (0..10).filter(|pass| bits >> (pass % 4) & 1 == 1).collect();
+        assert_eq!(passes(set, 10), expected, "{bits:04b}");
+    }
+}
+
+#[test]
+fn a_question_about_a_note_has_the_answer_that_playback_gave() {
+    let conditions = [
+        Condition::Always,
+        Condition::FirstPass,
+        Condition::NotFirstPass,
+        Condition::Cycle(PassCycle::new(2, 5).unwrap()),
+        Condition::Passes(PassSet::new(0b0110).unwrap()),
+        Condition::Fill,
+        Condition::NotFill,
+    ];
+    let mut stage = one_step();
+    let notes = (2..).zip(conditions);
+    let notes = notes.map(|(number, condition)| note(0, 1, number).with_condition(condition));
+    let notes: Vec<_> = notes.chain([note(0, 1, 9).with_chance(half())]).collect();
+    stage.add_notes(0, 0, notes.clone());
+    let [clip, other] = [0, 1].map(|place| ClipId::new(track(0), clip(place)));
+    let is_stopped = !stage.sequencer.plays(&stage.song, clip, notes[0]);
+    assert!(is_stopped);
+    stage.play(1);
+    let mut counts = [0; 8];
+    for block in 0..400 {
+        if block == 200 {
+            stage.sequencer.command(Command::PressFill);
+        }
+        let [played, ..] = stage.blocks(1);
+        let numbers = played.numbers();
+        if numbers.is_empty() {
+            continue;
+        }
+        for ((note, number), count) in notes.iter().zip(2..).zip(&mut counts) {
+            let plays = stage.sequencer.plays(&stage.song, clip, *note);
+            let has_played = numbers.contains(&number);
+            assert_eq!(plays, has_played, "{note:?} in block {block}");
+            assert!(!stage.sequencer.plays(&stage.song, other, *note));
+            *count += usize::from(plays);
+        }
+    }
+    assert!(counts.iter().all(|count| *count > 0), "{counts:?}");
 }
 
 #[test]

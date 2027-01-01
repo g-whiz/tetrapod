@@ -121,7 +121,7 @@ fn charge(stage: &mut Stage, count: u16, is_host_connected: bool) {
     }
 }
 
-const VIEWS: [View; 64] = [
+const VIEWS: [View; 67] = [
     ("overview with a low battery and a host", |stage| {
         charge(stage, 540, true);
         stage.turn(Knob::Select, 1);
@@ -362,6 +362,30 @@ const VIEWS: [View; 64] = [
         }
         stage.tap(button(Button::Edit));
     }),
+    ("passes of a held step", |stage| {
+        stage.tap(white(4));
+        stage.play(100);
+        stage.open(1, 0);
+        stage.press(white(0));
+        stage.turn(Knob::Presets, 2);
+        stage.turn(Knob::Two, -1);
+    }),
+    ("passes of a note", |stage| {
+        stage.open(3, 0);
+        stage.press(white(0));
+        stage.turn(Knob::Presets, 2);
+        stage.turn(Knob::One, -1);
+        stage.turn(Knob::Three, -1);
+        stage.tap(button(Button::Edit));
+    }),
+    ("numbers of the passes of a note", |stage| {
+        stage.open(3, 0);
+        stage.press(white(0));
+        stage.turn(Knob::Presets, 2);
+        stage.turn(Knob::Two, -1);
+        stage.turn(Knob::Presets, -1);
+        stage.tap(button(Button::Edit));
+    }),
     ("empty clip", |stage| {
         stage.session.edit(&Edit::Clear(clip(1, 2))).unwrap();
         stage.tap(white(6));
@@ -484,8 +508,11 @@ const CHECKSUMS: [u32; VIEWS.len()] = [
     0x3d19_0e10,
     0x12b4_91ed,
     0x5421_937d,
-    0x3ae5_3fbf,
-    0x295b_8372,
+    0xe84d_99cc,
+    0xfae6_45a9,
+    0x2609_210e,
+    0x175c_065d,
+    0xc501_7c93,
     0x799e_41f0,
     0x1ed1_960a,
     0x6207_fbff,
@@ -494,7 +521,7 @@ const CHECKSUMS: [u32; VIEWS.len()] = [
     0xd779_642a,
     0x2159_f8e7,
     0x027e_70a7,
-    0xb050_2e7e,
+    0x250e_c125,
     0x5ace_c8d5,
     0x8f78_0090,
     0xcc2c_b5ee,

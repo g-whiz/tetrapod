@@ -1,8 +1,8 @@
 use vave_mod::{Amount, Norm};
 use vave_seq::{
     Balance, Chance, ClipId, ClipIndex, ClipStep, Condition, Degree, Edit, FineOffset, Level, Note,
-    NoteLength, NoteNumber, NoteNumbers, PassCycle, Pitch, RepeatLevel, Repeats, Song, StepLength,
-    TrackIndex,
+    NoteLength, NoteNumber, NoteNumbers, PassCycle, PassSet, Pitch, RepeatLevel, Repeats, Song,
+    StepLength, TrackIndex,
 };
 
 use crate::random::Random;
@@ -72,6 +72,7 @@ fn each_value_has_its_own_place() {
 #[test]
 fn conditions_and_repeats_have_fixed_bytes() {
     let cycle = |pass, passes| Condition::Cycle(PassCycle::new(pass, passes).unwrap());
+    let set = |bits| Condition::Passes(PassSet::new(bits).unwrap());
     let conditions = [
         (0, Condition::Always),
         (1, Condition::FirstPass),
@@ -80,6 +81,9 @@ fn conditions_and_repeats_have_fixed_bytes() {
         (4, Condition::NotFill),
         (0x10, cycle(1, 2)),
         (0x77, cycle(8, 8)),
+        (0x80, set(0b0000)),
+        (0x81, set(0b0001)),
+        (0x8f, set(0b1111)),
     ];
     for (byte, condition) in conditions {
         assert_eq!(plain().with_condition(condition).to_bytes()[10], byte);
@@ -125,7 +129,7 @@ fn every_pitch_has_a_byte_of_its_own() {
 
 #[test]
 fn every_byte_of_a_stored_note_is_checked() {
-    let accepted = [192, 255, 240, 256, 201, 256, 129, 129, 129, 100, 40, 8];
+    let accepted = [192, 255, 240, 256, 201, 256, 129, 129, 129, 100, 56, 8];
     for (position, expected) in accepted.into_iter().enumerate() {
         let count = (0..=u8::MAX)
             .filter(|byte| {
@@ -161,6 +165,24 @@ fn a_cycle_names_a_pass_that_exists() {
     let cycles = (0..=u8::MAX).flat_map(|pass| (0..=u8::MAX).map(move |passes| (pass, passes)));
     let valid = cycles.filter(|(pass, passes)| PassCycle::new(*pass, *passes).is_ok());
     assert_eq!(valid.count(), 35);
+}
+
+#[test]
+fn every_set_of_4_passes_exists() {
+    let valid = (0..=u8::MAX).filter(|bits| PassSet::new(*bits).is_ok());
+    assert!(valid.eq(0..16));
+}
+
+#[test]
+fn a_byte_that_is_no_condition_is_refused() {
+    let accepted = (0..=u8::MAX).filter(|byte| {
+        let mut bytes = plain().to_bytes();
+        bytes[10] = *byte;
+        Note::from_bytes(bytes).is_ok()
+    });
+    let cycles = (2..=8_u8).flat_map(|passes| ((passes - 1) << 4..).take(passes.into()));
+    let expected = (0..=4).chain(cycles).chain(0x80..=0x8f);
+    assert!(accepted.eq(expected));
 }
 
 #[test]

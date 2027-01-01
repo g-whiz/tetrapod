@@ -1,10 +1,11 @@
-//! The two pages with all values of a note.
+//! The three pages with all values of a note.
 
 use vave_seq::{Balance, Level, Note, RepeatLevel};
 
 use super::{
     CARD_RADIUS, COLUMN, COLUMN_WIDTH, GAP, Label, PANEL_RADIUS, is_pitch,
     note::{of_same_number, spend_search},
+    passes::{self, Squares},
     sound::{self, VALUES_HEIGHT, VALUES_TOP},
     value, value_icons,
 };
@@ -12,11 +13,18 @@ use crate::{
     Interface, Session, TrackKind,
     canvas::{Area, Canvas, Colour},
     notes::{self, Lane, NotePlace, PAGE_STEPS, STEP_PULSES, ValuePage},
-    theme,
+    theme::{self, TrackShades},
 };
 
 /// The panel above the values, and the rows of the pictures in it.
 const PANEL: Area = Area::new(GAP, 26, 232, 114);
+/// The height of the panels of the passes, which reach to the end of the values.
+const PASSES_HEIGHT: i16 = VALUES_TOP + VALUES_HEIGHT - PANEL.y;
+const SQUARES: Squares = Squares::on_page(
+    PANEL.x + COLUMN_WIDTH / 2,
+    COLUMN,
+    PANEL.y + PASSES_HEIGHT / 2,
+);
 const PICTURE_TOP: i16 = 38;
 const PICTURE_HEIGHT: i16 = 90;
 
@@ -34,19 +42,45 @@ pub(super) fn draw(
     let Some(note) = lane.bars().find(|bar| bar.is_held).map(|bar| bar.note) else {
         return;
     };
-    let colour = theme::track(place.clip.track()).full;
+    let shades = theme::track(place.clip.track());
+    let colour = shades.full;
     row(canvas, &lane, colour);
     let page = interface.value_page();
     let kind = Session::kind(place.clip.track());
-    if canvas.shows(PANEL.y, PANEL.height) && canvas.begin_part(0) {
-        match page {
-            ValuePage::Sound => values(canvas, note, kind, colour),
-            ValuePage::Rhythm => repeats(canvas, note, colour),
+    match page {
+        ValuePage::Sound if begins_panel(canvas) => values(canvas, note, kind, colour),
+        ValuePage::Rhythm if begins_panel(canvas) => repeats(canvas, note, colour),
+        ValuePage::Sound | ValuePage::Rhythm => {}
+        ValuePage::Passes => {
+            pass_panels(canvas, (note, interface.shown_pass(session)), shades);
         }
     }
     cards(canvas, note, (kind, page), colour);
-    sound::marks(canvas, page as u8, 2);
+    sound::marks(canvas, page as u8, ValuePage::ALL.len());
     spend_search(canvas, session, place.clip);
+}
+
+/// Returns whether the panel above the values lies on the canvas and is still to be drawn.
+fn begins_panel(canvas: &mut Canvas<'_>) -> bool {
+    canvas.shows(PANEL.y, PANEL.height) && canvas.begin_part(0)
+}
+
+/// Returns the first row of the line below the pass that plays, and the one after its last.
+pub(crate) const fn pass_line_rows() -> (i16, i16) {
+    SQUARES.line_rows()
+}
+
+/// Draws a panel for each pass, with its square above its knob.
+fn pass_panels(canvas: &mut Canvas<'_>, note: (Note, Option<u8>), shades: &TrackShades) {
+    if !canvas.shows(PANEL.y, PASSES_HEIGHT) || !canvas.begin_part(0) {
+        return;
+    }
+    for number in 0..4 {
+        let left = PANEL.x + number * COLUMN;
+        let panel = Area::new(left, PANEL.y, COLUMN_WIDTH, PASSES_HEIGHT);
+        canvas.rounded(panel, CARD_RADIUS, theme::PANEL);
+    }
+    passes::draw(canvas, note, SQUARES, theme::PANEL, shades);
 }
 
 /// Draws the 16 steps of the row around the note, which is yellow.
@@ -202,8 +236,11 @@ fn cards(
     if !canvas.shows(VALUES_TOP, VALUES_HEIGHT) {
         return;
     }
+    let Some(icons) = value_icons(note, page, kind) else {
+        return;
+    };
     canvas.begin_part(0);
-    for (number, icon) in (0..4).zip(value_icons(note, page, kind)) {
+    for (number, icon) in (0..4).zip(icons) {
         let column = i16::from(number);
         if (page, number) == (ValuePage::Rhythm, 3) {
             course(canvas, note, column, colour);

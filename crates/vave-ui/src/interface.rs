@@ -1024,6 +1024,20 @@ impl Interface {
         self.value_page
     }
 
+    /// Returns the pass that plays now, counted from 0 in each group of 4, if the passes of a
+    /// note show.
+    pub(crate) fn shown_pass(&self, session: &Session) -> Option<u8> {
+        self.shows_passes()
+            .then(|| session.pass(self.clip()))
+            .flatten()
+    }
+
+    /// Returns whether the passes of a note show.
+    pub(crate) fn shows_passes(&self) -> bool {
+        self.value_page == ValuePage::Passes
+            && (self.screen == Screen::Note || self.held_notes().next().is_some())
+    }
+
     /// Returns the selected sound of the selected track.
     pub(crate) fn sound(&self) -> u8 {
         let sound = self.sounds.get(usize::from(self.track.number()));
@@ -2157,12 +2171,8 @@ impl Interface {
                 .next_modulator_page(direction, session)
                 .map(OctaveMove::ModulatorPage),
             (Screen::Note, _) => {
-                let page = match self.value_page {
-                    ValuePage::Sound if direction > 0 => ValuePage::Rhythm,
-                    ValuePage::Rhythm if direction < 0 => ValuePage::Sound,
-                    ValuePage::Sound | ValuePage::Rhythm => return None,
-                };
-                Some(OctaveMove::NotePage(page))
+                let page = self.value_page.moved(direction);
+                (page != self.value_page).then_some(OctaveMove::NotePage(page))
             }
             (Screen::Insert | Screen::Sends, _) => self.turn_effect_page(direction, session),
             (Screen::Track, TrackKind::Drums | TrackKind::Sampler)
@@ -2253,11 +2263,7 @@ impl Interface {
             Knob::Presets => {
                 if self.held_notes().next().is_some() {
                     self.is_magnified = false;
-                    self.value_page = if detents > 0 {
-                        ValuePage::Rhythm
-                    } else {
-                        ValuePage::Sound
-                    };
+                    self.value_page = self.value_page.moved(detents);
                 } else if self.screen == Screen::Steps {
                     self.turn_page(detents, session);
                 } else if self.screen == Screen::Chop {

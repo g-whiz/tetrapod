@@ -168,7 +168,7 @@ Section 3.7 describes the colours of the notes in a melody. If a note began at a
 
 To set an automation value at a step, the user first holds SEQ and turns the knob of the value on any page of the sound. This opens the curve of the value. There, holding the white key of a step and turning the knob sets the value at that step (OD-191).
 
-In every step editor, PRESETS moves the view by 16 steps for each click, and a turn to the right moves it to the right (OD-201, OD-202). While a note is held, PRESETS turns to the second page of its values instead (Section 5.8). In the step editor of a drum clip, OCT- and OCT+ do nothing (OD-202).
+In every step editor, PRESETS moves the view by 16 steps for each click, and a turn to the right moves it to the right (OD-201, OD-202). While a note is held, PRESETS turns the pages of its values instead (Section 5.8). In the step editor of a drum clip, OCT- and OCT+ do nothing (OD-202).
 
 A roll has the same meaning, look, and controls in the step editors of drums, chops, and melodies (OD-160):
 
@@ -428,7 +428,7 @@ The levels are proposals. A way that cites an owner decision (OD) is decided.
 | 3 | The two sends | The mixer, with FX (OD-157) |
 | 3 | The settings of the project with the battery, then those of the device | Any screen, with GLO held and EDIT (OD-218) |
 | 4 | A part of a track, such as a chop | Its track |
-| 4 | The two pages of a note | The step editor, with the key of the note held and EDIT (Section 5.8) |
+| 4 | The three pages of a note | The step editor, with the key of the note held and EDIT (Section 5.8) |
 | 4 | The pages of a synthesizer | The first screen of the track, where EDIT opens the selected card (OD-109 and Section 5.11.1). ENV opens the page of the envelope (OD-157). |
 | 4 | The picker | The first screen of a synthesizer track, with a turn of ALGORITHM (OD-140) |
 | 4 | The pages of a hit | The first screen of a drum track, with EDIT alone for the selected hit (OD-109), or with the key of a hit held and EDIT (OD-66). ENV opens the page with the decay (OD-157). |
@@ -656,19 +656,29 @@ Each track has four white keys: mute, solo, and a throw for each of the two send
 
 ### 5.8. Steps
 
-In every step editor, the screen shows the values of a note while its key is held, and knobs 1 to 4 change its level, pan, instrument value, and chance (OD-190). PRESETS turns to a second page of values with the timing, the repeats, the condition, and the course of the level of the repeats. All four knobs work from the first playable version, because chance moves into it (Section 9 of `docs/design/sequencer.md`).
+In every step editor, the screen shows the values of a note while its key is held, and knobs 1 to 4 change its level, pan, instrument value, and chance (OD-190). PRESETS turns to a second page of values with the timing, the repeats, the condition, and the course of the level of the repeats, and then to a third one with the passes in which the note plays (OD-203). All four knobs work from the first playable version, because chance moves into it (Section 9 of `docs/design/sequencer.md`).
 
-Holding the note and pressing EDIT opens its full pages (OD-190). The owner approved two sketched pages:
+Holding the note and pressing EDIT opens its full pages (OD-190). The owner approved sketches of the first two pages:
 
 | Page | Knob 1 | Knob 2 | Knob 3 | Knob 4 |
 | --- | --- | --- | --- | --- |
 | 1 | Level | Pan | Instrument value | Chance |
 | 2 | Earlier or later | Number of repeats | Condition (proposal) | Level of the repeats: falls, rises, or stays |
+| 3 (OD-203) | Pass 1 on or off | Pass 2 on or off | Pass 3 on or off | Pass 4 on or off |
 
 - OCT- and OCT+ turn these pages (OD-112), and HOME leads back to the step editor (OD-110).
 - The instrument value of a note on a chop or a drum hit is its pitch in semitones (OD-229 for chops, a proposal for drum hits). A detent moves it by a semitone, up to 32 to each side, and the page shows it with its sign, and with lines at the octaves (proposal).
 - Each knob has the same value on these pages as in the step editor while the key is held (proposal). The sketch had the level of the repeats on knob 3 of page 2, and knob 4 was free, because the spacing stays even (OD-190).
 - The sketches have no place for the condition and the fine offset of a note, which Section 4 of `docs/design/sequencer.md` lists. The condition has the free place, and no control changes the fine offset (question 57 in Section 6).
+
+A note can play in only some of the passes of its clip. The owner approved sketches of the third page and of its knobs for a first try, and wanted the mark in the grid revised or omitted (OD-203). The other details are proposals. Except for the last item, all of this is the same in all three step editors:
+
+- On the third page, knobs 1 to 4 stand for the passes 1 to 4 of every 4. A turn to the right switches a pass on, and one to the left switches it off, also the last one. The passes count from the start of the clip (Section 4 of `docs/design/sequencer.md`).
+- The page shows four squares, each above its knob. A filled one is on, and an empty one is off. While the clip plays, a white line lies below the present pass. In the step editor, the squares and the line take the place of the values while the note is held.
+- Knob 3 of the second page steps through always, fill, not fill, first pass, and not first pass. If a note plays only in some passes, its card there shows their numbers, such as `-2-4`, also for a stored group of 2 or 4 passes. The first detent to the left then sets always, and the first one to the right fill.
+- A note has one condition. The squares are filled and dim while it is one that they cannot show, such as fill, and switching a pass off then replaces it.
+- In the grid, a note that plays in no pass is darker than the quietest one. The grid has no other mark for the passes (question 63 in Section 6). The large view of a held note shows four dots at the lower left if the note plays only in some passes. They stand for the passes 1 to 4 in reading order, and a white dot is a pass in which the note plays.
+- In the step editors of drums and chops, a note on the played step turns white only if it plays in this pass, by its condition and its chance. The fill switch counts as it is at the moment, also for a note that has already started.
 
 Section 3.9 describes how the user opens the curve of a value and sets its steps (OD-191). These details are proposals:
 
@@ -710,7 +720,7 @@ These proposals complete the rolls and lengths of OD-160, in the step editors of
 - The pages of a note stay open when the key goes up. SELECT, PRESETS, ALGORITHM, and the keys do nothing there, and all keys are dark. If several keys are held, the pages show the note of the rightmost one.
 - A strip at the top shows the 16 steps of the row around the note, and the note is yellow. On the first page, a picture above each knob shows its value. On the second one, a bar for each repeat shows when it plays and how loud it is, between two lines for the start and the end of the note, and an arrow shows how much earlier or later the note plays.
 - The large view of OD-161 appears when the timing, the repeats, or the course of the held note changes, in every step editor. It shows the note with its repeats, their brightness, and its shift, and the notes next to it in the same row, all at the times at which they play. A white line marks the step, and a yellow dot marks where the note begins.
-- The large view lies below or above the row of the note, where there is more room, so the row stays visible. It goes away when the key is released, when PRESETS turns to the other page of values, and when another key is pressed. If several notes are held, it shows the one of the rightmost key.
+- The large view lies below or above the row of the note, where there is more room, so the row stays visible. It goes away when the key is released, when PRESETS turns to another page of values, and when another key is pressed. If several notes are held, it shows the one of the rightmost key.
 
 These proposals complete the step editor of a melody (OD-76):
 
@@ -1365,6 +1375,7 @@ The owner answers these questions, unless one names another way.
 60. Do the black keys play notes on the first screen, the pages, the effects, and the modulators of a synthesizer track, as Section 5.6 proposes? They then give up the screen keys, the scenes, and the fill there. OD-76 decides this only for the step editor of a melody.
 61. May the animation at the start last 6.7 s, as in the sketches? Do the other details of Section 5.15 suit the owner, such as the proposed sounds? OD-212 decides the flow, the sun, and the title.
 62. Does an open hi-hat also end a closed one, or does only a closed one end an open one (Section 5.11.4)?
+63. How does the grid show that a note plays only in some passes, or does it show nothing more than it does now (OD-203)? Four dots on the note looked cluttered to the owner, who wants to come back to this later.
 64. Are the readings of OD-211 right (Sections 3.18 and 5.12)? They are that SAVE saves the preset on the first screen of a track and on the pages of its instrument, and that it asks for a preset slot to overwrite only if none is free. Is SAVE lit there without unsaved changes of the project? Does one undo take back all presets that PRESETS has passed?
 65. Do the proposed pages and knobs of the filter, the distortion, the EQ, the LFO, and random suit the owner (Sections 5.10.1 and 5.10.2)? Question 4 in Section 11 of `docs/design/modulation.md` asks about the values of the LFO and of random.
 66. Answered by OD-208 (Section 5.11.1).

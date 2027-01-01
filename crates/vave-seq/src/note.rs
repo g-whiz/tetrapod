@@ -206,6 +206,43 @@ impl NoteNumbers {
     }
 }
 
+/// The passes of each group of 4 passes through a clip in which a note plays.
+///
+/// A note with every pass plays like one with [`Condition::Always`], and one with no pass
+/// stays silent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PassSet(u8);
+
+impl PassSet {
+    /// The number of passes after which the set repeats.
+    pub const PASSES: u8 = 4;
+
+    /// Creates a set from a bit for each pass, of which bit 0 stands for the first one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RangeError`] when `bits` is greater than 15.
+    pub const fn new(bits: u8) -> Result<Self, RangeError> {
+        if bits >= 1 << Self::PASSES {
+            return Err(RangeError);
+        }
+        Ok(Self(bits))
+    }
+
+    /// Returns a bit for each pass, of which bit 0 stands for the first one.
+    #[must_use]
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+
+    /// Returns whether a note with this set plays in a pass, counted from 0 since the
+    /// launch of the clip.
+    #[must_use]
+    pub const fn contains(self, pass: u32) -> bool {
+        self.0 >> (pass % Self::PASSES as u32) & 1 == 1
+    }
+}
+
 /// One pass of each group of 2 to 8 passes through a clip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PassCycle {
@@ -256,6 +293,8 @@ pub enum Condition {
     NotFirstPass,
     /// In one pass of each group.
     Cycle(PassCycle),
+    /// In some passes of each group of 4.
+    Passes(PassSet),
     /// While the user holds the fill switch.
     Fill,
     /// While the user does not hold the fill switch.
@@ -263,6 +302,9 @@ pub enum Condition {
 }
 
 impl Condition {
+    /// The byte of an empty set of passes, whose lower 4 bits hold the set.
+    const PASSES: u8 = 0x80;
+
     const fn to_byte(self) -> u8 {
         match self {
             Self::Always => 0,
@@ -271,6 +313,7 @@ impl Condition {
             Self::Fill => 3,
             Self::NotFill => 4,
             Self::Cycle(PassCycle { pass, passes }) => (passes - 1) << 4 | (pass - 1),
+            Self::Passes(PassSet(bits)) => Self::PASSES | bits,
         }
     }
 
@@ -281,6 +324,10 @@ impl Condition {
             2 => Self::NotFirstPass,
             3 => Self::Fill,
             4 => Self::NotFill,
+            Self::PASSES.. => match PassSet::new(byte - Self::PASSES) {
+                Ok(passes) => Self::Passes(passes),
+                Err(error) => return Err(error),
+            },
             _ => match PassCycle::new((byte & 0xf) + 1, (byte >> 4) + 1) {
                 Ok(cycle) => Self::Cycle(cycle),
                 Err(error) => return Err(error),
@@ -617,6 +664,12 @@ impl Note {
             Ok(condition) => condition,
             Err(_) => Condition::Always,
         }
+    }
+
+    /// Returns whether the set of passes of the note is empty, so that it never plays.
+    #[must_use]
+    pub const fn has_no_pass(self) -> bool {
+        self.condition == Condition::PASSES
     }
 
     /// Returns how often the note plays within its length.

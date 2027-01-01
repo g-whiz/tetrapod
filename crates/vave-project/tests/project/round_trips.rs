@@ -3,7 +3,7 @@ use std::panic::{catch_unwind, resume_unwind};
 
 use vave_mod::{Norm, PatchChange};
 use vave_project::Project;
-use vave_seq::{Edit, RepeatLevel, Repeats, Swing, SwingGrid};
+use vave_seq::{Condition, Edit, Note, PassSet, RepeatLevel, Repeats, Swing, SwingGrid};
 
 use crate::{
     compare::assert_same,
@@ -61,6 +61,23 @@ fn micro_timing_and_repeats_survive_a_round_trip() {
         edit(&mut project, Edit::Note(clip(1, 2), note));
     }
     round_trip(&project);
+}
+
+/// The two bytes are those with which a stored note begins and ends.
+#[test]
+fn each_set_of_passes_survives_a_round_trip_in_a_byte_of_its_own() {
+    for bits in 0..16 {
+        let set = Condition::Passes(PassSet::new(bits).unwrap());
+        let note = note(5, 60).with_condition(set);
+        let mut project = Project::new();
+        edit(&mut project, Edit::Note(clip(1, 2), note));
+        round_trip(&project);
+        let bytes = body_of(&stored(&project)).to_vec();
+        let mut expected = Note::to_bytes(note.with_condition(Condition::Always));
+        expected[10] = 0x80 | bits;
+        let mut windows = bytes.windows(Note::BYTES);
+        assert!(windows.any(|window| window == expected), "{bits:04b}");
+    }
 }
 
 #[test]

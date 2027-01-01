@@ -4,7 +4,7 @@ use vave_mod::{Interpolation, Norm, hash};
 use vave_seq::{
     BLOCK_FRAMES, Balance, Chance, Changed, ClipId, ClipSettings, ClipStep, Command, Condition,
     Degree, Edit, FineOffset, History, HistoryError, Key, LaneSettings, LaunchQuantization, Level,
-    Mode, Note, NoteLength, NoteNumber, NoteSource, Other, PassCycle, PhantomStep, Pitch,
+    Mode, Note, NoteLength, NoteNumber, NoteSource, Other, PassCycle, PassSet, PhantomStep, Pitch,
     PreviousNote, RepeatLevel, Repeats, SceneIndex, StepCount, StepLength, Swing, SwingGrid, Tempo,
 };
 
@@ -95,6 +95,7 @@ fn is_chosen(note: Note, word: u32, pass: i64) -> bool {
         Condition::FirstPass => pass == 0,
         Condition::NotFirstPass => pass > 0,
         Condition::Cycle(cycle) => pass % i64::from(cycle.passes()) + 1 == i64::from(cycle.pass()),
+        Condition::Passes(set) => set.bits() >> pass.rem_euclid(4) & 1 == 1,
         Condition::Fill => false,
     };
     let pass = u32::try_from(pass).unwrap();
@@ -290,6 +291,7 @@ fn random_notes(random: &mut Random, steps: u8, lowest: u8) -> Vec<Note> {
             Condition::NotFirstPass,
             Condition::NotFill,
             Condition::Cycle(PassCycle::new(2, 3).unwrap()),
+            Condition::Passes(PassSet::new(0b0110).unwrap()),
         ];
         let timings = [
             0,

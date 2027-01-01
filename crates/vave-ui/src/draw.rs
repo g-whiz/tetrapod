@@ -10,6 +10,7 @@ mod macros;
 mod modulators;
 mod note;
 mod note_page;
+mod passes;
 mod plot;
 mod recording;
 mod rows;
@@ -28,17 +29,19 @@ use vave_engine::{
 use vave_mod::Norm;
 use vave_seq::{
     ClipId, ClipIndex, ClipPosition, Condition, Key as Root, Launch, Level, Note, NoteNumber,
-    RepeatLevel, TrackIndex, TrackStatus,
+    PassSet, RepeatLevel, TrackIndex, TrackStatus,
 };
 
 use self::{
     chops::{chop_waveform, waveform},
     large::{Look, Panel},
     note::{MARK_HEIGHT, Place},
+    passes::Squares,
     rows::{Editor, Row},
 };
 pub(crate) use self::{
     modulators::{MARKS, MovingMark, MovingPoint, moving_marks, moving_points},
+    note_page::pass_line_rows,
     plot::fall,
     sign::sign_rows,
 };
@@ -1104,7 +1107,14 @@ fn hits(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, kind:
     let selected = interface.sound();
     let held = interface.held_notes().last();
     if let Some(note) = held.and_then(|held| notes::get(session, held)) {
-        values(canvas, interface, note, 11, [4, 63, 122, 181]);
+        let columns = [4, 63, 122, 181];
+        values(
+            canvas,
+            (interface, session),
+            note,
+            11,
+            (columns, Squares::in_strip(32, COLUMN, 11)),
+        );
     } else {
         let last = i16::from(kind.sounds().max(2)) - 1;
         let colour = theme::track(clip.track()).full;
@@ -1231,7 +1241,8 @@ impl Editor for Hits<'_> {
         } else {
             bar
         };
-        let hue = if played.is_some_and(|step| shown.holds(step)) {
+        let plays = || self.session.plays_note(self.interface.clip(), bar.note);
+        let hue = if played.is_some_and(|step| shown.holds(step)) && plays() {
             theme::TEXT
         } else if lane.number() == self.interface.sound() {
             theme::SELECTED
@@ -1298,7 +1309,14 @@ fn melody(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
             (4, MELODY_VALUES),
             theme::SELECTED,
         );
-        values(canvas, interface, note, MELODY_VALUES, [36, 87, 141, 186]);
+        let columns = [36, 87, 141, 186];
+        values(
+            canvas,
+            (interface, session),
+            note,
+            MELODY_VALUES,
+            (columns, Squares::in_strip(61, 50, MELODY_VALUES)),
+        );
     }
 }
 
@@ -1388,15 +1406,30 @@ fn note_name(number: u8) -> Label {
 }
 
 /// Writes the values of a note that knobs 1 to 4 change, each from one of the columns
-/// on. The row `y` is their middle.
-fn values(canvas: &mut Canvas<'_>, interface: &Interface, note: Note, y: i16, columns: [i16; 4]) {
+/// on. The row `y` is their middle. `squares` are those of the passes.
+fn values(
+    canvas: &mut Canvas<'_>,
+    (interface, session): (&Interface, &Session),
+    note: Note,
+    y: i16,
+    (columns, squares): ([i16; 4], Squares),
+) {
     if !canvas.shows(y - 8, 16) {
         return;
     }
     let shades = theme::track(interface.track());
     let page = interface.value_page();
     let kind = Session::kind(interface.track());
-    for ((number, x), icon) in (0..4).zip(columns).zip(value_icons(note, page, kind)) {
+    let Some(icons) = value_icons(note, page, kind) else {
+        return passes::draw(
+            canvas,
+            (note, interface.shown_pass(session)),
+            squares,
+            theme::BACKGROUND,
+            shades,
+        );
+    };
+    for ((number, x), icon) in (0..4).zip(columns).zip(icons) {
         let has_effect = page != ValuePage::Rhythm || number != 3 || note.repeats().count() > 1;
         let colour = if has_effect { shades.full } else { shades.rest };
         canvas.icon(icon, (x, y - 7), colour);
@@ -1415,9 +1448,10 @@ fn is_pitch(kind: TrackKind, page: ValuePage, number: u8) -> bool {
     (page, number) == (ValuePage::Sound, 2) && notes::furthest_pitch(kind).is_some()
 }
 
-/// Returns the icons of the four values of a note on a page.
-fn value_icons(note: Note, page: ValuePage, kind: TrackKind) -> [&'static Icon; 4] {
-    match page {
+/// Returns the icons of the four values of a note on a page, or `None` for the passes, which are
+/// squares.
+fn value_icons(note: Note, page: ValuePage, kind: TrackKind) -> Option<[&'static Icon; 4]> {
+    Some(match page {
         ValuePage::Sound => [
             &shapes::LEVEL,
             &shapes::NOTE_PAN,
@@ -1438,7 +1472,18 @@ fn value_icons(note: Note, page: ValuePage, kind: TrackKind) -> [&'static Icon; 
                 RepeatLevel::Rises => &shapes::RISING,
             },
         ],
-    }
+        ValuePage::Passes => return None,
+    })
+}
+
+/// Returns the numbers of the passes of a set, with a line in place of each other one.
+fn pass_numbers(passes: PassSet) -> Label {
+    let digit = |(pass, digit): (u32, &'static str)| {
+        if passes.contains(pass) { digit } else { "-" }
+    };
+    let digits = [(0, "1"), (1, "2"), (2, "3"), (3, "4")];
+    let [first, second, third, fourth] = digits.map(digit);
+    Label::new(format_args!("{first}{second}{third}{fourth}"))
 }
 
 fn value(note: Note, page: ValuePage, number: u8) -> Label {
@@ -1460,15 +1505,17 @@ fn value(note: Note, page: ValuePage, number: u8) -> Label {
         (ValuePage::Rhythm, 0) => Label::new(format_args!("{:+}", i16::from(note.micro_timing()))),
         (ValuePage::Rhythm, 1) => Label::new(format_args!("x{}", note.repeats().count())),
         (ValuePage::Rhythm, 2) => match note.condition() {
+            Condition::Passes(passes) => pass_numbers(passes),
             Condition::Always => Label::new(format_args!("-")),
             Condition::Fill => Label::new(format_args!("F")),
             Condition::NotFill => Label::new(format_args!("!F")),
             Condition::FirstPass => Label::new(format_args!("1st")),
             Condition::NotFirstPass => Label::new(format_args!("!1st")),
-            Condition::Cycle(cycle) => {
-                Label::new(format_args!("{}:{}", cycle.pass(), cycle.passes()))
-            }
+            Condition::Cycle(cycle) => notes::passes(note).map_or_else(
+                || Label::new(format_args!("{}:{}", cycle.pass(), cycle.passes())),
+                pass_numbers,
+            ),
         },
-        (ValuePage::Rhythm, _) => Label::new(format_args!("")),
+        (ValuePage::Rhythm | ValuePage::Passes, _) => Label::new(format_args!("")),
     }
 }

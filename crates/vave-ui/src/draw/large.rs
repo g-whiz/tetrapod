@@ -2,7 +2,11 @@
 
 use vave_seq::{CLIP_STEPS, Note};
 
-use super::note::{self, of_same_number, spend_search};
+use super::{
+    STEP_WIDTH,
+    note::{self, of_same_number, spend_search},
+    passes,
+};
 use crate::{
     Session, TrackKind,
     canvas::{Area, Canvas, Colour},
@@ -248,6 +252,9 @@ impl Window {
         }
         if note.chance().number() < 100 && right - left > 6 {
             canvas.icon(&CORNER, (right - 6, area.y), theme::BACKGROUND);
+        }
+        if right - left >= STEP_WIDTH {
+            passes::dots(canvas, note, (left, area.y + area.height));
         }
     }
 }

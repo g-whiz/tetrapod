@@ -167,7 +167,7 @@ controls = [
     { control = "KNOB 3", holding = "WHITE 1-16", does = "changes", shows = "the instrument value of the note", sign = "The four values appear while the step is held", what = "Changes the instrument value", source = "OD-190" },
     { control = "KNOB 4", holding = "WHITE 1-16", does = "changes", shows = "the chance of the note", sign = "The four values appear while the step is held", what = "Changes the chance", source = "OD-190" },
     { control = "SELECT", holding = "WHITE 1-16", does = "changes", feature = "note length", shows = "the length of the bar", what = "Changes the length of the note", source = "OD-188" },
-    { control = "PRESETS", holding = "WHITE 1-16", does = "shows", feature = "more note values", shows = "the other values of the note", what = "Turns the pages of values", source = "proposal" },
+    { control = "PRESETS", holding = "WHITE 1-16", does = "shows", feature = "more note values", shows = "the other values of the note, and on the third page the four passes in which it plays", what = "Turns the three pages of values", source = "proposal" },
 ]
 
 [groups.modulator]
@@ -889,7 +889,7 @@ controls = [
     { control = "KNOB 3", holding = "KEYS", does = "changes", shows = "the instrument value of the note", sign = "The four values appear while the note is held", what = "Changes the instrument value", source = "OD-190" },
     { control = "KNOB 4", holding = "KEYS", does = "changes", shows = "the chance of the note", sign = "The four values appear while the note is held", what = "Changes the chance", source = "OD-190" },
     { control = "SELECT", holding = "KEYS", does = "changes", shows = "the length of the bar", sign = "SELECT moves the step as before, and the note grows with it", what = "Moves the step and the end of the note", source = "OD-76" },
-    { control = "PRESETS", holding = "KEYS", does = "shows", feature = "more note values", shows = "the other values of the note", what = "Turns the pages of values", source = "proposal" },
+    { control = "PRESETS", holding = "KEYS", does = "shows", feature = "more note values", shows = "the other values of the note, and on the third page the four passes in which it plays", what = "Turns the three pages of values", source = "proposal" },
 ]
 
 [[context]]
@@ -899,7 +899,7 @@ level = 4
 parent = "steps-drums"
 parents = ["steps-drums", "steps-sampler", "steps-melody"]
 built = true
-looks = "The steps around the note, and four values"
+looks = "The steps around the note, and four values or the squares of its four passes"
 try = "+SEQ, EDIT, -SEQ, +WHITE 1, EDIT, -WHITE 1"
 screen = "Note"
 use = ["top", "undo", "sound-knobs", "pages"]

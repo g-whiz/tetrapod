@@ -26,8 +26,9 @@ use static_cell::{ConstStaticCell, StaticCell};
 use vave_demo::{Breaks, ComputedBreaks, Frame, Memory, Sound};
 use vave_kernels::drawing_log::{DRAWN, END, PART, PICTURE, SCREEN, START, TILE};
 use vave_seq::{
-    BLOCK_FRAMES, BlockOutput, Chance, ClipId, ClipIndex, ClipSettings, ClipStep, Edit, Note,
-    NoteLength, NoteNumber, Pitch, RepeatLevel, Repeats, StepCount, StepLength, TrackIndex,
+    BLOCK_FRAMES, BlockOutput, Chance, ClipId, ClipIndex, ClipSettings, ClipStep, Condition, Edit,
+    Note, NoteLength, NoteNumber, PassSet, Pitch, RepeatLevel, Repeats, StepCount, StepLength,
+    TrackIndex,
 };
 use vave_ui::{
     Button, Control, Event, Interface, Key, Knob, Miniature, Picture, ProjectNumber, Region,
@@ -63,15 +64,17 @@ const SCENES: [(u8, &str); 4] = [
 const SLOWEST_SCENE: usize = 1;
 /// The white key of the first clip of each track, and the names of its editor, of the pages
 /// of its notes, and of a look at its lights.
-const EDITORS: [(u8, [&str; 6]); 4] = [
+const EDITORS: [(u8, [&str; 8]); 4] = [
     (
         0,
         [
             "drum steps",
             "drum steps, step held",
             "drum steps, large view",
+            "drum steps, passes",
             "drum note, page 1",
             "drum note, page 2",
+            "drum note, page 3",
             "drum steps, lights",
         ],
     ),
@@ -81,8 +84,10 @@ const EDITORS: [(u8, [&str; 6]); 4] = [
             "break steps",
             "break steps, step held",
             "break steps, large view",
+            "break steps, passes",
             "break note, page 1",
             "break note, page 2",
+            "break note, page 3",
             "break steps, lights",
         ],
     ),
@@ -92,8 +97,10 @@ const EDITORS: [(u8, [&str; 6]); 4] = [
             "bass steps",
             "bass steps, note held",
             "bass steps, large view",
+            "bass steps, passes",
             "bass note, page 1",
             "bass note, page 2",
+            "bass note, page 3",
             "bass steps, lights",
         ],
     ),
@@ -103,8 +110,10 @@ const EDITORS: [(u8, [&str; 6]); 4] = [
             "pad steps",
             "pad steps, note held",
             "pad steps, large view",
+            "pad steps, passes",
             "pad note, page 1",
             "pad note, page 2",
+            "pad note, page 3",
             "pad steps, lights",
         ],
     ),
@@ -769,7 +778,7 @@ impl Device {
     /// Shows the step editors with a held note. In a full clip, a step on which no note begins
     /// takes none, so the note of the first step is held then.
     fn show_editors(&mut self, clip: u8) {
-        for (key, [steps, held, large, values, repeats, lights]) in EDITORS {
+        for (key, [steps, held, large, squares, values, repeats, passes, lights]) in EDITORS {
             self.open(key + clip);
             for _ in 0..self.played_page(key / 4) {
                 self.turn(Knob::Presets, 1);
@@ -787,7 +796,11 @@ impl Device {
             self.turn(Knob::Presets, 1);
             self.turn(Knob::One, 1);
             self.measure(large);
+            self.turn(Knob::Presets, 1);
+            self.measure(squares);
             self.tap(Control::Button(Button::Edit));
+            self.measure(passes);
+            self.tap(Control::Button(Button::OctaveDown));
             self.measure(repeats);
             self.tap(Control::Button(Button::OctaveDown));
             self.measure(values);
@@ -977,7 +990,11 @@ impl Device {
 fn roll(note: Note) -> Option<Note> {
     let repeats = Repeats::new(8, RepeatLevel::Falls).ok()?;
     let note = note.with_repeats(repeats).with_micro_timing(100);
-    Some(note.with_chance(Chance::new(50).ok()?))
+    let passes = Condition::Passes(PassSet::new(0b0101).ok()?);
+    Some(
+        note.with_chance(Chance::new(50).ok()?)
+            .with_condition(passes),
+    )
 }
 
 fn white(number: u8) -> Option<Control> {

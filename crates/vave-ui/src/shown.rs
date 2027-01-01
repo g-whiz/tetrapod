@@ -77,8 +77,18 @@ enum Moving {
     Tracks([ShownTrack; TRACKS]),
     /// The rows that each meter of the mixer lights.
     Meters([i16; TRACKS]),
-    /// The step that plays in the clip of a step editor, and the page in view.
-    Played(Option<u8>, u8),
+    /// What plays in the clip of a step editor.
+    Played {
+        step: Option<u8>,
+        /// The pass, on which the look of the played notes depends.
+        pass: Option<u8>,
+        /// The page in view.
+        page: u8,
+        /// Whether the passes of a held note show, and with them the one that plays.
+        shows_pass: bool,
+    },
+    /// The pass that plays, if the passes of a note show on its page.
+    Pass(Option<u8>),
     /// The points on the curves of the modulators.
     Modulators([Option<MovingPoint>; SLOTS]),
     /// The values from which the pictures of a sound or an effect are drawn.
@@ -154,16 +164,21 @@ impl Shown {
             Screen::Track if Session::kind(interface.track()) == TrackKind::Synthesizer => {
                 Moving::Values(session.live.key(interface.track()))
             }
-            Screen::Steps => Moving::Played(
-                draw::played_step(session, interface.clip()),
-                interface.page(),
-            ),
+            Screen::Steps => {
+                let clip = interface.clip();
+                Moving::Played {
+                    step: draw::played_step(session, clip),
+                    pass: session.pass(clip),
+                    page: interface.page(),
+                    shows_pass: interface.shows_passes(),
+                }
+            }
+            Screen::Note => Moving::Pass(interface.shown_pass(session)),
             Screen::Effects
             | Screen::FirstFree
             | Screen::SecondFree
             | Screen::ThirdFree
             | Screen::Track
-            | Screen::Note
             | Screen::Chop
             | Screen::Engines
             | Screen::Connections
@@ -299,9 +314,27 @@ impl Shown {
                     strips.add(Strips::of_rows(first, end));
                 }
             }
-            (Moving::Played(new, page), Moving::Played(old, _)) => {
+            (Moving::Pass(_), Moving::Pass(_)) => {
+                let (first, end) = draw::pass_line_rows();
+                strips.add(Strips::of_rows(first, end));
+            }
+            (
+                Moving::Played {
+                    step: new,
+                    pass,
+                    page,
+                    shows_pass,
+                },
+                Moving::Played {
+                    step: old,
+                    pass: old_pass,
+                    shows_pass: showed_pass,
+                    ..
+                },
+            ) => {
                 let is_in_view = |step: u8| step / PAGE_STEPS == page;
-                if [new, old].into_iter().flatten().any(is_in_view) {
+                let is_other_pass = (shows_pass || showed_pass) && pass != old_pass;
+                if is_other_pass || [new, old].into_iter().flatten().any(is_in_view) {
                     return Strips::ALL;
                 }
                 strips.add(Strips::of_rows(0, draw::PAGES_END));
@@ -326,7 +359,8 @@ impl Shown {
                 Moving::Nothing
                 | Moving::Tracks(_)
                 | Moving::Meters(_)
-                | Moving::Played(..)
+                | Moving::Played { .. }
+                | Moving::Pass(_)
                 | Moving::Modulators(_)
                 | Moving::Values(_),
                 _,

@@ -25,6 +25,8 @@ mod moved_notes;
 #[cfg(test)]
 mod notes;
 #[cfg(test)]
+mod passes;
+#[cfg(test)]
 mod random;
 #[cfg(test)]
 mod recordings;

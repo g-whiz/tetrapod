@@ -135,8 +135,32 @@ A clip loops: after its last step, it goes on with its first one, until another 
 
 - Section 4.1 describes when a note with micro-timing or repeats plays.
 - A note can sound into the next pass. If the same pitch starts again on a track, the older note ends first.
-- The conditions are always, first pass, not first pass, pass k of every n (n from 2 to 8), fill, and not fill, where fill is a switch that the user holds. Bitwig Studio has them as Occurrence and Recurrence [BITWIG-OPERATORS]. This design leaves out its conditions on the previous note, because an edit of one note would then change others.
+- The conditions are always, first pass, not first pass, any of every 4 passes, pass k of every n (n from 2 to 8), fill, and not fill, where fill is a switch that the user holds. Bitwig Studio has them as Occurrence and Recurrence [BITWIG-OPERATORS]. This design leaves out its conditions on the previous note, because an edit of one note would then change others.
 - A segment joins two times of the present pass.
+
+A note can play in any of every 4 passes (OD-203), so a clip of 4 bars can repeat after 16 bars. The type `PassSet` holds a bit for each of these passes, of which bit 0 stands for the first one. These rules are proposals:
+
+- All 16 sets exist. A note with the full set plays like one with the condition "always", and a note with the empty set stays in the clip and never plays. The interface writes "always" in place of the full set.
+- `PassCycle` keeps its groups of 2 and 4 passes, which a set can stand for too, because stored projects may hold them.
+- A note has one condition. It cannot have a set of passes and also depend on the first pass or on the fill switch.
+- Early notes, repeats, chance, and splits treat a set as they treat the other conditions (Sections 4.1 and 6.2). A lane has no condition, so its values apply in every pass.
+- The random values of a note depend on its pass and its step and not on which notes play (Section 4), so a set changes no value of another note. A modulator that restarts with the clip, or never, does not depend on the notes at all. One that restarts with each note restarts only with those that play.
+
+Every condition counts the passes from the origin of the clip (Section 5), with this result:
+
+| Event | Passes |
+| --- | --- |
+| A scene or a launch starts a clip from its beginning, also the one that already plays | Begin with the first one when the clip starts. Until then, the old clip counts on. |
+| A scene leaves the track as it is | Count on |
+| Stop, and a start after it | Begin with the first one |
+| A take after a count-in | Begin with the first one after the count-in, in which no clip plays |
+| A take while the clip plays, and its end | Count on. A recorded note has the condition "always", also if it takes the place of an older note with a set. |
+
+Continue keeps the origin, so the passes count on. After a jump and after a launch from the playing position, the pass follows from the origin that Sections 3.3 and 5 give the clip, so it need not be the first one.
+
+`Sequencer::pass` returns the present pass of each 4, and `Sequencer::plays` whether a note plays in the present pass, by the rule of the playback.
+
+A set takes no memory. The condition has a byte of its own, in which the codes from `0x80` on were free (Section 5.4 of `docs/design/project-format.md`).
 
 One seed per project drives all random values (OD-40). It is frozen by default, so each start of playback gives the same values, and the user can change it. The rest is a proposal:
 
@@ -670,6 +694,7 @@ impl Sequencer {
 - Micro-timing and repeats: with random clips, lengths of a step, tempos, launches, and launches that are taken back, every start and every end lies in the frame, and has the level and the count, that a simple model gives. The model lists all notes of a pass with exact fractions and reads no block by block state. With random edits and commands, each start still has one end. With random edits of the notes, new numbers of steps, swings, and undos of swings while a clip plays, a second model gives the starts. It follows each note by a number of its own.
 - Status: in every block of clips with different lengths and step lengths, the step is the one whose notes played last, and the part of the clip that has passed agrees with exact arithmetic. The pulses until a launch lead to the frame in which the clip starts. With random keys, modes, patches, lanes, and launches, a pitch plays the note that the status named before.
 - Launches that are taken back: the track plays on as if there had been no launch, also after a start, between a scene and a launch on one track, and while playback is stopped.
+- Passes: each of the 16 sets plays in its passes, and each event of the table in Section 4 has a named case. The values of a random modulator and of a lane are the same with and without sets on the notes.
 - Split notes: the two parts sound from the first frame of the note to its last one, for each pair of steps, across the end of the clip, and while the note sounds. A refused split changes nothing.
 - Undo: with random edits, steps, undos, and redos, the song equals a copy from the same border of a step in everything that it shows, also with full pools and a full ring. A step that is full takes no further change, and an undo then brings back all of it. While clips play, a song after an undo gives the same events as the copy.
 - Seed: with a frozen seed, two runs give the same events, also with live notes in one of them. Equal clips on two tracks, or in two places of a track, give different values, also for the modulators. A seed that is not frozen changes at each start, and freezing it repeats the last run.

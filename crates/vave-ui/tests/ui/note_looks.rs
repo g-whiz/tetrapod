@@ -1,8 +1,12 @@
 //! How the step editors show the level, the repeats, the shift, and the chance of a note.
 
-use vave_seq::{Chance, Edit, Level, Note, NoteLength, RepeatLevel, Repeats};
+use vave_seq::{
+    Chance, Command, Condition, Edit, Level, Note, NoteLength, PassCycle, PassSet, RepeatLevel,
+    Repeats,
+};
+use vave_ui::Button;
 
-use crate::stage::{Stage, clip};
+use crate::stage::{Stage, button, clip, white};
 
 const STEP: u16 = 240;
 /// The upper left pixel of the first step, and the rows of a note there, for the first row of
@@ -155,6 +159,74 @@ fn a_chance_below_100_cuts_the_upper_right_corner() {
         assert_eq!(of(100), [width; 2], "{editor:?}");
         assert_eq!(of(99), [width - 6, width - 5], "{editor:?}");
         assert_eq!(of(1), of(99), "the amount does not show");
+    }
+}
+
+#[test]
+fn the_grid_has_no_mark_of_a_condition() {
+    for editor in EDITORS {
+        let of = |condition| editor.draw(|note| note.with_condition(condition), &[]);
+        let plain = of(Condition::Always);
+        let set = Condition::Passes(PassSet::new(0b0101).unwrap());
+        for condition in [set, Condition::Fill, Condition::FirstPass] {
+            assert!(of(condition) == plain, "{editor:?}: {condition:?}");
+        }
+    }
+}
+
+#[test]
+fn a_note_that_plays_in_no_pass_is_darker_than_the_quietest_one() {
+    let repeats = Repeats::new(4, RepeatLevel::Rises).unwrap();
+    for editor in EDITORS {
+        let shade = |note: &dyn Fn(Note) -> Note| {
+            let picture = editor.draw(note, &[]);
+            editor.shade(&picture, 5)
+        };
+        let silent = Condition::Passes(PassSet::new(0b0000).unwrap());
+        let quietest = shade(&|note| note.with_level(Level::new(0).unwrap()));
+        let plain = shade(&|note| note.with_condition(silent));
+        let roll = shade(&|note| note.with_condition(silent).with_repeats(repeats));
+        assert!(plain < quietest, "{editor:?}: {plain} {quietest}");
+        assert_eq!(plain, roll, "{editor:?}");
+    }
+}
+
+/// The song has 120 BPM, so a step takes 125 ms and a pass 2 s.
+#[test]
+fn a_note_on_the_played_step_turns_white_only_if_it_plays() {
+    let set = Condition::Passes(PassSet::new(0b0110).unwrap());
+    let cycle = Condition::Cycle(PassCycle::new(5, 5).unwrap());
+    for editor in &EDITORS[..2] {
+        for (condition, expected) in [
+            (Condition::Always, [true; 5]),
+            (set, [false, true, true, false, false]),
+            (Condition::FirstPass, [true, false, false, false, false]),
+            (cycle, [false, false, false, false, true]),
+            (Condition::Fill, [false; 5]),
+        ] {
+            let mut stage = editor.stage(|note| note.with_condition(condition), &[]);
+            stage.tap(button(Button::Home));
+            stage.tap(white(4 * editor.track));
+            stage.play(20);
+            stage.open(editor.track, 0);
+            stage.play_without_advance(290);
+            let mut whites = Vec::new();
+            for _ in 0..5 {
+                stage.draw();
+                assert_eq!(stage.drawn_from(0), stage.display);
+                whites.push(editor.shade(&stage.display, 5) > 75);
+                stage.play_without_advance(2_000);
+            }
+            assert_eq!(whites, expected, "{editor:?}: {condition:?}");
+        }
+        let mut stage = editor.stage(|note| note.with_condition(Condition::Fill), &[]);
+        stage.tap(button(Button::Home));
+        stage.tap(white(4 * editor.track));
+        stage.play(20);
+        stage.open(editor.track, 0);
+        stage.play_without_advance(290);
+        stage.session.command(Command::PressFill);
+        assert!(editor.shade(&stage.drawn_from(0), 5) > 75, "{editor:?}");
     }
 }
 

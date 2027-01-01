@@ -4,11 +4,11 @@ use vave_engine::{KIT, SAMPLER, SYNTHESIZER};
 use vave_mod::{Curve, NoteValue, Unit};
 use vave_seq::{
     Balance, CLIP_STEPS, Chance, ClipId, ClipSettings, ClipStep, Condition, Edit, HistoryError,
-    Level, NOTE_REPEATS, Note, NoteLength, NoteNumber, NoteNumbers, PassCycle, Pitch, RepeatLevel,
+    Level, NOTE_REPEATS, Note, NoteLength, NoteNumber, NoteNumbers, PassSet, Pitch, RepeatLevel,
     Repeats, StepCount, StepLength,
 };
 
-use crate::{Session, TrackKind};
+use crate::{Session, TrackKind, interface::moved};
 
 /// The length of a step in the step editors.
 const STEP: StepLength = StepLength::Sixteenth;
@@ -31,24 +31,16 @@ const CHANCE_DETENT: i16 = 5;
 const FURTHEST_TIMING: i16 = 64;
 
 /// The conditions that a knob steps through.
-const CONDITIONS: [Condition; 9] = [
+const CONDITIONS: [Condition; 5] = [
     Condition::Always,
     Condition::Fill,
     Condition::NotFill,
     Condition::FirstPass,
     Condition::NotFirstPass,
-    cycle(1, 2),
-    cycle(2, 2),
-    cycle(1, 4),
-    cycle(4, 4),
 ];
 
-const fn cycle(pass: u8, passes: u8) -> Condition {
-    match PassCycle::new(pass, passes) {
-        Ok(cycle) => Condition::Cycle(cycle),
-        Err(_) => Condition::Always,
-    }
-}
+/// The bits of a note that plays in each of the passes of a [`PassSet`].
+pub(crate) const ALL_PASSES: u8 = (1 << PassSet::PASSES) - 1;
 
 /// What identifies a note: its clip, the step on which it starts, and its number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +58,18 @@ pub(crate) enum ValuePage {
     Sound,
     /// Micro-timing, repeats, condition, and the course of the level of the repeats.
     Rhythm,
+    /// Whether the note plays in each of 4 passes through the clip.
+    Passes,
+}
+
+impl ValuePage {
+    pub(crate) const ALL: [Self; 3] = [Self::Sound, Self::Rhythm, Self::Passes];
+
+    /// Returns the page that lies this many pages further, or the last one in this direction.
+    pub(crate) fn moved(self, pages: i8) -> Self {
+        let page = moved(self as u8, pages, Self::ALL.len());
+        Self::ALL.get(usize::from(page)).copied().unwrap_or(self)
+    }
 }
 
 /// The part of a note that sounds.
@@ -456,6 +460,41 @@ pub(crate) fn furthest_pitch(kind: TrackKind) -> Option<i16> {
     }
 }
 
+/// Returns the passes of each 4 in which a note plays, or `None` if it has a condition that they
+/// cannot stand for.
+pub(crate) fn passes(note: Note) -> Option<PassSet> {
+    let bits = match note.condition() {
+        Condition::Always => ALL_PASSES,
+        Condition::Passes(passes) => return Some(passes),
+        Condition::Cycle(cycle) => match cycle.passes() {
+            2 => 0b0101 << (cycle.pass() - 1),
+            4 => 1 << (cycle.pass() - 1),
+            _ => return None,
+        },
+        Condition::FirstPass | Condition::NotFirstPass | Condition::Fill | Condition::NotFill => {
+            return None;
+        }
+    };
+    PassSet::new(bits).ok()
+}
+
+/// Switches a pass of a note on or off. A condition that the passes cannot stand for counts as
+/// all of them, and goes when one is switched off.
+fn with_pass(note: Note, pass: u8, is_on: bool) -> Note {
+    let old = passes(note).map_or(ALL_PASSES, PassSet::bits);
+    let bits = if is_on {
+        old | 1 << pass
+    } else {
+        old & !(1 << pass)
+    };
+    if bits == old {
+        return note;
+    }
+    let passes = PassSet::new(bits).ok();
+    let passes = passes.filter(|passes| passes.bits() != ALL_PASSES);
+    note.with_condition(passes.map_or(Condition::Always, Condition::Passes))
+}
+
 /// Returns a note on a kind of track after a turn of the knob with this number, counted from 0.
 pub(crate) fn turned(
     note: Note,
@@ -528,6 +567,7 @@ pub(crate) fn turned(
             };
             note.with_repeats(Repeats::new(repeats.count(), level).unwrap_or(repeats))
         }
+        (ValuePage::Passes, pass) => with_pass(note, pass, detents > 0),
     }
 }
 

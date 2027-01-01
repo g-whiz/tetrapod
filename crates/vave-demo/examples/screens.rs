@@ -9,8 +9,8 @@ use std::{
 use vave_demo::{Breaks, ComputedBreaks, Keeper, KeeperMemory, Memory, RamFlash, Sound};
 use vave_mod::{ModulatorKind, ModulatorPosition, Patch};
 use vave_seq::{
-    Balance, BlockOutput, Chance, ClipId, ClipIndex, ClipStep, Edit, Level, Note, NoteLength,
-    NoteNumber, Pitch, RepeatLevel, Repeats, TRACKS, TrackIndex,
+    Balance, BlockOutput, Chance, ClipId, ClipIndex, ClipStep, Condition, Edit, Level, Note,
+    NoteLength, NoteNumber, PassSet, Pitch, RangeError, RepeatLevel, Repeats, TRACKS, TrackIndex,
 };
 use vave_ui::{
     Button, Control, Event, Interface, Key, Knob, Miniature, Picture, RequestOutcome, Screen,
@@ -710,29 +710,50 @@ const MELODY: [Sketch; 12] = [
     (13, 35, 110, 3, ONCE, -100, 100, 0),
 ];
 
-/// Shows rolls, levels, shifts, and chances in the three step editors.
+/// The clips of the three step editors, each with its name and its track.
+const SKETCHES: [(&str, u8, &[Sketch]); 3] = [
+    ("drums", 0, &HITS),
+    ("chops", 1, &HITS),
+    ("melody", 2, &MELODY),
+];
+
+fn sketched(sketch: Sketch) -> Result<Note, RangeError> {
+    let (step, row, level, steps, (count, course), timing, chance, pan) = sketch;
+    let number = Pitch::Note(NoteNumber::new(row)?);
+    let note = Note::new(ClipStep::new(step)?, NoteLength::new(steps * 240)?, number);
+    Ok(note
+        .with_level(Level::new(level)?)
+        .with_repeats(Repeats::new(count, course)?)
+        .with_micro_timing(timing)
+        .with_chance(Chance::new(chance)?)
+        .with_pan(Balance::new(pan)?))
+}
+
+/// Fills the first clip of a track, whose notes take the conditions in turn, and shows the
+/// overview.
+fn fill(
+    device: &mut Device,
+    track: u8,
+    notes: &[Sketch],
+    conditions: &[Condition],
+) -> Result<(), Box<dyn core::error::Error>> {
+    let clip = ClipId::new(TrackIndex::new(track)?, ClipIndex::new(0)?);
+    for (&sketch, &condition) in notes.iter().zip(conditions.iter().cycle()) {
+        let note = sketched(sketch)?.with_condition(condition);
+        device.session.edit(&Edit::Note(clip, note))?;
+    }
+    device.tap(Control::Button(Button::Home));
+    device.tap(Control::Button(Button::Home));
+    Ok(())
+}
+
+/// Shows rolls, levels, shifts, and chances in the three step editors, and then conditions.
 fn show_notes(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
     device.session = Session::new();
     device.interface = Interface::new();
-    let clips = [
-        ("notes-drums", 0, &HITS[..]),
-        ("notes-chops", 1, &HITS),
-        ("notes-melody", 2, &MELODY),
-    ];
-    for (name, track, notes) in clips {
-        let clip = ClipId::new(TrackIndex::new(track)?, ClipIndex::new(0)?);
-        for &(step, row, level, steps, (count, course), timing, chance, pan) in notes {
-            let number = Pitch::Note(NoteNumber::new(row)?);
-            let note = Note::new(ClipStep::new(step)?, NoteLength::new(steps * 240)?, number)
-                .with_level(Level::new(level)?)
-                .with_repeats(Repeats::new(count, course)?)
-                .with_micro_timing(timing)
-                .with_chance(Chance::new(chance)?)
-                .with_pan(Balance::new(pan)?);
-            device.session.edit(&Edit::Note(clip, note))?;
-        }
-        device.tap(Control::Button(Button::Home));
-        device.tap(Control::Button(Button::Home));
+    for (name, track, notes) in SKETCHES {
+        fill(device, track, notes, &[Condition::Always])?;
+        let name = &format!("notes-{name}");
         if track == 2 {
             device.tap(Key::white(6).map(Control::Key).ok_or("no such key")?);
             device.save("overview-empty")?;
@@ -782,12 +803,57 @@ fn show_notes(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
         device.tap(Control::Button(Button::Home));
         device.event(Event::Release(key));
     }
-    Ok(())
+    show_passes(device)
 }
 
 fn sound() -> Sound {
     let breaks = Box::leak(Box::new(ComputedBreaks::new()));
     Sound::new(Box::leak(Box::new(Memory::new())), Breaks::Computed(breaks))
+}
+
+/// Shows notes that do not play in every pass in the three step editors, among some that do.
+fn show_passes(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
+    const ALWAYS: Condition = Condition::Always;
+    let set = |bits| PassSet::new(bits).map(Condition::Passes);
+    let conditions = [
+        set(0b0001)?,
+        ALWAYS,
+        set(0b1000)?,
+        set(0b0101)?,
+        ALWAYS,
+        set(0b1110)?,
+        set(0b0011)?,
+        set(0b0000)?,
+        Condition::Fill,
+    ];
+    let white = |number| Key::white(number).map(Control::Key).ok_or("no such key");
+    device.session = Session::new();
+    device.interface = Interface::new();
+    for (name, track, notes) in SKETCHES {
+        fill(device, track, notes, &conditions)?;
+        let name = &format!("passes-{name}");
+        device.tap(white(4 * track)?);
+        device.play(900);
+        device.open(white(4 * track)?);
+        let (selected, key) = if track == 2 { (4, 2) } else { (1, 4) };
+        device.event(Event::Turn(Knob::Select, selected));
+        device.save(name)?;
+        device.event(Event::Press(white(key)?));
+        device.event(Event::Turn(Knob::Presets, 1));
+        device.event(Event::Turn(Knob::Three, -8));
+        device.event(Event::Turn(Knob::Presets, 1));
+        for knob in [Knob::One, Knob::Three] {
+            device.event(Event::Turn(knob, -1));
+        }
+        device.save(&format!("{name}-held"))?;
+        device.tap(Control::Button(Button::Edit));
+        device.save(&format!("{name}-page-3"))?;
+        device.tap(Control::Button(Button::OctaveDown));
+        device.save(&format!("{name}-page-2"))?;
+        device.tap(Control::Button(Button::Home));
+        device.event(Event::Release(white(key)?));
+    }
+    Ok(())
 }
 
 /// Shows each state of the battery on its page, and on the overview and the list of projects.

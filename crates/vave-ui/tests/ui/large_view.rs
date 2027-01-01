@@ -1,6 +1,6 @@
 //! The large view of a held note, which appears while its timing or its repeats change.
 
-use vave_seq::Edit;
+use vave_seq::{Condition, Edit, NoteLength, PassSet};
 use vave_ui::Knob;
 
 use crate::stage::{Stage, black, clip, white};
@@ -79,6 +79,45 @@ fn the_large_view_goes_away_with_the_key_and_with_the_page_of_values() {
     stage.wait(1_000);
     stage.press(white(5));
     assert!(!is_large(&stage), "a new press begins with the small one");
+}
+
+/// It counts no pixels of the values, which are above the hits and below a melody.
+#[test]
+fn the_large_view_has_a_dot_for_each_pass_of_a_set() {
+    let grey = (0x52ac_u16).to_be_bytes();
+    let white = (0xef7d_u16).to_be_bytes();
+    for (on, rows) in [(0, 25..240), (1, 25..240), (2, 25..210)] {
+        let picture = |condition| {
+            let mut stage = held(on);
+            let note = stage.raw_notes(on, 0)[0].with_condition(condition);
+            stage.session.edit(&Edit::Note(clip(on, 0), note)).unwrap();
+            stage.turn(Knob::One, 1);
+            stage.drawn_from(0)[rows.start * 240..rows.end * 240].to_vec()
+        };
+        let set = |bits| picture(Condition::Passes(PassSet::new(bits).unwrap()));
+        let count = |picture: &Picture, colour| {
+            let pixels = picture.iter().filter(|pixel| **pixel == colour);
+            pixels.count()
+        };
+        let (many, few) = (set(0b0111), set(0b0001));
+        assert_eq!(count(&many, white) - count(&few, white), 18, "{on}");
+        assert_eq!(count(&few, grey) - count(&many, grey), 18, "{on}");
+        assert_eq!(picture(Condition::Fill), picture(Condition::Always));
+    }
+}
+
+#[test]
+fn a_note_that_is_narrower_than_a_step_has_no_dots_in_the_large_view() {
+    let picture = |condition| {
+        let mut stage = held(0);
+        let note = stage.raw_notes(0, 0)[0].with_length(NoteLength::new(10).unwrap());
+        let note = note.with_condition(condition);
+        stage.session.edit(&Edit::Note(clip(0, 0), note)).unwrap();
+        stage.turn(Knob::One, 1);
+        panel(&stage)
+    };
+    let set = Condition::Passes(PassSet::new(0b0001).unwrap());
+    assert_eq!(picture(set), picture(Condition::Always));
 }
 
 #[test]
@@ -198,7 +237,6 @@ fn a_neighbour_with_many_repeats_stays_in_the_grid() {
     stage.release(white(5));
     stage.wait(1_000);
     stage.press(white(6));
-    stage.turn(Knob::Presets, 1);
     stage.turn(Knob::One, 1);
     let picture = stage.drawn_from(0);
     for row in (PANEL[0] + 25..PANEL[1] - 12).step_by(3) {

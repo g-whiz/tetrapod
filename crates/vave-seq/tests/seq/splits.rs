@@ -1,7 +1,7 @@
 use vave_seq::{
     Balance, CLIP_NOTES, Chance, ClipId, ClipSettings, ClipStep, Command, Condition, Degree, Edit,
-    EditError, FineOffset, Level, Note, NoteLength, NoteNumber, Pitch, RepeatLevel, Repeats, Song,
-    StepCount, StepLength,
+    EditError, FineOffset, Level, Note, NoteLength, NoteNumber, PassSet, Pitch, RepeatLevel,
+    Repeats, Song, StepCount, StepLength,
 };
 
 use crate::{
@@ -107,7 +107,7 @@ fn both_parts_keep_every_value() {
     .with_pan(Balance::new(-33).unwrap())
     .with_engine_value(Balance::new(21).unwrap())
     .with_chance(Chance::new(42).unwrap())
-    .with_condition(Condition::Fill)
+    .with_condition(Condition::Passes(PassSet::new(0b1010).unwrap()))
     .with_repeats(Repeats::new(3, RepeatLevel::Falls).unwrap());
     let mut song = song([whole]);
     split(&mut song, 5, whole).unwrap();
@@ -354,4 +354,24 @@ fn a_second_part_that_does_not_play_leaves_the_sounding_note_its_end() {
     let [played, ..] = stage.blocks(500);
     assert_eq!(played.starts, []);
     assert_eq!(played.end_frames(), [44_118]);
+}
+
+#[test]
+fn a_part_after_the_end_of_the_clip_follows_the_next_pass() {
+    let set = Condition::Passes(PassSet::new(0b0010).unwrap());
+    let whole = note(14, 4 * STEP, 60).with_condition(set);
+    let bar = 22_050 * 4;
+    let starts = |is_split: bool| {
+        let mut stage = Stage::new();
+        stage.add_notes(0, 0, [whole]);
+        if is_split {
+            split(&mut stage.song, 0, whole).unwrap();
+        }
+        stage.play(1);
+        let [played, ..] = stage.blocks(4 * bar / 128);
+        let starts = played.notes().into_iter();
+        starts.map(|(frame, _)| frame / bar).collect::<Vec<_>>()
+    };
+    assert_eq!(starts(false), [1]);
+    assert_eq!(starts(true), [1, 1], "both parts play in the second pass");
 }
