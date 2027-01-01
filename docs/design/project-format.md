@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-31 |
+| Date | 2027-01-01 |
 | Applies to | The portable crate `vave-project`: the stored project, its versions, its validation, and the project store |
 
 ## Abstract
@@ -707,7 +707,7 @@ The hardware layer has these duties:
 - `erase` and `program` return only when the chip has finished or a timeout has passed, and their code and data are in RAM (HW-3 and HW-5 in Section 9 of `docs/rust-coding-standards.md`).
 - After a write, `bytes` returns what the flash holds, and not stale cache lines. The slice may point into the window through which the chip reads flash. No slice lives during a write, because `erase` and `program` borrow the flash as mutable.
 
-With the figures of Section 4.2 of `docs/research/hardware.md`, 18 ms per sector and 1.70 ms per page, the largest project takes 4 x 18 + 59 x 1.70 = 172 ms to write, and the typical one 2 x 18 + 17 x 1.70 = 65 ms (calculated). These times are for erasing and programming alone, with the zeros of step 1. A call of `step` that erases sector 0 also programs the zeros and takes 19.7 ms (calculated). The first save after a start takes up to 5 x (18 + 1.70) = 99 ms more for the cleaning (calculated). On this unit, one erase took 14.5 ms and the longest page 2.15 ms (Section 7.1 of `docs/design/flash-storage.md`). With these values, the largest project takes 185 ms, the typical one 66 ms, and the longest call 16.7 ms (calculated).
+With the figures of Section 4.2 of `docs/research/hardware.md`, 18 ms per sector and 1.70 ms per page, the largest project takes 4 x 18 + 59 x 1.70 = 172 ms to write, and the typical one 2 x 18 + 17 x 1.70 = 65 ms (calculated). These times are for erasing and programming alone, with the zeros of step 1. A call of `step` that erases sector 0 also programs the zeros and takes 19.7 ms (calculated). The first save after a start takes up to 5 x (18 + 1.70) = 99 ms more for the cleaning (calculated). On this unit, the slower of two erases took 15.0 ms and the longest page 2.70 ms (Section 3.2 of `docs/design/flash-storage.md`). With these values, the largest project takes 219 ms, the typical one 76 ms, and the longest call 17.7 ms (calculated).
 
 Both data sheets give a page of 256 bytes. Their times are typical and maximum values (page 11 of [P25Q80H] and page 53 of [UC25HQ80]):
 

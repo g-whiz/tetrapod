@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Living document |
-| Date | 2026-12-31 |
+| Date | 2027-01-01 |
 | Applies to | The M-VAVE FM-1, for the design of the firmware and of the hardware crates |
 
 ## Abstract
@@ -971,11 +971,11 @@ No source shows this unit doing audio processing on the FM-1. fm1-tona drives it
 | Chip identifiers | `0x856014` (Puya P25Q80) or `0xB36014` (UC25HQ80, on newer units) | [BSP] `chip/fm1_flash.h` | Code | High |
 | Execution | Code runs in place from a window at `0x02000000`, through the cache | [WIKI-MEM] [OPEN] | Web | High |
 | Cache miss | 473 to 746 cycles at 320 MHz on this unit, or 1.5 to 2.3 us (Section 2.5.9). Other projects: about 1.29 us for a 64-byte line, or roughly 50 MB/s (derived). Another project cites about 480 cycles for 64 bytes of sequential code, which is 1.33 us at 360 MHz (calculated). | [EMU] [MATRYOSHKA-EMU] | Code | Medium |
-| Sector erase | 4 KiB in 17 to 18 ms with interrupts off. On this unit, one erase took 14.5 ms (Section 4.2.2). | [WIKI-FLASH], and measured by this project | Web | High |
-| Page program | 1.70 ms with interrupts off. On this unit, the longest of 16 pages took 2.15 ms (Section 4.2.2). | [WIKI-FLASH], and measured by this project | Web | Medium |
+| Sector erase | 4 KiB in 17 to 18 ms with interrupts off. On this unit, two erases took 14.5 and 15.0 ms (Sections 4.2.2 and 4.2.3). | [WIKI-FLASH], and measured by this project | Web | High |
+| Page program | 1.70 ms with interrupts off. On this unit, the longest of 16 pages took 2.15 ms in one run and 2.70 ms in another (Sections 4.2.2 and 4.2.3). | [WIKI-FLASH], and measured by this project | Web | Medium |
 | Sliced erase | 21 to 25 ms per sector, with interrupts off for at most about 1 ms at a time | [WIKI-FLASH] | Web | Medium |
 
-The flash controller has its registers from `0x40200` on. The driver of the project store writes some of them (`docs/design/flash-storage.md`). Its half that reads ran on the unit on 2026-12-30, in the test build `vave-firmware-store-read` of commit `1a2ecd60a`. It turned the controller off, read the chip through SPI0, and turned the controller on again, many times in 16 looks. Its half that writes erased and programmed one sector on the same day, in the test build `vave-firmware-store-sector` of commit `d4f163fd6`. The test build reads `SFC_CON` and `SFC_BAUD` in the test of CPU1 (Section 5.9 of `docs/design/benchmark.md`). On this unit, `SFC_CON` read `0x809803B5` and `SFC_BAUD` read 1 on 2026-12-28 (measured by this project). That is quad output, a pause field of 9, and the smallest divider.
+The flash controller has its registers from `0x40200` on. The driver of the project store writes some of them (`docs/design/flash-storage.md`). Its half that reads ran on the unit on 2026-12-30, in the test build `vave-firmware-store-read` of commit `1a2ecd60a`. It turned the controller off, read the chip through SPI0, and turned the controller on again, many times in 16 looks. Its half that writes erased and programmed one sector on the same day, in the test build `vave-firmware-store-sector` of commit `d4f163fd6`, and another sector on 2027-01-01 (Section 4.2.3). The test build reads `SFC_CON` and `SFC_BAUD` in the test of CPU1 (Section 5.9 of `docs/design/benchmark.md`). On this unit, `SFC_CON` read `0x809803B5` and `SFC_BAUD` read 1 on 2026-12-28 (measured by this project). That is quad output, a pause field of 9, and the smallest divider.
 
 The looks of 2026-12-30 showed this (measured by this project, with the whole result in Section 4.2.1):
 
@@ -1018,7 +1018,7 @@ Later on the same day, M-Bootloader replaced the stock content of `0x00000..0x04
 | `0x00000..0x94000` | In use |
 | `0x94000..0xE8000` | Blank, which means that every byte is `FF`. This includes the range where an update is staged. |
 | `0xE8000..0xF2000` | In use. `0xE8000` starts with `55 AA AA 55`, as on the unit in [WIKI-FLASH], and has 143 bytes that are not `FF`. The sector at `0xE9000` has 10. |
-| `0xF2000..0xFA000` | Blank |
+| `0xF2000..0xFA000` | Blank. Since 2027-01-01, `0xF7000..0xF8000` holds a test pattern (Section 4.2.3). |
 | `0xFA000..0xFE000` | In use. The settings of h1 may be what is left at `0xFC000` (inferred). |
 | `0xFE000..0x100000` | Blank, including `key_mac` |
 
@@ -1061,6 +1061,43 @@ The build of commit `d4f163fd6` wrote the sector on the unit on 2026-12-30 (meas
 The cause of the late block was not looked for. An operation masks interrupts for longer than a block lasts, so it probably comes from the write (inferred).
 
 The backups of the whole flash from 09:11 UTC, before the write, and from 09:46 UTC, after it, differ only in `0x04000..0xB0000`, the range of the package, and in `0xD5000..0xD6000`. That sector was blank before, and its CRC-32 in the second backup is `0xAFCAEEC3`. The build therefore changed nothing but its package and its sector.
+
+#### 4.2.3. A Sector of the Present Store
+
+On 2027-01-01, the build `vave-firmware-store-sector` of commit `ab1a82eaf` wrote the sector `0xF7000..0xF8000` on the unit, the second sector of the place `0xF6000..0xFA000` (measured by this project, at 319.9 MHz by the status message). It is the first build on the unit whose writing routine has the step of Section 5.7 of `docs/design/flash-storage.md`. M-Flasher had verified the package.
+
+The looks at the start gave this:
+
+| Value | Result |
+| --- | --- |
+| Refusal, looks, looks that differ | 0, 16, 0 |
+| Identifier and status registers | `0xB36014`, `00` and `02` |
+| `0x40200` | `0x009803B5` in every look, and bit 31 was also 1 in some |
+| Address test, with the addresses of Section 7.1.3 of `docs/design/flash-storage.md` | All four places match |
+| First pages of the five places | Those of the two places in `0xF2000..0xFA000` are blank. The CRC-32 of all five is `0x47A59BE6`, as calculated from the backups before the run. |
+| Longest look | 43,280 ticks of the 24 MHz crystal, which are 1.80 ms (calculated) |
+
+The order to write went out between 02:13:36 and 02:13:49 UTC, and the end was seen at 02:13:58:
+
+| Value | Result |
+| --- | --- |
+| State, refusal, operations | `done`, 0, 17 |
+| CRC-32 of the sector through the window | `0xAFCAEEC3`, which is that of the pattern |
+| Erase | 359,359 ticks, which are 15.0 ms (calculated) |
+| Longest page | 64,776 ticks, which are 2.70 ms (calculated) |
+| Late blocks | 1, counted from the restart before the write until after its end |
+| Battery count | 624 before and after |
+
+The longest page took 0.55 ms more than in the run of Section 4.2.2 (calculated). The cause was not looked for.
+
+The backups of the whole flash from before and after differ only in `0x04000..0xB8000`, the range of the packages, and in `0xF7000..0xF8000`. That sector was blank before, and its CRC-32 in the second backup is `0xAFCAEEC3`. The build therefore changed nothing but its package and its sector.
+
+The run shows that the driver with the step can erase and program one blank sector of the present store. It does not show these things:
+
+- How the driver behaves over many writes, or on a sector that holds data.
+- That a project can be saved. The project store has not run on the unit.
+- What a cut of the power does to a write.
+- That the step stops a wrong command. Only the trials in the emulator test this.
 
 ## 5. Audio Output
 

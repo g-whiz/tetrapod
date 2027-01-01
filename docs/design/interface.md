@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-31 |
+| Date | 2027-01-01 |
 | Applies to | The screens of the firmware, and what the keys, buttons, and knobs do on them |
 
 ## Abstract
@@ -417,9 +417,9 @@ The levels are proposals. A way that cites an owner decision (OD) is decided.
 | --- | --- | --- |
 | 1 | List of projects | The overview, with a tap on HOME (OD-110) |
 | 2 | The project actions | The list of projects, with EDIT for the selected project (OD-242) |
-| 2 | Overview of one project | The list of projects, or any level below, with GLO held and HOME (proposal) |
+| 2 | Overview of one project | The list of projects, any level below with GLO held and HOME (proposal), or switch-on with the empty project (Section 5.2) |
 | 2 | The other screens for performing, such as the mixer | Their screen keys (OD-77) |
-| 3 | A track | The overview, with EDIT alone, which opens the selected track, or switch-on with the empty project (Section 5.2) |
+| 3 | A track | The overview, with EDIT alone, which opens the selected track |
 | 3 | The step editor of a clip | The overview, with the key of the clip held and EDIT |
 | 3 | The view of the four modulators of a track (OD-206) | The overview or a track, with LFO held and EDIT (assumption, Section 5.17) |
 | 3 | The settings of a clip | The overview, with GLO held and the key of the clip (proposal, Section 5.17) |
@@ -453,9 +453,9 @@ A tap on HOME leads from each screen to the one above it (OD-110). What it does 
 
 After switch-on, the animation with the large breakwater plays first (OD-54). Section 5.15 proposes how it ends.
 
-With saved projects, the list of projects appears after switch-on, and the unit does not remember which project was used last (OD-60). In the present version, the first project is selected. The owner has not decided this. One press of SEL or of its white key opens it.
+With saved projects, the list of projects appears after switch-on, and the unit does not remember which project was used last (OD-60). In the present version, the first place that is not empty is selected, even if its project cannot be opened. The owner has not decided this. One press of SEL or of its white key opens it.
 
-Without a saved project, the unit opens the empty project (Section 3.8) inside its first track. Every track of that project has an instrument, so the keys play at once, as the owner wished (Section 4.3). HOME leads to the overview, where the keys are silent as long as the clips are empty and no track is armed (Section 3.25).
+Without a saved project, the unit opens the empty project (Section 3.8) on the overview. The keys are silent there as long as the clips are empty and no track is armed (Section 3.25). Every track of that project has an instrument, so the keys play after EDIT has opened the selected track or REC has armed it. The present version therefore does not meet the wish that the keys sound at once after switch-on (Section 4.3). A start inside the first track would meet it (proposal, not built).
 
 ### 5.3. Saving and Loading
 

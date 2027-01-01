@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-31 |
+| Date | 2027-01-01 |
 | Applies to | The crates `vave-canvas`, `vave-ui`, `vave-demo`, and `vave-web`, the image `vave-prototype`, and the two pages |
 
 ## Abstract
@@ -290,7 +290,7 @@ EDIT opens the actions of the selected project: copying it, and deleting it afte
 - A small red exclamation mark on a card says that the newer version of this project is damaged, and that the older one opens. The damaged version keeps its place in the flash, so with 4 projects no other one can be saved. A deletion of the marked project makes room, and so does a save of it. If the older version is a deletion, the card shows the red forbidden sign, because nothing can open.
 - With a battery below the limit of the device, nothing writes (Section 5.14 of `docs/design/interface.md`): SAVE is dark, and so is SEL on the actions and on the green card of the question. If the open project has unsaved changes, opening another one then always leads to the question, with the red card selected, so that the user can discard them.
 
-An interface has the list only after a call of `Interface::offer_projects`. With a place for the session, the interface stays on its screen. Without one, it shows the list at once, and only SELECT, the white keys, SEL, and EDIT work there until a project is open (OD-60). The first project is then selected, because the unit does not remember which one was open last (OD-60). An image that cannot save leaves the call out, so that HOME does nothing on the overview while no track is armed, and SAVE does nothing anywhere. That is the setting of `vave-firmware` and of the test builds. `vave-firmware-store` makes the call.
+An interface has the list only after a call of `Interface::offer_projects`. With a place for the session, the interface stays on its screen. Without one, it shows the list at once, and only SELECT, the white keys, SEL, and EDIT work there until a project is open (OD-60). The first place that is not empty is then selected, because the unit does not remember which project was open last (OD-60). An image that cannot save leaves the call out, so that HOME does nothing on the overview while no track is armed, and SAVE does nothing anywhere. That is the setting of `vave-firmware` and of the test builds. `vave-firmware-store` makes the call.
 
 `Keeper` of `vave-demo` keeps the projects in the store of `vave-project`, in any flash that implements `ProjectFlash`. `write_project` turns the session into a `Project`, and `open_project` turns one back into a session. Both use the same tables as the sound, so a value that a screen gets later is stored without further code. A project keeps the song, the chops, the sounds, the insert effects, the delay and the reverb, the modulators, the macros, and the key tracking with their targets, the mixer with its mutes, the tempo, the key and the mode, the launch quantization, and the settings of a recording. A save writes the key and the mode of the project, also after a scene has set others. It leaves out:
 

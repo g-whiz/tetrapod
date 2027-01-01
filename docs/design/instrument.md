@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-31 |
+| Date | 2027-01-01 |
 | Applies to | The crates `vave-app` and `vave-panel`, and the display, the panel, and the main loop of `vave-firmware` |
 
 ## Abstract
@@ -14,7 +14,7 @@ The firmware images `vave-firmware` and `vave-firmware-test` run the interface a
 
 The owner decided that a unit with an audible build can be unplugged and played (OD-136). Everything else in this document is a proposal.
 
-The sounds are the four tracks and the mixer of `vave-engine`, which `vave-demo` connects with the interface (Section 4.1 of `docs/design/interface-code.md`). Both cores render them (Section 6.1). The song is lost when the unit is switched off, because nothing stores it.
+The sounds are the four tracks and the mixer of `vave-engine`, which `vave-demo` connects with the interface (Section 4.1 of `docs/design/interface-code.md`). Both cores render them (Section 6.1). In `vave-firmware`, the song is lost when the unit is switched off, because this image stores nothing. `vave-firmware-store` is the release build that saves projects (Section 7.1.5 of `docs/design/flash-storage.md`).
 
 ## 2. Terminology
 
@@ -813,11 +813,14 @@ What to try:
 
 What does nothing yet:
 
-- SAVE and ARP.
+- ARP, and in `vave-firmware` also SAVE. In `vave-firmware-store`, SAVE saves the project.
 - The screen for performance effects and the three screens without a use are empty.
 - PRESETS loads no presets, and ALGORITHM finds only one engine for a synthesizer. For a drum hit, both work.
 
-What is lost when the unit is switched off, and also after a reset by the watchdog: everything. Each start begins with the demo song again, so write down what you want to keep.
+What is lost when the unit is switched off, and also after a reset by the watchdog, depends on the build:
+
+- `vave-firmware` loses everything. Each start begins with the demo song again, so write down what you want to keep.
+- `vave-firmware-store` loses only what was not saved. It starts with the list of projects, or with an empty project if none is saved (Section 5.2 of `docs/design/interface.md`). The demo song plays only if the driver of the flash has found a fault at the start, and then nothing can be saved.
 
 If the sound stops and the lights go out, the firmware has crashed. It starts again by itself after about 8 s. If a short piece of sound repeats and the unit does not react, wait for up to about 10 s. Switch it off after that.
 

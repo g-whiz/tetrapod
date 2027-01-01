@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-31 |
+| Date | 2027-01-01 |
 | Applies to | Every agent and person that connects to, reads, or flashes the unit |
 
 ## Abstract
@@ -551,7 +551,7 @@ The lowest-level erase and program routine holds a fixed list of writable ranges
 
 The store is `0xEA000..0xFE000`, the 80 KiB for projects in Section 7.2 of `docs/design/architecture.md` (calculated). A build that saves nothing has an empty list and links no code that erases or programs flash. The gate refuses unsafe code in any file that the hashes do not cover, and a search for direct constants is a further net (Section 5.1 of `docs/design/flash-gate.md`).
 
-The store starts directly behind the unit data in `0xE8000..0xEA000`. The first sector of the store and the last sector of the unit data are neighbours, so the routine MUST compare the whole range of an erase with the list, and not only its first address (proposal). The owner allowed the running firmware to write the store on 2026-12-31 (OD-238). No running firmware has written there on the unit yet. The first write erases what stock V15 left there, which only the backups then hold.
+The store starts directly behind the unit data in `0xE8000..0xEA000`. The first sector of the store and the last sector of the unit data are neighbours, so the routine MUST compare the whole range of an erase with the list, and not only its first address (proposal). The owner allowed the running firmware to write the store on 2026-12-31 (OD-238). On the unit, a test build has written one sector there, which was blank (Section 4.2.3 of `docs/research/hardware.md`). Saves also erase sectors with data that stock V15 left there, which only the backups then hold.
 
 M-Bootloader does not stop an application that erases the boot area. Such a build would remove the way back through REC, so this check and the allow-list protect M-Bootloader too.
 
