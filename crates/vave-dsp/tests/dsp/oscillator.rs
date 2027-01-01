@@ -1,7 +1,7 @@
 use core::{f64::consts::PI, ops::Range};
 
 use vave_dsp::{
-    Frequency, Ramp,
+    Frequency, Ramp, TICK_FRAMES,
     oscillator::{Oscillator, Shape, Width},
 };
 
@@ -13,6 +13,8 @@ use crate::support::{
     splits::assert_splits_change_nothing,
     stability::assert_stays_finite,
 };
+
+mod widths;
 
 const HERTZ: f32 = 997.3;
 
@@ -97,6 +99,11 @@ struct Step {
     shape: Shape,
 }
 
+#[expect(clippy::cast_possible_truncation, reason = "an oscillator takes f32")]
+fn to_f32(value: f64) -> f32 {
+    value as f32
+}
+
 /// Returns the plain value of a wave with a pitch at a place in its cycle.
 fn plain(shape: Shape, turn: f64) -> f64 {
     match shape {
@@ -119,28 +126,38 @@ fn plain(shape: Shape, turn: f64) -> f64 {
     }
 }
 
-/// Replaces the steep part of a saw by a step if it lasts less than half a sample.
+/// Gives the steep part of a saw half a sample if it has less. Only the ends have a step.
 fn limited(shape: Shape, hertz: f32) -> Shape {
     let shortest = hertz / vave_dsp::SAMPLE_RATE / 2.0;
     match shape {
-        Shape::Saw(peak) if peak.value() < shortest => saw(0.0),
-        Shape::Saw(peak) if peak.value() > 1.0 - shortest => RISING_SAW,
+        Shape::Saw(Width::MIN | Width::MAX) => shape,
+        Shape::Saw(peak) => saw(peak.value().clamp(shortest, 1.0 - shortest)),
         _ => shape,
     }
 }
 
 /// Averages the plain waveform around each sample with a triangle that reaches to
 /// the sample before and to the one after, which is what the correction stands for. A new
-/// shape waits for the end of a cycle.
+/// shape waits for the end of a cycle. A width moves over a control tick, and a step is only the
+/// last sample of one.
 fn averaged(steps: &[Step]) -> Vec<f64> {
     const PARTS: u32 = 1024;
+    /// The oscillator counts its phase in whole parts of this size.
+    const UNITS: f64 = 4_294_967_296.0;
     let mut output = vec![0.0; steps.len() + 1];
     let mut phase = 0.0;
     let mut turns = 0.0;
     let mut shape = limited(steps[0].shape, steps[0].hertz);
+    let mut last = shape.width().value();
     for (place, step) in steps.iter().enumerate() {
         let increment = f64::from(step.hertz * (1.0 / vave_dsp::SAMPLE_RATE));
-        let next = limited(step.shape, step.hertz);
+        let increment = (increment * UNITS).floor() / UNITS;
+        let goal = step.shape.width().value();
+        let way = to_f32((turns + 1.0 - phase) / increment).min(1.0);
+        let left = (1.0 - way) / f32::from(TICK_FRAMES);
+        let moved = Width::limited(goal + (last - goal) * left);
+        let next = limited(step.shape.with_width(moved), step.hertz);
+        last = goal;
         for part in 0..PARTS {
             let time = (f64::from(part) + 0.5) / f64::from(PARTS);
             let position = phase + increment * time;

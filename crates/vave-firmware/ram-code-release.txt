@@ -54,6 +54,7 @@
 11vave_engine3kit3hit*5Sound5level
 11vave_engine11synthesizer*11Synthesizer17release_left_over
 8vave_dsp10oscillator*10Oscillator6render
+8vave_dsp10oscillator7between
 8vave_dsp6filter9responses*6Filter12process_mono
 8vave_dsp4gain*10StereoGain3add
 8vave_dsp4gain*10StereoGain14add_to_silence

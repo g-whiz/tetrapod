@@ -17,6 +17,8 @@ const STEEPEST: f32 = 8.0;
 /// The slope of a saw that ends in a step, for one unit of the phase.
 const SAW_SLOPE: f32 = 2.0 / TURN;
 const TURN: f32 = 4_294_967_296.0;
+/// Keeps a rounded quotient below the exact one.
+const BELOW_ONE: f32 = 0.999_999;
 const QUARTER: u32 = 1 << 30;
 const HALF_TURN: u32 = 1 << 31;
 
@@ -73,6 +75,15 @@ impl Shape {
         }
     }
 
+    /// Returns the width.
+    #[inline]
+    #[must_use]
+    pub const fn width(self) -> Width {
+        match self {
+            Self::Sine(width) | Self::Saw(width) | Self::Pulse(width) | Self::Noise(width) => width,
+        }
+    }
+
     /// Returns the place of the peak of a saw without a step, and 0 for every other wave.
     #[inline]
     fn peak(self) -> u32 {
@@ -83,21 +94,22 @@ impl Shape {
         }
     }
 
-    /// Returns the shape with a step in place of a steeper part of a saw that would last less
-    /// than half a sample.
+    /// Returns the shape with half a sample for the steeper part of a saw that would take less.
+    /// Only at its ends does the width give a step, because a step anywhere else would come
+    /// earlier or later than the part whose place it takes.
     #[inline(never)]
-    fn without_steep_part(self, increment: u32) -> Self {
+    fn with_limited_slope(self, increment: u32) -> Self {
         let Self::Saw(width) = self else {
             return self;
         };
-        if width == Width::MAX {
+        if matches!(width, Width::MIN | Width::MAX) {
             return self;
         }
         let (end, shortest) = (to_phase(width.value()), increment / 2);
         if end <= shortest {
-            Self::Saw(Width::MIN)
+            Self::Saw(Width::limited(to_f32(shortest) / TURN))
         } else if end >= u32::MAX - shortest {
-            Self::Saw(Width::MAX)
+            Self::Saw(Width::limited(1.0 - to_f32(shortest) / TURN))
         } else {
             self
         }
@@ -179,9 +191,15 @@ impl Picture {
 ///
 /// The pitch may change before each sample, and the phase goes on from where it is. A new
 /// width or shape waits for the end of the cycle, where all waves with a pitch meet at -1, so
-/// it does not click. The noise has no cycle: its width changes at once, it starts at once from
-/// the last sample, and another shape replaces it at once, where
-/// possible at a place of the wave with the last level of the noise.
+/// it does not click.
+///
+/// A new width moves in a straight line over the last control tick of the call that brings it, and
+/// each cycle gets the one at its start. Without the line, a width that moves from call to call
+/// would add false tones.
+///
+/// The noise has no cycle: its width changes at once, it starts at once from the last sample, and
+/// another shape replaces it at once, where possible at a place of the wave with the last level of
+/// the noise.
 ///
 /// # Examples
 ///
@@ -207,6 +225,8 @@ pub struct Oscillator {
     level: f32,
     /// The shape of the present cycle, or `None` before the first sample.
     shape: Option<Shape>,
+    /// The width at the end of the last call.
+    width: Width,
     random: Random,
 }
 
@@ -242,6 +262,7 @@ impl Oscillator {
             held: 0.0,
             level: 0.0,
             shape: None,
+            width: Width::MIN,
             random: Random::new(0),
         }
     }
@@ -294,11 +315,12 @@ impl Oscillator {
     #[inline]
     fn run(&mut self, shape: Shape, output: &mut [f32], put: impl Fn(&mut f32, f32)) {
         if let Shape::Noise(width) = shape {
-            self.shape = Some(shape);
+            (self.shape, self.width) = (Some(shape), width);
             self.run_noise(width, output, put);
             return;
         }
         if matches!(self.shape, None | Some(Shape::Noise(_))) {
+            self.width = shape.width();
             self.start(shape);
         }
         let mut rest = output;
@@ -315,13 +337,25 @@ impl Oscillator {
                 None | Some(Shape::Noise(_)) => return,
             };
         }
+        self.width = shape.width();
+    }
+
+    /// Returns the shape of a cycle that begins `past` samples before the last `left` ones of the
+    /// call.
+    #[inline]
+    fn moved(&self, shape: Shape, left: usize, past: f32) -> Shape {
+        if shape.width() == self.width {
+            shape
+        } else {
+            shape.with_width(between(self.width, shape.width(), left, past))
+        }
     }
 
     /// Starts a wave at the present phase, with half of the step to it in the next sample.
     #[cold]
     #[inline(never)]
     fn start(&mut self, shape: Shape) {
-        let shape = shape.without_steep_part(self.increment);
+        let shape = shape.with_limited_slope(self.increment);
         let was_noise = self.shape.is_some();
         self.shape = Some(shape);
         let line = Line::new(shape);
@@ -402,8 +436,12 @@ impl Oscillator {
                 put(sample, held);
                 level += step;
                 held = level;
-            } else if shape == Shape::Saw(width) {
-                let after = to_f32(next) / speed;
+                phase = next;
+                continue;
+            }
+            let after = to_f32(next) / speed;
+            let shape = self.moved(shape, rest.len(), after);
+            if shape == Shape::Saw(width) {
                 let before = 1.0 - after;
                 put(sample, held + start * (after * after));
                 level = start + step * after;
@@ -460,17 +498,19 @@ impl Oscillator {
                 phase = next;
                 continue;
             }
-            let mut next_peak = peak;
+            let (mut next_peak, mut new) = (peak, shape);
             if wraps {
-                let shape = shape.without_steep_part(increment);
-                next_peak = shape.peak();
+                new = self
+                    .moved(shape, rest.len(), to_f32(next) / speed)
+                    .with_limited_slope(increment);
+                next_peak = new.peak();
                 if !rises && next < next_peak {
-                    self.shape = Some(shape);
+                    self.shape = Some(new);
                 }
             }
             if wraps && (rises || next >= next_peak) {
                 (self.phase, self.held, self.level) = (phase, held, level);
-                put(sample, self.advance(shape));
+                put(sample, self.advance(new));
                 return rest;
             }
             let (past, start, slope);
@@ -528,6 +568,7 @@ impl Oscillator {
             rest = after;
             let next = phase.wrapping_add(increment);
             let past = if next < increment {
+                let shape = self.moved(shape, rest.len(), to_f32(next) / speed);
                 let next_end = match shape {
                     Shape::Pulse(width) => pulse_end(width),
                     _ => 0,
@@ -570,11 +611,14 @@ impl Oscillator {
     ) -> &'a mut [f32] {
         let mut clip = clip;
         let mut rest = output;
+        let mut is_new = false;
         loop {
+            let distance = self.phase.wrapping_neg();
             let frames = if shape == Shape::Sine(clip) {
                 rest.len()
+            } else if is_new {
+                cycle_after(distance, self.increment).min(rest.len())
             } else {
-                let distance = self.phase.wrapping_neg();
                 frames_before(distance, self.increment, rest.len())
             };
             let (even, after) = rest.split_at_mut(frames);
@@ -591,9 +635,11 @@ impl Oscillator {
             if after.is_empty() {
                 return &mut [];
             }
+            let ahead = to_f32(self.phase.wrapping_neg()) / to_f32(self.increment);
+            let shape = self.moved(shape, after.len(), -ahead);
             if let Shape::Sine(next) = shape {
                 self.shape = Some(shape);
-                clip = next;
+                (clip, is_new) = (next, true);
                 rest = after;
             } else {
                 let Some((sample, after)) = after.split_first_mut() else {
@@ -632,7 +678,7 @@ impl Oscillator {
         }
         if wraps {
             let Line { last, fall, .. } = line;
-            let shape = shape.without_steep_part(self.increment);
+            let shape = shape.with_limited_slope(self.increment);
             self.shape = Some(shape);
             line = Line::new(shape);
             spread.add_step(phase, speed, line.start - last);
@@ -654,6 +700,33 @@ const fn moved(phase: u32, increment: u32, frames: usize) -> u32 {
     phase.wrapping_add(increment.wrapping_mul(frames as u32))
 }
 
+/// Returns how many samples end before the cycle that begins after `distance` is over, or one less.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the quotient is not negative"
+)]
+#[inline(never)]
+fn cycle_after(distance: u32, increment: u32) -> usize {
+    ((to_f32(distance) + TURN) / to_f32(increment) * BELOW_ONE) as u32 as usize
+}
+
+/// Returns the width on the straight line that leads from `old` to `new` in the last control tick
+/// of a call.
+///
+/// Inside of this movement, no saw has the width of an end, whose step would be a jump there.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a call has far fewer samples than an f32 counts"
+)]
+#[inline(never)]
+fn between(old: Width, new: Width, left: usize, past: f32) -> Width {
+    const TICKS: f32 = 1.0 / TICK_FRAMES as f32;
+    let way = ((left as f32 + past) * TICKS).clamp(0.0, 1.0);
+    let width = new.value() + (old.value() - new.value()) * way;
+    Width::limited(width.clamp(f32::EPSILON, 1.0 - f32::EPSILON))
+}
+
 /// Returns how many of the next `limit` samples end before the phase has moved by `distance`, or
 /// one less. A division of integers would be exact and cost five times as much.
 #[expect(
@@ -663,7 +736,6 @@ const fn moved(phase: u32, increment: u32, frames: usize) -> u32 {
 )]
 #[inline]
 fn frames_before(distance: u32, increment: u32, limit: usize) -> usize {
-    const BELOW_ONE: f32 = 0.999_999;
     if limit <= 32 && distance / 32 > increment {
         return limit;
     }

@@ -11,3 +11,4 @@ mod spectra;
 mod stage;
 mod unisons;
 mod voice_limits;
+mod widths;

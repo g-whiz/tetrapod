@@ -44,6 +44,20 @@ impl Spectrum {
         self.within(band, except).fold(0.0, f64::max)
     }
 
+    /// Returns the largest amplitude in `band`, given in hertz, away from every multiple of
+    /// `spacing`.
+    pub(crate) fn peak_between_multiples(&self, band: Range<f64>, spacing: f64) -> f64 {
+        self.amplitudes
+            .iter()
+            .enumerate()
+            .map(|(place, amplitude)| (as_f64(place) * self.bin, *amplitude))
+            .filter(|(hertz, _)| {
+                let distance = hertz - (hertz / spacing).round() * spacing;
+                band.contains(hertz) && distance.abs() > LEAKAGE * self.bin
+            })
+            .fold(0.0, |peak, (_, amplitude)| peak.max(amplitude))
+    }
+
     /// Returns the power in `band`, given in hertz, away from the frequencies in
     /// `except`. A sine with an amplitude of 1 has a power of 0.5.
     pub(crate) fn power(&self, band: Range<f64>, except: &[f64]) -> f64 {
