@@ -7,6 +7,8 @@ use fm1_core::Bus as _;
 use fm1_soc::{Action, Soc, p33::P33};
 use vave_recovery::CrashMark;
 
+use vave_hal::simulated::{ERASE_REQUEST, PROGRAM_REQUEST};
+
 use crate::{
     block::{clock_ticks_at, with_clock_ticks},
     board::{Board, Stop},
@@ -1023,6 +1025,10 @@ impl Unit {
         }
     }
 
+    pub(crate) const fn board(&mut self) -> &mut Board {
+        &mut self.board
+    }
+
     /// Lets an exception come at the first instruction after the image has turned the flash
     /// window off and the chip has begun as many operations.
     pub(crate) fn crash_without_window(&mut self, operations: u32) -> Result<(), String> {
@@ -1091,7 +1097,9 @@ impl Unit {
             }
             let [request, found_place, found_number] =
                 [0, 4, 8].map(|offset| self.soc().read32(job + offset));
-            if !matches!(request, 1 | 2) || (found_place, found_number) != (place, number) {
+            if ![ERASE_REQUEST, PROGRAM_REQUEST].contains(&request)
+                || (found_place, found_number) != (place, number)
+            {
                 continue;
             }
             for (place, number) in others(request) {

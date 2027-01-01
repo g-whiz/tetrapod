@@ -43,7 +43,7 @@ const ROM_REQUEST_ADDRESS: u32 = 0x01c7_fd80;
 /// The text that makes the ROM enter download mode.
 pub(crate) const DOWNLOAD_MODE: &[u8; 16] = b"usb_update_mode\0";
 
-const CORE_RESET: u32 = 0x1_0000;
+pub(crate) const CORE_RESET: u32 = 0x1_0000;
 const RESET_CORES: u32 = 1 << 4;
 
 const USB_CONTROL: u32 = 0x1_1800;
@@ -56,7 +56,7 @@ const AUDIO_RUN: u32 = 1 << 11;
 pub(crate) const AUDIO_MEMORY: u32 = 0x1_2e1c;
 /// The words in a half of the buffer, which holds one block with a word for each of the two
 /// channels of a frame.
-const AUDIO_HALF_WORDS: u32 = 0x1_2e20;
+pub(crate) const AUDIO_HALF_WORDS: u32 = 0x1_2e20;
 
 const WATCHDOG_ENABLE: u8 = 1 << 4;
 /// The register in the power domain that holds what the expiry of the watchdog
@@ -784,6 +784,8 @@ impl BoardBus {
             .then(|| self.wrong_mode_since.unwrap_or(self.soc.periph.cycles));
     }
 
+    /// Notes a request to reset the cores. The chip carries it out at once. Here the image goes on
+    /// until the watchdog expires, and may repeat the request.
     fn write_core_reset(&mut self, value: u32) {
         let store = self.store.as_ref();
         let is_waiting = store.is_some_and(|store| store.lets_second_processor_wait());
@@ -797,7 +799,7 @@ impl BoardBus {
             if let Some(store) = &mut self.store {
                 store.note_core_reset(now);
             }
-        } else {
+        } else if changed != 0 || value & RESET_CORES == 0 {
             self.misuse = Some(format!(
                 "the image changed the bits {changed:#x} of the core reset register"
             ));

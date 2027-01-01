@@ -50,6 +50,7 @@ mod reports;
 mod routine;
 #[cfg(feature = "simulated-chip")]
 pub mod simulated;
+mod step;
 pub mod store_range;
 
 #[cfg(all(not(target_os = "none"), feature = "flash-read"))]
@@ -58,6 +59,6 @@ pub use absent::Device;
 pub use device::Device;
 pub use flash::{Found, HEADER_WORDS, Hardware, StoreFlash};
 pub use refusal::Refusal;
-pub use registers::{RamWord, Register, Registers};
+pub use registers::{RamWord, Register, Registers, Since};
 pub use reports::{Reporter, Reports};
 pub use routine::{Facts, Job, Look};

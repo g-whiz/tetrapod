@@ -17,7 +17,7 @@ use vave_emulator_runner::{
     check_saving, check_scenes, check_store, compare_cost_table, emulator_package,
     holds_log_register, largest_stages, measure_cost, measure_drawing, measure_songs,
     measure_songs_in_time, record, record_scenes, record_songs, report_ram_timing, step_8,
-    time_instructions,
+    time_instructions, try_all_jumps,
 };
 use vave_kernels::{BLOCK_FRAMES, RESULTS_END, load::Stage};
 use vave_ram_timing::{CASES, FIRST_COMMAND, IMAGE_START, RESULT_WORDS, RESULTS_START, Results};
@@ -242,6 +242,7 @@ fn main() -> io::Result<ExitCode> {
         ("drawing-cost", [image]) => drawing_cost(image),
         ("prototype", [image]) => prototype(image),
         ("store", [image]) => store(image),
+        ("store-jumps", [image]) => store_jumps(image),
         ("saving", [image]) => saving(image),
         (name, [release, test]) if recovery_check(name).is_some() => recovery(name, release, test),
         ("recovery-block", [release, test, core]) => recovery_block(release, test, core),
@@ -270,6 +271,14 @@ fn prototype(image: &[u8]) -> Result<String, String> {
 fn store(image: &[u8]) -> Result<String, String> {
     check_store(image).map_err(|error| error.to_string())?;
     Ok("saves projects, and writes nothing but the store".to_owned())
+}
+
+fn store_jumps(image: &[u8]) -> Result<String, String> {
+    let lines = try_all_jumps(image).map_err(|error| error.to_string())?;
+    Ok(format!(
+        "no jump reaches outside the store\n{}",
+        lines.join("\n")
+    ))
 }
 
 fn report(names: &str, outcome: Result<String, String>) -> io::Result<ExitCode> {

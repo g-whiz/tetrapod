@@ -158,6 +158,15 @@ fn mark_places() -> [u32; SectorMark::WORDS] {
     [start, start + 4]
 }
 
+/// Saves a project in a place that holds other bytes, and lets `run` do the rest.
+pub(crate) fn with_save<T>(image: &[u8], run: impl FnOnce(&mut Board) -> Checked<T>) -> Checked<T> {
+    let image = with_clock_ticks(image, clock_ticks_at(NOMINAL_MHZ));
+    let mut unit = Unit::new(&image)?;
+    unit.change(STEPS[0])?;
+    unit.tap(SAVE)?;
+    run(&mut unit.script.board)
+}
+
 /// A unit with the firmware that saves projects.
 struct Unit<'a> {
     image: &'a [u8],

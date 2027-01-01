@@ -28,17 +28,17 @@ use vave_hal::{
 
 pub(crate) const FLASH_BASE: u32 = 0x4_020c;
 pub(crate) const CACHE: u32 = 0x01ee_e008;
-const DESCRAMBLING: u32 = 0x4_0300;
+pub(crate) const DESCRAMBLING: u32 = 0x4_0300;
 const PLAIN_LAST: u32 = 0x4_0308;
 const PLAIN_FIRST: u32 = 0x4_030c;
-const SPI: Range<u32> = 0x1_1c00..0x1_1c0c;
+pub(crate) const SPI: Range<u32> = 0x1_1c00..0x1_1c0c;
 pub(crate) const PORT_D_OUTPUT: u32 = 0x5_00c0;
 
 const CACHE_IDLE: u32 = 1 << 14;
 /// The bit of the control word of SPI0 that shows the end of a byte.
-const BYTE_IS_SENT: u32 = 1 << 15;
+pub(crate) const BYTE_IS_SENT: u32 = 1 << 15;
 /// How long SPI0 takes for a byte at 13.3 MHz, 0.6 us.
-const BYTE_CYCLES: u64 = CYCLES_PER_MS * 6 / 10_000;
+pub(crate) const BYTE_CYCLES: u64 = CYCLES_PER_MS * 6 / 10_000;
 
 const WINDOW: Range<u32> = FLASH_WINDOW..FLASH_WINDOW + 0x0100_0000;
 const SHOWN: Range<u32> = window_address(STORE.start)..window_address(STORE.end);
@@ -48,6 +48,11 @@ const LINE: u32 = 32;
 pub(crate) const CYCLES_PER_MS: u64 = 240_000;
 /// How many cycles pass at each read of the timer while the image waits for nothing, 40 us.
 const HOPELESS_CYCLES: u64 = 9_600;
+/// Returns what the image reads in place of the control register of SPI0.
+pub(crate) type SpiFault = fn(u32) -> u32;
+/// After so many looks at the timer without a write, a routine waits for a reset. Each wait for the
+/// chip ends sooner.
+const LOOKS_OF_A_LONG_WAIT: u32 = 1_000;
 /// Longer than the work between two looks at the chip, 5 ms at 240 MHz.
 const PAUSE_CYCLES: u64 = 1_200_000;
 /// The key of no unit.
@@ -85,10 +90,10 @@ pub(crate) struct WrongControl {
 
 /// The only commands of a build that reads: the bytes at an address, both status registers, and
 /// the identifier.
-const READING_COMMANDS: [u8; 4] = [READ, 0x05, 0x35, 0x9f];
+pub(crate) const READING_COMMANDS: [u8; 4] = [READ, 0x05, 0x35, 0x9f];
 /// The only further commands of a build while it may write: the permission and its end, the
 /// erase of a sector, the program of a page, and the two that reset the chip.
-const WRITING_COMMANDS: [u8; 6] = [0x02, 0x04, 0x06, 0x20, 0x66, 0x99];
+pub(crate) const WRITING_COMMANDS: [u8; 6] = [0x02, 0x04, 0x06, 0x20, 0x66, 0x99];
 
 const READ: u8 = 0x03;
 /// The bytes of the command itself and of its address.
@@ -150,7 +155,7 @@ impl Beginning {
     reason = "each one is a fault or a state of its own, and they are independent"
 )]
 pub(crate) struct StoreBoard {
-    facts: Facts,
+    pub(crate) facts: Facts,
     use_of_chip: Use,
     /// Whether the image can use the chip now, so that every instruction has to be looked at.
     /// An image that looks at its start sets the entry of exceptions first, and once more later,
@@ -173,6 +178,7 @@ pub(crate) struct StoreBoard {
     /// Registers that read as these words, whatever the image writes.
     pub(crate) fixed: BTreeMap<u32, u32>,
     pub(crate) wrong_control: Option<WrongControl>,
+    pub(crate) spi_fault: Option<SpiFault>,
     pub(crate) ignores_plain_range: bool,
     /// How often the count of the crystal reads the same after the image has set the entry of
     /// exceptions. It does so just before it starts the driver.
@@ -188,6 +194,8 @@ pub(crate) struct StoreBoard {
     pub(crate) has_bus_fault: bool,
     /// How many looks at the second processor find it held, before one finds it running.
     pub(crate) held_looks: Option<u32>,
+    /// How many looks at the timer came since the last write to a register.
+    looks_at_timer: u32,
     shown: Vec<u8>,
     control: u32,
     wrong_reads: u32,
@@ -266,6 +274,7 @@ impl StoreBoard {
             log: Vec::new(),
             fixed: BTreeMap::from([(FLASH_BASE, 0x4000), (CACHE, CACHE_IDLE)]),
             wrong_control: None,
+            spi_fault: None,
             ignores_plain_range: false,
             stopped_timer_reads: 0,
             cut_in: None,
@@ -275,6 +284,7 @@ impl StoreBoard {
             ram_code: 0..0,
             has_bus_fault: false,
             held_looks: None,
+            looks_at_timer: 0,
             shown: vec![0; index(STORE.end - STORE.start)],
             control: facts.control,
             wrong_reads: 0,
@@ -415,14 +425,19 @@ impl StoreBoard {
 
     /// Lets the time pass faster at a read of the timer when the image can only wait for the end
     /// of its limit.
-    pub(crate) fn pass_time(&self, soc: &mut Soc, address: u32) {
-        let is_hopeless = self.port.has_failed()
+    pub(crate) fn pass_time(&mut self, soc: &mut Soc, address: u32) {
+        if address != TIMER4_COUNT || self.control != 0 && self.wrong_control.is_none() {
+            return;
+        }
+        self.looks_at_timer += 1;
+        let is_hopeless = self.looks_at_timer > LOOKS_OF_A_LONG_WAIT
+            || self.port.has_failed()
             || self.port.is_busy(u64::MAX)
             || self
                 .port
                 .stuck_answer()
                 .is_some_and(|answer| answer & 1 != 0);
-        if address == TIMER4_COUNT && self.control == 0 && is_hopeless {
+        if is_hopeless {
             soc.add_ticks(HOPELESS_CYCLES);
         }
     }
@@ -569,11 +584,13 @@ impl StoreBoard {
             _ if SPI.contains(&address) => {
                 let word = self.port.read(address - SPI.start);
                 let is_sending = address == SPI.start && self.now < self.byte_ends;
-                Some(if is_sending {
+                let word = if is_sending {
                     word & !BYTE_IS_SENT
                 } else {
                     word
-                })
+                };
+                let fault = self.spi_fault.filter(|_| address == SPI.start);
+                Some(fault.map_or(word, |fault| fault(word)))
             }
             _ => None,
         }
@@ -637,6 +654,7 @@ impl StoreBoard {
     /// Takes a write, and returns whether the emulator does not need it.
     pub(crate) fn write(&mut self, soc: &mut Soc, address: u32, value: u32) -> bool {
         let now = soc.periph.cycles;
+        self.looks_at_timer = 0;
         if self.fixed.contains_key(&address) {
             if address != EXCEPTION_VECTOR {
                 self.report(format!("the image writes the register {address:#07x}"));

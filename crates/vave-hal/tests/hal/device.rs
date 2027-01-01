@@ -3,7 +3,7 @@ use std::collections::HashSet;
 
 use vave_hal::{
     Facts, HEADER_WORDS, Hardware, Job, Look, RamWord, Refusal, Register, Registers, Reporter,
-    Reports,
+    Reports, Since,
     simulated::{self, CHIP_BYTES, Command, Extent, FlashPort, HAS_RESET, Variant},
     store_range::{STORE, place_address, window_address},
 };
@@ -84,6 +84,43 @@ pub(crate) struct Settings {
 /// What a fault makes of an address and its inverse.
 pub(crate) type HeldFault = fn(u32, u32) -> (u32, u32);
 
+/// The time after which the watchdog resets the cores.
+const WATCHDOG: u64 = 8_000 * 24_000;
+const ENABLE: u32 = 1 << 3;
+const FINISHED: u32 = 1 << 15;
+
+fn register_at(address: u32) -> Register {
+    [
+        Register::FLASH_CONTROL,
+        Register::PORT_D_OUTPUT,
+        Register::SPI_CONTROL,
+        Register::SPI_DATA,
+    ]
+    .into_iter()
+    .find(|register| register.address() == address)
+    .expect("the driver uses only these registers by their addresses")
+}
+
+/// A step that does not return to that in front of a command, as after a jump over its reset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StepFault {
+    /// After so many more commands.
+    After(u32),
+    Lost,
+}
+
+/// What the control register of SPI0 shows wrong.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SpiFault {
+    /// A byte has always ended.
+    Finished,
+    /// SPI0 is always off.
+    Off,
+    /// The transfer with this number, counted from 1, ends at once, but later looks show no end.
+    EndsAt(u32),
+    NeverEnds,
+}
+
 /// A device with a simulated chip, whose time is the count of the crystal.
 #[derive(Clone, Debug)]
 pub(crate) struct SimulatedDevice {
@@ -108,6 +145,8 @@ pub(crate) struct SimulatedDevice {
     /// The chip and its memory at the moment of a loss of power. The code goes on for nothing.
     pub(crate) lost: Option<Box<(FlashPort, Vec<u8>, u64)>>,
     pub(crate) resets: u32,
+    /// When the routine began to wait for the reset of the cores.
+    stops_since: Option<u64>,
     /// The power goes in the erase or program with this number, counted from 1.
     pub(crate) loses_power_in: Option<u32>,
     /// An interrupt reports right after each look at the clock.
@@ -124,6 +163,8 @@ pub(crate) struct SimulatedDevice {
     /// How often the controller has been turned on, and how often it has got its setting.
     pub(crate) window_starts: u32,
     pub(crate) window_settings: u32,
+    /// The controller goes off again behind the start with this number.
+    pub(crate) loses_window_after: Option<u32>,
     /// The first erase or program with this code stops the counter of the crystal.
     pub(crate) stops_timer_in: Option<u8>,
     /// When the counter of the crystal stopped.
@@ -138,6 +179,16 @@ pub(crate) struct SimulatedDevice {
     /// The cache keeps every line from the discard with this number on, counted from 0.
     pub(crate) loses_discards_from: Option<u32>,
     pub(crate) discards: u32,
+    /// The end of a command after which the step stays as it is.
+    pub(crate) step_fault: Option<StepFault>,
+    /// The transfer with this number, counted from 1, finds a step that does not fit.
+    pub(crate) lost_transfer: Option<u32>,
+    pub(crate) transfers: u32,
+    pub(crate) spi_fault: Option<SpiFault>,
+    /// The end of a command with this number, counted from 1, leaves the chip selected.
+    pub(crate) kept_selected: Option<u32>,
+    /// The bytes since the chip was selected, or nothing if it is not.
+    sent: Option<u32>,
     /// The erases and programs that the chip has begun.
     begun: u32,
     reports: &'static Reports,
@@ -200,6 +251,7 @@ impl SimulatedDevice {
             has_reset: false,
             lost: None,
             resets: 0,
+            stops_since: None,
             loses_power_in: None,
             reports_after_clock: false,
             plays_in: None,
@@ -208,6 +260,7 @@ impl SimulatedDevice {
             keeps_cache_busy_after: None,
             window_starts: 0,
             window_settings: 0,
+            loses_window_after: None,
             stops_timer_in: None,
             stopped_at: None,
             holds: 0,
@@ -215,6 +268,12 @@ impl SimulatedDevice {
             held_fault: None,
             loses_discards_from: None,
             discards: 0,
+            step_fault: None,
+            lost_transfer: None,
+            transfers: 0,
+            spi_fault: None,
+            kept_selected: None,
+            sent: None,
             begun: 0,
             reports: Box::leak(Box::default()),
         };
@@ -315,6 +374,29 @@ impl SimulatedDevice {
         (self.control ^ CONTROL) & STABLE == 0
     }
 
+    /// Gives SPI0 a byte if the step that was `taken` is `HERE`.
+    fn send_step<const HERE: u32>(
+        &mut self,
+        step: &mut u32,
+        taken: u32,
+        byte: u32,
+        next: u32,
+    ) -> bool {
+        if self.loses_step() || taken != HERE {
+            return false;
+        }
+        self.sent = self.sent.map(|sent| sent + 1);
+        Registers::write(self, Register::SPI_DATA, byte);
+        *step = next.wrapping_add(simulated::ON_ITS_WAY);
+        true
+    }
+
+    /// Counts a transfer, and returns whether a fault takes its step away.
+    fn loses_step(&mut self) -> bool {
+        self.transfers += 1;
+        self.lost_transfer == Some(self.transfers)
+    }
+
     fn run(&mut self, run: impl FnOnce(&mut Self) -> u32) -> u32 {
         assert!(!self.has_reset, "the device goes on after a reset");
         let gates = self.gates;
@@ -364,7 +446,23 @@ impl Registers for SimulatedDevice {
             Register::PORT_D_DIRECTION => self.settings.port_d.1,
             Register::PIN_OWNER => self.owner,
             Register::CORE_RESET => 0x100,
-            Register::SPI_CONTROL | Register::SPI_SPEED | Register::SPI_DATA => {
+            Register::SPI_CONTROL => {
+                let mut word = self.port.read(0);
+                match self.spi_fault {
+                    Some(SpiFault::Finished) => word |= FINISHED,
+                    Some(SpiFault::Off) => word &= !ENABLE,
+                    Some(SpiFault::EndsAt(number))
+                        if number == self.transfers && self.sent.is_some() =>
+                    {
+                        word |= FINISHED;
+                        self.spi_fault = Some(SpiFault::NeverEnds);
+                    }
+                    Some(SpiFault::NeverEnds) if self.sent.is_some() => word &= !FINISHED,
+                    Some(SpiFault::EndsAt(_) | SpiFault::NeverEnds) | None => {}
+                }
+                word
+            }
+            Register::SPI_SPEED | Register::SPI_DATA => {
                 let offset = register.address() - Register::SPI_CONTROL.address();
                 self.port.read(offset)
             }
@@ -401,9 +499,20 @@ impl Registers for SimulatedDevice {
                 }
             }
             Register::PORT_D_OUTPUT => {
+                let value = match &mut self.kept_selected {
+                    Some(0) => value & !1,
+                    Some(ends) => {
+                        *ends -= value & 1;
+                        value & !u32::from(*ends == 0)
+                    }
+                    None => value,
+                };
                 self.settings.port_d.0 = value;
                 let is_selected = (value | self.settings.port_d.1) & 1 == 0;
                 assert!(!is_selected || self.control == 0, "the window is on");
+                let is_step_lost = self.step_fault == Some(StepFault::Lost);
+                assert!(!is_selected || !is_step_lost, "the step is wrong");
+                self.sent = is_selected.then_some(self.sent.unwrap_or(0));
                 let command = self.port.select(is_selected, self.time, &mut self.memory);
                 self.log.extend(command);
                 let has_begun = command.is_some_and(|command| command.has_effect);
@@ -416,7 +525,12 @@ impl Registers for SimulatedDevice {
                     self.lost = Some(Box::new(state));
                 }
             }
-            Register::PORT_D_DIRECTION => self.settings.port_d.1 = value,
+            Register::PORT_D_DIRECTION => {
+                self.settings.port_d.1 = value;
+                if self.loses_window_after == Some(self.window_starts) {
+                    self.control = 0;
+                }
+            }
             Register::PIN_OWNER => self.owner = value,
             Register::CORE_RESET => {
                 assert_eq!(value, 0x110);
@@ -476,8 +590,125 @@ impl Registers for SimulatedDevice {
         }
     }
 
+    fn hold_all(&mut self, [address, inverse, byte, step]: [u32; 4]) -> [u32; 4] {
+        let (address, inverse) = self.hold(address, inverse);
+        [address, inverse, byte, step]
+    }
+
     fn send_held(&mut self, byte: u32) {
         Registers::write(self, Register::SPI_DATA, byte);
+    }
+
+    fn load(&mut self, word: &u32) -> u32 {
+        *word
+    }
+
+    fn store(&mut self, word: &mut u32, value: u32) {
+        *word = value;
+    }
+
+    fn sector(&mut self, address: u32) -> u32 {
+        address >> 12
+    }
+
+    fn is_step<const HERE: u32>(&mut self, step: &u32) -> bool {
+        *step == HERE
+    }
+
+    fn move_step(&mut self, step: &mut u32, distance: u32) {
+        *step = step.wrapping_add(distance);
+    }
+
+    fn send_any<const HERE: u32>(&mut self, step: &mut u32, byte: u32) -> bool {
+        let taken = self.take_step(step);
+        self.send_step::<HERE>(step, taken, byte, HERE)
+    }
+
+    fn send<const HERE: u32, const NEXT: u32, const VALUE: u8>(&mut self, step: &mut u32) -> bool {
+        let taken = self.take_step(step);
+        self.send_step::<HERE>(step, taken, VALUE.into(), NEXT)
+    }
+
+    fn take_step(&mut self, step: &u32) -> u32 {
+        let control = Registers::read(self, Register::SPI_CONTROL);
+        if control & (ENABLE | FINISHED) == ENABLE {
+            *step
+        } else {
+            0
+        }
+    }
+
+    fn send_held_counted<const HERE: u32, const NEXT: u32>(
+        &mut self,
+        step: &mut u32,
+        taken: u32,
+        before: u32,
+        byte: u32,
+    ) -> bool {
+        let taken = taken.wrapping_sub(before);
+        self.send_step::<HERE>(step, taken, byte, NEXT.wrapping_add(byte))
+    }
+
+    fn finish_step(&mut self, step: &mut u32) {
+        let control = Registers::read(self, Register::SPI_CONTROL);
+        let missing = !control & FINISHED;
+        *step = step.wrapping_sub(simulated::ON_ITS_WAY + missing);
+    }
+
+    fn forget_byte<const HERE: u32>(&mut self, step: &mut u32) {
+        *step = (step.wrapping_sub(HERE) >> 8).wrapping_add(HERE);
+    }
+
+    fn end_command<const HERE: u32, const NEXT: u32>(&mut self, step: &mut u32) {
+        if *step != HERE || self.settings.port_d.0 & 1 == 0 {
+            return;
+        }
+        self.step_fault = match self.step_fault {
+            Some(StepFault::After(1)) => Some(StepFault::Lost),
+            Some(StepFault::After(ends)) => Some(StepFault::After(ends - 1)),
+            Some(StepFault::Lost) | None => None,
+        };
+        if self.step_fault != Some(StepFault::Lost) {
+            *step = NEXT;
+        }
+    }
+
+    fn begin_steps(&mut self, step: &mut u32) {
+        let is_on = Registers::read(self, Register::FLASH_CONTROL) & 1;
+        *step = simulated::COMMAND - 1 + is_on;
+    }
+
+    fn reset_after<const TICKS: u32>(&mut self, since: &Since) -> bool {
+        let now = Registers::read(self, Register::TIMER4_COUNT);
+        let first = *self.stops_since.get_or_insert(self.time);
+        if self.time - first >= WATCHDOG {
+            self.has_reset = true;
+            self.resets += 1;
+        } else if since.count == !since.inverse && now.wrapping_sub(since.count) >= TICKS {
+            Registers::write(self, Register::CORE_RESET, 0x110);
+            self.resets += 1;
+        } else {
+            self.pass(MILLISECOND);
+        }
+        self.has_reset
+    }
+
+    fn read_at<const ADDRESS: u32>(&mut self) -> u32 {
+        Registers::read(self, register_at(ADDRESS))
+    }
+
+    fn write_at<const ADDRESS: u32>(&mut self, word: u32) {
+        Registers::write(self, register_at(ADDRESS), word);
+    }
+
+    fn hide_window(&mut self) {
+        Registers::write(self, Register::FLASH_CONTROL, 0);
+    }
+
+    fn show_window<const HERE: u32>(&mut self, step: &u32, setting: u32) {
+        if *step == HERE {
+            Registers::write(self, Register::FLASH_CONTROL, setting);
+        }
     }
 
     fn close_gates(&mut self) -> u32 {
@@ -553,7 +784,12 @@ impl Hardware for SimulatedDevice {
         if let Some((place, number)) = self.numbers {
             simulated::set_numbers(job, place, number);
         }
-        self.run(|device| simulated::write(device, job))
+        let code = self.run(|device| simulated::write(device, job));
+        assert!(
+            self.has_reset || self.has_window(),
+            "the interrupts come back without the window"
+        );
+        code
     }
 
     fn remove_writer(&mut self) {

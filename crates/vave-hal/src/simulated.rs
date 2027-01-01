@@ -8,7 +8,8 @@ use core::sync::atomic::AtomicU32;
 
 use crate::{
     Facts, Job, Look, Refusal, Registers,
-    routine::{self, RESET},
+    routine::{self, RESET, Request},
+    step,
     store_range::STORE,
 };
 
@@ -16,8 +17,19 @@ use crate::{
 pub const CHIP_BYTES: usize = 1 << 20;
 /// The code that a simulated routine returns after it has reset the cores.
 pub const HAS_RESET: u32 = RESET;
+/// The number with which the driver asks its routine for an erase.
+pub const ERASE_REQUEST: u32 = Request::Erase as u32;
+/// The number with which it asks for a program.
+pub const PROGRAM_REQUEST: u32 = Request::Program as u32;
+
+/// The step in front of a command.
+pub const COMMAND: u32 = step::COMMAND;
+/// Is added to the next step as long as the byte in front of it is on its way.
+pub const ON_ITS_WAY: u32 = step::ON_ITS_WAY;
 
 const PAGE: usize = 256;
+/// The chip ignores the bits of an address above these.
+const LAST_ADDRESS: u32 = 0xf_ffff;
 const SECTOR: usize = 4096;
 
 const BUSY: u8 = 1;
@@ -81,9 +93,9 @@ pub fn look(registers: &mut impl Registers, look: &mut Look) -> u32 {
     routine::look(registers, look)
 }
 
-/// Runs the writing routine with simulated registers, and returns its code.
+/// Runs the writing routine with simulated registers and closed gates, and returns its code.
 pub fn write(registers: &mut impl Registers, job: &Job<'_>) -> u32 {
-    routine::write(registers, job)
+    routine::with_closed_gates(registers, |registers| routine::write(registers, job))
 }
 
 /// Makes the checks before a write with simulated registers.
@@ -252,6 +264,9 @@ pub struct FlashPort {
     /// The number of bytes that the bus still finishes, if it fails.
     good_bytes: Option<u32>,
     is_selected: bool,
+    /// The bits of a byte that the chip has got, and their number.
+    bits: u8,
+    bit_count: u8,
     code: u8,
     bytes: usize,
     address: u32,
@@ -278,6 +293,8 @@ impl FlashPort {
             data: 0,
             good_bytes: None,
             is_selected: false,
+            bits: 0,
+            bit_count: 0,
             code: 0,
             bytes: 0,
             address: 0,
@@ -404,17 +421,65 @@ impl FlashPort {
         self.good_bytes = None;
     }
 
-    /// Selects the chip or ends its command, and returns the command that has ended.
+    /// Gives the chip the first `count` bits of a byte, whatever the settings of SPI0 are.
+    pub fn shift_in(&mut self, byte: u8, count: u8, now: u64, memory: &mut [u8]) {
+        for place in 0..count.min(8) {
+            self.bits = self.bits << 1 | byte << place >> 7;
+            self.bit_count += 1;
+            if self.bit_count == 8 {
+                self.bit_count = 0;
+                self.take_byte(self.bits, now, memory);
+            }
+        }
+    }
+
+    fn take_byte(&mut self, byte: u8, now: u64, memory: &mut [u8]) {
+        self.settle(now, memory);
+        let (control, speed) = (self.control, self.speed);
+        (self.control, self.speed) = (MODE, SPEED);
+        let received = self.exchange(byte, now, memory);
+        let has_answer = control & RECEIVES != 0;
+        self.data = if has_answer { received } else { byte }.into();
+        (self.control, self.speed) = (control, speed);
+    }
+
+    /// Shows the end of a byte.
+    pub const fn show_end(&mut self) {
+        self.control |= FINISHED;
+    }
+
+    /// Returns the first byte of the present command and how many the chip has, or nothing if
+    /// the chip is not selected.
+    #[must_use]
+    pub const fn received(&self) -> Option<(u8, usize)> {
+        if self.is_selected {
+            Some((self.code, self.bytes))
+        } else {
+            None
+        }
+    }
+
+    /// Returns when the present operation ends, or nothing if it never does.
+    #[must_use]
+    pub const fn ready_at(&self) -> Option<u64> {
+        self.busy_until
+    }
+
+    /// Selects the chip or ends its command, and returns the command that has ended. The chip
+    /// ignores a command that ends in the middle of a byte.
     pub fn select(&mut self, is_selected: bool, now: u64, memory: &mut [u8]) -> Option<Command> {
         self.settle(now, memory);
-        let was_selected = core::mem::replace(&mut self.is_selected, is_selected);
-        if is_selected && !was_selected {
+        if core::mem::replace(&mut self.is_selected, is_selected) == is_selected {
+            return None;
+        }
+        if is_selected {
             (self.code, self.bytes, self.address) = (0, 0, 0);
             if self.operation.is_none() {
                 self.page = [0xff; PAGE];
             }
         }
-        if is_selected || !was_selected || self.bytes == 0 {
+        let is_cut_off = core::mem::take(&mut self.bit_count) != 0;
+        if is_selected || self.bytes == 0 || is_cut_off {
             return None;
         }
         let status = self.first_status(now);
@@ -480,13 +545,13 @@ impl FlashPort {
                 self.status[0] |= MAY_WRITE;
             }
             0x04 if self.bytes == 1 => self.status[0] &= !MAY_WRITE,
-            0x20 if self.bytes == 4 && may_write && !self.protects(self.address) => {
+            0x20 if self.bytes == 4 && may_write && !self.protects(self.address & LAST_ADDRESS) => {
                 self.operation = Some(Operation::Erase(start & !(SECTOR - 1)));
                 self.busy_until = lasts(self.variant.erase_time);
                 self.operations += 1;
                 return true;
             }
-            0x02 if self.bytes > 4 && may_write && !self.protects(self.address) => {
+            0x02 if self.bytes > 4 && may_write && !self.protects(self.address & LAST_ADDRESS) => {
                 self.operation = Some(Operation::Program(start & !(PAGE - 1)));
                 self.busy_until = lasts(self.variant.program_time);
                 self.operations += 1;

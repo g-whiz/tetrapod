@@ -84,4 +84,5 @@ crates/vave-hal/src/refusal.rs
 crates/vave-hal/src/registers.rs
 crates/vave-hal/src/reports.rs
 crates/vave-hal/src/routine.rs
+crates/vave-hal/src/step.rs
 crates/vave-hal/src/store_range.rs

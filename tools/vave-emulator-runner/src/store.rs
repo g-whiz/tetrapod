@@ -1,9 +1,12 @@
-use core::{error::Error, fmt};
+extern crate alloc;
+
+use alloc::collections::BTreeMap;
+use core::{cmp::Reverse, error::Error, fmt};
 
 use fm1_core::Bus as _;
 use vave_hal::{
     Refusal,
-    simulated::{CHIP_BYTES, Command, Extent, FlashPort, Variant},
+    simulated::{CHIP_BYTES, Command, ERASE_REQUEST, Extent, FlashPort, PROGRAM_REQUEST, Variant},
     store_range::{Unit, address},
 };
 use vave_store_check::{
@@ -12,13 +15,20 @@ use vave_store_check::{
 };
 
 use crate::{
+    block::names_feature,
     board::{Board, Call, Stop},
     bus::{AUDIO_MEMORY, COPY_CONTROL, DOWNLOAD_MODE, FLASH_CONTROL},
     cpu1::{CPU1_CONTROL, EXCEPTION_VECTOR},
+    flash_sector,
+    jumps::{
+        Early, Jumps, Purpose, SPI_ENABLE, Start, Wrong, all_targets, few_targets, try_in_threads,
+    },
     machine::{FLASH_WINDOW, describe_log},
+    saving,
     store_board::{
-        APPLICATION_AREA_END, CACHE, Checked, FLASH_BASE, OLD_DATA, Scenario, StoreBoard, Use,
-        VARIANT, WrongControl, chip, ensure, index, size_of_image, store_places,
+        APPLICATION_AREA_END, BYTE_IS_SENT, CACHE, Checked, FLASH_BASE, OLD_DATA, Scenario,
+        SpiFault, StoreBoard, Use, VARIANT, WrongControl, chip, ensure, index, size_of_image,
+        store_places,
     },
 };
 
@@ -78,6 +88,18 @@ struct Saver {
 }
 
 impl Saver {
+    /// Switches a unit on whose flash holds `memory`, and stops before its first instruction.
+    fn power_on(image: &[u8], memory: Vec<u8>, port: FlashPort) -> Self {
+        let first = memory.clone();
+        let mut store = StoreBoard::new(FACTS, Use::Saves, port, memory);
+        store.fixed.insert(CPU1_CONTROL, HOLDS_CPU1);
+        Self {
+            image: image.to_vec(),
+            board: Board::power_on_with_store(image, MHZ, store),
+            first,
+        }
+    }
+
     /// Switches a unit on whose flash holds `memory`, after a change, and waits until the image
     /// has looked at the store.
     fn start(
@@ -86,15 +108,7 @@ impl Saver {
         port: FlashPort,
         change: impl FnOnce(&mut Board),
     ) -> Checked<(Self, End)> {
-        let first = memory.clone();
-        let mut store = StoreBoard::new(FACTS, Use::Saves, port, memory);
-        store.fixed.insert(CPU1_CONTROL, HOLDS_CPU1);
-        let board = Board::power_on_with_store(image, MHZ, store);
-        let mut unit = Self {
-            image: image.to_vec(),
-            board,
-            first,
-        };
+        let mut unit = Self::power_on(image, memory, port);
         change(&mut unit.board);
         let end = unit.await_answer()?;
         Ok((unit, end))
@@ -496,8 +510,8 @@ fn wrong_numbers(image: &[u8]) -> Checked {
         let job = call.registers[0];
         let words = [0, 4, 8].map(|offset| unit.word(job + offset));
         let kind = match words[0] {
-            1 => Unit::Sector,
-            2 => Unit::Page,
+            ERASE_REQUEST => Unit::Sector,
+            PROGRAM_REQUEST => Unit::Page,
             _ => continue,
         };
         if kinds.contains(&words[0]) {
@@ -619,6 +633,16 @@ fn faults(image: &[u8]) -> Checked {
             .collect();
         ensure(last == [0x99, 0x66], || {
             format!("the last commands to a busy chip are {last:x?}")
+        })?;
+    }
+    let spi_faults: [(&str, SpiFault); 2] = [
+        ("an SPI0 that is off", |control| control & !SPI_ENABLE),
+        ("an old end of a byte", |control| control | BYTE_IS_SENT),
+    ];
+    for (what, fault) in spi_faults {
+        let log = check_reset(image, what, |store| store.spi_fault = Some(fault))?;
+        ensure(log.iter().all(|command| command.bytes == 0), || {
+            format!("the chip gets a byte from {what}: {log:?}")
         })?;
     }
     check_reset(image, "a wrong controller", |store| {
@@ -810,6 +834,228 @@ fn interruptions(image: &[u8], interrupt: impl Fn(Saver, u32) -> Checked<Saver>)
     Ok(())
 }
 
+/// Runs until one of the routines has turned the window off, and returns its start. The end of an
+/// interrupt also leads from the flash to RAM, so only a call counts.
+fn next_start(board: &mut Board, image: &[u8]) -> Checked<Start> {
+    const LONGEST_CALL: u32 = 6;
+    let mut start = None;
+    let mut last = board.cpu().pc;
+    for _ in 0..MOST_INSTRUCTIONS {
+        let (pc, back) = (board.cpu().pc, board.cpu().rets);
+        let is_call = back.wrapping_sub(last) <= LONGEST_CALL;
+        if last >= FLASH_WINDOW && pc < FLASH_WINDOW && is_call {
+            let port = board.bus().store_board()?.port.clone();
+            start = Some(Start::take(board.cpu(), port));
+        }
+        last = pc;
+        if board.bus().store_board()?.is_window_off() {
+            let start = start.ok_or_else(|| "no routine in RAM".to_owned())?;
+            let memory = board.bus().store_board()?.memory.clone();
+            let cycles = board.soc().periph.cycles;
+            let control = board.bus().store_board()?.facts.control;
+            return start.read(board.bus(), image, &memory, cycles, control);
+        }
+        board.run(1)?;
+    }
+    Err("the window stays on".to_owned())
+}
+
+/// Runs an image that is about to write, and returns the start of its next erase and of its next
+/// program.
+pub(crate) fn next_changes(board: &mut Board, image: &[u8]) -> Checked<Vec<Begun>> {
+    const LONGEST: usize = 100;
+    let kinds = [
+        ("erase", ERASE_REQUEST, Unit::Sector),
+        ("program", PROGRAM_REQUEST, Unit::Page),
+    ];
+    let mut starts: Vec<Begun> = Vec::new();
+    for _ in 0..LONGEST {
+        while board.bus().store_board()?.is_window_off() {
+            board.next_instruction()?;
+        }
+        let start = next_start(board, image)?;
+        let job = start.registers[0];
+        let words = [0, 4, 8].map(|offset| board.bus().read32(job + offset));
+        let kind = kinds.iter().find(|(_, request, _)| *request == words[0]);
+        if let Some((name, _, unit)) = kind
+            && starts.iter().all(|(other, ..)| other != name)
+        {
+            let place = address(words[1], *unit, words[2]);
+            let place = place.ok_or_else(|| "a wrong place".to_owned())?;
+            starts.push((name, Some((*unit, place)), start));
+        }
+        if starts.len() == kinds.len() {
+            return Ok(starts);
+        }
+    }
+    Err("the image does not both erase and program".to_owned())
+}
+
+/// The name of an operation, what it changes, and its start.
+pub(crate) type Begun = (&'static str, Purpose, Start);
+
+/// From here on, the second byte of an address has other bits.
+const LATER_PLACES: u32 = 0xf_0000;
+
+/// Adds each write again for a place behind [`LATER_PLACES`].
+fn with_later_place(mut starts: Vec<Begun>) -> Checked<Vec<Begun>> {
+    const LATER_PLACE: u32 = 2;
+    let mut others = Vec::new();
+    for (name, purpose, start) in &starts {
+        if let Some((unit, _)) = purpose {
+            let place = address(LATER_PLACE, *unit, 0);
+            let place = place.ok_or_else(|| "a wrong place".to_owned())?;
+            let mut start = start.clone();
+            let job = start.registers[0];
+            start.set_word(job + 4, LATER_PLACE);
+            start.set_word(job + 8, 0);
+            others.push((*name, Some((*unit, place)), start));
+        }
+    }
+    starts.extend(others);
+    Ok(starts)
+}
+
+/// Returns the starts of an erase and of a program, and those of the routine that reads in the image
+/// `vave-store-check`.
+///
+/// A save in an empty store erases nothing, so the first of two makes the second one, which
+/// takes the next place, erase a sector.
+fn starts(image: &[u8]) -> Checked<Vec<Begun>> {
+    if names_feature(image, "store-sector") {
+        return flash_sector::with_write(image, |board| next_changes(board, image));
+    }
+    if names_feature(image, "store") {
+        let starts = saving::with_save(image, |board| next_changes(board, image));
+        return starts.and_then(with_later_place);
+    }
+    let port = FlashPort::new(VARIANT, FACTS.status);
+    let mut unit = Saver::power_on(image, chip(image, size_of_image(image)), port);
+    let mut starts = vec![("look", None, next_start(&mut unit.board, image)?)];
+    let mut unit = Saver::new(image)?;
+    unit.expect(save(0, b'A', false), DONE)?;
+    unit.begin(save(0, b'B', false));
+    starts.extend(next_changes(&mut unit.board, image)?);
+    with_later_place(starts)
+}
+
+fn describe_jumps(name: &str, start: &Start, purpose: Purpose, jumps: &Jumps) -> String {
+    let mut wrong = BTreeMap::new();
+    let mut places = BTreeMap::new();
+    for hit in &jumps.hits {
+        *wrong.entry(hit.wrong).or_insert(0) += 1;
+        let command = hit.command;
+        let command = command.map(|it| (it.code, it.address, it.bytes.min(5)));
+        let place = places.entry((hit.wrong, command));
+        place.or_insert_with(|| (hit.jump, 0)).1 += 1;
+    }
+    let place = purpose.map_or_else(String::new, |(_, place)| format!(" at {place:#07x}"));
+    let mut lines = vec![format!(
+        "{name}{place}: {} jumps from {} places in {} bytes, {} to the right place, {} with an early byte, {} wrong",
+        jumps.tried,
+        jumps.sources,
+        start.code.len(),
+        jumps.right,
+        jumps.early,
+        jumps.hits.len(),
+    )];
+    let ends = jumps.ends.iter().map(|(end, count)| {
+        let jump = jumps.examples.get(end);
+        let place = jump.map(|jump| format!("{:#x} to {:#x}", jump.from, jump.to));
+        format!(
+            "  {count} ended with {end:?}, first {}",
+            place.unwrap_or_default()
+        )
+    });
+    lines.extend(ends);
+    if !jumps.unknown.is_empty() {
+        let mut unknown: Vec<_> = jumps.unknown.iter().collect();
+        unknown.sort_by_key(|(_, count)| Reverse(**count));
+        let most = unknown.iter().take(5);
+        let most: Vec<_> = most
+            .map(|(address, count)| format!("{address:#x} in {count}"))
+            .collect();
+        lines.push(format!(
+            "  {} used one of {} addresses that the trial does not know, such as {}",
+            jumps.unknown.values().sum::<usize>(),
+            unknown.len(),
+            most.join(", ")
+        ));
+    }
+    let wrong = wrong.iter();
+    lines.extend(wrong.map(|(wrong, count)| format!("  {count} with {}", wrong.text())));
+    for ((wrong, command), (jump, count)) in places {
+        let command = command.map_or_else(
+            || "no command".to_owned(),
+            |(code, address, bytes)| format!("{code:#04x} and {bytes} bytes at {address:x?}"),
+        );
+        lines.push(format!(
+            "    {count} with {}, {command}, first from {:#x} after {} bytes to {:#x}",
+            wrong.text(),
+            jump.from,
+            jump.bytes,
+            jump.to
+        ));
+    }
+    lines.join("\n")
+}
+
+/// Lets the processor jump from each instruction of the routines at which the chip may write to
+/// each halfword of them, and returns a line for each routine.
+///
+/// # Errors
+///
+/// Returns a [`StoreError`] if a jump changes another place than the right one or gives the window
+/// or the interrupts back while the chip is at work, or if the emulator does not know an
+/// instruction.
+pub fn try_all_jumps(image: &[u8]) -> Result<Vec<String>, StoreError> {
+    let threads = std::thread::available_parallelism().map_or(1, |count| count.get().min(8));
+    starts(image)
+        .and_then(|starts| jump_everywhere(&starts, (all_targets, 1), threads))
+        .map_err(|reason| StoreError {
+            scenario: "jumps".to_owned(),
+            reason,
+        })
+}
+
+/// Tries the jumps in the two routines that write to the places where one is most likely to do
+/// harm, and to some others, from a part of the instructions.
+fn few_jumps(image: &[u8]) -> Checked {
+    /// A missing check of a transfer shows after a jump from most instructions, so that a part of
+    /// them finds it.
+    const SHARE: usize = 7;
+    let mut starts = starts(image)?;
+    starts.retain(|(_, purpose, _)| purpose.is_some_and(|(_, place)| place >= LATER_PLACES));
+    let targets = few_targets(starts.iter().map(|(_, purpose, start)| (start, *purpose)))?;
+    jump_everywhere(&starts, (|_: &Start| targets.clone(), SHARE), 2).map(|_| ())
+}
+
+fn jump_everywhere(
+    starts: &[Begun],
+    (targets, share): (impl Fn(&Start) -> Vec<u32>, usize),
+    threads: usize,
+) -> Checked<Vec<String>> {
+    let mut lines = Vec::new();
+    let mut is_wrong = false;
+    for (name, purpose, start) in starts {
+        let targets = targets(start);
+        let jumps = try_in_threads(start, *purpose, (&targets, share), threads)?;
+        for (early, jumps) in Early::ALL.into_iter().zip(jumps) {
+            is_wrong |= jumps.hits.iter().any(|hit| hit.wrong != Wrong::Foreign);
+            if purpose.is_some() {
+                is_wrong |= !jumps.has_good_ends();
+                ensure(jumps.right > 0, || {
+                    format!("no jump in the {name} left it whole, so the trial shows nothing")
+                })?;
+            }
+            let text = describe_jumps(name, start, *purpose, &jumps);
+            lines.push(format!("early byte {early:?}, {text}"));
+        }
+    }
+    ensure(!is_wrong, || lines.join("\n"))?;
+    Ok(lines)
+}
+
 /// Boots the image that saves projects with a model of the flash chip, and checks each erase,
 /// each program, and what the driver does after a fault.
 ///
@@ -821,7 +1067,7 @@ fn interruptions(image: &[u8], interrupt: impl Fn(Saver, u32) -> Checked<Saver>)
 ///
 /// Returns the first [`StoreError`] of the scenarios.
 pub fn check_store(image: &[u8]) -> Result<(), StoreError> {
-    let scenarios: [Scenario; 14] = [
+    let scenarios: [Scenario; 15] = [
         ("saves, deletions, and restarts", saves),
         ("old data in the store", old_data),
         ("faults at the start", starts_with_faults),
@@ -836,6 +1082,7 @@ pub fn check_store(image: &[u8]) -> Result<(), StoreError> {
         ("an exception", exception),
         ("losses of power", power_cuts),
         ("resets by the watchdog", watchdog_resets),
+        ("jumps", few_jumps),
     ];
     std::thread::scope(|scope| {
         let running =

@@ -129,7 +129,8 @@ pub(crate) fn look_beside(flash: &mut StoreFlash<Device>, player: &mut Player) {
     }
     if !player.is_running() {
         // A test build may leave it out on purpose, and never writes.
-        if cfg!(feature = "store") {
+        // The reason of an earlier fault stays.
+        if cfg!(feature = "store") && flash.fault().is_none() {
             flash.turn_off(Refusal::SecondProcessor);
             note_reason(Refusal::SecondProcessor as u8);
         }

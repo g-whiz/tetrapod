@@ -3,6 +3,7 @@ import re
 import sys
 from functools import partial
 from pathlib import Path
+from typing import NamedTuple
 from runpy import run_path
 
 # Another file in this folder, or a compiled copy, could stand in for a module.
@@ -18,8 +19,9 @@ routine with the constants in its registers. Each constant that goes to the data
 to be a command that reads, 0x03, 0x05, 0x35, or 0x9F, or a byte that is sent while an answer
 comes in, 0x00 or 0xFF. Any other byte has to be one of an address, which held-address
 checks. A store has to go to an address that is a constant, to the stack, or to a place in
-what the routine gets from its caller in r0. With --writes, the commands that write are allowed too, 0x02, 0x04, 0x06, 0x20, 0x66,
-and 0x99, and so is any byte from a register, because the routine sends the contents of a page.
+what the routine gets from its caller in r0. With --writes, the commands that write are allowed
+too, 0x02, 0x04, 0x06, 0x20, 0x66, and 0x99, and so is any byte from a register, because the
+routine sends the contents of a page. Such a routine must not set the gates of the interrupts.
 TOOLS is the directory with the programs of LLVM. Prints the first other byte, or a store
 whose address the check cannot find out, and then exits 1."""
 
@@ -33,6 +35,10 @@ SUM = re.compile(rf"(r\d+) = (r\d+) \+ ({NUMBER})")
 ANY_SUM = re.compile(r"(r\d+) = (r\d+) \+ (r\d+)")
 GROWTH = re.compile(r"(r\d+) \+= (r\d+)")
 COUNTDOWN = re.compile(r"--(r\d+)")
+# Behind a jump that is not taken, the register holds the number.
+DIFFERS = re.compile(rf"if \((r\d+) != ({NUMBER})\) goto .*")
+# A register then points to a word of the stack.
+POINTER = re.compile(rf"(r\d+) = sp(?: \+ ({NUMBER}))?")
 LOAD = re.compile(rf"(r\d+) = \[sp(?:\+({NUMBER}))?\]")
 STORE = re.compile(
     rf"(?P<width>[bhd]?)\[(?:(?P<base>r\d+|sp)(?:\+(?P<offset>{NUMBER}|r\d+))?|\+\+(?P<early>r\d+)=(?P<before>{NUMBER})"
@@ -54,8 +60,21 @@ REGISTER = re.compile(r"\br(\d+)(?:-r(\d+)|_r(\d+))?")
 CONDITIONAL = 4
 
 
+# A jump to one of these could let interrupts through while the chip works.
+OPENS_GATES = re.compile(r"icfg = |sti\b")
+
+
+class Stack(NamedTuple):
+    """An address by its distance from the pointer of the stack."""
+
+    distance: int
+
+
 def add(value, number):
     """Returns the sum of what a register holds and a number, or None if nobody knows it."""
+    if isinstance(value, Stack):
+        distance = value.distance + number if number is not None else -1
+        return Stack(distance) if 0 <= distance < LONGEST_ARGUMENT else None
     if value == ARGUMENT:
         return ARGUMENT if number is None or abs(number) < LONGEST_ARGUMENT else None
     return None if value is None or number is None else value + number & 0xFFFFFFFF
@@ -69,7 +88,9 @@ def add_registers(constants, one, other):
         return None
     if ARGUMENT in values:
         values.remove(ARGUMENT)
-        return add(ARGUMENT, values[0])
+        return None if isinstance(values[0], Stack) else add(ARGUMENT, values[0])
+    if any(isinstance(value, Stack) for value in values):
+        return None
     return add(*values)
 
 
@@ -96,12 +117,16 @@ def after_store(text, constants, is_conditional):
         base = target_of(text, constants)[1]
         if base is not None and not is_conditional:
             found[moved] = base
-    if store["base"] != "sp":
-        return found
     offset = store["offset"] or "0"
-    if offset.startswith("r"):
-        return without_stack(found)
-    first = int(offset, 0)
+    if store["base"] == "sp":
+        if offset.startswith("r"):
+            return without_stack(found)
+        first = int(offset, 0)
+    else:
+        address, _ = target_of(text, constants)
+        if not isinstance(address, Stack):
+            return found
+        first = address.distance
     for name in [name for name in found if isinstance(name, int)]:
         if name < first + BYTES[store["width"]] and first < name + 4:
             del found[name]
@@ -112,7 +137,7 @@ def after_store(text, constants, is_conditional):
 
 
 def without_stack(constants):
-    return {name: value for name, value in constants.items() if not isinstance(name, int)}
+    return {name: value for name, value in constants.items() if not isinstance(name, int) and not isinstance(value, Stack)}
 
 
 def changed(text):
@@ -146,6 +171,8 @@ def after(text, constants, is_conditional):
         found[match[1]] = constants[match[2]]
     elif (match := SUM.fullmatch(text)) and match[2] in constants:
         found[match[1]] = add(constants[match[2]], int(match[3], 0))
+    elif match := POINTER.fullmatch(text):
+        found[match[1]] = add(Stack(0), int(match[2] or "0", 0))
     elif match := ANY_SUM.fullmatch(text):
         found[match[1]] = add_registers(constants, match[2], match[3])
     elif match := GROWTH.fullmatch(text):
@@ -172,20 +199,23 @@ def constants_at(name, code, start, read):
             raise Rejection(f"{name} goes on at {place:#x}, where no instruction begins")
         text, following = code[place]
         onward = ends.get(place, following)
-        constants = known[place]
+        constants, states = known[place], None
         if text == "rts":
             continue
         if jump := JUMP.fullmatch(text):
             counted = COUNTDOWN.findall(text)
             constants = {name: value for name, value in constants.items() if name not in counted}
             targets = [following + int(jump[2])] + ([onward] if jump[1] else [])
+            if match := DIFFERS.fullmatch(text):
+                expected = dict(constants, **{match[1]: int(match[2], 0) & 0xFFFFFFFF})
+                states = [constants, expected]
         elif BLOCK.fullmatch(text):
             word = int.from_bytes(read(place, 4), "little")
             targets, lasts, end = conditional_parts(code.__getitem__, word, place, following)
             ends.update(dict.fromkeys(lasts, end))
         else:
             constants, targets = after(text, constants, place in conditional), [onward]
-        for target in targets:
+        for target, constants in zip(targets, states or [constants] * len(targets)):
             before = known.get(target)
             both = constants if before is None else dict(before.items() & constants.items())
             if both != before:
@@ -199,6 +229,8 @@ def check(name, code, start, marks, may_write, read):
     sent = 0
     for place, constants in constants_at(name, code, start, read).items():
         text, following = code[place]
+        if may_write and OPENS_GATES.match(text):
+            raise Rejection(f"{name} can open the gates of the interrupts at {place:#x}")
         if not STORES.match(text) or PUSH.fullmatch(text) or text.startswith("flushinv "):
             continue
         store = STORE.fullmatch(text)
@@ -210,7 +242,7 @@ def check(name, code, start, marks, may_write, read):
         if address is None:
             raise Rejection(f"{name} writes at {place:#x} to a register that the check cannot find out")
         # What the routine finds goes to an address that it gets.
-        if address == ARGUMENT or not DATA - BYTES[store["width"]] < address < DATA + 4:
+        if isinstance(address, Stack) or address == ARGUMENT or not DATA - BYTES[store["width"]] < address < DATA + 4:
             continue
         value = store["value"]
         if store["width"] or address != DATA or store["operator"] != "=":
@@ -219,7 +251,7 @@ def check(name, code, start, marks, may_write, read):
         if marks.get(following) == SENT:
             continue
         byte = constants.get(value) if value.startswith("r") else int(value, 0)
-        if byte is None:
+        if not isinstance(byte, int):
             if not may_write:
                 raise Rejection(f"{name} sends a byte at {place:#x} that is neither a command nor a part of an address")
         elif byte not in allowed:

@@ -182,7 +182,8 @@ What changed decides which rows apply. Hard Rule 17 says which long checks the a
 | The model of the chip with its caches, against answers of the unit | `just song-times-model FILE` |
 | The costs with which the engine plans a block, or code that they describe | `just check-device-cost-table` |
 | The RAM reader or its checks | `just check-device-ram-reader`, `just check-device-ram-reader-self-test` |
-| `vave-hal`, `vave-store-check`, or the project store | `just test-host`, `just check-device-store`, `just check-device-store-read`, `just check-device-store-sector`, `just check-device-store-projects`, and `just check-device-package-image` with each of the three images |
+| `vave-hal`, `vave-store-check`, or the project store | `just test-host`, `just check-device-store`, `just check-device-store-read`, `just check-device-store-sector`, `just check-device-store-projects`, and `just check-device-package-image` with each of the three images. |
+| The routine of `vave-hal` that writes the flash | Also `just device-store-jumps` with each image that holds it, which CI does not run |
 | The timing program or its checks | `just check-device-ram-timing`, `just check-device-ram-timing-self-test`, `just test-emulator-runner`. `just ram-timing-unexecuted LEVEL` prints what a review has to read. |
 | The features or the status message of the firmware, or its measurement of the load | `just check-device-load`, `just check-device-sound`, `just check-device-silence` |
 | The sound, the display, or the controls of the firmware | `just check-device-sound`, `just check-device-scene limit`, `just check-device-silence` |
