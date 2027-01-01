@@ -182,7 +182,7 @@ pub(crate) struct Modules {
 }
 
 impl Modules {
-    const ALL: Self = Self {
+    pub(crate) const ALL: Self = Self {
         instrument: true,
         channel: true,
         inserts: true,

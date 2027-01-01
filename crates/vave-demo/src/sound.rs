@@ -841,3 +841,123 @@ impl Sound {
 fn to_sample(value: f32) -> i32 {
     (value * 8_388_607.0) as i32
 }
+
+#[cfg(test)]
+mod tests {
+    extern crate alloc;
+
+    use alloc::{boxed::Box, vec::Vec};
+
+    use vave_seq::{ClipIndex, Command, Edit, Launch, LaunchQuantization, SceneIndex};
+    use vave_ui::Time;
+
+    use super::*;
+    use crate::{
+        changes::Modules,
+        random_play::{Random, play},
+    };
+
+    struct Song {
+        sound: Sound,
+        /// Two projects, of which one is open.
+        projects: Vec<(Session, Interface)>,
+    }
+
+    impl Song {
+        /// Returns the demo as it plays, with these launches in its first scenes.
+        fn new(launches: &[[Launch; TRACKS]]) -> Self {
+            let breaks = Breaks::Computed(Box::leak(Box::new(ComputedBreaks::new())));
+            let sound = Sound::new(Box::leak(Box::new(Memory::new())), breaks);
+            let project = |_| {
+                let mut session = Session::new();
+                session.set_breaks(sound.breaks);
+                vave_ui::fill_with_demo(&mut session).unwrap();
+                for (scene, launches) in SceneIndex::all().zip(launches) {
+                    for (track, launch) in TrackIndex::all().zip(launches) {
+                        session.edit(&Edit::Launch(scene, track, *launch)).unwrap();
+                    }
+                }
+                session.command(Command::Quantization(LaunchQuantization::Off));
+                session.command(Command::Start);
+                (session, Interface::new())
+            };
+            let projects = (0..2).map(project).collect();
+            Self { sound, projects }
+        }
+    }
+
+    fn launch(random: &mut Random) -> Launch {
+        let clip = u8::try_from(random.below(3)).unwrap();
+        let start = Launch::Start(ClipIndex::new(clip).unwrap());
+        random.of(&[start, start, start, Launch::Stop])
+    }
+
+    /// One of two equal songs compares its patches with all values of the screens in each block,
+    /// and both get the same controls. Clips and scenes start in the blocks in which knobs turn.
+    #[test]
+    fn a_turn_beside_a_launch_gives_the_same_bits_as_a_look_at_all_values() {
+        let mut random = Random::new(3);
+        let time = Time::from_millis(0);
+        let launches = [(); 4].map(|()| [(); TRACKS].map(|()| launch(&mut random)));
+        let mut songs = [Song::new(&launches), Song::new(&launches)];
+        let scenes = SceneIndex::all().map(|index| *songs[0].projects[0].0.song().scene(index));
+        let scenes = scenes.take(launches.len()).collect::<Vec<_>>();
+        let (mut open, mut both, mut full, mut heard) = (0, 0_u32, 0_u32, false);
+        for _ in 0..8_000 {
+            if random.below(100) == 0 {
+                open = 1 - open;
+            }
+            let mut events = Vec::new();
+            for _ in 0..random.below(3) {
+                play(&mut random, &mut |event| events.push(event));
+            }
+            let command = match random.below(8) {
+                0 => {
+                    let index = u8::try_from(random.below(4)).unwrap();
+                    let track = TrackIndex::new(index).unwrap();
+                    Some(Command::Launch(track, launch(&mut random)))
+                }
+                1 => {
+                    let index = SceneIndex::new(u8::try_from(random.below(4)).unwrap());
+                    let index = index.unwrap();
+                    Some(Command::Scene(index, scenes[usize::from(index.number())]))
+                }
+                _ => None,
+            };
+            let results = songs.each_mut().map(|Song { sound, projects }| {
+                let (session, interface) = &mut projects[open];
+                for event in &events {
+                    interface.handle(*event, session, time);
+                }
+                if let Some(command) = command {
+                    session.command(command);
+                }
+                let mut frames = [[0; 2]; BLOCK_FRAMES as usize];
+                sound.render(session, &mut frames);
+                (
+                    frames,
+                    sound
+                        .changes
+                        .each_ref()
+                        .map(|changes| changes.list().to_vec()),
+                )
+            });
+            songs[1].sound.behind = [Behind {
+                modules: Modules::ALL,
+                modulators: true,
+            }; TRACKS];
+            let [turned, looked] = results;
+            assert_eq!(turned.1, looked.1);
+            assert!(turned.0 == looked.0, "the blocks differ");
+            assert_eq!(songs[0].sound.patches, songs[1].sound.patches);
+            heard |= turned.0 != [[0; 2]; BLOCK_FRAMES as usize];
+            full += u32::from(turned.1.iter().any(|changes| changes.len() >= 20));
+            let has_turn = turned.1.iter().any(|changes| !changes.is_empty());
+            both += u32::from(has_turn && command.is_some());
+        }
+        assert!(
+            heard && both > 200 && full > 20,
+            "{both} blocks with a change and a launch, {full} with a full list"
+        );
+    }
+}

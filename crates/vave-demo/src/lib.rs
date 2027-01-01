@@ -25,6 +25,8 @@ mod drums;
 mod error;
 mod keeper;
 mod modulators;
+#[cfg(test)]
+mod random_play;
 mod recorded;
 mod shown;
 mod sound;

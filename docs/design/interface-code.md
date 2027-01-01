@@ -539,6 +539,8 @@ The crate `vave-demo` connects the session of `vave-ui` with `vave-engine`. `Sou
 
 Before each block, `Sound` compares what the screens changed with the patch of the track. It compares only the changed part, which is the instrument, the channel, the inserts, or the modulators. A new module in an insert slot also marks the modulators, because the connections to the old one go with it.
 
+A version that marked each changed parameter, so that a turn of a knob compared only the marked ones, was measured on 2026-12-31 in the build that saves, with the scenes of `just check-device-store-scene limit` and dropped. On the page of the drum kit, it ran about 11,000 fewer cycles of instructions in the mean block of both scenes, which is 0.6% of a block, but the missing lines of the code cache rose in the slowest blocks. The slowest block on this page went from 86.2% to 87.1% in one scene and from 89.5% to 87.9% in the other, the slowest one with turns on the overview went from 83.7% to 88.3% and from 84.8% to 86.0%, and another order of the functions in RAM cannot help, because it moves no function in the flash.
+
 Every value that a screen can change changes the sound, and a test turns each knob of each page of a hit and a synthesizer. Another test does this with one value of each kind of insert effect, and with one of the delay and one of the reverb. A level or a send of the mixer has the gain of its value squared. The table lists what the engine has and no screen reaches:
 
 | Part | State in this version |
